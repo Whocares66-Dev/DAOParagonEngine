@@ -102,7 +102,7 @@ pub fn steer_drive(world: &mut World, object: u32, creature_facing: f32, steer: 
         follow::flip_sides(world);
     }
     let finished = world.finished(object);
-    let Some(o) = world.get_mut(object) else { return };
+    let Some(o) = world.orders_mut(object) else { return };
     if let Some(c) = o.current.as_mut().filter(|c| c.kind == DRIVE) {
         if !finished {
             c.floats = vec![steer.heading, steer.facing, steer.yaw];
@@ -204,7 +204,7 @@ pub fn drive(game: &mut Game<'_>, object: u32, mover: Mover) -> Option<Step> {
     if membership::in_party(game.world, object) {
         apply &= selection::controlled(game.world) == object;
     }
-    if let Some(c) = game.world.get_mut(object).and_then(|o| o.current.as_mut()) {
+    if let Some(c) = game.world.orders_mut(object).and_then(|o| o.current.as_mut()) {
         c.set_flag(FLAG_REFRESHED, false);
         c.set_flag(FLAG_STARTED, true);
     }
@@ -289,7 +289,7 @@ pub fn turning_camera(act: bool, free_look: bool, mouse_x: i32, camera_left: boo
 /// (0x006A22D0, CALL 0x006ADF5F).
 pub fn turn_to_angle(game: &mut Game<'_>, o: u32, angle: f32) {
     let way = Vec3::from_angle(angle);
-    let Some(object) = game.world.get_mut(o) else {
+    let Some(object) = game.world.orders_mut(o) else {
         return;
     };
     let turning = object

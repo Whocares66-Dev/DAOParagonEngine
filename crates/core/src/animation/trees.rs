@@ -2814,7 +2814,7 @@ mod weapon_tree_tests {
         crate::game::combat::modal::set_modal_ability(&mut f.game, c, MODE, true, false);
         crate::game::combat::modal::set_modal_ability(&mut f.game, c, MODE, false, false);
         crate::game::combat::modal::set_modal_ability(&mut f.game, c, MODE, true, true);
-        let queued: Vec<_> = w.get(c).unwrap().commands.iter().cloned().collect();
+        let queued: Vec<_> = w.orders(c).unwrap().commands.iter().cloned().collect();
         assert!(
             queued
                 .iter()

@@ -194,7 +194,7 @@ fn the_step_starts_the_queues_head_alone() {
         w.start_next(c, &crate::game::NoTables).map(|q| q.floats.clone()),
         Some(vec![2.0])
     );
-    let left: Vec<f32> = w.get(c).unwrap().commands.iter().map(|q| q.floats[0]).collect();
+    let left: Vec<f32> = w.orders(c).unwrap().commands.iter().map(|q| q.floats[0]).collect();
     assert_eq!(left, [3.0], "the rest still waiting in order");
 }
 
@@ -518,7 +518,7 @@ fn a_failing_sub_action_ends_its_command_in_that_step_with_its_answer() {
             failure,
         );
         assert!(
-            w.get(c).unwrap().current.is_none() && !w.finished(c),
+            w.orders(c).unwrap().current.is_none() && !w.finished(c),
             "{case}: no longer current"
         );
         assert_eq!(completes(&mut w, c), [(WAIT, failure)], "{case}");
@@ -586,7 +586,7 @@ impl Runs for Scripted {
 fn scripted(entries: Vec<Entry>, answers: Vec<Answer>) -> Scripted {
     let mut world = World::default();
     let object = world.hero();
-    let o = world.get_mut(object).expect("the hero");
+    let o = world.orders_mut(object).expect("the hero");
     o.current = Some(CommandData {
         id: 1,
         kind: WAIT,
@@ -632,7 +632,7 @@ fn nearly_out(spent_ms: i32) -> Entry {
 /// The types of the sub-actions left on the owner's list.
 fn left(s: &Scripted) -> Vec<u32> {
     s.world
-        .get(s.object)
+        .orders(s.object)
         .expect("the hero")
         .sub_actions
         .entries()
@@ -752,7 +752,7 @@ fn a_command_cleared_under_a_run_ends_once_and_the_runner_stops() {
     let _ = completes(&mut s.world, object);
     run_current_command(&mut s, object, 100);
     assert_eq!(s.ran.len(), 1, "nothing more of the list called");
-    let o = s.world.get(object).expect("the hero");
+    let o = s.world.orders(object).expect("the hero");
     assert!(o.current.is_none() && o.sub_actions.is_empty());
     assert_eq!(o.previous.as_ref().map(|c| c.id), Some(1));
     assert_eq!(
@@ -1249,7 +1249,7 @@ fn the_engines_idle_commands_are_queued_silent() {
         crate::world::creature::drawn_weapons::recheck_weapons_drawn(&mut w, c, false),
         crate::world::creature::drawn_weapons::Recheck::Queued
     );
-    let queued = w.get(c).unwrap().commands.back().cloned().unwrap();
+    let queued = w.orders(c).unwrap().commands.back().cloned().unwrap();
     assert_eq!((queued.kind, queued.silent), (SHEATHING, true), "the recheck's draw");
     let _ = completes(&mut w, c);
     w.start_next(c, &crate::game::NoTables);
@@ -1432,7 +1432,7 @@ fn a_silent_end_at_the_steps_head_runs_no_earlier_event() {
     end_finished_command(&mut w, c);
     assert!(w.take_delivered_now().ran.is_empty(), "no script run by the silent end");
     assert!(
-        w.get(c).unwrap().previous.as_ref().is_some_and(|q| q.silent),
+        w.orders(c).unwrap().previous.as_ref().is_some_and(|q| q.silent),
         "the silent wait is the previous one"
     );
     assert_eq!(completes(&mut w, c), [(WAIT, CLEARED)], "the clear's event still waits");
@@ -1789,9 +1789,11 @@ fn a_move_or_animation_ending_with_a_pending_deactivation_deactivates_its_owner(
     ];
     for (case, kind, status, silent, marked, inactive) in CASES {
         let (mut w, _, c) = owner();
-        let o = w.get_mut(c).unwrap();
         for is_static in [false, true] {
-            o.commands.push_back(CommandData { is_static, ..of(WAIT) });
+            w.orders_mut(c)
+                .unwrap()
+                .commands
+                .push_back(CommandData { is_static, ..of(WAIT) });
         }
         w.activity_mut(c).unwrap().deactivating = marked;
         w.command_ended(c, &CommandData { silent, ..of(kind) }, status, status != CLEARED);
@@ -1801,12 +1803,17 @@ fn a_move_or_animation_ending_with_a_pending_deactivation_deactivates_its_owner(
         if inactive {
             assert!(!a.deactivating, "{case}: the mark cleared");
             assert_eq!(
-                o.commands.iter().map(|q| q.is_static).collect::<Vec<_>>(),
+                w.orders(c)
+                    .unwrap()
+                    .commands
+                    .iter()
+                    .map(|q| q.is_static)
+                    .collect::<Vec<_>>(),
                 [true],
                 "{case}: the static kept"
             );
         } else if kind != WAIT {
-            assert_eq!(o.commands.len(), 2, "{case}: the queue untouched");
+            assert_eq!(w.orders(c).unwrap().commands.len(), 2, "{case}: the queue untouched");
         }
     }
     // Through the stage: a creature's move with bDeactivateAtEnd, cleared, leaves it inactive to a script.
@@ -1830,13 +1837,11 @@ fn a_party_members_pending_deactivation_is_only_cleared() {
         let (mut w, _, c) = owner();
         crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
         w.activity_mut(c).unwrap().deactivating = true;
-        let o = w.get_mut(c).unwrap();
-        o.commands.push_back(of(WAIT));
+        w.orders_mut(c).unwrap().commands.push_back(of(WAIT));
         w.command_ended(c, &of(kind), SUCCESSFUL, true);
         let a = w.activity(c).unwrap();
         assert!(a.active && !a.deactivating, "type {kind}");
-        let o = w.get(c).unwrap();
-        assert_eq!(o.commands.len(), 1, "type {kind}");
+        assert_eq!(w.orders(c).unwrap().commands.len(), 1, "type {kind}");
     }
 }
 

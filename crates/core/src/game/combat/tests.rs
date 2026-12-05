@@ -252,7 +252,7 @@ fn is_moving_reads_the_movers_state_not_the_command() {
         "following, fleeing or turning in place"
     );
     w.moving.clear();
-    w.get_mut(c).unwrap().current = Some(crate::game::commands::CommandData {
+    w.orders_mut(c).unwrap().current = Some(crate::game::commands::CommandData {
         kind: crate::game::commands::MOVE_TO_LOCATION,
         ..Default::default()
     });
@@ -2171,7 +2171,7 @@ fn rank_strength_permanent_death_and_the_cast_record() {
         crate::test_support::creature_data(w.get(c).unwrap()).cast,
         CastRecord::RESET
     );
-    w.get_mut(c).unwrap().current = Some(crate::game::commands::CommandData {
+    w.orders_mut(c).unwrap().current = Some(crate::game::commands::CommandData {
         ints: vec![10500],
         ..Default::default()
     });
@@ -3973,7 +3973,7 @@ fn on_health_changed_0x006bc4b0_applies_a_death_effect_with_the_flag_unless_immo
     assert!(w.creature_dead(c));
     assert_eq!(death_effects(&w, c), 0, "no flag");
     let (mut w, c) = health_handler_world();
-    w.get_mut(c).unwrap().current = Some(crate::game::commands::CommandData {
+    w.orders_mut(c).unwrap().current = Some(crate::game::commands::CommandData {
         kind: crate::game::commands::DEATHBLOW,
         ..crate::game::commands::CommandData::default()
     });
@@ -4066,15 +4066,14 @@ fn on_health_changed_0x006bc4b0_clears_the_queued_commands_at_a_revive() {
     use crate::game::commands::{CommandData, EXECUTE_EFFECT};
     let (mut w, c) = health_handler_world();
     lay_dead(&mut w, c);
-    let o = w.get_mut(c).unwrap();
-    o.current = Some(CommandData {
+    w.orders_mut(c).unwrap().current = Some(CommandData {
         kind: EXECUTE_EFFECT,
         is_static: true,
         ..CommandData::default()
     });
-    o.commands.push_back(CommandData::default());
+    w.orders_mut(c).unwrap().commands.push_back(CommandData::default());
     write_health(&mut w, c, 20.0, false);
-    let o = w.get(c).unwrap();
+    let o = w.orders(c).unwrap();
     assert!(o.commands.is_empty(), "the queue cleared");
     assert!(
         o.current.as_ref().is_some_and(|x| x.kind == EXECUTE_EFFECT),
@@ -4248,10 +4247,13 @@ fn on_health_changed_0x006bc4b0_a_simulate_death_skips_the_hooks_alone() {
     let o = w.get_mut(c).unwrap();
     crate::test_support::creature_data_mut(o).decay.dead_ms = 5000.0;
     o.locals.set_int(SPAWN_DEAD, 1);
-    o.commands.push_back(crate::game::commands::CommandData::default());
+    w.orders_mut(c)
+        .unwrap()
+        .commands
+        .push_back(crate::game::commands::CommandData::default());
     write_health(&mut w, c, 20.0, false);
     let o = w.get(c).unwrap();
-    assert!(o.commands.is_empty(), "the revive's command clear");
+    assert!(w.orders(c).unwrap().commands.is_empty(), "the revive's command clear");
     assert_eq!(
         crate::test_support::creature_data(o).decay.dead_ms,
         0.0,

@@ -169,7 +169,7 @@ impl Walk {
         let (flag, fighting) = cx
             .game
             .world
-            .get(object)
+            .orders(object)
             .and_then(|o| o.current.as_ref())
             .map_or((false, false), |c| (run_flag(c), fighting(cx.game.world, object)));
         let w = host.parts().1;
@@ -218,7 +218,7 @@ pub(super) fn step_search<N>(
     let to = cx
         .game
         .world
-        .get(object)
+        .orders(object)
         .and_then(|o| o.current.as_ref())
         .filter(|c| c.kind == MOVE_TO_LOCATION)
         .and_then(|c| c.location)

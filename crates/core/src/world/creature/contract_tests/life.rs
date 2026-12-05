@@ -114,7 +114,7 @@ fn revived() -> (World, u32) {
 fn a_revival_clears_the_commands_hard() {
     let (mut w, c) = revived();
     assert!(!is_dead(&mut w, c));
-    assert!(w.get(c).unwrap().commands.iter().all(|c| c.is_static));
+    assert!(w.orders(c).unwrap().commands.iter().all(|c| c.is_static));
 }
 
 /// When a notified write takes health from 0 or below to above 0, the creature shall immediately hold no death effect.

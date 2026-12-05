@@ -194,7 +194,7 @@ fn a_switch_of_control_keeps_both_commands_and_gives_both_ai_levels() {
     let (mut w, hero, a, b) = three();
     let all = [hero, a, b];
     for o in all {
-        w.get_mut(o)
+        w.orders_mut(o)
             .unwrap()
             .commands
             .push_back(crate::game::commands::CommandData::default());
@@ -210,7 +210,7 @@ fn a_switch_of_control_keeps_both_commands_and_gives_both_ai_levels() {
             (AI_CONTROLLED, AI_MEMBER),
             "{case}"
         );
-        assert_eq!(all.map(|o| w.get(o).unwrap().commands.len()), [1, 1, 1], "{case}");
+        assert_eq!(all.map(|o| w.orders(o).unwrap().commands.len()), [1, 1, 1], "{case}");
         before = now;
     }
 }

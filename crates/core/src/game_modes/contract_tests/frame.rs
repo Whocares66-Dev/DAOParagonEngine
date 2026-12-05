@@ -183,7 +183,7 @@ fn an_order_the_modes_update_gives_is_met_by_the_next_frames_object_pass() {
     for _ in 0..2 {
         frame(&mut w, &mut host, &mut |w, id| {
             if id == hero {
-                met.push(w.get(id).map_or(0, |o| o.commands.len()));
+                met.push(w.orders(id).map_or(0, |o| o.commands.len()));
             }
         });
         // The mode's update, after the walk, gives the controlled creature a move.

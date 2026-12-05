@@ -1399,7 +1399,7 @@ mod tests {
             ..CommandData::default()
         };
         order.set_flag(FLAG_PLAYER, true);
-        world.get_mut(hero).expect("the hero").commands.push_back(order);
+        world.orders_mut(hero).expect("the hero").commands.push_back(order);
         let mut app = App::new();
         rules::rules_into(app.world_mut(), world);
         app.init_resource::<MoveMarkers>()

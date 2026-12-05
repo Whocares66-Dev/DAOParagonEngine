@@ -182,7 +182,7 @@ fn open_item_w2_the_movers_and_its_targets_stamps_are_put_back_as_they_were() {
         to: b,
     };
     let straight = |answer: &Answer| matches!(answer, Answer::Path { points, done: true } if points.len() == 2);
-    w.get_mut(mover).unwrap().current = Some(crate::game::commands::CommandData::default());
+    w.orders_mut(mover).unwrap().current = Some(crate::game::commands::CommandData::default());
     let not_lifted = request_on(&mut w, &crate::game::NoTables, &ctx, &mut g, &mut None, call);
     assert!(!straight(&not_lifted), "{not_lifted:?}");
     assert_eq!(g.creature_stamp(target), Some(&stamp));
@@ -190,7 +190,7 @@ fn open_item_w2_the_movers_and_its_targets_stamps_are_put_back_as_they_were() {
         objects: vec![target],
         ..Default::default()
     };
-    w.get_mut(mover).unwrap().current = Some(command);
+    w.orders_mut(mover).unwrap().current = Some(command);
     let lifted = request_on(&mut w, &crate::game::NoTables, &ctx, &mut g, &mut None, call);
     assert!(straight(&lifted), "{lifted:?}");
     assert_eq!(g.creature_stamp(target), Some(&stamp));

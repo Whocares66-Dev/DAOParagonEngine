@@ -151,7 +151,7 @@ pub(super) fn use_placeable<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHo
             let action = cx
                 .game
                 .world
-                .get(user)
+                .orders(user)
                 .and_then(|o| o.current.as_ref())
                 .filter(|c| c.kind == USE_OBJECT)
                 .and_then(|c| c.ints.first().copied())

@@ -235,7 +235,7 @@ pub fn step_commands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) 
         return;
     }
     let step_ms = whole_ms(cx.update_ms);
-    if cx.game.world.get(object).is_some_and(|o| o.current.is_none()) {
+    if cx.game.world.orders(object).is_some_and(|o| o.current.is_none()) {
         start_next(cx, host);
     }
     let mut runs = CreatureRuns {
@@ -258,7 +258,7 @@ pub fn step_object_commands(world: &mut World, tables: &dyn Data, object: u32, u
     if !world.activity(object).is_some_and(|o| o.active) {
         return;
     }
-    if world.get(object).is_some_and(|o| o.current.is_none()) {
+    if world.orders(object).is_some_and(|o| o.current.is_none()) {
         world.start_next(object, tables);
     }
     let mut runs = ObjectRuns {
@@ -320,7 +320,7 @@ fn start_next<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
     cx.game.world.start_next(object, cx.game.tables());
     end_on_body(cx, host);
     host.end_commands(cx.game.world, object);
-    let Some(command) = cx.game.world.get(object).and_then(|o| o.current.clone()) else {
+    let Some(command) = cx.game.world.orders(object).and_then(|o| o.current.clone()) else {
         return;
     };
     // #34, #277: run or walked is decided as each walk's path comes (`runs`); until then it walks.
@@ -362,7 +362,7 @@ fn end_on_body<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
     let after = cx
         .game
         .world
-        .get(object)
+        .orders(object)
         .and_then(|o| o.current.as_ref())
         .map(|c| c.kind);
     for (kind, status) in ended {

@@ -323,7 +323,7 @@ pub(super) fn doing(w: &mut World, c: u32, kind: i32, is_static: bool) {
         is_static,
         ..Default::default()
     };
-    w.get_mut(c).unwrap().current = Some(command);
+    w.orders_mut(c).unwrap().current = Some(command);
 }
 
 /// A static command of `kind` queued at the back of `c`'s list (a death's or a sheathe's).
@@ -1144,7 +1144,7 @@ pub(super) fn playing(p: &mut Places) -> u32 {
     let play = p.cmd(COMMAND_PLAY_ANIMATION, &[I(640), I(1), I(0), I(1)]).remove(0);
     p.cmd(ADD_COMMAND, &[O(c), play, I(0), I(0), I(0)]);
     p.w.start_next(c, &crate::game::NoTables);
-    assert!(p.w.get(c).unwrap().current.is_some());
+    assert!(p.w.orders(c).unwrap().current.is_some());
     c
 }
 

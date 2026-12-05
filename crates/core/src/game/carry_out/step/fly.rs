@@ -29,7 +29,7 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> 
     let Some(l) = cx
         .game
         .world
-        .get(object)
+        .orders(object)
         .and_then(|o| o.current.as_ref())
         .and_then(|c| c.location)
     else {
@@ -38,7 +38,7 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> 
     let skip_walk_test = cx
         .game
         .world
-        .get(object)
+        .orders(object)
         .and_then(|o| o.current.as_ref())
         .and_then(|c| c.flags.first().copied())
         .unwrap_or(false);
@@ -86,7 +86,7 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> 
                 percentage: fraction,
             };
             let play = PlayingAnimation::added_by_start(clip, Some(placement), false);
-            if let Some(o) = cx.game.world.get_mut(object) {
+            if let Some(o) = cx.game.world.orders_mut(object) {
                 o.sub_actions.push(Entry::new(
                     SubAction::PlayAnimation(Box::new(PlayAnimationStep::new(play, PlayAddedBy::Flight))),
                     true,

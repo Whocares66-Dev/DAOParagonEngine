@@ -702,7 +702,7 @@ pub(crate) fn rebuild_trees(w: &mut World) {
 
 /// The kinds of the commands queued on `c`, front first.
 pub(crate) fn queued_kinds(w: &World, c: u32) -> Vec<i32> {
-    w.get(c)
+    w.orders(c)
         .map_or_else(Vec::new, |o| o.commands.iter().map(|c| c.kind).collect())
 }
 

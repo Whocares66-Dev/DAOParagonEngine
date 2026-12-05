@@ -30,7 +30,7 @@ fn hidden(kind: ObjectType) -> (World, u32) {
 /// A creature with one command queued, not static.
 fn queued_creature(w: &mut World, tag: &str) -> u32 {
     let c = w.add(ObjectType::Creature, tag, tag, w.module(), Vec3::ZERO);
-    w.get_mut(c).unwrap().commands.push_back(command(false));
+    w.orders_mut(c).unwrap().commands.push_back(command(false));
     c
 }
 
@@ -81,7 +81,7 @@ fn a_bound_creature_is_told_to_the_module_before_its_commands_go() {
         ("an item", ObjectType::Item, false),
     ] {
         let (mut w, o) = world_with(kind, "o", Vec3::ZERO);
-        w.get_mut(o).unwrap().commands.push_back(command(false));
+        w.orders_mut(o).unwrap().commands.push_back(command(false));
         let mut watch = Watch::default();
         bind_effects(&mut w, &mut watch, o);
         let module = w.module();
@@ -120,11 +120,11 @@ fn a_bind_clears_every_command_but_the_static_ones() {
     ];
     for (case, kind, current_kept, left) in cases {
         let (mut w, o) = world_with(kind, "o", Vec3::ZERO);
-        let held = w.get_mut(o).unwrap();
+        let held = w.orders_mut(o).unwrap();
         held.current = Some(command(true));
         held.commands.extend([command(false), command(true)]);
         bind_effects(&mut w, &mut Watch::default(), o);
-        let o = w.get(o).unwrap();
+        let o = w.orders(o).unwrap();
         assert_eq!(o.current.as_ref().is_some_and(|c| c.is_static), current_kept, "{case}");
         assert_eq!(
             o.commands.iter().map(|c| c.is_static).collect::<Vec<_>>(),
@@ -202,7 +202,7 @@ fn a_creature_is_bound_unless_its_conversation_holds_it_bound() {
         bind_object(&mut w, &mut watch, through.then_some(&mut list), c);
         between(&mut w, &mut list, c);
         let active = w.activity(c).unwrap().active;
-        w.get_mut(c).unwrap().commands.push_back(command(false));
+        w.orders_mut(c).unwrap().commands.push_back(command(false));
         w.bark_clears.clear();
         bind_object(&mut w, &mut watch, through.then_some(&mut list), c);
         assert_eq!(
@@ -210,7 +210,7 @@ fn a_creature_is_bound_unless_its_conversation_holds_it_bound() {
             if binds { 2 } else { 1 },
             "{case}: event 86"
         );
-        assert_eq!(w.get(c).unwrap().commands.is_empty(), binds, "{case}: the clear");
+        assert_eq!(w.orders(c).unwrap().commands.is_empty(), binds, "{case}: the clear");
         assert_eq!(w.bark_clears.is_empty(), !(binds && through), "{case}: the barks");
         assert_eq!(w.activity(c).unwrap().active, binds || active, "{case}: made active");
         if through {

@@ -1130,7 +1130,7 @@ mod tests {
         assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(1)]);
         call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(c), I(0)]);
         assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(0)]);
-        w.get_mut(c).unwrap().current = Some(crate::game::commands::CommandData {
+        w.orders_mut(c).unwrap().current = Some(crate::game::commands::CommandData {
             kind: crate::game::commands::DEATHBLOW,
             ..Default::default()
         });

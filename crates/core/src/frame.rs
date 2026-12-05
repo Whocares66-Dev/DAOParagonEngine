@@ -1057,7 +1057,7 @@ mod tests {
         let area = w.place(w.hero()).unwrap().area;
         let p = w.add(ObjectType::Placeable, "lever", "", area, Vec3::ZERO);
         w.activity_mut(p).unwrap().active = true;
-        w.get_mut(p)
+        w.orders_mut(p)
             .unwrap()
             .commands
             .push_back(crate::game::commands::CommandData {
@@ -1071,7 +1071,7 @@ mod tests {
         update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
         assert_eq!(w.slice.list(0), &[p], "the placeable is level 0's");
         assert!(
-            w.get(p).unwrap().current.is_none(),
+            w.orders(p).unwrap().current.is_none(),
             "its finished command ended at its turn"
         );
     }
@@ -1240,7 +1240,7 @@ mod tests {
             f.game.printed()
         );
         assert!(w.effects(p).unwrap().is_empty(), "the effect ended");
-        assert!(w.get(p).unwrap().current.is_none(), "then the command did");
+        assert!(w.orders(p).unwrap().current.is_none(), "then the command did");
     }
 
     /// The tail of `CCPlaceable::Update` (0x0074DA7D-0x0074DA9B) runs nothing: the item location at +0x678 is the
@@ -1347,7 +1347,10 @@ mod tests {
         let levelled = finished_item(&mut w, Some(1));
         let plain = finished_item(&mut w, None);
         frame(&mut w, 16.0);
-        assert!(w.get(levelled).unwrap().current.is_none(), "its finished command ended");
+        assert!(
+            w.orders(levelled).unwrap().current.is_none(),
+            "its finished command ended"
+        );
         assert!(w.finished(plain), "not updated: still current, still finished");
     }
 
@@ -1430,7 +1433,7 @@ mod tests {
             f.game.printed()
         );
         assert!(w.effects(i).unwrap().is_empty(), "the effect ended");
-        assert!(w.get(i).unwrap().current.is_none(), "then the command did");
+        assert!(w.orders(i).unwrap().current.is_none(), "then the command did");
     }
 
     /// A trigger with a command a past step finished, its active byte as given.
@@ -1461,7 +1464,7 @@ mod tests {
         let mut f = crate::scripting::delivery::functions(&mut w);
         update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
         assert!(w.slice.list(0).contains(&t), "the trigger is level 0's");
-        assert!(w.get(t).unwrap().current.is_none(), "its finished command ended");
+        assert!(w.orders(t).unwrap().current.is_none(), "its finished command ended");
     }
 
     /// An inactive trigger's finished command stays current: `World_Update` (0x0064B010) passes it by and `StepCommands`
@@ -1614,7 +1617,10 @@ mod tests {
         w.step += 1;
         let mut f = crate::scripting::delivery::functions(&mut w);
         update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
-        assert!(w.get(lasting).unwrap().current.is_none(), "its finished command ended");
+        assert!(
+            w.orders(lasting).unwrap().current.is_none(),
+            "its finished command ended"
+        );
         assert!(w.finished(spent), "destroying itself, its step not run");
         assert!(w.activity(spent).unwrap().destroy_pending);
     }

@@ -346,7 +346,7 @@ pub fn asks(c: &CommandData) -> (i32, i32, i32, bool) {
 /// own. Asked of the one actor whose step it is, for its interact command under way or waiting; none for another command, a
 /// partner that is no creature, or the actor itself.
 pub fn partner_rows(world: &World, actor: u32, data: &dyn Data) -> Option<(u32, Vec<i32>)> {
-    let o = world.get(actor)?;
+    let o = world.orders(actor)?;
     let command = o.current.as_ref().or(o.commands.front())?;
     if command.kind != crate::game::commands::INTERACT {
         return None;

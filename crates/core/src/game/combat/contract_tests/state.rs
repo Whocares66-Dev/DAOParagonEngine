@@ -99,7 +99,7 @@ fn changed(before: Before, from: i32, to: i32) -> (World, u32) {
         .combat
         .set_attack_target(Some(7));
     if before.busy {
-        x.current = Some(command(WAIT));
+        w.orders_mut(c).unwrap().current = Some(command(WAIT));
     }
     w.add_command(c, command(WAIT));
     let hero = w.hero();
@@ -255,7 +255,7 @@ fn each_change_runs_the_enter_or_the_leave_in_the_order_set() {
     // A humanoid, sheathed, with a command under way: the enter asks the combat trees, each leave the explore trees.
     let x = w.get_mut(c).unwrap();
     x.appearance = HUMANOID_LOOK;
-    x.current = Some(command(WAIT));
+    w.orders_mut(c).unwrap().current = Some(command(WAIT));
     for value in [1, 0, 0, OTHER] {
         set_combat_state(&mut w, c, c, value);
     }
@@ -284,7 +284,7 @@ fn the_enter_plays_in_front_and_the_draw_waits_its_turn() {
             call(&mut w, c, ADD_COMMAND, &[O(c), wait, I(0), I(0)]);
         }
         set_combat_state(&mut w, c, c, 1);
-        let o = w.get(c).unwrap();
+        let o = w.orders(c).unwrap();
         let queue: Vec<i32> = o.commands.iter().map(|q| q.kind).collect();
         assert_eq!(queue, kinds, "{case}");
         assert!(o.current.is_none(), "{case}: nothing begun inside the call");
@@ -318,15 +318,15 @@ fn a_humanoid_busy_or_armed_queues_no_draw() {
         "the creature's step starts the wait"
     );
     set_combat_state(&mut w, c, c, 1);
-    assert!(w.get(c).unwrap().commands.is_empty(), "busy");
-    assert_eq!(w.get(c).unwrap().current.as_ref().map(|q| q.kind), Some(WAIT));
+    assert!(w.orders(c).unwrap().commands.is_empty(), "busy");
+    assert_eq!(w.orders(c).unwrap().current.as_ref().map(|q| q.kind), Some(WAIT));
     let d = in_area(&mut w, Vec3::ZERO);
     w.get_mut(d).unwrap().appearance = HUMANOID_LOOK;
     crate::test_support::creature_data_mut(w.get_mut(d).unwrap())
         .combat
         .set_weapons_drawn(true, DrawnHand::Both);
     set_combat_state(&mut w, d, d, 1);
-    assert!(w.get(d).unwrap().commands.is_empty(), "armed");
+    assert!(w.orders(d).unwrap().commands.is_empty(), "armed");
 }
 
 /// After a change of combat state, the creature's commands shall immediately keep through the script's hard clear none
@@ -340,10 +340,10 @@ fn a_hard_clear_after_the_change_frees_the_draw_or_the_sheathe() {
         let (mut w, c) = changed(before, from, to);
         assert!(!queued_but_wait(&w, c).is_empty(), "{case}: queued");
         call(&mut w, c, CLEAR_ALL_COMMANDS, &[O(c), I(1)]);
-        assert!(w.get(c).unwrap().commands.is_empty(), "{case}");
+        assert!(w.orders(c).unwrap().commands.is_empty(), "{case}");
         let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
         call(&mut w, c, ADD_COMMAND, &[O(c), wait, I(0), I(0)]);
-        let kinds: Vec<i32> = w.get(c).unwrap().commands.iter().map(|q| q.kind).collect();
+        let kinds: Vec<i32> = w.orders(c).unwrap().commands.iter().map(|q| q.kind).collect();
         assert_eq!(kinds, [WAIT], "{case}");
     }
 }

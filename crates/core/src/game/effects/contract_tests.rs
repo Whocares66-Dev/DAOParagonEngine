@@ -591,12 +591,12 @@ fn upkeep_of(w: &World, o: u32) -> f32 {
 
 /// The object's command under way.
 fn current_of(w: &World, o: u32) -> &Option<crate::game::commands::CommandData> {
-    &object_of(w, o).current
+    &w.orders(o).unwrap().current
 }
 
 /// The object's queued commands, in order.
 fn commands_of(w: &World, o: u32) -> &std::collections::VecDeque<crate::game::commands::CommandData> {
-    &object_of(w, o).commands
+    &w.orders(o).unwrap().commands
 }
 
 /// The object's records, each by its name.
@@ -648,7 +648,7 @@ fn marks(w: &World, item: u32) -> Vec<i32> {
 /// Whether the holder has the command that plays its top effect's animation, current or queued (the holder's slot 7,
 /// `QueueExecuteEffect` 0x00695F20).
 fn animation_queued(w: &World, o: u32) -> bool {
-    let o = w.get(o).unwrap();
+    let o = w.orders(o).unwrap();
     o.current
         .iter()
         .chain(o.commands.iter())

@@ -76,7 +76,7 @@ impl World {
         }
         self.interface.camera_followed.push(attacker);
         if let Some(c) = self
-            .get_mut(attacker)
+            .orders_mut(attacker)
             .and_then(|o| o.current.as_mut())
             .filter(|c| c.kind == DEATHBLOW)
         {
@@ -220,7 +220,7 @@ pub fn deathblow_start(
                 .apply_animation_tree(attacker, crate::animation::trees::APPLY_FIRST, &tree, true);
             if let Some(c) = game
                 .world
-                .get_mut(attacker)
+                .orders_mut(attacker)
                 .and_then(|o| o.current.as_mut())
                 .filter(|c| c.kind == DEATHBLOW)
             {

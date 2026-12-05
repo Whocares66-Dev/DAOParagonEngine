@@ -585,7 +585,7 @@ pub fn evade_allowed(current: Option<i32>, attacker_queue: usize, swinging_at_at
 /// at +0x2D4): the commands waiting. `StartNextCommand` (0x0073C7D0) pops the head into the command under way, so that one is
 /// not in the count, and an attacker mid-attack with nothing queued after it counts 0.
 pub fn waiting_commands(world: &World, object: u32) -> usize {
-    world.get(object).map_or(0, |o| o.commands.len())
+    world.orders(object).map_or(0, |o| o.commands.len())
 }
 
 /// The target must face the attacker within 30 degrees (0x006AAE20): the way from the target to the attacker, normalised in
@@ -656,12 +656,13 @@ pub fn play_miss_evade_reaction(
         .get(target)
         .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)?;
     let target_place = f.game.world.place(target)?;
+    let orders = f.game.world.orders(target)?;
     let (at, orientation, current) = (
         target_place.position,
         target_place.orientation,
-        o.current.as_ref().map(|c| c.kind),
+        orders.current.as_ref().map(|c| c.kind),
     );
-    let swinging = o.sub_actions.swinging().is_some_and(|(at, swing)| {
+    let swinging = orders.sub_actions.swinging().is_some_and(|(at, swing)| {
         at == attacker
             && !ranged // CALL 0x006A2AD0 at 0x006AAF07
             && swing.hands.iter().all(|h| EVADE_FREE_RESULTS.contains(&h.result))
@@ -1547,7 +1548,7 @@ mod tests {
     /// as given.
     fn blow_at(w: &mut World, target: u32, at: u32, is_swing: bool, swing: Option<crate::game::swing::SwingState>) {
         use crate::game::swing::carry_out::{Strike, StrikeKind};
-        let o = w.get_mut(target).unwrap();
+        let o = w.orders_mut(target).unwrap();
         o.current = Some(CommandData {
             kind: ATTACK,
             ..CommandData::default()
@@ -1578,7 +1579,7 @@ mod tests {
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&EVADE_TABLES);
         assert_eq!(play_miss_evade_reaction(&mut f, attacker, target, false, || ODD), None);
-        assert!(w.get(target).unwrap().commands.is_empty());
+        assert!(w.orders(target).unwrap().commands.is_empty());
         assert_eq!(evades(&mut w, attacker, target, || ODD), Some(EVADE_V1));
     }
 
@@ -1631,7 +1632,7 @@ mod tests {
 
         let (mut w, attacker, target) = evade_pair();
         swinging_at(&mut w, target, attacker, true, [0, 0]);
-        w.get_mut(target).unwrap().current = Some(CommandData {
+        w.orders_mut(target).unwrap().current = Some(CommandData {
             kind: MOVE_TO_LOCATION,
             ..CommandData::default()
         });
@@ -1688,7 +1689,7 @@ mod tests {
         let (mut w, attacker, target) = evade_pair();
         w.place_mut(attacker).unwrap().position = Vec3::new(0.0, 20.0, 0.0);
         assert_eq!(evades(&mut w, attacker, target, || ODD), None);
-        assert!(w.get(target).unwrap().commands.is_empty());
+        assert!(w.orders(target).unwrap().commands.is_empty());
     }
 
     /// 0x006AAFA9: the target must face the attacker within 30 degrees on the ground; one on its own spot is at (1, 0, 0).
@@ -1747,7 +1748,7 @@ mod tests {
         }
         // An idle target: its commands wait, none under way.
         assert_eq!(evades(&mut w, attacker, target, || ODD), Some(EVADE_V1));
-        let o = w.get(target).unwrap();
+        let o = w.orders(target).unwrap();
         let queued: Vec<(i32, bool, i32)> = o.commands.iter().map(|c| (c.kind, c.is_static, c.ints[0])).collect();
         assert_eq!(queued, [(crate::game::commands::PLAY_ANIMATION, false, EVADE_V1)]);
     }
@@ -1758,7 +1759,7 @@ mod tests {
     fn play_miss_evade_reaction_queues_the_row_alone() {
         let (mut w, attacker, target) = evade_pair();
         assert_eq!(evades(&mut w, attacker, target, || 4), Some(EVADE_V2));
-        let command = w.get(target).unwrap().commands.iter().next().unwrap().clone();
+        let command = w.orders(target).unwrap().commands.iter().next().unwrap().clone();
         // [animation, nLoops, play next, blend in, next, lead], then the tree kind.
         assert_eq!(command.ints[..7], [EVADE_V2, 0, 0, 1, 0, 0, 1]);
         assert!(command.strings.is_empty());
@@ -1789,7 +1790,7 @@ mod tests {
     fn play_miss_evade_reaction_fades_the_evade_in_at_3() {
         let (mut w, attacker, target) = evade_pair();
         assert_eq!(evades(&mut w, attacker, target, || ODD), Some(EVADE_V1));
-        let command = w.get(target).unwrap().commands.iter().next().unwrap().clone();
+        let command = w.orders(target).unwrap().commands.iter().next().unwrap().clone();
         let first_blend =
             |c: &CommandData| match evade_step(&mut crate::game::commands::animation::PlayingAnimation::new(c), 0.5) {
                 crate::game::commands::animation::AnimationStep::Run { blend, .. } => blend,
@@ -1827,7 +1828,7 @@ mod tests {
             ODD
         };
         assert_eq!(evades(&mut w, attacker, place, draw), None);
-        assert!(w.get(place).unwrap().commands.is_empty());
+        assert!(w.orders(place).unwrap().commands.is_empty());
         assert_eq!(evades(&mut w, attacker, 0x7F00_0001, draw), None);
         assert_eq!(draws.get(), 0);
     }

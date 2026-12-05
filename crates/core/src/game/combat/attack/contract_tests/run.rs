@@ -253,12 +253,12 @@ fn a_shots_run_fails_in_its_order_before_the_scripts() {
     assert!(pending_ran(&w, a));
     // The command result decides, not the hands: none set and the result 1 goes on, the result 0 fails -1 (0x007A65FC).
     let (mut w, mut scripts, a, t) = scripted(0, 0);
-    w.get_mut(a).unwrap().command_result = 1;
+    w.orders_mut(a).unwrap().command_result = 1;
     assert!(
         shot(&mut w, &mut scripts, a, t).is_ok(),
         "no hand set, the command result 1"
     );
-    w.get_mut(a).unwrap().command_result = 0;
+    w.orders_mut(a).unwrap().command_result = 0;
     assert_eq!(shot(&mut w, &mut scripts, a, t).map(|_| ()), Err(FAILED));
 }
 

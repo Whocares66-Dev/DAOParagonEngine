@@ -172,8 +172,8 @@ fn a_forced_result_runs_no_command_pending() {
     const CASES: [(&str, bool, i32); 2] = [("a swing", false, 0), ("a shot", true, RESULT_MISS)];
     for (case, ranged, main) in CASES {
         let (mut w, mut scripts, a, t) = scripted(1, 0);
-        w.get_mut(a).unwrap().current.as_mut().unwrap().ints = vec![RESULT_MISS];
-        w.get_mut(a).unwrap().command_result = 0;
+        w.orders_mut(a).unwrap().current.as_mut().unwrap().ints = vec![RESULT_MISS];
+        w.orders_mut(a).unwrap().command_result = 0;
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.scripts = Some(&mut scripts);
         let swing = attack_pending(&mut f.game, a, t, ranged).unwrap();
@@ -247,14 +247,14 @@ fn an_attacks_turn_goes_on_only_with_the_command_result_1() {
     ];
     for (case, set, before, goes_on) in CASES {
         let (mut w, mut scripts, owner, target) = turn_scene(TWO_AHEAD, set.map_or_else(Vec::new, result_is));
-        w.get_mut(owner).unwrap().command_result = before;
+        w.orders_mut(owner).unwrap().command_result = before;
         let got = turn(&mut w, &mut scripts, owner, target);
         assert!(pending_ran(&w, owner), "{case}");
         assert_eq!(got.is_ok(), goes_on, "{case}");
         if !goes_on {
             assert_eq!(got.unwrap_err(), FAILED, "{case}");
         } else {
-            assert_eq!(w.get(owner).unwrap().command_result, 1, "{case}: not reset");
+            assert_eq!(w.orders(owner).unwrap().command_result, 1, "{case}: not reset");
         }
     }
 }

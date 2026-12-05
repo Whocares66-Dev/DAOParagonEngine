@@ -214,7 +214,7 @@ fn the_idle_recheck_queues_a_sheathing_where_the_template_differs() {
         arm(&mut w, c, row.record, row.hands.0, row.hands.1, row.template);
         queue_command(&mut w, c, crate::game::commands::WAIT);
         let answer = recheck_weapons_drawn(&mut w, c, row.force);
-        let o = w.get(c).unwrap();
+        let o = w.orders(c).unwrap();
         let behind: Vec<(i32, Vec<i32>, bool)> = o
             .commands
             .iter()
@@ -277,7 +277,11 @@ fn the_model_load_draws_a_drawn_templates_weapons() {
             "{}",
             row.case
         );
-        assert!(w.get(c).unwrap().commands.is_empty(), "{}: no command queued", row.case);
+        assert!(
+            w.orders(c).unwrap().commands.is_empty(),
+            "{}: no command queued",
+            row.case
+        );
     }
 }
 
@@ -313,6 +317,6 @@ fn the_forced_instant_recheck_draws_a_drawn_template_again() {
             "{}",
             row.case
         );
-        assert!(w.get(c).unwrap().commands.is_empty(), "{}", row.case);
+        assert!(w.orders(c).unwrap().commands.is_empty(), "{}", row.case);
     }
 }

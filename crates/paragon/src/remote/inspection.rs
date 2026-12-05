@@ -55,8 +55,8 @@ pub(super) fn creatures(In(params): In<Option<Value>>, world: &mut World) -> Brp
             "facing": script_facing(place.facing()),
             "active": script.activity(id).is_some_and(|a| a.active),
             "script": o.script,
-            "command": o.current.as_ref().map(|c| json!({ "kind": c.kind, "ints": c.ints, "floats": c.floats, "objects": c.objects })),
-            "queued": o.commands.len(),
+            "command": script.orders(id).and_then(|q| q.current.as_ref()).map(|c| json!({ "kind": c.kind, "ints": c.ints, "floats": c.floats, "objects": c.objects })),
+            "queued": script.orders(id).map_or(0, |q| q.commands.len()),
             "ambient": o.locals.ints.get("AMBIENT_SYSTEM_STATE"),
             "room": room,
             "seen": seen,
@@ -204,7 +204,7 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
         "threat": creature.map(|c| c.combat.threat().entries().iter().map(|e| json!([e.enemy(), e.hatred()])).collect::<Vec<_>>()),
         "modal": creature.map(|c| &c.modal),
         // The command queue (kind, id) behind the current one, and whether the current one is finished.
-        "queue": o.commands.iter().map(|c| json!([c.kind, c.id])).collect::<Vec<_>>(),
+        "queue": script.orders(id).map(|q| q.commands.iter().map(|c| json!([c.kind, c.id])).collect::<Vec<_>>()),
         "finished": script.finished(id),
         "effects": listed.with_invalid().len(),
         // Each effect's type and source ability, for looking at what the AI's conditions see.
@@ -382,7 +382,7 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
                 "group": o.allegiance.group,
                 "combatState": c.combat.state().script_value(),
                 "attackTarget": c.combat.attack_target().map_or(Value::Null, key_of),
-                "command": o.current.as_ref().map(|c| c.kind),
+                "command": script.orders(o.id).and_then(|q| q.current.as_ref()).map(|c| c.kind),
                 "effects": effects,
             }),
         );

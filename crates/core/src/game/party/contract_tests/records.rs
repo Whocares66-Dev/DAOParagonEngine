@@ -203,7 +203,9 @@ fn queue_use(w: &mut World, who: u32, ability: i32) {
 /// The uses of `ability` queued on `who`.
 fn uses_queued(w: &World, who: u32, ability: i32) -> usize {
     let c = w.get(who).unwrap();
-    c.commands
+    w.orders(who)
+        .unwrap()
+        .commands
         .iter()
         .filter(|c| c.kind == crate::game::commands::USE_ABILITY && c.ints.first() == Some(&ability))
         .count()

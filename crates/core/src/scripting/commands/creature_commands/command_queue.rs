@@ -87,7 +87,11 @@ impl Functions<'_> {
     pub(crate) fn get_command_queue_size(&mut self, m: &mut Machine) -> Result<(), String> {
         let object = m.pop_object()?;
         m.push(Value::Int(
-            self.game.world.object(object).map_or(0, |o| o.commands.len() as i32),
+            self.game
+                .world
+                .object(object)
+                .and(self.game.world.orders(object))
+                .map_or(0, |o| o.commands.len() as i32),
         ));
         Ok(())
     }
@@ -111,7 +115,12 @@ impl Functions<'_> {
             // The object is `GetObjectById`'s (0x005D5BE0 at 0x0065BF1D, `World::object`): an id not found, or the
             // module's, an area's or the party's, pushes the null command (ESI cleared at 0x0065BEFD).
             // Left: the -0x27E of a push out of memory (0x0065BF46): `Machine::push` cannot fail.
-            None => self.game.world.object(object).and_then(|o| o.current.clone()),
+            None => self
+                .game
+                .world
+                .object(object)
+                .and(self.game.world.orders(object))
+                .and_then(|o| o.current.clone()),
             // `CCObject::GetCommandByIndex` (0x0073C6D0, at 0x0065C009): the queue (+0x2CC) walked from its front,
             // the index compared as its low 16 bits (`MOVZX` at 0x0073C6FB, `queue_index`), null past the end. The
             // object is `GetObjectById`'s (0x005D5BE0 at 0x0065BFD6, `World::object`): an id not found, or the
@@ -122,6 +131,7 @@ impl Functions<'_> {
                 .game
                 .world
                 .object(object)
+                .and(self.game.world.orders(object))
                 .and_then(|o| o.commands.get(queue_index(i)).cloned()),
         };
         let v = script_commands::command_value(self.game.world, c.unwrap_or_default());
@@ -169,7 +179,9 @@ impl Functions<'_> {
     pub(crate) fn set_command_result(&mut self, m: &mut Machine) -> Result<(), String> {
         let object = m.pop_object()?;
         let result = m.pop_int()?;
-        if let Some(o) = self.game.world.object_mut(object) {
+        if self.game.world.object(object).is_some()
+            && let Some(o) = self.game.world.orders_mut(object)
+        {
             o.command_result = result;
         }
         Ok(())
@@ -229,6 +241,7 @@ impl Functions<'_> {
             .game
             .world
             .object(object)
+            .and(self.game.world.orders(object))
             .and_then(|o| o.previous.clone())
             .unwrap_or_default();
         let v = script_commands::command_value(self.game.world, c);
@@ -247,7 +260,8 @@ impl Functions<'_> {
         // Nothing is pushed (0x0065C0A7 returns 0).
         let object = m.pop_object()?;
         let index = queue_index(m.pop_int()?);
-        if let Some(o) = self.game.world.object_mut(object)
+        if self.game.world.object(object).is_some()
+            && let Some(o) = self.game.world.orders_mut(object)
             && index < o.commands.len()
         {
             o.commands.remove(index);

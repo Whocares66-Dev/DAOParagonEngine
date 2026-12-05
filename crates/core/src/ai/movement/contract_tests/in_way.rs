@@ -310,9 +310,9 @@ fn only_an_idle_creature_with_the_party_byte_can_be_pushed() {
             ..CommandData::default()
         };
         if let Some(kind) = case.queued {
-            w.get_mut(b).unwrap().commands.push_back(command(kind));
+            w.orders_mut(b).unwrap().commands.push_back(command(kind));
         }
-        w.get_mut(b).unwrap().current = case.current.map(command);
+        w.orders_mut(b).unwrap().current = case.current.map(command);
         let fighting = case.hero_fighting;
         let got = on_game(&mut w, None, |f| pushable(f.game.world, b, &|_, _| fighting));
         assert_eq!(got, case.pushable, "{}", case.name);
@@ -367,7 +367,15 @@ fn a_push_asks_a_spot_both_personal_spaces_off_the_walkers_line() {
         )),
         Verdict::Clear
     );
-    let spot = w.get(one).unwrap().commands.front().unwrap().location.unwrap().position;
+    let spot = w
+        .orders(one)
+        .unwrap()
+        .commands
+        .front()
+        .unwrap()
+        .location
+        .unwrap()
+        .position;
     let want = Vec3::new(0.0, 0.5, 0.0) + (Vec3::X + Vec3::new(0.1, 0.5, 0.0).normalized()).normalized() * 0.7;
     assert!((spot - want).length() < 1e-5, "{spot:?} {want:?}");
 }
@@ -429,7 +437,7 @@ fn a_push_looks_within_five_of_the_pushed_ones_spaces_and_without_a_spot_blocks(
 fn a_creature_that_cannot_be_pushed_is_asked_nothing() {
     let mut w = World::default();
     let (hero, one) = hero_and_member(&mut w, Vec3::new(0.0, 0.5, 0.0));
-    w.get_mut(one).unwrap().current = Some(CommandData {
+    w.orders_mut(one).unwrap().current = Some(CommandData {
         kind: MOVE_TO_LOCATION,
         ..CommandData::default()
     });
@@ -470,7 +478,7 @@ fn a_pushed_creature_is_queued_a_running_move_to_the_spot_found() {
         )),
         Verdict::Clear
     );
-    let o = w.get(one).unwrap();
+    let o = w.orders(one).unwrap();
     assert_eq!(o.commands.len(), 1);
     let moved = o.commands.front().cloned().unwrap();
     assert_eq!(moved.kind, MOVE_TO_LOCATION);

@@ -60,7 +60,7 @@ use crate::world::World;
 use crate::world::game::Data;
 use crate::world::objects::placeables;
 use crate::world::placement;
-use crate::world::state::object::{Object, ObjectType};
+use crate::world::state::object::ObjectType;
 
 /// The walking formation (0x00C0D240): each slot's offset from the leader, metres, x to its right
 /// and y ahead.
@@ -494,7 +494,7 @@ pub fn arrival_reach(
     }
 }
 
-impl Object {
+impl crate::game::commands::queue::Orders {
     /// What a follower is doing as `PartyFollow::ShouldMove` (0x00760980) reads it: its command under way
     /// (`GetCurrentCommandType` 0x0073C600) or, with none, its queue's first (the list at +0x2CC, read by the caller
     /// itself where the type came back 0); none for idle.
@@ -560,13 +560,18 @@ pub fn should_move(world: &World, tables: &dyn Data, follower: u32, leader: u32,
         && oc.combat.state().is_out()
         && oc.combat.attack_target().is_none()
     {
-        match o.doing() {
+        match world
+            .orders(follower)
+            .and_then(crate::game::commands::queue::Orders::doing)
+        {
             None => return true,
             // A move's player flag (6) is read from the current command while it has sub-actions left, else from the
             // queue's first (0x00760BC1-0x00760BF8): a finished player's move with nothing queued holds the follower
             // no longer.
             Some(c) if c.kind == MOVE_TO_LOCATION => {
-                let read = world.under_way(follower).or(o.commands.front());
+                let read = world
+                    .under_way(follower)
+                    .or(world.orders(follower).and_then(|q| q.commands.front()));
                 if read.is_none_or(|c| !c.flag(FLAG_PLAYER)) {
                     return true;
                 }
@@ -632,7 +637,7 @@ pub fn issue_move(game: &mut Game<'_>, o: u32, spot: Location, run: bool, player
     let spot = spot.unoriented();
     // The move's float 0: the click's own distance (0, `MoveGroupTo`'s FLDZ at 0x00638A73 and 0x00638CBD), the follow's 1e-6.
     let distance = if player { 0.0 } else { FOLLOW_MOVE_DISTANCE };
-    let Some(obj) = game.world.get_mut(o) else { return };
+    let Some(obj) = game.world.orders_mut(o) else { return };
     // A move under way retargeted in place (0x006ADF70; the follow's own at 0x00761042): the click's also sets the
     // command's player flag to 1 (its +0x10), the follow's writes flag 6 = 0.
     if let Some(c) = obj.current.as_mut().filter(|c| c.kind == MOVE_TO_LOCATION) {
@@ -882,7 +887,7 @@ pub fn follow_update(game: &mut Game<'_>, ground: Option<Ground>) {
             let finished_move = game.world.finished(follower)
                 && game
                     .world
-                    .get(follower)
+                    .orders(follower)
                     .and_then(|o| o.current.as_ref())
                     .is_some_and(|c| c.kind == MOVE_TO_LOCATION);
             if finished_move {

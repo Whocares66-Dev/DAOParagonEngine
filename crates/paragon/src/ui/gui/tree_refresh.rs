@@ -428,10 +428,12 @@ pub(super) fn refresh_tree(
         // script world's, seeded from the player's profile at the world's start (scripting.rs `seed_achievements`).
         let can_level_up = paragon_core::world::properties::can_level_up(w, &data, id);
         let layout = paragon_core::game::items::can_use::equipment_layout(&data, &o.tag); // 0x006A3EB0, called at 0x006AC064
-        let commands =
-            paragon_core::gui::views::refresh_command_display_strings(o.current.as_ref(), &o.commands, &mut |c| {
-                shown(c, &mut item_names)
-            }); // CALL 0x0062FF67
+        let orders = w.orders(id)?;
+        let commands = paragon_core::gui::views::refresh_command_display_strings(
+            orders.current.as_ref(),
+            &orders.commands,
+            &mut |c| shown(c, &mut item_names),
+        ); // CALL 0x0062FF67
         Some(Member {
             bases,
             quickbar_locked_out: paragon_core::game::items::can_use::quickbar_locked_out(w, id),

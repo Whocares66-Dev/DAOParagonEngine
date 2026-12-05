@@ -418,7 +418,7 @@ fn a_creature_removed_from_its_area_has_its_commands_cleared_hard() {
             in_area,
             "{case}: the answer"
         );
-        assert_eq!(p.w.get(c).unwrap().current.is_none(), in_area, "{case}");
+        assert_eq!(p.w.orders(c).unwrap().current.is_none(), in_area, "{case}");
         p.w.advance_step();
         let completes: Vec<i32> = std::iter::from_fn(|| p.w.next_given())
             .filter(|q| q.event.kind == COMMAND_COMPLETE)
@@ -435,7 +435,7 @@ fn a_creature_removed_from_its_area_has_its_commands_cleared_hard() {
     class_set_location(&mut w, c, OBJECT_INVALID, Vec3::ZERO, SET_LOCATION_MODE_MOVE);
     let o = w.get(c).unwrap();
     let place = w.place(c).unwrap();
-    assert!(o.current.is_none() && place.area == OBJECT_INVALID && w.has_queued(EXIT));
+    assert!(w.orders(c).unwrap().current.is_none() && place.area == OBJECT_INVALID && w.has_queued(EXIT));
 }
 
 /// When a creature is removed from its area, it shall immediately be listed in no region, EXIT queued to each it was

@@ -25,7 +25,7 @@ pub(super) fn wait<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, en
     let last = cx
         .game
         .world
-        .get(cx.object)
+        .orders(cx.object)
         .is_some_and(|o| o.sub_actions.entries().is_empty());
     if last {
         let (object, now) = (cx.object, cx.now);

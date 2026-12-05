@@ -26,7 +26,7 @@ use crate::world::placement;
 /// the command (`crate::game::carry_out::no_target_status`).
 pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Answer {
     let (object, now) = (cx.object, cx.now);
-    let Some(command) = cx.game.world.get(object).and_then(|o| o.current.clone()) else {
+    let Some(command) = cx.game.world.orders(object).and_then(|o| o.current.clone()) else {
         return Answer::GoingOn;
     };
     let target = match command.kind {

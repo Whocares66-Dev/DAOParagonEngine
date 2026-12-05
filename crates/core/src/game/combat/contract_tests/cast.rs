@@ -180,7 +180,7 @@ fn set_ability_result_fills_the_cast_record_from_the_use_under_way() {
             projectile_target: 7,
             ..record
         };
-        o.current = Some(use_of(ARCANE_BOLT, target, use_item, point));
+        w.orders_mut(caster).unwrap().current = Some(use_of(ARCANE_BOLT, target, use_item, point));
         let stack = crate::test_support::call_counted(&mut w, hero, SET_ABILITY_RESULT, &cells, args);
         assert_eq!(stack, left, "{case}: nothing pushed");
         assert_eq!(
@@ -200,9 +200,9 @@ fn set_ability_result_writes_nothing_without_a_creatures_use_under_way() {
     let hero = w.hero();
     let area = w.place(caster).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    w.get_mut(p).unwrap().current = Some(use_of(ARCANE_BOLT, p, None, Vec3::new(1.0, 1.0, 1.0)));
+    w.orders_mut(p).unwrap().current = Some(use_of(ARCANE_BOLT, p, None, Vec3::new(1.0, 1.0, 1.0)));
     let queued = in_area(&mut w, Vec3::ZERO);
-    w.get_mut(queued)
+    w.orders_mut(queued)
         .unwrap()
         .commands
         .push_back(use_of(ARCANE_BOLT, queued, None, Vec3::new(1.0, 1.0, 1.0)));
@@ -524,7 +524,7 @@ fn a_cast_clips_impact_is_the_records_from_set_ability_result() {
     let (mut w, caster, target) = using();
     reset_cast_record(&mut w, caster);
     {
-        let c = w.get_mut(caster).unwrap().current.as_mut().unwrap();
+        let c = w.orders_mut(caster).unwrap().current.as_mut().unwrap();
         c.location.as_mut().unwrap().position = Vec3::new(1.0, 2.0, 3.0);
     }
     call(&mut w, caster, SET_ABILITY_RESULT, &[O(caster), I(3), I(0)]);

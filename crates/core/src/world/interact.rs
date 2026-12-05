@@ -1510,7 +1510,7 @@ mod tests {
         let mut f = crate::scripting::delivery::functions(&mut world);
         f.game.tables = Some(&crate::game::commands::queue::CommandsGda);
         use_order(&mut f, door, user, 3);
-        let commands = &world.get(user).unwrap().commands;
+        let commands = &world.orders(user).unwrap().commands;
         assert_eq!(commands.len(), 1);
         let command = commands.back().unwrap();
         assert_eq!(command.kind, crate::game::commands::USE_OBJECT);
@@ -1533,8 +1533,8 @@ mod tests {
             3,
         );
         use_order(&mut crate::scripting::delivery::functions(&mut world), door, door, 3);
-        assert!(world.get(user).unwrap().commands.is_empty());
-        assert!(world.get(door).unwrap().commands.is_empty());
+        assert!(world.orders(user).unwrap().commands.is_empty());
+        assert!(world.orders(door).unwrap().commands.is_empty());
     }
 
     /// `Orders::UseObject` 0x007F6550 (0x007F6578 `CMP EBP,-0x1`): only -1 is no object, which OBJECT_INVALID is; any other id is
@@ -1546,11 +1546,11 @@ mod tests {
         let mut f = crate::scripting::delivery::functions(&mut world);
         f.game.tables = Some(&crate::game::commands::queue::CommandsGda);
         use_order(&mut f, crate::scripting::value::OBJECT_INVALID, user, 0);
-        assert!(f.game.world.get(user).unwrap().commands.is_empty());
+        assert!(f.game.world.orders(user).unwrap().commands.is_empty());
         /// Fixture: an object id other than -1 (any is ordered, a high one as much as another).
         const ANY_OTHER: u32 = 0x7F00_0000;
         use_order(&mut f, ANY_OTHER, user, 0);
-        let commands = &world.get(user).unwrap().commands;
+        let commands = &world.orders(user).unwrap().commands;
         assert_eq!(commands.back().map(|c| c.objects.clone()), Some(vec![ANY_OTHER]));
     }
 

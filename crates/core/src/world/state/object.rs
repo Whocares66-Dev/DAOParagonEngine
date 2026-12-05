@@ -1,6 +1,5 @@
 //! `CCObject`, the base of every placed object: [`Object`], its kinds, and the methods asked of one object.
 
-use crate::game::commands::CommandData;
 use crate::game::commands::Location;
 use crate::rendering::model_lod_level::LEVEL_1_UNAVAILABLE;
 use crate::rendering::model_lod_level::NO_MODEL_LEVEL;
@@ -10,7 +9,6 @@ use crate::world::World;
 use crate::world::state::effect_pictures::ActivityChange;
 use crate::world::state::record;
 use crate::world::state::script_variables::Locals;
-use std::collections::VecDeque;
 use std::hash::Hash;
 
 pub mod place;
@@ -112,23 +110,12 @@ pub struct Object {
     pub tag: String,
     /// Its template's name (a `.utc`, `.utp`, ... without the extension).
     pub resref: String,
-    /// The steps of `current` still to run ([`crate::game::carry_out::SubActionList`], the exe's `CurrentActionQueue`
-    /// at +0x2DC): a command under way whose list is empty is done and ends with success at the head of the object's
-    /// next step (`StepCommands` 0x0073D320 at 0x0073D360), unless a clear takes it first.
-    pub sub_actions: crate::game::carry_out::SubActionList,
     /// An area's area list, the campaign's group of areas it is built with (`World::by_tag`); empty
     /// for none known and for every other object.
     pub list: String,
     /// The script its events go to (`.ncs` without the extension); empty for none.
     pub script: String,
     pub locals: Locals,
-    /// Its commands waiting, and the one under way.
-    pub commands: VecDeque<CommandData>,
-    pub current: Option<CommandData>,
-    /// The command it last finished (`GetPreviousCommand`).
-    pub previous: Option<CommandData>,
-    /// What `SetCommandResult` last set.
-    pub command_result: i32,
     /// Its row of apr_base (a creature's appearance), 0 for none.
     pub appearance: i32,
     /// Its LOD class (`CCObject` +0x240, which `LodManager::UpdateObjectBand` 0x00618A90 files its distances under): 2 as

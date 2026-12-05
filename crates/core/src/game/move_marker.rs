@@ -23,7 +23,7 @@ pub const MOVEMENT_INDICATOR: i32 = 30000;
 /// type 0x14), the queue walked from its newest back, else the command under way if it is one; true only where that command
 /// is the player's (flag 6, `FLAG_PLAYER`).
 pub fn get_move_to_location_target(world: &World, creature: u32) -> Option<Vec3> {
-    let o = world.get(creature)?;
+    let o = world.orders(creature)?;
     let command = o
         .commands
         .iter()
@@ -108,7 +108,7 @@ mod tests {
             ..CommandData::default()
         };
         c.flags[FLAG_PLAYER] = player;
-        let o = w.get_mut(creature).unwrap();
+        let o = w.orders_mut(creature).unwrap();
         o.commands.clear();
         o.commands.push_back(c);
     }
@@ -155,7 +155,7 @@ mod tests {
         // Dialogue mode's enter lets a member's slot go (`RemoveMembersAreaEntries` 0x006300B0); its next update reserves anew.
         slots.remove_members_area_entries(&w);
         assert_ne!(slots.update(&w, hero).unwrap().serial, moved.serial);
-        w.get_mut(hero).unwrap().commands.clear();
+        w.orders_mut(hero).unwrap().commands.clear();
         assert_eq!(slots.update(&w, hero), None);
     }
 }

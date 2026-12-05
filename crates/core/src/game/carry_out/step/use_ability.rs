@@ -25,7 +25,7 @@ pub(super) fn use_start<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
         casting = Casting::begin(game, caster, object, command);
     });
     let Some(casting) = casting else { return };
-    if let Some(o) = cx.game.world.get_mut(object) {
+    if let Some(o) = cx.game.world.orders_mut(object) {
         for step in UseAbility::started(casting) {
             o.sub_actions.push(step);
         }
@@ -63,7 +63,7 @@ pub(super) fn run<N>(
         let projectile = projectiles::launch_ability_projectile(cx.game.world, cx.game.tables, &launched);
         host.launched(projectile, &launched);
     }
-    if let Some(o) = cx.game.world.get_mut(object) {
+    if let Some(o) = cx.game.world.orders_mut(object) {
         o.sub_actions.hand_on_use(step.casting);
         if step.step == UseStep::Pending && answer == Answer::Done {
             for queued in UseAbility::queued_by_pending(step.casting) {

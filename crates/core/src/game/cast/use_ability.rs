@@ -571,7 +571,7 @@ impl Casting {
     /// [`CastPhase::Done`]); its body handed back now (its melee place is let go at the command's end), with `keep` the cast-end clip still to
     /// hand to the pause ([`UseHost::hand_back`]).
     fn finish(&mut self, world: &mut World, host: &mut dyn UseHost, object: u32, keep: Option<(f32, i32)>) {
-        let current = world.get(object).and_then(|o| o.current.as_ref()).map(|c| c.id);
+        let current = world.orders(object).and_then(|o| o.current.as_ref()).map(|c| c.id);
         if current == Some(self.command) {
             world.complete(object, SUCCESSFUL);
         }

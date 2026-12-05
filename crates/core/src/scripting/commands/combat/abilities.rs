@@ -158,7 +158,7 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         // `GetCreatureById` (0x005D58C0, called at 0x00659CEA): anything not a creature answers 0, unasked.
         let yes = combat::is_creature(self.game.world, o)
-            && self.game.world.get(o).and_then(|c| c.sub_actions.front_type())
+            && self.game.world.orders(o).and_then(|c| c.sub_actions.front_type())
                 == Some(crate::game::commands::SUBACTION_CONJURE);
         m.push(Value::Int(yes.into()));
         Ok(())
@@ -186,16 +186,14 @@ impl Functions<'_> {
         // SetAbilityResult (handler 0x0065E050): the projectile target is popped only for more than
         // 2 arguments (`CMP [EBP+0xc],2` at 0x0065E09D, `JLE` at 0x0065E0A9); a call with fewer leaves it 0 (0x0065E0A1).
         let projectile_target = if args > 2 { m.pop_int()? } else { 0 };
-        if let Some(x) = self.game.world.get_mut(o)
-            && let Some(current) = x.current.as_ref()
-        {
+        if let Some(current) = self.game.world.orders(o).and_then(|q| q.current.clone()) {
             // +0 the command's int 0, +4 its object 0, +0x10 its vector 0, +0x3C its object 1 (the item), +8
             // and +0x40 the arguments; the counter (+0xC) is kept (spells_combat.md, corrected 2026-10-24).
             let ability = current.ints.first().copied().unwrap_or(0);
             let target = current.objects.first().copied().unwrap_or(OBJECT_INVALID);
             let item = current.objects.get(1).copied().unwrap_or(OBJECT_INVALID);
             let point = current.location.map_or(Vec3::ZERO, |l| l.position);
-            let Some(c) = x.creature_data_mut() else {
+            let Some(c) = self.game.world.creature_mut(o) else {
                 return Ok(());
             };
             let record = &mut c.cast;

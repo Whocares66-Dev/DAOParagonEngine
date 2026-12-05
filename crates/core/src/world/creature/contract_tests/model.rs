@@ -45,7 +45,7 @@ fn the_model_load_gives_the_statue_byte_to_set_is_statue() {
         queue_command(&mut w, c, crate::game::commands::SHEATHING);
         model_callback(&mut w, c, MODEL_LOADED);
         let o = w.get(c).unwrap();
-        assert_eq!(o.commands.len(), row.commands_left, "{}", row.case);
+        assert_eq!(w.orders(c).unwrap().commands.len(), row.commands_left, "{}", row.case);
         assert_eq!(
             crate::test_support::creature_data(o).combat.weapons_drawn(),
             row.drawn,

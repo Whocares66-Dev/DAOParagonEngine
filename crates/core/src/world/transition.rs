@@ -407,14 +407,14 @@ pub fn place_party(
             o.position = spot;
             o.set_facing(arrival.facing);
         }
-        if let Some(o) = world.get_mut(member) {
-            o.commands.clear();
-            o.current = None;
-        }
         // A member's move ending clears its deactivation pending and no more (World::command_ended); this drop of its
         // move is silent, so it is cleared here.
         if let Some(a) = world.activity_mut(member) {
             a.deactivating = false;
+        }
+        if let Some(q) = world.orders_mut(member) {
+            q.commands.clear();
+            q.current = None;
         }
         world.put_in_area(member, area);
         // sf-creatures (#18): placed, so that a member already drawn (one the area itself places, entered again: the camp's

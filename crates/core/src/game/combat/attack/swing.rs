@@ -150,7 +150,7 @@ pub fn attack_pending(game: &mut Game<'_>, attacker: u32, target: u32, ranged: b
     let swing = swing_now(game.world).ok_or(FAILED)?;
     if ranged {
         // ShotPending 0x007A65F0 `CMP dword ptr [ESI + 0x3d4], 0x1`, 0x007A65FC `JZ 0x007a6645` (`OR EAX, 0xffffffff`).
-        if game.world.get(attacker).map(|o| o.command_result) != Some(1) {
+        if game.world.orders(attacker).map(|o| o.command_result) != Some(1) {
             return Err(FAILED);
         }
         return Ok(swing);
@@ -198,7 +198,7 @@ pub const NO_SHOOTER: i32 = -3;
 /// creature has under way, 0 for none.
 pub fn forced_result(world: &World, attacker: u32) -> i32 {
     world
-        .get(attacker)
+        .orders(attacker)
         .and_then(|o| o.current.as_ref())
         .filter(|c| c.kind == crate::game::commands::ATTACK)
         .and_then(|c| c.ints.first().copied())

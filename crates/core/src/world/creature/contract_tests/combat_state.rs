@@ -16,7 +16,7 @@ fn entering_combat_runs_inside_the_call() {
     let c = humanoid(&mut w, area);
     call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(1)]);
     assert_eq!(combat_state(&mut w, c), 1);
-    assert_eq!(w.get(c).unwrap().commands.len(), 1, "the enter's draw queued");
+    assert_eq!(w.orders(c).unwrap().commands.len(), 1, "the enter's draw queued");
 }
 
 /// When a script sets a creature's combat state from 1 to another value, the creature shall immediately answer that
@@ -49,7 +49,7 @@ fn the_combat_state_held_changes_nothing() {
     let c = humanoid(&mut w, area);
     call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(1)]);
     call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(1)]);
-    assert_eq!(w.get(c).unwrap().commands.len(), 1, "one enter alone");
+    assert_eq!(w.orders(c).unwrap().commands.len(), 1, "one enter alone");
     assert_eq!(combat_state(&mut w, c), 1);
 }
 

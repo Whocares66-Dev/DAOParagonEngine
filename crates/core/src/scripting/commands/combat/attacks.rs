@@ -25,7 +25,7 @@ impl Functions<'_> {
         let effect1 = script_commands::pop_effect(m)?;
         let result2 = m.pop_int()?;
         let effect2 = script_commands::pop_effect(m)?;
-        let Some(o) = self.game.world.get_mut(attacker) else {
+        let Some(o) = self.game.world.orders(attacker) else {
             return Ok(());
         };
         let Some(target) = o
@@ -37,7 +37,7 @@ impl Functions<'_> {
             return Ok(());
         };
         // `GetCreatureById` (0x005D58C0) at the head: an object that is no creature is left alone (0x0065DF14).
-        let Some(c) = o.creature_data_mut() else {
+        let Some(c) = self.game.world.creature_mut(attacker) else {
             return Ok(());
         };
         for (hand, (result, effect)) in [(result1, effect1), (result2, effect2)].into_iter().enumerate() {

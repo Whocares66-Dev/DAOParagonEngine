@@ -113,7 +113,7 @@ pub(crate) fn pop_command(m: &mut Machine) -> Result<CommandData, String> {
 pub(crate) fn interact_with_object(game: &mut Game<'_>, creature: u32, other: u32, initiator: bool, ints: &[i32]) {
     let mut flags = vec![false; 5];
     (flags[1], flags[2], flags[4]) = (ints[4] != 0, initiator, ints[3] != 0);
-    let Some(o) = game.world.get_mut(creature) else {
+    let Some(o) = game.world.orders_mut(creature) else {
         return;
     };
     if let Some(c) = o.current.as_mut().filter(|c| c.kind == INTERACT) {

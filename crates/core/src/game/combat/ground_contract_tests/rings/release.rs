@@ -7,7 +7,7 @@ use crate::game::commands::{ATTACK, CommandData};
 
 /// `attacker`'s command under way: an attack on `target` (its object 0).
 fn attacking(world: &mut World, attacker: u32, target: u32) {
-    world.get_mut(attacker).unwrap().current = Some(CommandData {
+    world.orders_mut(attacker).unwrap().current = Some(CommandData {
         kind: ATTACK,
         objects: vec![target],
         ..Default::default()
@@ -18,7 +18,7 @@ fn attacking(world: &mut World, attacker: u32, target: u32) {
 fn end_attack(world: &mut World, attacker: u32, target: u32) {
     attacking(world, attacker, target);
     world.clear_all_commands(attacker);
-    assert!(world.get(attacker).unwrap().current.is_none(), "the command ended");
+    assert!(world.orders(attacker).unwrap().current.is_none(), "the command ended");
 }
 
 /// When a creature's command ends, the creature shall immediately release its claims on every ring of the command's

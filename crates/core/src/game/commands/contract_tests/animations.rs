@@ -790,12 +790,12 @@ fn slack(phases: usize) -> f32 {
 
 /// The command at the front of `o`'s queue.
 fn queued_front(s: &Stage, o: u32) -> Option<CommandData> {
-    s.w.get(o).unwrap().commands.front().cloned()
+    s.w.orders(o).unwrap().commands.front().cloned()
 }
 
 /// The command under way on `o`.
 fn under_way(s: &Stage, o: u32) -> CommandData {
-    s.w.get(o).unwrap().current.clone().expect("a command under way")
+    s.w.orders(o).unwrap().current.clone().expect("a command under way")
 }
 
 /// When a creature calls InteractWithObject, the script command shall immediately queue its interact in front: object 0
@@ -1692,7 +1692,7 @@ fn an_actors_partner_is_readied_the_other_sides_clips() {
         flags,
         ..CommandData::default()
     };
-    w.get_mut(actor).unwrap().commands.push_back(command);
+    w.orders_mut(actor).unwrap().commands.push_back(command);
     assert_eq!(
         partner_rows(&w, actor, &ROWS),
         Some((partner, vec![701, 703])),
@@ -1703,7 +1703,7 @@ fn an_actors_partner_is_readied_the_other_sides_clips() {
         None,
         "the partner's own step readies nothing"
     );
-    w.get_mut(actor).unwrap().commands[0].objects = vec![actor];
+    w.orders_mut(actor).unwrap().commands[0].objects = vec![actor];
     assert_eq!(partner_rows(&w, actor, &ROWS), None, "the actor itself");
 }
 
@@ -1912,7 +1912,12 @@ fn an_interacts_end_counts_a_creature_in_once_and_leaves_any_other_object() {
                 1,
                 "{status}, from {before}"
             );
-            let previous = w.get(c).unwrap().previous.as_ref().map(|d| (d.kind, d.objects.clone()));
+            let previous = w
+                .orders(c)
+                .unwrap()
+                .previous
+                .as_ref()
+                .map(|d| (d.kind, d.objects.clone()));
             assert_eq!(
                 previous,
                 Some((INTERACT, vec![p])),

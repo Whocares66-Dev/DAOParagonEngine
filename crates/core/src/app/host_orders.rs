@@ -102,7 +102,7 @@ impl HostOrders {
                 continue;
             };
             let area = world.place(object).map_or(0, |o| o.area);
-            if let Some(o) = world.get_mut(object) {
+            if let Some(o) = world.orders_mut(object) {
                 o.commands.clear();
             }
             world.add_command(object, carry_out::test_move_command(area, x, y));
@@ -206,7 +206,7 @@ mod tests {
         let told = orders.apply(&mut w);
         assert_eq!(told.len(), 2);
         assert!(told[0].contains("no object tagged nobody"));
-        let commands = &w.get(c).unwrap().commands;
+        let commands = &w.orders(c).unwrap().commands;
         assert_eq!(commands.len(), 1);
         let move_to = &commands[0];
         assert_eq!(move_to.kind, MOVE_TO_LOCATION);

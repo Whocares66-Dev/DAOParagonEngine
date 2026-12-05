@@ -113,7 +113,7 @@ fn set_attack_result_writes_the_hands_records_and_keeps_their_effects() {
     );
     // A creature with no command under way writes nothing.
     let (mut w, mut scripts, a, t) = scripted(HIT, RESULT_MISS);
-    let done = w.get_mut(a).unwrap().current.take().unwrap();
+    let done = w.orders_mut(a).unwrap().current.take().unwrap();
     w.end_shared_creature(a, &done, SUCCESSFUL);
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.scripts = Some(&mut scripts);

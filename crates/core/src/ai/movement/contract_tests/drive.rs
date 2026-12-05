@@ -64,7 +64,7 @@ fn first_run(w: &mut World, c: u32, s: Steer) {
 
 /// The command under way on `c`.
 fn current(w: &World, c: u32) -> CommandData {
-    w.get(c).unwrap().current.clone().expect("a command under way")
+    w.orders(c).unwrap().current.clone().expect("a command under way")
 }
 
 /// The follow timer `ForceReplan` (0x0062EB90) leaves.
@@ -129,11 +129,11 @@ fn a_drive_under_way_is_refreshed_in_place() {
     steered(&mut w, a, steer(0.0, true));
     let id = current(&w, a).id;
     // As `Drive`'s first run leaves it (0x007A8DC2's block): flag 0 set, flag 2 clear.
-    let c = w.get_mut(a).unwrap().current.as_mut().unwrap();
+    let c = w.orders_mut(a).unwrap().current.as_mut().unwrap();
     c.set_flag(FLAG_STARTED, true);
     c.set_flag(FLAG_REFRESHED, false);
     steer_drive(&mut w, a, 30.0, apart(false));
-    assert!(w.get(a).unwrap().commands.is_empty(), "nothing queued");
+    assert!(w.orders(a).unwrap().commands.is_empty(), "nothing queued");
     let c = current(&w, a);
     assert_eq!((c.id, c.kind, c.floats.clone()), (id, DRIVE, vec![30.0, 40.0, 50.0]));
     assert!(!c.flag(FLAG_RUN), "the run as given, clear too");
@@ -145,7 +145,7 @@ fn a_drive_under_way_is_refreshed_in_place() {
     steer_drive(&mut w, a, 0.0, steer(40.0, true));
     let c = current(&w, a);
     assert_eq!(c.floats[0], 40.0);
-    assert!(c.flag(FLAG_RUN) && w.get(a).unwrap().commands.is_empty());
+    assert!(c.flag(FLAG_RUN) && w.orders(a).unwrap().commands.is_empty());
 }
 
 /// When the steering asks a drive and no drive is under way, the drive shall immediately hard-clear the queue and queue
@@ -187,10 +187,10 @@ fn without_a_drive_under_way_a_new_drive_is_queued_alone() {
             Before::Nothing => None,
             Before::DriveQueued => {
                 steer_drive(&mut w, a, 0.0, steer(10.0, false));
-                Some(w.get(a).unwrap().commands[0].id)
+                Some(w.orders(a).unwrap().commands[0].id)
             }
             Before::WaitBegun => {
-                let o = w.get_mut(a).unwrap();
+                let o = w.orders_mut(a).unwrap();
                 o.commands.push_back(wait.clone());
                 o.commands.push_back(wait.clone());
                 let _ = w.start_next(a, &crate::game::NoTables);
@@ -198,9 +198,8 @@ fn without_a_drive_under_way_a_new_drive_is_queued_alone() {
             }
         };
         steer_drive(&mut w, a, 30.0, apart(true));
-        let o = w.get(a).unwrap();
-        assert_eq!(o.commands.len(), 1, "{}", case.name);
-        let c = &o.commands[0];
+        assert_eq!(w.orders(a).unwrap().commands.len(), 1, "{}", case.name);
+        let c = &w.orders(a).unwrap().commands[0];
         assert_eq!(
             (c.kind, c.floats.clone()),
             (DRIVE, vec![30.0, 40.0, 50.0]),
@@ -214,7 +213,9 @@ fn without_a_drive_under_way_a_new_drive_is_queued_alone() {
         );
         assert!(c.player_issued, "{}", case.name);
         assert_ne!(Some(c.id), earlier, "{}: a new command", case.name);
-        let begun_untouched = o
+        let begun_untouched = w
+            .orders(a)
+            .unwrap()
             .current
             .as_ref()
             .is_none_or(|q| q.kind == crate::game::commands::WAIT && q.floats.is_empty());
@@ -235,10 +236,10 @@ fn a_finished_drive_takes_no_steering() {
     steered(&mut w, a, steer(10.0, false));
     w.complete(a, SUCCESSFUL);
     assert!(w.finished(a));
-    let before = w.get(a).unwrap().current.clone();
+    let before = w.orders(a).unwrap().current.clone();
     steer_drive(&mut w, a, 0.0, steer(20.0, true));
-    assert_eq!(w.get(a).unwrap().current, before);
-    assert!(w.get(a).unwrap().commands.is_empty());
+    assert_eq!(w.orders(a).unwrap().current, before);
+    assert!(w.orders(a).unwrap().commands.is_empty());
 }
 
 /// When a creature's drive starts, the drive shall immediately begin it on the command's own data, its integer 2 the
@@ -269,7 +270,7 @@ fn a_creatures_drive_begins_on_its_data_with_the_movement_mode() {
         combat.set_keeps_weapons_drawn(case.drawn);
         assert_eq!(movement_mode(case.combat, case.drawn), case.mode, "{}", case.name);
         steer_drive(&mut w, a, 30.0, apart(true));
-        let queued = w.get(a).unwrap().commands[0].clone();
+        let queued = w.orders(a).unwrap().commands[0].clone();
         let begun = w
             .start_next(a, &crate::game::NoTables)
             .cloned()
@@ -344,7 +345,7 @@ fn a_creature_held_from_moving_fails_its_drive_at_once() {
     w.party_state.follow.timer = -1.0;
     assert!(run(&mut w, c, Driven::Idle).is_none());
     assert!(
-        w.get(c).unwrap().current.is_none(),
+        w.orders(c).unwrap().current.is_none(),
         "the failure ends the drive at once"
     );
     assert!(!w.finished(c));
@@ -735,7 +736,7 @@ fn a_queued_turn_is_aimed_at_the_angles_way() {
         assert!(on_game(&mut w, None, |f| queue_turn_command(&mut f.game, c, angle)));
         let radians = (-f64::from(angle) * crate::math::angle::RADIANS_PER_DEGREE) as f32;
         let (s, co) = f64::from(radians).sin_cos();
-        let turn = &w.get(c).unwrap().commands[0];
+        let turn = &w.orders(c).unwrap().commands[0];
         assert_eq!(turn.vectors, [Vec3::new(s as f32, co as f32, 0.0)], "angle {angle}");
         assert_eq!(turn.vectors, [Vec3::from_angle(angle)], "angle {angle}");
         assert!(turn.ints.is_empty() && turn.floats.is_empty() && turn.objects.is_empty() && turn.location.is_none());
@@ -748,7 +749,7 @@ fn a_queued_turn_is_aimed_at_the_angles_way() {
     let mut w = World::default();
     let c = turner(&mut w);
     on_game(&mut w, None, |f| queue_turn_command(&mut f.game, c, 0.0));
-    assert_eq!(w.get(c).unwrap().commands[0].vectors, [Vec3::Y]);
+    assert_eq!(w.orders(c).unwrap().commands[0].vectors, [Vec3::Y]);
 }
 
 /// When a turn command is asked, the drive shall immediately queue one engine turn (not static, not the player's) and
@@ -789,7 +790,7 @@ fn a_turn_is_queued_unless_a_command_is_under_way() {
     for case in cases {
         let mut w = World::default();
         let c = turner(&mut w);
-        let o = w.get_mut(c).unwrap();
+        let o = w.orders_mut(c).unwrap();
         o.current = case.current.clone();
         o.commands.extend(case.queued.clone());
         assert_eq!(
@@ -799,12 +800,12 @@ fn a_turn_is_queued_unless_a_command_is_under_way() {
             case.name
         );
         assert_eq!(queued_kinds(&w, c), case.kinds, "{}", case.name);
-        assert_eq!(w.get(c).unwrap().current, case.current, "{}", case.name);
+        assert_eq!(w.orders(c).unwrap().current, case.current, "{}", case.name);
     }
     let mut w = World::default();
     let c = turner(&mut w);
     on_game(&mut w, None, |f| queue_turn_command(&mut f.game, c, -45.0));
-    let turn = &w.get(c).unwrap().commands[0];
+    let turn = &w.orders(c).unwrap().commands[0];
     assert!(!turn.is_static && !turn.player_issued);
     assert_ne!(turn.id, 0, "QueueCommand numbers it");
     assert_eq!(
@@ -883,11 +884,10 @@ fn turning_to_an_angle_re_aims_the_first_queued_turn_or_queues_one() {
     for case in cases {
         let mut w = World::default();
         let c = turner(&mut w);
-        let o = w.get_mut(c).unwrap();
-        o.current = case.current.clone();
-        o.commands.extend(case.queued.iter().cloned());
+        w.orders_mut(c).unwrap().current = case.current.clone();
+        w.orders_mut(c).unwrap().commands.extend(case.queued.iter().cloned());
         on_game(&mut w, None, |f| turn_to_angle(&mut f.game, c, 60.0));
-        let o = w.get(c).unwrap();
+        let o = w.orders(c).unwrap();
         assert_eq!(
             o.current, case.current,
             "{}: the command under way untouched",
@@ -901,10 +901,10 @@ fn turning_to_an_angle_re_aims_the_first_queued_turn_or_queues_one() {
     for angle in [0.0f32, 90.0, -135.0, 180.0] {
         let mut w = World::default();
         let c = turner(&mut w);
-        w.get_mut(c).unwrap().commands.extend([wait(), command_turn(10.0)]);
+        w.orders_mut(c).unwrap().commands.extend([wait(), command_turn(10.0)]);
         on_game(&mut w, None, |f| turn_to_angle(&mut f.game, c, angle));
         assert_eq!(
-            w.get(c).unwrap().commands[1].vectors,
+            w.orders(c).unwrap().commands[1].vectors,
             [Vec3::from_angle(angle)],
             "angle {angle}"
         );

@@ -359,7 +359,7 @@ mod tests {
                 }],
                 "status {status}"
             );
-            let previous = world.get(hero).unwrap().previous.as_ref().map(|p| p.kind);
+            let previous = world.orders(hero).unwrap().previous.as_ref().map(|p| p.kind);
             assert_eq!(previous, Some(crate::game::commands::TURN), "status {status}");
         }
     }
@@ -390,7 +390,7 @@ mod tests {
         };
         world.command_ended(door, &turn, crate::game::commands::SUCCESSFUL, false);
         assert!(world.command_ends.is_empty());
-        let previous = world.get(door).unwrap().previous.as_ref().map(|p| p.kind);
+        let previous = world.orders(door).unwrap().previous.as_ref().map(|p| p.kind);
         assert_eq!(previous, Some(crate::game::commands::TURN));
     }
 
@@ -411,7 +411,10 @@ mod tests {
         world.command_ended(hero, &attack, crate::game::commands::CLEARED, false);
         let o = world.get(hero).unwrap();
         assert!(!crate::test_support::creature_data(o).root_motion.is_lunging());
-        assert_eq!(o.previous.as_ref().map(|p| p.kind), Some(crate::game::commands::ATTACK));
+        assert_eq!(
+            world.orders(hero).unwrap().previous.as_ref().map(|p| p.kind),
+            Some(crate::game::commands::ATTACK)
+        );
     }
 
     /// `Commands::AttackEnd` (0x00746B30): an object that is no creature (the cast at slot +0x10 null, 0x00746B46 taken) has

@@ -30,7 +30,7 @@ pub(super) fn attack_start(cx: &mut StepCx<'_, '_>, command: &CommandData) {
         return;
     };
     let steps = attack_steps(order, approach::approach_timeout(command), cx.now);
-    if let Some(o) = cx.game.world.get_mut(object) {
+    if let Some(o) = cx.game.world.orders_mut(object) {
         for step in steps {
             o.sub_actions.push(step);
         }

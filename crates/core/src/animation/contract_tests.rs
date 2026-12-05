@@ -247,10 +247,10 @@ fn an_idle_creature_twitches_when_its_countdown_runs_out() {
     w.twitch_countdowns.insert(c, 0);
     update(&mut w, c, &party, &standing(LOOP), &waits);
     assert_eq!(w.twitch_countdowns.get(&c), Some(&0), "busy: the countdown waits");
-    assert!(w.get(c).unwrap().commands.is_empty());
+    assert!(w.orders(c).unwrap().commands.is_empty());
 
     update(&mut w, c, &party, &standing(PAUSE), &waits);
-    let o = w.get(c).unwrap();
+    let o = w.orders(c).unwrap();
     let twitch = o.commands.iter().find(|q| q.kind == PLAY_ANIMATION).expect("queued");
     assert!(
         (TWITCH_FIRST..TWITCH_FIRST + 5).contains(&twitch.ints[0]),

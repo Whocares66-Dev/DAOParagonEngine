@@ -27,7 +27,7 @@ use crate::world::properties::TreeOrder;
 /// A creature under a deathblow command, in no area.
 fn attacker(w: &mut World) -> u32 {
     let a = w.add(ObjectType::Creature, "attacker", "attacker", 0, Vec3::ZERO);
-    w.get_mut(a).unwrap().current = Some(CommandData {
+    w.orders_mut(a).unwrap().current = Some(CommandData {
         kind: DEATHBLOW,
         ..CommandData::default()
     });
@@ -36,7 +36,7 @@ fn attacker(w: &mut World) -> u32 {
 
 /// `a`'s deathblow command ended with `status`.
 fn end(w: &mut World, a: u32, status: i32) {
-    let done = w.get_mut(a).unwrap().current.take().unwrap();
+    let done = w.orders_mut(a).unwrap().current.take().unwrap();
     w.command_ended(a, &done, status, false);
 }
 
@@ -76,7 +76,7 @@ fn a_placed_deathblow_has_the_camera_follow_its_attacker() {
     });
     assert_eq!(w.interface.camera_followed, [placed]);
     let flag = |w: &World, c: u32| {
-        let flags = &w.get(c).unwrap().current.as_ref().unwrap().flags;
+        let flags = &w.orders(c).unwrap().current.as_ref().unwrap().flags;
         flags.get(FLAG_FOLLOWED).copied().unwrap_or(false)
     };
     assert!(flag(&w, placed) && !flag(&w, plain));
@@ -221,7 +221,7 @@ fn a_deathblows_end_chains_to_the_shared_end() {
     let a = attacker(&mut w);
     end(&mut w, a, SUCCESSFUL);
     assert_eq!(
-        w.get(a).unwrap().previous.as_ref().map(|c| c.kind),
+        w.orders(a).unwrap().previous.as_ref().map(|c| c.kind),
         Some(DEATHBLOW),
         "a creature"
     );
@@ -256,7 +256,7 @@ fn a_deathblows_end_chains_to_the_shared_end() {
         w.deathblow_ends.is_empty() && w.placement_snaps.is_empty(),
         "no safe place, no snap"
     );
-    assert_eq!(o.previous.as_ref().map(|c| c.kind), Some(DEATHBLOW));
+    assert_eq!(w.orders(p).unwrap().previous.as_ref().map(|c| c.kind), Some(DEATHBLOW));
     assert!(w.commands_ended.contains(&p));
 }
 
@@ -325,11 +325,11 @@ fn choose(busy: Busy, kind: i32, playing: Option<i32>, no_target: bool, main_ite
     match busy {
         Busy::Idle => {}
         Busy::Begun(kind, is_static) => {
-            o.current = Some(command(kind, is_static));
-            o.sub_actions = crate::game::carry_out::SubActionList::under_way(false);
+            w.orders_mut(t).unwrap().current = Some(command(kind, is_static));
+            w.orders_mut(t).unwrap().sub_actions = crate::game::carry_out::SubActionList::under_way(false);
         }
-        Busy::Finished(kind, is_static) => o.current = Some(command(kind, is_static)),
-        Busy::Queued(kind, is_static) => o.commands.push_back(command(kind, is_static)),
+        Busy::Finished(kind, is_static) => w.orders_mut(t).unwrap().current = Some(command(kind, is_static)),
+        Busy::Queued(kind, is_static) => w.orders_mut(t).unwrap().commands.push_back(command(kind, is_static)),
     }
     let target = if no_target { OBJECT_INVALID } else { t };
     let mut f = crate::scripting::delivery::functions(&mut w);
@@ -740,7 +740,7 @@ fn a_deathblow_lends_the_victims_sync_tree_until_the_next_blow() {
         [tree(crate::animation::trees::APPLY_FIRST, OGRE_TREE)]
     );
     assert_eq!(crate::test_support::creature_data(o).temporary_trees, [OGRE_TREE]);
-    assert_eq!(o.current.as_ref().unwrap().strings, [OGRE_TREE]);
+    assert_eq!(w.orders(a).unwrap().current.as_ref().unwrap().strings, [OGRE_TREE]);
     crate::test_support::creature_data_mut(w.get_mut(a).unwrap())
         .tree_orders
         .clear();

@@ -111,7 +111,7 @@ fn blow_casting() -> (Stage, u32) {
     deathblow(&mut s, a, t);
     s.frame(FRAME_MS);
     assert!(
-        s.w.get(a).unwrap().sub_actions.plays_animation(),
+        s.w.orders(a).unwrap().sub_actions.plays_animation(),
         "fixture: the cast plays"
     );
     (s, a)
@@ -501,7 +501,7 @@ fn talk_to(s: &mut Stage, c: u32, t: u32, ints: &[i32], floats: &[f32]) {
         talk = s.cmd(c, SET_COMMAND_FLOAT, &[talk, F(v), I(i as i32)]).remove(0);
     }
     s.give(c, &talk);
-    s.w.get_mut(c).unwrap().commands.front_mut().unwrap().ints = ints.to_vec();
+    s.w.orders_mut(c).unwrap().commands.front_mut().unwrap().ints = ints.to_vec();
 }
 
 /// The DIALOGUE events given since the last look: to whom, and the event.
@@ -1027,7 +1027,7 @@ fn a_plays_tree_is_applied_before_its_clip_or_after_it_by_its_kind() {
         };
         assert_eq!(crate::test_support::creature_data(o).tree_orders, expected, "{case}");
         assert!(
-            o.sub_actions.plays_animation(),
+            s.w.orders(c).unwrap().sub_actions.plays_animation(),
             "{case}: the clip begins in the starting step"
         );
         assert_eq!(
@@ -1214,7 +1214,7 @@ fn a_deathblow_cleared_while_its_cast_plays_puts_its_attacker_back_in_the_others
             "{case}: nothing more at the next step"
         );
         assert!(
-            !s.w.get(a).unwrap().sub_actions.plays_animation(),
+            !s.w.orders(a).unwrap().sub_actions.plays_animation(),
             "{case}: the cast is let go"
         );
     }
@@ -1285,7 +1285,7 @@ fn attack_ended(bow: bool, tables: bool, ended: Ended) -> (usize, bool) {
         },
     );
     w.start_next(attacker, &crate::game::NoTables);
-    w.get_mut(attacker).unwrap().sub_actions = SubActionList::of(vec![Entry::giving_way(SubAction::Drive)]);
+    w.orders_mut(attacker).unwrap().sub_actions = SubActionList::of(vec![Entry::giving_way(SubAction::Drive)]);
     match ended {
         Ended::Cleared => w.clear_all_commands(attacker),
         Ended::Failed => w.complete(attacker, crate::game::combat::attack::TARGET_DESTROYED),

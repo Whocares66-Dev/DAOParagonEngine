@@ -124,7 +124,7 @@ fn follow_with(w: &mut World, grid: &dyn crate::world::game::Data) {
 
 /// What a creature is doing or is to do first: its kind, its place, whether it runs.
 fn goal(w: &World, o: u32) -> Option<(i32, Vec3, bool)> {
-    let o = w.get(o)?;
+    let o = w.orders(o)?;
     let c = o.current.as_ref().or(o.commands.front())?;
     Some((c.kind, c.location?.position, c.ints.first() == Some(&1)))
 }
@@ -327,7 +327,7 @@ fn with_a_finished_move() -> (World, u32, u64) {
     w.start_next(f[0], &crate::game::NoTables);
     w.complete(f[0], crate::game::commands::SUCCESSFUL);
     assert!(w.finished(f[0]));
-    let id = w.get(f[0]).unwrap().current.as_ref().unwrap().id;
+    let id = w.orders(f[0]).unwrap().current.as_ref().unwrap().id;
     (w, f[0], id)
 }
 
@@ -335,20 +335,19 @@ fn with_a_finished_move() -> (World, u32, u64) {
 /// it; the kinds of its queue after one plan.
 fn queue_after_a_plan_with_a_static_wait_numbered(number: u64) -> Vec<i32> {
     let (mut w, f) = party(1, BEHIND);
-    let o = w.get_mut(f[0]).unwrap();
-    o.current = Some(CommandData {
+    w.orders_mut(f[0]).unwrap().current = Some(CommandData {
         id: 7,
         kind: PLAY_ANIMATION,
         ..CommandData::default()
     });
-    o.commands.push_back(CommandData {
+    w.orders_mut(f[0]).unwrap().commands.push_back(CommandData {
         id: number,
         kind: crate::game::commands::WAIT,
         is_static: true,
         ..CommandData::default()
     });
     follow_update(&mut commands(&mut w).game, None);
-    let o = w.get(f[0]).unwrap();
+    let o = w.orders(f[0]).unwrap();
     assert!(o.current.is_none(), "the new move's hard clear ends the animation");
     o.commands.iter().map(|c| c.kind).collect()
 }
@@ -365,7 +364,7 @@ fn group(n: usize, at: Vec3) -> (World, Vec<u32>) {
 
 /// The start delay a creature's first queued command keeps, if any (`MoveToLocation`'s int 0).
 fn delay_of(w: &World, o: u32) -> Option<i32> {
-    w.get(o).unwrap().commands.front().map(|c| c.ints[MOVE_DELAY])
+    w.orders(o).unwrap().commands.front().map(|c| c.ints[MOVE_DELAY])
 }
 
 /// `QueueMoveToLocation`'s arguments with nothing set: walked, no distance, no delay, at the back, override 0 (no
@@ -396,7 +395,7 @@ fn east(w: &World, o: u32) -> Location {
 }
 
 fn queued(w: &World, o: u32) -> Vec<CommandData> {
-    w.get(o).unwrap().commands.iter().cloned().collect()
+    w.orders(o).unwrap().commands.iter().cloned().collect()
 }
 
 /// The events given to `o` since the last take, by kind.
@@ -427,7 +426,7 @@ fn following(w: &mut World, o: u32) -> u64 {
     w.add_command(o, c);
     w.start_next(o, &crate::game::NoTables);
     while w.next_given().is_some() {}
-    w.get(o).unwrap().current.as_ref().unwrap().id
+    w.orders(o).unwrap().current.as_ref().unwrap().id
 }
 
 /// The click's call as `MoveGroupTo` (0x006389F0) makes it: distance 0, playerIssued 1.
@@ -436,7 +435,7 @@ fn click(w: &mut World, o: u32, spot: Location, run: bool, delay_ms: i32) {
 }
 
 fn current(w: &World, o: u32) -> CommandData {
-    w.get(o).unwrap().current.clone().unwrap()
+    w.orders(o).unwrap().current.clone().unwrap()
 }
 
 /// A move click at `point` with the training mode waiting for 1073 and the tutorial's script marking the hero's
@@ -494,7 +493,7 @@ fn click_events(w: &mut World, point: Vec3) -> Vec<(i32, u32, u32)> {
 /// A click in a world of one follower, all selected: the controlled creature's order, if any.
 fn clicked(w: &mut World, point: Vec3) -> Option<(i32, Vec3, bool)> {
     let hero = w.hero();
-    w.get_mut(hero).unwrap().commands.clear();
+    w.orders_mut(hero).unwrap().commands.clear();
     move_click(&mut commands(w).game, point, None);
     goal(w, hero)
 }
@@ -1612,7 +1611,7 @@ fn a_follower_sent_off_the_screen_catches_up() {
     crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
         .perception
         .insert(member);
-    w.get_mut(member).unwrap().current = Some(CommandData {
+    w.orders_mut(member).unwrap().current = Some(CommandData {
         id: 7,
         kind: MOVE_TO_LOCATION,
         ..CommandData::default()
@@ -1621,7 +1620,7 @@ fn a_follower_sent_off_the_screen_catches_up() {
     let catch_up = w.party_state.catch_up.get(&member).copied();
     assert!(catch_up.is_some_and(|c| (c - 3.2).abs() < 1e-4), "{catch_up:?}");
     assert_eq!(
-        w.get(member).unwrap().current.as_ref().map(|c| c.id),
+        w.orders(member).unwrap().current.as_ref().map(|c| c.id),
         Some(7),
         "the done move left alone"
     );
@@ -1964,42 +1963,42 @@ fn what_a_follower_is_doing_decides_whether_it_is_sent() {
         ("idle", noop, true, true),
         (
             "an animation queued",
-            |w, _, f| w.get_mut(f).unwrap().commands.push_back(command(PLAY_ANIMATION)),
+            |w, _, f| w.orders_mut(f).unwrap().commands.push_back(command(PLAY_ANIMATION)),
             true,
             true,
         ),
         (
             "an animation under way",
-            |w, _, f| w.get_mut(f).unwrap().current = Some(command(PLAY_ANIMATION)),
+            |w, _, f| w.orders_mut(f).unwrap().current = Some(command(PLAY_ANIMATION)),
             true,
             true,
         ),
         (
             "a move not the player's",
-            |w, _, f| w.get_mut(f).unwrap().current = Some(walk(1, false)),
+            |w, _, f| w.orders_mut(f).unwrap().current = Some(walk(1, false)),
             true,
             true,
         ),
         (
             "the player's move under way",
             |w, _, f| {
-                w.get_mut(f).unwrap().current = Some(walk(1, true));
-                w.get_mut(f).unwrap().sub_actions = crate::game::carry_out::SubActionList::under_way(false);
+                w.orders_mut(f).unwrap().current = Some(walk(1, true));
+                w.orders_mut(f).unwrap().sub_actions = crate::game::carry_out::SubActionList::under_way(false);
             },
             false,
             true,
         ),
         (
             "the player's move done, nothing queued",
-            |w, _, f| w.get_mut(f).unwrap().current = Some(walk(9, true)),
+            |w, _, f| w.orders_mut(f).unwrap().current = Some(walk(9, true)),
             true,
             true,
         ),
         (
             "the player's move done, the queue's first the player's",
             |w, _, f| {
-                w.get_mut(f).unwrap().current = Some(walk(1, true));
-                w.get_mut(f).unwrap().commands.push_back(walk(2, true));
+                w.orders_mut(f).unwrap().current = Some(walk(1, true));
+                w.orders_mut(f).unwrap().commands.push_back(walk(2, true));
             },
             false,
             true,
@@ -2007,15 +2006,15 @@ fn what_a_follower_is_doing_decides_whether_it_is_sent() {
         (
             "the player's move done, the queue's first not",
             |w, _, f| {
-                w.get_mut(f).unwrap().current = Some(walk(1, true));
-                w.get_mut(f).unwrap().commands.push_back(walk(2, false));
+                w.orders_mut(f).unwrap().current = Some(walk(1, true));
+                w.orders_mut(f).unwrap().commands.push_back(walk(2, false));
             },
             true,
             true,
         ),
         (
             "a wait under way",
-            |w, _, f| w.get_mut(f).unwrap().current = Some(command(crate::game::commands::WAIT)),
+            |w, _, f| w.orders_mut(f).unwrap().current = Some(command(crate::game::commands::WAIT)),
             false,
             true,
         ),
@@ -2063,7 +2062,7 @@ fn what_a_follower_is_doing_decides_whether_it_is_sent() {
         (
             "a wait under way, the leader in combat",
             |w, l, f| {
-                w.get_mut(f).unwrap().current = Some(command(crate::game::commands::WAIT));
+                w.orders_mut(f).unwrap().current = Some(command(crate::game::commands::WAIT));
                 set_combat(w, l, CombatState::InCombat);
             },
             false,
@@ -2093,19 +2092,19 @@ fn a_leaders_deathblow_under_way_holds_the_followers() {
     let cases: [(&str, fn(&mut World, u32), bool); 3] = [
         (
             "a Deathblow under way",
-            |w, l| w.get_mut(l).unwrap().current = Some(command(DEATHBLOW)),
+            |w, l| w.orders_mut(l).unwrap().current = Some(command(DEATHBLOW)),
             false,
         ),
         (
             "a Deathblow queued, none begun",
-            |w, l| w.get_mut(l).unwrap().commands.push_back(command(DEATHBLOW)),
+            |w, l| w.orders_mut(l).unwrap().commands.push_back(command(DEATHBLOW)),
             true,
         ),
         (
             "a Deathblow queued behind a move under way",
             |w, l| {
-                w.get_mut(l).unwrap().current = Some(command(MOVE_TO_LOCATION));
-                w.get_mut(l).unwrap().commands.push_back(command(DEATHBLOW));
+                w.orders_mut(l).unwrap().current = Some(command(MOVE_TO_LOCATION));
+                w.orders_mut(l).unwrap().commands.push_back(command(DEATHBLOW));
             },
             true,
         ),
@@ -2390,14 +2389,14 @@ fn a_perceived_follower_runs_to_its_spot() {
         ("idle", |_, _| None),
         ("a move queued, not begun", |w, f| {
             w.add_command(f, script_move());
-            Some(w.get(f).unwrap().commands[0].id)
+            Some(w.orders(f).unwrap().commands[0].id)
         }),
     ];
     for (case, setup) in cases {
         let (mut w, f) = party(1, BEHIND);
         let had = setup(&mut w, f[0]);
         follow_update(&mut commands(&mut w).game, None);
-        let o = w.get(f[0]).unwrap();
+        let o = w.orders(f[0]).unwrap();
         assert!(o.current.is_none(), "{case}");
         assert_eq!(o.commands.len(), 1, "{case}");
         let c = &o.commands[0];
@@ -2487,7 +2486,7 @@ fn a_followers_move_under_way_is_retargeted_in_place() {
     ];
     for (case, make, want, kept) in cases {
         let (mut w, o) = make();
-        let id = w.get(o).unwrap().current.as_ref().unwrap().id;
+        let id = w.orders(o).unwrap().current.as_ref().unwrap().id;
         follow_update(&mut commands(&mut w).game, None);
         let c = current(&w, o);
         assert_eq!((c.id, c.location.unwrap().position), (id, want), "{case}");
@@ -2495,7 +2494,7 @@ fn a_followers_move_under_way_is_retargeted_in_place() {
             c.flag(FLAG_REGOAL) && c.flag(FLAG_RUN) && !c.flag(FLAG_PLAYER),
             "{case}"
         );
-        assert!(w.get(o).unwrap().commands.is_empty(), "{case}: nothing queued");
+        assert!(w.orders(o).unwrap().commands.is_empty(), "{case}: nothing queued");
         if let Some((delay, distance)) = kept {
             assert_eq!(
                 (c.ints[MOVE_DELAY], c.floats.clone()),
@@ -2514,12 +2513,12 @@ fn a_followers_move_under_way_is_retargeted_in_place() {
     crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
         .perception
         .insert(member);
-    w.get_mut(member).unwrap().current = Some(command(MOVE_TO_LOCATION));
-    w.get_mut(member).unwrap().sub_actions = crate::game::carry_out::SubActionList::under_way(false);
+    w.orders_mut(member).unwrap().current = Some(command(MOVE_TO_LOCATION));
+    w.orders_mut(member).unwrap().sub_actions = crate::game::carry_out::SubActionList::under_way(false);
     follow_update(&mut crate::scripting::delivery::functions(&mut w).game, None);
     let first = current(&w, member).location;
     assert!(first.is_some() && current(&w, member).flag(FLAG_REGOAL));
-    w.get_mut(member)
+    w.orders_mut(member)
         .unwrap()
         .current
         .as_mut()
@@ -2539,7 +2538,7 @@ fn a_followers_done_move_is_left_until_it_ends() {
     let c = current(&w, follower);
     assert_eq!((c.id, c.location.unwrap().position), (id, Vec3::ZERO));
     assert!(!c.flag(FLAG_REGOAL));
-    assert!(w.get(follower).unwrap().commands.is_empty());
+    assert!(w.orders(follower).unwrap().commands.is_empty());
     w.advance_step();
     follow_update(&mut commands(&mut w).game, None);
     assert_eq!(
@@ -2569,7 +2568,7 @@ fn a_follower_out_of_perception_jumps_to_its_arrival_spot() {
     w.add_command(f[0], wait(false));
     w.add_command(f[0], wait(true));
     follow_update(&mut commands(&mut w).game, None);
-    let o = w.get(f[0]).unwrap();
+    let o = w.orders(f[0]).unwrap();
     assert!(o.current.is_none());
     let kinds: Vec<i32> = o.commands.iter().map(|c| c.kind).collect();
     assert_eq!(kinds, vec![JUMP_TO_LOCATION, crate::game::commands::WAIT]);
@@ -2610,7 +2609,7 @@ fn a_follower_out_of_perception_jumps_to_its_arrival_spot() {
         }
         let grid = SlotGrid::new(None, straight, SafeSearch::Found(found));
         follow_with(&mut w, &grid);
-        let c = w.get(f[0]).unwrap().commands.front().expect("a jump").clone();
+        let c = w.orders(f[0]).unwrap().commands.front().expect("a jump").clone();
         assert_eq!(c.kind, JUMP_TO_LOCATION, "{case}");
         assert!(near(c.location.unwrap().position, want), "{case}");
         assert_eq!(grid.asked.get().is_some(), asked, "{case}");
@@ -2786,7 +2785,7 @@ fn a_group_move_sends_each_mover_to_its_slot_about_the_point() {
         let (kind, spot, _) = goal(&w, f[i]).expect(case);
         assert_eq!(kind, MOVE_TO_LOCATION, "{case}");
         assert!(near(spot, want), "{case}: {spot:?}");
-        let c = w.get(f[i]).unwrap().commands.front().unwrap().clone();
+        let c = w.orders(f[i]).unwrap().commands.front().unwrap().clone();
         assert!(
             c.flag(FLAG_PLAYER) && c.flag(FLAG_RUN),
             "{case}: the player's, run as asked"
@@ -3081,7 +3080,7 @@ fn a_players_move_is_queued_otherwise() {
         while w.next_given().is_some() {}
         let spot = east(&w, f[0]);
         click(&mut w, f[0], spot, run, delay);
-        assert!(w.get(f[0]).unwrap().current.is_none(), "{case}: nothing under way");
+        assert!(w.orders(f[0]).unwrap().current.is_none(), "{case}: nothing under way");
         let q = queued(&w, f[0]);
         assert_eq!(q.len(), 1, "{case}: the move alone");
         let m = &q[0];
@@ -3272,12 +3271,12 @@ fn a_queued_moves_override_clears_the_queue() {
     w.start_next(hero, &crate::game::NoTables);
     set_selection(&mut w, hero, false);
     group_move(&mut commands(&mut w).game, Vec3::new(0.0, 30.0, 0.0), true, None);
-    assert!(w.get(hero).unwrap().current.is_none());
+    assert!(w.orders(hero).unwrap().current.is_none());
     assert_eq!(
         queued(&w, hero).iter().map(|c| c.kind).collect::<Vec<_>>(),
         vec![MOVE_TO_LOCATION]
     );
-    w.get_mut(hero).unwrap().commands.clear();
+    w.orders_mut(hero).unwrap().commands.clear();
     w.add_command(hero, wait(true));
     w.party_state.follow.last_orders.clear();
     group_move(&mut commands(&mut w).game, Vec3::new(5.0, 30.0, 0.0), true, None);
@@ -3350,7 +3349,7 @@ fn a_click_repeats_only_the_same_creatures_last_order() {
     w.slice.set_clock(|| 0);
     assert!(clicked(&mut w, p).is_some(), "the hero's click");
     set_selection(&mut w, f[0], false);
-    w.get_mut(f[0]).unwrap().commands.clear();
+    w.orders_mut(f[0]).unwrap().commands.clear();
     group_move(&mut commands(&mut w).game, p, true, None);
     assert_eq!(
         goal(&w, f[0]).map(|g| g.1),
@@ -3494,8 +3493,8 @@ fn a_move_click_moves_then_tells_the_order() {
         "in this order: {kinds:?}"
     );
     assert!(events.contains(&received));
-    w.get_mut(hero).unwrap().commands.clear();
-    w.get_mut(hero).unwrap().current = None;
+    w.orders_mut(hero).unwrap().commands.clear();
+    w.orders_mut(hero).unwrap().current = None;
     let again = click_events(&mut w, p);
     assert_eq!(goal(&w, hero), None, "the repeat ordered nothing");
     assert_eq!(again, [received], "the order told all the same");
@@ -3544,12 +3543,15 @@ fn a_move_click_answers_the_training() {
     put(&mut w, hero, here);
     assert!(click_tells_the_training(&mut w, here), "a click on its own spot");
     assert!(goal(&w, f[0]).is_some());
-    w.get_mut(hero).unwrap().commands.clear();
+    w.orders_mut(hero).unwrap().commands.clear();
     assert!(
         click_tells_the_training(&mut w, here),
         "the same click, dropped by the steering"
     );
-    assert!(w.get(hero).unwrap().commands.is_empty(), "the repeat ordered nothing");
+    assert!(
+        w.orders(hero).unwrap().commands.is_empty(),
+        "the repeat ordered nothing"
+    );
     let at = move_destination(Vec3::new(0.0, 10.0, 0.0), true).unwrap();
     w.clock_mut().now = 5.0;
     assert!(click_tells_the_training(&mut w, at), "a click elsewhere");

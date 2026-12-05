@@ -689,7 +689,7 @@ pub fn ability_pending(
     }
     // An item ability holds its item's place for the caster (0x007A859A..0x007A8640) before the answer is looked at: a refusal
     // leaves it, as the use's end lets it go; an item that is not the caster's or a stack used in full fails the use.
-    let answer = game.world.get(caster).map(|o| o.command_result);
+    let answer = game.world.orders(caster).map(|o| o.command_result);
     let item_ability = game.tables().m2da_int(TABLE_ABILITIES, "AbilityType", ability, "") == Some(ITEM_TYPE);
     if item_ability && !can_use::reserve_for_use(game.world, caster, item) {
         return Err(FAILED);

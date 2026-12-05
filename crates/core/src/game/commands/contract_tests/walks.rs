@@ -157,7 +157,7 @@ fn thing_with(kind: ObjectType, command: CommandData) -> (World, u32) {
 
 /// The sub-actions on `c`'s list, the front first: the list a save writes.
 fn steps(w: &World, c: u32) -> Vec<&SubAction> {
-    w.get(c)
+    w.orders(c)
         .map(|o| o.sub_actions.entries().iter().map(|e| &e.action).collect())
         .unwrap_or_default()
 }
@@ -192,7 +192,7 @@ fn use_walk(w: &World, c: u32) -> Option<&ApproachMelee> {
 
 /// [`use_walk`], to be changed: a case sets its countdown to the spot's next ask.
 fn use_walk_mut(w: &mut World, c: u32) -> Option<&mut ApproachMelee> {
-    match &mut w.get_mut(c)?.sub_actions.entries_mut().first_mut()?.action {
+    match &mut w.orders_mut(c)?.sub_actions.entries_mut().first_mut()?.action {
         SubAction::ApproachMelee(step) if step.walk.moving => Some(step),
         _ => None,
     }
@@ -960,7 +960,7 @@ fn a_move_with_a_delay_sets_off_only_once_its_owner_has_waited_it_out() {
     step_with(&mut w, &mut host, c, 10.0, None, Some(&NO_GROUND));
     assert!(waiting_to_set_off(&w, c), "the walk put off");
     assert_eq!(
-        w.get(c).unwrap().sub_actions.entries()[0].length_ms,
+        w.orders(c).unwrap().sub_actions.entries()[0].length_ms,
         300,
         "the wait's length, its int 0"
     );
@@ -1127,7 +1127,7 @@ fn a_move_that_arrives_turns_its_owner_to_the_locations_orientation() {
         let mut host = Bare::default();
         host.controller.orientation = Vec3::Y;
         // The walk set off and in its band about the creature's place: its next run arrives.
-        for e in w.get_mut(c).unwrap().sub_actions.entries_mut() {
+        for e in w.orders_mut(c).unwrap().sub_actions.entries_mut() {
             if let SubAction::MoveToLocation(step) = &mut e.action {
                 step.walk.begun = true;
                 step.walk.moving = true;
@@ -1402,7 +1402,7 @@ fn a_move_with_its_deactivate_flag_leaves_its_owner_inactive_once_it_has_arrived
     for (case, drawn, deactivate, active_after) in cases {
         let (mut s, c) = walker(drawn);
         send(&mut s, c, GOAL);
-        s.w.get_mut(c).unwrap().commands[0].set_flag(FLAG_DEACTIVATE, deactivate);
+        s.w.orders_mut(c).unwrap().commands[0].set_flag(FLAG_DEACTIVATE, deactivate);
         until_over(&mut s, c);
         assert!(away(&s, c, GOAL) < ARRIVED_WITHIN, "{case}");
         assert_eq!(s.w.activity(c).unwrap().active, active_after, "{case}");
@@ -1575,7 +1575,7 @@ fn a_moves_immediate_end_runs_its_handler_before_it_deactivates_the_owner() {
             s.data = Some(&STANDING);
         }
         send(&mut s, c, GOAL);
-        s.w.get_mut(c).unwrap().commands[0].set_flag(FLAG_DEACTIVATE, true);
+        s.w.orders_mut(c).unwrap().commands[0].set_flag(FLAG_DEACTIVATE, true);
         let mut frames = 0;
         while s.ran(c, COMMAND_COMPLETE) == 0 {
             s.w.activity_mut(c).unwrap().ai_level.level = COUNTED_LEVEL;
@@ -1675,11 +1675,11 @@ fn a_waypoints_event_that_clears_its_walk_ends_it_once_with_minus_two() {
 fn a_walk_through_places_starts_under_way_through_its_commands_places() {
     let (mut w, c) = mover(through_points());
     step_on(&mut w, &mut Bare::default(), c, 0.0, &mut open_ground());
-    let current = w.get(c).unwrap().current.clone().expect("under way");
+    let current = w.orders(c).unwrap().current.clone().expect("under way");
     let walk = points_walk(&w, c).expect("the walk under way");
     assert_eq!((current.kind, current.id), (MOVE_TO_POINTS, walk.points.command));
     assert_eq!(walk.points.walk.places.len(), 2);
-    let saved = w.get(c).unwrap().sub_actions.saved(&current);
+    let saved = w.orders(c).unwrap().sub_actions.saved(&current);
     assert_eq!(
         saved[0].kind, SUBACTION_MOVE_POINTS,
         "a save writes the walk as sub-action 52"
@@ -1715,8 +1715,8 @@ fn a_walk_through_places_keeps_the_movement_mode_as_its_int_2() {
                 .set_keeps_weapons_drawn(true);
         }
         step_on(&mut w, &mut Bare::default(), c, 0.0, &mut open_ground());
-        let current = w.get(c).unwrap().current.clone().expect("under way");
-        let saved = w.get(c).unwrap().sub_actions.saved(&current);
+        let current = w.orders(c).unwrap().current.clone().expect("under way");
+        let saved = w.orders(c).unwrap().sub_actions.saved(&current);
         assert_eq!(saved[0].data.ints()[2], mode, "{case}: the save's int 2");
         assert_eq!(points_walk(&w, c).expect("the walk").points.mode, mode, "{case}");
     }
@@ -1763,7 +1763,7 @@ fn a_soft_clear_ends_a_walk_under_way_with_minus_two() {
         let (mut w, c) = walking();
         assert!(!w.finished(c), "{case}: under way");
         assert!(
-            w.get(c)
+            w.orders(c)
                 .unwrap()
                 .sub_actions
                 .entries()
@@ -1772,9 +1772,9 @@ fn a_soft_clear_ends_a_walk_under_way_with_minus_two() {
             "{case}"
         );
         assert!(w.clear_current_command(c, false, false), "{case}: a soft clear ends it");
-        assert!(w.get(c).unwrap().current.is_none(), "{case}");
+        assert!(w.orders(c).unwrap().current.is_none(), "{case}");
         assert_eq!(
-            w.get(c).unwrap().previous.as_ref().map(|q| q.kind),
+            w.orders(c).unwrap().previous.as_ref().map(|q| q.kind),
             Some(kind),
             "{case}"
         );
@@ -1920,7 +1920,7 @@ fn a_turn_to_an_object_gone_fails_its_command_with_minus_one() {
     s.frame(FRAME_MS);
     assert_eq!(s.current(c), TURN, "turning");
     // As an interaction's turn to a partner destroyed after its walk.
-    let front = &mut s.w.get_mut(c).unwrap().sub_actions.entries_mut()[0];
+    let front = &mut s.w.orders_mut(c).unwrap().sub_actions.entries_mut()[0];
     front.action = SubAction::Turn(Turning::new(Toward::Object(GONE)));
     s.frame(FRAME_MS);
     assert_eq!(s.completes(c), [(TURN, FAILED)]);
@@ -2170,7 +2170,10 @@ fn a_heros_jump_to_a_location_stays_under_way_while_it_is_in_no_area() {
     assert!(ended(&mut w, c).is_empty(), "not ended");
     let o = w.get(c).unwrap();
     let place = w.place(c).unwrap();
-    assert_eq!(o.current.as_ref().map(|q| q.kind), Some(JUMP_TO_LOCATION));
+    assert_eq!(
+        w.orders(c).unwrap().current.as_ref().map(|q| q.kind),
+        Some(JUMP_TO_LOCATION)
+    );
     assert_eq!(place.position, Vec3::ZERO);
     assert!(
         crate::animation::play::pause_plays_told(&w).is_empty(),
@@ -2239,7 +2242,7 @@ fn a_jump_to_a_location_asks_its_safe_spot_within_20_m_as_its_flag_0_says() {
     let there = Vec3::new(3.0, 0.0, 0.0);
     for (case, reachable) in [("reachable", true), ("not reachable", false)] {
         let (mut w, c) = jumping_to_location(there, Vec3::X, None);
-        w.get_mut(c).unwrap().commands[0].flags = vec![reachable];
+        w.orders_mut(c).unwrap().commands[0].flags = vec![reachable];
         let area = w.place(c).unwrap().area;
         let other = creature(&mut w, area, 0, Vec3::new(-3.0, -3.0, 0.0));
         set_health(&mut w, other, 10.0);
@@ -2406,7 +2409,7 @@ fn a_refused_jump_to_an_object_fails_and_leaves_its_owner_where_it_stood() {
         let mut host = on_a_path(None);
         let stream = w.random;
         match refusal {
-            "itself" => w.get_mut(c).unwrap().commands[0].objects = vec![c],
+            "itself" => w.orders_mut(c).unwrap().commands[0].objects = vec![c],
             "no area" => {
                 let module = w.module();
                 w.put_in_area(t, module);
@@ -2457,7 +2460,10 @@ fn a_creatures_flight_plays_its_clip_toward_its_point() {
     assert!(!w.finished(c), "the flight plays");
     let o = w.get(c).unwrap();
     let place = w.place(c).unwrap();
-    assert!(o.sub_actions.plays_animation(), "the clip's play is on the list");
+    assert!(
+        w.orders(c).unwrap().sub_actions.plays_animation(),
+        "the clip's play is on the list"
+    );
     assert!(place.placement.manual);
     // (case, the point, its vector 1, whether finished)
     let cases = [
@@ -2483,7 +2489,7 @@ fn a_flights_clip_gives_way_to_a_hard_clear_only() {
     let mut host = fly_body();
     host.controller.desired_facing = Vec3::X;
     fly_step(&mut w, &mut host, c, 0.0);
-    assert!(w.get(c).unwrap().sub_actions.plays_animation(), "the clip plays");
+    assert!(w.orders(c).unwrap().sub_actions.plays_animation(), "the clip plays");
     assert_eq!(host.controller.desired_facing, Vec3::ZERO);
     assert!(!w.clear_current_command(c, false, false), "a soft clear leaves it");
     assert!(w.clear_current_command(c, true, false), "a hard clear ends it");
@@ -2525,7 +2531,7 @@ fn a_creatures_flight_past_its_range_or_with_no_straight_way_fails_in_its_first_
         }
         match failure {
             Some(result) => {
-                assert!(w.get(c).unwrap().current.is_none(), "{case}: ended in its own step");
+                assert!(w.orders(c).unwrap().current.is_none(), "{case}: ended in its own step");
                 assert_eq!(ends(&mut w, c), [(FLY, result)], "{case}");
             }
             None => assert!(!w.finished(c), "{case}: the flight plays"),
@@ -3167,7 +3173,7 @@ fn out_of_time(regoals: bool) -> Vec<(i32, i32)> {
 fn stands() -> Vec<(i32, i32)> {
     let (mut w, c, _, mut host, mut grid, mut now) = use_walking();
     w.activity_mut(c).unwrap().ai_level.level = COUNTED_LEVEL;
-    while w.get(c).unwrap().current.is_some() {
+    while w.orders(c).unwrap().current.is_some() {
         assert!(now < 10.0, "the standing count ends the walk");
         step_on(&mut w, &mut host, c, now, &mut grid);
         now += 0.05;
@@ -3351,7 +3357,7 @@ fn a_melee_approach_that_sets_off_tells_the_body_its_weapon_state_once() {
         ..Bare::default()
     };
     step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
-    assert!(w.get(c).unwrap().current.is_some(), "the command goes on");
+    assert!(w.orders(c).unwrap().current.is_some(), "the command goes on");
     assert!(searching(&w, c).is_some() || use_walk(&w, c).is_some(), "its walk");
 }
 
@@ -3369,7 +3375,7 @@ fn a_melee_approach_asks_its_spot_again_only_once_1500_ms_ran_out_or_its_target_
     // No spot to find: an ask would fail the walk.
     host.spot = None;
     step_on(&mut w, &mut host, c, now, &mut grid);
-    assert!(w.get(c).unwrap().current.is_some(), "nothing asked");
+    assert!(w.orders(c).unwrap().current.is_some(), "nothing asked");
     assert_eq!(
         use_walk(&w, c).expect("the walk").renew_ms,
         left - BENCH_MS as i32,

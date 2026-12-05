@@ -159,7 +159,10 @@ pub fn can_use_ability(game: &mut Game<'_>, caster: u32, ability: i32, tag: &str
         return Err(no(FAILED, written, format!("on cooldown, {left:.1} s left")));
     }
     // The creature's current command is a use of this ability in its conjure (0x0071D12F..0x0071D162).
-    if o.sub_actions.conjuring() == Some(ability) {
+    if world
+        .orders(caster)
+        .is_some_and(|q| q.sub_actions.conjuring() == Some(ability))
+    {
         return Err(no(FAILED, Some(REASON_CASTING), "the ability is being cast".into()));
     }
     Ok(written)
@@ -310,7 +313,7 @@ pub(crate) fn conjuring_for_test(world: &mut World, creature: u32, ability: i32)
         loaded: None,
         away: 0.0,
     };
-    if let Some(o) = world.get_mut(creature) {
+    if let Some(o) = world.orders_mut(creature) {
         o.sub_actions = crate::game::carry_out::SubActionList::of(UseAbility::queued_by_pending(casting).to_vec());
     }
 }

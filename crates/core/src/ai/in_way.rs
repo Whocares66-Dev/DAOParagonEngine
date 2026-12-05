@@ -342,7 +342,7 @@ pub fn pushable(world: &World, b: u32, in_combat: &dyn Fn(&World, u32) -> bool) 
     if !creature_update::party_byte(world, b) {
         return false;
     }
-    world.get(b).is_some_and(|o| {
+    world.orders(b).is_some_and(|o| {
         o.commands.is_empty()
             && o.current
                 .as_ref()

@@ -268,7 +268,7 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
     let flag = cx
         .game
         .world
-        .get(object)
+        .orders(object)
         .and_then(|o| o.current.as_ref())
         .is_some_and(run_flag);
     let fighting = approach::fighting(cx.game.world, object);

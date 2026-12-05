@@ -122,7 +122,7 @@ pub fn request_path(
     world.path_blockers.remove(&object);
     let mover = mover_of(world, tables, object);
     let target = world
-        .get(object)
+        .orders(object)
         .and_then(|o| o.current.as_ref())
         .and_then(|c| c.objects.first().copied())
         .filter(|&t| {
@@ -135,7 +135,7 @@ pub fn request_path(
     // the walk settles a new search (0x00A628CB), then written from the sub-action's object 0 where that is not invalid
     // (0x007A92BB-0x007A92DA), a creature or not. It stays through the walk's stop.
     let walked_to = world
-        .get(object)
+        .orders(object)
         .and_then(|o| o.current.as_ref())
         .and_then(|c| c.objects.first().copied())
         .filter(|&t| t != crate::scripting::value::OBJECT_INVALID);

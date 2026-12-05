@@ -11,7 +11,7 @@
 //! ([`SubActionList::saved`]) and a load reads it back ([`loaded`]); no start runs again.
 //!
 //! In order: the list ([`SubActionList`], the exe's `CurrentActionQueue` 0x00745AE0 less its command, which is
-//! `Object::current`), one listed step ([`Entry`]: the exe's `SubAction` record 0x00742120), the kinds and what each keeps
+//! `Orders::current`), one listed step ([`Entry`]: the exe's `SubAction` record 0x00742120), the kinds and what each keeps
 //! ([`SubAction`]), a handler's answer ([`Answer`]), the runner ([`run_current_command`] over its owner's side,
 //! [`Runs`]), the start table ([`started`]) and a load's list ([`loaded`]).
 //!
@@ -484,7 +484,7 @@ pub(crate) trait Runs {
 /// answers -2 there, 0x0073CC55, to a `ClearCurrentCommand` that finds no command); a list let go under a handler by its
 /// carrier's success ([`World::complete`]) is the command done. Answers the last handler's answer, done for an empty list.
 pub(crate) fn run_current_command(runs: &mut dyn Runs, object: u32, step_ms: i32) -> Answer {
-    let current = |world: &World| world.get(object).and_then(|o| o.current.as_ref()).map(|c| c.id);
+    let current = |world: &World| world.orders(object).and_then(|o| o.current.as_ref()).map(|c| c.id);
     let Some(command) = current(runs.world()) else {
         return Answer::Done;
     };
@@ -494,12 +494,12 @@ pub(crate) fn run_current_command(runs: &mut dyn Runs, object: u32, step_ms: i32
         if step_ms <= used {
             return answer;
         }
-        let Some(mut entry) = runs.world().get_mut(object).and_then(|o| o.sub_actions.take_front()) else {
+        let Some(mut entry) = runs.world().orders_mut(object).and_then(|o| o.sub_actions.take_front()) else {
             return answer;
         };
         let counted = entry.count(used, step_ms);
         let ran = runs.run(&mut entry);
-        let released = runs.world().get_mut(object).is_none_or(|o| o.sub_actions.end_run());
+        let released = runs.world().orders_mut(object).is_none_or(|o| o.sub_actions.end_run());
         if current(runs.world()) != Some(command) {
             return Answer::GoingOn;
         }
@@ -508,7 +508,7 @@ pub(crate) fn run_current_command(runs: &mut dyn Runs, object: u32, step_ms: i32
         }
         match ran {
             Answer::GoingOn => {
-                if let Some(o) = runs.world().get_mut(object) {
+                if let Some(o) = runs.world().orders_mut(object) {
                     o.sub_actions.put_back(entry);
                 }
                 return Answer::GoingOn;

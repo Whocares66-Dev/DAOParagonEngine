@@ -101,7 +101,7 @@ pub(crate) fn remove_effect(effects: &mut EffectList, index: usize) -> EffectDat
 }
 
 /// Whether the object has an ExecuteEffect current or queued (0x0073C650(0x20)).
-fn has_execute_effect(o: &crate::world::state::object::Object) -> bool {
+fn has_execute_effect(o: &crate::game::commands::queue::Orders) -> bool {
     o.current
         .iter()
         .chain(o.commands.iter())
@@ -142,7 +142,11 @@ pub(super) fn queue_top_execute_effect(world: &mut World, object: u32) {
 /// while its effect still stands (SetActive(FALSE)'s ClearAllCommands(1, 1)) comes back on the next update. The host calls
 /// it each frame for each creature it updates. Whether queued.
 pub fn update_execute_effect(world: &mut World, creature: u32) -> bool {
-    let Some(o) = world.get(creature).filter(|o| o.kind == ObjectType::Creature) else {
+    let Some(o) = world
+        .get(creature)
+        .filter(|o| o.kind == ObjectType::Creature)
+        .and(world.orders(creature))
+    else {
         return false;
     };
     // 0x006BE706 the top there, 0x006BE70A `CMP [EBX+0x48], 0; JNZ` valid, then 0x006BE714 `0x0073C650(0x20)`.
@@ -225,7 +229,7 @@ pub(super) fn execute_effect(game: &mut Game<'_>, target: u32, e: &EffectData) {
         return;
     }
     // Every `CCObject` has the effects list (made in `CCObject::CCObject`, 0x00699A13), so a placeable queues the command too.
-    let (Some(o), Some(effects)) = (game.world.get(target), game.world.effects(target)) else {
+    let (Some(o), Some(effects)) = (game.world.orders(target), game.world.effects(target)) else {
         return;
     };
     let outranks = e.duration_type == DURATION_INSTANT
@@ -425,7 +429,7 @@ pub fn pending_effect(world: &mut World, object: u32, data: &dyn Data, playing: 
 /// where `carry_out` has not (a creature it passed by in its step). Whether it began one.
 pub fn begin_execute_effect(world: &mut World, object: u32) -> bool {
     let next = world
-        .get(object)
+        .orders(object)
         .filter(|o| o.current.is_none())
         .and_then(|o| o.commands.front())
         .is_some_and(|c| c.kind == EXECUTE_EFFECT);
@@ -564,7 +568,7 @@ pub fn executing_effect_subactions(world: &World, object: u32) -> Option<Vec<cra
     }
     let shown = execute_effect_subaction(world, object)?;
     let kept = world
-        .get(object)?
+        .orders(object)?
         .sub_actions
         .kept_effect()
         .filter(|s| s.kind == shown.kind && s.data.ints().first() == shown.data.ints().first());

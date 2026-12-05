@@ -75,7 +75,7 @@ pub(crate) fn beside(w: &mut World, c: u32, at: Vec3) -> u32 {
 
 /// The commands queued on `c`, as (kind, int 0).
 pub(crate) fn queued(w: &World, c: u32) -> Vec<(i32, i32)> {
-    let commands = &w.get(c).unwrap().commands;
+    let commands = &w.orders(c).unwrap().commands;
     commands
         .iter()
         .map(|q| (q.kind, q.ints.first().copied().unwrap_or(0)))

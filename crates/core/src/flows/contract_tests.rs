@@ -497,7 +497,7 @@ impl Scene {
 
     /// Whether the walk at the front of the hero's list walks a path.
     fn walks_a_path(&self) -> bool {
-        let Some(o) = self.stage.w.get(self.hero) else {
+        let Some(o) = self.stage.w.orders(self.hero) else {
             return false;
         };
         match o.sub_actions.entries().first().map(|e| &e.action) {

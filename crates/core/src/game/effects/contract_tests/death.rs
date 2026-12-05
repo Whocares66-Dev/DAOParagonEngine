@@ -708,8 +708,11 @@ fn a_standing_death_queues_its_execute_effect_alone() {
         let killer = drawn(&mut w, "");
         let h = make(&mut w);
         apply_by(&mut w, None, killer, h, TYPE_DEATH, DURATION_PERMANENT, 0.0);
-        let o = object_of(&w, h);
-        assert!(o.current.is_none(), "{case}: the command under way dropped");
+        let o = w.orders(h).unwrap();
+        assert!(
+            w.orders(h).unwrap().current.is_none(),
+            "{case}: the command under way dropped"
+        );
         let queued: Vec<_> = o
             .commands
             .iter()

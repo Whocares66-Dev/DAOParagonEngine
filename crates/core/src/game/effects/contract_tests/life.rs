@@ -1181,9 +1181,11 @@ fn a_type_1_effect_is_held_and_removed_with_nothing_done() {
     rule(&mut w, None, |f| {
         crate::game::effects::life::hold_effect(&mut f.game, c, held(TYPE_ONE, DURATION_PERMANENT, 0, c, 1))
     });
-    let o = object_of(&w, c);
     assert!(!w.effects(c).unwrap()[0].invalid, "listed valid");
-    assert!(o.current.is_none() && o.commands.is_empty(), "no command");
+    assert!(
+        w.orders(c).unwrap().current.is_none() && w.orders(c).unwrap().commands.is_empty(),
+        "no command"
+    );
     assert!(w.visuals.shown().is_empty(), "no visual");
     rule(&mut w, None, |f| {
         crate::game::effects::life::remove_effect(&mut f.game, c, 1)

@@ -247,7 +247,7 @@ impl World {
         object: u32,
         live: LiveSubactions<'_>,
     ) -> (Vec<SavedCommand>, Option<SavedCommand>, Option<Vec<Subaction>>) {
-        let Some(o) = self.get(object) else {
+        let Some(o) = self.orders(object) else {
             return (Vec::new(), None, None);
         };
         let queue: Vec<SavedCommand> = o.commands.iter().map(CommandData::to_saved).collect();

@@ -841,7 +841,7 @@ mod tests {
     }
 
     fn kinds(w: &World, c: u32) -> Vec<i32> {
-        w.get(c).unwrap().commands.iter().map(|q| q.kind).collect()
+        w.orders(c).unwrap().commands.iter().map(|q| q.kind).collect()
     }
 
     /// 0x0073D11F `PUSH 0xa`: the command queued is a JumpToLocation.
@@ -877,7 +877,7 @@ mod tests {
             false,
             false
         ));
-        let at = w.get(c).unwrap().commands[0].location.unwrap();
+        let at = w.orders(c).unwrap().commands[0].location.unwrap();
         assert_eq!((at.area, at.position), (other, Vec3::new(3.0, 4.0, 5.0)));
     }
 
@@ -899,7 +899,7 @@ mod tests {
             false
         ));
         w.place_mut(c).unwrap().set_facing(130.0);
-        let at = w.get(c).unwrap().commands[0].location.unwrap();
+        let at = w.orders(c).unwrap().commands[0].location.unwrap();
         assert_eq!(at.vector(), then);
         assert!((at.facing - 40.0).abs() < 1e-3);
     }
@@ -911,7 +911,7 @@ mod tests {
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         assert!(w.queue_jump_to_location(&crate::game::NoTables, c, Vec3::ZERO, area, true, false, false));
         assert!(w.queue_jump_to_location(&crate::game::NoTables, c, Vec3::ZERO, area, false, false, false));
-        let queue = &w.get(c).unwrap().commands;
+        let queue = &w.orders(c).unwrap().commands;
         assert!(queue[0].flag(0));
         assert!(!queue[1].flag(0));
     }
@@ -936,7 +936,7 @@ mod tests {
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         assert!(w.queue_jump_to_location(&crate::game::NoTables, c, Vec3::ZERO, area, false, false, true));
         assert!(w.queue_jump_to_location(&crate::game::NoTables, c, Vec3::ZERO, area, false, false, false));
-        let queue = &w.get(c).unwrap().commands;
+        let queue = &w.orders(c).unwrap().commands;
         assert!(queue[0].is_static);
         assert!(!queue[1].is_static);
     }
@@ -951,7 +951,7 @@ mod tests {
         assert!(w.queue_jump_to_location(&gda, c, Vec3::new(2.0, 0.0, 0.0), area, false, false, false));
         assert!(w.queue_jump_to_location(&gda, c, Vec3::new(3.0, 0.0, 0.0), area, false, false, false));
         let places: Vec<Vec3> = w
-            .get(c)
+            .orders(c)
             .unwrap()
             .commands
             .iter()
@@ -966,7 +966,7 @@ mod tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         assert!(w.queue_jump_to_location(&crate::game::NoTables, c, Vec3::ZERO, area, true, true, true));
-        assert!(!w.get(c).unwrap().commands[0].player_issued);
+        assert!(!w.orders(c).unwrap().commands[0].player_issued);
         let raised = crate::test_support::events(&mut w);
         assert!(raised.iter().all(|e| e.1 != PLAYER_COMMAND_ADDED));
     }
@@ -981,7 +981,7 @@ mod tests {
         w.add_command(c, wait(true));
         assert!(w.queue_jump_to_location(&JUMP_HARD_CLEARS, c, Vec3::ZERO, area, false, true, false));
         assert_eq!(kinds(&w, c), [JUMP_TO_LOCATION, WAIT]);
-        assert!(w.get(c).unwrap().commands[1].is_static);
+        assert!(w.orders(c).unwrap().commands[1].is_static);
 
         let d = creature(&mut w, area, 0, Vec3::ZERO);
         w.add_command(d, wait(false));
@@ -1028,10 +1028,12 @@ mod tests {
             ],
         );
         let o = w.get(c).unwrap();
-        let queued = o
+        let queued = w
+            .orders(c)
+            .unwrap()
             .current
             .iter()
-            .chain(o.commands.iter())
+            .chain(w.orders(c).unwrap().commands.iter())
             .any(|q| q.kind == PLAY_ANIMATION);
         let a = w.activity(c).unwrap();
         assert_eq!(queued, a.deactivating);
@@ -1847,13 +1849,13 @@ mod creature_set_active_tests {
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         w.activity_mut(c).unwrap().deactivating = true;
         let o = w.get_mut(c).unwrap();
-        o.commands.push_back(wait());
+        w.orders_mut(c).unwrap().commands.push_back(wait());
         let host = Ground::default();
         set(&mut w, &host, c, true);
         let a = w.activity(c).unwrap();
         assert!(a.active && !a.deactivating);
         let o = w.get(c).unwrap();
-        assert_eq!(o.commands.len(), 1);
+        assert_eq!(w.orders(c).unwrap().commands.len(), 1);
         assert_eq!(position(&w, c), Vec3::ZERO);
         assert_eq!(host.searches.get(), 0);
     }
@@ -1867,16 +1869,16 @@ mod creature_set_active_tests {
         crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
         w.activity_mut(c).unwrap().deactivating = true;
         let o = w.get_mut(c).unwrap();
-        o.commands.push_back(wait());
         crate::test_support::creature_data_mut(o).pool = Some(crate::world::pool::PoolRef {
             name: "p".into(),
             available: false,
         });
+        w.orders_mut(c).unwrap().commands.push_back(wait());
         w.set_active(c, false);
         let a = w.activity(c).unwrap();
         assert!(a.active && !a.deactivating);
         let o = w.get(c).unwrap();
-        assert_eq!(o.commands.len(), 1);
+        assert_eq!(w.orders(c).unwrap().commands.len(), 1);
         assert!(!w.get_pool_available(c));
     }
 
@@ -1888,12 +1890,12 @@ mod creature_set_active_tests {
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         w.activity_mut(c).unwrap().deactivating = true;
         let o = w.get_mut(c).unwrap();
-        o.commands.push_back(wait());
+        w.orders_mut(c).unwrap().commands.push_back(wait());
         w.set_active(c, false);
         let a = w.activity(c).unwrap();
         assert!(!a.active && !a.deactivating);
         let o = w.get(c).unwrap();
-        assert!(o.commands.is_empty());
+        assert!(w.orders(c).unwrap().commands.is_empty());
     }
 
     /// `SetRate(0)` (0x006B5E0B) and `StopPartnerRate` (0x006B5E12) after the base call: a deactivated creature's pair is let

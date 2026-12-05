@@ -235,8 +235,7 @@ fn run(world: &mut World, object: u32, party: &Party, frame: &Frame, countdown: 
     // (0x006A2580), not by the stance (a drawn creature keeps the combat trees); the pause the base animation; no command.
     let idle = !o.creature_data().is_some_and(|c| c.combat.is_in_combat())
         && frame.playing == Some(crate::game::performing::PAUSE_ROW) // GetPlayingAnimation 0x006956B0 == 1, at 0x006AB71F
-        && o.current.is_none()
-        && o.commands.is_empty();
+        && world.orders(object).is_some_and(|q| q.current.is_none() && q.commands.is_empty());
     if !idle {
         return;
     }
@@ -456,7 +455,7 @@ mod idle_twitch_tests {
         let mut countdown = Some(0);
         update(&mut w, c, &party, &frame, &mut countdown, &no_tables());
         let rows = w
-            .get(c)
+            .orders(c)
             .unwrap()
             .commands
             .iter()
@@ -538,7 +537,7 @@ mod idle_twitch_tests {
             };
             let mut countdown = Some(0);
             update(&mut w, c, &party, &frame, &mut countdown, &no_tables());
-            assert!(w.get(c).unwrap().commands.is_empty(), "{playing:?}");
+            assert!(w.orders(c).unwrap().commands.is_empty(), "{playing:?}");
             assert_eq!(countdown, Some(0), "{playing:?}: the countdown waits");
         }
     }
@@ -623,20 +622,6 @@ mod idle_twitch_tests {
         elapsed_ms: i32,
         combat_trees: bool,
         data: &dyn crate::world::game::Data,
-        setup: impl FnOnce(&mut crate::world::state::object::Object),
-    ) -> Pass {
-        pass_with(at, countdown, elapsed_ms, combat_trees, data, |w, c| {
-            setup(w.get_mut(c).unwrap())
-        })
-    }
-
-    /// [`pass`] with the creature set up through the world, by its id (its activity, which is not its `Object`'s).
-    fn pass_with(
-        at: Vec3,
-        countdown: i32,
-        elapsed_ms: i32,
-        combat_trees: bool,
-        data: &dyn crate::world::game::Data,
         setup: impl FnOnce(&mut crate::world::World, u32),
     ) -> Pass {
         let (mut w, area) = world();
@@ -674,7 +659,7 @@ mod idle_twitch_tests {
     impl Pass {
         fn queued(&self) -> Vec<crate::game::commands::CommandData> {
             self.world
-                .get(self.creature)
+                .orders(self.creature)
                 .unwrap()
                 .commands
                 .iter()
@@ -692,7 +677,8 @@ mod idle_twitch_tests {
     /// runs its countdown down.
     #[test]
     fn update_idle_twitch_skips_a_creature_in_combat() {
-        let p = pass(Vec3::ZERO, 0, 100, false, &no_tables(), |o| {
+        let p = pass(Vec3::ZERO, 0, 100, false, &no_tables(), |w, c| {
+            let o = w.get_mut(c).unwrap();
             crate::test_support::creature_data_mut(o)
                 .combat
                 .set_state(crate::game::combat::combat_data::CombatState::InCombat);
@@ -706,8 +692,8 @@ mod idle_twitch_tests {
     /// its countdown down.
     #[test]
     fn update_idle_twitch_skips_a_creature_with_a_command() {
-        let p = pass(Vec3::ZERO, 0, 100, false, &no_tables(), |o| {
-            o.current = Some(crate::game::commands::CommandData {
+        let p = pass(Vec3::ZERO, 0, 100, false, &no_tables(), |w, c| {
+            w.orders_mut(c).unwrap().current = Some(crate::game::commands::CommandData {
                 kind: crate::game::commands::WAIT,
                 ..Default::default()
             });
@@ -715,7 +701,7 @@ mod idle_twitch_tests {
         assert_eq!(p.queued().len(), 0);
         assert_eq!(p.countdown, Some(0));
         assert_eq!(
-            p.world.get(p.creature).unwrap().current.as_ref().map(|c| c.kind),
+            p.world.orders(p.creature).unwrap().current.as_ref().map(|c| c.kind),
             Some(crate::game::commands::WAIT)
         );
     }
@@ -726,18 +712,18 @@ mod idle_twitch_tests {
     fn update_idle_twitch_below_ai_level_2_needs_a_member_within_50_m() {
         let far = Vec3::new(50.0, 0.0, 0.0);
         for level in [-1, 0, 1] {
-            let p = pass_with(far, 0, 100, false, &no_tables(), |w, c| {
+            let p = pass(far, 0, 100, false, &no_tables(), |w, c| {
                 w.activity_mut(c).unwrap().ai_level.level = level;
             });
             assert!(p.queued().is_empty(), "{level}");
             assert_eq!(p.countdown, Some(0), "{level}");
         }
         // Just within: 49.9 m on the ground, whatever the height.
-        let near = pass_with(Vec3::new(49.9, 0.0, 30.0), 0, 100, false, &no_tables(), |w, c| {
+        let near = pass(Vec3::new(49.9, 0.0, 30.0), 0, 100, false, &no_tables(), |w, c| {
             w.activity_mut(c).unwrap().ai_level.level = 1;
         });
         assert_eq!(near.queued().len(), 1);
-        let always = pass_with(far, 0, 100, false, &no_tables(), |w, c| {
+        let always = pass(far, 0, 100, false, &no_tables(), |w, c| {
             w.activity_mut(c).unwrap().ai_level.level = 2;
         });
         assert_eq!(always.queued().len(), 1);
@@ -747,11 +733,11 @@ mod idle_twitch_tests {
     /// nothing is drawn. At exactly 0 it has run out.
     #[test]
     fn update_idle_twitch_runs_the_countdown_down_by_the_frame() {
-        let p = pass(Vec3::ZERO, 500, 200, false, &no_tables(), |_| {});
+        let p = pass(Vec3::ZERO, 500, 200, false, &no_tables(), |_, _| {});
         assert_eq!(p.countdown, Some(300));
         assert!(p.queued().is_empty());
         assert_eq!(p.world.random, p.before);
-        let out = pass(Vec3::ZERO, 200, 200, false, &no_tables(), |_| {});
+        let out = pass(Vec3::ZERO, 200, 200, false, &no_tables(), |_, _| {});
         assert_eq!(out.queued().len(), 1);
         assert!(out.countdown.unwrap() > 0);
     }
@@ -760,7 +746,8 @@ mod idle_twitch_tests {
     /// weapons' recheck; the countdown is still rolled again (0x006AB8E0), from the stream's first draw.
     #[test]
     fn update_idle_twitch_a_blend_tree_ability_queues_nothing_and_rerolls() {
-        let p = pass(Vec3::ZERO, 0, 100, false, &blend_trees(), |o| {
+        let p = pass(Vec3::ZERO, 0, 100, false, &blend_trees(), |w, c| {
+            let o = w.get_mut(c).unwrap();
             crate::test_support::creature_data_mut(o).modal = vec![7];
             // A template drawn and the weapons sheathed: a recheck would queue a Sheathing.
             crate::test_support::creature_data_mut(o)
@@ -776,7 +763,8 @@ mod idle_twitch_tests {
     /// drawn template) and no twitch; the countdown is rolled again.
     #[test]
     fn update_idle_twitch_a_recheck_queues_the_sheathing_instead_of_a_twitch() {
-        let p = pass(Vec3::ZERO, 0, 100, false, &no_tables(), |o| {
+        let p = pass(Vec3::ZERO, 0, 100, false, &no_tables(), |w, c| {
+            let o = w.get_mut(c).unwrap();
             crate::test_support::creature_data_mut(o)
                 .combat
                 .set_keeps_weapons_drawn(true);
@@ -795,7 +783,8 @@ mod idle_twitch_tests {
     /// the countdown is rolled again.
     #[test]
     fn update_idle_twitch_a_drawn_weapon_queues_nothing() {
-        let p = pass(Vec3::ZERO, 0, 100, false, &no_tables(), |o| {
+        let p = pass(Vec3::ZERO, 0, 100, false, &no_tables(), |w, c| {
+            let o = w.get_mut(c).unwrap();
             crate::test_support::creature_data_mut(o)
                 .combat
                 .set_keeps_weapons_drawn(true);
@@ -812,7 +801,7 @@ mod idle_twitch_tests {
     /// twitch: its row, nLoops -1, play next, the 400 ms lead, interruptible (flag 7), silent.
     #[test]
     fn update_idle_twitch_queues_the_unarmed_exit_then_the_twitch() {
-        let p = pass(Vec3::ZERO, 0, 100, true, &no_tables(), |_| {});
+        let p = pass(Vec3::ZERO, 0, 100, true, &no_tables(), |_, _| {});
         let q = p.queued();
         assert_eq!(q.len(), 2);
         assert_eq!(q[0].kind, PLAY_ANIMATION);
@@ -831,7 +820,7 @@ mod idle_twitch_tests {
         assert_eq!(crate::test_support::look_at_switches(&p.world, p.creature), [false]);
         assert_eq!(p.countdown, Some(countdown_ms(p.base, stream.crt_rand(), 0)));
         // With the combat trees off, the twitch alone.
-        let alone = pass(Vec3::ZERO, 0, 100, false, &no_tables(), |_| {});
+        let alone = pass(Vec3::ZERO, 0, 100, false, &no_tables(), |_, _| {});
         assert_eq!(alone.queued().iter().map(|c| c.ints[0]).collect::<Vec<_>>(), [row]);
     }
 }

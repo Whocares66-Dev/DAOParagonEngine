@@ -597,6 +597,14 @@ impl std::fmt::Debug for World {
                     .collect::<Vec<_>>(),
             )
             .field("activity", &activity)
+            .field(
+                "orders",
+                &self
+                    .ids()
+                    .into_iter()
+                    .map(|id| (id, self.orders(id)))
+                    .collect::<Vec<_>>(),
+            )
             .field("state", &**self)
             .field("clock", self.clock())
             .finish()

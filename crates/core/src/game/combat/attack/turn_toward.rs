@@ -157,8 +157,9 @@ pub fn attack_pending_turn(game: &mut Game<'_>, owner: u32, target: u32) -> Resu
     }
     let Some((here, orientation)) = game
         .world
-        .get(owner)
-        .filter(|o| o.command_result == 1)
+        .orders(owner)
+        .filter(|q| q.command_result == 1)
+        .and(game.world.get(owner))
         .and(game.world.place(owner))
         .map(|o| (o.position, o.orientation))
     else {

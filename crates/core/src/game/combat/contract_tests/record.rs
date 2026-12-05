@@ -140,7 +140,7 @@ fn a_commands_end_zeroes_the_scripts_times() {
         if by_clear {
             w.clear_all_commands(c);
         } else {
-            let done = w.get_mut(c).unwrap().current.take().unwrap();
+            let done = w.orders_mut(c).unwrap().current.take().unwrap();
             w.end_shared_creature(c, &done, status);
         }
         let record = &crate::test_support::creature_data(w.get(c).unwrap()).combat;

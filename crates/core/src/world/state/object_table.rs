@@ -7,6 +7,7 @@
 //! outside. [`Objects`] finds an entity by its id, kept by the id's own hooks, in ascending id order, the order every
 //! pass over the objects takes.
 
+use crate::game::commands::queue::Orders;
 use crate::math::Vec3;
 use crate::rendering::model_lod_level::LOD_CLASS_CONSTRUCTED;
 use crate::rendering::model_lod_level::NO_MODEL_LEVEL;
@@ -24,7 +25,6 @@ use bevy_ecs::entity::Entity;
 use bevy_ecs::lifecycle::HookContext;
 use bevy_ecs::world::DeferredWorld;
 use std::collections::BTreeMap;
-use std::collections::VecDeque;
 
 /// An object's id (`CGameObject`'s id, what `CGameObjectArray` finds it by): the component that makes an entity one of
 /// the world's objects. Immutable, so its hooks see every change: an insert lists the entity under the id in [`Objects`],
@@ -134,14 +134,9 @@ impl World {
                 kind,
                 tag: tag.to_owned(),
                 resref: resref.to_owned(),
-                sub_actions: Default::default(),
                 list,
                 script: String::new(),
                 locals: Locals::default(),
-                commands: VecDeque::new(),
-                current: None,
-                previous: None,
-                command_result: 0,
                 appearance: 0,
                 lod_class: LOD_CLASS_CONSTRUCTED,
                 unavailable_levels: 0,
@@ -192,6 +187,7 @@ impl World {
             Effects::default(),
             Place::new(area, position),
             Activity::default(),
+            crate::game::commands::queue::Orders::default(),
         ));
         if kind.is_object() {
             self.visible_order.push(id);
@@ -352,10 +348,10 @@ impl World {
             let Some(entity) = made.entity_of(id) else {
                 continue;
             };
-            if let Some((kind, object, effects, place, activity)) =
-                made.0.entity_mut(entity).take::<(Kind, Object, Effects, Place, Activity)>()
+            if let Some((kind, object, effects, place, activity, orders)) =
+                made.0.entity_mut(entity).take::<(Kind, Object, Effects, Place, Activity, Orders)>()
             {
-                self.0.spawn((ObjectId(id), kind, object, effects, place, activity));
+                self.0.spawn((ObjectId(id), kind, object, effects, place, activity, orders));
             }
         }
         self.0.resource_mut::<Objects>().ids = made.0.resource::<Objects>().ids;

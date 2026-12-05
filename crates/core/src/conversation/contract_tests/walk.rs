@@ -922,7 +922,7 @@ fn a_switch_acts_through_the_creatures_set_active() {
     let member = world.add(ObjectType::Creature, "m", "m", area, Vec3::new(4.0, 0.0, 0.0));
     crate::game::party::membership::set_follower_state(&mut world, member, crate::game::party::membership::ACTIVE);
     world
-        .get_mut(b)
+        .orders_mut(b)
         .unwrap()
         .commands
         .push_back(crate::game::commands::CommandData {
@@ -932,20 +932,22 @@ fn a_switch_acts_through_the_creatures_set_active() {
     switch(&mut world, owner, &switching(&[("m", 3), ("b", 3)]), true);
     assert_eq!(actives(&world, &[member, b]), [true, false]);
     assert!(
-        world.get(b).unwrap().commands.is_empty(),
+        world.orders(b).unwrap().commands.is_empty(),
         "the deactivated creature's commands cleared"
     );
 
     // An activation of a creature with a deactivation pending takes the mark back, its commands left.
     let (mut world, _, owner, _, b) = switch_world();
     world.activity_mut(b).unwrap().deactivating = true;
-    let o = world.get_mut(b).unwrap();
-    o.commands.push_back(crate::game::commands::CommandData::default());
+    world
+        .orders_mut(b)
+        .unwrap()
+        .commands
+        .push_back(crate::game::commands::CommandData::default());
     switch(&mut world, owner, &switching(&[("b", 1)]), true);
     let a = world.activity(b).unwrap();
     assert!(a.active && !a.deactivating, "active, the pending deactivation gone");
-    let o = world.get(b).unwrap();
-    assert_eq!(o.commands.len(), 1, "its commands left");
+    assert_eq!(world.orders(b).unwrap().commands.len(), 1, "its commands left");
 }
 
 /// When a line is played, the conversation shall apply its phase-0 switches before its speaker is found, so a speaker they

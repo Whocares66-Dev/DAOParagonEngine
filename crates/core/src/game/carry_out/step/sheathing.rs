@@ -36,7 +36,7 @@ pub(super) fn draw_or_sheathe<N>(
     if !*begun {
         *begun = true;
         let data = match on {
-            DrawOn::Command => cx.game.world.get(object).and_then(|o| o.current.clone()),
+            DrawOn::Command => cx.game.world.orders(object).and_then(|o| o.current.clone()),
             DrawOn::Draw => Some(CommandData {
                 ints: vec![DRAW],
                 ..CommandData::default()

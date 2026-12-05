@@ -95,7 +95,7 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, tar
         Ok(true) => return Answer::GoingOn,
         Ok(false) => {}
     }
-    let Some(command) = cx.game.world.get(speaker).and_then(|o| o.current.clone()) else {
+    let Some(command) = cx.game.world.orders(speaker).and_then(|o| o.current.clone()) else {
         return Answer::GoingOn;
     };
     let now = cx.now;

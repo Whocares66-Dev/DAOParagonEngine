@@ -109,7 +109,7 @@ fn a_saved_queue_comes_back_in_order_under_new_sequence_numbers() {
         false,
     ));
     s.queued();
-    let before: Vec<CommandData> = s.w.get(c).unwrap().commands.iter().cloned().collect();
+    let before: Vec<CommandData> = s.w.orders(c).unwrap().commands.iter().cloned().collect();
     let (queue, current, subs) = s.w.saved_commands(c, &|_, _| None);
     assert!(
         current.is_none() && subs.is_none(),
@@ -117,7 +117,7 @@ fn a_saved_queue_comes_back_in_order_under_new_sequence_numbers() {
     );
     let (mut loaded, d) = alone();
     loaded.w.load_commands(d, None, &queue, None);
-    let after: Vec<CommandData> = loaded.w.get(d).unwrap().commands.iter().cloned().collect();
+    let after: Vec<CommandData> = loaded.w.orders(d).unwrap().commands.iter().cloned().collect();
     assert_eq!(after.len(), 3);
     for (a, b) in after.iter().zip(&before) {
         assert_eq!(
@@ -139,7 +139,7 @@ fn a_saved_queue_comes_back_in_order_under_new_sequence_numbers() {
     );
     // Loaded back into the same world, each command has a number it did not have.
     s.w.load_commands(c, None, &queue, None);
-    let again = &s.w.get(c).unwrap().commands;
+    let again = &s.w.orders(c).unwrap().commands;
     assert_eq!(again.len(), 3);
     assert!(
         again
@@ -533,7 +533,7 @@ fn a_saved_command_under_way_comes_back_under_way_with_its_list() {
         &[saved_wait(100)],
         Some(vec![sub(SUBACTION_WAIT, 200, 900)]),
     );
-    let o = world.get(hero).unwrap();
+    let o = world.orders(hero).unwrap();
     assert_eq!(
         o.current.as_ref().map(|c| (c.kind, c.floats.clone())),
         Some((WAIT, vec![0.9])),
@@ -562,7 +562,7 @@ fn a_saved_command_under_way_comes_back_under_way_with_its_list() {
             ..sub(SUBACTION_WAIT, elapsed_ms, length_ms)
         };
         world.load_commands(hero, Some(&saved_wait(3000)), &[], Some(vec![saved]));
-        let e = &world.get(hero).unwrap().sub_actions.entries()[0];
+        let e = &world.orders(hero).unwrap().sub_actions.entries()[0];
         assert_eq!(
             (e.uninterruptible, e.spent_ms, e.length_ms),
             (flag, elapsed_ms, length_ms),
@@ -576,7 +576,7 @@ fn a_saved_command_under_way_comes_back_under_way_with_its_list() {
     let list = [36, 37, 42].map(|kind| sub(kind, 0, 500)).to_vec();
     world.load_commands(hero, Some(&animation), &[], Some(list));
     let numbers: Vec<u32> = world
-        .get(hero)
+        .orders(hero)
         .unwrap()
         .sub_actions
         .entries()
@@ -668,7 +668,7 @@ fn a_saved_command_under_way_with_no_list_ends_at_the_next_step() {
     for (case, current) in [("a wait", saved_wait(500)), ("an animation", animation)] {
         let (mut s, c) = alone();
         s.w.load_commands(c, Some(&current), &[saved_wait(1000), saved_wait(2000)], None);
-        let o = s.w.get(c).unwrap();
+        let o = s.w.orders(c).unwrap();
         assert_eq!(
             o.current.as_ref().map(|q| q.kind as u8),
             Some(current.kind),
@@ -692,11 +692,19 @@ fn a_save_with_no_command_under_way_loads_none() {
     let mut world = World::default();
     let hero = world.hero();
     world.load_commands(hero, None, &[saved_wait(100), saved_wait(200)], None);
-    let o = world.get(hero).unwrap();
-    assert!(o.current.is_none());
-    assert_eq!(o.commands.iter().map(|c| c.floats[0]).collect::<Vec<_>>(), [0.1, 0.2]);
+    assert!(world.orders(hero).unwrap().current.is_none());
+    assert_eq!(
+        world
+            .orders(hero)
+            .unwrap()
+            .commands
+            .iter()
+            .map(|c| c.floats[0])
+            .collect::<Vec<_>>(),
+        [0.1, 0.2]
+    );
     assert!(world.restore_commands(hero, None, Vec::new(), Some(vec![Subaction::default()])));
-    let o = world.get(hero).unwrap();
+    let o = world.orders(hero).unwrap();
     assert!(
         o.current.is_none() && o.sub_actions.is_empty(),
         "a list with no command is dropped"

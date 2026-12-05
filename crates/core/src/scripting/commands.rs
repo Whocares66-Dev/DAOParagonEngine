@@ -777,9 +777,12 @@ mod tests {
             let a = world.activity(c).unwrap();
             assert!(!a.active && !a.deactivating, "{end}");
             let o = world.get(c).unwrap();
-            assert!(o.commands.is_empty() && o.current.is_none(), "{end}");
+            assert!(
+                world.orders(c).unwrap().commands.is_empty() && world.orders(c).unwrap().current.is_none(),
+                "{end}"
+            );
             assert_eq!(
-                o.previous.as_ref().map(|p| p.kind),
+                world.orders(c).unwrap().previous.as_ref().map(|p| p.kind),
                 Some(crate::game::commands::MOVE_TO_LOCATION)
             );
         }
@@ -810,7 +813,7 @@ mod tests {
         assert!(a.active && !a.deactivating);
         let o = world.get(chest).unwrap();
         assert_eq!(
-            o.previous.as_ref().map(|p| p.kind),
+            world.orders(chest).unwrap().previous.as_ref().map(|p| p.kind),
             Some(crate::game::commands::MOVE_TO_LOCATION)
         );
         let completions: Vec<Vec<i32>> = std::iter::from_fn(|| world.next_given())
@@ -871,7 +874,7 @@ mod tests {
         world.complete(gossip, SUCCESSFUL);
         world.step += 1;
         crate::scripting::events::end_finished_commands(&mut world);
-        assert_eq!(world.get(gossip).unwrap().commands.len(), 1);
+        assert_eq!(world.orders(gossip).unwrap().commands.len(), 1);
     }
 
     #[test]
@@ -1241,7 +1244,7 @@ mod tests {
             let o = w.get(c).unwrap();
             assert!(!o.interaction.interactive);
             assert_eq!(
-                o.commands.front().map(|x| x.kind),
+                w.orders(c).unwrap().commands.front().map(|x| x.kind),
                 Some(crate::game::commands::PLAY_ANIMATION)
             );
             assert!(!a.is_active());

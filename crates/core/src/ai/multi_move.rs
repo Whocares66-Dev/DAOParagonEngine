@@ -583,7 +583,7 @@ impl<N> MultiMoveWalker<'_, '_, N> {
     fn run_flag(&self) -> bool {
         self.game
             .world
-            .get(self.object)
+            .orders(self.object)
             .and_then(|o| o.current.as_ref())
             .is_some_and(crate::game::performing::run_flag)
     }

@@ -243,7 +243,7 @@ pub(crate) fn turn_scene(at: Vec3, tail: Vec<Op>) -> (World, Table, u32, u32) {
     world.place_mut(owner).unwrap().orientation = Vec3::new(0.0, 1.0, 0.0);
     let o = world.get_mut(owner).unwrap();
     o.script = "owner_core".into();
-    o.command_result = 0;
+    world.orders_mut(owner).unwrap().command_result = 0;
     let scripts = Table(HashMap::from([("owner_core".to_owned(), pending_turn_recorder(tail))]));
     (world, scripts, owner, target)
 }

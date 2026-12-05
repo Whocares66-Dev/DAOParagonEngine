@@ -192,7 +192,7 @@ fn a_lunge_lasts_until_its_command_ends() {
             .root_motion
             .is_lunging()
     );
-    let done = w.get_mut(a).unwrap().current.take().unwrap();
+    let done = w.orders_mut(a).unwrap().current.take().unwrap();
     w.end_shared_creature(a, &done, SUCCESSFUL);
     assert!(
         !crate::test_support::creature_data(w.get(a).unwrap())

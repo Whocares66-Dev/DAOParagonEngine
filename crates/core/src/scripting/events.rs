@@ -918,22 +918,21 @@ mod tests {
         let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         let hero = world.hero();
         world.put_in_area(hero, area);
-        let o = world.get_mut(hero).unwrap();
-        o.current = Some(CommandData {
+        world.orders_mut(hero).unwrap().current = Some(CommandData {
             kind: USE_OBJECT,
             ..CommandData::default()
         });
-        o.commands.push_back(CommandData {
+        world.orders_mut(hero).unwrap().commands.push_back(CommandData {
             kind: WAIT,
             ..CommandData::default()
         });
-        o.commands.push_back(CommandData {
+        world.orders_mut(hero).unwrap().commands.push_back(CommandData {
             kind: WAIT,
             is_static: true,
             ..CommandData::default()
         });
         controlled_exits_area(&mut world, &mut table(), None);
-        let o = world.get(hero).unwrap();
+        let o = world.orders(hero).unwrap();
         assert!(o.current.is_none(), "the use under way ended");
         assert_eq!(o.commands.len(), 1);
         assert!(o.commands[0].is_static, "a static command stays");
@@ -942,7 +941,7 @@ mod tests {
     /// A creature in `area` with one order under way (a WAIT, not static), for the RemovePartyFromArea tests.
     fn ordered(world: &mut World, tag: &str, area: u32) -> u32 {
         let o = world.add(ObjectType::Creature, tag, tag, area, Vec3::ZERO);
-        world.get_mut(o).unwrap().current = Some(crate::game::commands::CommandData {
+        world.orders_mut(o).unwrap().current = Some(crate::game::commands::CommandData {
             kind: crate::game::commands::WAIT,
             ..crate::game::commands::CommandData::default()
         });
@@ -959,7 +958,7 @@ mod tests {
         world.put_in_area(hero, area);
         let f = ordered(&mut world, "f", area);
         crate::game::party::membership::set_follower_state(&mut world, f, crate::game::party::membership::ACTIVE);
-        world.get_mut(hero).unwrap().current = Some(crate::game::commands::CommandData {
+        world.orders_mut(hero).unwrap().current = Some(crate::game::commands::CommandData {
             kind: crate::game::commands::WAIT,
             ..crate::game::commands::CommandData::default()
         });
@@ -967,8 +966,8 @@ mod tests {
         world.destroy(party);
         assert_eq!(crate::game::party::membership::get_party(&world), None);
         controlled_exits_area(&mut world, &mut table(), None);
-        assert!(world.get(hero).unwrap().current.is_some());
-        assert!(world.get(f).unwrap().current.is_some());
+        assert!(world.orders(hero).unwrap().current.is_some());
+        assert!(world.orders(f).unwrap().current.is_some());
     }
 
     /// RemovePartyFromArea walks the party pool (party+0x244), not the active party: a follower AVAILABLE in the pool but not
@@ -992,15 +991,15 @@ mod tests {
             !crate::game::party::membership::members(&world).contains(&parked),
             "in the pool, not the party"
         );
-        world.get_mut(hero).unwrap().current = Some(crate::game::commands::CommandData {
+        world.orders_mut(hero).unwrap().current = Some(crate::game::commands::CommandData {
             kind: crate::game::commands::WAIT,
             ..crate::game::commands::CommandData::default()
         });
         controlled_exits_area(&mut world, &mut table(), None);
-        assert!(world.get(hero).unwrap().current.is_none(), "the hero is in the pool");
-        assert!(world.get(active).unwrap().current.is_none());
+        assert!(world.orders(hero).unwrap().current.is_none(), "the hero is in the pool");
+        assert!(world.orders(active).unwrap().current.is_none());
         assert!(
-            world.get(parked).unwrap().current.is_none(),
+            world.orders(parked).unwrap().current.is_none(),
             "a pool member out of the party too"
         );
     }
@@ -1016,7 +1015,7 @@ mod tests {
         let stranger = ordered(&mut world, "stranger", area);
         assert!(!crate::game::party::membership::pool(&world).contains(&stranger));
         controlled_exits_area(&mut world, &mut table(), None);
-        assert!(world.get(stranger).unwrap().current.is_some());
+        assert!(world.orders(stranger).unwrap().current.is_some());
         assert_eq!(world.place(stranger).unwrap().area, area);
     }
 
@@ -1032,7 +1031,7 @@ mod tests {
         crate::game::party::membership::set_follower_state(&mut world, away, crate::game::party::membership::AVAILABLE);
         assert!(crate::game::party::membership::pool(&world).contains(&away));
         controlled_exits_area(&mut world, &mut table(), None);
-        assert!(world.get(away).unwrap().current.is_some());
+        assert!(world.orders(away).unwrap().current.is_some());
     }
 
     /// A non-party follower (party+0x260) is never in the pool (`AddNonPartyFollower` 0x006342E0 refuses a pool member), so
@@ -1047,7 +1046,7 @@ mod tests {
         assert!(crate::game::party::membership::add_non_party_follower(&mut world, dog));
         assert!(!crate::game::party::membership::pool(&world).contains(&dog));
         controlled_exits_area(&mut world, &mut table(), None);
-        assert!(world.get(dog).unwrap().current.is_some());
+        assert!(world.orders(dog).unwrap().current.is_some());
         assert_eq!(world.place(dog).unwrap().area, area);
     }
 

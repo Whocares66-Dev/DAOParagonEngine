@@ -27,6 +27,45 @@ use crate::world::World;
 use crate::world::creature::setters;
 use crate::world::game::Data;
 
+/// An object's commands: the part of `CCObject` its command handler keeps, a component of the object's entity beside
+/// its [`Object`](crate::world::state::object::Object) (#532, the objects' plan, step B5). Every object is made with an
+/// empty one ([`World::add_as`]), as every object held these fields while they were `Object`'s.
+///
+/// The rules reach it by the object's id ([`World::orders`], [`World::orders_mut`]); a host through `Query<&Orders>` on
+/// the object's entity, which a drawing's `Draws` names. A write marks this component changed, not the object. Named
+/// apart from Bevy's `Commands`: these are the game's.
+#[derive(Clone, Debug, Default, bevy_ecs::component::Component)]
+pub struct Orders {
+    /// Its commands waiting, the next first (`CCObject` +0x2CC, their count +0x2D4).
+    pub commands: std::collections::VecDeque<CommandData>,
+    /// The command under way: the first word of the `CurrentActionQueue` (+0x2DC).
+    pub current: Option<CommandData>,
+    /// The command it last finished (+0x2C8, `CCObject::GetPreviousCommand` 0x0073C5E0, `GetPreviousCommand`).
+    pub previous: Option<CommandData>,
+    /// What `SetCommandResult` (0x0065C0B0) last set (+0x3D4).
+    pub command_result: i32,
+    /// The steps of `current` still to run ([`crate::game::carry_out::SubActionList`], the `CurrentActionQueue` at
+    /// +0x2DC): a command under way whose list is empty is done and ends with success at the head of the object's next
+    /// step (`StepCommands` 0x0073D320 at 0x0073D360), unless a clear takes it first.
+    pub sub_actions: crate::game::carry_out::SubActionList,
+}
+
+impl World {
+    /// The commands of the object of id `id`, whatever its kind; none for an id naming no object.
+    pub fn orders(&self, id: u32) -> Option<&Orders> {
+        let entity = self.entity_of(id)?;
+        self.ecs().get::<Orders>(entity)
+    }
+
+    /// [`World::orders`], to change them.
+    pub fn orders_mut(&mut self, id: u32) -> Option<&mut Orders> {
+        let entity = self.entity_of(id)?;
+        self.ecs_mut()
+            .get_mut::<Orders>(entity)
+            .map(bevy_ecs::change_detection::Mut::into_inner)
+    }
+}
+
 /// Whether a move's own end handler calls `CCCreature::DropWalk` (0x006A2A20, the path cleared and state 0) before
 /// `EndShared`: a move to a location, through places or to an object, or a drive (`Commands::MoveToLocationEnd`
 /// 0x00746D60, `MoveToPointsEnd` 0x00746DC0, `MoveToObjectEnd` 0x00746DD0), that did not succeed (the command's +0x50, 1).
@@ -68,7 +107,7 @@ pub fn move_blocked_by_hold_position(world: &World, tables: &dyn Data, object: u
     {
         return true;
     }
-    let Some(command) = world.get(object).and_then(|o| o.current.as_ref()) else {
+    let Some(command) = world.orders(object).and_then(|o| o.current.as_ref()) else {
         return false;
     };
     !command.player_issued
@@ -94,7 +133,7 @@ impl World {
     /// `ClearCurrentCommand(-2, 0, 1, 0)` (0x0073CA0D, [`World::clear_current_command`]: not a static one) and the queue
     /// is not looked at; else the first queued with it (+0x2CC) is taken out silently (0x0073CA65).
     pub fn for_script_remove_command(&mut self, object: u32, id: u64) {
-        let Some(o) = self.get_mut(object) else { return };
+        let Some(o) = self.orders_mut(object) else { return };
         if o.current.as_ref().is_some_and(|c| c.id == id) {
             self.clear_current_command(object, true, false);
             return;
@@ -109,7 +148,7 @@ impl World {
     /// the ids of each USE_ABILITY command whose int 0 is the ability are kept, then each is removed as `RemoveCommand` removes a
     /// queued one (`ForScript_RemoveCommand`, 0x0073C9E0), silently. Returns the ids, in the order removed.
     pub(crate) fn remove_queued_ability_commands(&mut self, creature: u32, ability: i32) -> Vec<u64> {
-        let Some(o) = self.get_mut(creature) else {
+        let Some(o) = self.orders_mut(creature) else {
             return Vec::new();
         };
         let ids: Vec<u64> = o
@@ -143,7 +182,7 @@ impl World {
         if self.finished(object) {
             return None;
         }
-        let o = self.get_mut(object)?;
+        let o = self.orders_mut(object)?;
         if o.current.is_none() {
             let mut next = o.commands.pop_front()?;
             // A type with no start handler: popped and dropped, not current, not ended (0x00742DBD).
@@ -162,7 +201,7 @@ impl World {
             let started_in_step = matches!(next.kind, ATTACK | crate::game::commands::USE_ABILITY)
                 && !sub_actions::adds_nothing(self, object, &next);
             if steps.is_empty() && !started_in_step {
-                let o = self.get_mut(object)?;
+                let o = self.orders_mut(object)?;
                 o.sub_actions = crate::game::carry_out::SubActionList::default();
                 o.current = Some(next);
                 return None;
@@ -188,14 +227,14 @@ impl World {
             if next.kind == DRIVE {
                 drive::drive_start(self, object, &mut next);
             }
-            let o = self.get_mut(object)?;
+            let o = self.orders_mut(object)?;
             o.sub_actions = crate::game::carry_out::SubActionList::of(steps);
             o.current = Some(next);
             if execute_effect {
                 death::death_command_started(self, object);
             }
         }
-        self.get(object)?.current.as_ref()
+        self.orders(object)?.current.as_ref()
     }
 
     /// The next step outside the frame's pass (a test, a host with no pass of its own): `World::step` moved on and the
@@ -210,7 +249,7 @@ impl World {
     /// Whether the object's current command has all its sub-actions done (its list empty: the last answered done, its
     /// carrier called `complete` with COMMAND_SUCCESSFUL, or its start added none) and waits for its next step to end it.
     pub fn finished(&self, object: u32) -> bool {
-        self.get(object)
+        self.orders(object)
             .is_some_and(|o| o.current.is_some() && o.sub_actions.is_empty())
     }
 
@@ -220,7 +259,7 @@ impl World {
         if self.finished(object) {
             return None;
         }
-        self.get(object)?.current.as_ref()
+        self.orders(object)?.current.as_ref()
     }
 
     /// The head of the object's step (`CCObject::StepCommands` 0x0073D320, 0x0073D360-0x0073D377): a current command with
@@ -236,7 +275,7 @@ impl World {
         if !self.activity(object)?.active {
             return None;
         }
-        self.get_mut(object)?.current.take()
+        self.orders_mut(object)?.current.take()
     }
 
     /// `CCObject::QueueCommand`'s PLAYER_COMMAND_ADDED (0x0073CD10: `RunEventScript` 0x00698960 at 0x0073CDD1) for an
@@ -257,11 +296,14 @@ impl World {
         if command.player_issued && self.get(object).is_some() {
             self.player_command_added(object, command.kind);
         }
-        let Some(o) = self.get_mut(object) else {
+        let Some(o) = self.get(object) else {
             return false;
         };
         let ability = (command.kind == USE_ABILITY && o.kind == crate::world::state::object::ObjectType::Creature)
             .then(|| command.ints.first().copied().unwrap_or(0));
+        let Some(o) = self.orders_mut(object) else {
+            return false;
+        };
         o.commands.push_back(command);
         if let Some(ability) = ability {
             // CCCreatureStats::CheckModalAbilities(0, ability, 0), CALL 0x0073CEF3: inside the queueing, paused or not.
@@ -294,7 +336,7 @@ impl World {
             resumed
         };
         let mut ids: Vec<u64> = queue.iter().chain(&current).map(|_| self.next_command_id()).collect();
-        let Some(o) = self.get_mut(object) else { return false };
+        let Some(o) = self.orders_mut(object) else { return false };
         let mut give = |mut c: CommandData| {
             c.id = ids.remove(0);
             c
@@ -327,7 +369,7 @@ impl World {
 
     /// Whether an object is doing nothing and has nothing queued.
     pub fn idle(&self, object: u32) -> bool {
-        self.get(object)
+        self.orders(object)
             .is_some_and(|o| o.current.is_none() && o.commands.is_empty())
     }
 
@@ -347,14 +389,14 @@ impl World {
     /// ([`crate::game::carry_out::SubActionList::release`]), as the exe's runner lets each go that answers 1.
     pub fn complete(&mut self, object: u32, status: i32) {
         if status == SUCCESSFUL {
-            if let Some(o) = self.get_mut(object)
+            if let Some(o) = self.orders_mut(object)
                 && o.current.is_some()
             {
                 o.sub_actions.release();
             }
             return;
         }
-        let Some(o) = self.get_mut(object) else { return };
+        let Some(o) = self.orders_mut(object) else { return };
         let Some(done) = o.current.take() else { return };
         self.command_ended(object, &done, status, true);
     }
@@ -388,7 +430,7 @@ impl World {
     /// scripts' ClearAllCommands does (for the host's own orders, a player's click or the remote
     /// control).
     pub fn clear_all_commands(&mut self, object: u32) {
-        let Some(o) = self.get_mut(object) else { return };
+        let Some(o) = self.orders_mut(object) else { return };
         o.commands.clear();
         if let Some(c) = o.current.take() {
             self.command_ended(object, &c, CLEARED, false);
@@ -406,7 +448,7 @@ impl World {
     /// 0x0073C985) freed with no COMMAND_COMPLETE, a static one kept, then `ClearCurrentCommand(-2, 0, hard, and_static)`
     /// ([`World::clear_current_command`]). Whether anything was freed or cleared.
     pub fn clear_all_commands_with(&mut self, object: u32, hard: bool, and_static: bool) -> bool {
-        let Some(o) = self.get_mut(object) else { return false };
+        let Some(o) = self.orders_mut(object) else { return false };
         let queued = o.commands.len();
         o.commands.retain(|c| c.is_static);
         let freed = o.commands.len() < queued;
@@ -423,7 +465,7 @@ impl World {
     /// `ClearAllCommands(x, y)` passes (x, y) (0x0073C9C6), `ClearCurrentCommand`'s script handler (1, 0) (0x0065BF8A), and
     /// `RemoveCommand` (1, 0) (0x0073CA0D). Whether it was cleared.
     pub fn clear_current_command(&mut self, object: u32, a4: bool, a5: bool) -> bool {
-        let Some(o) = self.get_mut(object) else { return false };
+        let Some(o) = self.orders_mut(object) else { return false };
         let Some(c) = o.current.as_ref() else { return false };
         let candidate = !c.is_static || a5;
         let gives_way = a4 || o.sub_actions.front_gives_way();
@@ -454,7 +496,7 @@ impl World {
     pub(crate) fn command_ended(&mut self, object: u32, done: &CommandData, status: i32, immediate: bool) {
         // Its steps let go (`CurrentActionQueue::ReleaseSubActions` 0x00745B10, before `Commands::End` in the clear,
         // 0x0073C78E, and in `EndShared` 0x00746900 for the step's own ends).
-        if let Some(o) = self.get_mut(object) {
+        if let Some(o) = self.orders_mut(object) {
             o.sub_actions.release();
         }
         // The deactivation pending (+0x421) is carried out by the end of a move (MoveToLocationEnd) or of a
@@ -476,7 +518,7 @@ impl World {
             return;
         }
         crate::world::state::object::set_object_active(self, object, false); // CCObject::SetActive 0x00698CD0
-        let Some(o) = self.get_mut(object) else { return };
+        let Some(o) = self.orders_mut(object) else { return };
         // ClearAllCommands(1, 1) (0x0073C930): nothing is under way now; what waits not static is dropped, silently
         // (0x0073C985), a static one kept.
         o.commands.retain(|c| c.is_static);
@@ -650,7 +692,7 @@ impl World {
                 can_use::release_for_use(self, object, item);
             }
         }
-        if let Some(o) = self.get_mut(object) {
+        if let Some(o) = self.orders_mut(object) {
             o.previous = Some(done.clone());
         }
         // EndShared (0x00746900) calls CCCreature::ResumeLookAt (0x006A0040) itself, at 0x00746A88, for a creature, after ReleaseLookAtAndProjectiles (the creature's virtual 0x006A53D0, `ClearByte_0x250`, which clears the byte +0x24C and does that resume, is another way to it).
@@ -720,7 +762,7 @@ pub(super) fn add_behaviour(world: &World, tables: &dyn Data, object: u32, kind:
         return overridden; // 0x0073CDF4
     }
     let same = world
-        .get(object)
+        .orders(object)
         .and_then(|o| o.current.as_ref())
         .is_some_and(|c| c.kind == kind);
     if same {
@@ -862,11 +904,14 @@ pub(crate) fn queue_command(
         player_command_added(game, object, command.kind);
     }
     apply_add_behaviour(game, object, &command, behaviour);
-    let Some(o) = game.world.get_mut(object) else {
+    let Some(o) = game.world.get(object) else {
         return false;
     };
     let ability = (command.kind == USE_ABILITY && o.kind == crate::world::state::object::ObjectType::Creature)
         .then(|| command.ints.first().copied().unwrap_or(0));
+    let Some(o) = game.world.orders_mut(object) else {
+        return false;
+    };
     if front {
         o.commands.push_front(command);
     } else {
@@ -957,7 +1002,7 @@ mod commands_tests {
         w.add_command(attacker, attack());
         assert_eq!(waiting_commands(&w, attacker), 1);
         w.start_next(attacker, &crate::game::NoTables);
-        assert!(w.get(attacker).unwrap().current.is_some());
+        assert!(w.orders(attacker).unwrap().current.is_some());
         assert_eq!(waiting_commands(&w, attacker), 0);
         assert!(evade_allowed(None, waiting_commands(&w, attacker), false));
         w.add_command(attacker, attack());
@@ -989,5 +1034,67 @@ mod commands_tests {
         // On the target's spot the way is (1, 0, 0): 90 degrees from north, so refused; from east, faced.
         assert!(!evade_faces(Vec3::ZERO, Vec3::ZERO, north));
         assert!(evade_faces(Vec3::ZERO, Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0)));
+    }
+}
+
+#[cfg(test)]
+mod orders_tests {
+    use super::Orders;
+    use crate::game::commands::{CommandData, WAIT};
+    use crate::math::Vec3;
+    use crate::scripting::value::OBJECT_INVALID;
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
+
+    /// An item made, with a wait queued.
+    fn waiting(w: &mut World) -> u32 {
+        let item = w.add(ObjectType::Item, "i", "", OBJECT_INVALID, Vec3::ZERO);
+        w.add_command(
+            item,
+            CommandData {
+                kind: WAIT,
+                ..Default::default()
+            },
+        );
+        item
+    }
+
+    /// The types of the commands queued on the object of id `id`, none for an id naming no object.
+    fn queued(w: &World, id: u32) -> Option<Vec<i32>> {
+        w.orders(id).map(|o| o.commands.iter().map(|c| c.kind).collect())
+    }
+
+    /// When an object is made it shall have no command queued, under way or finished; a command queued on it shall be
+    /// found by the object's id, on the object's own entity; once the object is destroyed its id shall find no
+    /// commands.
+    #[test]
+    fn an_objects_commands_are_found_by_its_id_until_it_is_gone() {
+        let mut w = World::default();
+        let made = w.add(ObjectType::Item, "made", "", OBJECT_INVALID, Vec3::ZERO);
+        let fresh = w.orders(made).expect("made with its commands");
+        assert!(fresh.commands.is_empty() && fresh.current.is_none() && fresh.previous.is_none());
+        assert_eq!(fresh.command_result, 0);
+        let item = waiting(&mut w);
+        assert_eq!(queued(&w, item), Some(vec![WAIT]));
+        let entity = w.entity_of(item).unwrap();
+        assert_eq!(
+            w.ecs().get::<Orders>(entity).map(|o| o.commands.len()),
+            Some(1),
+            "on its entity"
+        );
+        w.destroy(item);
+        assert_eq!(queued(&w, item), None, "gone with the object");
+    }
+
+    /// When a world made beside is moved into a Bevy world (a host's start, a test's), each object shall bring the
+    /// commands it has.
+    #[test]
+    fn a_world_moved_in_brings_each_objects_commands() {
+        let mut made = World::default();
+        let item = waiting(&mut made);
+        let mut ecs = bevy_ecs::world::World::new();
+        World::install(&mut ecs);
+        let world = made.move_into(&mut ecs);
+        assert_eq!(queued(world, item), Some(vec![WAIT]));
     }
 }

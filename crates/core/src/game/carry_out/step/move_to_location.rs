@@ -180,7 +180,7 @@ fn answer<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: &mut 
 fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut MoveToLocation) -> Answer {
     let object = cx.object;
     step.walk.begun = true;
-    let command = cx.game.world.get_mut(object).and_then(|o| o.current.as_mut());
+    let command = cx.game.world.orders_mut(object).and_then(|o| o.current.as_mut());
     let location_move = command.as_ref().is_some_and(|c| c.kind == MOVE_TO_LOCATION);
     let place = match (step.place, command) {
         (Some(place), _) => Some(place),
@@ -230,7 +230,7 @@ fn retarget<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: &mu
     let to = cx
         .game
         .world
-        .get_mut(object)
+        .orders_mut(object)
         .and_then(|o| o.current.as_mut())
         .and_then(|c| {
             let to = c
@@ -459,7 +459,7 @@ fn take_move_target<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, h
     let no_move_target = cx
         .game
         .world
-        .get(object)
+        .orders(object)
         .and_then(|o| o.current.as_ref())
         .is_some_and(crate::ai::strafe::walk_takes_no_move_target);
     let strafes = host.strafes();
@@ -498,7 +498,7 @@ fn in_the_way<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, here: V
     let Some(next) = w.path.get(w.next).copied() else {
         return false;
     };
-    let current = cx.game.world.get(object).and_then(|o| o.current.as_ref());
+    let current = cx.game.world.orders(object).and_then(|o| o.current.as_ref());
     let follow = current.is_some_and(|c| c.flag(in_way::FLAG_FOLLOW));
     let in_combat = approach::is_in_combat(cx.game.world, object);
     let mut blocked = host.parts().0.blocked;

@@ -191,7 +191,11 @@ fn add_command_answers_whether_it_queued() {
             [I(0)],
             "{case}"
         );
-        assert_eq!(s.w.get(id).map_or(0, |o| o.commands.len()), 0, "{case}: nothing queued");
+        assert_eq!(
+            s.w.orders(id).map_or(0, |o| o.commands.len()),
+            0,
+            "{case}: nothing queued"
+        );
     }
     let none = s.cmd(c, GET_CURRENT_COMMAND, &[O(c)]).remove(0);
     assert_eq!(
@@ -890,7 +894,7 @@ fn the_queues_script_commands_change_nothing_for_an_id_get_object_by_id_does_not
     let held = data_of(&wait);
     // A record of each id that has one, holding a wait queued, under way and ended.
     for (_, id) in not_found(&s) {
-        if let Some(o) = s.w.get_mut(id) {
+        if let Some(o) = s.w.orders_mut(id) {
             o.commands.push_back(held.clone());
             o.current = Some(held.clone());
             o.previous = Some(held.clone());
@@ -939,7 +943,7 @@ fn the_queues_script_commands_change_nothing_for_an_id_get_object_by_id_does_not
                     assert_eq!(s.type_of(c, v.clone()), 0, "{case}");
                 }
             }
-            if let Some(o) = s.w.get(id) {
+            if let Some(o) = s.w.orders(id) {
                 assert_eq!(
                     o.commands.iter().map(|q| q.id).collect::<Vec<_>>(),
                     [held.id],
@@ -953,7 +957,7 @@ fn the_queues_script_commands_change_nothing_for_an_id_get_object_by_id_does_not
     }
     assert!(s.queued().is_empty(), "no event");
     assert_eq!(
-        s.w.get(c).unwrap().command_result,
+        s.w.orders(c).unwrap().command_result,
         0,
         "the caller's own result word is not written"
     );
@@ -1309,7 +1313,7 @@ fn get_current_command_answers_the_command_under_way() {
             "{case}: the engine's readers see the same"
         );
         if let Some(ms) = answer {
-            let under_way = s.w.get(c).unwrap().current.as_ref().map(|q| q.id);
+            let under_way = s.w.orders(c).unwrap().current.as_ref().map(|q| q.id);
             assert_eq!(Some(data_of(&v).id), under_way, "{case}: its own number");
             assert_eq!(int_0(&mut s, c, v), ms, "{case}");
         }
@@ -1355,7 +1359,7 @@ fn set_command_result_writes_the_objects_result_word() {
     let (mut s, c) = alone();
     for (case, result) in RESULTS {
         assert_eq!(s.cmd(c, SET_COMMAND_RESULT, &[O(c), I(result)]), [], "{case}");
-        assert_eq!(s.w.get(c).unwrap().command_result, result, "{case}");
+        assert_eq!(s.w.orders(c).unwrap().command_result, result, "{case}");
     }
 }
 
@@ -1385,7 +1389,7 @@ fn held_member() -> (World, u32) {
 
 /// The command under way on `c` made the player's order.
 fn players_order(w: &mut World, c: u32) {
-    if let Some(command) = w.get_mut(c).and_then(|o| o.current.as_mut()) {
+    if let Some(command) = w.orders_mut(c).and_then(|o| o.current.as_mut()) {
         command.player_issued = true;
     }
 }
@@ -1415,7 +1419,7 @@ fn hold_position_holds_movement_disabled_or_a_party_members_own_command() {
             |w, c| {
                 disable_movement(w, c);
                 set_follower_state(w, c, AVAILABLE);
-                w.get_mut(c).unwrap().current = None;
+                w.orders_mut(c).unwrap().current = None;
                 w.party_state.hold = false;
             },
             false,
@@ -1435,7 +1439,7 @@ fn hold_position_holds_movement_disabled_or_a_party_members_own_command() {
         ),
         (
             "no command under way",
-            |w, c| w.get_mut(c).unwrap().current = None,
+            |w, c| w.orders_mut(c).unwrap().current = None,
             true,
             false,
         ),
@@ -1458,13 +1462,13 @@ fn hold_position_holds_movement_disabled_or_a_party_members_own_command() {
         ("HoldPositions off", |w, _| w.party_state.hold = false, true, false),
         (
             "a type whose row is 0",
-            |w, c| w.get_mut(c).unwrap().current.as_mut().unwrap().kind = WAIT,
+            |w, c| w.orders_mut(c).unwrap().current.as_mut().unwrap().kind = WAIT,
             true,
             false,
         ),
         (
             "a type with no row",
-            |w, c| w.get_mut(c).unwrap().current.as_mut().unwrap().kind = NO_ROW,
+            |w, c| w.orders_mut(c).unwrap().current.as_mut().unwrap().kind = NO_ROW,
             true,
             false,
         ),
@@ -1576,10 +1580,10 @@ fn removing_an_ability_drops_its_queued_uses() {
         for &q in queue {
             assert!(queue_command_back(&mut w, c, of(q), 0), "{case}");
         }
-        w.get_mut(c).unwrap().current = under_way.map(of);
+        w.orders_mut(c).unwrap().current = under_way.map(of);
         let _ = w.take_due_for_test();
         w.remove_queued_ability_commands(c, TAKEN);
-        let o = w.get(c).unwrap();
+        let o = w.orders(c).unwrap();
         let left: Vec<(i32, i32)> = o.commands.iter().map(|q| (q.kind, q.ints[0])).collect();
         assert_eq!(left, after, "{case}");
         assert_eq!(

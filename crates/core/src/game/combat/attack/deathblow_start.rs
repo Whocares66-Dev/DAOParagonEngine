@@ -114,8 +114,10 @@ pub fn deathblow_choice(
         let (row, key) = sync_death_match(data, 0, piercing, 0, 0, style, rand);
         return choice(row, 0, None, format!("no target: {key}"));
     };
-    if o.current
-        .as_ref()
+    if game
+        .world
+        .orders(t)
+        .and_then(|q| q.current.as_ref())
         .is_some_and(|c| c.is_static && c.kind != crate::game::commands::EXECUTE_EFFECT)
     {
         return choice(0, 0, victim, "the target's current command is static".into());

@@ -340,7 +340,7 @@ pub fn prepare_run(f: &mut Functions<'_>, host: &mut dyn AttackHost, object: u32
     } else {
         steps.extend([turn, strike(StrikeKind::Swing)]);
     }
-    if let Some(o) = f.game.world.get_mut(object) {
+    if let Some(o) = f.game.world.orders_mut(object) {
         for step in steps {
             o.sub_actions.push(step);
         }
@@ -889,7 +889,7 @@ mod tests {
 
     /// The attacker's list made these steps.
     fn list(world: &mut World, attacker: u32, steps: Vec<Entry>) {
-        world.get_mut(attacker).unwrap().sub_actions = SubActionList::of(steps);
+        world.orders_mut(attacker).unwrap().sub_actions = SubActionList::of(steps);
     }
 
     /// The attack's list past its approach: its preparation alone (the approach answered 1).
@@ -916,7 +916,7 @@ mod tests {
     /// The blow on the attacker's list, set up.
     fn blow(world: &World, attacker: u32) -> &SwingState {
         world
-            .get(attacker)
+            .orders(attacker)
             .unwrap()
             .sub_actions
             .entries()
@@ -931,7 +931,7 @@ mod tests {
     /// The types of the steps on the attacker's list.
     fn steps(world: &World, attacker: u32) -> Vec<u32> {
         world
-            .get(attacker)
+            .orders(attacker)
             .unwrap()
             .sub_actions
             .entries()
@@ -958,7 +958,7 @@ mod tests {
     }
 
     fn current_kind(world: &World, object: u32) -> Option<i32> {
-        world.get(object).unwrap().current.as_ref().map(|c| c.kind)
+        world.orders(object).unwrap().current.as_ref().map(|c| c.kind)
     }
 
     /// `AttackStart` (0x00742FD0) adds the approach (4 for a melee weapon) and the preparation (50), both giving way to a
@@ -969,7 +969,7 @@ mod tests {
         let mut world = World::default();
         let (attacker, _, order) = attacking(&mut world, 1);
         let bytes = |world: &World| -> Vec<(u32, bool)> {
-            let o = world.get(attacker).unwrap();
+            let o = world.orders(attacker).unwrap();
             o.sub_actions
                 .entries()
                 .iter()
@@ -1135,7 +1135,7 @@ mod tests {
         let (attacker, target, order) = attacking(world, 1);
         let a = world.get_mut(attacker).unwrap();
         a.appearance = appearance;
-        a.command_result = 1;
+        world.orders_mut(attacker).unwrap().command_result = 1;
         crate::test_support::set_health(world, target, 10.0);
         approached(world, attacker, order);
         (attacker, target, order)

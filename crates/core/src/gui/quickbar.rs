@@ -337,6 +337,9 @@ pub fn refresh_queued_abilities(f: &mut Functions<'_>, o: u32) {
     let Some(creature) = world.get(o) else {
         return;
     };
+    let Some(orders) = world.orders(o) else {
+        return;
+    };
     let use_of = |c: &crate::game::commands::CommandData| {
         (c.kind == crate::game::commands::USE_ABILITY).then(|| {
             (
@@ -345,11 +348,11 @@ pub fn refresh_queued_abilities(f: &mut Functions<'_>, o: u32) {
             )
         })
     };
-    let list: Vec<(i32, u32)> = creature
+    let list: Vec<(i32, u32)> = orders
         .commands
         .iter()
         .filter_map(use_of)
-        .chain(creature.current.as_ref().and_then(use_of))
+        .chain(orders.current.as_ref().and_then(use_of))
         .collect();
     // `FindInstance(ability, QueuedItemTag(item))`: the instance's key, none where the creature has no such instance.
     let instance = |ability: i32, item: u32| -> Option<(i32, String)> {
@@ -1199,7 +1202,7 @@ mod tests {
 
         /// The hero doing a command of `kind`, with `queued` behind it.
         fn doing(&mut self, kind: i32, queued: Vec<CommandData>) {
-            let o = self.w.get_mut(self.hero).unwrap();
+            let o = self.w.orders_mut(self.hero).unwrap();
             o.current = Some(CommandData {
                 kind,
                 ..CommandData::default()
@@ -1259,7 +1262,7 @@ mod tests {
         }
 
         fn queued_uses(&self) -> usize {
-            self.w.get(self.hero).unwrap().commands.len()
+            self.w.orders(self.hero).unwrap().commands.len()
         }
 
         fn heard(&self) -> Option<i32> {
@@ -1876,7 +1879,7 @@ mod tests {
         let mut r = Rig::new();
         r.doing(crate::game::commands::ATTACK, vec![CommandData::default()]);
         r.switch();
-        let o = r.w.get(r.hero).unwrap();
+        let o = r.w.orders(r.hero).unwrap();
         assert!(o.current.is_none(), "the attack ended");
         assert!(o.commands.is_empty(), "the queue cleared");
         assert_eq!(r.weapon_set(), 1);
@@ -1888,7 +1891,7 @@ mod tests {
         let mut r = Rig::new();
         r.doing(USE_ABILITY, vec![CommandData::default()]);
         r.switch();
-        let o = r.w.get(r.hero).unwrap();
+        let o = r.w.orders(r.hero).unwrap();
         assert!(o.current.is_none());
         assert!(o.commands.is_empty());
     }
@@ -1900,15 +1903,17 @@ mod tests {
         let mut r = Rig::new();
         r.doing(3, vec![CommandData::default()]);
         r.switch();
-        let o = r.w.get(r.hero).unwrap();
-        assert_eq!(o.current.as_ref().map(|c| c.kind), Some(3), "another command stays");
-        assert_eq!(o.commands.len(), 1, "its queue stays");
-        let o = r.w.get_mut(r.hero).unwrap();
-        o.current = None;
-        o.commands.clear();
+        assert_eq!(
+            r.w.orders(r.hero).unwrap().current.as_ref().map(|c| c.kind),
+            Some(3),
+            "another command stays"
+        );
+        assert_eq!(r.w.orders(r.hero).unwrap().commands.len(), 1, "its queue stays");
+        r.w.orders_mut(r.hero).unwrap().current = None;
+        r.w.orders_mut(r.hero).unwrap().commands.clear();
         r.switch();
         assert_eq!(r.weapon_set(), 0, "with nothing to do the set still switches");
-        let o = r.w.get_mut(r.hero).unwrap();
+        let o = r.w.orders_mut(r.hero).unwrap();
         o.commands = vec![
             CommandData {
                 kind: crate::game::commands::ATTACK,
@@ -1919,7 +1924,7 @@ mod tests {
         .into();
         r.switch();
         assert_eq!(
-            r.w.get(r.hero).unwrap().commands.len(),
+            r.w.orders(r.hero).unwrap().commands.len(),
             2,
             "an attack queued and not begun is not the command under way"
         );
@@ -1936,7 +1941,7 @@ mod tests {
         };
         r.doing(crate::game::commands::ATTACK, vec![CommandData::default(), kept]);
         r.switch();
-        let o = r.w.get(r.hero).unwrap();
+        let o = r.w.orders(r.hero).unwrap();
         assert!(o.current.is_none());
         let left: Vec<(i32, bool)> = o.commands.iter().map(|c| (c.kind, c.is_static)).collect();
         assert_eq!(left, [(7, true)]);
@@ -2558,17 +2563,17 @@ mod tests {
         };
         pass(&mut w);
         assert!(!pending(&w), "no use queued");
-        w.get_mut(hero).unwrap().commands.push_back(a_use());
+        w.orders_mut(hero).unwrap().commands.push_back(a_use());
         pass(&mut w);
         assert!(pending(&w), "a use waiting in the queue");
-        let under_way = w.get_mut(hero).unwrap().commands.pop_front();
-        w.get_mut(hero).unwrap().current = under_way;
+        let under_way = w.orders_mut(hero).unwrap().commands.pop_front();
+        w.orders_mut(hero).unwrap().current = under_way;
         pass(&mut w);
         assert!(pending(&w), "the use under way");
-        w.get_mut(hero).unwrap().current = None;
+        w.orders_mut(hero).unwrap().current = None;
         pass(&mut w);
         assert!(!pending(&w), "the use gone: cleared at the next pass");
-        w.get_mut(hero).unwrap().commands.push_back(a_use());
+        w.orders_mut(hero).unwrap().commands.push_back(a_use());
         assert!(w.get_mut(hero).unwrap().abilities.cooldowns_mut().set(SKILL, "", 5.0));
         pass(&mut w);
         assert!(!pending(&w), "queued, but its cooldown has time left");

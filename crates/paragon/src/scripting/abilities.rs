@@ -68,7 +68,7 @@ pub(super) fn tick_approach(world: &mut bevy::ecs::world::World) {
         return;
     };
     let update_ms = rules::rules(world).update_ms(object, frame_ms);
-    if let Some(o) = rules::rules_mut(world).get_mut(object) {
+    if let Some(o) = rules::rules_mut(world).orders_mut(object) {
         o.sub_actions.tick_approach(update_ms);
     }
     if let Some(mut performer) = world.get_mut::<Performer>(entity) {
@@ -1022,7 +1022,7 @@ mod cast_end_tests {
             },
         );
         world.start_next(caster, &paragon_core::game::NoTables);
-        let command = world.get(caster).unwrap().current.as_ref().unwrap().id;
+        let command = world.orders(caster).unwrap().current.as_ref().unwrap().id;
         let state = Casting {
             command,
             ability: 90129,
@@ -1100,7 +1100,7 @@ mod cast_end_tests {
     /// the list (its last step done too: finished, waiting for the next step's head), none once a failure ended it or the
     /// command is no longer the use's (its list let go: nothing runs).
     fn frame(world: &mut World, install: &daolib_sys::Index, object: u32, mut state: Casting) -> Option<Casting> {
-        let current = world.get(object).and_then(|o| o.current.as_ref()).map(|c| c.id);
+        let current = world.orders(object).and_then(|o| o.current.as_ref()).map(|c| c.id);
         if current != Some(state.command) || world.finished(object) && matches!(state.phase, CastPhase::Done { .. }) {
             return (current == Some(state.command)).then_some(state);
         }
@@ -1189,7 +1189,7 @@ mod cast_end_tests {
         let state = frame(&mut world, &install, caster, state).expect("the use waits for its next step");
         assert!(matches!(state.phase, CastPhase::Done { keep: None }));
         assert_eq!(
-            world.get(caster).unwrap().current.as_ref().map(|c| c.kind),
+            world.orders(caster).unwrap().current.as_ref().map(|c| c.kind),
             Some(USE_ABILITY)
         );
         let events = due(&mut world);
@@ -1320,7 +1320,7 @@ mod cast_end_tests {
         // The next step's head ends it (`end_finished_command`, at its turn in the world pass), then the runner lets it go.
         keep_event_ints(&mut world, caster);
         world.advance_step();
-        assert!(world.get(caster).unwrap().current.is_none());
+        assert!(world.orders(caster).unwrap().current.is_none());
         assert!(frame(&mut world, &install, caster, state).is_none());
         // Its COMMAND_COMPLETE ran inside the end (`RunEventScript` at 0x00743EFA), and none waits on the queue.
         assert_eq!(kept_event_ints(&world, caster), (Some(USE_ABILITY), Some(SUCCESSFUL)));

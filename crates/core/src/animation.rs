@@ -1512,7 +1512,7 @@ mod animation_tests {
             );
 
             // The command's end, however it ends: the placement given back and the rate turned to a reverse.
-            w.get_mut(attacker).unwrap().current = Some(CommandData {
+            w.orders_mut(attacker).unwrap().current = Some(CommandData {
                 kind: DEATHBLOW,
                 ..CommandData::default()
             });
@@ -1771,7 +1771,7 @@ mod animation_tests {
             let attacker = creature(&mut w, area, 0, Vec3::ZERO);
             let victim = creature(&mut w, area, 1, Vec3::new(1.0, 0.0, 0.0));
             apply(&mut w, attacker, victim, UNCOLLIDE);
-            w.get_mut(victim).unwrap().current = Some(CommandData {
+            w.orders_mut(victim).unwrap().current = Some(CommandData {
                 kind: EXECUTE_EFFECT,
                 ..CommandData::default()
             });

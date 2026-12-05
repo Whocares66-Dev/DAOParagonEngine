@@ -231,7 +231,7 @@ pub(crate) fn drive_leader(
                     // is begun at once when the creature has nothing under way, as the commands' step would.
                     let w = rules::rules_mut(world);
                     paragon_core::ai::drive::steer_drive(w, object, walker.facing(), steer);
-                    if w.get(object).is_some_and(|o| o.current.is_none()) {
+                    if w.orders(object).is_some_and(|o| o.current.is_none()) {
                         let tables: &dyn paragon_core::world::game::Data = match &data {
                             Some(d) => d,
                             None => &paragon_core::game::NoTables,

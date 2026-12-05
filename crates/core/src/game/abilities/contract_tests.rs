@@ -560,12 +560,12 @@ pub(super) fn modes(w: &World, c: u32) -> Vec<i32> {
 
 /// The kinds of `c`'s queued commands, in order.
 pub(super) fn queued(w: &World, c: u32) -> Vec<i32> {
-    w.get(c).unwrap().commands.iter().map(|cmd| cmd.kind).collect()
+    w.orders(c).unwrap().commands.iter().map(|cmd| cmd.kind).collect()
 }
 
 /// The abilities of `c`'s queued use-ability commands, in order.
 pub(super) fn queued_uses(w: &World, c: u32) -> Vec<i32> {
-    w.get(c)
+    w.orders(c)
         .unwrap()
         .commands
         .iter()
@@ -610,7 +610,7 @@ pub(super) struct TreeCommand {
 
 /// The play-animation commands of blend trees queued on `c`, in queue order.
 pub(super) fn tree_commands(w: &World, c: u32) -> Vec<TreeCommand> {
-    w.get(c)
+    w.orders(c)
         .unwrap()
         .commands
         .iter()
@@ -961,7 +961,7 @@ pub(super) fn area_of(w: &World, o: u32) -> u32 {
 pub(super) fn conjure_state(w: &mut World, o: u32, ability: Option<i32>) {
     match ability {
         Some(ability) => conjuring(w, o, ability),
-        None => w.get_mut(o).unwrap().sub_actions = crate::game::carry_out::SubActionList::default(),
+        None => w.orders_mut(o).unwrap().sub_actions = crate::game::carry_out::SubActionList::default(),
     }
 }
 
@@ -985,7 +985,7 @@ pub(super) fn using(w: &mut World, c: u32, ability: i32, target: u32) {
 
 /// The command result `c`'s last command left (`CCCreature` +0xC30), as an earlier command's answer leaves it.
 pub(super) fn earlier_result(w: &mut World, c: u32, result: i32) {
-    w.get_mut(c).unwrap().command_result = result;
+    w.orders_mut(c).unwrap().command_result = result;
 }
 
 /// The event `c`'s script kept as its local `name` (SetLocalEvent), if any.
@@ -1058,7 +1058,7 @@ pub(super) fn worn_instead(w: &mut World, holder: u32, item: u32) {
 
 /// The command at the head of `c`'s queue.
 pub(super) fn next_command(w: &World, c: u32) -> Option<CommandData> {
-    w.get(c).unwrap().commands.front().cloned()
+    w.orders(c).unwrap().commands.front().cloned()
 }
 
 /// Whether `c` has party data (a quickbar) and the interface's auto-level-up flag.
@@ -1155,7 +1155,7 @@ pub(super) fn with_progress(w: &mut World, c: u32, progress: crate::game::cast::
 
 /// The kind of `c`'s command under way.
 pub(super) fn current_kind(w: &World, c: u32) -> Option<i32> {
-    w.get(c).unwrap().current.as_ref().map(|command| command.kind)
+    w.orders(c).unwrap().current.as_ref().map(|command| command.kind)
 }
 
 /// `c`'s cast record as CAST_START's SetAbilityResult leaves it.
@@ -1377,7 +1377,7 @@ pub(super) fn casting(world: &mut World, phase: CastPhase) -> (u32, u32, Casting
         },
     );
     world.start_next(caster, &crate::game::NoTables);
-    let command = world.get(caster).unwrap().current.as_ref().unwrap().id;
+    let command = world.orders(caster).unwrap().current.as_ref().unwrap().id;
     let state = Casting {
         command,
         ability: 1,

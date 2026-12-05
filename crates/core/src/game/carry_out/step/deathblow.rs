@@ -116,7 +116,7 @@ pub(super) fn begin_deathblow<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn Command
     // `AddPlayAnimationSubAction(cast, 0, 0, 1, -1, placement)` at 0x007463EF: the play at the list's back with byte 0
     // (`AddSubAction(0x25, .., 0, 0, 0)` at 0x007A5FC0), which the runner runs in this step.
     let play = PlayingAnimation::added_by_start(cast, placed, true);
-    if let Some(o) = cx.game.world.get_mut(attacker) {
+    if let Some(o) = cx.game.world.orders_mut(attacker) {
         o.sub_actions.push(Entry::giving_way(SubAction::PlayAnimation(Box::new(
             PlayAnimationStep::new(play, PlayAddedBy::Deathblow),
         ))));

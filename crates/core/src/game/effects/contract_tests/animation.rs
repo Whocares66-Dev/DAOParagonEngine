@@ -642,7 +642,7 @@ fn an_effect_whose_animation_does_not_rank_queues_nothing() {
     // A damage effect a script applies: no row, no priority; the command under way stays.
     let mut w = World::default();
     let c = drawn(&mut w, "keeper");
-    w.get_mut(c).unwrap().current = Some(command(WAIT));
+    w.orders_mut(c).unwrap().current = Some(command(WAIT));
     apply_by(
         &mut w,
         Some(&overwhelm_rows()),
@@ -652,9 +652,12 @@ fn an_effect_whose_animation_does_not_rank_queues_nothing() {
         DURATION_TEMPORARY,
         3.0,
     );
-    let o = object_of(&w, c);
-    assert_eq!(o.current.as_ref().map(|q| q.kind), Some(WAIT), "a damage effect");
-    assert!(o.commands.is_empty(), "a damage effect");
+    assert_eq!(
+        w.orders(c).unwrap().current.as_ref().map(|q| q.kind),
+        Some(WAIT),
+        "a damage effect"
+    );
+    assert!(w.orders(c).unwrap().commands.is_empty(), "a damage effect");
 }
 
 /// One case of an object with an execute-effect command: the top's priority (none listed), the effect, and whether a
@@ -688,7 +691,7 @@ fn with_an_execute_effect_there_only_an_instant_at_or_above_the_top_queues_anoth
             if let Some(priority) = top {
                 *w.effects_mut(c).unwrap() = vec![animated(DURATION_PERMANENT, priority)].into();
             }
-            let o = w.get_mut(c).unwrap();
+            let o = w.orders_mut(c).unwrap();
             if queued {
                 o.commands.push_back(execute_effect_command());
             } else {
@@ -727,7 +730,7 @@ fn the_execute_effect_is_queued_in_front_static_over_a_hard_clear() {
         is_static: true,
         ..command(WAIT)
     };
-    w.get_mut(c).unwrap().commands.push_back(behind);
+    w.orders_mut(c).unwrap().commands.push_back(behind);
     let queued = queued_for(&mut w, c, shown_of_duration(DURATION_TEMPORARY));
     assert_eq!(
         queue_kinds(&w, c),
@@ -741,7 +744,7 @@ fn the_execute_effect_is_queued_in_front_static_over_a_hard_clear() {
         is_static: true,
         ..command(PLAY_ANIMATION)
     };
-    let o = w.get_mut(c).unwrap();
+    let o = w.orders_mut(c).unwrap();
     o.current = Some(command(WAIT));
     o.commands.push_back(command(ATTACK));
     o.commands.push_back(kept);
@@ -789,17 +792,19 @@ fn an_execute_effect_queued_over_a_use_ends_it_cleared() {
     {
         let mut w = world_with_commands();
         let caster = drawn(&mut w, "keeper");
-        let o = w.get_mut(caster).unwrap();
-        o.current = Some(CommandData {
+        w.orders_mut(caster).unwrap().current = Some(CommandData {
             kind: USE_ABILITY,
             ints: vec![ability],
             ..Default::default()
         });
-        o.commands.push_back(command(WAIT));
+        w.orders_mut(caster).unwrap().commands.push_back(command(WAIT));
         apply_by(&mut w, Some(&rows), caster, caster, kind, DURATION_TEMPORARY, seconds);
-        let o = object_of(&w, caster);
-        assert!(o.current.is_none(), "{case}");
-        assert_eq!(o.previous.as_ref().map(|q| q.kind), Some(USE_ABILITY), "{case}");
+        assert!(w.orders(caster).unwrap().current.is_none(), "{case}");
+        assert_eq!(
+            w.orders(caster).unwrap().previous.as_ref().map(|q| q.kind),
+            Some(USE_ABILITY),
+            "{case}"
+        );
         assert_eq!(queue_kinds(&w, caster), [EXECUTE_EFFECT], "{case}: the wait dropped");
         let (_, q) = w.next_due_to().unwrap();
         assert_eq!(q.event.kind, COMMAND_COMPLETE, "{case}");
@@ -848,13 +853,15 @@ fn an_instant_effects_execute_effect_carries_its_animation_rank_and_creator() {
         knock.duration_type = DURATION_INSTANT;
         crate::game::effects::animation::execute_effect(&mut f.game, c, &knock);
     });
-    let o = object_of(&w, c);
     assert_eq!(
-        o.current.as_ref().map(|q| q.kind),
+        w.orders(c).unwrap().current.as_ref().map(|q| q.kind),
         Some(EXECUTE_EFFECT),
         "the first under way"
     );
-    let second = (o.commands[0].ints.clone(), o.commands[0].objects.clone());
+    let second = (
+        w.orders(c).unwrap().commands[0].ints.clone(),
+        w.orders(c).unwrap().commands[0].objects.clone(),
+    );
     assert_eq!(second, (vec![0, 148, 981], vec![OBJECT_INVALID, 77]), "the knockdown's");
 }
 
@@ -909,17 +916,17 @@ fn a_creatures_update_queues_execute_effect_for_a_valid_top_with_none() {
             Before::InvalidTop => w.effects_mut(c).unwrap().push(EffectData { invalid: true, ..top }),
             Before::ExecuteEffectUnderWay => {
                 w.effects_mut(c).unwrap().push(top);
-                w.get_mut(c).unwrap().current = Some(command(EXECUTE_EFFECT));
+                w.orders_mut(c).unwrap().current = Some(command(EXECUTE_EFFECT));
             }
             Before::ExecuteEffectQueuedBehind => {
                 w.effects_mut(c).unwrap().push(top);
-                let o = w.get_mut(c).unwrap();
+                let o = w.orders_mut(c).unwrap();
                 o.current = Some(command(WAIT));
                 o.commands = [WAIT, WAIT, EXECUTE_EFFECT].into_iter().map(command).collect();
             }
             Before::WaitsOnly => {
                 w.effects_mut(c).unwrap().push(top);
-                let o = w.get_mut(c).unwrap();
+                let o = w.orders_mut(c).unwrap();
                 o.current = Some(command(WAIT));
                 o.commands.push_back(command(WAIT));
             }
@@ -939,15 +946,14 @@ fn a_creatures_update_queues_execute_effect_for_a_valid_top_with_none() {
     apply_by(&mut w, Some(&overwhelm_rows()), c, c, STUN, DURATION_TEMPORARY, 4.0);
     assert!(!update_execute_effect(&mut w, c), "the apply's own is queued");
     w.start_next(c, &crate::game::NoTables);
-    w.get_mut(c).unwrap().current = None;
+    w.orders_mut(c).unwrap().current = None;
     w.add_command(c, command(WAIT));
     assert!(
         update_execute_effect(&mut w, c),
         "ended under its standing effect, it comes back"
     );
-    let o = object_of(&w, c);
     assert!(
-        o.commands.len() == 1 && o.commands[0].is_static,
+        w.orders(c).unwrap().commands.len() == 1 && w.orders(c).unwrap().commands[0].is_static,
         "the wait dropped by the add behaviour's clear"
     );
 }
@@ -1017,9 +1023,11 @@ fn the_execute_effect_ends_in_success_once_no_effect_is_left_to_show() {
     );
     assert!(w.next_given_to().is_none(), "no event before the next step");
     w.advance_step();
-    let o = object_of(&w, c);
-    assert!(o.current.is_none());
-    assert_eq!(o.previous.as_ref().map(|p| p.kind), Some(EXECUTE_EFFECT));
+    assert!(w.orders(c).unwrap().current.is_none());
+    assert_eq!(
+        w.orders(c).unwrap().previous.as_ref().map(|p| p.kind),
+        Some(EXECUTE_EFFECT)
+    );
     let (_, q) = w.next_given_to().unwrap();
     assert_eq!(q.event.kind, COMMAND_COMPLETE);
     assert_eq!(q.event.data.ints()[..2], [EXECUTE_EFFECT, SUCCESSFUL]);
@@ -1438,7 +1446,7 @@ fn resumed(animated_top: bool, invalid: bool, queued: bool) -> (World, u32) {
     knock.invalid = invalid;
     *w.effects_mut(c).unwrap() = vec![knock].into();
     if queued {
-        w.get_mut(c).unwrap().commands.push_back(execute_effect_command());
+        w.orders_mut(c).unwrap().commands.push_back(execute_effect_command());
     }
     crate::game::effects::suspend::request_resume_effects(&mut w, c);
     requested(&mut w, Some(&LOOPS));
@@ -2162,11 +2170,11 @@ fn a_standing_sync_half_takes_its_holders_body_at_once() {
             }),
             Way::ListsOneThatDoesNotRank => w.effects_mut(victim).unwrap().push(shown(995, 0)),
             Way::CarriesOut(kind) => {
-                let o = w.get_mut(victim).unwrap();
+                let o = w.orders_mut(victim).unwrap();
                 o.current = Some(command(kind));
                 o.commands.push_back(command(DEATHBLOW));
             }
-            Way::DeathblowQueued => w.get_mut(victim).unwrap().commands.push_back(command(DEATHBLOW)),
+            Way::DeathblowQueued => w.orders_mut(victim).unwrap().commands.push_back(command(DEATHBLOW)),
             Way::Missing => holder = GONE,
         }
         let mut e = half(VICTIMS, TYPE_GRABBED, ogre, ability, victim);
@@ -2812,10 +2820,12 @@ const LOOPS: crate::test_support::Tables = crate::test_support::Tables {
 
 /// How many ExecuteEffect commands an object has, current or queued.
 fn execute_effects(world: &World, object: u32) -> usize {
-    let o = object_of(world, object);
-    o.current
+    world
+        .orders(object)
+        .unwrap()
+        .current
         .iter()
-        .chain(o.commands.iter())
+        .chain(world.orders(object).unwrap().commands.iter())
         .filter(|x| x.kind == EXECUTE_EFFECT)
         .count()
 }

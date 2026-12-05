@@ -15,7 +15,7 @@ fn statue(w: &mut World, o: u32, values: &[i32]) {
 
 /// The kinds of `c`'s command under way and of its queue, in order.
 fn commands_of(w: &World, c: u32) -> (Option<i32>, Vec<i32>) {
-    let o = w.get(c).unwrap();
+    let o = w.orders(c).unwrap();
     (
         o.current.as_ref().map(|c| c.kind),
         o.commands.iter().map(|c| c.kind).collect(),

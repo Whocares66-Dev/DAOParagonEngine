@@ -101,7 +101,7 @@ pub(in crate::game::carry_out) fn interact_start(
 /// as COMMAND_LOOPING leaves the pose playing; any other end goes back to the pause.
 pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, st: &mut Interacting) -> Answer {
     let (object, now) = (cx.object, cx.now);
-    let Some(command) = cx.game.world.get(object).and_then(|o| o.current.clone()) else {
+    let Some(command) = cx.game.world.orders(object).and_then(|o| o.current.clone()) else {
         return Answer::GoingOn;
     };
     let partner_is_creature = match interact::interact_with_object_partner(cx.game.world, st.partner) {

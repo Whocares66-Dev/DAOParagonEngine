@@ -448,7 +448,7 @@ pub(crate) fn carry_out(world: &mut World, frame: &mut SystemState<StepFrame>) {
     // its playing animation, `GetPlayingAnimation` 0x006956B0), another creature's components: read here, before the turn's
     // own are held. The command at the queue's head is the one the step starts: no script runs between here and the start.
     let blow = rules::rules(world)
-        .get(pass_id)
+        .orders(pass_id)
         .and_then(|o| o.commands.front())
         .filter(|c| c.kind == paragon_core::game::commands::DEATHBLOW)
         .and_then(|c| c.objects.first().copied());

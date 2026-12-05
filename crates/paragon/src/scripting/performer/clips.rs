@@ -41,9 +41,9 @@ pub(in crate::scripting) fn fetch_clips(world: &mut World, figures: &mut SystemS
     }
     let data = InstallData::new(&install, None);
     // The turn's creature, read off the object its drawing draws.
-    let turn_object = pass_entity
+    let turn_orders = pass_entity
         .and_then(|e| world.get::<Draws>(e))
-        .and_then(|d| world.get::<paragon_core::world::state::object::Object>(d.0));
+        .and_then(|d| world.get::<paragon_core::game::commands::queue::Orders>(d.0));
     let rules = rules::rules(world);
     // An interaction's creature partner plays its clip of the other side in the actor's step (`InteractWithObject` 0x007A6EA0),
     // whether or not it has a command of its own: this step, the actor's, readies the partner's rows, its entity found by
@@ -51,7 +51,7 @@ pub(in crate::scripting) fn fetch_clips(world: &mut World, figures: &mut SystemS
     let partner = paragon_core::game::commands::interact::partner_rows(rules, pass_id, &data); // CALL 0x007A7206
     // The rows the turn's command asks for: an interaction's clips, or a PlayAnimation's and an ability's first rows, each
     // with the chain after it.
-    let wanted = turn_object.and_then(|o| {
+    let wanted = turn_orders.and_then(|o| {
         if o.sub_actions.plays_animation() {
             return None;
         }

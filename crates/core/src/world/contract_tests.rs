@@ -1234,13 +1234,13 @@ pub(super) fn activity(w: &World, o: u32) -> (bool, bool, bool) {
 
 /// `o`'s commands, front first, as (kind, static).
 pub(super) fn commands(w: &World, o: u32) -> Vec<(i32, bool)> {
-    let x = w.get(o).expect("the object");
+    let x = w.orders(o).expect("the object");
     x.commands.iter().map(|c| (c.kind, c.is_static)).collect()
 }
 
 /// The front command of `o`'s queue, whole.
 pub(super) fn front_command(w: &World, o: u32) -> crate::game::commands::CommandData {
-    w.get(o)
+    w.orders(o)
         .expect("the object")
         .commands
         .front()
@@ -1256,7 +1256,7 @@ pub(super) fn queued_command(w: &mut World, o: u32, kind: i32, is_static: bool) 
         is_static,
         ..Default::default()
     };
-    w.get_mut(o).expect("the object").commands.push_back(command);
+    w.orders_mut(o).expect("the object").commands.push_back(command);
 }
 
 /// `o`'s effects, as (type, creator, duration type, its script ints, duration ms, elapsed ms), the invalidated left out.

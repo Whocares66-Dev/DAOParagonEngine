@@ -451,4 +451,42 @@ mod tests {
         app.update();
         assert_eq!(app.world().resource::<ActivityRead>().0, [false]);
     }
+
+    /// What a reader of the drawings read of their objects' queued commands in each frame: the types queued, a drawing
+    /// at a time.
+    #[derive(Resource, Default)]
+    struct OrdersRead(Vec<Vec<i32>>);
+
+    /// When the rules queue a command on an object in a frame, a system after them in that frame shall read it through
+    /// the object's drawing (its `Draws`, to the commands on the object's entity), with no lookup by the object's id.
+    #[test]
+    fn a_drawing_reads_its_objects_commands_in_the_frame_they_are_queued() {
+        use paragon_core::game::commands::queue::Orders;
+        use paragon_core::game::commands::{CommandData, WAIT};
+        let mut app = app();
+        app.init_resource::<OrdersRead>();
+        let waiter = placeable(&mut app, "waiter");
+        spawn_drawing(app.world_mut(), waiter, ());
+        let queue_once = move |world: &mut World, mut done: Local<bool>| {
+            if !*done {
+                *done = true;
+                if let Some(orders) = rules::rules_mut(world).orders_mut(waiter) {
+                    orders.commands.push_back(CommandData {
+                        kind: WAIT,
+                        ..Default::default()
+                    });
+                }
+            }
+        };
+        let read = |drawings: Query<&Draws>, orders: Query<&Orders>, mut seen: ResMut<OrdersRead>| {
+            for draws in &drawings {
+                if let Ok(queued) = orders.get(draws.0) {
+                    seen.0.push(queued.commands.iter().map(|c| c.kind).collect());
+                }
+            }
+        };
+        app.add_systems(Update, (queue_once, read).chain());
+        app.update();
+        assert_eq!(app.world().resource::<OrdersRead>().0, [vec![WAIT]]);
+    }
 }
