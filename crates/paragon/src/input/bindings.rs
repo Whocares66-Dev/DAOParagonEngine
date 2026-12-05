@@ -13,7 +13,7 @@ use paragon_core::input::bindings::{
 };
 use paragon_core::input::clicks::ClickTimes;
 use paragon_core::input::tables::{NumberedInput, Trigger};
-use paragon_core::input::word::{InputWord, Modifiers, mouse};
+use paragon_core::input::word::{InputWord, Modifiers};
 
 /// Each action's two keys (core's [`paragon_core::input::bindings::ActionKeys`]).
 #[derive(Resource, Clone, Debug, Default, Deref, DerefMut)]
@@ -378,27 +378,10 @@ pub fn read(
         MouseScrollUnit::Line => scroll.delta.y.round(),
         MouseScrollUnit::Pixel => scroll.delta.y.signum(),
     };
-    if notches != 0.0 {
-        let code = if notches > 0.0 {
-            mouse::WHEEL_UP
-        } else {
-            mouse::WHEEL_DOWN
-        };
-        for _ in 0..notches.abs() as usize {
-            events.push(Event {
-                word: InputWord::mouse(code).with(modifiers),
-                trigger: Trigger::Scroll,
-            });
-        }
-    }
-    if motion.delta != Vec2::ZERO {
-        for code in [mouse::MOVE_X, mouse::MOVE_Y] {
-            events.push(Event {
-                word: InputWord::mouse(code).with(modifiers),
-                trigger: Trigger::Move,
-            });
-        }
-    }
+    // The wheel's and the motion's words take no modifiers, and an axis that did not move makes no event
+    // (`RawInputWin32::ReadMouse` 0x0087FF40: core's `Event::wheel` and `Event::motion`).
+    events.extend(Event::wheel(notches as i32));
+    events.extend(Event::motion(motion.delta.x != 0.0, motion.delta.y != 0.0));
     let modes = &world.0.input.modes;
     let dispatched = registered.mapper.dispatch(
         &events,
@@ -440,6 +423,7 @@ pub fn read(
 mod tests {
     use super::*;
     use paragon_core::input::bindings::{Answer, NO_CURSOR_POINT};
+    use paragon_core::input::word::mouse;
 
     /// `QueryMouseState` 0x0087E0E0 #2 over Bevy's buttons: `SwapMouseButtons` swaps the codes 0x0C and 0x0D.
     #[test]

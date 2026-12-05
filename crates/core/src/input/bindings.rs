@@ -540,6 +540,38 @@ pub struct Event {
     pub trigger: Trigger,
 }
 
+impl Event {
+    /// The wheel's events of one mouse read (`RawInputWin32::ReadMouse` 0x0087FF40): one for each notch turned, up for a
+    /// count above 0, down for one below. The word is made with no modifiers whatever is held (the mask stored as 0 at
+    /// 0x00880178, beside the code 0x16 and the state 0x50000), where a button's word takes the held ones: a wheel
+    /// message keyed with no modifier is sent with Shift or Ctrl down too.
+    pub fn wheel(notches: i32) -> impl Iterator<Item = Self> {
+        let code = if notches > 0 {
+            mouse::WHEEL_UP
+        } else {
+            mouse::WHEEL_DOWN
+        };
+        (0..notches.unsigned_abs()).map(move |_| Self {
+            word: InputWord::mouse(code),
+            trigger: Trigger::Scroll,
+        })
+    }
+
+    /// The motion's events of one mouse read (`RawInputWin32::ReadMouse` 0x0087FF40, after its records): one for each
+    /// axis that moved, x then y (the two flags the records of offsets 0 and 4 set), each word made with no modifiers
+    /// (`MakeMouse(20, 0)`, `MakeMouse(21, 0)`, the state 0x40000).
+    pub fn motion(moved_x: bool, moved_y: bool) -> impl Iterator<Item = Self> {
+        [(moved_x, mouse::MOVE_X), (moved_y, mouse::MOVE_Y)]
+            .into_iter()
+            .filter_map(|(moved, code)| {
+                moved.then_some(Self {
+                    word: InputWord::mouse(code),
+                    trigger: Trigger::Move,
+                })
+            })
+    }
+}
+
 /// One message entry: its text, sent when its key's event comes.
 #[derive(Clone, Debug, Default)]
 pub struct Mapper {
@@ -2001,8 +2033,8 @@ mod tests {
 
     /// `InputMapper::Dispatch` 0x0087D690 hands `CollectMessages` the word's list with its modifiers first (0x0087D7CF),
     /// then the word's without (0x0087D8A6), into one output: the wheel's fixed `CursorScrollUpMessage` (keyed with no
-    /// modifier) comes before the any-modifier `GUICursorScrollUpMessage`, and with Shift held only the second list
-    /// has entries.
+    /// modifier) comes before the any-modifier `GUICursorScrollUpMessage`, and a word that carried Shift would find only
+    /// the second list's entries (the wheel's own events never carry one: [`Event::wheel`]).
     #[test]
     fn collect_messages_0x0087c950_takes_the_exact_list_then_the_any_modifier_list() {
         let mapper = Mapper::build(&ActionKeys::default());
@@ -2015,6 +2047,34 @@ mod tests {
         };
         let got: Vec<_> = mapper.collect_messages(shifted, &modes).collect();
         assert_eq!(got, ["GUICursorScrollUpMessage"]);
+    }
+
+    /// While a modifier key is held, the mouse read shall make the wheel's and the motion's events with no modifiers, so
+    /// that a wheel message keyed with none is still sent; and it shall make a motion event only for an axis that moved.
+    /// [RawInputWin32::ReadMouse 0x0087FF40: the wheel's mask 0 at 0x00880178; MakeMouse 0x00880590]
+    #[test]
+    fn the_wheel_and_the_motion_events_carry_no_modifiers() {
+        let ups: Vec<_> = Event::wheel(2).collect();
+        assert_eq!(
+            ups,
+            [wheel_up(), wheel_up()],
+            "a notch an event, no modifier in the word"
+        );
+        let downs: Vec<_> = Event::wheel(-1).collect();
+        assert_eq!(downs.len(), 1);
+        assert_eq!(downs[0].word, InputWord::mouse(mouse::WHEEL_DOWN));
+        assert_eq!(Event::wheel(0).count(), 0);
+        // The message keyed with no modifier is collected for the event the read makes, whatever is held.
+        let mapper = Mapper::build(&ActionKeys::default());
+        let modes = modes_with(&["CursorScrollUpMessage", "GUICursorScrollUpMessage"], &[]);
+        let got: Vec<_> = mapper.collect_messages(ups[0], &modes).collect();
+        assert_eq!(got, ["CursorScrollUpMessage", "GUICursorScrollUpMessage"]);
+        let codes = |x, y| Event::motion(x, y).map(|e| (e.word, e.trigger)).collect::<Vec<_>>();
+        let (x, y) = (InputWord::mouse(mouse::MOVE_X), InputWord::mouse(mouse::MOVE_Y));
+        assert_eq!(codes(true, true), [(x, Trigger::Move), (y, Trigger::Move)]);
+        assert_eq!(codes(true, false), [(x, Trigger::Move)]);
+        assert_eq!(codes(false, true), [(y, Trigger::Move)]);
+        assert_eq!(codes(false, false), []);
     }
 
     /// `InputMapper::CollectMessages` 0x0087C950: an event with no entries collects nothing (the JZ at 0x0087C9AB),
