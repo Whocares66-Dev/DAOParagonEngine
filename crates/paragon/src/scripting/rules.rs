@@ -6,8 +6,9 @@
 //!   `Res<WorldState>` and `ResMut<WorldState>` after the switch.
 //! - [`Rules`], the read view a system that reads objects by id takes: the state, the object table and the objects.
 //! - [`rules`] and [`rules_mut`], core's world in an exclusive system or a `&World` reader (the cast of
-//!   `World::from_ecs` after the switch), [`with_rules_unmarked`] for the app's own bookkeeping, and [`has_rules`],
-//!   whether there is one.
+//!   `World::from_ecs` after the switch), [`with_rules_unmarked`] for the app's own bookkeeping,
+//!   [`with_rules_beside`] for the movies' drive, which holds the app's parts while it lends the rules, and
+//!   [`has_rules`], whether there is one.
 //! - [`with_scripts`] and [`with_game`], the one maker of a script call's parts and of core's `Functions` over them: the
 //!   install, the scripts read so far ([`ScriptCache`]) and the talk tables, scoped out of the world for the call.
 //! - [`rules_into`], a world made beside (a test's, a load's) made the app's.
@@ -142,6 +143,18 @@ pub(crate) fn rules_mut(world: &mut World) -> &mut paragon_core::world::World {
 /// not marked changed: no reader of the world's changes (`redraw_changed`, `redraw_worn`) waits on it.
 pub(crate) fn with_rules_unmarked<T>(world: &mut World, call: impl FnOnce(&mut paragon_core::world::World) -> T) -> T {
     call(&mut world.resource_mut::<ScriptWorld>().bypass_change_detection().0)
+}
+
+/// `call` given core's world beside the rest of the app's, for an exclusive system that holds the app's parts while
+/// core's rules run: the movies' drive, which lends the rules to the movies' hooks for the time it steps the movies
+/// (ui/gui's `Lend`). Marked changed, as [`rules_mut`]. None where there is no rules' world. After the switch the rules'
+/// world is the app's own and cannot sit beside it: the caller's parts then leave the world for the call instead
+/// (plan-b2c step SW).
+pub(crate) fn with_rules_beside<T>(
+    world: &mut World,
+    call: impl FnOnce(&mut World, &mut paragon_core::world::World) -> T,
+) -> Option<T> {
+    world.try_resource_scope(|app, mut rules: Mut<ScriptWorld>| call(app, &mut rules.0))
 }
 
 /// `world` made the app's rules' world, in place of the one it held.
