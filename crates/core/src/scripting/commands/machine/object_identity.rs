@@ -12,9 +12,12 @@ impl Functions<'_> {
         m: &mut Machine,
         args: u8,
     ) -> Result<(), String> {
+        // GetObjectActive is `GetObjectProperty` (0x00668A20) with the property 0x8D: the object is asked of
+        // `CClientExoApp::GetObjectById` (0x005D5BE0), which finds none for an area, the module or the party, and the
+        // 0 the answer began as is pushed.
         let (object, _, _) = Self::pop_object_property(m, args)?;
         m.push(Value::Int(
-            self.game.world.get(object).is_some_and(|o| o.is_active()).into(),
+            self.game.world.object(object).is_some_and(|o| o.is_active()).into(),
         ));
         Ok(())
     }

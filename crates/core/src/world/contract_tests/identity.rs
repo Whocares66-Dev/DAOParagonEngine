@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::scripting::commands::names::{
-    GET_AREA, GET_ATTACK_TARGET, GET_MODULE, GET_OBJECT_TYPE, GET_RES_REF, GET_TAG, IS_OBJECT_VALID,
+    GET_AREA, GET_ATTACK_TARGET, GET_MODULE, GET_OBJECT_ACTIVE, GET_OBJECT_TYPE, GET_RES_REF, GET_TAG, IS_OBJECT_VALID,
 };
 
 /// An id asked of and what the command answers of it.
@@ -45,6 +45,37 @@ fn is_object_valid_answers_whether_the_table_holds_an_object() {
     for row in rows {
         assert_eq!(
             ask_of(&mut w, area, IS_OBJECT_VALID, row.id),
+            row.answer,
+            "{}",
+            row.name
+        );
+    }
+}
+
+/// When a script asks GetObjectActive of an id, the script command shall immediately answer 1 for an active object of
+/// the game's object kinds and 0 for an area, the module, the party, a world map, a pin and an id the table does not
+/// hold. [GetObjectProperty 0x00668A20, property 0x8D: the object by `GetObjectById` 0x005D5BE0, whose slot 0x18 cast
+/// answers none for those; the answer's 0 pushed where none is found]
+#[test]
+fn get_object_active_answers_only_for_an_object_of_the_games_kinds() {
+    let (mut w, area) = world();
+    let made = |w: &mut World, kind| object(w, area, kind, "t", Vec3::ZERO);
+    let module = w.module();
+    let [(_, party), (_, map), (_, pin)] = tableless(&mut w);
+    #[rustfmt::skip]
+    let rows = [
+        Answered { name: "a creature", id: made(&mut w, ObjectType::Creature), answer: I(1) },
+        Answered { name: "a placeable", id: made(&mut w, ObjectType::Placeable), answer: I(1) },
+        Answered { name: "an area", id: area, answer: I(0) },
+        Answered { name: "the module", id: module, answer: I(0) },
+        Answered { name: "the party", id: party, answer: I(0) },
+        Answered { name: "a world map", id: map, answer: I(0) },
+        Answered { name: "a pin", id: pin, answer: I(0) },
+        Answered { name: "an id never made", id: MISSING, answer: I(0) },
+    ];
+    for row in rows {
+        assert_eq!(
+            ask_of(&mut w, area, GET_OBJECT_ACTIVE, row.id),
             row.answer,
             "{}",
             row.name
