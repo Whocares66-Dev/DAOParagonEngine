@@ -256,6 +256,18 @@ fn constructor_cases(f: &Fixture) -> Vec<Made> {
             rec(WAIT).ints(&[0]),
         ),
         Made(
+            "a wait of no number keeps the lowest int",
+            COMMAND_WAIT,
+            vec![F(f32::NAN)],
+            rec(WAIT).ints(&[i32::MIN]),
+        ),
+        Made(
+            "a wait past an int's milliseconds keeps the lowest int",
+            COMMAND_WAIT,
+            vec![F(2_147_484.0)],
+            rec(WAIT).ints(&[i32::MIN]),
+        ),
+        Made(
             "an attack keeps its target and, as int 2, its forced result",
             COMMAND_ATTACK,
             vec![O(t), I(7)],
@@ -607,20 +619,22 @@ fn a_move_through_places_keeps_its_count_its_first_place_and_each_position() {
     }
 }
 
-/// If OBJECT_SELF is no object, then CommandStartConversation shall immediately push a command of type 0 holding
-/// nothing. [COMMANDSTARTCONVERSATION 0x0066E1F0: the test at 0x0066E2A3, `JNZ` at 0x0066E2AD]
+/// If the script runs with no valid OBJECT_SELF, then CommandStartConversation shall immediately push a command of
+/// type 0 holding nothing; a script run for an id, whether or not it still names an object, makes the conversation.
+/// [COMMANDSTARTCONVERSATION 0x0066E1F0: the implementer's flag tested, `CMP [ESI+4], 1` at 0x0066E2A3, `JNZ` at
+/// 0x0066E2AD; the flag is RunScript 0x00A31E70's, clear with the object -1]
 #[test]
 fn a_conversation_made_for_no_valid_self_is_a_command_of_no_type() {
     let mut f = fixture();
-    for (case, caller) in [("an id of no object", NO_OBJECT), ("OBJECT_INVALID", OBJECT_INVALID)] {
-        let v = made(
-            &mut f.w,
-            caller,
-            COMMAND_START_CONVERSATION,
-            &[O(f.t), Value::Resource("d".into())],
-        );
-        assert_eq!(record(&v), rec(0).0, "{case}");
-    }
+    let args = [O(f.t), Value::Resource("d".into())];
+    let v = made(&mut f.w, OBJECT_INVALID, COMMAND_START_CONVERSATION, &args);
+    assert_eq!(record(&v), rec(0).0, "OBJECT_INVALID");
+    let v = made(&mut f.w, NO_OBJECT, COMMAND_START_CONVERSATION, &args);
+    assert_eq!(
+        record(&v),
+        rec(START_CONVERSATION).objects(&[f.t]).strings(&["d"]).0,
+        "an id of no object"
+    );
 }
 
 /// When a script adds a command, the command queue shall immediately hold a copy whose record is the command's, its

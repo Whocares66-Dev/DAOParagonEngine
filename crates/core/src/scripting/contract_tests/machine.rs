@@ -9,7 +9,7 @@ use crate::scripting::value::Kind;
 /// `RunScriptChunk`'s instruction limit for the outermost run and every run nested in it (`CMP [ESI+0x60],0x20000` at
 /// 0x00A3029B).
 const INSTRUCTION_LIMIT: usize = 0x20000;
-/// The return stack's depth (`PushBasePointer` 0x00A2D180, `CMP ECX,0x80` at 0x00A2D1A0).
+/// The return stack's depth (`PushReturnAddress` 0x00A2D180, `CMP ECX,0x80` at 0x00A2D1A0).
 const RETURN_DEPTH: usize = 0x80;
 
 /// The bytes `ops` take in a script: what a jump over them counts.
@@ -212,6 +212,52 @@ fn an_order_with_a_nan_is_false_and_the_run_goes_on() {
     }
 }
 
+/// When a script shifts an int right, the machine shall immediately push, for SHRIGHTII, the number shifted where it is
+/// at or above 0 and the negation of its negation shifted where it is below (so toward zero), and for USHRIGHTII the
+/// number shifted with its sign kept, each by the low five bits of the count. [RunScriptChunk 0x00A301B0: `NEG; SAR;
+/// NEG` at 0x00A312BB, `SAR EAX, CL` at 0x00A312D1, `SAR EDX, CL` at 0x00A3131C]
+#[test]
+fn a_right_shift_keeps_the_sign_and_shrightii_rounds_toward_zero() {
+    #[rustfmt::skip]
+    let cases: [(i32, i32, i32, i32); 8] = [
+        // a, count, SHRIGHTII, USHRIGHTII
+        (20, 2, 5, 5),
+        (-5, 1, -2, -3),
+        (-1, 1, 0, -1),
+        (-8, 2, -2, -2),
+        (-7, 0, -7, -7),
+        (-5, 33, -2, -3),
+        (i32::MIN, 1, 0x4000_0000, -0x4000_0000),
+        (i32::MAX, 31, 0, 0),
+    ];
+    for (a, count, signed, unsigned) in cases {
+        let ops = vec![i(a), i(count), Op::ShRight, i(a), i(count), Op::UShRight, Op::Retn];
+        let ran = run(&mut world(), OBJECT_INVALID, ops);
+        assert!(ran.ok(), "{a} >> {count}: {ran:?}");
+        let answers: Vec<i32> = ran.stack.iter().map(|v| v.int().unwrap()).collect();
+        assert_eq!(answers, [signed, unsigned], "{a} >> {count}");
+    }
+}
+
+/// When a script steps a cell that holds no int, or moves the stack pointer by an operand above 0, the machine shall
+/// immediately leave the stack as it is and go on to the next instruction. [AddToInteger 0x00A2D110: `CMP [EDX+EAX*4],
+/// 3; JNZ` at 0x00A2D121; MOVSP's `Truncate` 0x00A2F390 does nothing for a count not below the stack's]
+#[test]
+fn a_step_of_a_cell_that_is_no_int_and_a_movsp_upward_change_nothing() {
+    let ops = vec![
+        Op::Const(F(1.5)),
+        Op::IncISp(-4),
+        Op::DecISp(-4),
+        i(7),
+        Op::MovSp(4),
+        Op::IncISp(-4),
+        Op::Retn,
+    ];
+    let ran = run(&mut world(), OBJECT_INVALID, ops);
+    assert!(ran.ok(), "{ran:?}");
+    assert_eq!(ran.stack, [Value::Float(1.5), Value::Int(8)]);
+}
+
 /// A run's instructions, and whether it reaches the limit.
 struct Counted {
     case: &'static str,
@@ -282,7 +328,7 @@ struct Deep {
 }
 
 /// When a JSR would bring the return stack to 0x80 addresses, the machine shall immediately end the run with -638, a
-/// nested run counting on the depth of the run that started it. [PushBasePointer 0x00A2D180: `CMP ECX,0x80` at
+/// nested run counting on the depth of the run that started it. [PushReturnAddress 0x00A2D180: `CMP ECX,0x80` at
 /// 0x00A2D1A0; `JZ 0x00A31BBA` at 0x00A30A75; the machine's +0x1750 zeroed at level -1 alone, 0x00A31EDE]
 #[test]
 fn the_return_stack_holds_fewer_than_0x80_addresses() {

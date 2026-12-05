@@ -266,11 +266,11 @@ pub trait Host {
 const BUDGET: u64 = 0x20000;
 
 /// How many return addresses every script running may hold together, the -1 that ends each run among them: the push
-/// fails once the depth has reached 0x80 (`CVirtualMachine::PushBasePointer` 0x00A2D180, `CMP ECX,0x80` at 0x00A2D1A0).
+/// fails once the depth has reached 0x80 (`CVirtualMachine::PushReturnAddress` 0x00A2D180, `CMP ECX,0x80` at 0x00A2D1A0).
 const RETURNS_MAX: usize = 0x80;
 
 /// How many scripts may be running at once, one inside another: the exe has ten slots, and neither loading a script
-/// nor resuming one takes an eleventh (`CVirtualMachine::LoadScript` 0x00A2DDB0, `PushScript` 0x00A2DE20, its -0x279).
+/// nor resuming one takes an eleventh (`CVirtualMachine::LoadScript` 0x00A2DC10, the test at 0x00A2DDB0; `PushScript` 0x00A2DE20, its -0x279).
 const MAX_NESTED: u32 = 10;
 
 thread_local! {
@@ -362,6 +362,18 @@ fn nonzero_divisor(divisor: f32) -> Result<(), String> {
     Ok(())
 }
 
+/// SHRIGHTII as `RunScriptChunk` (0x00A301B0) does it: a number at or above 0 is shifted (`SAR EAX, CL` at 0x00A312D1);
+/// one below 0 is negated, shifted and negated again (`NEG`, `SAR`, `NEG` at 0x00A312BB..0x00A312C1), so it rounds toward
+/// zero where a plain arithmetic shift rounds down. The count is the low five bits of the operand, as the processor takes
+/// `CL`; the least int negates to itself, so its answer is the shifted value's negation.
+fn shift_right(a: i32, by: i32) -> i32 {
+    if a < 0 {
+        a.wrapping_neg().wrapping_shr(by as u32).wrapping_neg()
+    } else {
+        a.wrapping_shr(by as u32)
+    }
+}
+
 /// An array index as the exe's element instructions take it.
 fn array_index(index: i32) -> Result<usize, String> {
     if (0..=ARRAY_INDEX_MAX).contains(&index) {
@@ -387,13 +399,15 @@ impl Machine {
         result
     }
 
-    /// What `RunLoadedScript` (0x00A31D00) does once the chunk has run, with the stack's size and the base pointer as the run
-    /// began (`entry_len`, `entry_bp`: 0x00A31D34, 0x00A31D49): where the run failed (a negative result, 0x00A31DA8) or its
-    /// delay flag was cleared (0x00A31E25), the stack goes back to its size at the start and the base pointer to its own
-    /// (0x00A31DFA..0x00A31E12, 0x00A31E2C..0x00A31E42); the failure itself is the `Error` the run returns, which the caller
+    /// What `RunLoadedScript` (0x00A31D00) does once the chunk has run, with the stack's size as the run began (`entry_len`,
+    /// 0x00A31D34): where the run failed (a negative result, 0x00A31DA8) or its delay flag was cleared (0x00A31E25), the
+    /// stack goes back to its size at the start (0x00A31DFA..0x00A31E12, 0x00A31E2C..0x00A31E42, which write the stack's
+    /// count and the return depth at +0x1750 and nothing else). The exe does not write the base pointer there; this
+    /// machine also puts it back (`entry_bp`), which nothing can tell apart while each run has a machine of its own: the
+    /// next run begins with its own base. The failure itself is the `Error` the run returns, which the caller
     /// logs, where the exe tells the implementer (slot 0x10, 0x00A31DF8). The other test there, the depth at +0x1750 against
     /// the one `RunScript` set at +0x1754 (0x00A31DB9, 0x00A31DBF), is the call depth: JSR pushes its return address on that
-    /// stack with `PushBasePointer` (0x00A2D180, from 0x00A30A6E) and RETN pops it with `PopBasePointer` (0x00A2D140, from
+    /// stack with `PushReturnAddress` (0x00A2D180, from 0x00A30A6E) and RETN pops it with `PopReturnAddress` (0x00A2D140, from
     /// 0x00A30A26), `RunLoadedScript` having pushed the -1 that ends the run (0x00A31D64). SAVEBP and RESTOREBP keep the
     /// value stack's base (+0x173c), not that depth. A run here ends when RETN finds `calls` empty, which is that -1, so the
     /// depth is the one it began at and the test never fires. The pair at +0x58/+0x5C that `RunLoadedScript` zeroes (0x00A31D53,
@@ -494,6 +508,16 @@ impl Machine {
     /// answer 0 (0x00A32075), the script not run as far as its caller can tell. A run's stack starts empty here, so no more than one cell.
     pub fn left_balanced(&self) -> bool {
         self.stack.len() <= 1
+    }
+
+    /// Whether the run has a valid `OBJECT_SELF`: the flag `RunScript` (0x00A31E70) is given with the object and keeps for
+    /// the run (VM +0x16E8, handed to the command implementer at +4), which four commands test (GetPCSpeaker 0x00661870,
+    /// GetItemPossessedBy 0x0065CBA0, CommandStartConversation 0x0066E1F0, CreateItemOnObject 0x00673630). Every caller
+    /// that passes it clear passes the object -1 with it (a conversation's end and abort scripts 0x00692xxx, a script run
+    /// on a target not found 0x00653E99), and the callers that pass it set run on an object's id, so here it is the
+    /// caller being an id at all.
+    pub fn self_valid(&self) -> bool {
+        self.caller != crate::scripting::value::OBJECT_INVALID
     }
 
     /// The int a run left, as `CVirtualMachine::GetReturnInteger` (0x00A2D1B0) answers it: the value `RunLoadedScript`
@@ -720,8 +744,9 @@ impl Machine {
             Op::Lt(pair) => self.compare(*pair, |o| o.is_lt())?,
             Op::Leq(pair) => self.compare(*pair, |o| o.is_le())?,
             Op::ShLeft => self.ints(|a, b| a.wrapping_shl(b as u32))?,
-            Op::ShRight => self.ints(|a, b| a.wrapping_shr(b as u32))?,
-            Op::UShRight => self.ints(|a, b| ((a as u32).wrapping_shr(b as u32)) as i32)?,
+            Op::ShRight => self.ints(shift_right)?,
+            // USHRIGHTII is not unsigned in the exe: `SAR EDX, CL` at 0x00A3131C, the sign kept.
+            Op::UShRight => self.ints(|a, b| a.wrapping_shr(b as u32))?,
             Op::Add(pair) => self.arithmetic(*pair, Arith::Add)?,
             Op::Sub(pair) => self.arithmetic(*pair, Arith::Sub)?,
             Op::Mul(pair) => self.arithmetic(*pair, Arith::Mul)?,
@@ -748,14 +773,17 @@ impl Machine {
                 let a = self.pop_int()?;
                 self.stack.push(Value::Int(!a));
             }
+            // MOVSP (`RunScriptChunk` 0x00A301B0) is `Truncate(sp - (-offset >> 2))`, and `Truncate` (0x00A2F390) does
+            // nothing where the count asked for is not below the stack's: an operand above 0 leaves the stack as it is.
             Op::MovSp(offset) => {
-                let cells = usize::try_from(-offset / 4).map_err(|_| format!("MOVSP by {offset}"))?;
-                let keep = self.stack.len().checked_sub(cells).ok_or("MOVSP past the stack")?;
-                self.stack.truncate(keep);
+                if let Ok(cells) = usize::try_from(offset.wrapping_neg() >> 2) {
+                    let keep = self.stack.len().checked_sub(cells).ok_or("MOVSP past the stack")?;
+                    self.stack.truncate(keep);
+                }
             }
             Op::Jmp(by) => return Self::jump(script, instruction.offset, *by).map(Some),
             Op::Jsr(by) => {
-                // `PushBasePointer` 0x00A2D180 stores the address, then answers whether the depth is still below 0x80; JSR
+                // `PushReturnAddress` 0x00A2D180 stores the address, then answers whether the depth is still below 0x80; JSR
                 // ends the run with -638 when it is not (`JZ 0x00A31BBA` at 0x00A30A75).
                 self.calls.push(next);
                 let depth = RETURNS.get() + 1;
@@ -776,7 +804,7 @@ impl Machine {
                 }
             }
             Op::Retn => {
-                RETURNS.set(RETURNS.get().saturating_sub(1)); // `PopBasePointer` 0x00A2D140
+                RETURNS.set(RETURNS.get().saturating_sub(1)); // `PopReturnAddress` 0x00A2D140
                 return Ok(self.calls.pop());
             }
             Op::Destruct {
@@ -802,8 +830,8 @@ impl Machine {
                 let a = self.pop_int()?;
                 self.stack.push(Value::Int(i32::from(a == 0)));
             }
-            Op::DecISp(offset) => self.add_to(self.cell_from_top(*offset)?, -1)?,
-            Op::IncISp(offset) => self.add_to(self.cell_from_top(*offset)?, 1)?,
+            Op::DecISp(offset) => self.add_to(self.cell_from_top(*offset)?, -1),
+            Op::IncISp(offset) => self.add_to(self.cell_from_top(*offset)?, 1),
             Op::CpDownBp { offset, size } => {
                 let cells = usize::from(*size / 4);
                 let to = self.cell_from_bp(*offset)?;
@@ -822,8 +850,8 @@ impl Machine {
                     .to_vec();
                 self.stack.extend(copied);
             }
-            Op::DecIBp(offset) => self.add_to(self.cell_from_bp(*offset)?, -1)?,
-            Op::IncIBp(offset) => self.add_to(self.cell_from_bp(*offset)?, 1)?,
+            Op::DecIBp(offset) => self.add_to(self.cell_from_bp(*offset)?, -1),
+            Op::IncIBp(offset) => self.add_to(self.cell_from_bp(*offset)?, 1),
             // The opcode loop is `CVirtualMachine::RunScriptChunk` (0x00A301B0); WAITUNTIL (0x2F) and STOREWAITUNTILTIMER (0x36) are not run, no shipped file has them. SAVEBP (0x00a30f5a): the stack's size is taken before the old base pointer is pushed, and becomes the
             // base pointer: BP names the saved cell, so `CPTOPBP -4` (0x00a307fd: BP minus the offset's cells, as
             // CPTOPSP counts from SP) is the last global, not the saved BP (#239: den600pt_bigfight's resource global).
@@ -926,13 +954,12 @@ impl Machine {
         Ok(())
     }
 
-    fn add_to(&mut self, at: usize, by: i32) -> Result<(), String> {
-        match &mut self.stack[at] {
-            Value::Int(i) => {
-                *i = i.wrapping_add(by);
-                Ok(())
-            }
-            v => Err(format!("an int wanted to step, {v:?} found")),
+    /// `CVirtualMachineStack::AddToInteger` (0x00A2D110), which INC and DEC call: the cell is stepped only where its tag
+    /// is the integer's (`CMP [EDX+EAX*4], 3; JNZ` at 0x00A2D121); a cell of another type is left as it is and the run
+    /// goes on, the opcode's case moving past the instruction whatever was answered.
+    fn add_to(&mut self, at: usize, by: i32) {
+        if let Value::Int(i) = &mut self.stack[at] {
+            *i = i.wrapping_add(by);
         }
     }
 

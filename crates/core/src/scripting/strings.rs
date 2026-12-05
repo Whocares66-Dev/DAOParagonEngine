@@ -53,17 +53,11 @@ pub(crate) fn string_left(s: &str, n: i32) -> String {
     from_units(&u[..unsigned(n).min(u.len())])
 }
 
-/// `SubString` (0x006503F0): `std::wstring::substr(start, count)` (0x004C3250 at 0x006504B3), which is
+/// `SubString` (0x006503F0): `ECString::CheckedSubstring(start, count)` (0x004C3250 at 0x006504B3), which is
 /// `min(count, len - start)` units from `start`, both unsigned: the rest of the string where `count` is negative or too
-/// long, nothing where `start` is the length itself.
-///
-/// Left: a `start` past the end (a negative one among them). The exe's `substr` throws `std::out_of_range` there (as
-/// [`crate::trim`] has it), and the handler has no catch, only its unwind frame (0x00AA4BA8, which destroys
-/// the two strings); neither have `ExecuteCommand` (0x0064DD60), `RunLoadedScript` (0x00A31D00), `RunScript`
-/// (0x00A31E70) nor `RunScriptSituation` (0x00A320B0). So the exe pushes no string and the script goes no further: there
-/// is no answer of the exe's to port, and a script that got there would not have shipped running. The empty string here
-/// stands in for it and is not the exe's. 0x004C3250 is the library's `std::wstring::substr` by the decompile's name for
-/// the call at 0x006504B3.
+/// long, nothing where `start` is the length itself. A `start` past the end (a negative one among them) answers the
+/// empty string the function made first (`CMP ECX, EAX; JA` at 0x004C3294..0x004C32A2 passes over the copy); it is
+/// the engine's own checked wrapper, not the library's `substr`, and throws nothing.
 pub(crate) fn sub_string(s: &str, start: i32, count: i32) -> String {
     let u = units(s);
     let start = unsigned(start);

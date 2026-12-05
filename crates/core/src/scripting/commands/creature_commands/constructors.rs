@@ -15,6 +15,10 @@ use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::World;
 
+/// The least product of seconds and 1000 that no int holds (2^31), from which `_ftol2_sse`'s CVTTSD2SI (0x008E3505)
+/// answers the lowest int, as it does for a NaN.
+const WAIT_MS_PAST_AN_INT: f64 = 2_147_483_648.0;
+
 impl Functions<'_> {
     // The constructors.
     pub(crate) fn command_play_animation(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
@@ -39,18 +43,25 @@ impl Functions<'_> {
     }
 
     pub(crate) fn command_wait(&mut self, m: &mut Machine) -> Result<(), String> {
-        // CommandWait (0x0066FDB0): a time not above 0 is 0 (FCOM at 0x0066FE5C), and the command keeps whole
+        // CommandWait (0x0066FDB0): a time at or below 0 is 0 (`FLDZ; FCOM; TEST AH, 1` at 0x0066FE52..0x0066FE62: the
+        // time is kept where 0 is below it or the two do not compare, so a NaN is kept), and the command keeps whole
         // milliseconds, the seconds times the double 1000.0 at 0x00AEBC00 truncated (`_ftol2_sse` at 0x0066FE79)
-        // into int 0 (`SetInteger(0, ..)` at 0x0066FE83). Paragon keeps the wait as seconds in float 0: those
-        // milliseconds over 1000, which a save writes back as the same int (`to_saved`).
+        // into int 0 (`SetInteger(0, ..)` at 0x0066FE83). The truncation is CVTTSD2SI's (0x008E3505): the lowest int
+        // for a NaN and for a product past an int, a time of 2,147,483.648 s or more. Paragon keeps the wait as
+        // seconds in float 0: those milliseconds over 1000, which a save writes back as the same int (`to_saved`).
         let seconds = m.pop_float()?;
-        let seconds = if seconds > 0.0 { seconds } else { 0.0 };
-        let ms = ai_slice::ms_of(seconds);
+        let seconds = if seconds <= 0.0 { 0.0 } else { seconds };
+        let product = f64::from(seconds) * f64::from(ai_slice::MS_PER_SECOND);
+        let ms = if product < WAIT_MS_PAST_AN_INT {
+            product as i32
+        } else {
+            i32::MIN
+        };
         let v = script_commands::command_value(
             self.game.world,
             CommandData {
                 kind: WAIT,
-                floats: vec![ms / crate::ai::ai_slice::MS_PER_SECOND],
+                floats: vec![ms as f32 / ai_slice::MS_PER_SECOND],
                 ..CommandData::default()
             },
         );
@@ -362,7 +373,8 @@ impl Functions<'_> {
 
     pub(crate) fn command_start_conversation(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // CommandStartConversation (0x0066E1F0, commands.md): filled only when the script
-        // runs for a valid OBJECT_SELF; else a command of no type and no arguments. The
+        // runs for a valid OBJECT_SELF (the implementer's flag, `selfValid == 1`, not whether
+        // that id still names an object); else a command of no type and no arguments. The
         // exe faults when one is started with an invalid target; here the host fails it.
         let target = m.pop_object()?;
         let dialog = if args > 1 {
@@ -370,7 +382,7 @@ impl Functions<'_> {
         } else {
             String::new()
         };
-        let c = if self.game.world.get(m.caller).is_some() {
+        let c = if m.self_valid() {
             CommandData {
                 kind: START_CONVERSATION,
                 objects: vec![target],

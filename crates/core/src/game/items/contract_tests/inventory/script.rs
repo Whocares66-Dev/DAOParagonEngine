@@ -506,6 +506,29 @@ fn create_item_on_object_makes_nothing_on_a_non_possessor() {
     assert!(held(&g, area).is_empty());
 }
 
+/// If CreateItemOnObject or GetItemPossessedBy is run by a script that has no valid OBJECT_SELF, then the item script
+/// commands shall immediately make or look for nothing and answer no object. [`ScriptCommand::CREATEITEMONOBJECT`
+/// 0x00673630: `CMP [ESI+4], EBP` at 0x00673764 with the count's test; `GETITEMPOSSESSEDBY` 0x0065CBA0: `CMP [ESI+4], 1`
+/// at 0x0065CC3A; the flag is RunScript 0x00A31E70's, clear with the object -1]
+#[test]
+fn a_script_with_no_valid_self_makes_and_finds_no_item() {
+    let mut g = Bench::new();
+    let c = g.stranger();
+    let sword = g.create("sword", c, 1);
+    let tag = g.w.get(sword).unwrap().tag.to_string();
+    let found = g.call(c, GET_ITEM_POSSESSED_BY, &[O(c), s(&tag)]);
+    assert_eq!(found, [O(sword)], "a script with a self finds it");
+    let found = g.call(OBJECT_INVALID, GET_ITEM_POSSESSED_BY, &[O(c), s(&tag)]);
+    assert_eq!(found, [O(OBJECT_INVALID)]);
+    let made = g.call(
+        OBJECT_INVALID,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("sword"), O(c), I(1), s(""), I(0), I(1)],
+    );
+    assert_eq!(made, [O(OBJECT_INVALID)]);
+    assert_eq!(g.w.backpack(c), [sword], "nothing made");
+}
+
 /// When CreateItemOnObject is run on a creature or a placeable whose backpack is full, the item script commands shall
 /// immediately add the items made all the same, and make a placeable interactive. [`ScriptCommand::CREATEITEMONOBJECT`
 /// 0x00673630: the flag 0x10; `SetObjectInteractive` 0x0069BA70 at 0x00673896]

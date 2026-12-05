@@ -145,10 +145,16 @@ impl Functions<'_> {
         // The global inventory flags 0x10, or 0x14 with bSuppressNotification, around the adds (0x00673630,
         // DAOLib dev/ITEMS.md): 0x4 keeps the party's "Items received" alert back (OnItemAdded 0x006313A0).
         let bits = if suppress { NO_CAN_ADD | NO_ALERT } else { NO_CAN_ADD };
+        // Nothing is made in a run with no valid OBJECT_SELF (the implementer's flag tested with the count,
+        // `selfValid == 1 && count > 0`): the answer is OBJECT_INVALID.
         // The made list's back (`VectorBackOrDefault` 0x0066DF50 at 0x0067385E), or OBJECT_INVALID (EBX, 0x00673767).
-        let last = crate::game::items::inventory::with_flags(&mut self.game, bits, |game| {
-            crate::game::items::inventory::create_items(game, &resref, target, count, &tag, droppable)
-        });
+        let last = if m.self_valid() {
+            crate::game::items::inventory::with_flags(&mut self.game, bits, |game| {
+                crate::game::items::inventory::create_items(game, &resref, target, count, &tag, droppable)
+            })
+        } else {
+            OBJECT_INVALID
+        };
         m.push(Value::Object(last)); // StackPushObject, 0x006738B9
         Ok(())
     }
@@ -318,6 +324,12 @@ impl Functions<'_> {
         // the equipment.
         let o = m.pop_object()?;
         let tag = m.pop_string()?;
+        // Nothing is looked for in a run with no valid OBJECT_SELF (`CMP [ECX+4], 1`, the implementer's flag): the
+        // answer stays OBJECT_INVALID.
+        if !m.self_valid() {
+            m.push(Value::Object(OBJECT_INVALID));
+            return Ok(());
+        }
         // The match is exact and case-sensitive: `Backpack::FindByTag` tests `std::operator==` of the item's tag
         // (+0xB8) with the string (0x0065CC62), where `held_by_tag_in` ignores case. A creature's search
         // (`CCCreature::FindItemByTag` 0x006A2E60) walks its Inventory (+0x7B0) by the Inventory's iterator

@@ -28,10 +28,10 @@ impl Functions<'_> {
     // not found (0x00653E99) and a cutscene's end script (0x006925DC) are, OBJECT_SELF invalid
     // in Paragon, answers OBJECT_INVALID (the -1 at 0x00661870).
     pub(crate) fn get_pc_speaker(&mut self, m: &mut Machine) -> Result<(), String> {
-        m.push(Value::Object(if m.caller == OBJECT_INVALID {
-            OBJECT_INVALID
-        } else {
+        m.push(Value::Object(if m.self_valid() {
             selection::controlled(self.game.world)
+        } else {
+            OBJECT_INVALID
         }));
         Ok(())
     }

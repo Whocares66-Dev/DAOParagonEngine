@@ -70,10 +70,12 @@ impl CommandData {
             ..CommandData::default()
         };
         match out.kind {
-            // Int 0 the milliseconds (CommandWait, 0x0066FDB0).
+            // Int 0 the milliseconds (CommandWait, 0x0066FDB0), as they are: the lowest int where the script's time was
+            // no number or past an int's milliseconds, which the wait's step (`CSSubActionHandler::Wait` 0x007A20C0)
+            // finds nothing left of at once.
             WAIT => {
                 out.ints.clear();
-                out.floats = vec![int(0).max(0) as f32 / crate::ai::ai_slice::MS_PER_SECOND];
+                out.floats = vec![int(0) as f32 / crate::ai::ai_slice::MS_PER_SECOND];
             }
             // Int 0 the animation, int 2 the loops, int 7 the blend (2: none), flag 4 play next (0x0066FC20); as
             // the script's arguments, in their order.
@@ -150,9 +152,7 @@ impl CommandData {
         };
         match self.kind {
             WAIT => {
-                d.set_ints(vec![
-                    (float(0).max(0.0) * crate::ai::ai_slice::MS_PER_SECOND).round() as i32
-                ]);
+                d.set_ints(vec![(float(0) * crate::ai::ai_slice::MS_PER_SECOND).round() as i32]);
                 d.set_floats(Vec::new());
             }
             // The explicit next and the lead are the data's ints 4 and 5 (the idle twitch's lead of 400, `UpdateIdleTwitch`
