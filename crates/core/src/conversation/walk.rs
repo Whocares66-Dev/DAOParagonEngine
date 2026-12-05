@@ -504,6 +504,13 @@ impl Conversation {
     /// look-at put back ([`conversation_end_look_ats`]); dialogue mode left (`LeaveDialogueMode(false)` 0x007EED70): for a
     /// conversation that began it, the mode's `AbortConversation` (0x0068F470) resumes the owner's effects, the owner being
     /// still the mode's (+0x170) unless the conversation became a bark, whose `EndConversation` reset it.
+    ///
+    /// Not ported, a fault of the exe's left out on purpose: a conversation that began as a dialogue and became a bark keeps
+    /// its `dialogueModeEntered` byte (`LeaveDialogueMode(true)` at its first ambient line calls `EndConversation` 0x0068F640
+    /// and does not clear it), so its delete calls the mode's `AbortConversation` all the same, against whatever the dialogue
+    /// mode holds by then: with a newer dialogue open, that one's owner has its effects resumed, its line's cut is deleted,
+    /// its shown line, speaker and replies are reset and the mode is marked finished. Here a bark's end leaves a newer
+    /// dialogue alone.
     pub(super) fn end(mut self, talk: &mut Talk<'_>) {
         talk.world.conversation_ending = true;
         let end = self.file.end.clone();

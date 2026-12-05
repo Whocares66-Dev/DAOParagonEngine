@@ -9,9 +9,12 @@
 //! (in Bevy "the main clip is not repeating and `is_finished()`", clip time, so it follows the play rate), or earlier at
 //! the main clip's BlendStart mark ([`ClipSet::end_at_blend_start`], `CCObject::OnAnimEventBlendStart` 0x00696BD0 on a
 //! normal clip). [`advance`] then applies the hand on to what a caller asked of [`ClipSet::then`], at the blend 3.0
-//! ([`DONE_BLEND`]). A clip's play clears what was asked for the clip before it. A death row is State 1: the dead loop is
-//! not Done's but the ExecuteEffect sub-action's (`(3, 1.0, -2.0, loop)` at 0x007AB368), so a death's hand to the loop at
-//! 1/3 s is inferred (#169).
+//! ([`DONE_BLEND`]). A clip's play clears what was asked for the clip before it. A death's clip is handed on by Done as any
+//! one-shot is: the state `CCObject::OnAnimEventAnimationDone` (0x00696C50) tests is `AnimBase::GetAnimationState`
+//! (0x00A5E8A0), 1 for an additive tree node and 2 for an override one, not the Animations table's State column, so a
+//! death clip in the normal tree is not faded out and plays its next animation (`TransitionTo`, which
+//! `SetCurrentAnimation` 0x00A5FCC0 files) at the blend 3.0, 1/3 s. The dead loop the ExecuteEffect sub-action plays
+//! (`(3, 1.0, -2.0, loop)` at 0x007AB368) is a separate rule, for a creature left on a loop that is not lying.
 //!
 //! The play codes of the exe's blend argument (3.0 a third of a second, 2 instant, -2.0 a fifth of the clip's length) reach
 //! [`ClipSet::play`] as the duration they come to: the callers say which.

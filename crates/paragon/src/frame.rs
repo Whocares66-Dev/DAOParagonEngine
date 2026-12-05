@@ -180,7 +180,8 @@ pub fn set_world_speed(time: &mut Time<Virtual>, speed: f32) {
 }
 
 /// The game's time scale for the frame (`CClientExoApp::FrameUpdate` 0x005D7560, after the mode's update): the fade advances by
-/// the frame's real seconds, none while the game is paused (`paused`, the world's flag); a value of 0 or more is the world timer's speed (+0x54, which its
+/// the frame's real seconds, none while the world timer's step is 0 (`stopped`: the world clocks stopped, the timer frozen with a
+/// delta of 0, by the game's pause or a cutscene's hold); a value of 0 or more is the world timer's speed (+0x54, which its
 /// next `Advance` takes: Bevy's relative speed, applied at the next `First`), and the animation manager's scale, which
 /// `FrameStep` steps the clips with in this same frame: the returned [`AnimationStep`]. The clips stop by the animation
 /// manager's own byte, which the world clocks' changes set (`World::set_world_clocks_stopped`, 0x005D5540, reached from the
@@ -188,11 +189,11 @@ pub fn set_world_speed(time: &mut Time<Virtual>, speed: f32) {
 pub fn step_time_scale(
     scale: &mut paragon_core::app::time_scale::TimeScale,
     animations: &paragon_core::app::time_scale::AnimationPause,
-    paused: bool,
+    stopped: bool,
     time: &mut Time<Virtual>,
     real: f32,
 ) -> f32 {
-    scale.advance(if paused { 0.0 } else { real });
+    scale.advance(if stopped { 0.0 } else { real });
     let current = scale.current();
     if current >= 0.0 && time.relative_speed() != current {
         set_world_speed(time, current);

@@ -540,7 +540,7 @@ gog,decision,note
 0x00468a90,replaced,Renderer::MoviePlayerInternal::OpenBink: Bink playback: video.cpp (FFmpeg) through the shim and ui/video.rs; the exe's player is not ported function by function.
 0x00468bf0,replaced,Renderer::MoviePlayerInternal::GetDuration: A movie's length as frames over frame rate: the shim's VideoInfo duration (FFmpeg's container duration).
 0x00468d00,not-needed,Renderer::MoviePlayerInternal::MoviePlayerInternal: Constructor or copy constructor: Rust's struct construction and Clone.
-0x00468e10,replaced,"Renderer::MoviePlayerInternal::SetSoundEnabled: Sound on or off for the next movie (+0x50, default on): nothing turns a movie's sound off in the game; PARAGON_VOICE does not touch movies."
+0x00468e10,replaced,"Renderer::MoviePlayerInternal::SetSoundEnabled: Sound on or off for the next movie (the byte +0x54, default on), set by CClientOptions::ApplyAudioOptions (0x005DDA30) from the sound effects' switch and slider: the rule is core's video::movie_player::sound_enabled, which ui/video.rs mutes a movie's sound by as it opens; PARAGON_VOICE does not touch movies."
 0x00468e20,not-needed,Renderer::MoviePlayerInternal::Preload: Preloads a .bik into a name-keyed cache so OpenMovie takes it already open: the shim opens it when it plays; no load stall to hide.
 0x00468f20,replaced,Renderer::MoviePlayerInternal::ClearPreloaded: Bink playback: video.cpp (FFmpeg) through the shim and ui/video.rs; the exe's player is not ported function by function.
 0x00469070,not-needed,Renderer::MoviePlayerInternal::~MoviePlayerInternal: Destructor: Rust drops it.
@@ -6874,7 +6874,7 @@ gog,decision,note
 0x0062f9d0,not-needed,"ForScript_GETPARTYSIZE (command 398): no script.ldf declaration, so no compiled script can call it; it counts the party vector at +0x238."
 0x0062fb40,left,"The ForceInventoryRefreshMessage sent after the removal (0x0062FCE0) has no counterpart: the inventory's item list is rebuilt from the party's backpack on every sync while a screen shows it (crates/paragon/src/ui/gui.rs, tree.backpack_items), so nothing waits for the message."
 0x0062fe15,left,"UpdateMemberGuiStats's other per-member refreshes: RefreshCreatureAttributes and RefreshPoolMemberState are ported (properties.rs, creature_update.rs) and run in their own passes, RefreshCommandDisplayStrings and RefreshQueuedAbilities are not-needed (rows 0x006ae550, 0x0071e1d0: the GUI tree reads the live values)."
-0x00630040,replaced,The GUI side: the app's interface tree.
+0x00630040,replaced,"CCParty::RefreshMembers: calls each member's CCCreature::UpdatePartyAreaSlot (0x006AE780), the pooled move-target marker effect, not the interface tree: the marker is the host's (move_marker.rs)."
 0x006300b0,replaced,The GUI side: the app's interface tree.
 0x00630240,left,"CCParty::SetHero: left (#2): the row is built from the hero's class (27) and background (37) base values and its race; at SetHero (the new game, the name screen) the hero carries no modifiers on those, so the base and current values agree; the empty dog name (#1) is ported."
 0x006303c0,replaced,"Gff4 reading and writing of one field (a quaternion, a vector, a list element, a talk-table string): the GFF4 format is read by DAOLib core, which Paragon links; a save's fields are the save reader's (paragon-agent-2)."
@@ -7314,7 +7314,7 @@ gog,decision,note
 0x006535c0,not-needed,Script debugger transport; Paragon has none.
 0x006535f0,not-needed,Script debugger transport; Paragon has none.
 0x00653650,not-needed,ScriptCommand::PrintResource: pops its two arguments; a debug print whose text Paragon only traces.
-0x00653700,not-needed,"ScriptCommand::TakeScreenshot: the AutoScreenshots file output is the host's (a message to the game mode controller), with no game state."
+0x00653700,not-needed,"ScriptCommand::TakeScreenshot: with the AutoScreenshots option on it sends TakeScreenshotMessage (the file output, the host's) and, with AutoScreenshotsNotification on, files the party's screenshot alert (Notifications::AddScreenshotAlert): an interface alert Paragon does not show, as it takes no automatic screenshots; no game state."
 0x00653c90,not-needed,"ScriptCommand::ASSIGNFUNCTION: NWN-style function-pointer command, in no script.ldf and called by none of the 2766 shipped .ncs (checked by their ACTION ids)"
 0x00653d20,not-needed,"ScriptCommand::DELAYFUNCTION: NWN-style delayed function command, in no script.ldf and called by none of the 2766 shipped .ncs"
 0x00653ef0,left,GetM2DAString: the short call is ported; the error codes of a failed pop are malformed-input paths
@@ -7378,7 +7378,7 @@ gog,decision,note
 0x006689c7,left,"LogTrace: left: only a log line differs (channel prefix, ECLog channel 0x14 gating); no script, save or player reads it."
 0x0066902c,left,"ToString: left: Paragon's world holds no object that is not CCObject-derived with a tag, so the OBJECT_INVALID branch cannot be reached."
 0x00669100,left,"ScriptCommand::FLOATTOSTRING: only a non-finite float or one of 1e17 and up reaches text the MSVC runtime formats differently from Rust's formatter (0x00669228's ECString::Format); a script float never holds either, as for ForScript_FloatToString (0x004c2b80), and the runtime's own text for them was not read."
-0x00669de0,not-needed,ClusterEntry::ClusterEntry: constructor of a render clustering record (fixed arrays and a byte buffer); the renderer is Bevy's.
+0x00669de0,not-needed,"ClusterEntry::ClusterEntry: constructor of the per-seed record of the script command GetClusterCenter (0x00671980), zeroing its friendly and member counts; core's cluster_center (world/objects/shapes.rs) keeps its own counters from 0."
 0x00669e60,not-needed,ClusterEntry::~ClusterEntry: destructor of a render clustering record; Rust's Drop.
 0x0066ac20,left,"GetPartyLeader: #1: the exe's no-party -1 and an unchecked stored leader are met by no player, script or save: the party exists from the world's first frame in Paragon and the engine never destroys a party member while it leads (SetPartyLeader 0x00636180 is the only writer, and it takes a living member)."
 0x0066b0e0,left,"StartCharGen: #4: a mode other than 0 and 1 is met by no shipped script (script.ldf declares StartCharGen's mode as 0 creation, 1 level-up) and no save holds the call, so the exe's SetGameMode(11) with the +0x84 byte false for it cannot be reached."
@@ -12068,7 +12068,7 @@ gog,decision,note
 0x007d1d40,replaced,"reads a stage place by tag (position field 4, orientation 5, default 0,0,0,1; false if absent): DAOLib's Stage reader"
 0x007d1ea0,replaced,"reads a stage camera by tag (position, orientation, fov default 0, look type, tags): DAOLib's Stage reader"
 0x007d2350,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
-0x007d2e70,replaced,"EC::Cutscene::ReadAreaTagAndLodPosition: Reads the room or area layout's records (.rml, atmosphere, light subsets, tree controllers, placements, bounds): DAOLib core reads the format through the shim (daolib-sys), Paragon takes the values (world/level.rs)."
+0x007d2e70,not-needed,"EC::Cutscene::ReadAreaTagAndLodPosition: reads a cutscene resource's area tag (field 0xBC2) and its first LOD position sample; its one caller is GameModeLoading's arrival choice for the start-up cutscene override (HasStartupCutscene, an INI or command-line switch), which Paragon does not have."
 0x007d3600,replaced,"a stage place's raw position by tag, zeroed if absent: DAOLib's Stage reader"
 0x007d3830,replaced,container helper: Vec and slices replace it
 0x007d38b0,replaced,container helper: Vec and slices replace it

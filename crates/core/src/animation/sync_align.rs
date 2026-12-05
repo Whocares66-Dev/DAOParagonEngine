@@ -550,13 +550,13 @@ impl crate::world::World {
             Some(NodePlace { position, rotation })
         };
         if rate > EPS {
-            let (own, partner) = (place_of(self, bound)?, root_of(self, owner)?);
+            let (hook, own_root) = (place_of(self, bound)?, root_of(self, owner)?);
             // The bound creature's orientation (+0x130 of the record's creature, 0x007C1BD6-0x007C1BDA).
             let facing_vector = self.get(bound)?.orientation;
             let (goal, rotation) =
                 self.sync_aligns
                     .get_mut(&owner)?
-                    .adjust_root_motion(dt, model, own, partner, facing_vector);
+                    .adjust_root_motion(dt, model, hook, own_root, facing_vector);
             Some(SyncMove {
                 goal,
                 orientation: Vec3::from_angle(rotation.yaw()),
@@ -630,23 +630,24 @@ pub struct NodePlace {
 
 impl SyncAlign {
     /// The goal `AdjustRootMotion` (0x007C1B70) walks the root to, from the root's own place `root` (the arguments b and c), the two
-    /// nodes of the record (`own`, the creature's, found at the animation host's slot 0x7C with 3; `partner`, the record's +8),
-    /// and `facing`, the creature's facing vector (+0x130):
-    /// - the position is the creature's node less the partner's node's offset from the root, the offset times the record's dwarf
-    ///   offset (`own - dwarf * (partner - root)`, 0x007C1D5F to 0x007C1DDF);
+    /// nodes of the record (`hook`, the partner's crust hook 3, found afresh at each call through the partner's model, the
+    /// record's `partnerNode`; `own_root`, the creature's own root node, the record's `ownRootNode`), and `facing`, the
+    /// partner's facing vector (+0x130):
+    /// - the position is the partner's hook less the own root node's offset from the root's place, the offset times the
+    ///   record's dwarf offset (`hook - dwarf * (own_root - root)`, 0x007C1D5F to 0x007C1DDF);
     /// - the rotation is a yaw only, in degrees, made a quaternion by `Quaternion::FromYawPitchRoll` with no pitch or roll: for
-    ///   the attacker `Quaternion::Yaw` (0x004EE310) of the creature's node less that of the partner's plus the root's
+    ///   the attacker `Quaternion::Yaw` (0x004EE310) of the partner's hook less that of the own root node plus the root's
     ///   (0x007C1C86 to 0x007C1CBB); for the other `Vector3::ToAngle` (0x004EE570) of the facing vector negated.
-    pub fn goal_pose(&self, root: (Vec3, Quat), own: NodePlace, partner: NodePlace, facing: Vec3) -> (Vec3, Quat) {
+    pub fn goal_pose(&self, root: (Vec3, Quat), hook: NodePlace, own_root: NodePlace, facing: Vec3) -> (Vec3, Quat) {
         let r = self.record.clone().unwrap_or_default();
         let yaw = if r.attacker {
-            own.rotation.yaw() - (partner.rotation.yaw() - root.1.yaw())
+            hook.rotation.yaw() - (own_root.rotation.yaw() - root.1.yaw())
         } else {
             (-facing).to_angle()
         };
-        let away = partner.position - root.0;
+        let away = own_root.position - root.0;
         (
-            own.position - away * r.dwarf_offset,
+            hook.position - away * r.dwarf_offset,
             Quat::from_yaw_pitch_roll(yaw, 0.0, 0.0),
         )
     }
@@ -658,11 +659,11 @@ impl SyncAlign {
         &mut self,
         dt: f32,
         root: (Vec3, Quat),
-        own: NodePlace,
-        partner: NodePlace,
+        hook: NodePlace,
+        own_root: NodePlace,
         facing: Vec3,
     ) -> (Vec3, Quat) {
-        let goal = self.goal_pose(root, own, partner, facing);
+        let goal = self.goal_pose(root, hook, own_root, facing);
         if self.record_mut().reached {
             return goal;
         }

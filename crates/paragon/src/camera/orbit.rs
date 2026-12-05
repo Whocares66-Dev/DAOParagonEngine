@@ -15,8 +15,10 @@
 //! window's cursor is hidden and clipped to the pixel it is on (Eclipse::PlatformWin32 slot 13, 0x00414630, called at
 //! 0x007EDFFB: GetClipCursor, ClipCursor to a 1 x 1 rect, ShowCursor(FALSE)), and shown again where it was held on
 //! the release (slot 14, 0x00414700, called at 0x007EE023: the clip given back, ShowCursor(TRUE)).
-//! The camera runs on the frame's real time, the game's pause not stopping it: vanilla orbits while paused (Eluvian,
-//! 2026-10-30; inferred that the manager's clock is the frame's, not read).
+//! The camera runs on the frame's real time, the game's pause not stopping it: `CClientExoApp::FrameUpdate` (0x005D7560)
+//! hands `GameModeController::Update` the frame clock's step (`EclipseGame` +0xB4, stepped from the real clock by
+//! `FrameStep` 0x004025C0, neither paused nor scaled), which `GameMode::Update` (0x00694640) gives `UpdateCamera` and
+//! `GameModeExplore::UpdateCamera` (0x0070B6C0) the rig's `Update`; vanilla orbits while paused (Eluvian, 2026-10-30).
 
 use super::GameCamera;
 use bevy::prelude::*;

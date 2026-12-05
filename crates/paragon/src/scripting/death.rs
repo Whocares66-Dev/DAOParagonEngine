@@ -331,16 +331,16 @@ pub(super) fn die(
                     let seconds = step_seconds;
                     transitions.play(&mut player, shown, node, blend);
                     // The death's clip on to its TransitionTo and the first loop, the dead loop (3) where there is none.
-                    // Not Done's own: a death row is State 1, which 0x00696C50 sends to FadeOutFinishedAnimation (0x006AA8F0,
-                    // 0x00694E90: weight 0, the clip stopped, nothing played). The dead loop comes from the ExecuteEffect
-                    // sub-action only for a creature whose current animation (AnimBase +0x13C, set at once by `SetCurrentAnimation`
-                    // 0x00A5FCC0 from `CCObject::PlayOnAnimBase` 0x006958F0) is a loop of a State other than 1 (0x007AB368) or that is not
-                    // 3 while the creature is not visible (0x007AB398), as (3, 1.0, -2.0, loop); neither holds for a visible creature
-                    // whose current animation is Die, so its Dead comes of the animation tree's own chain (the next animation
-                    // `SetNextAnimationIfNotLooping` files at +0x140), the timing of which is runtime state that Eluvian's
-                    // game_events (`eluvian.animation.played`, rows 250 then 3 with their times) shows; the hand over here, by the
-                    // clip's TransitionTo at its blend 3.0 (1/3 s), stands where 0x007AB368's tests do not fire:
-                    // inferred (#169): Dead's start after Die at 0x007AB368 is runtime state.
+                    // Done's own (`CCObject::OnAnimEventAnimationDone` 0x00696C50): the state it tests is the clip's tree
+                    // node's (`AnimBase::GetAnimationState` 0x00A5E8A0: 1 additive, 2 override), not the table's State column, so
+                    // a death clip of the normal tree is not faded out; being the playing animation it plays the next one
+                    // (`Play(GetNextAnimation(), 1.0, 3.0, 0)` at its end: +0x140, the row's TransitionTo, which
+                    // `SetCurrentAnimation` 0x00A5FCC0 files through `SetNextAnimationIfNotLooping` 0x00A5F480) at the blend 3.0,
+                    // 1/3 s. The ExecuteEffect sub-action's dead loop is a separate rule, for a creature whose current animation is
+                    // a loop of a State other than 1 (0x007AB368) or is not 3 while the creature is not visible (0x007AB398), as
+                    // (3, 1.0, -2.0, loop). Not exact: a death row with no TransitionTo leaves +0x140 as it was in the exe (Done
+                    // plays the animation before the death, then the sub-action's tick plays Dead at -2.0), where this hands on
+                    // to Dead at 3.0.
                     let ended_in_loop = transitions.follow(
                         shown,
                         pause,

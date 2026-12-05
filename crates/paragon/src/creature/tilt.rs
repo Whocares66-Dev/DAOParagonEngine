@@ -23,8 +23,9 @@
 //!   `MarkPlacementDirty` 0x0069EE60 from `Play` on a change of State, a new place, a new facing and `BuildModel`, which also
 //!   makes the tilt snap.
 //!
-//! INFERRED, not in the engine's reading: the current row is the clip set's last played row (`ClipSet::row`), where the
-//! engine's is AnimBase +0x13C, which a movement cycle also sets.
+//! The current row is the clip set's (`ClipSet::row`), as the engine's is AnimBase +0x13C (`UpdateTerrainTilt` 0x006A7520
+//! reads `GetAnimState(GetPlayingAnimation())`, 0x006956B0): a movement cycle sets it to row 0 in both (`PlayTransition`
+//! and `OnEnterMotionMode` call `SetCurrentAnimation(0, ..)`; `ClipSet::play_cycle` records row 0).
 
 use crate::creature::clipset::ClipSet;
 use crate::movement::ground::Ground;

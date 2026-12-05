@@ -780,7 +780,8 @@ impl Plugin for ScriptPlugin {
 }
 
 /// The game's time scale (`CClientExoApp::FrameUpdate` 0x005D7560): its fade advances by the frame's real seconds, none while
-/// the game is paused (the world timer's speed 0), and a value of 0 or more is the game clock's speed (the world timer's +0x54;
+/// the world timer's own step is 0 (the test after `UpdateSound`: the timer frozen by `SetWorldClocksStopped` 0x005D5540,
+/// which the game's pause and a cutscene's hold both reach), and a value of 0 or more is the game clock's speed (the world timer's +0x54;
 /// the animation manager and the effects take it from the same clock). Only a deathblow's slow motion moves it from 1.0
 /// (core's `time_scale`).
 fn game_time_scale(
@@ -789,12 +790,12 @@ fn game_time_scale(
     real: Res<Time<Real>>,
     mut step: ResMut<crate::frame::AnimationStep>,
 ) {
-    let paused = world.0.paused();
     let ui = &mut world.0.interface;
+    let stopped = ui.animation_pause.clocks_are_stopped();
     step.0 = crate::frame::step_time_scale(
         &mut ui.time_scale,
         &ui.animation_pause,
-        paused,
+        stopped,
         &mut time,
         real.delta_secs(),
     );
