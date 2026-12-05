@@ -751,12 +751,22 @@ float EdgeAngleDegrees(const Solid &s, const Vec3 &start, const Vec3 &end, const
     case core::collision::Kind::Sphere:
         return AngleToSphereEdgeDegrees(start, end, centre, s.radius);
     case core::collision::Kind::Capsule: {
-        // The ray's point nearest the centre, put on the axis (local y) and clamped to the cylinder's length (slot 0xAC,
-        // inferred to be its height); the sphere test against that point with the radius (slot 0xA4).
+        // The ray's point nearest the centre, measured along the axis (local y) and divided by the ray's end measured
+        // the same way (0x00828844-0x008288C0: the numerator's three products of the nearest point less the centre, the
+        // denominator's three of the end, esp+0x84..0x8C, less the centre, `FDIVRP` at 0x008288C0; the byte-matched
+        // source has it so too), then held to the capsule's height either way (`NxCapsuleShape::getHeight`; a quotient
+        // that is not below the height, a NaN among them, is the height: 0x008288CA-0x008288F5); the sphere test against
+        // the axis' point there with the radius. The axis is taken as the centre plus it less the centre (0x00828848,
+        // 0x0082884F), as the exe rounds it.
         const Vec3 d = Minus(end, start);
         const float u = Dot(Minus(centre, start), d) / Dot(d, d);
         const Vec3 onRay = Plus(start, Times(d, u));
-        const float t = std::clamp(Dot(axes[1], Minus(onRay, centre)), -s.height, s.height);
+        const Vec3 axis = Minus(Plus(centre, axes[1]), centre);
+        float t = Dot(Minus(onRay, centre), axis) / Dot(Minus(end, centre), axis);
+        if (!(t < s.height))
+            t = s.height;
+        if (!(-s.height < t))
+            t = -s.height;
         return AngleToSphereEdgeDegrees(start, end, Plus(centre, Times(axes[1], t)), s.radius);
     }
     case core::collision::Kind::Box: {

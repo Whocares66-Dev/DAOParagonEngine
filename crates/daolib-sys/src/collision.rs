@@ -883,6 +883,58 @@ mod tests {
         assert!(twins_at(&scene, prop, [-1.3, 0.0, 0.0], 0.2, PLACEABLES).is_empty());
     }
 
+    /// Whenever a ray that asks for the edge angle hits a capsule, the report shall measure the ray's point nearest the
+    /// capsule's centre along the capsule's axis, divide it by the ray's end measured the same way, hold the quotient to
+    /// the capsule's height either way, and answer the sphere edge angle about the axis' point there.
+    /// [RaycastReportAll::onHit 0x00828400: the quotient 0x00828844-0x008288C0, AngleToSphereEdgeDegrees 0x008220D0]
+    #[test]
+    fn a_capsules_edge_angle_divides_by_the_rays_end_along_the_axis() {
+        type V = [f32; 3];
+        let minus = |a: V, b: V| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+        let plus = |a: V, b: V| [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+        let times = |a: V, k: f32| [a[0] * k, a[1] * k, a[2] * k];
+        let dot = |a: V, b: V| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let unit = |a: V| times(a, 1.0 / dot(a, a).sqrt());
+        let (radius, height) = (0.5_f32, 4.0_f32);
+        let mut scene = Collision::new();
+        placeable(
+            &mut scene,
+            &[round_part(CAPSULE, [0.0; 3], radius, height)],
+            [0.0; 3],
+            UNTURNED,
+        );
+        // The capsule's axis is its own y; the ray crosses it off its centre, and ends where its y is 2.
+        let (start, end): (V, V) = ([-5.0, 1.0, 0.3], [5.0, 2.0, 0.3]);
+        let (centre, axis): (V, V) = ([0.0; 3], [0.0, 1.0, 0.0]);
+        let d = minus(end, start);
+        let nearest = |to: V| plus(start, times(d, dot(minus(to, start), d) / dot(d, d)));
+        let along = dot(minus(nearest(centre), centre), axis) / dot(minus(end, centre), axis);
+        assert!(
+            along > -height && along < height,
+            "the quotient is within the height here"
+        );
+        let on_axis = plus(centre, times(axis, along));
+        let edge = plus(on_axis, times(unit(minus(nearest(on_axis), on_axis)), radius));
+        let want = dot(unit(minus(edge, start)), unit(d))
+            .clamp(-1.0, 1.0)
+            .acos()
+            .to_degrees();
+        let hit = scene.cast(start, end, PLACEABLES).expect("the ray hits the capsule");
+        assert!(
+            (hit.edge_angle - want).abs() < 1e-3,
+            "{} against {want}",
+            hit.edge_angle
+        );
+        // Without the division the axis' point is the nearest point's own y, and the angle another.
+        let undivided = plus(centre, times(axis, dot(minus(nearest(centre), centre), axis)));
+        let other_edge = plus(undivided, times(unit(minus(nearest(undivided), undivided)), radius));
+        let other = dot(unit(minus(other_edge, start)), unit(d))
+            .clamp(-1.0, 1.0)
+            .acos()
+            .to_degrees();
+        assert!((other - want).abs() > 1e-2, "the case tells the two apart");
+    }
+
     /// 0x008201F7: `MakeTriggerBoxShapeDesc` gives no descriptor for a shape that is not a box (0x0081C9D4), so a sphere
     /// and a capsule get no twin, and the box after them still gets its own.
     #[test]
