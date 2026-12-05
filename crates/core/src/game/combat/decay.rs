@@ -251,6 +251,10 @@ fn init_body_bag_from_creature(game: &mut Game<'_>, bag: u32, creature: u32) {
 ///
 /// An object off the list and not updated (a pooled creature inactive in its pool, faded out) does not decay at all. This is
 /// the client pass's half, once a frame before the creatures' updates: every creature on the list with its client time.
+///
+/// The client update hands the clock whole milliseconds, its float seconds times the double 1000.0 (0x00AEBC00, `FMUL` at
+/// 0x006BD57E) cut toward zero (`_ftol` 0x008E34F0 at 0x006BD584) at every call, so the part of a millisecond each frame
+/// has over is lost: a frame of 16.67 ms counts 16, and a shown corpse's minute lasts about 62.5 s at 60 frames a second.
 pub fn decay_corpses_shown(game: &mut Game<'_>, seconds: f32) {
     // An object destroyed (a corpse's end, an area let go) has left the list with its destructor (`Decays::forget`), so no
     // id of one gone counts toward the limit.
@@ -262,7 +266,7 @@ pub fn decay_corpses_shown(game: &mut Game<'_>, seconds: f32) {
         .collect();
     for id in ids {
         if let Some(seconds) = game.world.client_secs(id, seconds) {
-            decay_by(game, id, seconds);
+            decay_by(game, id, crate::ai::ai_slice::ms_of(seconds) as i32);
         }
     }
 }
@@ -276,8 +280,9 @@ pub fn decay_corpse_hidden(game: &mut Game<'_>, id: u32, seconds: f32) {
         .get(id)
         .is_some_and(|o| o.kind == ObjectType::Creature && !o.scene.shown());
     if hidden {
-        let seconds = game.world.update_secs(id, seconds);
-        decay_by(game, id, seconds);
+        // The update's own whole milliseconds, as they are (`PUSH [ESP+0x1C]`), not made seconds and back.
+        let ms = game.world.update_ms(id, crate::ai::ai_slice::ms_of(seconds));
+        decay_by(game, id, ms as i32);
     }
 }
 
@@ -294,8 +299,9 @@ pub(crate) fn decay_corpses(f: &mut crate::scripting::commands::Functions<'_>, s
     }
 }
 
-/// `UpdateCorpseDecay` (0x006BC670) for one creature, `seconds` after its last.
-fn decay_by(game: &mut Game<'_>, id: u32, seconds: f32) {
+/// `UpdateCorpseDecay` (0x006BC670) for one creature, `ms` whole milliseconds after its last (its one argument, an int,
+/// added to the int at +0xC88 at 0x006BC6E6).
+fn decay_by(game: &mut Game<'_>, id: u32, ms: i32) {
     // `UpdateCorpseDecay`'s first test is `IsDead` (slot 0x1D0, 0x006A3660): a living creature returns at once
     // (0x006BC67F), its clock, fade, step and the pending list as they are. A revived one keeps its id on the list (the
     // list's only other remover is the creature's destructor, 0x006BB154), where it counts toward the limit; its clock was
@@ -323,7 +329,7 @@ fn decay_by(game: &mut Game<'_>, id: u32, seconds: f32) {
     }
     let total = game.world.decay.total_ms;
     let Some(o) = game.world.creature_mut(id) else { return };
-    o.decay.dead_ms += f64::from(seconds) * 1000.0;
+    o.decay.dead_ms += f64::from(ms);
     let (dead, stepped) = (o.decay.dead_ms, o.decay.stepped);
     if dead >= total {
         // The end (0x006BC6F9): `SetFade(0.0, false)`: alpha 0, the flag (+0x1A4) false, which `ApplyFade` gives the model as
@@ -1164,7 +1170,7 @@ mod tests {
         let data = Behaviours;
         let mut f = crate::scripting::delivery::functions(w);
         f.game.tables = Some(&data);
-        crate::game::combat::decay::decay_by(&mut f.game, c, seconds);
+        crate::game::combat::decay::decay_by(&mut f.game, c, crate::ai::ai_slice::ms_of(seconds) as i32);
     }
 
     fn dead_ms(w: &World, c: u32) -> f64 {
@@ -1226,6 +1232,23 @@ mod tests {
         update_corpse_decay(&mut w, c, 1.0);
         assert_eq!(dead_ms(&w, c), 0.0);
         assert!(w.decay.pending.is_empty());
+    }
+
+    /// While a dead creature is shown, the client update shall add to its time since death the whole milliseconds of its
+    /// time, cut toward zero at each call, so a frame's part of a millisecond is never counted. [CCCreature::AIUpdate
+    /// 0x006BD57E-0x006BD58C: FMUL by 1000.0, _ftol, UpdateCorpseDecay]
+    #[test]
+    fn a_shown_corpses_clock_counts_each_frames_whole_milliseconds_only() {
+        let mut w = World::default();
+        let c = corpse(&mut w, 0);
+        let data = Behaviours;
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&data);
+        for _ in 0..60 {
+            crate::game::combat::decay::decay_corpses_shown(&mut f.game, 1.0 / 60.0);
+        }
+        drop(f);
+        assert_eq!(dead_ms(&w, c), 960.0, "sixty frames of 16.67 ms count 16 ms each");
     }
 
     /// 0x006BC6E6: the update's milliseconds are added to the time since death.
