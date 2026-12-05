@@ -713,7 +713,7 @@ pub fn mark_aimed_area(
         crate::world::area::creature_tree::creatures_near(w, home, q, area.centre, reach)
     });
     for id in queried {
-        let (Some(o), Some(place), Some(model)) = (w.get(id), w.place(id), w.model_state(id)) else {
+        let (Some(_), Some(place), Some(model)) = (w.get(id), w.place(id), w.model_state(id)) else {
             continue;
         };
         let interactive = w.standing(id).is_some_and(crate::world::interact::interactive);

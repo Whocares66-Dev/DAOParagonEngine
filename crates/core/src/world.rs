@@ -582,8 +582,8 @@ impl std::ops::DerefMut for World {
 
 impl std::fmt::Debug for World {
     /// The objects in id order with the effects each holds, its place, its activity, its orders, its script state, its
-    /// model state, its holdings, its standing, and its abilities, properties, sub-action progress and loaded shots, then
-    /// the state and the clock.
+    /// model state, its holdings, its standing, and its abilities, properties, sub-action progress and loaded shots,
+    /// then the state and the clock.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let effects: Vec<_> = self.ids().into_iter().map(|id| (id, self.effects(id))).collect();
         let places: Vec<_> = self.ids().into_iter().map(|id| (id, self.place(id))).collect();

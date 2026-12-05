@@ -193,7 +193,7 @@ pub fn use_object(
     object: u32,
     user: u32,
 ) {
-    if !world.get(object).is_some_and(interactive) {
+    if !world.standing(object).is_some_and(interactive) {
         info!("not interactive: {}", world.get(object).map_or("?", |o| o.tag.as_str()));
         return;
     }

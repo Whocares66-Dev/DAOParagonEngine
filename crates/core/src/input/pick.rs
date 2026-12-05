@@ -236,7 +236,7 @@ pub fn creature_verdict(
         || (aims_at_ground && !crate::gui::explore_targeting::valid_target(w, id, aim_target_type))
     {
         Verdict::Skip
-    } else if w.get(id).is_some_and(crate::world::interact::interactive) {
+    } else if w.standing(id).is_some_and(crate::world::interact::interactive) {
         Verdict::Take
     } else {
         Verdict::Stop

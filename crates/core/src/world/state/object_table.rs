@@ -333,21 +333,31 @@ impl World {
             let Some(entity) = made.entity_of(id) else {
                 continue;
             };
-            if let Some((kind, object, effects, place, activity, orders, script_state, model_state, holdings, standing, held)) =
-                made.0.entity_mut(entity).take::<(
-                    Kind,
-                    Object,
-                    Effects,
-                    Place,
-                    Activity,
-                    Orders,
-                    ScriptState,
-                    ModelState,
-                    Holdings,
-                    Standing,
-                    (Abilities, CreatureProperties, SubActionProgress, LoadedShots),
-                )>()
-            {
+            if let Some((
+                kind,
+                object,
+                effects,
+                place,
+                activity,
+                orders,
+                script_state,
+                model_state,
+                holdings,
+                standing,
+                held,
+            )) = made.0.entity_mut(entity).take::<(
+                Kind,
+                Object,
+                Effects,
+                Place,
+                Activity,
+                Orders,
+                ScriptState,
+                ModelState,
+                Holdings,
+                Standing,
+                (Abilities, CreatureProperties, SubActionProgress, LoadedShots),
+            )>() {
                 self.0.spawn((
                     ObjectId(id),
                     kind,

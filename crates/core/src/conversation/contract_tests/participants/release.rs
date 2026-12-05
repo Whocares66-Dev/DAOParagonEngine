@@ -543,9 +543,9 @@ fn a_released_creature_is_placed_again() {
 #[test]
 fn a_release_gives_back_the_kept_levels_first() {
     let (mut w, door) = world_with(ObjectType::Placeable, "door", Vec3::ZERO);
-    w.model_state_mut(door).unwrap().unavailable_levels = 0b1110;
-    let o = w.get_mut(door).unwrap();
-    o.saved_unavailable_levels = 0b0100;
+    let m = w.model_state_mut(door).unwrap();
+    m.unavailable_levels = 0b1110;
+    m.saved_unavailable_levels = 0b0100;
     assert_eq!(
         release_look_at(&mut crate::scripting::delivery::functions(&mut w).game, door, None),
         None
