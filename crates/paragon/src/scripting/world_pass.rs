@@ -6,8 +6,8 @@
 //! - the switch the head made published as the game mode's state (crate::modes), its hooks run; then [`FrameSwitched`],
 //!   what the switch's Leave and Enter asked of the bodies: the party after a conversation
 //!   (movement/follow.rs), the dialogue's entry acts, a release's clip;
-//! - [`ClientPass`], the client pass's walk of the shown objects: the clip events' hand-out, the gate, the walk, the root
-//!   motion, the tilt, the look-at, the fades and the blocked tick;
+//! - [`ClientPass`], the client pass's walk of the shown objects: the clip events' hand-out, the fades, the gate, the
+//!   blocked tick, the walk, the root motion, the tilt and the look-at;
 //! - [`ClientProjectiles`], the projectiles' flight over the level's rays, the client pass's last call;
 //! - a creature's update's three, at its turn: [`CreatureTwitch`], the idle twitch, at whichever of its two places the
 //!   update's ambient flag picks; [`CreatureStatue`], the statue block's host part (the approach timer, and the party's

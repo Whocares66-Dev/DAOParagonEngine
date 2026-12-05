@@ -67,11 +67,19 @@ impl Plugin for WalkPlugin {
             // the frame after the step that set it. The root motion of its clips places the creatures after it
             // (creature/root_motion.rs, `UpdateMovement`'s own). The movement controller's clip events (`OnAnimEvent`
             // 0x00A6BFA0 cases 0x19 and 0x1A) are delivered at V3b (`DispatchAnimationEvents` 0x0069A600) before the
-            // controller (V3c).
+            // controller (V3c). `UpdateMovement` 0x006BB890 counts the creature's in-the-way wait at its head
+            // (0x006BB8C6-0x006BB909, `carry_out_frame`), before it asks `IsMoving` 0x00A630E0 (0x006BB911) and
+            // updates the controller (0x006BB9CA): a wait set in the last world update drops the walk before the
+            // controller is asked, and the creature stands this frame (#574). The controller's ends the commands asked
+            // for come first, as in core's contract stage (`move_drawn`).
             .add_systems(
                 crate::scripting::world_pass::ClientPass,
                 (
-                    (crate::movement::command_end::apply_command_ends, walk)
+                    (
+                        crate::movement::command_end::apply_command_ends,
+                        crate::scripting::commands::carry_out_frame,
+                        walk,
+                    )
                         .chain()
                         .after(crate::creature::update_gate::UpdateGateSet)
                         .before(crate::creature::root_motion::RootMotionSet),
@@ -194,6 +202,49 @@ mod order_tests {
             keys.len(),
             1,
             "click_route is the walk plugin's system in the input dispatch set"
+        );
+    }
+
+    /// The one system of `system`'s own set in the built `pass`.
+    fn only_system<M>(pass: &Schedule, system: impl IntoSystemSet<M>) -> bevy::ecs::schedule::SystemKey {
+        let mut keys = pass
+            .graph()
+            .systems_in_set(system.into_system_set().intern())
+            .unwrap()
+            .iter();
+        let key = *keys.next().expect("the system is in the client pass");
+        assert!(keys.next().is_none(), "the system is added once");
+        key
+    }
+
+    /// When a frame's client pass runs, a creature's in-the-way wait shall be counted before its movement controller is
+    /// updated, as `CCCreature::UpdateMovement` (0x006BB890) counts it at its head (0x006BB8C6-0x006BB909) before it
+    /// asks `IsMoving` (0x006BB911) and updates the controller (0x006BB9CA): a walker set waiting in the last world
+    /// update has its walk dropped before the walk runs, and so does not step that frame (#574).
+    #[test]
+    fn a_walker_set_waiting_has_its_walk_dropped_before_the_walk_steps_it() {
+        let mut app = App::new();
+        app.add_plugins((
+            crate::frame::FrameOrderPlugin,
+            crate::scripting::ScriptPlugin,
+            WalkPlugin,
+            crate::creature::root_motion::RootMotionPlugin,
+            crate::creature::clip_events::ClipEventsPlugin,
+        ));
+        let (tick_at, walk_at) = app
+            .world_mut()
+            .schedule_scope(crate::scripting::world_pass::ClientPass, |world, pass| {
+                pass.initialize(world).unwrap();
+                let tick = only_system(pass, crate::scripting::commands::carry_out_frame);
+                let walked = only_system(pass, walk);
+                // The built pass's systems in their run order: every system after each it is ordered after.
+                let order: Vec<_> = pass.systems().unwrap().map(|(key, _)| key).collect();
+                let at = |key: bevy::ecs::schedule::SystemKey| order.iter().position(|&k| k == key).unwrap();
+                (at(tick), at(walked))
+            });
+        assert!(
+            tick_at < walk_at,
+            "the in-the-way tick runs before the walk: {tick_at} against {walk_at}"
         );
     }
 }

@@ -35,10 +35,7 @@ use ambient::hero_at_camera;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use chargen::new_game;
-use commands::{
-    active_wanted, carry_out, carry_out_frame, clear_paths, hard_stops, setup_movement_paths, show_active, stance,
-    test_move,
-};
+use commands::{active_wanted, carry_out, clear_paths, hard_stops, setup_movement_paths, show_active, stance, test_move};
 use death::{controller_off, corpse_fades, death_hooks, die, fade_corpses};
 use install_data::InstallData;
 use paragon_core::app::host_orders::HostOrders;
@@ -744,15 +741,12 @@ impl Plugin for ScriptPlugin {
             // otherwise start under the exploring trees, with a start clip that sets the speed at once (a hurlock's
             // approach, #375).
             // The client pass's parts the app holds (`ClientAIMaster::Update` 0x0064A2D0): each object's `UpdateFade` before
-            // its slot 0x160 (0x0064A44C), so the list the gate reads is this frame's; the blocked tick (slot 0x160's
-            // `UpdateMovement` 0x006BB890), after the walk and the root motion; and last the projectiles' flight
-            // (`CProjectileManager::Update` 0x00679D20).
+            // its slot 0x160 (0x0064A44C), so the list the gate reads is this frame's; and last the projectiles' flight
+            // (`CProjectileManager::Update` 0x00679D20). The blocked tick, the head of slot 0x160's `UpdateMovement`
+            // (`carry_out_frame`), is the walk plugin's, chained before the walk (movement/walk.rs).
             .add_systems(
                 world_pass::ClientPass,
-                (
-                    scene_fades.before(crate::creature::update_gate::UpdateGateSet),
-                    carry_out_frame.after(crate::creature::root_motion::RootMotionSet),
-                ),
+                scene_fades.before(crate::creature::update_gate::UpdateGateSet),
             )
             .add_systems(world_pass::ClientProjectiles, abilities_frame)
             .add_schedule(world_pass::schedule(world_pass::CreatureTwitch))

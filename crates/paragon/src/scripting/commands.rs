@@ -299,7 +299,9 @@ pub(crate) fn active_wanted(
 
 /// The parts of `carry_out` that are not the creature's update, for every creature each frame before the creatures' updates:
 /// the living's movement tick, the client pass's (`ClientAIMaster::Update` 0x0064A2D0, slot 0x160's `UpdateMovement`
-/// 0x006BB890), which `GameModeController::Update` (0x00641F90) runs before `World_Update`.
+/// 0x006BB890), which `GameModeController::Update` (0x00641F90) runs before `World_Update`. The tick is the head of
+/// `UpdateMovement` (0x006BB8C6-0x006BB909), so it runs before the walk (movement/walk.rs), the controller's update
+/// after it (0x006BB9CA): a walk the tick drops is not stepped that frame.
 pub(crate) fn carry_out_frame(world: &mut World, frame: &mut SystemState<ClientFrame>) {
     if !rules::has_rules(world) {
         return;
