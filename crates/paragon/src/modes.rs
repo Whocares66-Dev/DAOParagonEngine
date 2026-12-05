@@ -18,8 +18,9 @@
 //!
 //! The rules for what reads it:
 //! - No system of a transition schedule (`OnEnter`, `OnExit` or `OnTransition` of `GameMode` or [`ExploreOrCombat`], or a
-//!   reader of `StateTransitionEvent<GameMode>` in `StateTransition`) takes `ResMut<ScriptWorld>`: the switch's scripts
-//!   and random draws are core's, inside the switch, in the exe's order.
+//!   reader of `StateTransitionEvent<GameMode>` in `StateTransition`) writes the rules' world (`rules::StateMut`, or
+//!   `rules_mut` in an exclusive system): the switch's scripts and random draws are core's, inside the switch, in the
+//!   exe's order.
 //! - Event 60 (`GAMEMODE_CHANGE`) stays core's, delivered inside the switch after the HUD (0x00641F72): never a reader of
 //!   `StateTransitionEvent`, which `OnTransition` precedes and the enter's scripts would have run before.
 //! - A system that reads messages is not gated by `run_if` on the mode: its messages would wait unread while it is off and
@@ -28,7 +29,7 @@
 //!   already dropped an unforced request for the current mode, so a switch it made, a forced re-entry of the current mode
 //!   included, is a leave and an enter.
 
-use crate::scripting::ScriptWorld;
+use crate::scripting::rules;
 use bevy::prelude::*;
 use bevy::state::app::StatesPlugin;
 pub use paragon_core::game_modes::game_mode_controller::publish_switch;
@@ -44,10 +45,9 @@ impl Plugin for ModesPlugin {
         if !app.is_plugin_added::<StatesPlugin>() {
             app.add_plugins(StatesPlugin);
         }
-        let mode = app
-            .world()
-            .get_resource::<ScriptWorld>()
-            .map(|w| w.0.game_mode_controller.mode())
+        let world = app.world();
+        let mode = rules::has_rules(world)
+            .then(|| rules::rules(world).game_mode_controller.mode())
             .unwrap_or_default();
         app.insert_state(mode).add_computed_state::<ExploreOrCombat>();
     }
@@ -65,9 +65,9 @@ pub fn mode_is(rule: fn(GameMode) -> bool) -> impl FnMut(Option<Res<State<GameMo
 #[cfg(test)]
 pub fn enter_for_test(world: &mut World, mode: GameMode) {
     let left = {
-        let mut script = world.resource_mut::<ScriptWorld>();
-        let left = script.0.game_mode_controller.mode();
-        script.0.game_mode_controller.set_mode_for_test(mode);
+        let script = rules::rules_mut(world);
+        let left = script.game_mode_controller.mode();
+        script.game_mode_controller.set_mode_for_test(mode);
         left
     };
     publish_switch(
@@ -80,10 +80,7 @@ pub fn enter_for_test(world: &mut World, mode: GameMode) {
 /// frame's head publishes it.
 #[cfg(test)]
 pub fn update_for_test(world: &mut World) {
-    let switch = world
-        .resource_mut::<ScriptWorld>()
-        .0
-        .update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
+    let switch = rules::rules_mut(world).update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
     if let Some(switch) = switch {
         publish_switch(world, switch);
     }
@@ -111,9 +108,9 @@ mod tests {
         let mut world = paragon_core::world::World::default();
         world.game_mode_controller.set_mode_for_test(GameMode::CharGen);
         let mut app = App::new();
+        rules::rules_into(app.world_mut(), world);
         app.add_plugins(bevy::time::TimePlugin)
             .insert_resource(crate::world::level::Install(install))
-            .insert_resource(ScriptWorld(world))
             .init_resource::<crate::scripting::ScriptCache>()
             .init_resource::<crate::scripting::ScriptTrace>()
             .init_resource::<Time<crate::frame::Frame>>()
@@ -129,10 +126,10 @@ mod tests {
             })
             .add_systems(
                 ClientPass,
-                |state: Res<State<GameMode>>, world: Res<ScriptWorld>, mut seen: ResMut<Seen>| {
+                |state: Res<State<GameMode>>, world: rules::State, mut seen: ResMut<Seen>| {
                     let enters = seen.enters;
                     seen.client
-                        .push((*state.get(), world.0.game_mode_controller.mode(), enters));
+                        .push((*state.get(), world.game_mode_controller.mode(), enters));
                 },
             )
             .add_systems(
@@ -164,10 +161,7 @@ mod tests {
                 "no request: no switch"
             );
         }
-        app.world_mut()
-            .resource_mut::<ScriptWorld>()
-            .0
-            .set_game_mode(GameMode::PartyPicker, false);
+        rules::rules_mut(app.world_mut()).set_game_mode(GameMode::PartyPicker, false);
         app.update();
         {
             let seen = app.world().resource::<Seen>();
@@ -200,8 +194,8 @@ mod tests {
     #[test]
     fn a_forced_request_for_the_current_mode_runs_its_leave_and_enter_hooks_once() {
         let mut app = App::new();
-        app.init_resource::<ScriptWorld>()
-            .add_plugins(ModesPlugin)
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        app.add_plugins(ModesPlugin)
             .init_resource::<Hooks>()
             .add_systems(OnExit(ExploreOrCombat), |mut h: ResMut<Hooks>| {
                 h.0.push("leave explore or combat")
@@ -217,10 +211,7 @@ mod tests {
             });
         app.update();
         app.world_mut().resource_mut::<Hooks>().0.clear();
-        app.world_mut()
-            .resource_mut::<ScriptWorld>()
-            .0
-            .set_game_mode(GameMode::Explore, true);
+        rules::rules_mut(app.world_mut()).set_game_mode(GameMode::Explore, true);
         update_for_test(app.world_mut());
         assert_eq!(
             app.world().resource::<Hooks>().0,
@@ -270,11 +261,8 @@ mod tests {
     #[test]
     fn the_hooks_of_one_transition_write_disjoint_state() {
         let mut app = App::new();
-        app.init_resource::<ScriptWorld>().add_plugins((
-            ModesPlugin,
-            crate::input::InputPlugin,
-            crate::render::glow::GlowPlugin,
-        ));
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        app.add_plugins((ModesPlugin, crate::input::InputPlugin, crate::render::glow::GlowPlugin));
         #[cfg(feature = "gui")]
         {
             crate::ui::gui::add_mode_hooks(&mut app);
@@ -315,13 +303,13 @@ mod tests {
     /// its switch published, then the app's frame. Asserts the published mode is core's, and the mode left core's too where
     /// there was a switch; answers the mode.
     fn frame(app: &mut App, host: &mut Host, ask: impl FnOnce(&mut paragon_core::world::World)) -> GameMode {
-        ask(&mut app.world_mut().resource_mut::<ScriptWorld>().0);
-        let switch = app.world_mut().resource_mut::<ScriptWorld>().0.update_game_mode(host);
+        ask(rules::rules_mut(app.world_mut()));
+        let switch = rules::rules_mut(app.world_mut()).update_game_mode(host);
         if let Some(switch) = switch {
             publish_switch(app.world_mut(), switch);
         }
         app.update();
-        let controller = &app.world().resource::<ScriptWorld>().0.game_mode_controller;
+        let controller = &rules::rules(app.world()).game_mode_controller;
         let (mode, left) = (controller.mode(), controller.previous_mode());
         assert_eq!(
             *app.world().resource::<State<GameMode>>().get(),
@@ -346,7 +334,8 @@ mod tests {
     fn the_published_mode_agrees_with_cores_after_every_kind_of_request() {
         use GameMode::{Dialog, Explore, Gui};
         let mut app = App::new();
-        app.init_resource::<ScriptWorld>().add_plugins(ModesPlugin);
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        app.add_plugins(ModesPlugin);
         app.update();
         let mut host = Host::default();
         let talk = |w: &mut paragon_core::world::World| {
