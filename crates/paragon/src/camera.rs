@@ -300,7 +300,7 @@ impl Plugin for CameraFadePlugin {
                     cutoff::fade_roofs,
                     (
                         crate::world::doors::show_doors_for_scene,
-                        crate::world::doors::fade_placeables,
+                        crate::world::doors::placeable_alphas.pipe(crate::world::doors::fade_placeables),
                     )
                         .chain(),
                 )

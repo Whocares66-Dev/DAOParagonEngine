@@ -11,8 +11,9 @@
 
 use crate::render::material_fade::{CameraFaded, FadeAssets, FadeMode};
 use crate::render::render_path::PathMaterials;
-use crate::scripting::{ScriptObject, ScriptWorld};
+use crate::scripting::{ScriptObject, rules};
 use crate::vector::{ToCore, ToGlam};
+use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::world::doors::{facing_direction, patch_index};
@@ -72,26 +73,25 @@ fn clip_of(
 
 /// Each drawn placeable plays what its state machine asks (`paragon_core::world::objects::placeable::Look`, the play calls
 /// of `ForScript_SetPlaceableState` 0x0074F9D0): a transition then the state's idle, or the idle at once. The end of a
-/// transition is told back (`OnAnimEventAnimationDone` 0x0074D200).
-fn placeable_looks(
-    mut commands: Commands,
-    install: Res<crate::world::level::Install>,
-    mut world: ResMut<ScriptWorld>,
-    mut clips: ResMut<Assets<AnimationClip>>,
-    mut graphs: ResMut<Assets<AnimationGraph>>,
-    mut placeables: Query<(
-        Entity,
-        &ScriptObject,
-        &PlaceableRest,
-        Option<&mut Shown>,
-        Option<&mut AnimationPlayer>,
-    )>,
-    mut kinds: Local<HashMap<i32, Option<(String, String)>>>,
-) {
+/// transition is told back (`OnAnimEventAnimationDone` 0x0074D200). Exclusive: the end told back is a rule over the whole
+/// world, run after the looks are played.
+fn placeable_looks(world: &mut World, looks: &mut SystemState<Looks>) {
+    let Ok(Looks {
+        mut commands,
+        install,
+        rules,
+        mut clips,
+        mut graphs,
+        mut placeables,
+        mut kinds,
+    }) = looks.get_mut(world)
+    else {
+        return;
+    };
     // The placeables whose animation ended this frame: `CCPlaceable::OnAnimEventAnimationDone` (0x0074D200) runs for each.
     let mut ended: Vec<u32> = Vec::new();
     for (entity, object, rest, shown, player) in &mut placeables {
-        let Some(o) = world.0.get(object.0) else { continue };
+        let Some(o) = rules.get(object.0) else { continue };
         let Some(placeable) = o.placeable.as_ref() else {
             continue;
         };
@@ -168,12 +168,37 @@ fn placeable_looks(
             },
         ));
     }
+    let install = install.0.clone();
+    looks.apply(world);
     if !ended.is_empty() {
-        let data = crate::scripting::install_data::InstallData::new(&install.0, None);
+        let data = crate::scripting::install_data::InstallData::new(&install, None);
         for o in ended {
-            paragon_core::world::objects::placeable::placeable_animation_done(&mut world.0, Some(&data), o);
+            paragon_core::world::objects::placeable::placeable_animation_done(rules::rules_mut(world), Some(&data), o);
         }
     }
+}
+
+/// What the placeables' looks read and play: the install's clips, the objects' asks, the drawn placeables and the kinds'
+/// state controllers read so far.
+#[derive(SystemParam)]
+struct Looks<'w, 's> {
+    commands: Commands<'w, 's>,
+    install: Res<'w, crate::world::level::Install>,
+    rules: rules::Rules<'w>,
+    clips: ResMut<'w, Assets<AnimationClip>>,
+    graphs: ResMut<'w, Assets<AnimationGraph>>,
+    placeables: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static ScriptObject,
+            &'static PlaceableRest,
+            Option<&'static mut Shown>,
+            Option<&'static mut AnimationPlayer>,
+        ),
+    >,
+    kinds: Local<'s, HashMap<i32, Option<(String, String)>>>,
 }
 
 /// Where `user` walks to to use a placeable: its melee-ring spot (`WalkGrid::melee_ring_spot`, 0x0074F240 over 0x0074DFB0,
@@ -248,36 +273,58 @@ pub fn use_spot(
 
 /// The doors written again as a conversation or a cutscene begins or ends (`GameModeController::ShowRoofsForScene`
 /// 0x006403F0, which the two modes' entry and leaving call): core's `show_doors_for_scene` at each edge of the game mode's
-/// being a conversation or a cutscene.
-pub(crate) fn show_doors_for_scene(
-    install: Res<crate::world::level::Install>,
-    mut world: ResMut<ScriptWorld>,
-    mut in_scene: Local<bool>,
-) {
+/// being a conversation or a cutscene. Exclusive: the doors' write is a rule over the whole world.
+pub(crate) fn show_doors_for_scene(world: &mut World, mut in_scene: Local<bool>) {
+    if !rules::has_rules(world) {
+        return;
+    }
+    let Some(install) = world
+        .get_resource::<crate::world::level::Install>()
+        .map(|i| i.0.clone())
+    else {
+        return;
+    };
     let now = matches!(
-        world.0.game_mode_controller.mode(),
+        rules::rules(world).game_mode_controller.mode(),
         paragon_core::gui::GameMode::Dialog | paragon_core::gui::GameMode::Cutscene
     );
     if std::mem::replace(&mut *in_scene, now) == now {
         return;
     }
-    crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| f.show_doors_for_scene(!now));
+    crate::scripting::install_data::with_install_data(rules::rules_mut(world), &install, |f| {
+        f.show_doors_for_scene(!now)
+    });
 }
 
+/// Each drawn placeable's alpha read from the rules ([`fade_placeables`] gives it to the meshes): the scene's fade times the
+/// object's one fade scale, which the door's open alpha and the alpha effects both write. The model's alpha, `UpdateFade`
+/// 0x00695A90 times the fade scale `SetFadeScale` (0x00699F60) keeps, which `UpdateDoorCollision` (0x0074E850) writes
+/// through slot 0x5C.
+pub(crate) fn placeable_alphas(
+    world: &World,
+    placeables: Query<(Entity, &ScriptObject), With<PlaceableRest>>,
+) -> Vec<(Entity, f32)> {
+    if !rules::has_rules(world) {
+        return Vec::new();
+    }
+    let w = rules::rules(world);
+    placeables
+        .iter()
+        // slot 0x5C CALL at 0x0074E8A9
+        .map(|(entity, object)| (entity, paragon_core::world::objects::scene::draw_alpha(w, object.0)))
+        .collect()
+}
+
+/// Each drawn placeable's alpha ([`placeable_alphas`]) given to its meshes where it changed.
 pub(crate) fn fade_placeables(
+    In(alphas): In<Vec<(Entity, f32)>>,
     mut commands: Commands,
-    scene: crate::camera::Scene,
-    placeables: Query<(Entity, &crate::scripting::ScriptObject), With<PlaceableRest>>,
     children: Query<&Children>,
     mut meshes: Query<(&mut PathMaterials, Option<&CameraFaded>)>,
     mut assets: FadeAssets,
     mut given: Local<HashMap<Entity, f32>>,
 ) {
-    for (entity, object) in &placeables {
-        // The scene's fade times the object's one fade scale, which the door's open alpha and the alpha effects both write.
-        // The model's alpha, `UpdateFade` 0x00695A90 times the fade scale `SetFadeScale` (0x00699F60) keeps, which `UpdateDoorCollision`
-        // (0x0074E850) writes through slot 0x5C.
-        let alpha = paragon_core::world::objects::scene::draw_alpha(&scene.world.0, object.0); // slot 0x5C CALL at 0x0074E8A9
+    for (entity, alpha) in alphas {
         if given.get(&entity).copied().unwrap_or(1.0) == alpha {
             continue;
         }
@@ -783,8 +830,8 @@ mod tests {
         }
         let mut app = App::new();
         app.insert_resource(crate::world::level::Install(install))
-            .insert_resource(crate::world::level::ShownArea(Some(area_object)))
-            .insert_resource(ScriptWorld(world));
+            .insert_resource(crate::world::level::ShownArea(Some(area_object)));
+        rules::rules_into(app.world_mut(), world);
         Some((app, bare, ids))
     }
 
@@ -802,13 +849,7 @@ mod tests {
     fn stamped_near(app: &App, grid: &WalkGrid, bare: &WalkGrid, id: u32) -> bool {
         /// How far about the placeable its patch's cells are sought, in cells (2 m of half-metre cells).
         const REACH: i32 = 4;
-        let at = app
-            .world()
-            .resource::<ScriptWorld>()
-            .0
-            .get(id)
-            .expect("the placeable")
-            .position;
+        let at = rules::rules(app.world()).get(id).expect("the placeable").position;
         let (row, column) = grid.cell_of(at.xy());
         (row - REACH..=row + REACH)
             .any(|r| (column - REACH..=column + REACH).any(|c| grid.kind(r, c) != bare.kind(r, c)))
@@ -820,7 +861,7 @@ mod tests {
         let install = app.world().resource::<crate::world::level::Install>().0.clone();
         let area = app.world().resource::<crate::world::level::ShownArea>().0;
         let mut level = crate::movement::walk::LevelGrid(Some(bare.clone()));
-        let world = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
+        let world = rules::rules_mut(app.world_mut());
         crate::movement::walk::install_level_grid(world, &mut level, &install, area);
     }
 
@@ -845,14 +886,7 @@ mod tests {
         };
         for (tag, from, to, y) in doors {
             let id = ids[tag];
-            let door = app
-                .world()
-                .resource::<ScriptWorld>()
-                .0
-                .get(id)
-                .expect("door")
-                .position
-                .x;
+            let door = rules::rules(app.world()).get(id).expect("door").position.x;
             assert!(
                 !holds(&bare, door, from, to, y),
                 "{tag}: the bare grid lets the walker through"
@@ -866,14 +900,7 @@ mod tests {
             for (tag, from, to, y) in doors {
                 let id = ids[tag];
                 assert!(stamped_by(grid, id), "{pass}: {tag}");
-                let door = app
-                    .world()
-                    .resource::<ScriptWorld>()
-                    .0
-                    .get(id)
-                    .expect("door")
-                    .position
-                    .x;
+                let door = rules::rules(app.world()).get(id).expect("door").position.x;
                 assert!(holds(grid, door, from, to, y), "{pass}: {tag} lets the walker through");
             }
             let urn = grid
@@ -897,7 +924,7 @@ mod tests {
             return;
         };
         let (id, at) = {
-            let world = &app.world().resource::<ScriptWorld>().0;
+            let world = rules::rules(app.world());
             let door = world
                 .ids()
                 .into_iter()
@@ -1065,7 +1092,7 @@ mod tests {
         let short = end(&app);
         assert!(short.xy().distance(landing.core()) > 10.0, "{short:?}");
         let barriers: Vec<u32> = {
-            let world = &app.world().resource::<ScriptWorld>().0;
+            let world = rules::rules(app.world());
             world
                 .ids()
                 .into_iter()
@@ -1074,7 +1101,7 @@ mod tests {
         };
         assert_eq!(barriers.len(), 2);
         for id in barriers {
-            app.world_mut().resource_mut::<ScriptWorld>().0.set_active(id, false);
+            rules::rules_mut(app.world_mut()).set_active(id, false);
         }
         let reached = end(&app);
         assert!(reached.xy().distance(landing.core()) < 0.5, "{reached:?}");
@@ -1338,7 +1365,7 @@ mod haven_walk_tests {
             return;
         };
         let install = &app.world().resource::<crate::world::level::Install>().0;
-        let world = &app.world().resource::<ScriptWorld>().0;
+        let world = rules::rules(app.world());
         let grid = grid(&app);
         let area = crate::world::area::Area::read(install, "urn100ar_cultists_village").expect("area");
         let ground = crate::movement::ground::Ground::read(install, &area.layout).expect("ground");
