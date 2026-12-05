@@ -8,6 +8,14 @@
 //! projectile's own ([`update_projectiles`]); a projectile's object goes at its arrival, its stay and fade being its
 //! drawing's.
 
+/// A creature whose stuck projectiles go (`CProjectileManager::RemoveProjectilesStuckInTarget` 0x00679A00, which
+/// `CCCreature::SetAppearance` calls at 0x006C15AA when the appearance changes), as [`crate::world::World::unstuck`] holds
+/// it: the host removes each projectile stuck in the target. The host reads it as a message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
+pub struct StuckRemoval {
+    pub target: u32,
+}
+
 /// `CProjectileManager::Update` (0x00679D20): each projectile's update (its slot 0x1C4, `CProjectile::Update` 0x007E9630,
 /// [`crate::game::effects::projectiles::update_projectile`]), in the order of their ids, over the host's level. The host
 /// runs it in each frame [`crate::world::World::projectile_update_secs`] gives time to, before the world's events are taken.

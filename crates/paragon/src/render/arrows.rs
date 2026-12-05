@@ -18,6 +18,7 @@ use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{Install, LevelRoot, ShownArea, drawing::DrawModel};
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
+use paragon_core::game::combat::projectile_manager::StuckRemoval;
 
 /// m2da_base's Projectiles, prj_base.
 const PROJECTILES: i32 = 1006;
@@ -71,21 +72,25 @@ pub struct ArrowsPlugin;
 
 impl Plugin for ArrowsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_message::<ArrowSeen>().add_systems(
-            Update,
-            (
-                draw_arrows.after(crate::scripting::world_pass::world_frame),
-                draw_fired.after(crate::scripting::world_pass::world_frame),
-                unstick_arrows.after(draw_arrows),
-                remove_projectiles.after(draw_arrows),
-                crate::world::level::drawing::draw_models
-                    .after(draw_arrows)
-                    .after(draw_fired),
-                fade_arrows,
-                stop_attached_effect.after(draw_arrows).after(draw_fired),
-                arrow_trails.after(crate::world::level::drawing::draw_models),
-            ),
-        );
+        app.add_message::<ArrowSeen>()
+            .add_message::<StuckRemoval>()
+            .add_systems(
+                Update,
+                (
+                    draw_arrows.after(crate::scripting::world_pass::world_frame),
+                    draw_fired.after(crate::scripting::world_pass::world_frame),
+                    (crate::boundary::relay(stuck_removals), unstick_arrows)
+                        .chain()
+                        .after(draw_arrows),
+                    remove_projectiles.after(draw_arrows),
+                    crate::world::level::drawing::draw_models
+                        .after(draw_arrows)
+                        .after(draw_fired),
+                    fade_arrows,
+                    stop_attached_effect.after(draw_arrows).after(draw_fired),
+                    arrow_trails.after(crate::world::level::drawing::draw_models),
+                ),
+            );
     }
 }
 
@@ -515,22 +520,23 @@ fn remove_projectiles(
 /// The arrows stuck in a creature whose appearance changed go at once: `CProjectileManager::RemoveProjectilesStuckInTarget`
 /// (0x00679A00, from `CCCreature::SetAppearance` 0x006C15AA) calls the manager's slot 0, `RemoveProjectile` (0x00679B90,
 /// vtable 0x00B0D928), on each projectile that is stuck (+0x441) with the creature its target (+0x4C0), which destroys it
-/// with no fade. Core files the creature in `World::unstuck` (`projectile_manager::stuck_in`); this takes the list.
-fn unstick_arrows(
-    mut commands: Commands,
-    mut world: ResMut<crate::scripting::ScriptWorld>,
-    arrows: Query<(Entity, &Drawn)>,
-) {
-    if world.0.unstuck.is_empty() {
-        return;
-    }
-    for creature in std::mem::take(&mut world.0.unstuck) {
+/// with no fade. Core files the creature in `World::unstuck`, relayed as a [`StuckRemoval`] just before this.
+fn unstick_arrows(mut commands: Commands, mut removals: MessageReader<StuckRemoval>, arrows: Query<(Entity, &Drawn)>) {
+    for removal in removals.read() {
         for (entity, d) in &arrows {
-            if d.stuck_in == Some(creature) {
+            if d.stuck_in == Some(removal.target) {
                 commands.entity(entity).despawn();
             }
         }
     }
+}
+
+/// The creatures whose stuck projectiles go since the last frame (`World::unstuck`), taken for [`unstick_arrows`].
+fn stuck_removals(world: &mut paragon_core::world::World) -> Vec<StuckRemoval> {
+    std::mem::take(&mut world.unstuck)
+        .into_iter()
+        .map(|target| StuckRemoval { target })
+        .collect()
 }
 
 /// An arrow's weapon trails (the arrow's `Cylinder01`; trails.rs): on from its load in the hand (0x007E6F70 calls
@@ -823,7 +829,9 @@ mod tests {
         let mut app = App::new();
         let mut world = crate::scripting::ScriptWorld(paragon_core::world::World::default());
         world.0.unstuck.push(7);
-        app.insert_resource(world).add_systems(Update, unstick_arrows);
+        app.insert_resource(world)
+            .add_message::<StuckRemoval>()
+            .add_systems(Update, (crate::boundary::relay(stuck_removals), unstick_arrows).chain());
         let in_seven = app.world_mut().spawn(arrow(Some(7))).id();
         let in_eight = app.world_mut().spawn(arrow(Some(8))).id();
         let in_wall = app.world_mut().spawn(arrow(None)).id();
