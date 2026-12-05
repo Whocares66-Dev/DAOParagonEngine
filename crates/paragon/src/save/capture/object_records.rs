@@ -33,15 +33,15 @@ impl LoopingNow {
         let kept = world
             .get_resource::<crate::scripting::performer::play_rows::LoopingRows>()
             .map_or(&none, |l| &l.0);
-        let Some(script) = world.get_resource::<crate::scripting::ScriptWorld>() else {
+        if !crate::scripting::rules::has_rules(world) {
             return Self(Default::default());
-        };
+        }
+        let script = crate::scripting::rules::rules(world);
         Self(
             script
-                .0
                 .ids()
                 .into_iter()
-                .filter(|&id| script.0.creature(id).is_some())
+                .filter(|&id| script.creature(id).is_some())
                 .map(|id| (id, kept.saved(id, drawn.get(&id).copied())))
                 .collect(),
         )
@@ -546,7 +546,7 @@ mod tests {
         let (drawn, kept, neither) = (ids[0], ids[1], ids[2]);
         assert!(script.get(GONE).is_none(), "an id no object of the world has");
         let mut ecs = bevy::ecs::world::World::new();
-        ecs.insert_resource(crate::scripting::ScriptWorld(script));
+        crate::scripting::rules::rules_into(&mut ecs, script);
         let mut rows = paragon_core::animation::playing::KeptRows::default();
         rows.keep(kept, SITTING);
         ecs.insert_resource(crate::scripting::performer::play_rows::LoopingRows(rows));

@@ -4,6 +4,7 @@ use crate::save::capture::audio_state::AudioNow;
 use crate::save::capture::game_record::capture_of_kind;
 use crate::save::capture::{save_file, saves_dir, write};
 use crate::save::savegame;
+use crate::scripting::rules;
 use bevy::prelude::*;
 use daolib_sys::save::Save;
 use paragon_core::gui::panels::saves::{autosave_name, post_campaign_name};
@@ -21,7 +22,7 @@ pub fn capture_any(
     world: &bevy::ecs::world::World,
     save_kind: i32,
 ) -> Result<(Save, Option<std::sync::Arc<Save>>), String> {
-    let script = world.resource::<crate::scripting::ScriptWorld>();
+    let script = rules::rules(world);
     let base = world.get_resource::<savegame::LoadedGame>().map(|l| l.save.clone());
     let fixtures = world
         .get_resource::<crate::world::area::Fixtures>()
@@ -32,7 +33,7 @@ pub fn capture_any(
     let install = world.get_resource::<crate::world::level::Install>();
     let data = install.map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
     let mut save = capture_of_kind(
-        &script.0,
+        script,
         base.as_deref(),
         &tree,
         &fixtures,
@@ -80,25 +81,19 @@ pub fn capture_saving(
     Ok((save, base))
 }
 
-/// The worker's state 5 over the app's script world, with the install's tables; none without an install (no table).
+/// The worker's state 5 over the app's rules' world, with the install's tables and no talk tables; none without an install
+/// (no table).
 fn worker_hero_place(world: &mut bevy::ecs::world::World, save_kind: i32) -> Option<([f32; 3], [f32; 4])> {
-    use crate::scripting::{ScriptCache, ScriptWorld};
-    use bevy::prelude::Mut;
-    if !world.contains_resource::<ScriptWorld>() || !world.contains_resource::<ScriptCache>() {
-        return None;
-    }
-    world.resource_scope(|world, mut script: Mut<ScriptWorld>| {
-        world.resource_scope(|world, mut cache: Mut<ScriptCache>| {
-            let install = world.get_resource::<crate::world::level::Install>()?;
-            crate::scripting::with_functions(&mut script, &install.0, &mut cache, None, |f| {
-                paragon_core::world::transition::game_mode_loading_worker_hero_place(
-                    f.game.world,
-                    f.game.tables(),
-                    save_kind,
-                )
-            })
+    rules::with_scripts(world, |w, install, cache, _| {
+        crate::scripting::with_world_functions(w, install, cache, None, |f| {
+            paragon_core::world::transition::game_mode_loading_worker_hero_place(
+                f.game.world,
+                f.game.tables(),
+                save_kind,
+            )
         })
     })
+    .flatten()
 }
 
 /// The running game saved under `name` (a file of Paragon's saves folder); its path.
@@ -125,14 +120,13 @@ fn write_named(save: &Save, name: &str) -> Result<PathBuf, String> {
 /// 0x006D1C60, whose BeginSave call is 0x006D1E0C): the save at slot 1, no name
 /// ([`autosave`] is the kind 1's). The save itself is the loading mode's, under the Saving scene (saving.rs).
 pub fn post_campaign_save(world: &mut bevy::ecs::world::World) {
-    let asked = world
-        .get_resource_mut::<crate::scripting::ScriptWorld>()
-        .is_some_and(|mut w| paragon_core::gui::interface_queues::take_post_campaign_save(&mut w.0));
+    let asked = rules::has_rules(world)
+        && paragon_core::gui::interface_queues::take_post_campaign_save(rules::rules_mut(world));
     if !asked {
         return;
     }
     let character = {
-        let w = &world.resource::<crate::scripting::ScriptWorld>().0;
+        let w = rules::rules(world);
         w.get(w.hero())
             .map(|h| h.name.text.clone().unwrap_or_else(|| h.tag.clone()))
             .unwrap_or_default()
@@ -170,14 +164,12 @@ pub fn autosave_slot(character: &str, file: impl Fn(&str) -> PathBuf) -> u32 {
 /// beside it go the sidecar the load list reads (`gui_saves::write_meta`, with no name: the engine's autosave has none,
 /// so the list shows `Auto-save (<n>) - <area>`) and the picture.
 pub fn autosave(world: &mut bevy::ecs::world::World) {
-    let asked = world
-        .get_resource_mut::<crate::scripting::ScriptWorld>()
-        .is_some_and(|mut w| paragon_core::gui::interface_queues::take_autosave(&mut w.0));
+    let asked = rules::has_rules(world) && paragon_core::gui::interface_queues::take_autosave(rules::rules_mut(world));
     if !asked || crate::ui::options::load().number("GameOptions.AutoSave") == 0.0 {
         return;
     }
     let character = {
-        let w = &world.resource::<crate::scripting::ScriptWorld>().0;
+        let w = rules::rules(world);
         w.get(w.hero())
             .map(|h| h.name.text.clone().unwrap_or_else(|| h.tag.clone()))
             .unwrap_or_default()

@@ -81,20 +81,20 @@ pub fn profile_file() -> PathBuf {
     beside.join("Profile.json")
 }
 
-/// The profile written from the script world: a save's last step and the end, as the engine's.
-pub fn write(world: &paragon_core::world::World) {
+/// The profile written from the rules' state: a save's last step and the end, as the engine's.
+pub fn write(state: &paragon_core::world::WorldState) {
     let path = profile_file();
-    if let Err(e) = OwnProfile::of(&world.interface).write(&path) {
+    if let Err(e) = OwnProfile::of(&state.interface).write(&path) {
         warn!("profile: {e}");
     }
 }
 
 /// The end of the game: the profile is written (`OnlineFeatures::Shutdown` 0x004031F0 → 0x0048A030).
-pub(super) fn write_at_exit(mut exits: MessageReader<AppExit>, world: Option<Res<crate::scripting::ScriptWorld>>) {
+pub(super) fn write_at_exit(mut exits: MessageReader<AppExit>, state: Option<crate::scripting::rules::State>) {
     if exits.read().next().is_some()
-        && let Some(world) = world
+        && let Some(state) = state
     {
-        write(&world.0);
+        write(&state);
     }
 }
 

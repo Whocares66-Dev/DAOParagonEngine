@@ -272,13 +272,8 @@ mod tests {
         );
         let talks = crate::conversation::dialogue::talks::Talks::new(install.clone());
         for plot in ["gwb000pt_main", "shl000pt_main"] {
-            let mut world = crate::scripting::ScriptWorld(crate::scripting::world_of_campaign(&game, &install));
-            let data = world
-                .0
-                .plots
-                .plot(plot)
-                .cloned()
-                .unwrap_or_else(|| panic!("{plot} read"));
+            let mut world = crate::scripting::world_of_campaign(&game, &install);
+            let data = world.plots.plot(plot).cloned().unwrap_or_else(|| panic!("{plot} read"));
             let flag = data
                 .flags
                 .iter()
@@ -291,9 +286,9 @@ mod tests {
                 talks.string(flag.journal)
             );
             let mut cache = crate::scripting::ScriptCache::default();
-            let hero = world.0.hero();
+            let hero = world.hero();
             crate::scripting::plots::set_plot_flag(
-                &mut world.0,
+                &mut world,
                 &install,
                 &mut cache,
                 Some(&talks),
@@ -304,11 +299,10 @@ mod tests {
             );
             assert!(
                 world
-                    .0
                     .journal
                     .in_progress
                     .iter()
-                    .chain(&world.0.journal.completed)
+                    .chain(&world.journal.completed)
                     .any(|e| e.resref == plot),
                 "{plot} filed"
             );

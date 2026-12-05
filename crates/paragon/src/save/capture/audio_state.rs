@@ -114,7 +114,7 @@ impl AudioNow {
         objects: &[u32],
     ) -> Self {
         let ambience = world.get_resource::<crate::audio::ambience::Ambience>();
-        let script = world.get_resource::<crate::scripting::ScriptWorld>().map(|s| &s.0);
+        let script = crate::scripting::rules::has_rules(world).then(|| crate::scripting::rules::rules(world));
         let made = ambience.and_then(|a| a.saved(&shown.tag));
         let triggers = shown
             .triggers
@@ -344,7 +344,7 @@ mod tests {
         // ActivateSoundByTag("amb_a", FALSE), as core keeps it on the object.
         script.get_mut(sound).unwrap().sound.as_mut().unwrap().active = false;
         let mut host = bevy::ecs::world::World::new();
-        host.insert_resource(crate::scripting::ScriptWorld(script));
+        crate::scripting::rules::rules_into(&mut host, script);
         host.insert_resource(crate::world::level::AreaToShow(Some(audio_area())));
         host.insert_resource(crate::world::level::ShownArea(Some(area)));
         let kept = crate::world::area::KeptArea {

@@ -5,6 +5,7 @@ use crate::save::savegame::area_overlay::overlay_area;
 use crate::save::savegame::saved_objects::hero_turn;
 use crate::save::savegame::world_restore::world_from_save;
 use crate::save::savegame::{LoadedGame, SaveTree, open};
+use crate::scripting::rules;
 use crate::world::area::Area;
 use bevy::prelude::*;
 use daolib_sys::save::Save;
@@ -42,11 +43,7 @@ pub fn load_opened(world: &mut bevy::ecs::world::World, name: &str, save: Arc<Sa
             save.add_ins.iter().map(|a| (a.uid.as_str(), a.names.as_slice())),
             &daolib_sys::language(),
         );
-        world
-            .resource_mut::<crate::scripting::ScriptWorld>()
-            .0
-            .interface
-            .module_missing(module, Some(&add_ins));
+        rules::rules_mut(world).interface.module_missing(module, Some(&add_ins));
         return Err(format!("save {name}: its module {module} cannot be opened"));
     }
     let area = save.campaign.entry_area.clone();
@@ -54,7 +51,7 @@ pub fn load_opened(world: &mut bevy::ecs::world::World, name: &str, save: Arc<Sa
         name: name.to_owned(),
         save,
     })));
-    world.resource_mut::<crate::scripting::ScriptWorld>().0.ask_game_load();
+    rules::rules_mut(world).ask_game_load();
     Ok(area)
 }
 
@@ -68,18 +65,13 @@ pub struct PendingLoad(pub Option<LoadedGame>);
 /// walk grid, objects and the hero: steps 0x11 to 0x17, which end in the area's load steps). A load that cannot be made
 /// fails to the front end (`FailLoad` 0x006C5A60).
 pub fn load_routine(world: &mut bevy::ecs::world::World) {
-    let kind = world
-        .resource::<crate::scripting::ScriptWorld>()
-        .0
-        .interface
-        .loading_kind;
+    let kind = rules::rules(world).interface.loading_kind;
     if kind == paragon_core::gui::mode_effects::LoadKind::NewGame as i32 {
         new_game_routine(world);
         return;
     }
     let Some(loaded) = world.get_resource_mut::<PendingLoad>().and_then(|mut p| p.0.take()) else {
-        let w = &mut world.resource_mut::<crate::scripting::ScriptWorld>().0;
-        let failure = w.fail_load(paragon_core::gui::mode_effects::FAIL_BAD_SAVE);
+        let failure = rules::rules_mut(world).fail_load(paragon_core::gui::mode_effects::FAIL_BAD_SAVE);
         error!("load: no save read for the loading mode ({:?})", failure.reason);
         return;
     };
@@ -87,10 +79,7 @@ pub fn load_routine(world: &mut bevy::ecs::world::World) {
     let gate = crate::remote::status::LoadGate::open(world);
     let name = loaded.name.clone();
     if let Err(e) = start_from_save(world, loaded) {
-        let failure = world
-            .resource_mut::<crate::scripting::ScriptWorld>()
-            .0
-            .fail_load(paragon_core::gui::mode_effects::FAIL_LOAD_AREA);
+        let failure = rules::rules_mut(world).fail_load(paragon_core::gui::mode_effects::FAIL_LOAD_AREA);
         error!("load {name}: {e} ({:?})", failure.reason);
     } else {
         info!("loaded {name}");
@@ -109,19 +98,15 @@ pub fn load_routine(world: &mut bevy::ecs::world::World) {
 /// end the load. A hero not made fails the load (`FailLoad(0x23)`).
 fn new_game_routine(world: &mut bevy::ecs::world::World) {
     use crate::world::level::module_events::{ModuleLoaded, send_module_events};
-    let install = world.resource::<crate::world::level::Install>().0.clone();
-    let talks = world.resource::<crate::conversation::dialogue::talks::Talks>().clone();
     let area = world.resource::<crate::world::level::ShownArea>().0;
     {
         let mut module = world.resource_mut::<ModuleLoaded>();
         module.held = false;
         module.sent = true;
     }
-    let entered = world.resource_scope(|world, mut script: Mut<crate::scripting::ScriptWorld>| {
-        let mut cache = world.resource_mut::<crate::scripting::ScriptCache>();
-        let w = &mut script.0;
+    let entered = rules::with_scripts(world, |w, install, cache, talks| {
         w.reset_play_time(); // step 1, CALL at 0x006C7892
-        send_module_events(w, false, &install, &mut cache, Some(&talks)); // step 8, CALL 0x00605430 at 0x006C7B83
+        send_module_events(w, false, install, cache, talks); // step 8, CALL 0x00605430 at 0x006C7B83
         if !paragon_core::game::party::player::load_from_savegame(w) {
             // step 0xB, CALL 0x0069DBB0 at 0x006C7F2B
             let failure = w.fail_load(paragon_core::gui::mode_effects::FAIL_CHARACTER);
@@ -141,13 +126,13 @@ fn new_game_routine(world: &mut bevy::ecs::world::World) {
             paragon_core::world::area::arrive(w, area);
         }); // step 0x15
         paragon_core::world::area::area_load_steps(w, false, &mut |w, area, special| {
-            crate::scripting::with_world_functions(w, &install, &mut cache, Some(&talks), |f| {
+            crate::scripting::with_world_functions(w, install, cache, talks, |f| {
                 f.run_event_script(area, special); // CALL 0x0067F180 at 0x0067F275
             });
         });
         fade
     });
-    if entered {
+    if entered == Some(true) {
         world.write_message(crate::camera::CameraTarget::Entered);
     }
     info!("new game: the module loaded");
@@ -163,11 +148,7 @@ fn start_from_save(world: &mut bevy::ecs::world::World, loaded: LoadedGame) -> R
     let LoadedGame { name, save } = loaded;
     let mut area = Area::read(&install, &save.campaign.entry_area)?;
     // The creatures the graphics detail chooses (CCArea::ReadCreatureList 0x00683820, ClientOptions +0x4F0; #438).
-    let detail = world
-        .resource::<crate::scripting::ScriptWorld>()
-        .0
-        .interface
-        .graphics_detail_level;
+    let detail = rules::rules(world).interface.graphics_detail_level;
     if let Some(saved) = crate::save::savegame::read_area(&save, &area.tag) {
         overlay_area(&mut area, &saved, detail);
     } else {
@@ -194,10 +175,7 @@ fn start_from_save(world: &mut bevy::ecs::world::World, loaded: LoadedGame) -> R
     let talks = world.resource::<crate::conversation::dialogue::talks::Talks>().clone();
     let script = world_from_save(&game, &install, &talks, &save, now, Some(frame_clock));
     // The random streams and the achievements are the process's, not the save's: the unload carries them over.
-    world
-        .resource_mut::<crate::scripting::ScriptWorld>()
-        .0
-        .unload_module(script); // CALL 0x005D6A50 at 0x006C78CB
+    rules::rules_mut(world).unload_module(script); // CALL 0x005D6A50 at 0x006C78CB
     // The HUD's selection is not the save's, and a load does not clear it: the engine's target (`g_selectedTarget`) is written
     // by `GameModeExplore::SelectTarget` 0x0070D030 alone, so it lives on across a load and is looked up afresh
     // (`GetObjectById`), as `drop_stale_selection` (hud.rs) does.
@@ -289,10 +267,8 @@ pub fn start_over(world: &mut bevy::ecs::world::World) -> Result<(), String> {
     }
     let fresh = crate::scripting::world_of_campaign(&game, &install);
     // A new game goes on with the process's random streams and the profile's achievements: the unload carries them over.
-    world
-        .resource_mut::<crate::scripting::ScriptWorld>()
-        .0
-        .unload_module(fresh); // CALL 0x005D6A50 at 0x0064CB9F (the pregame mode's enter) and 0x006C5B2D (a failed load)
+    // CALL 0x005D6A50 at 0x0064CB9F (the pregame mode's enter) and 0x006C5B2D (a failed load).
+    rules::rules_mut(world).unload_module(fresh);
     // The old hero's head goes with it: the morph a loaded save held and the one creation made belong to the hero the
     // teardown lets go, not to the new game's default_player (else creation's paperdoll after New Game wore the old hero's
     // face, #301).
@@ -370,8 +346,7 @@ pub fn leave_areas(world: &mut bevy::ecs::world::World, areas: &[u32]) -> Vec<St
     let mut tree = world.remove_resource::<SaveTree>().unwrap_or_default();
     let mut left = Vec::new();
     let gone = {
-        let mut script = world.resource_mut::<crate::scripting::ScriptWorld>();
-        let w = &mut script.0;
+        let w = rules::rules_mut(world);
         for &area in areas {
             let Some(tag) = w
                 .get(area)
@@ -437,7 +412,7 @@ mod tests {
     #[test]
     fn leaving_no_area_keeps_the_save_tree() {
         let mut world = bevy::ecs::world::World::new();
-        world.init_resource::<crate::scripting::ScriptWorld>();
+        rules::rules_into(&mut world, paragon_core::world::World::default());
         world.init_resource::<SaveTree>();
         assert!(leave_areas(&mut world, &[]).is_empty());
         assert!(world.get_resource::<SaveTree>().is_some());
@@ -448,11 +423,11 @@ mod tests {
     #[test]
     fn a_store_does_not_double_when_an_area_is_left_again() {
         let mut bevy_world = bevy::ecs::world::World::new();
-        bevy_world.init_resource::<crate::scripting::ScriptWorld>();
+        rules::rules_into(&mut bevy_world, paragon_core::world::World::default());
         bevy_world.init_resource::<SaveTree>();
         let area_id;
         {
-            let w = &mut bevy_world.resource_mut::<crate::scripting::ScriptWorld>().0;
+            let w = rules::rules_mut(&mut bevy_world);
             let area = w.add(
                 ObjectType::Area,
                 "tst_area",
@@ -474,7 +449,7 @@ mod tests {
         assert_eq!(leave_areas(&mut bevy_world, &[area_id]), ["tst_area"]);
         let tree = bevy_world.resource::<SaveTree>();
         assert_eq!(tree.area("tst_area").expect("written").stores.len(), 1);
-        let w = &bevy_world.resource::<crate::scripting::ScriptWorld>().0;
+        let w = rules::rules(&bevy_world);
         assert!(
             w.ids()
                 .into_iter()
@@ -497,9 +472,9 @@ mod tests {
         let mut world = bevy::ecs::world::World::new();
         world.insert_resource(crate::world::level::Install(install));
         world.insert_resource(crate::world::level::GameDir(std::env::temp_dir()));
-        world.init_resource::<crate::scripting::ScriptWorld>();
+        rules::rules_into(&mut world, paragon_core::world::World::default());
         let (ids, hero) = {
-            let w = &world.resource::<crate::scripting::ScriptWorld>().0;
+            let w = rules::rules(&world);
             (w.ids(), w.hero())
         };
         let level = world.spawn(crate::world::level::LevelRoot).id();
@@ -520,7 +495,7 @@ mod tests {
             save: Arc::new(save),
         })));
         load_routine(&mut world);
-        let w = &world.resource::<crate::scripting::ScriptWorld>().0;
+        let w = rules::rules(&world);
         assert_eq!(w.ids(), ids);
         assert_eq!(w.hero(), hero);
         assert!(world.get_entity(level).is_ok(), "the level shown stands");

@@ -19,7 +19,7 @@
 //! `SaveLoad.SaveKeyFrame` and stops, the Outro is frames 13 to 31, after which the movie closes itself. The HUD stays up
 //! under it. The quicksave key is allowed in GameModeExplore alone and barred in TrainingTutorialMode (`input/modes.rs`).
 
-use crate::scripting::ScriptWorld;
+use crate::scripting::rules;
 use bevy::prelude::*;
 use paragon_core::save::ask::{SaveAsked, SaveKind};
 use std::sync::{Arc, Mutex};
@@ -97,10 +97,7 @@ pub fn ask(
         info!("save: refused (kind {kind}), a save is under way");
         return false;
     }
-    let asked = {
-        let mut script = world.resource_mut::<ScriptWorld>();
-        paragon_core::save::ask::ask_for_save(&mut script.0, kind, slot, proxy_slot, description)
-    };
+    let asked = paragon_core::save::ask::ask_for_save(rules::rules_mut(world), kind, slot, proxy_slot, description);
     let Some(asked) = asked else {
         info!("save: refused (kind {kind}, slot {slot}): the game does not allow it now");
         return false;
@@ -131,20 +128,16 @@ pub fn ask_ignoring_gate(world: &mut World, what: SaveAsk) -> bool {
     let asked = what.asked.clone();
     saving.asked = Some(what);
     raise_module_presave(world);
-    world.resource_mut::<ScriptWorld>().0.ask_save(asked); // SetGameMode(9, 1, data), 0x005D7FC0
+    rules::rules_mut(world).ask_save(asked); // SetGameMode(9, 1, data), 0x005D7FC0
     true
 }
 
-/// `BeginSave`'s PRESAVE (core's `save::ask::raise_module_presave`), run on the module's script through the install.
+/// `BeginSave`'s PRESAVE (core's `save::ask::raise_module_presave`), run on the module's script through the install, with
+/// no talk tables; nothing without an install.
 fn raise_module_presave(world: &mut World) {
-    world.resource_scope(|world, mut script: Mut<ScriptWorld>| {
-        world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
-            let Some(install) = world.get_resource::<crate::world::level::Install>() else {
-                return;
-            };
-            crate::scripting::with_functions(&mut script, &install.0, &mut cache, None, |f| {
-                paragon_core::save::ask::raise_module_presave(f)
-            });
+    rules::with_scripts(world, |w, install, cache, _| {
+        crate::scripting::with_world_functions(w, install, cache, None, |f| {
+            paragon_core::save::ask::raise_module_presave(f)
         });
     });
 }
@@ -163,9 +156,7 @@ pub fn run(world: &mut World) {
         saving.screen.up = true;
         return;
     }
-    let written = world
-        .resource_mut::<ScriptWorld>()
-        .0
+    let written = rules::rules_mut(world)
         .save_worker_mut()
         .is_some_and(|worker| worker.update(seconds, key_frame));
     if !written {
@@ -175,7 +166,7 @@ pub fn run(world: &mut World) {
         return;
     };
     write(world, &run);
-    world.resource_mut::<ScriptWorld>().0.finish_save();
+    rules::rules_mut(world).finish_save();
     let mut saving = world.resource_mut::<Saving>();
     saving.screen.outro = true;
     if !saving.screen.movie {
@@ -191,7 +182,7 @@ fn take(world: &mut World) {
     let Some(what) = world.resource::<Saving>().asked.clone() else {
         return;
     };
-    let script = &mut world.resource_mut::<ScriptWorld>().0;
+    let script = rules::rules_mut(world);
     if script.save_worker_mut().is_none() {
         if !script.save_asked() {
             world.resource_mut::<Saving>().asked = None;
@@ -231,7 +222,7 @@ fn write(world: &mut World, run: &Run) {
     } else {
         write_das(world, run);
     }
-    crate::save::profile::write(&world.resource::<ScriptWorld>().0);
+    crate::save::profile::write(rules::rules(world));
 }
 
 /// A save of the original's format in Paragon's own folder, with the picture the screens show beside it (`screen.dds` in
@@ -294,7 +285,7 @@ pub fn quicksave_ignoring_gate(world: &mut World) -> bool {
 
 /// The quicksave's file, named for the hero.
 fn quicksave_file(world: &World) -> String {
-    let w = &world.resource::<ScriptWorld>().0;
+    let w = rules::rules(world);
     let character = w
         .get(w.hero())
         .map(|h| h.name.text.clone().unwrap_or_else(|| h.tag.clone()))
@@ -312,7 +303,7 @@ mod tests {
         let mut world = World::new();
         let mut script = paragon_core::world::World::default();
         script.game_mode_controller.set_mode_for_test(GameMode::Explore);
-        world.insert_resource(ScriptWorld(script));
+        rules::rules_into(&mut world, script);
         world.insert_resource(crate::scripting::ScriptCache::default());
         world.insert_resource(Saving::default());
         world.insert_resource(Time::<Real>::default());
@@ -369,17 +360,11 @@ mod tests {
         ] {
             let mut world = app_world();
             assert!(ask_ignoring_gate(&mut world, what(kind)));
-            assert_eq!(
-                world.resource::<ScriptWorld>().0.game_mode_controller.mode(),
-                GameMode::Explore
-            );
-            assert!(!world.resource::<ScriptWorld>().0.paused());
-            world
-                .resource_mut::<ScriptWorld>()
-                .0
-                .update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
+            assert_eq!(rules::rules(&world).game_mode_controller.mode(), GameMode::Explore);
+            assert!(!rules::rules(&world).paused());
+            rules::rules_mut(&mut world).update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
             run(&mut world);
-            let w = &world.resource::<ScriptWorld>().0;
+            let w = rules::rules(&world);
             assert_eq!(w.game_mode_controller.mode(), GameMode::Loading, "{kind:?}");
             assert!(w.save_marks.writing(), "{kind:?}: a save is being written");
             let saving = world.resource::<Saving>();

@@ -378,8 +378,7 @@ use paragon_core::gui::panels::saves::{hero_folder, save_file_stem, slot_folder_
 /// `Journal::SetStoryText` (0x006EAF40, from `PlotManager::SetFlag`) sets to a plot flag's story string: core's
 /// `journal.story_text`. Where no story was set the field is left empty, and the file's rides along.
 fn meta_of(world: &World, save: &Save) -> Meta {
-    let script = world.resource::<crate::scripting::ScriptWorld>();
-    let w = &script.0;
+    let w = crate::scripting::rules::rules(world);
     let h = w.hero();
     let character = w
         .get(h)
@@ -444,7 +443,7 @@ fn module_lists(world: &World, save: &Save) -> (String, String) {
 /// The module being played and its override tag ([`paragon_core::gui::panels::saves::module_override_tag`]); none where no
 /// module is.
 fn current_module(world: &World) -> Option<(String, String)> {
-    let module = world.resource::<crate::scripting::ScriptWorld>().0.module_name.clone();
+    let module = crate::scripting::rules::rules(world).module_name.clone();
     if module.is_empty() {
         return None;
     }
@@ -497,7 +496,7 @@ pub fn save_original(
     };
     let meta = meta_of(world, &save); // WriteMetadata's call, 0x006C699E
     with_current_module(world, &mut save);
-    let script = &world.resource::<crate::scripting::ScriptWorld>().0;
+    let script = crate::scripting::rules::rules(world);
     let deactivating = |id: u32| script.get(id).is_some_and(|o| o.deactivating);
     write_slot(
         save,
@@ -534,7 +533,7 @@ pub fn save_own(world: &mut World, file: &str, name: &str, save_kind: i32) -> Re
     let base = loaded_base(world);
     let meta = meta_of(world, &save); // WriteMetadata's call, 0x006C699E
     with_current_module(world, &mut save);
-    let script = &world.resource::<crate::scripting::ScriptWorld>().0;
+    let script = crate::scripting::rules::rules(world);
     let deactivating = |id: u32| script.get(id).is_some_and(|o| o.deactivating);
     let root = daolib_sys::save::own_characters_dir();
     let mut known = world.resource::<HeroFolder>().0.clone().or_else(|| {
