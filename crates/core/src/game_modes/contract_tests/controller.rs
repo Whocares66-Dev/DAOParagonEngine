@@ -609,9 +609,12 @@ fn leaving_a_conversation_reactivates_the_hostiles_then_deletes_it_under_mode_4(
     let c = hostile_nearby(&mut w);
     HOSTILE.store(c, Ordering::Relaxed);
     enter(&mut w, GameMode::Dialog);
+    // The conversation begins at its first shown line (`BeginConversation` 0x006913E0), which is what deactivates the
+    // hostiles; the mode's enter does not.
+    w.deactivate_hostiles();
     assert!(
         !w.get(c).unwrap().active,
-        "fixture: the dialogue's enter deactivated it"
+        "fixture: the conversation's beginning deactivated it"
     );
     due_events(&mut w);
     let mut host = Recorder {

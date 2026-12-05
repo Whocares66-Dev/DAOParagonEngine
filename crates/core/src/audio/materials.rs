@@ -797,15 +797,13 @@ mod tests {
         assert_eq!(materials(&default, &creature(None, CHAIN_MATERIAL, 0xFF)).armour, 24);
     }
 
-    /// The impact event of a sword's (material 1) struck hit on a creature whose chest holds `chest_material`.
+    /// The impact a thing of the sword's material makes on a creature whose chest holds `chest_material`, as the
+    /// creature's `PlayImpactSound` (0x006A0220) plays it for a projectile that strikes it. (A blow's own impact, clip
+    /// event 1, is keyed by the struck creature's body material instead: `BuildAttackImpactSoundKey` 0x006A04A0.)
     fn impact_on(t: &Cells, chest_material: i32) -> Option<String> {
-        let mut world = World::default();
-        let victim = creature_in(&mut world, None, chest_material, 0xFF);
-        let mut attacker = creature(Some(SWORD), 0, 0xFF);
-        let m = materials(t, &attacker);
-        crate::test_support::creature_data_mut(&mut attacker).attack.hands[0].target = victim;
-        crate::test_support::creature_data_mut(&mut attacker).attack.hands[0].result = 1;
-        hit(t, &world, &attacker, &m, EVENT_IMPACT, "", false).expect("a struck impact asks for a sound")
+        /// Fixture: the sword's row of sound_weapon_hits (its bitm_base InvSoundType in `tables`).
+        const SWORD_SOUND: i32 = 1;
+        play_impact_sound(t, &creature(None, chest_material, 0xFF), SWORD_SOUND)
     }
 
     /// 0x006A026B: the material is the chest appearance slot's (slot 0), not another slot's.

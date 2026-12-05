@@ -929,9 +929,10 @@ struct LoadedFields {
 }
 
 /// When a save's queue is loaded, the AI master shall queue each kept record for its object with its caller as read, and
-/// a record of id 10 or 0x18 with its event's type, creator, target, script and data. [`CAIEvent::ReadBaseFromSave`
-/// 0x0079BF60 (fields 0x40F9, 0x40FA), `ReadFromSaveWithData` 0x0079C000 (0x0079C02E, 0x0079C07F), `CScriptEvent::ReadFromSave`
-/// 0x0069CDC0]
+/// a record of id 10 or 0x18 with its event's type, creator, target, script and data as its struct holds them: a record
+/// with no struct has the constructor's event, which names no creator and no target (the record's target is the queue
+/// entry's alone). [`CAIEvent::ReadBaseFromSave` 0x0079BF60 (fields 0x40F9, 0x40FA), `ReadFromSaveWithData` 0x0079C000
+/// (`new CScriptEvent()`, then 0x0079C02E, 0x0079C07F), `CScriptEvent::ReadFromSave` 0x0069CDC0]
 #[test]
 fn a_loaded_record_is_queued_for_its_object_with_its_event() {
     let invalid = crate::scripting::value::OBJECT_INVALID;
@@ -940,8 +941,8 @@ fn a_loaded_record_is_queued_for_its_object_with_its_event() {
         LoadedFields { name: "a plain id, a struct beside it ignored", id: 6, data: true, to: TO, kind: 6, creator: CALLER, target: TO, script: None },
         LoadedFields { name: "a script event with its struct", id: SCRIPT, data: true, to: TO, kind: 81, creator: CREATOR, target: TO, script: Some(SAVED_SCRIPT) },
         LoadedFields { name: "id 0x18 with its struct", id: LOCATION, data: true, to: TO, kind: 81, creator: CREATOR, target: TO, script: Some(SAVED_SCRIPT) },
-        LoadedFields { name: "a script event without a struct: the constructor's event", id: SCRIPT, data: false, to: TO, kind: 0, creator: invalid, target: TO, script: None },
-        LoadedFields { name: "id 0x18 without a struct", id: LOCATION, data: false, to: TO, kind: 0, creator: invalid, target: TO, script: None },
+        LoadedFields { name: "a script event without a struct: the constructor's event", id: SCRIPT, data: false, to: TO, kind: 0, creator: invalid, target: invalid, script: None },
+        LoadedFields { name: "id 0x18 without a struct", id: LOCATION, data: false, to: TO, kind: 0, creator: invalid, target: invalid, script: None },
     ];
     for row in rows {
         let mut w = made(&[]);

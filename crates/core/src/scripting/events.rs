@@ -755,7 +755,9 @@ mod tests {
 
     /// `CCArea::AddObject` (0x0068BF90): the controlled creature added with the flag 1 and ENTER enabled queues ENTER due now,
     /// from the creature to the area (0x0068C0A4, 0x0068C0AB, the call at 0x0068C0C5), and the area is made current after it
-    /// (SetCurrent(true) at 0x0068C0CE): its objects are asked their AI level.
+    /// (SetCurrent(true) at 0x0068C0CE): its objects are asked their AI level. The event's own creator is the creature; its
+    /// own target is left unset (the area is the queue entry's, and an area's delivery fills no target: only
+    /// `CCObject::DeliverEventScript` does, for a `CCObject`).
     #[test]
     fn the_controlled_creature_entering_queues_enter_and_makes_the_area_current() {
         let mut world = World::default();
@@ -763,7 +765,10 @@ mod tests {
         assert!(world.add_object(hero, area, crate::world::area_objects::Entry::Arrival));
         let queued = world.take_due_for_test();
         let enter = queued.iter().find(|(_, e)| e.kind == ENTER).expect("ENTER queued");
-        assert_eq!((enter.0, enter.1.creator, enter.1.target), (area, hero, area));
+        assert_eq!(
+            (enter.0, enter.1.creator, enter.1.target),
+            (area, hero, crate::scripting::value::OBJECT_INVALID)
+        );
         assert_eq!(
             crate::ai::ai_level::ai_level(&world, other),
             fresh,
@@ -867,7 +872,8 @@ mod tests {
     }
 
     /// `CCArea::IsEventTypeEnabled` (0x006800F0): a type not in the area's disabled set counts 0 and answers enabled
-    /// (SETZ at 0x00680139), so AddObject queues ENTER to the area from the controlled creature.
+    /// (SETZ at 0x00680139), so AddObject queues ENTER to the area from the controlled creature, the event naming the
+    /// creature as its creator and no target.
     #[test]
     fn an_areas_event_type_never_switched_off_is_enabled() {
         let mut world = World::default();
@@ -880,7 +886,7 @@ mod tests {
                 .iter()
                 .map(|(to, e)| (*to, e.kind, e.creator, e.target))
                 .collect::<Vec<_>>(),
-            [(area, ENTER, hero, area)]
+            [(area, ENTER, hero, crate::scripting::value::OBJECT_INVALID)]
         );
     }
 
@@ -1075,7 +1081,8 @@ mod tests {
     }
 
     /// The EXIT's creator is the controlled creature (`[[app+0xD0]+0x5C]`, 0x0069D2E0 at 0x0068B0F7), not the hero: with a
-    /// follower controlled the hero's leaving tells the area nothing, the follower's does. Nobody controlled, no EXIT.
+    /// follower controlled the hero's leaving tells the area nothing, the follower's does. Nobody controlled, no EXIT. The
+    /// event's own target is left unset (`CCArea::RemoveObject` writes its type and creator alone).
     #[test]
     fn the_exit_is_the_controlled_creatures_not_the_heros() {
         let mut world = World::default();
@@ -1090,7 +1097,7 @@ mod tests {
         let queued = world.next_due().expect("an EXIT");
         assert_eq!(
             (queued.event.kind, queued.event.creator, queued.event.target),
-            (9, follower, area)
+            (9, follower, crate::scripting::value::OBJECT_INVALID)
         );
         world.party_state.selection.put(&[]);
         assert!(!queue_controlled_exit(&mut world));
