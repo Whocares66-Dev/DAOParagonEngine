@@ -1,16 +1,13 @@
-//! A saved game of the original, read (DAOLib dev/SAVES.md; issue #20): `<name>.das`, GFF4 of type
-//! SAVE, read by core's typed reader (`dao::core::savegame::Read`, DAOLib #202) through the shim's views
-//! (`dl_save_*` in daolib_shim.h). The plain Rust structs here are Paragon's model of a save, the one its
-//! own JSON saves (capture.rs) share: the views are copied into them, so that what core read is the one
-//! source of what a save holds.
+//! A saved game of the original (DAOLib dev/SAVES.md; issue #20): `<name>.das`, GFF4 of type SAVE. The plain Rust
+//! structs here are Paragon's model of a save, the one its own JSON saves (capture.rs) share and DAOLib's typed writer
+//! (`write`, core's `savegame::Write` through the shim's views, `dl_sv_*` in daolib_shim.h) writes. An original's save
+//! is read into it by paragon-data's `savegame` over paragon-formats' reader (#565, stage 4's reading half); the model
+//! stays here with the writer until the writing half moves too.
 //!
-//! A field the save lacks is core's `Opt`, none, which means the object's template's value; the model takes
-//! the field's zero (or a stated default) for it, as it did before core's reader. A creature's stats are
-//! none (`has_stats` false) for a template whose Combatant flag is set: the writer saves combatants' stats
-//! only, so none means the template keeps its stats, not that the creature was never active.
+//! A creature's stats are none (`has_stats` false) for a template whose Combatant flag is set: the writer saves
+//! combatants' stats only, so none means the template keeps its stats, not that the creature was never active.
 
-use crate::{Result, last_error};
-use std::ffi::{CStr, c_char, c_void};
+use std::ffi::{c_char, c_void};
 use std::path::Path;
 
 /// The shim's views of a saved game (`dl_sv_*` in daolib_shim.h), laid out as C has them.
@@ -687,18 +684,6 @@ mod sys {
     }
 
     #[repr(C)]
-    pub struct dl_sv_id_pool {
-        pub group: u32,
-        pub last_id: u32,
-    }
-
-    #[repr(C)]
-    pub struct dl_sv_add_in {
-        pub uid: *const c_char,
-        pub names: [*const c_char; 10],
-    }
-
-    #[repr(C)]
     pub struct dl_sv_top {
         pub campaign: dl_sv_campaign,
         pub hero: dl_sv_creature,
@@ -718,9 +703,11 @@ mod sys {
         pub cheat_used: u8,
         pub map_zoom: f32,
         pub map_legend: u8,
-        pub add_ins: *const dl_sv_add_in,
+        // The add-ins and the id pools (dl_sv_add_in, dl_sv_id_pool), which the reader gave and the writer does not take
+        // (it keeps the original's): null here.
+        pub add_ins: *const c_void,
         pub add_in_count: u32,
-        pub id_pools: *const dl_sv_id_pool,
+        pub id_pools: *const c_void,
         pub id_pool_count: u32,
     }
 
@@ -740,12 +727,6 @@ mod sys {
         pub module_overrides: *const c_char,
     }
 
-    /// A save's metadata read (`dl_save_meta_parse`): opaque, its view's strings its own.
-    #[repr(C)]
-    pub struct dl_save_meta_read {
-        _private: [u8; 0],
-    }
-
     /// A save written (`dl_save_write`): opaque.
     #[repr(C)]
     pub struct dl_save_written {
@@ -753,15 +734,6 @@ mod sys {
     }
 
     unsafe extern "C" {
-        pub fn dl_save_open(data: *const u8, len: usize) -> *mut c_void;
-        pub fn dl_save_free(save: *mut c_void);
-        pub fn dl_save_top(save: *const c_void) -> *const dl_sv_top;
-        pub fn dl_save_area_read(save: *const c_void, tag: *const c_char) -> *mut c_void;
-        pub fn dl_save_area_view(area: *const c_void) -> *const dl_sv_area;
-        pub fn dl_save_area_free(area: *mut c_void);
-        pub fn dl_save_meta_parse(data: *const u8, len: usize) -> *mut dl_save_meta_read;
-        pub fn dl_save_meta_view(meta: *const dl_save_meta_read) -> *const dl_save_meta;
-        pub fn dl_save_meta_free(meta: *mut dl_save_meta_read);
         pub fn dl_save_write(
             original: *const u8,
             len: usize,
@@ -787,27 +759,6 @@ mod sys {
 
 mod write;
 pub use write::{Written, blank};
-
-/// A list of the shim's: empty for none (a null pointer is not a slice).
-fn list<'a, T>(p: *const T, n: u32) -> &'a [T] {
-    if p.is_null() || n == 0 {
-        &[]
-    } else {
-        unsafe { std::slice::from_raw_parts(p, n as usize) }
-    }
-}
-
-fn cs(p: *const c_char) -> String {
-    if p.is_null() {
-        String::new()
-    } else {
-        unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
-    }
-}
-
-fn strings(p: *const *const c_char, n: u32) -> Vec<String> {
-    list(p, n).iter().map(|s| cs(*s)).collect()
-}
 
 /// A script variable of an object (`ScriptVarTable`): one struct per variable, the struct's
 /// template saying its type (SVI1 int, SVF1 float, SVS1 string, SVO1 object, SVR1 resource).
@@ -1730,648 +1681,6 @@ pub struct SavedBark {
     pub line: u32,
 }
 
-// -- The views copied into the model
-
-fn vars(v: &[sys::dl_sv_var]) -> Vec<Var> {
-    v.iter()
-        .map(|v| Var {
-            name: cs(v.name),
-            value: match v.kind {
-                0 => VarValue::Int(v.int_value),
-                1 => VarValue::Float(v.float_value),
-                2 => VarValue::Text(cs(v.text)),
-                3 => VarValue::Object(v.object_value),
-                _ => VarValue::Resource(cs(v.text)),
-            },
-        })
-        .collect()
-}
-
-fn data_arrays(d: &sys::dl_sv_data) -> DataArrays {
-    DataArrays {
-        ints: list(d.ints, d.int_count).to_vec(),
-        floats: list(d.floats, d.float_count).to_vec(),
-        bools: list(d.bools, d.bool_count).iter().map(|b| i32::from(*b)).collect(),
-        objects: list(d.objects, d.object_count).to_vec(),
-        strings: strings(d.strings, d.string_count),
-        vectors: list(d.vectors, d.vector_count * 3).as_chunks::<3>().0.to_vec(),
-        quaternions: list(d.quaternions, d.quaternion_count * 4).as_chunks::<4>().0.to_vec(),
-    }
-}
-
-fn command(c: &sys::dl_sv_command) -> SavedCommand {
-    SavedCommand {
-        kind: c.kind,
-        is_static: c.is_static != 0,
-        player_issued: c.player_issued != 0,
-        data: data_arrays(&c.data),
-    }
-}
-
-fn subactions(at: *const sys::dl_sv_subaction, n: u32, has: i32) -> Option<Vec<SavedSubaction>> {
-    (has != 0).then(|| {
-        list(at, n)
-            .iter()
-            .map(|s| SavedSubaction {
-                kind: s.id,
-                flag: s.flag != 0,
-                interruptable: s.interruptable,
-                elapsed_ms: s.time_index,
-                last_ms: s.last_time_index,
-                length_ms: s.length,
-                delay_ms: s.start_time,
-                data: data_arrays(&s.data),
-            })
-            .collect()
-    })
-}
-
-fn commands(at: *const sys::dl_sv_command, n: u32) -> Vec<SavedCommand> {
-    list(at, n).iter().map(command).collect()
-}
-
-fn current_command(at: *const sys::dl_sv_command) -> Option<SavedCommand> {
-    // SAFETY: the view holds one command or null.
-    (!at.is_null()).then(|| command(unsafe { &*at }))
-}
-
-fn tactic_entries(e: &[sys::dl_sv_tactic_entry]) -> Vec<SavedTacticEntry> {
-    e.iter()
-        .map(|e| SavedTacticEntry {
-            target_object: e.target_object,
-            condition_object: e.condition_object,
-            enabled: e.enabled != 0,
-            target: e.target,
-            condition: e.condition,
-            command: e.command,
-            command_param: e.command_param,
-            item_tag: cs(e.item_tag),
-            item_resref: cs(e.item_resref),
-        })
-        .collect()
-}
-
-fn tactics(t: *const sys::dl_sv_tactics) -> Option<SavedTactics> {
-    // SAFETY: the view holds one table or null.
-    let t = unsafe { t.as_ref() }?;
-    Some(SavedTactics {
-        enabled: t.enabled != 0,
-        dirty: t.dirty != 0,
-        preset_type: t.preset_type,
-        preset_index: t.preset_index,
-        entries: tactic_entries(list(t.entries, t.entry_count)),
-        preset_list: list(t.preset_list, t.preset_count).to_vec(),
-        custom: list(t.custom, t.custom_count)
-            .iter()
-            .map(|l| tactic_entries(list(l.entries, l.entry_count)))
-            .collect(),
-    })
-}
-
-fn effects(e: &[sys::dl_sv_effect]) -> Vec<SavedEffect> {
-    e.iter()
-        .map(|e| SavedEffect {
-            id: e.id,
-            kind: e.kind,
-            duration_type: e.duration_type,
-            duration_ms: e.duration,
-            elapsed_ms: e.time_index,
-            animation: e.animation,
-            priority: e.priority,
-            creator: e.creator,
-            ability: e.ability,
-            flags: e.flags,
-            engine: data_arrays(&e.engine),
-            data: data_arrays(&e.data),
-        })
-        .collect()
-}
-
-fn items(items: &[sys::dl_sv_item]) -> Vec<SavedItem> {
-    items
-        .iter()
-        .map(|i| SavedItem {
-            id: i.id,
-            template: cs(i.template_resref),
-            tag: cs(i.tag),
-            position: i.position,
-            cost: i.cost,
-            base_cost: i.base_cost,
-            stack: i.stack.max(1),
-            ability: i.ability,
-            properties: list(i.properties, i.property_count).to_vec(),
-            powers: list(i.powers, i.power_count).to_vec(),
-            property_effects: list(i.property_effects, i.property_effect_count).to_vec(),
-            subitems: strings(i.subitems, i.subitem_count),
-            crafting_recipe: i.crafting_recipe,
-            droppable: i.droppable != 0,
-            damaged: i.damaged != 0,
-            irremovable: i.irremovable != 0,
-            indestructible: i.indestructible != 0,
-            stealable: i.stealable != 0,
-            infinite: i.infinite != 0,
-            plot: i.plot != 0,
-            material: i.material,
-            vars: vars(list(i.vars, i.var_count)),
-            effects: effects(list(i.effects, i.effect_count)),
-            property_vfx: list(i.property_vfx, i.property_vfx_count).to_vec(),
-            current_vfx: (i.has_current_vfx_property != 0).then_some(i.current_vfx_property),
-            current_vfx_power: (i.has_current_vfx_power != 0).then_some(i.current_vfx_power),
-            heraldry: (i.has_heraldry != 0).then_some(i.heraldry),
-        })
-        .collect()
-}
-
-fn stats(s: &[sys::dl_sv_stat]) -> Vec<Stat> {
-    s.iter()
-        .map(|s| Stat {
-            property: s.property,
-            base: s.base,
-            modifier: s.modifier,
-            current: (s.has_current != 0).then_some(s.current),
-            regen: (s.has_regen != 0).then_some(s.regen),
-            combat_regen: (s.has_combat_regen != 0).then_some(s.combat_regen),
-        })
-        .collect()
-}
-
-fn creature(c: &sys::dl_sv_creature) -> SavedCreature {
-    let name = cs(c.name);
-    SavedCreature {
-        plot_giver: c.plot_giver != 0,
-        id: c.id,
-        template: cs(c.template_resref),
-        tag: cs(c.tag),
-        position: c.position,
-        orientation: c.orientation,
-        active: c.active != 0,
-        follower_state: i32::from(c.follower_state),
-        event_script: cs(c.event_script),
-        name_strref: (c.has_name_strref != 0).then_some(c.name_strref),
-        name: (!name.is_empty()).then_some(name),
-        immortal: c.immortal != 0,
-        plot: c.plot != 0,
-        group: c.group,
-        team: c.team,
-        race: c.race,
-        rank: c.rank,
-        importance: c.importance,
-        no_perm_death: c.no_perm_death != 0,
-        time_since_death: c.time_since_death,
-        no_perm_death_absent: c.has_no_perm_death == 0,
-        time_since_death_absent: c.has_time_since_death == 0,
-        body_bag_id: u32::try_from(c.body_bag_id).ok(),
-        stealth: c.stealth,
-        items_scaled: c.items_scaled != 0,
-        can_level_up: c.can_level_up,
-        controllable: c.controllable != 0,
-        interactive: c.interactive != 0,
-        trackable: c.trackable != 0,
-        non_party: c.non_party != 0,
-        follower_substate: c.follower_substate,
-        follower_locked: c.follower_locked != 0,
-        follower_follow: c.follower_follow != 0,
-        roam_radius: c.roam_radius,
-        roam_center: c.roam_center,
-        pool_name: cs(c.pool_name),
-        pool_available: (c.pool_available >= 0).then_some(c.pool_available != 0),
-        has_stats: c.has_stats != 0,
-        spells: list(c.spells, c.spell_count).to_vec(),
-        talents: list(c.talents, c.talent_count).to_vec(),
-        skills: list(c.skills, c.skill_count).to_vec(),
-        modal_abilities: list(c.modal_abilities, c.modal_ability_count).to_vec(),
-        stats: stats(list(c.stats, c.stat_count)),
-        heroic_stats: stats(list(c.heroic_stats, c.heroic_stat_count)),
-        heroic_party_stats: stats(list(c.heroic_party_stats, c.heroic_party_stat_count)),
-        quickslots: list(c.quickslots, c.quickslot_count)
-            .iter()
-            .map(|q| Quickslot {
-                ability: q.ability,
-                item_tag: cs(q.item_tag),
-                template: cs(q.template_resref),
-                number: (q.has_number != 0).then_some(q.number),
-                bar: q.bar,
-            })
-            .collect(),
-        has_quickbar: c.has_quickbar != 0,
-        current_quickbar: c.current_quickbar,
-        quickbar_locked: c.quickbar_locked != 0,
-        auto_level_up: i32::from(c.auto_level_up as i8),
-        module_names: cs(c.module_names),
-        module_overrides: cs(c.module_overrides),
-        appearance: SavedAppearance {
-            kind: (c.has_appearance_type != 0).then_some(c.appearance_type),
-            gender: (c.has_appearance_gender != 0).then_some(c.appearance_gender),
-            original: (c.has_appearance_original != 0).then_some(c.appearance_original),
-            gore: c.gore,
-            decapitated: c.decapitated != 0,
-            heraldry: list(c.heraldry, c.heraldry_count)
-                .iter()
-                .map(|b| i32::from(*b))
-                .collect(),
-            morph_name: cs(c.morph_name),
-        },
-        equipment_set: c.equipment_set,
-        equipment: items(list(c.equipment, c.equipment_count)),
-        backpack: items(list(c.backpack, c.backpack_count)),
-        plot_items: items(list(c.plot_items, c.plot_item_count)),
-        money: c.money,
-        effects: effects(list(c.effects, c.effect_count)),
-        vars: vars(list(c.vars, c.var_count)),
-        morph: list(c.morph, c.morph_size).to_vec(),
-        sound_set: cs(c.sound_set),
-        class_ranks: list(c.class_ranks, c.class_rank_count * 2)
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|p| (p[0], p[1]))
-            .collect(),
-        commands: commands(c.commands, c.command_count),
-        current_command: current_command(c.current_command),
-        current_subactions: subactions(c.subactions, c.subaction_count, c.has_action_queue),
-        tactics: tactics(c.tactics),
-        portrait: (c.has_portrait != 0).then(|| {
-            let [pitch, yaw, tint, expression, distance, position_h, position_v] = c.portrait;
-            SavedPortrait {
-                pitch,
-                yaw,
-                tint,
-                expression,
-                distance,
-                position_h,
-                position_v,
-            }
-        }),
-        // Not in core's record: read from the file's struct by the caller (`SavedCreature::looping_animation`).
-        looping_animation: None,
-    }
-}
-
-fn placeable(p: &sys::dl_sv_placeable) -> SavedPlaceable {
-    SavedPlaceable {
-        plot_giver: p.plot_giver != 0,
-        id: p.id,
-        template: cs(p.template_resref),
-        tag: cs(p.tag),
-        position: p.position,
-        orientation: p.orientation,
-        state: p.state,
-        useable: p.useable != 0,
-        active: p.active != 0,
-        immortal: p.immortal != 0,
-        plot: p.plot != 0,
-        health: p.health,
-        max_health: p.max_health,
-        event_script: cs(p.event_script),
-        items: items(list(p.items, p.item_count)),
-        max_items: (p.has_max_items != 0).then_some(p.max_items),
-        treasure_group: p.treasure_group,
-        rank: p.rank,
-        team: p.team,
-        pick_lock: p.pick_lock,
-        trap_detected: p.trap_detected != 0,
-        detect_check: (p.has_detect_check != 0).then_some(p.detect_check),
-        disarm_check: (p.has_disarm_check != 0).then_some(p.disarm_check),
-        name_strref: (p.has_name_strref != 0).then_some(p.name_strref),
-        body_bag: p.body_bag != 0,
-        lootable_object: u32::try_from(p.lootable_object).ok(),
-        lootable_appearance: u16::try_from(p.lootable_appearance).ok(),
-        interaction_radius: (p.has_interaction_radius != 0).then_some(p.interaction_radius),
-        effects: effects(list(p.effects, p.effect_count)),
-        vars: vars(list(p.vars, p.var_count)),
-        commands: commands(p.commands, p.command_count),
-        current_command: current_command(p.current_command),
-        current_subactions: subactions(p.subactions, p.subaction_count, p.has_action_queue),
-        fields: None,
-    }
-}
-
-fn store(s: &sys::dl_sv_store) -> SavedStore {
-    let has = |h: i32, v: i32| (h != 0).then_some(v);
-    SavedStore {
-        id: s.id,
-        template: cs(s.template_resref),
-        tag: cs(s.tag),
-        position: s.position,
-        event_script: cs(s.event_script),
-        markup: has(s.has_markup, s.markup),
-        markdown: has(s.has_markdown, s.markdown),
-        gold: has(s.has_gold, s.gold),
-        max_buy_price: has(s.has_max_buy_price, s.max_buy_price),
-        will_not_buy: list(s.will_not_buy, s.will_not_buy_count).to_vec(),
-        will_only_buy: list(s.will_only_buy, s.will_only_buy_count).to_vec(),
-        items: items(list(s.items, s.item_count)),
-        max_items: has(s.has_max_items, s.max_items),
-    }
-}
-
-fn sounds(l: &[sys::dl_sv_sound]) -> Vec<SavedSound> {
-    l.iter()
-        .map(|s| SavedSound {
-            id: s.id,
-            tag: cs(s.tag),
-            event: cs(s.name),
-            position: s.position,
-            orientation: s.orientation,
-            active: s.active != 0,
-            volume: s.volume,
-            pitch: s.pitch,
-            fade_in_ms: s.fade_in,
-            fade_out_ms: s.fade_out,
-            max_distance_mult: s.max_distance_mult,
-            cone_inside: s.cone_inside,
-            cone_outside: s.cone_outside,
-            cone_volume: s.cone_volume,
-            priority: s.priority,
-            occludable: s.occludable != 0,
-        })
-        .collect()
-}
-
-fn area(a: &sys::dl_sv_area) -> SavedArea {
-    SavedArea {
-        tag: cs(a.tag),
-        id: a.id,
-        placeables: list(a.placeables, a.placeable_count).iter().map(placeable).collect(),
-        creatures: list(a.creatures, a.creature_count).iter().map(creature).collect(),
-        triggers: list(a.triggers, a.trigger_count)
-            .iter()
-            .map(|t| SavedTrigger {
-                id: t.id,
-                kind: cs(t.kind),
-                template: cs(t.template_resref),
-                tag: cs(t.tag),
-                position: t.position,
-                orientation: t.orientation,
-                active: t.active != 0,
-                event_script: cs(t.event_script),
-                geometry: list(t.geometry, t.point_count).to_vec(),
-                vars: vars(list(t.vars, t.var_count)),
-                commands: commands(t.commands, t.command_count),
-                current_command: current_command(t.current_command),
-                current_subactions: subactions(t.subactions, t.subaction_count, t.has_action_queue),
-                // An absent class reads 0 (0x00687B9D), the shim's `KindOf`.
-                trigger_type: Some(t.r#type),
-                reverb: (t.has_reverb != 0).then(|| cs(t.reverb)),
-                sounds: sounds(list(t.sounds, t.sound_count)),
-                music: (t.has_music != 0).then_some(SavedMusic {
-                    enter_state: t.music_enter_state,
-                    exit_state: t.music_exit_state,
-                    enter_delay_s: t.music_enter_delay,
-                    exit_delay_s: t.music_exit_delay,
-                }),
-            })
-            .collect(),
-        waypoints: list(a.waypoints, a.waypoint_count)
-            .iter()
-            .map(|w| SavedWaypoint {
-                id: w.id,
-                tag: cs(w.tag),
-                position: w.position,
-                orientation: w.orientation,
-                active: w.active != 0,
-                map_note: (w.has_map_note != 0).then_some(crate::MapNote {
-                    enabled: w.map_note_enabled != 0,
-                    kind: w.map_note_type,
-                    text: w.map_note_text,
-                }),
-            })
-            .collect(),
-        rooms_viewed: list(a.rooms_viewed, a.room_viewed_count).to_vec(),
-        effects: effects(list(a.effects, a.effect_count)),
-        vars: vars(list(a.vars, a.var_count)),
-        aoes: a.aoe_count as usize,
-        aoe_objects: list(a.aoes, a.aoe_count).iter().map(aoe).collect(),
-        stores: list(a.stores, a.store_count).iter().map(store).collect(),
-        sounds: a.sound_count as usize,
-        sound_objects: sounds(list(a.sounds, a.sound_count)),
-        min_creature_importance: Some(a.min_creature_importance),
-        explored: list(a.explored, a.explored_size).to_vec(),
-        whole: a.whole != 0,
-    }
-}
-
-fn aoe(e: &sys::dl_sv_aoe) -> SavedAoe {
-    SavedAoe {
-        id: e.id,
-        position: e.position,
-        orientation: e.orientation,
-        event_script: cs(e.event_script),
-        tag: cs(e.tag),
-        row: e.row,
-        shape: e.shape,
-        radius: e.radius,
-        width: e.width,
-        length: e.length,
-        creator: e.creator as u32,
-        duration_ms: e.duration_ms,
-        duration_type: e.duration_type,
-        linked: e.linked != 0,
-        ability: e.ability,
-        flags: e.flags,
-        stationary: e.stationary != 0,
-    }
-}
-
-fn quests(q: &[sys::dl_sv_quest]) -> Vec<SavedQuest> {
-    q.iter()
-        .map(|q| SavedQuest {
-            resref: cs(q.resref),
-            parent: cs(q.parent),
-            group: cs(q.group),
-            completed: q.completed != 0,
-            title: (q.has_title != 0).then_some(q.title),
-            text: (q.has_text != 0).then_some(q.text),
-            updated: Some(q.updated != 0),
-            area: Some(cs(q.area_tag)).filter(|s| !s.is_empty()),
-            offer_id: Some(cs(q.offer_id)).filter(|s| !s.is_empty()),
-        })
-        .collect()
-}
-
-fn campaign(c: &sys::dl_sv_campaign) -> SavedCampaign {
-    SavedCampaign {
-        id: c.id,
-        resource: cs(c.resource),
-        creature_time_before_decay: Some(c.creature_time_before_decay),
-        vars: vars(list(c.vars, c.var_count)),
-        entry_area: cs(c.entry_area),
-        entry_area_list: cs(c.entry_area_list),
-        entry_position: c.entry_position,
-        entry_orientation: c.entry_orientation,
-        groups: list(c.groups, c.group_count)
-            .iter()
-            .map(|g| (g.id, list(g.hostiles, g.hostile_count).to_vec()))
-            .collect(),
-        journal_active: quests(list(c.active, c.active_count)),
-        journal_completed: quests(list(c.completed, c.completed_count)),
-        journal_bare: quests(list(c.bare, c.bare_count)),
-        journal_marked: cs(c.journal_marked),
-        journal_story_text: (c.journal_story_text != NO_STRREF).then_some(c.journal_story_text),
-        journal_groups: list(c.journal_groups, c.journal_group_count)
-            .iter()
-            .map(|g| SavedJournalGroup {
-                resref: cs(g.resref),
-                priority: g.priority,
-                open_in_current: g.open_in_current != 0,
-                open_in_completed: g.open_in_completed != 0,
-            })
-            .collect(),
-        plot_destinations: list(c.destinations, c.destination_count)
-            .iter()
-            .map(|d| (cs(d.tag), strings(d.guids, d.guid_count)))
-            .collect(),
-        journal_conversations: list(c.conversations, c.conversation_count)
-            .iter()
-            .map(|conv| {
-                list(conv.lines, conv.line_count)
-                    .iter()
-                    .map(|l| [l.speaker, l.text, u32::from(l.reply)])
-                    .collect()
-            })
-            .collect(),
-        plot_actions: list(c.plot_actions, c.plot_action_count)
-            .iter()
-            .map(|p| [p.id, p.state, p.count, p.updated])
-            .collect(),
-        plot_actions_enabled: c.plot_actions_enabled != 0,
-        plot_actions_set: Some(c.plot_actions_set),
-        world_map: cs(c.world_map),
-        world_map_secondary: cs(c.world_map_secondary),
-        ambient_dialogs: list(c.ambient, c.ambient_count)
-            .iter()
-            .map(|d| SavedBark {
-                owner: d.owner,
-                speaker: d.speaker,
-                conversation: cs(d.conversation),
-                line: d.line,
-            })
-            .collect(),
-        world_map_gui: c.world_map_gui,
-        world_map_pins: list(c.pins, c.pin_count)
-            .iter()
-            .map(|p| (cs(p.map), cs(p.tag), p.state))
-            .collect(),
-        world_map_activated: Some(
-            list(c.pins, c.pin_count)
-                .iter()
-                .filter(|p| p.activated != 0)
-                .map(|p| (cs(p.map), cs(p.tag)))
-                .collect(),
-        ),
-        world_map_flashing: list(c.pins, c.pin_count)
-            .iter()
-            .filter(|p| p.flash != 0)
-            .map(|p| (cs(p.map), cs(p.tag)))
-            .collect(),
-        world_map_pin_names: list(c.pins, c.pin_count)
-            .iter()
-            .filter(|p| p.name_strref != u32::MAX)
-            .map(|p| (cs(p.map), cs(p.tag), p.name_strref))
-            .collect(),
-        world_map_pin_last_states: list(c.pins, c.pin_count)
-            .iter()
-            .filter(|p| p.last_state != 0)
-            .map(|p| (cs(p.map), cs(p.tag), p.last_state))
-            .collect(),
-        world_map_last_pin: c.world_map_last_pin,
-        world_map_maps: list(c.maps, c.map_count)
-            .iter()
-            .map(|m| {
-                let points = |p: *const sys::dl_sv_point, n: u32| list(p, n).iter().map(|p| (p.x, p.y)).collect();
-                SavedWorldMapMap {
-                    tag: cs(m.tag),
-                    player: cs(m.player),
-                    before: points(m.before, m.before_count),
-                    after: points(m.after, m.after_count),
-                }
-            })
-            .collect(),
-    }
-}
-
-fn party(p: &sys::dl_sv_party) -> SavedParty {
-    SavedParty {
-        id: p.id,
-        pool: list(p.pool, p.pool_count).iter().map(creature).collect(),
-        backpack: items(list(p.backpack, p.backpack_count)),
-        plot_items: items(list(p.plot_items, p.plot_item_count)),
-        money: p.money,
-        max_items: (p.has_max_items != 0).then_some(p.max_items),
-        recipes: list(p.recipes, p.recipe_count).to_vec(),
-        selected: p.selected,
-        leader: p.leader,
-        approval: list(p.approvals, p.approval_count)
-            .iter()
-            .map(|a| (a.id, a.level))
-            .collect(),
-        approval_desc: list(p.approvals, p.approval_count)
-            .iter()
-            .filter(|a| a.desc_strref != u32::MAX)
-            .map(|a| (a.id, a.desc_strref))
-            .collect(),
-        picker_gui_status: p.picker_gui_status,
-        // The byte 1 alone is true (`CCParty::Load` 0x00637D50: `cmp al,1; sete`).
-        // Each is None where the file lacks the field: the load applies a flag only where it is present (0x00637D50).
-        hold_positions: (p.has_hold_positions != 0).then_some(p.hold_positions == 1),
-        run_in_drive_mode: (p.has_run_in_drive_mode != 0).then_some(p.run_in_drive_mode == 1),
-        quickbar_locked: (p.has_quickbar_locked != 0).then_some(p.quickbar_locked == 1),
-        auto_level_default: (p.has_auto_level_default != 0).then_some(p.auto_level_default == 1),
-        backpack_sort: p.backpack_sort,
-        quickbar_expand: p.quickbar_expand,
-        stored_items: list(p.stored_items, p.stored_item_count)
-            .iter()
-            .map(|s| SavedStoredItem {
-                item: s.item,
-                owner: s.owner,
-                slot: s.slot,
-                weapon_set: s.weapon_set,
-            })
-            .collect(),
-        new_items: list(p.new_items, p.new_item_count).to_vec(),
-        plots: list(p.plots, p.plot_count)
-            .iter()
-            .map(|e| SavedPlot {
-                guid: cs(e.guid),
-                words: e.words,
-            })
-            .collect(),
-        seen_lines: list(p.seen_lines, p.seen_line_count).to_vec(),
-        unread_codex: strings(p.unread_codex, p.unread_codex_count),
-    }
-}
-
-fn event_of(e: &sys::dl_sv_event) -> SavedEvent {
-    SavedEvent {
-        kind: cs(e.kind),
-        day: e.day,
-        time: e.time,
-        caller: e.caller,
-        target: e.target,
-        id: e.id,
-        script: (e.has_script != 0).then(|| SavedScriptEvent {
-            kind: e.script_type,
-            creator: e.script_creator,
-            target: e.script_target,
-            script: cs(e.script_name),
-            data: data_arrays(&e.script_data),
-        }),
-    }
-}
-
-/// A save opened in the shim: core's typed save, which the model's areas are read from as asked.
-struct Handle(*mut c_void);
-
-// The shim's save is read-only once opened (its views are built then, and an area's by its own arena).
-unsafe impl Send for Handle {}
-unsafe impl Sync for Handle {}
-
-impl Drop for Handle {
-    fn drop(&mut self) {
-        unsafe { sys::dl_save_free(self.0) };
-    }
-}
-
 /// A save's metadata (`.das.met`): what the load screen shows.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Meta {
@@ -2396,49 +1705,11 @@ pub struct Meta {
     pub module_overrides: String,
 }
 
-impl Meta {
-    /// The metadata in a `.das.met`'s bytes, every string whole.
-    pub fn parse(bytes: &[u8]) -> Result<Self> {
-        /// The shim's read, freed when the strings are copied out.
-        struct Read(*mut sys::dl_save_meta_read);
-        impl Drop for Read {
-            fn drop(&mut self) {
-                unsafe { sys::dl_save_meta_free(self.0) };
-            }
-        }
-        let raw = unsafe { sys::dl_save_meta_parse(bytes.as_ptr(), bytes.len()) };
-        if raw.is_null() {
-            return Err(last_error());
-        }
-        let read = Read(raw);
-        let m = unsafe { &*sys::dl_save_meta_view(read.0) };
-        Ok(Self {
-            area: cs(m.area),
-            seconds_played: m.seconds_played,
-            level: m.level,
-            class: m.character_class,
-            gender: m.gender,
-            race: m.race,
-            background: m.background,
-            character: cs(m.character),
-            name: cs(m.name),
-            story: cs(m.story),
-            modules: cs(m.modules),
-            module_overrides: cs(m.module_overrides),
-        })
-    }
-}
-
-/// A save, opened: its campaign, the hero, the party and the plots read whole; the areas kept in
-/// the file and read as asked (a save of a long game holds a hundred and more, 17 MB).
+/// A save: its campaign, the hero, the party, the plots and the areas it keeps, read whole (an original's by
+/// paragon-data's `savegame`, over paragon-formats' reader) or made by Paragon's capture.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Save {
-    #[serde(skip)]
-    file: Option<Handle>,
-    /// The same file read generically, struct by struct: the structs a class's load reads by label.
-    #[serde(skip)]
-    structs: Option<std::sync::Arc<crate::Gff4>>,
-    /// Areas the save holds whole, as Paragon's own saves keep them (an original's are read from the file).
+    /// The areas the save holds, each read whole.
     #[serde(default)]
     pub areas: Vec<SavedArea>,
     pub campaign: SavedCampaign,
@@ -2518,8 +1789,6 @@ impl Save {
         last_object_id: u32,
     ) -> Self {
         Self {
-            file: None,
-            structs: None,
             areas,
             campaign,
             hero,
@@ -2549,73 +1818,15 @@ impl Save {
         self.save_version >= 0 && self.build >= FIRST_BUILD
     }
 
-    /// A save's `.das` file.
-    pub fn open(path: &Path) -> Result<Self> {
-        let bytes = std::fs::read(path).map_err(|e| crate::Error(format!("{}: {e}", path.display())))?;
-        Self::parse(&bytes)
-    }
-
-    pub fn parse(bytes: &[u8]) -> Result<Self> {
-        let _phase = crate::profile::phase("core savegame::Read");
-        let raw = unsafe { sys::dl_save_open(bytes.as_ptr(), bytes.len()) };
-        if raw.is_null() {
-            return Err(last_error());
-        }
-        let handle = Handle(raw);
-        let top = unsafe { &*sys::dl_save_top(raw) };
-        Ok(Self {
-            seconds_played: top.seconds_played,
-            build: top.build,
-            save_version: top.save_version,
-            cheat_used: top.cheat_used != 0,
-            map_zoom: top.map_zoom,
-            map_legend: top.map_legend != 0,
-            add_ins: list(top.add_ins, top.add_in_count)
-                .iter()
-                .map(|a| SavedAddIn {
-                    uid: cs(a.uid),
-                    names: a.names.iter().map(|&n| cs(n)).collect(),
-                })
-                .collect(),
-            world_timer: (top.world_day, top.world_time),
-            next_effect_id: top.next_effect_id,
-            last_object_id: top.last_object_id,
-            id_pools: list(top.id_pools, top.id_pool_count)
-                .iter()
-                .map(|p| (p.group, p.last_id))
-                .collect(),
-            events: list(top.events, top.event_count).iter().map(event_of).collect(),
-            areas: Vec::new(),
-            campaign: campaign(&top.campaign),
-            hero: creature(&top.hero),
-            has_party: top.has_party != 0,
-            party: party(&top.party),
-            area_tags: strings(top.area_tags, top.area_tag_count),
-            file: Some(handle),
-            structs: crate::Gff4::parse(bytes).ok().map(std::sync::Arc::new),
-        })
-    }
-
-    /// The file read generically, where the save was read from one (none for a save of Paragon's own model).
-    pub fn structs(&self) -> Option<&std::sync::Arc<crate::Gff4>> {
-        self.structs.as_ref()
-    }
-
-    /// The area the save keeps under a tag, read whole; none if it keeps none, or keeps one whose ObjectID is -1, which the
-    /// engine ignores whole (`CCArea::Load` 0x0068B1B0 passes no struct then, and the area is built from its .are alone).
+    /// The area the save keeps under a tag (the case not minded, as `CSAreaList::FindArea` 0x006FA910 finds it); none if
+    /// it keeps none, or keeps one whose ObjectID is -1, which the engine ignores whole (`CCArea::Load` 0x0068B1B0 passes
+    /// no struct then, and the area is built from its .are alone).
     pub fn area(&self, tag: &str) -> Option<SavedArea> {
-        if let Some(a) = self.areas.iter().find(|a| a.tag.eq_ignore_ascii_case(tag)) {
-            return a.used().then(|| a.clone());
-        }
-        let handle = self.file.as_ref()?;
-        let tag = std::ffi::CString::new(tag).ok()?;
-        let raw = unsafe { sys::dl_save_area_read(handle.0, tag.as_ptr()) };
-        if raw.is_null() {
-            return None;
-        }
-        let saved = area(unsafe { &*sys::dl_save_area_view(raw) });
-        unsafe { sys::dl_save_area_free(raw) };
-        saved.used().then_some(saved)
+        self.areas
+            .iter()
+            .find(|a| a.tag.eq_ignore_ascii_case(tag))
+            .filter(|a| a.used())
+            .cloned()
     }
 }
 

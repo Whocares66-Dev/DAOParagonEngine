@@ -1258,18 +1258,11 @@ extern "C"
     // The edited file's bytes, alive until the next call on the editor.
     size_t dl_g4e_bytes(const dl_g4e *e, const uint8_t **out);
 
-    // -- A saved game of the original, as core's typed reader gives it (core's savegame::Read, DAOLib
-    // #202; the layout is DAOLib dev/SAVES.md). The save is opened once (dl_save_open) and read as views: plain
-    // structs whose strings (UTF-8), lists and byte runs live in an arena the view's owner holds, alive until
-    // that owner is freed. dl_save_top is the save without its areas (the campaign, the hero, the party, the
-    // events), alive as long as the save is; dl_save_area_read is one area read whole (its objects, items and
-    // effects), alive until dl_save_area_free, which a save of a long game wants one at a time (187 areas).
-    // A field the save lacks (core's Opt) is given as the value Paragon's model takes for it, with a `has_` flag
-    // where the absence matters to a reader; a creature's stats are `has_stats` 0 where core's are none, which
-    // is the template's Combatant flag and means the template's stats stay, not that it was never active.
-
-    typedef struct dl_save dl_save;
-    typedef struct dl_save_area dl_save_area;
+    // -- A saved game of the original as plain views (the layout is DAOLib dev/SAVES.md), which daolib-sys fills from
+    // Paragon's model for the writer below (dl_save_write; a save is read by paragon-formats, #565): plain structs whose
+    // strings (UTF-8), lists and byte runs the caller holds for the call. A field the model holds as absent is given
+    // with a `has_` flag where the writer minds it; a creature's stats are `has_stats` 0 for a template whose Combatant
+    // flag is set, which means the template's stats stay, not that it was never active.
 
     typedef struct dl_sv_var
     {
@@ -1937,21 +1930,11 @@ extern "C"
         uint8_t cheat_used;   // SavegameCheatUsed (16007 = 0x3E87, VERS), set by SetCheatUsedFlag (0x00643570)
         float map_zoom;       // PLYR's SavegamePlayerMapZoom (16295)
         uint8_t map_legend;   // PLYR's SavegamePlayerMapLegend (16296)
-        const dl_sv_add_in *add_ins; // SavegameAddIns (16006), read only: a write keeps the original's
+        const dl_sv_add_in *add_ins; // SavegameAddIns (16006), not taken: a write keeps the original's
         uint32_t add_in_count;
-        const dl_sv_id_pool *id_pools; // every pool the save holds, in file order, read only
+        const dl_sv_id_pool *id_pools; // every pool the save holds, not taken: a write keeps the original's
         uint32_t id_pool_count;
     } dl_sv_top;
-
-    // The save in a .das's bytes (core's savegame::Read); null if they are not a save with a hero, with the
-    // reason in dl_last_error.
-    dl_save *dl_save_open(const uint8_t *data, size_t len);
-    void dl_save_free(dl_save *save);
-    const dl_sv_top *dl_save_top(const dl_save *save);
-    // The area of that tag (compared without regard to case), read whole; null if the save keeps none.
-    dl_save_area *dl_save_area_read(const dl_save *save, const char *tag);
-    const dl_sv_area *dl_save_area_view(const dl_save_area *area);
-    void dl_save_area_free(dl_save_area *area);
 
     // A save's metadata (<name>.das.met, core's SaveMeta): what the load screen shows, its text as UTF-8 and whole. The
     // engine holds every one of these strings at any length (`SaveGame::WriteMetadata` 0x00648110 sets each with
@@ -1973,15 +1956,8 @@ extern "C"
         const char *module_overrides;
     } dl_save_meta;
 
-    // A save's metadata read (core's SaveMeta::Parse): its view's strings live as long as it does. Null if the bytes are
-    // not a save's metadata, with the reason in dl_last_error.
-    typedef struct dl_save_meta_read dl_save_meta_read;
-    dl_save_meta_read *dl_save_meta_parse(const uint8_t *data, size_t len);
-    const dl_save_meta *dl_save_meta_view(const dl_save_meta_read *meta);
-    void dl_save_meta_free(dl_save_meta_read *meta);
-
     // -- A saved game written in the original's format (core's savegame::Write, DAOLib #221): the original's .das
-    // bytes with Paragon's state, given as the views above (daolib-sys fills them from its Saved* model), laid over
+    // bytes with Paragon's state, given as the views above, laid over
     // what core read of them. An object is matched with the file's by its id; what Paragon does not carry stays as
     // the file has it, and an object of the views the file lacks is made, with a fresh id if its own is taken. The
     // areas given are laid over those of the original of the same tag, and one the original lacks is added after its own

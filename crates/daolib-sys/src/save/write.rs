@@ -1,6 +1,6 @@
 //! A saved game written in the original's format (core's `savegame::Write`, DAOLib #221, through the shim's
 //! `dl_save_write`): Paragon's model of a save (the `Saved*` structs, which capture.rs builds from the running game)
-//! laid over the original file's bytes. The model is copied into the shim's plain C views (the ones the reader fills),
+//! laid over the original file's bytes. The model is copied into the shim's plain C views (`dl_sv_*`),
 //! and the shim lays them over what core read of the original, object by object by id: what the model does not carry
 //! stays as the file has it. The mapping to core's fields is the shim's (native/save_write.inc), in one place.
 

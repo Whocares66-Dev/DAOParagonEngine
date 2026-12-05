@@ -5232,6 +5232,7 @@ dependencies = [
  "daolib-sys",
  "paragon-core",
  "paragon-formats",
+ "serde_json",
 ]
 
 [[package]]

@@ -1,7 +1,7 @@
 //! The party pool of saved games, with each member's stats: `cargo run --example party_stats -- Hero/Slot_1 [more]`.
 //! A save with no argument list gives every save of the profile (one line each).
 
-use daolib_sys::save::{Save, characters_dir, find_save};
+use daolib_sys::save::{characters_dir, find_save};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -34,7 +34,7 @@ fn main() {
         }
     }
     for (name, path) in paths {
-        let Ok(save) = Save::open(&path) else { continue };
+        let Ok(save) = paragon_data::savegame::open(&path) else { continue };
         let mut line = String::new();
         let all: Vec<_> = std::iter::once(&save.hero).chain(save.party.pool.iter()).collect();
         for m in all {

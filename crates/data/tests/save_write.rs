@@ -1,10 +1,23 @@
-//! A saved game of the original, read through core's typed reader (DAOLib #202) over one of the profile's saves:
-//! PARAGON_TEST_SAVE names it (`<character>/<slot>`); skipped where it is not set or there is no such save.
+//! A saved game of the original, read into Paragon's model by paragon-data's `savegame` (over paragon-formats' reader)
+//! and written by DAOLib's typed writer (#221), over one of the profile's saves: PARAGON_TEST_SAVE names it
+//! (`<character>/<slot>`); skipped where it is not set or there is no such save. Moved from daolib-sys's tests when the
+//! reading left it (#565): the writer's tests read back what it wrote.
 
 use daolib_sys::save::{Meta, Save, find_save};
+use paragon_data::savegame;
 
 fn the_save() -> Option<std::path::PathBuf> {
     std::env::var("PARAGON_TEST_SAVE").ok().and_then(|n| find_save(&n))
+}
+
+/// The save's area of the same tag replaced by `area`: a save read holds every area it keeps.
+fn put_area(save: &mut Save, area: daolib_sys::save::SavedArea) {
+    let held = save
+        .areas
+        .iter_mut()
+        .find(|a| a.tag.eq_ignore_ascii_case(&area.tag))
+        .expect("the area is held");
+    *held = area;
 }
 
 #[test]
@@ -12,7 +25,7 @@ fn a_save_of_the_original_reads() {
     let Some(path) = the_save() else {
         return;
     };
-    let save = Save::open(&path).expect("save");
+    let save = savegame::open(&path).expect("save");
     assert!(!save.campaign.entry_area.is_empty());
     assert!(
         save.area_tags
@@ -38,7 +51,7 @@ fn the_typed_reader_gives_the_rest_of_the_save() {
     let Some(path) = the_save() else {
         return;
     };
-    let save = Save::open(&path).expect("save");
+    let save = savegame::open(&path).expect("save");
     // The hero's name is the save's own text (the player typed it): core keeps the string reference only.
     assert!(save.hero.name.as_ref().is_some_and(|n| !n.is_empty()));
     assert!(save.hero.has_stats);
@@ -75,7 +88,7 @@ fn the_save_carries_commands_tactics_and_the_clock() {
     let Some(path) = the_save() else {
         return;
     };
-    let save = Save::open(&path).expect("save");
+    let save = savegame::open(&path).expect("save");
     // The world timer is a day and the milliseconds into it; every save seen has a day well past 0.
     assert!(
         save.world_timer.0 > 0 && save.world_timer.1 >= 0,
@@ -130,7 +143,7 @@ fn a_saves_metadata_reads() {
     let Ok(bytes) = std::fs::read(path.with_extension("das.met")) else {
         return;
     };
-    let meta = Meta::parse(&bytes).expect("metadata");
+    let meta = savegame::meta(&bytes).expect("metadata");
     assert!(meta.level >= 1);
     assert!(!meta.character.is_empty());
 }
@@ -143,7 +156,7 @@ fn a_save_written_unchanged_reads_the_same() {
         return;
     };
     let original = std::fs::read(&path).expect("read");
-    let save = Save::parse(&original).expect("save");
+    let save = savegame::parse(&original).expect("save");
     let written = save.write_original(&original).expect("written");
     eprintln!(
         "unchanged: {} bytes against {}, created {}, removed {}, renumbered {}, unwritten {}, duplicates {}\n{}",
@@ -160,7 +173,7 @@ fn a_save_written_unchanged_reads_the_same() {
     std::fs::create_dir_all(&dir).expect("dir");
     let out = dir.join("unchanged.das");
     std::fs::write(&out, &written.bytes).expect("write");
-    let again = Save::open(&out).expect("the written save reads");
+    let again = savegame::open(&out).expect("the written save reads");
     assert_eq!(again.campaign.entry_area, save.campaign.entry_area);
     assert_eq!(again.hero.id, save.hero.id);
     assert_eq!(again.hero.position, save.hero.position);
@@ -187,7 +200,7 @@ fn a_changed_model_is_written() {
         return;
     };
     let original = std::fs::read(&path).expect("read");
-    let mut save = Save::parse(&original).expect("save");
+    let mut save = savegame::parse(&original).expect("save");
     save.hero.position[0] += 3.0;
     if let Some(p) = save.party.plots.first_mut() {
         p.words[0] ^= 1;
@@ -199,7 +212,7 @@ fn a_changed_model_is_written() {
     item.stack = 1;
     save.hero.backpack.push(item);
     let written = save.write_original(&original).expect("written");
-    let again = Save::parse(&written.bytes).expect("reads");
+    let again = savegame::parse(&written.bytes).expect("reads");
     assert!((again.hero.position[0] - (save.hero.position[0])).abs() < 1e-4);
     assert_eq!(again.party.plots[0].words[0], save.party.plots[0].words[0]);
     eprintln!("changed: {}\n{}", written.report, written.duplicate_ids.len());
@@ -213,7 +226,7 @@ fn the_approval_list_is_written_as_given() {
         return;
     };
     let original = std::fs::read(&path).expect("read");
-    let mut save = Save::parse(&original).expect("save");
+    let mut save = savegame::parse(&original).expect("save");
     eprintln!(
         "approvals read: {:?} {:?}",
         save.party.approval, save.party.approval_desc
@@ -222,7 +235,7 @@ fn the_approval_list_is_written_as_given() {
     save.party.approval = vec![(0x1234, 42), (0x5678, -17)];
     save.party.approval_desc = vec![(0x5678, 99)];
     let written = save.write_original(&original).expect("written");
-    let again = Save::parse(&written.bytes).expect("reads");
+    let again = savegame::parse(&written.bytes).expect("reads");
     assert_eq!(again.party.approval, vec![(0x1234, 42), (0x5678, -17)]);
     assert_eq!(again.party.approval_desc, vec![(0x5678, 99)]);
     let _ = first;
@@ -313,9 +326,9 @@ fn the_unchanged_write_differs_in_these_fields() {
         return;
     };
     let original = std::fs::read(&path).expect("read");
-    let save = Save::parse(&original).expect("save");
+    let save = savegame::parse(&original).expect("save");
     let written = save.write_original(&original).expect("written");
-    let again = Save::parse(&written.bytes).expect("reads");
+    let again = savegame::parse(&written.bytes).expect("reads");
     let mut out = std::collections::BTreeMap::new();
     model_diff(&whole(&save), &whole(&again), "", &mut out);
     eprintln!("{} differing fields", out.len());
@@ -331,8 +344,8 @@ fn another_save_differs_in_these_fields() {
     let (Some(path), Ok(other)) = (the_save(), std::env::var("PARAGON_TEST_OTHER")) else {
         return;
     };
-    let a = Save::open(&path).expect("save");
-    let b = Save::open(std::path::Path::new(&other)).expect("other");
+    let a = savegame::open(&path).expect("save");
+    let b = savegame::open(std::path::Path::new(&other)).expect("other");
     let mut out = std::collections::BTreeMap::new();
     model_diff(&whole(&a), &whole(&b), "", &mut out);
     eprintln!("{} differing fields", out.len());
@@ -351,18 +364,18 @@ fn a_saves_metadata_is_written_over_its_file() {
     let Ok(bytes) = std::fs::read(path.with_extension("das.met")) else {
         return;
     };
-    let meta = Meta::parse(&bytes).expect("metadata");
+    let meta = savegame::meta(&bytes).expect("metadata");
     assert_eq!(
         meta.write(Some(&bytes)).expect("written"),
         bytes,
         "unchanged is byte for byte"
     );
-    let mut changed = Meta::parse(&bytes).unwrap();
+    let mut changed = savegame::meta(&bytes).unwrap();
     changed.seconds_played += 3600;
     changed.level += 2;
     changed.name = "A longer name than the file had".into();
     let out = changed.write(Some(&bytes)).expect("written");
-    let again = Meta::parse(&out).expect("reads");
+    let again = savegame::meta(&out).expect("reads");
     assert_eq!(
         (again.seconds_played, again.level, again.name.as_str()),
         (changed.seconds_played, changed.level, changed.name.as_str())
@@ -394,7 +407,7 @@ fn the_event_queue_written_is_the_models() {
         return;
     };
     let original = std::fs::read(&path).expect("read");
-    let mut save = Save::parse(&original).expect("save");
+    let mut save = savegame::parse(&original).expect("save");
     eprintln!("events in the file: {}", save.events.len());
     save.events.clear();
     save.events.push(daolib_sys::save::SavedEvent {
@@ -422,7 +435,7 @@ fn the_event_queue_written_is_the_models() {
         }),
     });
     let written = save.write_original(&original).expect("written");
-    let again = Save::parse(&written.bytes).expect("reads");
+    let again = savegame::parse(&written.bytes).expect("reads");
     assert_eq!(again.events.len(), 2, "{}", written.report);
     assert_eq!(
         (again.events[0].id, again.events[0].day, again.events[0].time),
@@ -440,7 +453,7 @@ fn a_made_creatures_stats_are_written_in_full() {
         return;
     };
     let original = std::fs::read(&path).expect("read");
-    let mut save = Save::parse(&original).expect("save");
+    let mut save = savegame::parse(&original).expect("save");
     let tag = save.campaign.entry_area.clone();
     let mut area = save.area(&tag).expect("area");
     let Some(mut made) = area
@@ -458,10 +471,10 @@ fn a_made_creatures_stats_are_written_in_full() {
     made.stats[health].current = Some(7.0);
     let property = made.stats[health].property;
     area.creatures.push(made);
-    save.areas.push(area);
+    put_area(&mut save, area);
     let written = save.write_original(&original).expect("written");
     eprintln!("{}", written.report);
-    let again = Save::parse(&written.bytes).expect("reads");
+    let again = savegame::parse(&written.bytes).expect("reads");
     let area = again.area(&tag).expect("area");
     let c = area
         .creatures
@@ -482,7 +495,7 @@ fn a_changed_store_is_written() {
         return;
     };
     let original = std::fs::read(&path).expect("read");
-    let mut save = Save::parse(&original).expect("save");
+    let mut save = savegame::parse(&original).expect("save");
     let Some(mut area) = save
         .area_tags
         .clone()
@@ -520,9 +533,9 @@ fn a_changed_store_is_written() {
     s.markdown = Some(50);
     s.will_not_buy = vec![3, 4];
     let left = s.items.len();
-    save.areas.push(area);
+    put_area(&mut save, area);
     let written = save.write_original(&original).expect("written");
-    let again = Save::parse(&written.bytes).expect("reads");
+    let again = savegame::parse(&written.bytes).expect("reads");
     let area = again.area(&tag).expect("area");
     assert_eq!(area.stores.len(), stores);
     let s = area
@@ -545,7 +558,7 @@ fn a_pins_activated_flag_round_trips() {
         return;
     };
     let original = std::fs::read(&path).expect("read");
-    let mut save = Save::parse(&original).expect("save");
+    let mut save = savegame::parse(&original).expect("save");
     let before = save
         .campaign
         .world_map_activated
@@ -555,7 +568,7 @@ fn a_pins_activated_flag_round_trips() {
         return;
     };
     // Unchanged it reads back the same.
-    let same = Save::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
+    let same = savegame::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
     assert_eq!(same.campaign.world_map_activated.as_ref(), Some(&before));
     let mut flipped = before.clone();
     match flipped.iter().position(|(m, t)| *m == map && *t == tag) {
@@ -563,7 +576,7 @@ fn a_pins_activated_flag_round_trips() {
         None => flipped.push((map, tag)),
     }
     save.campaign.world_map_activated = Some(flipped.clone());
-    let again = Save::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
+    let again = savegame::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
     let mut got = again.campaign.world_map_activated.expect("list");
     let mut want = flipped;
     got.sort();
@@ -579,12 +592,12 @@ fn a_maps_route_round_trips() {
         return;
     };
     let original = std::fs::read(&path).expect("read");
-    let mut save = Save::parse(&original).expect("save");
+    let mut save = savegame::parse(&original).expect("save");
     let before = save.campaign.world_map_maps.clone();
     let Some(first) = before.first() else {
         return;
     };
-    let same = Save::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
+    let same = savegame::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
     assert_eq!(same.campaign.world_map_maps, before);
     let changed = daolib_sys::save::SavedWorldMapMap {
         tag: first.tag.clone(),
@@ -593,7 +606,7 @@ fn a_maps_route_round_trips() {
         after: vec![(5.0, 6.0)],
     };
     save.campaign.world_map_maps[0] = changed.clone();
-    let again = Save::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
+    let again = savegame::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
     assert_eq!(again.campaign.world_map_maps[0], changed);
     assert_eq!(again.campaign.world_map_maps[1..], before[1..]);
 }
@@ -606,15 +619,15 @@ fn the_world_maps_secondary_map_round_trips() {
         return;
     };
     let original = std::fs::read(&path).expect("read");
-    let mut save = Save::parse(&original).expect("save");
+    let mut save = savegame::parse(&original).expect("save");
     eprintln!(
         "world map: primary {:?}, secondary {:?}",
         save.campaign.world_map, save.campaign.world_map_secondary
     );
-    let same = Save::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
+    let same = savegame::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
     assert_eq!(same.campaign.world_map_secondary, save.campaign.world_map_secondary);
     save.campaign.world_map_secondary = "wm_test".into();
-    let again = Save::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
+    let again = savegame::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
     assert_eq!(again.campaign.world_map_secondary, "wm_test");
     // Paragon's JSON keeps it, and an older JSON without it reads as none.
     let json = serde_json::to_value(&save.campaign).unwrap();
@@ -661,7 +674,7 @@ fn blank_metadata_takes_every_field_it_is_given() {
         module_overrides: "SP;".into(),
     };
     let out = meta.write(None).expect("written");
-    let again = Meta::parse(&out).expect("reads");
+    let again = savegame::meta(&out).expect("reads");
     assert_eq!(again, meta);
 }
 
@@ -689,7 +702,7 @@ fn every_save_in_a_folder_is_written_back_byte_for_byte() {
     let mut bad = Vec::new();
     for path in &saves {
         let original = std::fs::read(path).expect("read");
-        let written = Save::parse(&original).and_then(|s| s.write_original(&original));
+        let written = savegame::parse(&original).and_then(|s| s.write_original(&original).map_err(|e| e.to_string()));
         match written {
             Ok(w) if w.bytes == original => {}
             Ok(w) => bad.push(format!(
@@ -710,7 +723,7 @@ fn every_save_in_a_folder_is_written_back_byte_for_byte() {
         }
         let met = path.with_extension("das.met");
         if let Ok(meta) = std::fs::read(&met) {
-            let model = Meta::parse(&meta).expect("meta");
+            let model = savegame::meta(&meta).expect("meta");
             let back = model.write(Some(&meta));
             match back {
                 Ok(b) if b == meta => {}
@@ -731,9 +744,9 @@ fn the_journals_conversations_round_trip() {
         return;
     };
     let original = std::fs::read(&path).expect("read");
-    let mut save = Save::parse(&original).expect("save");
+    let mut save = savegame::parse(&original).expect("save");
     let before = save.campaign.journal_conversations.clone();
-    let same = Save::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
+    let same = savegame::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
     assert_eq!(same.campaign.journal_conversations, before);
     if before.is_empty() {
         save.campaign.journal_conversations.push(Vec::new());
@@ -741,7 +754,7 @@ fn the_journals_conversations_round_trip() {
     save.campaign.journal_conversations[0].push([100_912, 12_194, 0]);
     save.campaign.journal_conversations[0].push([0, 12_233, 1]);
     let changed = save.campaign.journal_conversations.clone();
-    let again = Save::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
+    let again = savegame::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
     assert_eq!(again.campaign.journal_conversations, changed);
     // An older JSON without the field reads as none.
     let mut json = serde_json::to_value(&save.campaign).unwrap();
@@ -758,14 +771,14 @@ fn the_heros_module_history_round_trips() {
         return;
     };
     let original = std::fs::read(&path).expect("read");
-    let mut save = Save::parse(&original).expect("save");
+    let mut save = savegame::parse(&original).expect("save");
     let (names, overrides) = (save.hero.module_names.clone(), save.hero.module_overrides.clone());
     eprintln!("module lists: {names:?} {overrides:?}");
-    let same = Save::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
+    let same = savegame::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
     assert_eq!(same.hero.module_names, names);
     assert_eq!(same.hero.module_overrides, overrides);
     save.hero.module_names = format!("{names}an_addin;");
-    let again = Save::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
+    let again = savegame::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
     assert_eq!(again.hero.module_names, format!("{names}an_addin;"));
     assert_eq!(again.hero.module_overrides, overrides);
 }
@@ -812,7 +825,7 @@ fn a_triggers_outline_and_class_round_trip_through_a_das() {
     let written = save
         .write_original(&daolib_sys::save::blank().expect("blank"))
         .expect("written");
-    let again = Save::parse(&written.bytes).expect("reads");
+    let again = savegame::parse(&written.bytes).expect("reads");
     let back = &again.area("tst100ar").expect("area").triggers[0];
     assert_eq!(back.geometry, trigger.geometry);
     assert_eq!((back.trigger_type, back.music), (Some(5), Some(music)));
@@ -897,7 +910,7 @@ fn load_from_savegame_0x0069dbb0_keeps_the_maps_zoom_and_legend() {
         let written = save
             .write_original(&daolib_sys::save::blank().expect("blank"))
             .expect("written");
-        Save::parse(&written.bytes).expect("reads")
+        savegame::parse(&written.bytes).expect("reads")
     };
     let back = write(0.5, true);
     assert_eq!((back.map_zoom, back.map_legend), (0.5, true));
@@ -926,7 +939,7 @@ fn party_list_0x00642f60_an_empty_party_list_reads_as_present() {
     save.hero.tag = "player".into();
     assert!(save.has_party, "a save of Paragon's own has its party");
     let written = save.write_original(&blank).expect("written");
-    let back = Save::parse(&written.bytes).expect("reads");
+    let back = savegame::parse(&written.bytes).expect("reads");
     assert!(back.has_party && back.party.pool.is_empty());
 }
 
@@ -936,7 +949,7 @@ fn party_list_0x00642f60_an_empty_party_list_reads_as_present() {
 #[test]
 fn refresh_heroes_0x006cfb60_reads_a_metas_module_list_and_overrides() {
     let bytes = Meta::default().write(None).expect("written");
-    let meta = Meta::parse(&bytes).expect("reads");
+    let meta = savegame::meta(&bytes).expect("reads");
     assert_eq!(meta.modules, "single player;");
     assert_eq!(meta.module_overrides, "SP;");
 }
@@ -959,7 +972,7 @@ fn write_metadata_0x00648110_writes_long_module_lists_and_names_whole() {
         ..Default::default()
     };
     let out = meta.write(None).expect("written");
-    let again = Meta::parse(&out).expect("reads");
+    let again = savegame::meta(&out).expect("reads");
     assert_eq!(again.modules, meta.modules);
     assert_eq!(again.module_overrides, meta.module_overrides);
     assert_eq!(again.area, meta.area);
@@ -975,7 +988,7 @@ fn read_meta_area_name_0x006cc130_reads_the_area_string() {
         ..Default::default()
     };
     let bytes = meta.write(None).expect("written");
-    assert_eq!(Meta::parse(&bytes).expect("reads").area, "Lothering");
+    assert_eq!(savegame::meta(&bytes).expect("reads").area, "Lothering");
 }
 
 /// `SaveLoadProxy::ReadMetaAreaName` (0x006CC130): with no area string the default L"" (0x006CC153) is given: core's blank
@@ -983,7 +996,7 @@ fn read_meta_area_name_0x006cc130_reads_the_area_string() {
 #[test]
 fn read_meta_area_name_0x006cc130_gives_empty_without_an_area() {
     let bytes = Meta::default().write(None).expect("written");
-    assert_eq!(Meta::parse(&bytes).expect("reads").area, "");
+    assert_eq!(savegame::meta(&bytes).expect("reads").area, "");
 }
 
 /// `SaveLoadProxy::ReadMetaSaveName` (0x006CC1D0): the save's name is the metadata's string 0x41A8 (16808), read as
@@ -997,7 +1010,7 @@ fn read_meta_save_name_0x006cc1d0_reads_the_save_name_string() {
         ..Default::default()
     };
     let bytes = meta.write(None).expect("written");
-    let back = Meta::parse(&bytes).expect("reads");
+    let back = savegame::meta(&bytes).expect("reads");
     assert_eq!(back.name, "Before the tower");
 }
 
@@ -1011,7 +1024,7 @@ fn read_meta_save_name_0x006cc1d0_gives_empty_without_a_name() {
         ..Default::default()
     };
     let bytes = meta.write(None).expect("written");
-    assert_eq!(Meta::parse(&bytes).expect("reads").name, "");
+    assert_eq!(savegame::meta(&bytes).expect("reads").name, "");
 }
 
 /// The metadata's journal story field, SavegameJournalStoryText (`ReadMetaStoryText` 0x006CC270 reads it, PUSH 0x407F at
@@ -1051,7 +1064,7 @@ fn read_meta_story_text_0x006cc270_reads_the_story_string() {
         ..Default::default()
     };
     let bytes = with_root_string(meta.write(None).expect("written"), STORY_TEXT, "The Blight has come.");
-    let back = Meta::parse(&bytes).expect("reads");
+    let back = savegame::meta(&bytes).expect("reads");
     assert_eq!(back.story, "The Blight has come.");
     assert_eq!(
         (back.name.as_str(), back.area.as_str()),
@@ -1069,7 +1082,7 @@ fn read_meta_story_text_0x006cc270_gives_empty_without_a_story() {
         ..Default::default()
     };
     let bytes = meta.write(None).expect("written");
-    assert_eq!(Meta::parse(&bytes).expect("reads").story, "");
+    assert_eq!(savegame::meta(&bytes).expect("reads").story, "");
 }
 
 /// `SaveLoadProxy::ReadMetaClass` (0x006CC300): the class ID is the metadata's dword 0x41A3 (16803), read as written,
@@ -1083,9 +1096,9 @@ fn read_meta_class_0x006cc300_reads_the_class_dword_else_0() {
         ..Default::default()
     };
     let bytes = meta.write(None).expect("written");
-    assert_eq!(Meta::parse(&bytes).expect("reads").class, 2);
+    assert_eq!(savegame::meta(&bytes).expect("reads").class, 2);
     let blank = Meta::default().write(None).expect("written");
-    assert_eq!(Meta::parse(&blank).expect("reads").class, 0);
+    assert_eq!(savegame::meta(&blank).expect("reads").class, 0);
 }
 
 /// `SaveGame::WriteMetadata` (0x00648110, 0x41A9 and 0x41AA): the module lists given are written together, an empty override
@@ -1098,11 +1111,11 @@ fn write_metadata_0x00648110_writes_the_module_lists_given() {
         ..Default::default()
     };
     let out = meta.write(None).expect("written");
-    let again = Meta::parse(&out).expect("reads");
+    let again = savegame::meta(&out).expect("reads");
     assert_eq!(again.modules, "single player;dao_prc_ep_1;");
     assert_eq!(again.module_overrides, "");
     let none = Meta::default().write(Some(&out)).expect("written");
-    let kept = Meta::parse(&none).expect("reads");
+    let kept = savegame::meta(&none).expect("reads");
     assert_eq!(
         kept.modules, "single player;dao_prc_ep_1;",
         "no list given: the file's stays"
@@ -1128,7 +1141,7 @@ fn world_map_write_to_save_0x00700fe0_writes_the_last_pin_clicked() {
     save.hero.tag = "player".into();
     save.campaign.world_map_last_pin = 7;
     let written = save.write_original(&blank).expect("written");
-    let back = Save::parse(&written.bytes).expect("reads");
+    let back = savegame::parse(&written.bytes).expect("reads");
     assert_eq!(back.campaign.world_map_last_pin, 7);
 }
 
@@ -1156,13 +1169,13 @@ fn plot_manager_write_to_save_0x0075ce00_writes_the_models_list_in_its_order() {
     };
     save.party.plots = vec![plot("B-PLOT", 2), plot("A-PLOT", 0), plot("C-PLOT", 4)];
     let first = save.write_original(&blank).expect("written");
-    let back = Save::parse(&first.bytes).expect("reads");
+    let back = savegame::parse(&first.bytes).expect("reads");
     assert_eq!(back.party.plots, save.party.plots);
     // Written over that file, a shorter and reordered list is the list: the plot left out is gone.
-    let mut again = Save::parse(&first.bytes).expect("reads");
+    let mut again = savegame::parse(&first.bytes).expect("reads");
     again.party.plots = vec![plot("C-PLOT", 4), plot("A-PLOT", 1)];
     let second = again.write_original(&first.bytes).expect("written");
-    let back = Save::parse(&second.bytes).expect("reads");
+    let back = savegame::parse(&second.bytes).expect("reads");
     assert_eq!(back.party.plots, again.party.plots);
 }
 
@@ -1185,7 +1198,7 @@ fn appearance_save_to_struct_0x00748e90_writes_the_seven_heraldry_slots() {
     save.hero.tag = "player".into();
     save.hero.appearance.heraldry = vec![1, 0, 2, 0, 0, 0, 3];
     let written = save.write_original(&blank).expect("written");
-    let back = Save::parse(&written.bytes).expect("reads");
+    let back = savegame::parse(&written.bytes).expect("reads");
     assert_eq!(back.hero.appearance.heraldry, vec![1, 0, 2, 0, 0, 0, 3]);
 }
 

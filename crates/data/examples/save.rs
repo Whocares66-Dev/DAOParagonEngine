@@ -1,13 +1,13 @@
 //! A saved game of the original, summarised: `cargo run --example save -- Hero/Slot_1` (`-- Hero/Slot_1 effects`:
 //! the party's stats, effects and queued events whole).
 
-use daolib_sys::save::{Save, find_save};
+use daolib_sys::save::find_save;
 
 fn main() {
     let name = std::env::args().nth(1).expect("a save: <character>/<slot>");
     let path = find_save(&name).expect("no such save in the profile");
     let started = std::time::Instant::now();
-    let save = Save::open(&path).expect("save");
+    let save = paragon_data::savegame::open(&path).expect("save");
     println!(
         "read in {:?}, build {}, {} s played",
         started.elapsed(),
