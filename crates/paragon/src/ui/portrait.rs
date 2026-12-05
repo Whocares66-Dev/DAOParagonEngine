@@ -38,7 +38,7 @@
 
 use crate::boundary::relay;
 use crate::render::material::{character::DaoCharacter, character::DaoCharacterParams};
-use crate::scripting::ScriptObject;
+use crate::scripting::{ScriptObject, rules};
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{Install, figures::Paperdoll};
 use bevy::camera::RenderTarget;
@@ -193,10 +193,10 @@ impl Plugin for PortraitPlugin {
                     read_rig,
                     relay(portraits_to_render),
                     ask,
-                    make,
-                    char_gen_save_info,
+                    subject.pipe(make),
+                    save_info_steps.pipe(char_gen_save_info),
                     update_character_portrait,
-                    write_hero_stats_xml,
+                    hero_stats_xml.pipe(hero_stats_taken),
                 )
                     .chain()
                     .in_set(crate::frame::InterfaceUpdateSet),
@@ -225,32 +225,19 @@ impl Plugin for PortraitPlugin {
 ///
 /// Not done: the character file itself. `GUIPaperdoll::WriteCharFile` (0x007BE490) makes a GFF4 `CHAR` file with the
 /// head's recipe, and Paragon has no GFF4 writer nor the recipe whole (core's `CharData::for_writing`), so the step
-/// only says where the file would go.
+/// only says where the file would go. The steps are [`save_info_steps`]'s, made over the rules.
 fn char_gen_save_info(
+    In(made): In<Option<(SaveInfoSteps, Option<String>)>>,
     mut chargen: ResMut<crate::ui::gui::chargen_messages::CharGenState>,
-    world: Res<crate::scripting::ScriptWorld>,
     mut folder: ResMut<crate::save::savewrite::HeroFolder>,
     mut saving: Option<ResMut<crate::save::saving::Saving>>,
 ) {
     use paragon_core::game_modes::chargen::gui_char_gen::SaveInfoStep;
-    if !std::mem::take(&mut chargen.save_info_due) {
+    let Some((steps, named)) = made else {
         return;
-    }
-    let players = daolib_sys::save::own_characters_dir();
-    let w = &world.0;
-    let hero_name = w.get(w.hero()).and_then(|h| h.name.text.clone()).unwrap_or_default();
-    let steps = paragon_core::game_modes::chargen::gui_char_gen::handle_message_char_gen_save_info_message(
-        w,
-        w.game_mode_controller.mode() == paragon_core::gui::GameMode::CharGen,
-        &mut folder.0,
-        &players,
-        || crate::save::savewrite::make_new_hero_folder_name(&players, &hero_name),
-        |path| {
-            std::fs::create_dir_all(path)
-                .map_err(|e| warn!("character file: {}: {e}", path.display()))
-                .is_ok()
-        },
-    );
+    };
+    chargen.save_info_due = false;
+    folder.0 = named;
     for step in steps {
         match step {
             SaveInfoStep::ShowScene(_) => {
@@ -272,6 +259,38 @@ fn char_gen_save_info(
     }
 }
 
+/// The steps of creation's save, in order (core's `handle_message_char_gen_save_info_message`).
+type SaveInfoSteps = Vec<paragon_core::game_modes::chargen::gui_char_gen::SaveInfoStep>;
+
+/// [`char_gen_save_info`]'s steps, made over the rules where the review page's Save has come: the hero's folder as the
+/// steps name it (made in the characters folder where it is new) answered with them, for the caller to keep.
+fn save_info_steps(
+    chargen: Res<crate::ui::gui::chargen_messages::CharGenState>,
+    world: &World,
+    folder: Res<crate::save::savewrite::HeroFolder>,
+) -> Option<(SaveInfoSteps, Option<String>)> {
+    if !chargen.save_info_due {
+        return None;
+    }
+    let players = daolib_sys::save::own_characters_dir();
+    let w = rules::rules(world);
+    let hero_name = w.get(w.hero()).and_then(|h| h.name.text.clone()).unwrap_or_default();
+    let mut named = folder.0.clone();
+    let steps = paragon_core::game_modes::chargen::gui_char_gen::handle_message_char_gen_save_info_message(
+        w,
+        w.game_mode_controller.mode() == paragon_core::gui::GameMode::CharGen,
+        &mut named,
+        &players,
+        || crate::save::savewrite::make_new_hero_folder_name(&players, &hero_name),
+        |path| {
+            std::fs::create_dir_all(path)
+                .map_err(|e| warn!("character file: {}: {e}", path.display()))
+                .is_ok()
+        },
+    );
+    Some((steps, named))
+}
+
 /// `GUIPaperdoll::UpdateCharacterPortrait` (0x007B2AF0, [`paragon_core::gui::paperdoll::update_character_portrait`]) where
 /// creation's end has asked for it (`CharGenState::character_portrait_due`, 0x007FCD02): the hero's folder named where
 /// the game has none yet ([`crate::save::savewrite::HeroFolder`], the name the save writer would give it) and made in
@@ -284,7 +303,7 @@ fn char_gen_save_info(
 fn update_character_portrait(
     mut commands: Commands,
     mut chargen: ResMut<crate::ui::gui::chargen_messages::CharGenState>,
-    world: Res<crate::scripting::ScriptWorld>,
+    rules: rules::Rules,
     mut folder: ResMut<crate::save::savewrite::HeroFolder>,
     names: Res<PortraitNames>,
     registered: Res<Registered>,
@@ -304,8 +323,10 @@ fn update_character_portrait(
             .get(&name.to_ascii_lowercase())
             .map(Picture::png)
     });
-    let w = &world.0;
-    let hero_name = w.get(w.hero()).and_then(|h| h.name.text.clone()).unwrap_or_default();
+    let hero_name = rules
+        .get(rules.hero())
+        .and_then(|h| h.name.text.clone())
+        .unwrap_or_default();
     let written = paragon_core::gui::paperdoll::update_character_portrait(
         &mut folder.0,
         &players,
@@ -336,28 +357,36 @@ fn update_character_portrait(
 /// for it (`CharGenState::hero_stats_due`, 0x007FCD0D, right after the pictures at 0x007FCD02): the hero's stats saved as
 /// `<folder>.xml` in the hero's folder of Paragon's own characters folder. It runs after [`update_character_portrait`],
 /// which names and makes that folder, so the stats are read when the pictures are written. The file is opened as the
-/// exe opens it, with no folder made for it (`fopen_s` at 0x004B53E0): where that fails nothing is written.
-fn write_hero_stats_xml(
-    mut chargen: ResMut<crate::ui::gui::chargen_messages::CharGenState>,
-    world: Res<crate::scripting::ScriptWorld>,
+/// exe opens it, with no folder made for it (`fopen_s` at 0x004B53E0): where that fails nothing is written. Whether it was
+/// asked for is answered for [`hero_stats_taken`], which takes the ask.
+fn hero_stats_xml(
+    chargen: Res<crate::ui::gui::chargen_messages::CharGenState>,
+    world: &World,
     install: Option<Res<Install>>,
     talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
     folder: Res<crate::save::savewrite::HeroFolder>,
-) {
+) -> bool {
     if !chargen.hero_stats_due {
-        return;
+        return false;
     }
-    chargen.hero_stats_due = false;
     // The tables name the stats' elements: a run without the install has no creation screen to end.
-    let Some(install) = install else { return };
+    let Some(install) = install else { return true };
     let players = daolib_sys::save::own_characters_dir();
     let data = crate::scripting::install_data::InstallData::new(&install.0, talks.as_deref());
     let folder = folder.0.as_deref().unwrap_or_default();
-    let stats = paragon_core::gui::hero_stats::write_hero_stats_xml(&world.0, Some(&data), &players, folder);
-    let Some(stats) = stats else { return };
+    let stats = paragon_core::gui::hero_stats::write_hero_stats_xml(rules::rules(world), Some(&data), &players, folder);
+    let Some(stats) = stats else { return true };
     match std::fs::write(&stats.path, stats.file_bytes()) {
         Ok(()) => info!("hero stats: {}", stats.path.display()),
         Err(e) => warn!("hero stats: {}: {e}", stats.path.display()),
+    }
+    true
+}
+
+/// The hero stats' ask taken where [`hero_stats_xml`] answered it.
+fn hero_stats_taken(In(taken): In<bool>, mut chargen: ResMut<crate::ui::gui::chargen_messages::CharGenState>) {
+    if taken {
+        chargen.hero_stats_due = false;
     }
 }
 
@@ -438,7 +467,7 @@ pub(crate) fn paper_default(install: &daolib_sys::Index) -> Pose {
 fn ask(
     tree: Res<crate::ui::gui::SharedTree>,
     install: Res<Install>,
-    world: Res<crate::scripting::ScriptWorld>,
+    rules: rules::Rules,
     mut renders: MessageReader<PortraitRender>,
     mut studio: ResMut<Studio>,
     mut names: ResMut<PortraitNames>,
@@ -532,7 +561,7 @@ fn ask(
         let appearance = paper
             .iter()
             .find(|_| id == PAPERDOLL)
-            .map_or_else(|| world.0.get(id).map_or(0, |o| o.appearance), |(_, p)| p.appearance);
+            .map_or_else(|| rules.get(id).map_or(0, |o| o.appearance), |(_, p)| p.appearance);
         // A static portrait needs no render.
         if let Some(name) = override_of(&install.0, appearance) {
             names.0.insert(id, name.to_ascii_lowercase());
@@ -572,13 +601,56 @@ struct Figures<'w, 's> {
     tree: Res<'w, crate::ui::gui::SharedTree>,
 }
 
-/// The studio: one portrait at a time, a camera until the figure is drawn, then the readback.
+/// What [`make`] reads of the rules for the portrait it begins: the subject, what it is called by, its appearance and its
+/// gender, its appearance's original type where one is kept, and its looks.
+struct Subject {
+    member: u32,
+    who: (String, i32, i32),
+    original: Option<i32>,
+    looks: (String, Option<daolib_sys::Look>),
+}
+
+/// The rules [`make`] reads for the next portrait in the queue, where the studio comes to begin one this frame: none under
+/// way, or the one under way finished (its picture read back).
+fn subject(
+    world: &World,
+    install: Res<Install>,
+    studio: Res<Studio>,
+    paper: Query<(Entity, &Paperdoll)>,
+) -> Option<Subject> {
+    let begins = studio.current.is_none() || !studio.done.lock().unwrap().is_empty();
+    let member = studio.queue.first().copied().filter(|_| begins)?;
+    let world = rules::rules(world);
+    let who = if member == PAPERDOLL {
+        let p = paper.iter().next().map(|(_, p)| (p.appearance, p.gender));
+        ("paperdoll".into(), p.map_or(0, |p| p.0), p.map_or(0, |p| p.1))
+    } else {
+        let o = world.get(member);
+        (
+            o.map_or_else(String::new, |o| o.tag.clone()),
+            o.map_or(0, |o| o.appearance),
+            o.map_or(
+                paragon_core::world::creature::appearance::GENDER_CONSTRUCTED,
+                paragon_core::world::creature::appearance::gender,
+            ),
+        )
+    };
+    Some(Subject {
+        member,
+        who,
+        original: world.creature(member).and_then(|c| c.original_appearance),
+        looks: sitter_look(&install.0, world, member, paper.iter().next().map(|(_, p)| p)),
+    })
+}
+
+/// The studio: one portrait at a time, a camera until the figure is drawn, then the readback. The rules of the portrait it
+/// begins are [`subject`]'s.
 fn make(
+    In(subject): In<Option<Subject>>,
     mut commands: Commands,
     mut studio: ResMut<Studio>,
     mut images: ResMut<Assets<Image>>,
     install: Res<Install>,
-    world: Res<crate::scripting::ScriptWorld>,
     registered: Res<Registered>,
     mut names: ResMut<PortraitNames>,
     objects: crate::scripting::Objects,
@@ -587,29 +659,12 @@ fn make(
     mut rigs: Query<&mut Transform, With<Rig>>,
     compiling: Res<Compiling>,
 ) {
-    // Whether a subject has a figure in the scene (one not drawn yet, or not in the area, has no portrait yet), and what
-    // it is called by, its appearance and its gender.
+    // Whether a subject has a figure in the scene (one not drawn yet, or not in the area, has no portrait yet).
     let in_scene = |member: u32| -> bool {
         if member == PAPERDOLL {
             paper.iter().next().is_some()
         } else {
             objects.entity(member).is_some()
-        }
-    };
-    let who = |member: u32| -> (String, i32, i32) {
-        if member == PAPERDOLL {
-            let p = paper.iter().next().map(|(_, p)| (p.appearance, p.gender));
-            ("paperdoll".into(), p.map_or(0, |p| p.0), p.map_or(0, |p| p.1))
-        } else {
-            let o = world.0.get(member);
-            (
-                o.map_or_else(String::new, |o| o.tag.clone()),
-                o.map_or(0, |o| o.appearance),
-                o.map_or(
-                    paragon_core::world::creature::appearance::GENDER_CONSTRUCTED,
-                    paragon_core::world::creature::appearance::gender,
-                ),
-            )
         }
     };
     let Figures {
@@ -755,13 +810,22 @@ fn make(
     let Some(member) = studio.queue.first().copied() else {
         return;
     };
+    // Read for this member by [`subject`], which saw the same queue and the same picture finished.
+    let Some(Subject {
+        who: (tag, appearance, gender),
+        original,
+        looks: (file, mut look),
+        ..
+    }) = subject.filter(|s| s.member == member)
+    else {
+        return;
+    };
     studio.queue.remove(0);
     if !in_scene(member) {
         // Not in the scene (yet): asked again later.
         studio.asked.remove(&member);
         return;
     }
-    let (tag, appearance, gender) = who(member);
     // `PortraitRenderer::Setup` (0x007F3E20): the target's name, and the clone's appearance type and gender, by which its
     // clips are found.
     let setup = paragon_core::gui::portrait::setup(&mut studio.counter, &tag, appearance, gender);
@@ -769,11 +833,7 @@ fn make(
     let record = loaded.as_ref().and_then(|l| l.save.hero.portrait);
     // The appearance's original type (+0x5A), which PlaceCamera compares with the type: none kept is the type itself
     // (`SetAppearanceType` records one when it first changes the type).
-    let original = world
-        .0
-        .creature(member)
-        .and_then(|c| c.original_appearance)
-        .unwrap_or(appearance);
+    let original = original.unwrap_or(appearance);
     let mut pose = row_of(&install.0, &tag, appearance, original, record);
     if member == PAPERDOLL {
         pose.apply_moves(&paper_moves(&tree.0.lock().unwrap()));
@@ -781,7 +841,6 @@ fn make(
     // The appearance's type as a humanoid's or not (`ForScript_IsHumanoid` 0x006A25A0).
     let humanoid = paragon_data::install_data::is_combat_humanoid(&install.0, appearance);
     // The figure's looks, without the weapons and the helmet, and the clip it is held in (`refresh_clone`, 0x007F4440).
-    let (file, mut look) = sitter_look(&install.0, &world.0, member, paper.iter().next().map(|(_, p)| p));
     let worn = look.as_mut().map(|look| std::mem::take(&mut look.equipment));
     let clone = refresh_clone(
         worn.unwrap_or_default(),
