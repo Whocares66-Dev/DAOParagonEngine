@@ -394,3 +394,76 @@ fn a_search_settles_and_a_chosen_one_restarts_the_count() {
         assert_eq!(search_block(case.chosen, case.repath), case.block, "{}", case.name);
     }
 }
+
+/// While a creature walks to its path's last waypoint, the movement controller shall, on the update that finds it nearer
+/// than the walk's stop radius (0.05 m), put it on the waypoint and stop; at the radius or farther it steps on.
+/// [MoveUpdate 0x007A9130: 0x007A92E8, the radius 0x00AF88AC; AdvanceAlongPath 0x00A63F40: 0x00A64131]
+#[test]
+fn a_walker_within_its_stop_radius_of_the_last_waypoint_is_put_on_it_and_stops() {
+    /// A millisecond's update: a step far shorter than the radius.
+    const SHORT_MS: i32 = 1;
+    let end = Vec3::new(0.0, 1.0, 0.0);
+    let inside = Vec3::new(0.0, 1.0 - crate::ai::movement::STOP_RADIUS + 0.01, 0.0);
+    let mut c = on_path(&[Vec3::ZERO, end]);
+    c.set_off();
+    let (f, stepped) = step_frame(&mut c, frame(inside, Vec3::Y, SHORT_MS));
+    assert_eq!(
+        (f.position, stepped.expect("moving").stopped, look(&c).state),
+        (end, true, 3),
+        "inside the radius"
+    );
+    let outside = Vec3::new(0.0, 1.0 - crate::ai::movement::STOP_RADIUS - 0.01, 0.0);
+    let mut c = on_path(&[Vec3::ZERO, end]);
+    c.set_off();
+    let (f, stepped) = step_frame(&mut c, frame(outside, Vec3::Y, SHORT_MS));
+    assert!(
+        !stepped.expect("moving").stopped && f.position.y < end.y,
+        "outside the radius: {:?}",
+        f.position
+    );
+}
+
+/// When a walking creature's move turns backward or forward again, the movement tree's forward and backward walk weights
+/// shall cross at 4 a second (a quarter second from one to the other), not at once; a walk begun stands at its own.
+/// [UpdateMotionWeights 0x00A6B7A0: the flags at 0x00A6B933, the bit at 0x00A6B948, the blend 4.0 at 0x00ADEF1C;
+/// OnAnimEvent 0x00A6BFA0's event 25 compares the two]
+#[test]
+fn the_forward_and_backward_walk_weights_cross_over_a_quarter_second() {
+    use crate::ai::movement::{MoveFlags, MoveTweens, MoveWeights};
+    /// Half the crossing's quarter second.
+    const HALF_WAY: f32 = 0.125;
+    let mut w = MoveTweens::at_facing(MoveWeights::default(), false);
+    assert_eq!(w.walk_direction(), (1.0, 0.0), "a forward walk begun");
+    w.set_backward(true);
+    w.update(HALF_WAY);
+    let (forward, backward) = w.walk_direction();
+    assert!(
+        (forward - 0.5).abs() < 1e-6 && (backward - 0.5).abs() < 1e-6,
+        "{forward} {backward}"
+    );
+    w.set_backward(true);
+    w.update(HALF_WAY);
+    assert_eq!(w.walk_direction(), (0.0, 1.0));
+    assert_eq!(
+        MoveTweens::at_facing(MoveWeights::default(), true).walk_direction(),
+        (0.0, 1.0),
+        "a backward walk begun"
+    );
+    // The controller sets them by the flags its update keeps, and its event 25 reads the tweens.
+    let mut c = on_path(&[Vec3::ZERO, Vec3::Y]);
+    c.anim.update_flags(MoveFlags {
+        forward: true,
+        ..MoveFlags::NONE
+    });
+    c.anim.set_move_weights(true, 0.0, None, None);
+    c.anim.update_flags(MoveFlags {
+        backward: true,
+        ..MoveFlags::NONE
+    });
+    c.anim.set_move_weights(true, 0.0, None, None);
+    let at_once = c.anim.loop_weights();
+    assert_eq!((at_once.forward, at_once.backward), (1.0, 0.0), "the flip's frame");
+    c.anim.step_weights(HALF_WAY);
+    let crossing = c.anim.loop_weights();
+    assert!((crossing.forward - 0.5).abs() < 1e-6 && (crossing.backward - 0.5).abs() < 1e-6);
+}

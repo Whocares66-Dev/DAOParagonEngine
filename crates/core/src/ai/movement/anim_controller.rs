@@ -265,20 +265,19 @@ impl<N> MovementAnimController<N> {
 
     /// The movement tree's weights `OnAnimEvent` (0x00A6BFA0) compares for event 25 (`AnimBase::GetWeight` 0x00A5EFA0):
     /// none with the weights zeroed. `paramRun` is the tween's; `paramWalk` the rest of it (`UpdateMotionWeights` 0x00A6B7A0
-    /// sets it 1 - `paramRun` at the same rate). `paramWalkForward` and `paramWalkBackward` are 1 and 0 by the backward bit
-    /// of the flags of the last update (+0x40, which `UpdateMotionWeights` reads at 0x00A6B933 and `Update` then keeps at
-    /// +0x44): the quarter second they take to cross after the bit flips is not carried.
+    /// sets it 1 - `paramRun` at the same rate). `paramWalkForward` and `paramWalkBackward` are the tweens' too
+    /// ([`MoveTweens::set_backward`]): they cross over the quarter second after the move flags' backward bit flips.
     pub fn loop_weights(&self) -> LoopWeights {
         let Some(tweens) = self.weights else {
             return LoopWeights::default();
         };
         let run = tweens.weights().run;
-        let backward = self.kept_flags.backward;
+        let (forward, backward) = tweens.walk_direction();
         LoopWeights {
             run,
             walk: 1.0 - run,
-            forward: if backward { 0.0 } else { 1.0 },
-            backward: if backward { 1.0 } else { 0.0 },
+            forward,
+            backward,
         }
     }
 
@@ -297,16 +296,25 @@ impl<N> MovementAnimController<N> {
             }
             return;
         }
+        // The backward bit of the flags this update acts on (+0x40, kept by `Self::update_flags` before the loops are
+        // weighed).
+        let backward = self.kept_flags.backward;
         match self.weights.as_mut() {
-            Some(w) => w.set(run, straight, lean),
+            Some(w) => {
+                w.set(run, straight, lean);
+                w.set_backward(backward);
+            }
             None => {
                 let (left, right) = lean.unwrap_or((NO_LEAN, NO_LEAN));
-                self.weights = Some(MoveTweens::at(MoveWeights {
-                    run,
-                    straight: straight.unwrap_or(ALL_OF_RUNF),
-                    left,
-                    right,
-                }));
+                self.weights = Some(MoveTweens::at_facing(
+                    MoveWeights {
+                        run,
+                        straight: straight.unwrap_or(ALL_OF_RUNF),
+                        left,
+                        right,
+                    },
+                    backward,
+                ));
             }
         }
     }

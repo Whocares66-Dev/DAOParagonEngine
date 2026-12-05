@@ -28,6 +28,7 @@ use crate::ai::move_update;
 use crate::ai::move_update::{PathCall, mover_of, plain_goal};
 use crate::ai::movement;
 use crate::ai::pathfinding::request_path::Answer;
+use crate::ai::pathfinding::request_path::PathSearch;
 use crate::game::approach::{Band, fighting};
 use crate::game::combat::melee_ring::Stall;
 use crate::game::combat::modal;
@@ -174,7 +175,7 @@ impl Walk {
         let w = host.parts().1;
         w.running = runs(flag, fighting, points[0], goal, &points);
         w.path = points;
-        w.next = 1;
+        w.next = PathSearch::first_waypoint(w.search.as_ref());
         self.moving = true;
         self.goal = Some(goal);
         self.stall.restart();
@@ -384,7 +385,8 @@ pub(super) fn grow_path<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
         Answer::Path { points, done } => {
             let w = host.parts().1;
             if points.len() > 1 {
-                w.next = movement::grown_path_next(w.next, points.len());
+                let first = PathSearch::first_waypoint(w.search.as_ref());
+                w.next = movement::grown_path_next(w.next, points.len(), first);
                 w.path = points;
             }
             if !done {

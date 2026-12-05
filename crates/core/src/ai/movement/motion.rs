@@ -172,9 +172,10 @@ pub fn motion_class(forward: bool, backward: bool, blend: f32) -> MotionClass {
 const FULL_TURN: f32 = f64::from_bits(0x3FF9_21FA_2000_0000) as f32;
 /// The rate's caps, per millisecond: toward the turn (the double at 0x00B0FC00, `Update` 0x00A6E162) and on a reversal
 /// or a decay (the double at 0x00AF70B0, which `Update` 0x00A6E144 and `Decay` 0x00A6DE05 multiply the milliseconds by
-/// as doubles: 0.05 as a float is a hair above it).
-const RATE_CAP: f64 = 0.002;
-const RATE_CAP_REVERSE: f64 = 0.05;
+/// as doubles). Each double holds a float widened, not the decimal: 0x3F60624DE0000000 is 0.002f (0.0020000000949949026)
+/// and 0x3FA99999A0000000 is 0.05f (0.05000000074505806).
+const RATE_CAP: f64 = 0.002_f32 as f64;
+const RATE_CAP_REVERSE: f64 = 0.05_f32 as f64;
 /// The rate's growth a frame (0x00B03BE8).
 const GROWTH: f32 = 1.5;
 
@@ -783,8 +784,9 @@ mod tests {
         assert_eq!(still.rate, 0.0);
     }
 
-    /// 0x00A6DE05..0x00A6DE23: a grown step over the cap becomes the cap, the milliseconds times the double
-    /// RATE_CAP_REVERSE rounded to a float at the store: at 9 ms 0.45f, not the float product 9 x 0.05f an ulp above.
+    /// While a lean decays, a grown step over the cap shall become the cap: the milliseconds times the double at
+    /// 0x00AF70B0, which holds the float 0.05 widened, rounded to a float at the store. At 9 ms that is 0.45000002, an
+    /// ulp above the float 0.45 the decimal 0.05 would give. [Decay 0x00A6DDC0: 0x00A6DE05..0x00A6DE23]
     #[test]
     fn decay_step_over_the_cap_is_the_double_cap() {
         let mut capped = lean_of(-0.9, 0.8);
@@ -793,8 +795,8 @@ mod tests {
         assert_eq!(capped.rate, 1.0);
         let mut nine = lean_of(0.9, 1.0);
         nine.decay(9);
-        assert_eq!(nine.rate.to_bits(), 0.45f32.to_bits());
-        assert_ne!(nine.rate, 9.0f32 * 0.05f32);
+        assert_eq!(nine.rate, (9.0 * f64::from(0.05_f32)) as f32);
+        assert_eq!(nine.rate.to_bits(), 0.45f32.to_bits() + 1, "an ulp above 0.45");
     }
 
     /// 0x00A6DE58..0x00A6DE6B: a positive lean drops by the step and stops at 0.

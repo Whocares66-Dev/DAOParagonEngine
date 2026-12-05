@@ -34,6 +34,7 @@ use crate::ai::move_update::{PathCall, PathContext, mover_of, plain_goal, reques
 use crate::ai::movement;
 use crate::ai::movement::movement_controller::MovementController;
 use crate::ai::pathfinding::request_path::Answer;
+use crate::ai::pathfinding::request_path::PathSearch;
 use crate::game::Game;
 use crate::game::approach;
 use crate::game::approach::{decides_run_or_walk, fighting};
@@ -525,7 +526,8 @@ impl<N> MultiMoveWalker<'_, '_, N> {
                             self.walker.running =
                                 runs(flag, fighting(self.game.world, self.object), points[0], goal, &points);
                         }
-                        slot.next = movement::grown_path_next(slot.next, points.len());
+                        let first = PathSearch::first_waypoint(slot.search.as_ref());
+                        slot.next = movement::grown_path_next(slot.next, points.len(), first);
                         slot.path = points;
                     }
                 }
@@ -545,7 +547,7 @@ impl<N> MultiMoveWalker<'_, '_, N> {
                         self.walker.running =
                             runs(flag, fighting(self.game.world, self.object), points[0], goal, &points);
                     }
-                    slot.next = 1.min(points.len());
+                    slot.next = PathSearch::first_waypoint(slot.search.as_ref()).min(points.len());
                     slot.path = points;
                 }
             }

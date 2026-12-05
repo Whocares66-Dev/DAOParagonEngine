@@ -27,10 +27,12 @@
 
 use crate::ai::movement::FollowPathInput;
 use crate::ai::movement::Motion;
+use crate::ai::movement::STOP_RADIUS;
 use crate::ai::movement::follow_path;
 use crate::ai::movement::movement_controller::MovementController;
 use crate::ai::movement::step_length;
 use crate::ai::movement::step_position;
+use crate::ai::pathfinding::request_path::PathSearch;
 use crate::math::Vec2;
 use crate::math::Vec3;
 
@@ -150,13 +152,14 @@ impl<N> MovementController<N> {
             here: frame.position.xy(),
             path: &points,
             next: self.next,
-            // The path's stop radius (`MovementPath` +0x90): no writer of it is in the exe, and the object is made
-            // without a clear; core's `aim_along_path` says so.
-            stop_radius: 0.0,
+            stop_radius: STOP_RADIUS,
             step: length,
             slope,
             previous: self.move_dir,
-            fresh: self.followed != first || self.move_dir == Vec2::ZERO,
+            // A path that starts away from the mover (the path's byte +8, tested at 0x00A64048) is never new to the
+            // follower: its first point is walked to, the heading blended as on any other frame.
+            fresh: !self.search.as_ref().is_some_and(PathSearch::starts_away_from_mover)
+                && (self.followed != first || self.move_dir == Vec2::ZERO),
             target_direction,
         });
         match followed.step {

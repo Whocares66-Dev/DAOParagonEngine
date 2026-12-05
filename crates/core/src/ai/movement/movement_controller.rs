@@ -1416,12 +1416,15 @@ mod on_anim_event {
         let mut c = MovementController::default();
         c.set_state(Motion::Moving);
         c.anim.set_mode(Mode::Motion);
-        c.anim.weights = Some(MoveTweens::at(MoveWeights {
-            run,
-            straight: 1.0,
-            left: 0.0,
-            right: 0.0,
-        }));
+        c.anim.weights = Some(MoveTweens::at_facing(
+            MoveWeights {
+                run,
+                straight: 1.0,
+                left: 0.0,
+                right: 0.0,
+            },
+            backward,
+        ));
         c.anim.kept_flags = MoveFlags {
             backward,
             forward: !backward,

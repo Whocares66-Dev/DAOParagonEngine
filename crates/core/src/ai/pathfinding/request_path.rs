@@ -80,7 +80,7 @@ impl WalkGrid {
         rng: &mut Randoms,
         scene: Option<&dyn Scene>,
         probe: &SafeProbe,
-    ) -> (Vec2, Vec2, Option<Vec2>) {
+    ) -> (Vec2, Vec2, Option<Vec2>, bool) {
         let (mut start, mut goal) = (from, to);
         // The way from the start to the goal, made a unit by `Vector3::Normalized` (0x00451A30 at 0x0073EC32): (1, 0) where
         // the two are one point.
@@ -93,7 +93,7 @@ impl WalkGrid {
                 goal = g;
             }
         }
-        let mut moved_start = None;
+        let (mut moved_start, mut starts_away) = (None, false);
         if !self.is_free(start, m.stamp_radius()) {
             let from_start = start;
             let line = |p: Vec2| {
@@ -109,13 +109,16 @@ impl WalkGrid {
                 self.is_location_safe_in(scene, p.extend(self.grid_height_at(from_start)), probe) // CALL 0x0073E022
             };
             if let Some(s) = self.fan_search_with(start, dir, START_REACH, m, rng, &fan_safe, &line) {
+                // `path->startsAwayFromMover = true` (the path's byte +8, 0x0073ECFE): the creature is not moved, the
+                // path starts at the spot the fan found.
                 start = s;
+                starts_away = true;
             } else if let Some(s) = self.nearest_free_with(start, dir, START_REACH, m, &safe) {
                 start = s;
                 moved_start = Some(s);
             }
         }
-        (start, goal, moved_start)
+        (start, goal, moved_start, starts_away)
     }
 
     /// Whether a RequestPath call settles an end with the rays ([`WalkGrid::request_ends`]): no search has answered or is under
@@ -191,9 +194,12 @@ impl WalkGrid {
                 ..Default::default()
             };
             let ends = self.request_ends(from, to, m, rng, scene, probe.unwrap_or(&own)); // 0x0073ECF5 FanSearch
-            let (start, goal, moved) = ends;
+            let (start, goal, moved, starts_away) = ends;
             moved_start = moved;
-            *search = Some(PathSearch::new(self, start, goal, m, smooth));
+            *search = Some(PathSearch {
+                starts_away,
+                ..PathSearch::new(self, start, goal, m, smooth)
+            });
         }
         let Some(s) = search.as_mut() else {
             return Request {
@@ -360,6 +366,11 @@ pub struct PathSearch {
     pub(super) goal: Vec2,
     /// +0x9D: the answer 1 was given (`SetFound` 0x00A62810); every later call answers 1 at once (0x0073EAFD).
     found: bool,
+    /// +8, `startsAwayFromMover`: the start was not free and `FanSearch` (0x0073DF70) found the path another start
+    /// (`RequestPath` 0x0073EA80 sets it at 0x0073ECFE; `MovementPath::Reset` 0x00A62890 clears it, a new search here).
+    /// The creature stands where it stood, so the follower walks to the path's first point before its second
+    /// ([`PathSearch::first_waypoint`]).
+    starts_away: bool,
     pub(super) driver: Driver,
 }
 
@@ -369,7 +380,17 @@ impl PathSearch {
             start,
             goal,
             found: false,
-            driver: Driver::new(grid.cell_of(start), grid.cell_of(goal), Some((start, goal)), m, smooth),
+            starts_away: false,
+            // The ends' cells as `Pathfinder::Setup` (0x00A4D8E0) takes them: `Grid::RowOfPoint` (0x00A49410) and
+            // `ColumnOfPoint` (0x00A49440) of each, the grid's padding off and a point below its base read as its first
+            // row or column.
+            driver: Driver::new(
+                grid.point_cell(start),
+                grid.point_cell(goal),
+                Some((start, goal)),
+                m,
+                smooth,
+            ),
         }
     }
 
@@ -382,6 +403,24 @@ impl PathSearch {
     /// Whether the search has answered 1: every later call answers 1 and changes nothing.
     pub fn found(&self) -> bool {
         self.found
+    }
+
+    /// The cell the search starts from, for the tests.
+    #[cfg(test)]
+    pub(crate) fn start_cell(&self) -> (i32, i32) {
+        self.driver.start_cell()
+    }
+
+    /// The path's byte +8 (`startsAwayFromMover`): its first point is a spot the fan search found, away from the creature.
+    pub fn starts_away_from_mover(&self) -> bool {
+        self.starts_away
+    }
+
+    /// The waypoint a follower of this search's path heads for first: `MovementController::AdvanceAlongPath` (0x00A63F40)
+    /// skips the path's first point, the creature's own place, on its first call (`NextWaypoint() == 0`, 0x00A6404E) unless
+    /// the path starts away from the mover (the byte +8 tested at 0x00A64048), whose first point it walks to.
+    pub fn first_waypoint(search: Option<&Self>) -> usize {
+        usize::from(!search.is_some_and(Self::starts_away_from_mover))
     }
 }
 

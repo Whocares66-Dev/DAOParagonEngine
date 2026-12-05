@@ -666,6 +666,12 @@ pub(super) struct Driver {
 }
 
 impl Driver {
+    /// The cell the search starts from, for the tests.
+    #[cfg(test)]
+    pub(super) fn start_cell(&self) -> (i32, i32) {
+        self.start
+    }
+
     pub(super) fn new(start: (i32, i32), goal: (i32, i32), ends: Option<(Vec2, Vec2)>, m: Mover, smooth: bool) -> Self {
         Self {
             start,

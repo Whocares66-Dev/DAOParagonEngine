@@ -1609,7 +1609,7 @@ mod approach_tests {
             }
             // The search's next call: two points more.
             path = points(path.len() + 2);
-            next = grown_path_next(next, path.len());
+            next = grown_path_next(next, path.len(), 1);
         }
         assert!(here.y < -4.0, "it walked on along the grown path, to {here:?}");
     }

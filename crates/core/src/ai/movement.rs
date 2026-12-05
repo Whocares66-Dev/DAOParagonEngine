@@ -421,9 +421,11 @@ pub fn load_appearance(
 /// move update 0x007A9130, which then goes on at 0x007A935F with `MovementPath::NextWaypoint` 0x00A625E0 as it stands). The
 /// driver writes the path in place (the legs append, the passes rewrite from the follower's index on: `Smoother::follow`, W.44),
 /// and nothing in RequestPath or the move update sets the path's index (+0x88), so the walker keeps heading for the waypoint
-/// index it had. Only `AdvanceWaypoint` (0x00A63E10) moves it. Clamped to the path, which still holds its start at 0.
-pub fn grown_path_next(next: usize, len: usize) -> usize {
-    next.clamp(1, len.saturating_sub(1).max(1))
+/// index it had. Only `AdvanceWaypoint` (0x00A63E10) moves it. Clamped to the path, from `first`, the waypoint its
+/// follower heads for first (`PathSearch::first_waypoint`: the path still holds its start at 0, which only a path that
+/// starts away from the mover is walked to).
+pub fn grown_path_next(next: usize, len: usize, first: usize) -> usize {
+    next.clamp(first, len.saturating_sub(1).max(first))
 }
 
 /// `MovementController::AdvanceWaypoint` (0x00A63E10): the index the path's next waypoint moves to when the path has `len`
@@ -447,6 +449,12 @@ pub struct Advance {
     pub done: bool,
 }
 
+/// The stop radius of a walk's path (`MovementPath` +0x90): `CSSubActionHandler::MoveUpdate` (0x007A9130) stores its
+/// `radius` argument there before it asks for the path (`FSTP [EBX+0x90]` at 0x007A92E8), and each of its five callers
+/// (0x007A9BB9, 0x007A9E46, 0x007AA05D, 0x007AA546, 0x007AA7CC) passes the float 0.05 at 0x00AF88AC. Within it of the last
+/// waypoint the follower takes the waypoint as reached ([`aim_along_path`]).
+pub const STOP_RADIUS: f32 = 0.05;
+
 /// The direction the follower aims in before it is blended and the position it steps to: from `here`, with `path` the
 /// waypoints (the creature's start is the first, so `next` is 1 when it sets out) and `step` the frame's distance.
 /// - A waypoint no farther than the step is the target and passed at once, whatever the controller then does with the
@@ -454,11 +462,8 @@ pub struct Advance {
 ///   centimetres short of (a wall's skin at a corner) is left behind and the next frame aims at the one after.
 /// - A farther one is stepped toward. Within [`LOOK_PAST`] of it, if it is not the last, the aim is at the one after it.
 /// - At the last waypoint under the path's stop radius (`MovementPath` +0x90; the test is `radius <= distance` for the
-///   normal step) the waypoint is taken as reached at once, the creature set on it, the path done, the aim unchanged. No
-///   writer of the field was found (MovementPath::Reset 0x00A62890, the constructor 0x00A62B20, `SetStart`, `SetGoal`,
-///   `RequestPath` 0x0073EA80, `MoveUpdate` 0x007A9130, `ChooseAwayGoal`, `ApproachMelee`, the controller's constructor
-///   0x00A632D0), and the 0xA0-byte object is `operator new`'d without a clear, so the callers pass 0: the first branch,
-///   always.
+///   normal step) the waypoint is taken as reached at once, the creature set on it, the path done, the aim unchanged
+///   (the compare at 0x00A64131). The move update writes the radius before each path request ([`STOP_RADIUS`]).
 ///
 /// - A waypoint farther than the step but at no distance (a step below 0) is neither stepped toward nor passed: the creature
 ///   stays and the aim is `previous` (0x00A641FB, `0 < distance` failing, to 0x00A642D9).
@@ -708,6 +713,10 @@ pub struct MoveTweens {
     straight: WeightTween,
     left: WeightTween,
     right: WeightTween,
+    /// `paramWalkForward` and `paramWalkBackward`, which the controller sets 1 and 0 by the move flags' backward bit
+    /// ([`Self::set_backward`]).
+    forward: WeightTween,
+    backward: WeightTween,
 }
 
 impl MoveTweens {
@@ -718,7 +727,35 @@ impl MoveTweens {
             straight: WeightTween::at(w.straight),
             left: WeightTween::at(w.left),
             right: WeightTween::at(w.right),
+            forward: WeightTween::at(1.0),
+            backward: WeightTween::at(0.0),
         }
+    }
+
+    /// [`Self::at`] for a move that is backward or not: the forward and backward walks' weights standing at their
+    /// targets too.
+    pub fn at_facing(w: MoveWeights, backward: bool) -> Self {
+        let (forward_weight, backward_weight) = walk_direction_targets(backward);
+        Self {
+            forward: WeightTween::at(forward_weight),
+            backward: WeightTween::at(backward_weight),
+            ..Self::at(w)
+        }
+    }
+
+    /// The controller's `SetWeight`s of `paramWalkBackward` and `paramWalkForward` at [`WEIGHT_RATE`], by the move flags'
+    /// backward bit (`UpdateMotionWeights` 0x00A6B7A0: the flags read at 0x00A6B933, the bit tested at 0x00A6B948;
+    /// `UpdateStrafeWeights` 0x00A6B9B0 by `IsBackward`): 1 and 0 for a backward move, 0 and 1 for any other, each a
+    /// fade begun afresh from the weight it has, so the two cross over a quarter second after the bit flips.
+    pub fn set_backward(&mut self, backward: bool) {
+        let (forward_weight, backward_weight) = walk_direction_targets(backward);
+        self.forward.set_weight(forward_weight, WEIGHT_RATE);
+        self.backward.set_weight(backward_weight, WEIGHT_RATE);
+    }
+
+    /// `paramWalkForward` and `paramWalkBackward` as the tree has them now.
+    pub fn walk_direction(&self) -> (f32, f32) {
+        (self.forward.weight(), self.backward.weight())
     }
 
     /// The controller's `SetNodeWeight`s of a frame at [`WEIGHT_RATE`]: `paramRun` always, `runf` where the move is forward
@@ -741,6 +778,8 @@ impl MoveTweens {
         self.straight.update(dt);
         self.left.update(dt);
         self.right.update(dt);
+        self.forward.update(dt);
+        self.backward.update(dt);
         self.weights()
     }
 
@@ -753,6 +792,11 @@ impl MoveTweens {
             right: self.right.weight(),
         }
     }
+}
+
+/// The targets of (`paramWalkForward`, `paramWalkBackward`) for a move that is backward or not ([`MoveTweens::set_backward`]).
+fn walk_direction_targets(backward: bool) -> (f32, f32) {
+    if backward { (0.0, 1.0) } else { (1.0, 0.0) }
 }
 
 /// Which of the movement tree's weights a cycle's share is made of, as the app weighs the cycles against one another (its

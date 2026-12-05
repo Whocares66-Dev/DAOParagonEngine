@@ -455,7 +455,8 @@ pub fn walk<N>(approach: &mut Approach, cx: MoveCx<'_, '_, N>, goal: Vec2, flag:
                         let (start, goal) = (path[0], goal.extend(0.0));
                         cx.walker.running = runs(flag, fighting(cx.game.world, cx.object), start, goal, &path);
                     }
-                    cx.walker.next = movement::grown_path_next(cx.walker.next, path.len());
+                    let first = PathSearch::first_waypoint(cx.walker.search.as_ref());
+                    cx.walker.next = movement::grown_path_next(cx.walker.next, path.len(), first);
                     cx.walker.path = path;
                 }
             }
@@ -486,7 +487,7 @@ pub fn walk<N>(approach: &mut Approach, cx: MoveCx<'_, '_, N>, goal: Vec2, flag:
                 });
                 approach.goal = Some(goal);
                 cx.walker.path = path;
-                cx.walker.next = 1;
+                cx.walker.next = PathSearch::first_waypoint(cx.walker.search.as_ref());
             }
             // A search found before (a walk walked out, asked again with no new goal): the 1 at RequestPath's head, the
             // path it gave standing (0x0073EAFD).
