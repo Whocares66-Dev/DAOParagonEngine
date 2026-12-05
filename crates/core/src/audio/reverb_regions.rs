@@ -126,7 +126,7 @@ pub struct ReverbRegion {
 
 impl ReverbRegion {
     fn holds(&self, at: Vec2) -> bool {
-        self.outline.len() >= 3 && crate::world::interact::contains_point(at, &self.outline)
+        crate::world::interact::contains_point(at, &self.outline)
     }
 }
 

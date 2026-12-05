@@ -163,7 +163,7 @@ impl MusicRegions {
         (0..self.regions.len())
             .filter(|&i| {
                 let outline = &self.regions[i].outline;
-                outline.len() >= 3 && crate::world::interact::contains_point(at, outline)
+                crate::world::interact::contains_point(at, outline)
             })
             .collect()
     }
