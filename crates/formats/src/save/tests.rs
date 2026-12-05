@@ -311,7 +311,10 @@ fn a_creatures_absent_field_is_none_and_a_present_zero_is_some() {
     );
     assert_eq!(c.morph, b"GFF");
     assert_eq!((c.active, c.money), (Some(false), Some(0)));
-    assert_eq!((c.immortal, c.plot, c.team, c.template), (None, None, None, None));
+    assert_eq!(
+        (c.immortal, c.plot, c.team, c.template.as_deref()),
+        (None, None, None, None)
+    );
     assert_eq!(c.id, Some(NO_OBJECT));
     assert_eq!(c.group, Some(7));
     assert!(c.in_party());
