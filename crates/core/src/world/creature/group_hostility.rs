@@ -2,6 +2,13 @@
 
 use crate::world::World;
 
+/// A pair of groups as the matrix keys it: the lower first, the groups compared unsigned as the exe compares them
+/// (`IsCreatureHostileToGroup` 0x0064B9E0 and `ForScript_SetGroupHostility` 0x0064C060 take them as unsigned ints and
+/// file a pair in the row of the higher), so a negative group, the -1 an object is made with, is above every other.
+fn pair(a: i32, b: i32) -> (i32, i32) {
+    if (a as u32) <= (b as u32) { (a, b) } else { (b, a) }
+}
+
 impl World {
     /// Whether two groups are hostile (`GetGroupHostility`, 0x0064B9A0: DAOLib
     /// dev/script_commands/reaction.md): as scripts set them; a group never to itself. The exe's
@@ -9,7 +16,7 @@ impl World {
     /// player's (0) and to GROUP_FRIENDLY (2); those two pairs are hostile here until a script
     /// says otherwise, so a world with no module loaded has them too.
     pub fn hostile(&self, a: i32, b: i32) -> bool {
-        let key = (a.min(b), a.max(b));
+        let key = pair(a, b);
         a != b
             && self
                 .hostile
@@ -46,8 +53,20 @@ impl World {
         // `SetGroupHostility` (0x0064C060) files a pair in the row of the higher group, made at the first set of it whether hostile
         // or not (`FindOrCreateHostilityRow` 0x0064BF00), and the load reads only that row (`World::restore_hostility`). A new
         // matrix starts with group 0's row, empty (`AIMaster::InitHostilityTable` 0x0064BDE0).
+        // "Lower" is unsigned, as the rows are filed: the row of a negative group lists every group it is hostile to.
         ids.iter()
-            .map(|&a| (a, (0..a).filter(|b| self.hostile(a, *b)).collect()))
+            .map(|&a| {
+                let mut lower: Vec<i32> = self
+                    .hostile
+                    .keys()
+                    .flat_map(|&(x, y)| [x, y])
+                    .chain([0, 1, 2])
+                    .filter(|&b| (b as u32) < (a as u32) && self.hostile(a, b))
+                    .collect();
+                lower.sort_unstable_by_key(|&g| g as u32);
+                lower.dedup();
+                (a, lower)
+            })
             .collect()
     }
 
@@ -56,7 +75,7 @@ impl World {
     /// 0x0064BB10 (a not-hostile set, 0x0064C0DA) takes a group out; the map's insert of `false` and `true` is the same answer.
     pub fn set_hostile(&mut self, a: i32, b: i32, hostile: bool) {
         if a != b {
-            self.hostile.insert((a.min(b), a.max(b)), hostile);
+            self.hostile.insert(pair(a, b), hostile);
         }
     }
 
@@ -76,7 +95,7 @@ impl World {
         }
         for (group, listed) in rows {
             self.hostile.insert((*group, *group), false); // 0x0064C3AA
-            for &lower in listed.iter().filter(|&&l| l < *group) {
+            for &lower in listed.iter().filter(|&&l| (l as u32) < (*group as u32)) {
                 self.hostile.insert((lower, *group), true);
             }
         }

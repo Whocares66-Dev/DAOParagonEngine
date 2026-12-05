@@ -55,12 +55,7 @@
 //! 3. A stealthed hostile the leader tracks past its own range counts as a stealthed hostile met (0x006B890A), so the
 //!    stealth countdown is not zeroed (`find_newcomers`, game/combat/perception.rs). No requirement states it yet: the
 //!    case needs the leader, a Survival range, a running countdown and a later stealthed APPEAR's timing in one row.
-//! 4. A pair of groups where one is negative: the exe orders a pair's groups as unsigned (`ForScript_SetGroupHostility`
-//!    0x0064C060), so group -1 is the higher; Paragon keys the pair by signed min and max (`World::set_hostile`,
-//!    world/creature/group_hostility.rs) and writes rows only for groups 0 to a-1 (`saved_hostility_rows`), so a pair
-//!    with a negative group is lost across a save. Settled by reading `ForScript_GetGroupHostility` 0x0064B9A0's
-//!    compare and by a negative group set and saved in the running game.
-//! 5. An Update called directly (`Conversation::SendAmbientContinue` 0x007F26F0, the call at 0x007F27B3): the exe runs
+//! 4. An Update called directly (`Conversation::SendAmbientContinue` 0x007F26F0, the call at 0x007F27B3): the exe runs
 //!    `CCCreature::Update` 0x006BE4B0 inside the call; Paragon files it as owed (`frame.rs` `update_out_of_turn`) and
 //!    runs it whole at the head of the next pass (`update_creatures`, `take_owed`). They differ in what a script
 //!    reading the creature right after AMBIENT_CONTINUE sees. The code's reason: the host holds parts of the update

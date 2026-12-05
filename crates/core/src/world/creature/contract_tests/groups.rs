@@ -404,6 +404,29 @@ fn a_load_makes_the_matrix_of_the_saved_rows_alone() {
     }
 }
 
+/// When a script sets a negative group hostile to another, the group table shall immediately file the pair in the
+/// negative group's row, the groups ordered unsigned, so a save writes that row with the other group in it and a load
+/// answers the pair as before. [ForScript_SetGroupHostility 0x0064C060: `a > b` on unsigned ints chooses the row;
+/// IsCreatureHostileToGroup 0x0064B9E0 the same; FindOrCreateHostilityRow 0x0064BF00 sorts the rows unsigned]
+#[test]
+fn a_negative_group_is_the_higher_of_its_pair_and_keeps_its_hostility_across_a_save() {
+    let (mut w, _) = world();
+    set_hostility(&mut w, -2, 7, 1);
+    set_hostility(&mut w, 3, -5, 1);
+    set_hostility(&mut w, -5, -2, 1);
+    let rows = saved(&w);
+    let (mut loaded, _) = world();
+    loaded.restore_hostility(&rows);
+    for (a, b) in [(-2, 7), (3, -5), (-5, -2)] {
+        assert_eq!(hostility(&mut w, a, b), [I(1)], "{a} and {b} as set");
+        assert_eq!(
+            hostility(&mut loaded, b, a),
+            [I(1)],
+            "{a} and {b} after the save and the load"
+        );
+    }
+}
+
 /// When a game saved is loaded and saved again, the creature shall immediately write the same group rows and answer
 /// every pair as before. [HostilityRow::Save 0x0064B690, HostilityRow::Load 0x0064BD20, GroupHostility::Load
 /// 0x0064C310: a row holding nothing pushed at 0x0064C3AA]
