@@ -96,7 +96,7 @@ pub(super) fn skip(
 
 /// The clock moved on, the actors placed and their clips weighted; a script's cutscene finished at
 /// its end. This is `GameModeCutscene::Update` (0x00692C60): the player's update by the frame clock's seconds (the mode's,
-/// the frame clock, [`crate::frame::Frame`]: neither the game's pause nor the world's hold nor its time scale touches them), and when it
+/// `Time<`[`crate::frame::Frame`]`>`: neither the game's pause nor the world's hold nor its time scale touches them), and when it
 /// answers false `MarkFinished` (0x00691F40) and the mode's leave ([`finish`]); else the focus room of the camera rig's place for the scene (light.rs, the host's room tracking) and a tick of the
 /// area's sound objects (`AIUpdate`, slot 0x160, over the area's vector at +0x408: audio/ambience.rs, which runs in every
 /// mode but loading); the bound objects `GameModeCutscene::HasActor` (0x00691EE0) answers for are `World::scene_bound`.

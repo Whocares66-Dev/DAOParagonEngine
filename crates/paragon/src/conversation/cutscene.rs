@@ -6,7 +6,7 @@
 //! line's cut plays in dialogue mode (4), for the line shown (dialogue.rs). Both are the same player:
 //!
 //! - The player is core's (`cutscene_player::CutscenePlayer`): made, started, updated by the frame clock's seconds (the
-//!   mode's, the frame clock (`crate::frame::Frame`), which the game's pause and the world's hold do not stop: 0x00692C60), skipped, and at its end
+//!   mode's, `Time<crate::frame::Frame>`, which the game's pause and the world's hold do not stop: 0x00692C60), skipped, and at its end
 //!   where each bound object is left. Its clock (0x007E3D30, core's `clock::Clock`) shows the nearest of the cut's frames
 //!   from the third update on; at the last frame a script's cut is over, a line's holds and runs on past it.
 //! - The actors are bound in the player's list order after the henchmen and the crust actors were moved to its end, and stepped
