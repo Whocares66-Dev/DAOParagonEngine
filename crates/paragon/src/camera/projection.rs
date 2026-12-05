@@ -431,8 +431,8 @@ mod tests {
 
     fn blend_app(mode: paragon_core::gui::GameMode, on: bool, zoom: f32) -> App {
         let mut app = App::new();
+        crate::scripting::rules::rules_into(app.world_mut(), paragon_core::world::World::default());
         app.init_resource::<crate::camera::GameCamera>()
-            .init_resource::<crate::scripting::ScriptWorld>()
             .add_plugins(crate::modes::ModesPlugin)
             .init_resource::<SplitBlend>()
             .add_systems(Update, frame_update_split_blend);

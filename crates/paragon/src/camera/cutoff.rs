@@ -190,7 +190,7 @@ mod tests {
         world.init_resource::<Assets<DaoCharacter>>();
         world.init_resource::<Time<crate::frame::Frame>>();
         world.init_resource::<Messages<crate::camera::CameraReset>>();
-        world.init_resource::<crate::scripting::ScriptWorld>();
+        crate::scripting::rules::rules_into(&mut world, paragon_core::world::World::default());
         world.init_resource::<crate::conversation::dialogue::Dialogue>();
         world.init_resource::<crate::conversation::cutscene::Cutscenes>();
         world.init_resource::<RoofFade>();

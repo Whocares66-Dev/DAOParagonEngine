@@ -261,7 +261,12 @@ impl Plugin for GameCameraPlugin {
                     crate::conversation::line_camera::shot_parties
                         .pipe(crate::conversation::line_camera::dialogue_view)
                         .in_set(CameraSystems::Write),
-                    (explore::update_camera, explore::on_zoom_changed)
+                    (
+                        explore::take_script_zoom
+                            .pipe(explore::camera_rules)
+                            .pipe(explore::update_camera),
+                        explore::on_zoom_changed,
+                    )
                         .chain()
                         .in_set(CameraSystems::Update),
                     (rig::apply_pose, projection::frame_update_split_blend)
@@ -354,8 +359,8 @@ mod tests {
     /// The world and the game's camera, with the system that starts the shakes after the relay of the world's shakes.
     fn app() -> App {
         let mut app = App::new();
-        app.insert_resource(crate::scripting::ScriptWorld(paragon_core::world::World::default()))
-            .init_resource::<GameCamera>()
+        crate::scripting::rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        app.init_resource::<GameCamera>()
             .add_message::<paragon_core::game::effects::CameraShakeApplied>()
             .add_systems(
                 Update,
@@ -374,9 +379,7 @@ mod tests {
             }),
             ..EffectData::default()
         };
-        app.world_mut()
-            .resource_mut::<crate::scripting::ScriptWorld>()
-            .0
+        crate::scripting::rules::rules_mut(app.world_mut())
             .camera_shakes
             .push(paragon_core::game::effects::CameraShakeApplied { holder: 1, effect });
     }
@@ -461,9 +464,7 @@ mod tests {
         shake_effect(&mut app, [5.0, 6.0, 9.0, 8.0], 2.0);
         frame(&mut app);
         assert!(
-            app.world()
-                .resource::<crate::scripting::ScriptWorld>()
-                .0
+            crate::scripting::rules::rules(app.world())
                 .camera_shakes
                 .is_empty()
         );

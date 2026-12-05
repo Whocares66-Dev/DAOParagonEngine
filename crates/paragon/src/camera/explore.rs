@@ -13,6 +13,7 @@ use super::tactical::ground_under;
 use super::{CameraReset, CameraTarget, CameraZoomedIn, GameCamera, bone_under};
 use crate::input::KeyMessage;
 use crate::scripting::install_data::InstallData;
+use crate::scripting::rules;
 use crate::vector::ToCore;
 use bevy::camera_controller::free_camera::FreeCameraState;
 use bevy::input::mouse::AccumulatedMouseMotion;
@@ -62,18 +63,58 @@ pub(super) struct Followed<'w, 's> {
     heights: Local<'s, HashMap<(i32, i32), f32>>,
 }
 
+/// The script's zoom (`SetZoomLevel`, `ScriptCommand::SETCAMERAZOOM` 0x00666790) taken from the world's state for the
+/// camera's frame ([`update_camera`]); the state is marked changed only where there was one.
+pub(super) fn take_script_zoom(mut state: rules::StateMut) -> Option<f32> {
+    if state.interface.camera_zoom.is_some() {
+        state.interface.camera_zoom.take()
+    } else {
+        None
+    }
+}
+
+/// What the camera's frame reads of the rules' world besides the objects by their ids: the active party in order, each
+/// with whether it is selected (`CollectActivePartyMembers` 0x00770E80), and the places of the active hostile targets the
+/// party's members attack, which the tactical view alone takes (`TacticalStep` 0x00771060 returns before them
+/// otherwise).
+pub(super) struct CameraRules {
+    collected: Vec<(u32, bool)>,
+    hostile: Vec<paragon_core::math::Vec3>,
+}
+
+/// The rules' world read for the camera's frame ([`CameraRules`]), the script's zoom handed on.
+pub(super) fn camera_rules(In(zoom): In<Option<f32>>, world: &World) -> (Option<f32>, CameraRules) {
+    let world = rules::rules(world);
+    let controlled = paragon_core::game::party::selection::controlled(world);
+    let collected = paragon_core::game::party::membership::collect_active_party_members(world);
+    let hostile = collected
+        .iter()
+        .filter_map(|&(member, _)| world.creature(member)?.combat.attack_target())
+        .collect::<bevy::platform::collections::HashSet<_>>()
+        .into_iter()
+        .filter(|&t| paragon_core::game::combat::hostile_to(world, controlled, t))
+        .filter_map(|t| world.get(t).filter(|o| o.active))
+        .map(|o| o.position)
+        .collect();
+    (zoom, CameraRules { collected, hostile })
+}
+
 /// The camera's frame (see the module). The numbered inputs, through the gate (input.rs): `MoveCameraLeft`/`Right` (26,
 /// 27), `ControlCamera<Up|Down|Left|Right>` (19 to 22), `ControlCameraZoomIn`/`Out` held (23, 24), `ControlCameraIncreasePitch`
 /// and `DecreasePitch` (9, 10); the wheel's `CameraZoomInMessage` and `CameraZoomOutMessage`, which the explore mode's
 /// handlers alone take (0x0070BD70, 0x0070BD90): in another mode the notches are dropped.
+///
+/// The last of three piped steps: the script's zoom taken from the world's state ([`take_script_zoom`]), the party read from
+/// the rules' world ([`camera_rules`]), then this, which reads the objects by their ids ([`rules::Rules`]).
 pub(super) fn update_camera(
+    In((script_zoom, read)): In<(Option<f32>, CameraRules)>,
     time: Res<Time<crate::frame::Frame>>,
     mut input: CameraInput,
     platform: Res<crate::Platform>,
     mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>,
     ground: crate::movement::ground::RayScene,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::render::render_path::PathCamera>>,
-    mut world: ResMut<crate::scripting::ScriptWorld>,
+    world: rules::Rules,
     mut game: ResMut<GameCamera>,
     mut followed: Followed,
     (cutoff, clip): (Res<super::cutoff::Cutoff>, Res<super::projection::SceneClip>),
@@ -99,12 +140,10 @@ pub(super) fn update_camera(
         }
     }
     // SetZoomLevel's value (`ScriptCommand::SETCAMERAZOOM` 0x00666790) is the controller's, in whatever mode it comes.
-    if world.0.interface.camera_zoom.is_some()
-        && let Some(zoom) = world.0.interface.camera_zoom.take()
-    {
+    if let Some(zoom) = script_zoom {
         game.controller.set_script_zoom(zoom);
     }
-    let world = &world.0;
+    let world = &world;
     let explore = world.game_mode_controller.mode().is_explore_or_combat();
     // The orbit: the look button held and latched (controls.rs); the window's cursor is hidden and held only for it
     // (`ReadInput` calls PlatformWin32's slot 13 in the look button's branch alone, 0x007EDFFB). The camera's mouse inputs
@@ -181,7 +220,7 @@ pub(super) fn update_camera(
     });
     // The active party in order, each with whether it is selected (`CollectActivePartyMembers` 0x00770E80); the hostile
     // targets are only the tactical view's (`TacticalStep` 0x00771060 returns before them otherwise).
-    let collected = paragon_core::game::party::membership::collect_active_party_members(world);
+    let CameraRules { collected, hostile } = read;
     let party = Party {
         members: collected
             .iter()
@@ -196,15 +235,7 @@ pub(super) fn update_camera(
         hostile_targets: if game.controller.setting() > -1.0 {
             Vec::new()
         } else {
-            collected
-                .iter()
-                .filter_map(|&(member, _)| world.creature(member)?.combat.attack_target())
-                .collect::<bevy::platform::collections::HashSet<_>>()
-                .into_iter()
-                .filter(|&t| paragon_core::game::combat::hostile_to(world, controlled, t))
-                .filter_map(|t| world.get(t).filter(|o| o.active))
-                .map(|o| o.position)
-                .collect()
+            hostile
         },
     };
     let window = input.windows.single().ok();
@@ -334,17 +365,13 @@ pub(super) fn switch_mode(
 
 /// `OnZoomChanged`'s tutorial event (0x007EE680, past its clamp: 0x007EE6F8..0x007EE733): `TutorialControl::SendEvent(0x429, 0)` on
 /// the module's control, which a training step waiting for it (the Fade's first, `genev_tutorial` session 1) takes as its end.
+/// Exclusive: the event is sent through the scripts over the whole world (core's `send_training_event`).
 pub(super) fn on_zoom_changed(
-    mut zoomed: MessageReader<CameraZoomedIn>,
-    mut world: ResMut<crate::scripting::ScriptWorld>,
-    install: Res<crate::world::level::Install>,
-    mut cache: ResMut<crate::scripting::ScriptCache>,
-    talks: Option<Res<crate::conversation::dialogue::Talks>>,
+    world: &mut World,
+    zoomed: &mut bevy::ecs::system::SystemState<MessageReader<'static, 'static, CameraZoomedIn>>,
 ) {
-    if zoomed.read().count() > 0 {
-        crate::scripting::with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
-            f.send_training_event(ZOOM_TRAINING_EVENT, None)
-        });
+    if zoomed.get_mut(world).read().count() > 0 {
+        rules::with_game(world, |f| f.send_training_event(ZOOM_TRAINING_EVENT, None));
     }
 }
 
@@ -371,12 +398,12 @@ mod tests {
     /// what the game's pause leaves (`FrameUpdate` 0x005D7560 jumps over `WorldTimer::Advance` alone, 0x005D757E).
     fn paused_app() -> App {
         let mut app = App::new();
-        let mut world = crate::scripting::ScriptWorld::default();
-        world.0.game_mode_controller.set_mode_for_test(GameMode::Explore);
+        let mut world = paragon_core::world::World::default();
+        world.game_mode_controller.set_mode_for_test(GameMode::Explore);
         let mut game = GameCamera::default();
         game.set_on(true);
-        app.insert_resource(world)
-            .insert_resource(game)
+        rules::rules_into(app.world_mut(), world);
+        app.insert_resource(game)
             .insert_resource(Time::<crate::frame::Frame>::default())
             .insert_resource(crate::frame::world_clock())
             .init_resource::<ButtonInput<KeyCode>>()
@@ -403,7 +430,10 @@ mod tests {
             .add_message::<CameraReset>()
             .add_message::<CameraZoomedIn>()
             .add_plugins(crate::modes::ModesPlugin)
-            .add_systems(Update, (switch_mode, update_camera).chain());
+            .add_systems(
+                Update,
+                (switch_mode, take_script_zoom.pipe(camera_rules).pipe(update_camera)).chain(),
+            );
         app.world_mut().resource_mut::<Time<Virtual>>().pause();
         app
     }
@@ -464,11 +494,11 @@ mod tests {
     #[test]
     fn a_switch_into_a_mode_clears_the_rigs_behaviours_in_its_frame() {
         use paragon_core::camera::camera_rig::{ORBIT, POSITION_KEY};
-        let mut world = crate::scripting::ScriptWorld::default();
-        world.0.game_mode_controller.set_mode_for_test(GameMode::Dialog);
+        let mut world = paragon_core::world::World::default();
+        world.game_mode_controller.set_mode_for_test(GameMode::Dialog);
         let mut app = App::new();
-        app.insert_resource(world)
-            .init_resource::<GameCamera>()
+        rules::rules_into(app.world_mut(), world);
+        app.init_resource::<GameCamera>()
             .init_resource::<super::super::cutoff::Cutoff>()
             .add_plugins(crate::modes::ModesPlugin)
             .add_systems(Update, switch_mode);
