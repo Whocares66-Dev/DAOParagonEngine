@@ -36,6 +36,7 @@
 //! - [`clip`]: an animation clip (`.ani`): its channels and their keys, the rotations decoded; and its events (`.evt`).
 //! - [`gad`]: a clip's root motion (`.gad`): its travel's and turn's keys.
 //! - [`anb`]: a blend tree (`.anb`): a creature's (GFF4), its named nodes and their clips; a room's (XML).
+//! - [`level`]: a level's layout (`.arl`), its rooms' definitions (`.rml`) and its rooms' lights (`_ll.mmh`, `_lc.mmh`).
 
 pub mod addins;
 pub mod anb;
@@ -50,6 +51,7 @@ pub mod gda;
 pub mod gff3;
 pub mod gff4;
 
+pub mod level;
 pub mod m2da;
 pub mod mao;
 pub mod mesh;
