@@ -52,7 +52,8 @@ pub struct ClipSound {
     pub weight: f32,
 }
 
-/// The names of the clips `add_events` made, by asset, written where a clip is put into the assets ([`NamedClips::add`]): a clip let go is
+/// The names of the clips `add_events` made, by asset, written where a clip is put into the assets
+/// (`creature::anim::figure_clip`, and the area's drawing as it reserves a clip's handle): a clip let go is
 /// named by its node's clip (the name `SetWeight` 0x00A605E0 gives `ReleaseClipAttachments` 0x00A603C0).
 /// Each with the game clip's length in seconds, which `ReleaseClipAttachments` reads (`GetNodeLengthByName` 0x00A5EE50).
 #[derive(Resource, Default)]
@@ -69,20 +70,13 @@ impl ClipNames {
     }
 }
 
-/// The animation clip assets with the names of their clips, for a system that makes clips with [`add_events`].
+/// The animation clip assets with the names of their clips, for a system that makes clips with [`add_events`], and the
+/// area's figure clips made so far (`creature::anim::figure_clip`).
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct NamedClips<'w> {
     pub assets: ResMut<'w, Assets<AnimationClip>>,
     pub names: ResMut<'w, ClipNames>,
-}
-
-impl NamedClips<'_> {
-    /// Puts the clip made for `file` into the assets and records its name and its game clip's `length` in seconds.
-    pub fn add(&mut self, clip: AnimationClip, file: &str, length: f32) -> Handle<AnimationClip> {
-        let handle = self.assets.add(clip);
-        self.names.insert(&handle, file, length);
-        handle
-    }
+    pub cache: ResMut<'w, crate::creature::anim::ClipCache>,
 }
 
 /// A projectile's sounds, a ranged attack's arrow or an ability's bolt (CProjectile, DAOLib dev/EFFECTS.md "prj_base"):
@@ -462,6 +456,7 @@ impl Plugin for CreatureSoundPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Voices>()
             .init_resource::<ClipNames>()
+            .init_resource::<crate::creature::anim::ClipCache>()
             .add_systems(Update, cache_model_centres)
             .init_resource::<Flights>()
             .add_message::<ProjectileSound>()

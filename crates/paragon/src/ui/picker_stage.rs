@@ -542,7 +542,7 @@ fn animate(
         ),
         (With<Revealed>, Without<PickerPose>),
     >,
-    mut clips: ResMut<Assets<AnimationClip>>,
+    mut clips: crate::audio::creature_sound::NamedClips,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut commands: Commands,
 ) {
@@ -584,7 +584,16 @@ fn animate(
                 .0
                 .table_number("anim_base.gda", animation, "Type")
                 .is_ok_and(|t| t as i32 & 1 != 0);
-            handles.push(clips.add(crate::creature::anim::bevy_clip_scaled(&clip, &rest.0, rest.1)));
+            // Its crust events are timed from the file itself (`crust_event_times`), not raised by Bevy's player.
+            handles.push(crate::creature::anim::figure_clip(
+                &mut clips,
+                &install.0,
+                &file,
+                &clip,
+                &rest.0,
+                rest.1,
+                crate::creature::anim::Marks::Left,
+            ));
             rows.push((animation, clip.length, repeat));
             events8.push(crust_event_times(&install.0, &file));
         };

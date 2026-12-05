@@ -26,7 +26,8 @@ pub(super) struct Drawing<'l, 'a, 'w, 's> {
     pub(super) clips: &'l mut Assets<AnimationClip>,
     pub(super) names: &'l mut crate::audio::creature_sound::ClipNames,
     pub(super) graphs: &'l mut Assets<AnimationGraph>,
-    pub(super) idles: &'l mut HashMap<(String, String), Option<(Handle<AnimationClip>, f32)>>,
+    /// The area's figure clips made so far, shared with what a creature fetches later (`creature::anim::ClipCache`).
+    pub(super) cache: &'l mut crate::creature::anim::ClipCache,
     pub(super) lights: Option<&'l LevelLights>,
     pub(super) ambient: Vec3,
     pub(super) fills_from: usize,
@@ -172,7 +173,8 @@ impl Drawing<'_, '_, '_, '_> {
         if built.models.is_empty() || built.appearance.is_none() {
             return;
         }
-        // Each clip as Bevy's once, with its length, for the creatures it is made the same for (anim::rest_key).
+        // Each clip as Bevy's once, with its length, for the creatures it is made the same for (anim::ClipKey), in the area's
+        // cache, which the rows a creature fetches later take theirs from too (`creature::anim::figure_clip`).
         // Made on the pool (a pure function of the clip, the rest and the clip's events file), under a handle reserved now.
         let shared = self.loader.shared.clone();
         // The clips that are not the normal tree's by their own flags (AnimationIsAdditive, AnimationIsOverride): the additive
@@ -181,34 +183,35 @@ impl Drawing<'_, '_, '_, '_> {
         let mut make = |name: String| -> Option<(Handle<AnimationClip>, f32)> {
             let clip = paragon_data::animation_clips::read_clip(install, &name).ok()?;
             let sampling = Sampling::of(clip.additive, clip.is_override);
-            self.idles
-                .entry((
-                    name.to_ascii_lowercase(),
-                    crate::creature::anim::fit_key(&clip, &built.rest, built.animation_scale),
-                ))
-                .or_insert_with(|| {
-                    let handle = self.clips.reserve_handle();
-                    self.names.insert(&handle, &name, clip.length);
-                    let (length, rest, install) = (clip.length, built.rest.clone(), shared.clone());
-                    let scale = built.animation_scale;
-                    let waiting = crate::world::pool::spawn(move || {
-                        daolib_sys::profile::on_pool(|| {
-                            let mut c = {
-                                let _phase = daolib_sys::profile::phase("anim::bevy_clip");
-                                crate::creature::anim::bevy_clip_scaled(&clip, &rest, scale)
-                            };
-                            let _phase = daolib_sys::profile::phase("creature_sound::add_events");
-                            crate::audio::creature_sound::add_events(&install, &name, &mut c);
-                            c
-                        })
-                    });
-                    self.made_clips.push((handle.clone(), waiting));
-                    Some((handle, length))
-                })
-                .clone()
-                .inspect(|(handle, _)| {
-                    sampled.insert(handle.id(), sampling);
-                })
+            let key = crate::creature::anim::ClipKey::new(
+                &name,
+                &clip,
+                &built.rest,
+                built.animation_scale,
+                crate::creature::anim::Marks::Raised,
+            );
+            let length = clip.length;
+            let made = self.cache.get_or_make(key, length, || {
+                let handle = self.clips.reserve_handle();
+                self.names.insert(&handle, &name, length);
+                let (rest, install) = (built.rest.clone(), shared.clone());
+                let scale = built.animation_scale;
+                let waiting = crate::world::pool::spawn(move || {
+                    daolib_sys::profile::on_pool(|| {
+                        let mut c = {
+                            let _phase = daolib_sys::profile::phase("anim::bevy_clip");
+                            crate::creature::anim::bevy_clip_scaled(&clip, &rest, scale)
+                        };
+                        let _phase = daolib_sys::profile::phase("creature_sound::add_events");
+                        crate::audio::creature_sound::add_events(&install, &name, &mut c);
+                        c
+                    })
+                });
+                self.made_clips.push((handle.clone(), waiting));
+                handle
+            });
+            sampled.insert(made.0.id(), sampling);
+            Some(made)
         };
         // Each animation's clip from the creature's trees (core's anb::ClipOf): 1 the pause, where its trees have one. A
         // creature with a model plays its rows whatever its trees hold (`CCCreature::AnimationStepLength` 0x006957A0 tests
@@ -606,7 +609,6 @@ pub fn draw_made(
         &crate::scripting::ScriptObject,
         Has<crate::world::interact::Usable>,
     )>,
-    mut idles: Local<HashMap<(String, String), Option<(Handle<AnimationClip>, f32)>>>,
     // Each object drawn once whether or not it came out (a party member of an add-in whose files cannot be read has
     // no model, and was tried every frame).
     mut tried: Local<(Option<Entity>, std::collections::HashSet<(u32, String)>)>,
@@ -736,7 +738,7 @@ pub fn draw_made(
         clips: &mut clips.assets,
         names: &mut clips.names,
         graphs: &mut graphs,
-        idles: &mut idles,
+        cache: &mut clips.cache,
         lights: level_lights.as_deref(),
         ambient: light.ambient,
         fills_from,

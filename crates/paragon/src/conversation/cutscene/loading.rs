@@ -356,11 +356,17 @@ pub(super) fn prepare(
                 let clip = paragon_data::animation_clips::read_clip(&install.0, &file);
                 match clip {
                     Ok(clip) => {
-                        // Named, so a stop lets go the sounds it kept by its name (`ReleaseClipAttachments` 0x00A603C0).
-                        let handle = clip_assets.add(
-                            crate::creature::anim::bevy_clip_scaled(&clip, &rest.0, rest.1),
+                        // Named, so a stop lets go the sounds it kept by its name (`ReleaseClipAttachments` 0x00A603C0); its
+                        // marks are the cut's own seeks' (`ClipSounds`), not Bevy's player's. The one another actor of the
+                        // same rest and scale made is shared (the area's cache).
+                        let handle = crate::creature::anim::figure_clip(
+                            &mut clip_assets,
+                            &install.0,
                             &file,
-                            clip.length,
+                            &clip,
+                            &rest.0,
+                            rest.1,
+                            crate::creature::anim::Marks::Left,
                         );
                         // Each clip on its flags' layer (creature::anim::Layers): an additive clip's keys are deltas (an
                         // eye's jitter is a few degrees about the rest, its first key the identity), put on over what the

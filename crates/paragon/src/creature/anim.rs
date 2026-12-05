@@ -189,6 +189,76 @@ pub fn fit_key(clip: &Clip, rest: &HashMap<String, Vec3>, scale: Vec3) -> String
     format!("{}/{x:08x}{y:08x}{z:08x}", rest_key(clip, rest))
 }
 
+/// Whether a clip made for a figure carries its file's marks: a creature's rows raise theirs as Bevy's player crosses them
+/// (`audio::creature_sound::add_events`, which puts in the game's marks and the sounds'); a cut's clips and the party
+/// picker's poses are sought by their own players, which take their marks' times from the file themselves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Marks {
+    Raised,
+    Left,
+}
+
+/// What makes a clip's Bevy form differ for a figure: its file (in lower case), [`fit_key`] of the figure's rest and
+/// animation scale, and whether it carries its marks.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ClipKey(String, String, Marks);
+
+impl ClipKey {
+    /// The key of `file`'s clip `clip` made for a figure resting at `rest` with the animation scale `scale`.
+    pub fn new(file: &str, clip: &Clip, rest: &HashMap<String, Vec3>, scale: Vec3, marks: Marks) -> Self {
+        Self(file.to_ascii_lowercase(), fit_key(clip, rest, scale), marks)
+    }
+}
+
+/// The area's creature clips as Bevy's, each made once for every figure it is made the same for ([`ClipKey`]) and shared
+/// by them, whether made as the area is drawn or as a creature fetches a row later: its handle and its length in seconds.
+/// Emptied as an area list is loaded (world/level/area_contents.rs), so a clip is kept no longer than a graph holds it.
+#[derive(Resource, Default)]
+pub struct ClipCache(HashMap<ClipKey, (Handle<AnimationClip>, f32)>);
+
+impl ClipCache {
+    /// Every clip let go: the next figure makes its own.
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    /// The clip of `key`, of `length` seconds, `make` called to make it where none is made yet.
+    pub fn get_or_make(
+        &mut self,
+        key: ClipKey,
+        length: f32,
+        make: impl FnOnce() -> Handle<AnimationClip>,
+    ) -> (Handle<AnimationClip>, f32) {
+        self.0.entry(key).or_insert_with(|| (make(), length)).clone()
+    }
+}
+
+/// The clip of `file` (read as `clip`) for a figure resting at `rest` with the animation scale `scale`: the one the area
+/// made already for such a figure, else made here ([`bevy_clip_scaled`], its marks put in where `marks` says) and put into
+/// the assets under its name.
+pub fn figure_clip(
+    clips: &mut crate::audio::creature_sound::NamedClips,
+    install: &daolib_sys::Index,
+    file: &str,
+    clip: &Clip,
+    rest: &HashMap<String, Vec3>,
+    scale: Vec3,
+    marks: Marks,
+) -> Handle<AnimationClip> {
+    let crate::audio::creature_sound::NamedClips { assets, names, cache } = clips;
+    let key = ClipKey::new(file, clip, rest, scale, marks);
+    let made = cache.get_or_make(key, clip.length, || {
+        let mut made = bevy_clip_scaled(clip, rest, scale);
+        if marks == Marks::Raised {
+            crate::audio::creature_sound::add_events(install, file, &mut made);
+        }
+        let handle = assets.add(made);
+        names.insert(&handle, file, clip.length);
+        handle
+    });
+    made.0
+}
+
 /// A game clip as a Bevy one for a model whose nodes rest at `rest` (their translations, by name in lower case), on
 /// an object with no animation scale: a placeable's, a room's.
 pub fn bevy_clip(clip: &Clip, rest: &HashMap<String, Vec3>) -> AnimationClip {
@@ -764,5 +834,38 @@ mod tests {
         assert_ne!(fit_key(&scaled, &rest, small), fit_key(&scaled, &rest, large));
         let ignoring = clip(true);
         assert_eq!(fit_key(&ignoring, &rest, small), fit_key(&ignoring, &rest, large));
+    }
+
+    /// A clip a figure asks for after another of the same rest and animation scale made it, whenever it asks, shall be the
+    /// clip made then; a figure of another scale, or a player that takes no marks from it, shall have its own.
+    #[test]
+    fn the_areas_cache_gives_a_figure_the_clip_made_for_one_like_it() {
+        let clip = Clip {
+            length: 1.0,
+            additive: false,
+            is_override: false,
+            ignore_scale: false,
+            channels: vec![channel("pelvis", "translation", false)],
+        };
+        let rest = HashMap::from_iter([("pelvis".to_owned(), Vec3::Y)]);
+        let assets = Assets::<AnimationClip>::default();
+        let mut cache = ClipCache::default();
+        let made = std::cell::Cell::new(0);
+        let ask = |cache: &mut ClipCache, file: &str, scale: Vec3, marks: Marks| {
+            let key = ClipKey::new(file, &clip, &rest, scale, marks);
+            cache
+                .get_or_make(key, clip.length, || {
+                    made.set(made.get() + 1);
+                    assets.reserve_handle()
+                })
+                .0
+        };
+        let first = ask(&mut cache, "mh_m.walk.ani", Vec3::ONE, Marks::Raised);
+        assert_eq!(ask(&mut cache, "MH_M.WALK.ANI", Vec3::ONE, Marks::Raised), first);
+        assert_ne!(ask(&mut cache, "mh_m.walk.ani", Vec3::splat(1.1), Marks::Raised), first);
+        assert_ne!(ask(&mut cache, "mh_m.walk.ani", Vec3::ONE, Marks::Left), first);
+        assert_eq!(made.get(), 3, "one clip made for each figure unlike the others");
+        cache.clear();
+        assert_ne!(ask(&mut cache, "mh_m.walk.ani", Vec3::ONE, Marks::Raised), first);
     }
 }

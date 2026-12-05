@@ -9,7 +9,6 @@ use crate::world::level::loader::{Cache, Loader};
 use crate::world::level::module_events::{ModuleLoaded, send_module_events};
 use crate::world::level::{AreaToShow, Install, LevelRoot, MaterialDefinitions, ShownArea, WarmUp};
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
-use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use daolib_sys::Index;
 
@@ -146,8 +145,8 @@ pub fn spawn_area(
                 .zip(&creature_looks)
                 .map(|(placed, look)| (placed.template.clone(), look.clone())),
         );
-        // Each idle clip as Bevy's, by the clip and the creature whose rest it is made against.
-        let mut idles: HashMap<(String, String), Option<(Handle<AnimationClip>, f32)>> = HashMap::default();
+        // The list's clips made anew: the cache's are let go with the areas whose figures held them (`anim::ClipCache`).
+        clips.cache.clear();
         let mut d = Drawing {
             loader: &mut loader,
             commands: &mut commands,
@@ -155,7 +154,7 @@ pub fn spawn_area(
             clips: &mut clips.assets,
             names: &mut clips.names,
             graphs: &mut graphs,
-            idles: &mut idles,
+            cache: &mut clips.cache,
             lights: level_lights.as_deref(),
             ambient: light.ambient,
             fills_from,

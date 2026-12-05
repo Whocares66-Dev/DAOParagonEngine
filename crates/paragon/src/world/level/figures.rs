@@ -11,7 +11,6 @@ use crate::world::level::loader::{Cache, Loader};
 use crate::world::level::redraw::{Redress, keep_through_redress};
 use crate::world::level::{Install, LevelRoot, MaterialDefinitions};
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
-use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 
 /// A cutscene's figures (cutscene.rs's `Figure`: an actor with no creature of the area's) drawn into
@@ -34,7 +33,6 @@ pub fn draw_figures(
     ),
     mut figures: Query<(Entity, &mut crate::conversation::cutscene::Figure)>,
     mut paperdolls: Query<(Entity, &mut Paperdoll)>,
-    mut idles: Local<HashMap<(String, String), Option<(Handle<AnimationClip>, f32)>>>,
     redressed: Query<(Entity, &Redress, &Transform, &crate::scripting::ScriptObject)>,
     mut doing: Query<(&mut crate::scripting::performer::Performer, &mut Walker), With<Redress>>,
     world: Option<Res<crate::scripting::ScriptWorld>>,
@@ -78,7 +76,7 @@ pub fn draw_figures(
         clips: &mut clips.assets,
         names: &mut clips.names,
         graphs: &mut graphs,
-        idles: &mut idles,
+        cache: &mut clips.cache,
         lights: level_lights.as_deref(),
         ambient: light.ambient,
         fills_from,
