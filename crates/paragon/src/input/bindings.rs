@@ -1,19 +1,20 @@
 //! The keys' devices, files and messages for core's rules ([`paragon_core::input::bindings`]: the actions' keys, a key's
 //! messages, a numbered input's bindings and the state query): the install's keymap and the player's `KeyBindings.ini`
-//! read for [`ActionKeys`], Bevy's keys and buttons as the frame's events and the devices' state ([`Held`]), the
-//! messages core's dispatch lets through sent as [`KeyMessage`]s and the frame's numbered inputs kept ([`Inputs`]).
+//! read for [`ActionKeys`], the window's records of the keys and buttons as the frame's events ([`records`]) and Bevy's
+//! keys and buttons as the devices' state ([`Held`]), the messages core's dispatch lets through sent as [`KeyMessage`]s
+//! and the frame's numbered inputs kept ([`Inputs`]).
 
 use super::word::{held, mouse_code, scancode};
-use bevy::input::mouse::{AccumulatedMouseMotion, MouseScrollUnit, MouseWheel};
+use bevy::input::ButtonState;
+use bevy::input::mouse::{AccumulatedMouseMotion, MouseScrollUnit};
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
+use bevy::window::WindowEvent;
 use paragon_core::input::bindings::{
-    Bindings, Devices, Event, Mapper, Pressed, WHEEL_DELTA, emit_key_releases, held_cursor_point,
-    modifier_change_events, swapped_mouse_code, wheel_record_notches,
+    Bindings, Devices, Mapper, Pressed, RawInput, Record, WHEEL_DELTA, held_cursor_point, swapped_mouse_code,
+    wheel_record_notches,
 };
-use paragon_core::input::clicks::ClickTimes;
-use paragon_core::input::tables::{NumberedInput, Trigger};
-use paragon_core::input::word::{InputWord, Modifiers};
+use paragon_core::input::tables::NumberedInput;
 
 /// Each action's two keys (core's [`paragon_core::input::bindings::ActionKeys`]).
 #[derive(Resource, Clone, Debug, Default, Deref, DerefMut)]
@@ -269,16 +270,14 @@ impl Inputs {
     }
 }
 
-/// The mapper and the bindings, rebuilt when the actions' keys change.
+/// The mapper and the bindings, rebuilt when the actions' keys change, and the devices' state between frames.
 #[derive(Resource, Debug, Default)]
 pub struct Registered {
     mapper: Mapper,
     bindings: Bindings,
-    /// The modifiers held last frame: a change releases the held keys under the old and presses them under the new
-    /// (0x0087F210, 0x0087F2A0).
-    modifiers: Modifiers,
-    /// Each mouse button's last press, which makes a quick second press a double click (0x0087FF40).
-    clicks: ClickTimes,
+    /// The keyboard's and the buttons' state as the last frame's read left them, the modifiers of its mouse read and the
+    /// buttons' last presses (core's [`RawInput`]).
+    raw: RawInput,
 }
 
 /// Rebuilds the mapper and the bindings from the actions' keys.
@@ -289,14 +288,55 @@ pub fn register(keys: Res<ActionKeys>, mut registered: ResMut<Registered>) {
     }
 }
 
-/// The frame's input: the devices' events, each event's messages through the gate, sent, or while a key is waited for on
-/// the Controls tab each event as a raw input to the remap (core's `Mapper::dispatch`); each numbered input's state
-/// through the gate. A mouse button's press is a double click where core's [`ClickTimes`] says so, timed by the real
-/// clock's milliseconds as DirectInput stamps its records.
+/// The frame's records of the keys, the buttons and the wheel, in the order the window received them (Bevy's
+/// [`WindowEvent`], which keeps the order its typed messages lose), as DirectInput buffers its records: a key by its
+/// scancode (a key with none is none of the game's), a held key's repeats dropped (DirectInput's buffer has none), a
+/// button by its code before the swap, a wheel's lines as the record's data. Lost against the exe: DirectInput's own
+/// records (winit hands on the window's wheel messages, which need not be cut where the device's records are). A
+/// pixel-unit scroll (a touchpad's, which DirectInput has none of) is Paragon's own: one notch a frame by the sign of the
+/// frame's sum, after the other records.
+fn records<'a>(events: impl IntoIterator<Item = &'a WindowEvent>) -> Vec<Record> {
+    let mut records = Vec::new();
+    let mut pixels = 0.0;
+    for event in events {
+        match event {
+            WindowEvent::KeyboardInput(key) if !key.repeat => {
+                if let Some(code) = scancode(key.key_code) {
+                    records.push(Record::Key {
+                        code,
+                        down: key.state == ButtonState::Pressed,
+                    });
+                }
+            }
+            WindowEvent::MouseButtonInput(button) => {
+                if let Some(code) = mouse_code(button.button) {
+                    records.push(Record::Button {
+                        code,
+                        down: button.state == ButtonState::Pressed,
+                    });
+                }
+            }
+            WindowEvent::MouseWheel(wheel) => match wheel.unit {
+                MouseScrollUnit::Line => records.push(Record::Wheel((wheel.y * WHEEL_DELTA as f32).round() as i32)),
+                MouseScrollUnit::Pixel => pixels += wheel.y,
+            },
+            _ => {}
+        }
+    }
+    if pixels != 0.0 {
+        records.push(Record::Wheel(pixels.signum() as i32 * WHEEL_DELTA));
+    }
+    records
+}
+
+/// The frame's input: the devices' events in `Poll`'s order (core's [`RawInput::poll`] over the frame's [`records`]),
+/// each event's messages through the gate, sent, or while a key is waited for on the Controls tab each event as a raw
+/// input to the remap (core's `Mapper::dispatch`); each numbered input's state through the gate. A mouse button's press is
+/// stamped with the real clock's milliseconds, as DirectInput stamps its records.
 pub fn read(
     keys: Res<ButtonInput<KeyCode>>,
     buttons: Res<ButtonInput<MouseButton>>,
-    mut wheel: MessageReader<MouseWheel>,
+    mut window: MessageReader<WindowEvent>,
     motion: Res<AccumulatedMouseMotion>,
     time: Res<Time<Real>>,
     world: Res<crate::scripting::ScriptWorld>,
@@ -310,98 +350,25 @@ pub fn read(
 ) {
     // `MouseButtons` has the left button act exactly when `SwapMouseButtons` is set (controls.rs).
     let swapped = mouse_buttons.is_some_and(|b| b.act == MouseButton::Left);
-    let modifiers = held(&keys);
-    let mut events = Vec::new();
-    let is_modifier = |k: &KeyCode| {
-        matches!(
-            k,
-            KeyCode::ShiftLeft
-                | KeyCode::ShiftRight
-                | KeyCode::ControlLeft
-                | KeyCode::ControlRight
-                | KeyCode::AltLeft
-                | KeyCode::AltRight
-        )
-    };
-    // A change of modifiers: the held keys and buttons released under the old, pressed under the new.
-    if modifiers != registered.modifiers {
-        let old = registered.modifiers;
-        let held_keys = keys
-            .get_pressed()
-            .filter(|k| !keys.just_pressed(**k))
-            .filter_map(|k| scancode(*k));
-        let held = emit_key_releases(held_keys)
-            .into_iter()
-            .chain(
-                buttons
-                    .get_pressed()
-                    .filter_map(|b| engine_mouse_code(*b, swapped).map(InputWord::mouse)),
-            )
-            .collect::<Vec<_>>();
-        events.extend(modifier_change_events(&held, old, modifiers)); // the releases then the presses, 0x0087F242
-        registered.modifiers = modifiers;
-    }
-    for (pressed, trigger) in [(true, Trigger::Press), (false, Trigger::Release)] {
-        let changed: Vec<KeyCode> = if pressed {
-            keys.get_just_pressed().copied().collect()
-        } else {
-            keys.get_just_released().copied().collect()
-        };
-        for k in changed.iter().filter(|k| !is_modifier(k)) {
-            if let Some(code) = scancode(*k) {
-                events.push(Event {
-                    word: InputWord::key(code).with(modifiers),
-                    trigger,
-                });
-            }
-        }
-        let changed: Vec<MouseButton> = if pressed {
-            buttons.get_just_pressed().copied().collect()
-        } else {
-            buttons.get_just_released().copied().collect()
-        };
-        for b in changed {
-            if let Some(code) = engine_mouse_code(b, swapped) {
-                let trigger = if pressed {
-                    registered.clicks.press(code, time.elapsed().as_millis() as u32)
-                } else {
-                    trigger
-                };
-                events.push(Event {
-                    word: InputWord::mouse(code).with(modifiers),
-                    trigger,
-                });
-            }
-        }
-    }
-    // The wheel, record by record (`RawInputWin32::ReadMouse` 0x0087FF40): each of the frame's wheel messages stands for
-    // one of DirectInput's records, its lines the record's data over a notch, and makes its own whole notches (core's
-    // `wheel_record_notches`), in the messages' order. Lost against the exe: DirectInput's own records (winit hands on
-    // the window's wheel messages, which need not be cut where the device's records are) and their place among the
-    // buttons' records (the wheel's events here come after the frame's presses and releases). A pixel-unit scroll (a
-    // touchpad's, which DirectInput has none of) is Paragon's own: one notch a frame, by the sign of the frame's sum.
-    let mut pixels = 0.0;
+    let records = records(window.read());
     // The frame's notches, summed, for the camera's own read of the wheel (`Inputs::wheel`).
-    let mut notches = 0;
-    for record in wheel.read() {
-        match record.unit {
-            MouseScrollUnit::Line => {
-                let data = (record.y * WHEEL_DELTA as f32).round() as i32;
-                let made = wheel_record_notches(data);
-                notches += made;
-                events.extend(Event::wheel(made));
-            }
-            MouseScrollUnit::Pixel => pixels += record.y,
-        }
-    }
-    if pixels != 0.0 {
-        let made = pixels.signum() as i32;
-        notches += made;
-        events.extend(Event::wheel(made));
-    }
-    // The wheel's and the motion's words take no modifiers, and an axis that did not move makes no event (core's
-    // `Event::wheel` and `Event::motion`).
-    events.extend(Event::motion(motion.delta.x != 0.0, motion.delta.y != 0.0));
+    let notches: i32 = records
+        .iter()
+        .map(|record| match *record {
+            Record::Wheel(data) => wheel_record_notches(data),
+            _ => 0,
+        })
+        .sum();
+    // The wheel's and the motion's words take no modifiers, and an axis that did not move makes no event.
+    let moved = (motion.delta.x != 0.0, motion.delta.y != 0.0);
+    let raw = &mut registered.raw;
+    let events = raw.poll(&records, swapped, moved, time.elapsed().as_millis() as u32);
+    // `RefreshDeviceStates` (0x0087DDC0), `Poll`'s end: the state as Bevy's keys and buttons hold it after the frame's.
+    raw.refresh_device_states(
+        keys.get_pressed().filter_map(|k| scancode(*k)),
+        buttons.get_pressed().filter_map(|b| mouse_code(*b)),
+    );
+    let modifiers = held(&keys);
     let modes = &world.0.input.modes;
     let dispatched = registered.mapper.dispatch(
         &events,
@@ -443,7 +410,7 @@ pub fn read(
 mod tests {
     use super::*;
     use paragon_core::input::bindings::{Answer, NO_CURSOR_POINT};
-    use paragon_core::input::word::mouse;
+    use paragon_core::input::word::{InputWord, Modifiers, mouse};
 
     /// `QueryMouseState` 0x0087E0E0 #2 over Bevy's buttons: `SwapMouseButtons` swaps the codes 0x0C and 0x0D.
     #[test]
@@ -481,6 +448,57 @@ mod tests {
         inputs.pairs.insert(NumberedInput::CursorPosition, (640, 360));
         assert_eq!(inputs.axis_pair(NumberedInput::CursorPosition), (640, 360));
         assert_eq!(inputs.axis_pair(NumberedInput::ControlCameraYaw), (0, 0));
+    }
+
+    /// A key's window record, as the window entity Bevy's winit gives.
+    fn key(key_code: KeyCode, state: ButtonState, repeat: bool) -> WindowEvent {
+        WindowEvent::KeyboardInput(bevy::input::keyboard::KeyboardInput {
+            key_code,
+            logical_key: bevy::input::keyboard::Key::Unidentified(bevy::input::keyboard::NativeKey::Unidentified),
+            state,
+            text: None,
+            repeat,
+            window: Entity::PLACEHOLDER,
+        })
+    }
+
+    /// The window's records are DirectInput's, in the order they came (`Poll` 0x008804F0 reads buffered records): a key by
+    /// its scancode, a button by its code before the swap, a wheel's line as a notch's data; a held key's repeat and a
+    /// key the game has no scancode for make none.
+    #[test]
+    fn the_windows_records_keep_their_order_and_drop_a_held_keys_repeats() {
+        let window = Entity::PLACEHOLDER;
+        let events = [
+            WindowEvent::MouseButtonInput(bevy::input::mouse::MouseButtonInput {
+                button: MouseButton::Left,
+                state: ButtonState::Pressed,
+                window,
+            }),
+            key(KeyCode::F1, ButtonState::Pressed, false),
+            key(KeyCode::F1, ButtonState::Pressed, true),
+            key(KeyCode::F13, ButtonState::Pressed, false),
+            WindowEvent::MouseWheel(bevy::input::mouse::MouseWheel {
+                unit: MouseScrollUnit::Line,
+                x: 0.0,
+                y: -1.0,
+                window,
+                phase: bevy::input::touch::TouchPhase::Moved,
+            }),
+            key(KeyCode::F1, ButtonState::Released, false),
+        ];
+        let f1 = scancode(KeyCode::F1).expect("F1 has a scancode");
+        assert_eq!(
+            records(&events),
+            [
+                Record::Button {
+                    code: mouse::LEFT,
+                    down: true
+                },
+                Record::Key { code: f1, down: true },
+                Record::Wheel(-WHEEL_DELTA),
+                Record::Key { code: f1, down: false },
+            ]
+        );
     }
 
     #[test]

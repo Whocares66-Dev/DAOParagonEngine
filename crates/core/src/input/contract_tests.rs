@@ -4,8 +4,8 @@
 //! Exact: every property here is an integer, a choice or an order; none is a continuous value.
 
 use super::bindings::{
-    ActionKeys, Answer, Bindings, Devices, Event, Mapper, NO_CURSOR_POINT, Pressed, Remapping, Report,
-    held_cursor_point, modifier_change_events,
+    ActionKeys, Answer, Bindings, Devices, Event, Mapper, NO_CURSOR_POINT, Pressed, RawInput, Record, Remapping, Report,
+    WHEEL_DELTA, held_cursor_point, modifier_change_events,
 };
 use super::clicks::ClickTimes;
 use super::contexts::{ExploreCursor, explore_update_input_context};
@@ -260,6 +260,83 @@ fn a_change_of_modifiers_releases_under_the_old_and_presses_under_the_new() {
                 word: shifted(F2),
                 trigger: Trigger::Press
             },
+        ]
+    );
+}
+
+/// Fixture: the left Shift key's scancode (`DIK_LSHIFT`).
+const LEFT_SHIFT: u16 = 0x2A;
+
+/// Fixture: a frame's time in milliseconds, past the double click's reach of a button never pressed.
+const FRAME_MS: u32 = 1_000;
+
+/// An event of `word` with the modifiers `held`.
+fn event(word: InputWord, held: Modifiers, trigger: Trigger) -> Event {
+    Event {
+        word: word.with(held),
+        trigger,
+    }
+}
+
+/// Property 4 (`Poll` 0x008804F0: `PollKeyboard` 0x0087FCF0, then `ReadMouse` 0x0087FF40): a frame's events are the
+/// keyboard's records in the order they came, a modifier key's record releasing and pressing the held keys where it
+/// falls, then the mouse's buttons and wheel in the order they came, whatever order the devices' records came in
+/// between them.
+#[test]
+fn a_frames_keys_are_sent_in_the_order_they_moved_then_the_mouses() {
+    let records = [
+        Record::Button {
+            code: mouse::LEFT,
+            down: true,
+        },
+        Record::Key { code: F1, down: true },
+        Record::Key {
+            code: LEFT_SHIFT,
+            down: true,
+        },
+        Record::Key { code: F2, down: true },
+        Record::Wheel(WHEEL_DELTA),
+        Record::Button {
+            code: mouse::LEFT,
+            down: false,
+        },
+    ];
+    let events = RawInput::default().poll(&records, false, (false, false), FRAME_MS);
+    let (key, left) = (InputWord::key, InputWord::mouse(mouse::LEFT));
+    let (none, shift) = (Modifiers::NONE, Modifiers::SHIFT);
+    assert_eq!(
+        events,
+        [
+            event(key(F1), none, Trigger::Press),
+            event(key(F1), none, Trigger::Release),
+            event(key(F1), shift, Trigger::Press),
+            event(key(F2), shift, Trigger::Press),
+            event(left, shift, Trigger::Press),
+            event(InputWord::mouse(mouse::WHEEL_UP), none, Trigger::Scroll),
+            event(left, shift, Trigger::Release),
+        ]
+    );
+}
+
+/// Property 4 (`ReadMouse` 0x0087FF40, 0x0087F330, 0x0087F5E0): a button held across a change of modifiers is released
+/// under the old and pressed under the new after the keyboard's events, once for the frame.
+#[test]
+fn a_button_held_across_a_change_of_modifiers_is_pressed_again_after_the_keys() {
+    let mut raw = RawInput::default();
+    raw.refresh_device_states([F1], [mouse::LEFT]);
+    let records = [Record::Key {
+        code: LEFT_SHIFT,
+        down: true,
+    }];
+    let events = raw.poll(&records, false, (false, false), FRAME_MS);
+    let left = InputWord::mouse(mouse::LEFT);
+    assert_eq!(
+        events,
+        [
+            event(InputWord::key(F1), Modifiers::NONE, Trigger::Release),
+            event(InputWord::key(F1), Modifiers::SHIFT, Trigger::Press),
+            event(left, Modifiers::NONE, Trigger::Release),
+            event(left, Modifiers::SHIFT, Trigger::Press),
         ]
     );
 }

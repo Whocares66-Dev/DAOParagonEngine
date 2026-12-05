@@ -1,6 +1,7 @@
 //! The player's hands through the remote control (`paragon/input`): keys, mouse buttons, the mouse's motion, the wheel
 //! and the pointer's place, written as the window's own input messages (KeyboardInput, MouseButtonInput, MouseMotion,
-//! MouseWheel, CursorMoved) and a pointer of its own, so Bevy's input systems make of them what they make of a player's: the camera,
+//! MouseWheel, CursorMoved), each beside its record in the window's ordered stream (`WindowEvent`, as bevy_winit writes
+//! both, which the input's read takes), and a pointer of its own, so Bevy's input systems make of them what they make of a player's: the camera,
 //! the walk, the quickbar and the interface take them by the same path. A test or a helper drives the hero with the
 //! controls instead of around them.
 //!
@@ -19,7 +20,7 @@ use bevy::input::mouse::{MouseButtonInput, MouseMotion, MouseScrollUnit, MouseWh
 use bevy::input::touch::TouchPhase;
 use bevy::prelude::*;
 use bevy::remote::{BrpError, BrpResult};
-use bevy::window::{CursorMoved, PrimaryWindow};
+use bevy::window::{CursorMoved, PrimaryWindow, WindowEvent};
 use serde_json::{Value, json};
 
 /// What is still to be sent: timed releases and the rest of a spread motion.
@@ -140,18 +141,29 @@ fn send_key(world: &mut World, window: Entity, code: KeyCode, name: &str, state:
         ),
         None => (Key::Unidentified(NativeKey::Unidentified), None),
     };
-    world.write_message(KeyboardInput {
-        key_code: code,
-        logical_key,
-        state,
-        text,
-        repeat: false,
-        window,
-    });
+    send(
+        world,
+        KeyboardInput {
+            key_code: code,
+            logical_key,
+            state,
+            text,
+            repeat: false,
+            window,
+        },
+    );
 }
 
 fn send_button(world: &mut World, window: Entity, button: MouseButton, state: ButtonState) {
-    world.write_message(MouseButtonInput { button, state, window });
+    send(world, MouseButtonInput { button, state, window });
+}
+
+/// A typed input message and its record in the window's ordered stream, as bevy_winit writes the two
+/// (`bevy_winit::system`'s pairs of writes).
+fn send<M: Message + Clone + Into<WindowEvent>>(world: &mut World, message: M) {
+    let record: WindowEvent = message.clone().into();
+    world.write_message(record);
+    world.write_message(message);
 }
 
 /// `paragon/input`: see the module's head.
@@ -184,11 +196,14 @@ pub fn input(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                 .resource_mut::<crate::ui::gui::remote_hooks::GuiInput>()
                 .point(f64::from(x * scale), f64::from(y * scale));
         }
-        world.write_message(CursorMoved {
-            window,
-            position: Vec2::new(x, y),
-            delta: None,
-        });
+        send(
+            world,
+            CursorMoved {
+                window,
+                position: Vec2::new(x, y),
+                delta: None,
+            },
+        );
         done.push(json!({ "cursor": [x, y] }));
     }
 
@@ -247,13 +262,16 @@ pub fn input(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     }
 
     if let Some(n) = get("wheel").and_then(Value::as_f64) {
-        world.write_message(MouseWheel {
-            unit: MouseScrollUnit::Line,
-            x: 0.0,
-            y: n as f32,
-            window,
-            phase: TouchPhase::Moved,
-        });
+        send(
+            world,
+            MouseWheel {
+                unit: MouseScrollUnit::Line,
+                x: 0.0,
+                y: n as f32,
+                window,
+                phase: TouchPhase::Moved,
+            },
+        );
         done.push(json!({ "wheel": n }));
     }
 
@@ -272,49 +290,59 @@ pub fn drain_input(
     mut keys: MessageWriter<KeyboardInput>,
     mut buttons: MessageWriter<MouseButtonInput>,
     mut motion: MessageWriter<MouseMotion>,
+    mut records: MessageWriter<WindowEvent>,
 ) {
     let Ok(window) = windows.single() else { return };
     let now = time.elapsed_secs_f64();
     let pending = &mut *pending;
+    // Each typed message is written beside its record in the window's ordered stream, as bevy_winit writes them.
     pending.releases.retain(|&(at, release)| {
         if at > now {
             return true;
         }
         match release {
             Release::Key(code) => {
-                keys.write(KeyboardInput {
+                let key = KeyboardInput {
                     key_code: code,
                     logical_key: Key::Unidentified(NativeKey::Unidentified),
                     state: ButtonState::Released,
                     text: None,
                     repeat: false,
                     window,
-                });
+                };
+                records.write(WindowEvent::KeyboardInput(key.clone()));
+                keys.write(key);
             }
             Release::Button(button) => {
-                buttons.write(MouseButtonInput {
+                let button = MouseButtonInput {
                     button,
                     state: ButtonState::Released,
                     window,
-                });
+                };
+                records.write(button.into());
+                buttons.write(button);
             }
         }
         false
     });
     // After the releases, so a tap's release comes a frame after its press, as one sent without a cursor does.
     for (button, hold) in std::mem::take(&mut pending.presses) {
-        buttons.write(MouseButtonInput {
+        let press = MouseButtonInput {
             button,
             state: ButtonState::Pressed,
             window,
-        });
+        };
+        records.write(press.into());
+        buttons.write(press);
         if let Some(seconds) = hold {
             pending.releases.push((now + seconds, Release::Button(button)));
         }
     }
     if let Some((left, frames)) = pending.motion.take() {
         let share = left / frames as f32;
-        motion.write(MouseMotion { delta: share });
+        let moved = MouseMotion { delta: share };
+        records.write(moved.into());
+        motion.write(moved);
         if frames > 1 {
             pending.motion = Some((left - share, frames - 1));
         }
