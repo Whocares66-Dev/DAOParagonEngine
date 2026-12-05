@@ -29,7 +29,9 @@ use crate::ui::gui::scene_host::{
     saving_scene, scene_events, screen_pause, screens,
 };
 use crate::ui::gui::screen_messages::{TalkAsked, levelup_chains, portrait_talk, screen_keys, script_screen_asks};
-use crate::ui::gui::tree_refresh::{SelectionChanged, announce_selection_change, quickbars_update, refresh_tree};
+use crate::ui::gui::tree_refresh::{
+    SelectionChanged, announce_selection_change, quickbars_update, refresh_tree, write_back_newly_acquired,
+};
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::core_pipeline::upscaling::upscaling;
 use bevy::prelude::*;
@@ -120,6 +122,7 @@ impl Plugin for GuiPlugin {
             .init_resource::<crate::audio::gamesound::InterfaceSounds>()
             .init_resource::<GuiInput>()
             .init_resource::<SharedTree>()
+            .init_resource::<paragon_core::gui::panels::item_list::NewlyAcquiredShown>()
             // drive's Shares and the movies' names read the portraits' registry whatever movies are played; the
             // portrait plugin, added only with the portraits movie, fills them (PARAGON_GUI=mainmenu alone panicked).
             .init_resource::<crate::ui::portrait::Registered>()
@@ -136,6 +139,7 @@ impl Plugin for GuiPlugin {
                     quickbars_update,
                     announce_selection_change,
                     refresh_tree,
+                    write_back_newly_acquired,
                     over_frame,
                     // `UpdateGUI` (0x0052A470, F5) is after the world pass and the mode's update (F3).
                     drive
@@ -204,7 +208,7 @@ impl Plugin for GuiPlugin {
                     appearance_head,
                     portrait_talk,
                     screens,
-                    scene_events.after(refresh_tree),
+                    scene_events.after(write_back_newly_acquired),
                     (book_scene, book_blur).chain(),
                     screen_pause,
                     saving_scene,

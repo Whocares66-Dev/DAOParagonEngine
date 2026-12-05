@@ -8,6 +8,7 @@ use crate::world::level::Install;
 use bevy::prelude::*;
 use daolib_sys::{Creature, Placeable, PlaceableLoc, Store};
 use paragon_core::gui::full_screen::Screen;
+use paragon_core::gui::panels::item_list::NewlyAcquiredShown;
 use paragon_core::gui::system::handle_message_show_container_gui_message;
 use paragon_core::gui::tree::{Member, Slot, effect_icons};
 use paragon_data::item_views::{ItemCache, gone_item_view, item_view};
@@ -98,7 +99,8 @@ pub(super) fn announce_selection_change(mut world: ResMut<ScriptWorld>, mut chan
 pub(super) fn refresh_tree(
     mut selection_changes: MessageReader<SelectionChanged>,
     tree: Res<SharedTree>,
-    mut world: ResMut<ScriptWorld>,
+    world: Res<ScriptWorld>,
+    mut newly_acquired: ResMut<NewlyAcquiredShown>,
     install: Res<Install>,
     talks: Res<Talks>,
     mut cache: Local<std::collections::HashMap<i32, Slot>>,
@@ -712,7 +714,15 @@ pub(super) fn refresh_tree(
         .cloned()
         .collect();
     if !marked.is_empty() && !fake_loot() {
-        paragon_core::gui::panels::item_list::mark_newly_acquired(&mut world.0, &marked);
+        newly_acquired.0 = marked;
+    }
+}
+
+/// `Refresh`'s write-back (0x007FB8CF, core's [`NewlyAcquiredShown`]): the items [`refresh_tree`] showed newly acquired made
+/// so in the world, right after the refresh that read them. A frame with none leaves the world unchanged.
+pub(super) fn write_back_newly_acquired(mut shown: ResMut<NewlyAcquiredShown>, mut world: ResMut<ScriptWorld>) {
+    if !shown.0.is_empty() {
+        shown.write_back(&mut world.0);
     }
 }
 

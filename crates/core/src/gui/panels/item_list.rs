@@ -169,6 +169,19 @@ pub fn mark_newly_acquired(world: &mut World, entries: &[ItemView]) {
     }
 }
 
+/// The entries a refresh of the interface's lists showed newly acquired whose world items are not, kept from the refresh,
+/// which only reads the world, to [`write_back`](Self::write_back), which makes `Refresh`'s write (0x007FB8CF) right after it
+/// in the same frame.
+#[derive(bevy_ecs::resource::Resource, Debug, Default)]
+pub struct NewlyAcquiredShown(pub Vec<ItemView>);
+
+impl NewlyAcquiredShown {
+    /// [`mark_newly_acquired`] over the entries kept, which are let go.
+    pub fn write_back(&mut self, world: &mut World) {
+        mark_newly_acquired(world, &std::mem::take(&mut self.0));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -333,6 +346,31 @@ mod tests {
         assert!(new(newest));
         assert!(new(older));
         assert!(!new(alone));
+    }
+
+    /// The entries a refresh kept for the write-back are written to their items by it (0x007FB8CF) and let go, so the
+    /// write is made once for the refresh that showed them.
+    #[test]
+    fn the_entries_a_refresh_kept_are_written_back_once() {
+        let mut world = World::default();
+        let id = world.add(
+            crate::world::state::object::ObjectType::Item,
+            "gem",
+            "gem",
+            crate::scripting::value::OBJECT_INVALID,
+            Vec3::ZERO,
+        );
+        let mut data = crate::game::items::ItemData::of(&crate::game::items::ItemTemplate::default());
+        data.newly_acquired = false;
+        world.get_mut(id).unwrap().item = Some(data);
+        let mut shown = NewlyAcquiredShown(vec![ItemView {
+            id,
+            newly_acquired: true,
+            ..Default::default()
+        }]);
+        shown.write_back(&mut world);
+        assert!(world.get(id).unwrap().item.as_ref().unwrap().newly_acquired);
+        assert!(shown.0.is_empty());
     }
 
     /// The entry's AbilityInstance is set after every item from that item's ability (+0x660) and tag (+0xB8)
