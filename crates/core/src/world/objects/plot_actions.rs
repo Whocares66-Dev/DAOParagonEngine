@@ -247,16 +247,19 @@ pub fn use_plot_action_event(controlled: u32, id: i32) -> crate::scripting::even
 }
 
 /// `ArmyControl::HandleMessage_UsePlotActionMessage` 0x006FC480: a click on the bar's slot `slot`. With a controlled
-/// creature (`GetControlledCreature`, 0x006FC4B5) and an action in the shown list's slot (ArmyControl +0x68; a slot past
-/// its end reads the null default, 0x006FC4DD, and an empty slot sends nothing, 0x006FC4ED), the receiver it is
+/// creature (`GetControlledCreature`, 0x006FC4B5) and a slot of the shown list (ArmyControl +0x68; a slot past its end
+/// reads the null default, 0x006FC4DD, which the null test at 0x006FC4ED sends nothing for), the receiver it is
 /// delivered to at once (the creature's area, creature+0x254, 0x006FC4F7) and the event ([`use_plot_action_event`]).
+/// An empty slot of the five is not null: `SetPlotActionSet` (0x006FDB40) pads the list with the default action
+/// (`ArmyInfo(0, 0)`), and `SetPlotActionState` (0x006FD150) writes it back on a removal, so a click on one sends the
+/// event with the action id 0.
 pub fn handle_message_use_plot_action_message(
     world: &crate::world::World,
     slot: usize,
 ) -> Option<(u32, crate::scripting::events::EventData)> {
     let controlled = crate::game::party::selection::controlled(world);
     let area = world.get(controlled)?.area;
-    let id = world.plot_actions.shown.get(slot).copied().filter(|&id| id != 0)?;
+    let id = world.plot_actions.shown.get(slot).copied()?;
     Some((area, use_plot_action_event(controlled, id)))
 }
 
@@ -1673,11 +1676,14 @@ mod tests {
         assert_eq!(to, other);
     }
 
-    /// 0x006FC4ED: an empty slot (a null ArmyInfo, 0 here) sends nothing.
+    /// When the player clicks an empty slot of the plot action bar, the army control shall immediately send the use
+    /// event with the action id 0, as for any slot of the list. [HandleMessage_UsePlotActionMessage 0x006FC480: the test
+    /// at 0x006FC4ED is of a null entry; SetPlotActionSet 0x006FDB40 pads the list with the default ArmyInfo(0, 0)]
     #[test]
-    fn use_plot_action_message_0x006fc480_empty_slot_sends_nothing() {
-        let (w, _, _) = clicking();
-        assert!(handle_message_use_plot_action_message(&w, 1).is_none());
+    fn a_click_on_an_empty_plot_action_slot_sends_the_event_with_action_0() {
+        let (w, hero, _) = clicking();
+        let (_, e) = handle_message_use_plot_action_message(&w, 1).expect("an event");
+        assert_eq!((e.kind, e.creator, e.data.ints()), (USE_PLOT_ACTION, hero, &[0][..]));
     }
 
     /// 0x006FC4DD and 0x006FC4D1: a slot past the list's end, or a list with nothing in it (set 0), reads the null default.
@@ -1697,8 +1703,9 @@ mod tests {
         assert!(handle_message_use_plot_action_message(&w, 0).is_none());
     }
 
-    /// The slot is read from the list `SetPlotActionState` (0x006FD150) keeps: an action turned off empties its slot in
-    /// place (0x006FD2BC), so a click there sends nothing and the next slot still sends its own action (0x006FC4DF).
+    /// The slot is read from the list `SetPlotActionState` (0x006FD150) keeps: an action turned off leaves the default
+    /// action in its slot (0x006FD2BC), so a click there sends the action id 0 and the next slot still sends its own
+    /// action (0x006FC4DF).
     #[test]
     fn use_plot_action_message_0x006fc480_reads_the_slots_as_set_plot_action_state_left_them() {
         let (mut w, _, _) = clicking();
@@ -1706,7 +1713,10 @@ mod tests {
         w.plot_actions.set_state(1, 1);
         w.plot_actions.set_state(2, 1);
         w.plot_actions.set_state(1, 0);
-        assert!(handle_message_use_plot_action_message(&w, 0).is_none());
+        assert_eq!(
+            handle_message_use_plot_action_message(&w, 0).unwrap().1.data.ints(),
+            [0]
+        );
         assert_eq!(
             handle_message_use_plot_action_message(&w, 1).unwrap().1.data.ints(),
             [2]
