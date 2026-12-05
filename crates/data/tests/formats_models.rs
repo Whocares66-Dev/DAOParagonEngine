@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use daolib_sys::Index;
-use paragon_formats::{clip, mao, mesh, model};
+use paragon_formats::{clip, gad, mao, mesh, model};
 
 fn install() -> Option<Index> {
     let game = std::env::var("PARAGON_GAME")
@@ -631,4 +631,94 @@ fn the_installs_clip_events_read_as_daolib_reads_them() {
         t.compared += ours.len();
     }
     t.finish("clip events", EVENT_FILES_AT_LEAST);
+}
+
+/// The `.gad` files the install reads, at the least: one beside most creatures' clips.
+const ROOT_MOTIONS_AT_LEAST: usize = 1_000;
+
+/// How far DAOLib's turn at a key's time may be from the key: its slerp at a fraction of 0 weighs the key by a sine's
+/// ratio, which is 1 to a float's last places.
+const SLERP_TOLERANCE: f32 = 1e-5;
+
+/// The key DAOLib's sampler stands on at a key's time (`KeysAround` in its Gad.cpp, 0x00A38DE0): the first key up to
+/// its time, else the last key before the first one past the time, else the last.
+fn key_at(times: &[f32], time: f32) -> usize {
+    if times.first().is_none_or(|first| time <= *first) {
+        return 0;
+    }
+    times.iter().skip(1).position(|t| *t > time).unwrap_or(times.len() - 1)
+}
+
+/// Every root motion the install reads shall be read alike by both readers: the same length, the same flag, the same
+/// travel (the last translation key less the first), and at each key's time the same place, bit for bit, and the
+/// same turn, within [`SLERP_TOLERANCE`]; none where there are no keys. A file one refuses the other shall refuse.
+#[test]
+fn the_installs_root_motions_read_as_daolib_reads_them() {
+    let Some(index) = install() else { return };
+    let mut t = Tally::default();
+    for name in names(&index, "gad") {
+        let Ok(bytes) = index.read(&name) else {
+            t.unread += 1;
+            continue;
+        };
+        t.files += 1;
+        let (theirs, ours) = match (daolib_sys::Gad::parse(&bytes), gad::read(&bytes)) {
+            (Ok(theirs), Ok(ours)) => (theirs, ours),
+            (Err(_), Err(_)) => {
+                t.refused_both += 1;
+                continue;
+            }
+            (theirs, ours) => {
+                t.fault(
+                    &name,
+                    format!("DAOLib read: {}, ours: {:?}", theirs.is_ok(), ours.err()),
+                );
+                continue;
+            }
+        };
+        if (theirs.length().to_bits(), theirs.has_gob_anim()) != (ours.length.to_bits(), ours.has_gob_anim) {
+            t.fault(&name, "length or flag".into());
+        }
+        let travel = match (ours.translation.first(), ours.translation.last()) {
+            (Some(first), Some(last)) => [0, 1, 2].map(|i| last.position[i] - first.position[i]),
+            _ => [0.0; 3],
+        };
+        if theirs.travel().map(f32::to_bits) != travel.map(f32::to_bits) {
+            t.fault(&name, format!("travel: DAOLib {:?}, ours {travel:?}", theirs.travel()));
+        }
+        let times: Vec<f32> = ours.translation.iter().map(|k| k.time).collect();
+        for key in &ours.translation {
+            let expected = ours.translation[key_at(&times, key.time)].position;
+            if theirs.position_at(key.time).map(|p| p.map(f32::to_bits)) != Some(expected.map(f32::to_bits)) {
+                t.fault(&name, format!("place at {}", key.time));
+                break;
+            }
+        }
+        let times: Vec<f32> = ours.rotation.iter().map(|k| k.time).collect();
+        for key in &ours.rotation {
+            let expected = ours.rotation[key_at(&times, key.time)].orientation;
+            let near = theirs.orientation_at(key.time).is_some_and(|q| {
+                // The slerp may give the key's opposite, the same turn.
+                let sign = if q.iter().zip(expected).map(|(a, b)| a * b).sum::<f32>() < 0.0 {
+                    -1.0
+                } else {
+                    1.0
+                };
+                q.iter()
+                    .zip(expected)
+                    .all(|(a, b)| (a * sign - b).abs() <= SLERP_TOLERANCE)
+            });
+            if !near {
+                t.fault(&name, format!("turn at {}", key.time));
+                break;
+            }
+        }
+        if ours.translation.is_empty() != theirs.position_at(0.0).is_none()
+            || ours.rotation.is_empty() != theirs.orientation_at(0.0).is_none()
+        {
+            t.fault(&name, "keys where the other has none".into());
+        }
+        t.compared += ours.translation.len() + ours.rotation.len();
+    }
+    t.finish("root motions", ROOT_MOTIONS_AT_LEAST);
 }

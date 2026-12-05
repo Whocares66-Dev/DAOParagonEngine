@@ -34,6 +34,7 @@
 //! - [`model`]: a model's hierarchy (`.mmh`): its nodes with their transforms, bones, meshes, weapon trails and cloths.
 //! - [`mao`]: a material object (`.mao`, XML): its definition, textures and parameters, as the engine files them.
 //! - [`clip`]: an animation clip (`.ani`): its channels and their keys, the rotations decoded; and its events (`.evt`).
+//! - [`gad`]: a clip's root motion (`.gad`): its travel's and turn's keys.
 
 pub mod addins;
 pub mod bytes;
@@ -42,6 +43,7 @@ pub mod conversation;
 pub mod erf;
 pub mod fev;
 pub mod fsb;
+pub mod gad;
 pub mod gda;
 pub mod gff3;
 pub mod gff4;
