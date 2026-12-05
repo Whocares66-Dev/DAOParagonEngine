@@ -16,6 +16,7 @@ use crate::render::material::TakesDynamicLight;
 use crate::render::material::character::{DaoCharacter, DaoCharacterParams};
 use crate::render::material::static_mesh::{DaoStatic, PointLight, StaticInstances};
 use crate::render::render_path::{PathMaterials, Vanilla};
+use crate::scripting::rules;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::lights::LevelLights;
 use crate::world::level::{LevelRoot, creature_spawn::DrawnAs, hero::Player};
@@ -40,7 +41,7 @@ impl Plugin for SceneLightsPlugin {
         )
         .add_systems(
             PostUpdate,
-            (light_figures, light_level_meshes, flicker_statics)
+            (light_figures.pipe(fill_figures), light_level_meshes, flicker_statics)
                 .chain()
                 .after(prepare_lights)
                 .after(bevy::camera::visibility::VisibilitySystems::CheckVisibility)
@@ -82,7 +83,7 @@ pub struct EffectLit<M: Material> {
 /// (`GameModeCutscene::Update` 0x00692C60); then the frame is prepared and every light's wave steps.
 pub(crate) fn prepare_lights(
     lights: Option<ResMut<LevelLights>>,
-    script: Option<Res<crate::scripting::ScriptWorld>>,
+    state: Option<rules::State>,
     cutscenes: Option<Res<crate::conversation::cutscene::Cutscenes>>,
     creatures: Query<(&Transform, &crate::scripting::ScriptObject)>,
     objects: crate::scripting::Objects,
@@ -90,9 +91,9 @@ pub(crate) fn prepare_lights(
 ) {
     let Some(mut lights) = lights else { return };
     let lights = &mut *lights;
-    let controlled = script
-        .as_ref()
-        .map(|s| paragon_core::game::party::selection::controlled(&s.0))
+    let controlled = state
+        .as_deref()
+        .map(paragon_core::game::party::selection::controlled)
         .and_then(|id| creatures.get(objects.entity(id)?).ok())
         .map(|(t, _)| t.translation);
     let ground = crate::movement::ground::current();
@@ -122,42 +123,43 @@ struct FigureMeshes {
     seen: bool,
 }
 
-/// `ChooseForMoving` (0x00464560) for each figure a camera draws this frame, and `LightState::Fill` (0x0046B260) into
-/// its meshes' materials. A figure no camera draws keeps its held lights as they were until it is seen again.
+/// A figure a camera draws this frame, as [`light_figures`] found it: its meshes, the one body about them (its room's
+/// with it) and its light subset.
+struct FigureBody {
+    figure: Entity,
+    meshes: Vec<Entity>,
+    body: Body,
+    subset: Option<usize>,
+}
+
+/// `ChooseForMoving` (0x00464560) for each figure a camera draws this frame, its body and its subset read here (the room of
+/// its object as the rules place it, the subset of the grid shown), its choice and `LightState::Fill` (0x0046B260) into its
+/// meshes' materials made by [`fill_figures`]. A figure no camera draws keeps its held lights as they were until it is
+/// seen again.
 fn light_figures(
-    mut commands: Commands,
+    world: &World,
     lights: Option<Res<LevelLights>>,
     shown: Option<Res<crate::world::level::ShownArea>>,
-    script: Option<Res<crate::scripting::ScriptWorld>>,
-    time: Res<Time>,
     roots: Query<&GlobalTransform, With<LevelRoot>>,
     parents: Query<&ChildOf>,
-    mut figures: Query<
+    figures: Query<
         (
             &Transform,
             Option<&crate::scripting::ScriptObject>,
             Option<&HeldSubset>,
             Option<&HeldRoom>,
-            Option<&mut FigureLit>,
         ),
         Or<(With<DrawnAs>, With<Player>)>,
     >,
-    meshes: Query<(
-        Entity,
-        &PathMaterials,
-        Option<&MeshMaterial3d<DaoCharacter>>,
-        &GlobalTransform,
-        &Aabb,
-        &ViewVisibility,
-    )>,
-    mut materials: ResMut<Assets<DaoCharacter>>,
-) {
-    let (Some(lights), Ok(root)) = (lights, roots.single()) else {
-        return;
+    meshes: Query<(Entity, &PathMaterials, &GlobalTransform, &Aabb, &ViewVisibility)>,
+) -> Vec<FigureBody> {
+    let (Some(_), Ok(root)) = (lights, roots.single()) else {
+        return Vec::new();
     };
+    let script = rules::has_rules(world).then(|| rules::rules(world));
     let to_level = root.affine().inverse();
     let mut by_figure: HashMap<Entity, FigureMeshes> = HashMap::default();
-    for (entity, path, _, global, aabb, seen) in &meshes {
+    for (entity, path, global, aabb, seen) in &meshes {
         if !matches!(path.vanilla, Vanilla::Character(_)) {
             continue;
         }
@@ -176,29 +178,63 @@ fn light_figures(
         part.seen |= seen.get();
     }
     let ground = crate::movement::ground::current();
-    let manager = &lights.scene.manager;
-    let dt = time.delta_secs();
+    let mut bodies = Vec::new();
     for (figure, part) in by_figure {
         // Only what a camera draws this frame (0x0045BE65).
         if !part.seen {
             continue;
         }
-        let Ok((transform, object, held_subset, held_room, lit)) = figures.get_mut(figure) else {
+        let Ok((transform, object, held_subset, held_room)) = figures.get(figure) else {
             continue;
         };
         let at = transform.translation;
-        let room = ground.as_ref().and_then(|g| match (held_room, object, &script) {
+        let room = ground.as_ref().and_then(|g| match (held_room, object, script) {
             (Some(held), ..) => Some(held.0),
-            (None, Some(object), Some(script)) => g.room_of(&script.0, object.0),
+            (None, Some(object), Some(script)) => g.room_of(script, object.0),
             _ => g.room_at(at.to_array()),
         });
         let subset = light_subset_of(held_subset.map(|h| h.0), || {
             script
-                .as_ref()
-                .and_then(|w| crate::movement::walk::shown_grid(&w.0, shown.as_deref()))
+                .and_then(|w| crate::movement::walk::shown_grid(w, shown.as_deref()))
                 .and_then(|g| g.light_subset(at.truncate().core()))
         });
-        let body = sphere_about(&part.spheres, room);
+        bodies.push(FigureBody {
+            figure,
+            meshes: part.meshes,
+            body: sphere_about(&part.spheres, room),
+            subset,
+        });
+    }
+    bodies
+}
+
+/// Each figure [`light_figures`] found chosen for once, as one body (`ChooseForMoving` 0x00464560), and its registers put
+/// into each of its meshes' materials (`LightState::Fill` 0x0046B260).
+fn fill_figures(
+    In(bodies): In<Vec<FigureBody>>,
+    mut commands: Commands,
+    lights: Option<Res<LevelLights>>,
+    time: Res<Time>,
+    roots: Query<&GlobalTransform, With<LevelRoot>>,
+    mut figures: Query<Option<&mut FigureLit>, Or<(With<DrawnAs>, With<Player>)>>,
+    meshes: Query<(&PathMaterials, Option<&MeshMaterial3d<DaoCharacter>>)>,
+    mut materials: ResMut<Assets<DaoCharacter>>,
+) {
+    let (Some(lights), Ok(root)) = (lights, roots.single()) else {
+        return;
+    };
+    let manager = &lights.scene.manager;
+    let dt = time.delta_secs();
+    for FigureBody {
+        figure,
+        meshes: parts,
+        body,
+        subset,
+    } in bodies
+    {
+        let Ok(lit) = figures.get_mut(figure) else {
+            continue;
+        };
         let registers = match lit {
             Some(mut lit) => {
                 manager.choose_for_figure(&mut lit.0, &body, subset, dt);
@@ -212,8 +248,8 @@ fn light_figures(
                 registers
             }
         };
-        for mesh in part.meshes {
-            let Ok((_, path, bound, ..)) = meshes.get(mesh) else {
+        for mesh in parts {
+            let Ok((path, bound)) = meshes.get(mesh) else {
                 continue;
             };
             let Vanilla::Character(vanilla) = &path.vanilla else {
@@ -494,7 +530,7 @@ mod tests {
         app.init_resource::<Time>()
             .init_resource::<Assets<DaoCharacter>>()
             .insert_resource(LevelLights::of_fills(vec![lamp(1.0)], 3))
-            .add_systems(Update, (prepare_lights, light_figures).chain());
+            .add_systems(Update, (prepare_lights, light_figures.pipe(fill_figures)).chain());
         app.world_mut().spawn((LevelRoot, GlobalTransform::default()));
         app
     }
