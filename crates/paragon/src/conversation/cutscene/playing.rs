@@ -326,14 +326,16 @@ impl Playing {
         for actor in &mut cut.actors {
             paragon_core::conversation::cutscene::actor_list::keep_created_actions(&mut actor.actions, |x| x.kind_type);
         }
-        // Each action as `CreateAction` (0x007DDAA0) makes it: a spoken line's stop is its constructor's (0x007DC0D0).
+        // Each action as `CreateAction` (0x007DDAA0) makes it: a spoken line's stop is its constructor's (0x007DC0D0), and
+        // so is a face's (0x007DD1B0).
         for x in cut
             .actors
             .iter_mut()
             .flat_map(|a| &mut a.actions)
             .chain(&mut cut.henchman_actions)
         {
-            x.stop = paragon_core::conversation::cutscene::actions::action_speak_line(x.kind_type, x.stop);
+            let line_stop = rules::actions::action_speak_line(x.kind_type, x.stop);
+            x.stop = rules::actions::action_animate_face(x.kind_type, line_stop);
         }
         // A skip marker's constructor puts its start among the player's where it is before the run time (0x007DCC60): the
         // player keeps or drops each (`cutscene_player::keeps_skip_marker`).

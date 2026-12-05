@@ -107,6 +107,28 @@ pub fn action_speak_line(kind_type: u8, stop: f32) -> f32 {
     }
 }
 
+/// The stop a face's constructor gives it: the same float 1e10 at 0x00B1FD44 as a spoken line's (FLD at 0x007DD35F).
+pub const ACTION_ANIMATE_FACE_STOP: f32 = ACTION_SPEAK_LINE_STOP;
+
+/// `EC::Cutscene::Actor::ActionAnimateFace::ActionAnimateFace` (0x007DD1B0): the stop an action of `kind_type` keeps once it
+/// is made. As for a spoken line ([`action_speak_line`]), `Action::Action` (0x007DA530, CALL at 0x007DD1E7) reads the file's
+/// stop into +0x8 and the face's constructor then overwrites it with [`ACTION_ANIMATE_FACE_STOP`] (FSTP [ESI+0x8] at
+/// 0x007DD367), whatever the file wrote: both branches past the face's load (JE at 0x007DD348 and 0x007DD34E) land on the
+/// FLD, so every face is live to the cut's end and its file stop is never one of the step's times. Every other kind keeps
+/// the stop it is given.
+///
+/// The rest of the constructor is the reader's and the host's: the face's name is its localised string's reference (read
+/// at 0x007DD23B) with `_m` added, the head move (field 5564, +0x64, 0x007DD336) and the begun byte
+/// (+0x60, cleared at 0x007DD2DF) are the reader's and the step's, and the face manager's `LoadAnimSet` (slot 0x20, CALL at
+/// 0x007DD35D) is a prefetch the host's lookup by name does when the face plays.
+pub fn action_animate_face(kind_type: u8, stop: f32) -> f32 {
+    if kind_type == ActionKind::AnimateFace as u8 {
+        ACTION_ANIMATE_FACE_STOP
+    } else {
+        stop
+    }
+}
+
 /// Whether a spoken line asks for a voice at all (`ActionSpeakLine::ActionSpeakLine` 0x007DC0D0): not with its NoVOIngame
 /// byte set (field 5565, the JNZ at 0x007DC2E3 past the event), not without a Text field (`text` none, JZ at 0x007DC312:
 /// no event name built, so no instance at 0x007DC33D), and not without a bank, whose name `<bank>/VO/<strref>` no event
@@ -597,6 +619,62 @@ mod tests {
         assert_eq!(line, [3.0]);
         let movie = step_times([made(ActionKind::PlayMovie)], [], 1.5, 3.0);
         assert_eq!(movie, [2.0, 3.0]);
+    }
+
+    /// Fixture: a face of the cut's first actor, as made, its file stop `file_stop`.
+    fn face_actor(start: f32, file_stop: f32) -> step::Actor {
+        step::Actor {
+            id: 1,
+            origin_position: Vec3::ZERO,
+            origin_orientation: Quat::IDENTITY,
+            pose: None,
+            previous_pose: None,
+            camera_target: None,
+            actions: vec![step::Action {
+                kind_type: ActionKind::AnimateFace as u8,
+                start,
+                stop: action_animate_face(ActionKind::AnimateFace as u8, file_stop),
+                text: 7,
+                ..Default::default()
+            }],
+        }
+    }
+
+    /// FSTP [ESI+0x8] at 0x007DD367: a face's stop is the constructor's 1e10, whatever the file wrote; every other kind,
+    /// a spoken line's included, keeps the stop it is given.
+    #[test]
+    fn action_animate_face_0x007dd1b0_a_face_keeps_1e10_whatever_the_file_wrote() {
+        for file_stop in [0.0, 2.0, 30.0] {
+            assert_eq!(
+                action_animate_face(ActionKind::AnimateFace as u8, file_stop),
+                ACTION_ANIMATE_FACE_STOP
+            );
+        }
+        for kind in [ActionKind::PlayAnimation, ActionKind::SpeakLine, ActionKind::PlayMovie] {
+            assert_eq!(action_animate_face(kind as u8, 2.0), 2.0);
+        }
+    }
+
+    /// The made stop with `ActionAnimateFace::Update`'s gate ([`player::starts`]): a face whose file stop lies before its
+    /// start would never be live, yet with the constructor's stop it begins at its first run in the window, and is still
+    /// live well past where the file had it stop.
+    #[test]
+    fn action_animate_face_0x007dd1b0_a_face_begins_whatever_its_file_stop() {
+        let actors = [face_actor(1.0, 0.5)];
+        let mut started = std::collections::HashSet::new();
+        assert_eq!(
+            player::starts(&actors, &[1.0], 0.9, 1.0, false, true, &mut started),
+            [player::Started::Face(0, 0)]
+        );
+        assert!(live(actors[0].actions[0].start, actors[0].actions[0].stop, 100.0));
+    }
+
+    /// `CutscenePlayer::CollectStepTimes` (0x007DA0F0) reads each action's +0x8: a face's file stop, overwritten by the
+    /// constructor, is never one of the step's times.
+    #[test]
+    fn action_animate_face_0x007dd1b0_a_faces_file_stop_is_no_step_time() {
+        let made = (1.0, action_animate_face(ActionKind::AnimateFace as u8, 2.0));
+        assert_eq!(step_times([made], [], 1.5, 3.0), [3.0]);
     }
 
     /// `~ActionAnimateFace` 0x007D98D0 asks nothing of the face it stops (no test of the face between the player's fetch at
