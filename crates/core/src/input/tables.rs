@@ -3832,7 +3832,8 @@ impl KeyRecords {
 }
 
 /// The first value of a key in a section of an ini file, as `GetPrivateProfileStringW` finds it: section and key
-/// names compared without regard to case (0x008956E3), the value trimmed.
+/// names compared without regard to case (0x008956E3), the value trimmed, and one pair of single or double quotation
+/// marks around it taken off (the API's own rule: marks enclosing the string are discarded).
 pub fn ini_value<'a>(ini: &'a str, section: &str, key: &str) -> Option<&'a str> {
     let mut current = "";
     ini.lines().find_map(|line| {
@@ -3842,8 +3843,16 @@ pub fn ini_value<'a>(ini: &'a str, section: &str, key: &str) -> Option<&'a str> 
             return None;
         }
         let (k, value) = line.split_once('=')?;
-        (current.eq_ignore_ascii_case(section) && k.trim().eq_ignore_ascii_case(key)).then(|| value.trim())
+        (current.eq_ignore_ascii_case(section) && k.trim().eq_ignore_ascii_case(key)).then(|| unquoted(value.trim()))
     })
+}
+
+/// A value less the one pair of matching quotation marks enclosing it, single or double; itself where it has none.
+fn unquoted(value: &str) -> &str {
+    ['"', '\'']
+        .into_iter()
+        .find_map(|mark| value.strip_prefix(mark)?.strip_suffix(mark))
+        .unwrap_or(value)
 }
 
 /// An ini file's text with one value written, as `WritePrivateProfileStringW` (`WriteIniString` 0x004E1CD0's call) writes
@@ -4242,6 +4251,22 @@ mod tests {
         assert_eq!(ini_value(&added, "Other", "A"), Some("1"));
         let appended = write_ini_value("", INI_SECTION, "ToggleMap_0", "Keyboard::Button_M");
         assert_eq!(appended, "[Key Bindings]\r\nToggleMap_0=Keyboard::Button_M\r\n");
+    }
+
+    /// When a key's value in the bindings file is enclosed in one pair of single or double quotation marks, the read
+    /// shall give the value without them, and a value with a mark at one end only as it stands.
+    /// [IniFile::ReadIniString 0x004E1BF0 reads through GetPrivateProfileStringW, which discards enclosing marks]
+    #[test]
+    fn a_quoted_ini_value_is_read_without_its_marks() {
+        let ini = concat!(
+            "[Key Bindings]\r\n",
+            "A_0=\"Keyboard::Button_M\"\r\n",
+            "A_1='Keyboard::Button_N'\r\n",
+            "B_0=\"Keyboard::Button_O\r\n",
+        );
+        assert_eq!(ini_value(ini, INI_SECTION, "A_0"), Some("Keyboard::Button_M"));
+        assert_eq!(ini_value(ini, INI_SECTION, "A_1"), Some("Keyboard::Button_N"));
+        assert_eq!(ini_value(ini, INI_SECTION, "B_0"), Some("\"Keyboard::Button_O"));
     }
 
     /// `InputWord::ToIniText` 0x0088E560: empty for no word (0x0088E5AA); Shift, Alt, Control in that order (0x0088E5CF,

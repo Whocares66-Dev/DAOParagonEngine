@@ -260,6 +260,18 @@ const LAST_MOUSE_BUTTON: u16 = 0x13;
 /// The last gamepad button's code (`InputCode::IsGamepadButton` 0x00880670: 0 to 0x1F).
 const LAST_GAMEPAD_BUTTON: u16 = 0x1F;
 
+/// The trigger of a word's state bits ([`trigger_state`] back); none for a word with no state.
+const fn state_trigger(state: InputWord) -> Option<Trigger> {
+    match state.0 & STATE_MASK {
+        RELEASE_STATE => Some(Trigger::Release),
+        PRESS_STATE => Some(Trigger::Press),
+        DOUBLE_CLICK_STATE => Some(Trigger::DoubleClick),
+        MOVE_STATE => Some(Trigger::Move),
+        SCROLL_STATE => Some(Trigger::Scroll),
+        _ => None,
+    }
+}
+
 /// A trigger's state bits.
 const fn trigger_state(trigger: Trigger) -> u32 {
     match trigger {
@@ -533,6 +545,16 @@ fn keymap_label(label: &str) -> Option<(Action, usize)> {
     Action::ALL.iter().find(|a| a.name() == name).map(|a| (*a, slot))
 }
 
+/// One notch of the wheel in a mouse record's data (Windows' `WHEEL_DELTA`).
+pub const WHEEL_DELTA: i32 = 120;
+
+/// The notches of one wheel record (`RawInputWin32::ReadMouse` 0x0087FF40, the record of offset 8): its data over
+/// [`WHEEL_DELTA`], cut toward zero, each record by itself. A record of less than a notch makes none, and two such
+/// records are not added up.
+pub const fn wheel_record_notches(data: i32) -> i32 {
+    data / WHEEL_DELTA
+}
+
 /// A key event: the word with the modifiers held, and its edge or motion.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Event {
@@ -582,14 +604,28 @@ pub struct Mapper {
 }
 
 impl Mapper {
+    /// The mapper as the actions' keys make it. An action's entry is filed under its key put with the entry's state
+    /// (`GroupedInputs::SetKey` 0x00893A40 hands each of the slot's mapper entries the key, and
+    /// `InputMapper::SetMappingValue` 0x0087D5A0 files the entry again under [`merge_event`] of the key and the entry's
+    /// state, storing both): the event the key's own device makes, so a keyboard key given to a wheel's mapping sends its
+    /// text on the key's press, and the wheel given to a key's mapping on a notch. A key the state cannot go with merges
+    /// to none and none, an entry no event reaches.
+    ///
+    /// Left: the exe merges with the state the entry holds, which is the last merge's, not the registered one, so an
+    /// entry once merged to none (a key its action refuses, which only `LoadFromConfig` 0x00895783 can give it, with no
+    /// `IsKeyValid` asked) takes no later key until the keys are cleared. Here each build merges with the registered
+    /// state; for every pair that does not merge to none the two give the same entry.
     pub fn build(keys: &ActionKeys) -> Self {
         let mut m = Self::default();
         for r in REGISTRATIONS {
             match *r {
                 Registration::Message { action, trigger, text } => {
                     for slot in 0..2 {
-                        let word = keys.get(action, slot);
-                        if !word.is_none() {
+                        let (word, state) = merge_event(keys.get(action, slot), mapping_state(action, trigger));
+                        if word.is_none() {
+                            continue;
+                        }
+                        if let Some(trigger) = state_trigger(state) {
                             m.exact.entry(Event { word, trigger }).or_default().push(text);
                         }
                     }
@@ -2506,6 +2542,73 @@ mod tests {
                 "{m:?}"
             );
         }
+    }
+
+    /// When an action is given a key, the mapper shall send the action's message on the event that key's own device
+    /// makes: a keyboard key given to the wheel's zoom on its press, the wheel given to a key's action on a notch, a
+    /// mouse button given to a key's action on its press, and never on the trigger the mapping was registered with
+    /// where the key cannot make it. [GroupedInputs::SetKey 0x00893A40; InputMapper::SetMappingValue 0x0087D5A0;
+    /// MergeEvent 0x008807E0: a keyboard key under the wheel's state 0x00880A31, a wheel code under a keyboard press
+    /// 0x00880AE1]
+    #[test]
+    fn an_actions_message_is_sent_on_the_event_its_keys_device_makes() {
+        let (page_down, wheel, button) = (
+            InputWord::key(0xD1),
+            InputWord::mouse(mouse::WHEEL_UP),
+            InputWord::mouse(mouse::LEFT),
+        );
+        let mut keys = ActionKeys::default();
+        assert!(keys.set_key(Action::ZoomIn, 1, page_down).is_some());
+        assert!(keys.set_key(Action::Screenshot, 0, wheel).is_some());
+        assert!(keys.set_key(Action::ToggleJournal, 0, button).is_some());
+        let mapper = Mapper::build(&keys);
+        assert!(sends(&mapper, page_down, Trigger::Press, "CameraZoomInMessage"));
+        assert!(
+            !sends(&mapper, page_down, Trigger::Scroll, "CameraZoomInMessage"),
+            "a keyboard key makes no wheel event"
+        );
+        assert!(sends(&mapper, wheel, Trigger::Scroll, "TakeScreenshotMessage"));
+        assert!(
+            !sends(&mapper, wheel, Trigger::Press, "TakeScreenshotMessage"),
+            "the wheel makes no press"
+        );
+        assert!(
+            sends(&mapper, button, Trigger::Press, "ToggleFullScreenGUIMessage Journal"),
+            "a button keeps the key mapping's press"
+        );
+        assert!(!sends(&mapper, button, Trigger::Scroll, "ToggleFullScreenGUIMessage Journal"));
+    }
+
+    /// When the mouse is read, each wheel record shall make its data's whole notches by itself, cut toward zero: a
+    /// record of less than a notch makes none, two of them make none together, and a record of two and a half makes
+    /// two, down as up. [RawInputWin32::ReadMouse 0x0087FF40: the record's data over WHEEL_DELTA]
+    #[test]
+    fn a_wheel_records_notches_are_its_own_whole_ones() {
+        assert_eq!(wheel_record_notches(WHEEL_DELTA), 1);
+        assert_eq!(wheel_record_notches(-WHEEL_DELTA), -1);
+        assert_eq!(wheel_record_notches(WHEEL_DELTA / 2), 0);
+        assert_eq!(
+            wheel_record_notches(WHEEL_DELTA / 2) + wheel_record_notches(WHEEL_DELTA / 2),
+            0,
+            "two half notches are not one"
+        );
+        assert_eq!(wheel_record_notches(WHEEL_DELTA * 5 / 2), 2);
+        assert_eq!(wheel_record_notches(-WHEEL_DELTA * 5 / 2), -2);
+    }
+
+    /// The game's own keys: the wheel zooms on its notch and the zoom's second keys on their press.
+    /// [SetDefaultKeyBindings 0x006E9510; RegisterActions 0x006E30D0]
+    #[test]
+    fn the_default_zoom_keys_send_the_zoom_messages_on_their_press() {
+        let mapper = Mapper::build(&ActionKeys::load(Vec::new(), None));
+        assert!(sends(
+            &mapper,
+            InputWord::mouse(mouse::WHEEL_UP),
+            Trigger::Scroll,
+            "CameraZoomInMessage"
+        ));
+        assert!(sends(&mapper, InputWord::key(0xD1), Trigger::Press, "CameraZoomInMessage"));
+        assert!(sends(&mapper, InputWord::key(0xC9), Trigger::Press, "CameraZoomOutMessage"));
     }
 
     /// The entry's state word (its trigger with the mapping's device) is what IsKeyValid 0x00893840 puts a key with:

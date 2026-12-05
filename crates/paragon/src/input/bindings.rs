@@ -4,12 +4,12 @@
 //! messages core's dispatch lets through sent as [`KeyMessage`]s and the frame's numbered inputs kept ([`Inputs`]).
 
 use super::word::{held, mouse_code, scancode};
-use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
+use bevy::input::mouse::{AccumulatedMouseMotion, MouseScrollUnit, MouseWheel};
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use paragon_core::input::bindings::{
-    Bindings, Devices, Event, Mapper, Pressed, emit_key_releases, held_cursor_point, modifier_change_events,
-    swapped_mouse_code,
+    Bindings, Devices, Event, Mapper, Pressed, WHEEL_DELTA, emit_key_releases, held_cursor_point,
+    modifier_change_events, swapped_mouse_code, wheel_record_notches,
 };
 use paragon_core::input::clicks::ClickTimes;
 use paragon_core::input::tables::{NumberedInput, Trigger};
@@ -296,7 +296,7 @@ pub fn register(keys: Res<ActionKeys>, mut registered: ResMut<Registered>) {
 pub fn read(
     keys: Res<ButtonInput<KeyCode>>,
     buttons: Res<ButtonInput<MouseButton>>,
-    scroll: Res<AccumulatedMouseScroll>,
+    mut wheel: MessageReader<MouseWheel>,
     motion: Res<AccumulatedMouseMotion>,
     time: Res<Time<Real>>,
     world: Res<crate::scripting::ScriptWorld>,
@@ -374,13 +374,27 @@ pub fn read(
             }
         }
     }
-    let notches = match scroll.unit {
-        MouseScrollUnit::Line => scroll.delta.y.round(),
-        MouseScrollUnit::Pixel => scroll.delta.y.signum(),
-    };
-    // The wheel's and the motion's words take no modifiers, and an axis that did not move makes no event
-    // (`RawInputWin32::ReadMouse` 0x0087FF40: core's `Event::wheel` and `Event::motion`).
-    events.extend(Event::wheel(notches as i32));
+    // The wheel, record by record (`RawInputWin32::ReadMouse` 0x0087FF40): each of the frame's wheel messages stands for
+    // one of DirectInput's records, its lines the record's data over a notch, and makes its own whole notches (core's
+    // `wheel_record_notches`), in the messages' order. Lost against the exe: DirectInput's own records (winit hands on
+    // the window's wheel messages, which need not be cut where the device's records are) and their place among the
+    // buttons' records (the wheel's events here come after the frame's presses and releases). A pixel-unit scroll (a
+    // touchpad's, which DirectInput has none of) is Paragon's own: one notch a frame, by the sign of the frame's sum.
+    let mut pixels = 0.0;
+    for record in wheel.read() {
+        match record.unit {
+            MouseScrollUnit::Line => {
+                let data = (record.y * WHEEL_DELTA as f32).round() as i32;
+                events.extend(Event::wheel(wheel_record_notches(data)));
+            }
+            MouseScrollUnit::Pixel => pixels += record.y,
+        }
+    }
+    if pixels != 0.0 {
+        events.extend(Event::wheel(pixels.signum() as i32));
+    }
+    // The wheel's and the motion's words take no modifiers, and an axis that did not move makes no event (core's
+    // `Event::wheel` and `Event::motion`).
     events.extend(Event::motion(motion.delta.x != 0.0, motion.delta.y != 0.0));
     let modes = &world.0.input.modes;
     let dispatched = registered.mapper.dispatch(
