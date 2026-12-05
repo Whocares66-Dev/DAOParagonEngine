@@ -1,9 +1,8 @@
 //! Each object's drawings: an entity that draws one of the rules' objects [`Draws`] the object's entity (a Bevy
-//! relationship, whose target [`Drawings`] Bevy keeps on the object's entity), and names the object by its id in
-//! [`ScriptObject`] for the readers that still look it up so (plan-b2c step R2 turns them to [`Draws`]).
-//! [`ObjectDrawings`] finds an object's drawing by its id through core's object table; an object's entity despawned
-//! marks its drawings [`Gone`] ([`mark_gone`]), found by the id until [`despawn_gone`] lets them go at the end of the
-//! frame.
+//! relationship, whose target [`Drawings`] Bevy keeps on the object's entity), through which it reaches the object's
+//! components and its id ([`Draws::id`], [`named`]). [`ObjectDrawings`] finds an object's drawing by its id through
+//! core's object table; an object's entity despawned marks its drawings [`Gone`] ([`mark_gone`]), found by the id until
+//! [`despawn_gone`] lets them go at the end of the frame.
 //!
 //! A drawing is its own entity, under the level's root (the game's Z-up turn, CLAUDE.md), not the object's: the root is
 //! despawned at an area change and a load (world/transition.rs `change_area`, save/savegame/loading.rs) and takes its
@@ -16,13 +15,6 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::world::state::object_table::ObjectId;
 use paragon_core::world::state::object_table::Objects as Table;
-
-/// The object an entity draws, by its id in the rules' world: what the readers not yet turned to [`Draws`] look an object
-/// up by. Immutable, so that a drawing that comes to draw another object (the hero's walked entity once the hero is made
-/// again, `redraw_hero`) has it inserted again, with [`Draws`] beside it ([`draw`]).
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
-#[component(immutable)]
-pub struct ScriptObject(pub u32);
 
 /// The object's entity a drawing draws (core's object table finds it by the object's id). Bevy keeps the other side,
 /// [`Drawings`] on the object's entity, so that a drawing reaches its object's components and an object its drawings with
@@ -93,15 +85,15 @@ pub struct Drawings(Vec<Entity>);
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Gone(pub u32);
 
-/// `entity` made the drawing of the object of id `id`: its [`ScriptObject`], and [`Draws`] the object's entity where the
-/// rules' world has the object (a drawing of another object moves to this one; a drawing of an id with no object draws no
-/// entity). A drawing made to draw is no longer [`Gone`].
+/// `entity` made the drawing of the object of id `id`: it [`Draws`] the object's entity where the rules' world has the
+/// object (a drawing of another object moves to this one; a drawing of an id with no object draws no entity). A drawing
+/// made to draw is no longer [`Gone`].
 pub(crate) fn draw(entity: &mut EntityWorldMut, id: u32) {
     let object = entity
         .world()
         .get_resource::<Table>()
         .and_then(|table| table.entity(id));
-    entity.insert(ScriptObject(id)).remove::<Gone>();
+    entity.remove::<Gone>();
     match object {
         Some(object) => {
             entity.insert(Draws(object));
@@ -274,7 +266,8 @@ mod tests {
         draw(&mut app.world_mut().entity_mut(walked), new);
         assert_eq!(found(&mut app, old), None);
         assert_eq!(found(&mut app, new), Some(walked));
-        assert_eq!(app.world().get::<ScriptObject>(walked), Some(&ScriptObject(new)));
+        let new_object = app.world().resource::<Table>().entity(new).expect("the new object's entity");
+        assert_eq!(app.world().get::<Draws>(walked), Some(&Draws(new_object)));
         draw(
             &mut app.world_mut().entity_mut(walked),
             paragon_core::scripting::value::OBJECT_INVALID,
