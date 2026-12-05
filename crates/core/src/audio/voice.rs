@@ -94,12 +94,17 @@ pub fn update_ambient_vo_count<'a, I: Ord>(playing: impl Iterator<Item = (&'a st
         .len()
 }
 
-/// Whether an event is refused at its start: a voice event (its path holds `/VO/`, `CContent_FMOD` slot +0xAC 0x005C32D0)
-/// of the ambient VO categories while those playing have reached row 1's limit (`full`, [`ambient_vo_full`]; the resolver,
-/// 0x005BA66C..0x005BA691; silently). The count is of those three categories alone (the recount zeroes it at 0x005BD8EE
-/// and adds a voice of exactly those names that is playing at 0x005BDBC1).
+/// The ambient VO categories as `IsAmbientVO` (0x005C32D0) compares an event's category with them: `strcmp`, so with
+/// their case. [`AMBIENT_VO`] is the same three lower-cased, for the recount's lower-cased categories.
+pub const AMBIENT_VO_NAMES: [&str; 3] = ["VOambient", "VOambient_ss", "CRambient_ss"];
+
+/// Whether an event is refused at its start: a voice event (`CContent_FMOD` slot +0xAC, `IsAmbientVO` 0x005C32D0: its
+/// path holds `/VO/` past its first character, `Find(L"/VO/", 0) > 0`, so a path that begins with it is not one) of the
+/// ambient VO categories ([`AMBIENT_VO_NAMES`], compared with their case) while those playing have reached row 1's limit
+/// (`full`, [`ambient_vo_full`]; the resolver, 0x005BA66C..0x005BA691; silently). The count is of those three categories
+/// alone (the recount zeroes it at 0x005BD8EE and adds a voice of exactly those names that is playing at 0x005BDBC1).
 pub fn refuses_ambient_vo(path: &str, category: &str, full: bool) -> bool {
-    path.contains("/VO/") && AMBIENT_VO.iter().any(|c| c.eq_ignore_ascii_case(category)) && full
+    path.find("/VO/").is_some_and(|at| at > 0) && AMBIENT_VO_NAMES.contains(&category) && full
 }
 
 /// `SoundEventInstance::SetPlaybackPositionMs` (0x005B6600) on a voice not yet sounding: `secs` into its own timeline
@@ -181,7 +186,9 @@ mod tests {
         assert_eq!(audibility(0.5, 0.5, 1.0), 0.0);
     }
 
-    /// The resolver's refusal, 0x005BA66C: a `/VO/` event of the three categories, once the limit is reached.
+    /// While the ambient VO playing has reached its limit, the resolver shall refuse an event whose path holds `/VO/`
+    /// past its first character and whose category is exactly `VOambient`, `VOambient_ss` or `CRambient_ss`, and no
+    /// other. [the resolver 0x005BA66C; IsAmbientVO 0x005C32D0: `Find(L"/VO/", 0) > 0`, `strcmp`]
     #[test]
     fn ambient_vo_is_refused_at_the_limit_and_only_a_voice_event_of_its_categories() {
         assert!(!ambient_vo_full(None, 9, 9), "no row, no limit");
@@ -190,6 +197,8 @@ mod tests {
         assert!(refuses_ambient_vo("a/VO/1_m", "VOambient", true));
         assert!(!refuses_ambient_vo("a/VO/1_m", "VOambient", false));
         assert!(!refuses_ambient_vo("a/sfx/1", "VOambient", true), "not a voice event");
+        assert!(!refuses_ambient_vo("/VO/1_m", "VOambient", true), "the path begins with it");
+        assert!(!refuses_ambient_vo("a/VO/1_m", "voambient", true), "the category's case is compared");
         assert!(
             !refuses_ambient_vo("a/VO/1_m", "VOconversation", true),
             "not an ambient category"

@@ -314,8 +314,9 @@ impl Theme {
     /// found: `death` made on first use, `combat` and `main` the preloaded ones (a stinger for `death`, `combat`, and
     /// `main` leaving `combat`), any other name an event of the group taking the asked hand-back, `combat` and other
     /// names taking their designed fade-in (`death` keeps the last). A track the theme lacks changes nothing. The playing
-    /// track becomes the one left; the stinger, where wanted and a track is left, replaces any playing and is started
-    /// paused; the new track is paused, its fade at full, and the switch waits for the stinger.
+    /// track becomes the one left; the stinger, where wanted and a track is left, replaces any still held, which is
+    /// stopped at once (`PUSH 1` at 0x005C2FAB, `Event::stop(true)`), and is started paused; the new track is paused, its
+    /// fade at full, and the switch waits for the stinger.
     fn switch_track(&mut self, name: &str, host: &mut impl MusicHost) -> bool {
         if self.current_track == name {
             return false;
@@ -360,7 +361,7 @@ impl Theme {
         }
         if self.stingers && self.leaving.is_some() && stinger_wanted {
             if let Some(old) = self.stinger.take() {
-                host.stop(old, false);
+                host.stop(old, true);
             }
             self.stinger = match name {
                 COMBAT => self.from_main,
@@ -403,7 +404,9 @@ impl Theme {
     /// `LoadTheme` (0x005C27A0): the group asked for is loaded; a missing project or group forgets the theme asked for
     /// and leaves the theme silent. Loaded, it is the theme, nothing plays yet: `main` and `combat` are made with their
     /// designed fade-ins kept, the stingers `from_main` and `to_main` started paused so they are loaded, and the
-    /// `music_state` kept is set on them all.
+    /// `music_state` kept is set on them all. Last, the hand-back to `main` is cleared (`MOV byte [ESI + 0x15C], BL` at
+    /// 0x005C2C4F, beside the switch place's zero at 0x005C2C49): a hand-back track that played when the theme changed
+    /// never came to rest, so its flag is still set, and left set it would refuse every unforced track of the new theme.
     fn load_theme(&mut self, host: &mut impl MusicHost) {
         if !host.load_group(&self.project, &self.group) {
             self.pending_theme.clear();
@@ -438,6 +441,7 @@ impl Theme {
             }
         }
         self.set_music_state(self.music_state, host);
+        self.return_to_main = false;
     }
 
     /// State 3 (0x005C4B43): once the stinger has loaded, the new track is started (still paused).
@@ -596,9 +600,14 @@ impl Theme {
         self.state = ThemeState::Playing;
     }
 
-    /// The fade of the new track (`UpdateVolumeAndPitch` 0x005C3E60, first in every update): between 0 and 1 it rises by
-    /// dt over the fade-in (in seconds) to 1; a fade-in of 0 or less ends it at once.
+    /// The fade of the new track (`UpdateVolumeAndPitch` 0x005C3E60, first in every update). The volume is set first,
+    /// from the fade as the frame before left it (`SetVolume`, the slot +0x18 call at 0x005C3F13), and only then does the
+    /// fade step (0x005C3F26 on): between 0 and 1 it rises by dt over the fade-in (in seconds) to 1; a fade-in of 0 or
+    /// less ends it at once. So what is heard is one frame behind the fade.
     fn step_fade(&mut self, dt: f32, host: &mut impl MusicHost) {
+        if let Some(playing) = self.playing {
+            host.set_volume(playing, self.fade);
+        }
         if self.fade > 0.0 && self.fade < 1.0 {
             let risen = self.fade_in_ms > 0 && {
                 self.fade += dt / (self.fade_in_ms as f32 * 0.001);
@@ -607,9 +616,6 @@ impl Theme {
             if !risen {
                 self.fade = 1.0;
             }
-        }
-        if let Some(playing) = self.playing {
-            host.set_volume(playing, self.fade);
         }
     }
 
@@ -698,8 +704,10 @@ mod tests {
         assert_eq!(theme.state(), ThemeState::Stopped);
     }
 
-    // 0x005C2D00 then states 3 to 8: the first track starts from its own start, is let go from a fade of almost 0, and
-    // fades in over its designed fade-in (0x005C3E60).
+    /// When a track is let go, the theme shall raise its volume from almost nothing to full over the track's designed
+    /// fade-in, each frame sounding the fade as the frame before left it: a frame longer than all that is left of the
+    /// fade-in still sounds the fade it began with, and the frame after it is at full volume. [SwitchTrack 0x005C2D00;
+    /// UpdateVolumeAndPitch 0x005C3E60: the volume set at 0x005C3F13 before the step at 0x005C3F26]
     #[test]
     fn the_first_track_fades_in_over_its_designed_fade_in() {
         let mut host = FakeMusicHost::town();
@@ -711,10 +719,33 @@ mod tests {
         assert!(!host.log.iter().any(|l| l.starts_with("place main")));
         let fading = host.named(MAIN).map(|e| e.volume).unwrap_or_default();
         assert!(fading > 0.0 && fading < 1.0, "fading in: {fading}");
-        for _ in 0..10 {
+        theme.update(10.0, false, &mut host);
+        let heard = host.named(MAIN).map(|e| e.volume).unwrap_or_default();
+        assert!(heard > 0.0 && heard < 1.0, "the long frame sounds the fade it began with: {heard}");
+        theme.update(0.1, false, &mut host);
+        assert_eq!(host.named(MAIN).map(|e| e.volume), Some(1.0));
+    }
+
+    /// When a theme is loaded, the theme shall forget a hand-back to `main` left set by a track of the theme before, so
+    /// that a track asked for without force in the new theme is played. [LoadTheme 0x005C27A0: 0x005C2C4F; the rest
+    /// state's test of the flag, 0x005C51C7]
+    #[test]
+    fn a_theme_loaded_forgets_the_hand_back_of_the_theme_before() {
+        let mut host = FakeMusicHost::town();
+        let mut theme = town_theme(&mut host);
+        theme.set_track("bhm_mage_end", true, false);
+        settle(&mut theme, &mut host, false);
+        assert!(theme.returns_to_main(), "the scene's track hands back");
+        assert!(theme.set_theme("music\\_menu", THEME_CHANGE_FRAMES, &mut host));
+        for _ in 0..THEME_CHANGE_FRAMES + 2 {
             theme.update(0.1, false, &mut host);
         }
-        assert_eq!(host.named(MAIN).map(|e| e.volume), Some(1.0));
+        assert_eq!(theme.state(), ThemeState::Stopped);
+        assert!(!theme.returns_to_main());
+        theme.set_track(MAIN, false, false);
+        settle(&mut theme, &mut host, false);
+        assert_eq!((theme.state(), theme.current_track()), (ThemeState::Playing, MAIN));
+        assert!(host.plays(MAIN));
     }
 
     // 0x005C2D00 (`combat` takes the stinger `from_main`), 0x005C4C1B..0x005C4E4F (the start place on the old timeline),
