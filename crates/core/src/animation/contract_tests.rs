@@ -266,7 +266,7 @@ fn an_idle_creature_twitches_when_its_countdown_runs_out() {
         (-1, 1, 400)
     );
     assert!(twitch.flags[PLAY_INTERRUPTIBLE_FLAG]);
-    assert!(w.look_at_switches.contains(&(c, false)));
+    assert!(crate::test_support::look_at_switches(&w, c).contains(&false));
     let next = *w.twitch_countdowns.get(&c).unwrap();
     assert!((wait..wait + wait / 2).contains(&next), "{next}");
 }

@@ -178,7 +178,7 @@ fn a_crossing_tells_the_host_unless_a_simulated_death_is_on() {
         assert_eq!(w.death_notices.contains(&it), c.told_of_death, "{}", c.name);
         set(&mut w, it, HEALTH, CURRENT, 20.0);
         assert_eq!(
-            w.look_at_switches.contains(&(it, true)),
+            crate::test_support::switches_written(&w).contains(&(it, true)),
             c.told_of_revival,
             "{}",
             c.name

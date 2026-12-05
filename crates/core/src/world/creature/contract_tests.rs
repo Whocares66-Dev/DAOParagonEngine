@@ -172,7 +172,7 @@ pub(super) fn creature(w: &mut World, area: u32, group: i32, at: Vec3) -> u32 {
     ] {
         set(w, c, p, kind, v);
     }
-    w.look_at_switches.clear();
+    w.look_at_writes.clear();
     w.death_notices.clear();
     c
 }
@@ -514,7 +514,7 @@ pub(super) fn leader(w: &mut World, at: Vec3) -> u32 {
     for (p, kind, v) in [(HEALTH, BASE, 100.0), (HEALTH, CURRENT, 50.0)] {
         set(w, hero, p, kind, v);
     }
-    w.look_at_switches.clear();
+    w.look_at_writes.clear();
     w.death_notices.clear();
     hero
 }

@@ -3864,7 +3864,7 @@ fn health_handler_world() -> (World, u32) {
     crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
         .perception
         .insert(seen);
-    w.look_at_switches.clear();
+    w.look_at_writes.clear();
     w.death_notices.clear();
     (w, c)
 }
@@ -4204,13 +4204,13 @@ fn on_health_changed_0x006bc4b0_runs_the_revive_hook_unless_a_simulate_death_is_
     let (mut w, c) = health_handler_world();
     lay_dead(&mut w, c);
     write_health(&mut w, c, 20.0, false);
-    assert_eq!(w.look_at_switches, [(c, true)]);
+    assert_eq!(crate::test_support::switches_written(&w), [(c, true)]);
     let (mut w, c) = health_handler_world();
     lay_dead(&mut w, c);
     simulating_death(&mut w, c);
     write_health(&mut w, c, 20.0, false);
     assert!(!w.creature_dead(c));
-    assert!(w.look_at_switches.is_empty(), "a SimulateDeath held: no revive hook");
+    assert!(crate::test_support::switches_written(&w).is_empty(), "a SimulateDeath held: no revive hook");
 }
 
 /// A held SimulateDeath skips only the hooks: `HasSimulateDeath(0)` is asked after every other step of the death (0x006BC54D,
@@ -4247,7 +4247,7 @@ fn on_health_changed_0x006bc4b0_a_simulate_death_skips_the_hooks_alone() {
         Some(&0),
         "the revive's CREATURE_SPAWN_DEAD"
     );
-    assert!(w.look_at_switches.is_empty(), "no revive hook");
+    assert!(crate::test_support::switches_written(&w).is_empty(), "no revive hook");
 }
 
 /// A creature just made (`CCCreature::InitMembers` 0x006B4070 builds its stats with `CCCreatureStats::CCCreatureStats`

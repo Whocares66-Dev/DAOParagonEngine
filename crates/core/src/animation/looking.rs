@@ -9,7 +9,8 @@
 //! 1. [`LookAt::hear`]: what was written to it since the last update, in the order the exe's callers write it: a cut's
 //!    reset of its actor at the cut's end, a conversation's line and end, the bark lines' slot, the pauses, twitches and
 //!    revivals that disable or enable it, a script's enable, a command's end or a play that resumes it, and a cut's binding
-//!    and letting go.
+//!    and letting go. The world's callers make their calls on the creature's record of them ([`World::look_at`],
+//!    [`LookAtWrites`]), which its look-at hears.
 //! 2. [`LookAt::place_eyes`] (or, for an actor a cut has bound, [`LookAt::realign`]): its eyes and their frame from the
 //!    model as last posed.
 //! 3. [`LookAt::look`]: the target chosen from the slots (the first that exists, is not stealthed, is in range and in
@@ -64,6 +65,103 @@ pub struct Heard {
     pub playing: Option<i32>,
     /// That row has DisableLookAt (`GdaTables::GetAnimDisableLookAt` 0x005CA660), as the host's table says.
     pub disables_look_at: bool,
+}
+
+/// What the world's callers wrote to one creature's look-at since its last update, each kind in the order of its calls. The
+/// exe makes each call on the creature's `LookAt` itself (`CCCreature+0x768`); the look-at here is the creature's figure's,
+/// which hears the record at its next update ([`LookAt::hear`], or [`LookAt::take_writes`] where the creature is not
+/// updated). One record a creature, found by its id ([`World::look_at`]); every record is let go once heard
+/// ([`writes_heard`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LookAtWrites {
+    /// Disabled (false) and enabled (true), in the order of the calls.
+    switches: Vec<bool>,
+    /// A script's `SetLookAtEnabled`, in the order of the calls.
+    asked: Vec<bool>,
+    /// The resumes asked.
+    resumes: u32,
+    /// Slot 1's writes, in the order of the calls: the object to look at, none for the -1 that clears it.
+    conversation: Vec<Option<u32>>,
+    /// The eye offset cleared and no longer kept.
+    eye_offset_released: bool,
+}
+
+impl LookAtWrites {
+    /// `LookAt::Disable` (0x006C9E60): an idle twitch queued for the creature (called at 0x006AB8D7 by `UpdateIdleTwitch`), or
+    /// its animation paused (`CCCreature::SetAnimationPaused` 0x0069F590, at 0x0069F5AC).
+    pub fn disable(&mut self) {
+        self.switches.push(false);
+    }
+
+    /// `LookAt::Enable` (0x006CAB00): its animation resumed (0x0069F5B6), or the creature revived
+    /// (`CCCreature::SEffectsHolder_OnRevive` 0x006B3690, at 0x006B369D).
+    pub fn enable(&mut self) {
+        self.switches.push(true);
+    }
+
+    /// `CCCreature::SetLookAtEnabled` (0x0069EA50), a script's (805: case 0x325 of `ScriptCommand::SetObjectProperty`
+    /// 0x0066BE50): the byte +0x76C that `UpdateLookAt` 0x0069EAF0 tests, after a `ResetToNeutral` when it turns an enabled one
+    /// off.
+    pub fn set_look_at_enabled(&mut self, enabled: bool) {
+        self.asked.push(enabled);
+    }
+
+    /// `CCCreature::ResumeLookAt` (0x006A0040), from a play (`CCObject::Play`'s slot 0x114, `CCCreature::ClearByte_0x250`
+    /// 0x006A53D0) or a conversation's end (0x007F1091). It reads the creature's playing row, which is its body's: heard at the
+    /// look-at's update with that row ([`Heard::playing`]).
+    pub fn resume(&mut self) {
+        self.resumes += 1;
+    }
+
+    /// `CCCreature::SetLookAtTarget(id, 1)` (0x0069EAA0), the conversation's slot: `target` the object to look at, none for the
+    /// -1 that clears it.
+    pub fn set_conversation_target(&mut self, target: Option<u32>) {
+        self.conversation.push(target);
+    }
+
+    /// A conversation's end (`~Conversation` 0x007F0F50): the eye offset cleared (`ClearEyeOffsetRotation` 0x006CA130 at
+    /// 0x007F1071) and no longer kept (+0x16D zeroed at 0x007F1083).
+    pub fn release_eye_offset(&mut self) {
+        self.eye_offset_released = true;
+    }
+
+    /// The disables (false) and enables (true) asked, in order.
+    pub fn switches(&self) -> &[bool] {
+        &self.switches
+    }
+
+    /// The scripts' `SetLookAtEnabled` asked, in order.
+    pub fn asked(&self) -> &[bool] {
+        &self.asked
+    }
+
+    /// How many resumes were asked.
+    pub fn resumes(&self) -> u32 {
+        self.resumes
+    }
+
+    /// Slot 1's writes, in order.
+    pub fn conversation_targets(&self) -> &[Option<u32>] {
+        &self.conversation
+    }
+
+    /// Whether the eye offset was let go.
+    pub fn eye_offset_released(&self) -> bool {
+        self.eye_offset_released
+    }
+}
+
+impl World {
+    /// The record of what is written to the look-at of the creature `o` since its last update, made empty where none is
+    /// ([`LookAtWrites`]).
+    pub fn look_at(&mut self, o: u32) -> &mut LookAtWrites {
+        self.look_at_writes.entry(o).or_default()
+    }
+
+    /// What is written to the look-at of `o` since its last update, none where nothing is.
+    pub fn look_at_written(&self, o: u32) -> Option<&LookAtWrites> {
+        self.look_at_writes.get(&o)
+    }
 }
 
 /// What the frame's choice of a target needs of the host.
@@ -205,11 +303,14 @@ impl LookAt {
     /// calls: a bark's line sets it on its speaker and listener (`PlayLine` 0x006FE7F6, 0x006FE808), its entry's end clears
     /// it (`EndEntry` 0x006FF10D, 0x006FF12E), and a conversation deleted clears each participant's (0x007F108A).
     pub fn take_writes(&mut self, world: &World, me: u32) {
-        if world.eye_offset_releases.contains(&me) {
+        let Some(writes) = world.look_at_written(me) else {
+            return;
+        };
+        if writes.eye_offset_released {
             self.aim.release_offset();
             self.line_held = false;
         }
-        for &(_, target) in world.talk_look_ats.iter().filter(|(who, _)| *who == me) {
+        for &target in &writes.conversation {
             self.conversation = target.and_then(|t| set_target_slot(me, t));
         }
     }
@@ -236,9 +337,9 @@ impl LookAt {
         }
         // ResumeLookAt's callers: a command's end (`EndShared` 0x00746900), a play's slot 0x114 (`CCObject::Play` 0x0069B3D0),
         // the end of a conversation for each participant (CALL at 0x007F1091) and a cut's letting go (0x007F2800).
-        let mut resume = heard
-            .object
-            .is_some_and(|o| world.commands_ended.contains(&o) || world.look_resumes.contains(&o));
+        let written = heard.object.and_then(|o| world.look_at_written(o));
+        let mut resume = heard.object.is_some_and(|o| world.commands_ended.contains(&o))
+            || written.is_some_and(|w| w.resumes > 0);
         // Slot 1 at a line with no cut: the speaker and its partner each the other's (`ShowLine` 0x0068E60A-0x0068E6EB); a
         // speaker who is its own partner is given none (`SetTargetSlot` 0x006CA950). The line clears their eye offset and
         // keeps it so (0x0068E694 to 0x0068E6E4) until the conversation's end lets it go.
@@ -261,11 +362,11 @@ impl LookAt {
         if was_held && !self.line_held {
             self.aim.release_offset();
         }
-        if let Some(me) = heard.object {
+        if let (Some(me), Some(written)) = (heard.object, written) {
             self.take_writes(world, me);
             // `LookAt::Disable` (0x006C9E60: a twitch queued at 0x006AB8D7, a pause at 0x0069F5AC) and `LookAt::Enable`
             // (0x006CAB00: a resume at 0x0069F5B6, a revival at 0x006B369D), each in the order it was called.
-            for &(_, on) in world.look_at_switches.iter().filter(|(who, _)| *who == me) {
+            for &on in &written.switches {
                 if on {
                     self.aim.enable(&mut self.parts);
                 } else {
@@ -273,7 +374,7 @@ impl LookAt {
                 }
             }
             // `CCCreature::SetLookAtEnabled` (0x0069EA50), a script's.
-            for &(_, enabled) in world.look_at_asked.iter().filter(|(who, _)| *who == me) {
+            for &enabled in &written.asked {
                 self.aim.set_look_at_enabled(enabled, &mut self.parts);
             }
         }
@@ -504,13 +605,9 @@ impl LookAt {
     }
 }
 
-/// The queues of writes the look-at takes, emptied once every look-at has heard them (drained without waking what watches
-/// the world).
+/// The writes the look-ats take, let go once every look-at has heard them (drained without waking what watches the world):
+/// the commands' ends and each creature's record ([`LookAtWrites`]).
 pub fn writes_heard(world: &mut World) {
     world.commands_ended.clear();
-    world.look_at_asked.clear();
-    world.look_at_switches.clear();
-    world.look_resumes.clear();
-    world.talk_look_ats.clear();
-    world.eye_offset_releases.clear();
+    world.look_at_writes.clear();
 }

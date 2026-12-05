@@ -1268,7 +1268,7 @@ mod animation_tests {
         assert_eq!((queued.once[0].row, queued.once[0].mode), (20, 0));
         assert_eq!((queued.held[0].row, queued.held[0].mode), (21, -1));
         // A request queued does not resume the look-at (0x006A53D0 is not reached).
-        assert!(w.look_resumes.is_empty());
+        assert_eq!(crate::test_support::look_at_resumes(&w, c), 0);
         // An ordinary row is played with the blend given.
         let played = play_row(&mut w, &rows, c, 22, -1.0).unwrap();
         assert_eq!((played.row, played.speed, played.blend), (22, 1.0, -1.0));
@@ -1314,11 +1314,11 @@ mod animation_tests {
             )
         };
         assert_eq!(ask(&mut w, c, 150, true).map(|p| p.row), Some(60));
-        assert_eq!(w.look_resumes, [c]);
-        w.look_resumes.clear();
+        assert_eq!(crate::test_support::look_at_resumes(&w, c), 1);
+        w.look_at_writes.clear();
         assert_eq!(ask(&mut w, c, 151, true), None);
         assert_eq!(ask(&mut w, door, 150, true), None);
-        assert!(w.look_resumes.is_empty());
+        assert_eq!((crate::test_support::look_at_resumes(&w, c), crate::test_support::look_at_resumes(&w, door)), (0, 0));
     }
 
     /// 0x006A53D0 and its jump at 0x006A53DB (`ClearByte_0x250`, slot 0x114 of `CCObject::Play` at 0x0069B5F3): a creature's look-at
@@ -1329,9 +1329,9 @@ mod animation_tests {
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let rows = anim_base(vec![(7, 0, 0, 0), (8, 0, 0, 0)]);
         play_row(&mut w, &rows, c, 7, -1.0);
-        assert_eq!(w.look_resumes, [c]);
+        assert_eq!(crate::test_support::look_at_resumes(&w, c), 1);
         play_row(&mut w, &rows, c, 8, -1.0);
-        assert_eq!(w.look_resumes, [c, c]);
+        assert_eq!(crate::test_support::look_at_resumes(&w, c), 2);
     }
 
     /// 0x00695970 (`CCObject::ClearByte_0x250`, the slot 0x114 of an object that is no creature): only the byte is cleared, so a
@@ -1342,7 +1342,7 @@ mod animation_tests {
         let door = w.add(ObjectType::Placeable, "d", "d", area, Vec3::ZERO);
         let rows = anim_base(vec![(7, 0, 0, 0)]);
         assert!(play_row(&mut w, &rows, door, 7, -1.0).is_some());
-        assert!(w.look_resumes.is_empty());
+        assert_eq!(crate::test_support::look_at_resumes(&w, door), 0);
     }
 
     /// 0x00697C90 (`UpdateMovement`'s request queues, which a play of a bit-2 row feeds): a request is started at the base once, a

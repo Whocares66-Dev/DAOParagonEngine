@@ -271,7 +271,7 @@ fn run(world: &mut World, object: u32, party: &Party, frame: &Frame, countdown: 
         // A queued twitch disables the creature's look-at (0x006AB8CC `GetLookAt`, 0x006AB8D7 `LookAt::Disable`): it goes
         // back to neutral for the twitch. No twitch (0x006AB848), no disable.
         if row != 0 {
-            world.look_at_switches.push((object, false));
+            world.look_at(object).disable();
         }
     }
     // Every path out of the expired countdown reloads it last (0x006AB8E0), so its draw follows the pick's.
@@ -464,7 +464,7 @@ mod idle_twitch_tests {
         Expired {
             rows,
             countdown: countdown.unwrap(),
-            look_at_disabled: w.look_at_switches.contains(&(c, false)),
+            look_at_disabled: crate::test_support::look_at_switches(&w, c).contains(&false),
             before,
             base,
             world: w,
@@ -479,9 +479,9 @@ mod idle_twitch_tests {
     fn update_idle_twitch_disable_and_set_animation_paused_0x0069f590_keep_their_order() {
         let mut e = expire(GameMode::Explore);
         let c = e.creature;
-        assert_eq!(e.world.look_at_switches, [(c, false)]);
+        assert_eq!(crate::test_support::look_at_switches(&e.world, c), [false]);
         crate::world::creature::setters::set_animation_paused(&mut e.world, c, false);
-        assert_eq!(e.world.look_at_switches, [(c, false), (c, true)]);
+        assert_eq!(crate::test_support::look_at_switches(&e.world, c), [false, true]);
     }
 
     /// `UpdateIdleTwitch` 0x006AB83F: in the explore, combat and GUI modes the twitch's pick (`PickPauseTwitchAnimation`
@@ -683,7 +683,7 @@ mod idle_twitch_tests {
         });
         assert!(p.queued().is_empty());
         assert_eq!(p.countdown, Some(0));
-        assert!(p.world.look_at_switches.is_empty());
+        assert!(crate::test_support::look_at_switches(&p.world, p.creature).is_empty());
     }
 
     /// 0x006AB738: a creature with a current command (`GetCurrentCommandType` 0x0073C600 not 0) neither twitches nor runs
@@ -752,7 +752,7 @@ mod idle_twitch_tests {
                 .set_keeps_weapons_drawn(true);
         });
         assert!(p.queued().is_empty());
-        assert!(p.world.look_at_switches.is_empty());
+        assert!(crate::test_support::look_at_switches(&p.world, p.creature).is_empty());
         assert_eq!(p.countdown, p.rerolled_first());
     }
 
@@ -771,7 +771,7 @@ mod idle_twitch_tests {
             [crate::game::commands::SHEATHING]
         );
         assert_eq!(q[0].ints[0], 1);
-        assert!(p.world.look_at_switches.is_empty());
+        assert!(crate::test_support::look_at_switches(&p.world, p.creature).is_empty());
         assert_eq!(p.countdown, p.rerolled_first());
     }
 
@@ -788,7 +788,7 @@ mod idle_twitch_tests {
                 .set_weapons_drawn(true, crate::game::combat::combat_data::DrawnHand::Both);
         });
         assert!(p.queued().is_empty());
-        assert!(p.world.look_at_switches.is_empty());
+        assert!(crate::test_support::look_at_switches(&p.world, p.creature).is_empty());
         assert_eq!(p.countdown, p.rerolled_first());
     }
 
@@ -812,7 +812,7 @@ mod idle_twitch_tests {
         assert_eq!(q[1].ints[5], 400);
         assert!(q[1].flag(crate::game::commands::queue::PLAY_INTERRUPTIBLE_FLAG));
         assert!(q[1].silent);
-        assert_eq!(p.world.look_at_switches, [(p.creature, false)]);
+        assert_eq!(crate::test_support::look_at_switches(&p.world, p.creature), [false]);
         assert_eq!(p.countdown, Some(countdown_ms(p.base, stream.crt_rand(), 0)));
         // With the combat trees off, the twitch alone.
         let alone = pass(Vec3::ZERO, 0, 100, false, &no_tables(), |_| {});

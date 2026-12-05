@@ -8293,7 +8293,7 @@ fn set_object_property_0x0066be50_look_at_enabled_is_a_flag() {
     use crate::scripting::commands::names::SET_LOOK_AT_ENABLED;
     crate::test_support::call(&mut world, c, SET_LOOK_AT_ENABLED, &[O(c), I(5)]);
     crate::test_support::call(&mut world, c, SET_LOOK_AT_ENABLED, &[O(c), I(0)]);
-    assert_eq!(world.look_at_asked, [(c, true), (c, false)]);
+    assert_eq!(crate::test_support::asked_written(&world), [(c, true), (c, false)]);
 }
 
 /// Case 0x325 is the creature cast's (slot 0x10 at 0x0066BEB8, `JZ` at 0x0066BEC2): on a placeable or an item it falls through
@@ -8310,7 +8310,7 @@ fn set_object_property_0x0066be50_look_at_enabled_asks_nothing_of_another_object
             assert!(crate::test_support::call(&mut world, c, SET_LOOK_AT_ENABLED, &[O(o), I(on)]).is_empty());
         }
     }
-    assert!(world.look_at_asked.is_empty());
+    assert!(crate::test_support::asked_written(&world).is_empty());
 }
 
 /// Case 0x148 into `CCCreatureStats::SetQuickslotBar` (0x00719AE0): a bar below 5 (signed, so a negative one too) other than

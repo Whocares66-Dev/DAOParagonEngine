@@ -425,32 +425,10 @@ pub struct World {
     /// Each creature's idle twitch countdown, milliseconds (`CCCreature+0x7E0`): rolled at its first twitch pass and at
     /// every command's end, run down while it stands idle ([`crate::animation::idle_twitch::update`]).
     pub twitch_countdowns: std::collections::HashMap<u32, i32>,
-    /// What scripts and effects asked of a creature's look-at since the host last looked (object, enabled): SetLookAtEnabled
-    /// (805: case 0x325 of `ScriptCommand::SetObjectProperty` 0x0066BE50, into `CCCreature::SetLookAtEnabled` 0x0069EA50, which
-    /// stores the byte +0x76C that `UpdateLookAt` 0x0069EAF0 tests, after a `ResetToNeutral` when it turns an enabled one off);
-    /// drained by the look-at. A pause does not come here: `SetAnimationPaused` 0x0069F590 calls `LookAt::Disable`
-    /// 0x006C9E60 and `LookAt::Enable` 0x006CAB00 ([`World::look_at_switches`]).
-    pub look_at_asked: Vec<(u32, bool)>,
-    /// The look-ats disabled (false) and enabled (true) since the host last looked, in the order of the calls, so that a
-    /// pause and a resume of one frame leave the look-at as the later one does. Disabled (`LookAt::Disable` 0x006C9E60): an idle
-    /// twitch queued a twitch for the creature (called at 0x006AB8D7 by `UpdateIdleTwitch`) or its animation was paused
-    /// (`CCCreature::SetAnimationPaused` 0x0069F590, at 0x0069F5AC). Enabled (`LookAt::Enable` 0x006CAB00): its animation was
-    /// resumed (0x0069F5B6), or it was revived (`CCCreature::SEffectsHolder_OnRevive` 0x006B3690, at 0x006B369D). The host does each to the creature's look-at ([`crate::animation::look_at::Aim::disable`],
-    /// [`crate::animation::look_at::Aim::enable`]).
-    pub look_at_switches: Vec<(u32, bool)>,
-    /// The creatures a play call has just resumed the look-at of (`CCObject::Play`'s slot 0x114, `CCCreature::ClearByte_0x250`
-    /// 0x006A53D0, then `ResumeLookAt` 0x006A0040), drained by the look-at.
-    pub look_resumes: Vec<u32>,
-    /// The ambient manager's writes of a creature's conversation look-at target (slot 1, `CCCreature::SetLookAtTarget(id, 1)`
-    /// 0x0069EAA0) since the host last looked, in the order of the calls: the creature, and the object it is to look at or
-    /// none for the -1 that clears it. A bark's line sets its speaker's and listener's
-    /// ([`crate::conversation::ambient::play_line_look_ats`]) and its entry's end clears its owner's and its other party's
-    /// ([`crate::conversation::ambient::end_entry_look_ats`]); drained by the look-at.
-    pub talk_look_ats: Vec<(u32, Option<u32>)>,
-    /// The creatures whose look-at's eye offset a conversation's end cleared and no longer keeps since the host last looked
-    /// (`~Conversation` 0x007F0F50: `ClearEyeOffsetRotation` 0x006CA130 at 0x007F1071, the look-at's +0x16D zeroed at
-    /// 0x007F1083; [`crate::conversation::walk::conversation_end_look_ats`]), in the order of the calls; drained by the look-at.
-    pub eye_offset_releases: Vec<u32>,
+    /// What each creature's look-at was told since its last update, by the creature (calls on [`World::look_at`]: disabled
+    /// and enabled, a script's `SetLookAtEnabled`, resumed, its conversation slot written, its eye offset let go); heard by the
+    /// look-at and let go once every look-at has heard it ([`crate::animation::looking::writes_heard`]).
+    pub look_at_writes: std::collections::HashMap<u32, crate::animation::looking::LookAtWrites>,
     /// The creatures a pooled creature's reset has played the idle row on (`ResetPooledCreature`'s slot 0xB0 call
     /// `Play(1, 1.0, -1.0, 1)`, 0x006ABA30): the host plays row 1 on each at the blend code -1.0 and drains the list.
     pub idle_plays: Vec<u32>,
@@ -642,11 +620,7 @@ impl Default for World {
             failed_uses: Vec::new(),
             twitch_resets: Vec::new(),
             twitch_countdowns: std::collections::HashMap::new(),
-            look_at_asked: Vec::new(),
-            look_at_switches: Vec::new(),
-            look_resumes: Vec::new(),
-            talk_look_ats: Vec::new(),
-            eye_offset_releases: Vec::new(),
+            look_at_writes: std::collections::HashMap::new(),
             idle_plays: Vec::new(),
             pause_plays: Vec::new(),
             sync_effects_removed: Vec::new(),

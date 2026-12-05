@@ -87,7 +87,7 @@ impl Functions<'_> {
         let (o, enabled) = Self::pop_object_property_value(m, args)?;
         let enabled = enabled != 0;
         if self.game.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
-            self.game.world.look_at_asked.push((o, enabled)); // CALL 0x0069EA50 at 0x0066BFE3
+            self.game.world.look_at(o).set_look_at_enabled(enabled); // CALL 0x0069EA50 at 0x0066BFE3
         }
         Ok(())
     }

@@ -581,8 +581,8 @@ fn a_barks_end_clears_the_look_at_of_its_creatures_only() {
         ("no object and a creature", OBJECT_INVALID, a, vec![(a, None)]),
     ];
     for (case, owner, other, cleared) in rows {
-        world.talk_look_ats.clear();
+        world.look_at_writes.clear();
         end_entry_look_ats(&mut world, owner, other);
-        assert_eq!(world.talk_look_ats, cleared, "{case}");
+        assert_eq!(crate::test_support::conversation_written(&world), crate::test_support::as_heard(&cleared), "{case}");
     }
 }

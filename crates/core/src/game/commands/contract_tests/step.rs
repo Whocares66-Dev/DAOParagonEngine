@@ -2049,7 +2049,7 @@ fn an_effect_end_under_a_top_paralysis_resumes_the_animation() {
             }
             w.command_ended(c, &of(EXECUTE_EFFECT), status, false);
             let expected: &[(u32, bool)] = if resumed { &[(c, true)] } else { &[] };
-            assert_eq!(w.look_at_switches, expected, "{case}, result {status}");
+            assert_eq!(crate::test_support::switches_written(&w), expected, "{case}, result {status}");
         }
     }
 }

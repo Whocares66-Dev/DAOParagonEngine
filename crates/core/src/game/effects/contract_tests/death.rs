@@ -1295,9 +1295,9 @@ fn a_revive_hands_the_host_one_look_at_enable() {
     ];
     for Case { case, happen, enables } in CASES {
         let (mut w, c, _) = standing_in_a_trigger();
-        w.look_at_switches.clear();
+        w.look_at_writes.clear();
         happen(&mut w, c);
-        assert_eq!(w.look_at_switches, vec![(c, true); enables], "{case}");
+        assert_eq!(crate::test_support::switches_written(&w), vec![(c, true); enables], "{case}");
     }
 }
 
@@ -1309,24 +1309,24 @@ fn ending_a_simulated_death_revives_only_its_last_with_no_death_on_top() {
     let (mut w, c) = holder("");
     apply_kind(&mut w, None, c, TYPE_SIMULATE_DEATH, DURATION_PERMANENT, 0.0);
     apply_kind(&mut w, None, c, TYPE_SIMULATE_DEATH, DURATION_PERMANENT, 0.0);
-    w.look_at_switches.clear();
+    w.look_at_writes.clear();
     w.get_mut(c).unwrap().ai_level.level = 7;
     let handles = get_effects(&mut w, c);
     assert_eq!(handles.len(), 2);
     remove_handle(&mut w, c, handles[0].clone());
-    assert!(w.look_at_switches.is_empty(), "another simulated death is listed");
+    assert!(crate::test_support::switches_written(&w).is_empty(), "another simulated death is listed");
     assert_eq!(object_of(&w, c).ai_level.level, 7, "no AI level chosen");
     remove_handle(&mut w, c, handles[1].clone());
-    assert_eq!(w.look_at_switches, [(c, true)], "the last one's end revives");
+    assert_eq!(crate::test_support::switches_written(&w), [(c, true)], "the last one's end revives");
     assert_ne!(object_of(&w, c).ai_level.level, 7, "the AI level chosen again");
 
     let (mut w, c) = holder("");
     apply_kind(&mut w, None, c, TYPE_SIMULATE_DEATH, DURATION_PERMANENT, 0.0);
     apply_kind(&mut w, None, c, TYPE_DEATH, DURATION_DEATH, 0.0);
-    w.look_at_switches.clear();
+    w.look_at_writes.clear();
     remove_kind(&mut w, c, TYPE_SIMULATE_DEATH);
     assert_eq!(listed(&w, c)[0], (TYPE_SIMULATE_DEATH, true), "ended");
-    assert!(w.look_at_switches.is_empty(), "a death effect is on top: no revival");
+    assert!(crate::test_support::switches_written(&w).is_empty(), "a death effect is on top: no revival");
 
     let (mut w, area) = world();
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
@@ -1335,7 +1335,7 @@ fn ending_a_simulated_death_revives_only_its_last_with_no_death_on_top() {
         crate::game::effects::life::remove_effect(&mut f.game, p, 953)
     });
     assert!(
-        w.look_at_switches.is_empty(),
+        crate::test_support::switches_written(&w).is_empty(),
         "the hook is a creature's: a placeable revives nothing"
     );
 }

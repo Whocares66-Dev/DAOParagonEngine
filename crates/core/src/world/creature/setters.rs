@@ -41,14 +41,19 @@ pub fn set_is_statue(world: &mut crate::world::World, o: u32, statue: bool) {
 /// held as [`crate::game::combat::CreatureData::animation_paused`], which the host's clips read, and written to the root
 /// motion record's second rate), then the
 /// creature's look-at: disabled when it pauses (`LookAt::Disable` 0x006C9E60 at 0x0069F5AC), enabled when it resumes
-/// (`LookAt::Enable` 0x006CAB00 at 0x0069F5B6). The look-at is the host's: each is queued for it in the order of the calls
-/// ([`crate::world::World::look_at_switches`]), so a pause and a resume of one frame end as the later one.
+/// (`LookAt::Enable` 0x006CAB00 at 0x0069F5B6). The look-at is the host's: each is a call on the creature's record of it in
+/// the order of the calls ([`crate::world::World::look_at`]), so a pause and a resume of one frame end as the later one.
 pub fn set_animation_paused(world: &mut crate::world::World, o: u32, paused: bool) {
     if let Some(c) = world.creature_mut(o) {
         c.animation_paused = paused;
         c.root_motion.set_paused(paused);
     }
-    world.look_at_switches.push((o, !paused));
+    let look = world.look_at(o);
+    if paused {
+        look.disable();
+    } else {
+        look.enable();
+    }
 }
 
 /// `CCCreature::ForScript_SetClassRank` (0x006B6120): the creature's class list (+0x544) walked in order for the first entry of

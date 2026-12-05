@@ -131,7 +131,7 @@ fn a_statue_change_switches_the_look_at_in_order() {
         let (mut w, area) = world();
         let a = creature(&mut w, area, 0, Vec3::ZERO);
         let b = creature(&mut w, area, 0, Vec3::ZERO);
-        w.look_at_switches.clear();
+        w.look_at_writes.clear();
         let id = |who| match who {
             Who::A => a,
             Who::B => b,
@@ -140,7 +140,7 @@ fn a_statue_change_switches_the_look_at_in_order() {
             statue(&mut w, id(who), &[v]);
         }
         let switches: Vec<(u32, bool)> = c.switches.iter().map(|&(who, on)| (id(who), on)).collect();
-        assert_eq!(w.look_at_switches, switches, "{}", c.name);
+        assert_eq!(crate::test_support::switches_written(&w), crate::test_support::as_heard(&switches), "{}", c.name);
     }
 }
 
@@ -152,9 +152,9 @@ fn a_statue_of_no_creature_changes_nothing() {
     let (mut w, area) = world();
     let p = placeable(&mut w, area, Vec3::ZERO);
     queue_command(&mut w, p, PLAY_ANIMATION);
-    w.look_at_switches.clear();
+    w.look_at_writes.clear();
     statue(&mut w, p, &[1, 0]);
     assert_eq!(commands_of(&w, p), (None, vec![PLAY_ANIMATION]));
     assert!(w.creature(p).is_none_or(|c| !c.statue.is_statue));
-    assert!(w.statues.is_empty() && w.look_at_switches.is_empty());
+    assert!(w.statues.is_empty() && crate::test_support::switches_written(&w).is_empty());
 }

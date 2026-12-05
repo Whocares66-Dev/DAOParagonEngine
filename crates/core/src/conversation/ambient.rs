@@ -388,13 +388,14 @@ pub fn bark_tick(e: &mut BarkEntry, dt: f32, ready: bool, speaker_voice: Option<
 
 /// The end of `CAmbientDialogManager::PlayLine` (0x006FE7CB to 0x006FE808): a bark's line turns its speaker and its listener
 /// to each other, each the other's conversation look-at target (`SetLookAtTarget(other, 1)` 0x0069EAA0), only where the two
-/// differ and both are creatures. The writes wait in [`World::talk_look_ats`] for the host's look-at, the speaker's first.
+/// differ and both are creatures. Each is a call on the creature's record of its look-at ([`World::look_at`]), the speaker's
+/// first.
 pub fn play_line_look_ats(world: &mut World, speaker: u32, listener: u32) {
     if speaker == listener || !is_creature(world, speaker) || !is_creature(world, listener) {
         return;
     }
-    world.talk_look_ats.push((speaker, Some(listener)));
-    world.talk_look_ats.push((listener, Some(speaker)));
+    world.look_at(speaker).set_conversation_target(Some(listener));
+    world.look_at(listener).set_conversation_target(Some(speaker));
 }
 
 /// What `EndEntry` (0x006FF020) undoes of [`play_line_look_ats`]: the conversation look-at target cleared on the entry's
@@ -402,7 +403,7 @@ pub fn play_line_look_ats(world: &mut World, speaker: u32, listener: u32) {
 pub fn end_entry_look_ats(world: &mut World, owner: u32, other: u32) {
     for id in [owner, other] {
         if is_creature(world, id) {
-            world.talk_look_ats.push((id, None));
+            world.look_at(id).set_conversation_target(None);
         }
     }
 }

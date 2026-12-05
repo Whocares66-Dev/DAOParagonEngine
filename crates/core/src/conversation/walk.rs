@@ -682,16 +682,17 @@ pub fn abort_conversation(world: &mut World, owner: u32) {
 /// The look-ats `~Conversation` (0x007F0F50) puts back for its participants, after `ReleaseAllParticipants(0)` and before
 /// `LeaveDialogueMode(0)`: its loop over the whole list (0x007F1000 to 0x007F109E), in list order, for each id that is a
 /// creature: the eye offset cleared and no longer kept (0x007F1071, 0x007F1083), the conversation look-at target (slot 1)
-/// cleared (`SetLookAtTarget(-1, 1)` 0x0069EAA0) and the look-at resumed (`ResumeLookAt` 0x006A0040). Each waits for the
-/// host's look-at, in [`World::eye_offset_releases`], [`World::talk_look_ats`] and [`World::look_resumes`].
+/// cleared (`SetLookAtTarget(-1, 1)` 0x0069EAA0) and the look-at resumed (`ResumeLookAt` 0x006A0040): calls on the creature's
+/// record of its look-at ([`World::look_at`]).
 pub fn conversation_end_look_ats(world: &mut World, participants: &[u32]) {
     for &id in participants {
         if !is_creature(world, id) {
             continue;
         }
-        world.eye_offset_releases.push(id);
-        world.talk_look_ats.push((id, None));
-        world.look_resumes.push(id);
+        let look = world.look_at(id);
+        look.release_eye_offset();
+        look.set_conversation_target(None);
+        look.resume();
     }
 }
 

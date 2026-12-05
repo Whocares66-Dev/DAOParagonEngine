@@ -30,7 +30,7 @@
 //! creature and near enough: slot 1, a conversation's (no limit): at a line with no cut the speaker and
 //! the controlled creature look at each other (ShowLine 0x0068E250, `SetLookAtTarget` 0x0069EAA0) until
 //! the conversation ends, and a bark's line has its speaker and listener look at each other until its entry ends
-//! (`CAmbientDialogManager::PlayLine` 0x006FE4A0, `EndEntry` 0x006FF020: `World::talk_look_ats`); slot 3, a glance at the controlled creature within 5 m, from a decision made
+//! (`CAmbientDialogManager::PlayLine` 0x006FE4A0, `EndEntry` 0x006FF020: calls on core's `World::look_at`); slot 3, a glance at the controlled creature within 5 m, from a decision made
 //! every 1.5 to 4 s (70 % to look at it when not looking, half to keep looking when it was), which the
 //! controlled creature makes none of. Slot 2 is the controlled creature's own, the object under the cursor
 //! (after 250 to 500 ms, `UpdateCursorShape` 0x0070FE99) or the target `SelectTarget` (0x0070D147) selected, the last writer

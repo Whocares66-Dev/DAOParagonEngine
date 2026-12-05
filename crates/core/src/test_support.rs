@@ -45,6 +45,53 @@ pub(crate) fn creature_data_mut(o: &mut crate::world::state::object::Object) -> 
     }
 }
 
+/// The disables (false) and enables (true) written to `o`'s look-at since its last update, in the order of the calls.
+pub(crate) fn look_at_switches(w: &World, o: u32) -> Vec<bool> {
+    w.look_at_written(o).map_or_else(Vec::new, |l| l.switches().to_vec())
+}
+
+/// How many resumes were asked of `o`'s look-at since its last update.
+pub(crate) fn look_at_resumes(w: &World, o: u32) -> u32 {
+    w.look_at_written(o).map_or(0, |l| l.resumes())
+}
+
+/// One kind of what every look-at was written since its last update (`of` a record's writes of that kind), creature by
+/// creature in the order of their ids, each creature's in the order of its calls. A look-at hears only its own writes, so
+/// the order of the calls across creatures is none of it: compare with [`as_heard`] of the calls.
+pub(crate) fn look_at_writes<T: Clone>(
+    w: &World,
+    of: impl Fn(&crate::animation::looking::LookAtWrites) -> &[T],
+) -> Vec<(u32, T)> {
+    let mut ids: Vec<u32> = w.look_at_writes.keys().copied().collect();
+    ids.sort_unstable();
+    ids.into_iter()
+        .flat_map(|id| of(&w.look_at_writes[&id]).iter().map(move |t| (id, t.clone())))
+        .collect()
+}
+
+/// Calls on look-ats, (creature, write) in the order made, as the look-ats hear them: creature by creature in the order of
+/// their ids, each creature's in the order made ([`look_at_writes`]).
+pub(crate) fn as_heard<T: Clone>(calls: &[(u32, T)]) -> Vec<(u32, T)> {
+    let mut heard = calls.to_vec();
+    heard.sort_by_key(|&(id, _)| id);
+    heard
+}
+
+/// The disables (false) and enables (true) written to every look-at ([`look_at_writes`]).
+pub(crate) fn switches_written(w: &World) -> Vec<(u32, bool)> {
+    look_at_writes(w, crate::animation::looking::LookAtWrites::switches)
+}
+
+/// The scripts' `SetLookAtEnabled` written to every look-at ([`look_at_writes`]).
+pub(crate) fn asked_written(w: &World) -> Vec<(u32, bool)> {
+    look_at_writes(w, crate::animation::looking::LookAtWrites::asked)
+}
+
+/// The conversation slot's writes to every look-at ([`look_at_writes`]).
+pub(crate) fn conversation_written(w: &World) -> Vec<(u32, Option<u32>)> {
+    look_at_writes(w, crate::animation::looking::LookAtWrites::conversation_targets)
+}
+
 /// A creature of `group` at `at` in `area`.
 pub(crate) fn creature(w: &mut World, area: u32, group: i32, at: Vec3) -> u32 {
     let c = w.add(ObjectType::Creature, "c", "c", area, at);

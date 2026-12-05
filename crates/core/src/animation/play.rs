@@ -217,7 +217,7 @@ pub fn play(
     }
     if creature {
         // Slot 0x114 called at 0x0069B5F3 is `CCCreature::ClearByte_0x250` (0x006A53D0, its jump to the resume at 0x006A53DB).
-        world.look_resumes.push(object);
+        world.look_at(object).resume();
     }
     played
 }
@@ -308,7 +308,7 @@ mod tests {
         let has = |r: i32| r < 100;
         let played = play_on(&mut w, &rows, c, 0x1_0000 + 150, -1.0, &has).unwrap();
         assert_eq!((played.row, played.speed), (60, 1.0));
-        assert_eq!(w.look_resumes, [c]);
+        assert_eq!(crate::test_support::look_at_resumes(&w, c), 1);
         let played = play_on(&mut w, &rows, c, 151, -1.0, &has).unwrap();
         assert_eq!((played.row, played.speed), (PAUSE, 1.0));
         assert_eq!(w.random.crt_rand(), other.random.crt_rand());
@@ -322,7 +322,7 @@ mod tests {
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let rows = anim_base(vec![(150, 0, 160), (160, 0, 60)]);
         assert_eq!(play_on(&mut w, &rows, c, 150, -1.0, &|r| r < 100), None);
-        assert!(w.look_resumes.is_empty());
+        assert_eq!(crate::test_support::look_at_resumes(&w, c), 0);
     }
 
     /// `QueueAnimationRequest` (0x0069A6E0) pushes onto the end of the held queue (+0x178, 0x0069A734); the once-queue
