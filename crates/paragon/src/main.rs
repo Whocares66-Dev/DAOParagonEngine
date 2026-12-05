@@ -146,15 +146,14 @@ fn stage_marks(app: &mut App) {
 /// own screens builds it. With no load asked for, nothing waits and nothing changes. The switch is published as the frame's
 /// head publishes its own ([`modes::publish_switch`]).
 fn take_the_load(world: &mut World) {
-    let switch = {
-        let mut script = world.resource_mut::<scripting::ScriptWorld>();
-        if !script.0.game_mode_controller.has_loading_request() {
-            return;
-        }
-        script
-            .0
-            .update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost)
-    };
+    if !scripting::rules::rules(world)
+        .game_mode_controller
+        .has_loading_request()
+    {
+        return;
+    }
+    let switch = scripting::rules::rules_mut(world)
+        .update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
     if let Some(switch) = switch {
         modes::publish_switch(world, switch);
     }
@@ -501,25 +500,25 @@ fn main() -> AppExit {
         ambient: world::level::lights::ambient_override(),
     })
     .insert_resource(ClearColor(Color::srgb(0.35, 0.45, 0.6)))
-    .insert_resource(world::level::AreaToShow(area))
-    .insert_resource(scripting::ScriptWorld(script_world))
+    .insert_resource(world::level::AreaToShow(area));
+    scripting::rules::rules_into(app.world_mut(), script_world);
     // The game mode's state, in the mode the script world starts in.
-    .add_plugins(modes::ModesPlugin)
-    .insert_resource(talks)
-    .insert_resource({
-        let _phase = daolib_sys::profile::phase("Voices::from_env");
-        audio::Voices::from_env(&game)
-    })
-    .add_systems(
-        Startup,
-        (
-            take_the_load,
-            world::level::layout::spawn_level,
-            world::level::area_contents::spawn_area,
-            spawn_camera,
-        )
-            .chain(),
-    );
+    app.add_plugins(modes::ModesPlugin)
+        .insert_resource(talks)
+        .insert_resource({
+            let _phase = daolib_sys::profile::phase("Voices::from_env");
+            audio::Voices::from_env(&game)
+        })
+        .add_systems(
+            Startup,
+            (
+                take_the_load,
+                world::level::layout::spawn_level,
+                world::level::area_contents::spawn_area,
+                spawn_camera,
+            )
+                .chain(),
+        );
     if let Some(l) = loaded {
         // The hero starts where the save left it, facing as it did.
         info!("loaded game {}", l.name);
