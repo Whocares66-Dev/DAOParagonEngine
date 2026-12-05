@@ -60,13 +60,13 @@ impl std::ops::DerefMut for Pillarbox {
 }
 
 fn follow_modes(
-    mode: Res<State<crate::modes::Mode>>,
+    mode: Res<State<paragon_core::gui::GameMode>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut cameras: Query<&mut Camera, With<PathCamera>>,
     mut pillarbox: ResMut<Pillarbox>,
 ) {
     let Ok(window) = windows.single() else { return };
-    let in_mode = matches!(mode.get().0, GameMode::Dialog | GameMode::Cutscene);
+    let in_mode = matches!(*mode.get(), GameMode::Dialog | GameMode::Cutscene);
     pillarbox.step(in_mode, (window.physical_width(), window.physical_height()));
     let wanted = pillarbox
         .camera

@@ -278,10 +278,10 @@ pub(crate) fn read_look(
     mouse: Res<ButtonInput<MouseButton>>,
     motion: Res<AccumulatedMouseMotion>,
     mut orbit: ResMut<Orbit>,
-    mode: Res<State<crate::modes::Mode>>,
+    mode: Res<State<paragon_core::gui::GameMode>>,
     camera: Option<Res<crate::camera::GameCamera>>,
 ) {
-    let camera_mode = mode.get().0.is_explore_or_combat();
+    let camera_mode = *mode.get().is_explore_or_combat();
     let look = camera_mode && mouse.pressed(buttons.act);
     let pan = camera_mode && mouse.pressed(MouseButton::Middle);
     let both = camera_mode && mouse.pressed(MouseButton::Left) && mouse.pressed(MouseButton::Right);

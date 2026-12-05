@@ -26,12 +26,12 @@ pub(crate) fn effect_sounds(
     listener: Res<crate::audio::mixer::Listener>,
     effects: Query<(Entity, &VisualEffect)>,
     globals: Query<&GlobalTransform>,
-    mode: Res<State<crate::modes::Mode>>,
+    mode: Res<State<paragon_core::gui::GameMode>>,
 ) {
     if mixer.off {
         return;
     }
-    let loading = mode.get().0 == GameMode::Loading;
+    let loading = *mode.get() == GameMode::Loading;
     for (entity, effect) in &effects {
         let (seen, voice) = sounds.seen.entry(entity).or_insert((None, Vec::new()));
         // The effect's position, or with x and y both 0 its model's animated one (0x007EA2C9-0x007EA2E6): the root's is both.

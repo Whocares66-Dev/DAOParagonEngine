@@ -758,7 +758,7 @@ pub(super) fn screen_keys(
     mut keys: MessageReader<crate::input::KeyMessage>,
     tree: Res<SharedTree>,
     messages: Res<Messages>,
-    mode: Res<State<crate::modes::Mode>>,
+    mode: Res<State<paragon_core::gui::GameMode>>,
     mut quicksave: ResMut<QuickSaveKey>,
 ) {
     use crate::input::KeyMessage;
@@ -791,7 +791,7 @@ pub(super) fn screen_keys(
         return;
     }
     let mut out = messages.0.lock().unwrap();
-    let playing = mode.get().0.is_explore_or_combat()
+    let playing = *mode.get().is_explore_or_combat()
         && !tree.popup
         && !tree.any_screen()
         && tree.container.is_none();

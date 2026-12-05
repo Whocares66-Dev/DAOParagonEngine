@@ -1038,7 +1038,7 @@ fn tree_cut_fade(
 /// (0x00458EB0) wrote for the level last applied (core's `lod_factor` of the maps' level).
 fn apply_tree_camera(
     cameras: Query<&Projection, With<PathCamera>>,
-    mode: Option<Res<State<crate::modes::Mode>>>,
+    mode: Option<Res<State<paragon_core::gui::GameMode>>>,
     quality: Option<Res<crate::render::shadow::Quality>>,
     mut factor: ResMut<TreeLodFactor>,
 ) {
@@ -1055,7 +1055,7 @@ fn apply_tree_camera(
         Projection::Perspective(p) => Some(p.fov),
         _ => None,
     };
-    let mode = mode.map_or(paragon_core::gui::GameMode::Invalid, |m| m.get().0);
+    let mode = mode.map_or(paragon_core::gui::GameMode::Invalid, |m| *m.get());
     factor.set_camera_and_lod_factor(fov, mode);
 }
 
