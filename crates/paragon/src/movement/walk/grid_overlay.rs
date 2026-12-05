@@ -2,10 +2,12 @@
 
 use crate::movement::walk::LevelGrid;
 use crate::render::frame_space::as_stored;
+use crate::scripting::rules;
 use crate::vector::ToCore;
 use crate::vector::ToGlam;
 use crate::world::level::{Install, LevelName, Walker};
 use bevy::asset::RenderAssetUsages;
+use bevy::ecs::system::SystemState;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use paragon_core::ai::pathfinding::grid::WalkGrid;
@@ -130,25 +132,36 @@ pub fn read_grid(
 
 /// The overlay's cells made again from the world's grid of the area shown whenever a stamp the grid's copies follow has
 /// changed it (a door opened or shut, a placeable put down or taken away, a trap detected): the overlay shows the grid as the
-/// searches read it.
-pub(super) fn refresh_overlay(
-    world: Res<crate::scripting::ScriptWorld>,
+/// searches read it. Read over the rules (the grids are the world's); the cells are given to the overlay by
+/// [`refresh_overlay`].
+pub(super) fn overlay_cells(
+    world: &World,
     shown: Option<Res<crate::world::level::ShownArea>>,
+    mut drawn: Local<Option<u64>>,
+) -> Option<Mesh> {
+    if !rules::has_rules(world) {
+        return None;
+    }
+    let w = rules::rules(world);
+    let revision = w.walk_grid_revision();
+    if *drawn == Some(revision) {
+        return None;
+    }
+    let grid = crate::movement::walk::shown_grid(w, shown.as_deref())?;
+    *drawn = Some(revision);
+    Some(overlay_mesh(grid))
+}
+
+/// The overlay's cells as [`overlay_cells`] made them again, given to each overlay.
+pub(super) fn refresh_overlay(
+    In(cells): In<Option<Mesh>>,
     overlay: Query<&Mesh3d, With<Overlay>>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut drawn: Local<Option<u64>>,
 ) {
-    let revision = world.0.walk_grid_revision();
-    if *drawn == Some(revision) {
-        return;
-    }
-    let Some(grid) = crate::movement::walk::shown_grid(&world.0, shown.as_deref()) else {
-        return;
-    };
+    let Some(cells) = cells else { return };
     for mesh in &overlay {
-        _ = meshes.insert(&mesh.0, overlay_mesh(grid));
+        _ = meshes.insert(&mesh.0, cells.clone());
     }
-    *drawn = Some(revision);
 }
 
 /// A quad a walkable cell, a little above its height so it shows over the floor.
@@ -187,29 +200,44 @@ pub(super) fn toggle_overlay(keys: Res<ButtonInput<KeyCode>>, mut overlay: Query
     }
 }
 
-pub(crate) fn click_route(
-    ground_click: Res<crate::input::controls::GroundClick>,
-    mut route: ResMut<Route>,
-    // #34: the controlled creature (follow.rs), the hero unless control was switched.
-    mut walkers: Query<
-        (&Transform, &mut Walker, Option<&crate::scripting::ScriptObject>),
-        With<crate::movement::follow::Controlled>,
+/// What the click's route reads of the app: the act button's release on the ground and the controlled creature's walker
+/// (#34: follow.rs, the hero unless control was switched).
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct ClickScene<'w, 's> {
+    ground_click: Res<'w, crate::input::controls::GroundClick>,
+    walkers: Query<
+        'w,
+        's,
+        (Entity, &'static Transform, Option<&'static crate::scripting::ScriptObject>),
+        (With<Walker>, With<crate::movement::follow::Controlled>),
     >,
-    mut world: ResMut<crate::scripting::ScriptWorld>,
-    (install, mut cache, talks): (
-        Option<Res<Install>>,
-        ResMut<crate::scripting::ScriptCache>,
-        Option<Res<crate::conversation::dialogue::talks::Talks>>,
-    ),
-) {
+}
+
+/// A click on the ground: the controlled creature's move there, else a route walked or drawn. Exclusive: the move is a
+/// rule over the whole world, and the routes draw the world's randoms.
+pub(crate) fn click_route(world: &mut World, scene: &mut SystemState<ClickScene>) {
+    if !rules::has_rules(world) {
+        return;
+    }
     // The copy of the world's grid of the area shown ([`crate::movement::walk::current`]): its placeables' patches are on it.
     let Some(grid) = crate::movement::walk::current() else {
         return;
     };
-    // The act button's release on no object (controls.rs): the ground walked to, the pick's point
-    // (`MoveCharacterToLocationMessage` 0x0070C9A0 moves only to a non-null record with the can-move flag set).
-    let Some(crate::input::controls::Clicked::At(at)) = ground_click.0 else {
-        return;
+    let (at, walker) = {
+        let Ok(scene) = scene.get_mut(world) else {
+            return;
+        };
+        // The act button's release on no object (controls.rs): the ground walked to, the pick's point
+        // (`MoveCharacterToLocationMessage` 0x0070C9A0 moves only to a non-null record with the can-move flag set).
+        let Some(crate::input::controls::Clicked::At(at)) = scene.ground_click.0 else {
+            return;
+        };
+        let walker = scene
+            .walkers
+            .single()
+            .ok()
+            .map(|(entity, place, object)| (entity, place.translation, object.map(|o| o.0)));
+        (at, walker)
     };
     let (hit, height) = (at.truncate(), Some(at.z));
     // With a creature in the level, a click is where it walks to: as the game's, a move order to the
@@ -218,9 +246,9 @@ pub(crate) fn click_route(
     // it), the other selected members each to its slot about the point, a move under way
     // retargeted in place; what else they were doing hard-cleared by the new move's add behaviour (a cast cut short;
     // commands.gda row 20, issue_move).
-    if let Ok((at, mut walker, object)) = walkers.single_mut() {
+    if let Some((entity, place, object)) = walker {
         if let Some(object) = object {
-            if world.0.creature_dead(object.0) {
+            if rules::rules(world).creature_dead(object) {
                 return;
             }
             // PlayerSteering::MoveToPoint's two filters (0x00764020: the repeat within 1000 ms and 0.1 m, and the walk's own
@@ -231,42 +259,46 @@ pub(crate) fn click_route(
             };
             // The group move is asked with run 1 (`move_click`, 0x00764122); whether the walk then runs is the move update's,
             // on a long path only (`runs`, 0x007A9130).
-            let point = Vec3::new(hit.x, hit.y, height.unwrap_or(at.translation.z)).core();
-            match install.as_ref() {
-                Some(install) => crate::input::controls::order_functions(
-                    &mut world.0,
-                    &install.0,
-                    &mut cache,
-                    talks.as_deref(),
-                    |f| paragon_core::game::party::follow::move_click(&mut f.game, point, Some(&ground)),
-                ),
-                // A level shown with no install's scripts: the move alone, its events left to the dispatcher.
-                None => world.0.with_installed_tables(|f| {
+            let point = Vec3::new(hit.x, hit.y, height.unwrap_or(place.z)).core();
+            if world.contains_resource::<Install>() {
+                rules::with_game(world, |f| {
                     paragon_core::game::party::follow::move_click(&mut f.game, point, Some(&ground))
-                }),
+                });
+            } else {
+                // A level shown with no install's scripts: the move alone, its events left to the dispatcher.
+                rules::rules_mut(world).with_installed_tables(|f| {
+                    paragon_core::game::party::follow::move_click(&mut f.game, point, Some(&ground))
+                });
             }
-            route.start = None;
+            world.resource_mut::<Route>().start = None;
             return;
         }
         let ground = crate::movement::ground::current();
         match grid.find_path(
-            at.translation.truncate().core(),
+            place.truncate().core(),
             hit.core(),
             Some(&crate::movement::walkgrid::SceneOf(ground.as_ref())),
-            &mut world.0.random,
+            &mut rules::rules_mut(world).random,
         ) {
             Some(path) => {
-                route.path = path.clone().glam();
-                route.start = None;
-                walker.path = path;
-                walker.next = 1;
+                {
+                    let mut route = world.resource_mut::<Route>();
+                    route.path = path.clone().glam();
+                    route.start = None;
+                }
+                if let Some(mut walker) = world.get_mut::<Walker>(entity) {
+                    walker.path = path;
+                    walker.next = 1;
+                }
             }
             None => info!("no route to {hit:?}"),
         }
         return;
     }
-    match route.start.take() {
+    let start = world.resource_mut::<Route>().start.take();
+    match start {
         None => {
+            let mut route = world.resource_mut::<Route>();
             route.start = Some(hit);
             route.path.clear();
             info!("route from {hit:?}");
@@ -277,12 +309,12 @@ pub(crate) fn click_route(
             Some(&crate::movement::walkgrid::SceneOf(
                 crate::movement::ground::current().as_ref(),
             )),
-            &mut world.0.random,
+            &mut rules::rules_mut(world).random,
         ) {
             Some(path) => {
                 let length: f32 = path.windows(2).map(|w| w[0].distance(w[1])).sum();
                 info!("route to {hit:?}: {} waypoints, {length:.1} m", path.len());
-                route.path = path.glam();
+                world.resource_mut::<Route>().path = path.glam();
             }
             None => info!("no route to {hit:?}"),
         },

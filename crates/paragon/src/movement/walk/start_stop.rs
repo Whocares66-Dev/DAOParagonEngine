@@ -3,8 +3,10 @@
 use crate::creature::clipset::ClipSet;
 use crate::creature::root_motion::{GadTotals, RecordView, TransitionPlay};
 use crate::movement::transition::{ClipMotions, MvmtLock, SetOffset, SetTransition};
-use crate::movement::walk::walk_system::{EventWalkers, reached_walker};
-use crate::world::level::{ClipTree, Install};
+use crate::movement::walk::walk_system::reaches_walker;
+use crate::scripting::rules;
+use crate::world::level::{ClipTree, Install, Walker};
+use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
 use paragon_core::ai::movement::transition::{Held, Kind, start_translation_scale, stop_translation_scale};
 use std::sync::Arc;
@@ -226,63 +228,82 @@ pub(super) fn enter_start(
 /// Each clip's event 25 (`MvmtSetTransition`, `OnAnimEvent` 0x00A6BFA0 case 0x19) names the stop clip to play next
 /// (`MovementAnimController` +0x60), as core's `MovementController::on_set_transition` lets the clip raising it: its row
 /// found in the creature's trees ([`crate::movement::transition::raising_row`], kept once found), 0 for a creature with no tree.
+/// Exclusive, as the client pass's systems are: whether the event reaches the walker is the rules' (the creature drawn).
 pub(super) fn set_transitions(
-    mut reached: MessageReader<SetTransition>,
-    mut walkers: EventWalkers,
-    trees: Query<&ClipTree>,
-    install: Option<Res<Install>>,
-    world: Res<crate::scripting::ScriptWorld>,
+    world: &mut World,
+    reached: &mut SystemState<MessageReader<SetTransition>>,
     mut rows: Local<std::collections::HashMap<(i32, i32, Arc<str>), i32>>,
 ) {
-    for e in reached.read() {
-        let Some(mut walker) = reached_walker(&mut walkers, &world, e.entity) else {
+    if !rules::has_rules(world) {
+        return;
+    }
+    let events: Vec<SetTransition> = match reached.get_mut(world) {
+        Ok(mut reader) => reader.read().cloned().collect(),
+        Err(_) => return,
+    };
+    let install = world.get_resource::<Install>().cloned();
+    for e in events {
+        if !reaches_walker(world, e.entity) {
             continue;
-        };
-        let raising = match (trees.get(e.entity).ok(), install.as_deref()) {
+        }
+        let raising = match (world.get::<ClipTree>(e.entity), install.as_ref()) {
             (Some(tree), Some(install)) => *rows
                 .entry((tree.appearance, tree.gender, e.clip.clone()))
                 .or_insert_with(|| crate::movement::transition::raising_row(&install.0, tree, &e.clip)),
             _ => 0,
         };
-        walker.anim.on_set_transition(raising, e.row);
+        if let Some(mut walker) = world.get_mut::<Walker>(e.entity) {
+            walker.anim.on_set_transition(raising, e.row);
+        }
     }
 }
 
 /// A start clip's event 23 or 24 (`MvmtLock`, `MvmtUnlock`) sets whether the start is locked (`OnAnimEvent` 0x00A6BFA0,
 /// core's `MovementController::on_mvmt_lock`): only as the clip held, the raising clip's file the one the creature's trees
-/// give the row held (the transition clips' own lookup, `ClipMotions::of`).
-pub(super) fn set_locks(
-    mut reached: MessageReader<MvmtLock>,
-    mut walkers: EventWalkers,
-    trees: Query<&ClipTree>,
-    install: Option<Res<Install>>,
-    world: Res<crate::scripting::ScriptWorld>,
-) {
-    for e in reached.read() {
-        let Some(mut walker) = reached_walker(&mut walkers, &world, e.entity) else {
+/// give the row held (the transition clips' own lookup, `ClipMotions::of`). Exclusive, as [`set_transitions`].
+pub(super) fn set_locks(world: &mut World, reached: &mut SystemState<MessageReader<MvmtLock>>) {
+    if !rules::has_rules(world) {
+        return;
+    }
+    let events: Vec<MvmtLock> = match reached.get_mut(world) {
+        Ok(mut reader) => reader.read().cloned().collect(),
+        Err(_) => return,
+    };
+    let install = world.get_resource::<Install>().cloned();
+    for e in events {
+        if !reaches_walker(world, e.entity) {
+            continue;
+        }
+        let (Some(tree), Some(install)) = (world.get::<ClipTree>(e.entity), install.as_ref()) else {
             continue;
         };
-        let (Ok(tree), Some(install)) = (trees.get(e.entity), install.as_deref()) else {
+        let (appearance, gender) = (tree.appearance, tree.gender);
+        let Some(mut walker) = world.get_mut::<Walker>(e.entity) else {
             continue;
         };
         walker.anim.on_mvmt_lock(e.locked, |row| {
             install
                 .0
-                .anim_clip(tree.appearance, tree.gender, row)
+                .anim_clip(appearance, gender, row)
                 .is_some_and(|file| file.eq_ignore_ascii_case(&e.clip))
         });
     }
 }
 
 /// Each clip's event 26 (`MvmtSetOffset`, `OnAnimEvent` 0x00A6BFA0 case 0x1A) sets the phase the walk and run loops next
-/// restart at (`MovementAnimController` +0x64), whichever clip raises it.
-pub(super) fn set_offsets(
-    mut reached: MessageReader<SetOffset>,
-    mut walkers: EventWalkers,
-    world: Res<crate::scripting::ScriptWorld>,
-) {
-    for e in reached.read() {
-        if let Some(mut walker) = reached_walker(&mut walkers, &world, e.entity) {
+/// restart at (`MovementAnimController` +0x64), whichever clip raises it. Exclusive, as [`set_transitions`].
+pub(super) fn set_offsets(world: &mut World, reached: &mut SystemState<MessageReader<SetOffset>>) {
+    if !rules::has_rules(world) {
+        return;
+    }
+    let events: Vec<SetOffset> = match reached.get_mut(world) {
+        Ok(mut reader) => reader.read().cloned().collect(),
+        Err(_) => return,
+    };
+    for e in events {
+        if reaches_walker(world, e.entity)
+            && let Some(mut walker) = world.get_mut::<Walker>(e.entity)
+        {
             walker.anim.on_set_offset(&e.text);
         }
     }
@@ -320,7 +341,6 @@ mod physics_tests {
 #[cfg(test)]
 mod clear_transition_tests {
     use super::*;
-    use crate::world::level::Walker;
     use bevy::ecs::system::RunSystemOnce;
     use paragon_core::ai::movement::root_motion::{Clip, GobClip, Record};
     use paragon_core::ai::movement::transition::{Held, Kind};
@@ -348,9 +368,9 @@ mod clear_transition_tests {
     /// player playing the held clip's node beside no main clip.
     fn clear(held: Option<Held<AnimationNodeIndex>>, motion: Option<Record>) -> Cleared {
         let mut world = World::new();
-        let mut script = crate::scripting::ScriptWorld::default();
-        let module = script.0.module();
-        let object = script.0.add(
+        let mut made = paragon_core::world::World::default();
+        let module = made.module();
+        let object = made.add(
             paragon_core::world::state::object::ObjectType::Creature,
             "c",
             "c",
@@ -358,15 +378,9 @@ mod clear_transition_tests {
             paragon_core::math::Vec3::ZERO,
         );
         if let Some(motion) = motion {
-            script
-                .0
-                .get_mut(object)
-                .unwrap()
-                .creature_data_mut()
-                .unwrap()
-                .root_motion = motion;
+            made.get_mut(object).unwrap().creature_data_mut().unwrap().root_motion = motion;
         }
-        world.insert_resource(script);
+        rules::rules_into(&mut world, made);
         let mut player = AnimationPlayer::default();
         player.start(node());
         let mut walker = Walker::default();
@@ -378,13 +392,13 @@ mod clear_transition_tests {
         let entity = world
             .spawn((walker, player, ClipSet::new(), crate::scripting::ScriptObject(object)))
             .id();
+        // The record as the system takes it: what the world holds as it runs.
+        let record = RecordView::of(&rules::rules(&world).get(object).unwrap().creature_data().unwrap().root_motion);
         world
             .run_system_once(
-                move |mut commands: Commands,
-                      script: Res<crate::scripting::ScriptWorld>,
-                      mut walkers: Query<(&mut Walker, &AnimationPlayer, &mut ClipSet)>| {
+                move |mut commands: Commands, mut walkers: Query<(&mut Walker, &AnimationPlayer, &mut ClipSet)>| {
                     let (mut walker, player, mut transitions) = walkers.get_mut(entity).unwrap();
-                    let mut root = RecordView::of(&script.0.get(object).unwrap().creature_data().unwrap().root_motion);
+                    let mut root = record;
                     if let Some(held) = walker.anim.let_go() {
                         clear_transition(
                             &mut commands,
@@ -398,9 +412,7 @@ mod clear_transition_tests {
                 },
             )
             .unwrap();
-        let runs = world
-            .resource::<crate::scripting::ScriptWorld>()
-            .0
+        let runs = rules::rules(&world)
             .get(object)
             .unwrap()
             .creature_data()
@@ -511,7 +523,6 @@ mod clear_transition_tests {
 #[cfg(test)]
 mod play_transition_tests {
     use super::*;
-    use crate::world::level::Walker;
     use bevy::ecs::system::RunSystemOnce;
 
     /// What a transition entered with no clip left: whether it reports a clip begun, whether one is held, and the clip

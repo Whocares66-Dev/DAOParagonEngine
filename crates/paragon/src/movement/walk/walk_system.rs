@@ -16,10 +16,12 @@ use crate::movement::walk::start_stop::{
     MoveClips, clear_transition, enter_start, enter_stop, hands_back_to_pause, move_nodes, next_animation_clip,
     played_seconds, stop_row_of, transition_clip,
 };
+use crate::scripting::rules;
 use crate::vector::ToCore;
 use crate::vector::ToGlam;
 use crate::world::level::hero::StrafeClips;
 use crate::world::level::{ClipTree, Install, Walker};
+use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
 use paragon_core::ai::movement::anim_controller::MovementAnimController;
 use paragon_core::ai::movement::frame_step::{Frame, StopClip};
@@ -43,8 +45,8 @@ struct WalkerAnimation<'a, 'r, 'w, 's> {
     tree: Option<&'a ClipTree>,
     performer: Option<&'a crate::scripting::performer::Performer>,
     motions: &'a mut ClipMotions,
-    player: Option<Mut<'r, AnimationPlayer>>,
-    transitions: Option<Mut<'r, ClipSet>>,
+    player: Option<&'r mut AnimationPlayer>,
+    transitions: Option<&'r mut ClipSet>,
     /// The creature's root motion record as the update began, with the plays and resets the update queued.
     root: &'a mut RecordView,
     clips: MoveClips,
@@ -466,21 +468,14 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
     }
 }
 
-/// The walkers a clip event reaches, with the creature each is.
-pub(super) type EventWalkers<'w, 's> =
-    Query<'w, 's, (&'static mut Walker, Option<&'static crate::scripting::ScriptObject>)>;
-
-/// The walker of the creature raising a clip event, where the event reaches its anim controller
-/// (`MovementController::OnAnimEvent` 0x00A631F0, [`paragon_core::ai::movement::on_anim_event`]): a creature not drawn drops it.
-pub(super) fn reached_walker<'a>(
-    walkers: &'a mut EventWalkers,
-    world: &crate::scripting::ScriptWorld,
-    entity: Entity,
-) -> Option<Mut<'a, Walker>> {
-    let (walker, object) = walkers.get_mut(entity).ok()?;
-    object
-        .is_some_and(|o| paragon_core::ai::movement::on_anim_event(&world.0, o.0))
-        .then_some(walker)
+/// Whether a clip event of the creature drawn as `entity` reaches its walker's anim controller
+/// (`MovementController::OnAnimEvent` 0x00A631F0, [`paragon_core::ai::movement::on_anim_event`]): a creature not drawn drops
+/// it, and so does a drawing with no walker or no creature.
+pub(super) fn reaches_walker(world: &World, entity: Entity) -> bool {
+    world.get::<Walker>(entity).is_some()
+        && world
+            .get::<crate::scripting::ScriptObject>(entity)
+            .is_some_and(|o| paragon_core::ai::movement::on_anim_event(rules::rules(world), o.0))
 }
 
 /// Each walker's frame of `CCCreature::UpdateMovement` (0x006BB890): its movement controller updated by core
@@ -499,76 +494,154 @@ pub(super) fn reached_walker<'a>(
 ///   turn is not moved, its z kept (#177); a clip's root motion places it while it holds;
 /// - no creature moves while the world is held (a cutscene): the mover is the creature update's (0x006BB9CA), which the
 ///   held world does not run (`World::update_held`); a cut's actors move by its tracks.
-pub(super) fn walk(
-    mut commands: Commands,
-    time: Res<Time>,
-    ground: Option<Res<crate::movement::ground::Ground>>,
-    mut walkers: Query<
-        (
-            Entity,
-            &mut Transform,
-            &mut Walker,
-            Option<&mut AnimationPlayer>,
-            Option<&mut ClipSet>,
-            Option<&crate::scripting::performer::Performer>,
-            Option<&crate::scripting::ScriptObject>,
-            Option<&ClipTree>,
-            Option<&crate::creature::update_gate::UpdateGate>,
-            Has<crate::movement::follow::Controlled>,
-        ),
-        Without<crate::conversation::cutscene::Acting>,
-    >,
-    mut script: ResMut<crate::scripting::ScriptWorld>,
-    install: Option<Res<Install>>,
-    mut motions: ResMut<ClipMotions>,
-    mut camera: Option<ResMut<crate::camera::GameCamera>>,
-) {
+///
+/// Exclusive: the controller reads the rules' world through the update (the way to the move target) and the steps write
+/// it, so the walkers, their players and their clip sets are held out of the world for the frame
+/// ([`rules::bodies_scope`]), the clips' motions scoped out with them, and the root motion writes queued and applied as
+/// the system ends (the frame's next systems, the root motion's, run after it).
+pub(super) fn walk(world: &mut World, walkers: &mut SystemState<DrawnWalkers>) {
+    if !rules::has_rules(world) {
+        return;
+    }
     // The heights of the layout, where a level has no collision: the copy of the world's grid of the area shown.
     let Some(grid) = crate::movement::walk::current() else {
         return;
     };
-    if script.0.world_held() {
+    if rules::rules(world).world_held() {
         return;
     }
+    let Some(frame_dt) = world.get_resource::<Time>().map(|t| t.delta_secs()) else {
+        return;
+    };
+    let ground = world.get_resource::<crate::movement::ground::Ground>().cloned();
+    let install = world.get_resource::<Install>().cloned();
     let data = install
-        .as_deref()
+        .as_ref()
         .map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
-    let frame_dt = time.delta_secs();
+    let Ok(drawn_walkers) = walkers.get(world) else {
+        return;
+    };
     // Where each drawn creature stands this frame, kept as each walker moves: the obstacles of the walkers after it.
-    let mut positions: std::collections::HashMap<u32, paragon_core::math::Vec3> = walkers
+    let mut positions: std::collections::HashMap<u32, paragon_core::math::Vec3> = drawn_walkers
         .iter()
-        .filter_map(|(_, at, _, _, _, _, object, _, _, _)| object.map(|o| (o.0, at.translation.core())))
+        .filter_map(|(_, at, object)| object.map(|o| (o.0, at.translation.core())))
         .collect();
-    for (entity, mut at, mut walker, player, transitions, performer, object, tree, gate, controlled_here) in
-        &mut walkers
+    let order: Vec<(Entity, Option<u32>)> = drawn_walkers
+        .iter()
+        .map(|(entity, _, object)| (entity, object.map(|o| o.0)))
+        .collect();
+    let entities: Vec<Entity> = order.iter().map(|&(entity, _)| entity).collect();
+    let frame = WalkFrame {
+        dt: frame_dt,
+        grid: &grid,
+        ground: ground.as_ref(),
+        install: install.as_ref(),
+        data: data.as_ref(),
+    };
+    let mut queue = bevy::ecs::world::CommandQueue::default();
+    world.try_resource_scope(|world, mut motions: Mut<ClipMotions>| {
+        rules::bodies_scope(world, &entities, |world, walkers: &mut [Option<Walker>]| {
+            rules::bodies_scope(world, &entities, |world, players: &mut [Option<AnimationPlayer>]| {
+                rules::bodies_scope(world, &entities, |world, sets: &mut [Option<ClipSet>]| {
+                    let bodies = walkers.iter_mut().zip(players.iter_mut()).zip(sets.iter_mut());
+                    for (&(entity, object), ((walker, player), set)) in order.iter().zip(bodies) {
+                        if let Some(walker) = walker.as_mut() {
+                            let body = Body {
+                                entity,
+                                object,
+                                walker,
+                                player: player.as_mut(),
+                                transitions: set.as_mut(),
+                            };
+                            walk_one(world, &mut queue, &mut motions, &frame, &mut positions, body);
+                        }
+                    }
+                });
+            });
+        });
+    });
+    queue.apply(world);
+}
+
+/// What the walk's frame gives every walker: the creatures' frame time, the copy of the area's grid, the level's ground
+/// and the install's tables.
+struct WalkFrame<'a> {
+    dt: f32,
+    grid: &'a paragon_core::ai::pathfinding::grid::WalkGrid,
+    ground: Option<&'a crate::movement::ground::Ground>,
+    install: Option<&'a Install>,
+    data: Option<&'a crate::scripting::install_data::InstallData<'a>>,
+}
+
+/// One walker as the walk holds it out of the world: its drawing, the creature it is, and its walker, player and clip set.
+struct Body<'b> {
+    entity: Entity,
+    object: Option<u32>,
+    walker: &'b mut Walker,
+    player: Option<&'b mut AnimationPlayer>,
+    transitions: Option<&'b mut ClipSet>,
+}
+
+/// One walker's frame of [`walk`]: its controller updated with the rules' world read, then its facing and place taken
+/// from the answer, written to its drawing's transform and the rules' lists of movers.
+fn walk_one(
+    world: &mut World,
+    queue: &mut bevy::ecs::world::CommandQueue,
+    motions: &mut ClipMotions,
+    frame: &WalkFrame,
+    positions: &mut std::collections::HashMap<u32, paragon_core::math::Vec3>,
+    body: Body,
+) {
+    let Body {
+        entity,
+        object,
+        walker,
+        player,
+        transitions,
+    } = body;
+    let Some(mut at) = world.get::<Transform>(entity).copied() else {
+        return;
+    };
+    // `CCCreature::ThrottleUpdate` (0x006A5200): a throttled frame skips the movement controller (slot 0x110 of slot
+    // 0x160), a passing one is given all the time since the last (creature/update_gate.rs).
+    let gate = world.get::<crate::creature::update_gate::UpdateGate>(entity);
+    let Some(gated_dt) = crate::creature::update_gate::UpdateGate::dt(gate, frame.dt) else {
+        return;
+    };
+    // A script's facing ask (the facing apply 0x00655170 calls `MovementController::SetDesiredFacing` 0x00A638B0 inside
+    // the script's call) is handed to the creature's controller, which makes the call once at this update's head.
+    if let Some(o) = object
+        && rules::rules(world).facing_asked(o).is_some()
     {
-        // `CCCreature::ThrottleUpdate` (0x006A5200): a throttled frame skips the movement controller (slot 0x110 of slot
-        // 0x160), a passing one is given all the time since the last (creature/update_gate.rs).
-        let Some(gated_dt) = crate::creature::update_gate::UpdateGate::dt(gate, frame_dt) else {
-            continue;
-        };
+        walker.facing_asked = rules::with_rules_unmarked(world, |rules| rules.take_facing_asked(o));
+    }
+    let controlled_here = world.get::<crate::movement::follow::Controlled>(entity).is_some();
+    let (updated, next, root, drawn) = {
+        let performer = world.get::<crate::scripting::performer::Performer>(entity);
+        let tree = world.get::<ClipTree>(entity);
+        let w = rules::rules(world);
         // The controller's time is whole milliseconds, the fraction lost (`CCCreature::UpdateMovement` 0x006BB890, 0x006BB8B0:
         // `ftol(dt x 1000)`): its speed, its turn and its lean take this and no other.
         let ms = controller_ms(gated_dt);
         // The byte +0x74 (`CCCreature::SetVisible`) the controller's update tests for its anim controller.
-        let drawn = object.is_some_and(|o| paragon_core::world::objects::scene::controller_drawn(&script.0, o.0));
+        let drawn = object.is_some_and(|o| paragon_core::world::objects::scene::controller_drawn(w, o));
         // The combat flag (+0xF9, set with the combat trees): with a move target the strafe leaves play.
         let in_combat = performer.is_some_and(|p| p.in_combat());
         let strafe = walker.strafe.filter(|_| in_combat && walker.move_target.is_some());
         // The speed wanted (`GetSpeed` 0x00A63120), core's: the apr_base column of the controller's flags, the follow's
         // catch-up and the movement rate effects. A walker with no script object has neither: its appearance's table speed.
         let column = walker.speed_column(in_combat);
-        let tables: &dyn paragon_core::world::game::Data = data.as_ref().map_or(&paragon_core::game::NoTables, |d| d);
+        let tables: &dyn paragon_core::world::game::Data = frame.data.map_or(&paragon_core::game::NoTables, |d| d);
         let pace = match object {
-            Some(o) => paragon_core::ai::movement::get_speed(&script.0, tables, o.0, column),
+            Some(o) => paragon_core::ai::movement::get_speed(w, tables, o, column),
             None => performer.map_or(paragon_core::ai::movement::GET_SPEED_PRESET, |p| {
                 paragon_core::ai::movement::table_speed(tables, p.appearance_row, column)
             }),
         };
         // The ground's normal under a creature that may step this frame (the frame's +0x20, `RefreshGroundCache`).
         let ground_normal = if walker.is_walking() || walker.motion == Motion::Moving {
-            ground
-                .as_deref()
+            frame
+                .ground
                 .and_then(|g| g.ground_height(at.translation.to_array()))
                 .map_or(Vec3::Z, |hit| Vec3::from_array(hit.normal))
         } else {
@@ -577,15 +650,8 @@ pub(super) fn walk(
         // The creature's root motion record as its movement update begins (`CCCreature::UpdateMovement` 0x006BB890 reads it
         // through `IsRootMotionClipHeld` 0x00695670); a creature with no script object has none.
         let mut root = object
-            .and_then(|o| script.0.creature(o.0))
+            .and_then(|o| w.creature(o))
             .map_or_else(RecordView::default, |c| RecordView::of(&c.root_motion));
-        // A script's facing ask (the facing apply 0x00655170 calls `MovementController::SetDesiredFacing` 0x00A638B0 inside
-        // the script's call) is handed to the creature's controller, which makes the call once at this update's head.
-        if let Some(o) = object
-            && script.0.facing_asked(o.0).is_some()
-        {
-            walker.facing_asked = script.bypass_change_detection().0.take_facing_asked(o.0);
-        }
         let Walker {
             controller,
             walk,
@@ -594,14 +660,15 @@ pub(super) fn walk(
             run_lean,
             strafe: strafe_clips,
         } = &mut *walker;
+        let mut commands = Commands::new(queue, world);
         let mut animation = WalkerAnimation {
             commands: &mut commands,
             entity,
-            at: *at,
-            install: install.as_deref(),
+            at,
+            install: frame.install,
             tree,
             performer,
-            motions: &mut motions,
+            motions,
             player,
             transitions,
             root: &mut root,
@@ -618,138 +685,153 @@ pub(super) fn walk(
             // The combat tree's (the anim controller's combat byte +0x6C): its run is not the exploring tree's.
             combat: performer.is_some_and(|p| p.exploring.as_ref().and_then(|s| s.run).map(|(node, _)| node) != *run),
         };
-        let (updated, next) = {
-            let world = &script.0;
-            let move_target = controller.move_target;
-            let aim = |from: paragon_core::math::Vec3| {
-                move_target.map(|target| {
-                    paragon_core::ai::strafe::direction_to_target(
-                        from,
-                        paragon_core::ai::strafe::aim_point(world, target, from),
-                    )
-                })
-            };
-            let mut frame = Frame {
-                ms,
-                position: at.translation.core(),
-                orientation: controller.orientation,
-                ground_normal: ground_normal.core(),
-                pace,
-                in_combat,
-                drawn,
-                aim: &aim,
-            };
-            let updated = controller.update(&mut frame, Some(&mut animation));
-            (updated, frame.position.xy().glam())
+        let move_target = controller.move_target;
+        let aim = |from: paragon_core::math::Vec3| {
+            move_target.map(|target| {
+                paragon_core::ai::strafe::direction_to_target(from, paragon_core::ai::strafe::aim_point(w, target, from))
+            })
         };
-        let moving = updated.moving;
-
-        // The capsule is moved only while the movement controller has a state (#177): the creature update calls the
-        // controller 0x00A644E0 (at 0x006BB9CA) and moves the capsule (0x006B6880, at 0x006BBA39) only when it answers
-        // true, and it answers false in state 0 (its +0xF0), a creature with no move or turn. A creature standing so
-        // keeps its z as placed or loaded.
-        let controlled = walker.controlled(moving);
-        // `CCCreature::UpdateMovement` (0x006BB890) tells the camera rig of the controlled creature's walk: the controller
-        // answering false (state 0 with its anim controller still active) clears the trail, answering true with path points
-        // and not driven (+0xB24) starts its half second's countdown (camera trail, `paragon_core::camera::Trail`).
-        if controlled_here && let Some(camera) = camera.as_deref_mut() {
-            if controlled {
-                if !walker.path.is_empty() && !walker.driven {
-                    camera.rig.trail.arm();
-                }
-            } else if walker.anim.held().is_some() {
-                camera.rig.trail.clear();
-            }
-        }
-        // What the snap's search reads (`MovementController::IsMoving` 0x00A630E0, World::moving): kept without waking what
-        // watches the world. A way given and not yet stepped counts, as it does for `controlled`: the exe's state is set
-        // as the way is given.
-        if let Some(object) = object {
-            let world = &mut script.bypass_change_detection().0;
-            if moving || walker.is_moving(world.movement_enabled(object.0), drawn) {
-                world.moving.insert(object.0);
-            } else {
-                world.moving.remove(&object.0);
-                world.move_direction.remove(&object.0);
-            }
-        }
-
-        // The creature takes the frame's facing after the update (`CCCreature::UpdateMovement` 0x006BB890). While a clip holds
-        // it, the turn is handed to its root motion (used where the clip has no turn of its own).
-        let held_now = root.runs() || updated.clip_began;
-        if let Some(turned) = updated.turned {
-            if updated.clip_began {
-                // A clip begun this frame holds the creature from the next, its root motion begun at the facing the update
-                // began with.
-            } else if root.is_root_motion_clip_held() {
-                // With a root-motion clip held (0x006BBA22) the controller's turn goes to the root motion where the clip has
-                // no turn of its own (`HasGobYaw` 0x006BBA83, `AddRotation` 0x006BBB2A), the turn as an angle, the shorter way.
-                let degrees = paragon_core::math::angle::wrap_degrees(
-                    turned.to_angle() - walker.facing(),
-                    -paragon_core::math::angle::HALF_TURN,
-                    paragon_core::math::angle::HALF_TURN,
-                );
-                crate::creature::root_motion::with_record(&mut commands, entity, move |r| r.turn_by(degrees));
-            } else {
-                // None held (none, or a lunge's): the frame's facing is the creature's orientation (`SetOrientation`
-                // 0x00694CE0, called at 0x006BBA45).
-                walker.orientation = turned;
-                at.rotation = crate::vector::yaw_rotation(walker.orientation);
-            }
-        } else if !moving
-            && matches!(walker.motion, Motion::Idle | Motion::Moving)
-            && !held_now
-            && object.is_some_and(|o| !script.0.is_frozen(o.0))
-        {
-            // A facing set at once while it stands, or while its walk is done and the state not yet (an attacker's turn to its
-            // target, attack.rs), is drawn too.
-            let facing = crate::vector::yaw_rotation(walker.orientation);
-            if at.rotation.angle_between(facing) > 1e-3 {
-                at.rotation = facing;
-            }
-        }
-
-        // A clip holds the creature: its root motion places it, not the controller.
-        if !controlled || held_now {
-            continue;
-        }
-        let feet = match (&ground, object) {
-            // Its controller (0x006B1ED0's capsule, by its appearance and whether it is in the active party): walls,
-            // placeables and the other creatures stop it or turn it along them, and its place is the capsule's.
-            (Some(g), Some(o)) => controller_move(
-                g,
-                script.bypass_change_detection(),
-                data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data),
-                o.0,
-                &positions,
-                at.translation,
-                next,
-                &mut walker,
-                gated_dt,
-            ),
-            // A walker outside the script world (a level shown alone) takes the ray.
-            (Some(g), None) => next.extend(g.walk_height(at.translation.to_array(), [next.x, next.y])),
-            (None, _) => {
-                let (row, column) = grid.cell_of(next.core());
-                next.extend(grid.height(row, column))
-            }
+        let mut step = Frame {
+            ms,
+            position: at.translation.core(),
+            orientation: controller.orientation,
+            ground_normal: ground_normal.core(),
+            pace,
+            in_combat,
+            drawn,
+            aim: &aim,
         };
-        // The controller's move direction (+0x80, creature+0xAB0), which the snap's NearestFree search negates: the step just
-        // taken, kept when the creature did not move.
-        let stepped = (feet - at.translation).truncate();
-        at.translation = feet;
-        if let Some(o) = object {
-            positions.insert(o.0, feet.core());
-            if stepped.length_squared() > 1e-10 {
-                script
-                    .bypass_change_detection()
-                    .0
-                    .move_direction
-                    .insert(o.0, stepped.core());
+        let updated = controller.update(&mut step, Some(&mut animation));
+        (updated, step.position.xy().glam(), root, drawn)
+    };
+    let moving = updated.moving;
+
+    // The capsule is moved only while the movement controller has a state (#177): the creature update calls the
+    // controller 0x00A644E0 (at 0x006BB9CA) and moves the capsule (0x006B6880, at 0x006BBA39) only when it answers
+    // true, and it answers false in state 0 (its +0xF0), a creature with no move or turn. A creature standing so
+    // keeps its z as placed or loaded.
+    let controlled = walker.controlled(moving);
+    // `CCCreature::UpdateMovement` (0x006BB890) tells the camera rig of the controlled creature's walk: the controller
+    // answering false (state 0 with its anim controller still active) clears the trail, answering true with path points
+    // and not driven (+0xB24) starts its half second's countdown (camera trail, `paragon_core::camera::Trail`).
+    if controlled_here && let Some(mut camera) = world.get_resource_mut::<crate::camera::GameCamera>() {
+        let camera = &mut *camera;
+        if controlled {
+            if !walker.path.is_empty() && !walker.driven {
+                camera.rig.trail.arm();
+            }
+        } else if walker.anim.held().is_some() {
+            camera.rig.trail.clear();
+        }
+    }
+    // What the snap's search reads (`MovementController::IsMoving` 0x00A630E0, World::moving): kept without waking what
+    // watches the world. A way given and not yet stepped counts, as it does for `controlled`: the exe's state is set
+    // as the way is given.
+    if let Some(object) = object {
+        rules::with_rules_unmarked(world, |rules| {
+            if moving || walker.is_moving(rules.movement_enabled(object), drawn) {
+                rules.moving.insert(object);
+            } else {
+                rules.moving.remove(&object);
+                rules.move_direction.remove(&object);
+            }
+        });
+    }
+
+    // The creature takes the frame's facing after the update (`CCCreature::UpdateMovement` 0x006BB890). While a clip holds
+    // it, the turn is handed to its root motion (used where the clip has no turn of its own).
+    let held_now = root.runs() || updated.clip_began;
+    if let Some(turned) = updated.turned {
+        if updated.clip_began {
+            // A clip begun this frame holds the creature from the next, its root motion begun at the facing the update
+            // began with.
+        } else if root.is_root_motion_clip_held() {
+            // With a root-motion clip held (0x006BBA22) the controller's turn goes to the root motion where the clip has
+            // no turn of its own (`HasGobYaw` 0x006BBA83, `AddRotation` 0x006BBB2A), the turn as an angle, the shorter way.
+            let degrees = paragon_core::math::angle::wrap_degrees(
+                turned.to_angle() - walker.facing(),
+                -paragon_core::math::angle::HALF_TURN,
+                paragon_core::math::angle::HALF_TURN,
+            );
+            crate::creature::root_motion::with_record(&mut Commands::new(queue, world), entity, move |r| {
+                r.turn_by(degrees)
+            });
+        } else {
+            // None held (none, or a lunge's): the frame's facing is the creature's orientation (`SetOrientation`
+            // 0x00694CE0, called at 0x006BBA45).
+            walker.orientation = turned;
+            at.rotation = crate::vector::yaw_rotation(walker.orientation);
+            if let Some(mut placed) = world.get_mut::<Transform>(entity) {
+                placed.rotation = at.rotation;
+            }
+        }
+    } else if !moving
+        && matches!(walker.motion, Motion::Idle | Motion::Moving)
+        && !held_now
+        && object.is_some_and(|o| !rules::rules(world).is_frozen(o))
+    {
+        // A facing set at once while it stands, or while its walk is done and the state not yet (an attacker's turn to its
+        // target, attack.rs), is drawn too.
+        let facing = crate::vector::yaw_rotation(walker.orientation);
+        if at.rotation.angle_between(facing) > 1e-3 {
+            at.rotation = facing;
+            if let Some(mut placed) = world.get_mut::<Transform>(entity) {
+                placed.rotation = facing;
             }
         }
     }
+
+    // A clip holds the creature: its root motion places it, not the controller.
+    if !controlled || held_now {
+        return;
+    }
+    let feet = match (frame.ground, object) {
+        // Its controller (0x006B1ED0's capsule, by its appearance and whether it is in the active party): walls,
+        // placeables and the other creatures stop it or turn it along them, and its place is the capsule's.
+        (Some(g), Some(o)) => rules::with_rules_unmarked(world, |rules| {
+            controller_move(
+                g,
+                rules,
+                frame.data.map(|d| d as &dyn paragon_core::world::game::Data),
+                o,
+                positions,
+                at.translation,
+                next,
+                walker,
+                gated_dt,
+            )
+        }),
+        // A walker outside the script world (a level shown alone) takes the ray.
+        (Some(g), None) => next.extend(g.walk_height(at.translation.to_array(), [next.x, next.y])),
+        (None, _) => {
+            let (row, column) = frame.grid.cell_of(next.core());
+            next.extend(frame.grid.height(row, column))
+        }
+    };
+    // The controller's move direction (+0x80, creature+0xAB0), which the snap's NearestFree search negates: the step just
+    // taken, kept when the creature did not move.
+    let stepped = (feet - at.translation).truncate();
+    if let Some(mut placed) = world.get_mut::<Transform>(entity) {
+        placed.translation = feet;
+    }
+    if let Some(o) = object {
+        positions.insert(o, feet.core());
+        if stepped.length_squared() > 1e-10 {
+            rules::with_rules_unmarked(world, |rules| {
+                rules.move_direction.insert(o, stepped.core());
+            });
+        }
+    }
 }
+
+/// The walkers the walk moves, in the order it moves them: each with its place and the creature it is; an actor of a cut
+/// moves by its tracks.
+pub(super) type DrawnWalkers<'w, 's> = Query<
+    'w,
+    's,
+    (Entity, &'static Transform, Option<&'static crate::scripting::ScriptObject>),
+    (With<Walker>, Without<crate::conversation::cutscene::Acting>),
+>;
 
 /// A creature's step to `next` by its controller (0x006B6880, from the creature update 0x006BBA30; the move of
 /// PATHFINDING.md, "How a walking creature gets its z"): walls, placeables and the other creatures stop it or turn it
@@ -757,7 +839,7 @@ pub(super) fn walk(
 /// root motion's for a victim (creature/root_motion.rs, `ApplyRootMotion` 0x006A3150's vtable 0x11c).
 pub(crate) fn controller_move(
     ground: &crate::movement::ground::Ground,
-    script: &mut crate::scripting::ScriptWorld,
+    world: &mut paragon_core::world::World,
     data: Option<&dyn paragon_core::world::game::Data>,
     object: u32,
     positions: &std::collections::HashMap<u32, paragon_core::math::Vec3>,
@@ -766,7 +848,7 @@ pub(crate) fn controller_move(
     walker: &mut Walker,
     dt: f32,
 ) -> Vec3 {
-    let mut f = paragon_core::scripting::delivery::functions(&mut script.0);
+    let mut f = paragon_core::scripting::delivery::functions(world);
     f.game.tables = data;
     // A creature with no physics controller (a ghost, one playing dead, one whose script turned its physics off):
     // `UpdateController` (0x006B6880)'s last branch moves it only where `CCArea::WalkLine` to the target answers 1, then
@@ -897,7 +979,7 @@ mod physics_tests {
     }
 
     /// A world with one creature in an area, at `at`.
-    fn one_creature(at: [f32; 3]) -> (crate::scripting::ScriptWorld, u32) {
+    fn one_creature(at: [f32; 3]) -> (paragon_core::world::World, u32) {
         let mut w = paragon_core::world::World::default();
         let area = w.add(
             paragon_core::world::state::object::ObjectType::Area,
@@ -913,7 +995,7 @@ mod physics_tests {
             area,
             paragon_core::math::Vec3::from_array(at),
         );
-        (crate::scripting::ScriptWorld(w), id)
+        (w, id)
     }
 
     /// A host whose ground is at [`GROUND_Z`] everywhere, and nothing overlaps.
@@ -941,7 +1023,7 @@ mod physics_tests {
         let ground = floor(true);
         let at = Vec3::ZERO;
         let (mut script, id) = one_creature(at.to_array());
-        script.0.get_mut(id).unwrap().placement.manual = true;
+        script.get_mut(id).unwrap().placement.manual = true;
         let mut walker = Walker::default();
         let positions = std::collections::HashMap::new();
         let mut step = |to: f32, walker: &mut Walker| {

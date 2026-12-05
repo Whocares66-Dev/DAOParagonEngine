@@ -408,7 +408,7 @@ fn apply(
                 };
                 let stepped = crate::movement::walk::walk_system::controller_move(
                     ground,
-                    script.bypass_change_detection(),
+                    &mut script.bypass_change_detection().0,
                     data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data),
                     object.0,
                     &positions,
@@ -519,7 +519,7 @@ fn apply_sync(
             }
             (Some(ground), Some(walker)) => crate::movement::walk::walk_system::controller_move(
                 ground,
-                &mut script,
+                &mut script.0,
                 data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data),
                 object.0,
                 &positions,

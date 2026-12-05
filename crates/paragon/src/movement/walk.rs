@@ -5,9 +5,12 @@
 //! the game's (x, y, z) being Bevy's (x, z, -y).
 
 use crate::movement::transition::{ClipMotions, MvmtLock, SetOffset, SetTransition};
-use crate::movement::walk::grid_overlay::{Route, click_route, draw_route, read_grid, refresh_overlay, toggle_overlay};
+use crate::movement::walk::grid_overlay::{
+    Route, click_route, draw_route, overlay_cells, read_grid, refresh_overlay, toggle_overlay,
+};
 use crate::movement::walk::start_stop::{set_locks, set_offsets, set_transitions};
 use crate::movement::walk::walk_system::{route_to_walker, step_move_weights, walk};
+use crate::scripting::rules;
 use bevy::prelude::*;
 use paragon_core::ai::pathfinding::grid::WalkGrid;
 use std::sync::{Arc, RwLock};
@@ -44,7 +47,7 @@ impl Plugin for WalkPlugin {
                 Update,
                 (
                     toggle_overlay,
-                    refresh_overlay,
+                    overlay_cells.pipe(refresh_overlay),
                     // The click's move order (`HandleMessage_MoveCharacterToLocationMessage` 0x0070C9A0 -> `GameModeExplore::MoveTo`
                     // 0x0070BE80 -> `PlayerSteering::MoveToPoint` 0x00764020) is sent in `DispatchInput` (0x00412EB0:
                     // `Messages::Send` 0x004D20C0 calls the handler at once, the input mapper's own call), before `FrameUpdate`, so
@@ -128,8 +131,10 @@ pub fn shown_grid<'w>(
 
 /// The walk grid of the area shown in the app's world (the remote control's and a transition's readers).
 pub fn shown_grid_in(world: &World) -> Option<&WalkGrid> {
-    let script = world.get_resource::<crate::scripting::ScriptWorld>()?;
-    shown_grid(&script.0, world.get_resource::<crate::world::level::ShownArea>())
+    if !rules::has_rules(world) {
+        return None;
+    }
+    shown_grid(rules::rules(world), world.get_resource::<crate::world::level::ShownArea>())
 }
 
 /// The walk grid of the area shown, for the script host and the readers of the layout's static cells (a `Data` is made in
@@ -143,11 +148,15 @@ pub fn current() -> Option<Arc<WalkGrid>> {
 
 /// [`current`] kept as the world's grid of the area shown is: copied when its revision moves (a grid read, a placeable's or
 /// a trap's or an area effect's stamp), cleared when there is none. A creature's stamp moves no revision: the copy is of the
-/// level's and the placeables' ground, which the safe-place searches read.
-fn keep_current(world: Res<crate::scripting::ScriptWorld>, shown: Option<Res<crate::world::level::ShownArea>>) {
+/// level's and the placeables' ground, which the safe-place searches read. Read over the rules (the grids are the world's).
+fn keep_current(world: &World, shown: Option<Res<crate::world::level::ShownArea>>) {
+    if !rules::has_rules(world) {
+        return;
+    }
     let Ok(mut current) = CURRENT.write() else { return };
-    let revision = world.0.walk_grid_revision();
-    match shown_grid(&world.0, shown.as_deref()) {
+    let w = rules::rules(world);
+    let revision = w.walk_grid_revision();
+    match shown_grid(w, shown.as_deref()) {
         Some(grid) if current.as_ref().is_none_or(|(r, _)| *r != revision) => {
             *current = Some((revision, Arc::new(grid.clone())));
         }
