@@ -183,4 +183,37 @@ mod tests {
         assert_eq!(index(&app).get(kept), Some(kept_e));
         assert!(app.world().resource::<ScriptWorld>().0.destroyed.is_empty());
     }
+
+    /// What a system after the destroy found of the destroyed object's drawing, frame by frame.
+    #[derive(Resource, Default)]
+    struct Found(Vec<Option<Entity>>);
+
+    /// When an object is destroyed in a frame, every system of that frame after the destroy shall still find its drawing by
+    /// the object's id, and no system of the next frame shall: the visual effects' stops look the destroyed owner up so
+    /// (render/vfx/start.rs `start_effects`; `RemoveEffectsOfObject` 0x0079EC20, called by `~CCObject` 0x0069A440).
+    #[test]
+    fn a_destroyed_owners_drawing_is_found_by_its_id_through_the_frame_of_the_destroy() {
+        let mut app = App::new();
+        app.init_resource::<ScriptWorld>()
+            .init_resource::<ObjectEntities>()
+            .init_resource::<Found>()
+            .add_systems(Last, despawn_destroyed);
+        let owner = {
+            let w = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
+            let area = w.module();
+            w.add(ObjectType::Placeable, "owner", "", area, Vec3::ZERO)
+        };
+        let drawing = app.world_mut().spawn(ScriptObject(owner)).id();
+        let destroy_once = move |mut world: ResMut<ScriptWorld>, mut done: Local<bool>| {
+            if !*done {
+                *done = true;
+                world.0.destroy(owner);
+            }
+        };
+        let look_up = move |objects: Objects, mut found: ResMut<Found>| found.0.push(objects.entity(owner));
+        app.add_systems(Update, (destroy_once, look_up).chain());
+        app.update();
+        app.update();
+        assert_eq!(app.world().resource::<Found>().0, [Some(drawing), None]);
+    }
 }

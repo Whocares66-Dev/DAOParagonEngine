@@ -351,3 +351,41 @@ mod redraw_changed_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod hero_made_again_tests {
+    use super::redraw_hero;
+    use crate::scripting::objects::{ObjectEntities, despawn_destroyed};
+    use crate::scripting::{ScriptObject, ScriptWorld};
+    use crate::world::level::Player;
+    use bevy::prelude::*;
+
+    /// The hero deleted and a new creature made the hero in its place, as character creation's reset does
+    /// (`ResetForCharGen` 0x0069E120; `CCPlayer::CreateHero` 0x0069D910), its template laid over with nothing to change.
+    fn make_the_hero_again(mut world: ResMut<ScriptWorld>) {
+        let w = &mut world.0;
+        let old = w.hero();
+        w.destroy(old);
+        paragon_core::game::party::player::create_hero(w, |_, _| true);
+    }
+
+    /// When the hero is destroyed and made again in a frame, the drawing that walked the old hero shall walk the new one at
+    /// that frame's end: the same entity, drawing the new hero, found by the new hero's id and by the old one's no longer.
+    #[test]
+    fn the_hero_made_again_is_walked_by_the_same_drawing() {
+        let mut app = App::new();
+        app.init_resource::<ScriptWorld>()
+            .init_resource::<ObjectEntities>()
+            .add_systems(Update, (make_the_hero_again, redraw_hero).chain())
+            .add_systems(Last, despawn_destroyed);
+        let old = app.world().resource::<ScriptWorld>().0.hero();
+        let walked = app.world_mut().spawn((ScriptObject(old), Player)).id();
+        app.update();
+        let new = app.world().resource::<ScriptWorld>().0.hero();
+        assert_ne!(new, old, "a new creature is the hero");
+        assert_eq!(app.world().get::<ScriptObject>(walked), Some(&ScriptObject(new)));
+        let index = app.world().resource::<ObjectEntities>();
+        assert_eq!(index.get(new), Some(walked));
+        assert_eq!(index.get(old), None);
+    }
+}

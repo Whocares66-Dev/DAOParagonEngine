@@ -70,3 +70,83 @@ fn the_interfaces_update_follows_the_modes() {
     app.update();
     assert_eq!(app.world().resource::<Ran>().0, ["input", "world", "mode", "interface"]);
 }
+
+/// When the game's plugins are built headless (every plugin main.rs adds but those that need the renderer's device, a
+/// window, the audio device, the install or the network), every schedule they fill (the main schedules, the start-up
+/// ones, the state transitions' and the world pass's own) shall initialize: no system holds two parameters that conflict
+/// (a `&World` beside a writer, Bevy's B0001), and no schedule's graph is refused. The game's frame is built so at its
+/// first run; this builds it without one.
+#[test]
+fn every_frame_schedule_of_the_game_initializes() {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+        .add_plugins(crate::render::distortion_mask::DistortionMaskPlugin)
+        .add_plugins(crate::render::dynamic_mesh::DynamicMeshPlugin)
+        .add_plugins((
+            crate::render::render_path::RenderPathPlugin,
+            crate::render::draw_order::DrawOrderPlugin,
+            crate::render::frame::FramePlugin,
+            crate::movement::walk::WalkPlugin,
+            crate::scripting::ScriptPlugin,
+            crate::creature::lookat::LookAtPlugin,
+            crate::conversation::dialogue::DialoguePlugin,
+            crate::world::transition::TransitionPlugin,
+            crate::world::interact::InteractPlugin,
+            crate::conversation::cutscene::CutscenePlugin,
+            crate::movement::follow::FollowPlugin,
+        ))
+        .add_plugins((
+            crate::creature::model_lod::ModelLodPlugin,
+            crate::creature::clip_events::ClipEventsPlugin,
+            crate::creature::root_motion::RootMotionPlugin,
+            crate::creature::gore::GorePlugin,
+            crate::render::vignette::VignettePlugin,
+            crate::render::pillarbox::PillarboxPlugin,
+            crate::save::saving::SavingPlugin,
+        ))
+        .add_plugins(crate::render::screenshot::ScreenshotPlugin)
+        .add_plugins((
+            crate::ui::hud::HudPlugin,
+            crate::render::frame_space::FrameSpacePlugin,
+            crate::ui::video::VideoPlugin,
+            crate::creature::face::FacePlugin,
+            crate::ui::loadscreen::LoadScreenPlugin,
+            crate::render::shadow::SunShadowPlugin,
+            crate::creature::tilt::TiltPlugin,
+            crate::render::sky::SkyPlugin,
+            crate::world::doors::DoorsPlugin,
+            crate::world::rooms::RoomsPlugin,
+            (
+                crate::camera::GameCameraPlugin,
+                crate::input::controls::ControlsPlugin,
+                crate::input::InputPlugin,
+                crate::input::cursor::CursorPlugin,
+                crate::render::glow::GlowPlugin,
+                crate::input::aim::AimPlugin,
+            ),
+            crate::audio::SoundPlugin,
+            crate::audio::gamesound::GameSoundPlugin(std::path::PathBuf::new()),
+            crate::render::vfx::VfxPlugin,
+            crate::render::arrows::ArrowsPlugin,
+        ))
+        .add_plugins(FrameOrderPlugin)
+        .add_plugins(crate::creature::clipset::ClipSetPlugin)
+        .add_plugins(crate::creature::pose_gate::PoseGatePlugin)
+        .add_plugins((
+            crate::render::trails::TrailsPlugin,
+            crate::render::cloth::ClothPlugin,
+            crate::render::trees::TreesPlugin,
+            crate::camera::CameraFadePlugin,
+            crate::render::lights::SceneLightsPlugin,
+            crate::world::room_anim::RoomAnimationPlugin,
+        ))
+        .add_plugins(crate::modes::ModesPlugin);
+    app.world_mut()
+        .resource_scope(|world, mut schedules: Mut<bevy::ecs::schedule::Schedules>| {
+            for (label, schedule) in schedules.iter_mut() {
+                if let Err(error) = schedule.initialize(world) {
+                    panic!("the schedule {label:?} does not build: {error}");
+                }
+            }
+        });
+}

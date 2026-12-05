@@ -482,4 +482,51 @@ mod tests {
             "the store is let go with its area {area_id}"
         );
     }
+
+    /// Fixture: the entry area of a save that no install has.
+    const NO_SUCH_AREA: &str = "paragon_no_such_area";
+
+    /// When a saved game's load is refused because its entry area cannot be read (`GameModeLoading::UpdateGameLoad`
+    /// 0x006C76F0 failing, `FailLoad` 0x006C5A60), the world shall be the one the load found: the same objects under the
+    /// same ids, the same hero, the level shown still standing; only the failure is recorded.
+    #[test]
+    fn a_refused_load_leaves_the_world_it_found() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let mut world = bevy::ecs::world::World::new();
+        world.insert_resource(crate::world::level::Install(install));
+        world.insert_resource(crate::world::level::GameDir(std::env::temp_dir()));
+        world.init_resource::<crate::scripting::ScriptWorld>();
+        let (ids, hero) = {
+            let w = &world.resource::<crate::scripting::ScriptWorld>().0;
+            (w.ids(), w.hero())
+        };
+        let level = world.spawn(crate::world::level::LevelRoot).id();
+        let save = Save::from_parts(
+            daolib_sys::save::SavedCampaign {
+                entry_area: NO_SUCH_AREA.into(),
+                ..Default::default()
+            },
+            Default::default(),
+            Default::default(),
+            Vec::new(),
+            Vec::new(),
+            0,
+            0,
+        );
+        world.insert_resource(PendingLoad(Some(LoadedGame {
+            name: "refused".into(),
+            save: Arc::new(save),
+        })));
+        load_routine(&mut world);
+        let w = &world.resource::<crate::scripting::ScriptWorld>().0;
+        assert_eq!(w.ids(), ids);
+        assert_eq!(w.hero(), hero);
+        assert!(world.get_entity(level).is_ok(), "the level shown stands");
+        assert_eq!(
+            w.interface.loading_error,
+            paragon_core::gui::mode_effects::FAIL_LOAD_AREA
+        );
+    }
 }
