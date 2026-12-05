@@ -29,7 +29,11 @@ impl Plugin for RenderPathPlugin {
             })
             .add_systems(
                 Update,
-                (apply_materials, set_up_cameras, (script_atmosphere, update_sky).chain()),
+                (
+                    apply_materials,
+                    set_up_cameras,
+                    (atmosphere_sets.pipe(script_atmosphere), update_sky).chain(),
+                ),
             );
     }
 }
@@ -106,9 +110,10 @@ pub struct SkyRedraw(pub bool);
 /// the sets on the controlled creature's area change, or a new level's layout comes while sets stand, the area's look is
 /// made again from the layout with the sets over it (core's `rendering::atmosphere::live_value`), the sky dome's and the
 /// clouds' materials take their constants, and [`update_sky`] is told to write the fog. Not written: the water's sky and
-/// fog constants and the trees' and effects' materials, which keep the look they were made with.
+/// fog constants and the trees' and effects' materials, which keep the look they were made with. The sets are read from
+/// the rules by [`atmosphere_sets`]; none where there are no rules.
 fn script_atmosphere(
-    world: Option<Res<crate::scripting::ScriptWorld>>,
+    In(sets): In<Option<Vec<(i32, [f32; 3])>>>,
     layout: Res<AreaLayout>,
     mut applied: Local<Vec<(i32, [f32; 3])>>,
     mut look: ResMut<AreaLook>,
@@ -116,9 +121,8 @@ fn script_atmosphere(
     mut skies: ResMut<Assets<crate::render::material::sky::DaoSky>>,
     mut clouds: ResMut<Assets<crate::render::material::sky::DaoClouds>>,
 ) {
-    let Some(world) = world else { return };
-    let area = paragon_core::game::party::selection::get_controlled_area(&world.0);
-    let sets = world.0.interface.atmosphere_of(area);
+    let Some(sets) = sets else { return };
+    let sets = sets.as_slice();
     let same = sets == applied.as_slice();
     // Nothing set and nothing to undo: the look is the layout's own, as the load made it.
     if same && (!layout.is_changed() || sets.is_empty()) {
@@ -140,6 +144,17 @@ fn script_atmosphere(
         }
     }
     redraw.0 = true;
+}
+
+/// The live atmosphere's sets on the controlled creature's area (`GetControlledArea`, core's
+/// `party::selection::get_controlled_area`), for [`script_atmosphere`]; none where there are no rules.
+fn atmosphere_sets(world: &World) -> Option<Vec<(i32, [f32; 3])>> {
+    if !crate::scripting::rules::has_rules(world) {
+        return None;
+    }
+    let w = crate::scripting::rules::rules(world);
+    let area = paragon_core::game::party::selection::get_controlled_area(w);
+    Some(w.interface.atmosphere_of(area).to_vec())
 }
 
 /// Takes the fog in force to the materials that were made with the area's (`UpdateSky` applies it to the atmosphere every
