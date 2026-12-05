@@ -321,6 +321,14 @@ impl World {
         self.frame_clock = Some(total);
     }
 
+    /// The frame clock of `gone`, the world this one replaces, where the host has given this one none: the clock is the
+    /// application's, not the module's.
+    pub(crate) fn keep_frame_clock(&mut self, gone: &World) {
+        if self.frame_clock.is_none() {
+            self.frame_clock = gone.frame_clock;
+        }
+    }
+
     /// The frame clock's total seconds (`ITimer::GetTotalSeconds` 0x004CB250): the host's, or where it keeps none the host's
     /// own clock, the world's time and the time its clocks have been stopped.
     pub(crate) fn frame_clock(&self) -> f64 {

@@ -42,6 +42,8 @@ impl World {
             ui.saving_flag,
         );
         let gone = std::mem::replace(self, made);
+        // The frame clock is the application's (`EclipseGame` +0xB4): a made world with none goes on with the one it had.
+        self.keep_frame_clock(&gone);
         self.random = gone.random;
         // The frame effects are the application's, kept across a module; the module's areas, and their lists, are not.
         self.frame_effects = gone.frame_effects;
