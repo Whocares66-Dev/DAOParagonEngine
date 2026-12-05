@@ -61,7 +61,6 @@ extern "C"
     typedef struct dl_clip dl_clip;
     typedef struct dl_gad dl_gad;
     typedef struct dl_profile dl_profile;
-    typedef struct dl_gff3 dl_gff3;
     typedef struct dl_area dl_area;
     typedef struct dl_character dl_character;
     typedef struct dl_cube dl_cube;
@@ -74,17 +73,6 @@ extern "C"
     typedef struct dl_events dl_events;
     typedef struct dl_collision dl_collision;
     typedef struct dl_shapes dl_shapes;
-
-    // A plot check or action (core's PlotCheck): a plot's flag tested or set (the plot by its GUID,
-    // 32 hex digits; flag -1 for none; test as the file has it), or a script run with a parameter.
-    typedef struct dl_plot_check
-    {
-        const char *plot;
-        int32_t flag;
-        uint8_t test;
-        const char *script;
-        int32_t parameter;
-    } dl_plot_check;
 
     typedef struct dl_ldf dl_ldf;
 
@@ -658,10 +646,6 @@ extern "C"
     int dl_face_evaluate(const dl_face_actor *actor, const dl_face_set *set, uint32_t anim, float time,
                          dl_face_bone *bones, float *emotions);
 
-    // -- A GFF3 file, its fields by a path of labels: "Appearance Data/HeadMorph", "Equip_ItemList[1]/TemplateResRef".
-    // The generic access; the templates (creatures', items', placeables', stores' and triggers') have typed views
-    // (dl_template_*), and only the comparison tests read both ways.
-
     // -- An area (.are; core's area::AreaOf): its level, its AREA_ID, and what it places, by kind
     // (0 creatures, 1 placeables, 2 waypoints, 3 stores, 4 stages, 5 triggers), each object's template, tag,
     // place, turn (x, y, z, w), active flag and variables (ints, floats, strings and resources).
@@ -911,48 +895,12 @@ extern "C"
     const char *dl_campaign_variable(const dl_campaign *campaign, uint32_t at, uint8_t *type, uint8_t *kind,
                                      int32_t *integer, float *real, const char **text);
 
-    // -- A conversation (core's ConversationFile, a .dlg): its lines by index, kind 0 the NPC's,
-    // 1 the player's; text a string reference; children the lines that may follow.
+    // -- A conversation (core's ConversationFile, a .dlg), held for the cut a line holds: its lines are read by
+    // paragon-formats.
     dl_conversation *dl_conversation_parse(const uint8_t *data, size_t len);
     void dl_conversation_free(dl_conversation *conversation);
-    uint32_t dl_conversation_line_count(const dl_conversation *conversation);
-    // The line at `at`; 0 where there is none.
-    int dl_conversation_line(const dl_conversation *conversation, uint32_t at, uint8_t *kind, uint32_t *text,
-                             const char **speaker, const char **listener, int32_t *icon, dl_plot_check *condition,
-                             dl_plot_check *action, uint8_t *fast_path, uint8_t *skip);
-    // How the line at `at` plays (DAOLib #174): spoken in the world as a bark, without its voice in
-    // the game, its animation undone at its end, and its animation (a row of the Animations table;
-    // 0xFFFFFFFF for none).
-    int dl_conversation_line_play(const dl_conversation *conversation, uint32_t at, uint8_t *ambient, uint8_t *no_vo,
-                                  uint8_t *revert, uint32_t *animation);
-    // The line's Visibility (12206) as the file has it: 0 always offered, 1 once in a conversation, 2
-    // once in a game (the engine's IsLineAvailable, 0x007F05B0 and 0x007F0C80); 0 where there is none.
-    int32_t dl_conversation_line_visibility(const dl_conversation *conversation, uint32_t at);
-    // A line's switches (DAOLib #178): how many, and each one's tag and value (0 none, 1 activate
-    // at its start, 2 activate after it, 3 deactivate at its start, 4 deactivate after it).
-    uint32_t dl_conversation_switch_count(const dl_conversation *conversation, uint32_t at);
-    int32_t dl_conversation_switch(const dl_conversation *conversation, uint32_t at, uint32_t index, const char **tag);
-    // Whether a line plays a cutscene (a named .cut or one held in the line).
-    int dl_conversation_line_has_cutscene(const dl_conversation *conversation, uint32_t at);
-    // A line's cut (DAOLib #179): the .cut it names ("" for none), its ConversationStageName (12100),
-    // whether the stage is put at the speaker (StageAtCurrentLocation, 12104), and whether the line
-    // holds its own cut (read with dl_conversation_line_cutscene); 0 where there is no line.
-    int dl_conversation_line_cut(const dl_conversation *conversation, uint32_t at, const char **cutscene,
-                                 const char **stage, uint8_t *at_current_location, uint8_t *in_line);
-    // A line's slideshow picture (ConversationLineSlideShowTexture, 12218), "ss_shield.dds"; "" for none.
-    const char *dl_conversation_line_slideshow(const dl_conversation *conversation, uint32_t at);
     // The cut a line holds in the file (core's ConversationFile::LineCutscene); null for none.
     dl_cutscene *dl_conversation_line_cutscene(const dl_conversation *conversation, uint32_t at);
-    uint32_t dl_conversation_child_count(const dl_conversation *conversation, uint32_t at);
-    uint32_t dl_conversation_child(const dl_conversation *conversation, uint32_t at, uint32_t child);
-    // The conversation's voice bank (ConversationVOBank, 12004): the FMOD project and sample bank its
-    // lines' voice is in, `<bank>/VO/<strref>_m` (DAOLib dev/PARAGON_AUDIO.md); empty where it has none.
-    const char *dl_conversation_voice_bank(const dl_conversation *conversation);
-    // Its end action (ConversationEnd, 12003; core's ConversationFile::End, with the engine's defaults for what the file
-    // lacks): the same five fields as a line's action, `test` the value the flag is set to.
-    void dl_conversation_end(const dl_conversation *conversation, dl_plot_check *end);
-    uint32_t dl_conversation_start_count(const dl_conversation *conversation);
-    uint32_t dl_conversation_start(const dl_conversation *conversation, uint32_t at);
 
     // -- A cutscene (core's cutscene::CutsceneOf, a .cut): its end script, run time in seconds, area,
     // whether an area must be current, and how many actors it has.
@@ -1138,231 +1086,6 @@ extern "C"
     const char *dl_ldf_name(const dl_ldf *ldf, uint32_t at);
     const char *dl_ldf_returns(const dl_ldf *ldf, uint32_t at);
     const char *dl_ldf_parameter(dl_ldf *ldf, uint32_t at, uint32_t parameter);
-
-    // -- A plot (core's plot::PlotOf, a .plo): the plot's own fields and its flags by index; text
-    // in UTF-8, "" for none; name and journal string references (0xFFFFFFFF for none). A flag's
-    // assists (the map's markers to its place) are not given here.
-    typedef struct dl_plot dl_plot;
-    dl_plot *dl_plot_parse(const uint8_t *data, size_t len); // null for a file that is not a plot
-    void dl_plot_free(dl_plot *plot);
-    const char *dl_plot_resref(const dl_plot *plot);
-    const char *dl_plot_guid(const dl_plot *plot); // 32 hex digits
-    uint32_t dl_plot_name(const dl_plot *plot);
-    const char *dl_plot_script(const dl_plot *plot);
-    int32_t dl_plot_priority(const dl_plot *plot);
-    // PlotFlags1 to 4: flags 0 to 127 as the file sets them, flag n bit n % 32 of word n / 32.
-    void dl_plot_stored(const dl_plot *plot, uint32_t stored[4]);
-    const char *dl_plot_journal_image(const dl_plot *plot);
-    const char *dl_plot_parent(const dl_plot *plot); // the parent plot's resref
-    const char *dl_plot_parent_guid(const dl_plot *plot);
-    int32_t dl_plot_entry_type(const dl_plot *plot);
-    uint8_t dl_plot_allow_pausing(const dl_plot *plot);
-    uint32_t dl_plot_flag_count(const dl_plot *plot);
-    // A flag's PlotAssistList (13019): how many, and the tag of one (PlotAssistTag 13020) with its PlotAssistAdvancesPlot
-    // (13021) as the file has it (255 for set); the marks the map points to.
-    uint32_t dl_plot_flag_assist_count(const dl_plot *plot, uint32_t at);
-    int dl_plot_flag_assist(const dl_plot *plot, uint32_t at, uint32_t assist, const char **tag, uint8_t *advances);
-    // The flag at `at`, in the file's order: its number, returned (-1 where there is none), and
-    // its fields; ends_plot and multi_reward as the file has them (255 for set).
-    int32_t dl_plot_flag(const dl_plot *plot, uint32_t at, const char **name, int32_t *reward, uint32_t *journal,
-                         uint8_t *ends_plot, uint8_t *multi_reward, const char **area_location_tag,
-                         const char **offer_id);
-
-    dl_gff3 *dl_gff3_parse(const uint8_t *data, size_t len);
-    void dl_gff3_free(dl_gff3 *gff);
-    // A text or resource reference field; writes "" and returns 0 if there is none.
-    int dl_gff3_text(const dl_gff3 *gff, const char *path, char *out, size_t capacity);
-    // A localised string field's string reference (0xFFFFFFFF where it has none).
-    // A localised string field's string reference (0xFFFFFFFF where it has none).
-    int dl_gff3_strref(const dl_gff3 *gff, const char *path, uint32_t *out);
-    // A whole-number field.
-    int dl_gff3_int(const dl_gff3 *gff, const char *path, int64_t *out);
-    // How many structs a list field holds.
-    uint32_t dl_gff3_count(const dl_gff3 *gff, const char *path);
-    // A float field (or a double's) at a path; 0 where there is none.
-    int dl_gff3_float(const dl_gff3 *gff, const char *path, double *out);
-    // The struct ID of the struct a path names ("Equip_ItemList[1]": a creature template's equipped
-    // item, whose ID is its INVENTORY_SLOT_*); 0 where there is none.
-    int dl_gff3_struct_id(const dl_gff3 *gff, const char *path, uint32_t *out);
-
-    // -- A creature (.utc) or item (.uti) template through core's typed views (templates::utc::Creature,
-    // templates::uti::Item; dao/core/generated/Gff3Schema.h, DAOLib #106): the fields Paragon reads, by
-    // the ids below. A field the file lacks, or has as another type than the schema's, reads as none (0
-    // returned), so these are strict where dl_gff3_* is lenient. A placeable's (templates::utp::Placeable) and a
-    // store's (templates::utm::Store; DAOLib #258) and a trigger's (templates::utt::Trigger) are among them.
-    typedef struct dl_template dl_template;
-    enum
-    {
-        DL_TEMPLATE_UTC = 0,
-        DL_TEMPLATE_UTI = 1,
-        DL_TEMPLATE_UTP = 2,
-        DL_TEMPLATE_UTM = 3,
-        DL_TEMPLATE_UTT = 4,
-    };
-    // Whole-number fields: .utc 1..15 its top struct's, 20..28 its Appearance Data's; .uti 101..110.
-    enum
-    {
-        DL_UTC_GROUP_ID = 1,
-        DL_UTC_TEAM_ID,
-        DL_UTC_RANK,
-        DL_UTC_TREASURE_CATEGORY,
-        DL_UTC_PLOT,
-        DL_UTC_IS_PLOT_GIVER,
-        DL_UTC_HEALTH,
-        DL_UTC_MAX_HEALTH,
-        DL_UTC_IMMORTAL,
-        DL_UTC_COMBATANT,
-        DL_UTC_RACE,
-        DL_UTC_PACKAGE,
-        DL_UTC_PACKAGE_AI,
-        DL_UTC_PERCEPTION_CLASS,
-        DL_UTC_CHAR_TYPE, // CharType, the byte IsHero reads (creature +0x7D4)
-        DL_UTC_GENDER = 20,
-        DL_UTC_APPEARANCE_TYPE,
-        DL_UTC_HAIR_COLOR,
-        DL_UTC_SKIN_TINT,
-        DL_UTC_EYES_COLOR,
-        DL_UTC_BODY_TINT,
-        DL_UTC_BODY_TINT_MASK,
-        DL_UTC_TATTOO_TINT,
-        DL_UTC_TATTOO,
-        DL_UTI_BASE_ITEM = 101,
-        DL_UTI_MATERIAL,
-        DL_UTI_MATERIAL_PROGRESS,
-        DL_UTI_COST,
-        DL_UTI_PLOT,
-        DL_UTI_UNIQUE,
-        DL_UTI_DAMAGED,
-        DL_UTI_HERALDRY,
-        DL_UTI_ABILITY_ID,
-        DL_UTI_CRAFTING_RECIPE_ID,
-        DL_UTI_MODEL_VARIATION,
-        DL_UTI_INV_SUBGROUP,
-        // .utp 201..: a placeable's (templates::utp::Placeable)
-        DL_UTP_GROUP_ID = 201,
-        DL_UTP_TEAM_ID,
-        DL_UTP_RANK,
-        DL_UTP_TREASURE_CATEGORY,
-        DL_UTP_PLOT,
-        DL_UTP_HEALTH,
-        DL_UTP_MAX_HEALTH,
-        DL_UTP_APPEARANCE, // a row of placeable_types.gda
-        DL_UTP_AUTO_REMOVE_KEY,
-        DL_UTP_KEY_REQUIRED,
-        DL_UTP_PICK_LOCK,
-        DL_UTP_LOCKED,
-        DL_UTP_USEABLE,
-        DL_UTP_HAS_INVENTORY,
-        DL_UTP_IS_BODY_BAG,
-        DL_UTP_TYPE,
-        DL_UTP_TRAP_FLAG, // +0x628
-        // .utm 301..: a store's (templates::utm::Store)
-        DL_UTM_MARK_UP = 301,
-        DL_UTM_MARK_DOWN,
-        // .utt 401..: a trigger's (templates::utt::Trigger)
-        DL_UTT_GROUP_ID = 401,
-    };
-    // Text and resource-name fields.
-    enum
-    {
-        DL_UTC_TAG = 1,
-        DL_UTC_EVENT_SCRIPT,
-        DL_UTC_DIALOG_RES_REF,
-        DL_UTC_CONVERSATION,
-        DL_UTC_SOUND_SET,
-        DL_UTC_HEAD_MORPH, // Appearance Data's
-        DL_UTI_TAG = 101,
-        DL_UTI_ICON,
-        DL_UTI_SCRIPT,
-        DL_UTP_TAG = 201,
-        DL_UTP_EVENT_SCRIPT,
-        DL_UTP_CONVERSATION,
-        DL_UTP_KEY_NAME,
-        DL_UTM_TAG = 301,
-        DL_UTM_EVENT_SCRIPT,
-        DL_UTT_TAG = 401,
-        DL_UTT_EVENT_SCRIPT,
-    };
-    // Localised strings (their string references).
-    enum
-    {
-        DL_UTC_LOC_NAME = 1,
-        DL_UTI_LOCALIZED_NAME = 101,
-        DL_UTI_DESCRIPTION,
-        DL_UTP_LOC_NAME = 201,
-        DL_UTP_DESCRIPTION,
-        DL_UTP_POPUP_TEXT, // LocPopupText
-        DL_UTM_LOC_NAME = 301,
-    };
-    // Lists.
-    enum
-    {
-        DL_UTC_PART_LIST = 1, // Appearance Data's: the entry's struct ID is the part
-        DL_UTC_EQUIP_ITEM_LIST, // the entry's struct ID is its INVENTORY_SLOT_*
-        DL_UTC_ITEM_LIST,
-        DL_UTC_VAR_TABLE,
-        DL_UTC_TALENT_LIST,
-        DL_UTC_SPELL_LIST,
-        DL_UTC_SKILL_LIST,
-        DL_UTI_PROPERTIES_LIST = 101,
-        DL_UTI_VAR_TABLE,
-        DL_UTP_ITEM_LIST = 201, // the entry's struct ID is its slot
-        DL_UTP_VAR_TABLE,
-        DL_UTM_STOCK = 301, // the items of all its StoreList panels, the panels' in their order
-        DL_UTM_WILL_NOT_BUY,
-        DL_UTM_WILL_ONLY_BUY,
-        DL_UTM_VAR_TABLE,
-        DL_UTT_VAR_TABLE = 401,
-    };
-    // A list entry's whole-number fields, text fields and floats.
-    enum
-    {
-        DL_ENTRY_PART_VARIATION = 1,
-        DL_ENTRY_STEALABLE,
-        DL_ENTRY_DROPPABLE,
-        DL_ENTRY_SET_NUMBER, // an equipped item's
-        DL_ENTRY_STACK_SIZE,
-        DL_ENTRY_VAR_TYPE,
-        DL_ENTRY_VAR_INT,
-        DL_ENTRY_TALENT_NUMBER,
-        DL_ENTRY_SPELL_NUMBER,
-        DL_ENTRY_SKILL_ID,
-        DL_ENTRY_PROPERTY_ID,
-        DL_ENTRY_PROPERTY_POWER,
-        DL_ENTRY_INFINITE, // a store's stock entry's
-        DL_ENTRY_BASE_ITEM, // a WillNotBuy or WillOnlyBuy entry's
-    };
-    enum
-    {
-        DL_ENTRY_TEMPLATE_RES_REF = 1,
-        DL_ENTRY_VAR_NAME,
-        DL_ENTRY_VAR_TEXT, // a variable's Value as text (types 3 and 12): the schema types it int, the file holds it by Type
-        DL_ENTRY_INVENTORY_RES, // a store's stock entry's
-    };
-    enum
-    {
-        DL_ENTRY_VAR_FLOAT = 1, // a variable's Value as float (type 2)
-    };
-    // Null where the bytes are no GFF3 file; `kind` is DL_TEMPLATE_UTC, _UTI, _UTP, _UTM or _UTT.
-    dl_template *dl_template_parse(const uint8_t *data, size_t len, int kind);
-    void dl_template_free(dl_template *t);
-    int dl_template_int(const dl_template *t, uint32_t field, int64_t *out);
-    int dl_template_text(const dl_template *t, uint32_t field, char *out, size_t capacity);
-    int dl_template_strref(const dl_template *t, uint32_t field, uint32_t *out);
-    // A localised string field's text as the game shows it (core's install::TextOf: the field's own text, the first
-    // whatever its language, else its string reference's text from `strings`, else empty). Returns the text's length
-    // in bytes (0 for empty; written up to capacity - 1 and ended), -1 where the template has no such field.
-    int dl_template_loc_text(const dl_template *t, uint32_t field, const dl_strings *strings, char *out,
-                             size_t capacity);
-    uint32_t dl_template_count(const dl_template *t, uint32_t list);
-    int dl_template_entry_int(const dl_template *t, uint32_t list, uint32_t at, uint32_t field, int64_t *out);
-    int dl_template_entry_text(const dl_template *t, uint32_t list, uint32_t at, uint32_t field, char *out,
-                               size_t capacity);
-    int dl_template_entry_float(const dl_template *t, uint32_t list, uint32_t at, uint32_t field, double *out);
-    // The entry's struct ID.
-    int dl_template_entry_id(const dl_template *t, uint32_t list, uint32_t at, uint32_t *out);
-
-    // -- The files of a prefix or a type, in the order the game lists them.
 
     // The table files whose names start with `prefix` ("prcscr_", any case), each the copy the game takes, in the order
     // the game lists them (core's Index::SortFiles: their sources' order, then by name), as an M2DA built from a prefix

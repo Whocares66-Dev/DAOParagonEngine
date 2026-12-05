@@ -68,8 +68,8 @@ pub(crate) fn possessor(world: &World, o: u32) -> bool {
 ///   answers 0 (0x0075744B, 0x00757468); what `CCItem::LoadTemplate` (0x00755820) hands on to its callers, whose code
 ///   says what becomes of such an item, not the load's. Here the item is made with all its fields;
 /// - Droppable, Stealable (0x00757884, 0x007578A3, default 0) and StackSize (0x007574FE, default the item's own): no
-///   item template of the install has the fields (crates/daolib-sys/tests/templates.rs), so the defaults are what is
-///   read;
+///   item template of the install has the fields (DAOLib's `dev/gff3_schema_uti.csv`, the fields of all 1,275), so the
+///   defaults are what is read;
 /// - Icon, cut at its first '.', into +0x48C (0x00757870), and the int into +0x468 (0x007575C7, its label the
 ///   string at 0x00B1C864): `ItemTemplate` holds neither: the views read the icon from the template's file
 ///   (crates/paragon/src/ui/gui.rs), and nothing of core reads +0x468;

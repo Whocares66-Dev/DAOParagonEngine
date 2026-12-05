@@ -1,7 +1,7 @@
 //! The shim over this machine's install: skipped where there is none
 //! (PARAGON_GAME names another).
 
-use daolib_sys::{Conversation, Index, Mao, Mesh, Model, Plot, PlotFlag, Room, Strings, Usage};
+use daolib_sys::{Index, Mao, Mesh, Model, Room, Strings, Usage};
 use paragon_formats::gda;
 use std::path::PathBuf;
 
@@ -266,82 +266,6 @@ fn a_walk_cycle() {
     }
 }
 
-#[test]
-fn plots_their_guids_scripts_and_flags() {
-    let Some(index) = index() else { return };
-    let mut names: Vec<String> = index
-        .names()
-        .filter(|n| n.to_ascii_lowercase().ends_with(".plo"))
-        .collect();
-    names.sort();
-    names.dedup();
-    let (mut plots, mut unread) = (Vec::new(), 0);
-    for name in &names {
-        // The enciphered add-ins' copies are listed but not read.
-        let Ok(bytes) = index.read(name) else {
-            unread += 1;
-            continue;
-        };
-        // Every plot read parses.
-        plots.push((
-            name.clone(),
-            Plot::parse(&bytes).unwrap_or_else(|e| panic!("{name}: {e}")),
-        ));
-    }
-    println!(
-        "{} .plo in the index, {unread} not readable, {} parse",
-        names.len(),
-        plots.len()
-    );
-    assert!(plots.len() > 800, "only {} plots parse", plots.len());
-    for (name, plot) in plots
-        .iter()
-        .filter(|(n, _)| n.to_ascii_lowercase().starts_with("plt_"))
-        .take(50)
-    {
-        assert_eq!(plot.guid.len(), 32, "{name}: GUID {}", plot.guid);
-        assert!(
-            plot.guid.chars().all(|c| c.is_ascii_hexdigit()),
-            "{name}: GUID {}",
-            plot.guid
-        );
-        assert!(!plot.script.is_empty(), "{name} has no script");
-        for flag in &plot.flags {
-            assert!(
-                (0..128).contains(&flag.id) || flag.id >= 256,
-                "{name}: flag {}",
-                flag.id
-            );
-            assert_eq!(plot.flag(flag.id).map(|f| f.id), Some(flag.id));
-        }
-    }
-    let stored = plots.iter().filter(|(_, p)| p.stored.iter().any(|&w| w != 0)).count();
-    let (name, plot) = plots
-        .iter()
-        .find(|(_, p)| p.flags.iter().any(PlotFlag::defined) && p.flags.len() > 3)
-        .expect("a plot with defined flags");
-    println!(
-        "{name}: {} {} script {} priority {} parent {:?} entry {} name {:#x}, {} flags, {stored} plots with stored state",
-        plot.resref,
-        plot.guid,
-        plot.script,
-        plot.priority,
-        plot.parent,
-        plot.entry_type,
-        plot.name,
-        plot.flags.len()
-    );
-    for flag in &plot.flags {
-        println!(
-            "  {:3} {} reward {} journal {:#x}{}{}",
-            flag.id,
-            flag.name,
-            flag.reward,
-            flag.journal,
-            if flag.ends_plot { " ends" } else { "" },
-            if plot.stored(flag.id) { " set" } else { "" }
-        );
-    }
 }
 
 /// sf-creatures (#18): an area's objects' own VarTables carry strings and floats as well as ints:
@@ -535,39 +459,6 @@ fn an_instance_without_its_fields_keeps_the_templates() {
     assert_eq!(dog.fields, Default::default());
     assert_eq!(chest.fields, Default::default());
     assert_eq!((chest.state, dog.weapons_drawn, chest.rooms), (0, false, (-1, -1)));
-}
-
-#[test]
-fn a_conversations_voice_bank() {
-    let Some(index) = index() else { return };
-    // Jowan's in the mage origin: its lines' voice is bhm100_jowan/VO/<strref>_m, line 0's 36667.
-    let c = Conversation::parse(&index.read("bhm100_jowan.dlg").expect("conversation")).expect("parse");
-    assert_eq!(c.voice_bank, "bhm100_jowan");
-    assert_eq!(c.lines[0].as_ref().map(|l| l.text), Some(36667));
-}
-
-/// LineCondPlotFlag (0x007EF740) and GetLineActionPlotFlag (0x007EFA00) answer the flag as the line stores it, 0 only where
-/// the field or the condition or action is missing (0x007EF790, 0x007EFA50, 0x007EF7B9): a file's own -1 (no plot, an empty
-/// GUID) reads -1. LineHasCut (0x007EFC30) is true when the cut field is present, so a line naming a cutscene has one.
-#[test]
-fn a_lines_plot_flag_reads_as_stored() {
-    let Some(index) = index() else { return };
-    let c = Conversation::parse(&index.read("bhm100_jowan.dlg").expect("conversation")).expect("parse");
-    // Jowan's line 0 stores its condition's flag 14 and, with no plot, its action's -1 (ConversationPlotFlag).
-    let first = c.lines[0].as_ref().expect("line 0");
-    assert_eq!(
-        (first.condition.flag, first.action.flag),
-        (14, -1),
-        "flags as stored (0x007EF7AE, 0x007EFA6E)"
-    );
-    let lines = c.lines.iter().flatten().collect::<Vec<_>>();
-    assert!(!lines.is_empty());
-    for l in &lines {
-        assert!(
-            l.cutscene_name.is_empty() || l.cutscene,
-            "a named cutscene is a cut (0x007EFC55)"
-        );
-    }
 }
 
 /// The single player campaign's tree: each area under its area list, the top-level group (the day
@@ -848,17 +739,6 @@ fn has_says_what_read_finds() {
     assert!(index.has("APR_Base.GDA"));
 }
 
-/// GFF lists are kept once on the index (issue #93): asked from several threads at once the answers are the ones asked
-/// in turn.
-#[test]
-fn kept_lists_answer_alike_from_threads() {
-    let Some(index) = index() else { return };
-    let template = index.read("gen00fl_alistair.utc").expect("utc");
-    // One parsed file for every thread, so that its kept lists are asked at once.
-    let file = daolib_sys::Creature::parse(&template).expect("utc");
-    let asked = || file.vars();
-    let alone = asked();
-    assert!(!alone.is_empty());
     std::thread::scope(|scope| {
         let workers: Vec<_> = (0..8).map(|_| scope.spawn(asked)).collect();
         for worker in workers {

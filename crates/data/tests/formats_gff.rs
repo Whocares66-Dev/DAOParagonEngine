@@ -1,5 +1,6 @@
-//! The oracle for paragon-formats' GFF readers: the install's own files read both ways, by DAOLib (through daolib-sys)
-//! and by `paragon_formats::gff4` and `gff3`, and every value compared. While Paragon moves off DAOLib, a reader takes
+//! The oracle for paragon-formats' GFF4 reader: the install's own files read both ways, by DAOLib (through daolib-sys)
+//! and by `paragon_formats::gff4`, and every value compared; and paragon-formats' GFF3 reader over the install's own
+//! files, DAOLib's GFF3 reading gone with the templates' switch (#565). While Paragon moves off DAOLib, a reader takes
 //! over only once this agrees over the install.
 //!
 //! The install's resources are sampled by extension (at most [`PER_KIND`] of each, spread evenly through the sorted
@@ -9,12 +10,12 @@
 //!
 //! What DAOLib's generic reading does not offer is not compared and is counted instead: a GFF4 F64, a list of a type
 //! its byte reading does not take (U64, S64, F64, Vector3, Quaternion, Color, Matrix, TlkString) or of references to
-//! numbers; a GFF3 64-bit number, Void, Vector, Orientation and StrRef.
+//! numbers.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use daolib_sys::{Element, Gff3 as TheirGff3, Gff4 as TheirGff4, Gff4Node, Index};
+use daolib_sys::{Element, Gff4 as TheirGff4, Gff4Node, Index};
 use paragon_formats::{gff3, gff4};
 
 /// How many files of one extension are read.
@@ -206,100 +207,37 @@ fn same_gff4(
     Ok(())
 }
 
-/// A GFF3 String's or ResRef's bytes as DAOLib's path reading hands them back: cut at a NUL, 255 bytes at most.
-fn as_their_text(bytes: &[u8]) -> String {
-    let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len()).min(255);
-    String::from_utf8_lossy(&bytes[..end]).into_owned()
-}
-
-/// One GFF3 struct read both ways: every field DAOLib's path reading offers, by the path it reads it with
-/// (`"A/B[2]/C"`). `prefix` is the path to this struct, empty or ending in a slash.
-fn same_gff3(
-    theirs: &TheirGff3,
-    ours: &gff3::Struct<'_>,
-    prefix: &str,
-    depth: u32,
-    tally: &mut Tally,
-) -> Result<(), String> {
+/// One GFF3 struct walked whole: every value of every field read as its type, every struct it names and every list
+/// entry walked in turn to the depth. Counts what it read; a value that names nothing of the file is none, which the
+/// walk only counts.
+fn walk_gff3(s: &gff3::Struct<'_>, depth: u32, tally: &mut Tally) {
     tally.structs += 1;
-    for (i, f) in ours.fields().iter().enumerate() {
+    for f in s.fields() {
         let label = f.label;
-        // The path reading cuts at these, and finds the first field of a label.
-        if label.is_empty() || label.contains(['/', '[']) || ours.fields()[..i].iter().any(|e| e.label == label) {
-            tally.not_offered += 1;
-            continue;
-        }
-        let path = format!("{prefix}{label}");
-        let differs = |what: &str| Err(format!("{path}: {what} differs"));
         tally.values += 1;
         match gff3::Type::of(f.kind) {
-            Some(
-                gff3::Type::Byte
-                | gff3::Type::Char
-                | gff3::Type::Word
-                | gff3::Type::Short
-                | gff3::Type::Dword
-                | gff3::Type::Int,
-            ) => {
-                if theirs.int(&path) != ours.int(label) {
-                    return differs("a whole number");
-                }
-            }
-            Some(gff3::Type::Float) => {
-                if theirs.float(&path).map(f64::to_bits) != ours.f32(label).map(|v| f64::from(v).to_bits()) {
-                    return differs("a float");
-                }
-            }
-            Some(gff3::Type::Double) => {
-                if theirs.float(&path).map(f64::to_bits) != ours.f64(label).map(f64::to_bits) {
-                    return differs("a double");
-                }
-            }
-            Some(gff3::Type::String | gff3::Type::ResRef) => {
-                let ours = ours.resref(label).or_else(|| ours.string(label)).map(as_their_text);
-                if theirs.text(&path) != ours {
-                    return differs("a text");
-                }
-            }
-            Some(gff3::Type::LocString) => {
-                let ours = ours.loc(label).map(|l| l.strref).filter(|r| *r != gff3::NO_STRREF);
-                if theirs.strref(&path) != ours {
-                    return differs("a localised string's reference");
-                }
-            }
-            Some(gff3::Type::Struct) => {
-                let child = ours.child(label);
-                if theirs.struct_id(&path) != child.as_ref().map(gff3::Struct::id) {
-                    return differs("a struct's id");
-                }
-                match child {
-                    Some(child) if depth > 0 => same_gff3(theirs, &child, &format!("{path}/"), depth - 1, tally)?,
-                    Some(_) => tally.too_deep += 1,
-                    None => {}
-                }
-            }
+            Some(gff3::Type::Struct) => match s.child(label) {
+                Some(child) if depth > 0 => walk_gff3(&child, depth - 1, tally),
+                Some(_) => tally.too_deep += 1,
+                None => tally.not_offered += 1,
+            },
             Some(gff3::Type::List) => {
-                let count = ours.list_len(label);
-                if theirs.count(&path) as usize != count {
-                    return differs("a list's count");
-                }
-                for k in 0..count {
-                    let item = ours.list_item(label, k);
-                    let entry = format!("{path}[{k}]");
-                    if theirs.struct_id(&entry) != item.as_ref().map(gff3::Struct::id) {
-                        return differs("a list entry's id");
-                    }
-                    match item {
-                        Some(item) if depth > 0 => same_gff3(theirs, &item, &format!("{entry}/"), depth - 1, tally)?,
+                for k in 0..s.list_len(label) {
+                    match s.list_item(label, k) {
+                        Some(item) if depth > 0 => walk_gff3(&item, depth - 1, tally),
                         Some(_) => tally.too_deep += 1,
-                        None => {}
+                        None => tally.not_offered += 1,
                     }
                 }
             }
-            _ => tally.not_offered += 1,
+            Some(gff3::Type::LocString) => _ = s.loc(label),
+            Some(gff3::Type::String | gff3::Type::ResRef) => _ = s.text(label),
+            Some(gff3::Type::Float) => _ = s.f32(label),
+            Some(gff3::Type::Double) => _ = s.f64(label),
+            Some(_) => _ = s.int(label),
+            None => tally.not_offered += 1,
         }
     }
-    Ok(())
 }
 
 /// Every sampled GFF4 file of the install shall read the same through paragon-formats as through DAOLib: the same
@@ -348,11 +286,10 @@ fn the_installs_gff4_files_read_as_daolib_reads_them() {
     assert!(tally.files > 0, "the install has GFF4 files");
 }
 
-/// Every sampled GFF3 file of the install shall read the same through paragon-formats as through DAOLib: the same
-/// files refused, and in each file read the same value at every path DAOLib's path reading offers, list counts and
-/// struct ids with them.
+/// Every sampled GFF3 file of the install shall read through paragon-formats: its header and sections taken, and a walk
+/// of its every struct, field and list entry to the depth made without a panic.
 #[test]
-fn the_installs_gff3_files_read_as_daolib_reads_them() {
+fn the_installs_gff3_files_read() {
     let Some(index) = install() else { return };
     let mut tally = Tally::default();
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
@@ -365,16 +302,9 @@ fn the_installs_gff3_files_read_as_daolib_reads_them() {
             }
             *counts.entry(extension.clone()).or_default() += 1;
             tally.files += 1;
-            let theirs = TheirGff3::parse(&bytes);
-            let ours = gff3::File::parse(&bytes);
-            let result = match (&theirs, &ours) {
-                (Ok(theirs), Ok(ours)) => same_gff3(theirs, &ours.root(), "", DEPTH, &mut tally),
-                (Err(_), Err(_)) => Ok(()),
-                (Ok(_), Err(e)) => Err(format!("DAOLib reads it, paragon-formats refuses it: {e}")),
-                (Err(_), Ok(_)) => Err("paragon-formats reads it, DAOLib refuses it".to_owned()),
-            };
-            if let Err(what) = result {
-                wrong.push(format!("{name}: {what}"));
+            match gff3::File::parse(&bytes) {
+                Ok(file) => walk_gff3(&file.root(), DEPTH, &mut tally),
+                Err(e) => wrong.push(format!("{name}: {e}")),
             }
         }
     }
@@ -382,7 +312,7 @@ fn the_installs_gff3_files_read_as_daolib_reads_them() {
     tally.print();
     assert!(
         wrong.is_empty(),
-        "{} of {} files differ, the first: {:#?}",
+        "{} of {} files are refused, the first: {:#?}",
         wrong.len(),
         tally.files,
         &wrong[..wrong.len().min(10)]

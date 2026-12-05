@@ -1,19 +1,14 @@
-//! The oracle for paragon-formats' plot reader: every `.plo` of the install read both ways, by DAOLib (through
-//! daolib-sys) and by `paragon_formats::plot`, and every value compared. Skipped where there is no install (PARAGON_GAME
-//! names another).
+//! paragon-formats' plot reader over the install: every `.plo` read by `paragon_formats::plot`, and what the game's
+//! plots are known to hold checked. Skipped where there is no install (PARAGON_GAME names another).
 //!
-//! Where the rules differ by design the test states the exe's: the new reader reads every plot of a file (the exe's
-//! `PlotManager` load registers each), DAOLib the first, so DAOLib's plot is compared with the first; a field the file
-//! lacks is none in the new reader, and is compared as DAOLib's default (0, "", no string id); a number is read by its
-//! slot whatever its type, as the exe reads it, where DAOLib reads it only as the type it expects (the two agree on
-//! every file whose fields have the types the format gives them).
+//! DAOLib's plot reader was its oracle until the plots' switch (#565), which found the two equal over every plot file
+//! of the install; what that comparison stated of the format is the reader's own tests now (`paragon_formats::plot`).
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use daolib_sys::{Index, Plot as TheirPlot};
-use paragon_formats::gff4::NULL;
-use paragon_formats::plot::{self, Plot};
+use daolib_sys::Index;
+use paragon_formats::plot::{self, FIRST_DEFINED, Flag};
 
 fn install() -> Option<Index> {
     let game = std::env::var("PARAGON_GAME")
@@ -37,113 +32,73 @@ fn names(index: &Index, extension: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// DAOLib's plot and the new reader's first, compared field by field; the error names the first that differs.
-fn same(theirs: &TheirPlot, ours: &Plot) -> Result<(), String> {
-    let text = |v: &Option<String>| v.clone().unwrap_or_default();
-    let byte = |v: Option<u8>| v.unwrap_or(0) != 0;
-    let strref = |v: &Option<plot::LocalisedString>| v.as_ref().map_or(NULL, |s| s.strref);
-    let differs = |what: &str| Err(format!("the plot's {what} differs"));
-    if theirs.resref != text(&ours.resref) {
-        return differs("resref");
-    }
-    if theirs.guid != text(&ours.guid) {
-        return differs("GUID");
-    }
-    if theirs.name != strref(&ours.name) {
-        return differs("name");
-    }
-    if theirs.script != text(&ours.script) {
-        return differs("script");
-    }
-    if theirs.priority != ours.priority.unwrap_or(0) {
-        return differs("priority");
-    }
-    if theirs.stored != ours.stored.map(|w| w.unwrap_or(0)) {
-        return differs("stored state");
-    }
-    if theirs.journal_image != text(&ours.journal_image) {
-        return differs("journal image");
-    }
-    if theirs.parent != text(&ours.parent) || theirs.parent_guid != text(&ours.parent_guid) {
-        return differs("parent");
-    }
-    if theirs.entry_type != ours.entry_type.unwrap_or(0) as i32 {
-        return differs("entry type");
-    }
-    if theirs.allow_pausing != byte(ours.allow_pausing) {
-        return differs("pausing");
-    }
-    if theirs.flags.len() != ours.flags.len() {
-        return Err(format!("{} flags against {}", theirs.flags.len(), ours.flags.len()));
-    }
-    for (i, (t, o)) in theirs.flags.iter().zip(&ours.flags).enumerate() {
-        let differs = |what: &str| Err(format!("flag {i}'s {what} differs"));
-        if t.id != o.id.unwrap_or(0) {
-            return differs("number");
-        }
-        if t.name != text(&o.name) {
-            return differs("name");
-        }
-        if t.reward != o.reward.unwrap_or(0) {
-            return differs("reward");
-        }
-        if t.journal != strref(&o.journal) {
-            return differs("journal text");
-        }
-        if t.ends_plot != byte(o.ends_plot) || t.multi_reward != byte(o.multi_reward) {
-            return differs("ending or multi-reward");
-        }
-        if t.area_location_tag != text(&o.area_location_tag) || t.offer_id != text(&o.offer_id) {
-            return differs("area tag or offer id");
-        }
-        let assists: Vec<(String, bool)> = o
-            .assists
-            .iter()
-            .map(|a| (text(&a.tag), byte(a.advances_plot)))
-            .collect();
-        if t.assists != assists {
-            return differs("assists");
-        }
-    }
-    Ok(())
-}
+/// The plot files the install's index lists and reads, at the least: its readable archives hold 1,199, the enciphered
+/// add-ins' copies are listed and not read.
+const READABLE_AT_LEAST: usize = 800;
 
-/// Every plot file of the install shall read through paragon-formats as through DAOLib: the same files read, and in
-/// each its (first) plot's every field and every flag's the same, a field the file lacks as DAOLib's default.
+/// The first number the game's plots give a defined flag (DAOLib's survey of them, `dev/PLOTS.md`): the numbers between
+/// the last stored flag and it are unused.
+const FIRST_DEFINED_USED: i32 = 256;
+
+/// Every plot file the install reads shall parse as a plot file and hold a plot; each `plt_` plot shall have a GUID of
+/// 32 hex digits and a script, and each of its flags a number stored (0 to 127) or defined (256 and up) that finds it;
+/// and some plot shall have defined flags.
 #[test]
-fn the_installs_plots_read_as_daolib_reads_them() {
+fn the_installs_plots_read() {
     let Some(index) = install() else { return };
-    let (mut files, mut flags, mut several) = (0usize, 0usize, 0usize);
+    let (mut files, mut unread, mut flags) = (0usize, 0usize, 0usize);
     let mut wrong = Vec::new();
+    let mut with_defined = None;
     for name in names(&index, "plo") {
-        let Ok(bytes) = index.read(&name) else { continue };
+        let Ok(bytes) = index.read(&name) else {
+            unread += 1;
+            continue;
+        };
         files += 1;
-        let result = match (TheirPlot::parse(&bytes), plot::plots(&bytes)) {
-            (Ok(theirs), Ok(ours)) => {
-                several += usize::from(ours.len() > 1);
-                flags += theirs.flags.len();
-                match ours.first() {
-                    Some(first) => same(&theirs, first),
-                    None => Err("DAOLib reads a plot, paragon-formats none".to_owned()),
+        let plots = match plot::plots(&bytes) {
+            Ok(plots) if !plots.is_empty() => plots,
+            Ok(_) => {
+                wrong.push(format!("{name}: no plot"));
+                continue;
+            }
+            Err(e) => {
+                wrong.push(format!("{name}: {e}"));
+                continue;
+            }
+        };
+        for p in &plots {
+            flags += p.flags.len();
+            if with_defined.is_none() && p.flags.len() > 3 && p.flags.iter().any(Flag::defined) {
+                with_defined = Some(name.clone());
+            }
+            if !name.to_ascii_lowercase().starts_with("plt_") {
+                continue;
+            }
+            let guid = p.guid.as_deref().unwrap_or_default();
+            if guid.len() != 32 || !guid.chars().all(|c| c.is_ascii_hexdigit()) {
+                wrong.push(format!("{name}: GUID {guid:?}"));
+            }
+            if p.script.as_deref().unwrap_or_default().is_empty() {
+                wrong.push(format!("{name}: no script"));
+            }
+            for f in &p.flags {
+                let id = f.id.unwrap_or(0);
+                if !((0..FIRST_DEFINED).contains(&id) || id >= FIRST_DEFINED_USED) {
+                    wrong.push(format!("{name}: flag {id}"));
+                }
+                if p.flag(id).and_then(|found| found.id) != Some(id) {
+                    wrong.push(format!("{name}: flag {id} is not found by its number"));
                 }
             }
-            // DAOLib refuses a file without a plot, which the new reader reads as no plots.
-            (Err(_), Ok(ours)) if ours.is_empty() => Ok(()),
-            (Err(_), Err(_)) => Ok(()),
-            (Ok(_), Err(e)) => Err(format!("DAOLib reads it, paragon-formats refuses it: {e}")),
-            (Err(_), Ok(_)) => Err("paragon-formats reads a plot, DAOLib refuses the file".to_owned()),
-        };
-        if let Err(what) = result {
-            wrong.push(format!("{name}: {what}"));
         }
     }
-    println!("{files} plot files, {flags} flags compared; {several} files with more than one plot");
+    println!("{files} plot files read ({unread} listed, not readable), {flags} flags; defined in {with_defined:?}");
     assert!(
         wrong.is_empty(),
-        "{} of {} files differ, the first: {:#?}",
+        "{} faults, the first: {:#?}",
         wrong.len(),
-        files,
         &wrong[..wrong.len().min(10)]
     );
-    assert!(files > 0, "the install has plot files");
+    assert!(files > READABLE_AT_LEAST, "only {files} plot files read");
+    assert!(with_defined.is_some(), "a plot with defined flags");
 }

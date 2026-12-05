@@ -1,7 +1,8 @@
 //! Prints a cutscene: its length, frames a second, blend tree and stage, and each actor with its
-//! actions (type, times, curves' vertices): `cargo run --example cutscene -- bhmcs_intro`, or a
+//! actions (type, times, curves' vertices): `cargo run -p paragon-data --example cutscene -- bhmcs_intro`, or a
 //! conversation's line's cut `-- bhm100_jowan 23`.
-use daolib_sys::{Conversation, Cutscene, Index};
+use daolib_sys::{Cutscene, Index};
+use paragon_formats::conversation::{Conversation, Cut};
 fn main() {
     let name = std::env::args()
         .nth(1)
@@ -17,14 +18,16 @@ fn main() {
             let c = Conversation::parse(&bytes).unwrap();
             let l = c.lines[at as usize].as_ref().unwrap();
             println!(
-                "line {at}: cut {:?} in line {} stage {:?} at speaker {} speaker {:?}",
-                l.cutscene_name, l.cutscene_in_line, l.stage, l.stage_at_speaker, l.speaker
+                "line {at}: cut {:?} stage {:?} at speaker {:?} speaker {:?}",
+                l.cut, l.stage_name, l.stage_at_current_location, l.speaker
             );
-            if l.cutscene_in_line {
-                Cutscene::of_line(&bytes, at).unwrap()
-            } else {
-                let n = l.cutscene_name.strip_suffix(".cut").unwrap_or(&l.cutscene_name);
-                Cutscene::parse(&index.read(&format!("{n}.cut")).unwrap()).unwrap()
+            match &l.cut {
+                Some(Cut::InLine) => Cutscene::of_line(&bytes, at).unwrap(),
+                Some(Cut::Named(Some(name))) => {
+                    let n = name.strip_suffix(".cut").unwrap_or(name);
+                    Cutscene::parse(&index.read(&format!("{n}.cut")).unwrap()).unwrap()
+                }
+                other => panic!("line {at} has no cut this reads: {other:?}"),
             }
         }
         None => Cutscene::parse(&index.read(&format!("{name}.cut")).unwrap()).unwrap(),

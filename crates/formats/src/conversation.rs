@@ -590,6 +590,66 @@ mod tests {
         assert!(line_cut(&file, 0).is_none() && line_cut(&file, 1).is_none() && line_cut(&file, 9).is_none());
     }
 
+    /// A line shall have a cut where its cut field names a struct, whatever the struct holds (`LineHasCut` 0x007EFC30
+    /// tests the reference alone), each line by its own reference's type word (`Gff4::BlockRef::ReadDword` 0x004DB360):
+    /// a CUTR whose name is a null string is a cut of the empty name (`GetLineCutResRef` 0x007EFD80); a cut field whose
+    /// reference is null is no cut. A string field whose reference is null, a speaker's or a switch's tag, is the empty
+    /// string (`GetLineSpeakerTag` 0x007F03D0, `GetLineActiveKeyTag` 0x007EFEF0), a switch's value is its whole word
+    /// (`GetLineActiveValueTag` 0x007EFF80), and a conversation whose end struct is null has no end (`EndPlotGuid`
+    /// 0x007EEF90).
+    #[test]
+    fn a_cut_is_its_fields_reference_and_a_null_string_is_empty() {
+        let mut b = Builder::new(b"CONV", b"V0.1");
+        let k = shapes(&mut b);
+        let root = b.add(k.top);
+        let unnamed = b.add(k.full);
+        let held = b.add(k.cut_only);
+        let named = b.add(k.cut_only);
+        let none = b.add(k.cut_only);
+        b.generic_list(root, LINE_LIST, &[unnamed, held, named, none]);
+        b.u32(root, END, gff4::NULL);
+
+        let cut = b.add(k.named);
+        b.u32(cut, LINE_CUT_RES_REF, gff4::NULL);
+        b.generic(unnamed, LINE_CUT, cut);
+        b.u32(unnamed, LINE_SPEAKER, gff4::NULL);
+        let switch = b.add(k.switch);
+        b.u32(switch, SWITCH_TAG, gff4::NULL);
+        b.u32(switch, SWITCH_VALUE, u32::MAX);
+        b.list(unnamed, LINE_ACTIVE, &[switch.offset]);
+
+        let own = b.add(k.own);
+        b.generic(held, LINE_CUT, own);
+        let by_name = b.add(k.named);
+        b.string(by_name, LINE_CUT_RES_REF, "cs_a");
+        b.generic(named, LINE_CUT, by_name);
+        let mut nowhere = b.add(k.named);
+        nowhere.offset = gff4::NULL;
+        b.generic(none, LINE_CUT, nowhere);
+
+        let c = Conversation::parse(&b.bytes()).unwrap();
+        let cut_of = |i: usize| c.lines[i].as_ref().and_then(|l| l.cut.clone());
+        assert_eq!(
+            (cut_of(0), cut_of(1), cut_of(2), cut_of(3)),
+            (
+                Some(Cut::Named(Some(String::new()))),
+                Some(Cut::InLine),
+                Some(Cut::Named(Some("cs_a".into()))),
+                None
+            )
+        );
+        let line = c.lines[0].as_ref().unwrap();
+        assert_eq!(line.speaker.as_deref(), Some(""));
+        assert_eq!(
+            line.switches,
+            [LineSwitch {
+                tag: Some(String::new()),
+                value: Some(-1)
+            }]
+        );
+        assert_eq!(c.end, None);
+    }
+
     /// The conversation shall give the lines it opens with, first to last, its end action with the value its flag is
     /// set to, and its voice bank.
     #[test]
