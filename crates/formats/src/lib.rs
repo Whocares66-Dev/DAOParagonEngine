@@ -16,6 +16,7 @@
 //! - [`gff4`]: GFF version 4, the container of the tables, talk tables, conversations, cutscenes, models, layouts and
 //!   saves: structs by template, fields by numeric label.
 //! - [`gff3`]: GFF version 3.2, the container of the toolset's templates: structs whose fields carry their own labels.
+//! - [`plot`]: a plot (`.plo`): its GUID, script, stored state and flags with their journal texts and map assists.
 
 pub mod bytes;
 pub mod erf;
@@ -23,4 +24,5 @@ pub mod fev;
 pub mod fsb;
 pub mod gff3;
 pub mod gff4;
+pub mod plot;
 pub mod resources;
