@@ -483,13 +483,10 @@ pub(crate) fn area_look_live(layout: &LevelLayout, sets: &[(i32, [f32; 3])]) -> 
         .unwrap_or(0.0);
     let water_cap = first("AtmoFogWaterCap").or_else(|| first("AtmoFogCap")).unwrap_or(1.0);
     let water_fog = Vec4::new(water_intensity * water_intensity, 1.0 - water_cap, 0.0, 0.0);
-    let atmosphere = |name: &str| live(name);
-    let water_sky = crate::render::material::sky::sky_params(&atmosphere, Vec3::from_array(layout.sun_direction));
-    let sky = (!layout.sky_dome.is_empty()).then(|| {
-        let value = |name: &str| live(name);
-        crate::render::material::sky::sky_params(&value, Vec3::from_array(layout.sun_direction))
-    });
-    let clouds = sky.map(|sky| crate::render::material::sky::clouds_params(&atmosphere, sky));
+    let water_sky = crate::render::material::sky::sky_params(&live, Vec3::from_array(layout.sun_direction));
+    let sky = (!layout.sky_dome.is_empty())
+        .then(|| crate::render::material::sky::sky_params(&live, Vec3::from_array(layout.sun_direction)));
+    let clouds = sky.map(|sky| crate::render::material::sky::clouds_params(&live, sky));
     AreaLook {
         sun,
         sun_char,

@@ -138,6 +138,9 @@ pub(in crate::scripting) fn effect_animation_replays(
     mut world: ResMut<ScriptWorld>,
     mut rows: MessageWriter<PlayRowNow>,
 ) {
+    if world.0.effect_animation_replays.is_empty() && world.0.clip_event_plays.is_empty() {
+        return;
+    }
     for (object, row) in std::mem::take(&mut world.0.effect_animation_replays) {
         rows.write(PlayRowNow { object, row });
     }

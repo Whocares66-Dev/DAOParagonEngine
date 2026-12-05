@@ -8,15 +8,12 @@
 //! carries the creature down the path. Then `UpdateController` (0x006B6880) moves the capsule there.
 
 use crate::ai::movement::Motion;
+use crate::ai::movement::STOP_RADIUS;
 use crate::ai::movement::advance_along_path;
 use crate::ai::movement::movement_controller::MovementController;
 use crate::math::Vec2;
 use crate::math::Vec3;
 use std::cmp::Ordering;
-
-/// The path's stop radius as the follower reads it here (`MovementPath` +0x90): the float 0.05 at 0x00AF88AC, which every
-/// call of `CSSubActionHandler::MoveUpdate` (0x007A9130) stores (0x007A92E8) before the path is walked.
-pub const PATH_STOP_RADIUS: f32 = 0.05;
 
 /// How much farther from the clip's origin `requested` is than `current` (0x006BBB70: `Magnitude(origin - requested) -
 /// Magnitude(origin - current)`, each `Vector3::Magnitude` 0x00451990 of an SSE difference): the step's growth of the
@@ -54,7 +51,7 @@ impl<N> MovementController<N> {
             current.xy(),
             &points,
             self.next,
-            PATH_STOP_RADIUS,
+            STOP_RADIUS,
             advance,
             orientation.xy(),
             false,

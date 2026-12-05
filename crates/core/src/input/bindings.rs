@@ -2110,7 +2110,7 @@ mod tests {
         assert_eq!(codes(true, true), [(x, Trigger::Move), (y, Trigger::Move)]);
         assert_eq!(codes(true, false), [(x, Trigger::Move)]);
         assert_eq!(codes(false, true), [(y, Trigger::Move)]);
-        assert_eq!(codes(false, false), []);
+        assert!(codes(false, false).is_empty());
     }
 
     /// `InputMapper::CollectMessages` 0x0087C950: an event with no entries collects nothing (the JZ at 0x0087C9AB),

@@ -136,8 +136,8 @@ pub(crate) enum Applying {
     HandedOver,
     /// The effect is on the list and applied again with the holder's other effects: a resume, an object shown or
     /// made active, a placement after a load (`ApplyAllEffects` 0x007A17D0's walk). What was made once is not made
-    /// twice: a visual refused for the holder's level of detail leaves the effect standing, and a death does not
-    /// make its holder die again.
+    /// twice: a death does not make its holder die again. A visual refused for the holder's level of detail is
+    /// refused here too, and the walk drops it ([`super::suspend::apply_listed_effect`]).
     Again,
 }
 
