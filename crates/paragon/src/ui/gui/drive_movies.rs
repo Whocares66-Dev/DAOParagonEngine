@@ -53,7 +53,7 @@ pub(super) struct Kept {
     /// The serials of the last batches sent to the minimap and the full map (map.rs builds them, core's
     /// `update_shared_map_creatures`): each is sent once, when its movie has started.
     map_batch: (u64, u64),
-    /// The stand-in for the lend ([`Lending`]), made once.
+    /// The empty world held in the app's place during the lend ([`Lending`]), made once.
     spare: Option<paragon_core::world::World>,
 }
 

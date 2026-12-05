@@ -27,11 +27,11 @@ impl Lend {
 
 /// The parts lent for as long as it lives, and put back when it goes: the app's world whole (the rules' world is the app's
 /// own), with the scripts read so far, the save screens' job and character creation's state taken out of it for the hooks,
-/// a stand-in world in its place meanwhile.
+/// an empty world in its place meanwhile.
 pub(super) struct Lending<'a> {
     lend: &'a Lend,
     world: &'a mut bevy::prelude::World,
-    /// The stand-in, kept from one lend to the next so that none is made each frame.
+    /// The empty world, kept from one lend to the next so that none is made each frame.
     spare: &'a mut Option<paragon_core::world::World>,
 }
 
