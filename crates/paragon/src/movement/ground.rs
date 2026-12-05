@@ -493,6 +493,22 @@ impl Ground {
             .is_ok_and(|c| c.overlaps_capsule(feet, radius, height, above, WALK_MASK))
     }
 
+    /// The overlap query of the controller's growth (`CCCreature::UpdateControllerExtents` 0x006B11D0, `OverlapCapsule`
+    /// 0x0082EC20 under paragon-core's `EXTENTS_MASK`, 0x11024): the capsule against the level's shapes and the
+    /// placeables' that are on. The creatures' controllers are not in the mask, and the creature's own shapes, which the
+    /// exe leaves out by its id, are not in this scene.
+    pub fn controller_extents_overlap(&self, feet: [f32; 3], radius: f32, height: f32, above: f32) -> bool {
+        self.0.collision.read().is_ok_and(|c| {
+            c.overlaps_capsule(
+                feet,
+                radius,
+                height,
+                above,
+                paragon_core::world::placement::EXTENTS_MASK,
+            )
+        })
+    }
+
     /// The trigger boxes of the placeables `wanted` names that a creature's controller `capsule` at `feet` overlaps, as
     /// (script object, shape number) pairs: the engine's trigger twins of a placeable's `.phy` boxes with the box's own
     /// groups mask having `PLACEABLE_MASK`, grown by `TRIGGER_MARGIN` (`CCPlaceable::AddToScene` 0x0074F7A0; paragon_core's

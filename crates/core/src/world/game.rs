@@ -216,6 +216,13 @@ pub trait Data {
     fn capsule_overlaps(&self, _feet: Vec3, _radius: f32, _height: f32, _above: f32) -> Option<bool> {
         None
     }
+    /// Whether a creature's controller capsule of `radius` and cylinder `height`, centred `above` the `feet`, overlaps a
+    /// shape of the area's collision under the mask its growth asks with
+    /// ([`crate::world::placement::EXTENTS_MASK`], `CCCreature::UpdateControllerExtents` 0x006B11D0 through
+    /// `OverlapCapsule` 0x0082EC20). None where the host has no collision.
+    fn controller_extents_overlap(&self, _feet: Vec3, _radius: f32, _height: f32, _above: f32) -> Option<bool> {
+        None
+    }
     /// The snap's overlap between two creatures' controllers (0x006B1600, mask includes 0x10).
     /// A physics host supplies its geometry backend; none uses the script world's standalone reference test.
     fn controllers_overlap(

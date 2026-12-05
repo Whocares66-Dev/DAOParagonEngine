@@ -8042,7 +8042,6 @@ gog,decision,note
 0x006b0fb0,replaced,"stdext::hash_map<std::wstring,Resources>::hash_map: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x006b1030,replaced,"ECBase::ECDynArray<SmartData::Attribute<short,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::ECDynArray: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x006b1090,replaced,"ECBase::ECDynArray<SmartData::Attribute<short,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::operator=: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
-0x006b11d0,not-needed,CCCreature::UpdateControllerExtents: resizes the capsule toward the target extents; physics is the host's
 0x006b19b0,left,"CCCreature::ReapplyGoreThreshold: #1 (0x006B1A5E): the slot gore SetSlotGore writes (tint block +0x114 + slot*4, 0x00747E50) is read only by CAppearance::IsDifferentFrom (0x00747FB4, 0x00747FC0) and written only here, after EquipWeaponModel 0x006A6940 returned 0 (the weapon model failed to load or attach), which an install's weapons do not do; the mml_fGoreThreshold the player sees is ForScript_GetCreatureGoreLevel's (0x00748520), not the slot's."
 0x006b2320,not-needed,ItemMove::operator=: copies the move record field by field; Rust's Clone.
 0x006b23b0,not-needed,C++ copy constructor: Rust Clone. (ItemMove::ItemMove_copy)

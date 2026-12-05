@@ -111,7 +111,7 @@ crate::record! { Concealment {
 
 /// How a creature's movement controller meets other bodies (`CCCreature`): its ghost word, its controller interaction count
 /// and the controller's interaction flag as last applied.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Controller {
     /// Its ghost word (+0xC90, an int stored as given by `SetGhost` 0x006BBFC0): 0 as made (0x006BA6CA); a ghost is met by
     /// no other creature's sweep.
@@ -123,6 +123,18 @@ pub struct Controller {
     /// INCLUDE or EXCLUDE, none before the first call, when the controller's creation applies what the state is then
     /// ([`crate::ai::movement::controller_included`]).
     pub included: Option<bool>,
+    /// The physics controller's capsule as it stands (its radius and height, `PhysicsControllerCapsule::GetRadius` and
+    /// `GetHeight`), which `CCCreature::UpdateControllerExtents` (0x006B11D0) grows toward the creature's own (+0x77C,
+    /// +0x780) only through sizes that overlap nothing ([`crate::world::placement::update_controller_extents`]); none
+    /// before its first update and while the creature has no controller. Not saved: a load makes the controller again.
+    pub extents: Option<Extents>,
+}
+
+/// A controller capsule's radius and the height of its cylinder.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Extents {
+    pub radius: f32,
+    pub height: f32,
 }
 
 impl Controller {
@@ -138,6 +150,7 @@ impl Default for Controller {
             ghost: 0,
             interaction_count: 1,
             included: None,
+            extents: None,
         }
     }
 }

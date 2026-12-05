@@ -563,6 +563,8 @@ pub const LEVEL: i32 = 15;
 /// interface's copy of its level ([`refresh_shown_level`], `RefreshCreatureAttributes` at 0x006BD6D5), its pool member's
 /// state (0x006BD6DC) and its hand items' stealth (0x006BD6E3). The combatant block's other parts are the interface's (its
 /// IsDead and CombatTarget attributes, the quickbar, the selection ring) or run in their own pass (the cooldowns' tick).
+/// Last, its controller's capsule is grown toward its own extents (`UpdateControllerExtents` 0x006B11D0 at 0x006BD6F3,
+/// [`crate::world::placement::update_controller_extents`]; the fade before it, `ApplyFade`, is the host's).
 /// Whether its shown-in-room flag turned on, which wakes its throttle (`SetShownInRoom` 0x006A0EA0).
 pub fn client_update(
     world: &mut World,
@@ -579,6 +581,9 @@ pub fn client_update(
         f.game.tables = data;
         crate::game::effects::hand_items::refresh_hand_item_stealth(&mut f.game, id);
     }
+    let mut f = crate::scripting::delivery::functions(world);
+    f.game.tables = data;
+    crate::world::placement::update_controller_extents(&mut f.game, id);
     woke
 }
 

@@ -360,6 +360,10 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         crate::movement::ground::current().map(|g| g.overlaps_capsule(feet.to_array(), radius, height, above))
     }
 
+    fn controller_extents_overlap(&self, feet: CoreVec3, radius: f32, height: f32, above: f32) -> Option<bool> {
+        crate::movement::ground::current().map(|g| g.controller_extents_overlap(feet.to_array(), radius, height, above))
+    }
+
     fn controllers_overlap(
         &self,
         a: paragon_core::world::placement::Placed,
