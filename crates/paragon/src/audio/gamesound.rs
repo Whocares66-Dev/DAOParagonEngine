@@ -254,7 +254,7 @@ fn load_sound_set(bank: &crate::audio::soundbank::SoundBank, set: &str) -> bool 
     // `GetGroupProperty` called (CALL at 0x005B8109, slot 5 of the bank's vtable).
     disables_2da_probabilities(
         bank.project(set)
-            .and_then(|fev| fev.get_group_property(VOICE_GROUP, DISABLE_2DA_PROBABILITIES)),
+            .and_then(|fev| fev.group_property(VOICE_GROUP, DISABLE_2DA_PROBABILITIES)),
     )
 }
 

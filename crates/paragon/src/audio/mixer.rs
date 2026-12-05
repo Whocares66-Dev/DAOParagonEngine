@@ -22,12 +22,11 @@
 use crate::audio::audio_device::AddDeviceAudio;
 use crate::audio::reverb::{BusOut, NO_SEND, ReverbBuses, ReverbInstance, ReverbPresets, SendTap};
 use crate::audio::soundbank::EventRef;
-use crate::audio::soundbank::{PcmData, SoundBank, Wave};
+use crate::audio::soundbank::{PcmData, SoundBank, Wave, envelope_value};
 use crate::vector::{ToCore, ToGlam};
 use bevy::audio::{ChannelCount, Decodable, SampleRate, Source};
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
-use daolib_sys::FevEnvelope;
 use paragon_core::audio::ducking::CategoryDucking;
 use paragon_core::audio::mixer::SoundSettings;
 use paragon_core::audio::mixer::pause_names;
@@ -36,6 +35,7 @@ use paragon_core::audio::occlusion::OcclusionState;
 use paragon_core::audio::sound_manager::scale_after_cutscene;
 use paragon_core::audio::voice;
 use paragon_core::gui::GameMode;
+use paragon_formats::fev;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -269,7 +269,7 @@ pub struct Spatial {
     pub max: f32,
     /// The event's own curve of volume over distance (x the distance over `max`); FMOD's
     /// rolloff (1 within `min`, `min` over the distance beyond) where it has none.
-    pub envelope: Option<FevEnvelope>,
+    pub envelope: Option<fev::Envelope>,
     /// Whether the occlusion test applies (the instance's +0xBD: a sound object's `Occludable`; set for every event but
     /// the conversation and narration voices, which `Load` 0x005BAB98 clears).
     pub occludable: bool,
@@ -517,7 +517,7 @@ impl Mixer {
         // `Resolve` registers the instance for its event's limit, and raises a 3-D event's fade-in to at least 100 ms
         // (0x005BAB36-0x005BAB5F): the event's own fade-in where it is longer, which FMOD plays in the exe.
         let e = event.event();
-        if e.property_integer(USE_MAX_PLAYBACKS_FIX) == Some(1) {
+        if paragon_data::sound_files::event_property(e, USE_MAX_PLAYBACKS_FIX) == Some(1) {
             let three_d = e.mode & paragon_core::audio::event::MODE_3D != 0;
             let relative = e.mode & paragon_core::audio::event::MODE_HEAD_RELATIVE != 0;
             let fade_in =
@@ -976,7 +976,7 @@ pub fn to_game(p: Vec3) -> Vec3 {
 
 /// The level a voice's distance gives it ([`voice::rolloff`]): its own curve over the distance, or FMOD's rolloff.
 fn rolloff(s: &Spatial, d: f32) -> f32 {
-    let curve = s.envelope.as_ref().map(|e| move |x: f32| e.at(x));
+    let curve = s.envelope.as_ref().map(|e| move |x: f32| envelope_value(e, x));
     voice::rolloff(s.reach(), s.min, curve.as_ref().map(|c| c as &dyn Fn(f32) -> f32), d)
 }
 
@@ -1360,7 +1360,7 @@ fn reverb_buses(
         started.0 = true;
         if let Some(fev) = mixer.bank.project("master_reverb") {
             *presets = ReverbPresets::from_fev(&fev);
-            info!("reverb: {} presets", fev.reverbs.len());
+            info!("reverb: {} presets", fev.project.reverbs.len());
         } else {
             warn!("reverb: master_reverb.fev not found, every reverb is off");
         }
@@ -1658,42 +1658,78 @@ mod tests {
 
     /// An event of no layers whose parameters are named `names`, in a project of its own.
     fn event_named(path: &str, names: &[&str]) -> EventRef {
-        let event = daolib_sys::FevEvent {
-            path: path.into(),
-            category: "cutscene".into(),
+        let event = fev::Event {
+            simple: true,
+            name: path.rsplit('/').next().unwrap_or(path).into(),
+            guid: [0; 16],
             volume: 1.0,
             pitch: 0.0,
             pitch_randomization: 0.0,
             volume_randomization: 0.0,
+            unknown16: 0,
             max_playbacks: 1,
+            unknown24: 0,
             mode: 0,
             min_distance: 1.0,
             max_distance: 10.0,
+            flags2: 0,
+            speakers: [0.0; 8],
             cone_inside: 360.0,
             cone_outside: 360.0,
             cone_outside_volume: 1.0,
+            max_playbacks_behaviour: 0,
+            doppler: 0.0,
+            reverb_dry: 0.0,
+            reverb_wet: 0.0,
+            spread: 0.0,
             fade_in_ms: 0,
             fade_out_ms: 0,
-            simple: true,
+            spawn_intensity: 0.0,
+            spawn_intensity_randomization: 0.0,
+            pan_level: 0.0,
+            position_randomization: 0,
+            layers: Vec::new(),
             parameters: names
                 .iter()
-                .map(|n| daolib_sys::FevParameter {
+                .map(|n| fev::Parameter {
                     name: (*n).into(),
+                    velocity: 0.0,
                     min: 0.0,
                     max: 1.0,
+                    flags: 0,
+                    seek_speed: 0.0,
+                    unknown: [0; 2],
                 })
                 .collect(),
-            layers: Vec::new(),
             properties: Vec::new(),
+            unknown_tail: 1,
+            category: "cutscene".into(),
+        };
+        let project = fev::Project {
+            version: fev::VERSION,
+            unknown: [0; 2],
+            name: "test".into(),
+            banks: Vec::new(),
+            categories: fev::Category {
+                name: "master".into(),
+                volume: 1.0,
+                pitch: 0.0,
+                unknown: [0; 2],
+                children: Vec::new(),
+            },
+            groups: Vec::new(),
+            templates: Vec::new(),
+            definitions: Vec::new(),
+            reverbs: Vec::new(),
+            trailer: Vec::new(),
         };
         EventRef {
-            fev: Arc::new(daolib_sys::Fev {
-                name: "test".into(),
-                banks: Vec::new(),
-                events: vec![event],
-                definitions: Vec::new(),
-                reverbs: Vec::new(),
-                group_properties: Vec::new(),
+            fev: Arc::new(paragon_data::sound_files::Project {
+                project,
+                events: vec![paragon_data::sound_files::ProjectEvent {
+                    path: path.into(),
+                    event,
+                }],
             }),
             index: 0,
             asked: path.into(),

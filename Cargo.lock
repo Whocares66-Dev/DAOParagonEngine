@@ -5200,6 +5200,7 @@ dependencies = [
  "paragon-convert",
  "paragon-core",
  "paragon-data",
+ "paragon-formats",
  "paragon-gui",
  "rodio",
  "serde",

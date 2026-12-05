@@ -18,6 +18,7 @@
 //! - [`dialogue_dof`]: the dialogue's depth of field's values from the conversation tables.
 //! - [`world_maps`]: the world maps' files, and the world map's part of a save.
 //! - [`plot_files`]: the install's `.plo` files as core's plot records, for the plot manager.
+//! - [`sound_files`]: a sound project (`.fev`) with its events by path, and a sample bank (`.fsb`) read from its file.
 //! - [`saved_effects`]: a holder's effects as a save holds them, and back.
 //! - [`fields`]: core's record walkers answered from a template's fields, a save's struct and the save's editor.
 //!
@@ -35,6 +36,7 @@ pub mod item_views;
 pub mod placeable_types;
 pub mod plot_files;
 pub mod saved_effects;
+pub mod sound_files;
 pub mod talk_tables;
 pub mod templates;
 pub mod visual_clips;

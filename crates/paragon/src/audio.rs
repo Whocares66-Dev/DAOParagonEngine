@@ -35,7 +35,8 @@ pub(crate) mod soundbank;
 use crate::audio::audio_device::AddDeviceAudio;
 use bevy::audio::{ChannelCount, Decodable, SampleRate, Source};
 use bevy::prelude::*;
-use daolib_sys::{Codec, Fsb};
+use paragon_data::sound_files::Bank;
+use paragon_formats::fsb;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -162,12 +163,12 @@ impl VoiceSource for Tone {
     }
 }
 
-/// The install's VO banks (core's reader): `<bank>.fsb` in the campaign's folder, then the
+/// The install's VO banks (paragon-formats' reader): `<bank>.fsb` in the campaign's folder, then the
 /// core's, in the voice's language ([`daolib_sys::voice`], the folders the aliases CAMP_AUDIO_VO 0x00410916 and AUDIO_VO
 /// 0x0041058A name). Banks are opened once.
 pub struct InstallVoices {
     folders: Vec<PathBuf>,
-    banks: Mutex<HashMap<String, Option<Arc<Fsb>>>>,
+    banks: Mutex<HashMap<String, Option<Arc<Bank>>>>,
 }
 
 impl InstallVoices {
@@ -204,7 +205,7 @@ impl InstallVoices {
         }
     }
 
-    fn bank(&self, folder: &Path, name: &str) -> Option<Arc<Fsb>> {
+    fn bank(&self, folder: &Path, name: &str) -> Option<Arc<Bank>> {
         let key = format!("{}|{}", folder.display(), name.to_ascii_lowercase());
         let mut banks = self.banks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         banks
@@ -214,7 +215,7 @@ impl InstallVoices {
                 if !path.exists() {
                     return None;
                 }
-                Fsb::open(&path)
+                Bank::open(&path)
                     .map_err(|e| warn!("{}: {e}", path.display()))
                     .ok()
                     .map(Arc::new)
@@ -244,15 +245,15 @@ impl VoiceSource for InstallVoices {
             for folder in &self.folders {
                 let Some(b) = self.bank(folder, bank) else { continue };
                 let Some(index) = b.find(name) else { continue };
-                let sample = &b.samples[index];
-                if sample.codec != Codec::Mpeg {
+                let sample = &b.bank.samples[index];
+                if sample.codec != fsb::Codec::Mpeg {
                     warn!("{bank}/{name}: not MPEG audio ({:?}), left unplayed", sample.codec);
                     return None;
                 }
                 return match b.read(index) {
                     Ok(bytes) => Some(VoiceClip {
                         name: format!("{bank}/{name}"),
-                        seconds: sample.seconds(),
+                        seconds: paragon_data::sound_files::seconds(sample),
                         sound: Sound::Encoded(bytes.into()),
                     }),
                     Err(e) => {

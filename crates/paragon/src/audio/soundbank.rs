@@ -1,6 +1,6 @@
 //! The game's sound as files (#30): FMOD event projects (`.fev`) and the sample banks (`.fsb`)
-//! they play from, found in the install, read through core (DAOLib `dao::core::fev` and `fsb`,
-//! by the shim), and an event turned into what to play.
+//! they play from, found in the install, read by paragon-formats (`fev` and `fsb`, through
+//! paragon-data's `sound_files`), and an event turned into what to play.
 //!
 //! Where FMOD finds a project or a bank: by its bare name, in the folders of the resource
 //! manager's order, the first holding it (DAOLib dev/AUDIO.md, Q6 section 1): the campaign's
@@ -14,7 +14,7 @@
 //! event's, the definition's, the layer's own envelope, and the envelope over distance.
 //!
 //! How an instance repeats (lib-agent, read in fmod_event.dll and BioWare's FMOD notes; DAOLib
-//! dev/PARAGON_AUDIO.md, "The answers"): the instance's loop mode (`FevInstance::mode`) is 0 for a
+//! dev/PARAGON_AUDIO.md, "The answers"): the instance's loop mode (`fev::Instance::unknown1`) is 0 for a
 //! loop cut off at its stop, 2 for a loop that plays to its end at its stop, and 1 for a one-shot,
 //! the only mode that spawns: it starts the definition's waves again at random between the
 //! definition's spawn times (ms) whenever the most is above 0, and its `loop_mode` chains the next
@@ -22,9 +22,10 @@
 //! between 1 and 1 ms plays once (jowan_mage, mage_end, beraht). Simple events (stingers) play once.
 
 use bevy::audio::{AudioSource, Decodable, Source};
-use daolib_sys::{Codec, Fev, FevEntry, FevEnvelope, FevEvent, Fsb};
 use paragon_core::audio::event::Repeat;
-use paragon_core::audio::event::{instance_plays, parameter_fraction, pick_entry};
+use paragon_core::audio::event::{envelope_at, instance_plays, parameter_fraction, pick_entry};
+use paragon_data::sound_files::{Bank, Project};
+use paragon_formats::{fev, fsb};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -71,19 +72,19 @@ pub fn rand() -> f32 {
 /// An event of a project.
 #[derive(Clone, Debug)]
 pub struct EventRef {
-    pub fev: Arc<Fev>,
+    pub fev: Arc<Project>,
     pub index: usize,
     /// The path the event was asked by, as it was asked (the content's +0x1C, `CContent_FMOD::LoadEvent` 0x005C3390).
     pub asked: String,
 }
 
 impl EventRef {
-    pub fn event(&self) -> &FevEvent {
-        &self.fev.events[self.index]
+    pub fn event(&self) -> &fev::Event {
+        &self.fev.events[self.index].event
     }
 
     pub fn path(&self) -> &str {
-        &self.event().path
+        &self.fev.events[self.index].path
     }
 
     /// The name an instance of the event goes by (`SoundEventInstance::GetProjectName` 0x005B6860, core's
@@ -121,16 +122,21 @@ impl Part {
 
     /// The envelope over the distance from the listener (flags 0xC): x the distance over the
     /// event's farthest, y the volume; none where the layer has none.
-    pub fn distance_envelope(&self) -> Option<&FevEnvelope> {
+    pub fn distance_envelope(&self) -> Option<&fev::Envelope> {
         self.event().layers[self.layer]
             .envelopes
             .iter()
             .find(|e| e.flags & 0xF == 0xC)
     }
 
-    fn event(&self) -> &FevEvent {
+    fn event(&self) -> &fev::Event {
         self.event.event()
     }
+}
+
+/// An envelope's curve at `x` ([`envelope_at`] over its points).
+pub fn envelope_value(envelope: &fev::Envelope, x: f32) -> f32 {
+    envelope_at(envelope.points.iter().map(|p| (p.x, p.y)), x)
 }
 
 /// The parts an event plays with its parameters at the values given (a parameter not given is at
@@ -139,7 +145,7 @@ pub fn parts(event: &EventRef, values: &[(&str, f32)]) -> Vec<Part> {
     let e = event.event();
     let mut out = Vec::new();
     for (li, layer) in e.layers.iter().enumerate() {
-        let param = layer.parameter.and_then(|p| e.parameters.get(p));
+        let param = layer.parameter_index().and_then(|p| e.parameters.get(p));
         let value = param.map(|p| {
             values
                 .iter()
@@ -152,22 +158,28 @@ pub fn parts(event: &EventRef, values: &[(&str, f32)]) -> Vec<Part> {
             {
                 continue;
             }
-            let Some(def) = event.fev.definitions.get(inst.definition as usize) else {
+            let Some(def) = event.fev.project.definitions.get(usize::from(inst.definition)) else {
                 continue;
             };
+            let template = event.fev.template(def);
             let entries: Vec<(Wave, u32, String)> = def
                 .entries
                 .iter()
-                .filter(|en| en.kind == 0)
-                .map(|en: &FevEntry| {
-                    (
+                .filter_map(|en| match &en.sound {
+                    fev::Sound::Wave {
+                        file,
+                        bank,
+                        sample_index,
+                        ..
+                    } => Some((
                         Wave {
-                            bank: en.bank.clone(),
-                            index: en.sample_index,
+                            bank: bank.clone(),
+                            index: *sample_index,
                         },
                         en.weight,
-                        en.file.clone(),
-                    )
+                        file.clone(),
+                    )),
+                    fev::Sound::Oscillator { .. } | fev::Sound::Silence => None,
                 })
                 .collect();
             // The layer's own volume: a constant envelope (flags 0x204), or over the parameter's
@@ -177,19 +189,26 @@ pub fn parts(event: &EventRef, values: &[(&str, f32)]) -> Vec<Part> {
                 .iter()
                 .find(|en| en.flags & 0xFFF == 0x204)
                 .map_or(1.0, |en| {
-                    en.at(param
+                    let x = param
                         .zip(value)
-                        .map_or(0.0, |(p, v)| parameter_fraction(p.min, p.max, v)))
+                        .map_or(0.0, |(p, v)| parameter_fraction(p.min, p.max, v));
+                    envelope_value(en, x)
                 });
             out.push(Part {
                 event: event.clone(),
                 layer: li,
                 instance: ii,
                 entries,
-                play_mode: def.play_mode,
-                gain: e.volume * def.volume.max(0.0) * layer_volume,
-                pitch: e.pitch + def.pitch,
-                repeat: Repeat::of(e.simple, inst.mode, inst.loop_mode, def.spawn_min, def.spawn_max),
+                play_mode: template.play_mode,
+                gain: e.volume * template.volume.max(0.0) * layer_volume,
+                pitch: e.pitch + template.pitch,
+                repeat: Repeat::of(
+                    e.simple,
+                    inst.unknown1,
+                    inst.loop_mode,
+                    template.spawn_min,
+                    template.spawn_max,
+                ),
             });
         }
     }
@@ -199,8 +218,8 @@ pub fn parts(event: &EventRef, values: &[(&str, f32)]) -> Vec<Part> {
 /// The install's sound files and what was read of them.
 pub struct SoundBank {
     folders: Vec<PathBuf>,
-    projects: Mutex<HashMap<String, Option<Arc<Fev>>>>,
-    banks: Mutex<HashMap<String, Option<Arc<Fsb>>>>,
+    projects: Mutex<HashMap<String, Option<Arc<Project>>>>,
+    banks: Mutex<HashMap<String, Option<Arc<Bank>>>>,
     small: Mutex<HashMap<Wave, Arc<PcmData>>>,
 }
 
@@ -232,7 +251,7 @@ impl SoundBank {
     }
 
     /// An event project by its name, read once.
-    pub fn project(&self, name: &str) -> Option<Arc<Fev>> {
+    pub fn project(&self, name: &str) -> Option<Arc<Project>> {
         let _phase = daolib_sys::profile::phase("soundbank project");
         let key = name.to_ascii_lowercase();
         let mut projects = self.projects.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -241,7 +260,7 @@ impl SoundBank {
             .or_insert_with(|| {
                 let path = self.find(&format!("{key}.fev"))?;
                 let bytes = std::fs::read(&path).ok()?;
-                Fev::parse(&bytes)
+                Project::parse(&bytes)
                     .map_err(|e| bevy::log::warn!("{}: {e}", path.display()))
                     .ok()
                     .map(Arc::new)
@@ -250,7 +269,7 @@ impl SoundBank {
     }
 
     /// A sample bank by its name, its headers read once.
-    pub fn bank(&self, name: &str) -> Option<Arc<Fsb>> {
+    pub fn bank(&self, name: &str) -> Option<Arc<Bank>> {
         let _phase = daolib_sys::profile::phase("soundbank bank");
         let key = name.to_ascii_lowercase();
         let mut banks = self.banks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -258,7 +277,7 @@ impl SoundBank {
             .entry(key.clone())
             .or_insert_with(|| {
                 let path = self.find(&format!("{key}.fsb"))?;
-                Fsb::open(&path)
+                Bank::open(&path)
                     .map_err(|e| bevy::log::warn!("{}: {e}", path.display()))
                     .ok()
                     .map(Arc::new)
@@ -273,7 +292,7 @@ impl SoundBank {
         let path = path.replace('\\', "/");
         let project = path.split('/').next()?;
         let fev = self.project(project)?;
-        let index = fev.events.iter().position(|e| e.path.eq_ignore_ascii_case(&path))?;
+        let index = fev.position(&path)?;
         Some(EventRef {
             fev,
             index,
@@ -295,6 +314,7 @@ impl SoundBank {
         let bank = self.bank(&wave.bank).ok_or_else(|| format!("no bank {}", wave.bank))?;
         let index = wave.index as usize;
         let sample = bank
+            .bank
             .samples
             .get(index)
             .ok_or_else(|| format!("{}: no sample {index}", wave.bank))?;
@@ -303,14 +323,16 @@ impl SoundBank {
             .iter()
             .map(|&f| f as f32 / sample.rate.max(1) as f32)
             .collect();
+        // The rate in Hz; a negative one, which no bank of the game has, is 0.
+        let rate = sample.rate.max(0) as u32;
         let (samples, rate, channels, keep) = match sample.codec {
-            Codec::ImaAdpcm => (
+            fsb::Codec::ImaAdpcm => (
                 bank.decode_ima(index).map_err(|e| e.to_string())?,
-                sample.rate,
-                sample.channels as u16,
+                rate,
+                sample.channels,
                 true,
             ),
-            Codec::Pcm16 => {
+            fsb::Codec::Pcm16 => {
                 let bytes = bank.read(index).map_err(|e| e.to_string())?;
                 (
                     bytes
@@ -319,12 +341,12 @@ impl SoundBank {
                         .iter()
                         .map(|b| i16::from_le_bytes(*b))
                         .collect(),
-                    sample.rate,
-                    sample.channels as u16,
+                    rate,
+                    sample.channels,
                     true,
                 )
             }
-            Codec::Mpeg => {
+            fsb::Codec::Mpeg => {
                 let bytes = bank.read(index).map_err(|e| e.to_string())?;
                 let (samples, rate, channels) = decode_mpeg(bytes)?;
                 (samples, rate, channels, false)

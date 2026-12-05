@@ -24,6 +24,9 @@ const RANGE_SLACK: f32 = 1e-4;
 /// The least range a parameter is taken to have when a value's place along it is asked.
 const LEAST_RANGE: f32 = 1e-6;
 
+/// The least distance along x two of an envelope's points are taken to be apart when a value between them is asked.
+const LEAST_SPAN: f32 = 1e-9;
+
 /// How often a random entry is drawn again where the play mode forbids the last one, before the first is taken.
 const PICK_TRIES: usize = 8;
 
@@ -115,6 +118,25 @@ pub fn instance_plays(min: f32, max: f32, start: f32, length: f32, value: f32) -
 /// Where a parameter's `value` lies along its range, as a layer's own volume envelope is asked.
 pub fn parameter_fraction(min: f32, max: f32, value: f32) -> f32 {
     (value - min) / (max - min).max(LEAST_RANGE)
+}
+
+/// The value of an envelope's curve at `x`, its points given as (x, y) in x order: linear between the two points `x`
+/// falls between, the first point's value at and before it, the last's after it, and 1 for a curve of no point. The
+/// host's reading of a layer's volume envelope and of a curve over distance (FMOD's own is closed).
+pub fn envelope_at(points: impl IntoIterator<Item = (f32, f32)>, x: f32) -> f32 {
+    let mut points = points.into_iter();
+    let Some(mut before) = points.next() else { return 1.0 };
+    if x <= before.0 {
+        return before.1;
+    }
+    for after in points {
+        if x <= after.0 {
+            let span = (after.0 - before.0).max(LEAST_SPAN);
+            return before.1 + (after.1 - before.1) * (x - before.0) / span;
+        }
+        before = after;
+    }
+    before.1
 }
 
 /// The least fade-out of any event, ms: `CContent_FMOD::LoadEvent` (0x005C3390) sets a fade-out (event property 0x25)
@@ -281,6 +303,20 @@ mod tests {
         assert!(!instance_plays(0.0, 4.0, 0.25, 0.25, 0.5));
         assert_eq!(parameter_fraction(2.0, 6.0, 3.0), 0.25);
         assert_eq!(parameter_fraction(2.0, 2.0, 2.0), 0.0, "a parameter with no range");
+    }
+
+    /// An envelope's curve shall be linear between the two points x falls between, held at the first point's value at
+    /// and before it and at the last's after it, and 1 where the curve has no point.
+    #[test]
+    fn an_envelope_is_linear_between_its_points_and_held_beyond_them() {
+        let points = [(0.0, 1.0), (0.5, 0.5), (1.0, 0.0)];
+        assert_eq!(envelope_at(points, 0.25), 0.75);
+        assert_eq!(envelope_at(points, 0.75), 0.25);
+        assert_eq!(envelope_at(points, 0.5), 0.5);
+        assert_eq!(envelope_at(points, -1.0), 1.0, "before the first point");
+        assert_eq!(envelope_at(points, 2.0), 0.0, "after the last point");
+        assert_eq!(envelope_at([(0.2, 0.3)], 0.9), 0.3, "one point is a constant");
+        assert_eq!(envelope_at(Vec::<(f32, f32)>::new(), 0.5), 1.0, "no point");
     }
 
     /// `LoadEvent` 0x005C3390: a fade-out under 0x22 ms is set to it.

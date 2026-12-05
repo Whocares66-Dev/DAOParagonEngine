@@ -207,9 +207,12 @@ impl Drop for SendTap {
 pub struct ReverbPresets(pub paragon_core::audio::reverb::ReverbPresets);
 
 impl ReverbPresets {
-    pub fn from_fev(fev: &daolib_sys::Fev) -> Self {
+    pub fn from_fev(fev: &paragon_data::sound_files::Project) -> Self {
         Self(paragon_core::audio::reverb::ReverbPresets::new(
-            fev.reverbs.iter().map(|r| (r.name.to_ascii_lowercase(), props_of(r))),
+            fev.project
+                .reverbs
+                .iter()
+                .map(|r| (r.name.to_ascii_lowercase(), props_of(r))),
         ))
     }
 }
@@ -223,7 +226,7 @@ impl std::ops::Deref for ReverbPresets {
 }
 
 /// A file's preset as the fifteen parameters.
-pub fn props_of(r: &daolib_sys::FevReverb) -> ReverbProps {
+pub fn props_of(r: &paragon_formats::fev::Reverb) -> ReverbProps {
     ReverbProps {
         dry: 0,
         room: r.room,
