@@ -31,7 +31,7 @@
 //! the ini's [Movies] FirstRun is set (0x006DC130), which the start menu's mode clears (`GameModePregame::Enter` 0x0064CB50 (at 0x0064CCE2)).
 
 use crate::audio::audio_device::AddDeviceAudio;
-use crate::scripting::ScriptWorld;
+use crate::scripting::rules;
 use crate::world::level::Install;
 use bevy::audio::{ChannelCount, Decodable, SampleRate, Source};
 use bevy::image::ImageSampler;
@@ -393,7 +393,7 @@ pub fn start_up(world: &mut World) {
 fn start_with(world: &mut World, names: Vec<String>) {
     if names.is_empty() {
         info!("start-up movies: none");
-        world.resource_mut::<ScriptWorld>().0.return_to_start_menu(false);
+        rules::rules_mut(world).return_to_start_menu(false);
         return;
     }
     let mut movies = world.resource_mut::<Movies>();
@@ -403,18 +403,18 @@ fn start_with(world: &mut World, names: Vec<String>) {
             origin: Origin::Startup,
         });
     }
-    let mut script = world.resource_mut::<ScriptWorld>();
+    let script = rules::rules_mut(world);
     // The list's end goes to the start menu, once (`GameModeMovie` +0x98, set by `PlayStartupMovies` 0x006DC730).
-    script.0.interface.movie.return_to_start_menu = true;
+    script.interface.movie.return_to_start_menu = true;
     // Filed as ForScript_PlayMovie files it for PlayStartupMovies (the CALL at 0x006DC835 to 0x006DC680).
-    script.0.play_movie(); // CALL 0x006DC6D0, then +0x84 set (0x006DC713)
+    script.play_movie(); // CALL 0x006DC6D0, then +0x84 set (0x006DC713)
 }
 
 /// The script's queue (`GameModeMovie::QueueMovie` 0x006DC660 queues at once, whatever the mode; the mode's Update plays it).
 /// Drained every frame, nearly always empty: the take is the host's own bookkeeping, not a change of the world's
 /// (`redraw_changed` and `redraw_worn` wait on one).
-fn take(mut movies: ResMut<Movies>, mut world: ResMut<ScriptWorld>) {
-    for name in std::mem::take(&mut world.bypass_change_detection().0.interface.movies) {
+fn take(mut movies: ResMut<Movies>, mut state: rules::StateMut) {
+    for name in std::mem::take(&mut state.bypass_change_detection().interface.movies) {
         movies.push(Request {
             name,
             origin: Origin::Script,
@@ -467,14 +467,47 @@ fn stop(commands: &mut Commands, done: Active) -> String {
     done.request.name
 }
 
-fn play(
-    mut commands: Commands,
-    install: Res<Install>,
-    mut movies: ResMut<Movies>,
-    mut images: ResMut<Assets<Image>>,
-    cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
-    mut world: ResMut<ScriptWorld>,
-) {
+/// What [`play`] reads and changes of the app.
+#[derive(bevy::ecs::system::SystemParam)]
+struct PlayFrame<'w, 's> {
+    commands: Commands<'w, 's>,
+    install: Res<'w, Install>,
+    movies: ResMut<'w, Movies>,
+    images: ResMut<'w, Assets<Image>>,
+    cutscenes: Res<'w, crate::conversation::cutscene::Cutscenes>,
+}
+
+/// The movie mode's update (`GameModeMovie::Update` 0x006DC200): the movie playing ended where it is over, the next one
+/// begun, and the mode finished with the queue empty. Exclusive: the finish is the rules' world's (`Finish` 0x006DC040 asks
+/// the start menu, which reads the module); the mode is read first, the movies played, then the finish made.
+fn play(world: &mut World, frame: &mut bevy::ecs::system::SystemState<PlayFrame>) {
+    if !rules::has_rules(world) {
+        return;
+    }
+    // A script's movie plays only in its mode (`GameModeMovie::Update` 0x006DC200 pops the queue): one asked under a cut or a
+    // conversation waits for the mode, which waits on the controller's stack.
+    let movie_mode = rules::rules(world).game_mode_controller.mode() == GameMode::Movie;
+    let Ok(params) = frame.get_mut(world) else {
+        return;
+    };
+    let finished = play_movies(params, movie_mode);
+    frame.apply(world);
+    if finished {
+        // The OnMovie ducking stopped, +0x84 cleared, and the start-up list's start menu asked for once; the request is taken
+        // by the controller's update (CALL 0x00641F9A, `World::tick`).
+        rules::rules_mut(world).finish_movie(); // CALL 0x006DC040 at 0x006DC2F0
+    }
+}
+
+/// [`play`]'s movies: the one playing ended, the next begun; whether the mode is over (`Finish` 0x006DC040 asked).
+fn play_movies(frame: PlayFrame, movie_mode: bool) -> bool {
+    let PlayFrame {
+        mut commands,
+        install,
+        mut movies,
+        mut images,
+        cutscenes,
+    } = frame;
     // The one playing ends: asked, its movie over, or its cut gone past its stop.
     let skip = std::mem::take(&mut movies.skip);
     if let Some(active) = movies.active.as_mut() {
@@ -498,9 +531,6 @@ fn play(
             movies.last = Some(stop(&mut commands, done));
         }
     }
-    // A script's movie plays only in its mode (`GameModeMovie::Update` 0x006DC200 pops the queue): one asked under a cut or a
-    // conversation waits for the mode, which waits on the controller's stack.
-    let movie_mode = world.0.game_mode_controller.mode() == GameMode::Movie;
     while movies.active.is_none() {
         if movies
             .queue
@@ -622,11 +652,7 @@ fn play(
         .map(|a| &a.request)
         .chain(&movies.queue)
         .any(|r| matches!(r.origin, Origin::Script | Origin::Startup));
-    if movie_mode && !script_left {
-        // The OnMovie ducking stopped, +0x84 cleared, and the start-up list's start menu asked for once; the request is taken
-        // by the controller's update (CALL 0x00641F9A, `World::tick`).
-        world.0.finish_movie(); // CALL 0x006DC040 at 0x006DC2F0
-    }
+    movie_mode && !script_left
 }
 
 /// The picture of the movie's clock, and the sound started with it; the picture fitted to the window.
@@ -898,7 +924,8 @@ mod start_tests {
 
     fn app() -> App {
         let mut app = App::new();
-        app.init_resource::<Movies>().init_resource::<ScriptWorld>();
+        app.init_resource::<Movies>();
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
         app
     }
 
@@ -909,11 +936,11 @@ mod start_tests {
     #[test]
     fn no_list_goes_to_the_start_menu_unpaused() {
         let mut app = app();
-        app.world_mut().resource_mut::<ScriptWorld>().0.set_paused(true);
-        let before = app.world().resource::<ScriptWorld>().0.game_mode_controller.mode();
+        rules::rules_mut(app.world_mut()).set_paused(true);
+        let before = rules::rules(app.world()).game_mode_controller.mode();
         start_with(app.world_mut(), Vec::new());
         {
-            let world = &app.world().resource::<ScriptWorld>().0;
+            let world = rules::rules(app.world());
             assert!(!world.paused(), "unpaused before the request");
             assert_eq!(world.interface.pregame_scene, -1);
             assert_eq!(
@@ -927,17 +954,10 @@ mod start_tests {
             assert!(!world.interface.movie.active);
         }
         assert!(app.world().resource::<Movies>().queue.is_empty());
-        assert!(
-            !app.world()
-                .resource::<ScriptWorld>()
-                .0
-                .interface
-                .movie
-                .return_to_start_menu
-        );
+        assert!(!rules::rules(app.world()).interface.movie.return_to_start_menu);
         // The controller's update takes it (0x00641F9A).
-        app.world_mut().resource_mut::<ScriptWorld>().0.tick(0.0);
-        let world = &app.world().resource::<ScriptWorld>().0;
+        rules::rules_mut(app.world_mut()).tick(0.0);
+        let world = rules::rules(app.world());
         assert_eq!(world.game_mode_controller.mode(), GameMode::Pregame);
         assert!(!world.paused());
     }
@@ -952,7 +972,7 @@ mod start_tests {
         let mut app = app();
         start_with(app.world_mut(), vec!["a.bik".into(), "b.bik".into()]);
         {
-            let world = &app.world().resource::<ScriptWorld>().0;
+            let world = rules::rules(app.world());
             assert!(
                 world
                     .game_mode_controller
@@ -965,22 +985,12 @@ mod start_tests {
             assert!(world.interface.movie.active, "+0x84 set (0x006DC713)");
         }
         // Filed (0x006DC6D0); the controller's update takes it (0x00641F9A).
-        app.world_mut().resource_mut::<ScriptWorld>().0.tick(0.0);
-        assert_eq!(
-            app.world().resource::<ScriptWorld>().0.game_mode_controller.mode(),
-            GameMode::Movie
-        );
+        rules::rules_mut(app.world_mut()).tick(0.0);
+        assert_eq!(rules::rules(app.world()).game_mode_controller.mode(), GameMode::Movie);
         let movies = app.world().resource::<Movies>();
         let names: Vec<&str> = movies.queue.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, ["a.bik", "b.bik"]);
         assert!(movies.queue.iter().all(|r| r.origin == Origin::Startup));
-        assert!(
-            app.world()
-                .resource::<ScriptWorld>()
-                .0
-                .interface
-                .movie
-                .return_to_start_menu
-        );
+        assert!(rules::rules(app.world()).interface.movie.return_to_start_menu);
     }
 }
