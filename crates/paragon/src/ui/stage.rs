@@ -59,7 +59,7 @@ fn waypoint(at: Vec3, turn: Quat) -> (paragon_core::math::Vec3, paragon_core::ma
 #[derive(Resource)]
 pub struct Stage {
     doll: paragon_core::gui::paperdoll::Paperdoll,
-    /// The creation screen was up last frame.
+    /// The creation screen is up: this frame's once [`open_creation`] has run, last frame's before.
     was_open: bool,
     /// The twitch under way: the seconds left of it, when the pause is put back.
     twitching: Option<f32>,
@@ -125,6 +125,7 @@ impl Plugin for StagePlugin {
                 (
                     switch_stage,
                     end_intro,
+                    open_creation,
                     keep_figure,
                     hide_wielded,
                     turn_figure,
@@ -199,8 +200,9 @@ pub(crate) fn dress_as_default_player(world: &mut paragon_core::world::World, in
     }
 }
 
-/// The figure as the hero's looks stand: made when they first are, made again when they change.
-fn keep_figure(
+/// Creation's opening, the rules' part: the paperdoll made anew and placed, the hero dressed as default_player, and
+/// CHARGEN_START raised. Run on the frame the screen opens, before [`keep_figure`] draws the figure from the hero.
+fn open_creation(
     tree: Res<SharedTree>,
     mut world: ResMut<ScriptWorld>,
     install: Res<crate::world::level::Install>,
@@ -208,8 +210,6 @@ fn keep_figure(
     talks: Res<crate::conversation::dialogue::talks::Talks>,
     shown: Res<AreaToShow>,
     mut stage: ResMut<Stage>,
-    figures: Query<(Entity, &Paperdoll)>,
-    mut commands: Commands,
 ) {
     let open = open(&tree);
     if open && !stage.was_open {
@@ -243,7 +243,18 @@ fn keep_figure(
         }
     }
     stage.was_open = open;
-    if !open {
+}
+
+/// The figure as the hero's looks stand while creation is up ([`open_creation`] has said so this frame): made when they first
+/// are, made again when they change; gone when the screen is.
+fn keep_figure(
+    world: Res<ScriptWorld>,
+    install: Res<crate::world::level::Install>,
+    stage: Res<Stage>,
+    figures: Query<(Entity, &Paperdoll)>,
+    mut commands: Commands,
+) {
+    if !stage.was_open {
         for (old, _) in &figures {
             commands.entity(old).despawn();
         }
