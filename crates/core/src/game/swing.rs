@@ -492,7 +492,7 @@ pub fn plan_shot(
 #[cfg(test)]
 mod tests {
     /// While the swings' table is loaded, the table shall size each key field by every row numbered from 0 up to its row
-    /// count that reads that field's column, the row 0 and a row whose other column does not read included, so a result
+    /// count that has that field's column, the row 0 and a row with no value in its other column included, so a result
     /// that fits the field so sized is looked up as itself and one too wide for it runs into the hands' bits.
     /// [`GetColumnBitWidth` 0x00A3A260, called through `ComputeColumnWidths` 0x00A3AE10 by `Load` 0x00A3B240 before its row
     /// loop from 1; `PackKey` 0x00A3A340]

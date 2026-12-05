@@ -58,7 +58,7 @@ pub const FOG_COLOUR_VALUE: &str = "AtmoFogColor";
 /// asks for those two from the layout alone.
 ///
 /// Left: a float of a colour the layout lacks, where a script set another of its floats but not this one, is 0 here; the
-/// exe has the block's default there (`AtmosphereSky::SetDefaults`, not read).
+/// exe has the block's default there (`AtmosphereSky::SetDefaults` 0x0055C910, whose values are not ported).
 pub fn live_value(name: &str, area: Option<&[f32]>, sets: &[(i32, [f32; 3])]) -> Option<Vec<f32>> {
     let mut value = area.map(<[f32]>::to_vec);
     let mut write = |at: usize, given: f32| {

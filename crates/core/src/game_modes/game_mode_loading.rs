@@ -460,6 +460,20 @@ pub fn reset_world_for_load(game: &mut crate::game::Game<'_>) {
 }
 
 #[cfg(test)]
+impl World {
+    /// The area and waypoint of the transition waiting on the queue, as plain strings.
+    pub(crate) fn transition_asked(&self) -> Option<(String, String)> {
+        self.area_transition_asked()
+            .map(|a| (a.area.clone(), a.waypoint.clone()))
+    }
+
+    /// The object that asked for the transition waiting on the queue, none where none waits.
+    pub(crate) fn transition_caller(&self) -> u32 {
+        self.area_transition_asked().map_or(OBJECT_INVALID, |a| a.caller)
+    }
+}
+
+#[cfg(test)]
 mod reset_world_for_load_tests {
     use crate::conversation::ambient::BarkClear;
     use crate::math::Vec3;
@@ -487,19 +501,5 @@ mod reset_world_for_load_tests {
             every_bark.takes(12345, &[]),
             "a bark between two others than the party is ended too"
         );
-    }
-}
-
-#[cfg(test)]
-impl World {
-    /// The area and waypoint of the transition waiting on the queue, as plain strings.
-    pub(crate) fn transition_asked(&self) -> Option<(String, String)> {
-        self.area_transition_asked()
-            .map(|a| (a.area.clone(), a.waypoint.clone()))
-    }
-
-    /// The object that asked for the transition waiting on the queue, none where none waits.
-    pub(crate) fn transition_caller(&self) -> u32 {
-        self.area_transition_asked().map_or(OBJECT_INVALID, |a| a.caller)
     }
 }

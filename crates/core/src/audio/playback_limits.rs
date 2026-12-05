@@ -6,7 +6,7 @@ use crate::math::Vec3;
 
 /// The fade-in the engine gives an event under the max-playbacks fix when it is 3-D and not head-relative and its own is
 /// shorter (the literal 0x64 at 0x005BAB4B in `Resolve` 0x005BA530): ms. It is the fade-in, not the fade-out the table's
-/// label for this fix speaks of (`sound_settings` row 8, which the exe does not read): the field compared and written is
+/// label for this fix speaks of (`sound_settings` row 8, which the exe never reads): the field compared and written is
 /// the properties' +0x44 (`[ESP+0x6C]` of the block at `ESP+0x28`), which `CContent_FMOD::SetEventProperties` (0x005BEC30)
 /// gives FMOD as property 0x24, the fade-in; the fade-out is +0x48, property 0x25.
 pub const LIMITED_MIN_FADE_IN_MS: i32 = 100;

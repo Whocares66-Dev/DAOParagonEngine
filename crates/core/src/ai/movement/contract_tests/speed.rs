@@ -117,7 +117,7 @@ fn the_step_is_the_speed_times_the_whole_milliseconds() {
         Case { name: "no milliseconds", speed: 3.5, ms: 0, step: 0.0 },
         Case { name: "negative milliseconds step back", speed: 2.0, ms: -50, step: -0.1 },
         Case { name: "a negative speed steps back", speed: -2.0, ms: 50, step: -0.1 },
-        Case { name: "no clamp", speed: 1000.0, ms: 1000, step: 1000.000_06 },
+        Case { name: "no clamp", speed: 1000.0, ms: 1000, step: 1_000.000_06 },
         Case { name: "no speed", speed: 0.0, ms: 1000, step: 0.0 },
     ];
     for case in cases {

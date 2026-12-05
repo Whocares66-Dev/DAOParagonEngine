@@ -584,23 +584,31 @@ mod tests {
     }
 
     /// While the wind blows, the cloth shall be pushed by the wind's vector as a whole, whichever way it faces: a wind
-    /// across a banner swings it out, and a wind along its own plane, edge-on, carries it that way as far.
+    /// across a banner held by its top swings it out, and a cloth held nowhere is carried as far by a wind along its
+    /// own plane, edge-on, as by one across it.
     /// [ObjectNodeCloth::Update 0x00563950: the external acceleration set at 0x00563CBA-0x00563CF2]
     #[test]
     fn a_wind_pushes_the_whole_cloth_whichever_way_it_faces() {
         let (places, indices) = banner();
-        let blown = |wind: Vec3| {
-            let mut sheet = Sheet::new(&places, &indices, &top_row(&places));
+        let blown = |held: &[usize], wind: Vec3| {
+            let mut sheet = Sheet::new(&places, &indices, held);
             for _ in 0..30 {
                 sheet.step(STEP, &solver(), wind);
             }
             sheet.places[15] - places[15]
         };
         // The banner lies in the plane of y and z, so x is across it and y along it.
-        let across = blown(Vec3::new(8.0, 0.0, 0.0));
-        let along = blown(Vec3::new(0.0, 8.0, 0.0));
-        assert!(across.x > 0.05, "{across}");
-        assert!(along.y > 0.05, "{along}");
+        let (across, along) = (Vec3::new(8.0, 0.0, 0.0), Vec3::new(0.0, 8.0, 0.0));
+        let swung = blown(&top_row(&places), across);
+        assert!(swung.x > 0.05, "{swung}");
+        // Held nowhere, every vertex takes the wind's acceleration whole: half a second of 8 m/s2 is about a metre
+        // either way (the held banner's own cloth holds it back along its plane, which is no rule of the wind's).
+        let (carried_across, carried_along) = (blown(&[], across), blown(&[], along));
+        assert!(carried_across.x > 0.9, "{carried_across}");
+        assert!(
+            (carried_along.y - carried_across.x).abs() < 1e-3,
+            "{carried_along} against {carried_across}"
+        );
     }
 
     /// While the wind blows, the file's own external acceleration shall not act: the wind's vector is the cloth's
@@ -1043,15 +1051,16 @@ mod tests {
 
     /// Gives the eye, at the origin looking along -z, a frustum of a quarter turn each way from a tenth of a metre on.
     fn give_eye_a_frustum(app: &mut App) {
-        #[allow(deprecated)] // Bevy's own camera projection: reversed, infinite.
-        let clip_from_world = Mat4::perspective_infinite_reverse_rh(std::f32::consts::FRAC_PI_2, 1.0, 0.1);
-        // The far plane 1000 m out along the view, as Bevy gives a camera's: an infinite projection has none.
-        let frustum = Frustum(bevy::shape::ViewFrustum::from_clip_from_world_custom_far(
-            &clip_from_world,
-            &Vec3::ZERO,
-            &Vec3::Z,
-            1000.0,
-        ));
+        // Bevy's own perspective projection, and the frustum it gives a camera standing unturned at the origin: the far
+        // plane 1000 m out along the view.
+        let projection = PerspectiveProjection {
+            fov: std::f32::consts::FRAC_PI_2,
+            aspect_ratio: 1.0,
+            near: 0.1,
+            far: 1000.0,
+            ..Default::default()
+        };
+        let frustum = bevy::camera::CameraProjection::compute_frustum(&projection, &GlobalTransform::IDENTITY);
         let mut cameras = app.world_mut().query_filtered::<Entity, With<Camera3d>>();
         let eyes: Vec<Entity> = cameras.iter(app.world()).collect();
         for eye in eyes {

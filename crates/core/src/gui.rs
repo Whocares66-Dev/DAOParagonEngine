@@ -358,7 +358,7 @@ pub struct Interface {
     /// (+0xB8), ShowSpecialMoveFloaties (+0xF8) and the plot assist level (+0xA8, GAME_PLOT_ASSIST_*).
     pub auto_pause_combat: bool,
     /// The option `GameModeExplore::BeginTargeting` (0x0070BA30, 0x0070BA69) reads: the debug options' `EnableController`
-    /// (`ClientOptions` +0x614, the bool attribute at +0x98 of its `DebugOptions`, DragonAge.ini's [DebugOptions]
+    /// (`ClientOptions` +0x614, the bool attribute at +0x98 of its `DebugOptions`, DragonAge.ini's `[DebugOptions]`
     /// EnableController, false where the file has none: the options' constructor registers it so). Set, an ability's
     /// order shows "Target Required" and begins no aim. The host keeps it off, the default.
     pub target_required: bool,

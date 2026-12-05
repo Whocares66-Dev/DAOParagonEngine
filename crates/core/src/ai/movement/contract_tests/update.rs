@@ -477,9 +477,11 @@ fn the_forward_and_backward_walk_weights_cross_over_a_quarter_second() {
 fn a_facing_asked_once_is_turned_to_over_the_following_updates() {
     /// More updates than a quarter turn takes at [`FRAME_MS`].
     const UPDATES: usize = 60;
-    let mut c = MovementController::<()>::default();
-    c.orientation = Vec3::Y;
-    c.facing_asked = Some(Vec3::X);
+    let mut c = MovementController::<()> {
+        orientation: Vec3::Y,
+        facing_asked: Some(Vec3::X),
+        ..Default::default()
+    };
     step_undrawn(&mut c, Vec3::ZERO, FRAME_MS);
     assert_eq!(c.facing_asked, None, "the ask is the controller's now");
     assert_eq!(state_of(&c), 4);

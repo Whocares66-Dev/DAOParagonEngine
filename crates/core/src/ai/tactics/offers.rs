@@ -217,7 +217,7 @@ impl<'a> Offers<'a> {
     /// command is offered (with no base condition), beside the follower it names. A plain one names none (the -1 the
     /// movie writes back, [`NamedFollower::NoFollower`]); the hero is not offered "Hero". The per-follower one
     /// (`GeneratePerFollower`, "Follower") comes once for each follower but the creature itself, naming it. A row either
-    /// of whose two cells does not read is passed over (`hasActive & hasPerMember`, the two reads at the loop's head).
+    /// of whose two cells gives no value is passed over (`hasActive & hasPerMember`, the two reads at the loop's head).
     pub fn targets(&self, creature: u32) -> Vec<(i32, NamedFollower)> {
         let mut offered = Vec::new();
         for target in self.rows(TARGET_TYPES) {

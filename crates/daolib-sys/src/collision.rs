@@ -903,9 +903,11 @@ mod tests {
             [0.0; 3],
             UNTURNED,
         );
-        // The capsule's axis is its own y; the ray crosses it off its centre, and ends where its y is 2.
-        let (start, end): (V, V) = ([-5.0, 1.0, 0.3], [5.0, 2.0, 0.3]);
-        let (centre, axis): (V, V) = ([0.0; 3], [0.0, 1.0, 0.0]);
+        // A .phy capsule stands on its shape's position: its own y is the model's -z and its centre is its radius and
+        // half its height above the position (core's `LocalPoseOf`). The ray crosses it off its centre, and ends two
+        // metres along the axis from the centre.
+        let (start, end): (V, V) = ([-5.0, 0.3, 1.5], [5.0, 0.3, 0.5]);
+        let (centre, axis): (V, V) = ([0.0, 0.0, radius + height / 2.0], [0.0, 0.0, -1.0]);
         let d = minus(end, start);
         let nearest = |to: V| plus(start, times(d, dot(minus(to, start), d) / dot(d, d)));
         let along = dot(minus(nearest(centre), centre), axis) / dot(minus(end, centre), axis);

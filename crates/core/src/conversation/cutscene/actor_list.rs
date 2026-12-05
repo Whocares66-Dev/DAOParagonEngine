@@ -183,8 +183,8 @@ pub fn bind_order(tags: &[String], has_crust: &[bool]) -> Vec<usize> {
 /// The sort takes actors that wait for nothing by ascending address, not by their place in the list, so the moves that
 /// made the bind order ([`bind_order`]) decide nothing here: a henchman's or a crust's actor steps where its address
 /// puts it. The addresses are taken to ascend in the order the actors were made, which is the file's (`Load` 0x007E1910
-/// makes each with `new` in `AddActor` 0x007E0D20, one after another): that is assumed, the exe's allocator not being
-/// read, and an actor's index (its place among the file's kept actors) stands for its address.
+/// makes each with `new` in `AddActor` 0x007E0D20, one after another): that order is inferred (the allocator's own code
+/// would settle it), and an actor's index (its place among the file's kept actors) stands for its address.
 pub fn step_order(bind: &[usize], deps: &[Vec<usize>], master: &[bool]) -> Vec<usize> {
     let mut made: Vec<usize> = bind.to_vec();
     made.sort_unstable();

@@ -121,8 +121,8 @@ impl ParameterState {
 
     /// A second and a part of one passes on the playing event: a parameter with a velocity covers that share of its
     /// range each second and at the range's end starts again from its least where it loops, else stays at the end; one
-    /// without goes toward the value last set at its seek speed and does not pass it. FMOD's, not read: the host's rule
-    /// for the file's fields (the module's head).
+    /// without goes toward the value last set at its seek speed and does not pass it. FMOD's own rule, whose code is
+    /// closed: the host's rule for the file's fields (the module's head).
     pub fn advance(&mut self, design: &ParameterDesign, seconds: f32) {
         let range = design.range();
         if design.moves_by_itself() {

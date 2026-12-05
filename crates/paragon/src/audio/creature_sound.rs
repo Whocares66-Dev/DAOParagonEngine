@@ -1258,7 +1258,8 @@ mod tests {
     }
 
     /// The tables a footstep, a hit and an interface click read, over this machine's install: a human
-    /// on stone, a sword on chain mail, the menu's click.
+    /// on stone, a sword on chain mail, the menu's click. Each is named as the engine's own reads name it, without the
+    /// extension: the by-name lookup keys a table file by its stem (`GdaStore::FindTableByName` 0x004E0590).
     #[test]
     fn the_sound_tables_give_the_events_the_engine_builds() {
         let Some(install) = crate::test_support::install() else {
@@ -1268,26 +1269,26 @@ mod tests {
         let text = |t: &str, row, column: &str| sound_tables::cell_text(&data, t, row, column);
         // Surface 5 is Stone (AUDIO.md 8.3).
         assert_eq!(
-            text("sound_movement_footsteps.gda", 5, "Humanoid_Large").as_deref(),
+            text("sound_movement_footsteps", 5, "Humanoid_Large").as_deref(),
             Some("glo_fly_fs/humanoid/large/stone")
         );
         assert_eq!(
-            text("sound_movement_scuffing.gda", 5, "ScuffingSound").as_deref(),
+            text("sound_movement_scuffing", 5, "ScuffingSound").as_deref(),
             Some("glo_fly_fs/scuff/stone")
         );
         // Sword (1) against chain (armour material 12 is Armor-Chain).
         let label = sound_tables::material_label(&data, 12).expect("a label");
         assert!(label.eq_ignore_ascii_case("Armor-Chain"));
         assert_eq!(
-            text("sound_weapon_hits.gda", 1, &label).as_deref(),
+            text("sound_weapon_hits", 1, &label).as_deref(),
             Some("glo_fly_wep/weapon_impacts/sword/impact_armor/chain_arm")
         );
         assert_eq!(
-            text("sound_weapon_actions.gda", 1, "Swish").as_deref(),
+            text("sound_weapon_actions", 1, "Swish").as_deref(),
             Some("glo_fly_wep/weapon_impacts/sword/movement/swish")
         );
         // The click of the button row.
-        assert!(text("sound_gui.gda", 1, "Click").is_some_and(|p| p.starts_with("glo_gui/gui/")));
+        assert!(text("sound_gui", 1, "Click").is_some_and(|p| p.starts_with("glo_gui/gui/")));
         // An arrow (prj_base SoundMatType 21) on a wall: surface 5 is Stone, 12 "Hollow_wood" (the column "Hollow_Wood"),
         // a row past the table none; no SoundMatType none.
         assert_eq!(

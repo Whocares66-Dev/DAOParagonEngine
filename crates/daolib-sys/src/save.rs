@@ -1065,7 +1065,7 @@ pub struct SavedCreature {
     pub time_since_death: i32,
     /// Whether the save's struct lacked SavegameCreatureNoPermDeath (0x4060): the creature then keeps its template's
     /// (`CCCreature::LoadFromStruct` 0x006BE980 stores the field only where the struct has it, CCCreature.cpp:13541).
-    /// False for a record that was not read from a file: the game's own writer always writes the field.
+    /// False for a record made here and not loaded from a file: the game's own writer always writes the field.
     #[serde(default)]
     pub no_perm_death_absent: bool,
     /// The same for SavegameCreatureTimeSinceDeath (0x4061), the corpse's clock.

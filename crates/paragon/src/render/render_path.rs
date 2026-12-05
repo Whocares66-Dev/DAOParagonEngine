@@ -91,7 +91,7 @@ impl AreaLook {
     }
 }
 
-/// The level's layout as its load read it (`spawn_level`), none before a level or where its file did not read: what a
+/// The level's layout as its load read it (`spawn_level`), none before a level or where its file did not load: what a
 /// script's atmosphere sets are written over ([`script_atmosphere`]).
 #[derive(Resource, Default)]
 pub struct AreaLayout(pub Option<daolib_sys::LevelLayout>);

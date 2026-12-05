@@ -280,7 +280,7 @@ const CLASS_PROPERTY: i32 = 27;
 /// The classes table (3, `cla_`), which `CanLevelUp` walks by row index (`FindTable(3)`).
 const TABLE_CLASSES: i32 = 3;
 
-/// One row of the classes table as `CCCreature::CanLevelUp` (0x006ACBC0) reads it, a cell that does not read none:
+/// One row of the classes table as `CCCreature::CanLevelUp` (0x006ACBC0) reads it, a cell that gives no value none:
 /// BaseClass (hash 0x37760E31), StartingAbility1 (0x4D8C23AB) and Achievement (0x1E6721D3).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SpecialisationRow {
@@ -464,7 +464,7 @@ mod level_up_tests {
 
     /// When the engine asks whether a creature may level up by a specialisation, a row of the classes table shall count
     /// only where its BaseClass is the creature's class and not 0, the creature lacks its StartingAbility1, and its
-    /// Achievement is unlocked; a cell that does not read counts the row out. [CCCreature::CanLevelUp 0x006ACBC0: `ok &&
+    /// Achievement is unlocked; a cell with no value counts the row out. [CCCreature::CanLevelUp 0x006ACBC0: `ok &&
     /// rowVal != 0 && rowVal == cls`, HasAbility 0x0071BEC0, HasAchievementByName 0x0047A610]
     #[test]
     fn a_specialisation_is_open_by_its_class_its_starting_ability_and_its_achievement() {

@@ -75,7 +75,7 @@ pub struct ModeUpdateSet;
 pub struct InterfaceUpdateSet;
 
 /// The animation clock's step this frame, seconds (`AnimationManager::Update` 0x0080E280): set by the time scale's system
-/// ([`step_time_scale`]), read by the clip systems through `Time` between [`animation_time_in`] and [`animation_time_out`].
+/// ([`step_time_scale_between`]), read by the clip systems through `Time` between [`animation_time_in`] and [`animation_time_out`].
 #[derive(Resource, Default, Debug, Clone, Copy)]
 pub struct AnimationStep(pub f32);
 
@@ -285,24 +285,15 @@ pub fn set_world_speed(time: &mut Time<Virtual>, speed: f32) {
 }
 
 /// The game's time scale for the frame (`CClientExoApp::FrameUpdate` 0x005D7560, after the mode's update): the fade advances by
-/// the frame's real seconds, none while the world timer's step is 0 (`stopped`: the world clocks stopped, the timer frozen with a
+/// the frame clock's seconds, none while the world timer's step is 0 (`stopped`: the world clocks stopped, the timer frozen with a
 /// delta of 0, by the game's pause or a cutscene's hold); a value of 0 or more is the world timer's speed (+0x54, which its
 /// next `Advance` takes: Bevy's relative speed, applied at the next `First`), and the animation manager's scale, which
 /// `FrameStep` steps the clips with in this same frame: the returned [`AnimationStep`]. The clips stop by the animation
 /// manager's own byte, which the world clocks' changes set (`World::set_world_clocks_stopped`, 0x005D5540, reached from the
 /// game's pause and a cutscene's hold) and character creation clears with the clock stopped.
-pub fn step_time_scale(
-    scale: &mut paragon_core::app::time_scale::TimeScale,
-    animations: &paragon_core::app::time_scale::AnimationPause,
-    stopped: bool,
-    time: &mut Time<Virtual>,
-    real: f32,
-) -> f32 {
-    step_time_scale_between(scale, animations, stopped, time, real, real)
-}
-
-/// [`step_time_scale`] with the frame clock's two steps apart: the fade advances by `before`, the step `FrameUpdate` read
-/// before `FrameStep` updated the clock (0x005D759B), and the clips are stepped by `after`, the step that update made
+///
+/// The frame clock's two steps are apart: the fade advances by `before`, the step `FrameUpdate` read before `FrameStep`
+/// updated the clock (0x005D759B), and the clips are stepped by `real`, the step that update made
 /// (`AnimationManager::Update` 0x0080E280, called by `FrameStep` 0x004025C0 once the clock is updated).
 pub fn step_time_scale_between(
     scale: &mut paragon_core::app::time_scale::TimeScale,
@@ -346,6 +337,17 @@ mod tests {
 
     #[derive(Resource, Default)]
     struct Log(Vec<&'static str>);
+
+    /// [`step_time_scale_between`] on a frame clock whose step before and after its update is the one `real`.
+    fn step_time_scale(
+        scale: &mut TimeScale,
+        animations: &AnimationPause,
+        stopped: bool,
+        time: &mut Time<Virtual>,
+        real: f32,
+    ) -> f32 {
+        step_time_scale_between(scale, animations, stopped, time, real, real)
+    }
 
     fn log(what: &'static str) -> impl Fn(ResMut<Log>) {
         move |mut l| l.0.push(what)

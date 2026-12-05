@@ -36,8 +36,10 @@ const PERSUADE_STRING: i32 = 340420;
 const CONTINUE_STRING: i32 = 181162;
 
 /// The reply icons' table names its row 3 Persuade and gives it the string 340420. `GetM2DAString` and `GetM2DAInt` read a
-/// cell by the table's m2da_base number; with the number -1 they read the table file named instead, with or without its
-/// extension and in any case. A row or a column the table lacks is none.
+/// cell by the table's m2da_base number; with the number -1 they read the table named instead, a worksheet or a table
+/// file by its name without the extension, in any case: a name given with the extension is no table's
+/// (`GdaStore::FindTableByName` 0x004E0590 keys a file by its name less its last four characters,
+/// `LoadEnvironmentTables` 0x004E0EA0). A row or a column the table lacks is none.
 #[test]
 fn a_reply_icons_cell_is_read_by_the_tables_number_and_by_its_files_name() {
     let Some(index) = install() else { return };
@@ -54,10 +56,7 @@ fn a_reply_icons_cell_is_read_by_the_tables_number_and_by_its_files_name() {
         data.m2da_int(-1, "StrRef", PERSUADE_ICON, "Toolset_DlgIcons"),
         Some(PERSUADE_STRING)
     );
-    assert_eq!(
-        data.m2da_int(-1, "StrRef", PERSUADE_ICON, "toolset_dlgicons.gda"),
-        Some(PERSUADE_STRING)
-    );
+    assert_eq!(data.m2da_int(-1, "StrRef", PERSUADE_ICON, "toolset_dlgicons.gda"), None);
     assert_eq!(data.m2da_int(REPLY_ICONS, "StrRef", -1, ""), None);
     assert_eq!(data.m2da_int(REPLY_ICONS, "NoSuchColumn", PERSUADE_ICON, ""), None);
 }
