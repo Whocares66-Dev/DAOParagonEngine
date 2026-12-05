@@ -206,6 +206,9 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         no_perm_death: c.profile.no_permanent_death,
         // The corpse's clock (+0xC88, ms) and its body bag (+0x790), kept as the engine saves them (SAVES.md "Dead creatures").
         time_since_death: c.decay.dead_ms as i32,
+        // `CCCreature::SaveToStruct` writes both fields for every creature (0x006B2F23 and the clock's beside it).
+        no_perm_death_absent: false,
+        time_since_death_absent: false,
         body_bag_id: c.corpse.body_bag,
         stealth: c.concealment.stealth_mode,
         items_scaled: c.items_scaled,

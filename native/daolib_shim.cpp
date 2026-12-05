@@ -9298,6 +9298,8 @@ dl_sv_creature Creature(Arena &a, const sv::Creature &c)
     o.importance = c.importance.value_or(0);
     o.no_perm_death = c.noPermDeath.value_or(0);
     o.time_since_death = c.timeSinceDeath.value_or(0);
+    o.has_no_perm_death = c.noPermDeath.has_value() ? 1 : 0;
+    o.has_time_since_death = c.timeSinceDeath.has_value() ? 1 : 0;
     o.body_bag_id = c.bodybagId ? static_cast<int32_t>(*c.bodybagId) : -1;
     o.stealth = c.stealth.value_or(0);
     o.can_level_up = c.canLevelUp.value_or(0);

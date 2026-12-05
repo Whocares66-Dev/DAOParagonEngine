@@ -202,6 +202,8 @@ mod sys {
         pub importance: i32,
         pub no_perm_death: u8,
         pub time_since_death: i32,
+        pub has_no_perm_death: u8,
+        pub has_time_since_death: u8,
         pub body_bag_id: i32,
         pub stealth: i32,
         pub can_level_up: i32,
@@ -1061,6 +1063,14 @@ pub struct SavedCreature {
     pub importance: i32,
     pub no_perm_death: bool,
     pub time_since_death: i32,
+    /// Whether the save's struct lacked SavegameCreatureNoPermDeath (0x4060): the creature then keeps its template's
+    /// (`CCCreature::LoadFromStruct` 0x006BE980 stores the field only where the struct has it, CCCreature.cpp:13541).
+    /// False for a record that was not read from a file: the game's own writer always writes the field.
+    #[serde(default)]
+    pub no_perm_death_absent: bool,
+    /// The same for SavegameCreatureTimeSinceDeath (0x4061), the corpse's clock.
+    #[serde(default)]
+    pub time_since_death_absent: bool,
     /// SavegameCreatureBodybagId (16600, the creature's +0x790): the body bag its corpse's loot goes to.
     #[serde(default)]
     pub body_bag_id: Option<u32>,
@@ -1876,6 +1886,8 @@ fn creature(c: &sys::dl_sv_creature) -> SavedCreature {
         importance: c.importance,
         no_perm_death: c.no_perm_death != 0,
         time_since_death: c.time_since_death,
+        no_perm_death_absent: c.has_no_perm_death == 0,
+        time_since_death_absent: c.has_time_since_death == 0,
         body_bag_id: u32::try_from(c.body_bag_id).ok(),
         stealth: c.stealth,
         items_scaled: c.items_scaled != 0,

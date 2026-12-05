@@ -296,6 +296,8 @@ fn creature(a: &mut Arena, c: &SavedCreature) -> sys::dl_sv_creature {
     o.importance = c.importance;
     o.no_perm_death = u8::from(c.no_perm_death);
     o.time_since_death = c.time_since_death;
+    o.has_no_perm_death = u8::from(!c.no_perm_death_absent);
+    o.has_time_since_death = u8::from(!c.time_since_death_absent);
     o.body_bag_id = c.body_bag_id.map_or(-1, |b| b as i32);
     o.stealth = c.stealth;
     o.items_scaled = u8::from(c.items_scaled);

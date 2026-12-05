@@ -1734,6 +1734,10 @@ extern "C"
         int32_t group, team, race, rank, importance;
         uint8_t no_perm_death;
         int32_t time_since_death;
+        // 1 where the save's struct has the field (SavegameCreatureNoPermDeath 0x4060, SavegameCreatureTimeSinceDeath
+        // 0x4061), 0 where it lacks it: CCCreature::LoadFromStruct (0x006BE980) stores each only where the struct has it
+        // and it is set (the tests before 0x006BF699), else the creature keeps what its template gave.
+        uint8_t has_no_perm_death, has_time_since_death;
         int32_t body_bag_id; // the creature's body bag (SavegameCreatureBodybagId, +0x790), -1 for none
         int32_t stealth, can_level_up;
         uint8_t controllable, interactive, trackable, non_party;

@@ -178,6 +178,8 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         name_strref: _,      // not restored: the name is the template's unless the save has a text
         importance: _,       // the caller's spawn keeps it (the Placed's importance, `Profile::importance`)
         no_perm_death: _,    // with the states below (0x006BF699)
+        no_perm_death_absent: _,    // read with it
+        time_since_death_absent: _, // read with the corpse's clock below
         can_level_up: _,     // not restored: derived from the points (CanLevelUp 0x006ACBC0)
         controllable,        // through ForScript_SetControllable below (0x006BEEA1)
         non_party,           // through AddNonPartyFollower below
@@ -240,10 +242,17 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
             ("creature.concealment.trackable", c.trackable.into()),
             ("creature.concealment.stealth_mode", c.stealth),
             ("creature.gear.active_weapon_set", c.equipment_set),
-            // SavegameCreatureNoPermDeath (0x4060, +0xBD8, the store at 0x006BF699), which the decay reads.
-            ("creature.profile.no_permanent_death", c.no_perm_death.into()),
         ] {
             o.set_field(key, paragon_core::world::state::record::Value::Int(value));
+        }
+        // SavegameCreatureNoPermDeath (0x4060, +0xBD8, the store at 0x006BF699), which the decay reads: stored only where
+        // the save's struct has the field (`HasField` and not `IsFieldUnset`, CCCreature.cpp:13541), else the
+        // template's stands.
+        if !c.no_perm_death_absent {
+            o.set_field(
+                "creature.profile.no_permanent_death",
+                paragon_core::world::state::record::Value::Int(c.no_perm_death.into()),
+            );
         }
         // The follower's locked flag, sub-state and follow flag (SavegameFollowerLocked, -SubState, -Follow), put back after
         // `set_follower_state` has cleared them (its renewed entry): scripts read them (commands 146 and 400).
@@ -254,7 +263,10 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
             if let Some(bag) = c.body_bag_id {
                 cd.corpse.body_bag = Some(bag);
             }
-            cd.decay.dead_ms = f64::from(c.time_since_death.max(0));
+            // TimeSinceDeath (0x4061) under the same test as NoPermDeath's (CCCreature.cpp:13546).
+            if !c.time_since_death_absent {
+                cd.decay.dead_ms = f64::from(c.time_since_death.max(0));
+            }
             // ItemsScaled (+0xCC4), as the creature's load 0x006BEDE5 restores it (DAOLib dev/ITEMS.md).
             cd.items_scaled = c.items_scaled;
             // `CAppearance::SetGender` (0x0074A890 calls it at 0x0074A99A): 1 to 3 are kept, any other gender is 1.
@@ -1564,31 +1576,56 @@ mod tests {
         assert_eq!(paragon_core::game::party::selection::controlled(&world), member);
     }
 
-    /// 0x006BF699: SavegameCreatureNoPermDeath (+0xBD8) comes back as saved.
+    /// When a creature is loaded from a save, the engine shall store the save's NoPermDeath where the creature's struct
+    /// has the field, and leave the creature's own (its template's) where the struct lacks it; the corpse's clock
+    /// likewise. [CCCreature::LoadFromStruct 0x006BE980: the tests of 0x4060 and 0x4061 before the store at 0x006BF699]
     #[test]
-    fn load_from_struct_0x006be980_no_perm_death_comes_back() {
-        for (saved, state) in [(true, 1), (false, 0)] {
+    fn a_loaded_creature_keeps_its_templates_no_perm_death_where_the_save_has_none() {
+        let no_perm = |world: &paragon_core::world::World, id: u32| {
+            world.get(id).unwrap().creature_data().unwrap().profile.no_permanent_death
+        };
+        for saved in [true, false] {
             let (mut world, id, _) = creature_in_area();
-            let saved = SavedCreature {
+            let record = SavedCreature {
                 no_perm_death: saved,
                 ..Default::default()
             };
             apply_creature(
                 &mut paragon_core::scripting::delivery::functions(&mut world),
                 id,
-                &saved,
+                &record,
             );
-            assert_eq!(
-                world
-                    .get(id)
-                    .unwrap()
-                    .creature_data()
-                    .unwrap()
-                    .profile
-                    .no_permanent_death,
-                state != 0
-            );
+            assert_eq!(no_perm(&world, id), saved, "the save has the field: it is stored");
         }
+        let (mut world, id, _) = creature_in_area();
+        let with_template = SavedCreature {
+            no_perm_death: true,
+            time_since_death: 1500,
+            ..Default::default()
+        };
+        apply_creature(
+            &mut paragon_core::scripting::delivery::functions(&mut world),
+            id,
+            &with_template,
+        );
+        let absent = SavedCreature {
+            no_perm_death: false,
+            no_perm_death_absent: true,
+            time_since_death: 0,
+            time_since_death_absent: true,
+            ..Default::default()
+        };
+        apply_creature(
+            &mut paragon_core::scripting::delivery::functions(&mut world),
+            id,
+            &absent,
+        );
+        assert!(no_perm(&world, id), "the save lacks the field: the creature's own stands");
+        assert_eq!(
+            world.get(id).unwrap().creature_data().unwrap().decay.dead_ms,
+            1500.0,
+            "and its corpse's clock"
+        );
     }
 
     /// A creature saved shapechanged (the bear's row 9, its own 3 as SavegameAppearanceOriginalType) comes back as the
