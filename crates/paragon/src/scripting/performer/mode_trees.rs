@@ -143,7 +143,7 @@ pub(in crate::scripting) fn appear_clips(
     }
     let asked = std::mem::take(&mut world.0.appear_clips);
     for (object, mut performer, mut player, mut transitions, graph, rest, tree) in &mut creatures {
-        let Some(&(_, row)) = asked.iter().rev().find(|(o, _)| *o == object.0) else {
+        let Some(row) = asked.iter().rev().find(|c| c.creature == object.0).map(|c| c.row) else {
             continue;
         };
         if let Some((node, length)) = load_row(

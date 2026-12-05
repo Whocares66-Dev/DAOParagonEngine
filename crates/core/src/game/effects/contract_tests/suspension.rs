@@ -532,6 +532,11 @@ fn effects_applied_again_show_their_stopped_visuals() {
     }
 }
 
+/// An object's change of activity as the host's pictures are handed it.
+fn activity_change(object: u32, active: bool) -> crate::world::state::effect_pictures::ActivityChange {
+    crate::world::state::effect_pictures::ActivityChange { object, active }
+}
+
 /// When an object's activity changes, the world shall immediately hand the host the change, and hand nothing when it is
 /// set to what it is. [SetActive 0x00698CD0: 0x00698DE9; RemoveVisualEffects 0x006978C0: 0x006978D3]
 #[test]
@@ -543,7 +548,7 @@ fn an_objects_change_of_activity_is_handed_to_the_host() {
     w.set_active(c, true);
     assert!(w.pictures.activity.is_empty(), "set to what it is");
     w.set_active(c, false);
-    assert_eq!(w.pictures.activity, [(c, false)], "made inactive");
+    assert_eq!(w.pictures.activity, [activity_change(c, false)], "made inactive");
     assert!(
         w.vfx_removals.is_empty(),
         "its client effects end at once, not as a destroyed object's"
@@ -554,11 +559,19 @@ fn an_objects_change_of_activity_is_handed_to_the_host() {
         "handed the far band"
     );
     w.set_active(c, false);
-    assert_eq!(w.pictures.activity, [(c, false)], "a second deactivation");
+    assert_eq!(
+        w.pictures.activity,
+        [activity_change(c, false)],
+        "a second deactivation"
+    );
     w.set_active(c, true);
-    assert_eq!(w.pictures.activity, [(c, false), (c, true)], "made active");
+    assert_eq!(
+        w.pictures.activity,
+        [activity_change(c, false), activity_change(c, true)],
+        "made active"
+    );
     assert!(
-        !w.pictures.activity.iter().any(|&(o, _)| o == other),
+        !w.pictures.activity.iter().any(|a| a.object == other),
         "another object's left alone"
     );
 }

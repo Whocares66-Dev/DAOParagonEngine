@@ -141,13 +141,19 @@ pub(in crate::scripting) fn effect_animation_replays(
     if world.0.effect_animation_replays.is_empty() && world.0.clip_event_plays.is_empty() {
         return;
     }
-    for (object, row) in std::mem::take(&mut world.0.effect_animation_replays) {
-        rows.write(PlayRowNow { object, row });
+    for replay in std::mem::take(&mut world.0.effect_animation_replays) {
+        rows.write(PlayRowNow {
+            object: replay.object,
+            row: replay.row,
+        });
     }
     // The rows a clip's own events play (`World::clip_event_plays`: a deathblow's second clips, `OnDeathblowAttackEvent`
     // 0x006AABB0 and `OnAnimEventDeathblowDieMerge` 0x006BFC80, `Play(row, 1.0, -1.0, 0)`): the same play at once.
-    for (object, row) in std::mem::take(&mut world.0.clip_event_plays) {
-        rows.write(PlayRowNow { object, row });
+    for play in std::mem::take(&mut world.0.clip_event_plays) {
+        rows.write(PlayRowNow {
+            object: play.creature,
+            row: play.row,
+        });
     }
 }
 

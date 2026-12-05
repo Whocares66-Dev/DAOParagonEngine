@@ -148,6 +148,16 @@ pub(super) fn apply_listed_effect(
     if visual_refused { Walked::Drop } else { Walked::Keep }
 }
 
+/// The row `CCObject::ReplayEffectAnimation` (0x006964D0) plays on an object at once, its top effect's animation (or its
+/// transition to a looping one): what [`World::effect_animation_replays`] hands the host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EffectAnimationReplay {
+    /// The object whose effects were resumed.
+    pub object: u32,
+    /// The animation table's row.
+    pub row: i32,
+}
+
 /// An object's resume (`CCObject::ResumeEffects` 0x006978F0): its effects applied again with the events off
 /// ([`apply_all_effects`], `CALL EDX` at 0x006978FE), then its top effect's animation played again
 /// (`ReplayEffectAnimation(0)`, CALL at 0x00697904: the row handed to the host in [`World::effect_animation_replays`]), then
@@ -155,7 +165,9 @@ pub(super) fn apply_listed_effect(
 fn resume_effects(game: &mut Game<'_>, object: u32) {
     apply_all_effects(game, object, Notify::Quiet);
     if let Some(row) = super::animation::replay_effect_animation(game.world, game.tables, object, false) {
-        game.world.effect_animation_replays.push((object, row));
+        game.world
+            .effect_animation_replays
+            .push(EffectAnimationReplay { object, row });
     }
     super::animation::queue_top_execute_effect(game.world, object);
 }

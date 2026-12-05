@@ -1164,11 +1164,17 @@ pub(super) fn effects_asked(w: &mut World) -> Vec<(u32, crate::world::state::eff
 /// The changes of activity the host's pictures were told since the last look, taken: (object, active).
 pub(super) fn activity_told(w: &mut World) -> Vec<(u32, bool)> {
     std::mem::take(&mut w.pictures.activity)
+        .into_iter()
+        .map(|a| (a.object, a.active))
+        .collect()
 }
 
 /// The objects whose visual effects the host was asked to stop since the last look, taken: (object, gracefully).
 pub(super) fn visuals_stopped(w: &mut World) -> Vec<(u32, bool)> {
     std::mem::take(&mut w.vfx_removals)
+        .into_iter()
+        .map(|r| (r.object, r.gracefully))
+        .collect()
 }
 
 /// The objects the host was told are destroyed since the last look, taken, in the order destroyed.
@@ -1179,6 +1185,9 @@ pub(super) fn destroyed_told(w: &mut World) -> Vec<u32> {
 /// The clips the host was handed to play for an activation, since the last look, taken: (object, animation).
 pub(super) fn activation_clips(w: &mut World) -> Vec<(u32, i32)> {
     std::mem::take(&mut w.appear_clips)
+        .into_iter()
+        .map(|c| (c.creature, c.row))
+        .collect()
 }
 
 /// Whether `o` is active, its deactivation pending, and interactive (+0x420, +0x421, the interactive byte).

@@ -222,6 +222,16 @@ pub fn play(
     played
 }
 
+/// A creature made active with an appear animation (`SetObjectActive` with nAnimation, 0x006618B0): the row it plays at
+/// once (slot 0xB0), what [`World::appear_clips`] hands the host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AppearClip {
+    /// The creature made active.
+    pub creature: u32,
+    /// The animation table's row.
+    pub row: i32,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

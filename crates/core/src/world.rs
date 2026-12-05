@@ -223,12 +223,12 @@ pub struct World {
     /// The rows `CCObject::ReplayEffectAnimation` (0x006964D0) plays on an object at once, the top effect's animation (or its
     /// transition to a looping one): the host plays each (`vfunction45(row, 1.0, -1.0)`, then `SetNextAnimation`). Filled by
     /// [`crate::game::effects::suspend::apply_requested_effects`] for a [`HolderEffects::Resume`].
-    pub effect_animation_replays: Vec<(u32, i32)>,
+    pub effect_animation_replays: Vec<crate::game::effects::suspend::EffectAnimationReplay>,
     /// The rows a clip's own events play on a creature at once (`Play(row, 1.0, -1.0, 0)`): a deathblow's second clips,
     /// asked by [`crate::animation::clip_events`] at the marks 31 and 32, each after the creature's root motion is let go
     /// (the [`crate::animation::sync_align::SyncRequest::ResetRootMotion`] asked with it, which the host carries out before
     /// the play). The host takes them.
-    pub clip_event_plays: Vec<(u32, i32)>,
+    pub clip_event_plays: Vec<crate::animation::clip_events::ClipEventPlay>,
     /// The creatures whose DEATH was raised and whose decay behaviour is not 2: their physics controller is destroyed
     /// (`CCCreature::DestroyPhysicsController`, in sub-action 51 after the event, 0x007AAC10), which the host takes as the
     /// removal of their collision body.
@@ -367,7 +367,7 @@ pub struct World {
     /// the call's `stopGracefully`: true has each effect stopped, its cessation played (`~CCObject` 0x0069A140 at 0x0069A440);
     /// false has it destroyed at once, no cessation (`DestroyEffect` 0x0079DF10), which is a creature's (`~CCCreature`
     /// 0x006BAFE0 at 0x006BB37C, before its `~CCObject` finds none left). Taken by the host that draws them.
-    pub vfx_removals: Vec<(u32, bool)>,
+    pub vfx_removals: Vec<crate::world::state::effect_pictures::VfxRemoval>,
 
     /// The areas' creature pools (`CCArea` +0x1D0; pool.rs).
     pools: Vec<pool::AreaPool>,
@@ -476,8 +476,8 @@ pub struct World {
     #[cfg(test)]
     pub(crate) raised_now: Vec<(u32, Queued)>,
     /// Visual effects the engine places on an object itself, with no effect behind them (`VfxManager::Get` 0x0079E820 then
-    /// `VfxManager::Place` 0x0079EDC0 on the object): the object and the visual effects row, played once. The host takes them.
-    pub vfx_places: Vec<(u32, i32)>,
+    /// `VfxManager::Place` 0x0079EDC0 on the object), played once. The host takes them.
+    pub vfx_places: Vec<crate::game::effects::engine_adds::VfxPlace>,
     /// Sound sets `ForScript_SetSoundSet` (0x006BD0E0) has assigned and now loads (0x005BA220 at 0x006BD182): the creature and
     /// the set's name. The host's audio takes them, reads the project's `Disable2DAProbabilities` and raises the creature's
     /// flag (+0x969, 0x006BD1EB) at once, before any bark.
@@ -487,13 +487,12 @@ pub struct World {
     /// the number of `sound_set_loads` asked before it, which keeps the calls' order
     /// ([`crate::audio::sound_set::project_steps`]). The host's audio takes them with the loads.
     pub sound_set_unloads: Vec<(usize, String)>,
-    /// Temporary camera shake effects applied (the holder and the effect: duration in its +0x2C, four floats of its script
-    /// arguments, `ApplyCameraShake` 0x0079F300 through `CCObject::ApplyCameraShake` 0x00695FE0): the host starts the shake
-    /// ([`crate::camera::CameraShake::apply_camera_shake`]).
-    pub camera_shakes: Vec<(u32, crate::game::effects::EffectData)>,
-    /// Creatures activated with an appear animation (`SetObjectActive` with nAnimation): the creature and the animation row,
-    /// for the host to play at once (it also holds the creature with a Wait, queued by the command). The host takes them.
-    pub appear_clips: Vec<(u32, i32)>,
+    /// Temporary camera shake effects applied (`ApplyCameraShake` 0x0079F300 through `CCObject::ApplyCameraShake` 0x00695FE0):
+    /// the host starts the shake ([`crate::camera::CameraShake::apply_camera_shake`]).
+    pub camera_shakes: Vec<crate::game::effects::CameraShakeApplied>,
+    /// Creatures activated with an appear animation (`SetObjectActive` with nAnimation), each with the row for the host to
+    /// play at once (it also holds the creature with a Wait, queued by the command). The host takes them.
+    pub appear_clips: Vec<crate::animation::play::AppearClip>,
     /// What the host is told to do with the visuals of effects, in the order told
     /// ([`crate::game::effects::visuals::Orders`]). The host takes them.
     pub visuals: crate::game::effects::visuals::Orders,

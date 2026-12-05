@@ -6,6 +6,7 @@ use crate::rendering::model_lod_level::LOD_CLASS_CONSTRUCTED;
 use crate::rendering::model_lod_level::NO_MODEL_LEVEL;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
+use crate::world::state::effect_pictures::VfxRemoval;
 use crate::world::state::object::Object;
 use crate::world::state::object::ObjectType;
 use crate::world::state::script_variables::Locals;
@@ -345,7 +346,10 @@ impl World {
         // Its floaties go with it (`RemoveFloatiesOfOwner` 0x0063DD70, the floaty layer's `markers` for an object gone), and its
         // visual effects are stopped gracefully (`RemoveEffectsOfObject(id, true)` 0x0079EC20, ~CCObject's at 0x0069A440). A
         // creature's are destroyed at once before that (`~CCCreature` passes false, `PUSH EBX` at 0x006BB373, CALL 0x006BB37C).
-        self.vfx_removals.push((id, o.kind != ObjectType::Creature));
+        self.vfx_removals.push(VfxRemoval {
+            object: id,
+            gracefully: o.kind != ObjectType::Creature,
+        });
         // A creature that has a sound set (+0x980, its name's length, tested at 0x006BB3CD) lets its project go
         // (`SoundManager::UnloadProject` 0x005B8630, CALL 0x006BB3E4).
         if let Some(set) = o.creature_data().map(|c| &c.voice.sound_set)

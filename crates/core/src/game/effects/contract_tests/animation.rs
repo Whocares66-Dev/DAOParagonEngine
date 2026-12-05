@@ -18,6 +18,7 @@ use crate::game::effects::animation::{
     pose_end_row, remove_effect, shows_an_effect, start_execute_effect, update_execute_effect,
 };
 use crate::game::effects::life::{EVENT_APPLY, EVENT_REMOVE, Notify};
+use crate::game::effects::suspend::EffectAnimationReplay;
 use crate::game::effects::sync_pair::{Released, Taken, is_sync, partner, taken_over_by_its_command};
 use crate::game::effects::{DURATION_EQUIPPED, TYPE_VISUAL_EFFECT};
 use crate::game::performing::PAUSE_ROW;
@@ -1449,7 +1450,11 @@ fn resumed(animated_top: bool, invalid: bool, queued: bool) -> (World, u32) {
 #[test]
 fn a_resume_replays_the_top_animation_without_the_pause() {
     let (w, c) = resumed(true, false, false);
-    assert_eq!(w.effect_animation_replays, [(c, 148)], "a top with a looping animation");
+    assert_eq!(
+        w.effect_animation_replays,
+        [EffectAnimationReplay { object: c, row: 148 }],
+        "a top with a looping animation"
+    );
     let (w, _) = resumed(false, false, false);
     assert!(w.effect_animation_replays.is_empty(), "no top animation: not the pause");
     let mut w = World::default();

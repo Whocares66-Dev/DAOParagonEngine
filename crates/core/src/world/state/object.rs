@@ -8,6 +8,7 @@ use crate::rendering::model_lod_level::NO_MODEL_LEVEL;
 use crate::rendering::model_lod_level::forced_unavailable_levels;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
+use crate::world::state::effect_pictures::ActivityChange;
 use crate::world::state::record;
 use crate::world::state::script_variables::Locals;
 use std::collections::VecDeque;
@@ -907,7 +908,7 @@ pub fn set_object_active(world: &mut World, id: u32, active: bool) -> bool {
     let changed = o.active != active;
     o.active = active;
     if changed {
-        world.pictures.activity.push((id, active));
+        world.pictures.activity.push(ActivityChange { object: id, active });
     }
     changed
 }

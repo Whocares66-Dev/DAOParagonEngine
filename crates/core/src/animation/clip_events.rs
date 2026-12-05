@@ -210,6 +210,18 @@ pub struct ClipEvent {
     pub text: String,
 }
 
+/// A row a clip's own event plays on a creature at once (`Play(row, 1.0, -1.0, 0)`): what [`World::clip_event_plays`]
+/// hands the host.
+///
+/// [`World::clip_event_plays`]: crate::world::World::clip_event_plays
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ClipEventPlay {
+    /// The creature that plays it.
+    pub creature: u32,
+    /// The animation table's row.
+    pub row: i32,
+}
+
 /// The events raised and not yet handed out, in the order raised (`AnimationManager`'s list).
 #[derive(Debug, Default)]
 pub struct ClipEvents {
@@ -378,7 +390,7 @@ fn on_deathblow_clip_event(world: &mut crate::world::World, creature: u32, kind:
     world
         .sync_requests
         .push(sync_align::SyncRequest::ResetRootMotion(creature));
-    world.clip_event_plays.push((creature, row));
+    world.clip_event_plays.push(ClipEventPlay { creature, row });
     true
 }
 
@@ -399,6 +411,7 @@ fn object_reader(f: &mut Functions<'_>, body: &mut dyn ClipEventBody, event: &Cl
 #[cfg(test)]
 mod tests {
     use super::ClipEventKind;
+    use super::ClipEventPlay;
     use crate::game::commands::contract_tests::{FRAME_MS, Stage};
     use crate::math::Vec3;
     use crate::world::state::object::ObjectType;
@@ -464,7 +477,16 @@ mod tests {
         s.frame(FRAME_MS);
         let mut played = s.w.clip_event_plays.clone();
         played.sort_unstable();
-        let mut wanted = [(killer, 0x151), (victim, 0x16D)];
+        let mut wanted = [
+            ClipEventPlay {
+                creature: killer,
+                row: 0x151,
+            },
+            ClipEventPlay {
+                creature: victim,
+                row: 0x16D,
+            },
+        ];
         wanted.sort_unstable();
         assert_eq!(
             played, wanted,

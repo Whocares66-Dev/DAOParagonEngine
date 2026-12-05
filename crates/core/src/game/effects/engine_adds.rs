@@ -9,6 +9,16 @@ use crate::game::data_arrays::{DataArrays, Lists};
 use crate::world::World;
 use crate::world::game::Data;
 
+/// A visual effect the engine places on an object itself, with no effect behind it (`VfxManager::Get` 0x0079E820 then
+/// `VfxManager::Place` 0x0079EDC0 on the object), played once: what [`World::vfx_places`] hands the host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VfxPlace {
+    /// The object it is placed on.
+    pub object: u32,
+    /// The visual effects table's row.
+    pub row: i32,
+}
+
 /// A visual effect the engine applies itself to an object, its own creator: a type-4 effect of the duration type and
 /// milliseconds given, its script int 0 the visual's row (`SetObjectActive`'s, 0x006618B0 at 0x00661B7A to 0x00661BCB).
 pub fn apply_visual_effect(
@@ -111,7 +121,10 @@ pub fn on_anim_event_decapitate_vfx(world: &mut World, tables: Option<&dyn Data>
     if tables.is_some_and(|d| !crate::world::creature::effect_queries::can_bleed(d, appearance)) {
         return;
     }
-    world.vfx_places.push((object, DECAPITATE_BLOOD_VFX));
+    world.vfx_places.push(VfxPlace {
+        object,
+        row: DECAPITATE_BLOOD_VFX,
+    });
 }
 
 /// The visual effects row of a blocked weapon's spark (`OnAnimEventWeaponBlocked` 0x006A5B70: `MOV dword ptr [ESP + 8], 8`
@@ -132,7 +145,10 @@ pub fn on_anim_event_weapon_blocked(world: &mut World, object: u32) {
         .get(object)
         .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
     if creature && world.get_model_lod_level(object) <= WEAPON_BLOCKED_FARTHEST_LEVEL {
-        world.vfx_places.push((object, WEAPON_BLOCKED_VFX));
+        world.vfx_places.push(VfxPlace {
+            object,
+            row: WEAPON_BLOCKED_VFX,
+        });
     }
 }
 

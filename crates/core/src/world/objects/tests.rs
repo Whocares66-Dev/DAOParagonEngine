@@ -549,7 +549,13 @@ fn creature_destructor_0x006bafe0_destroys_its_visual_effects_at_once() {
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     world.vfx_removals.clear();
     world.destroy(c);
-    assert_eq!(world.vfx_removals, [(c, false)]);
+    assert_eq!(
+        world.vfx_removals,
+        [crate::world::state::effect_pictures::VfxRemoval {
+            object: c,
+            gracefully: false,
+        }]
+    );
 }
 
 /// The body bag (+0x790) is left where it is no longer a body bag (+0x600 zero: `JZ` at 0x006BB185 skips its delete), as

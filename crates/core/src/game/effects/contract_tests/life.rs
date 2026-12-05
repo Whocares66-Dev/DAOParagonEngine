@@ -754,7 +754,10 @@ fn a_temporary_shake_is_handed_to_the_camera_with_its_holder() {
     rule(&mut w, None, |f| {
         crate::game::effects::life::hold_effect(&mut f.game, c, shake)
     });
-    let (shaken, handed) = &w.camera_shakes[0];
+    let crate::game::effects::CameraShakeApplied {
+        holder: shaken,
+        effect: handed,
+    } = &w.camera_shakes[0];
     assert_eq!(
         (*shaken, handed.id, handed.duration_ms),
         (c, 2, 1500),

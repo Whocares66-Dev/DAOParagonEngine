@@ -199,8 +199,8 @@ fn apply_camera_shake(mut world: ResMut<crate::scripting::ScriptWorld>, mut game
     if world.0.camera_shakes.is_empty() {
         return;
     }
-    for (_, effect) in std::mem::take(&mut world.0.camera_shakes) {
-        game.rig.shake.apply_camera_shake(&effect);
+    for shake in std::mem::take(&mut world.0.camera_shakes) {
+        game.rig.shake.apply_camera_shake(&shake.effect);
     }
 }
 
@@ -362,7 +362,7 @@ mod tests {
             .resource_mut::<crate::scripting::ScriptWorld>()
             .0
             .camera_shakes
-            .push((1, effect));
+            .push(paragon_core::game::effects::CameraShakeApplied { holder: 1, effect });
     }
 
     fn shake(app: &mut App) -> Mut<'_, paragon_core::camera::CameraShake> {

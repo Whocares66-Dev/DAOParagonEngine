@@ -611,6 +611,17 @@ fn is_second_death(holder: &Object, e: &EffectData) -> bool {
     e.duration_type == DURATION_DEATH && holder.effects.valid().any(|x| x.duration_type == DURATION_DEATH)
 }
 
+/// A temporary camera shake applied (`EffectsManager::ApplyCameraShake` 0x0079F300 through `CCObject::ApplyCameraShake`
+/// 0x00695FE0): what [`World::camera_shakes`] hands the host, which starts the shake
+/// ([`crate::camera::camera_rig::CameraShake::apply_camera_shake`]).
+#[derive(Clone, Debug)]
+pub struct CameraShakeApplied {
+    /// The effect's holder.
+    pub holder: u32,
+    /// The effect: its duration in its +0x2C, the shake's four floats in its script arguments.
+    pub effect: EffectData,
+}
+
 /// A screen shake's step (`EffectsManager::ApplyCameraShake` 0x0079F300): only a temporary shake is carried out, handed
 /// to the camera with the effect (the holder's slot 0x48; the host plays `World::camera_shakes`). A shake of any other
 /// duration type is refused. A shake has no removal: it runs for its own time.
@@ -618,7 +629,10 @@ fn apply_camera_shake(world: &mut World, holder: u32, e: &EffectData) -> Applied
     if e.duration_type != DURATION_TEMPORARY {
         return Applied::Refused;
     }
-    world.camera_shakes.push((holder, e.clone()));
+    world.camera_shakes.push(CameraShakeApplied {
+        holder,
+        effect: e.clone(),
+    });
     Applied::Stands
 }
 

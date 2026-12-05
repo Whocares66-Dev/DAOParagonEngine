@@ -1,5 +1,6 @@
 //! SetObjectActive's handler, a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::animation::play::AppearClip;
 use crate::game::commands::queue;
 use crate::game::effects::engine_adds;
 use crate::game::effects::shimmer;
@@ -63,7 +64,10 @@ impl Functions<'_> {
             // with no length from the host no Wait is queued, where the exe's `AnimationLength` answers 0 for an
             // object with no animation object (0x00694E58) and queues a Wait of 0 ms, which holds nothing.
             if animated && kind == ObjectType::Creature {
-                self.game.world.appear_clips.push((o, animation));
+                self.game.world.appear_clips.push(AppearClip {
+                    creature: o,
+                    row: animation,
+                });
                 if let Some(ms) = length_ms {
                     let wait_ms = ms - performing::blend_length(ms, crate::game::performing::BLEND_CODE_FIFTH); // SUB EDI, EAX at 0x00661A28
                     let wait = crate::game::commands::CommandData {

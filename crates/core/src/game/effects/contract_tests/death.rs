@@ -15,7 +15,7 @@ use crate::game::effects::death::{
     DEAD, DIE_ANIMATION, DeathPlay, SPAWN_DEAD, SPAWNED_DEAD_MARK, death_placement, death_shown, death_step,
     execute_effect_holds_dead, get_death_animation, play_death,
 };
-use crate::game::effects::engine_adds::{DEATHBLOW_BLOOD_EFFECT, DECAPITATE_BLOOD_VFX, WEAPON_BLOCKED_VFX};
+use crate::game::effects::engine_adds::{DEATHBLOW_BLOOD_EFFECT, DECAPITATE_BLOOD_VFX, VfxPlace, WEAPON_BLOCKED_VFX};
 use crate::game::effects::{DURATION_EQUIPPED, DURATION_INSTANT, TYPE_VISUAL_EFFECT, Visual};
 use crate::game::party::membership::{ACTIVE, join_new_game};
 use crate::game::party::selection::selection;
@@ -1835,7 +1835,10 @@ fn a_decapitation_places_the_blood_on_a_creature_that_bleeds() {
             crate::game::effects::engine_adds::on_anim_event_decapitate_vfx(f.game.world, f.game.tables, c)
         });
         let places = if placed {
-            vec![(c, DECAPITATE_BLOOD_VFX)]
+            vec![VfxPlace {
+                object: c,
+                row: DECAPITATE_BLOOD_VFX,
+            }]
         } else {
             Vec::new()
         };
@@ -1861,7 +1864,10 @@ fn a_blocked_weapon_sparks_on_a_creature_drawn_near() {
         }
         crate::game::effects::engine_adds::on_anim_event_weapon_blocked(&mut w, c);
         let places = if placed {
-            vec![(c, WEAPON_BLOCKED_VFX)]
+            vec![VfxPlace {
+                object: c,
+                row: WEAPON_BLOCKED_VFX,
+            }]
         } else {
             Vec::new()
         };

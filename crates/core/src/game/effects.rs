@@ -46,6 +46,7 @@ pub mod visuals;
 pub(crate) use hand_items::set_stealth_enabled;
 #[cfg(test)]
 pub(crate) use hand_items::{GHOST_ABILITY, STEALTH_ABILITY};
+pub use life::CameraShakeApplied;
 pub use record::{
     DURATION_DEATH, DURATION_INNATE, DURATION_INSTANT, DURATION_TEMPORARY, EFFECT, EffectData, EffectList,
     FLAG_DISABLE_COMBAT, FLAG_DISABLE_INPUT, FLAG_DISABLE_ITEMS, FLAG_DISABLE_SKILLS, FLAG_DISABLE_SPELLS,

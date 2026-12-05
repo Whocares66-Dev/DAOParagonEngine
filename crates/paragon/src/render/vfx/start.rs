@@ -495,9 +495,16 @@ pub(crate) fn start_effects(
             Order::PlayOnce { holder, effect } => asked.push((holder, *effect)),
         }
     }
-    let actives: Vec<(u32, bool)> = std::mem::take(&mut world.0.pictures.activity);
-    let removals: Vec<(u32, bool)> = std::mem::take(&mut world.0.vfx_removals);
-    let engine_placed: Vec<(u32, i32)> = std::mem::take(&mut world.0.vfx_places);
+    // As the endings take them: (object, active) and (object, gracefully).
+    let actives: Vec<(u32, bool)> = std::mem::take(&mut world.0.pictures.activity)
+        .into_iter()
+        .map(|a| (a.object, a.active))
+        .collect();
+    let removals: Vec<(u32, bool)> = std::mem::take(&mut world.0.vfx_removals)
+        .into_iter()
+        .map(|r| (r.object, r.gracefully))
+        .collect();
+    let engine_placed = std::mem::take(&mut world.0.vfx_places);
     let placed: Vec<u32> = seen.placed.iter().map(|o| o.0).collect();
     let rewielded: Vec<Entity> = seen
         .rewielded
@@ -707,7 +714,7 @@ pub(crate) fn start_effects(
         .chain(
             engine_placed
                 .into_iter()
-                .map(|(object, row)| (object, None, i64::from(row), None, VisualLook::default())),
+                .map(|p| (p.object, None, i64::from(p.row), None, VisualLook::default())),
         )
         .collect();
     for (object, id, row, place, look_of) in starts {
