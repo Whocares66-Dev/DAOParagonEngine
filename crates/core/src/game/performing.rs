@@ -943,7 +943,7 @@ pub struct LodManager {
 }
 
 /// `LodManager::UpdateOrigin` 0x006170B0: the point a due pass measures from, the controlled creature's area's layout
-/// point (`[area +0x658] + 0x550`, [`World::layout_origin`](crate::world::World::layout_origin)). None, and no rebuild, where there
+/// point (`[area +0x658] + 0x550`, [`crate::world::WorldState::layout_origin`](crate::world::WorldState::layout_origin)). None, and no rebuild, where there
 /// is no controlled creature's area (`GetControlledCreatureArea` 0x005D6B30 null, the JZ at 0x006170C3) or it has no
 /// layout (+0x658 null, the JZ at 0x006170CD).
 pub fn update_origin(world: &World) -> Option<Vec3> {

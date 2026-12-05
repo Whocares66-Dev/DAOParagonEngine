@@ -20,7 +20,7 @@ use bevy_ecs::resource::Resource;
 pub struct HostOrders {
     /// The client options a script reads, as the options screen has them now.
     client_options: Option<ScriptRead>,
-    /// The client option `ShowTutorials` (DragonAge.ini's [GameOptions]), handed to the tutorials' control.
+    /// The client option `ShowTutorials` (DragonAge.ini's `[GameOptions]` section), handed to the tutorials' control.
     show_tutorials: Option<bool>,
     /// The training modes the player's options file says were seen (`CompletedTraining`, ClientOptions +0x1C8), added to
     /// the world's.

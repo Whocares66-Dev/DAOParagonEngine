@@ -25,7 +25,7 @@
 //!   flag, 0x006554B0, :808) passes 1, so `safe_probe(object, true)` there. Their `mc` is creature+0xA40, not +0xA30.
 //! - **The search's kind** \[C\] (PATHFINDING.md:953): NearestFree for a creature whose movement controller is "moving" (0x00A630E0: not bound by
 //!   a scene or conversation, and its movement state +0xF0 not 0, walking, running, stopping, turning in place, or its drawn
-//!   figure's movement tree not yet faded), else GetSafeLocation. `World::moving` is kept by walk.rs; `World::movement_off`
+//!   figure's movement tree not yet faded), else GetSafeLocation. `crate::world::WorldState::moving` is kept by walk.rs; `World::movement_off`
 //!   is the bind.
 //!
 //! NearestFree's direction is minus the creature's normalised movement direction (0x006B1850, `placement::toward`).
@@ -203,7 +203,7 @@ pub(crate) const MOVER_MARGIN: f64 = 0.01;
 ///
 /// The exe also passes over the creature whose id the mover's path holds at +0x94 (0x0073DA4B), the walk target the
 /// move update wrote before its last RequestPath (0x007A92BB-0x007A92DA) and `MovementPath::Reset` zeroes (0x00A628CB):
-/// [`safe_probe`] leaves that creature out of the candidates ([`World::path_targets`]). The push
+/// [`safe_probe`] leaves that creature out of the candidates ([`crate::world::WorldState::path_targets`]). The push
 /// aside filter (0x0073DA90) and the id written for a clear segment (0x0073DDA2) are off in the only caller,
 /// IsLocationSafe (0x0073DE70), which pushes 0 for both (0x0073DF19-0x0073DF21).
 pub fn segment_clear_of_creatures(
@@ -701,7 +701,7 @@ pub fn controller_stands(world: &World, tables: &dyn Data, object: u32) -> bool 
 /// controller's move direction, `World::move_direction`, flat here), a zero one being the normalizer's (1, 0, 0). None for a
 /// creature that is not moving (`MovementController::IsMoving` 0x00A630E0, called at 0x006B183B): GetSafeLocation. The
 /// controller's off byte is asked as it stands now ([`World::movement_enabled`](crate::world::World::movement_enabled): a bind or a release changes it
-/// between two updates of the walker), the rest as the walker last answered ([`World::moving`](crate::world::World::moving)).
+/// between two updates of the walker), the rest as the walker last answered ([`crate::world::WorldState::moving`](crate::world::WorldState::moving)).
 fn toward(world: &World, object: u32) -> Option<Vec2> {
     if !world.movement_enabled(object) || !world.moving.contains(&object) {
         return None;

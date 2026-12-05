@@ -675,7 +675,7 @@ pub fn kept_pause_lifted(world: &mut World) -> bool {
 /// `stage` is none until the stage's set is made (its layout read): nothing is made current before.
 ///
 /// The rest of 0x00707040: the stage's byte +0x45C (the store at 0x0070707C, and `SetSceneActive`'s own at 0x0067C3DB) is
-/// [`crate::world::World::stage_area`], which the host sets while the stage is switched to.
+/// [`crate::world::WorldState::stage_area`], which the host sets while the stage is switched to.
 ///
 /// Left, both of the stage's rooms, which the host does not keep (its stage is a set drawn beside the area played, with no
 /// room darkness and no room of its own in the area's rules):

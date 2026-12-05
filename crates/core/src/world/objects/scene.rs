@@ -208,7 +208,7 @@ pub fn set_visible(world: &mut World, o: u32, shown: bool, dt: f32, game_dt: f32
 /// What `CCCreature::SetVisible` (0x006AA890) does after the object's own `SetVisible` (0x0069A950), for a change of the visible
 /// byte (the early return for an argument equal to it is [`set_visible`]'s): the update throttle's accumulator (+0xD00) stored,
 /// the wake-up value -1.0 on a show (`FLD` 0x006AA8B4) and 0.0 on a hide (`FLDZ` 0x006AA8AA), stored at 0x006AA8BC, the host's to apply as it holds the
-/// throttle ([`World::visible_changed`]; the byte +0xCFC a hide clears, 0x006AA8AC, is made again by the host's pass each
+/// throttle ([`crate::world::WorldState::visible_changed`]; the byte +0xCFC a hide clears, 0x006AA8AC, is made again by the host's pass each
 /// frame before the throttle reads it, as `UpdateByte0xCFC` does), then slot 0x154, `UpdateAILevel` (the call at 0x006AA8CA, the level
 /// that depends on being shown, [`update_ai_level`]). `UpdateCoarseSelectionActor` (0x006A6FF0, called at 0x006AA8CE) is the
 /// host's: the capsule is posed from the creature's state each frame (input/controls.rs). `SetEquippedItemsEffectsActive`
@@ -326,7 +326,7 @@ pub fn scene_controlled_list(world: &World, model_loaded: impl Fn(u32) -> bool) 
 /// `SetVisible(0)`, so the object fades out as the pass's hides do; an activation is `SetVisible(1)` only for an object
 /// that is not scene-controlled, or is bound to the dialogue or cutscene running (`IsObjectInDialogOrCutscene`): any other
 /// scene-controlled object is left to the band pass, which the activation asks for at once (the timer
-/// `_g_lodManager_bandPassTimer`, 0x00C33B44, set to -1: [`World::band_pass_due`]) and which also puts the object back on
+/// `_g_lodManager_bandPassTimer`, 0x00C33B44, set to -1: [`crate::world::WorldState::band_pass_due`]) and which also puts the object back on
 /// its list (a deactivation takes it off). A creature or a placeable is scene-controlled (as its model loads,
 /// `SetSceneControlled` 0x00698E50).
 pub fn active_changed(world: &mut World, o: u32, active: bool) {

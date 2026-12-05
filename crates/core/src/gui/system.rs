@@ -250,7 +250,7 @@ pub fn gui_external_get_value(
 /// `GuiExternal::GetCurrentModuleName` 0x0051EE10 (registered by `GuiCommands` 0x005228E0; its arguments unread): with
 /// the app (`g_clientExoApp` 0x00C327EC, 0x0051EE39; always there in Paragon) and a module
 /// (`CClientExoApp::GetModule` 0x005D4FC0, `TEST EAX,EAX` 0x0051EE46), the module's name
-/// (`CCModule::ForScript_GetName` 0x0051B370, module +0x230, [`crate::world::World::module_name`]) as a wide string to the movie
+/// (`CCModule::ForScript_GetName` 0x0051B370, module +0x230, [`crate::world::WorldState::module_name`]) as a wide string to the movie
 /// (GFx type 5, 0x0051EE84), even an empty one; with no module, null (GFx type 1, 0x0051EEEC). `None` answered is null.
 pub fn gui_external_get_current_module_name(world: &crate::world::World) -> Option<String> {
     world.get(world.module())?;

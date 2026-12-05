@@ -22,10 +22,10 @@
 //!
 //! The commands are queued inside the call, so the script that set the state finds them there on its next line (a
 //! `WR_ClearAllCommands` after it clears them, as the exe's does). What only the body can do, an overlay played over the
-//! legs and the trees swapped, is asked of the host in the order the exe does it ([`BodyChange`], [`World::combat_body`]),
+//! legs and the trees swapped, is asked of the host in the order the exe does it ([`BodyChange`], [`crate::world::WorldState::combat_body`]),
 //! which does it at the creature's next turn. Neither queued command sends COMMAND_COMPLETE at its end.
 //!
-//! [`World::combat_body`]: crate::world::World::combat_body
+//! [`crate::world::WorldState::combat_body`]: crate::world::WorldState::combat_body
 
 use crate::ai::ai_level;
 use crate::game::Game;

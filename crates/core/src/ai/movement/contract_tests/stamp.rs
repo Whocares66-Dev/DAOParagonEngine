@@ -694,7 +694,7 @@ fn a_start_inside_another_creatures_stamp_still_finds_the_whole_route() {
     assert!(route.points.len() > 2 || direct, "{:?}", route.points);
 }
 
-// The stamps' sync: Paragon's once-a-frame stand-in for the life events (the open list's W3), whose rule is
+// The stamps' sync: Paragon's once-a-frame pass in place of the life events (the open list's W3), whose rule is
 // `crate::ai::movement::creature_stamps`.
 
 /// A living creature's health.

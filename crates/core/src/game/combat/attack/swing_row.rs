@@ -14,7 +14,7 @@
 //! The exe keeps the table and every attacker's last pick in one object of the sub-action handler
 //! (`CombatAnimPicker::CombatAnimPicker` 0x007AAA50: a `CombatAnimTable` and a map by attacker id), loaded by
 //! `CSSubActionHandler::Initialize` (0x007AB8D0) and asked by `CSSubActionHandler::Swing` (0x007A87C0) through
-//! `CombatAnimTable::PickNonRepeating` (0x00A3AFE0). Here it is the world's [`crate::world::World::swing_rows`]: the
+//! `CombatAnimTable::PickNonRepeating` (0x00A3AFE0). Here it is the world's [`crate::world::WorldState::swing_rows`]: the
 //! last picks are the game's, by attacker id, and outlive a creature's figure being built again.
 
 use crate::game::performing::SwingPick;

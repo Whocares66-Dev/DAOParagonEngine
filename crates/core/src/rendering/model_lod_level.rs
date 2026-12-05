@@ -29,7 +29,7 @@ pub fn forced_unavailable_levels(lod: i32) -> u8 {
 
 impl World {
     /// `CCObject::GetModelLodLevel` (0x00695DE0): the level its model is drawn at (the dword at model +0x150,
-    /// [`World::model_levels`]), [`NO_MODEL_LEVEL`] for an object with no model (0x00695DE6).
+    /// [`crate::world::WorldState::model_levels`]), [`NO_MODEL_LEVEL`] for an object with no model (0x00695DE6).
     pub fn get_model_lod_level(&self, object: u32) -> i32 {
         self.model_levels.get(&object).copied().unwrap_or(NO_MODEL_LEVEL)
     }
@@ -38,7 +38,7 @@ impl World {
     /// set back and its keeping cleared ([`Object::restore_lod_state`]), and between the two the kept model level handed to
     /// slot 0x144 (CALL at 0x006952E0: `CCCreature::SetModelLodLevel` 0x0069F180 for a creature, which hands it to the model as
     /// a band, [`crate::rendering::lod_band::set_band`], as the band pass does). The model level comes back on the restored levels; an
-    /// object with no model ([`World::model_levels`] without it) takes nothing (the null model at 0x00695E2B). A kept
+    /// object with no model ([`crate::world::WorldState::model_levels`] without it) takes nothing (the null model at 0x00695E2B). A kept
     /// [`NO_MODEL_LEVEL`] is handed as no band: the model's choice reads it as band 0's row (`LodManager::LevelOrderRow`
     /// 0x00617024), as [`crate::rendering::model_node::lod_of_band`] reads no band.
     ///

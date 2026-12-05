@@ -211,10 +211,10 @@ pub struct ClipEvent {
     pub text: Arc<str>,
 }
 
-/// A row a clip's own event plays on a creature at once (`Play(row, 1.0, -1.0, 0)`): what [`World::clip_event_plays`]
+/// A row a clip's own event plays on a creature at once (`Play(row, 1.0, -1.0, 0)`): what [`crate::world::WorldState::clip_event_plays`]
 /// hands the host.
 ///
-/// [`World::clip_event_plays`]: crate::world::World::clip_event_plays
+/// [`crate::world::WorldState::clip_event_plays`]: crate::world::WorldState::clip_event_plays
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ClipEventPlay {
     /// The creature that plays it.

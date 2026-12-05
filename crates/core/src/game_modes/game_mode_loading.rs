@@ -441,7 +441,7 @@ impl World {
 /// - every visual effect destroyed (`VfxManager::DestroyAllEffects` 0x0079E0B0) and every projectile cleared
 ///   (0x00442940): the host's, whose drawings of both go with the area's root;
 /// - every running bark ended, each with its conversation's end action (`CAmbientDialogManager::Clear(-1, 1, 1)`, the
-///   pushes at 0x006C5E94 to 0x006C5E98): asked of the bark manager through [`World::bark_clears`];
+///   pushes at 0x006C5E94 to 0x006C5E98): asked of the bark manager through [`crate::world::WorldState::bark_clears`];
 /// - the GUI told (its slot +0x12C): no rule of the world's.
 ///
 /// In the exe this comes before the party leaves the area (the arrival's step, 0x006C73C0), so a bark's end action runs

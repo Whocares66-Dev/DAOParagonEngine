@@ -8,7 +8,7 @@
 //!
 //! What this holds: nothing of its own. A suspension sets the holder's immediate byte for its walk
 //! ([`Running::keeping`](super::life::Running), so a visual it stops is cut at once rather than played out); the
-//! requests a caller with no `Functions` files wait in [`World::effects_requests`] for the host's drain.
+//! requests a caller with no `Functions` files wait in [`crate::world::WorldState::effects_requests`] for the host's drain.
 //!
 //! What happens, in order:
 //! 1. **Suspended** ([`remove_all_effects_keep`](crate::game::effects::suspend::remove_all_effects_keep)): the immediate byte set; every effect listed, valid or not,
@@ -149,7 +149,7 @@ pub(super) fn apply_listed_effect(
 }
 
 /// The row `CCObject::ReplayEffectAnimation` (0x006964D0) plays on an object at once, its top effect's animation (or its
-/// transition to a looping one): what [`World::effect_animation_replays`] hands the host.
+/// transition to a looping one): what [`crate::world::WorldState::effect_animation_replays`] hands the host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EffectAnimationReplay {
     /// The object whose effects were resumed.
@@ -160,7 +160,7 @@ pub struct EffectAnimationReplay {
 
 /// An object's resume (`CCObject::ResumeEffects` 0x006978F0): its effects applied again with the events off
 /// ([`apply_all_effects`], `CALL EDX` at 0x006978FE), then its top effect's animation played again
-/// (`ReplayEffectAnimation(0)`, CALL at 0x00697904: the row handed to the host in [`World::effect_animation_replays`]), then
+/// (`ReplayEffectAnimation(0)`, CALL at 0x00697904: the row handed to the host in [`crate::world::WorldState::effect_animation_replays`]), then
 /// its top effect, valid or not, queued as the execute-effect command (0x00697909 to 0x0069791F).
 fn resume_effects(game: &mut Game<'_>, object: u32) {
     apply_all_effects(game, object, Notify::Quiet);
@@ -236,7 +236,7 @@ pub(crate) fn set_equipped_items_effects_active(game: &mut Game<'_>, creature: u
     }
 }
 
-/// The requests filed since the host last drained them ([`World::effects_requests`]), in the order asked: a holder
+/// The requests filed since the host last drained them ([`crate::world::WorldState::effects_requests`]), in the order asked: a holder
 /// resumed ([`apply_all_effects`]), suspended ([`remove_all_effects_keep`](crate::game::effects::suspend::remove_all_effects_keep)), an object resumed
 /// ([`resume_effects`]) or a deactivated holder's sync effects ended.
 pub fn apply_requested_effects(game: &mut Game<'_>) {

@@ -20,9 +20,9 @@ pub struct ActivityChange {
 }
 
 /// An object destroyed whose visual effects the host removes (`VfxManager::RemoveEffectsOfObject` 0x0079EC20), as
-/// [`World::vfx_removals`] hands it.
+/// [`crate::world::WorldState::vfx_removals`] hands it.
 ///
-/// [`World::vfx_removals`]: crate::world::World::vfx_removals
+/// [`crate::world::WorldState::vfx_removals`]: crate::world::WorldState::vfx_removals
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VfxRemoval {
     /// The object destroyed.

@@ -10,7 +10,7 @@ use crate::world::World;
 use crate::world::game::Data;
 
 /// A visual effect the engine places on an object itself, with no effect behind it (`VfxManager::Get` 0x0079E820 then
-/// `VfxManager::Place` 0x0079EDC0 on the object), played once: what [`World::vfx_places`] hands the host.
+/// `VfxManager::Place` 0x0079EDC0 on the object), played once: what [`crate::world::WorldState::vfx_places`] hands the host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VfxPlace {
     /// The object it is placed on.
@@ -139,7 +139,7 @@ pub const WEAPON_BLOCKED_FARTHEST_LEVEL: i32 = 2;
 /// of detail [`WEAPON_BLOCKED_FARTHEST_LEVEL`] or nearer (`GetModelLodLevel`, slot 0x64 of its effects holder, CALL
 /// 0x006A5B97, `JE` at 0x006A5BA1) has the spark [`WEAPON_BLOCKED_VFX`] placed on it (`VfxManager::Place` with no
 /// position and no effect behind it); a farther one, nothing. The event is taken either way. Not for a thing that is
-/// not a creature. The level is the one the host last gave ([`World::model_levels`]).
+/// not a creature. The level is the one the host last gave ([`crate::world::WorldState::model_levels`]).
 pub fn on_anim_event_weapon_blocked(world: &mut World, object: u32) {
     let creature = world
         .get(object)

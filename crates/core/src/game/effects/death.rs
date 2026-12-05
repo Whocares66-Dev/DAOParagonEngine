@@ -26,7 +26,7 @@
 //! 0x0079F4A0, `CSSubActionHandler::ExecuteEffect` 0x007AAC10 (its death branch), `CCCreature::ApplySpawnDead` 0x006BF710,
 //! `SEffectsHolder_OnDeath` 0x006B3620 and `SEffectsHolder_OnRevive` 0x006B3690.
 //!
-//! Where Paragon departs: the exe times a death by its sub-action's clip; here [`World::dying`] keeps each dying creature
+//! Where Paragon departs: the exe times a death by its sub-action's clip; here [`crate::world::WorldState::dying`] keeps each dying creature
 //! with its killer and the time its death is due, which the host's clip sets ([`play_death`]).
 
 use super::life::Notify;
@@ -119,8 +119,8 @@ pub(crate) fn death_command_started(world: &mut World, creature: u32) {
 
 /// A creature's death finished, as the exe's death sub-action does when its death animation ends:
 /// EVENT_TYPE_DEATH (4) run at once on the creature's own script, its creator the killer (the
-/// death effect's creator, as `World::dying` keeps it), and its entry taken out of
-/// `World::dying`. `expire_effects` calls this when the death is due (after [`DEATH_DELAY`], or
+/// death effect's creator, as `crate::world::WorldState::dying` keeps it), and its entry taken out of
+/// `crate::world::WorldState::dying`. `expire_effects` calls this when the death is due (after [`DEATH_DELAY`], or
 /// when the animation the host gave [`play_death`] ends); a creature not there is finished with no
 /// killer. Then, as sub-action 51 does after raising it (0x007AAC10, read): a creature in the party (`IsInParty`, +0x504) is
 /// deselected (`CCParty::Deselect` 0x00639DB0, [`crate::game::party::selection::on_death`]: control passes on where it was the only one

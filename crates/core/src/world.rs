@@ -326,7 +326,7 @@ pub struct WorldState {
     /// [`World::movement_enabled`].
     pub movement_off: std::collections::HashSet<u32>,
     /// Each moving creature's movement direction in x and y (the controller's +0x80, `creature+0xAB0`, which `SnapToGround`
-    /// 0x006B1790 negates for NearestFree's direction); the host keeps it with [`World::moving`].
+    /// 0x006B1790 negates for NearestFree's direction); the host keeps it with [`crate::world::WorldState::moving`].
     pub move_direction: std::collections::HashMap<u32, Vec2>,
     /// What each command's end asks of the host for a creature (`Commands::EndShared` 0x00746900: the movement stop, the
     /// the loaded projectiles to destroy); the host drains it.

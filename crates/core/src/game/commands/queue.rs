@@ -492,7 +492,7 @@ impl World {
     /// - the cast record's reset (`CastRecord::Reset` 0x00695420, at 0x00746AB8).
     ///
     /// The rest of it is the host's, each as the surrounding code models it: the look-at resumed
-    /// ([`World::commands_ended`], `ResumeLookAt` 0x006A0040), the idle countdown restarted (`ResetTwitchCountdown`
+    /// ([`crate::world::WorldState::commands_ended`], `ResumeLookAt` 0x006A0040), the idle countdown restarted (`ResetTwitchCountdown`
     /// 0x006A59D0, 0), the movement controller stopped unless the keys drive it (`MovementController::RequestStop`
     /// 0x00A63AC0, and its walker data zeroed, 0x00746A0C-0x00746A47), the primary path selected again (0x00A632C0), the
     /// projectiles made and not yet fired let go (the queue at +0x158, 0x00745D70), the animation controller's three

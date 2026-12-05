@@ -178,7 +178,7 @@ pub fn release_count(size: usize) -> usize {
     i
 }
 
-/// What EndShared asks of the host for a creature whose command ended (drained from [`crate::world::World::command_ends`]).
+/// What EndShared asks of the host for a creature whose command ended (drained from [`crate::world::WorldState::command_ends`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommandEnd {
     pub object: u32,
