@@ -90,13 +90,15 @@ impl AreaObjectsIterator {
 /// `TargetIterator::StepSortedTarget` over the candidates the rule accepts: the id `step` (+1 next, -1 previous) from
 /// `current` in screen-x order, clamped to the first and last. A current target not among them counts as index -1 (the
 /// exe's `VectorIndexOf` miss), so a next lands on the first and a previous on the first too. `None` is the exe's -1
-/// (nothing to target).
+/// (nothing to target). The sort is the exe's library one (`std::_Sort` 0x007C51D0 with `LessByScreenX`,
+/// [`crate::msvc_sort::sort`]): candidates at one screen x keep the order they were collected in up to 32 of them (its
+/// insertion sort), and above that fall as its partitions leave them.
 pub fn step_sorted_target(candidates: &[Candidate], rule: TargetRule, current: Option<u32>, step: i32) -> Option<u32> {
     let mut sorted: Vec<&Candidate> = candidates.iter().filter(|c| c.accepts(rule)).collect();
     if sorted.is_empty() {
         return None;
     }
-    sorted.sort_by_key(|c| c.screen_x);
+    crate::msvc_sort::sort(&mut sorted, |a, b| a.screen_x < b.screen_x);
     let at = current
         .and_then(|id| sorted.iter().position(|c| c.id == id))
         .map_or(-1, |i| i as i32);
@@ -277,6 +279,51 @@ pub fn handle_message_select_previous_usable_object_message(
 mod tests {
     use super::*;
     use crate::math::Vec3;
+
+    /// When the target is stepped, the targeting shall order the candidates by screen x with the game's library sort, so
+    /// candidates at one screen x come in the order collected while there are 32 or fewer, and in that sort's own order
+    /// when there are more. [`TargetIterator::StepSortedTarget` 0x007C52C0: `std::_Sort` 0x007C51D0 with
+    /// `AreaObjectsIterator::LessByScreenX` 0x007C4F50]
+    #[test]
+    fn candidates_at_one_screen_x_are_ordered_as_the_games_sort_leaves_them() {
+        let candidates = |n: u32| -> Vec<Candidate> {
+            (0..n)
+                .map(|id| Candidate {
+                    id,
+                    screen_x: (id % 3) as i32,
+                    is_creature: true,
+                    has_primary_action: true,
+                    flag_23c: true,
+                    selectable: true,
+                    distance_to_camera: 1.0,
+                    on_screen: true,
+                })
+                .collect()
+        };
+        let walk = |all: &[Candidate]| {
+            let mut order = Vec::new();
+            let mut at = None;
+            while let Some(next) = step_sorted_target(all, TargetRule::Creature, at, 1) {
+                if at == Some(next) {
+                    break;
+                }
+                order.push(next);
+                at = Some(next);
+            }
+            order
+        };
+        // 32: an insertion sort, the ties as collected.
+        let few = candidates(32);
+        let mut as_collected: Vec<u32> = (0..32).collect();
+        as_collected.sort_by_key(|id| id % 3);
+        assert_eq!(walk(&few), as_collected);
+        // 100: the partitioning sort's order, which is not the collected one.
+        let many = candidates(100);
+        let mut by_the_game: Vec<&Candidate> = many.iter().collect();
+        crate::msvc_sort::sort(&mut by_the_game, |a, b| a.screen_x < b.screen_x);
+        let by_the_game: Vec<u32> = by_the_game.iter().map(|c| c.id).collect();
+        assert_eq!(walk(&many), by_the_game);
+    }
 
     /// 0x007C5430: only the controlled creature's area's objects are collected; none with nobody controlled or in no area.
     #[test]
