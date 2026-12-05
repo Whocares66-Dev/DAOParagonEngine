@@ -889,6 +889,49 @@ fn prepare_save_structs_0x006fb3a0_adds_an_area_the_save_laid_over_lacks() {
     assert!(again.bytes == second.bytes, "the rewrite changed the file");
 }
 
+/// `Journal::WriteToSave` (0x006EE250) writes every entry of the journal's lists, and a list may hold one resref twice (an
+/// original's orphans hold lot100pt_bandits2_sub twice, with two texts): each entry is written from its own, a save holding
+/// two such entries is written over itself byte for byte, and the two swapped come back swapped. With no install: over a
+/// save written on core's blank.
+#[test]
+fn journal_write_to_save_0x006ee250_keeps_two_entries_of_one_resref_apart() {
+    use daolib_sys::save::SavedQuest;
+    let quest = |text| SavedQuest {
+        resref: "tst100pt_sub".into(),
+        parent: "tst100pt".into(),
+        title: Some(100),
+        text: Some(text),
+        updated: Some(true),
+        ..Default::default()
+    };
+    let mut save = Save::from_parts(
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        Vec::new(),
+        Vec::new(),
+        0,
+        0,
+    );
+    save.hero.id = 4;
+    save.hero.template = "default_player".into();
+    save.hero.tag = "player".into();
+    save.campaign.journal_bare = vec![quest(101), quest(102)];
+    let first = save
+        .write_original(&daolib_sys::save::blank().expect("blank"))
+        .expect("written");
+    let back = savegame::parse(&first.bytes).expect("reads");
+    let texts = |s: &Save| s.campaign.journal_bare.iter().map(|q| q.text).collect::<Vec<_>>();
+    assert_eq!(texts(&back), vec![Some(101), Some(102)]);
+    let again = back.write_original(&first.bytes).expect("written");
+    assert!(again.bytes == first.bytes, "the rewrite changed the file");
+    let mut swapped = back;
+    swapped.campaign.journal_bare.reverse();
+    let written = swapped.write_original(&first.bytes).expect("written");
+    let read = savegame::parse(&written.bytes).expect("reads");
+    assert_eq!(texts(&read), vec![Some(102), Some(101)]);
+}
+
 /// `CCPlayer::LoadFromSavegame` (0x0069DBB0): the player's MapZoom (field 16295, set at 0x0069DC81) and LegendVisible (16296,
 /// any byte but 0 true, set at 0x0069DCB1) are kept by a save and read back from it, and a save that does not carry them
 /// (0x0069DC53 taken) has a new party's, 1.0 and false (`CreateParty` 0x0069D200). Through a written blank save, no install.
@@ -1281,7 +1324,7 @@ fn a_placeables_changed_fields_are_written_over_its_struct() {
     let tag = area.tag.clone();
 
     let mut unchanged = savegame::parse(&original).expect("save");
-    unchanged.areas.push(area.clone());
+    put_area(&mut unchanged, area.clone());
     let same = unchanged.write_original(&original).expect("written");
     assert_eq!(
         placeable_saved_fields(&same.bytes, &tag),
@@ -1308,7 +1351,7 @@ fn a_placeables_changed_fields_are_written_over_its_struct() {
     p.event_script = "paragon_test_script".into();
     let wanted = p.clone();
     let mut changed = savegame::parse(&original).expect("save");
-    changed.areas.push(changed_area);
+    put_area(&mut changed, changed_area);
     let written = changed.write_original(&original).expect("written");
     let again = savegame::parse(&written.bytes).expect("reads");
     let back = again.area(&tag).expect("the area");

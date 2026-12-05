@@ -1289,36 +1289,76 @@ void PutArea(WriteCtx &ctx, sv::Area &a, const dl_sv_area &v)
         a.minCreatureImportance = v.min_creature_importance;
 }
 
-// The journal's quests of one list, from the views: each the file's quest of that resref (in any list) or a new one.
-void PutQuests(std::vector<sv::Quest> &list, std::span<const dl_sv_quest> views, const std::vector<sv::Quest> &all)
+// The journal's three lists (active, completed, the orphans) from their views: each entry the file's quest of its resref
+// or, where the file has none left for it, a new one. A file's quest stands for one entry only: a list may hold one resref
+// twice (`Journal::WriteToSave` 0x006EE250 writes each entry it has; an original's orphans hold lot100pt_bandits2_sub twice,
+// with two texts), and each entry keeps its own struct. An entry takes the same list's quest first, then another list's (a
+// quest finished since the file was saved); within each, one whose title and text are the entry's before one of its resref
+// alone, and in the list's order.
+void PutQuests(std::array<std::vector<sv::Quest> *, 3> lists, std::array<std::span<const dl_sv_quest>, 3> views)
 {
-    std::vector<sv::Quest> out;
-    for (const auto &v : views)
+    std::vector<sv::Quest> all;
+    std::array<size_t, 4> begin{};
+    for (size_t l = 0; l < lists.size(); ++l)
     {
-        const std::wstring resref = Wide(v.resref);
-        const auto old = std::find_if(all.begin(), all.end(), [&](const sv::Quest &q) { return SameText(q.resRef, resref); });
-        sv::Quest q;
-        if (old != all.end())
-            q = *old;
-        else
-        {
-            q.resRef = resref;
-            q.parentPlot = Wide(v.parent);
-            q.group = Wide(v.group);
-            q.titleStrref = v.has_title ? v.title : sv::kNoStrref;
-            q.textStrref = v.has_text ? v.text : sv::kNoStrref;
-        }
-        q.completed = v.completed;
-        // The file keeps 255 for a finished entry's flag, which only a changed truth value replaces.
-        if ((q.updated != 0) != (v.updated != 0))
-            q.updated = v.updated;
-        if (v.area_tag && *v.area_tag)
-            q.areaTag = Wide(v.area_tag);
-        if (v.offer_id && *v.offer_id)
-            q.offerId = Wide(v.offer_id);
-        out.push_back(std::move(q));
+        begin[l] = all.size();
+        all.insert(all.end(), lists[l]->begin(), lists[l]->end());
     }
-    list = std::move(out);
+    begin[3] = all.size();
+    std::vector<bool> taken(all.size(), false);
+    constexpr size_t kNone = static_cast<size_t>(-1);
+    std::array<std::vector<size_t>, 3> found;
+    for (size_t l = 0; l < lists.size(); ++l)
+        found[l].assign(views[l].size(), kNone);
+    const auto take = [&](const dl_sv_quest &v, size_t from, size_t to, bool strings) {
+        const std::wstring resref = Wide(v.resref);
+        const uint32_t title = v.has_title ? v.title : sv::kNoStrref;
+        const uint32_t text = v.has_text ? v.text : sv::kNoStrref;
+        for (size_t i = from; i < to; ++i)
+            if (!taken[i] && SameText(all[i].resRef, resref) &&
+                (!strings || (all[i].titleStrref == title && all[i].textStrref == text)))
+            {
+                taken[i] = true;
+                return i;
+            }
+        return kNone;
+    };
+    for (const bool own : {true, false})
+        for (const bool strings : {true, false})
+            for (size_t l = 0; l < lists.size(); ++l)
+                for (size_t e = 0; e < views[l].size(); ++e)
+                    if (found[l][e] == kNone)
+                        found[l][e] = own ? take(views[l][e], begin[l], begin[l + 1], strings)
+                                          : take(views[l][e], 0, all.size(), strings);
+    for (size_t l = 0; l < lists.size(); ++l)
+    {
+        std::vector<sv::Quest> out;
+        for (size_t e = 0; e < views[l].size(); ++e)
+        {
+            const auto &v = views[l][e];
+            sv::Quest q;
+            if (found[l][e] != kNone)
+                q = all[found[l][e]];
+            else
+            {
+                q.resRef = Wide(v.resref);
+                q.parentPlot = Wide(v.parent);
+                q.group = Wide(v.group);
+                q.titleStrref = v.has_title ? v.title : sv::kNoStrref;
+                q.textStrref = v.has_text ? v.text : sv::kNoStrref;
+            }
+            q.completed = v.completed;
+            // The file keeps 255 for a finished entry's flag, which only a changed truth value replaces.
+            if ((q.updated != 0) != (v.updated != 0))
+                q.updated = v.updated;
+            if (v.area_tag && *v.area_tag)
+                q.areaTag = Wide(v.area_tag);
+            if (v.offer_id && *v.offer_id)
+                q.offerId = Wide(v.offer_id);
+            out.push_back(std::move(q));
+        }
+        *lists[l] = std::move(out);
+    }
 }
 
 void PutCampaign(sv::Campaign &c, const dl_sv_campaign &v)
@@ -1348,12 +1388,8 @@ void PutCampaign(sv::Campaign &c, const dl_sv_campaign &v)
         }
         Assign(at->hostiles, g.hostiles, g.hostile_count);
     }
-    std::vector<sv::Quest> all;
-    for (const auto *list : {&c.journal.active, &c.journal.completed, &c.journal.orphans})
-        all.insert(all.end(), list->begin(), list->end());
-    PutQuests(c.journal.active, Span(v.active, v.active_count), all);
-    PutQuests(c.journal.completed, Span(v.completed, v.completed_count), all);
-    PutQuests(c.journal.orphans, Span(v.bare, v.bare_count), all);
+    PutQuests({&c.journal.active, &c.journal.completed, &c.journal.orphans},
+              {Span(v.active, v.active_count), Span(v.completed, v.completed_count), Span(v.bare, v.bare_count)});
     c.journal.activeResRef = Wide(v.journal_marked);
     // The story text (0x407F) as Journal::WriteToSave writes it (0x006EE250): the current one's string id. A changed id drops the
     // text the file kept for the old one; the same id keeps it.
