@@ -85,7 +85,7 @@ impl Plugin for PaperdollPlugin {
         let target = FigureTarget::default();
         app.insert_resource(target.clone()).init_resource::<View>().add_systems(
             Update,
-            (crate::ui::portrait::read_rig, paperdoll)
+            (crate::ui::portrait::read_rig, show_page.pipe(paperdoll))
                 .chain()
                 .in_set(crate::frame::InterfaceUpdateSet),
         );
@@ -211,20 +211,18 @@ pub(crate) struct Figures<'w, 's> {
     locals: Query<'w, 's, &'static mut Transform, Without<Rig>>,
     rigs: Query<'w, 's, &'static mut Transform, With<Rig>>,
     rig: Option<Res<'w, crate::ui::portrait::PortraitRig>>,
-    world: ResMut<'w, crate::scripting::ScriptWorld>,
     install: Res<'w, crate::world::level::Install>,
 }
 
-fn paperdoll(
-    mut commands: Commands,
+/// The page with a paperdoll up and the member it shows; the page's `OnShow` (the inventory's 0x00731280, the record's
+/// 0x0073C1D0) makes its paperdoll anew (0x007BFE10) as the page comes up, drawing the world's random numbers. The figure
+/// is [`paperdoll`]'s.
+fn show_page(
     tree: Res<SharedTree>,
     mut view: ResMut<View>,
-    mut images: ResMut<Assets<Image>>,
-    mut characters: ResMut<Assets<DaoCharacter>>,
     mut stage: ResMut<crate::ui::stage::Stage>,
-    target: Res<FigureTarget>,
-    mut figures: Figures,
-) {
+    mut state: crate::scripting::rules::StateMut,
+) -> (Option<Screen>, Option<u32>) {
     let (screen, member) = {
         let tree = tree.0.lock().unwrap();
         let page =
@@ -234,15 +232,27 @@ fn paperdoll(
             tree.members.get(tree.selected).map(|m| m.id).filter(|_| page),
         )
     };
-    let page = screen.is_some();
     if view.page != screen {
         view.page = screen;
-        // The page's `OnShow` (the inventory's 0x00731280, the record's 0x0073C1D0) makes its paperdoll anew (0x007BFE10).
-        if page {
-            let world = &mut figures.world;
-            stage.construct(|| world.0.random.crt_rand());
+        if screen.is_some() {
+            stage.construct(|| state.random.crt_rand());
         }
     }
+    (screen, member)
+}
+
+fn paperdoll(
+    In((screen, member)): In<(Option<Screen>, Option<u32>)>,
+    mut commands: Commands,
+    mut view: ResMut<View>,
+    mut images: ResMut<Assets<Image>>,
+    mut characters: ResMut<Assets<DaoCharacter>>,
+    target: Res<FigureTarget>,
+    stage: Res<crate::ui::stage::Stage>,
+    rules: crate::scripting::rules::Rules,
+    figures: Figures,
+) {
+    let page = screen.is_some();
     if !page {
         // No page with a paperdoll up: nothing is kept (the record's Close 0x0073BF30 deletes its paperdoll and its show 0x0073C1D0
         // makes it anew; `UpdatePaperdoll` 0x0073BF60, the per-frame `GUIPaperdoll::Update`, is this system's frame).
@@ -270,7 +280,6 @@ fn paperdoll(
         locals,
         mut rigs,
         rig,
-        world,
         install,
     } = figures;
     // The camera and its light, made once; the camera's image is copied into the movies' texture (`copy_figure`).
@@ -406,7 +415,7 @@ fn paperdoll(
     let origin = transforms
         .get(copy.entity)
         .map_or(Vec3::ZERO, GlobalTransform::translation);
-    let who = world.0.get(member);
+    let who = rules.get(member);
     let gender = who.map_or(
         paragon_core::world::creature::appearance::GENDER_CONSTRUCTED,
         paragon_core::world::creature::appearance::gender,
@@ -646,6 +655,7 @@ pub(crate) fn char_gen_screenshot(
     )>,
     mut cameras: Query<&mut Camera>,
     compiling: Option<Res<crate::ui::portrait::Compiling>>,
+    mut state: crate::scripting::rules::StateMut,
     figures: Figures,
 ) {
     let Figures {
@@ -658,7 +668,6 @@ pub(crate) fn char_gen_screenshot(
         models,
         locals,
         rig,
-        mut world,
         ..
     } = figures;
     let screenshot = &mut *screenshot;
@@ -693,7 +702,7 @@ pub(crate) fn char_gen_screenshot(
     {
         screenshot.figure = Some(figure);
         let root = figure.0;
-        if stage.update_char_gen_screenshot(true, &mut screenshot.index, || world.0.random.crt_rand())
+        if stage.update_char_gen_screenshot(true, &mut screenshot.index, || state.random.crt_rand())
             && let Some(doll) = stage.screenshot.as_ref().map(|s| &s.doll)
         {
             if let Some(old) = screenshot.copy.take() {
