@@ -40,9 +40,11 @@
 //! - [`walk_grid`]: the walk grid, a level's (in its `.arl`) and a placeable's patches (`.pwk`): cells, heights, sounds,
 //!   light subsets, the coarse levels and the static collision as written.
 //! - [`wind`]: a level's wind (`.wnd`): what the trees and the cloth are blown with.
+//! - [`area`]: an area (`.are`): its own fields and variables, and every object placed in it with its kind's fields.
 
 pub mod addins;
 pub mod anb;
+pub mod area;
 pub mod bytes;
 pub mod clip;
 pub mod conversation;
