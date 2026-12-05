@@ -19,7 +19,7 @@
 //! camera, the steering, the dialogue's update, the loading mode's routine) follows the system in `Update`
 //! (`crate::frame::ModeUpdateSet`), as the mode's slot +0x20 follows World_Update.
 
-use super::{Objects, ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, log_slice, rules, trace_ran};
+use super::{Objects, ScriptObject, ScriptTrace, log_slice, rules, trace_ran};
 use crate::scripting::performer::Performer;
 use bevy::ecs::schedule::ScheduleLabel;
 use bevy::ecs::system::{SystemParam, SystemState};
@@ -78,55 +78,28 @@ fn run_timed(world: &mut World, id: u32, part: &'static str, label: impl Schedul
     drop(timed);
 }
 
-/// What the frame's head needs of the app: the clocks, the world, the install and the modes' parts the switch calls on.
-/// It holds the rules' world beside the modes' parts (conversation/mode_host.rs `ModeParts`: the dialogue, the barks,
-/// the cutscenes and the `Commands` the switch's leave and enter use), which the switch's host borrows across core's call:
-/// those become resources scoped out and a queue of their own with the conversation's step (plan-b2c step 5, CV) or the
-/// switch, and the head then reaches the rules through the seam as the rest of the frame does.
-#[derive(SystemParam)]
-pub(crate) struct Head<'w, 's> {
-    time: Res<'w, Time>,
-    frame: Res<'w, Time<crate::frame::Frame>>,
-    world: ResMut<'w, ScriptWorld>,
-    install: Res<'w, crate::world::level::Install>,
-    cache: ResMut<'w, ScriptCache>,
-    talks: Option<Res<'w, crate::conversation::dialogue::talks::Talks>>,
-    modes: crate::conversation::mode_host::ModeParts<'w, 's>,
-    /// What the app's systems ordered of the rules since the last head (the options, the test switches).
-    orders: Option<ResMut<'w, paragon_core::app::host_orders::HostOrders>>,
-}
-
-impl Head<'_, '_> {
-    /// The frame's head (the clock advanced, the switch, the gate). A pause the switch's enters and leaves make is the
-    /// world's, which the clock follows at the next frame's head ([`crate::frame::follow_pause`]).
-    fn begin(&mut self) -> FrameRun {
-        let Head {
-            time,
-            frame,
-            world,
-            install,
-            cache,
-            talks,
-            modes,
-            orders,
-        } = self;
-        // The frame clock as `FrameUpdate` reads it, the step the last `FrameStep` left: the time played's clock.
-        world.0.set_frame_clock(frame.elapsed_secs_f64());
-        // The host's orders made the world's before any rule of the frame reads them.
-        if let Some(orders) = orders {
-            for line in orders.apply(&mut world.0) {
-                info!("{line}");
-            }
-        }
-        modes.begin_frame(
-            &mut world.0,
-            &install.0,
-            cache,
-            talks.as_deref(),
-            time.elapsed_secs_f64(),
-            time.delta_secs(),
-        )
+/// The frame's head (the clock advanced, the switch, the gate) over the app's world, which is the rules' world: the frame
+/// clock as `FrameUpdate` reads it, the step the last `FrameStep` left (the time played's clock); the host's orders, what
+/// the app's systems ordered of the rules since the last head (the options, the test switches), made the world's before
+/// any rule of the frame reads them; then the switch, with the modes' parts out of the world for core's call
+/// (conversation/mode_host.rs). A pause the switch's enters and leaves make is the world's, which the clock follows at the
+/// next frame's head ([`crate::frame::follow_pause`]).
+fn begin(world: &mut World) -> FrameRun {
+    let frame = world.resource::<Time<crate::frame::Frame>>().elapsed_secs_f64();
+    let (elapsed, seconds) = {
+        let time = world.resource::<Time>();
+        (time.elapsed_secs_f64(), time.delta_secs())
+    };
+    rules::rules_mut(world).set_frame_clock(frame);
+    let lines = world
+        .try_resource_scope(|world, mut orders: Mut<paragon_core::app::host_orders::HostOrders>| {
+            orders.apply(rules::rules_mut(world))
+        })
+        .unwrap_or_default();
+    for line in lines {
+        info!("{line}");
     }
+    crate::conversation::mode_host::begin_frame(world, elapsed, seconds).expect("the frame head's resources")
 }
 
 /// What core's steps need of the app beside the rules: the clock, and the bodies whose playing rows core's parts read.
@@ -291,12 +264,11 @@ fn host_part(world: &mut World, part: HostPart) {
 
 /// The world's frame, walked: the head (the clock, the switch, the gate), then core's steps and the app's parts in core's
 /// order until the frame is over (the module's head).
-pub(crate) fn world_frame(world: &mut World, head: &mut SystemState<Head>, core: &mut SystemState<Core>) {
+pub(crate) fn world_frame(world: &mut World, core: &mut SystemState<Core>) {
     if !world.contains_resource::<crate::world::level::Install>() || !rules::has_rules(world) {
         return;
     }
-    let mut run = head.get_mut(world).expect("the frame head's resources").begin();
-    head.apply(world);
+    let mut run = begin(world);
     // PARAGON_SLICE_PROFILE: each pass logged, per level and per creature, as measured against the budgets.
     static SLICE_PROFILE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if *SLICE_PROFILE.get_or_init(|| std::env::var_os("PARAGON_SLICE_PROFILE").is_some()) {

@@ -2,7 +2,6 @@
 
 use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::rules;
-use crate::ui::gui::chargen_messages::CharGenState;
 use crate::ui::gui::hook::Hook;
 use crate::ui::gui::lend::{Lend, Lending};
 use crate::ui::gui::movies::{
@@ -34,20 +33,28 @@ use std::sync::{Arc, Mutex};
 /// thread's) is Bevy's schedule.
 const GUI_FRAME_STEP_LIMIT: f32 = 0.1;
 
-/// The window's raw input and the manager's pointer state, in one parameter (a system takes sixteen).
+/// The window's raw input, in one parameter (a system takes sixteen).
 #[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct Raw<'w, 's> {
     wheel: MessageReader<'w, 's, MouseWheel>,
     keys: MessageReader<'w, 's, bevy::input::keyboard::KeyboardInput>,
     ime: MessageReader<'w, 's, bevy::window::Ime>,
     focus: MessageReader<'w, 's, bevy::window::WindowFocused>,
-    pointer: Local<'s, Pointer>,
+}
+
+/// What the drive keeps from one frame to the next outside the world: the manager's pointer state, the viewport cache,
+/// the map batches sent, and the world that stands in the app's place while the app's is lent to the movies' hooks.
+#[derive(Default)]
+pub(super) struct Kept {
+    pointer: Pointer,
     /// The GUI system's viewport cache, made with the system (`GUISystem::GUISystem` 0x00524240) on the first frame the
     /// window has a size.
-    viewport: Local<'s, Option<ViewportCache>>,
+    viewport: Option<ViewportCache>,
     /// The serials of the last batches sent to the minimap and the full map (map.rs builds them, core's
     /// `update_shared_map_creatures`): each is sent once, when its movie has started.
-    map_batch: Local<'s, (u64, u64)>,
+    map_batch: (u64, u64),
+    /// The stand-in for the lend ([`Lending`]), made once.
+    spare: Option<paragon_core::world::World>,
 }
 
 /// What the movies share with the engine's side, in one parameter (a system takes sixteen).
@@ -59,61 +66,82 @@ pub(super) struct Shares<'w> {
     sounds: Res<'w, crate::audio::gamesound::InterfaceSounds>,
     contexts: Res<'w, crate::input::contexts::ContextCommands>,
     registered: Res<'w, crate::ui::portrait::Registered>,
-    cache: ResMut<'w, crate::scripting::ScriptCache>,
-    job: ResMut<'w, crate::ui::saves::SaveJob>,
-    chargen: ResMut<'w, CharGenState>,
     lend: NonSend<'w, Lend>,
     paperdoll: Option<Res<'w, crate::ui::paperdoll::FigureTarget>>,
     pillarbox: Res<'w, crate::render::pillarbox::Pillarbox>,
 }
 
-/// What the drive reads and writes of the app besides the rules.
+/// What the drive reads and writes of the app before the movies are stepped: the window's input, the pointer's settings and
+/// the handles the movies share with the engine.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct Drive<'w, 's> {
-    movies: NonSendMut<'w, Movies>,
     time: Res<'w, Time<Real>>,
     shared: Res<'w, Shared>,
     install: Res<'w, Install>,
     shares: Shares<'w>,
     talks: Res<'w, Talks>,
-    images: ResMut<'w, Assets<Image>>,
     taken: ResMut<'w, GuiTaken>,
     windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
     mouse: Res<'w, ButtonInput<MouseButton>>,
     remote: ResMut<'w, GuiInput>,
     raw: Raw<'w, 's>,
     keyboard: Res<'w, ButtonInput<KeyCode>>,
+}
+
+/// What the drive writes of the app once the movies are stepped and the world is back.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct After<'w> {
+    images: ResMut<'w, Assets<Image>>,
+    taken: ResMut<'w, GuiTaken>,
     asked: ResMut<'w, TalkAsked>,
     pointer_over: ResMut<'w, crate::ui::hud::PointerOverGui>,
 }
 
 /// The movies driven for a frame: the rules lent to their hooks while they are stepped ([`Lend`]), so a movie's message is
-/// answered at once. Exclusive: the hooks run the rules over the whole world.
-pub(super) fn drive(world: &mut World, params: &mut SystemState<Drive>) {
-    rules::with_rules_beside(world, |world, rules| {
-        if let Ok(drive) = params.get_mut(world) {
-            drive_movies(drive, rules);
-        }
-    });
+/// answered at once. Exclusive: the hooks run the rules over the whole world. The rules' world is the app's own, so the
+/// drive's parts leave it first: the movies are taken out for the frame, what the drive reads of the app is read (or its
+/// shared handles cloned) before the step, the world is lent whole while the movies step, and what the step writes of the
+/// app is written once the world is back.
+pub(super) fn drive(
+    world: &mut World,
+    params: &mut SystemState<Drive>,
+    after: &mut SystemState<After>,
+    mut keep: Local<Kept>,
+) {
+    if !rules::has_rules(world)
+        || !Lending::can_lend(world)
+        || after.get_mut(world).is_err()
+        || !world.contains_non_send::<Movies>()
+    {
+        return;
+    }
+    let mut movies = std::mem::take(&mut *world.non_send_mut::<Movies>());
+    drive_movies(world, params, after, &mut keep, &mut movies);
+    *world.non_send_mut::<Movies>() = movies;
 }
 
-fn drive_movies(drive: Drive, world: &mut paragon_core::world::World) {
+fn drive_movies(
+    world: &mut World,
+    params: &mut SystemState<Drive>,
+    after: &mut SystemState<After>,
+    keep: &mut Kept,
+    movies: &mut Movies,
+) {
+    // `CloseHud` closed the HUD's seven (core's `Interface::hud_closed`), read before the world is lent to the movies.
+    let hud_was_closed = rules::rules(world).interface.hud_closed;
+    let Ok(drive) = params.get_mut(world) else { return };
     let Drive {
-        mut movies,
         time,
         shared,
         install,
         shares,
         talks,
-        mut images,
         mut taken,
         windows,
         mouse,
         mut remote,
         mut raw,
         keyboard,
-        mut asked,
-        mut pointer_over,
     } = drive;
     let Shares {
         tree,
@@ -122,20 +150,13 @@ fn drive_movies(drive: Drive, world: &mut paragon_core::world::World) {
         sounds,
         contexts,
         registered,
-        mut cache,
-        mut job,
-        mut chargen,
         lend,
         paperdoll,
         pillarbox,
     } = shares;
-    // `CloseHud` closed the HUD's seven (core's `Interface::hud_closed`), read before the world is lent to the movies.
-    let hud_was_closed = world.interface.hud_closed;
     // The lists and `GUI.SelectedChar` set to what the views now hold, once a frame before any movie's observers look
     // (the tree's lists.rs): what changed tells the observers on its way.
     tree.0.lock().unwrap().file_lists();
-    // From here to the end of the movies' step the world is theirs to answer with.
-    let lending = Lending::new(&lend, world, &mut cache, &mut job, &mut chargen);
     // The party member whose portrait a left click landed on: the portrait's rollover wrote its id to
     // `GameModeExplore.GUITargetedPlayer` (Portrait.as:69-82), which the engine reads as the cursor's target; the click
     // selects it (Party::Select, Shift adds).
@@ -306,7 +327,7 @@ fn drive_movies(drive: Drive, world: &mut paragon_core::world::World) {
     let illegal = tree.0.lock().unwrap().illegal.clone();
     // `ScaleformManager::Update` 0x00516760: the keys go to the movie in front under the pointer as it stood at the last update,
     // then the moves (`SendMouseMoves` 0x00515680), then the movies are stepped.
-    let keys_to = raw.pointer.front();
+    let keys_to = keep.pointer.front();
     let infos: Vec<MovieInfo> = movies
         .0
         .iter()
@@ -361,14 +382,14 @@ fn drive_movies(drive: Drive, world: &mut paragon_core::world::World) {
     };
     let mut moves: Vec<Call> = Vec::new();
     for &movie in &dragging {
-        if !raw.pointer.drag.contains(&movie) {
-            moves.extend(raw.pointer.start_dragging(movie, buttons)); // 0x0060F5A3
+        if !keep.pointer.drag.contains(&movie) {
+            moves.extend(keep.pointer.start_dragging(movie, buttons)); // 0x0060F5A3
         }
     }
-    raw.pointer.drag = dragging;
-    moves.extend(raw.pointer.send_mouse_moves(at, under, &infos, buttons)); // 0x0051679A
+    keep.pointer.drag = dragging;
+    moves.extend(keep.pointer.send_mouse_moves(at, under, &infos, buttons)); // 0x0051679A
     for (i, m) in movies.0.iter_mut().enumerate() {
-        m.over = raw.pointer.hits().contains(&i);
+        m.over = keep.pointer.hits().contains(&i);
     }
     // The movies each press and release of the frame goes to (`DispatchMouseDown` 0x00512340, `DispatchMouseUp` 0x00512480); a
     // press also makes the front the capture, which the next event then sees.
@@ -377,9 +398,9 @@ fn drive_movies(drive: Drive, world: &mut paragon_core::world::World) {
         .iter()
         .map(|&(_, down)| {
             if down {
-                raw.pointer.mouse_down_targets(outside) // 0x00512964
+                keep.pointer.mouse_down_targets(outside) // 0x00512964
             } else {
-                raw.pointer.mouse_up_targets(outside) // 0x00512972
+                keep.pointer.mouse_up_targets(outside) // 0x00512972
             }
         })
         .collect();
@@ -409,6 +430,26 @@ fn drive_movies(drive: Drive, world: &mut paragon_core::world::World) {
         let t = tree.0.lock().unwrap();
         t.loading_up && !t.loading_outro
     };
+    // What the step reads of the app, owned for it (the shared handles cloned), and what it writes, kept to be written
+    // once the world is back: the presses taken, the pictures of the movies resized.
+    let delta = time.delta_secs();
+    let shift = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
+    let mut taken = GuiTaken(taken.0, taken.1);
+    let mut resized: Vec<(bevy::asset::AssetId<Image>, _)> = Vec::new();
+    let shared = (*shared).clone();
+    let install = (*install).clone();
+    let talks = (*talks).clone();
+    let tree = (*tree).clone();
+    let calls = crate::ui::gui::GuiCalls(calls.0.clone());
+    let messages = (*messages).clone();
+    let sounds = (*sounds).clone();
+    let contexts = (*contexts).clone();
+    let registered = crate::ui::portrait::Registered(registered.0.clone());
+    let lend = (*lend).clone();
+    let paperdoll = paperdoll.as_deref().cloned();
+    // From here to the end of the movies' step the world is theirs to answer with.
+    let lending = Lending::new(&lend, world, &mut keep.spare);
+    let stepped = 'step: {
     for (i, movie) in movies.0.iter_mut().enumerate() {
         // A scene closed is told so first, as `GUISystem::CloseScreen` tells it (`StopMovie` 0x00511940 → 0x00518CD0,
         // `_root.FinishSceneFromGame`): the movie's `SceneManager.EndMovie` runs its scene's `FinishScene_<label>`, where it
@@ -458,7 +499,7 @@ fn drive_movies(drive: Drive, world: &mut paragon_core::world::World) {
             if pointer::runs_in_load(loading_task, pointer::scene_flags(&movie.name))
                 && let Some(gui) = movie.gui.as_mut()
             {
-                gui.pump_tokens(time.delta_secs(), &mut |path| tree.0.lock().unwrap().walk(path));
+                gui.pump_tokens(delta, &mut |path| tree.0.lock().unwrap().walk(path));
             }
             shared.0.frames.lock().unwrap()[i] = None;
             continue;
@@ -479,7 +520,7 @@ fn drive_movies(drive: Drive, world: &mut paragon_core::world::World) {
                         pointer::CloseCall::Remove { .. } => {
                             movie.gui = None;
                             // The manager's lists let the destroyed movie go (`RemoveUnshownMovies` 0x00515320).
-                            raw.pointer.forget(i);
+                            keep.pointer.forget(i);
                         }
                     }
                 }
@@ -502,10 +543,10 @@ fn drive_movies(drive: Drive, world: &mut paragon_core::world::World) {
         let failed = movie.gui.is_none() && movie.started;
         let asked = create_movie_view(movie.gui.is_some(), failed, device.is_some());
         if asked == MovieView::NoManager {
-            return;
+            break 'step false;
         }
         if asked == MovieView::Made {
-            let Some(device) = device.clone() else { return };
+            let Some(device) = device.clone() else { break 'step false };
             let index = install.0.clone();
             let file = format!("{}.gfx", movie.name.trim_end_matches(".gfx"));
             let mut movie_size = view;
@@ -633,7 +674,7 @@ fn drive_movies(drive: Drive, world: &mut paragon_core::world::World) {
         if !movie.picture_bound {
             movie.picture_bound = true;
             if let Some(target) = paperdoll
-                .as_deref()
+                .as_ref()
                 .filter(|_| PAPERDOLL_ART.iter().any(|(m, _)| *m == movie.name))
                 && let Some(device) = device.as_ref()
                 && !gui.bind_bitmap(crate::ui::paperdoll::PICTURE, target.texture(&device.device))
@@ -649,9 +690,7 @@ fn drive_movies(drive: Drive, world: &mut paragon_core::world::World) {
         if movie.size != view || viewport_changed {
             gui.resize(view);
             movie.size = view;
-            if let Some(mut image) = images.get_mut(&movie.image) {
-                *image = blank_image(view);
-            }
+            resized.push((movie.image.id(), view));
             gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
         }
         if !movie.started {
@@ -711,7 +750,7 @@ fn drive_movies(drive: Drive, world: &mut paragon_core::world::World) {
         tree.0.lock().unwrap().resolution = size;
         // (The tree is locked per lookup: the callbacks the batch runs ask the hook for more.)
         if runs {
-            gui.pump_tokens(time.delta_secs(), &mut |path| tree.0.lock().unwrap().walk(path));
+            gui.pump_tokens(delta, &mut |path| tree.0.lock().unwrap().walk(path));
         }
         // A travel's leg: the engine's load step 7 asks the world map's movie whether it is still travelling and animating its
         // route (GUIWorldMap 0x0072EDC0, WorldMap.as's `GetTravelling` and `GetAnimating`); gui_map.rs's `travel` holds the load.
@@ -758,9 +797,9 @@ fn drive_movies(drive: Drive, world: &mut paragon_core::world::World) {
         let (pending, fogged) = if matches!(movie.name.as_str(), "minimap" | "map") && movie.started {
             let t = tree.0.lock().unwrap();
             let (built, sent) = if movie.name == "minimap" {
-                (&t.mapview.minimap_batch, &mut raw.map_batch.0)
+                (&t.mapview.minimap_batch, &mut keep.map_batch.0)
             } else {
-                (&t.mapview.map_batch, &mut raw.map_batch.1)
+                (&t.mapview.map_batch, &mut keep.map_batch.1)
             };
             let pending = (built.serial != *sent).then(|| {
                 *sent = built.serial;
@@ -1006,9 +1045,29 @@ fn drive_movies(drive: Drive, world: &mut paragon_core::world::World) {
         let own = gui.texture().filter(|_| !shared.0.layers.is_on());
         shared.0.frames.lock().unwrap()[i] = own.map(|texture| (texture, movie.image.id()));
     }
+    true
+    };
     drop(lending);
+    let Ok(After {
+        mut images,
+        taken: mut taken_now,
+        mut asked,
+        mut pointer_over,
+    }) = after.get_mut(world)
+    else {
+        return;
+    };
+    *taken_now = taken;
+    for (image, view) in resized {
+        if let Some(mut image) = images.get_mut(image) {
+            *image = blank_image(view);
+        }
+    }
+    if !stepped {
+        return;
+    }
     // For the cursor's pick (controls.rs `update_cursor`): MouseOverInterface (0x00511420) and GUITargetedPlayer.
-    pointer_over.over = raw.pointer.over_interface(true);
+    pointer_over.over = keep.pointer.over_interface(true);
     // The default cursor (`ScaleformManager::Update` 0x00516760): the capture movie's, else the topmost one under the pointer's.
     {
         let mut t = tree.0.lock().unwrap();
@@ -1020,8 +1079,8 @@ fn drive_movies(drive: Drive, world: &mut paragon_core::world::World) {
         };
         let live = |m: &&Movie| m.gui.is_some();
         let of = |at: Option<usize>| at.and_then(|i| movies.0.get(i)).filter(live).map(cursor_of);
-        let capture = of(raw.pointer.capture);
-        let topmost = of(raw.pointer.front());
+        let capture = of(keep.pointer.capture);
+        let topmost = of(keep.pointer.front());
         // `GUI.Dragging` (StartDraggingMessage 0x0060F3D0 sets it, StopDragging clears it).
         pointer_over.asked.append(&mut t.cursor_asks);
         let kept = std::mem::take(&mut pointer_over.cursor);
@@ -1040,7 +1099,8 @@ fn drive_movies(drive: Drive, world: &mut paragon_core::world::World) {
         asked.0 = talk_asked;
     }
     if let Some(member) = portrait_clicked {
-        let add = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
+        let add = shift;
+        let world = rules::rules_mut(world);
         if paragon_core::game::party::membership::members(world).contains(&member) {
             let changed = paragon_core::game::party::selection::select(
                 &mut paragon_core::scripting::delivery::functions(world).game,
@@ -1097,7 +1157,7 @@ fn drive_movies(drive: Drive, world: &mut paragon_core::world::World) {
             None => debug!("gui: no movie {} to stop", stop.movie),
         }
     }
-    scripted(&mut movies);
+    scripted(movies);
 }
 
 /// Scripted input for pictures and tests: `PARAGON_GUI_CLICK="x,y[,seconds]"` clicks the first movie.

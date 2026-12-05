@@ -1,39 +1,39 @@
-//! The seam between the app and the rules' world (#532, plan-b2c step S1): every way a system or a helper of the app
-//! reaches core's world, named once. Today the rules' world is a second Bevy world kept in [`ScriptWorld`]; once it is
-//! the app's own world (the plan's switch), only the bodies here change, not their callers:
+//! The seam between the app and the rules' world (#532, plan-b2c steps S1 and SW): every way a system or a helper of the
+//! app reaches core's world, named once. The rules' world is the app's own Bevy world: `World::install` put its object
+//! table and state there (the script plugin's build), each object an entity, and core's `World` is a cast of the whole
+//! app world:
 //!
-//! - [`State`] and [`StateMut`], the rules' state (`WorldState`) read or written by a system that touches no object:
-//!   `Res<WorldState>` and `ResMut<WorldState>` after the switch.
+//! - [`State`] and [`StateMut`], the rules' state (`Res<WorldState>`, `ResMut<WorldState>`) read or written by a system
+//!   that touches no object.
 //! - [`Rules`], the read view a system that reads objects by id takes: the state, the object table and the objects.
-//! - [`rules`] and [`rules_mut`], core's world in an exclusive system or a `&World` reader (the cast of
-//!   `World::from_ecs` after the switch), [`with_rules_unmarked`] for the app's own bookkeeping,
-//!   [`with_rules_beside`] for the movies' drive, which holds the app's parts while it lends the rules, and
-//!   [`has_rules`], whether there is one.
+//! - [`rules`] and [`rules_mut`], core's world in an exclusive system or a `&World` reader (core's `World::from_ecs`),
+//!   [`with_rules_unmarked`] for the app's own bookkeeping, and [`has_rules`], whether there is one.
 //! - [`with_scripts`] and [`with_game`], the one maker of a script call's parts and of core's `Functions` over them: the
 //!   install, the scripts read so far ([`ScriptCache`]) and the talk tables, scoped out of the world for the call.
-//! - [`rules_into`], a world made beside (a test's, a load's) made the app's.
+//! - [`rules_into`], a world made beside (a test's, the campaign's at the start) made the app's.
 //! - [`body_scope`] (and [`body_scope_or`] for a component with no default), one of a creature's components held across
 //!   a core call that needs the whole world; [`bodies_scope`], one component of many creatures.
 
-use super::{ScriptCache, ScriptWorld, with_world_functions};
+use super::{ScriptCache, with_world_functions};
 use crate::conversation::dialogue::talks::Talks;
 use bevy::ecs::component::Mutable;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::world::WorldState;
 use paragon_core::world::state::object::Object;
+use paragon_core::world::state::object_table::Objects;
 
 /// The rules' state read, for a system that reads no object.
 #[derive(SystemParam)]
 pub(crate) struct State<'w> {
-    world: Res<'w, ScriptWorld>,
+    state: Res<'w, WorldState>,
 }
 
 impl std::ops::Deref for State<'_> {
     type Target = WorldState;
 
     fn deref(&self) -> &WorldState {
-        &self.world.0
+        &self.state
     }
 }
 
@@ -41,20 +41,20 @@ impl std::ops::Deref for State<'_> {
 /// changed, as a `ResMut` is.
 #[derive(SystemParam)]
 pub(crate) struct StateMut<'w> {
-    world: ResMut<'w, ScriptWorld>,
+    state: ResMut<'w, WorldState>,
 }
 
 impl StateMut<'_> {
     /// The state written without marking it changed: the app's own bookkeeping (a list drained, the input's gate), which
     /// no reader of the world's changes waits on.
     pub(crate) fn bypass_change_detection(&mut self) -> &mut WorldState {
-        &mut self.world.bypass_change_detection().0
+        self.state.bypass_change_detection()
     }
 
     /// The state marked changed, as a `ResMut`'s `set_changed` does: after a write made through
     /// [`Self::bypass_change_detection`] that turned out to change it (a movie's write taken back).
     pub(crate) fn set_changed(&mut self) {
-        self.world.set_changed();
+        self.state.set_changed();
     }
 }
 
@@ -62,113 +62,120 @@ impl std::ops::Deref for StateMut<'_> {
     type Target = WorldState;
 
     fn deref(&self) -> &WorldState {
-        &self.world.0
+        &self.state
     }
 }
 
 impl std::ops::DerefMut for StateMut<'_> {
     fn deref_mut(&mut self) -> &mut WorldState {
-        &mut self.world.0
+        &mut self.state
     }
 }
 
 /// The rules read by a system that reads objects by their id and calls no rule: the state (through `Deref`), and each
-/// object found by its id, or every id walked ascending, the order every pass over the objects takes.
+/// object found by its id through core's object table, or every id walked ascending, the order every pass over the
+/// objects takes. It conflicts only with the objects' writers, which are exclusive.
 #[derive(SystemParam)]
-pub(crate) struct Rules<'w> {
-    world: Res<'w, ScriptWorld>,
+pub(crate) struct Rules<'w, 's> {
+    state: Res<'w, WorldState>,
+    table: Res<'w, Objects>,
+    objects: Query<'w, 's, &'static Object>,
 }
 
-impl Rules<'_> {
-    /// The object of id `id`, whatever its kind.
+impl Rules<'_, '_> {
+    /// The object of id `id`, whatever its kind (core's `World::get`).
     pub(crate) fn get(&self, id: u32) -> Option<&Object> {
-        self.world.0.get(id)
+        self.objects.get(self.table.entity(id)?).ok()
     }
 
-    /// The object of id `id` as `CClientExoApp::GetObjectById` (0x005D5BE0) finds it (core's `World::object`).
+    /// The object of id `id` as `CClientExoApp::GetObjectById` (0x005D5BE0) finds it (core's `World::object`): none for
+    /// the module, an area, the party, a world map or a pin.
     pub(crate) fn object(&self, id: u32) -> Option<&Object> {
-        self.world.0.object(id)
+        self.get(id).filter(|o| o.kind.is_object())
     }
 
     /// A creature's own fields by its id (core's `World::creature`).
     pub(crate) fn creature(&self, id: u32) -> Option<&paragon_core::game::combat::CreatureData> {
-        self.world.0.creature(id)
+        self.get(id).and_then(Object::creature_data)
     }
 
-    /// The hero's id (core's `World::hero`): the object a reader of the rules looks up most.
+    /// The hero's id (core's `WorldState::hero`): the object a reader of the rules looks up most.
     pub(crate) fn hero(&self) -> u32 {
-        self.world.0.hero()
+        self.state.hero()
     }
 
-    /// Every object's id, ascending.
+    /// Every object's id, ascending (the object table's order, never the query's).
     pub(crate) fn ids(&self) -> Vec<u32> {
-        self.world.0.ids()
+        self.table.iter().map(|(id, _)| id).collect()
     }
 
-    /// Whether the rules changed since the system last ran: the whole world's change, which the redraws wait on until
-    /// they read each object's (plan-b2c step C2).
+    /// Whether the rules' state changed since the system last ran: every write through the seam's [`rules_mut`],
+    /// [`with_game`] or a [`StateMut`] marks it, the app's own bookkeeping does not ([`with_rules_unmarked`]). The redraws
+    /// wait on it until they read each object's change (plan-b2c step C2).
     pub(crate) fn is_changed(&self) -> bool {
-        self.world.is_changed()
+        self.state.is_changed()
     }
 }
 
-impl std::ops::Deref for Rules<'_> {
+impl std::ops::Deref for Rules<'_, '_> {
     type Target = WorldState;
 
     fn deref(&self) -> &WorldState {
-        &self.world.0
+        &self.state
     }
 }
 
 /// Whether the app holds a rules' world (a test's app may have none).
 pub(crate) fn has_rules(world: &World) -> bool {
-    world.contains_resource::<ScriptWorld>()
+    world.contains_resource::<WorldState>()
 }
 
 /// The components through which a system has access to the rules' world, for the frame's order check
-/// (`frame::unordered_world_writers`); none before the rules' world is registered.
+/// (`frame::unordered_world_writers`): the state, the object table and the objects; none before the rules' world is
+/// registered.
 pub(crate) fn rules_components(world: &World) -> Vec<bevy::ecs::component::ComponentId> {
-    world.component_id::<ScriptWorld>().into_iter().collect()
+    [
+        world.component_id::<WorldState>(),
+        world.component_id::<Objects>(),
+        world.component_id::<Object>(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// When the rules' state was last marked changed: for a test that the app's own bookkeeping (a clock's step, a drain)
 /// marks nothing a reader of the world's changes would wake on.
 #[cfg(test)]
 pub(crate) fn state_last_changed(world: &World) -> bevy::ecs::change_detection::Tick {
-    world.resource_ref::<ScriptWorld>().last_changed()
+    world.resource_ref::<WorldState>().last_changed()
 }
 
 /// Core's world, read: for a system that takes `&World` and calls core's rules over it.
 pub(crate) fn rules(world: &World) -> &paragon_core::world::World {
-    &world.resource::<ScriptWorld>().0
+    paragon_core::world::World::from_ecs(world)
 }
 
-/// Core's world, to change it: for an exclusive system. It is marked changed, as a `ResMut` written is.
+/// Core's world, to change it: for an exclusive system. The rules' state is marked changed, as a `ResMut` written is.
 pub(crate) fn rules_mut(world: &mut World) -> &mut paragon_core::world::World {
-    &mut world.resource_mut::<ScriptWorld>().into_inner().0
+    world.resource_mut::<WorldState>().set_changed();
+    paragon_core::world::World::from_ecs_mut(world)
 }
 
 /// `call` given core's world to change as the app's own bookkeeping (a drain, the input's gate, the pick's highlight),
-/// not marked changed: no reader of the world's changes (`redraw_changed`, `redraw_worn`) waits on it.
+/// not marked changed: no reader of the world's changes (`redraw_changed`, `redraw_worn`) waits on it. Core marks the
+/// state changed as it writes it; the mark it had before the call is put back after.
 pub(crate) fn with_rules_unmarked<T>(world: &mut World, call: impl FnOnce(&mut paragon_core::world::World) -> T) -> T {
-    call(&mut world.resource_mut::<ScriptWorld>().bypass_change_detection().0)
+    let marked = world.resource_ref::<WorldState>().last_changed();
+    let answer = call(paragon_core::world::World::from_ecs_mut(world));
+    world.resource_mut::<WorldState>().set_last_changed(marked);
+    answer
 }
 
-/// `call` given core's world beside the rest of the app's, for an exclusive system that holds the app's parts while
-/// core's rules run: the movies' drive, which lends the rules to the movies' hooks for the time it steps the movies
-/// (ui/gui's `Lend`). Marked changed, as [`rules_mut`]. None where there is no rules' world. After the switch the rules'
-/// world is the app's own and cannot sit beside it: the caller's parts then leave the world for the call instead
-/// (plan-b2c step SW).
-pub(crate) fn with_rules_beside<T>(
-    world: &mut World,
-    call: impl FnOnce(&mut World, &mut paragon_core::world::World) -> T,
-) -> Option<T> {
-    world.try_resource_scope(|app, mut rules: Mut<ScriptWorld>| call(app, &mut rules.0))
-}
-
-/// `world` made the app's rules' world, in place of the one it held.
+/// `world` made the app's rules' world, in place of the one it held (core's `World::move_into`): its objects and state
+/// moved in, the app's own entities and resources kept.
 pub(crate) fn rules_into(app: &mut World, world: paragon_core::world::World) {
-    app.insert_resource(ScriptWorld(world));
+    world.move_into(app);
 }
 
 /// `call` given core's world with the parts a script call is made with: the install, the scripts read so far and the
@@ -340,7 +347,8 @@ mod tests {
     #[test]
     fn with_game_calls_on_the_apps_rules_with_or_without_the_talk_tables() {
         let mut app = App::new();
-        app.init_resource::<ScriptWorld>().init_resource::<ScriptCache>();
+        rules_into(app.world_mut(), paragon_core::world::World::default());
+        app.init_resource::<ScriptCache>();
         assert!(with_game(app.world_mut(), |_| ()).is_none(), "no install: no call");
         let Some(install) = crate::test_support::install() else {
             return;

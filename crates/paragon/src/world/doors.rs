@@ -184,7 +184,7 @@ fn placeable_looks(world: &mut World, looks: &mut SystemState<Looks>) {
 struct Looks<'w, 's> {
     commands: Commands<'w, 's>,
     install: Res<'w, crate::world::level::Install>,
-    rules: rules::Rules<'w>,
+    rules: rules::Rules<'w, 's>,
     clips: ResMut<'w, Assets<AnimationClip>>,
     graphs: ResMut<'w, Assets<AnimationGraph>>,
     placeables: Query<

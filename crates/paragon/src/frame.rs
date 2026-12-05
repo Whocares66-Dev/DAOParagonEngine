@@ -154,7 +154,10 @@ impl Plugin for FrameOrderPlugin {
 
 /// The pairs of systems of a schedule that both use the script world, one at least writing it, with no order between
 /// them, by name: the frame of the exe is one chain of calls (`EclipseGame::Update` 0x00412EB0), so two such always have
-/// an order there, and a pair without one here runs in whichever order the schedule's build happens to give.
+/// an order there, and a pair without one here runs in whichever order the schedule's build happens to give. A pair
+/// conflicts on the rules' state, table or objects (`rules::rules_components`); or on the whole world, which Bevy lists
+/// with no component (one of the two exclusive, as every system that calls core over the whole world is), where each of
+/// the two reaches the rules: exclusive, or with access to one of their components.
 pub fn unordered_world_writers(
     world: &mut World,
     label: impl bevy::ecs::schedule::ScheduleLabel,
@@ -171,12 +174,27 @@ pub fn unordered_world_writers(
             .systems()
             .map(|systems| systems.map(|(key, system)| (key, system.name().to_string())).collect())
             .unwrap_or_default();
-        schedule
-            .graph()
+        let graph = schedule.graph();
+        let reaches = |key| {
+            graph.systems.get(key).is_some_and(|system| match system.access() {
+                bevy::ecs::system::SystemAccess::Exclusive => true,
+                bevy::ecs::system::SystemAccess::Shared(access) => {
+                    rules.iter().any(|&c| access.combined_access().has_read(c))
+                }
+                bevy::ecs::system::SystemAccess::None => false,
+            })
+        };
+        graph
             .conflicting_systems()
             .0
             .iter()
-            .filter(|(_, _, on)| on.iter().any(|c| rules.contains(c)))
+            .filter(|(a, b, on)| {
+                if on.is_empty() {
+                    reaches(*a) && reaches(*b)
+                } else {
+                    on.iter().any(|c| rules.contains(c))
+                }
+            })
             .map(|(a, b, _)| {
                 (
                     names.get(a).cloned().unwrap_or_default(),

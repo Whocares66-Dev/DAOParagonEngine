@@ -25,46 +25,55 @@ impl Lend {
     }
 }
 
-/// The parts lent for as long as it lives, and put back when it goes.
+/// The parts lent for as long as it lives, and put back when it goes: the app's world whole (the rules' world is the app's
+/// own), with the scripts read so far, the save screens' job and character creation's state taken out of it for the hooks,
+/// a stand-in world in its place meanwhile.
 pub(super) struct Lending<'a> {
     lend: &'a Lend,
-    world: &'a mut paragon_core::world::World,
-    cache: &'a mut crate::scripting::ScriptCache,
-    job: &'a mut crate::ui::saves::SaveJob,
-    chargen: &'a mut CharGenState,
+    world: &'a mut bevy::prelude::World,
+    /// The stand-in, kept from one lend to the next so that none is made each frame.
+    spare: &'a mut Option<paragon_core::world::World>,
 }
 
 impl<'a> Lending<'a> {
+    /// Whether the app has what is lent: the rules' world, the scripts read so far, the save screens' job and creation's
+    /// state.
+    pub(super) fn can_lend(world: &bevy::prelude::World) -> bool {
+        crate::scripting::rules::has_rules(world)
+            && world.contains_resource::<crate::scripting::ScriptCache>()
+            && world.contains_resource::<crate::ui::saves::SaveJob>()
+            && world.contains_resource::<CharGenState>()
+    }
+
+    /// The app's world lent ([`Self::can_lend`] says it can be), marked changed as the rules written are.
     pub(super) fn new(
         lend: &'a Lend,
-        world: &'a mut paragon_core::world::World,
-        cache: &'a mut crate::scripting::ScriptCache,
-        job: &'a mut crate::ui::saves::SaveJob,
-        chargen: &'a mut CharGenState,
+        world: &'a mut bevy::prelude::World,
+        spare: &'a mut Option<paragon_core::world::World>,
     ) -> Self {
+        let cache = std::mem::take(&mut *world.resource_mut::<crate::scripting::ScriptCache>());
+        let job = std::mem::take(&mut *world.resource_mut::<crate::ui::saves::SaveJob>());
+        let chargen = std::mem::take(&mut *world.resource_mut::<CharGenState>());
+        let stand_in = spare.take().unwrap_or_default();
+        let rules = std::mem::replace(crate::scripting::rules::rules_mut(world), stand_in);
         *lend.0.borrow_mut() = Some(Lent {
-            world: std::mem::take(world),
-            cache: std::mem::take(cache),
-            job: std::mem::take(job),
-            chargen: std::mem::take(chargen),
-        });
-        Self {
-            lend,
-            world,
+            world: rules,
             cache,
             job,
             chargen,
-        }
+        });
+        Self { lend, world, spare }
     }
 }
 
 impl Drop for Lending<'_> {
     fn drop(&mut self) {
         if let Some(lent) = self.lend.0.borrow_mut().take() {
-            *self.world = lent.world;
-            *self.cache = lent.cache;
-            *self.job = lent.job;
-            *self.chargen = lent.chargen;
+            let stand_in = std::mem::replace(paragon_core::world::World::from_ecs_mut(self.world), lent.world);
+            *self.spare = Some(stand_in);
+            *self.world.resource_mut::<crate::scripting::ScriptCache>() = lent.cache;
+            *self.world.resource_mut::<crate::ui::saves::SaveJob>() = lent.job;
+            *self.world.resource_mut::<CharGenState>() = lent.chargen;
         }
     }
 }
@@ -74,23 +83,36 @@ mod tests {
 
     use super::*;
 
+    /// A resource of the app's own, beside the rules.
+    #[derive(bevy::prelude::Resource)]
+    struct AppOwn;
+
+    /// While the movies step, a hook shall reach the app's world (its rules, its scripts read so far) through the lend, and
+    /// a hook inside a hook none; when the lend ends, the app's world shall be back whole, its rules and its own resources.
     #[test]
     fn the_lend_gives_the_world_while_it_lasts_and_takes_it_back() {
         let lend = Lend::default();
-        let mut world = paragon_core::world::World::default();
-        let mut cache = crate::scripting::ScriptCache::default();
-        let mut job = crate::ui::saves::SaveJob::default();
-        let mut chargen = CharGenState::default();
-        let hero = world.hero();
+        let mut world = bevy::prelude::World::new();
+        crate::scripting::rules::rules_into(&mut world, paragon_core::world::World::default());
+        world.init_resource::<crate::scripting::ScriptCache>();
+        world.init_resource::<crate::ui::saves::SaveJob>();
+        world.init_resource::<CharGenState>();
+        world.insert_resource(AppOwn);
+        assert!(Lending::can_lend(&world));
+        let hero = crate::scripting::rules::rules(&world).hero();
         // Nothing lent: a hook queues the message for the frame.
         assert!(lend.with(|_| ()).is_none());
+        let mut spare = None;
         {
-            let _lending = Lending::new(&lend, &mut world, &mut cache, &mut job, &mut chargen);
+            let _lending = Lending::new(&lend, &mut world, &mut spare);
             assert_eq!(lend.with(|l| l.world.hero()), Some(hero));
+            assert_eq!(lend.with(|l| l.world.ecs().contains_resource::<AppOwn>()), Some(true));
             // A handler is not in a handler: the lend in use is none.
             assert_eq!(lend.with(|_| lend.with(|_| ()).is_none()), Some(true));
         }
         assert!(lend.with(|_| ()).is_none());
-        assert_eq!(world.hero(), hero);
+        assert_eq!(crate::scripting::rules::rules(&world).hero(), hero);
+        assert!(world.contains_resource::<AppOwn>(), "the app's own resources back");
+        assert!(Lending::can_lend(&world), "the lent parts back");
     }
 }

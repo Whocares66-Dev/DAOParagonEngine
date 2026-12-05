@@ -1,5 +1,5 @@
 //! The game's behaviour, Paragon's side (dev/plan.md, workstreams 4 to 6): the script world
-//! (`paragon-core`'s `World`) kept as a resource beside the entities, its events dispatched each
+//! (`paragon-core`'s `World`), the app's own Bevy world with its objects as entities, its events dispatched each
 //! frame, and each creature's current command carried out on its entity: an animation played
 //! from its clips for its length and loops, a wait waited. A command Paragon cannot carry out yet
 //! ends at once as failed (`COMMAND_FAILED`), so a queue never stalls on it.
@@ -55,10 +55,6 @@ use performer::{
     play_rows::statues, stepping::trace_clips, weapons::hang_weapons, weapons::move_weapons,
 };
 use std::sync::Arc;
-
-/// The world as the scripts see it.
-#[derive(Resource, Default)]
-pub struct ScriptWorld(pub World);
 
 /// The hero's template's script, variables, sound set and looks (`CCPlayer::CreateHero` 0x0069D910 loads `default_player`,
 /// or the resref of the record it is given, through `LoadCreatureFromTemplate` 0x0069D790, whose `CCCreature::Load` reads
@@ -649,8 +645,12 @@ pub struct ScriptPlugin;
 
 impl Plugin for ScriptPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<ScriptWorld>()
-            .init_resource::<objects::ObjectEntities>()
+        // The rules' world is the app's own: its object table and state installed here, its module, party and hero made
+        // (a world moved in before, a test's, is kept).
+        if !rules::has_rules(app.world()) {
+            World::install(app.world_mut());
+        }
+        app.init_resource::<objects::ObjectEntities>()
             .init_resource::<ScriptCache>()
             .init_resource::<ScriptTrace>()
             .init_resource::<HostOrders>()

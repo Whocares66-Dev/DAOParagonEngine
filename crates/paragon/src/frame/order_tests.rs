@@ -11,6 +11,10 @@ fn a_reader(_state: rules::State) {}
 
 fn another_reader(_state: rules::State) {}
 
+fn an_exclusive_user(_world: &mut World) {}
+
+fn a_bystander(_time: Res<Time>) {}
+
 fn app() -> App {
     let mut app = App::new();
     app.insert_resource(Time::<()>::default()).add_plugins(FrameOrderPlugin);
@@ -33,6 +37,20 @@ fn two_users_of_the_world_one_writing_with_no_order_between_them_are_found() {
     let mut readers = app();
     readers.add_systems(Update, (a_reader, another_reader));
     assert!(unordered_world_writers(readers.world_mut(), Update).is_empty());
+}
+
+/// While a system that calls core over the whole world (exclusive, so listed by Bevy with no component) and another that
+/// uses the script world have no order between them, the order check shall name the pair, as it names two writers; an
+/// exclusive system and one that uses nothing of the script world make no pair.
+#[test]
+fn an_exclusive_user_of_the_world_and_another_user_with_no_order_between_them_are_found() {
+    let mut with_reader = app();
+    with_reader.add_systems(Update, (an_exclusive_user, a_reader));
+    assert_eq!(unordered_world_writers(with_reader.world_mut(), Update).len(), 1);
+
+    let mut with_bystander = app();
+    with_bystander.add_systems(Update, (an_exclusive_user, a_bystander, a_reader.after(an_exclusive_user)));
+    assert!(unordered_world_writers(with_bystander.world_mut(), Update).is_empty());
 }
 
 /// Where each writer of the script world has its place in the frame (the input's dispatch, the world pass, the mode's
