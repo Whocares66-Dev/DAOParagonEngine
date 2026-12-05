@@ -233,4 +233,76 @@ mod tests {
         app.update();
         assert!(!pushed(&app));
     }
+
+    /// Fixture: the group a movie's commands make and put on.
+    const MOVIE_GROUP: &str = "TestMovieContext";
+
+    /// The messages the frames' dispatch sent, in order.
+    #[derive(Resource, Default)]
+    struct Sent(Vec<crate::input::KeyMessage>);
+
+    /// A key's record as the window reports it, and the key's state as Bevy's input keeps it, for the next frame.
+    fn key(app: &mut App, code: KeyCode, state: bevy::input::ButtonState) {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.clear();
+        match state {
+            bevy::input::ButtonState::Pressed => keys.press(code),
+            bevy::input::ButtonState::Released => keys.release(code),
+        }
+        app.world_mut()
+            .write_message(bevy::window::WindowEvent::KeyboardInput(bevy::input::keyboard::KeyboardInput {
+                key_code: code,
+                logical_key: bevy::input::keyboard::Key::Unidentified(bevy::input::keyboard::NativeKey::Unidentified),
+                state,
+                text: None,
+                repeat: false,
+                window: Entity::PLACEHOLDER,
+            }));
+    }
+
+    /// A movie's command on the groups is applied after the frame's read, at the frame's Contexts step: the key pressed in
+    /// the frame the command is applied in passes the groups as they were, and from the next frame the new groups gate it.
+    /// [`InputMapper::Dispatch` 0x0087D690 gates a frame's events against the groups as the dispatch began; the movies'
+    /// fscommands `BlockGameMessagesByDefault` 0x0051C390 and `PushContext` 0x005205A0 change them for the next]
+    #[test]
+    fn a_movies_context_command_gates_from_the_next_frame() {
+        use crate::input::KeyMessage;
+        use paragon_core::input::contexts::ContextCommand;
+        let mut app = App::new();
+        // The input's systems that need the install or the interface are passed over: the gate's read and the movies'
+        // commands are asked.
+        app.set_error_handler(bevy::ecs::error::ignore);
+        app.add_plugins(crate::input::InputPlugin)
+            .insert_resource(ScriptWorld(paragon_core::world::World::default()))
+            .insert_resource(crate::input::ActionKeys(
+                paragon_core::input::bindings::ActionKeys::load(Vec::<(String, String)>::new(), None),
+            ))
+            .insert_resource(Time::<Real>::new(std::time::Instant::now()))
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<bevy::input::mouse::AccumulatedMouseMotion>()
+            .init_resource::<Sent>()
+            .add_message::<bevy::input::mouse::MouseWheel>()
+            .add_message::<bevy::window::WindowEvent>()
+            .add_systems(
+                PreUpdate,
+                (|mut messages: MessageReader<KeyMessage>, mut sent: ResMut<Sent>| sent.0.extend(messages.read()))
+                    .after(crate::input::InputSet::Read),
+            );
+        let first = KeyMessage::SelectPartyMember {
+            index: 0,
+            inclusive: false,
+        };
+        let commands = app.world().resource::<ContextCommands>().clone();
+        commands.send(ContextCommand::BlockByDefault(MOVIE_GROUP.into()));
+        commands.send(ContextCommand::Push(MOVIE_GROUP.into()));
+        key(&mut app, KeyCode::F1, bevy::input::ButtonState::Pressed);
+        app.update();
+        assert_eq!(app.world().resource::<Sent>().0, [first], "the frame the commands are applied in");
+        key(&mut app, KeyCode::F1, bevy::input::ButtonState::Released);
+        app.update();
+        key(&mut app, KeyCode::F1, bevy::input::ButtonState::Pressed);
+        app.update();
+        assert_eq!(app.world().resource::<Sent>().0, [first], "the next frames: barred");
+    }
 }

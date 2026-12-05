@@ -144,3 +144,41 @@ pub(crate) fn handle(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Fixture: the object the last update's pick found, and the one this frame's pick finds.
+    const LAST: u32 = 7;
+    const THIS: u32 = 8;
+
+    /// What the click's handling saw under the cursor.
+    #[derive(Resource, Default)]
+    struct Seen(Option<UnderCursor>);
+
+    /// A click acts on the pick its frame began with: the frame's click messages are handled as the input is dispatched,
+    /// before the mode's update makes the frame's pick. [`EclipseGame::Update` 0x00412EB0: the dispatch, then
+    /// `FrameUpdate`; `GameModeExplore::Update` 0x00712F90 calls `UpdateCursor` 0x0070F270 at 0x0071306A]
+    #[test]
+    fn a_click_acts_on_the_pick_its_frame_began_with() {
+        let mut app = App::new();
+        // The order alone is asked: the input's own systems, which need the install, are passed over.
+        app.set_error_handler(bevy::ecs::error::ignore);
+        app.add_plugins((crate::input::InputPlugin, crate::input::controls::ControlsPlugin))
+            .init_resource::<Seen>()
+            .insert_resource(UnderCursor::Object(LAST))
+            .add_systems(
+                PreUpdate,
+                (|under: Res<UnderCursor>, mut seen: ResMut<Seen>| seen.0 = Some(*under)).in_set(ClickMessages),
+            )
+            .add_systems(
+                PreUpdate,
+                (|mut under: ResMut<UnderCursor>| *under = UnderCursor::Object(THIS))
+                    .in_set(crate::input::controls::Pick),
+            );
+        app.world_mut().run_schedule(PreUpdate);
+        assert_eq!(app.world().resource::<Seen>().0, Some(UnderCursor::Object(LAST)));
+        assert_eq!(*app.world().resource::<UnderCursor>(), UnderCursor::Object(THIS));
+    }
+}

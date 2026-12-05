@@ -126,6 +126,12 @@ pub enum UnderCursor {
 #[derive(Resource, Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LastPick(pub Option<u32>);
 
+/// The mode's update's pick ([`update_cursor`]), after the frame's click messages (`EclipseGame::Update` 0x00412EB0: the
+/// input's dispatch, then `FrameUpdate`, whose mode update calls `UpdateCursor` 0x0070F270): a click acts on the pick the
+/// last update made.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Pick;
+
 pub struct ControlsPlugin;
 
 impl Plugin for ControlsPlugin {
@@ -138,13 +144,14 @@ impl Plugin for ControlsPlugin {
             .init_resource::<UnderCursor>()
             .init_resource::<LastPick>()
             .add_systems(Startup, spawn_drag_outline)
+            // The messages of the frame's clicks are handled as they are dispatched, before the mode's update
+            // (`EclipseGame::Update` 0x00412EB0: the dispatch, then `FrameUpdate`).
+            .configure_sets(PreUpdate, Pick.after(crate::input::clicks::ClickMessages))
             .add_systems(
                 PreUpdate,
                 (
                     read_look,
-                    // The messages of the frame's clicks are handled as they are dispatched, before the mode's update
-                    // (`EclipseGame::Update` 0x00412EB0: the dispatch, then `FrameUpdate`).
-                    update_cursor.after(crate::input::clicks::ClickMessages),
+                    update_cursor.in_set(Pick),
                     // The mode's update reads the inputs `InputSet::Read` filled (GameModeExplore::Update 0x00712F90).
                     drag_box.after(update_cursor),
                 )

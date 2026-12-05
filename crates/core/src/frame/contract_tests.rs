@@ -149,3 +149,47 @@ fn the_modes_update_runs_after_the_objects_updates() {
         "counted down after it"
     );
 }
+
+/// Whether the creature's commands' step ran in one frame walked.
+fn steps(w: &mut World, c: u32) -> bool {
+    let mut stepped = false;
+    walk(w, &mut |_, part| {
+        if matches!(part, HostPart::Step(turn) if turn.id == c) {
+            stepped = true;
+        }
+    });
+    stepped
+}
+
+/// When the pause key's message is handled, the game shall update no object in the frame it is handled in: the input's
+/// dispatch comes before the frame, so the frame's objects' update already finds the game paused. [EclipseGame::Update
+/// 0x00412EB0: the dispatch before FrameUpdate 0x005D7560; UserTogglePauseMessage, GameModeController::HandleMessage
+/// 0x006403C0, SetPaused 0x005D6740 with byPlayer 1 at 0x006403C7; World_Update 0x0064B010 takes no creature while
+/// paused]
+#[test]
+fn the_pause_key_holds_the_frame_it_is_pressed_in() {
+    let mut running = World::default();
+    let c = creature(&mut running, 0);
+    assert!(steps(&mut running, c), "fixture: unpaused, the creature's update runs");
+    let mut w = World::default();
+    let c = creature(&mut w, 0);
+    assert!(crate::scripting::delivery::functions(&mut w).user_set_paused(true));
+    assert!(!steps(&mut w, c));
+}
+
+/// When a click's message queues an event at the input's dispatch, the game shall deliver it in the drain of the frame it
+/// was queued in, before the frame's first object update. [EclipseGame::Update 0x00412EB0: the dispatch before
+/// FrameUpdate 0x005D7560; World_Update 0x0064B010's drain at 0x0064B047 before the levels' walk at 0x0064B064]
+#[test]
+fn a_clicks_order_is_queued_before_this_frames_drain() {
+    let mut w = World::default();
+    let c = creature(&mut w, 0);
+    queue_due(&mut w, c);
+    let mut at_step = None;
+    walk(&mut w, &mut |w, part| {
+        if matches!(part, HostPart::Step(turn) if turn.id == c) {
+            at_step = Some(w.queue_len());
+        }
+    });
+    assert_eq!(at_step, Some(0), "delivered before the creature's update");
+}
