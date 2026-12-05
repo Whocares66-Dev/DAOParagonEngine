@@ -322,14 +322,40 @@ impl SlotLooks {
     }
 }
 
-/// The scale a model is drawn at, from its appearance's row of apr_base (CAppearance::ApplyModelScale 0x006A13C0, called at the end
+/// A figure's animation scale, from its appearance's row of apr_base (CAppearance::ApplyModelScale 0x006A13C0, called at the end
 /// of SetupHeadParts 0x006BFCD0, where it gets there: [`HeadPartsSetup::built`]): ModelScaleX, ModelScaleY and ModelScaleZ (0xA3977767, 0xBA8C4626, 0x91A115E5), all three or
-/// none: the first column the row cannot give leaves the model unscaled (CRules::GetFloat false). `cell` reads a column of the
-/// row by name. The exe hands the three to the model's slot 0x7C (Object::SetRootNodeScale 0x00542FE0), which stores them as
-/// the root node's scale and marks it dirty: every node under it, hooks and attached models included, takes it; the walk
-/// capsule and personal space, which read other columns, are not in it.
+/// none: the first column the row cannot give leaves the figure's scale as it was, (1, 1, 1) (CRules::GetFloat false). `cell`
+/// reads a column of the row by name.
+///
+/// It is not a scale of the model. The exe hands the three to slot 0x7C of the creature's AnimBase (the call at 0x006A1444;
+/// the slot is 0x00A5D330, the vftable's entry at 0x00B59618), which forwards them to slot 0x30 of the current model's
+/// animatable side, `Object::SetAnimationScaleVector` 0x0054F7C0: that only stores them at the object's +0x290. No node is
+/// scaled: the meshes, the nodes' rest places, the hooks, weapons and effects stay as the model's file has them, and so do
+/// the walk capsule and personal space, which read other columns. What the stored vector does is [`clip_translation_scale`].
 pub fn model_scale(cell: impl Fn(&str) -> Option<f32>) -> Option<[f32; 3]> {
     Some([cell("ModelScaleX")?, cell("ModelScaleY")?, cell("ModelScaleZ")?])
+}
+
+/// A figure with no animation scale stored: the object's +0x290 as its constructor leaves it (`animationScale(1.0f, 1.0f,
+/// 1.0f)`, 0x0054F990's initialiser list).
+pub const UNIT_ANIMATION_SCALE: [f32; 3] = [1.0, 1.0, 1.0];
+
+/// What a clip's translation keys are multiplied by, axis by axis, on a figure whose animation scale is `figure`
+/// ([`model_scale`], [`UNIT_ANIMATION_SCALE`] where none was stored), `ignore_scale` being the clip file's
+/// AnimationIgnoreScale (4040, read by `ModelAnimation::Load` 0x00815FB0 into the clip's +0x2F).
+///
+/// `ModelAnimationTree::CollectActiveClips` (0x008149D0) gives each clip it lists, on the normal, the override and the
+/// additive list alike, the object's animation scale, or (1, 1, 1) where the clip's +0x2F is 1 (the test at 0x00814AC6).
+/// The vector3 sampler `SampleVector3Track` (0x00811A60) ends by multiplying the key it blended by that vector, x by x,
+/// y by y, z by z (`FMUL` at 0x00811AFE, 0x00811B05 and 0x00811B10), before the clips are blended with one another. The
+/// rotation, float and vector4 samplers (0x008118D0, 0x00811330, 0x00811B20) are handed the same vector and never read it.
+///
+/// So the scale is on the sampled key alone, a delta from the node's rest: the node goes to its rest plus the scaled key.
+/// Every vector3 track the model's nodes export is one (its nodes' translations, the root's among them); a rotation is not,
+/// and neither is the creature's own travel, which is the `.gad`'s gob channels read by `AnimClip::GetRootTranslation`
+/// (0x00A39260) under the root motion's own scale (`ai::movement::root_motion`).
+pub fn clip_translation_scale(figure: [f32; 3], ignore_scale: bool) -> [f32; 3] {
+    if ignore_scale { UNIT_ANIMATION_SCALE } else { figure }
 }
 
 /// A tint block's ten colours in the order `AnimBase::SetTintMaskColors` (0x00A604A0) hands them to a mesh node's
@@ -2186,17 +2212,23 @@ mod tests {
         }
     }
 
-    /// `Object::SetRootNodeScale` 0x00542FE0 copies the scale as it is to the root node's +0x110 (0x00543001): x, y and z each
-    /// their own axis, none swapped, none shared.
+    /// While a figure has an animation scale, each clip it plays shall have its translation keys multiplied by that scale,
+    /// each axis by its own column's value; a clip whose file says to ignore the scale shall play them as they are.
+    /// [ApplyModelScale 0x006A13C0 to SetAnimationScaleVector 0x0054F7C0; CollectActiveClips 0x008149D0: 0x00814AC6;
+    /// SampleVector3Track 0x00811A60: 0x00811AFE-0x00811B10]
     #[test]
-    fn set_root_node_scale_0x00542fe0_keeps_each_axis_its_own() {
+    fn a_clips_translation_keys_take_the_figures_scale_unless_the_clip_ignores_it() {
         let row = |c: &str| match c {
             "ModelScaleX" => Some(2.0),
             "ModelScaleY" => Some(3.0),
             "ModelScaleZ" => Some(4.0),
             _ => None,
         };
-        assert_eq!(model_scale(row), Some([2.0, 3.0, 4.0]));
+        let figure = model_scale(row).unwrap();
+        assert_eq!(clip_translation_scale(figure, false), [2.0, 3.0, 4.0]);
+        assert_eq!(clip_translation_scale(figure, true), [1.0, 1.0, 1.0]);
+        // A figure whose row gives no scale plays every clip unscaled.
+        assert_eq!(clip_translation_scale(UNIT_ANIMATION_SCALE, false), [1.0, 1.0, 1.0]);
     }
 
     #[test]

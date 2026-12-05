@@ -562,6 +562,9 @@ extern "C"
     float dl_clip_length(const dl_clip *clip); // seconds
     int dl_clip_additive(const dl_clip *clip);
     int dl_clip_override(const dl_clip *clip); // AnimationIsOverride (4012)
+    // AnimationIgnoreScale (4040): the clip's translation keys are played unscaled by the object's animation scale
+    // (Animation::ModelAnimation::Load 0x008160B0 reads it; ModelAnimationTree::CollectActiveClips 0x008149D0 tests it).
+    int dl_clip_ignore_scale(const dl_clip *clip);
     uint32_t dl_clip_channel_count(const dl_clip *clip);
     const char *dl_clip_channel_node(const dl_clip *clip, uint32_t channel); // lower case: "head"
     const char *dl_clip_channel_what(const dl_clip *clip, uint32_t channel); // "rotation", "translation"

@@ -3661,7 +3661,7 @@ gog,decision,note
 0x00542f40,not-needed,destructor: Rust ownership
 0x00542f70,not-needed,"constructor, copy or assignment: plumbing"
 0x00542fc0,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
-0x00542fe0,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
+0x00542fe0,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs); a creature's ModelScaleX/Y/Z does not come here (ApplyModelScale 0x006A13C0 calls the AnimBase's slot 0x7C, the animation scale, not this root node scale)"
 0x00543400,not-needed,destructor: Rust ownership
 0x00543410,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
 0x00543440,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
@@ -3827,7 +3827,7 @@ gog,decision,note
 0x0054f790,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
 0x0054f7a0,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
 0x0054f7b0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
-0x0054f7c0,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x0054f7c0,replaced,"Object::SetAnimationScaleVector: stores the object's animation scale (+0x290), which CAppearance::ApplyModelScale 0x006A13C0 sets from apr_base's ModelScaleX/Y/Z; Paragon keeps it on the figure (level/creature_spawn.rs Creature::animation_scale, ClipRest) and multiplies each clip's translation keys by it where the clip is made (creature/anim.rs bevy_clip_scaled, core animation/character.rs clip_translation_scale)"
 0x0054f7e0,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
 0x0054f7f0,replaced,"morph targets: the figure's morph application (creature/model_lod.rs, world/level.rs ApplyMorph)"
 0x0054f800,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
@@ -12604,7 +12604,7 @@ gog,decision,note
 0x00811500,replaced,Animation::DecodeRotation48: decodes a 48-bit packed rotation key: DAOLib's Clip.cpp reads the clips' rotation tracks
 0x00811660,replaced,Animation::DecodeRotation64: decodes a 64-bit packed rotation key (20 and 21-bit parts): DAOLib's Clip.cpp reads the clips' rotation tracks
 0x008118d0,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
-0x00811a60,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
+0x00811a60,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs, and its multiply of the sampled key by the clip's animation scale (0x00811AFE-0x00811B10) is baked into the curve's keys (creature/anim.rs bevy_clip_scaled, core animation/character.rs clip_translation_scale)"
 0x00811b20,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
 0x00811bd0,replaced,The entry's playhead and clip length are the AnimationPlayer's time and the loaded clip's length
 0x00811be0,replaced,"Animation::ModelAnimationTree::Entry::Advance: advances a tree node's playhead (a 16-bit fraction of the clip, wrapping when it loops, clamped at the end when it plays once): Bevy's ActiveAnimation advances and repeats the clip"
@@ -15041,7 +15041,7 @@ gog,decision,note
 0x00a5d210,replaced,"AnimBase::SetTintMask: puts a texture in a mesh's mml_tTintMask: convert's tint mask textures on the creature's materials (BodyTintMask, creature/character.rs)"
 0x00a5d2b0,replaced,"The creature's scene instance and model-holder plumbing: Bevy entities in the scene's hierarchy (render/, creature/figure.rs)"
 0x00a5d2e0,replaced,AnimBase::StopAnimationById: stops the clip of an animation-table row by name: ClipSet and the clip's row (clipset.rs play_row)
-0x00a5d330,replaced,"AnimBase::ForwardAnimatable30: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level/creature_spawn.rs spawn_creature)"
+0x00a5d330,replaced,"AnimBase::ForwardAnimatable30: hands the animation scale to the current model's SetAnimationScaleVector 0x0054F7C0 (the AnimBase's slot 0x7C, called by ApplyModelScale at 0x006A1444); Paragon gives the scale to the figure's clips directly (level/creature_spawn.rs Creature::animation_scale, creature/anim.rs bevy_clip_scaled)"
 0x00a5d440,replaced,"A voice's presence, play and length: creature/face.rs's heard time and the audio player (core animation/face.rs)"
 0x00a5d4a0,replaced,"AnimBase::SetModelFlag20: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level/creature_spawn.rs spawn_creature)"
 0x00a5d4d0,replaced,"A voice's presence, play and length: creature/face.rs's heard time and the audio player (core animation/face.rs)"

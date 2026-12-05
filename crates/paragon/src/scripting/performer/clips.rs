@@ -204,7 +204,7 @@ pub(crate) fn load_row(
     }
     let clip = paragon_data::animation_clips::read_clip(install, &file).ok()?;
     let mut animations = graphs.get_mut(&graph.0)?;
-    let mut made = crate::creature::anim::bevy_clip(&clip, &rest.0);
+    let mut made = crate::creature::anim::bevy_clip_scaled(&clip, &rest.0, rest.1);
     crate::audio::creature_sound::add_events(install, &file, &mut made);
     let sampling = paragon_core::animation::clip_set::Sampling::of(clip.additive, clip.is_override);
     let parent = performer.layers.map_or(animations.root, |l| l.parent(sampling));

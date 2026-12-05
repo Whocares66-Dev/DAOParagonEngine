@@ -50,6 +50,9 @@ pub(super) struct Creature {
     pub(super) drawn: usize,
     /// Its skeleton's rest translations as posed (the face's the head's), for its clips.
     pub(super) rest: bevy::platform::collections::HashMap<String, Vec3>,
+    /// Its animation scale (apr_base's ModelScaleX/Y/Z, core's `animation::character::model_scale`; `Vec3::ONE` where the
+    /// row gives none or its head was not built): what its clips' translation keys are multiplied by (`anim::bevy_clip_scaled`).
+    pub(super) animation_scale: Vec3,
     /// The model-space bind places of the nodes `CCCreature::EyesLocal` reads (`paragon_core::game_modes::staging::EYE_NODES`), by name in
     /// lower case.
     pub(super) bind: bevy::platform::collections::HashMap<String, Vec3>,
@@ -223,9 +226,10 @@ pub struct ClipTree {
 pub struct EyeBind(pub bevy::platform::collections::HashMap<String, Vec3>);
 
 /// A creature's skeleton's rest translations as posed, by node in lower case: what a clip's
-/// translation keys are deltas from, for clips made after it is drawn (a cutscene's).
+/// translation keys are deltas from, for clips made after it is drawn (a cutscene's); and its animation scale, which
+/// those keys are multiplied by (`Creature::animation_scale`; `anim::bevy_clip_scaled`).
 #[derive(Component, Clone)]
-pub struct ClipRest(pub bevy::platform::collections::HashMap<String, Vec3>);
+pub struct ClipRest(pub bevy::platform::collections::HashMap<String, Vec3>, pub Vec3);
 
 /// The looks a creature is drawn from where they are not its template's alone: its appearance as the scripts set it, where
 /// that is not its template's (a shape taken), else its template in what it wears now (a loaded game's: Anora in her
@@ -448,11 +452,13 @@ pub(super) fn spawn_creature(
     // The models hang from a body node, which the tilt turns (tilt.rs): the creature's own
     // transform stays its place and facing.
     //
-    // The appearance's ModelScaleX/Y/Z (apr_base) scale it, as the exe scales the model's root node once its head is built
-    // (CAppearance::ApplyModelScale 0x006A13C0 -> Object::SetRootNodeScale 0x00542FE0): the hook nodes, weapons and effects
-    // hang under it and take the scale; the walk capsule is not in it. SetupHeadParts calls it only where it reaches its
-    // tail (0x006BFCD0, core's `HeadPartsSetup::built`): the model kinds h and p, and s and w with a `mesh1` node.
-    let model_scale = appearance
+    // The appearance's ModelScaleX/Y/Z (apr_base) are the figure's animation scale, not a scale of this node or of any
+    // other: CAppearance::ApplyModelScale 0x006A13C0 stores them on the model (Object::SetAnimationScaleVector 0x0054F7C0)
+    // and the clips' translation keys are multiplied by them as they are sampled (core's `clip_translation_scale`). The
+    // meshes, hook nodes, weapons and effects under the body are as their files have them. SetupHeadParts calls it only
+    // where it reaches its tail (0x006BFCD0, core's `HeadPartsSetup::built`): the model kinds h and p, and s and w with a
+    // `mesh1` node.
+    let animation_scale = appearance
         .filter(|_| head_built)
         .and_then(|row| {
             paragon_core::animation::character::model_scale(|column| {
@@ -467,7 +473,7 @@ pub(super) fn spawn_creature(
     let body_node = commands
         .spawn((
             Name::new("body"),
-            Transform::from_scale(model_scale),
+            Transform::default(),
             Visibility::default(),
             crate::creature::tilt::Body::default(),
             crate::creature::figure::FigureOf(parent),
@@ -727,6 +733,7 @@ pub(super) fn spawn_creature(
             .filter_map(|name| Some((name.to_string(), assembly.rest.get(*name)?.w_axis.truncate())))
             .collect(),
         rest: assembly.translations.into_iter().collect(),
+        animation_scale,
         record,
         arrangements,
         look_bones: crate::creature::lookat::BONES
@@ -737,47 +744,3 @@ pub(super) fn spawn_creature(
     }
 }
 
-#[cfg(test)]
-mod set_root_node_scale_tests {
-    use bevy::prelude::*;
-    use bevy::transform::TransformPlugin;
-    use paragon_core::animation::character::model_scale;
-
-    /// A creature's body node at a row's scale with a hook node under it, as `spawn_creature` spawns them; the hook's
-    /// global transform once propagated.
-    fn hook_under_root(cell: impl Fn(&str) -> Option<f32>) -> GlobalTransform {
-        let mut app = App::new();
-        app.add_plugins(TransformPlugin);
-        let scale = model_scale(cell).map_or(Vec3::ONE, Vec3::from_array);
-        let root = app.world_mut().spawn(Transform::from_scale(scale)).id();
-        let hook = app
-            .world_mut()
-            .spawn((Transform::from_xyz(1.0, 1.0, 1.0), ChildOf(root)))
-            .id();
-        app.update();
-        *app.world().get::<GlobalTransform>(hook).unwrap()
-    }
-
-    /// `Object::SetRootNodeScale` 0x00542FE0 stores the scale on the root node and marks it dirty (0x00542FEF, 0x00542FF5), so
-    /// a node under the root, a hook a weapon or effect hangs from, is scaled with it, its place under the root too.
-    #[test]
-    fn set_root_node_scale_0x00542fe0_scales_every_node_under_the_root() {
-        let at = hook_under_root(|c| match c {
-            "ModelScaleX" => Some(2.0),
-            "ModelScaleY" => Some(3.0),
-            "ModelScaleZ" => Some(4.0),
-            _ => None,
-        });
-        assert!(at.scale().abs_diff_eq(Vec3::new(2.0, 3.0, 4.0), 1e-6));
-        assert!(at.translation().abs_diff_eq(Vec3::new(2.0, 3.0, 4.0), 1e-6));
-    }
-
-    /// With no scale stored (ApplyModelScale 0x006A13C0 not reaching slot 0x7C, or SetRootNodeScale 0x00542FE0 with no root at
-    /// 0x00542FEB), the model is left as it was: the nodes under the root at unit scale.
-    #[test]
-    fn set_root_node_scale_0x00542fe0_not_called_leaves_the_model_unscaled() {
-        let at = hook_under_root(|_| None);
-        assert!(at.scale().abs_diff_eq(Vec3::ONE, 1e-6));
-        assert!(at.translation().abs_diff_eq(Vec3::ONE, 1e-6));
-    }
-}

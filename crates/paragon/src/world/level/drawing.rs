@@ -184,17 +184,18 @@ impl Drawing<'_, '_, '_, '_> {
             self.idles
                 .entry((
                     name.to_ascii_lowercase(),
-                    crate::creature::anim::rest_key(&clip, &built.rest),
+                    crate::creature::anim::fit_key(&clip, &built.rest, built.animation_scale),
                 ))
                 .or_insert_with(|| {
                     let handle = self.clips.reserve_handle();
                     self.names.insert(&handle, &name, clip.length);
                     let (length, rest, install) = (clip.length, built.rest.clone(), shared.clone());
+                    let scale = built.animation_scale;
                     let waiting = crate::world::pool::spawn(move || {
                         daolib_sys::profile::on_pool(|| {
                             let mut c = {
                                 let _phase = daolib_sys::profile::phase("anim::bevy_clip");
-                                crate::creature::anim::bevy_clip(&clip, &rest)
+                                crate::creature::anim::bevy_clip_scaled(&clip, &rest, scale)
                             };
                             let _phase = daolib_sys::profile::phase("creature_sound::add_events");
                             crate::audio::creature_sound::add_events(&install, &name, &mut c);
@@ -504,7 +505,7 @@ impl Drawing<'_, '_, '_, '_> {
             player,
             transitions,
             AnimationGraphHandle(self.graphs.add(graph)),
-            ClipRest(built.rest.clone()),
+            ClipRest(built.rest.clone(), built.animation_scale),
             EyeBind(built.bind.clone()),
             ctree,
             performer,

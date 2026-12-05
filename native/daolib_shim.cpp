@@ -3498,6 +3498,11 @@ extern "C"
         return clip->clip.isOverride ? 1 : 0;
     }
 
+    int dl_clip_ignore_scale(const dl_clip *clip)
+    {
+        return clip->clip.ignoreScale ? 1 : 0;
+    }
+
     uint32_t dl_clip_channel_count(const dl_clip *clip)
     {
         return static_cast<uint32_t>(clip->clip.channels.size());

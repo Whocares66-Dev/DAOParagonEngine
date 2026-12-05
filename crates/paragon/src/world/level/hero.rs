@@ -102,13 +102,14 @@ fn layered(
 fn walker_clips(
     graph: Handle<AnimationGraph>,
     rest: &bevy::platform::collections::HashMap<String, Vec3>,
+    animation_scale: Vec3,
     appearance: Option<i32>,
     gender: i32,
 ) -> (AnimationPlayer, AnimationGraphHandle, ClipRest, ClipTree) {
     (
         AnimationPlayer::default(),
         AnimationGraphHandle(graph),
-        ClipRest(rest.clone()),
+        ClipRest(rest.clone(), animation_scale),
         ClipTree {
             appearance: appearance.unwrap_or(1),
             gender,
@@ -300,7 +301,7 @@ pub fn spawn_character(
     let mut animated = false;
     match walk {
         Ok(clip) => {
-            let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
+            let mut bevy_clip = crate::creature::anim::bevy_clip_scaled(&clip, &built.rest, built.animation_scale);
             crate::audio::creature_sound::add_events(&install.0, &walk_file, &mut bevy_clip);
             let handle = clips.add(bevy_clip, &walk_file, clip.length);
             state.walk = Some(layered(
@@ -320,7 +321,7 @@ pub fn spawn_character(
         Err(e) => warn!("{walk_file}: {e}"),
     }
     if let Some(clip) = &pause {
-        let mut bevy_clip = crate::creature::anim::bevy_clip(clip, &built.rest);
+        let mut bevy_clip = crate::creature::anim::bevy_clip_scaled(clip, &built.rest, built.animation_scale);
         if let Some(f) = &pause_file {
             crate::audio::creature_sound::add_events(&install.0, f, &mut bevy_clip);
         }
@@ -379,7 +380,7 @@ pub fn spawn_character(
                     && let Some(off) = &other
                     && let Ok(clip) = paragon_data::animation_clips::read_clip(&install.0, off)
                 {
-                    let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
+                    let mut bevy_clip = crate::creature::anim::bevy_clip_scaled(&clip, &built.rest, built.animation_scale);
                     crate::audio::creature_sound::add_events(&install.0, off, &mut bevy_clip);
                     let handle = clips.add(bevy_clip, off, clip.length);
                     let node = layered(
@@ -401,7 +402,7 @@ pub fn spawn_character(
                 .as_ref()
                 .and_then(|f| paragon_data::animation_clips::read_clip(&install.0, f).ok());
             if let Some(clip) = clip {
-                let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
+                let mut bevy_clip = crate::creature::anim::bevy_clip_scaled(&clip, &built.rest, built.animation_scale);
                 if let Some(f) = &file {
                     crate::audio::creature_sound::add_events(&install.0, f, &mut bevy_clip);
                 }
@@ -423,7 +424,7 @@ pub fn spawn_character(
             continue;
         };
         if let Ok(clip) = paragon_data::animation_clips::read_clip(&install.0, &file) {
-            let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
+            let mut bevy_clip = crate::creature::anim::bevy_clip_scaled(&clip, &built.rest, built.animation_scale);
             crate::audio::creature_sound::add_events(&install.0, &file, &mut bevy_clip);
             own_clips.insert(
                 row,
@@ -450,7 +451,7 @@ pub fn spawn_character(
             continue;
         };
         if let Ok(clip) = paragon_data::animation_clips::read_clip(&install.0, &file) {
-            let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
+            let mut bevy_clip = crate::creature::anim::bevy_clip_scaled(&clip, &built.rest, built.animation_scale);
             crate::audio::creature_sound::add_events(&install.0, &file, &mut bevy_clip);
             own_clips.insert(
                 row,
@@ -478,7 +479,7 @@ pub fn spawn_character(
             .as_ref()
             .and_then(|f| paragon_data::animation_clips::read_clip(&install.0, f).ok());
         if let Some(clip) = clip {
-            let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
+            let mut bevy_clip = crate::creature::anim::bevy_clip_scaled(&clip, &built.rest, built.animation_scale);
             if let Some(f) = &transition {
                 crate::audio::creature_sound::add_events(&install.0, f, &mut bevy_clip);
             }
@@ -506,7 +507,7 @@ pub fn spawn_character(
             .flatten()
             .or_else(|| install.0.anim_clip_combat(appearance, built.gender, id))?;
         let clip = paragon_data::animation_clips::read_clip(&install.0, &file).ok()?;
-        let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
+        let mut bevy_clip = crate::creature::anim::bevy_clip_scaled(&clip, &built.rest, built.animation_scale);
         crate::audio::creature_sound::add_events(&install.0, &file, &mut bevy_clip);
         Some(layered(
             &mut graph,
@@ -524,7 +525,7 @@ pub fn spawn_character(
         .as_ref()
         .and_then(|f| paragon_data::animation_clips::read_clip(&install.0, f).ok())
     {
-        let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
+        let mut bevy_clip = crate::creature::anim::bevy_clip_scaled(&clip, &built.rest, built.animation_scale);
         if let Some(f) = &run_file {
             crate::audio::creature_sound::add_events(&install.0, f, &mut bevy_clip);
         }
@@ -542,7 +543,7 @@ pub fn spawn_character(
             .appearance
             .and_then(|a| install.0.anim_clip(a, built.gender, row))?;
         let clip = paragon_data::animation_clips::read_clip(&install.0, &file).ok()?;
-        let bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
+        let bevy_clip = crate::creature::anim::bevy_clip_scaled(&clip, &built.rest, built.animation_scale);
         Some(layered(
             &mut graph,
             layers,
@@ -579,7 +580,7 @@ pub fn spawn_character(
         let leaf = |name: &str| -> Option<AnimationNodeIndex> {
             let file = install.0.tree_node_clip(tree.as_deref()?, name)?;
             let clip = paragon_data::animation_clips::read_clip(&install.0, &file).ok()?;
-            let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
+            let mut bevy_clip = crate::creature::anim::bevy_clip_scaled(&clip, &built.rest, built.animation_scale);
             crate::audio::creature_sound::add_events(&install.0, &file, &mut bevy_clip);
             Some(layered(
                 &mut graph,
@@ -601,7 +602,13 @@ pub fn spawn_character(
     };
     if animated {
         commands.entity(walker).insert((
-            walker_clips(graphs.add(graph), &built.rest, built.appearance, built.gender),
+            walker_clips(
+                graphs.add(graph),
+                &built.rest,
+                built.animation_scale,
+                built.appearance,
+                built.gender,
+            ),
             EyeBind(built.bind.clone()),
         ));
     }
@@ -753,8 +760,12 @@ mod walker_clips_tests {
     fn the_walked_hero_has_the_clip_tree_its_deathblow_needs() {
         let mut world = World::new();
         let rest = bevy::platform::collections::HashMap::default();
-        let hero = world.spawn(walker_clips(Handle::default(), &rest, Some(15), 2)).id();
-        let stand_in = world.spawn(walker_clips(Handle::default(), &rest, None, 1)).id();
+        let hero = world
+            .spawn(walker_clips(Handle::default(), &rest, Vec3::ONE, Some(15), 2))
+            .id();
+        let stand_in = world
+            .spawn(walker_clips(Handle::default(), &rest, Vec3::ONE, None, 1))
+            .id();
         let mut q = world.query::<(Entity, &AnimationGraphHandle, &ClipRest, &ClipTree)>();
         let trees: Vec<(Entity, i32, i32)> = q.iter(&world).map(|(e, _, _, t)| (e, t.appearance, t.gender)).collect();
         assert!(trees.contains(&(hero, 15, 2)), "{trees:?}");

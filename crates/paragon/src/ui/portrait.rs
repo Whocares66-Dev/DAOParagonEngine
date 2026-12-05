@@ -1005,7 +1005,12 @@ fn pose(
         } else if channel.what == "translation" {
             let v = |k: [f32; 4]| Vec3::new(k[0], k[1], k[2]);
             let base = rest.and_then(|r| r.0.get(&channel.node)).copied().unwrap_or(Vec3::ZERO);
-            local.translation = base + v(before.1).lerp(v(after.1), f);
+            // The figure's animation scale on the key, as on any clip it plays (`anim::bevy_clip_scaled`).
+            let scale = Vec3::from_array(paragon_core::animation::character::clip_translation_scale(
+                rest.map_or(Vec3::ONE, |r| r.1).to_array(),
+                clip.ignore_scale,
+            ));
+            local.translation = base + scale * v(before.1).lerp(v(after.1), f);
         }
     }
 }

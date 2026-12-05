@@ -8,6 +8,10 @@
 //! clip's god_rotation replacing the model's turned GOD as any rotation channel replaces its
 //! node's rotation). A rotation key is the node's rotation outright.
 //!
+//! A figure's animation scale (apr_base's ModelScaleX/Y/Z) multiplies that delta, axis by axis, unless the clip's file
+//! says to ignore it (core's `animation::character::clip_translation_scale`, from `CollectActiveClips` 0x008149D0 and
+//! `SampleVector3Track` 0x00811A60): [`bevy_clip_scaled`]. Nothing else of the figure is scaled by it.
+//!
 //! Root motion: a clip's channels are bound to the model's nodes by name and played as they are, the root's
 //! with them (`ModelAnimation::BindTracks` 0x008164C0, read for #353): nothing of its travel is taken out. A
 //! walk or run loop's root does not travel (the creature is moved at apr_base's Game_*Speed, the loop played
@@ -176,8 +180,32 @@ pub fn rest_key(clip: &Clip, rest: &HashMap<String, Vec3>) -> String {
     format!("{:016x}/{count}", hasher.finish())
 }
 
-/// A game clip as a Bevy one for a model whose nodes rest at `rest` (their translations, by name in lower case).
+/// [`rest_key`] for a figure whose animation scale is `scale`: the key of the clip as [`bevy_clip_scaled`] makes it, equal
+/// for two figures that rest alike where the clip moves them and scale its keys alike (a clip that ignores the scale is
+/// made the same whatever the figure's).
+pub fn fit_key(clip: &Clip, rest: &HashMap<String, Vec3>, scale: Vec3) -> String {
+    let scale = paragon_core::animation::character::clip_translation_scale(scale.to_array(), clip.ignore_scale);
+    let [x, y, z] = scale.map(f32::to_bits);
+    format!("{}/{x:08x}{y:08x}{z:08x}", rest_key(clip, rest))
+}
+
+/// A game clip as a Bevy one for a model whose nodes rest at `rest` (their translations, by name in lower case), on
+/// an object with no animation scale: a placeable's, a room's.
 pub fn bevy_clip(clip: &Clip, rest: &HashMap<String, Vec3>) -> AnimationClip {
+    bevy_clip_scaled(clip, rest, Vec3::ONE)
+}
+
+/// A game clip as a Bevy one for a figure whose nodes rest at `rest` and whose animation scale is `scale` (apr_base's
+/// ModelScaleX/Y/Z, `Vec3::ONE` where its row gives none): each translation key, a delta from the node's rest, is
+/// multiplied by the scale axis by axis before it is added to the rest, unless the clip ignores the scale (core's
+/// `clip_translation_scale`: `SampleVector3Track` 0x00811A60 multiplies the sampled key, 0x00811AFE-0x00811B10, by the
+/// vector `CollectActiveClips` 0x008149D0 gave the clip). The exe scales each sample as it is blended; a key scaled and
+/// then blended straight between its neighbours is the same value. Rotations are not scaled.
+pub fn bevy_clip_scaled(clip: &Clip, rest: &HashMap<String, Vec3>, scale: Vec3) -> AnimationClip {
+    let scale = Vec3::from_array(paragon_core::animation::character::clip_translation_scale(
+        scale.to_array(),
+        clip.ignore_scale,
+    ));
     let mut out = AnimationClip::default();
     for channel in &clip.channels {
         if channel.keys.is_empty() {
@@ -203,7 +231,7 @@ pub fn bevy_clip(clip: &Clip, rest: &HashMap<String, Vec3>) -> AnimationClip {
             let base = rest.get(&channel.node).copied().unwrap_or(Vec3::ZERO);
             let points: Vec<(f32, Vec3)> = keys
                 .iter()
-                .map(|(t, v)| (*t, base + Vec3::new(v[0], v[1], v[2])))
+                .map(|(t, v)| (*t, base + scale * Vec3::new(v[0], v[1], v[2])))
                 .collect();
             if let Ok(curve) = UnevenSampleAutoCurve::new(points) {
                 out.add_curve_to_target(
@@ -425,6 +453,7 @@ mod tests {
             length: 1.0,
             additive: true,
             is_override: false,
+            ignore_scale: false,
             channels: vec![empty, channel("bone_b", "rotation", true)],
         };
         let made = bevy_clip(&clip, &HashMap::default());
@@ -447,6 +476,7 @@ mod tests {
             length: 1.0,
             additive: false,
             is_override: false,
+            ignore_scale: false,
             channels,
         };
         bevy_clip(&clip, &HashMap::default())
@@ -509,6 +539,17 @@ mod tests {
         rest: &HashMap<String, Vec3>,
         bones: &[(&str, Transform)],
     ) -> Vec<Transform> {
+        play_on_figure(channels, rest, bones, Vec3::ONE, false)
+    }
+
+    /// [`bind_and_play`] on a figure whose animation scale is `scale`, the clip's file saying to ignore the scale or not.
+    fn play_on_figure(
+        channels: Vec<ClipChannel>,
+        rest: &HashMap<String, Vec3>,
+        bones: &[(&str, Transform)],
+        scale: Vec3,
+        ignore_scale: bool,
+    ) -> Vec<Transform> {
         use bevy::animation::{AnimatedBy, AnimationPlugin};
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default(), AnimationPlugin));
@@ -516,12 +557,13 @@ mod tests {
             length: 1.0,
             additive: false,
             is_override: false,
+            ignore_scale,
             channels,
         };
         let handle = app
             .world_mut()
             .resource_mut::<Assets<AnimationClip>>()
-            .add(bevy_clip(&clip, rest));
+            .add(bevy_clip_scaled(&clip, rest, scale));
         let made = creature_graph(Some((handle, Sampling::Normal)), []);
         let graph = app.world_mut().resource_mut::<Assets<AnimationGraph>>().add(made.graph);
         let mut player = AnimationPlayer::default();
@@ -595,6 +637,45 @@ mod tests {
         assert_eq!(out[2], Transform::default());
     }
 
+    /// While a figure has an animation scale, a bone a clip translates shall go to its rest plus the clip's key multiplied
+    /// by the scale axis by axis, its rest and its rotation unscaled; where the clip's file says to ignore the scale, to
+    /// its rest plus the key as it is. [ApplyModelScale 0x006A13C0; CollectActiveClips 0x008149D0: 0x00814AC6;
+    /// SampleVector3Track 0x00811A60: 0x00811AFE-0x00811B10]
+    #[test]
+    fn a_figures_scale_is_on_its_clips_translation_keys_alone() {
+        let at = Vec3::new(0.0, 1.0, 0.0);
+        let rest = HashMap::from_iter([("pelvis".to_owned(), at)]);
+        let turn = Quat::from_rotation_y(0.9);
+        let scale = Vec3::new(0.5, 2.0, 0.25);
+        let play = |ignore: bool| {
+            play_on_figure(
+                vec![
+                    held("pelvis", false, [2.0, 3.0, 4.0, 0.0]),
+                    held("pelvis", true, turn.to_array()),
+                ],
+                &rest,
+                &[("pelvis", Transform::from_translation(at))],
+                scale,
+                ignore,
+            )[0]
+        };
+        let scaled = play(false);
+        // The rest (0, 1, 0) is kept whole; the key (2, 3, 4) is taken at (0.5, 2, 0.25): (1, 6, 1).
+        assert!(
+            scaled.translation.abs_diff_eq(Vec3::new(1.0, 7.0, 1.0), 1e-4),
+            "{:?}",
+            scaled.translation
+        );
+        assert!(near(scaled.rotation, turn), "{:?}", scaled.rotation);
+        assert_eq!(scaled.scale, Vec3::ONE);
+        let ignored = play(true);
+        assert!(
+            ignored.translation.abs_diff_eq(Vec3::new(2.0, 4.0, 4.0), 1e-4),
+            "{:?}",
+            ignored.translation
+        );
+    }
+
     /// The root's track is bound as it is (0x008165D8-0x008165E5 store the track and nothing else): the root goes to its
     /// rest plus the track's key and turns to its rotation, none of its travel taken out.
     #[test]
@@ -634,6 +715,7 @@ mod tests {
             length: 1.0,
             additive: false,
             is_override: false,
+            ignore_scale: false,
             channels: vec![
                 channel("root", "translation", false),
                 channel("bone_a", "rotation", true),

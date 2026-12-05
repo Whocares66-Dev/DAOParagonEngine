@@ -581,7 +581,7 @@ fn animate(
                 .0
                 .table_number("anim_base.gda", animation, "Type")
                 .is_ok_and(|t| t as i32 & 1 != 0);
-            handles.push(clips.add(crate::creature::anim::bevy_clip(&clip, &rest.0)));
+            handles.push(clips.add(crate::creature::anim::bevy_clip_scaled(&clip, &rest.0, rest.1)));
             rows.push((animation, clip.length, repeat));
             events8.push(crust_event_times(&install.0, &file));
         };

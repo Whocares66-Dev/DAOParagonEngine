@@ -316,7 +316,9 @@ pub fn draw_sitters(
         commands
             .entity(built.figure)
             .remove::<crate::creature::model_lod::ModelLods>();
-        commands.entity(entity).insert(ClipRest(built.rest.clone()));
+        commands
+            .entity(entity)
+            .insert(ClipRest(built.rest.clone(), built.animation_scale));
         if let Some(appearance) = built.appearance.filter(|_| sitter.posed) {
             commands.entity(entity).insert(ClipTree {
                 appearance,
