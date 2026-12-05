@@ -1055,8 +1055,7 @@ fn picker_categories(mut switches: MessageReader<StateTransitionEvent<crate::mod
         let (Some(left), Some(entered)) = (switch.exited, switch.entered) else {
             continue;
         };
-        if let Some((categories, paused)) =
-            paragon_core::audio::categories::party_picker_categories(left.0, entered.0)
+        if let Some((categories, paused)) = paragon_core::audio::categories::party_picker_categories(left.0, entered.0)
         {
             for category in categories {
                 mixer.set_category_paused(category, paused);

@@ -210,7 +210,11 @@ pub fn redraw_hero(world: &mut World) {
     // Its object is inserted again (`ScriptObject` is immutable), so the index by id follows it.
     let hero = world.resource::<crate::scripting::ScriptWorld>().0.hero();
     let mut walked = world.query_filtered::<(Entity, &crate::scripting::ScriptObject), With<Player>>();
-    let moved: Vec<Entity> = walked.iter(world).filter(|(_, o)| o.0 != hero).map(|(e, _)| e).collect();
+    let moved: Vec<Entity> = walked
+        .iter(world)
+        .filter(|(_, o)| o.0 != hero)
+        .map(|(e, _)| e)
+        .collect();
     for entity in moved {
         world.entity_mut(entity).insert(crate::scripting::ScriptObject(hero));
     }

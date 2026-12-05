@@ -1318,7 +1318,13 @@ mod animation_tests {
         w.look_at_writes.clear();
         assert_eq!(ask(&mut w, c, 151, true), None);
         assert_eq!(ask(&mut w, door, 150, true), None);
-        assert_eq!((crate::test_support::look_at_resumes(&w, c), crate::test_support::look_at_resumes(&w, door)), (0, 0));
+        assert_eq!(
+            (
+                crate::test_support::look_at_resumes(&w, c),
+                crate::test_support::look_at_resumes(&w, door)
+            ),
+            (0, 0)
+        );
     }
 
     /// 0x006A53D0 and its jump at 0x006A53DB (`ClearByte_0x250`, slot 0x114 of `CCObject::Play` at 0x0069B5F3): a creature's look-at

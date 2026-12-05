@@ -443,7 +443,9 @@ mod tests {
         struct Heard(Vec<Entity>);
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default(), AnimationPlugin))
-            .insert_resource(TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(100)))
+            .insert_resource(TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(
+                100,
+            )))
             .add_message::<ClipEventCrossed>()
             .init_resource::<Heard>()
             .add_systems(
@@ -467,7 +469,9 @@ mod tests {
         let mut playing = |weight: f32| {
             let mut player = AnimationPlayer::default();
             player.play(node).repeat().set_weight(weight);
-            app.world_mut().spawn((player, AnimationGraphHandle(graph.clone()))).id()
+            app.world_mut()
+                .spawn((player, AnimationGraphHandle(graph.clone())))
+                .id()
         };
         let silent = playing(normal_weight(0.0));
         let trace = playing(normal_weight(BLEND_START_WEIGHT));
@@ -476,7 +480,10 @@ mod tests {
         }
         let heard = &app.world().resource::<Heard>().0;
         assert!(!heard.contains(&silent), "an entry of no weight raised its mark");
-        assert!(heard.contains(&trace), "an entry of a trace of weight did not raise its mark");
+        assert!(
+            heard.contains(&trace),
+            "an entry of a trace of weight did not raise its mark"
+        );
     }
 
     /// A node an event hides is not drawn until another event shows it (0x006A05C0); a name the model lacks does nothing.

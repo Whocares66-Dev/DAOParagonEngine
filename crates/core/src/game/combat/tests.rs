@@ -4210,7 +4210,10 @@ fn on_health_changed_0x006bc4b0_runs_the_revive_hook_unless_a_simulate_death_is_
     simulating_death(&mut w, c);
     write_health(&mut w, c, 20.0, false);
     assert!(!w.creature_dead(c));
-    assert!(crate::test_support::switches_written(&w).is_empty(), "a SimulateDeath held: no revive hook");
+    assert!(
+        crate::test_support::switches_written(&w).is_empty(),
+        "a SimulateDeath held: no revive hook"
+    );
 }
 
 /// A held SimulateDeath skips only the hooks: `HasSimulateDeath(0)` is asked after every other step of the death (0x006BC54D,

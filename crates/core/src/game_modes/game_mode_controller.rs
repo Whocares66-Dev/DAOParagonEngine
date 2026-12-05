@@ -610,7 +610,13 @@ impl World {
     /// 6. the module's script run at once with event 60 (`AIMaster::DeliverNow` 0x0064AD80 at 0x00641F72).
     ///
     /// Answers the switch made (none for an unforced request for the current mode).
-    fn switch_taken(&mut self, mode: GameMode, force: bool, host: &mut dyn FrameHost, from_base: bool) -> Option<Switch> {
+    fn switch_taken(
+        &mut self,
+        mode: GameMode,
+        force: bool,
+        host: &mut dyn FrameHost,
+        from_base: bool,
+    ) -> Option<Switch> {
         let old = self.game_mode_controller.current;
         if old == mode && !force {
             return None;

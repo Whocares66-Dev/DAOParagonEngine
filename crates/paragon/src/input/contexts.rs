@@ -182,9 +182,10 @@ mod tests {
             .add_message::<CameraTarget>()
             .init_resource::<Targets>()
             .add_plugins(crate::modes::ModesPlugin)
-            .add_systems(Update, |mut sent: MessageReader<CameraTarget>, mut t: ResMut<Targets>| {
-                t.0.extend(sent.read().copied())
-            });
+            .add_systems(
+                Update,
+                |mut sent: MessageReader<CameraTarget>, mut t: ResMut<Targets>| t.0.extend(sent.read().copied()),
+            );
         add_mode_hooks(&mut app);
         app.update();
         let mut switch = |mode: GameMode| -> (SceneClip, Vec<CameraTarget>) {
@@ -201,7 +202,11 @@ mod tests {
             (SceneClip { near, far }, vec![CameraTarget::ClearPullIn])
         );
         assert!(switch(GameMode::Cutscene).1.is_empty());
-        assert_eq!(switch(GameMode::Cutscene).1, [CameraTarget::Entered], "a forced re-entry leaves it");
+        assert_eq!(
+            switch(GameMode::Cutscene).1,
+            [CameraTarget::Entered],
+            "a forced re-entry leaves it"
+        );
         assert_eq!(switch(GameMode::Explore).1, [CameraTarget::Entered]);
     }
 
@@ -249,15 +254,16 @@ mod tests {
             bevy::input::ButtonState::Pressed => keys.press(code),
             bevy::input::ButtonState::Released => keys.release(code),
         }
-        app.world_mut()
-            .write_message(bevy::window::WindowEvent::KeyboardInput(bevy::input::keyboard::KeyboardInput {
+        app.world_mut().write_message(bevy::window::WindowEvent::KeyboardInput(
+            bevy::input::keyboard::KeyboardInput {
                 key_code: code,
                 logical_key: bevy::input::keyboard::Key::Unidentified(bevy::input::keyboard::NativeKey::Unidentified),
                 state,
                 text: None,
                 repeat: false,
                 window: Entity::PLACEHOLDER,
-            }));
+            },
+        ));
     }
 
     /// A movie's command on the groups is applied after the frame's read, at the frame's Contexts step: the key pressed in
@@ -297,7 +303,11 @@ mod tests {
         commands.send(ContextCommand::Push(MOVIE_GROUP.into()));
         key(&mut app, KeyCode::F1, bevy::input::ButtonState::Pressed);
         app.update();
-        assert_eq!(app.world().resource::<Sent>().0, [first], "the frame the commands are applied in");
+        assert_eq!(
+            app.world().resource::<Sent>().0,
+            [first],
+            "the frame the commands are applied in"
+        );
         key(&mut app, KeyCode::F1, bevy::input::ButtonState::Released);
         app.update();
         key(&mut app, KeyCode::F1, bevy::input::ButtonState::Pressed);

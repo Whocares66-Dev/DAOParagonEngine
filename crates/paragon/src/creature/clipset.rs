@@ -1618,11 +1618,14 @@ mod tests {
             .id();
         let done = move |world: &paragon_core::world::World| world.get(object).is_some_and(|o| !o.deactivating);
         app.add_systems(First, |mut frames: ResMut<DoneFrames>| frames.now += 1)
-            .add_systems(Update, move |world: Res<ScriptWorld>, mut frames: ResMut<DoneFrames>| {
-                if frames.heard.is_none() && done(&world.0) {
-                    frames.heard = Some(frames.now);
-                }
-            })
+            .add_systems(
+                Update,
+                move |world: Res<ScriptWorld>, mut frames: ResMut<DoneFrames>| {
+                    if frames.heard.is_none() && done(&world.0) {
+                        frames.heard = Some(frames.now);
+                    }
+                },
+            )
             .add_systems(
                 Last,
                 move |world: Res<ScriptWorld>, players: Query<&AnimationPlayer>, mut frames: ResMut<DoneFrames>| {
@@ -1643,6 +1646,10 @@ mod tests {
         let frames = app.world().resource::<DoneFrames>();
         let ended = frames.ended.expect("the one-shot ended");
         assert_eq!(frames.applied, Some(ended + 1), "applied in the next frame's animation");
-        assert_eq!(frames.heard, Some(ended + 2), "heard by the world's pass a frame after that");
+        assert_eq!(
+            frames.heard,
+            Some(ended + 2),
+            "heard by the world's pass a frame after that"
+        );
     }
 }

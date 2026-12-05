@@ -412,9 +412,11 @@ pub fn spawn_character(
             {
                 cast_events.insert(id, crate::scripting::abilities::cast_events(&install.0, file));
             }
-            let clip = file
-                .as_ref()
-                .and_then(|f| paragon_data::animation_clips::read_clip(&install.0, f).ok().map(|clip| (f, clip)));
+            let clip = file.as_ref().and_then(|f| {
+                paragon_data::animation_clips::read_clip(&install.0, f)
+                    .ok()
+                    .map(|clip| (f, clip))
+            });
             if let Some((f, clip)) = clip {
                 let handle = crate::creature::anim::figure_clip(
                     &mut clips,
@@ -508,9 +510,11 @@ pub fn spawn_character(
     // The movement tree's transition clips (the run's stops and starts, the standing turns).
     for row in paragon_core::game::performing::TRANSITIONS {
         let transition = install.0.anim_clip(built.appearance.unwrap_or(1), built.gender, row);
-        let clip = transition
-            .as_ref()
-            .and_then(|f| paragon_data::animation_clips::read_clip(&install.0, f).ok().map(|clip| (f, clip)));
+        let clip = transition.as_ref().and_then(|f| {
+            paragon_data::animation_clips::read_clip(&install.0, f)
+                .ok()
+                .map(|clip| (f, clip))
+        });
         if let Some((f, clip)) = clip {
             let handle = crate::creature::anim::figure_clip(
                 &mut clips,
@@ -566,10 +570,11 @@ pub fn spawn_character(
     let combat_run = combat_node(70);
     // #34: its run cycle, its trees' runf (anim_base row 70), for the moves that run.
     let run_file = built.appearance.and_then(|a| install.0.anim_clip(a, built.gender, 70));
-    if let Some((f, clip)) = run_file
-        .as_ref()
-        .and_then(|f| paragon_data::animation_clips::read_clip(&install.0, f).ok().map(|clip| (f, clip)))
-    {
+    if let Some((f, clip)) = run_file.as_ref().and_then(|f| {
+        paragon_data::animation_clips::read_clip(&install.0, f)
+            .ok()
+            .map(|clip| (f, clip))
+    }) {
         let handle = crate::creature::anim::figure_clip(
             &mut clips,
             &install.0,

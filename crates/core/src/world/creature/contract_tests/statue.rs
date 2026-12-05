@@ -140,7 +140,12 @@ fn a_statue_change_switches_the_look_at_in_order() {
             statue(&mut w, id(who), &[v]);
         }
         let switches: Vec<(u32, bool)> = c.switches.iter().map(|&(who, on)| (id(who), on)).collect();
-        assert_eq!(crate::test_support::switches_written(&w), crate::test_support::as_heard(&switches), "{}", c.name);
+        assert_eq!(
+            crate::test_support::switches_written(&w),
+            crate::test_support::as_heard(&switches),
+            "{}",
+            c.name
+        );
     }
 }
 

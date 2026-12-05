@@ -303,10 +303,7 @@ pub(crate) fn world_frame(world: &mut World, head: &mut SystemState<Head>, core:
     core.apply(world);
     world.init_resource::<PassCreature>();
     loop {
-        let part = core
-            .get_mut(world)
-            .expect("the world pass's resources")
-            .next(&mut run);
+        let part = core.get_mut(world).expect("the world pass's resources").next(&mut run);
         core.apply(world);
         let Some(part) = part else { break };
         if let (HostPart::Switched, Some(switch)) = (&part, run.switched()) {

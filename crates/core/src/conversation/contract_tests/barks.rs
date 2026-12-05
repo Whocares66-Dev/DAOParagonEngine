@@ -330,7 +330,11 @@ fn a_bark_line_turns_its_speaker_and_listener_to_each_other() {
     for (case, s, l, set) in cases {
         world.look_at_writes.clear();
         play_line_look_ats(&mut world, s, l);
-        assert_eq!(crate::test_support::conversation_written(&world), crate::test_support::as_heard(set), "{case}");
+        assert_eq!(
+            crate::test_support::conversation_written(&world),
+            crate::test_support::as_heard(set),
+            "{case}"
+        );
     }
 }
 
@@ -359,7 +363,11 @@ fn a_bark_lines_listener_is_its_tags_object_or_the_other_party() {
         play_line_look_ats(&mut world, speaker, heard);
         let expected: Vec<(u32, Option<u32>)> =
             turned_to.map_or_else(Vec::new, |l| vec![(speaker, Some(l)), (l, Some(speaker))]);
-        assert_eq!(crate::test_support::conversation_written(&world), crate::test_support::as_heard(&expected), "{case}");
+        assert_eq!(
+            crate::test_support::conversation_written(&world),
+            crate::test_support::as_heard(&expected),
+            "{case}"
+        );
     }
 }
 
@@ -420,7 +428,11 @@ fn an_ended_bark_clears_the_look_at_of_its_owner_and_other_party() {
     for (case, owner, other, cleared) in cases {
         world.look_at_writes.clear();
         end_entry_look_ats(&mut world, owner, other);
-        assert_eq!(crate::test_support::conversation_written(&world), crate::test_support::as_heard(cleared), "{case}");
+        assert_eq!(
+            crate::test_support::conversation_written(&world),
+            crate::test_support::as_heard(cleared),
+            "{case}"
+        );
     }
     // The pair a line set is undone after it, on the owner and the other party.
     world.look_at_writes.clear();

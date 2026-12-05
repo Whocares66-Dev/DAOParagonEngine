@@ -583,6 +583,10 @@ fn a_barks_end_clears_the_look_at_of_its_creatures_only() {
     for (case, owner, other, cleared) in rows {
         world.look_at_writes.clear();
         end_entry_look_ats(&mut world, owner, other);
-        assert_eq!(crate::test_support::conversation_written(&world), crate::test_support::as_heard(&cleared), "{case}");
+        assert_eq!(
+            crate::test_support::conversation_written(&world),
+            crate::test_support::as_heard(&cleared),
+            "{case}"
+        );
     }
 }

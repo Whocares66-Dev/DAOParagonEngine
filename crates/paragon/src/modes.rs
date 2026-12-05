@@ -139,6 +139,7 @@ mod tests {
             .insert_resource(ScriptWorld(world))
             .init_resource::<crate::scripting::ScriptCache>()
             .init_resource::<crate::scripting::ScriptTrace>()
+            .init_resource::<Time<crate::frame::Frame>>()
             .add_plugins(ModesPlugin)
             .init_resource::<Seen>()
             .init_schedule(FrameSwitched)
@@ -146,10 +147,9 @@ mod tests {
             .init_schedule(CreatureTwitch)
             .init_schedule(CreatureStatue)
             .init_schedule(CreatureStep)
-            .add_systems(
-                OnEnter(Mode(GameMode::PartyPicker)),
-                |mut seen: ResMut<Seen>| seen.enters += 1,
-            )
+            .add_systems(OnEnter(Mode(GameMode::PartyPicker)), |mut seen: ResMut<Seen>| {
+                seen.enters += 1
+            })
             .add_systems(
                 ClientPass,
                 |state: Res<State<Mode>>, world: Res<ScriptWorld>, mut seen: ResMut<Seen>| {
@@ -181,7 +181,11 @@ mod tests {
         {
             let seen = app.world().resource::<Seen>();
             assert_eq!(seen.transitions, 1, "the start's alone");
-            assert_eq!(seen.client, [(GameMode::CharGen, GameMode::CharGen, 0)], "no request: no switch");
+            assert_eq!(
+                seen.client,
+                [(GameMode::CharGen, GameMode::CharGen, 0)],
+                "no request: no switch"
+            );
         }
         app.world_mut()
             .resource_mut::<ScriptWorld>()
@@ -200,7 +204,11 @@ mod tests {
         }
         app.update();
         let seen = app.world().resource::<Seen>();
-        assert_eq!((seen.enters, seen.transitions), (1, 2), "a frame with no switch runs no transition");
+        assert_eq!(
+            (seen.enters, seen.transitions),
+            (1, 2),
+            "a frame with no switch runs no transition"
+        );
         assert_eq!(seen.client[2], (GameMode::PartyPicker, GameMode::PartyPicker, 1));
     }
 
@@ -218,10 +226,18 @@ mod tests {
         app.init_resource::<ScriptWorld>()
             .add_plugins(ModesPlugin)
             .init_resource::<Hooks>()
-            .add_systems(OnExit(ExploreOrCombat), |mut h: ResMut<Hooks>| h.0.push("leave explore or combat"))
-            .add_systems(OnExit(Mode(GameMode::Explore)), |mut h: ResMut<Hooks>| h.0.push("leave explore"))
-            .add_systems(OnEnter(Mode(GameMode::Explore)), |mut h: ResMut<Hooks>| h.0.push("enter explore"))
-            .add_systems(OnEnter(ExploreOrCombat), |mut h: ResMut<Hooks>| h.0.push("enter explore or combat"));
+            .add_systems(OnExit(ExploreOrCombat), |mut h: ResMut<Hooks>| {
+                h.0.push("leave explore or combat")
+            })
+            .add_systems(OnExit(Mode(GameMode::Explore)), |mut h: ResMut<Hooks>| {
+                h.0.push("leave explore")
+            })
+            .add_systems(OnEnter(Mode(GameMode::Explore)), |mut h: ResMut<Hooks>| {
+                h.0.push("enter explore")
+            })
+            .add_systems(OnEnter(ExploreOrCombat), |mut h: ResMut<Hooks>| {
+                h.0.push("enter explore or combat")
+            });
         app.update();
         app.world_mut().resource_mut::<Hooks>().0.clear();
         app.world_mut()
@@ -277,8 +293,11 @@ mod tests {
     #[test]
     fn the_hooks_of_one_transition_write_disjoint_state() {
         let mut app = App::new();
-        app.init_resource::<ScriptWorld>()
-            .add_plugins((ModesPlugin, crate::input::InputPlugin, crate::render::glow::GlowPlugin));
+        app.init_resource::<ScriptWorld>().add_plugins((
+            ModesPlugin,
+            crate::input::InputPlugin,
+            crate::render::glow::GlowPlugin,
+        ));
         #[cfg(feature = "gui")]
         {
             crate::ui::gui::add_mode_hooks(&mut app);
@@ -327,9 +346,17 @@ mod tests {
         app.update();
         let controller = &app.world().resource::<ScriptWorld>().0.game_mode_controller;
         let (mode, left) = (controller.mode(), controller.previous_mode());
-        assert_eq!(app.world().resource::<State<Mode>>().get().0, mode, "the published mode");
+        assert_eq!(
+            app.world().resource::<State<Mode>>().get().0,
+            mode,
+            "the published mode"
+        );
         if switch.is_some() {
-            assert_eq!(app.world().resource::<PreviousState<Mode>>().get().0, left, "the mode left");
+            assert_eq!(
+                app.world().resource::<PreviousState<Mode>>().get().0,
+                left,
+                "the mode left"
+            );
         }
         mode
     }
@@ -357,8 +384,16 @@ mod tests {
         };
         assert_eq!(frame(&mut app, &mut host, |_| {}), Explore, "nothing asked");
         assert_eq!(frame(&mut app, &mut host, |w| w.ask_gui_mode()), Gui, "queued");
-        assert_eq!(frame(&mut app, &mut host, |w| assert!(w.finish_gui_mode())), Explore, "the base");
-        assert_eq!(frame(&mut app, &mut host, |w| w.set_game_mode(Explore, true)), Explore, "forced");
+        assert_eq!(
+            frame(&mut app, &mut host, |w| assert!(w.finish_gui_mode())),
+            Explore,
+            "the base"
+        );
+        assert_eq!(
+            frame(&mut app, &mut host, |w| w.set_game_mode(Explore, true)),
+            Explore,
+            "forced"
+        );
         host.refuse = true;
         let refused = |w: &mut paragon_core::world::World| {
             talk(w);

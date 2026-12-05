@@ -187,13 +187,11 @@ pub(in crate::scripting) fn evade(
         let Performer { rng, .. } = &mut *performer;
         let mut functions = paragon_core::scripting::delivery::functions(&mut world.0);
         functions.game.tables = data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data);
-        if let Some(row) = paragon_core::game::performing::play_miss_evade_reaction(
-            &mut functions,
-            attacker,
-            target,
-            has_clip,
-            || paragon_core::game::performing::xorshift(rng),
-        ) {
+        if let Some(row) =
+            paragon_core::game::performing::play_miss_evade_reaction(&mut functions, attacker, target, has_clip, || {
+                paragon_core::game::performing::xorshift(rng)
+            })
+        {
             info!("{now:.2} s: object {target} evades {attacker} (row {row})");
         }
     }

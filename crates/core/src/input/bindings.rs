@@ -1167,7 +1167,11 @@ impl RawInput {
 
     /// `RefreshDeviceStates` (0x0087DDC0), `Poll`'s end: the keyboard's and the buttons' states read whole from the devices
     /// (`GetDeviceState`), the keys by scancode and the buttons by their codes before the swap.
-    pub fn refresh_device_states(&mut self, keys: impl IntoIterator<Item = u16>, buttons: impl IntoIterator<Item = u16>) {
+    pub fn refresh_device_states(
+        &mut self,
+        keys: impl IntoIterator<Item = u16>,
+        buttons: impl IntoIterator<Item = u16>,
+    ) {
         self.keys = keys.into_iter().collect();
         self.buttons = buttons.into_iter().collect();
     }

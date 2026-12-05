@@ -4,8 +4,8 @@
 //! Exact: every property here is an integer, a choice or an order; none is a continuous value.
 
 use super::bindings::{
-    ActionKeys, Answer, Bindings, Devices, Event, Mapper, NO_CURSOR_POINT, Pressed, RawInput, Record, Remapping, Report,
-    WHEEL_DELTA, held_cursor_point, modifier_change_events,
+    ActionKeys, Answer, Bindings, Devices, Event, Mapper, NO_CURSOR_POINT, Pressed, RawInput, Record, Remapping,
+    Report, WHEEL_DELTA, held_cursor_point, modifier_change_events,
 };
 use super::clicks::ClickTimes;
 use super::contexts::{ExploreCursor, explore_update_input_context};

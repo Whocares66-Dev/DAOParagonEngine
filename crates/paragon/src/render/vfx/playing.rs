@@ -949,11 +949,17 @@ mod tests {
         let mut clock = Time::<crate::frame::Animation>::default();
         crate::frame::step_animation_clock(&mut clock, FRAME, HALF, false);
         assert!(near(object_delta(&clock, false), FRAME * HALF), "the game step, scaled");
-        assert!(near(object_delta(&clock, true), FRAME * HALF), "PauseAnimate: the same step running");
+        assert!(
+            near(object_delta(&clock, true), FRAME * HALF),
+            "PauseAnimate: the same step running"
+        );
         crate::frame::step_animation_clock(&mut clock, STALL, HALF, true);
         assert_eq!(object_delta(&clock, false), 0.0, "paused: no game step");
         assert!(
-            near(object_delta(&clock, true), paragon_core::app::time_scale::ANIMATION_STEP_MAX * HALF),
+            near(
+                object_delta(&clock, true),
+                paragon_core::app::time_scale::ANIMATION_STEP_MAX * HALF
+            ),
             "PauseAnimate under the pause: the capped step, scaled"
         );
     }
