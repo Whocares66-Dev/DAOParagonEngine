@@ -1023,3 +1023,40 @@ fn camera(
     let eye = Vec3::new(rig.place[0], rig.place[1], rig.place[2]) + OFFSET;
     game.show(eye.core(), rig.orientation, rig.fov);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::ecs::schedule::ScheduleLabel;
+    use bevy::ecs::system::System as _;
+
+    /// Whether the schedule of `label` runs the clones' look-at, as the stage's plugin places it.
+    fn runs_look(app: &mut App, label: impl ScheduleLabel) -> bool {
+        let look_type = IntoSystem::into_system(look).system_type();
+        app.world_mut()
+            .try_schedule_scope(label, |world, schedule| {
+                if let Err(error) = schedule.initialize(world) {
+                    panic!("the schedule does not build: {error}");
+                }
+                schedule
+                    .systems()
+                    .is_ok_and(|mut systems| systems.any(|(_, system)| system.system_type() == look_type))
+            })
+            .unwrap_or(false)
+    }
+
+    /// While the party picker's stage is up, the clones' look-at (`PartyPickerEntry::Update` 0x00765880, `UpdateLookAt`)
+    /// shall draw the world's random numbers after the frame's rules have drawn theirs: in the frame's `PostUpdate`, once
+    /// `Update`'s world pass, mode's update and interface's update are done, and in no other schedule of the frame. A move
+    /// of the draw changes which number every later draw of the frame takes.
+    #[test]
+    fn a_figures_look_draws_after_the_frames_rules() {
+        let mut app = App::new();
+        app.add_plugins(PickerStagePlugin);
+        assert!(runs_look(&mut app, PostUpdate), "drawn in PostUpdate");
+        assert!(!runs_look(&mut app, First), "not in First");
+        assert!(!runs_look(&mut app, PreUpdate), "not in PreUpdate");
+        assert!(!runs_look(&mut app, Update), "not in Update, with the rules");
+        assert!(!runs_look(&mut app, Last), "not in Last");
+    }
+}
