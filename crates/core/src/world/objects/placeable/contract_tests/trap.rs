@@ -271,7 +271,10 @@ fn a_controller_entering_a_placeables_shape_springs_its_trap_once_and_then_stays
     assert_eq!(first.entered, [(1, 7)], "the enter");
     assert!(first.staying.is_empty());
     let held = edges.step(true, &set(&[(1, 7, 0), (2, 7, 0)]));
-    assert!(held.entered.is_empty() && held.staying.is_empty(), "paused: no step, no report");
+    assert!(
+        held.entered.is_empty() && held.staying.is_empty(),
+        "paused: no step, no report"
+    );
     let second = edges.step(false, &set(&[(1, 7, 0), (2, 7, 0)]));
     assert_eq!(second.entered, [(2, 7)], "another creature enters");
     assert_eq!(second.staying, [(1, 7)], "the first stays");
@@ -287,7 +290,10 @@ fn a_controller_entering_a_placeables_shape_springs_its_trap_once_and_then_stays
     let queued = w.take_last_queued(p, TRAP_TRIGGERED).expect("queued");
     assert_eq!((queued.event.creator, queued.event.target), (p, p));
     assert_eq!(queued.event.data.objects(), [hero]);
-    assert!(!controller_entered(&mut w, hero, hero, Vec3::ZERO), "the other shape's owner is no placeable");
+    assert!(
+        !controller_entered(&mut w, hero, hero, Vec3::ZERO),
+        "the other shape's owner is no placeable"
+    );
     assert!(w.take_last_queued(hero, TRAP_TRIGGERED).is_none());
 }
 

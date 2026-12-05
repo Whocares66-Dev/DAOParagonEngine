@@ -743,4 +743,3 @@ pub(super) fn spawn_creature(
         face,
     }
 }
-

@@ -171,30 +171,30 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         current_command: _,
         current_subactions: _,
         tactics: _,
-        id: _,               // the caller keys the object
-        template: _,         // the caller makes the object from it
-        tag: _,              // the caller names the object
-        follower_state: _,   // restored by the caller before this, as SetFollowerState's (0x006BEAA1)
-        name_strref: _,      // not restored: the name is the template's unless the save has a text
-        importance: _,       // the caller's spawn keeps it (the Placed's importance, `Profile::importance`)
-        no_perm_death: _,    // with the states below (0x006BF699)
+        id: _,                      // the caller keys the object
+        template: _,                // the caller makes the object from it
+        tag: _,                     // the caller names the object
+        follower_state: _,          // restored by the caller before this, as SetFollowerState's (0x006BEAA1)
+        name_strref: _,             // not restored: the name is the template's unless the save has a text
+        importance: _,              // the caller's spawn keeps it (the Placed's importance, `Profile::importance`)
+        no_perm_death: _,           // with the states below (0x006BF699)
         no_perm_death_absent: _,    // read with it
         time_since_death_absent: _, // read with the corpse's clock below
-        can_level_up: _,     // not restored: derived from the points (CanLevelUp 0x006ACBC0)
-        controllable,        // through ForScript_SetControllable below (0x006BEEA1)
-        non_party,           // through AddNonPartyFollower below
-        pool_name,           // the area's pool it joins (SetLocation 0x006B6E0B, CCArea::AddPooledObject)
-        pool_available,      // the pool reference's available byte (0x405F)
-        money: _,            // the party's purse, restored with the party
-        class_ranks,         // each entry through SetClassRank (CALL 0x006BEF48 in 0x006BE980), below
-        morph: _,            // the hero's head, embedded by the caller
-        portrait: _,         // the hero's portrait camera, read by the portrait screen
-        quickslots: _,       // restored with the quick bars (restore_quickbars), once the backpack is back
-        has_quickbar: _,     // restored with the quick bars
-        current_quickbar: _, // restored with the quick bars
-        quickbar_locked: _,  // restored with the quick bars
-        auto_level_up: _,    // restored with the quick bars (the party data's, LoadQuickbars 0x0062C3D0)
-        module_names: _,     // kept from the file by the capture
+        can_level_up: _,            // not restored: derived from the points (CanLevelUp 0x006ACBC0)
+        controllable,               // through ForScript_SetControllable below (0x006BEEA1)
+        non_party,                  // through AddNonPartyFollower below
+        pool_name,                  // the area's pool it joins (SetLocation 0x006B6E0B, CCArea::AddPooledObject)
+        pool_available,             // the pool reference's available byte (0x405F)
+        money: _,                   // the party's purse, restored with the party
+        class_ranks,                // each entry through SetClassRank (CALL 0x006BEF48 in 0x006BE980), below
+        morph: _,                   // the hero's head, embedded by the caller
+        portrait: _,                // the hero's portrait camera, read by the portrait screen
+        quickslots: _,              // restored with the quick bars (restore_quickbars), once the backpack is back
+        has_quickbar: _,            // restored with the quick bars
+        current_quickbar: _,        // restored with the quick bars
+        quickbar_locked: _,         // restored with the quick bars
+        auto_level_up: _,           // restored with the quick bars (the party data's, LoadQuickbars 0x0062C3D0)
+        module_names: _,            // kept from the file by the capture
         module_overrides: _,
     } = c;
     let queued = f.game.world.queue_len();
@@ -1582,7 +1582,13 @@ mod tests {
     #[test]
     fn a_loaded_creature_keeps_its_templates_no_perm_death_where_the_save_has_none() {
         let no_perm = |world: &paragon_core::world::World, id: u32| {
-            world.get(id).unwrap().creature_data().unwrap().profile.no_permanent_death
+            world
+                .get(id)
+                .unwrap()
+                .creature_data()
+                .unwrap()
+                .profile
+                .no_permanent_death
         };
         for saved in [true, false] {
             let (mut world, id, _) = creature_in_area();
@@ -1620,7 +1626,10 @@ mod tests {
             id,
             &absent,
         );
-        assert!(no_perm(&world, id), "the save lacks the field: the creature's own stands");
+        assert!(
+            no_perm(&world, id),
+            "the save lacks the field: the creature's own stands"
+        );
         assert_eq!(
             world.get(id).unwrap().creature_data().unwrap().decay.dead_ms,
             1500.0,

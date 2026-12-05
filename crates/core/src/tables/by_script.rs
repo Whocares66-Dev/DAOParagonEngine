@@ -30,9 +30,7 @@ pub fn float_of_int_cell(cell: i32) -> f32 {
 /// An int cell, the column by its name (`GetM2DAInt`).
 pub fn int(tables: &dyn Data, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
     if tables.m2da_cell_is_float(table, column, row, file) == Some(true) {
-        return tables
-            .m2da_float(table, column, row, file)
-            .map(int_of_float_cell);
+        return tables.m2da_float(table, column, row, file).map(int_of_float_cell);
     }
     tables.m2da_int(table, column, row, file)
 }
@@ -40,9 +38,7 @@ pub fn int(tables: &dyn Data, table: i32, column: &str, row: i32, file: &str) ->
 /// A float cell, the column by its name (`GetM2DAFloat`).
 pub fn float(tables: &dyn Data, table: i32, column: &str, row: i32, file: &str) -> Option<f32> {
     if tables.m2da_cell_is_float(table, column, row, file) == Some(false) {
-        return tables
-            .m2da_int(table, column, row, file)
-            .map(float_of_int_cell);
+        return tables.m2da_int(table, column, row, file).map(float_of_int_cell);
     }
     tables.m2da_float(table, column, row, file)
 }
@@ -55,9 +51,7 @@ pub fn string(tables: &dyn Data, table: i32, column: &str, row: i32, file: &str)
 /// An int cell, the column by its hash (`GetHashedM2DAInt`).
 pub fn int_hashed(tables: &dyn Data, table: i32, column_hash: i32, row: i32) -> Option<i32> {
     if tables.m2da_cell_is_float_hashed(table, column_hash, row) == Some(true) {
-        return tables
-            .m2da_float_hashed(table, column_hash, row)
-            .map(int_of_float_cell);
+        return tables.m2da_float_hashed(table, column_hash, row).map(int_of_float_cell);
     }
     tables.m2da_int_hashed(table, column_hash, row)
 }

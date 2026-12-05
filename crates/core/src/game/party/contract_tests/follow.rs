@@ -3304,7 +3304,13 @@ fn a_click_repeated_within_a_second_orders_nothing() {
             (0, p),
         ),
         ("0.2 m off, within", 500, q, true, (500, q)),
-        ("the same point 1 s later", REPEAT_WITHIN_MS, p, true, (REPEAT_WITHIN_MS, p)),
+        (
+            "the same point 1 s later",
+            REPEAT_WITHIN_MS,
+            p,
+            true,
+            (REPEAT_WITHIN_MS, p),
+        ),
     ];
     for (case, now, at, ordered, kept) in cases {
         let (mut w, _) = group(1, BEHIND);
@@ -3346,7 +3352,11 @@ fn a_click_repeats_only_the_same_creatures_last_order() {
     set_selection(&mut w, f[0], false);
     w.get_mut(f[0]).unwrap().commands.clear();
     group_move(&mut commands(&mut w).game, p, true, None);
-    assert_eq!(goal(&w, f[0]).map(|g| g.1), Some(p), "the other creature's first order to the same point");
+    assert_eq!(
+        goal(&w, f[0]).map(|g| g.1),
+        Some(p),
+        "the other creature's first order to the same point"
+    );
 }
 
 /// When the player clicks a move under 0.1 m in 3-D from the controlled creature's walk's goal, the steering shall

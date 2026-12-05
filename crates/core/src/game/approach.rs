@@ -777,7 +777,11 @@ mod tests {
         assert!(!elsewhere_or_itself(&w, walker, near));
         assert!(elsewhere_or_itself(&w, walker, far));
         assert!(elsewhere_or_itself(&w, walker, walker));
-        assert!(!elsewhere_or_itself(&w, walker, crate::scripting::value::OBJECT_INVALID));
+        assert!(!elsewhere_or_itself(
+            &w,
+            walker,
+            crate::scripting::value::OBJECT_INVALID
+        ));
     }
 
     /// Unordered compares (TEST AH,0x41 at 0x007A2298, JP at 0x007A22BB and 0x007A22E3): a NaN is not clamped and skips

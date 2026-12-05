@@ -2576,7 +2576,12 @@ mod tests {
             sends(&mapper, button, Trigger::Press, "ToggleFullScreenGUIMessage Journal"),
             "a button keeps the key mapping's press"
         );
-        assert!(!sends(&mapper, button, Trigger::Scroll, "ToggleFullScreenGUIMessage Journal"));
+        assert!(!sends(
+            &mapper,
+            button,
+            Trigger::Scroll,
+            "ToggleFullScreenGUIMessage Journal"
+        ));
     }
 
     /// When the mouse is read, each wheel record shall make its data's whole notches by itself, cut toward zero: a
@@ -2607,8 +2612,18 @@ mod tests {
             Trigger::Scroll,
             "CameraZoomInMessage"
         ));
-        assert!(sends(&mapper, InputWord::key(0xD1), Trigger::Press, "CameraZoomInMessage"));
-        assert!(sends(&mapper, InputWord::key(0xC9), Trigger::Press, "CameraZoomOutMessage"));
+        assert!(sends(
+            &mapper,
+            InputWord::key(0xD1),
+            Trigger::Press,
+            "CameraZoomInMessage"
+        ));
+        assert!(sends(
+            &mapper,
+            InputWord::key(0xC9),
+            Trigger::Press,
+            "CameraZoomOutMessage"
+        ));
     }
 
     /// The entry's state word (its trigger with the mapping's device) is what IsKeyValid 0x00893840 puts a key with:

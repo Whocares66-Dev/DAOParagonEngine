@@ -334,11 +334,7 @@ fn material_column(data: &dyn Data, material: i32) -> Option<String> {
     let held = data
         .m2da_string(BY_FILE, "Label", material, "sound_item_materials")
         .unwrap_or_default();
-    let label = if held.is_empty() {
-        UNKNOWN_LABEL
-    } else {
-        held.as_str()
-    };
+    let label = if held.is_empty() { UNKNOWN_LABEL } else { held.as_str() };
     trim(label, &SPACE_AND_TAB).map(str::to_owned)
 }
 

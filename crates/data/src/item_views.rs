@@ -100,20 +100,18 @@ impl ItemCache {
     /// item 0 (the test at its head), for a base item with no Variation_Worksheet (hash 0x43B54707) or a sheet the game
     /// has not, and for a row with no IconName.
     fn variation_icon(&mut self, install: &daolib_sys::Index, base_item: i32, variation: i32) -> &str {
-        self.variation_icons
-            .entry((base_item, variation))
-            .or_insert_with(|| {
-                if variation <= 0 || base_item == 0 {
-                    return String::new();
-                }
-                install
-                    .worksheet_cell(BASE_ITEMS, base_item, "Variation_Worksheet")
-                    .ok()
-                    .and_then(|c| c.number())
-                    .and_then(|sheet| install.worksheet_cell(sheet as i32, variation, "IconName").ok())
-                    .and_then(|c| c.text().map(str::to_owned))
-                    .unwrap_or_default()
-            })
+        self.variation_icons.entry((base_item, variation)).or_insert_with(|| {
+            if variation <= 0 || base_item == 0 {
+                return String::new();
+            }
+            install
+                .worksheet_cell(BASE_ITEMS, base_item, "Variation_Worksheet")
+                .ok()
+                .and_then(|c| c.number())
+                .and_then(|sheet| install.worksheet_cell(sheet as i32, variation, "IconName").ok())
+                .and_then(|c| c.text().map(str::to_owned))
+                .unwrap_or_default()
+        })
     }
 
     fn base(&mut self, install: &daolib_sys::Index, talks: &Talks, base_item: i32) -> &BaseTexts {
@@ -174,9 +172,7 @@ pub fn item_view(
     let template = cache.template(install, talks, &o.resref).clone();
     let base = cache.base(install, talks, data.base_item).clone();
     let name = template.name.or(base.name).unwrap_or_else(|| o.tag.clone());
-    let variation_icon = cache
-        .variation_icon(install, data.base_item, data.variation)
-        .to_owned();
+    let variation_icon = cache.variation_icon(install, data.base_item, data.variation).to_owned();
     let icon = icon_of(&template.icon, &variation_icon, &base.icon);
     let restrictions = data
         .props
@@ -258,9 +254,27 @@ mod tests {
     fn an_items_icon_is_its_templates_then_its_variations_then_its_base_items() {
         // (case, the template's Icon, the variation's IconName, the base item's DefaultIcon, the icon)
         let cases = [
-            ("the template's own, its extension cut", "ico_ring.dds", "ico_var", "ico_base", "ico_ring"),
-            ("cut at the last dot, whatever follows", "ico.ring.tga", "ico_var", "ico_base", "ico.ring"),
-            ("no template icon: the variation's", "", "ico_var", "ico_base", "ico_var"),
+            (
+                "the template's own, its extension cut",
+                "ico_ring.dds",
+                "ico_var",
+                "ico_base",
+                "ico_ring",
+            ),
+            (
+                "cut at the last dot, whatever follows",
+                "ico.ring.tga",
+                "ico_var",
+                "ico_base",
+                "ico.ring",
+            ),
+            (
+                "no template icon: the variation's",
+                "",
+                "ico_var",
+                "ico_base",
+                "ico_var",
+            ),
             ("neither: the base item's", "", "", "ico_base", "ico_base"),
             ("none at all", "", "", "", ""),
         ];

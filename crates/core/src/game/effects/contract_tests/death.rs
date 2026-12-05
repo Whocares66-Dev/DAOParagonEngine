@@ -1860,7 +1860,11 @@ fn a_blocked_weapon_sparks_on_a_creature_drawn_near() {
             w.model_levels.insert(c, level);
         }
         crate::game::effects::engine_adds::on_anim_event_weapon_blocked(&mut w, c);
-        let places = if placed { vec![(c, WEAPON_BLOCKED_VFX)] } else { Vec::new() };
+        let places = if placed {
+            vec![(c, WEAPON_BLOCKED_VFX)]
+        } else {
+            Vec::new()
+        };
         assert_eq!(w.vfx_places, places, "level {level:?}");
     }
 }

@@ -83,14 +83,12 @@ pub struct PaperdollPlugin;
 impl Plugin for PaperdollPlugin {
     fn build(&self, app: &mut App) {
         let target = FigureTarget::default();
-        app.insert_resource(target.clone())
-            .init_resource::<View>()
-            .add_systems(
-                Update,
-                (crate::ui::portrait::read_rig, paperdoll)
-                    .chain()
-                    .in_set(crate::frame::InterfaceUpdateSet),
-            );
+        app.insert_resource(target.clone()).init_resource::<View>().add_systems(
+            Update,
+            (crate::ui::portrait::read_rig, paperdoll)
+                .chain()
+                .in_set(crate::frame::InterfaceUpdateSet),
+        );
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
             render.insert_resource(target).add_systems(
                 Render,

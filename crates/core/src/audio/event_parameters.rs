@@ -283,7 +283,11 @@ mod tests {
         assert_eq!(cut_curve_value(0.0, 0.0, 1.0), 1.0);
         assert_eq!(cut_curve_value(50.0, 0.0, 1.0), 1.0, "above the range: its most");
         assert_eq!(cut_curve_value(-150.0, 0.0, 1.0), 0.0, "below the range: its least");
-        assert_eq!(cut_curve_value(0.0, 0.0, 5.0), 1.0, "a wider range is not stretched over");
+        assert_eq!(
+            cut_curve_value(0.0, 0.0, 5.0),
+            1.0,
+            "a wider range is not stretched over"
+        );
     }
 
     /// While an instance the manager owns has a `time` parameter, the manager shall keep it though it is silent until
@@ -311,7 +315,10 @@ mod tests {
         assert!(!instance_enters(0.0, 3.0, 0.5, 0.5, 0.0, 1.0), "not yet");
         assert!(instance_enters(0.0, 3.0, 0.5, 0.5, 1.0, 1.6));
         assert!(!instance_enters(0.0, 3.0, 0.5, 0.5, 1.6, 2.0), "already playing");
-        assert!(!instance_enters(0.0, 3.0, 0.0, 1.0, 0.0, 1.0), "one from the range's start began with the event");
+        assert!(
+            !instance_enters(0.0, 3.0, 0.0, 1.0, 0.0, 1.0),
+            "one from the range's start began with the event"
+        );
     }
 
     /// An envelope shall give, at a place along its parameter's range, the value on the straight line between the

@@ -314,7 +314,12 @@ mod show_all_labels_tests {
             let c = super::show_all_labels(show);
             (c.movie, c.object, c.method, c.argument)
         };
-        let on = ("map".to_owned(), "Map".to_owned(), "ShowAllLabels".to_owned(), Some("1".to_owned()));
+        let on = (
+            "map".to_owned(),
+            "Map".to_owned(),
+            "ShowAllLabels".to_owned(),
+            Some("1".to_owned()),
+        );
         assert_eq!(call(true), on);
         assert_eq!(call(false).3, Some("0".to_owned()));
     }

@@ -321,7 +321,11 @@ mod tests {
                 for far in [false, true] {
                     let case = format!("shown {shown}, in view {in_view}, far {far}");
                     assert!(!cloth_runs(false, shown, in_view, far), "{case}");
-                    assert_eq!(cloth_runs(true, shown, in_view, far), shown && in_view && !far, "{case}");
+                    assert_eq!(
+                        cloth_runs(true, shown, in_view, far),
+                        shown && in_view && !far,
+                        "{case}"
+                    );
                 }
             }
         }
@@ -330,7 +334,10 @@ mod tests {
     /// `GetBoundingSphere` (0x00830780): the radius is the box's half diagonal, so a box of 6 by 8 by 0 has one of 5.
     #[test]
     fn the_radius_is_the_boxs_half_diagonal() {
-        assert_eq!(bounding_sphere_radius(Vec3::new(-3.0, 0.0, 2.0), Vec3::new(3.0, 8.0, 2.0)), 5.0);
+        assert_eq!(
+            bounding_sphere_radius(Vec3::new(-3.0, 0.0, 2.0), Vec3::new(3.0, 8.0, 2.0)),
+            5.0
+        );
     }
 
     /// The run gate (0x00563A5E): `TEST AH, 0x41` takes equal as near and an unordered compare (a NaN distance) too; the

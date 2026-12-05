@@ -1257,7 +1257,10 @@ mod reactivate_hostiles_tests {
         assert!(active(&w, hostile));
         w.set_active(hostile, false);
         w.switch_mode_at_once(GameMode::Explore, true);
-        assert!(!active(&w, hostile), "made inactive by another cause: the leave lists and activates none");
+        assert!(
+            !active(&w, hostile),
+            "made inactive by another cause: the leave lists and activates none"
+        );
     }
 
     /// Slot +0x140 with 1 (0x0068F800) for each listed object that exists, with no test of its death: one that died during

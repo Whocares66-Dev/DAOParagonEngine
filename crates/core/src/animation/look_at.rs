@@ -1110,7 +1110,12 @@ impl Aim {
 /// The rig quaternion's `Quaternion::Yaw` (0x004EE310) is atan2(-2(xy - wz), 1 - 2(x^2 + z^2)) times 180/pi (the doubles -2.0 at 0x00AF2660
 /// and 57.29578 at 0x00AF0E50), the y axis `GetYAxis` (0x004CBD30) gives, through `ToAngle`'s atan2(-x, y); `Pitch` (0x004EE370) is the
 /// same axis' `Elevation`: `view` is that axis.
-pub fn controlled_look_offset(view: Option<Vec3>, facing: Vec3, free_look: bool, above_roof_cutoff: bool) -> (f32, f32) {
+pub fn controlled_look_offset(
+    view: Option<Vec3>,
+    facing: Vec3,
+    free_look: bool,
+    above_roof_cutoff: bool,
+) -> (f32, f32) {
     let Some(view) = view.filter(|_| !free_look) else {
         return (0.0, 0.0);
     };

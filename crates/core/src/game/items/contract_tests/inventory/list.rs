@@ -284,10 +284,18 @@ fn a_move_into_the_items_own_list_at_another_entrys_place_takes_it_out_and_adds_
     let sword = g.create("sword", chest, 1);
     let shield = g.create("shield", chest, 1);
     let alike = g.create("sword", chest, 1);
-    assert_eq!(held(&g, chest), [alike, sword, shield], "fixture: an alike entry before it");
+    assert_eq!(
+        held(&g, chest),
+        [alike, sword, shield],
+        "fixture: an alike entry before it"
+    );
     let (added, removed) = (queued(&g, ADDED).len(), queued(&g, REMOVED).len());
     assert!(moved(&mut g, sword, chest, 0));
-    assert_eq!(held(&g, chest), [sword, alike, shield], "just before the first entry alike to it");
+    assert_eq!(
+        held(&g, chest),
+        [sword, alike, shield],
+        "just before the first entry alike to it"
+    );
     assert_eq!(
         (queued(&g, ADDED).len(), queued(&g, REMOVED).len()),
         (added + 1, removed + 1)
@@ -309,7 +317,10 @@ fn a_move_into_the_inventory_that_holds_the_item_is_a_move_like_any_other() {
     assert!(moved(&mut g, sword, c, 0));
     assert_eq!(g.w.backpack(c), [sword, shield], "added again at the place it had");
     g.w.set_max_slots(c, 2);
-    assert!(!moved(&mut g, sword, c, 0), "no room: refused, as an item arriving would be");
+    assert!(
+        !moved(&mut g, sword, c, 0),
+        "no room: refused, as an item arriving would be"
+    );
     assert_eq!(g.w.backpack(c), [sword, shield]);
 }
 

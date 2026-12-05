@@ -156,7 +156,10 @@ fn log_unordered_world_writers(world: &mut World) {
     for (a, b) in &pairs {
         warn!("no order between two writers of the script world: {a} and {b}");
     }
-    info!("{} unordered pairs of writers of the script world in Update", pairs.len());
+    info!(
+        "{} unordered pairs of writers of the script world in Update",
+        pairs.len()
+    );
 }
 
 /// Holds of the world's clock that are not the game's pause: the app's own, for what the exe gates otherwise.

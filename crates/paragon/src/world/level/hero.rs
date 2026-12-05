@@ -380,7 +380,8 @@ pub fn spawn_character(
                     && let Some(off) = &other
                     && let Ok(clip) = paragon_data::animation_clips::read_clip(&install.0, off)
                 {
-                    let mut bevy_clip = crate::creature::anim::bevy_clip_scaled(&clip, &built.rest, built.animation_scale);
+                    let mut bevy_clip =
+                        crate::creature::anim::bevy_clip_scaled(&clip, &built.rest, built.animation_scale);
                     crate::audio::creature_sound::add_events(&install.0, off, &mut bevy_clip);
                     let handle = clips.add(bevy_clip, off, clip.length);
                     let node = layered(

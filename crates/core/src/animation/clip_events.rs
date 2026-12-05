@@ -466,7 +466,10 @@ mod tests {
         played.sort_unstable();
         let mut wanted = [(killer, 0x151), (victim, 0x16D)];
         wanted.sort_unstable();
-        assert_eq!(played, wanted, "the two-handed deathblow, and the death its killer's weapons give");
+        assert_eq!(
+            played, wanted,
+            "the two-handed deathblow, and the death its killer's weapons give"
+        );
         for c in [killer, victim] {
             assert!(s.w.sync_requests.contains(&SyncRequest::ResetRootMotion(c)));
         }

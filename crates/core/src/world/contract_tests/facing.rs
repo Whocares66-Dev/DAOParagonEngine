@@ -520,7 +520,11 @@ fn facing_a_point_or_an_object_asks_an_active_creatures_controller() {
     assert_eq!(orientation_of(&w, a), held);
     assert!(told_placed(&mut w).is_empty());
     // An object to the east, toward it and away.
-    for (invert, asked) in [(Some(1), Vec3::X), (Some(0), Vec3::new(-1.0, 0.0, 0.0)), (None, Vec3::X)] {
+    for (invert, asked) in [
+        (Some(1), Vec3::X),
+        (Some(0), Vec3::new(-1.0, 0.0, 0.0)),
+        (None, Vec3::X),
+    ] {
         let (mut w, area) = world();
         let a = facer(&mut w, area, Vec3::ZERO, held);
         let b = creature(&mut w, area, "b", Vec3::new(5.0, 0.0, 0.0));

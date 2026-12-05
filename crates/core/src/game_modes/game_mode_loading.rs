@@ -483,7 +483,10 @@ mod reset_world_for_load_tests {
             cancel_fade: true,
         };
         assert_eq!(w.bark_clears, [every_bark]);
-        assert!(every_bark.takes(12345, &[]), "a bark between two others than the party is ended too");
+        assert!(
+            every_bark.takes(12345, &[]),
+            "a bark between two others than the party is ended too"
+        );
     }
 }
 

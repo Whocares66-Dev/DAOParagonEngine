@@ -598,7 +598,11 @@ mod tests {
             w.add_to_area(o);
             assert_eq!(
                 spawns(&mut w),
-                if flagged { vec![(o, OBJECT_INVALID, OBJECT_INVALID)] } else { vec![] },
+                if flagged {
+                    vec![(o, OBJECT_INVALID, OBJECT_INVALID)]
+                } else {
+                    vec![]
+                },
                 "{kind:?} first"
             );
             assert_eq!(flag(&w, o), flagged.then_some(true), "{kind:?} marked");

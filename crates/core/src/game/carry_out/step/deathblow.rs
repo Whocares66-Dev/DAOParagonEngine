@@ -129,4 +129,3 @@ pub(super) fn begin_deathblow<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn Command
 fn stop_dead<N>(host: &mut dyn CommandHost<N>) {
     host.parts().1.drop_walk();
 }
-

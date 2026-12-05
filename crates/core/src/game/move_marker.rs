@@ -130,7 +130,11 @@ mod tests {
         assert_eq!((first.at.x, second.at.x), (1.0, 2.0), "each at its own place");
         assert_eq!(slots.update(&w, b), None, "a member not selected");
         assert!(set_selection_list(&mut w, &[hero], true));
-        assert_eq!(slots.update(&w, a), None, "its marker goes when it is no longer selected");
+        assert_eq!(
+            slots.update(&w, a),
+            None,
+            "its marker goes when it is no longer selected"
+        );
     }
 
     /// The marker follows the player's own move order of a selected member: kept while the place stays, replaced when it

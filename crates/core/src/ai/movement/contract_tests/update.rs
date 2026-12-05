@@ -484,7 +484,10 @@ fn a_facing_asked_once_is_turned_to_over_the_following_updates() {
     assert_eq!(c.facing_asked, None, "the ask is the controller's now");
     assert_eq!(state_of(&c), 4);
     let left = c.orientation.angle_between(Vec3::X);
-    assert!(left > 1.0 && left < 90.0, "one update turns a part of the way: {left} degrees left");
+    assert!(
+        left > 1.0 && left < 90.0,
+        "one update turns a part of the way: {left} degrees left"
+    );
     for _ in 0..UPDATES {
         step_undrawn(&mut c, Vec3::ZERO, FRAME_MS);
     }

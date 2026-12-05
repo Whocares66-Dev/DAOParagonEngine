@@ -197,8 +197,14 @@ mod tests {
         assert!(refuses_ambient_vo("a/VO/1_m", "VOambient", true));
         assert!(!refuses_ambient_vo("a/VO/1_m", "VOambient", false));
         assert!(!refuses_ambient_vo("a/sfx/1", "VOambient", true), "not a voice event");
-        assert!(!refuses_ambient_vo("/VO/1_m", "VOambient", true), "the path begins with it");
-        assert!(!refuses_ambient_vo("a/VO/1_m", "voambient", true), "the category's case is compared");
+        assert!(
+            !refuses_ambient_vo("/VO/1_m", "VOambient", true),
+            "the path begins with it"
+        );
+        assert!(
+            !refuses_ambient_vo("a/VO/1_m", "voambient", true),
+            "the category's case is compared"
+        );
         assert!(
             !refuses_ambient_vo("a/VO/1_m", "VOconversation", true),
             "not an ambient category"

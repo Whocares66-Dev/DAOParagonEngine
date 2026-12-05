@@ -66,11 +66,11 @@ impl Plugin for FollowPlugin {
             Update,
             (party_keys.in_set(crate::frame::InputDispatchSet), mark_controlled).chain(),
         )
-            .add_systems(
-                crate::scripting::world_pass::FrameSwitched,
-                party_after_talk.before(crate::conversation::dialogue::DialogueEntry),
-            )
-            .add_systems(crate::scripting::world_pass::CreatureStatue, follow_party);
+        .add_systems(
+            crate::scripting::world_pass::FrameSwitched,
+            party_after_talk.before(crate::conversation::dialogue::DialogueEntry),
+        )
+        .add_systems(crate::scripting::world_pass::CreatureStatue, follow_party);
     }
 }
 

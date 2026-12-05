@@ -609,7 +609,12 @@ fn an_items_cost_is_its_base_cost_times_its_material_plus_its_properties() {
         Cost::new("lists of two lengths", NoMultiplier, UNPAIRED, 100),
         Cost::new("ammunition keeps a third", NoMultiplier, arrows(100), 33),
         // The share is the double 0.33: a float's product would round this one up to 131077.
-        Cost::new("the third is cut from the double's product", NoMultiplier, arrows(397_203), 131_076),
+        Cost::new(
+            "the third is cut from the double's product",
+            NoMultiplier,
+            arrows(397_203),
+            131_076,
+        ),
         Cost::new("its properties are cut too", NoMultiplier, ARROWS_CUT, 33),
         Cost::new("ammunition is worth 1 at least", NoMultiplier, arrows(2), 1),
         Cost::new("worth nothing stays so", NoMultiplier, arrows(0), 0),

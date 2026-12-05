@@ -1849,7 +1849,11 @@ mod options_script_tests {
             },
             "seen before OK"
         );
-        assert_eq!(o.saved().script_read(), kept, "the options kept for the renderer wait for OK");
+        assert_eq!(
+            o.saved().script_read(),
+            kept,
+            "the options kept for the renderer wait for OK"
+        );
         o.revert();
         assert_eq!(o.script_read(), kept, "a close without OK puts the kept values back");
     }

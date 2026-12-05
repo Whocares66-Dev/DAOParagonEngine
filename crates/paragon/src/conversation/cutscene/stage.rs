@@ -135,7 +135,9 @@ impl StageView<'_> {
             1 | 3 => {
                 let places: Vec<paragon_core::conversation::cutscene::actions::LookPlace> =
                     std::iter::once(camera.looking_at.as_str())
-                        .chain(paragon_core::conversation::cutscene::actions::look_at_seconds(&camera.looking_at_second))
+                        .chain(paragon_core::conversation::cutscene::actions::look_at_seconds(
+                            &camera.looking_at_second,
+                        ))
                         .map(|tag| paragon_core::conversation::cutscene::actions::LookPlace {
                             ground_delta: self.get_ground_delta(tag),
                             actor_height: height_of(tag),

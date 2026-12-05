@@ -930,7 +930,10 @@ fn move_item_to(game: &mut Game<'_>, item: u32, to: u32) -> bool {
     // `MoveItemToSlot`), the item still in its list and its own entry not passed by (0x007CA5E0): where it is the
     // first entry it stacks or merges with, the place is its own.
     let pack = game.world.pack_of(to);
-    let held_at = game.world.get(pack).and_then(|o| o.inventory.iter().position(|&i| i == item));
+    let held_at = game
+        .world
+        .get(pack)
+        .and_then(|o| o.inventory.iter().position(|&i| i == item));
     let own_place = held_at.is_some() && {
         let list = ListItemLocation::of(stacking::records(game.world, game.tables()), to, item);
         matches!(list.find_location_for(item), ListPlace::Stack(e) | ListPlace::Before { entry: e, .. } if e == item)

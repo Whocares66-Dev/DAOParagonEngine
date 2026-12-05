@@ -721,7 +721,10 @@ mod tests {
         assert!(fading > 0.0 && fading < 1.0, "fading in: {fading}");
         theme.update(10.0, false, &mut host);
         let heard = host.named(MAIN).map(|e| e.volume).unwrap_or_default();
-        assert!(heard > 0.0 && heard < 1.0, "the long frame sounds the fade it began with: {heard}");
+        assert!(
+            heard > 0.0 && heard < 1.0,
+            "the long frame sounds the fade it began with: {heard}"
+        );
         theme.update(0.1, false, &mut host);
         assert_eq!(host.named(MAIN).map(|e| e.volume), Some(1.0));
     }

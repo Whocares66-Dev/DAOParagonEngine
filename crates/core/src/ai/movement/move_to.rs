@@ -89,13 +89,18 @@ mod tests {
         // The clip heads sideways, the path straight on along x.
         let sideways = Vec3::new(1.0, 2.0, 0.0);
         let mut walker = walking(&[here, Vec3::new(9.0, 0.0, 0.0)]);
-        let moved = walker.move_to(origin, here, sideways, Vec3::new(0.0, 1.0, 0.0)).unwrap();
+        let moved = walker
+            .move_to(origin, here, sideways, Vec3::new(0.0, 1.0, 0.0))
+            .unwrap();
         let growth = 5.0_f32.sqrt() - 1.0;
         assert!((moved.x - (1.0 + growth)).abs() < 1e-5, "{moved:?}");
         assert_eq!((moved.y, moved.z), (0.0, 0.0), "on the path, not at the clip's place");
         // A place nearer the origin than the creature stands: the creature is not moved back.
         let nearer = Vec3::new(0.5, 0.1, 0.0);
-        assert_eq!(walker.move_to(origin, here, nearer, Vec3::new(0.0, 1.0, 0.0)), Some(here));
+        assert_eq!(
+            walker.move_to(origin, here, nearer, Vec3::new(0.0, 1.0, 0.0)),
+            Some(here)
+        );
     }
 
     /// While a creature stands, is driven by the keys or has no path, a root-motion step shall take it to the clip's

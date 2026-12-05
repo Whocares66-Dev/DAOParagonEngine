@@ -228,7 +228,10 @@ fn the_creature_a_mover_last_walked_to_is_no_blocker_of_its_safe_place() {
     let area = w.get(hero).unwrap().area;
     let walked_to = in_room(&mut w, area, Vec3::new(1.0, 0.0, 0.0));
     let bystander = in_room(&mut w, area, Vec3::new(2.0, 0.0, 0.0));
-    assert_eq!(probe_discs(&mut w, hero, &[walked_to, bystander]), [walked_to, bystander]);
+    assert_eq!(
+        probe_discs(&mut w, hero, &[walked_to, bystander]),
+        [walked_to, bystander]
+    );
     w.path_targets.insert(hero, walked_to);
     assert_eq!(probe_discs(&mut w, hero, &[walked_to, bystander]), [bystander]);
     // Another mover's walk target is nothing to this one.

@@ -208,7 +208,11 @@ fn the_effect_id_counter_goes_on_from_the_saved_one() {
         "the counter moves on"
     );
     // (case, the counter loaded, the next id)
-    for (case, saved, id) in [("a saved counter", SAVED, SAVED), ("a counter of 0", 0, 0), ("a counter of -1", -1, 1)] {
+    for (case, saved, id) in [
+        ("a saved counter", SAVED, SAVED),
+        ("a counter of 0", 0, 0),
+        ("a counter of -1", -1, 1),
+    ] {
         let (mut loaded, c) = holder("");
         crate::game::effects::restore_effect_counter(&mut loaded, saved);
         let e = made(&mut loaded, None, c, TYPE_DAMAGE);
@@ -1327,7 +1331,11 @@ fn upeffect_values_give_the_creature_the_sum_of_their_cost() {
         upkeep(&mut w, c, 0.1);
         upkeep(&mut w, c, 0.1);
         upkeep(&mut w, c, 0.6);
-        assert_eq!(upkeep_of(&w, c), (0.6_f32 + 0.1) + 0.1, "the new one's own, then the listed in order");
+        assert_eq!(
+            upkeep_of(&w, c),
+            (0.6_f32 + 0.1) + 0.1,
+            "the new one's own, then the listed in order"
+        );
     }
 
     let with_cost = |c: u32, id: i32, cost: f32| EffectData {
