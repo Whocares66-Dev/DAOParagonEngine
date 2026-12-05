@@ -135,7 +135,7 @@ pub fn step_length(speed: f32, ms: i32) -> f32 {
 /// The seconds of `ms` as the controller takes them: `ms` x 0.001 (the double 0x00AE7118, 0.001f).
 pub fn ms_seconds(ms: i32) -> f32 {
     // 0x00A63100 (`StepLength`) and 0x00A635D0 (`UpdateSpeed`) multiply by the double [0x00AE7118] (0.001f).
-    (ms as f64 * 0.001_f32 as f64) as f32
+    (f64::from(ms) * SECONDS_PER_MS) as f32
 }
 
 /// A clip's root motion step in whole milliseconds (`RootMotion::Update` 0x00A65ED0 at its entry: `ftol(ms x [+0x30] x [+0x6C])`

@@ -734,17 +734,23 @@ mod tests {
         assert!(stage.message("Paperdoll.RotatePaperdollLeft", 1000.0));
         assert_eq!(
             stage.orientation,
-            given * Quat::from_yaw_pitch_roll(TURN_SPEED, 0.0, 0.0),
+            given * Quat::from_yaw_pitch_roll(SECOND_TURN, 0.0, 0.0),
             "the button's turn is multiplied onto the turn stored"
         );
     }
 
-    /// 0x007B2310 multiplies the frame's time by the speed (+0x11C) and the double 0.001 on the x87 stack and rounds to a
-    /// float once (0x007B2340): a second's frame turns exactly the speed, not a float's 0.001 off it (25.000002).
+    /// Fixture: the turn of a frame of 1000 ms, 1000 x 25 x the double at 0x00AE7118 (the float 0.001 widened), rounded to
+    /// a float: one step above 25.
+    const SECOND_TURN: f32 = 25.000_002;
+
+    /// While a turn button is held, the paper doll shall turn by the frame's milliseconds times its speed (+0x11C) times
+    /// the double at 0x00AE7118, the float 0.001 widened, on the x87 stack, rounded to a float once: a second's frame
+    /// turns 25.000002, not the 25 the double nearest 0.001 would give. [RotatePaperdollLeft 0x007B2310: 0x007B2327,
+    /// 0x007B233A, 0x007B2340]
     #[test]
     fn rotate_paperdoll_left_0x007b2310_turns_the_time_times_the_speed_rounded_once() {
-        assert_eq!(button_turn(1000.0), TURN_SPEED);
-        assert_eq!(button_turn(-1000.0), -TURN_SPEED, "Right's FCHS first (0x007B23B7)");
+        assert_eq!(button_turn(1000.0), SECOND_TURN);
+        assert_eq!(button_turn(-1000.0), -SECOND_TURN, "Right's FCHS first (0x007B23B7)");
         assert_eq!(button_turn(0.0), 0.0);
     }
 
@@ -755,7 +761,7 @@ mod tests {
         let mut stage = doll();
         stage.set_orientation(Quat::IDENTITY);
         assert!(stage.message("Paperdoll.RotatePaperdollLeft", 1000.0));
-        assert_eq!(stage.orientation, Quat::from_yaw_pitch_roll(TURN_SPEED, 0.0, 0.0));
+        assert_eq!(stage.orientation, Quat::from_yaw_pitch_roll(SECOND_TURN, 0.0, 0.0));
         assert!((stage.orientation.yaw() - TURN_SPEED).abs() < 1e-3);
     }
 
@@ -767,7 +773,7 @@ mod tests {
         let stored = Quat::from_yaw_pitch_roll(0.0, 30.0, 0.0);
         stage.set_orientation(stored);
         assert!(stage.message("Paperdoll.RotatePaperdollLeft", 1000.0));
-        let turn = Quat::from_yaw_pitch_roll(TURN_SPEED, 0.0, 0.0);
+        let turn = Quat::from_yaw_pitch_roll(SECOND_TURN, 0.0, 0.0);
         assert_eq!(stage.orientation, stored * turn);
         assert_ne!(stage.orientation, turn * stored, "the order matters with a pitch");
     }
@@ -781,7 +787,7 @@ mod tests {
         let given = Quat::from_xyzw(0.0, 0.0, 1.0, 1.0);
         stage.set_orientation(given);
         assert!(stage.message("Paperdoll.RotatePaperdollLeft", 1000.0));
-        let turn = Quat::from_yaw_pitch_roll(TURN_SPEED, 0.0, 0.0);
+        let turn = Quat::from_yaw_pitch_roll(SECOND_TURN, 0.0, 0.0);
         let once = given * turn;
         assert_eq!(stage.orientation, once);
         let o = stage.orientation;
@@ -805,7 +811,7 @@ mod tests {
         let mut stage = doll();
         stage.set_orientation(Quat::IDENTITY);
         assert!(stage.message("Paperdoll.RotatePaperdollRight", 1000.0));
-        assert_eq!(stage.orientation, Quat::from_yaw_pitch_roll(-TURN_SPEED, 0.0, 0.0));
+        assert_eq!(stage.orientation, Quat::from_yaw_pitch_roll(-SECOND_TURN, 0.0, 0.0));
     }
 
     /// 0x007B23A0 builds `FromYawPitchRoll(-angle, 0, 0)`: a negative yaw alone, the inverse of Left's for the same
@@ -830,7 +836,7 @@ mod tests {
         let stored = Quat::from_yaw_pitch_roll(0.0, 30.0, 0.0);
         stage.set_orientation(stored);
         assert!(stage.message("Paperdoll.RotatePaperdollRight", 1000.0));
-        let turn = Quat::from_yaw_pitch_roll(-TURN_SPEED, 0.0, 0.0);
+        let turn = Quat::from_yaw_pitch_roll(-SECOND_TURN, 0.0, 0.0);
         assert_eq!(stage.orientation, stored * turn);
         assert_ne!(stage.orientation, turn * stored, "the order matters with a pitch");
     }
@@ -845,7 +851,7 @@ mod tests {
         assert!(stage.message("Paperdoll.RotatePaperdollRight", 1000.0));
         assert_eq!(
             stage.orientation,
-            given * Quat::from_yaw_pitch_roll(-TURN_SPEED, 0.0, 0.0)
+            given * Quat::from_yaw_pitch_roll(-SECOND_TURN, 0.0, 0.0)
         );
     }
 

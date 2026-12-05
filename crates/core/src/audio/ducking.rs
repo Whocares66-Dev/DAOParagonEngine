@@ -62,7 +62,9 @@ pub fn parse_duck_order(name: &str) -> Option<DuckOrder> {
     (!refused).then_some(order)
 }
 
-/// The float 0.001 (0x00AE7118) the parse multiplies a duck's attack, hold and release by: milliseconds to seconds.
+/// The float 0.001 the parse multiplies a duck's attack, hold and release by, milliseconds to seconds: the exe's is the
+/// double at 0x00AE7118 (`FMUL` at 0x005B997B, 0x005B99E1 and 0x005B9A47; the music delay's at 0x005B9FD9), which holds
+/// this float widened, and the product of two floats is exact in a double, so the float product rounds to the same float.
 pub(super) const MS_TO_SECONDS: f32 = 0.001;
 
 /// A duck's stage (+0x40; the exe's idle stage 0 is not kept: a duck is made and started at once).

@@ -119,8 +119,9 @@ pub enum HeapState {
 /// down takes the left child unless the right is strictly better, and swaps only when the child is strictly better.
 /// A popped key is closed; a relaxed one is sifted up from its place: the fine search's relaxation finds the index by a
 /// scan (0x00A55280) and sifts up with 0x00A54B80, the generic levels' is 0x00A533C0.
-/// The open list's tie tolerance: the double 0.001 at 0x00AE7118, loaded by `IsWorse` (0x00A52350) at 0x00A5235A.
-pub const HEAP_TOLERANCE: f64 = 0.001;
+/// The open list's tie tolerance: the double at 0x00AE7118 (the float 0.001 widened,
+/// [`SECONDS_PER_MS`](crate::ai::ai_slice::SECONDS_PER_MS)'s own), loaded by `IsWorse` (0x00A52350) at 0x00A5235A.
+pub const HEAP_TOLERANCE: f64 = 0.001_f32 as f64;
 
 pub struct EngineHeap {
     items: Vec<HeapItem>,

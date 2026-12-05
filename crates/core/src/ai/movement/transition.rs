@@ -211,7 +211,8 @@ pub const TURN_MOST_RATE: f32 = 1.3;
 pub const COMBAT_TURN_MOST_RATE: f32 = 3.0;
 
 /// The turn clip's play rate (`EnterTurnInPlace`, 0x00A6B068..0x00A6B0C2): the clip's whole milliseconds (`GetLengthMs`
-/// 0x00A38ED0) times the double 0.001 (0x00AE7118) times [`TURN_DEGREES_PER_SECOND`] over `angle`, so that it lasts
+/// 0x00A38ED0) times the double at 0x00AE7118 ([`SECONDS_PER_MS`](crate::ai::ai_slice::SECONDS_PER_MS), `FMUL` at
+/// 0x00A6B0A7) times [`TURN_DEGREES_PER_SECOND`] over `angle`, so that it lasts
 /// `angle` / 120 seconds, at most [`TURN_MOST_RATE`]; with the combat byte [`COMBAT_TURN_DEGREES_PER_SECOND`] and
 /// [`COMBAT_TURN_MOST_RATE`]. The product is the FPU's, rounded to a float only as it is stored; the cap takes the rate
 /// only where the most is below it (`FCOM`, `TEST AH, 5`, `JP` at 0x00A6B0B3..0x00A6B0BA), so a NaN rate is kept.
@@ -221,7 +222,7 @@ pub fn turn_rate(length_ms: i32, angle: f32, combat: bool) -> f32 {
     } else {
         (TURN_DEGREES_PER_SECOND, TURN_MOST_RATE)
     };
-    let rate = f64::from(length_ms) * 0.001 * (f64::from(base) / f64::from(angle));
+    let rate = f64::from(length_ms) * crate::ai::ai_slice::SECONDS_PER_MS * (f64::from(base) / f64::from(angle));
     if f64::from(most) < rate { most } else { rate as f32 }
 }
 

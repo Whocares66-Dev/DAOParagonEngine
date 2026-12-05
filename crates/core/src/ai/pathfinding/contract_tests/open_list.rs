@@ -36,7 +36,7 @@ fn heap_of(pushed: &[HeapItem]) -> EngineHeap {
 }
 
 /// When two open nodes are compared, the pathfinder shall take the first as worse when its f is over by more than
-/// 0.001, or within 0.001 its g is under by more than 0.001, in double; NaN never. [internal; IsWorse 0x00A52350:
+/// the float 0.001 widened (the double at 0x00AE7118), or within it its g is under by more than it, in double; NaN never. [internal; IsWorse 0x00A52350:
 /// 0x00A52368, 0x00A52383, 0x00A523A1; HeapNodeWorse 0x00A53700: 0x00A537BC-0x00A53845]
 #[test]
 fn a_node_is_worse_by_a_higher_f_or_among_equal_f_a_lower_g() {
@@ -48,7 +48,8 @@ fn a_node_is_worse_by_a_higher_f_or_among_equal_f_a_lower_g() {
     }
     #[rustfmt::skip]
     let rows = [
-        Compare { name: "the float 0.001 over 0 is worse in double, whatever the g", first: (0.001, 10.0), second: (0.0, 0.0), worse: true },
+        Compare { name: "the float 0.001 over 0 is at the tolerance, the same float widened, not over it", first: (0.001, 10.0), second: (0.0, 0.0), worse: false },
+        Compare { name: "the next float over the tolerance is worse, whatever the g", first: (0.001_000_000_2, 10.0), second: (0.0, 0.0), worse: true },
         Compare { name: "within the tolerance: the higher g is not worse", first: (0.0005, 10.0), second: (0.0, 0.0), worse: false },
         Compare { name: "within the tolerance: the lower g is worse", first: (0.0005, 0.0), second: (0.0, 10.0), worse: true },
         Compare { name: "a higher f, a far higher g", first: (2.0, 100.0), second: (1.0, 0.0), worse: true },

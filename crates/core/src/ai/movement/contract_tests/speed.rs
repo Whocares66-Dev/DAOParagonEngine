@@ -98,8 +98,8 @@ fn the_speed_steps_only_while_moving_with_a_way() {
     }
 }
 
-/// The movement controller shall make an update's step the speed times its whole milliseconds times 0.001, signed and
-/// unclamped. [StepLength 0x00A63100: 0x00A63106, the double at 0x00AE7118]
+/// The movement controller shall make an update's step the speed times its whole milliseconds times the double at
+/// 0x00AE7118, the float 0.001 widened, rounded to a float once, signed and unclamped. [StepLength 0x00A63100: 0x00A6310A]
 #[test]
 fn the_step_is_the_speed_times_the_whole_milliseconds() {
     struct Case {
@@ -111,21 +111,17 @@ fn the_step_is_the_speed_times_the_whole_milliseconds() {
     #[rustfmt::skip]
     let cases = [
         Case { name: "a run's 16 ms", speed: 3.5, ms: 16, step: 0.056 },
-        Case { name: "a second at 1.875", speed: 1.875, ms: 1000, step: 1.875 },
+        Case { name: "a second at 1.875", speed: 1.875, ms: 1000, step: 1.875_000_1 },
         Case { name: "50 ms at 2", speed: 2.0, ms: 50, step: 0.1 },
         Case { name: "one millisecond", speed: 1.0, ms: 1, step: 0.001 },
         Case { name: "no milliseconds", speed: 3.5, ms: 0, step: 0.0 },
         Case { name: "negative milliseconds step back", speed: 2.0, ms: -50, step: -0.1 },
         Case { name: "a negative speed steps back", speed: -2.0, ms: 50, step: -0.1 },
-        Case { name: "no clamp", speed: 1000.0, ms: 1000, step: 1000.0 },
+        Case { name: "no clamp", speed: 1000.0, ms: 1000, step: 1000.000_06 },
         Case { name: "no speed", speed: 0.0, ms: 1000, step: 0.0 },
     ];
     for case in cases {
-        assert!(
-            (step_length(case.speed, case.ms) - case.step).abs() < 1e-7,
-            "{}",
-            case.name
-        );
+        assert_eq!(step_length(case.speed, case.ms), case.step, "{}", case.name);
     }
 }
 

@@ -57,8 +57,10 @@ pub fn ms_of(secs: f32) -> f32 {
 /// The double 1000.0 at 0x00AEBC00 (`CCCreature::UpdateMovement` 0x006BB890, at 0x006BB8B3).
 pub const MS_PER_SECOND: f32 = 1000.0;
 
-/// The double 0.001 at 0x00AE7118, by which an update makes its seconds of its `ObjectTimer` milliseconds.
-pub(crate) const SECONDS_PER_MS: f64 = 0.001;
+/// The double at 0x00AE7118, by which the engine makes seconds of milliseconds: its bytes are 0x3F50624DE0000000, the
+/// float 0.001 widened (0.0010000000474974513), not the double nearest 0.001, so some whole milliseconds round to the
+/// float above the one 0.001 would give (5 ms is 0x3BA3D70B).
+pub(crate) const SECONDS_PER_MS: f64 = 0.001_f32 as f64;
 
 /// The seconds of an update's milliseconds as `CCCreature::Update` (0x006BE4B0) makes them at 0x006BE5A1-0x006BE5BE (`FILD`
 /// the ms, `FSTP float`, `FMUL double [0x00AE7118]`, `FSTP float`), and `UpdateThreatTable` (0x006AB620) at 0x006AB6A3: the
@@ -674,6 +676,17 @@ pub const US_PER_SECOND: i128 = 1_000_000;
 mod tests {
     use super::*;
     use crate::math::Vec3;
+
+    /// The engine shall make seconds of an update's milliseconds by the double at 0x00AE7118, which holds the float 0.001
+    /// widened (bytes 0x3F50624DE0000000), the product rounded to a float once: 5 ms are the float 0x3BA3D70B, one above
+    /// what the double nearest 0.001 gives, and 3 ms, a tie, round to even. [CCCreature::Update 0x006BE5A1-0x006BE5BE]
+    #[test]
+    fn an_updates_seconds_are_its_milliseconds_times_the_float_thousandth_widened() {
+        assert_eq!(SECONDS_PER_MS.to_bits(), 0x3F50_624D_E000_0000);
+        assert_eq!(secs_of_ms(5.0).to_bits(), 0x3BA3_D70B);
+        assert_eq!(secs_of_ms(3.0).to_bits(), 0x3B44_9BA6);
+        assert_eq!(secs_of_ms(1000.0), 1.0);
+    }
 
     fn lists(level: usize, n: u32) -> [Vec<u32>; 5] {
         let mut l: [Vec<u32>; 5] = Default::default();

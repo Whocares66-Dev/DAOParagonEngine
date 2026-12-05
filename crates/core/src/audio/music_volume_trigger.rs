@@ -363,9 +363,16 @@ mod tests {
     #[test]
     fn on_enter_0x00799380_orders_the_enter_state_after_the_enter_delay() {
         let mut t = MusicVolumeTrigger::from_file(7, 2, 1500, 250);
-        assert_eq!(t.enter(true), Some(MusicStateOrder { state: 7, delay_s: 1.5 }));
+        // 1500 ms times the double at 0x00AE7118 (the float 0.001 widened), rounded to a float: one step above 1.5.
+        assert_eq!(
+            t.enter(true),
+            Some(MusicStateOrder {
+                state: 7,
+                delay_s: 1.500_000_1
+            })
+        );
         // Entering again while inside orders the same again.
-        assert_eq!(t.enter(true).map(|o| (o.state, o.delay_s)), Some((7, 1.5)));
+        assert_eq!(t.enter(true).map(|o| (o.state, o.delay_s)), Some((7, 1.500_000_1)));
     }
 
     /// 0x00799380 sets +0x520 (0x007993B4): once inside, a SetMusicVolumeStateByTag (0x00799350) runs the enter at once
