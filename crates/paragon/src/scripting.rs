@@ -39,6 +39,7 @@ use commands::{
 };
 use death::{controller_off, death_hooks, die, fade_corpses};
 use install_data::InstallData;
+use paragon_core::app::host_orders::HostOrders;
 use paragon_core::world::World;
 use performer::effects::effect_poses;
 use performer::{
@@ -338,15 +339,16 @@ fn apply_requested_effects(mut world: ResMut<ScriptWorld>, install: Option<Res<c
     });
 }
 
-/// The client options the scripts read into the script world: the graphics detail (`GetGraphicsDetailLevel`, 0x00654CE0),
-/// AutoPauseCombat (+0xB8), ShowSpecialMoveFloaties (+0xF8) and PlotAssist (+0xA8) of `ClientOptions` (0x00C32938), each
-/// read by its getter at the call, so as the Options screen has them now and not as an OK last kept them (core's
-/// `Options::script_read`): followed each frame from the interface's options, which hold the screen's changes; before
-/// those are loaded, the player's DragonAge.ini with Paragon's kept changes over it (options.rs), read once.
+/// The client options the scripts read, ordered to the rules (core's `HostOrders`, made the world's at the frame's head): the
+/// graphics detail (`GetGraphicsDetailLevel`, 0x00654CE0), AutoPauseCombat (+0xB8), ShowSpecialMoveFloaties (+0xF8) and
+/// PlotAssist (+0xA8) of `ClientOptions` (0x00C32938), each read by its getter at the call, so as the Options screen has them
+/// now and not as an OK last kept them (core's `Options::script_read`): given each frame from the interface's options, which
+/// hold the screen's changes (a new world after a load has its own start values until the next head); before those are
+/// loaded, the player's DragonAge.ini with Paragon's kept changes over it (options.rs), read once.
 #[cfg(feature = "gui")]
 fn client_options(
     tree: Option<Res<crate::ui::gui::SharedTree>>,
-    mut world: ResMut<ScriptWorld>,
+    mut orders: ResMut<HostOrders>,
     mut start: Local<Option<paragon_core::gui::panels::options::ScriptRead>>,
 ) {
     let live = tree.and_then(|tree| {
@@ -354,36 +356,17 @@ fn client_options(
         t.options.loaded().then(|| t.options.script_read())
     });
     let read = live.unwrap_or_else(|| *start.get_or_insert_with(|| crate::ui::options::load().script_read()));
-    set_client_options(&mut world, read);
+    orders.set_client_options(read);
 }
 
 /// [`client_options`] without the interface: no screen changes an option, so the files' values, read once.
 #[cfg(not(feature = "gui"))]
 fn client_options(
-    mut world: ResMut<ScriptWorld>,
+    mut orders: ResMut<HostOrders>,
     mut start: Local<Option<paragon_core::gui::panels::options::ScriptRead>>,
 ) {
     let read = *start.get_or_insert_with(|| crate::ui::options::load().script_read());
-    set_client_options(&mut world, read);
-}
-
-/// The options a script reads, put into the script world where they differ (a new world after a load has its own start
-/// values, and the world is marked changed only for a change).
-fn set_client_options(world: &mut ResMut<ScriptWorld>, read: paragon_core::gui::panels::options::ScriptRead) {
-    let i = &world.0.interface;
-    let now = paragon_core::gui::panels::options::ScriptRead {
-        graphics_detail_level: i.graphics_detail_level,
-        auto_pause_combat: i.auto_pause_combat,
-        show_special_move_floaties: i.show_special_move_floaties,
-        plot_assist: i.plot_assist,
-    };
-    if now != read {
-        let i = &mut world.0.interface;
-        i.graphics_detail_level = read.graphics_detail_level;
-        i.auto_pause_combat = read.auto_pause_combat;
-        i.show_special_move_floaties = read.show_special_move_floaties;
-        i.plot_assist = read.plot_assist;
-    }
+    orders.set_client_options(read);
 }
 
 /// What the scripts did lately, numbered from 1: events delivered and commands begun and ended,
@@ -670,6 +653,7 @@ impl Plugin for ScriptPlugin {
             .init_resource::<objects::ObjectEntities>()
             .init_resource::<ScriptCache>()
             .init_resource::<ScriptTrace>()
+            .init_resource::<HostOrders>()
             .init_resource::<crate::frame::ClockHolds>()
             .add_systems(PreStartup, ensure_script_host)
             .add_systems(First, ensure_script_host)
@@ -872,25 +856,23 @@ fn step_animation(
     );
 }
 
-/// The client option `ShowTutorials` (DragonAge.ini [GameOptions], gui_options.rs's `apply` loads the options) handed to the
-/// tutorials' control; on until the options are loaded, as the game starts. Without the interface (PARAGON_GUI=off) there is no
-/// tree, and the option stays on.
+/// The client option `ShowTutorials` (DragonAge.ini [GameOptions], gui_options.rs's `apply` loads the options) ordered to the
+/// tutorials' control (core's `HostOrders`, made the world's at the frame's head); on until the options are loaded, as the
+/// game starts. Without the interface (PARAGON_GUI=off) there is no tree, and the option stays on.
 #[cfg(feature = "gui")]
 fn tutorial_option(
     tree: Option<Res<crate::ui::gui::SharedTree>>,
-    mut world: ResMut<ScriptWorld>,
+    world: Res<ScriptWorld>,
+    mut orders: ResMut<HostOrders>,
     mut loaded: Local<bool>,
 ) {
     let Some(tree) = tree else { return };
     let mut t = tree.0.lock().unwrap();
     if t.options.loaded() {
-        let show = t.options.number("GameOptions.ShowTutorials") != 0.0;
-        if world.0.interface.tutorials.show != show {
-            world.0.interface.tutorials.show = show;
-        }
+        orders.set_show_tutorials(t.options.number("GameOptions.ShowTutorials") != 0.0);
         // The training modes seen (ClientOptions +0x1C8, which `SetTrainingMode` 0x00692E90 adds to on leaving a mode and saves,
-        // 0x00692F1A..0x00692F6C): kept in Paragon's own options file, never the game's DragonAge.ini. Read once, then
-        // written when the world's word moves.
+        // 0x00692F1A..0x00692F6C): kept in Paragon's own options file, never the game's DragonAge.ini. Read once and ordered
+        // to the world, then written when the world's word moves.
         const SEEN: &str = "GameOptions.CompletedTraining";
         let stored = t
             .options
@@ -898,10 +880,10 @@ fn tutorial_option(
             .and_then(|s| s.parse::<u32>().ok());
         if !*loaded {
             *loaded = true;
-            world.0.interface.completed_training |= stored.unwrap_or(0);
+            orders.add_completed_training(stored.unwrap_or(0));
         }
-        // Read through the world each frame after: borrowed to write only above, once.
-        let completed = world.0.interface.completed_training;
+        // The world's word as the next head leaves it: what it holds joined with what is ordered and not yet taken.
+        let completed = world.0.interface.completed_training | orders.completed_training_waiting();
         if stored != Some(completed) && (stored.is_some() || completed != 0) {
             t.options.set(SEEN, &completed.to_string());
             crate::ui::options::commit(&mut t.options);

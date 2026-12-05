@@ -915,8 +915,13 @@ fn fly_clip(
 }
 
 /// PARAGON_MOVE="tag,x,y": the creature of that tag is given CommandMoveToLocation to (x, y) in the
-/// game's coordinates once the area is up, for trying moves where no script asks for one.
-pub(super) fn test_move(mut world: ResMut<ScriptWorld>, time: Res<Time>, mut done: Local<bool>) {
+/// game's coordinates once the area is up, for trying moves where no script asks for one: ordered to the rules (core's
+/// `HostOrders`), which give it at the next frame's head and say what they did.
+pub(super) fn test_move(
+    mut orders: ResMut<paragon_core::app::host_orders::HostOrders>,
+    time: Res<Time>,
+    mut done: Local<bool>,
+) {
     if *done || time.elapsed_secs() < 3.0 {
         return;
     }
@@ -928,16 +933,7 @@ pub(super) fn test_move(mut world: ResMut<ScriptWorld>, time: Res<Time>, mut don
         warn!("PARAGON_MOVE wants \"tag,x,y\"");
         return;
     };
-    let Some(object) = world.0.by_tag(tag, 0) else {
-        warn!("PARAGON_MOVE: no object tagged {tag}");
-        return;
-    };
-    let area = world.0.get(object).map_or(0, |o| o.area);
-    if let Some(o) = world.0.get_mut(object) {
-        o.commands.clear();
-    }
-    world.0.add_command(object, carry_out::test_move_command(area, x, y));
-    info!("PARAGON_MOVE: {tag} (object {object}) to {x}, {y}");
+    orders.test_move(tag, x, y);
 }
 
 use paragon_core::game::performing::is_animation_active;

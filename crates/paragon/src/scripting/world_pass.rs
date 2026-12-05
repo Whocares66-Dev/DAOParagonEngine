@@ -88,6 +88,8 @@ pub(crate) struct Head<'w, 's> {
     cache: ResMut<'w, ScriptCache>,
     talks: Option<Res<'w, crate::conversation::dialogue::talks::Talks>>,
     modes: crate::conversation::mode_host::ModeParts<'w, 's>,
+    /// What the app's systems ordered of the rules since the last head (the options, the test switches).
+    orders: Option<ResMut<'w, paragon_core::app::host_orders::HostOrders>>,
 }
 
 impl Head<'_, '_> {
@@ -102,9 +104,16 @@ impl Head<'_, '_> {
             cache,
             talks,
             modes,
+            orders,
         } = self;
         // The frame clock as `FrameUpdate` reads it, the step the last `FrameStep` left: the time played's clock.
         world.0.set_frame_clock(frame.elapsed_secs_f64());
+        // The host's orders made the world's before any rule of the frame reads them.
+        if let Some(orders) = orders {
+            for line in orders.apply(&mut world.0) {
+                info!("{line}");
+            }
+        }
         modes.begin_frame(
             &mut world.0,
             &install.0,
