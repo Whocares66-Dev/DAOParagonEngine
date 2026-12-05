@@ -13,9 +13,14 @@
 //!   envelopes, sound definitions, reverb presets.
 //! - [`fsb`]: an FMOD sample bank's headers (`.fsb`): each sample's name, length, rate, codec and place, and IMA ADPCM
 //!   decoded.
+//! - [`gff4`]: GFF version 4, the container of the tables, talk tables, conversations, cutscenes, models, layouts and
+//!   saves: structs by template, fields by numeric label.
+//! - [`gff3`]: GFF version 3.2, the container of the toolset's templates: structs whose fields carry their own labels.
 
 pub mod bytes;
 pub mod erf;
 pub mod fev;
 pub mod fsb;
+pub mod gff3;
+pub mod gff4;
 pub mod resources;
