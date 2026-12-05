@@ -219,7 +219,7 @@ fn a_bark_line_is_refused_for_a_newer_bark_of_its_speaker() {
     }
 }
 
-/// When a bark's line is asked, the bark manager shall show it only where its speaker is a creature in the controlled
+/// When a bark's line is asked, the bark manager shall show it only where its speaker is an object of the game's in the controlled
 /// creature's area within 35.0 of it, the bound included; else the bark stays unshown. [Arm 0x006FF190: 0x006FF35C,
 /// 0x006FF36F, 0x006FF397, 0x006FF3BF..0x006FF3CD, 0x006FF53E]
 #[test]
@@ -255,11 +255,13 @@ fn a_bark_line_shows_only_near_the_controlled_creature() {
             at(&mut w, ObjectType::Creature, elsewhere, Vec3::new(1.0, 0.0, 0.0)),
             false,
         ),
+        // 0x006FF366: the speaker is asked as an object (slot 6), which a placeable is.
         (
             "a placeable",
             at(&mut w, ObjectType::Placeable, area, Vec3::new(1.0, 0.0, 0.0)),
-            false,
+            true,
         ),
+        ("an area is no object", area, false),
         ("no object", OBJECT_INVALID, false),
     ];
     for (case, speaker, shown) in cases {

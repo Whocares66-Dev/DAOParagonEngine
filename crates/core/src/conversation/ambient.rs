@@ -200,14 +200,16 @@ pub fn arm_ambient_dialog(
 }
 
 /// Whether the controlled creature is within a bark's range of its speaker, in its area (Arm 0x006FF190 at 0x006FF3CD:
-/// `GetControlledCreature`, the areas through slot 0xA0 compared, then `|controlled - speaker| <= 35`); a speaker that is not a
-/// creature (vslot 0x18 null, 0x006FF36F) is never near: the line answers true, unarmed.
+/// `GetControlledCreature`, the areas through slot 0xA0 compared, then `|controlled - speaker| <= 35`). The speaker is any
+/// object of the game's: the virtual asked at 0x006FF366 is slot 6 (+0x18), `AsObject`, which every `CCObject` answers
+/// with itself (a placeable as a creature does) and only the module, an area and their like with none (0x006FF36F: the
+/// line answers true, unarmed); the creature's is slot 4.
 pub fn near_hero(world: &World, speaker: u32) -> bool {
     match (
-        world.get(speaker),
+        world.object(speaker),
         world.get(crate::game::party::selection::controlled(world)),
     ) {
-        (Some(s), Some(h)) if s.kind == ObjectType::Creature => {
+        (Some(s), Some(h)) => {
             let d = [
                 s.position.x - h.position.x,
                 s.position.y - h.position.y,
@@ -337,6 +339,10 @@ pub struct BarkPlay {
     pub voice_bank: String,
     pub no_vo_in_game: bool,
     pub animation: Option<u32>,
+    /// Whether the speaker is a creature (`GetCreatureById` at `PlayLine`'s 0x006FE4A0 voice and text block): its voice and
+    /// the line's floating text are a creature's alone; a speaker of another kind (a placeable) plays the line's gesture
+    /// and holds its 7 seconds with neither.
+    pub speaks: bool,
 }
 
 /// What the manager tells the host, in the order it happened.
@@ -556,9 +562,11 @@ impl AmbientDialogs {
         e.voiced = false;
         e.revert_animation = l.revert_animation;
         let (speaker, listener) = (e.speaker, e.listener);
+        let speaks = world.get(speaker).is_some_and(|o| o.kind == ObjectType::Creature);
         self.events.push(BarkEvent::Play(BarkPlay {
             owner,
             speaker,
+            speaks,
             text: l.text,
             voice_bank: voice_bank.to_owned(),
             no_vo_in_game: l.no_vo_in_game,

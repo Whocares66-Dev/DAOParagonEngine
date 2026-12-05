@@ -49,10 +49,12 @@ pub(crate) struct BarkHost<'w> {
 }
 
 /// The bark manager's frame (`CAmbientDialogManager::Update` 0x006FF570, from the mode's base update, after the dialogue's
-/// own): the clears the world asked for, then the entries run; and what it told the host, played.
+/// own): the clears the world asked for, then the entries run; and what it told the host, played. Its seconds are the
+/// mode's (`GameMode::Update` 0x00694640 hands its own `dt` on at 0x00694640's call of the manager), the frame clock's and
+/// not the world timer's: a line's 7 seconds do not stretch with the game's time scale.
 pub(super) fn bark_on(
     mut commands: Commands,
-    time: Res<Time>,
+    clock: crate::frame::ModeClock,
     mut talk: TalkWorld,
     mut barks: ResMut<Barks>,
     mut host: BarkHost,
@@ -72,7 +74,7 @@ pub(super) fn bark_on(
         .iter()
         .map(|e| (e.owner(), voice_done(e.owner())))
         .collect();
-    let dt = time.delta_secs();
+    let dt = clock.delta_secs();
     let ambient = &mut barks.0;
     talk.talk(|talk| {
         ambient.clear_asked(talk);
@@ -114,15 +116,25 @@ pub(super) fn play_events(
         };
         match event {
             BarkEvent::Play(play) => {
-                let text =
-                    paragon_core::conversation::text::plain_line(tags, &talk.world.0, &talk.talks.text(play.text));
-                let voice = voice_of(
-                    &host.voices,
-                    &talk.world,
-                    &play.voice_bank,
-                    play.text,
-                    play.no_vo_in_game,
-                );
+                // The voice and the floating text are a creature's (`GetCreatureById` in `PlayLine` 0x006FE4A0); a speaker
+                // of another kind plays the gesture alone.
+                let text = if play.speaks {
+                    paragon_core::conversation::text::plain_line(tags, &talk.world.0, &talk.talks.text(play.text))
+                } else {
+                    String::new()
+                };
+                let voice = play
+                    .speaks
+                    .then(|| {
+                        voice_of(
+                            &host.voices,
+                            &talk.world,
+                            &play.voice_bank,
+                            play.text,
+                            play.no_vo_in_game,
+                        )
+                    })
+                    .flatten();
                 let bark = Bark {
                     owner: play.owner,
                     speaker: play.speaker,
