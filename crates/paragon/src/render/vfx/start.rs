@@ -11,7 +11,7 @@ use crate::render::vfx::materials::{VfxAssets, VfxMaterial};
 use crate::render::vfx::playing::{
     VfxMeshNode, VisualEffect, end, fitted_duration, kept_life_of, life_of, node_of, spawn_visual, stop,
 };
-use crate::scripting::{ScriptObject, ScriptWorld};
+use crate::scripting::{ScriptObject, rules};
 use crate::vector::ToGlam;
 use crate::world::level::{Install, LevelRoot, MaterialDefinitions};
 use bevy::asset::RenderAssetUsages;
@@ -82,7 +82,7 @@ pub(crate) struct OwnerParts<'w, 's> {
     markers: Res<'w, MoveMarkers>,
 }
 
-/// What [`start_effects`] acts on besides the world's own lists: the objects whose graphics are placed this frame
+/// What [`plan_effects`] reads for [`start_effects`] besides the world's own lists: the objects whose graphics are placed this frame
 /// (0x00697830 makes the pictures of the effects an object holds as its graphics are placed), the figures whose weapons
 /// changed, the area shown last frame, and the stops of pictures spawned this frame, which wait a frame for their entity.
 #[derive(SystemParam)]
@@ -104,23 +104,45 @@ pub(crate) struct MoveMarkers(paragon_core::game::move_marker::AreaSlots);
 /// `CCParty::RemoveMembersAreaEntries` 0x006300B0, `CCCreature::ReleaseAreaSlot` 0x006A0D40 of each member of the active party,
 /// +0x234; at every enter, a cut following a cut too: each switch published since the last frame into a mode whose enter
 /// does it, `GameMode::releases_party_area_slots`, crate::modes), the update then reserving again for whoever still has a
-/// move target.
+/// move target. The slots are taken out of [`MoveMarkers`] for the update over the rules by [`take_move_markers`] and put
+/// back by [`keep_move_markers`]; answers whether any was asked of, which marks the markers changed.
 pub(crate) fn update_move_markers(
+    In(mut slots): In<paragon_core::game::move_marker::AreaSlots>,
+    world: &World,
     mut switches: MessageReader<StateTransitionEvent<paragon_core::gui::GameMode>>,
-    world: Res<ScriptWorld>,
-    mut markers: ResMut<MoveMarkers>,
-) {
+) -> (paragon_core::game::move_marker::AreaSlots, bool) {
     use paragon_core::gui::GameMode;
+    let w = rules::rules(world);
     // Every message read, so none is seen again next frame.
     let scenes = switches
         .read()
         .filter(|switch| switch.entered.is_some_and(GameMode::releases_party_area_slots))
         .count();
     if scenes > 0 {
-        markers.0.remove_members_area_entries(&world.0);
+        slots.remove_members_area_entries(w);
     }
-    for id in world.0.ids() {
-        markers.0.update(&world.0, id);
+    let ids = w.ids();
+    for &id in &ids {
+        slots.update(w, id);
+    }
+    (slots, scenes > 0 || !ids.is_empty())
+}
+
+/// The area slots taken out of [`MoveMarkers`] for [`update_move_markers`], which reads the rules' whole world, the
+/// markers left unmarked: [`keep_move_markers`] marks them as the update wrote them.
+pub(crate) fn take_move_markers(mut markers: ResMut<MoveMarkers>) -> paragon_core::game::move_marker::AreaSlots {
+    std::mem::take(&mut markers.bypass_change_detection().0)
+}
+
+/// The area slots [`update_move_markers`] brought up to date put back, the markers marked changed where it asked any of
+/// them, as its writes through the resource did.
+pub(crate) fn keep_move_markers(
+    In((slots, asked)): In<(paragon_core::game::move_marker::AreaSlots, bool)>,
+    mut markers: ResMut<MoveMarkers>,
+) {
+    markers.bypass_change_detection().0 = slots;
+    if asked {
+        markers.set_changed();
     }
 }
 
@@ -342,18 +364,341 @@ fn copy_counts(items: &[daolib_sys::EffectItem], crust: bool, hooks: impl Fn(u8)
         .collect()
 }
 
+/// What core told of the effects' visuals since the last frame (`paragon_core::game::effects::visuals::Orders`), taken from
+/// the rules' lists by [`take_effect_orders`]: by kind, the visuals to make and keep, the ones to stop, and the instant
+/// effects' to play once; the objects made active or inactive and the objects removed, as the endings take them (object,
+/// active) and (object, gracefully); and the engine's own placements.
+#[derive(Default)]
+pub(crate) struct EffectOrders {
+    applied: Vec<(u32, i32, i32)>,
+    stops: Vec<(u32, i32, bool)>,
+    asked: Vec<(u32, paragon_core::game::effects::EffectData)>,
+    actives: Vec<(u32, bool)>,
+    removals: Vec<(u32, bool)>,
+    engine_placed: Vec<paragon_core::game::effects::engine_adds::VfxPlace>,
+}
+
+/// The effects' lists the rules filled since the last frame, taken for [`start_effects`]: drained every frame, nearly always
+/// empty, the take the host's own bookkeeping, not a change of the world's (`redraw_changed` and `redraw_worn` wait on one).
+/// None while no level is drawn, whose frame leaves them for the next.
+pub(crate) fn take_effect_orders(
+    mut state: rules::StateMut,
+    roots: Query<Entity, With<LevelRoot>>,
+) -> Option<EffectOrders> {
+    if roots.single().is_err() {
+        return None;
+    }
+    let queued = state.bypass_change_detection();
+    let mut orders = EffectOrders::default();
+    for order in queued.visuals.take() {
+        use paragon_core::game::effects::visuals::Order;
+        match order {
+            Order::Show { holder, id, row } => orders.applied.push((holder, id, row)),
+            Order::Stop { holder, id, immediate } => orders.stops.push((holder, id, immediate)),
+            Order::PlayOnce { holder, effect } => orders.asked.push((holder, *effect)),
+        }
+    }
+    orders.actives = std::mem::take(&mut queued.pictures.activity)
+        .into_iter()
+        .map(|a| (a.object, a.active))
+        .collect();
+    orders.removals = std::mem::take(&mut queued.vfx_removals)
+        .into_iter()
+        .map(|r| (r.object, r.gracefully))
+        .collect();
+    orders.engine_placed = std::mem::take(&mut queued.vfx_places);
+    Some(orders)
+}
+
+/// A picture to start, as [`plan_effects`] found it: its object (the area, for one at a location), its effect's id on the
+/// object (none for an instant one or the engine's own placement), its row, its place where it is at a location, what its
+/// effect gives its visual, the entity the object is drawn by, the creature's appearance (0 for every other kind) and the
+/// wearer of a wielded item.
+pub(crate) struct PictureStart {
+    object: u32,
+    id: Option<i32>,
+    row: i64,
+    place: Option<(paragon_core::math::Vec3, f32)>,
+    look: VisualLook,
+    drawn: Option<Entity>,
+    appearance: i32,
+    wearer: Option<u32>,
+}
+
+/// What [`start_effects`] does with the effects in a frame, read over the rules by [`plan_effects`]: each effect playing that
+/// ends and how, and the pictures to start, in order.
+pub(crate) struct EffectPlan {
+    /// The area shown, whose scene draws the effects at a location.
+    area: u32,
+    ends: Vec<(Entity, Ending)>,
+    starts: Vec<PictureStart>,
+}
+
+/// What the rules told since the last frame ([`take_effect_orders`]) read over the rules for [`start_effects`]: the effects
+/// that end, and the pictures to make with what each is drawn on. None where nothing was told and nothing changed.
+pub(crate) fn plan_effects(
+    In(orders): In<Option<EffectOrders>>,
+    world: &World,
+    objects: Query<(Entity, &ScriptObject)>,
+    index: crate::scripting::Objects,
+    physics: OwnerParts,
+    playing: Query<(Entity, &VisualEffect)>,
+    mut seen: PictureEvents,
+) -> Option<EffectPlan> {
+    let EffectOrders {
+        applied,
+        stops,
+        asked,
+        actives,
+        removals,
+        engine_placed,
+    } = orders?;
+    let w = rules::rules(world);
+    // The world's events since the last frame. The engine makes an effect's picture at its apply and stops it at its removal
+    // (0x007A00A0, 0x0079FC10; 0x007A0150), takes an object's off at its deactivation and makes them again at its activation
+    // (`CCObject::SetActive` 0x00698CD0: slot +0x8C, 0x0079EC20; `ResumeEffects` 0x006978F0), and an object's graphics placed
+    // makes the pictures of the effects it holds (0x00697830); nothing walks the held effects each frame, so neither does this.
+    // The area shown: the one whose scene draws, its located effects with it.
+    let area = seen.shown.0.unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
+    let placed: Vec<u32> = seen.placed.iter().map(|o| o.0).collect();
+    let rewielded: Vec<Entity> = seen
+        .rewielded
+        .iter()
+        .filter_map(|figure| physics.parents.get(figure).ok().map(ChildOf::parent))
+        .collect();
+    let area_entered = *seen.shown_area != Some(area);
+    let left_area = seen.shown_area.filter(|_| area_entered);
+    *seen.shown_area = Some(area);
+    let markers_moved = physics.markers.is_changed();
+    if applied.is_empty()
+        && stops.is_empty()
+        && actives.is_empty()
+        && removals.is_empty()
+        && asked.is_empty()
+        && engine_placed.is_empty()
+        && placed.is_empty()
+        && rewielded.is_empty()
+        && seen.carried.is_empty()
+        && !area_entered
+        && !markers_moved
+    {
+        return None;
+    }
+    let mut held: HashMap<u32, Entity> = HashMap::new();
+    // A weapon, shield or ammunition its wielder has equipped is an owner of its own for the effects added to the item
+    // (AddItemVisualEffect): the weapon model `get_model_object` gives it (`CCItem::GetModelObject` 0x00753E70), drawn by
+    // its appearance slot. By item: its wearer, whose id the weapon model answers for the item's crust rows
+    // (`EffectObjects::create`).
+    let mut items: HashMap<u32, u32> = HashMap::new();
+    let mut wielded_now: Vec<u32> = Vec::new();
+    for (entity, object) in &objects {
+        let (Some(wielded), Some(creature)) = (physics.weapons.of(entity), w.get(object.0)) else {
+            continue;
+        };
+        for &item in creature.equipped.values() {
+            let ItemModelObject::Weapon(slot) = get_model_object(item, Some(&creature.equipped), WearerModel::Wields)
+            else {
+                continue;
+            };
+            if let Some(w) = wielded.0.iter().find(|w| w.slot == i32::from(slot)) {
+                held.insert(item, w.holder);
+                items.insert(item, object.0);
+                if rewielded.contains(&entity) {
+                    wielded_now.push(item);
+                }
+            }
+        }
+    }
+    // The entity an object is drawn by: a wielded item's holder, else the object's own entity.
+    let drawn = |id: u32| held.get(&id).copied().or_else(|| index.entity(id));
+    // Stops first: an object destroyed has its effects stopped, their cessation played (`RemoveEffectsOfObject(id, true)`
+    // 0x0079EC20, called by `~CCObject` 0x0069A440), a creature's taken off at once (`~CCCreature` 0x006BB37C passes false:
+    // `World::vfx_removals`); an effect's picture stopped plays its cessation (0x007A0150); an object made
+    // inactive has its pictures taken off at once, no cessation (slot +0x8C); the area left takes its located effects with it.
+    // A stop for a picture spawned this very frame (applied and taken off before it was drawn: a conjure's effect of 0 s, an
+    // Instant ability's, issue #137) waits a frame for the entity, then plays its cessation as the engine's effect object does.
+    let removed_owners: Vec<(Entity, bool)> = removals
+        .iter()
+        .filter_map(|&(id, gracefully)| drawn(id).map(|owner| (owner, gracefully)))
+        .collect();
+    // Each stop by its effect, with whether it is immediate (the holder's keep byte, 0x007A0169: destroyed, no cessation).
+    let mut endings = Endings::new(
+        removals,
+        &actives,
+        stops
+            .iter()
+            .map(|&(holder, id, immediate)| ((holder, id), immediate))
+            .chain(seen.carried.drain(..)),
+        left_area,
+    );
+    let held_markers: Vec<(i32, paragon_core::math::Vec3)> = physics
+        .markers
+        .0
+        .held()
+        .map(|(_, slot)| (-i32::try_from(slot.serial).unwrap_or(i32::MAX), slot.at))
+        .collect();
+    let mut have: std::collections::HashSet<(u32, i32)> = std::collections::HashSet::new();
+    let mut ends: Vec<(Entity, Ending)> = Vec::new();
+    for (entity, effect) in &playing {
+        // Core's endings (`RemoveEffectsOfObject` 0x0079EC20, `RemoveVfx` 0x00695360, the area's contents): an effect no
+        // game object placed is matched by the entity it is drawn on; a marker released (`ReleaseAreaSlot` 0x006A0D40)
+        // stops its effect.
+        let owner = effect.owner;
+        let drawn_on = Ending::strongest(removed_owners.iter().filter(|r| r.0 == owner).map(|r| r.1));
+        let marker_released = effect.key.is_some_and(|key| {
+            markers_moved && key.0 == area && key.1 < 0 && !held_markers.iter().any(|m| m.0 == key.1)
+        });
+        let ending = endings
+            .ending(effect.objects, effect.key, drawn_on)
+            .or(marker_released.then_some(Ending::Stop));
+        match ending {
+            Some(ending) => ends.push((entity, ending)),
+            None => {
+                if let Some(key) = effect.key {
+                    have.insert(key);
+                }
+            }
+        }
+    }
+    // The pictures to make: each effect applied; every effect an object holds as its graphics are placed, it is made active, or
+    // a weapon of it is wielded; the located effects of an area entered; a marker held.
+    let mut starts: Vec<(u32, Option<i32>, i64, Option<(paragon_core::math::Vec3, f32)>)> = Vec::new();
+    let want =
+        |starts: &mut Vec<_>, have: &mut std::collections::HashSet<(u32, i32)>, object: u32, id: i32, row: i64| {
+            let Some(o) = w.get(object) else { return };
+            // An inactive object draws none of its effects (issue #92). SetActive(false) (0x00698CD0) hides the object (slot
+            // +0x13C, 0x0069A950) and calls slot +0x8C, which through 0x0079EC20 takes every client effect whose owner (+0x450)
+            // or crust target (+0x454) it is off its owner at once (0x0079DF10: detached and pooled, no cessation); the hide's
+            // slot +0x108 (0x0069A950 out of explore and combat, 0x00695A90 at the fade's end) calls +0x8C again. The effect's
+            // placing (0x00697830) makes no picture unless the owner's graphics object (+0x154) is placed (0x00694FC0) or its
+            // slot +0x14 answers; its activation makes them (`Pictures::activity`). An owner with no area makes none
+            // (0x0069786C: `SEffectsHolder_CreateVisual`, slot 0xA0 null), nor one whose graphics are not placed (0x00697879).
+            let located = object == area;
+            let graphics_placed = drawn(object).is_some();
+            if !located
+                && (!o.active || !paragon_core::game::effects::draws_its_visuals(w, object, graphics_placed))
+            {
+                return;
+            }
+            if !have.insert((object, id)) {
+                return;
+            }
+            // An effect applied at a location is drawn at its place, turned by its orientation's yaw (`ApplyEffectAtLocation`
+            // 0x0065C9AF: vector 0 the place, vector 1 the orientation).
+            let place = located.then(|| o.effects.valid_of(id)).flatten().and_then(|e| {
+                e.script
+                    .vectors()
+                    .first()
+                    // The location's facing, as GETFACINGFROMLOCATION reads it from its orientation vector (CALL 0x0065B697).
+                    .map(|&at| (at, e.script.vectors().get(1).map_or(0.0, |&v| v.to_angle()))) // CALL 0x0065B697
+            });
+            starts.push((object, Some(id), row, place));
+        };
+    for &(object, id, row) in &applied {
+        want(&mut starts, &mut have, object, id, i64::from(row));
+    }
+    let resumed = actives.iter().filter(|a| a.1).map(|a| a.0);
+    let entered = area_entered.then_some(area);
+    for object in placed.iter().copied().chain(resumed).chain(wielded_now).chain(entered) {
+        // ResumeEffects as SetActive calls it.
+        let held = held_pictures(w, object); // CALL 0x00698E22
+        for (id, row) in held {
+            want(&mut starts, &mut have, object, id, row);
+        }
+    }
+    // A held area slot is a marker of the area, drawn at its place until released (`ReserveAreaSlot` 0x006A0CE0 places
+    // `CCArea::PlacePooledVfx` 0x00685E50's row 30000, `ReleaseAreaSlot` 0x006A0D40 hides it); its key is the slot's serial.
+    if markers_moved || area_entered {
+        for &(id, at) in &held_markers {
+            if have.insert((area, id)) {
+                starts.push((
+                    area,
+                    Some(id),
+                    i64::from(paragon_core::game::move_marker::MOVEMENT_INDICATOR),
+                    Some((at, 0.0)),
+                ));
+            }
+        }
+    }
+    // A stop for a picture made this frame waits for its entity (above).
+    seen.carried.extend(
+        endings
+            .unclaimed_stops()
+            .filter(|(key, _)| starts.iter().any(|s| (s.0, s.1) == (key.0, Some(key.1)))),
+    );
+    let instants: Vec<(u32, i64, Option<(paragon_core::math::Vec3, f32)>, VisualLook)> = asked
+        .into_iter()
+        .filter_map(|(target, e)| {
+            // `ShouldStartEffectVisual` (0x007C4A60, CALL 0x007A00DA): an instant effect's visual is refused for a holder whose
+            // model level of detail (`GetModelLodLevel`, as `lod_of_band` draws it) is above 2.
+            let level =
+                paragon_core::rendering::model_node::lod_of_band(paragon_core::rendering::lod_band::band(w, target))
+                    as i32; // 0x007A00DA
+            let refused = !paragon_core::game::effects::near_enough_to_show(e.duration_type, level); // CALL 0x007A00DA
+            if refused {
+                return None;
+            }
+            let place = e
+                .script
+                .vectors()
+                .first()
+                .map(|&at| (at, e.script.vectors().get(1).map_or(0.0, |&v| v.to_angle())));
+            Some((target, i64::from(*e.script.ints().first()?), place, VisualLook::of(&e)))
+        })
+        .collect();
+    // What each picture gives its visual besides the row (`GetVisualParams` 0x0079F540): read from the effect it was made for,
+    // which an effect already gone from its holder (applied and removed before it was drawn) no longer has; an instant one brings
+    // its own.
+    let starts: Vec<_> = starts
+        .into_iter()
+        .map(|(object, id, row, place)| {
+            let look = id
+                .and_then(|id| w.get(object).and_then(|o| o.effects.valid_of(id)))
+                .map_or_else(VisualLook::default, VisualLook::of);
+            (object, id, row, place, look)
+        })
+        .chain(
+            instants
+                .into_iter()
+                .map(|(object, row, place, look)| (object, None, row, place, look)),
+        )
+        // The engine's own placements (`VfxManager::Place` on the object, no effect behind them and no `ShouldStartEffectVisual`
+        // test): the row alone, with no effect's look (`GetVisualParams` 0x0079F540 reads one from an effect).
+        .chain(
+            engine_placed
+                .into_iter()
+                .map(|p| (p.object, None, i64::from(p.row), None, VisualLook::default())),
+        )
+        .map(|(object, id, row, place, look)| PictureStart {
+            object,
+            id,
+            row,
+            place,
+            look,
+            drawn: drawn(object),
+            // Only a creature has a size (slot 39; every other kind's is 0).
+            appearance: w
+                .get(object)
+                .filter(|o| o.kind == paragon_core::world::state::object::ObjectType::Creature)
+                .map_or(0, |o| o.appearance),
+            wearer: items.get(&object).copied(),
+        })
+        .collect();
+    Some(EffectPlan { area, ends, starts })
+}
+
 /// Starts each visual effect the script world keeps on an object drawn, and the instant ones it
-/// handed over; stops each whose effect is gone from its holder (death takes a crust: effects.rs).
+/// handed over; stops each whose effect is gone from its holder (death takes a crust: effects.rs). What the rules told
+/// is taken by [`take_effect_orders`] and read over the rules by [`plan_effects`]; here the pictures are made and ended.
 pub(crate) fn start_effects(
+    In(plan): In<Option<EffectPlan>>,
     mut commands: Commands,
-    mut world: ResMut<ScriptWorld>,
     install: Res<Install>,
     definitions: Res<MaterialDefinitions>,
     look: Res<AreaLook>,
     mut library: ResMut<EffectLibrary>,
     mut assets: VfxAssets,
     objects: Query<(Entity, &ScriptObject)>,
-    index: crate::scripting::Objects,
     children: Query<&Children>,
     hooks: Query<&CrustHook>,
     physics: OwnerParts,
@@ -364,7 +709,6 @@ pub(crate) fn start_effects(
         Query<(Entity, &RoomEffect), Added<RoomEffect>>,
         Query<(Entity, &PlacedEffect), Added<PlacedEffect>>,
     ),
-    mut seen: PictureEvents,
 ) {
     let Ok(level_root) = roots.single() else { return };
     // The room's effect models (the candles' and statue bowls' fires): played from their placement, for as long as
@@ -487,264 +831,36 @@ pub(crate) fn start_effects(
         }
         spawn_visual(&mut commands, Name::new(format!("vfx {} on {owner}", placed.0)), effect);
     }
-    // The world's events since the last frame. The engine makes an effect's picture at its apply and stops it at its removal
-    // (0x007A00A0, 0x0079FC10; 0x007A0150), takes an object's off at its deactivation and makes them again at its activation
-    // (`CCObject::SetActive` 0x00698CD0: slot +0x8C, 0x0079EC20; `ResumeEffects` 0x006978F0), and an object's graphics placed
-    // makes the pictures of the effects it holds (0x00697830); nothing walks the held effects each frame, so neither does this.
-    // The area shown: the one whose scene draws, its located effects with it.
-    let area = seen.shown.0.unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
-    // What core has told of the effects' visuals since the last frame (`paragon_core::game::effects::visuals::Orders`),
-    // by kind: the visuals to make and keep, the ones to stop, and the instant effects' to play once.
-    let mut applied: Vec<(u32, i32, i32)> = Vec::new();
-    let mut stops: Vec<(u32, i32, bool)> = Vec::new();
-    let mut asked: Vec<(u32, paragon_core::game::effects::EffectData)> = Vec::new();
-    // Drained every frame, nearly always empty: the take is the host's own bookkeeping, not a change of the world's
-    // (`redraw_changed` and `redraw_worn` wait on one).
-    let queued = &mut world.bypass_change_detection().0;
-    for order in queued.visuals.take() {
-        use paragon_core::game::effects::visuals::Order;
-        match order {
-            Order::Show { holder, id, row } => applied.push((holder, id, row)),
-            Order::Stop { holder, id, immediate } => stops.push((holder, id, immediate)),
-            Order::PlayOnce { holder, effect } => asked.push((holder, *effect)),
-        }
-    }
-    // As the endings take them: (object, active) and (object, gracefully).
-    let actives: Vec<(u32, bool)> = std::mem::take(&mut queued.pictures.activity)
-        .into_iter()
-        .map(|a| (a.object, a.active))
-        .collect();
-    let removals: Vec<(u32, bool)> = std::mem::take(&mut queued.vfx_removals)
-        .into_iter()
-        .map(|r| (r.object, r.gracefully))
-        .collect();
-    let engine_placed = std::mem::take(&mut queued.vfx_places);
-    let placed: Vec<u32> = seen.placed.iter().map(|o| o.0).collect();
-    let rewielded: Vec<Entity> = seen
-        .rewielded
-        .iter()
-        .filter_map(|figure| physics.parents.get(figure).ok().map(ChildOf::parent))
-        .collect();
-    let area_entered = *seen.shown_area != Some(area);
-    let left_area = seen.shown_area.filter(|_| area_entered);
-    *seen.shown_area = Some(area);
-    let markers_moved = physics.markers.is_changed();
-    if applied.is_empty()
-        && stops.is_empty()
-        && actives.is_empty()
-        && removals.is_empty()
-        && asked.is_empty()
-        && engine_placed.is_empty()
-        && placed.is_empty()
-        && rewielded.is_empty()
-        && seen.carried.is_empty()
-        && !area_entered
-        && !markers_moved
-    {
-        return;
-    }
-    let mut held: HashMap<u32, Entity> = HashMap::new();
-    // A weapon, shield or ammunition its wielder has equipped is an owner of its own for the effects added to the item
-    // (AddItemVisualEffect): the weapon model `get_model_object` gives it (`CCItem::GetModelObject` 0x00753E70), drawn by
-    // its appearance slot. By item: its wearer, whose id the weapon model answers for the item's crust rows
-    // (`EffectObjects::create`).
-    let mut items: HashMap<u32, u32> = HashMap::new();
-    let mut wielded_now: Vec<u32> = Vec::new();
-    for (entity, object) in &objects {
-        let (Some(wielded), Some(creature)) = (physics.weapons.of(entity), world.0.get(object.0)) else {
-            continue;
-        };
-        for &item in creature.equipped.values() {
-            let ItemModelObject::Weapon(slot) = get_model_object(item, Some(&creature.equipped), WearerModel::Wields)
-            else {
-                continue;
-            };
-            if let Some(w) = wielded.0.iter().find(|w| w.slot == i32::from(slot)) {
-                held.insert(item, w.holder);
-                items.insert(item, object.0);
-                if rewielded.contains(&entity) {
-                    wielded_now.push(item);
-                }
-            }
-        }
-    }
-    // The entity an object is drawn by: a wielded item's holder, else the object's own entity.
-    let drawn = |id: u32| held.get(&id).copied().or_else(|| index.entity(id));
-    // Stops first: an object destroyed has its effects stopped, their cessation played (`RemoveEffectsOfObject(id, true)`
-    // 0x0079EC20, called by `~CCObject` 0x0069A440), a creature's taken off at once (`~CCCreature` 0x006BB37C passes false:
-    // `World::vfx_removals`); an effect's picture stopped plays its cessation (0x007A0150); an object made
-    // inactive has its pictures taken off at once, no cessation (slot +0x8C); the area left takes its located effects with it.
-    // A stop for a picture spawned this very frame (applied and taken off before it was drawn: a conjure's effect of 0 s, an
-    // Instant ability's, issue #137) waits a frame for the entity, then plays its cessation as the engine's effect object does.
-    let removed_owners: Vec<(Entity, bool)> = removals
-        .iter()
-        .filter_map(|&(id, gracefully)| drawn(id).map(|owner| (owner, gracefully)))
-        .collect();
-    // Each stop by its effect, with whether it is immediate (the holder's keep byte, 0x007A0169: destroyed, no cessation).
-    let mut endings = Endings::new(
-        removals,
-        &actives,
-        stops
-            .iter()
-            .map(|&(holder, id, immediate)| ((holder, id), immediate))
-            .chain(seen.carried.drain(..)),
-        left_area,
-    );
-    let held_markers: Vec<(i32, paragon_core::math::Vec3)> = physics
-        .markers
-        .0
-        .held()
-        .map(|(_, slot)| (-i32::try_from(slot.serial).unwrap_or(i32::MAX), slot.at))
-        .collect();
-    let mut have: std::collections::HashSet<(u32, i32)> = std::collections::HashSet::new();
-    for (entity, mut effect) in &mut playing {
-        // Core's endings (`RemoveEffectsOfObject` 0x0079EC20, `RemoveVfx` 0x00695360, the area's contents): an effect no
-        // game object placed is matched by the entity it is drawn on; a marker released (`ReleaseAreaSlot` 0x006A0D40)
-        // stops its effect.
-        let owner = effect.owner;
-        let drawn_on = Ending::strongest(removed_owners.iter().filter(|r| r.0 == owner).map(|r| r.1));
-        let marker_released = effect.key.is_some_and(|key| {
-            markers_moved && key.0 == area && key.1 < 0 && !held_markers.iter().any(|m| m.0 == key.1)
-        });
-        let ending = endings
-            .ending(effect.objects, effect.key, drawn_on)
-            .or(marker_released.then_some(Ending::Stop));
+    let Some(plan) = plan else { return };
+    let area = plan.area;
+    for (entity, ending) in plan.ends {
         match ending {
-            Some(Ending::Destroy) => end(&mut commands, entity),
-            Some(Ending::Stop) => {
-                if !effect.life.is_stopping() {
+            Ending::Destroy => end(&mut commands, entity),
+            Ending::Stop => {
+                if let Ok((_, mut effect)) = playing.get_mut(entity)
+                    && !effect.life.is_stopping()
+                {
                     effect.removed = true;
                     stop(&mut commands, entity, &mut effect);
                 }
             }
-            None => {
-                if let Some(key) = effect.key {
-                    have.insert(key);
-                }
-            }
         }
     }
-    // The pictures to make: each effect applied; every effect an object holds as its graphics are placed, it is made active, or
-    // a weapon of it is wielded; the located effects of an area entered; a marker held.
-    let mut starts: Vec<(u32, Option<i32>, i64, Option<(paragon_core::math::Vec3, f32)>)> = Vec::new();
-    let want =
-        |starts: &mut Vec<_>, have: &mut std::collections::HashSet<(u32, i32)>, object: u32, id: i32, row: i64| {
-            let Some(o) = world.0.get(object) else { return };
-            // An inactive object draws none of its effects (issue #92). SetActive(false) (0x00698CD0) hides the object (slot
-            // +0x13C, 0x0069A950) and calls slot +0x8C, which through 0x0079EC20 takes every client effect whose owner (+0x450)
-            // or crust target (+0x454) it is off its owner at once (0x0079DF10: detached and pooled, no cessation); the hide's
-            // slot +0x108 (0x0069A950 out of explore and combat, 0x00695A90 at the fade's end) calls +0x8C again. The effect's
-            // placing (0x00697830) makes no picture unless the owner's graphics object (+0x154) is placed (0x00694FC0) or its
-            // slot +0x14 answers; its activation makes them (`Pictures::activity`). An owner with no area makes none
-            // (0x0069786C: `SEffectsHolder_CreateVisual`, slot 0xA0 null), nor one whose graphics are not placed (0x00697879).
-            let located = object == area;
-            let graphics_placed = drawn(object).is_some();
-            if !located
-                && (!o.active || !paragon_core::game::effects::draws_its_visuals(&world.0, object, graphics_placed))
-            {
-                return;
-            }
-            if !have.insert((object, id)) {
-                return;
-            }
-            // An effect applied at a location is drawn at its place, turned by its orientation's yaw (`ApplyEffectAtLocation`
-            // 0x0065C9AF: vector 0 the place, vector 1 the orientation).
-            let place = located.then(|| o.effects.valid_of(id)).flatten().and_then(|e| {
-                e.script
-                    .vectors()
-                    .first()
-                    // The location's facing, as GETFACINGFROMLOCATION reads it from its orientation vector (CALL 0x0065B697).
-                    .map(|&at| (at, e.script.vectors().get(1).map_or(0.0, |&v| v.to_angle()))) // CALL 0x0065B697
-            });
-            starts.push((object, Some(id), row, place));
-        };
-    for &(object, id, row) in &applied {
-        want(&mut starts, &mut have, object, id, i64::from(row));
-    }
-    let resumed = actives.iter().filter(|a| a.1).map(|a| a.0);
-    let entered = area_entered.then_some(area);
-    for object in placed.iter().copied().chain(resumed).chain(wielded_now).chain(entered) {
-        // ResumeEffects as SetActive calls it.
-        let held = held_pictures(&world.0, object); // CALL 0x00698E22
-        for (id, row) in held {
-            want(&mut starts, &mut have, object, id, row);
-        }
-    }
-    // A held area slot is a marker of the area, drawn at its place until released (`ReserveAreaSlot` 0x006A0CE0 places
-    // `CCArea::PlacePooledVfx` 0x00685E50's row 30000, `ReleaseAreaSlot` 0x006A0D40 hides it); its key is the slot's serial.
-    if markers_moved || area_entered {
-        for &(id, at) in &held_markers {
-            if have.insert((area, id)) {
-                starts.push((
-                    area,
-                    Some(id),
-                    i64::from(paragon_core::game::move_marker::MOVEMENT_INDICATOR),
-                    Some((at, 0.0)),
-                ));
-            }
-        }
-    }
-    // A stop for a picture made this frame waits for its entity (above).
-    seen.carried.extend(
-        endings
-            .unclaimed_stops()
-            .filter(|(key, _)| starts.iter().any(|s| (s.0, s.1) == (key.0, Some(key.1)))),
-    );
-    let instants: Vec<(u32, i64, Option<(paragon_core::math::Vec3, f32)>, VisualLook)> = asked
-        .into_iter()
-        .filter_map(|(target, e)| {
-            // `ShouldStartEffectVisual` (0x007C4A60, CALL 0x007A00DA): an instant effect's visual is refused for a holder whose
-            // model level of detail (`GetModelLodLevel`, as `lod_of_band` draws it) is above 2.
-            let level = paragon_core::rendering::model_node::lod_of_band(paragon_core::rendering::lod_band::band(
-                &world.0, target,
-            )) as i32; // 0x007A00DA
-            let refused = !paragon_core::game::effects::near_enough_to_show(e.duration_type, level); // CALL 0x007A00DA
-            if refused {
-                return None;
-            }
-            let place = e
-                .script
-                .vectors()
-                .first()
-                .map(|&at| (at, e.script.vectors().get(1).map_or(0.0, |&v| v.to_angle())));
-            Some((target, i64::from(*e.script.ints().first()?), place, VisualLook::of(&e)))
-        })
-        .collect();
-    // What each picture gives its visual besides the row (`GetVisualParams` 0x0079F540): read from the effect it was made for,
-    // which an effect already gone from its holder (applied and removed before it was drawn) no longer has; an instant one brings
-    // its own.
-    let starts: Vec<_> = starts
-        .into_iter()
-        .map(|(object, id, row, place)| {
-            let look = id
-                .and_then(|id| world.0.get(object).and_then(|o| o.effects.valid_of(id)))
-                .map_or_else(VisualLook::default, VisualLook::of);
-            (object, id, row, place, look)
-        })
-        .chain(
-            instants
-                .into_iter()
-                .map(|(object, row, place, look)| (object, None, row, place, look)),
-        )
-        // The engine's own placements (`VfxManager::Place` on the object, no effect behind them and no `ShouldStartEffectVisual`
-        // test): the row alone, with no effect's look (`GetVisualParams` 0x0079F540 reads one from an effect).
-        .chain(
-            engine_placed
-                .into_iter()
-                .map(|p| (p.object, None, i64::from(p.row), None, VisualLook::default())),
-        )
-        .collect();
-    for (object, id, row, place, look_of) in starts {
+    for PictureStart {
+        object,
+        id,
+        row,
+        place,
+        look: look_of,
+        drawn,
+        appearance,
+        wearer,
+    } in plan.starts
+    {
         let at_location = object == area && place.is_some();
-        if !at_location && drawn(object).is_none() {
+        if !at_location && drawn.is_none() {
             continue;
         }
-        // Only a creature has a size (slot 39; every other kind's is 0).
-        let appearance = world
-            .0
-            .get(object)
-            .filter(|o| o.kind == paragon_core::world::state::object::ObjectType::Creature)
-            .map_or(0, |o| o.appearance);
         let size = if appearance > 0 {
             library.space_of(&install.0, appearance)
         } else {
@@ -773,7 +889,7 @@ pub(crate) fn start_effects(
         // drawn, so the scene shown and the scene of any model drawn are its root; an area is no game object, so an
         // effect at a location has no owner here; a crust row's target is its owner's drawn model (the maker
         // 0x0079E8A0 asks the owner's slot 0x10C for it).
-        let owner_scene = drawn(object).map(|_| level_root);
+        let owner_scene = drawn.map(|_| level_root);
         let scene = paragon_core::rendering::visual_effect::placement::add_effect_to_scene(
             Some(level_root),
             asset.row.crust.then_some(owner_scene),
@@ -800,7 +916,7 @@ pub(crate) fn start_effects(
                 ))
                 .id()
         });
-        let Some(owner) = anchor.or_else(|| drawn(object)) else {
+        let Some(owner) = anchor.or(drawn) else {
             continue;
         };
         let owner_hooks: Vec<(u8, Entity)> = children
@@ -810,7 +926,6 @@ pub(crate) fn start_effects(
         // A crust row is made only on an owner with crust hooks (0x00579EB0 returns no object for
         // one with no crust map): on any other, nothing draws. An item without one (the kite shield) keeps its
         // remote material (the rim), which the manager lays on the item's own object (0x0079ECA0), and no particles.
-        let wearer = items.get(&object).copied();
         let is_item = wearer.is_some();
         if asset.row.crust && owner_hooks.is_empty() && !is_item {
             continue;
@@ -1284,10 +1399,13 @@ mod tests {
         order.set_flag(FLAG_PLAYER, true);
         world.get_mut(hero).expect("the hero").commands.push_back(order);
         let mut app = App::new();
-        app.insert_resource(ScriptWorld(world))
-            .init_resource::<MoveMarkers>()
+        rules::rules_into(app.world_mut(), world);
+        app.init_resource::<MoveMarkers>()
             .add_plugins(crate::modes::ModesPlugin)
-            .add_systems(Update, update_move_markers);
+            .add_systems(
+                Update,
+                take_move_markers.pipe(update_move_markers).pipe(keep_move_markers),
+            );
         let serial = |app: &App| {
             let markers = app.world().resource::<MoveMarkers>();
             let mut held = markers.0.held();

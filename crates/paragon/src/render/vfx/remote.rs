@@ -4,6 +4,8 @@
 
 use crate::render::vfx::asset::EffectAsset;
 use crate::render::vfx::playing::VisualEffect;
+use crate::scripting::rules;
+use bevy::ecs::entity::EntityHashMap;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::rendering::emitter::decal_file;
@@ -20,8 +22,9 @@ pub(crate) struct RemoteOn;
 /// set on the figure's character materials while the effect plays, and put back to none after: on each mesh, the one
 /// bound, its own, and, for a mesh the camera has faded, the one it had before the fade (#237: the level-up flash's
 /// light gave the hero's meshes copies for its 5 s, and the reset reached only those, so the materials they got back
-/// stayed red).
+/// stayed red). The holders' choices are read over the rules by [`remote_choices`].
 pub(crate) fn remote_materials(
+    In(choices): In<RemoteChoices>,
     mut commands: Commands,
     mut laid: Local<HashMap<Entity, Entity>>,
     mut effects: Query<(Entity, &mut VisualEffect)>,
@@ -35,7 +38,6 @@ pub(crate) fn remote_materials(
     defaults: Res<crate::render::material::DefaultTextures>,
     mut images: ResMut<Assets<Image>>,
     mut decals: Local<HashMap<String, Handle<Image>>>,
-    world: Res<crate::scripting::ScriptWorld>,
 ) {
     // The effects playing, in the order they were applied (ids rise as they are).
     let mut list: Vec<Candidate> = effects
@@ -49,16 +51,6 @@ pub(crate) fn remote_materials(
         })
         .collect();
     list.sort_by_key(|c| c.key.map_or(i32::MAX, |k| k.1));
-    let data = crate::scripting::install_data::InstallData::new(&install.0, None);
-    // The holder's choice (core's `covering_visual`, 0x0079F7A0) for the effect of this key, its flag `applying`;
-    // an effect its holder no longer lists is not applied.
-    let choose = |(holder, id): (u32, i32), applying: bool| {
-        let effect = world.0.get(holder).and_then(|o| o.effects.valid_of(id));
-        if applying && effect.is_none() {
-            return None;
-        }
-        paragon_core::game::effects::covering_visual(&data, &world.0, holder, effect, applying).map(|top| (holder, top))
-    };
     // Whether any material of the owner takes a remote material's decal (`mml_tRMPDecal`, 0x004FF330): every character
     // material does, as `set` below lays it on each.
     let takes_decal = |owner: Entity| {
@@ -110,8 +102,8 @@ pub(crate) fn remote_materials(
             {
                 lay(&mut laid, owner, effect);
             }
-            if let Some(key) = e.key
-                && let Some(effect) = apply_remote_material(&list, choose(key, true))
+            if let Some(&chosen) = choices.attached.get(&c.entity)
+                && let Some(effect) = apply_remote_material(&list, chosen)
             {
                 lay(&mut laid, c.owner, effect);
             }
@@ -119,8 +111,8 @@ pub(crate) fn remote_materials(
         // Its removal's selection (0x007A0150: flag clear) chooses among the others from a baseline of 0.
         if e.removed && !e.remote_removed {
             e.remote_removed = true;
-            if let Some(key) = e.key
-                && let Some(effect) = apply_remote_material(&list, choose(key, false))
+            if let Some(&chosen) = choices.removed.get(&c.entity)
+                && let Some(effect) = apply_remote_material(&list, chosen)
             {
                 lay(&mut laid, c.owner, effect);
             }
@@ -192,6 +184,45 @@ pub(crate) fn remote_materials(
             commands.entity(owner).try_remove::<RemoteOn>();
         }
     }
+}
+
+/// The holders' choices the effects ask for this frame, by effect: at its attach (`applying`), for an effect not yet seen
+/// attached, and at its removal, for one taken off and not yet seen removed. Only an effect with a key (its holder and its
+/// id there) asks.
+#[derive(Default)]
+pub(crate) struct RemoteChoices {
+    attached: EntityHashMap<Option<(u32, i32)>>,
+    removed: EntityHashMap<Option<(u32, i32)>>,
+}
+
+/// The holder's choice (core's `covering_visual`, 0x0079F7A0) for each effect [`remote_materials`] will ask it for, read over
+/// the rules: of the effect of its key, its flag `applying` at the attach and clear at the removal; an effect its holder no
+/// longer lists is not applied.
+pub(crate) fn remote_choices(
+    world: &World,
+    effects: Query<(Entity, &VisualEffect)>,
+    install: Res<crate::world::level::Install>,
+) -> RemoteChoices {
+    let w = rules::rules(world);
+    let data = crate::scripting::install_data::InstallData::new(&install.0, None);
+    let choose = |(holder, id): (u32, i32), applying: bool| {
+        let effect = w.get(holder).and_then(|o| o.effects.valid_of(id));
+        if applying && effect.is_none() {
+            return None;
+        }
+        paragon_core::game::effects::covering_visual(&data, w, holder, effect, applying).map(|top| (holder, top))
+    };
+    let mut choices = RemoteChoices::default();
+    for (entity, e) in &effects {
+        let Some(key) = e.key else { continue };
+        if !e.remote_attached {
+            choices.attached.insert(entity, choose(key, true));
+        }
+        if e.removed && !e.remote_removed {
+            choices.removed.insert(entity, choose(key, false));
+        }
+    }
+    choices
 }
 
 /// An effect as the top effect's choice sees it.

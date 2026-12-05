@@ -42,14 +42,14 @@ pub(crate) mod start;
 
 use crate::audio::effect_sounds::{EffectSounds, effect_sounds};
 use crate::render::vfx::emitter::fill::QuadBudget;
-use crate::render::vfx::emitter::{Lcg, simulate_emitters};
+use crate::render::vfx::emitter::{Lcg, silent_effects, simulate_emitters};
 use crate::render::vfx::lights::light_effects;
 use crate::render::vfx::materials::fog_to_materials;
 use crate::render::vfx::playing::advance_effects;
 use crate::render::vfx::projectile::land_projectiles;
-use crate::render::vfx::remote::remote_materials;
-use crate::render::vfx::rings::{aim_ring, selection_rings};
-use crate::render::vfx::start::{start_effects, start_paperdoll_effects};
+use crate::render::vfx::remote::{remote_choices, remote_materials};
+use crate::render::vfx::rings::{aim_ring, ring_creatures, selection_rings};
+use crate::render::vfx::start::{plan_effects, start_effects, start_paperdoll_effects, take_effect_orders};
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 
@@ -74,14 +74,18 @@ impl Plugin for VfxPlugin {
                 Update,
                 (
                     fog_to_materials,
-                    start::update_move_markers,
-                    start_effects,
+                    start::take_move_markers
+                        .pipe(start::update_move_markers)
+                        .pipe(start::keep_move_markers),
+                    take_effect_orders.pipe(plan_effects).pipe(start_effects),
                     start_paperdoll_effects,
-                    selection_rings.after(crate::scripting::world_pass::world_frame),
+                    ring_creatures
+                        .pipe(selection_rings)
+                        .after(crate::scripting::world_pass::world_frame),
                     aim_ring.after(crate::input::aim::AimSystems),
                     land_projectiles,
                     advance_effects,
-                    remote_materials,
+                    remote_choices.pipe(remote_materials),
                 )
                     .chain()
                     // The effects the world pass put on or took off its objects are started and stopped in its frame
@@ -92,7 +96,7 @@ impl Plugin for VfxPlugin {
             .add_systems(PostUpdate, playing::follow_owners.before(TransformSystems::Propagate))
             .add_systems(
                 PostUpdate,
-                (simulate_emitters, light_effects, effect_sounds)
+                (silent_effects.pipe(simulate_emitters), light_effects, effect_sounds)
                     .after(TransformSystems::Propagate)
                     .after(crate::camera::CameraFadeSystems),
             )

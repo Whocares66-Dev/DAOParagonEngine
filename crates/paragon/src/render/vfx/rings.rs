@@ -8,8 +8,9 @@ use crate::render::vfx::asset::EffectLibrary;
 use crate::render::vfx::materials::VfxAssets;
 use crate::render::vfx::playing::{VisualEffect, end, kept_life_of, spawn_visual};
 use crate::render::vfx::start::{LocationAnchor, spawn_effect};
-use crate::scripting::{ScriptObject, ScriptWorld};
+use crate::scripting::{ScriptObject, rules};
 use crate::world::level::{Install, LevelRoot, MaterialDefinitions};
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::{gui::GameMode, world::creature::selection_ring};
 
@@ -55,9 +56,11 @@ pub(crate) struct SelectionRing {
 /// re-chooses only when a caller asks (below), and `SetLocation` places the held row again after a move (0x006B6DE3, core's
 /// `selection_ring::set_location`, asked by `World::located`). The slot 0x1D0 is `CCCreature::IsDead` (0x006A3660: no stats, or
 /// the health at slot 0x120 below 1).
+/// The mode's slot 0x40 and each creature's inputs are read over the rules by [`ring_creatures`].
 pub(crate) fn selection_rings(
+    In(seen): In<RingsSeen>,
     mut commands: Commands,
-    mut world: ResMut<ScriptWorld>,
+    mut rules_state: rules::StateMut,
     install: Res<Install>,
     definitions: Res<MaterialDefinitions>,
     look: Res<AreaLook>,
@@ -73,74 +76,37 @@ pub(crate) fn selection_rings(
     )>,
     time: Res<Time>,
     roots: Query<Entity, With<LevelRoot>>,
-    camera: Option<Res<crate::camera::GameCamera>>,
-    inputs: Res<crate::input::Inputs>,
 ) {
     let Ok(level_root) = roots.single() else { return };
     // The creatures `CCCreature::SetLocation` was called on (0x006B6BC0): each places its held row again (0x006B6DE3).
     // A drain, nearly always empty, by presentation: no change of the world (`redraw_changed` waits on one).
-    let located = std::mem::take(&mut world.bypass_change_detection().0.located);
-    let w = &world.0;
-    // The mode's slot 0x40: combat, or explore with the camera in the tactical view (0x0070B540).
-    let mode = w.game_mode_controller.mode();
-    let shown = matches!(mode, GameMode::Combat | GameMode::Explore)
-        && paragon_core::world::creature::selection_ring::explore_mode_shows_rings(
-            mode == GameMode::Combat,
-            camera.is_some_and(|c| c.is_on() && c.is_tactical_view()),
-            // `Input::IsDown(0x3A)` (0x0070B573), input 58.
-            inputs.is_down(paragon_core::input::tables::NumberedInput::RadialPartySelectMode),
-        );
-    let members = paragon_core::game::party::membership::members(w);
-    let controlled = paragon_core::game::party::selection::controlled(w);
-    // `CCParty::IsSelected` (0x006316D0) at 0x006AACBA: the party's whole selection, not the controlled creature alone.
-    let selection = paragon_core::game::party::selection::selection(w);
-    let controlled_has_ability = w
-        .get(controlled)
-        .is_some_and(|c| c.abilities.holds(selection_ring::ABILITY));
-    // The pass of a paused or held world (`UpdateObjectsPaused` 0x0064A100, 0x0064A18A) chooses for every creature.
-    let paused_pass = w.paused() || w.world_held();
+    let located = std::mem::take(&mut rules_state.bypass_change_detection().located);
+    let RingsSeen {
+        shown,
+        paused_pass,
+        creatures,
+    } = seen;
     for (entity, object, ring, state, gate, figure) in &mut objects {
-        let Some(o) = w.get(object.0) else {
-            continue;
-        };
-        let Some(c) = o.creature_data() else {
+        let Some(creature) = creatures.get(&object.0) else {
             continue;
         };
         let Some(mut state) = state else {
             commands.entity(entity).insert(SelectionRing::default());
             continue;
         };
-        let inputs = selection_ring::RingInputs {
-            mode_shows: shown,
-            dead: w.is_dead(object.0),
-            active: o.is_active(),
-            party: members.contains(&object.0),
-            selected: selection.contains(&object.0),
-            seen: c.seen_by_party,
-            interactive: crate::render::glow::interactive(o),
-            // The cached IsHostile byte (+0x4E8, 0x006AAD81): the relation (`GetGroupHostility` 0x0064B9A0, as RestoreState
-            // 0x006A8AC0 calls it at 0x006A8BC8 and `OnGroupChanged` 0x006B8250) of the party's group (party+0x1E4) to the
-            // creature's, read as 1, and 0 with no party (0x006A8BF1); a reaction override (0x0064B900) is not part of it.
-            // A group not given is the constructor's -1 (0x00699670). Core keeps the byte (`cache_hostility`).
-            hostile: paragon_core::gui::explore_actions::is_hostile(w, object.0),
-            in_combat: c.combat.is_in_combat(),
-            // The byte +0xA10 (0x006AAD8A) `SetCursorTargeted` (0x006AAE00) sets from `UpdateSelectedTargetMarker`
-            // (0x00712700, core's `update_selected_target_marker`) on the party's common attack target and clears on the one before.
-            targeted: c.cursor_targeted,
-            controlled_has_ability,
-        };
+        let inputs = creature.inputs;
         // The callers of `UpdateSelectionRing` (EFFECTS.md): the creature's update (`AIUpdate` 0x006BD4D0, 0x006BD6C7: one
         // the throttle let through, and not a `Combatant` +0xBD4), the paused pass, a model's build (force 1, 0x006BE1CA) and
         // the cursor coming onto or off the creature (`SetCursorTargeted` 0x006AAE00, 0x006AAE12).
-        let updated = UpdateGate::dt(gate, time.delta_secs()).is_some() && c.profile.combatant == 0;
+        let updated = UpdateGate::dt(gate, time.delta_secs()).is_some() && creature.not_combatant;
         let built = figure.is_some_and(|f| f.is_changed());
         let cursor = state.targeted != inputs.targeted;
         state.targeted = inputs.targeted;
         // `SetActive` (0x006B5D90, 0x006B5E67) places the held row again or takes it away as the creature's activity turns.
         let placement = if located.contains(&object.0) {
             selection_ring::set_location(state.held)
-        } else if o.is_active() != state.active {
-            state.active = o.is_active();
+        } else if inputs.active != state.active {
+            state.active = inputs.active;
             selection_ring::set_active(state.held, state.active, shown)
         } else if updated || paused_pass || built || cursor {
             selection_ring::set_selection_vfx(state.held, selection_ring::update_selection_ring(inputs), built)
@@ -154,8 +120,7 @@ pub(crate) fn selection_rings(
             end(&mut commands, r.0);
         }
         let Some(row) = placement.place else { continue };
-        let appearance = o.appearance;
-        let size = library.space_of(&install.0, appearance);
+        let size = library.space_of(&install.0, creature.appearance);
         let Some((asset, scale)) = library.effect(&install.0, &definitions.0, &mut assets, &look, row, size) else {
             continue;
         };
@@ -182,6 +147,92 @@ pub(crate) fn selection_rings(
             ),
             effect,
         );
+    }
+}
+
+/// A creature as its ring is chosen, read over the rules for [`selection_rings`]: the chooser's inputs, its appearance, and
+/// whether it is no `Combatant` (+0xBD4), whose update asks the chooser.
+pub(crate) struct RingCreature {
+    inputs: selection_ring::RingInputs,
+    appearance: i32,
+    not_combatant: bool,
+}
+
+/// What [`selection_rings`] reads of the rules in a frame: the mode's slot 0x40, whether the pass is a paused or held
+/// world's, and each drawn creature by its id.
+pub(crate) struct RingsSeen {
+    shown: bool,
+    paused_pass: bool,
+    creatures: HashMap<u32, RingCreature>,
+}
+
+/// [`RingsSeen`] read over the rules: the mode's slot 0x40 (0x0070B540), the paused pass, and the inputs of
+/// `UpdateSelectionRing` (0x006AAC50) for each creature drawn.
+pub(crate) fn ring_creatures(
+    world: &World,
+    objects: Query<&ScriptObject>,
+    camera: Option<Res<crate::camera::GameCamera>>,
+    inputs: Res<crate::input::Inputs>,
+) -> RingsSeen {
+    let w = rules::rules(world);
+    // The mode's slot 0x40: combat, or explore with the camera in the tactical view (0x0070B540).
+    let mode = w.game_mode_controller.mode();
+    let shown = matches!(mode, GameMode::Combat | GameMode::Explore)
+        && paragon_core::world::creature::selection_ring::explore_mode_shows_rings(
+            mode == GameMode::Combat,
+            camera.is_some_and(|c| c.is_on() && c.is_tactical_view()),
+            // `Input::IsDown(0x3A)` (0x0070B573), input 58.
+            inputs.is_down(paragon_core::input::tables::NumberedInput::RadialPartySelectMode),
+        );
+    let members = paragon_core::game::party::membership::members(w);
+    let controlled = paragon_core::game::party::selection::controlled(w);
+    // `CCParty::IsSelected` (0x006316D0) at 0x006AACBA: the party's whole selection, not the controlled creature alone.
+    let selection = paragon_core::game::party::selection::selection(w);
+    let controlled_has_ability = w
+        .get(controlled)
+        .is_some_and(|c| c.abilities.holds(selection_ring::ABILITY));
+    // The pass of a paused or held world (`UpdateObjectsPaused` 0x0064A100, 0x0064A18A) chooses for every creature.
+    let paused_pass = w.paused() || w.world_held();
+    let mut creatures = HashMap::new();
+    for object in &objects {
+        let Some(o) = w.get(object.0) else {
+            continue;
+        };
+        let Some(c) = o.creature_data() else {
+            continue;
+        };
+        let inputs = selection_ring::RingInputs {
+            mode_shows: shown,
+            dead: w.is_dead(object.0),
+            active: o.is_active(),
+            party: members.contains(&object.0),
+            selected: selection.contains(&object.0),
+            seen: c.seen_by_party,
+            interactive: crate::render::glow::interactive(o),
+            // The cached IsHostile byte (+0x4E8, 0x006AAD81): the relation (`GetGroupHostility` 0x0064B9A0, as RestoreState
+            // 0x006A8AC0 calls it at 0x006A8BC8 and `OnGroupChanged` 0x006B8250) of the party's group (party+0x1E4) to the
+            // creature's, read as 1, and 0 with no party (0x006A8BF1); a reaction override (0x0064B900) is not part of it.
+            // A group not given is the constructor's -1 (0x00699670). Core keeps the byte (`cache_hostility`).
+            hostile: paragon_core::gui::explore_actions::is_hostile(w, object.0),
+            in_combat: c.combat.is_in_combat(),
+            // The byte +0xA10 (0x006AAD8A) `SetCursorTargeted` (0x006AAE00) sets from `UpdateSelectedTargetMarker`
+            // (0x00712700, core's `update_selected_target_marker`) on the party's common attack target and clears on the one before.
+            targeted: c.cursor_targeted,
+            controlled_has_ability,
+        };
+        creatures.insert(
+            object.0,
+            RingCreature {
+                inputs,
+                appearance: o.appearance,
+                not_combatant: c.profile.combatant == 0,
+            },
+        );
+    }
+    RingsSeen {
+        shown,
+        paused_pass,
+        creatures,
     }
 }
 

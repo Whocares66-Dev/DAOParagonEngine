@@ -16,7 +16,7 @@ use crate::render::vfx::emitter::splats::draw_splats;
 use crate::render::vfx::materials::VfxMaterial;
 use crate::render::vfx::playing::{VisualEffect, node_of};
 use crate::render::vfx::start::BoundShape;
-use crate::scripting::{ScriptObject, ScriptWorld};
+use crate::scripting::{ScriptObject, rules};
 use crate::vector::ToCore;
 use crate::world::level::LevelRoot;
 use bevy::camera::primitives::{Aabb, Frustum, Sphere};
@@ -279,10 +279,34 @@ fn show(visibility: &mut Query<&mut Visibility>, entity: Entity, shown: bool) {
     }
 }
 
+/// The effects whose holder does not emit, read over the rules for [`simulate_emitters`]: the Object's emit bit, which the
+/// game writes (`CCObject::ApplyShownInRoomFlag` 0x0069A7A0 and its kin; core's `holder_emits`), of the object the effect is
+/// held by, or of the object drawn by its owner.
+pub(crate) fn silent_effects(
+    world: &World,
+    effects: Query<(Entity, &VisualEffect)>,
+    objects: Query<&ScriptObject>,
+) -> bevy::ecs::entity::EntityHashSet {
+    let w = rules::rules(world);
+    effects
+        .iter()
+        .filter(|(_, effect)| {
+            let holder = effect
+                .key
+                .map(|(holder, _)| holder)
+                .or_else(|| objects.get(effect.owner).ok().map(|o| o.0));
+            !paragon_core::world::creature::room_visibility::holder_emits(w, holder)
+        })
+        .map(|(entity, _)| entity)
+        .collect()
+}
+
 /// The scene's emitter manager (`EmitterManager::BeginUpdate` 0x0046E040 and the scene's distance fades,
 /// `EclipseUmbraScene::UpdateEmitters` 0x00467380), after the frame's transforms are propagated: for each emitter of each
-/// effect, its frame gathered, core's update and fill asked, and what they give drawn.
+/// effect, its frame gathered, core's update and fill asked, and what they give drawn; an effect [`silent_effects`] found
+/// does not emit.
 pub(crate) fn simulate_emitters(
+    In(silent): In<bevy::ecs::entity::EntityHashSet>,
     mut commands: Commands,
     mut effects: Query<(Entity, &mut VisualEffect)>,
     globals: Query<&GlobalTransform>,
@@ -296,8 +320,6 @@ pub(crate) fn simulate_emitters(
     mut random: ResMut<Lcg>,
     real: Res<Time<Real>>,
     cutoff: Res<crate::camera::cutoff::RoofFade>,
-    world: Res<ScriptWorld>,
-    objects: Query<&ScriptObject>,
 ) {
     let (Ok((root_entity, root)), Ok(camera)) = (roots.single(), cameras.single()) else {
         return;
@@ -331,12 +353,8 @@ pub(crate) fn simulate_emitters(
     for (effect_entity, mut effect) in &mut effects {
         let effect = &mut *effect;
         let asset = effect.asset.clone();
-        let holder = effect
-            .key
-            .map(|(holder, _)| holder)
-            .or_else(|| objects.get(effect.owner).ok().map(|o| o.0));
         // The Object's emit bit, which the game writes (`CCObject::ApplyShownInRoomFlag` 0x0069A7A0 and its kin).
-        let emit = paragon_core::world::creature::room_visibility::holder_emits(&world.0, holder);
+        let emit = !silent.contains(&effect_entity);
         let level_shape = |b: &BoundShape| -> Option<WorldShape> { world_shape(in_level(b.node)? * b.local, b) };
         let world_shapes: Vec<WorldShape> = effect.shapes.iter().filter_map(level_shape).collect();
         let followed_shapes: Vec<WorldShape> = effect.followed.iter().filter_map(level_shape).collect();
