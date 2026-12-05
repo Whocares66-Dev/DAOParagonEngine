@@ -163,9 +163,10 @@ pub fn unordered_world_writers(
         if let Err(error) = schedule.initialize(world) {
             panic!("the schedule does not build: {error}");
         }
-        let Some(script_world) = world.component_id::<crate::scripting::ScriptWorld>() else {
+        let rules = crate::scripting::rules::rules_components(world);
+        if rules.is_empty() {
             return Vec::new();
-        };
+        }
         let names: bevy::platform::collections::HashMap<_, String> = schedule
             .systems()
             .map(|systems| systems.map(|(key, system)| (key, system.name().to_string())).collect())
@@ -175,7 +176,7 @@ pub fn unordered_world_writers(
             .conflicting_systems()
             .0
             .iter()
-            .filter(|(_, _, on)| on.contains(&script_world))
+            .filter(|(_, _, on)| on.iter().any(|c| rules.contains(c)))
             .map(|(a, b, _)| {
                 (
                     names.get(a).cloned().unwrap_or_default(),
@@ -222,13 +223,13 @@ pub fn clock_stands(game_paused: bool, holds: ClockHolds) -> bool {
 /// The world's clock follows the game's pause at the head of the frame, before Bevy steps it (`First`, before
 /// `TimeSystems`): the exe stops and starts its world timer only through `SetWorldClocksStopped` (0x005D5540) and skips its
 /// `Advance` at the next frame's head while stopped (0x005D757E), so a pause asked anywhere in a frame stops the next
-/// frame's step and none of this one's. Every reader in the frame asks the world (`World::paused`), not the clock.
+/// frame's step and none of this one's. Every reader in the frame asks the world (`WorldState::paused`), not the clock.
 pub fn follow_pause(
-    world: Option<Res<crate::scripting::ScriptWorld>>,
+    state: Option<crate::scripting::rules::State>,
     holds: Res<ClockHolds>,
     mut clock: ResMut<Time<Virtual>>,
 ) {
-    let paused = world.as_ref().is_some_and(|w| w.0.paused());
+    let paused = state.as_ref().is_some_and(|s| s.paused());
     let stands = clock_stands(paused, *holds);
     if stands != clock.is_paused() {
         if stands {
@@ -410,9 +411,10 @@ mod tests {
     /// [`SetWorldClocksStopped` 0x005D5540; FrameUpdate's `Advance` skipped while stopped, 0x005D757E; slot 18 0x005C5E80]
     #[test]
     fn the_worlds_clock_follows_the_games_pause_at_the_frames_head() {
+        use crate::scripting::rules::{rules, rules_into, rules_mut};
         let mut app = App::new();
+        rules_into(app.world_mut(), paragon_core::world::World::default());
         app.add_plugins(bevy::time::TimePlugin)
-            .init_resource::<crate::scripting::ScriptWorld>()
             .init_resource::<ClockHolds>()
             .add_systems(First, follow_pause.before(bevy::time::TimeSystems));
         let stands = |app: &App| {
@@ -421,25 +423,16 @@ mod tests {
         };
         app.update();
         assert!(!stands(&app).0, "running");
-        app.world_mut()
-            .resource_mut::<crate::scripting::ScriptWorld>()
-            .0
-            .set_paused(true);
+        rules_mut(app.world_mut()).set_paused(true);
         app.update();
         assert_eq!(stands(&app), (true, true), "paused: the frame steps nothing");
-        app.world_mut()
-            .resource_mut::<crate::scripting::ScriptWorld>()
-            .0
-            .set_paused(false);
+        rules_mut(app.world_mut()).set_paused(false);
         app.update();
         assert!(!stands(&app).0, "unpaused");
         app.world_mut().resource_mut::<ClockHolds>().picker = true;
         app.update();
         assert_eq!(stands(&app), (true, true), "the picker holds the clock");
-        assert!(
-            !app.world().resource::<crate::scripting::ScriptWorld>().0.paused(),
-            "and pauses no game"
-        );
+        assert!(!rules(app.world()).paused(), "and pauses no game");
     }
 
     /// While a frame's update runs, the frame clock shall answer the step its last update left, and after `FrameStep` has

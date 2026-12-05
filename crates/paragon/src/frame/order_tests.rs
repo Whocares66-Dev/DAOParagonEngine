@@ -1,15 +1,15 @@
 //! The frame's order for the systems that write the script world.
 
 use super::*;
-use crate::scripting::ScriptWorld;
+use crate::scripting::rules;
 
-fn one_writer(_world: ResMut<ScriptWorld>) {}
+fn one_writer(_state: rules::StateMut) {}
 
-fn another_writer(_world: ResMut<ScriptWorld>) {}
+fn another_writer(_state: rules::StateMut) {}
 
-fn a_reader(_world: Res<ScriptWorld>) {}
+fn a_reader(_state: rules::State) {}
 
-fn another_reader(_world: Res<ScriptWorld>) {}
+fn another_reader(_state: rules::State) {}
 
 fn app() -> App {
     let mut app = App::new();
