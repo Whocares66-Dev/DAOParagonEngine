@@ -149,6 +149,24 @@ pub(super) fn mode_changes(events: &[(i32, Vec<i32>)]) -> Vec<(i32, i32)> {
         .collect()
 }
 
+/// Whether a switch since the last ask cleared the camera rig's behaviours (`SwitchMode` 0x00641D30: `ClearBehaviours`
+/// 0x006C4410 at 0x00641E7E), the answer taken.
+pub(super) fn rig_cleared(w: &mut World) -> bool {
+    std::mem::take(&mut w.interface.rig_cleared)
+}
+
+/// How many modes have been entered since the last ask, each enter seeding the mode's idle cursor (`GameMode::Enter`
+/// 0x00694AE0: 0x00694BD6 to 0x00694C08), the count taken.
+pub(super) fn modes_entered(w: &mut World) -> u32 {
+    std::mem::take(&mut w.interface.mode_entries)
+}
+
+/// Whether a mode entered since the last ask let the party's area slots go (`CCParty::RemoveMembersAreaEntries`
+/// 0x006300B0), the answer taken.
+pub(super) fn area_slots_released(w: &mut World) -> bool {
+    w.take_area_entries_released()
+}
+
 /// No script by any name: a drain over it runs none and still takes each due event off the queue.
 pub(super) struct NoScripts;
 

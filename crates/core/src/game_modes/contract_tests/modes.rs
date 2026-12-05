@@ -320,10 +320,10 @@ fn a_scenes_enter_lets_the_partys_area_slots_go() {
     } in cases
     {
         let mut w = world_in(start);
-        w.take_area_entries_released();
+        area_slots_released(&mut w);
         entered(&mut w);
-        assert_eq!(w.take_area_entries_released(), released, "{case}");
-        assert!(!w.take_area_entries_released(), "{case}: taken once");
+        assert_eq!(area_slots_released(&mut w), released, "{case}");
+        assert!(!area_slots_released(&mut w), "{case}: taken once");
     }
 }
 

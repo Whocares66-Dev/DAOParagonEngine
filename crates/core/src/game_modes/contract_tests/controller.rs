@@ -540,11 +540,11 @@ fn every_enter_asks_the_band_pass_and_counts_an_entry() {
     {
         let mut w = world_in(start);
         w.band_pass_due = false;
-        let entries = w.interface.mode_entries;
+        modes_entered(&mut w);
         act(&mut w);
         w.update_game_mode(&mut NoHost);
         assert_eq!(w.band_pass_due, enters, "{case}");
-        assert_eq!(w.interface.mode_entries, entries + u32::from(enters), "{case}");
+        assert_eq!(modes_entered(&mut w), u32::from(enters), "{case}");
     }
 }
 
@@ -577,12 +577,12 @@ fn every_switch_clears_the_rigs_behaviours() {
         ("no switch", None, false),
     ] {
         let mut w = world();
-        w.interface.rig_cleared = false;
+        rig_cleared(&mut w);
         if let Some(m) = ask {
             w.set_game_mode(m, true);
         }
         update(&mut w, 1.0);
-        assert_eq!(w.interface.rig_cleared, cleared, "{case}");
+        assert_eq!(rig_cleared(&mut w), cleared, "{case}");
     }
 }
 
