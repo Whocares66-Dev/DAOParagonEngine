@@ -205,7 +205,7 @@ fn apply_camera_shake(
 }
 
 /// The shakes the world's effects applied since the last frame, taken for [`apply_camera_shake`].
-fn shakes_applied(world: &mut paragon_core::world::World) -> Vec<paragon_core::game::effects::CameraShakeApplied> {
+fn shakes_applied(world: &mut paragon_core::world::WorldState) -> Vec<paragon_core::game::effects::CameraShakeApplied> {
     std::mem::take(&mut world.camera_shakes)
 }
 

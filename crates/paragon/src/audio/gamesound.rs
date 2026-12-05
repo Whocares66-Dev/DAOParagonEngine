@@ -76,13 +76,13 @@ impl Plugin for GameSoundPlugin {
 
 /// The creatures' calls on the sound projects since the last frame, in the order made (`World::sound_set_steps`), taken for
 /// [`script_requests`].
-fn project_steps(world: &mut paragon_core::world::World) -> Vec<ProjectStep> {
+fn project_steps(world: &mut paragon_core::world::WorldState) -> Vec<ProjectStep> {
     std::mem::take(&mut world.sound_set_steps)
 }
 
 /// The sound functions' requests since the last frame, in the order made (`Interface::sounds`), taken for
 /// [`script_requests`].
-fn sounds_asked(world: &mut paragon_core::world::World) -> Vec<SoundRequest> {
+fn sounds_asked(world: &mut paragon_core::world::WorldState) -> Vec<SoundRequest> {
     std::mem::take(&mut world.interface.sounds)
 }
 

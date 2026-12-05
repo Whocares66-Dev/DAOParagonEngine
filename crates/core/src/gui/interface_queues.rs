@@ -1,35 +1,35 @@
 //! The interface's queues the host drains: save requests, notices and alerts.
 
-use crate::world::World;
+use crate::world::WorldState;
 
 /// DoAutoSave's request (513), taken: whether a script asked for an autosave since the host last looked.
-pub fn take_autosave(world: &mut World) -> bool {
+pub fn take_autosave(world: &mut WorldState) -> bool {
     std::mem::take(&mut world.interface.autosave_asked)
 }
 
 /// SaveGamePostCampaign's request (kind 3, 0x00660BE0), taken: whether the script asked since the host last looked.
-pub fn take_post_campaign_save(world: &mut World) -> bool {
+pub fn take_post_campaign_save(world: &mut WorldState) -> bool {
     std::mem::take(&mut world.interface.post_campaign_save_asked)
 }
 
 /// The approval notices waiting for the interface (the floating "approval changed" text), taken: follower and amount.
-pub fn take_approval_notices(world: &mut World) -> Vec<(u32, i32)> {
+pub fn take_approval_notices(world: &mut WorldState) -> Vec<(u32, i32)> {
     std::mem::take(&mut world.interface.approval_notices)
 }
 
 /// The level-up marks waiting for the interface (`Notifications::SetLevelUp`'s calls), taken: creature and flag.
-pub fn take_level_up_notices(world: &mut World) -> Vec<(u32, bool)> {
+pub fn take_level_up_notices(world: &mut WorldState) -> Vec<(u32, bool)> {
     std::mem::take(&mut world.interface.level_up_notices)
 }
 
 /// The alerts the gold, tactics and ability commands raised, taken in order (see [`crate::gui::AlertRequest`]).
-pub fn take_alert_requests(world: &mut World) -> Vec<crate::gui::AlertRequest> {
+pub fn take_alert_requests(world: &mut WorldState) -> Vec<crate::gui::AlertRequest> {
     std::mem::take(&mut world.interface.alert_requests)
 }
 
 /// The party's "Items received" alert, if one was raised since the last take (`Interface::items_alert`): the host's
 /// notifications movie shows it as `Party.Alerts`' type 3.
-pub fn take_items_alert(world: &mut World) -> bool {
+pub fn take_items_alert(world: &mut WorldState) -> bool {
     std::mem::take(&mut world.interface.items_alert)
 }
 
@@ -42,6 +42,7 @@ mod tests {
     use crate::scripting::commands::names::SET_CREATURE_MONEY;
     use crate::scripting::value::Value::Int as I;
     use crate::scripting::value::Value::Object as O;
+    use crate::world::World;
     use crate::world::state::object::ObjectType;
 
     /// The money notice (`Notifications::AddMoney`) is raised for a member of the active party, with bNotify and a

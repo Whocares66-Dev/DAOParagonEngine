@@ -73,7 +73,7 @@ pub(crate) fn add_notices(app: &mut App) {
 }
 
 /// AdjustFollowerApproval's notices (`Interface::approval_notices`), taken.
-fn approval_notices(world: &mut paragon_core::world::World) -> Vec<ApprovalNotice> {
+fn approval_notices(world: &mut paragon_core::world::WorldState) -> Vec<ApprovalNotice> {
     interface_queues::take_approval_notices(world)
         .into_iter()
         .map(|(follower, amount)| ApprovalNotice { follower, amount })
@@ -81,7 +81,7 @@ fn approval_notices(world: &mut paragon_core::world::World) -> Vec<ApprovalNotic
 }
 
 /// The party's "Items received" alert (`Interface::items_alert`), taken: one message where it was raised.
-fn items_received(world: &mut paragon_core::world::World) -> Vec<ItemsReceived> {
+fn items_received(world: &mut paragon_core::world::WorldState) -> Vec<ItemsReceived> {
     if interface_queues::take_items_alert(world) {
         vec![ItemsReceived]
     } else {
@@ -90,7 +90,7 @@ fn items_received(world: &mut paragon_core::world::World) -> Vec<ItemsReceived> 
 }
 
 /// `Notifications::SetLevelUp`'s marks (`Interface::level_up_notices`), taken.
-fn level_up_notices(world: &mut paragon_core::world::World) -> Vec<LevelUpNotice> {
+fn level_up_notices(world: &mut paragon_core::world::WorldState) -> Vec<LevelUpNotice> {
     interface_queues::take_level_up_notices(world)
         .into_iter()
         .map(|(creature, set)| LevelUpNotice { creature, set })
@@ -98,17 +98,17 @@ fn level_up_notices(world: &mut paragon_core::world::World) -> Vec<LevelUpNotice
 }
 
 /// SetPlotFlag's quest alerts (`Interface::quest_notices`), taken.
-fn quest_notices(world: &mut paragon_core::world::World) -> Vec<QuestNotice> {
+fn quest_notices(world: &mut paragon_core::world::WorldState) -> Vec<QuestNotice> {
     std::mem::take(&mut world.interface.quest_notices)
 }
 
 /// SetPlotFlag's new-quest banners (`Interface::quest_banners`), taken.
-fn quest_banners(world: &mut paragon_core::world::World) -> Vec<QuestBanner> {
+fn quest_banners(world: &mut paragon_core::world::WorldState) -> Vec<QuestBanner> {
     std::mem::take(&mut world.interface.quest_banners).into()
 }
 
 /// UpdateCodexEntry's alerts (`Codex::pending`), taken.
-fn codex_updates(world: &mut paragon_core::world::World) -> Vec<CodexUpdate> {
+fn codex_updates(world: &mut paragon_core::world::WorldState) -> Vec<CodexUpdate> {
     std::mem::take(&mut world.journal.codex.pending)
 }
 

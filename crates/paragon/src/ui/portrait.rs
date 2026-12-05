@@ -161,13 +161,13 @@ fn script_messages(mut calls: MessageReader<Invoke>, tree: Res<crate::ui::gui::S
 }
 
 /// The scripts' calls into movies since the last frame (`Interface::movie_calls`), taken for [`script_messages`].
-fn movie_calls(world: &mut paragon_core::world::World) -> Vec<Invoke> {
+fn movie_calls(world: &mut paragon_core::world::WorldState) -> Vec<Invoke> {
     std::mem::take(&mut world.interface.movie_calls)
 }
 
 /// The creatures whose portraits the rules asked to render again since the last frame (`Interface::portraits_to_render`),
 /// taken for [`ask`].
-fn portraits_to_render(world: &mut paragon_core::world::World) -> Vec<PortraitRender> {
+fn portraits_to_render(world: &mut paragon_core::world::WorldState) -> Vec<PortraitRender> {
     std::mem::take(&mut world.interface.portraits_to_render)
         .into_iter()
         .map(|creature| PortraitRender { creature })

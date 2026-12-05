@@ -21,6 +21,7 @@ pub(crate) mod objects;
 pub(crate) mod performer;
 pub(crate) mod plots;
 pub(crate) mod route;
+pub(crate) mod rules;
 pub(crate) mod scene_model;
 pub(crate) mod world_pass;
 // The remote control's paragon/use_item and paragon/levelup call these (the interface will too).

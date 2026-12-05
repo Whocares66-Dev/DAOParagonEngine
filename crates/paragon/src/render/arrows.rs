@@ -533,7 +533,7 @@ fn unstick_arrows(mut commands: Commands, mut removals: MessageReader<StuckRemov
 }
 
 /// The creatures whose stuck projectiles go since the last frame (`World::unstuck`), taken for [`unstick_arrows`].
-fn stuck_removals(world: &mut paragon_core::world::World) -> Vec<StuckRemoval> {
+fn stuck_removals(world: &mut paragon_core::world::WorldState) -> Vec<StuckRemoval> {
     std::mem::take(&mut world.unstuck)
         .into_iter()
         .map(|target| StuckRemoval { target })
