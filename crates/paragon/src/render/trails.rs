@@ -12,7 +12,7 @@
 use crate::render::dynamic_mesh::VertexWrites;
 use crate::render::render_path::AreaLook;
 use crate::render::vfx::{EffectLibrary, VfxAssets};
-use crate::scripting::{ScriptObject, ScriptWorld};
+use crate::scripting::{ScriptObject, rules};
 use crate::vector::ToCore;
 use crate::world::level::{Install, LevelRoot, MaterialDefinitions};
 use bevy::asset::RenderAssetUsages;
@@ -92,7 +92,7 @@ pub fn switch_model(
 /// slots 3 and 4), are switched; a weapon it takes up afterwards keeps its own, off, until the setting changes again
 /// (core's `TrailSetting`, which says what is left).
 fn creatures_trails(
-    world: Res<ScriptWorld>,
+    rules: rules::Rules,
     creatures: Query<(&ScriptObject, &crate::creature::figure::HasFigure)>,
     figures: Query<&crate::world::level::creature_spawn::Weapons>,
     children: Query<&Children>,
@@ -100,12 +100,12 @@ fn creatures_trails(
     mut settings: Local<std::collections::HashMap<u32, paragon_core::rendering::weapon_trail::TrailSetting>>,
 ) {
     // A creature gone takes its setting with it: one made again starts as the constructor leaves it, off.
-    settings.retain(|id, _| world.0.creature(*id).is_some());
+    settings.retain(|id, _| rules.creature(*id).is_some());
     for (object, figure) in &creatures {
         let Ok(weapons) = figures.get(figure.entity()) else {
             continue;
         };
-        let Some(setting) = world.0.creature(object.0).map(|o| o.weapon_trail) else {
+        let Some(setting) = rules.creature(object.0).map(|o| o.weapon_trail) else {
             continue;
         };
         let Some(on) = settings.entry(object.0).or_default().take(setting) else {
