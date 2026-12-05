@@ -3823,7 +3823,7 @@ pub fn walk_patches(bytes: &[u8]) -> Result<Vec<WalkPatch>> {
 
 /// A cutscene curve's value at a time on the cut's clock, as the engine samples it (core's cutscene::ValueAt, DAOLib #184;
 /// `Curve::ValueAt` 0x007D2440): its base where it has no vertices, the vertices' own transitions between them (the last
-/// one's is not read).
+/// one's goes unused).
 pub fn curve_value_at(base: f32, vertices: impl IntoIterator<Item = CurveVertex>, time: f32) -> f32 {
     let vertices: Vec<ffi::dl_curve_vertex> = vertices
         .into_iter()

@@ -179,7 +179,7 @@ fn actor_id(id: Option<u32>) -> i32 {
     id.map_or(NO_ACTOR, u32::cast_signed)
 }
 
-/// An action as the step reads it (core's `step::Action`): its type (`kind_type`, the follower hack's `STRIPPED` where
+/// An action as the step reads it (core's `step::Action`): its type (`kind_type`, the follower pose rule's `STRIPPED` where
 /// it took the action off), its times, category and curves, and the fields its type's update uses, those of another type
 /// none: an empty tag, no line, [`NO_ACTOR`] and [`NO_NODE`], every flag clear.
 fn plain_action(x: &Action, kind_type: u8) -> step::Action {
@@ -291,7 +291,7 @@ pub(super) fn step_times(cut: &Cutscene, acted: &[Acted], before: f32, t: f32) -
 
 /// The cut as the step reads it (core's `cutscene::step`): each actor's origin, pose and actions with the fields their
 /// updates use ([`plain_action`]), made from the file's where the cut is loaded and again where its actions are changed.
-/// `acted` is the actors as played, in the cut's order, whose follower hack may have stripped actions (none for an actor
+/// `acted` is the actors as played, in the cut's order, whose follower pose rule may have stripped actions (none for an actor
 /// it does not reach).
 fn plain_actors(cut: &Cutscene, acted: &[Acted]) -> Vec<step::Actor> {
     cut.actors

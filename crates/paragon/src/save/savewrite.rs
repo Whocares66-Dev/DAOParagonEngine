@@ -349,7 +349,7 @@ fn write_synced(path: &Path, bytes: &[u8]) -> Result<(), String> {
 /// What a written save must be before it is let near the disk: bytes the save's reader (paragon-data's `savegame`) reads
 /// back as a save with the same hero template, the same pool and every area given, and metadata it reads.
 fn verify(expected: &Save, bytes: &[u8], met: &[u8]) -> Result<(), String> {
-    let back = paragon_data::savegame::parse(bytes).map_err(|e| format!("the written save does not read back: {e}"))?;
+    let back = paragon_data::savegame::parse(bytes).map_err(|e| format!("the written save fails to read back: {e}"))?;
     if !back.hero.template.eq_ignore_ascii_case(&expected.hero.template) {
         return Err("the written save's hero is not the one given".into());
     }
@@ -361,7 +361,7 @@ fn verify(expected: &Save, bytes: &[u8], met: &[u8]) -> Result<(), String> {
             return Err(format!("the written save lacks the area {}", a.tag));
         }
     }
-    paragon_data::savegame::meta(met).map_err(|e| format!("the written metadata does not read back: {e}"))?;
+    paragon_data::savegame::meta(met).map_err(|e| format!("the written metadata fails to read back: {e}"))?;
     Ok(())
 }
 

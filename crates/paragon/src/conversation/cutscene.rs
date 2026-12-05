@@ -157,7 +157,7 @@ const ORIENTATION_FOLLOWS_CURVE: u8 = ActionKind::OrientationFollowsCurve as u8;
 const STRIPPED: u8 = u8::MAX;
 
 /// An action's type as the app and the step go by it: the file's (`Kind::number`), or [`STRIPPED`] for an animation the
-/// follower hack took off its actor's list ([`Acted::stripped`], none for an actor not yet prepared).
+/// follower pose rule (`UpdateFollowerAniHack` 0x007D6140) took off its actor's list ([`Acted::stripped`], none for an actor not yet prepared).
 fn kind_number(x: &paragon_formats::cutscene::Action, acted: Option<&Acted>, n: usize) -> u8 {
     if acted.is_some_and(|a| a.stripped.get(n).copied().unwrap_or(false)) {
         STRIPPED
