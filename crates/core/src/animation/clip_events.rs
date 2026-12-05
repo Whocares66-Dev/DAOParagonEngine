@@ -83,8 +83,10 @@ pub enum ClipEventKind {
     AnimationDone,
     /// 16: an emitter is detonated (`OnAnimEventDetonateEmitter` 0x006958A0). Not handed out here: it only draws.
     DetonateEmitter,
-    /// 21: a blocked weapon's spark (`OnAnimEventWeaponBlocked` 0x006A5B70). Not handed out here: the reader has no
-    /// port yet.
+    /// 21: a blocked weapon's spark (`OnAnimEventWeaponBlocked` 0x006A5B70: where the creature's model is at level of
+    /// detail 2 or nearer, `Lod::IsModelLevelAtMost2`, the visual effect 8 is placed on it through `VfxManager::Place`
+    /// with no position, and the event is taken either way). Not handed out here: it only draws, and its port wants the
+    /// model's level of detail asked of the body and effect 8 placed by the effects' visuals.
     WeaponBlocked,
     /// 23 and 24: a start clip locks and unlocks the movement's animation; 25: a clip names the stop clip to play next;
     /// 26: a clip sets the phase the walk and run loops restart at. The movement's animation takes these
@@ -99,8 +101,9 @@ pub enum ClipEventKind {
     DecapitateBlood,
     /// 30: the blood of a deathblow.
     DeathblowDamage,
-    /// 31 and 32: a deathblow's attack row and the victim's death row played (`OnDeathblowAttackEvent` 0x006AABB0,
-    /// `OnAnimEventDeathblowDieMerge` 0x006BFC80). Not handed out here: the readers have no port yet.
+    /// 31 and 32: a deathblow's second clips, the creature's own attack row for its weapons and the death row its
+    /// killer's weapons give (`OnDeathblowAttackEvent` 0x006AABB0, `OnAnimEventDeathblowDieMerge` 0x006BFC80:
+    /// [`on_deathblow_clip_event`]).
     DeathblowAttack,
     DeathblowDieMerge,
     /// 33: the game's speed, a deathblow's slow motion.
@@ -338,12 +341,44 @@ fn creature_reader(f: &mut Functions<'_>, body: &mut dyn ClipEventBody, event: &
             let kind = event.kind.id() as i32;
             sync_align::on_attach_point_event(f.game.world, creature, kind, text);
         }
+        ClipEventKind::DeathblowAttack | ClipEventKind::DeathblowDieMerge => {
+            return on_deathblow_clip_event(f.game.world, creature, event.kind);
+        }
         // `EnableControllerCollision` 0x006A0E10.
         ClipEventKind::ControllerOn => movement::enable_controller_collision(f.game.world, creature),
         ClipEventKind::HideNode => body.show_node(creature, text.trim(), false),
         ClipEventKind::ShowNode => body.show_node(creature, text.trim(), true),
         _ => return false,
     }
+    true
+}
+
+/// A deathblow's clip reached the mark that plays its second clip (`CCCreature::OnDeathblowAttackEvent` 0x006AABB0 for
+/// 31, `CCCreature::OnAnimEventDeathblowDieMerge` 0x006BFC80 for 32); whether the event was taken.
+///
+/// The row is the creature's own deathblow attack for the weapons it holds (31,
+/// `GetDeathblowAttackAnimationId` 0x006A9140: 0x150 to 0x152), or the death its killer's weapons give (32,
+/// `GetKillerDeathAnimation` 0x006BF8A0: 0x16C to 0x16E, the killer the creator of the first death effect it holds).
+/// With a row, the creature's root motion is let go (`ResetRootMotion` 0x006A2150) and the row played at speed 1.0 with
+/// the weight jumping at once (`Play(row, 1.0, -1.0, 0)`): both are the host's, asked in that order. With none (no weapon
+/// set that has one, no killer that is a creature) nothing is done and the event is not taken, so it goes on to the
+/// reader every object has, which has no case for it.
+fn on_deathblow_clip_event(world: &mut crate::world::World, creature: u32, kind: ClipEventKind) -> bool {
+    let Some((attack, death)) = crate::game::effects::death::killer_rows(world, creature) else {
+        return false;
+    };
+    let row = if kind == ClipEventKind::DeathblowDieMerge {
+        death
+    } else {
+        attack
+    };
+    if row == 0 {
+        return false;
+    }
+    world
+        .sync_requests
+        .push(sync_align::SyncRequest::ResetRootMotion(creature));
+    world.clip_event_plays.push((creature, row));
     true
 }
 
@@ -392,6 +427,49 @@ mod tests {
             .iter()
             .map(|(o, n, shown)| (*o, n.as_str(), *shown))
             .collect()
+    }
+
+    /// When a deathblow's clip reaches its mark 31 the creature shall let go its root motion and play, at once, the
+    /// deathblow attack of the weapons it holds; at its mark 32, the death its killer's weapons give; a creature with no
+    /// such row (no weapons that have one, no killer) shall play nothing (`OnDeathblowAttackEvent` 0x006AABB0,
+    /// `OnAnimEventDeathblowDieMerge` 0x006BFC80).
+    #[test]
+    fn a_deathblows_marks_play_the_attackers_and_the_victims_second_clips() {
+        use crate::animation::sync_align::SyncRequest;
+        use crate::game::combat::combat_data::WeaponSet;
+        const DEATHBLOW_ATTACK: u32 = 31;
+        const DEATHBLOW_DIE_MERGE: u32 = 32;
+        let mut s = Stage::new();
+        let (killer, victim) = (shown_creature(&mut s), shown_creature(&mut s));
+        let wield = |s: &mut Stage, c: u32, set: WeaponSet| {
+            crate::test_support::creature_data_mut(s.w.get_mut(c).unwrap())
+                .combat
+                .set_weapon_set(set);
+        };
+        wield(&mut s, killer, WeaponSet::TwoHanded);
+        wield(&mut s, victim, WeaponSet::None);
+        s.w.get_mut(victim)
+            .unwrap()
+            .effects
+            .push(crate::game::effects::EffectData {
+                kind: crate::game::effects::record::TYPE_DEATH,
+                creator: killer,
+                ..Default::default()
+            });
+        s.raise(killer, DEATHBLOW_ATTACK, "");
+        s.raise(victim, DEATHBLOW_DIE_MERGE, "");
+        // The victim holds no weapons with a deathblow of its own, and nothing killed the killer.
+        s.raise(victim, DEATHBLOW_ATTACK, "");
+        s.raise(killer, DEATHBLOW_DIE_MERGE, "");
+        s.frame(FRAME_MS);
+        let mut played = s.w.clip_event_plays.clone();
+        played.sort_unstable();
+        let mut wanted = [(killer, 0x151), (victim, 0x16D)];
+        wanted.sort_unstable();
+        assert_eq!(played, wanted, "the two-handed deathblow, and the death its killer's weapons give");
+        for c in [killer, victim] {
+            assert!(s.w.sync_requests.contains(&SyncRequest::ResetRootMotion(c)));
+        }
     }
 
     /// A clip file's number is a kind as it is raised and the same number again for the body's readers.

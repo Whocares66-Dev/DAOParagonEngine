@@ -7817,7 +7817,6 @@ gog,decision,note
 0x0069e680,not-needed,"Stub:: shared folded code (a setter, getter or guard of one field); no rule of its own."
 0x0069e720,replaced,"CCCreature::EventStringHasPlayHit: a string find for ""|PlayHit"" on a clip event; the app's audio reads its events (audio/creature_sound.rs)"
 0x0069e7b0,replaced,CCCreature::GetHandWeaponSoundMaterial: the hand weapon's sound material: audio/creature_sound.rs materials() reads the same tables
-0x0069e7f0,replaced,CCCreature::BuildMovementSoundKey: builds a key into the exe's sound-event cache; the app plays by the sound_* tables directly (audio/creature_sound.rs start_event)
 0x0069e8e0,replaced,CCCreature::BuildProjectileLoadSoundKey: builds a key into the exe's sound-event cache; the app plays by the sound_* tables directly (audio/creature_sound.rs start_event)
 0x0069e910,replaced,CCCreature::BuildProjectileFireSoundKey: builds a key into the exe's sound-event cache; the app plays by the sound_* tables directly (audio/creature_sound.rs start_event)
 0x0069e940,replaced,CCCreature::BuildSwishSoundKey: builds a key into the exe's sound-event cache; the app plays by the sound_* tables directly (audio/creature_sound.rs start_event)
@@ -7864,7 +7863,6 @@ gog,decision,note
 0x0069ffb0,not-needed,CCCreature::SetHighlighted: selection highlight of the model and its placeable; the renderer's
 0x006a0190,not-needed,CCCreature::OnOrientationChanged: orientation changed: marks the placement dirty (0x0069EE60)
 0x006a0480,not-needed,"AttackRecord::GetTarget: the record's target id looked up as an object, none for no record; the core holds the id in Hand::target and looks it up in the World."
-0x006a04a0,replaced,CCCreature::BuildAttackImpactSoundKey: builds a key into the exe's sound-event cache; the app plays by the sound_* tables directly (audio/creature_sound.rs start_event)
 0x006a0590,not-needed,CCCreature::GetSurfaceSoundRow: a nibble of the cell sound byte (+0xB6C); the app reads the surface byte itself (audio/creature_sound.rs surface_byte)
 0x006a05a0,not-needed,CCCreature::GetVegetationSoundRow: a nibble of the cell sound byte (+0xB6C); the app's
 0x006a05b0,not-needed,CCCreature::ForwardAnimationEventToMovementController: forwards a clip event to the mover; movement is paragon-agent's
@@ -7939,8 +7937,7 @@ gog,decision,note
 0x006a52c3,left,"CCCreature::UpdateInteractionMarker: the three inputs are the exe's: +0xA10 by UpdateSelectedTargetMarker (0x00712700, the common attack target), +0x42D by SetHighlighted (UpdateHighlightedObject 0x0070D6E0, glow hover) and force the highlight key's IsDown passed by GameModeExplore::UpdateInteractionMarkers (0x0070D340), which calls the slot only in the explore and combat modes, so nothing is evaluated or destroyed outside them."
 0x006a5490,replaced,UpdateLightSubsetIndex reads the cell's light subset at the creature and stores it; render/lights.rs reads the grid cell under the figure when it lights it.
 0x006a5ad0,replaced,CCCreature::MakeBodyfallSoundKey: builds a key into the exe's sound-event cache; the app plays by the sound_* tables directly (audio/creature_sound.rs start_event)
-0x006a5b00,replaced,CCCreature::MakeAbilityCastSoundKey: builds a key into the exe's sound-event cache; the app plays by the sound_* tables directly (audio/creature_sound.rs start_event)
-0x006a5b70,not-needed,"CCCreature::OnAnimEventWeaponBlocked: plays the weapon-blocked effect (vfx 8) at a clip event; effects, the app's"
+0x006a5b70,not-needed,"CCCreature::OnAnimEventWeaponBlocked: at clip event 21, where the creature's model is at level of detail 2 or nearer, places visual effect 8 on it (VfxManager::Place) and takes the event; it only draws. Not ported: nothing reads clip event 21 yet (the body would answer the level of detail and the effects' visuals place the row)"
 0x006a5c10,not-needed,"CCCreature::OnAnimEventDecapitateVFX: plays the decapitation blood effect (vfx 0x402) when CanBleed; effects, the app's"
 0x006a5de0,replaced,CCCreature::SnapToGround: snaps a place to the ground by a walk-mesh ray; Data::ground_height and snap_location replace it
 0x006a68c0,replaced,CCCreature::SetGender: sets the appearance's gender and the talk table's gender for the controlled hero; the core passes the gender per string (Data::string_of_gender)
@@ -7982,7 +7979,6 @@ gog,decision,note
 0x006aa230,not-needed,CCCreature::RegisterHandler_DisplayFloatyMessage: registers the message with the message dispatcher; Paragon calls the handlers directly.
 0x006aa2b0,not-needed,CCCreature::RegisterHandler_SetQuickslotMessage: registers the message with the message dispatcher; Paragon calls the handlers directly.
 0x006aaaa0,replaced,CCCreature::BuildFootDownSoundKey: builds a key into the exe's sound-event cache; the app plays by the sound_* tables directly (audio/creature_sound.rs start_event)
-0x006aabb0,replaced,CCCreature::OnDeathblowAttackEvent: the deathblow clip event plays the killer's attack row; the app raises the clip events (the row choice is animation.rs StepRows.killer)
 0x006ab040,replaced,"CCCreature::OnAttackImpactReactionEvent: a clip event picks the hand's attack record (""Left"" the off hand) for the miss/evade reaction; the app's clip event carries the hand"
 0x006ab3c0,replaced,CCCreature::HandleMessage_SwitchWeaponSetNowMessage: a message handler for the immediate weapon-set switch; messages are the host's routing to switch_weapon_set
 0x006abdc0,not-needed,"CCCreature::Load: the creature loader (template, then save): the host's loaders (level.rs, savegame.rs) and objects/create.rs replace it"
@@ -8107,7 +8103,6 @@ gog,decision,note
 0x006bfb00,replaced,"SmartData::Attribute<GUI::DragData*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::GetText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (core's interface/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x006bfb80,not-needed,CCCreature::RegisterHandler_EquipItemMessage: registers the message with the message dispatcher; Paragon calls the handlers directly.
 0x006bfc00,not-needed,CCCreature::RegisterHandler_SetSoundSetMessage: registers the message with the message dispatcher; Paragon calls the handlers directly.
-0x006bfc80,replaced,CCCreature::OnAnimEventDeathblowDieMerge: the die-merge clip event plays the killer's death row; as above
 0x006c0eab,left,The hero's saved morph (PlayerChar 0x4236) is already the head morph: savegame.rs:791 embed_morph and creature/character.rs hero_look (embedded_morph) use it for the hero when the save carries one.
 0x006c1310,not-needed,CCCreature::RegisterMessageHandlers: message handler registration; the host routes messages
 0x006c13e0,not-needed,CCCreature::RegisterClass: class registration

@@ -212,6 +212,11 @@ pub struct World {
     /// transition to a looping one): the host plays each (`vfunction45(row, 1.0, -1.0)`, then `SetNextAnimation`). Filled by
     /// [`crate::game::effects::suspend::apply_requested_effects`] for a [`HolderEffects::Resume`].
     pub effect_animation_replays: Vec<(u32, i32)>,
+    /// The rows a clip's own events play on a creature at once (`Play(row, 1.0, -1.0, 0)`): a deathblow's second clips,
+    /// asked by [`crate::animation::clip_events`] at the marks 31 and 32, each after the creature's root motion is let go
+    /// (the [`crate::animation::sync_align::SyncRequest::ResetRootMotion`] asked with it, which the host carries out before
+    /// the play). The host takes them.
+    pub clip_event_plays: Vec<(u32, i32)>,
     /// The creatures whose DEATH was raised and whose decay behaviour is not 2: their physics controller is destroyed
     /// (`CCCreature::DestroyPhysicsController`, in sub-action 51 after the event, 0x007AAC10), which the host takes as the
     /// removal of their collision body.
@@ -540,6 +545,7 @@ impl Default for World {
             visible_changed: Vec::new(),
             effects_requests: Vec::new(),
             effect_animation_replays: Vec::new(),
+            clip_event_plays: Vec::new(),
             located: Vec::new(),
             map_icons: HashMap::new(),
             cutscene_mode: Default::default(),
