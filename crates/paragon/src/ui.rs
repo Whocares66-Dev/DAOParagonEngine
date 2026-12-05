@@ -11,6 +11,8 @@ pub(crate) mod army;
 #[cfg(feature = "gui")]
 pub(crate) mod chanters;
 #[cfg(feature = "gui")]
+pub(crate) mod content;
+#[cfg(feature = "gui")]
 pub(crate) mod crafting;
 #[cfg(feature = "gui")]
 pub(crate) mod credits;

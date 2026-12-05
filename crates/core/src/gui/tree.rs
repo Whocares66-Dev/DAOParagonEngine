@@ -174,6 +174,9 @@ pub struct Tree {
     /// credits entry other than the first (gui_credits.rs).
     pub end_credits: bool,
     pub credits_chargen: bool,
+    /// The content manager (`ContentManager` 0x004AE9B0, the `ContentManager` root): the installed add-ins, the wallet, the
+    /// purchase, the journal's groups (panels/content.rs).
+    pub content: super::panels::content::ContentManager,
     /// The credits' entries (`GameModePregame` +0x9C and +0xB8, `RefreshCreditEntries` 0x0064D7A0; empty until the start menu's
     /// enter makes them), the credits file the scene is shown with (`GUICredits` +0xF8), and their text and CR LF pairs while they are up (`GUICredits.CreditsText`,
     /// `CreditsNewlines`).

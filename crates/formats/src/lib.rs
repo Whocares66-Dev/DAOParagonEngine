@@ -27,7 +27,10 @@
 //! - [`tlk`]: a talk table (`.tlk`): its slots and the exe's hashed search for a string id.
 //! - [`talk_tables`]: the game's list of talk tables: a name's tables loaded, the gender's reorder, an id's text.
 //! - [`save`]: a saved game (`.das`) read whole into plain records, and its metadata (`.das.met`).
+//! - [`xml`]: an XML document as the exe's TinyXML reads one: elements, attributes and texts.
+//! - [`addins`]: the settings' `AddIns.xml`, each item as the add-in manager reads it.
 
+pub mod addins;
 pub mod bytes;
 pub mod conversation;
 pub mod erf;
@@ -45,3 +48,4 @@ pub mod save;
 pub mod talk_tables;
 pub mod template;
 pub mod tlk;
+pub mod xml;

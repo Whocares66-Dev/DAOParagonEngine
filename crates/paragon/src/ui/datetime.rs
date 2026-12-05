@@ -38,6 +38,18 @@ pub fn dates(install: &Index, talks: &Talks) -> Dates {
     }
 }
 
+/// The locale's `DateFormat` pattern, the one `FormatDate` (0x006208A0) writes a date with.
+pub fn date_pattern(install: &Index) -> String {
+    let rows = install.worksheet_rows(TABLE).unwrap_or_default();
+    let cell = |row: i32, column: &str| {
+        install
+            .worksheet_cell(TABLE, row, column)
+            .ok()
+            .and_then(|c| c.text().map(str::to_owned))
+    };
+    read_column(&rows, &cell, LOCALE, paragon_core::gui::panels::datetime::DATE_FORMAT_COLUMN)
+}
+
 /// `FormatDateAndTime` (0x006208D0): the DateTimeFormat pattern over a moment.
 pub fn date_and_time(dates: &Dates, unix: u64) -> String {
     use chrono::{Datelike, Local, TimeZone, Timelike};

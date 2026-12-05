@@ -7,6 +7,7 @@ pub mod approval;
 pub mod army;
 pub mod chanters;
 mod chargen;
+pub mod content;
 mod conversation;
 pub mod crafting;
 mod creature;

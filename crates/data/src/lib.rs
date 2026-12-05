@@ -6,6 +6,7 @@
 //! type, no level being played and no log (a read that fails comes back to its caller). The app (crates/paragon) keeps
 //! the readers that make Bevy's values and the answers only a running game has.
 //!
+//! - [`add_ins`]: the add-in manager's records, from the settings' AddIns.xml and the add-ins' folders.
 //! - [`install_data`]: core's data trait answered from the install, which the script functions and the rules ask: the
 //!   data tables as `GetM2DA*` reads them, the talk tables' strings, the templates and the items they carry.
 //! - [`item_views`]: an item as the interface's movies read it, its template's and base item's texts read once.
@@ -23,6 +24,7 @@
 //! `examples/` are the tools that read the install's scripts (the disassembler, the census, the command names, the
 //! coverage, an event's run); `tests/` check core against the real install and are skipped where there is none.
 
+pub mod add_ins;
 pub mod animation_clips;
 pub mod conversations;
 pub mod cursor_file;

@@ -122,16 +122,12 @@ impl Tree {
                 _ => None,
             },
             "Client" if rest == ["VersionString"] => Some(version_string()),
-            // `ContentManager::ContentManager` (0x004AE9B0) names its counts of dirty offers and downloads
-            // (+0x58, +0x68), both 0 as it makes them. It names no `DlcEnabled`, nor does anything else in the
-            // exe (no such string in it): `GuiExternal::GetValue` (0x0051EC60) finds nothing and answers null,
-            // which the journal's NavIco6_init (Journal.as) tests `!= false`, so it shows its fifth tab, the
-            // available content, whatever the install holds (a string "0" equals false in ActionScript and hid
-            // it, #569).
-            "ContentManager" => match rest {
-                ["DirtyOfferCount"] | ["DirtyProgressCount"] => Some("0".into()),
-                _ => None,
-            },
+            // The content manager's attributes (`ContentManager::ContentManager` 0x004AE9B0, panels/content.rs). It names
+            // no `DlcEnabled`, nor does anything else in the exe (no such string in it): `GuiExternal::GetValue`
+            // (0x0051EC60) finds nothing and answers null, which the journal's NavIco6_init (Journal.as) tests
+            // `!= false`, so it shows its fifth tab, the available content, whatever the install holds (a string "0"
+            // equals false in ActionScript and hid it, #569).
+            "ContentManager" => self.content.get(rest),
             // The manager's `Scaleform` token object holds two attributes, `EnableDebugMovie` (+0x190) and `Platform` (+0x1A0,
             // L"PC" stored at 0x00517BB3; DAOLib dev/GUI.md): no `IsMac`, so `GuiExternal::GetValue` (0x0051EC60) finds
             // nothing for `Scaleform.IsMac` and answers null, false to the movies (a string "0" is true in a SWF 7 or later
@@ -223,6 +219,7 @@ impl Tree {
             self.world_map_count(path),
             self.map_count(path),
             (path == "GameModePregame.CreditEntryNames").then_some(self.credit_entries.len()),
+            self.content.count(path),
             crate::gui::panels::tutorials::count(&self.tutorials, path),
             crate::gui::panels::chanters::count(self.chanters.as_ref(), path),
             crate::ai::tactics::screen::member_count(selected_tactics, path),
@@ -404,6 +401,30 @@ mod tests {
         assert_eq!(tree.get("ContentManager.DlcEnabled"), None);
         assert_eq!(tree.get("ContentManager.DirtyOfferCount").as_deref(), Some("0"));
         assert_eq!(tree.get("ContentManager.DirtyProgressCount").as_deref(), Some("0"));
+    }
+
+    /// The journal's available-content page (journal.gfx's PRCScrollWindow) reads the content manager's members through
+    /// the tree as `ContentManager::ContentManager` (0x004AE9B0) and `UpdateInstalledContentList` (0x004B0120) make them:
+    /// its three groups open, the wallet -2, `GetNumMembers` of the installed list its entries and an entry's `Status`; a
+    /// group the movie folds (PRCGroup's `SetValue`) reads as written.
+    #[test]
+    fn the_journals_content_page_reads_the_content_manager() {
+        let mut tree = Tree::default();
+        assert_eq!(tree.get("ContentManager.JournalEnabledListVisible").as_deref(), Some("1"));
+        assert_eq!(tree.get("ContentManager.WalletBalance").as_deref(), Some("-2"));
+        assert_eq!(tree.count("ContentManager.PRCInstalledContentList"), 0);
+        tree.content.update_installed_content_list(&[crate::app::add_ins::AddInRecord {
+            uid: "DAO_PRC_CP_1".into(),
+            title: "The King's Armor".into(),
+            enabled: true,
+            ..Default::default()
+        }]);
+        assert_eq!(tree.count("ContentManager.PRCInstalledContentList"), 1);
+        assert_eq!(tree.count("ContentManager.PRCOffersList"), 0);
+        assert_eq!(tree.get("ContentManager.PRCInstalledContentList.0.Status").as_deref(), Some("1"));
+        assert_eq!(tree.get("ContentManager.PRCInstalledContentList.0.Name").as_deref(), Some("The King's Armor"));
+        tree.written.insert("ContentManager.JournalEnabledListVisible".into(), "0".into());
+        assert_eq!(tree.get("ContentManager.JournalEnabledListVisible").as_deref(), Some("0"));
     }
 
     /// `GUIBookback::SetShowBlack` (0x00716A00) sets the attribute the movie reads: `GUIBookback.ShowBlack` reads 1 after true
