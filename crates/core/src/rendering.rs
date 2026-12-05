@@ -1,5 +1,6 @@
 //! What the renderer is told: emitters, lights, shadows, the frame's effects, materials, scene objects.
 
+pub mod atmosphere;
 pub mod display_gamma;
 pub mod emitter;
 pub mod frame_effects;

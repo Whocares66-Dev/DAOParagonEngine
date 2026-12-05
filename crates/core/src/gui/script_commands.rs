@@ -323,7 +323,14 @@ impl Functions<'_> {
         if area.is_none() {
             return;
         }
-        let sky = &mut self.game.world.interface.atmosphere;
+        // The block written is that area's chunk manager's (`area->chunkManager_658->liveAtmosphere`, 0x00664A5B): a set on
+        // another area than the last begins from that area's own layout.
+        let ui = &mut self.game.world.interface;
+        if ui.atmosphere_area != area {
+            ui.atmosphere.clear();
+            ui.atmosphere_area = area;
+        }
+        let sky = &mut ui.atmosphere;
         match sky.iter_mut().find(|(p, _)| *p == param) {
             Some(entry) => entry.1 = value,
             None => sky.push((param, value)),
@@ -485,6 +492,77 @@ mod atmosphere_tests {
         let hero = w.hero();
         let stack = crate::test_support::call_counted(&mut w, hero, SET_ATMOSPHERE, &[I(3), F(1.0), I(77)], 2);
         assert_eq!(stack, [I(77)]);
+    }
+
+    /// The layout's fog intensity of the fixture's area.
+    const AREA_FOG_INTENSITY: f32 = 0.125;
+    /// The layout's fog colour of the fixture's area.
+    const AREA_FOG_COLOUR: [f32; 3] = [0.5, 0.25, 0.125];
+
+    /// The live value of a field of the hero's area's atmosphere, over the fixture's layout.
+    fn live(w: &World, name: &str, layout: Option<&[f32]>) -> Option<Vec<f32>> {
+        let area = crate::game::party::selection::get_controlled_area(w);
+        crate::rendering::atmosphere::live_value(name, layout, w.interface.atmosphere_of(area))
+    }
+
+    /// While a script has set a value of the controlled creature's area's atmosphere, that area's sky, clouds and fog shall
+    /// be drawn from the script's value for that field and from the area's layout for every other; when the script resets
+    /// the atmosphere, from the layout's alone. [SETATMOSPHERE 0x00664A10: the case table 0x00664CE4; SETATMOSPHERE_RGB
+    /// 0x00664D60; RESETATMOSPHERE 0x00664E80 with ChunkManager::SetAtmosphere 0x005CFB70; the layout's fields as the
+    /// chunk manager's load 0x005D00B0 fills the same floats]
+    #[test]
+    fn a_scripts_atmosphere_value_stands_over_the_layouts_until_it_is_reset() {
+        let (mut w, _area) = world();
+        // Id 24 is the fog's intensity (block +0x0C, the layout's AtmoFogIntensity).
+        run(&mut w, SET_ATMOSPHERE, &[I(24), F(0.5)]).unwrap();
+        rgb(&mut w, FOG_COLOUR, [0.1, 0.2, 0.3]).unwrap();
+        assert_eq!(
+            live(&w, "AtmoFogIntensity", Some(&[AREA_FOG_INTENSITY])),
+            Some(vec![0.5])
+        );
+        assert_eq!(
+            live(&w, "AtmoFogColor", Some(&AREA_FOG_COLOUR)),
+            Some(vec![0.1, 0.2, 0.3])
+        );
+        // A field no script set is the layout's, and one the layout lacks stays lacking.
+        assert_eq!(live(&w, "AtmoFogCap", Some(&[0.75])), Some(vec![0.75]));
+        assert_eq!(live(&w, "AtmoSunIntensity", None), None);
+        // One channel of a colour (id 12, the clouds' green) leaves the layout's other two.
+        run(&mut w, SET_ATMOSPHERE, &[I(12), F(0.9)]).unwrap();
+        assert_eq!(
+            live(&w, "CloudColor", Some(&[0.2, 0.3, 0.4])),
+            Some(vec![0.2, 0.9, 0.4])
+        );
+        run(&mut w, RESET_ATMOSPHERE, &[]).unwrap();
+        assert_eq!(
+            live(&w, "AtmoFogIntensity", Some(&[AREA_FOG_INTENSITY])),
+            Some(vec![AREA_FOG_INTENSITY])
+        );
+        assert_eq!(
+            live(&w, "AtmoFogColor", Some(&AREA_FOG_COLOUR)),
+            Some(AREA_FOG_COLOUR.to_vec())
+        );
+    }
+
+    /// While the controlled creature is in another area than the one a script set the atmosphere of, that other area's
+    /// atmosphere shall be its own layout's. [the handlers write `area->chunkManager_658->liveAtmosphere`, the controlled
+    /// creature's area's own block: 0x00664A52-0x00664A5B]
+    #[test]
+    fn an_atmosphere_value_is_set_on_the_controlled_creatures_area_alone() {
+        let (mut w, _area) = world();
+        run(&mut w, SET_ATMOSPHERE, &[I(24), F(0.5)]).unwrap();
+        let set_on = crate::game::party::selection::get_controlled_area(&w);
+        assert_eq!(set_on, w.interface.atmosphere_area);
+        let other = set_on.map(|a| a + 1);
+        assert!(w.interface.atmosphere_of(other).is_empty());
+        assert_eq!(
+            crate::rendering::atmosphere::live_value(
+                "AtmoFogIntensity",
+                Some(&[AREA_FOG_INTENSITY]),
+                w.interface.atmosphere_of(other)
+            ),
+            Some(vec![AREA_FOG_INTENSITY])
+        );
     }
 
     /// The stored value of a sky entry, by its id.

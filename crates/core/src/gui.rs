@@ -333,8 +333,15 @@ pub struct Interface {
     pub completion: f32,
     /// The sky parameters scripts set on the controlled creature's area (`SetAtmosphere` 0x00664A10 by parameter id,
     /// `SetAtmosphereRGB` 0x00664D60 by colour id, the sun's and the clouds' as the SetAtmosphere ids of their floats), in the order first set; `ResetAtmosphere` (0x00664E80) empties it. The host
-    /// writes them over the area's live sky block (`Sky.h` offsets, the block's changed flag at +0x84).
+    /// writes them over the area's live sky block (`Sky.h` offsets, the block's changed flag at +0x84):
+    /// [`crate::rendering::atmosphere::live_value`] is the rule.
     pub atmosphere: Vec<(i32, [f32; 3])>,
+    /// The area whose live block [`Self::atmosphere`] is: the controlled creature's when a script last set a value. Each
+    /// area's chunk manager has a live block of its own, begun as its layout's (`ChunkManager`'s load 0x005D00B0 ends by
+    /// copying the live block to the area's own), so a set on another area starts from that area's layout, not from the
+    /// sets made on the last. Left: one area's sets are kept, where the exe keeps every loaded area's live block; an area
+    /// come back to within one area list shows its layout's atmosphere until its script sets it again.
+    pub atmosphere_area: Option<u32>,
     /// The scoreboards the scripts fill for the host's screens: the general list (appended), the championship and the
     /// tournament brackets (fixed slots).
     pub general_scoreboard: Vec<ScoreboardEntry>,
@@ -547,6 +554,16 @@ pub struct Interface {
 pub const TARGET_REQUIRED_COLOUR: u32 = 0x00ff_1493;
 
 impl Interface {
+    /// The script's sets on `area`'s live atmosphere: [`Self::atmosphere`] where it is that area's, none for any other
+    /// area (whose live block is its layout's own).
+    pub fn atmosphere_of(&self, area: Option<u32>) -> &[(i32, [f32; 3])] {
+        if area.is_some() && self.atmosphere_area == area {
+            &self.atmosphere
+        } else {
+            &[]
+        }
+    }
+
     /// A creature's auto level-up setting as `CCCreatureStats::GetAutoLevelUp` (0x0071A1F0) reads it: its party data's
     /// attribute (+0x30, which `CCParty::Add` writes at 0x0063A0C1), 0 for a creature without party data (+0x1B4 null,
     /// the `JZ` at 0x0071A1F8; the quick bars here), whatever value was kept for the id.
@@ -694,6 +711,7 @@ impl Default for Interface {
             cheat_used: false,
             completion: 0.0,
             atmosphere: Vec::new(),
+            atmosphere_area: None,
             general_scoreboard: Vec::new(),
             championship_scoreboard: vec![BracketEntry::default(); CHAMPIONSHIP_SLOTS],
             tournament_scoreboard: vec![BracketEntry::default(); TOURNAMENT_SLOTS],

@@ -133,6 +133,9 @@ pub fn spawn_level(
         Err(e) => warn!("{}.arl: {e}", level.0),
     }
     *look = loader.look;
+    // The layout kept: a script's atmosphere sets are written over its values while the area stands
+    // (`render_path::script_atmosphere`).
+    commands.insert_resource(crate::render::render_path::AreaLayout(level_layout.clone()));
     // The area's world wind (core's `Wind::load_wind`, `ChunkManager::LoadWind` 0x005C8830): its file's cloth block,
     // which each cloth takes at its first update (render/cloth.rs), replacing the earlier area's.
     let wind_name = level_layout

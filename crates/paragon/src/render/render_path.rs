@@ -17,6 +17,8 @@ impl Plugin for RenderPathPlugin {
         app.init_resource::<AreaLight>()
             .init_resource::<AreaLook>()
             .init_resource::<FogOverride>()
+            .init_resource::<AreaLayout>()
+            .init_resource::<SkyRedraw>()
             .add_message::<SetFogOverride>()
             // The area's ambient light is given by the vanilla shader itself, so Bevy's own is only for the stand-in
             // materials.
@@ -25,7 +27,10 @@ impl Plugin for RenderPathPlugin {
                 brightness: 0.3,
                 affects_lightmapped_meshes: false,
             })
-            .add_systems(Update, (apply_materials, set_up_cameras, update_sky));
+            .add_systems(
+                Update,
+                (apply_materials, set_up_cameras, (script_atmosphere, update_sky).chain()),
+            );
     }
 }
 
@@ -86,6 +91,57 @@ impl AreaLook {
     }
 }
 
+/// The level's layout as its load read it (`spawn_level`), none before a level or where its file did not read: what a
+/// script's atmosphere sets are written over ([`script_atmosphere`]).
+#[derive(Resource, Default)]
+pub struct AreaLayout(pub Option<daolib_sys::LevelLayout>);
+
+/// Set when the area's look was made again from its live atmosphere: [`update_sky`] then writes the fog in force to the
+/// materials, whether or not an override stands, and clears it.
+#[derive(Resource, Default)]
+pub struct SkyRedraw(pub bool);
+
+/// The area's live atmosphere as a script set it (`SetAtmosphere` 0x00664A10, `SetAtmosphereRGB` 0x00664D60,
+/// `ResetAtmosphere` 0x00664E80: each marks the live block changed, +0x84, and `UpdateSky` 0x00538FA0 draws from it): when
+/// the sets on the controlled creature's area change, or a new level's layout comes while sets stand, the area's look is
+/// made again from the layout with the sets over it (core's `rendering::atmosphere::live_value`), the sky dome's and the
+/// clouds' materials take their constants, and [`update_sky`] is told to write the fog. Not written: the water's sky and
+/// fog constants and the trees' and effects' materials, which keep the look they were made with.
+fn script_atmosphere(
+    world: Option<Res<crate::scripting::ScriptWorld>>,
+    layout: Res<AreaLayout>,
+    mut applied: Local<Vec<(i32, [f32; 3])>>,
+    mut look: ResMut<AreaLook>,
+    mut redraw: ResMut<SkyRedraw>,
+    mut skies: ResMut<Assets<crate::render::material::sky::DaoSky>>,
+    mut clouds: ResMut<Assets<crate::render::material::sky::DaoClouds>>,
+) {
+    let Some(world) = world else { return };
+    let area = paragon_core::game::party::selection::get_controlled_area(&world.0);
+    let sets = world.0.interface.atmosphere_of(area);
+    let same = sets == applied.as_slice();
+    // Nothing set and nothing to undo: the look is the layout's own, as the load made it.
+    if same && (!layout.is_changed() || sets.is_empty()) {
+        return;
+    }
+    *applied = sets.to_vec();
+    let Some(level) = layout.0.as_ref() else { return };
+    *look = crate::world::level::lights::area_look_live(level, sets);
+    if let Some(sky) = look.sky {
+        for (_, m) in skies.iter_mut() {
+            m.params = sky;
+        }
+    }
+    if let Some(made) = look.clouds {
+        for (_, m) in clouds.iter_mut() {
+            // The material's own opacity multiplier (its object's mml_fOpacityMultiplier) stays.
+            m.params.sky = made.sky;
+            m.params.cloud = made.cloud;
+        }
+    }
+    redraw.0 = true;
+}
+
 /// Takes the fog in force to the materials that were made with the area's (`UpdateSky` applies it to the atmosphere every
 /// frame; the materials here carry it as their constants, set as they are made, so a change is written to them): when a
 /// cutscene gives or ends an override, or a new area's look comes. The static, terrain, vista and tree materials take it whole
@@ -96,6 +152,7 @@ fn update_sky(
     mut asked: MessageReader<SetFogOverride>,
     mut over: ResMut<FogOverride>,
     look: Res<AreaLook>,
+    mut redraw: ResMut<SkyRedraw>,
     mut statics: ResMut<Assets<DaoStatic>>,
     mut terrains: ResMut<Assets<crate::render::material::terrain::DaoTerrain>>,
     mut vistas: ResMut<Assets<crate::render::material::terrain::DaoVista>>,
@@ -105,6 +162,11 @@ fn update_sky(
 ) {
     // A new area's look matters only while an override stands (the materials are made with the area's own otherwise).
     let mut changed = look.is_changed() && over.0.is_some();
+    // A script changed the area's live atmosphere: the fog in force is written whether or not an override stands.
+    if redraw.0 {
+        redraw.0 = false;
+        changed = true;
+    }
     for SetFogOverride(record) in asked.read() {
         if over.0 != *record {
             over.0 = *record;
@@ -316,6 +378,7 @@ mod tests {
             ..Default::default()
         })
         .init_resource::<FogOverride>()
+        .init_resource::<SkyRedraw>()
         .add_message::<SetFogOverride>()
         .insert_resource(Assets::<DaoStatic>::default())
         .insert_resource(Assets::<crate::render::material::terrain::DaoTerrain>::default())

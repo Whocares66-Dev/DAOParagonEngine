@@ -439,6 +439,15 @@ pub(super) fn room_lights(
 /// atmosphere's AtmoFogColor, AtmoFogIntensity and AtmoFogCap, where the intensity is not 0) and its
 /// sky and water.
 pub(super) fn area_look(layout: &LevelLayout) -> AreaLook {
+    area_look_live(layout, &[])
+}
+
+/// [`area_look`] with a script's sets written over the layout's atmosphere (`SetAtmosphere` 0x00664A10, `SetAtmosphereRGB`
+/// 0x00664D60: core's `rendering::atmosphere::live_value`), as the area's live block is what its sky, clouds and fog are
+/// drawn from. The sun on the level's meshes and on figures is the light manager's, from the layout's sunlight fields,
+/// which no script id writes; the water's own fog intensity and cap are floats the fog's do not reach after the load.
+pub(crate) fn area_look_live(layout: &LevelLayout, sets: &[(i32, [f32; 3])]) -> AreaLook {
+    let live = |name: &str| paragon_core::rendering::atmosphere::live_value(name, layout.atmosphere(name), sets);
     // The sun as the light manager gives it (`GetSun` 0x004625D0): a terrain level's direction as stored, its colour on
     // level meshes and on figures, black or not. A room level's is black on both, whatever its .arl stores, so it is none
     // here; its way, the shadows', is render/lights.rs's.
@@ -455,9 +464,9 @@ pub(super) fn area_look(layout: &LevelLayout) -> AreaLook {
         _ => (None, None),
     };
     let fog = match (
-        layout.atmosphere("AtmoFogColor"),
-        layout.atmosphere("AtmoFogIntensity"),
-        layout.atmosphere("AtmoFogCap"),
+        live("AtmoFogColor").as_deref(),
+        live("AtmoFogIntensity").as_deref(),
+        live("AtmoFogCap"),
     ) {
         (Some([r, g, b, ..]), Some([intensity, ..]), cap) if *intensity > 0.0 => Some((
             Vec3::new(*r, *g, *b),
@@ -474,10 +483,10 @@ pub(super) fn area_look(layout: &LevelLayout) -> AreaLook {
         .unwrap_or(0.0);
     let water_cap = first("AtmoFogWaterCap").or_else(|| first("AtmoFogCap")).unwrap_or(1.0);
     let water_fog = Vec4::new(water_intensity * water_intensity, 1.0 - water_cap, 0.0, 0.0);
-    let atmosphere = |name: &str| layout.atmosphere(name).map(<[f32]>::to_vec);
+    let atmosphere = |name: &str| live(name);
     let water_sky = crate::render::material::sky::sky_params(&atmosphere, Vec3::from_array(layout.sun_direction));
     let sky = (!layout.sky_dome.is_empty()).then(|| {
-        let value = |name: &str| layout.atmosphere(name).map(<[f32]>::to_vec);
+        let value = |name: &str| live(name);
         crate::render::material::sky::sky_params(&value, Vec3::from_array(layout.sun_direction))
     });
     let clouds = sky.map(|sky| crate::render::material::sky::clouds_params(&atmosphere, sky));
@@ -535,5 +544,40 @@ mod lamp_tests {
             (0.3, 0.075, 0.025)
         );
         assert_eq!((lamp.at, lamp.room), (at, Some(4)));
+    }
+}
+
+#[cfg(test)]
+mod live_atmosphere_tests {
+    use super::area_look_live;
+    use daolib_sys::LevelLayout;
+
+    /// The layout's fog intensity and the one a script sets.
+    const LAYOUT_INTENSITY: f32 = 0.25;
+    const SCRIPT_INTENSITY: f32 = 0.5;
+    /// SetAtmosphere's id of the fog's intensity (block +0x0C, 0x00664A10's case 24).
+    const FOG_INTENSITY_ID: i32 = 24;
+
+    /// While a script has set the area's fog intensity, the area's fog shall be drawn at the script's intensity with the
+    /// layout's colour and cap, and the water's own fog, a float of its own the load filled, shall keep the layout's.
+    /// [SETATMOSPHERE 0x00664A10 case 24 writes the live block's +0x0C; the area's load 0x005D00B0 copies the fog's
+    /// intensity to the water's (+0x1C) only then, where the layout lacks AtmoFogWaterIntensity]
+    #[test]
+    fn a_scripts_fog_intensity_is_the_areas_fog_and_not_the_waters() {
+        let layout = LevelLayout {
+            atmosphere: vec![
+                ("AtmoFogColor".to_owned(), vec![0.1, 0.2, 0.3]),
+                ("AtmoFogIntensity".to_owned(), vec![LAYOUT_INTENSITY]),
+                ("AtmoFogCap".to_owned(), vec![0.75]),
+            ],
+            ..Default::default()
+        };
+        let plain = area_look_live(&layout, &[]);
+        let set = area_look_live(&layout, &[(FOG_INTENSITY_ID, [SCRIPT_INTENSITY, 0.0, 0.0])]);
+        let (colour, intensity, cap) = set.fog.expect("a fog");
+        assert_eq!((intensity, cap), (SCRIPT_INTENSITY, 0.75));
+        assert_eq!(Some(colour), plain.fog.map(|f| f.0));
+        assert_eq!(plain.fog.map(|f| f.1), Some(LAYOUT_INTENSITY));
+        assert_eq!(set.water_fog, plain.water_fog);
     }
 }
