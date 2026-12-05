@@ -171,6 +171,9 @@ pub fn cycle(
             on_screen,
         });
     }
+    // The candidates in the order the area's list gave them (0x007C5470..0x007C54D0), which the sort by screen x keeps
+    // for two at one x.
+    candidates.sort_by_key(|c| in_area.iter().position(|&id| id == c.id));
     for (rule, step) in asks {
         let selected = &mut selected.0;
         // Each message's handler in the core: `SelectTarget`'s console line, if any, is logged (0x0070D10C: there is no

@@ -640,6 +640,9 @@ impl Functions<'_> {
     /// The rooms' dirty byte (0x0074FAF7) is set in the call: a state set on a placeable that names a room has its area's
     /// rooms worked out again.
     pub(crate) fn for_script_set_placeable_state(&mut self, o: u32, state: i32, at_once: bool) {
+        // The state asked is its low 16 bits, unsigned: the compare with the held state is `CMP AX, BP` (0x0074F9ED) and
+        // every later use takes the word.
+        let state = i32::from(state as u16);
         let Some(p) = self.game.world.get(o).filter(|p| p.placeable.is_some()) else {
             return;
         };

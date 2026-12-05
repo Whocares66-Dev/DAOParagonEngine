@@ -74,16 +74,25 @@ impl AreaObjectsIterator {
     }
 
     /// `AreaObjectsIterator::CollectCandidates` (0x007C5430): the ids of the objects of that area (its object-id vector,
-    /// area+0x690); none where there is no area. An id that resolves to no object is skipped (0x007C54B3). The vector's
-    /// order is the order the objects joined the area; here ids ascending, which the sort by screen x shows only for
-    /// objects at one x, as a tie.
+    /// area+0x690); none where there is no area. An id that resolves to no object is skipped (0x007C54B3). The vector is
+    /// the area's list by ascending world x ([`crate::world::World::objects_by_x`]), walked from its start
+    /// (0x007C5470..0x007C54D0), and that is the order the candidates reach the sort by screen x in, which shows where
+    /// two stand at one screen x. An object that carries the area's id and is in none of its lists (none is made so in
+    /// play) comes after the listed ones, by id.
     pub fn collect_candidates(&self, world: &crate::world::World) -> Vec<u32> {
         let Some(area) = self.area else { return Vec::new() };
-        world
+        let mut ids: Vec<u32> = world
+            .objects_by_x(area)
+            .into_iter()
+            .filter(|&id| id != area && world.get(id).is_some())
+            .collect();
+        let unlisted: Vec<u32> = world
             .ids()
             .into_iter()
-            .filter(|&id| world.get(id).is_some_and(|o| o.area == area && id != area))
-            .collect()
+            .filter(|&id| world.get(id).is_some_and(|o| o.area == area && id != area) && !ids.contains(&id))
+            .collect();
+        ids.extend(unlisted);
+        ids
     }
 }
 
@@ -344,6 +353,27 @@ mod tests {
         w.put_in_area(hero, a);
         let ids = AreaObjectsIterator::new(&w).collect_candidates(&w);
         assert!(ids.contains(&here) && ids.contains(&hero) && !ids.contains(&there));
+    }
+
+    /// When the area's objects are collected for the target cycle, they shall come in the area's own list order, by
+    /// ascending world x and not by id, so that two candidates at one screen x are stepped in that order.
+    /// [AreaObjectsIterator::CollectCandidates 0x007C5430 walks area +0x690; CCArea::AddToObjectLists 0x00682450]
+    #[test]
+    fn the_areas_objects_are_collected_in_its_list_order_by_world_x() {
+        use crate::world::state::object::ObjectType;
+        let mut w = crate::world::World::default();
+        let a = w.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
+        let hero = w.hero();
+        w.put_in_area(hero, a);
+        // Made first, so the lower id, and standing at the greater x; each enters the area's lists.
+        let east = w.add(ObjectType::Creature, "e", "e", 0, Vec3::new(9.0, 0.0, 0.0));
+        let west = w.add(ObjectType::Creature, "w", "w", 0, Vec3::new(-9.0, 0.0, 0.0));
+        w.put_in_area(east, a);
+        w.put_in_area(west, a);
+        let ids = AreaObjectsIterator::new(&w).collect_candidates(&w);
+        let place = |id: u32| ids.iter().position(|&i| i == id).unwrap();
+        assert!(east < west, "the ids run the other way");
+        assert!(place(west) < place(east));
     }
 
     /// 0x007C5440: with nobody controlled nothing is collected, even with objects in areas.

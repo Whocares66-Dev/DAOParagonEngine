@@ -103,6 +103,18 @@ fn a_state_change_asks_the_model_for_the_transition_from_the_old_state() {
     assert_eq!(look(&w, p), Some(Look::Transition { from: 1, to: 3 }));
 }
 
+/// When SetPlaceableState is given a state, the placeable shall take its low 16 bits as the state: one that differs from
+/// the held state only above them names the held state and changes nothing. [ForScript_SetPlaceableState 0x0074F9D0:
+/// `CMP AX, BP` at 0x0074F9ED]
+#[test]
+fn a_state_is_asked_by_its_low_sixteen_bits() {
+    let mut w = World::default();
+    let p = standing(&mut w, 1, 2);
+    functions(&mut w, &FourStates, None).for_script_set_placeable_state(p, 0x1_0002, false);
+    assert_eq!(look(&w, p), None);
+    assert_eq!(state(&mut w, p), Value::Int(2));
+}
+
 /// If SetPlaceableState names the state the placeable holds, then the placeable shall never change anything: no
 /// transition, no labels, no interactive byte. [ForScript_SetPlaceableState 0x0074F9D0: 0x0074F9F0, 0x0074F9F7;
 /// SETPLACEABLESTATE 0x0065EEAC]
