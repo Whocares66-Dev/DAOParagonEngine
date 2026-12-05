@@ -36,10 +36,8 @@ use crate::world::game::Data;
 /// sub-action 15 within the reach, flag 13 the command's; to a spot, sub-action 14 on fresh data (0x00745538..0x00745556:
 /// float 0 the speaker's personal space and vector 0 the spot, no int 2, so no weapon state), then sub-action 40, the turn
 /// to the listener's place. A listener that is not there gets the talk alone, whose first run fails (-1: the exe faults
-/// on a missing target, no check at 0x00745355).
-///
-/// Not kept: the follow's int 2 (`GetMovementMode` 0x00745250, stored at 0x007453D5), which only sub-action 15's first
-/// run reads for its `SetWeaponState` (0x007AA200 at 0x007AA4AB), a part of that handler no walk to an object models.
+/// on a missing target, no check at 0x00745355). The follow's int 2 is the weapon-state mode (`GetMovementMode`
+/// 0x00745250, stored at 0x007453D5), which sub-action 15's first run hands to `SetWeaponState` (0x007AA493).
 pub(in crate::game::carry_out) fn start_conversation_start(
     world: &World,
     tables: &dyn Data,
@@ -65,7 +63,10 @@ pub(in crate::game::carry_out) fn start_conversation_start(
     );
     match approach {
         TalkApproach::Follow { reach } => {
-            let walk = ApproachRanged::new(target, (reach, 0.0), command.flag(FLAG_ALLOW_DEAD));
+            let walk = ApproachRanged {
+                mode: crate::ai::drive::creature_movement_mode(world, object),
+                ..ApproachRanged::new(target, (reach, 0.0), command.flag(FLAG_ALLOW_DEAD))
+            };
             vec![Entry::giving_way(SubAction::ApproachRanged(walk)), talk]
         }
         TalkApproach::ToSpot { spot, range, face } => vec![

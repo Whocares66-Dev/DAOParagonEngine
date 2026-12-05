@@ -50,13 +50,21 @@ pub(super) const FLAG_ALLOW_DEAD: usize = 13;
 const AWAY_FLOAT: usize = 4;
 const TIMEOUT_FLOAT: usize = 5;
 
-/// Sub-action 15's data: its target (object 0), its range (floats 0 and 1), its away distance (float 4), its timeout
-/// (float 5), whether a dead target will do (flag 13), the target's place when its goal was last chosen (vector 3).
+/// The index of the weapon-state mode among the walk's ints (`GetInteger(2)` in `ApproachRanged` 0x007AA200).
+const MODE_INT: usize = 2;
+
+/// Sub-action 15's data: its target (object 0), its range (floats 0 and 1), its weapon-state mode (int 2), its away
+/// distance (float 4), its timeout (float 5), whether a dead target will do (flag 13), the target's place when its goal
+/// was last chosen (vector 3).
 #[derive(Clone, Debug)]
 pub struct ApproachRanged {
     pub target: u32,
     /// Floats 0 and 1, the most and the least, as given; clamped by the first run (`ClampRangeFloats` 0x007A2270).
     pub range: (f32, f32),
+    /// Int 2, the weapon-state mode its maker stored (`GetMovementMode` 0x00745250 for a conversation's walk and a move to
+    /// an object; 0 where the maker stores none, as an interaction's walk), which the first run hands to `SetWeaponState`
+    /// (CALL at 0x007AA493) where the walk sets off: 0 sets nothing.
+    pub mode: i32,
     /// Float 4: above 0, a walk away from the target to a point so far from it.
     pub away: f32,
     /// Float 5, seconds: the approach's countdown, where above 0.
@@ -69,11 +77,12 @@ pub struct ApproachRanged {
 }
 
 impl ApproachRanged {
-    /// A walk to `target` within `range`, its first run not yet made.
+    /// A walk to `target` within `range`, its first run not yet made, with no weapon-state mode.
     pub fn new(target: u32, range: (f32, f32), allow_dead: bool) -> Self {
         Self {
             target,
             range,
+            mode: 0,
             away: 0.0,
             timeout: None,
             allow_dead,
@@ -82,10 +91,12 @@ impl ApproachRanged {
         }
     }
 
-    /// The data a save writes: object 0, floats 0, 1, 4 and 5, flag 13; flag 0 written cleared (`SubAction::Write`
+    /// The data a save writes: object 0, int 2, floats 0, 1, 4 and 5, flag 13; flag 0 written cleared (`SubAction::Write`
     /// 0x00743C70 at 0x00743C9F), so a load sets the walk up again.
     pub(in crate::game::carry_out) fn write(&self, record: &mut Subaction) {
         record.data.set_objects(vec![self.target]);
+        record.data.set_ints(vec![0; MODE_INT + 1]);
+        record.data.set_int(MODE_INT, self.mode);
         record.data.set_floats(vec![0.0; TIMEOUT_FLOAT + 1]);
         record.data.set_float(0, self.range.0);
         record.data.set_float(1, self.range.1);
@@ -99,6 +110,7 @@ impl ApproachRanged {
     pub(in crate::game::carry_out) fn read(record: &Subaction) -> Self {
         let float = |i: usize| record.data.floats().get(i).copied().unwrap_or(0.0);
         Self {
+            mode: record.data.ints().get(MODE_INT).copied().unwrap_or(0),
             away: float(AWAY_FLOAT),
             timeout: Some(float(TIMEOUT_FLOAT)).filter(|t| *t > 0.0),
             ..Self::new(
@@ -130,13 +142,14 @@ pub(in crate::game::carry_out) fn move_to_object_start(
         .copied()
         .unwrap_or(crate::scripting::value::OBJECT_INVALID);
     let placeable = world.get(target).is_some_and(|t| t.kind == ObjectType::Placeable);
+    let mode = drive::creature_movement_mode(world, object);
     if placeable {
-        let mode = drive::creature_movement_mode(world, object);
         let walk = ApproachMelee::new(target, approach::approach_timeout(command), mode);
         return vec![Entry::giving_way(SubAction::ApproachMelee(walk))];
     }
     let float = |i: usize| command.floats.get(i).copied().unwrap_or(0.0);
     let walk = ApproachRanged {
+        mode,
         away: float(AWAY_FLOAT),
         timeout: approach::approach_timeout(command),
         ..ApproachRanged::new(target, (float(0), float(1)), command.flag(FLAG_ALLOW_DEAD))
@@ -189,9 +202,8 @@ fn target_gone(world: &World, object: u32, step: &ApproachRanged) -> bool {
 /// asks its search for a goal float 1 from the target ([`crate::ai::move_update::plain_goal`], the move update from this
 /// run, [`step_search`]); one in range is done; a walk away (float 4 set) walks straight to the point
 /// [`crate::game::approach::away_goal::choose_away_goal`] finds (0x007A5450: a point float 4 from the target, else no
-/// path).
-///
-/// Not kept: int 2's `SetWeaponState` (0x007AA4AB), a part of this handler no walk to an object models.
+/// path). A walk that sets off (not the in-range return at 0x007AA47B) first sets the weapon state of its int 2
+/// (`SetWeaponState(creature, mode, 1)`, CALL at 0x007AA493, before `CheckModalAbilities` at 0x007AA4AB and the goal).
 fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut ApproachRanged) -> Answer {
     let (object, now) = (cx.object, cx.now);
     step.walk.begun = true;
@@ -207,7 +219,11 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
     host.parts().0.approach_timer = step.timeout.map(|t| Approach::new(now, Some(t)));
     // Away from a creature (0x007A5450): a point `away` from the target, straight to walk, none else.
     let flee = approach::asks_away_goal(step.away).then(|| reach::per_space(cx.game.world, cx.game.tables(), object));
-    if carry_out::approach_searches(flee.is_some(), here.xy(), there, range, least) {
+    let searches = carry_out::approach_searches(flee.is_some(), here.xy(), there, range, least);
+    if searches || flee.is_some() {
+        host.set_weapon_state(cx.game.world, object, step.mode, now);
+    }
+    if searches {
         step.seen = Some(there);
         step.walk.searching = Some(Searching::new(Search::First, there.extend(0.0), (range, least)));
         let walked = step_search(cx, host, &mut step.walk, Walking::ToGoal);

@@ -2994,6 +2994,51 @@ fn a_creatures_move_to_an_object_walks_to_a_placeables_spot_or_follows_a_creatur
     );
 }
 
+/// When a creature's walk to an object that is no placeable sets off (a move to an object's, its first run out of
+/// range), the body shall immediately be told the weapon state of the mode the start stored, once: 2 (sheathe) out of
+/// combat, 1 (draw) in combat; when its owner is in range already, the body shall be told none. [ApproachRanged
+/// 0x007AA200: the in-range return before 0x007AA489, SetWeaponState at 0x007AA493; GetMovementMode 0x00745250 stored as
+/// int 2 by MoveToObjectStart 0x0074705C]
+#[test]
+fn a_walk_to_a_creature_that_sets_off_tells_the_body_the_starts_weapon_state_once() {
+    // (case, in combat, the target's place, the modes told)
+    let cases: [(&str, bool, Vec3, &[i32]); 3] = [
+        ("out of combat: sheathe", false, Vec3::new(4.0, 0.0, 0.0), &[2]),
+        ("in combat: draw", true, Vec3::new(4.0, 0.0, 0.0), &[1]),
+        ("in range: none", false, Vec3::new(0.5, 0.0, 0.0), &[]),
+    ];
+    for (case, combat, at, told) in cases {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        set_health(&mut w, c, 10.0);
+        let target = creature(&mut w, area, 0, at);
+        set_health(&mut w, target, 10.0);
+        if combat {
+            into_combat(&mut w, c);
+        }
+        w.add_command(c, move_to_object(target, 1.0, 0.0));
+        events(&mut w);
+        let mut grid = open_ground();
+        let mut host = Bare::default();
+        for i in 0..5 {
+            step_on(&mut w, &mut host, c, i as f32 * 0.05, &mut grid);
+        }
+        assert_eq!(host.weapon_modes, told, "{case}");
+    }
+}
+
+/// When a conversation's walk to a listener with no interaction radius sets off, the body shall immediately be told the
+/// weapon state of the mode the start stored: 2 (sheathe) out of combat. [StartConversationStart 0x007452A0: GetMovementMode
+/// 0x00745250 stored as the follow's int 2 at 0x007453D5; ApproachRanged 0x007AA493]
+#[test]
+fn a_conversations_walk_to_a_listener_tells_the_body_the_starts_weapon_state() {
+    let (mut w, c, _) = talker(Vec3::new(8.0, 0.0, 0.0), 0.0, Vec3::ZERO);
+    let mut host = Bare::default();
+    step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+    assert!(follow_walk(&w, c).is_some(), "the walk to the listener is under way");
+    assert_eq!(host.weapon_modes, [2]);
+}
+
 /// When a creature's move to a placeable starts within reach of it, the move shall end with success at the next step
 /// with no EVENT_TYPE_USE. [MoveToObjectStart 0x0074709A, ApproachMelee 0x007AA749..0x007AA74F]
 #[test]
