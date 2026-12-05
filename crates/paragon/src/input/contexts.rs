@@ -83,11 +83,11 @@ pub fn mode_changed(
 /// `SetTrainingMode` (0x00692E90): a session begun in explore or combat pushes `TrainingTutorialMode` (0x00692FBE), its end
 /// pops it (0x006930A2), as the world's training session changes ([`training_group`]).
 pub fn training(mut world: ResMut<ScriptWorld>, mut context: ResMut<ModeContext>) {
-    let w = &mut world.0;
-    let session = w.interface.training_mode;
+    let session = world.0.interface.training_mode;
     if session == context.training {
         return;
     }
+    let w = &mut world.0;
     match training_group(false, w.game_mode_controller.mode(), session, context.training) {
         Some(true) => w.input.modes.push(Group::TrainingTutorialMode),
         Some(false) => w.input.modes.pop(Group::TrainingTutorialMode),
@@ -97,19 +97,24 @@ pub fn training(mut world: ResMut<ScriptWorld>, mut context: ResMut<ModeContext>
 }
 
 /// `CCCreature::RefreshInputEffectGroups` (0x0069F200) on the gate for each creature the party asked it of (core's
-/// `World::refresh_input_effect_groups`), with the install's tables.
+/// `World::refresh_input_effect_groups`), with the install's tables. Every frame, its list nearly always empty: the take and
+/// the gate's groups are the input's own state, which no system waits on by change detection (`redraw_changed` and
+/// `redraw_worn` wait on the world's).
 pub fn effect_groups(mut world: ResMut<ScriptWorld>, install: Option<Res<crate::world::level::Install>>) {
     let data = install
         .as_ref()
         .map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
     world
+        .bypass_change_detection()
         .0
         .refresh_input_effect_groups(data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data));
 }
 
 /// The cursor's group each frame (`UpdateInputContext` 0x00710120 in the explore and combat modes, 0x00694730 in the
 /// others), from what this frame's pick found: the camera's look latch, the drag box, the pointer over the interface, the
-/// cursor's object (a portrait's creature among them) and ground, and the aim's judgement of the pick's record.
+/// cursor's object (a portrait's creature among them) and ground, and the aim's judgement of the pick's record. The group is
+/// the input gate's own state, set every frame and waited on by no system's change detection: the world is not marked
+/// changed for it.
 pub fn cursor(
     mut world: ResMut<ScriptWorld>,
     under: Res<UnderCursor>,
@@ -139,7 +144,7 @@ pub fn cursor(
         walkable_ground: matches!(*under, UnderCursor::Ground { walkable: true, .. }),
         aim,
     };
-    world.0.update_cursor_input_context(&scene);
+    world.bypass_change_detection().0.update_cursor_input_context(&scene);
 }
 
 #[cfg(test)]

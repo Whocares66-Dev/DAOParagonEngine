@@ -225,8 +225,11 @@ fn run(
         info!("load screen: {:?} up (hint {:?})", screen.kind, screen.text);
     }
     // Load step 7 waits on the world map's movie only while the load's screen is the world map (+0x14C == 0x10) and its scene is
-    // up (GUIWorldMap +0xBC; 0x006C91F2, 0x006C9206): the script world holds POSTLOADEXIT under the same two tests.
+    // up (GUIWorldMap +0xBC; 0x006C91F2, 0x006C9206): the script world holds POSTLOADEXIT under the same two tests. Told every
+    // frame, nearly always the same: the hold is read by the load's step, never by change detection, so the world is not
+    // marked changed for it.
     script
+        .bypass_change_detection()
         .0
         .set_world_map_load_screen(screen.up && screen.kind == Kind::WorldMap && screen.world_map);
     if !screen.up {

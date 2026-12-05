@@ -78,7 +78,8 @@ pub(crate) fn selection_rings(
 ) {
     let Ok(level_root) = roots.single() else { return };
     // The creatures `CCCreature::SetLocation` was called on (0x006B6BC0): each places its held row again (0x006B6DE3).
-    let located = std::mem::take(&mut world.0.located);
+    // A drain, nearly always empty, by presentation: no change of the world (`redraw_changed` waits on one).
+    let located = std::mem::take(&mut world.bypass_change_detection().0.located);
     let w = &world.0;
     // The mode's slot 0x40: combat, or explore with the camera in the tactical view (0x0070B540).
     let mode = w.game_mode_controller.mode();

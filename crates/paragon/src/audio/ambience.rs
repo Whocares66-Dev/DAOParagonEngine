@@ -473,6 +473,9 @@ fn play_sounds(
     {
         ambience.link(area, &k.area.tag, &k.sounds);
     }
+    // The sound objects' flags read, the tick's given back below and the timers' draws: none is a change any system waits
+    // on (`redraw_changed` and `redraw_worn` wait on the world's), and this runs every frame.
+    let world = world.bypass_change_detection();
     ambience.follow(&mut world.0);
     if !listener.placed {
         return;

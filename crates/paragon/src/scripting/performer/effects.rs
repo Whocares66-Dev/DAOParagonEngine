@@ -221,8 +221,9 @@ pub(in crate::scripting) fn effect_poses(
     use paragon_core::world::game::Data;
     let now = creature_clock(&world);
     let data = InstallData::new(&install.0, None);
-    // Taken whole: a holder with no figure has nothing to show, and its part is dropped.
-    let removed = std::mem::take(&mut world.0.sync_effects_removed);
+    // Taken whole: a holder with no figure has nothing to show, and its part is dropped. Every frame, nearly always empty:
+    // the take is the host's own bookkeeping, not a change of the world's (`redraw_changed` and `redraw_worn` wait on one).
+    let removed = std::mem::take(&mut world.bypass_change_detection().0.sync_effects_removed);
     let looping = |row: i32| paragon_core::game::performing::row_type_loops(&data, row);
     let transition = |row: i32| paragon_core::game::performing::row_transition(&data, row);
     let mut bodied = std::collections::HashSet::new();

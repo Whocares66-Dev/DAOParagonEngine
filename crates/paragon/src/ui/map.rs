@@ -355,10 +355,12 @@ pub fn map_view(
         let Some(step) = shared_map_batch_due(&mut batch.since, dt, minimap) else {
             continue;
         };
-        // The icons' places are the creatures' (`World::map_icons`, +0xD10), lent to the build and put back.
-        let mut icons = std::mem::take(&mut world.0.map_icons);
+        // The icons' places are the creatures' (`World::map_icons`, +0xD10), lent to the build and put back: the minimap's
+        // own state, kept in the world and waited on by no system's change detection (`redraw_changed` and `redraw_worn`
+        // wait on the world's), so the world is not marked changed for it.
+        let mut icons = std::mem::take(&mut world.bypass_change_detection().0.map_icons);
         let mut built = update_shared_map_creatures(&world.0, &map, (pivot, look), step, scale, minimap, &mut icons);
-        world.0.map_icons = icons;
+        world.bypass_change_detection().0.map_icons = icons;
         batch.serial += 1;
         built.serial = batch.serial;
         if minimap {

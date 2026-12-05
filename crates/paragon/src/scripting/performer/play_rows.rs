@@ -427,7 +427,9 @@ pub(in crate::scripting) fn idle_twitch(
     };
     // The creature's command ends since its last turn (`EndShared` rolls the countdown again at once).
     let ended = world.0.twitch_resets.contains(&pass.id);
-    world.0.twitch_resets.retain(|o| *o != pass.id);
+    if ended {
+        world.0.twitch_resets.retain(|o| *o != pass.id);
+    }
     let data = InstallData::new(&install.0, None);
     for item in pass.entities.iter().map(|&e| creatures.get(e)) {
         // An entity of the creature that is not of this query (no performer, a stale drawing) is passed by.

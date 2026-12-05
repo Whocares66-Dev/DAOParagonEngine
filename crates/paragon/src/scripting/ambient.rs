@@ -18,8 +18,12 @@ pub(super) fn hero_at_camera(
     }
     let Some(camera) = cameras.iter().next() else { return };
     let at = camera.translation();
+    let place = Vec3::new(at.x, -at.z, at.y).core();
     let hero = world.0.hero();
-    if let Some(h) = world.0.get_mut(hero) {
-        h.position = Vec3::new(at.x, -at.z, at.y).core();
+    // Written only where the camera moved: a still camera leaves the world unchanged.
+    if world.0.get(hero).is_some_and(|h| h.position != place)
+        && let Some(h) = world.0.get_mut(hero)
+    {
+        h.position = place;
     }
 }

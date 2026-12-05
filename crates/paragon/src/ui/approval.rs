@@ -44,16 +44,19 @@ pub fn refresh(
     install: Res<Install>,
     portraits: Res<crate::ui::portrait::PortraitNames>,
 ) {
-    let notices = paragon_core::gui::interface_queues::take_approval_notices(&mut world.0);
-    let items_received = paragon_core::gui::interface_queues::take_items_alert(&mut world.0);
-    let level_ups = paragon_core::gui::interface_queues::take_level_up_notices(&mut world.0);
+    // The interface's queues, drained every frame and nearly always empty: the takes are the interface's own bookkeeping, not
+    // a change of the world's (`redraw_changed` and `redraw_worn` wait on one).
+    let queued = &mut world.bypass_change_detection().0;
+    let notices = paragon_core::gui::interface_queues::take_approval_notices(queued);
+    let items_received = paragon_core::gui::interface_queues::take_items_alert(queued);
+    let level_ups = paragon_core::gui::interface_queues::take_level_up_notices(queued);
     // The gold, tactics-slot and ability commands' alerts (paragon-core `AlertRequest`), in the order raised.
-    let requests = paragon_core::gui::interface_queues::take_alert_requests(&mut world.0);
+    let requests = paragon_core::gui::interface_queues::take_alert_requests(queued);
     // SetPlotFlag's quest alerts and banners (paragon-core `journal_flag`), in the order raised.
-    let quest_notices = std::mem::take(&mut world.0.interface.quest_notices);
-    let quest_banners = std::mem::take(&mut world.0.interface.quest_banners);
+    let quest_notices = std::mem::take(&mut queued.interface.quest_notices);
+    let quest_banners = std::mem::take(&mut queued.interface.quest_banners);
     // UpdateCodexEntry's alerts (paragon-core `update_codex_entry`), in the order raised.
-    let codex_updates = std::mem::take(&mut world.0.journal.codex.pending);
+    let codex_updates = std::mem::take(&mut queued.journal.codex.pending);
     let w = &world.0;
     // The follower's name (`.ObjectID.Name`): the scripts' (SetName), else its template's (.utc LocName, a string
     // reference), else its tag. Read once a notice comes.

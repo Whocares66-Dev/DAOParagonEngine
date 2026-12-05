@@ -205,7 +205,9 @@ pub(super) fn drive_frame_effects(
     install: Res<crate::world::level::Install>,
     mut world: ResMut<crate::scripting::ScriptWorld>,
 ) {
-    let effects = &mut world.0.frame_effects;
+    // Every frame, and the frame effects are presentation's: no system waits on them by change detection (render/frame.rs
+    // `tick`).
+    let effects = &mut world.bypass_change_detection().0.frame_effects;
     let playing = cutscenes.playing.as_ref();
     let mut files = crate::render::frame::InstallFiles(&install.0);
     effects.update_cut_actions(playing.map_or(&[], |p| p.frame_effects.as_slice()), &mut files);

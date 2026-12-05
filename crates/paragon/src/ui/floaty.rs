@@ -331,7 +331,9 @@ fn update(
     let Some(size) = camera.physical_viewport_size() else {
         return;
     };
-    let requests = std::mem::take(&mut world.0.interface.floaties);
+    // Drained every frame, nearly always empty: the take is the interface's own bookkeeping, not a change of the world's
+    // (`redraw_changed` and `redraw_worn` wait on one).
+    let requests = std::mem::take(&mut world.bypass_change_detection().0.interface.floaties);
     let size = size.as_vec2();
     // Without a window the viewport is the back buffer.
     let back_buffer = windows.single().map_or(size, |w| {

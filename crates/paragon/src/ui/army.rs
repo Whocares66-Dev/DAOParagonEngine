@@ -30,21 +30,24 @@ use paragon_core::gui::panels::army::{ArmySlot, ArmyView, empty};
 /// The bar's data from the script world each frame: the action table read where it is not yet, the movie's writes
 /// taken back, the view for the tokens.
 pub(crate) fn sync(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, install: Res<crate::world::level::Install>) {
-    let pa = &mut world.0.plot_actions;
-    if pa.table.is_empty() {
-        pa.load_army_infos_from_gda(&crate::scripting::install_data::InstallData::new(&install.0, None));
+    // The world is borrowed to write only for a load or a movie's write: a frame with neither leaves it unchanged.
+    if world.0.plot_actions.table.is_empty() {
+        let data = crate::scripting::install_data::InstallData::new(&install.0, None);
+        world.0.plot_actions.load_army_infos_from_gda(&data);
     }
     let mut t = tree.0.lock().unwrap();
     // What the movie wrote: NewActionSet once its intro has played, an action's Updated at a rollover.
     if t.written.remove("ArmyControl.NewActionSet").is_some() {
-        pa.new_set = false;
+        world.0.plot_actions.new_set = false;
     }
-    for n in 0..pa.shown.len() {
+    for n in 0..world.0.plot_actions.shown.len() {
         if t.written.remove(&format!("ArmyControl.Armies.{n}.Updated")).is_some() {
+            let pa = &mut world.0.plot_actions;
             let id = pa.shown[n];
             pa.updated.remove(&id);
         }
     }
+    let pa = &world.0.plot_actions;
     let slots = pa
         .shown
         .iter()

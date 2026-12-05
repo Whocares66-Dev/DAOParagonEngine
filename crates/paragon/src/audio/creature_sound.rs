@@ -676,8 +676,12 @@ fn update_sound_emitters(
             mixer.set_at(v, weapon);
         }
         // 0x006AA6D8..0x006AA735: the countdown runs out and is drawn again for every creature, before the area and the
-        // controlled creature are asked.
-        if !state.reverb.update(elapsed, || world.0.random.crt_rand()) || !emitters_take_reverb(has_area, controlled) {
+        // controlled creature are asked. The draw is no change of the world's objects for the systems that wait on one, as
+        // the vegetation's is not (`gait_and_vegetation`).
+        let ran_out = state
+            .reverb
+            .update(elapsed, || world.bypass_change_detection().0.random.crt_rand());
+        if !ran_out || !emitters_take_reverb(has_area, controlled) {
             continue;
         }
         // `CCArea::GetReverbPresetAtPoint` (CALL 0x006AA776) at the body's place, then `SetReverbPresetName` on both emitters

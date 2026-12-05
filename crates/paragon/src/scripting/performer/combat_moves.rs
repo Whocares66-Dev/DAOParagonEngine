@@ -46,7 +46,9 @@ pub(in crate::scripting) fn additive_animations(
     mut creatures: Query<(&ScriptObject, &mut Performer, &mut AnimationPlayer, &mut ClipSet)>,
 ) {
     let now = creature_clock(&world);
-    let asked = std::mem::take(&mut world.0.additive_animations);
+    // Taken every frame, nearly always empty: the take is the host's own bookkeeping, not a change of the world's
+    // (`redraw_changed` and `redraw_worn` wait on one).
+    let asked = std::mem::take(&mut world.bypass_change_detection().0.additive_animations);
     // The animation table's states decide a request; with no install there is no table to read them from.
     let data = install.as_deref().map(|install| InstallData::new(&install.0, None));
     for (object, mut performer, mut player, mut set) in &mut creatures {

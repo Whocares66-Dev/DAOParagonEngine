@@ -60,7 +60,12 @@ use paragon_core::gui::panels::popup::{PendingShown, gate, show_pending_dialog_b
 pub(crate) fn show(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, install: Res<Install>, talks: Res<Talks>) {
     let mut t = tree.0.lock().unwrap();
     // ShowPopup (0x00606BD0) over the boxes asked for: a box with no text, or asked for over one waiting or up, is refused.
-    let dropped = show_popup(&mut world.0.interface.popups, t.popup, |id| talks.string(id));
+    // The gate works on the boxes asked for alone: with none, the world is not borrowed to write.
+    let dropped = if world.0.interface.popups.is_empty() {
+        0
+    } else {
+        show_popup(&mut world.0.interface.popups, t.popup, |id| talks.string(id))
+    };
     if dropped > 0 {
         debug!("gui: {dropped} popups refused: no text, or one is up or waiting");
     }

@@ -144,7 +144,10 @@ pub(super) fn death_hooks(
     mut creatures: Query<(Entity, &ScriptObject, &mut Performer, &mut crate::world::level::Walker)>,
     mut figures: Query<(&crate::creature::figure::FigureOf, &mut crate::creature::lookat::LookAt)>,
 ) {
-    world.0.physics_released.clear();
+    // Emptied every frame, nearly always empty already: the world is borrowed to write only where there is something.
+    if !world.0.physics_released.is_empty() {
+        world.0.physics_released.clear();
+    }
     if world.0.death_notices.is_empty() {
         return;
     }
@@ -187,7 +190,9 @@ pub(super) fn die(
     let now = creature_clock(&world);
     let data = InstallData::new(&install.0, None);
     // The deaths whose ExecuteEffect began again after a clear: its first tick is played again (core `death_command_started`).
-    let restarted: Vec<u32> = std::mem::take(&mut world.0.death_restarts);
+    // Taken every frame, nearly always empty: the take is the host's own bookkeeping, not a change of the world's
+    // (`redraw_changed` and `redraw_worn` wait on one).
+    let restarted: Vec<u32> = std::mem::take(&mut world.bypass_change_detection().0.death_restarts);
     for (entity, object, mut performer, mut player, mut transitions, mut walker, dying, place, figure) in &mut creatures
     {
         let dead = world.0.creature_dead(object.0);

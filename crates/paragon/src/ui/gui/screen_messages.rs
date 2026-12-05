@@ -507,7 +507,9 @@ pub(super) fn script_screen_asks(
     if tree.0.lock().unwrap().front_end != 2 {
         return;
     }
-    for ask in paragon_core::gui::panels::openers::take_screen_asks(&mut world.0) {
+    // Drained every frame, nearly always empty: the take is the interface's own bookkeeping, not a change of the world's
+    // (`redraw_changed` and `redraw_worn` wait on one).
+    for ask in paragon_core::gui::panels::openers::take_screen_asks(&mut world.bypass_change_detection().0) {
         let shown = tree.0.lock().unwrap().handle_screen_ask(&mut world.0, ask);
         info!("gui: {ask:?}: {shown:?}");
         // The container's own inventory is its view: shown, it keeps the container the others let go.

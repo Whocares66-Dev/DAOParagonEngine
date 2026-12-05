@@ -487,7 +487,10 @@ pub(crate) fn start_effects(
     let mut applied: Vec<(u32, i32, i32)> = Vec::new();
     let mut stops: Vec<(u32, i32, bool)> = Vec::new();
     let mut asked: Vec<(u32, paragon_core::game::effects::EffectData)> = Vec::new();
-    for order in world.0.visuals.take() {
+    // Drained every frame, nearly always empty: the take is the host's own bookkeeping, not a change of the world's
+    // (`redraw_changed` and `redraw_worn` wait on one).
+    let queued = &mut world.bypass_change_detection().0;
+    for order in queued.visuals.take() {
         use paragon_core::game::effects::visuals::Order;
         match order {
             Order::Show { holder, id, row } => applied.push((holder, id, row)),
@@ -496,15 +499,15 @@ pub(crate) fn start_effects(
         }
     }
     // As the endings take them: (object, active) and (object, gracefully).
-    let actives: Vec<(u32, bool)> = std::mem::take(&mut world.0.pictures.activity)
+    let actives: Vec<(u32, bool)> = std::mem::take(&mut queued.pictures.activity)
         .into_iter()
         .map(|a| (a.object, a.active))
         .collect();
-    let removals: Vec<(u32, bool)> = std::mem::take(&mut world.0.vfx_removals)
+    let removals: Vec<(u32, bool)> = std::mem::take(&mut queued.vfx_removals)
         .into_iter()
         .map(|r| (r.object, r.gracefully))
         .collect();
-    let engine_placed = std::mem::take(&mut world.0.vfx_places);
+    let engine_placed = std::mem::take(&mut queued.vfx_places);
     let placed: Vec<u32> = seen.placed.iter().map(|o| o.0).collect();
     let rewielded: Vec<Entity> = seen
         .rewielded
@@ -520,6 +523,7 @@ pub(crate) fn start_effects(
         && actives.is_empty()
         && removals.is_empty()
         && asked.is_empty()
+        && engine_placed.is_empty()
         && placed.is_empty()
         && rewielded.is_empty()
         && seen.carried.is_empty()

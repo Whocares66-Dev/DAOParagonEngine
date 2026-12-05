@@ -836,7 +836,9 @@ fn game_time_scale(
     mut step: ResMut<crate::frame::AnimationStep>,
     mut clock: Option<ResMut<crate::frame::FrameClock>>,
 ) {
-    let ui = &mut world.0.interface;
+    // Every frame, the scale's fade nearly always at rest: its step is waited on by no system's change detection
+    // (`redraw_changed` and `redraw_worn` wait on the world's), so the world is not marked changed for it.
+    let ui = &mut world.bypass_change_detection().0.interface;
     let stopped = ui.animation_pause.clocks_are_stopped();
     // The fade takes the frame clock's step as `FrameUpdate` read it (0x005D759B); then `FrameStep` updates the clock
     // (0x004025C0) and the clips take the new step. Without a frame clock both are Bevy's real step.
@@ -882,13 +884,14 @@ fn tutorial_option(
             .options
             .get(&["GameOptions", "CompletedTraining"])
             .and_then(|s| s.parse::<u32>().ok());
-        let ui = &mut world.0.interface;
         if !*loaded {
             *loaded = true;
-            ui.completed_training |= stored.unwrap_or(0);
+            world.0.interface.completed_training |= stored.unwrap_or(0);
         }
-        if stored != Some(ui.completed_training) && (stored.is_some() || ui.completed_training != 0) {
-            t.options.set(SEEN, &ui.completed_training.to_string());
+        // Read through the world each frame after: borrowed to write only above, once.
+        let completed = world.0.interface.completed_training;
+        if stored != Some(completed) && (stored.is_some() || completed != 0) {
+            t.options.set(SEEN, &completed.to_string());
             crate::ui::options::commit(&mut t.options);
         }
     }

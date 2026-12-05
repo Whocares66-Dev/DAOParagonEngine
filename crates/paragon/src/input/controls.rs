@@ -950,9 +950,13 @@ pub(crate) fn drag_box(
         let p = camera.world_to_viewport(eye, place.translation()).ok()?;
         Some(pointer.pixel(p).as_ivec2().to_array())
     };
-    let shown = drag
-        .select
-        .update_drag_select(&mut world.0, held, cursor, inclusive, project);
+    // The world is written only where a drag ends (`set_selection_list`): a frame with no drag on marks it unchanged.
+    let world = if drag.select.dragging() {
+        &mut world.0
+    } else {
+        &mut world.bypass_change_detection().0
+    };
+    let shown = drag.select.update_drag_select(world, held, cursor, inclusive, project);
     let Ok((mut node, mut visibility)) = outline.single_mut() else {
         return;
     };

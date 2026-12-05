@@ -120,8 +120,11 @@ pub fn perform_ability(
 }
 
 /// A script's `RequestTarget` begun as the aim, in the frame it was asked (core's `begin_requested_targeting`).
+/// The world is borrowed to write only in a frame that has a request.
 fn take_script_request(mut world: ResMut<ScriptWorld>) {
-    world.0.begin_requested_targeting();
+    if world.0.interface.target_request.is_some() {
+        world.0.begin_requested_targeting();
+    }
 }
 
 /// `DeliverTargetEvent` (0x0070D8D0) and `EndTargeting` (0x007113F0): the script's event for a pick of `target` (none for the

@@ -90,8 +90,9 @@ impl Plugin for FollowPlugin {
 /// The keys' messages (input.rs: `SelectPartyMember1Inclusive`, Shift+F1, sends `SelectPartyMemberIndexMessage 0 1`),
 /// let through by the modes that take them (`Input::RegisterInputMessages` 0x006DC900).
 fn party_keys(mut messages: MessageReader<KeyMessage>, mut world: ResMut<ScriptWorld>) {
-    let w = &mut world.0;
     for m in messages.read() {
+        // Borrowed to write only for a key's message: a frame with none leaves the world unchanged.
+        let w = &mut world.0;
         match *m {
             KeyMessage::SelectPartyMember { index, inclusive } => {
                 paragon_core::game::party::selection::handle_message_select_party_member_index_message(

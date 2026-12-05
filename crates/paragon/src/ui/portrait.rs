@@ -491,7 +491,9 @@ fn ask(
     }
     // `CCCreature::UpdatePortrait` (0x006AE2D0) asked of the core (a follower chosen in the party picker away from camp,
     // `SelectEntry` 0x00766040): each creature's portrait is rendered again.
-    for id in std::mem::take(&mut world.0.interface.portraits_to_render) {
+    // Drained every frame, nearly always empty: the take is the interface's own bookkeeping, not a change of the world's
+    // (`redraw_changed` and `redraw_worn` wait on one).
+    for id in std::mem::take(&mut world.bypass_change_detection().0.interface.portraits_to_render) {
         studio.asked.remove(&id);
     }
     // A portrait slider moved: the paper creature's portrait is rendered again (each SetPortrait* ends in

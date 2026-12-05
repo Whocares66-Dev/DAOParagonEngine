@@ -19,7 +19,9 @@ pub(super) fn book_blur(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>) {
         let t = tree.0.lock().unwrap();
         (t.book_up(), t.bookback.back_up)
     };
-    world.0.frame_effects.follow_book(up, back_up);
+    // Every frame, and the frame effects are presentation's: no system waits on them by change detection (render/frame.rs
+    // `tick`).
+    world.bypass_change_detection().0.frame_effects.follow_book(up, back_up);
 }
 
 pub(super) fn screens(tree: Res<SharedTree>, mut nodes: Query<(&MovieNode, &mut Visibility)>) {
@@ -52,10 +54,11 @@ pub(super) fn hud_on_mode_change(
     let mut t = tree.0.lock().unwrap();
     t.training = training != 0;
     let mode = world.0.game_mode_controller.mode();
-    let ui = &mut world.0.interface;
-    t.report_screens(ui);
+    // The screens' report, made every frame, is the interface's own state, which no system waits on by change detection
+    // (`redraw_changed` and `redraw_worn` wait on the world's): it leaves the world unchanged.
+    t.report_screens(&mut world.bypass_change_detection().0.interface);
     if last_training.is_some_and(|last| last != training) {
-        ui.on_game_mode_changed(mode);
+        world.0.interface.on_game_mode_changed(mode);
     }
     *last_training = Some(training);
     let menu = t.up(Screen::MainMenu);
@@ -195,7 +198,13 @@ pub(super) fn front_end(
     mut listed: Local<bool>,
     mut in_chargen: Local<bool>,
 ) {
-    let request = world.0.interface.start_chargen.take();
+    // The world is borrowed to write only for a request, a New Game or creation's mode entered: the other frames leave it
+    // unchanged.
+    let request = if world.0.interface.start_chargen.is_some() {
+        world.0.interface.start_chargen.take()
+    } else {
+        None
+    };
     let front = {
         let mut t = tree.0.lock().unwrap();
         t.movie_playing = video.busy();
@@ -231,7 +240,13 @@ pub(super) fn front_end(
         crate::ui::saves::refresh(&tree, &world, &install.0, &talks, reset); // CALL 0x0064CC20
     }
     *listed = front == 0;
-    chargen_mode(&tree, &mut world.0, &mut in_chargen);
+    let entering = world.0.game_mode_controller.mode() == GameMode::CharGen && !*in_chargen;
+    let world = if entering {
+        &mut world.0
+    } else {
+        &mut world.bypass_change_detection().0
+    };
+    chargen_mode(&tree, world, &mut in_chargen);
 }
 
 /// Character creation's mode (11, `GameModeCharGen`) as the host sees it entered, the controller's switch having made the

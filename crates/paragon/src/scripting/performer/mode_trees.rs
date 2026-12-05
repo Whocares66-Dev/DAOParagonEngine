@@ -49,7 +49,11 @@ pub(in crate::scripting) fn apply_mode_trees(
         // The playing animation (AnimBase +0x13C, `GetPlayingAnimation` 0x006956B0) the trees' order replays.
         let playing = set.map(ClipSet::row);
         drawn.insert(object.0);
-        let Some(o) = world.0.get_mut(object.0) else { continue };
+        // The creature's orders for the host taken, every frame and nearly always none: the take is the host's own
+        // bookkeeping, not a change of the world's (`redraw_changed` and `redraw_worn` wait on one).
+        let Some(o) = world.bypass_change_detection().0.get_mut(object.0) else {
+            continue;
+        };
         let mut orders = paragon_core::game::performing::due_tree_orders(o);
         orders.extend(
             paragon_core::game::performing::due_blend_tree_changes(o)
@@ -92,7 +96,7 @@ pub(in crate::scripting) fn apply_mode_trees(
             }
         }
     }
-    paragon_core::game::performing::drop_undrawn_blend_trees(&mut world.0, &drawn);
+    paragon_core::game::performing::drop_undrawn_blend_trees(&mut world.bypass_change_detection().0, &drawn);
 }
 
 /// `ApplyAnimationTree`'s kind and name applied to the performer's set, the row to play again.
