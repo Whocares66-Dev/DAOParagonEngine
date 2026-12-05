@@ -747,13 +747,18 @@ pub fn is_long_path<P: Copy + Into<Vec3>>(start: Vec3, goal: Vec3, path: &[P], l
     false
 }
 
-/// The band distance's factor for a creature's size over a man's (0x006170F0: \[0x00C33B10\] = 1.8848, DAOLib dev/
-/// PARTY.md): x1.5 under 0.7, x0.5 over 2, none for no size.
+/// A man's size, which the band distance takes a creature's over (the float at 0x00C33B10, `FDIV` at 0x006171BA): made at
+/// start-up (0x00AD06E0) as the root of the double at 0x00B03C18 (the float 3.5525 widened) rounded to a float,
+/// 1.8848077 (0x3FF14161), not the 1.8848 its square was written from.
+pub const MAN_SIZE: f32 = 1.884_807_7;
+
+/// The band distance's factor for a creature's size over a man's (0x006170F0, [`MAN_SIZE`]; DAOLib dev/PARTY.md): x1.5
+/// under 0.7, x0.5 over 2, none for no size.
 pub fn size_factor(size: f32) -> f32 {
     if size <= 1e-6 {
         return 1.0;
     }
-    let ratio = size / 1.8848;
+    let ratio = size / MAN_SIZE;
     if ratio < 0.7 {
         1.5
     } else if ratio > 2.0 {
@@ -4020,7 +4025,7 @@ mod lod_tests {
         );
     }
 
-    /// 0x0061719E..0x00617202: a creature's size over 1.8848 ([0x00C33B10]) scales it x1.5 under 0.7 and x0.5 over 2;
+    /// 0x0061719E..0x00617202: a creature's size over a man's ([0x00C33B10], 1.8848077) scales it x1.5 under 0.7 and x0.5 over 2;
     /// a size between, and a size of 1e-6 or less (0x006171B8), leave it.
     #[test]
     fn band_distance_0x006170f0_scales_a_creature_by_its_size() {
@@ -4035,7 +4040,7 @@ mod lod_tests {
         assert_eq!(band_distance(&w, c, EYE, Some(MODEL), 1e-7, false), 5.0);
         // 0x006171F6: a ratio of exactly 2 is not over 2.
         assert_eq!(
-            band_distance(&w, c, EYE, Some(MODEL), 2.0 * 1.8848, false),
+            band_distance(&w, c, EYE, Some(MODEL), 2.0 * crate::game::performing::MAN_SIZE, false),
             5.0,
             "ratio 2"
         );

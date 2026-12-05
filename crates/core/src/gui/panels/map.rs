@@ -289,8 +289,9 @@ pub fn clamp_to_map_radius(p: (f32, f32), c: (f32, f32), scale: f32, radius: f32
 /// What the radius is widened by before the rim clamps (the double 5.0 at 0x00B02CD0, `FADD` at 0x0060BE9D).
 const MAP_RIM_SLACK: f64 = 5.0;
 
-/// Degrees per radian of the rim arrow's heading (the double at 0x00B02CC8, `FMUL` at 0x0060BEFF: the float 57.295776).
-const MAP_RIM_DEGREES_PER_RADIAN: f64 = 57.295_776_367_187_5;
+/// Degrees per radian of the rim arrow's heading (the double at 0x00B02CC8, `FMUL` at 0x0060BEFF): its bytes are
+/// 0x404CA5DC0D03CF26, 180 over the float pi (57.29577791868205), not the float nearest 180/pi.
+const MAP_RIM_DEGREES_PER_RADIAN: f64 = 180.0 / std::f32::consts::PI as f64;
 
 /// The turn added to the rim arrow's heading (the double 90.0 at 0x00B02CC0, `FADD` at 0x0060BF0D).
 const MAP_RIM_HEADING_TURN: f64 = 90.0;
@@ -761,7 +762,8 @@ mod rim_tests {
         assert!((heading((0.0, 200.0)) - 180.0).abs() < 1e-3);
         assert!((heading((-200.0, 0.0)) - 270.0).abs() < 1e-3);
         assert!(heading((0.0, -200.0)).abs() < 1e-3);
-        // The factor is the float 57.295776, each step rounded to a float.
+        // The factor is the double at 0x00B02CC8, 180 over the float pi, each step rounded to a float.
+        assert_eq!(MAP_RIM_DEGREES_PER_RADIAN.to_bits(), 0x404C_A5DC_0D03_CF26);
         let angle = std::f32::consts::FRAC_PI_4;
         let expected = ((f64::from(angle) * MAP_RIM_DEGREES_PER_RADIAN) as f32 as f64 + MAP_RIM_HEADING_TURN) as f32;
         assert_eq!(heading((200.0, 200.0)), expected);

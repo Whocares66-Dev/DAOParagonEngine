@@ -447,8 +447,11 @@ pub fn animation_weight(
     Some(((weight / super::step::WEIGHT_SCALE).clamp(0.0, 1.0), time))
 }
 
-/// The time between a link's distance keys: 1/30 s (the double at 0x00B23438, the `FDIV` at 0x007DB5CC).
-const LINK_KEY_STEP: f64 = 1.0 / 30.0;
+/// The time between a link's distance keys (the double at 0x00B23438, loaded at 0x007DB5C6 for the `FDIV` at 0x007DB5CC):
+/// its bytes are 0x3FA11105E0000000, the float 0.033333 widened (0.03333299979567528), a little under 1/30 s, so the
+/// key index and the time past it drift from a thirtieth's as the action's time grows (at 60 s the key is still 1800,
+/// 0.0006 s past it).
+const LINK_KEY_STEP: f64 = 0.033_333_f32 as f64;
 
 /// The clip time of an animation action linked to movement (`ActionPlayAnimation::Update` 0x007DB400, 0x007DB5AD-0x007DB642):
 /// where `link` (`CutsceneActionAnimLinkToMovement`, 5407, +0x6C) is above 0 (the `FCOMP` at 0x007DB5AF; NaN is not), with `i`
@@ -1807,6 +1810,21 @@ mod tests {
         // Through the weight rule, the clock's time (speed times the capped time) gives way to it.
         let (_, through) = animation_weight(1.0, 3.0, 9.0, offset, (link, &KEYS), 100.0, 1.0 + past).unwrap();
         assert!((through - want).abs() < 1e-4, "{through}");
+    }
+
+    /// Where an animation action is linked to movement, its distance key shall be the action's time over the double at
+    /// 0x00B23438, the float 0.033333 widened, cut toward zero: at 0.033333 s the second key is reached, where a thirtieth
+    /// of a second would still give the first. [ActionPlayAnimation::Update 0x007DB400: 0x007DB5C6-0x007DB5CC]
+    #[test]
+    fn a_linked_clips_keys_are_the_float_0_033333_apart() {
+        /// Fixture: three keys far apart, so the key taken shows.
+        const KEYS: [f32; 3] = [0.0, 1.0, 5.0];
+        assert_eq!(LINK_KEY_STEP.to_bits(), 0x3FA1_1105_E000_0000);
+        assert_eq!(linked_clip_time(0.033_333, 1.0, &KEYS, 0.0), Some(1.0));
+        assert_eq!(
+            linked_clip_time(0.033_332, 1.0, &KEYS, 0.0).map(|t| t < 0.1),
+            Some(true)
+        );
     }
 
     /// `ActionPlayAnimation::Update` (0x007DB400): no link above 0 (0, negative, NaN: the `FCOMP` at 0x007DB5AF) leaves the
