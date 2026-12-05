@@ -69,6 +69,9 @@ use crate::gff4::{File, Struct};
 pub const NO_OBJECT: u32 = u32::MAX;
 /// The world database's group whose last id is the objects' (`last_object_id`).
 const OBJECT_GROUP: u32 = 0;
+/// The ids an entry of the objects' pool is taken in (`IdPool::Load` 0x004D5CD0: `v >= first && v < last`): the pool
+/// `CreateIdPools` (0x004D59A0) makes from 1 to 0x3FFFFFFF.
+const OBJECT_IDS: std::ops::Range<u32> = 1..0x3FFF_FFFF;
 
 /// Where a record was read from: a struct of a template at a place in the file's bytes, which
 /// [`crate::gff4::File::struct_at`] gives back, for a caller that reads the fields a load takes by their labels.
@@ -184,12 +187,16 @@ impl Save {
             .filter(|a| a.used())
     }
 
-    /// The last id of the objects' pool (group 0): where the game numbered the objects it made. The first pool's,
-    /// where that is group 0, as daolib-sys gives it; 0 otherwise.
+    /// The last id of the objects' pool (group 0): where the game numbered the objects it made, as
+    /// `WorldDatabase::ReadFromSave` (0x004D5D00) leaves it. Every entry is dispatched by its group, wherever it stands in
+    /// the list (an original's lists group 1 first, then 0, then 2), and `IdPool::Load` (0x004D5CD0) takes an entry's id
+    /// only where it lies in the pool's range, so the last such entry of group 0 wins; with none the new pool's, 0
+    /// (`IdPool::IdPool` 0x004D5920: `first - 1`).
     pub fn last_object_id(&self) -> u32 {
-        match self.id_pools.first() {
-            Some(&(OBJECT_GROUP, last)) => last,
-            _ => 0,
-        }
+        self.id_pools
+            .iter()
+            .rev()
+            .find(|&&(group, last)| group == OBJECT_GROUP && OBJECT_IDS.contains(&last))
+            .map_or(0, |&(_, last)| last)
     }
 }

@@ -787,7 +787,8 @@ fn add_ins_are_structs_or_an_older_list_of_strings() {
 }
 
 /// The player's map legend shall be read only with its zoom, and the time played shall be 0 where unset; the
-/// objects' last id shall be the first pool's where that is group 0.
+/// objects' last id shall be the group 0 pool's wherever it stands in the list, the last entry in the pool's range
+/// winning (`WorldDatabase::ReadFromSave` 0x004D5D00, `IdPool::Load` 0x004D5CD0), and 0 with none.
 #[test]
 fn the_players_legend_needs_its_zoom_and_the_object_pool_is_group_0() {
     let player = |fields| save(vec![(l::PLAYERCHAR, V::Child(n(b"PLYR", fields)))]);
@@ -806,19 +807,30 @@ fn the_players_legend_needs_its_zoom_and_the_object_pool_is_group_0() {
         (Some(2.0), Some(true), 60)
     );
     assert!(zoom.hero.is_none());
-    let pool = |group| {
+    let pool = |group, last| {
         n(
             b"WDBE",
-            vec![(l::WD_GROUP, V::U32(group)), (l::WD_LAST_ID, V::U32(500))],
+            vec![(l::WD_GROUP, V::U32(group)), (l::WD_LAST_ID, V::U32(last))],
         )
     };
-    let pools = save(vec![(l::WORLD_DATABASE, V::Structs(vec![pool(0), pool(1)]))]);
+    let pools = save(vec![(l::WORLD_DATABASE, V::Structs(vec![pool(0, 500), pool(1, 500)]))]);
     assert_eq!(
         (pools.id_pools.clone(), pools.last_object_id()),
         (vec![(0, 500), (1, 500)], 500)
     );
-    let other_first = save(vec![(l::WORLD_DATABASE, V::Structs(vec![pool(1), pool(0)]))]);
-    assert_eq!(other_first.last_object_id(), 0);
+    // An original's order: group 1 first, then 0, then 2.
+    let as_saved = save(vec![(
+        l::WORLD_DATABASE,
+        V::Structs(vec![pool(1, 0x3FFF_FFFF), pool(0, 500), pool(2, 0x7FFF_FFFF)]),
+    )]);
+    assert_eq!(as_saved.last_object_id(), 500);
+    // An id out of the pool's range is not taken; a later entry in range wins.
+    let out_of_range = save(vec![(l::WORLD_DATABASE, V::Structs(vec![pool(0, 0x4000_0000)]))]);
+    assert_eq!(out_of_range.last_object_id(), 0);
+    let twice = save(vec![(l::WORLD_DATABASE, V::Structs(vec![pool(0, 500), pool(0, 700)]))]);
+    assert_eq!(twice.last_object_id(), 700);
+    let none = save(vec![(l::WORLD_DATABASE, V::Structs(vec![pool(1, 0x3FFF_FFFF)]))]);
+    assert_eq!(none.last_object_id(), 0);
 }
 
 /// The campaign shall give its entry, its decay time (none where unset: the load takes 60000), its groups, the journal's
