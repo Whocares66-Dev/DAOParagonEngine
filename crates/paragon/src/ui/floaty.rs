@@ -271,9 +271,12 @@ impl Plugin for FloatyPlugin {
             // The markers read what the explore update set (`UpdateSelectedTargetMarker` 0x00712700 at 0x007130B5, before
             // `UpdateInteractionMarkers` 0x0070D340 at 0x007130EC).
             // The floaty layer's update is the interface's (`FloatyLayer::Update` 0x0063E5B0, in `UpdateGUI`).
+            // `UpdateGUI` 0x005D5460 runs no floaty pass in the loading mode: the requests wait, nothing is made, removed or
+            // batched.
             .add_systems(
                 Update,
                 update
+                    .run_if(crate::modes::mode_is(paragon_core::gui::GameMode::floaty_layer_updates))
                     .in_set(FloatyUpdate)
                     .in_set(crate::frame::InterfaceUpdateSet)
                     .after(crate::frame::ModeUpdateSet),
@@ -310,10 +313,6 @@ fn update(
     ),
     mut names: Local<Names>,
 ) {
-    // `UpdateGUI` 0x005D5460 runs no floaty pass in the loading mode: the requests wait, nothing is made, removed or batched.
-    if !world.0.game_mode_controller.mode().floaty_layer_updates() {
-        return;
-    }
     let (ready, stage, options, scene_up) = {
         let t = tree.0.lock().unwrap();
         let on = |key: &str| t.options.get(&["GameOptions", key]).as_deref() != Some("0");

@@ -67,6 +67,13 @@ impl Plugin for ModesPlugin {
     }
 }
 
+/// A run condition: the published mode answers `rule`, one of core's answers of a mode (`GameMode`); false with no
+/// published mode.
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+pub fn mode_is(rule: fn(GameMode) -> bool) -> impl FnMut(Option<Res<State<Mode>>>) -> bool + Clone {
+    move |mode: Option<Res<State<Mode>>>| mode.is_some_and(|mode| rule(mode.get().0))
+}
+
 /// The controller's switch published (`SwitchMode` 0x00641D30, the frame's head at 0x00641F9A): [`Mode`] set to the mode
 /// entered, and the transition run now, so the mode's leave and enter hooks run at the switch's point, before the frame's
 /// client pass, and the commands they queue are applied by the end of it. A switch to the mode it left runs its leave and

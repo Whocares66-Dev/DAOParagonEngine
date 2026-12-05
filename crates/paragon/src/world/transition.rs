@@ -28,7 +28,10 @@ impl Plugin for TransitionPlugin {
             .init_resource::<crate::save::savegame::SaveTree>()
             .init_resource::<crate::world::area::Fixtures>()
             .init_resource::<crate::world::area::KeptAreas>()
-            .add_systems(Last, update_loading_mode)
+            .add_systems(
+                Last,
+                update_loading_mode.run_if(in_state(crate::modes::Mode(paragon_core::gui::GameMode::Loading))),
+            )
             .add_systems(
                 Update,
                 (
@@ -50,7 +53,8 @@ impl Plugin for TransitionPlugin {
 /// The loading mode's update (`GameModeLoading::Update` 0x006C9680): the routine core names for the load's kind
 /// (`World::loading_routine`) carried out where it needs the install and the scene: an area transition's ([`change_area`]),
 /// a saved game's load (`savegame::loading::load_routine`), the end of the area's load steps (core's
-/// `World::update_loading_mode`). A save's worker is saving.rs's.
+/// `World::update_loading_mode`). A save's worker is saving.rs's. Run in the loading mode alone (its run condition); the
+/// routine is none once the load is finished.
 pub(crate) fn update_loading_mode(world: &mut World) {
     use paragon_core::game_modes::game_mode_loading::LoadRoutine;
     let routine = world.resource::<ScriptWorld>().0.loading_routine();
