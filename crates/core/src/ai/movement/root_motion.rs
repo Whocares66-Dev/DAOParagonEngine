@@ -1064,6 +1064,22 @@ mod tests {
         assert!(near(pose.orientation.expect("a turn"), -Vec3::X), "{pose:?}");
     }
 
+    /// A play of a clip with no gob track holds no clip in the root motion (`RootMotion::Start` 0x00A65BD0 keeps the clip only
+    /// where `AnimClip::HasGobAnim` 0x00A38F20 says it has one), and a placement's yaw then given to it
+    /// (`ApplyAnimationPlacement` 0x007A3370) turns nothing: `RootMotion::Update` (0x00A65ED0) eases toward the targets only
+    /// while a clip is held or the no-clip byte is set. So a deathblow whose cast clip has no gob track (the dual-wield cast
+    /// row 305, `mh_c.dw_dblow_atk_v2`, whose `.gad` has AnimationHasGobAnim 0) leaves its attacker facing as it stood, while
+    /// one with a gob track (row 329, `mh_c.sw_decap_atk`) turns it toward its victim (#567).
+    #[test]
+    fn root_motion_start_0x00a65bd0_without_a_gob_clip_turns_nothing_for_a_placement() {
+        let mut motion: RootMotion<Straight> = RootMotion::default();
+        motion.play(None, Vec3::ZERO, Vec3::Y, 1.0);
+        motion.place_toward(None, Some(90.0), 2 * FRAME_MS);
+        assert!(!motion.runs());
+        let pose = motion.update(FRAME_MS).expect("a step");
+        assert_eq!((pose.place, pose.orientation, pose.ended), (None, None, false));
+    }
+
     /// `RootMotion::Update` (0x00A65ED0, `Reset` 0x00A65CF0 called at 0x00A66178 after the two outputs are written): the update
     /// whose time ran past the clip's length still answers its pose; the next one does not run and answers nothing.
     #[test]
