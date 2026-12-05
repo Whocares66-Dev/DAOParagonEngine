@@ -1915,7 +1915,7 @@ fn get_conversation_entry_parameter_0x0065dbd0_pops_nothing_whatever_the_caller(
     }
 }
 
-/// Dialogue mode deactivates the creatures that were hostile when they were grouped, and activates what it listed on leaving
+/// A conversation begun in dialogue mode deactivates the creatures that were hostile when they were grouped, and the mode activates what was listed on leaving
 /// (`DeactivateHostiles` 0x0068F6B0, `ReactivateHostiles` 0x0068F7A0), whether or not one died meanwhile: the test is the
 /// cached IsHostile `OnGroupChanged` (0x006B8250) wrote, so a hostility set in the matrix after the grouping changes
 /// nothing, unless the controlled creature's area holds the creature: the change's refresh (`QueuePerceivedOfGroup`
@@ -1948,6 +1948,8 @@ fn dialogue_mode_deactivates_those_grouped_hostile_and_reactivates_exactly_them(
     world.set_dead_for_test(dead, true);
     crate::game::party::membership::set_follower_state(&mut world, ally, 1);
     world.switch_mode_at_once(GameMode::Dialog, true);
+    // The conversation begins at its first shown line (`BeginConversation` 0x006913E0).
+    world.deactivate_hostiles();
     assert!(!world.get(hostile).unwrap().active);
     assert!(!world.get(dying).unwrap().active);
     assert!(world.get(dead).unwrap().active, "a dead one is left alone");

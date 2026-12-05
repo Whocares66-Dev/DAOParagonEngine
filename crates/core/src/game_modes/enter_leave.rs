@@ -102,23 +102,24 @@ impl World {
         }
     }
 
-    /// `GameModeDialog::Enter` (0x0068FE40): the finished byte clear and the hostiles made inactive (`BeginConversation`
-    /// 0x006913E0, reached from the start line, `DeactivateHostiles` 0x0068F6B0); the host's start line
-    /// ([`FrameHost::enter_dialogue`], `PlayStartLine` at 0x0068FE81), which finishes the mode where it does not play;
+    /// `GameModeDialog::Enter` (0x0068FE40): the finished byte clear; the host's start line
+    /// ([`FrameHost::enter_dialogue`], `PlayStartLine` at 0x0068FE81), which finishes the mode where it does not play
+    /// and, at the first line it shows, begins the conversation (`BeginConversation` 0x006913E0, which is what makes the
+    /// hostiles inactive: [`crate::conversation::dialogue_mode`]);
     /// the party's area slots let go (`RemoveMembersAreaEntries` 0x006300B0 at 0x0068FECB) and the area's type 2
     /// effects' visuals stopped (`ClearType2EffectVisualsInArea` 0x007F2FF0 at 0x0068FED0); then the pause found kept
     /// and the game unpaused (`SetPaused(0, 0)` at the enter's end), so a conversation runs unpaused.
     fn dialogue_mode_enter(&mut self, host: &mut dyn FrameHost) {
         self.modes.dialog.finished = false;
-        self.deactivate_hostiles();
         host.enter_dialogue(self);
         self.release_area_entries_and_type2_visuals(host);
         self.modes.dialog.was_paused = self.paused();
         self.set_paused(false);
     }
 
-    /// `GameModeDialog::Leave` (0x006910D0): the leaving byte set (0x006910FE), the hostiles the enter made inactive let
-    /// go (`ReactivateHostiles` 0x0068F7A0), the conversation deleted by the host ([`FrameHost::delete_conversation`]:
+    /// `GameModeDialog::Leave` (0x006910D0): the leaving byte set (0x006910FE), the hostiles a conversation that began
+    /// made inactive let go (`ReactivateHostiles` 0x0068F7A0, under the `began` byte's test: one that never began listed
+    /// none), the conversation deleted by the host ([`FrameHost::delete_conversation`]:
     /// `~Conversation` 0x007F0F50, its end action and its participants given back), the walkers kept out of its circle
     /// let go, the leaving byte cleared (0x006913BA), and the pause the enter found put back (`SetPaused(1, 0)`).
     fn dialogue_mode_leave(&mut self, host: &mut dyn FrameHost) {

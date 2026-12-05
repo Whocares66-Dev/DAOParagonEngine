@@ -449,8 +449,8 @@ impl World {
         crate::game::combat::aoe::position_set(self, o, at);
     }
 
-    /// Dialogue mode entered (BeginConversation 0x006913E0 -> `GameModeDialog::DeactivateHostiles` 0x0068F6B0; both branches,
-    /// forced or not, and only with an active conversation, which dialogue mode always has here). It walks `ClientAIMaster`'s
+    /// A conversation begun at its first shown line (BeginConversation 0x006913E0 -> `GameModeDialog::DeactivateHostiles`
+    /// 0x0068F6B0, its only caller; both branches, forced or not), not the dialogue mode's enter. It walks `ClientAIMaster`'s
     /// id list (app+0xC4: the objects set visible and not yet faded out, in the order each was put on it,
     /// [`World::visible_order`]) and takes the creatures that are not dead (IsDead 0x006A3660, slot 0x1D0), whose cached
     /// IsHostile (+0x4E8, [`crate::game::combat::perception::cache_hostility`]: the party's group's hostility to the creature's
@@ -1202,8 +1202,9 @@ mod orientation_tests {
     }
 }
 
-/// `GameModeDialog::ReactivateHostiles` (0x0068F7A0), from dialogue mode's leave (0x006910D0): the objects its enter
-/// deactivated (`DeactivateHostiles` 0x0068F6B0) activated again, through the mode switch as the game runs it.
+/// `GameModeDialog::ReactivateHostiles` (0x0068F7A0), from dialogue mode's leave (0x006910D0): the objects the
+/// conversation's begin deactivated (`DeactivateHostiles` 0x0068F6B0, at its first shown line) activated again, through
+/// the mode switch as the game runs it.
 #[cfg(test)]
 mod reactivate_hostiles_tests {
     use crate::gui::GameMode;
@@ -1234,6 +1235,21 @@ mod reactivate_hostiles_tests {
         w.get(o).unwrap().active
     }
 
+    /// While the dialogue mode is entered and its conversation has shown no line, the hostiles shall stay active, and
+    /// the mode's leave shall activate none: only a conversation that begins (its first shown line) makes them
+    /// inactive. [GameModeDialog::Enter 0x0068FE40 has no call of DeactivateHostiles 0x0068F6B0, whose one caller is
+    /// BeginConversation 0x006913E0; Leave 0x006910D0 reactivates under the began byte]
+    #[test]
+    fn a_dialogue_mode_whose_conversation_shows_no_line_deactivates_no_hostile() {
+        let (mut w, area) = scene();
+        let hostile = grouped(&mut w, area, 1);
+        w.switch_mode_at_once(GameMode::Dialog, true);
+        assert!(active(&w, hostile));
+        w.set_active(hostile, false);
+        w.switch_mode_at_once(GameMode::Explore, true);
+        assert!(!active(&w, hostile), "made inactive by another cause: the leave lists and activates none");
+    }
+
     /// Slot +0x140 with 1 (0x0068F800) for each listed object that exists, with no test of its death: one that died during
     /// the conversation is activated as one alive.
     #[test]
@@ -1242,6 +1258,7 @@ mod reactivate_hostiles_tests {
         let alive = grouped(&mut w, area, 1);
         let dying = grouped(&mut w, area, 1);
         w.switch_mode_at_once(GameMode::Dialog, true);
+        w.deactivate_hostiles();
         assert!(!active(&w, alive) && !active(&w, dying));
         w.set_dead_for_test(dying, true);
         w.switch_mode_at_once(GameMode::Explore, true);
@@ -1257,6 +1274,7 @@ mod reactivate_hostiles_tests {
         let gone = grouped(&mut w, area, 1);
         let kept = grouped(&mut w, area, 1);
         w.switch_mode_at_once(GameMode::Dialog, true);
+        w.deactivate_hostiles();
         assert!(!active(&w, gone) && !active(&w, kept));
         crate::world::destroy::queue(&mut w, gone, 0);
         w.destroy_due();
@@ -1273,6 +1291,7 @@ mod reactivate_hostiles_tests {
         let (mut w, area) = scene();
         let c = grouped(&mut w, area, 1);
         w.switch_mode_at_once(GameMode::Dialog, true);
+        w.deactivate_hostiles();
         w.switch_mode_at_once(GameMode::Explore, true);
         assert!(active(&w, c));
         w.set_active(c, false);
@@ -1292,6 +1311,7 @@ mod reactivate_hostiles_tests {
             grouped(&mut w, area, 1),
         ];
         w.switch_mode_at_once(GameMode::Dialog, true);
+        w.deactivate_hostiles();
         assert!(listed.iter().all(|&c| !active(&w, c)));
         w.effects_requests.clear();
         w.switch_mode_at_once(GameMode::Explore, true);
@@ -1312,6 +1332,7 @@ mod reactivate_hostiles_tests {
         let hostile = grouped(&mut w, area, 1);
         let friend = grouped(&mut w, area, 2);
         w.switch_mode_at_once(GameMode::Dialog, true);
+        w.deactivate_hostiles();
         assert!(active(&w, friend), "a friend is not deactivated, so not listed");
         w.set_active(friend, false);
         w.switch_mode_at_once(GameMode::Explore, true);
@@ -1364,6 +1385,7 @@ mod deactivate_hostiles_tests {
                 .is_hostile
         );
         w.switch_mode_at_once(GameMode::Dialog, true);
+        w.deactivate_hostiles();
         assert!(!active(&w, c));
         assert_eq!(w.dialog_deactivated, [c]);
     }

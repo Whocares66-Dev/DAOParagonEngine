@@ -129,12 +129,16 @@ impl Screen {
     }
 }
 
-/// `Conversation::BeginOnce` (0x007EED30) the first time, `GameModeDialog::BeginConversation` (0x006913E0): the journal's
-/// record opened (0x0069156F), the lockout 0, and, with a camera partner and the owner creature both there, the owner's
-/// commands cleared and the owner stopped and turned to face the partner; the controlled creature's movement controller to
-/// state 0. The movements are the host's ([`DialogueMode::take_entry_acts`]).
+/// `Conversation::BeginOnce` (0x007EED30) the first time, `GameModeDialog::BeginConversation` (0x006913E0), reached only
+/// from a line that is shown: the journal's record opened (0x0069156F); the controlled creature's movement controller to
+/// state 0; the hostiles made inactive (`DeactivateHostiles` 0x0068F6B0, its one caller here, after the screen is shown
+/// and before the owner is touched), so the scripts of the lines passed over before this one have run by then and a
+/// conversation that shows no line deactivates none; the lockout 0; and, with a camera partner and the owner creature
+/// both there, the owner's commands cleared and the owner stopped and turned to face the partner. The movements are the
+/// host's ([`DialogueMode::take_entry_acts`]).
 pub(super) fn begin_conversation(screen: &mut Screen, talk: &mut Talk<'_>, conversation: &Conversation) {
     talk.world.journal.begin_conversation();
+    talk.world.deactivate_hostiles();
     screen.lockout = Lockout::default();
     let world = &mut *talk.world;
     let owner = conversation.owner();
@@ -674,8 +678,10 @@ impl DialogueMode {
         } else {
             let sound_playing = self.screen.voice_until.is_some_and(|t| now < t);
             let finished = staging::voice_finished(sound_playing, voice.face_playing);
-            let lone = self.screen.timer.offered()
-                && staging::lone_reply(self.screen.replies.len(), self.first_reply_empty(talk.files));
+            // The exe tests the offered list alone (0x0068DDD0, GameModeDialog.cpp's `offeredReplies.Count() == 1`), with no
+            // test of the line's timer: a line that is played shows an empty list (`PlayLine`'s `ShowResponses` of none,
+            // 0x007F1EF0), so the list holds a continue only once the offer has put it there.
+            let lone = staging::lone_reply(self.screen.replies.len(), self.first_reply_empty(talk.files));
             match staging::voice_end(lone, self.screen.has_voice, finished) {
                 VoiceEnd::TakeContinue => {
                     self.screen.queued.get_or_insert(0);
