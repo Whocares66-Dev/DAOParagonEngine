@@ -326,6 +326,30 @@ mod tests {
         }
     }
 
+    /// A creature's part held across a core call, with a value its own.
+    #[derive(Component, Default, Debug, PartialEq)]
+    struct Body(u32);
+
+    /// Fixture: the value the creature's body has.
+    const HELD: u32 = 3;
+
+    /// When a creature's step destroys the creature's drawing while the step holds one of its parts, the call shall end
+    /// with its answer, and the part shall be dropped with the drawing: nothing put back on an entity that is gone, nothing
+    /// spawned in its place.
+    #[test]
+    fn a_creature_destroyed_by_its_own_step_drops_its_scoped_body() {
+        let mut world = World::new();
+        let creature = world.spawn(Body(HELD)).id();
+        let answer = body_scope(&mut world, creature, |world, body: &mut Body| {
+            assert_eq!(*body, Body(HELD), "the part held is the creature's");
+            world.despawn(creature);
+            body.0
+        });
+        assert_eq!(answer, Some(HELD));
+        assert!(world.get_entity(creature).is_err());
+        assert_eq!(world.query::<&Body>().iter(&world).count(), 0, "the part dropped");
+    }
+
     /// Fixture: the time the call sets.
     const SET_AT: f64 = 5.0;
 

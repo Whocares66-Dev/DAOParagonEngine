@@ -951,3 +951,91 @@ pub(crate) fn live_of(
         paragon_core::game::effects::animation::executing_effect_subactions(&script?.0, object) // 0x00743C70, the save's write of the sub-action
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scripting::world_pass::PassCreature;
+    use paragon_core::world::state::object::ObjectType;
+
+    /// How many of the creatures' bodies read as added, at each run of the check after the step.
+    #[derive(Resource, Default)]
+    struct AddedSeen(Vec<usize>);
+
+    /// Fixture: a wield the creature's figure was built with, which no default body has.
+    const WIELD: i32 = 3;
+    /// Fixture: the node of a run cycle its walker holds, which no default walker has.
+    const RUN: usize = 7;
+
+    /// When a creature's command step runs at its turn, its body (its performer, player, clip set, walker and drawing) shall
+    /// be left on its drawing as the step left it, and no part of it shall read as added to a system after the step.
+    #[test]
+    fn a_command_step_leaves_the_creatures_body_in_place_and_not_added() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let mut made = paragon_core::world::World::default();
+        let area = made.add(ObjectType::Area, "a", "a", made.module(), CoreVec3::ZERO);
+        let id = made.add(ObjectType::Creature, "c", "", area, CoreVec3::ZERO);
+        let mut app = App::new();
+        crate::scripting::rules::rules_into(app.world_mut(), made);
+        app.insert_resource(crate::world::level::Install(install))
+            .init_resource::<Time>()
+            .init_resource::<ScriptCache>()
+            .init_resource::<ScriptTrace>()
+            .init_resource::<crate::scripting::objects::ObjectEntities>()
+            .init_resource::<Assets<AnimationGraph>>()
+            .init_resource::<Assets<AnimationClip>>()
+            .init_resource::<crate::audio::creature_sound::ClipNames>()
+            .init_resource::<crate::creature::anim::ClipCache>()
+            .init_resource::<AddedSeen>()
+            .add_message::<crate::audio::creature_sound::ProjectileSound>();
+        let mut performer = Performer::new(AnimationNodeIndex::new(0), Default::default());
+        performer.wield = WIELD;
+        let walker = crate::world::level::Walker {
+            run: Some(AnimationNodeIndex::new(RUN)),
+            ..Default::default()
+        };
+        let creature = app
+            .world_mut()
+            .spawn((
+                ScriptObject(id),
+                performer,
+                AnimationPlayer::default(),
+                ClipSet::default(),
+                Transform::default(),
+                walker,
+            ))
+            .id();
+        app.insert_resource(PassCreature {
+            id,
+            entity: Some(creature),
+            ..Default::default()
+        });
+        let check = |added: Query<
+            (),
+            Or<(
+                Added<Performer>,
+                Added<AnimationPlayer>,
+                Added<ClipSet>,
+                Added<Transform>,
+                Added<crate::world::level::Walker>,
+            )>,
+        >,
+                     mut seen: ResMut<AddedSeen>| seen.0.push(added.iter().count());
+        app.add_systems(Update, (carry_out, check).chain());
+        app.update();
+        app.update();
+        assert_eq!(
+            app.world().resource::<AddedSeen>().0,
+            [1, 0],
+            "added at the spawn, not by the step"
+        );
+        let body = app.world().entity(creature);
+        assert_eq!(body.get::<Performer>().map(|p| p.wield), Some(WIELD));
+        assert_eq!(
+            body.get::<crate::world::level::Walker>().and_then(|w| w.run),
+            Some(AnimationNodeIndex::new(RUN))
+        );
+    }
+}

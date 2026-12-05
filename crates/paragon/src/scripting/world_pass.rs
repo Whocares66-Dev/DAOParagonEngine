@@ -326,3 +326,40 @@ pub(crate) fn world_frame(world: &mut World, head: &mut SystemState<Head>, core:
     }
     core.apply(world);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A mark a host part's system leaves on the creature whose turn it is.
+    #[derive(Component)]
+    struct Marked;
+
+    /// Fixture: the id of the creature whose turn it is.
+    const ID: u32 = 7;
+
+    /// When a creature's host part queues a change to the app's world (a command step's root motion, its controller let
+    /// go), the change shall be made before the part hands back to core's walk of the frame, so that core's next step and
+    /// every later part of the frame see it.
+    #[test]
+    fn a_host_parts_commands_are_applied_before_the_next_core_step() {
+        let mut app = App::new();
+        app.init_resource::<super::super::objects::ObjectEntities>();
+        app.add_schedule(schedule(CreatureStep));
+        app.add_systems(CreatureStep, |mut commands: Commands, pass: Res<PassCreature>| {
+            if let Some(entity) = pass.entity {
+                commands.entity(entity).insert(Marked);
+            }
+        });
+        let creature = app.world_mut().spawn(ScriptObject(ID)).id();
+        let turn = paragon_core::frame::Turn {
+            id: ID,
+            ..Default::default()
+        };
+        host_part(app.world_mut(), HostPart::Step(turn));
+        assert!(
+            app.world().get::<Marked>(creature).is_some(),
+            "the part's change made before it returned"
+        );
+    }
+}
