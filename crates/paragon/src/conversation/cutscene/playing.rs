@@ -334,7 +334,8 @@ impl Playing {
         {
             x.stop = paragon_core::conversation::cutscene::actions::action_speak_line(x.kind_type, x.stop);
         }
-        // A skip marker's constructor puts its start among the player's (0x007DCC60).
+        // A skip marker's constructor puts its start among the player's where it is before the run time (0x007DCC60): the
+        // player keeps or drops each (`cutscene_player::keeps_skip_marker`).
         let markers: Vec<f32> = cut
             .actors
             .iter()

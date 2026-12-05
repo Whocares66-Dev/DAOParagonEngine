@@ -155,9 +155,19 @@ pub struct CutscenePlayer {
     binds: Vec<BindRecord>,
 }
 
+/// Whether a skip marker's constructor puts its start among the player's (`ActionSkipMarker::ActionSkipMarker` 0x007DCC60):
+/// in a cut whose run time is 0 (`FLDZ; FCOMP [player+8]`, taken on equal alone, 0x007DCC9A..0x007DCCB8) every marker is
+/// kept, and otherwise only one whose start is before the run time (`FLD` the run time, `FLD` the start, `FCOMPP; TEST AH, 5;
+/// JP` at 0x007DCCBA..0x007DCCC7: kept on "below" alone, so a marker at the run time, past it, or with either not a number
+/// is not). `Load` (0x007E1910) reads the run time (field 5000) before it makes the actors, so the constructors see it.
+pub fn keeps_skip_marker(run_time: f32, start: f32) -> bool {
+    run_time == 0.0 || start < run_time
+}
+
 impl CutscenePlayer {
     /// A player of a loaded cut (`CutscenePlayer::CutscenePlayer` 0x007E26E0 then `Load` 0x007E1910), its actors not yet
-    /// bound. `skip_markers` are its `SkipMarker` actions' starts, in any order.
+    /// bound. `skip_markers` are its `SkipMarker` actions' starts, in any order: each is kept or not as its constructor
+    /// decides ([`keeps_skip_marker`]).
     pub fn new(
         name: String,
         header: CutHeader,
@@ -170,6 +180,7 @@ impl CutscenePlayer {
         } else {
             header.fps
         };
+        skip_markers.retain(|&start| keeps_skip_marker(header.run_time, start));
         skip_markers.sort_by(f32::total_cmp);
         CutscenePlayer {
             name,

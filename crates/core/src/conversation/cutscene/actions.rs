@@ -433,6 +433,14 @@ pub struct LookPlace {
     pub actor_height: Option<f32>,
 }
 
+/// The places a stage camera's LookingAtSecondary names (`Stage::GetCameraPose` 0x007D1EA0, the `Split` at 0x007D2117): the
+/// text cut at each space, the one delimiter (the literal at 0x00AF0CA4 is a space and its terminator), an empty part
+/// between two spaces or at either end left out (`ECString::Split` 0x004C4C20 keeps a part only where it has a
+/// character). A backslash or a colon is part of a tag.
+pub fn look_at_seconds(names: &str) -> impl Iterator<Item = &str> {
+    names.split(' ').filter(|tag| !tag.is_empty())
+}
+
 /// `ActionJumpToCamera::ApplyLookAtHeight` (0x007DE060): the camera's z added for a LookingAtType of 1 or 3. Each place an actor
 /// jumped to counts: its ground delta, and for type 1 the actor's height less 1.75; the sum is divided by the count (a sum of none
 /// is 0). `places` are the primary then each secondary, in order.
@@ -1240,6 +1248,19 @@ mod cutscene_tests {
                 ActionKind::AnimateFace
             ]
         );
+    }
+
+    /// When a stage camera names secondary places, each shall be the text between spaces, an empty part left out, and a
+    /// backslash or a colon shall not cut a tag. [Stage::GetCameraPose 0x007D1EA0: the Split at 0x007D2117 with the literal
+    /// at 0x00AF0CA4; ECString::Split 0x004C4C20]
+    #[test]
+    fn a_stage_cameras_secondary_places_are_its_text_cut_at_spaces_alone() {
+        use crate::conversation::cutscene::actions::look_at_seconds;
+        let tags = |names: &'static str| look_at_seconds(names).collect::<Vec<_>>();
+        assert_eq!(tags("a b"), ["a", "b"]);
+        assert_eq!(tags(" a  b "), ["a", "b"], "empty parts are left out");
+        assert_eq!(tags("a\\b c:d"), ["a\\b", "c:d"], "a backslash or a colon does not cut");
+        assert!(tags("").is_empty());
     }
 
     /// ApplyLookAtHeight 0x007DE060 (0x007DE0A0..0x007DE1B7, the loop back): over the places an actor jumped to, each ground delta, and for type 1 the

@@ -478,6 +478,20 @@ fn a_skip_jumps_to_the_next_marker_and_with_none_left_ends_the_cut() {
     assert_eq!(p.time(), 4.0);
 }
 
+/// When a cut whose run time is above 0 is loaded, the player shall keep a skip marker only where its start is before the
+/// run time, so a skip with nothing but a marker at or past the run time ahead ends the cut at once; a cut whose run time
+/// is 0 keeps every marker. [ActionSkipMarker::ActionSkipMarker 0x007DCC60: 0x007DCC9A-0x007DCCC7; CutscenePlayer::Load
+/// 0x007E1910 reads the run time before the actors are made]
+#[test]
+fn a_skip_marker_at_or_past_the_run_time_is_not_the_players() {
+    let mut late = cut(Holder::Script, 10.0, vec![10.0, 12.0]);
+    assert_eq!(CutsceneMode::skip(&mut late), CutsceneSkip::ToEnd, "neither marker is before the run time");
+    let mut before = cut(Holder::Script, 10.0, vec![12.0, 9.5]);
+    assert_eq!(CutsceneMode::skip(&mut before), CutsceneSkip::ToMarker, "the one before the run time is kept");
+    let mut unset = cut(Holder::Script, 0.0, vec![12.0]);
+    assert_eq!(CutsceneMode::skip(&mut unset), CutsceneSkip::ToMarker, "a run time of 0 keeps every marker");
+}
+
 /// Property 11, lines (0x00691FF0, 0x006920B0, 0x007CD290; exact): in mode 5 a line's subtitle is its text, or nothing for a voiced
 /// line with the subtitles option below 1; its voice's end clears only its own; a line's cut that plays until its voice
 /// completes is finished only once no line still speaks.

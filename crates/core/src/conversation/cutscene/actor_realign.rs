@@ -547,4 +547,19 @@ mod cutscene_tests {
         assert!(at(2) < at(1), "a camera after the actor it aims at");
         assert_eq!(step.len(), 5);
     }
+
+    /// While a cut's actors wait for nothing, the player shall step them in the order they were made, the file's, whatever
+    /// place the henchmen's and the crusts' moves gave them for binding. [CutscenePlayer::SortActors 0x007E2D70: the map's key
+    /// is the actor's address, 0x007E2DFD; the addresses taken to ascend as the actors are made]
+    #[test]
+    fn actors_that_wait_for_nothing_step_in_the_order_they_were_made() {
+        let tags: Vec<String> = ["HENCHMAN 1", "a", "crust", "b"]
+            .iter()
+            .map(|t| t.to_string())
+            .collect();
+        let bind = bind_order(&tags, &[false, false, true, false]);
+        assert_eq!(bind, [1, 3, 0, 2], "bound with the henchman and the crust actor last");
+        let none = vec![Vec::new(); 4];
+        assert_eq!(step_order(&bind, &none, &[false; 4]), [0, 1, 2, 3]);
+    }
 }

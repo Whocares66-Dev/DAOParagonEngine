@@ -12113,7 +12113,6 @@ gog,decision,note
 0x007dc9d0,replaced,"PhysX 5: PxActor::setActorFlag(eDISABLE_SIMULATION) / cloth enable; creature/cutscene toggle, conversation/cutscene.rs"
 0x007dca60,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
 0x007dcaf0,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
-0x007dcc60,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
 0x007dcd30,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
 0x007dce10,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
 0x007dce30,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it

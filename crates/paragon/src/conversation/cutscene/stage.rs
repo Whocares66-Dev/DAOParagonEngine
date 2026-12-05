@@ -98,7 +98,7 @@ impl StageView<'_> {
     /// `PlaceStageCamera`'s follow-up for the camera's LookingAtType (0x007DEC12; `ApplyLookAtPitch`'s call at 0x007DEC25): type 2 pitches toward the place it looks at
     /// (`ApplyLookAtPitch` 0x007DE220, [`paragon_core::conversation::cutscene::actions::apply_look_at_pitch`], with LookingFrom as A and LookingAt as B, 0x007DEAF0's two
     /// strings), type 1 and 3 lift its height (`ApplyLookAtHeight` 0x007DE060, [`paragon_core::conversation::cutscene::actions::apply_look_at_height`], an actor's height less 1.75 at 0x007DE0BE: the primary place, then
-    /// each secondary split at spaces, backslashes and colons (0x00AF0CA4's first characters, the rest unread)), anything
+    /// each secondary, the text cut at spaces ([`paragon_core::conversation::cutscene::actions::look_at_seconds`])), anything
     /// else nothing. `time` is the action's start (+0x4), at which the actors are looked for. The pose is what the stage put:
     /// its position and orientation.
     pub(super) fn place_stage_camera(
@@ -135,12 +135,7 @@ impl StageView<'_> {
             1 | 3 => {
                 let places: Vec<paragon_core::conversation::cutscene::actions::LookPlace> =
                     std::iter::once(camera.looking_at.as_str())
-                        .chain(
-                            camera
-                                .looking_at_second
-                                .split([' ', '\\', ':'])
-                                .filter(|t| !t.is_empty()),
-                        )
+                        .chain(paragon_core::conversation::cutscene::actions::look_at_seconds(&camera.looking_at_second))
                         .map(|tag| paragon_core::conversation::cutscene::actions::LookPlace {
                             ground_delta: self.get_ground_delta(tag),
                             actor_height: height_of(tag),

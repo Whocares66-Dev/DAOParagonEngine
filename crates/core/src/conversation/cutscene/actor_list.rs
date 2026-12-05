@@ -5,8 +5,9 @@
 //! In order, as the player is made and bound: an actor of id -1 is dropped and an action of no known type made nothing
 //! ([`actor_kept`], [`keep_created_actions`]); the henchmen and the crust actors go to the end of the list
 //! ([`bind_order`]); the actors are bound in that order, the henchman's actor taking the cut's henchman actions
-//! ([`apply_henchman_actions`]); then the list is sorted so each actor follows those it depends on ([`step_order`]), the
-//! order every step goes through. Each step visits every action's start and stop in its window ([`step_times`]).
+//! ([`apply_henchman_actions`]); then the list is rewritten so each actor follows those it depends on, the others in the
+//! order they were made ([`step_order`]): the order every step goes through. Each step visits every action's start and stop
+//! in its window ([`step_times`]).
 
 use crate::conversation::cutscene::actions::ActionKind;
 use crate::conversation::cutscene::actor_realign::SEEK_NEAR;
@@ -121,9 +122,11 @@ pub fn move_crust_actors_to_end(has_crust: &[bool]) -> Vec<usize> {
 /// `CutscenePlayer::SortActors` (0x007E2D70): the actors in an order where each follows the actors it depends on
 /// (`Actor::CollectDependencies` 0x007D7180: a LinkToActor's target; `deps[a]` are the indices actor `a` waits for), each
 /// round taking the first actor with none left and removing it from the rest's lists; then the first actor with the flag at
-/// +0x24 is moved to the front. The exe walks a map keyed by the actors' addresses, so the order of independent actors is
-/// INFERRED as the list's (0x007E2DFD: the map's key is the actor's address, a runtime value); a cycle takes the first remaining
-/// entry in that order (0x007E2ECB).
+/// +0x24 is moved to the front. The exe keeps the lists in a map keyed by each actor's address (the pointer read from the
+/// list at 0x007E2DF2 is stored as the key at 0x007E2DFD and handed to the map's `operator[]`, 0x007E2E01) and walks it from
+/// its beginning each round, so "first" is the lowest address, whatever the list's order was: the list is rewritten whole
+/// (`actors[output++]`). Here an index stands for the address: the caller gives the actors in ascending address order
+/// ([`step_order`]). A cycle takes the first remaining entry in that order (0x007E2ECB).
 pub fn sort_actors(deps: &[Vec<usize>], first_flag: &[bool]) -> Vec<usize> {
     let mut left: Vec<usize> = (0..deps.len()).collect();
     let mut waiting: Vec<Vec<usize>> = deps.to_vec();
@@ -171,19 +174,27 @@ pub fn bind_order(tags: &[String], has_crust: &[bool]) -> Vec<usize> {
     move_crust_actors_to_end(&crust).into_iter().map(|i| moved[i]).collect()
 }
 
-/// The order a cut's actors are stepped in: [`sort_actors`] over the bind order, once the binds are done and nothing is pending
-/// (state 1, 0x007E3F45), before any step. Every step advances the actors in this order (`CutscenePlayer::Step` 0x007DD4C0
-/// walks +0x1CC), so where two set the same thing at one time (the active camera, the subtitle, the fog) the later one's
-/// stands, and a linked actor reads its target's place after the target has moved. `deps[a]` and `master[a]` are actor
-/// `a`'s ([`actor_dependencies`]; `Master`, field 5223 read into +0x24 at 0x007DFFE1).
+/// The order a cut's actors are stepped in: [`sort_actors`] over the actors bound, once the binds are done and nothing is
+/// pending (state 1, 0x007E3F45), before any step. Every step advances the actors in this order (`CutscenePlayer::Step`
+/// 0x007DD4C0 walks +0x1CC), so where two set the same thing at one time (the active camera, the subtitle, the fog) the
+/// later one's stands, and a linked actor reads its target's place after the target has moved. `deps[a]` and `master[a]`
+/// are actor `a`'s ([`actor_dependencies`]; `Master`, field 5223 read into +0x24 at 0x007DFFE1).
+///
+/// The sort takes actors that wait for nothing by ascending address, not by their place in the list, so the moves that
+/// made the bind order ([`bind_order`]) decide nothing here: a henchman's or a crust's actor steps where its address
+/// puts it. The addresses are taken to ascend in the order the actors were made, which is the file's (`Load` 0x007E1910
+/// makes each with `new` in `AddActor` 0x007E0D20, one after another): that is assumed, the exe's allocator not being
+/// read, and an actor's index (its place among the file's kept actors) stands for its address.
 pub fn step_order(bind: &[usize], deps: &[Vec<usize>], master: &[bool]) -> Vec<usize> {
-    let position = |a: usize| bind.iter().position(|&b| b == a);
-    let waits: Vec<Vec<usize>> = bind
+    let mut made: Vec<usize> = bind.to_vec();
+    made.sort_unstable();
+    let position = |a: usize| made.iter().position(|&b| b == a);
+    let waits: Vec<Vec<usize>> = made
         .iter()
         .map(|&a| deps[a].iter().filter_map(|&d| position(d)).collect())
         .collect();
-    let first: Vec<bool> = bind.iter().map(|&a| master[a]).collect();
-    sort_actors(&waits, &first).into_iter().map(|i| bind[i]).collect()
+    let first: Vec<bool> = made.iter().map(|&a| master[a]).collect();
+    sort_actors(&waits, &first).into_iter().map(|i| made[i]).collect()
 }
 
 /// A stage's bounds (`Stage::GetBounds` 0x007D2170, `CutscenePlayer::GetStageBounds` 0x007D2CA0 for a stage file whose header
