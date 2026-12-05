@@ -1,8 +1,7 @@
 //! The remote control's inspection: the creatures, an object in full, the snapshot, the log, the script trace.
 
-use crate::conversation::dialogue::talks::Talks;
-use crate::remote::{bad, float3, object_of, param};
-use crate::scripting::{ScriptObject, ScriptTrace, ScriptWorld};
+use crate::remote::{bad, float3, game, object_of, param};
+use crate::scripting::{ScriptObject, ScriptTrace, rules};
 use bevy::prelude::*;
 use bevy::remote::{BrpError, BrpResult};
 use paragon_core::gui::GameMode;
@@ -22,7 +21,7 @@ pub(super) fn creatures(In(params): In<Option<Value>>, world: &mut World) -> Brp
     let radius = param(&params, "radius").and_then(Value::as_f64).map(|r| r as f32);
     let mut placed = world.query::<(&ScriptObject, Option<&crate::world::level::hero::Walker>)>();
     let listed: Vec<(u32, Option<f32>)> = placed.iter(world).map(|(o, w)| (o.0, w.map(|w| w.speed))).collect();
-    let script = &world.resource::<ScriptWorld>().0;
+    let script = rules::rules(world);
     let ground = world.get_resource::<crate::movement::ground::Ground>().cloned();
     let rooms = world.resource::<crate::world::rooms::RoomVisibility>();
     let mut out = Vec::new();
@@ -76,36 +75,35 @@ pub(super) fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
     ) {
         (Some(tag), _) => object_of(world, tag)?,
         (None, Some(id)) => id as u32,
-        (None, None) => world.resource::<ScriptWorld>().0.hero(),
+        (None, None) => rules::rules(world).hero(),
     };
     if let Some(script) = param(&params, "script").and_then(Value::as_str)
-        && let Some(o) = world.resource_mut::<ScriptWorld>().0.get_mut(id)
+        && let Some(o) = rules::rules_mut(world).get_mut(id)
     {
         o.script = script.to_owned();
     }
     // With `state` ({name: int}), those of its state are set first (combat_state, for trying a
     // creature's stance); only the combat record's words and the records' paths.
-    if let Some(Value::Object(states)) = param(&params, "state") {
-        let mut script = world.resource_mut::<ScriptWorld>();
-        if let Some(o) = script.0.get_mut(id) {
-            for (name, value) in states {
-                // The combat record's words (combat_state, drawn_main, ...) are its own, written as given.
-                if let Some(v) = value.as_i64()
-                    && o.creature_data_mut().is_some_and(|c| c.combat.set_word(name, v as i32))
-                {
-                    continue;
-                }
-                // A field of the object's records by its path (`allegiance.group`), stored as it is; any other name is
-                // none of the object's.
-                if let Some(v) = value.as_i64() {
-                    o.set_field(name, paragon_core::world::state::record::Value::Int(v as i32));
-                }
+    if let Some(Value::Object(states)) = param(&params, "state")
+        && let Some(o) = rules::rules_mut(world).get_mut(id)
+    {
+        for (name, value) in states {
+            // The combat record's words (combat_state, drawn_main, ...) are its own, written as given.
+            if let Some(v) = value.as_i64()
+                && o.creature_data_mut().is_some_and(|c| c.combat.set_word(name, v as i32))
+            {
+                continue;
+            }
+            // A field of the object's records by its path (`allegiance.group`), stored as it is; any other name is
+            // none of the object's.
+            if let Some(v) = value.as_i64() {
+                o.set_field(name, paragon_core::world::state::record::Value::Int(v as i32));
             }
         }
     }
     // With `at` ([x, y, z], the game's), it is put there at once (for trying places, as the room visibility's).
     if let Some(at) = float3(param(&params, "at")) {
-        let script = &mut world.resource_mut::<ScriptWorld>().0;
+        let script = rules::rules_mut(world);
         if let Some(o) = script.get_mut(id) {
             o.position = paragon_core::math::Vec3::from_array(at);
             script.placed.push(id);
@@ -113,7 +111,7 @@ pub(super) fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
     }
     // With `appearance`, its apr_base row is set first, as SetAppearanceType does (a shape taken).
     if let Some(appearance) = param(&params, "appearance").and_then(Value::as_i64)
-        && let Some(o) = world.resource_mut::<ScriptWorld>().0.get_mut(id)
+        && let Some(o) = rules::rules_mut(world).get_mut(id)
     {
         o.appearance = appearance as i32;
     }
@@ -138,7 +136,7 @@ fn record_json(v: &paragon_core::world::state::record::Value) -> Value {
 }
 
 pub(super) fn object_json(world: &World, id: u32) -> Value {
-    let script = &world.resource::<ScriptWorld>().0;
+    let script = rules::rules(world);
     let Some(o) = script.get(id) else {
         return Value::Null;
     };
@@ -288,7 +286,7 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
     use paragon_core::scripting::value::OBJECT_INVALID;
     use paragon_core::world::state::object::ObjectType;
     use std::collections::HashMap;
-    let paused = world.resource::<crate::scripting::ScriptWorld>().0.paused();
+    let paused = rules::rules(world).paused();
     let frame = world.resource::<bevy::diagnostic::FrameCount>().0;
     // The plots first: a defined flag's read runs its script, which needs the world mutable.
     let plots = match param(&params, "plots") {
@@ -299,7 +297,7 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
         }
         Some(_) => return Err(bad(r#"snapshot: `plots` lists plots by name, like ["bed000pt_main"]"#)),
     };
-    let script = &world.resource::<ScriptWorld>().0;
+    let script = rules::rules(world);
     let hero = script.hero();
     let area = script.get(hero).map_or(OBJECT_INVALID, |h| h.area);
     let mut creatures: Vec<&paragon_core::world::state::object::Object> = script
@@ -458,12 +456,9 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
 /// The plots asked of a snapshot, {plot: {flag name: set}}: every flag the plot names, its stored flags as kept and its
 /// defined ones as its script answers them (GetPartyPlotFlag with nCallScript FALSE, which Eluvian's snapshot calls).
 fn snapshot_plots(world: &mut World, names: &[String]) -> Result<Value, BrpError> {
-    let install = world.resource::<crate::world::level::Install>().0.clone();
     let mut plots = serde_json::Map::new();
     for name in names {
-        let plot = world
-            .resource::<ScriptWorld>()
-            .0
+        let plot = rules::rules(world)
             .plots
             .plot(name)
             .cloned()
@@ -474,18 +469,13 @@ fn snapshot_plots(world: &mut World, names: &[String]) -> Result<Value, BrpError
             .filter(|f| !f.name.is_empty() && f.id < 512)
             .map(|f| (f.name.clone(), f.id))
             .collect();
-        let values = world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
-            world.resource_scope(|world, talks: Mut<Talks>| {
-                let mut script = world.resource_mut::<ScriptWorld>();
-                let hero = script.0.hero();
-                crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
-                    flags
-                        .iter()
-                        .map(|(flag, id)| (flag.clone(), json!(f.plot_flag(&plot.guid, *id, hero, false))))
-                        .collect::<serde_json::Map<_, _>>()
-                })
-            })
-        });
+        let hero = rules::rules(world).hero();
+        let values = game(world, |f| {
+            flags
+                .iter()
+                .map(|(flag, id)| (flag.clone(), json!(f.plot_flag(&plot.guid, *id, hero, false))))
+                .collect::<serde_json::Map<_, _>>()
+        })?;
         plots.insert(name.clone(), Value::Object(values));
     }
     Ok(Value::Object(plots))

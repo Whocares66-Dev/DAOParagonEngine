@@ -1,7 +1,7 @@
 //! The remote control's pictures: a screenshot, frames recorded, the camera read or placed, the cursor's pick.
 
 use crate::remote::{bad, bevy_space, float3, game_space, param};
-use crate::scripting::ScriptWorld;
+use crate::scripting::rules;
 use bevy::camera_controller::free_camera::FreeCameraState;
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
@@ -24,13 +24,8 @@ pub(super) fn pick(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
         }
     };
     let (kind, id, walkable, hits) = crate::input::controls::pick_at(world, from).map_err(bad)?;
-    let object = id.and_then(|id| {
-        world
-            .resource::<ScriptWorld>()
-            .0
-            .get(id)
-            .map(|o| (o.tag.clone(), o.kind as i32))
-    });
+    let object = id.and_then(|id| rules::rules(world).get(id));
+    let object = object.map(|o| (o.tag.clone(), o.kind as i32));
     Ok(
         json!({ "kind": kind, "id": id, "tag": object.as_ref().map(|o| o.0.clone()),
         "type": object.map(|o| o.1), "walkable": walkable, "hits": hits }),

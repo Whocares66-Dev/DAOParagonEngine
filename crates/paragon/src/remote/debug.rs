@@ -2,8 +2,8 @@
 //! position, immortality, a sight ray, the walk grid's stamps.
 
 use crate::conversation::dialogue::talks::Talks;
-use crate::remote::{bad, float3, object_of, param};
-use crate::scripting::ScriptWorld;
+use crate::remote::{bad, float3, game, object_of, param, scripts};
+use crate::scripting::rules;
 use crate::vector::ToCore;
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
@@ -26,20 +26,18 @@ pub(super) fn property(In(params): In<Option<Value>>, world: &mut World) -> BrpR
     let int = |name: &str| param(&params, name).and_then(Value::as_i64).map(|v| v as i32);
     // `ability`: gives the creature that ability (an abi_base ID), for a test of the screens that list them.
     if let Some(ability) = int("ability") {
-        let install = world.resource::<crate::world::level::Install>().0.clone();
-        world.resource_scope(|world, mut script: Mut<ScriptWorld>| {
-            world.resource_scope(|_, mut cache: Mut<crate::scripting::ScriptCache>| {
-                crate::scripting::with_functions(&mut script, &install, &mut cache, None, |f| {
-                    paragon_core::game::abilities::giving::add_ability(
-                        &mut f.game,
-                        object,
-                        ability,
-                        None,
-                        paragon_core::game::abilities::giving::Acquisition::Live,
-                    )
-                })
+        // Given with no talk tables, as it always was.
+        scripts(world, |rules, install, cache, _| {
+            crate::scripting::with_world_functions(rules, install, cache, None, |f| {
+                paragon_core::game::abilities::giving::add_ability(
+                    &mut f.game,
+                    object,
+                    ability,
+                    None,
+                    paragon_core::game::abilities::giving::Acquisition::Live,
+                )
             })
-        });
+        })?;
         return Ok(json!({ "object": object, "ability": ability }));
     }
     let (Some(property), Some(kind)) = (int("property"), int("kind")) else {
@@ -50,10 +48,7 @@ pub(super) fn property(In(params): In<Option<Value>>, world: &mut World) -> BrpR
         .ok_or_else(|| bad("property wants a value"))? as f32;
     let kind = paragon_core::world::properties::PropertyValue::from_script(kind)
         .ok_or_else(|| bad("property wants a kind of 1 to 4"))?;
-    world
-        .resource_mut::<ScriptWorld>()
-        .0
-        .store_property(object, property, kind, value);
+    rules::rules_mut(world).store_property(object, property, kind, value);
     Ok(json!({ "object": object }))
 }
 
@@ -130,20 +125,14 @@ pub(super) fn set_position(In(params): In<Option<Value>>, world: &mut World) -> 
         .ok_or_else(|| bad("setposition wants a tag"))?;
     let object = object_of(world, tag)?;
     let to = float3(param(&params, "to")).ok_or_else(|| bad("setposition wants `to`: [x, y, z]"))?;
-    let install = world.resource::<crate::world::level::Install>().0.clone();
-    let landed = world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
-        world.resource_scope(|world, talks: Mut<Talks>| {
-            let mut script = world.resource_mut::<ScriptWorld>();
-            crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
-                paragon_core::world::placement::put_with_snap(
-                    f.game.world,
-                    f.game.tables(),
-                    object,
-                    paragon_core::math::Vec3::from_array(to),
-                )
-            })
-        })
-    });
+    let landed = game(world, |f| {
+        paragon_core::world::placement::put_with_snap(
+            f.game.world,
+            f.game.tables(),
+            object,
+            paragon_core::math::Vec3::from_array(to),
+        )
+    })?;
     Ok(json!({ "object": object, "position": landed.to_array() }))
 }
 
@@ -157,11 +146,7 @@ pub(super) fn immortal(In(params): In<Option<Value>>, world: &mut World) -> BrpR
     let value = param(&params, "value").and_then(Value::as_bool).unwrap_or(true);
     // As Engine_SetImmortal sets it (0x006AD130: the flag +0x2C0 and, on a creature, its Health's minimum 1), so a
     // blow's damage keeps it at 1 health as the scripts' own SetImmortal does.
-    paragon_core::world::creature::immortal::set_immortal(
-        &mut world.resource_mut::<ScriptWorld>().0,
-        object,
-        value.into(),
-    );
+    paragon_core::world::creature::immortal::set_immortal(rules::rules_mut(world), object, value.into());
     Ok(json!({ "object": object, "immortal": value }))
 }
 
@@ -178,11 +163,11 @@ pub(super) fn effect(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
     let mut object = object_of(world, tag)?;
     // With `at`, on the object's area at that place, as Engine_ApplyEffectAtLocation applies it.
     if at.is_some()
-        && let Some(o) = world.resource::<ScriptWorld>().0.get(object)
+        && let Some(o) = rules::rules(world).get(object)
     {
         object = o.area;
     }
-    let script = &mut world.resource_mut::<ScriptWorld>().0;
+    let script = rules::rules_mut(world);
     if let Some(id) = param(&params, "remove").and_then(Value::as_i64) {
         if let Some(o) = script.get_mut(object) {
             o.effects.with_invalid_mut().retain(|e| e.id != id as i32);
@@ -193,7 +178,7 @@ pub(super) fn effect(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
         .and_then(Value::as_i64)
         .ok_or_else(|| bad("effect wants a type (or remove)"))? as i32;
     let install = world.resource::<crate::world::level::Install>().0.clone();
-    let script = &mut world.resource_mut::<ScriptWorld>().0;
+    let script = rules::rules_mut(world);
     let id = 900_000 + script.get(object).map_or(0, |o| o.effects.with_invalid().len() as i32);
     // Its row's flags and animation as the effect's constructor copies them (effects.gda), so what it disables is disabled.
     let (flags, animation) = {
@@ -202,7 +187,7 @@ pub(super) fn effect(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
         let column = |c: &str| data.m2da_int(136, c, kind, "").unwrap_or(0);
         (column("Flags"), column("Animation"))
     };
-    let script = &mut world.resource_mut::<ScriptWorld>().0;
+    let script = rules::rules_mut(world);
     let row = param(&params, "row").and_then(Value::as_i64).map(|r| r as i32);
     let seconds = param(&params, "seconds").and_then(Value::as_f64).map(|s| s as f32);
     if let Some(o) = script.get_mut(object) {
@@ -236,7 +221,7 @@ pub(super) fn effect(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
 /// #112, debug: the primary map's pins as `{tag, area, status}`; with `pin` (a tag) and `status` (1 not active, 2 active) that pin's
 /// status is set as SetWorldMapLocationStatus sets it (the flash suppressed).
 pub(super) fn pin(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let wm = &mut world.resource_mut::<ScriptWorld>().0.world_map;
+    let wm = &mut rules::rules_mut(world).world_map;
     if let Some(tag) = param(&params, "pin").and_then(Value::as_str) {
         let status = param(&params, "status").and_then(Value::as_i64).unwrap_or(2) as i32;
         let id = wm
@@ -270,37 +255,16 @@ pub(super) fn plot(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
     // With no `value` the flag is read (a defined flag asks its plot's script, as GetPlotFlag does); with one it
     // is set (paragon-agent-2, 2026-10-19: a call meant as a read used to set the flag).
     let value = param(&params, "value").and_then(Value::as_bool);
-    let install = world.resource::<crate::world::level::Install>().0.clone();
-    let now = world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
-        world.resource_scope(|world, talks: Mut<Talks>| {
-            let mut script = world.resource_mut::<ScriptWorld>();
-            let hero = script.0.hero();
-            match value {
-                Some(value) => {
-                    crate::scripting::plots::set_plot_flag(
-                        &mut script.0,
-                        &install,
-                        &mut cache,
-                        Some(&talks),
-                        &name,
-                        flag,
-                        value,
-                        hero,
-                    );
-                    value
-                }
-                None => crate::scripting::plots::plot_flag(
-                    &mut script.0,
-                    &install,
-                    &mut cache,
-                    Some(&talks),
-                    &name,
-                    flag,
-                    hero,
-                ),
+    let now = scripts(world, |rules, install, cache, talks| {
+        let hero = rules.hero();
+        match value {
+            Some(value) => {
+                crate::scripting::plots::set_plot_flag(rules, install, cache, talks, &name, flag, value, hero);
+                value
             }
-        })
-    });
+            None => crate::scripting::plots::plot_flag(rules, install, cache, talks, &name, flag, hero),
+        }
+    })?;
     Ok(json!({ "plot": name, "flag": flag, "value": now, "set": value.is_some() }))
 }
 
@@ -316,15 +280,16 @@ pub(super) fn tutorials(In(params): In<Option<Value>>, world: &mut World) -> Brp
     // The interface's tutorial box consumes it; without the interface (no-default-features) there is no box to consume.
     #[cfg(feature = "gui")]
     if let Some(what) = consume {
-        crate::ui::tutorials::consume_what(&mut world.resource_mut::<ScriptWorld>(), what);
+        crate::ui::tutorials::consume_what(rules::rules_mut(world), what);
     }
     #[cfg(not(feature = "gui"))]
     let _ = consume;
     let talks = world.resource::<Talks>();
     let text = |id: u32| talks.string(id).unwrap_or_default();
-    let training = world.resource::<ScriptWorld>().0.interface.training_mode;
-    let world_paused = world.resource::<ScriptWorld>().0.paused();
-    let t = &world.resource::<ScriptWorld>().0.interface.tutorials;
+    let state = rules::rules(world);
+    let training = state.interface.training_mode;
+    let world_paused = state.paused();
+    let t = &state.interface.tutorials;
     let entries: Vec<Value> = t
         .entries
         .iter()

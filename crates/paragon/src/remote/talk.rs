@@ -2,7 +2,7 @@
 
 use crate::conversation::dialogue::{DialogueInput, StartConversation, open_conversation::Dialogue, talks::Talks};
 use crate::remote::{bad, object_of, param};
-use crate::scripting::ScriptWorld;
+use crate::scripting::rules;
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
 use serde_json::{Value, json};
@@ -20,7 +20,7 @@ pub(super) fn talk(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
     let object = object_of(world, tag)?;
     let file = match param(&params, "file").and_then(Value::as_str) {
         Some(f) => f.to_owned(),
-        None => paragon_core::conversation::asking::conversation_resref(&world.resource::<ScriptWorld>().0, object)
+        None => paragon_core::conversation::asking::conversation_resref(rules::rules(world), object)
             .map(str::to_owned)
             .ok_or_else(|| bad(format!("{tag} has no conversation")))?,
     };
@@ -93,8 +93,7 @@ pub(super) fn choose(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
 /// `skip` true, it is skipped as Space skips it.
 pub(super) fn cutscene(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     if let Some(name) = param(&params, "name").and_then(Value::as_str) {
-        let mut script = world.resource_mut::<ScriptWorld>();
-        script.0.ask_cutscene(name.to_owned(), Vec::new());
+        rules::rules_mut(world).ask_cutscene(name.to_owned(), Vec::new());
         return Ok(json!({ "loading": name }));
     }
     let held = world
@@ -125,10 +124,10 @@ pub(super) fn cutscene(In(params): In<Option<Value>>, world: &mut World) -> BrpR
 /// movie is played as the script command PlayMovie plays one; with `skip` true, it is skipped as Space skips it.
 pub(super) fn movie(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     if let Some(name) = param(&params, "name").and_then(Value::as_str) {
-        let mut script = world.resource_mut::<ScriptWorld>();
-        script.0.interface.movies.push(name.to_owned());
+        let script = rules::rules_mut(world);
+        script.interface.movies.push(name.to_owned());
         // Filed as PlayMovie files it (ForScript_PlayMovie's `SetGameMode(10, 0)`, the CALL at 0x006DC6D0).
-        script.0.play_movie(); // CALL 0x006DC6D0, then +0x84 set (0x006DC713)
+        script.play_movie(); // CALL 0x006DC6D0, then +0x84 set (0x006DC713)
     }
     let mut movies = world.resource_mut::<crate::ui::video::Movies>();
     if param(&params, "skip").and_then(Value::as_bool) == Some(true) {

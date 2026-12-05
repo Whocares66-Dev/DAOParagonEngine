@@ -1,9 +1,8 @@
 //! The remote control's commands, orders, party and tactics.
 
-use crate::conversation::dialogue::talks::Talks;
 use crate::remote::inspection::script_facing;
-use crate::remote::{bad, float3, object_of, param};
-use crate::scripting::ScriptWorld;
+use crate::remote::{bad, float3, game, object_of, param, scripts};
+use crate::scripting::rules;
 use crate::vector::ToCore;
 use bevy::prelude::*;
 use bevy::remote::{BrpError, BrpResult};
@@ -43,12 +42,11 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
         .then(|| {
             let install = world.resource::<crate::world::level::Install>().0.clone();
             let o = target?;
-            let script = &world.resource::<ScriptWorld>().0;
-            Some(crate::world::interact::placeable_action_of(script, &install, o, 0))
+            Some(crate::world::interact::placeable_action_of(rules::rules(world), &install, o, 0))
         })
         .flatten();
     let grid = crate::movement::walk::shown_grid_in(world).cloned();
-    let script = &mut world.resource_mut::<ScriptWorld>().0;
+    let script = rules::rules_mut(world);
     // The controlled creature's player move is the click's: the party's group move (0x00764020, 0x006389F0), which also
     // plans the follow at once and swaps the formation's sides for a point behind the leader (`group_move`), as Eluvian's
     // `order` move does in the game (the followers' first orders come about 1.0 s after it) and `paragon/party` `order`
@@ -77,7 +75,7 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
                 run,
                 Some(&ground),
             )
-        });
+        })?;
         return Ok(json!({ "object": object }));
     }
     let area = script.get(object).map_or(0, |o| o.area);
@@ -256,26 +254,16 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
     }
     if c.kind == paragon_core::game::commands::USE_ABILITY && c.player_issued {
         // The player's order, QueueCommand's modal check at once inside it (`queue_player_order`).
-        let install = world.resource::<crate::world::level::Install>().0.clone();
-        world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
-            world.resource_scope(|world, talks: Mut<Talks>| {
-                let mut script = world.resource_mut::<ScriptWorld>();
-                crate::scripting::queue_player_order(&mut script, &install, &mut cache, Some(&talks), object, c);
-            });
-        });
+        scripts(world, |rules, install, cache, talks| {
+            crate::scripting::queue_player_order(rules, install, cache, talks, object, c)
+        })?;
     } else if c.kind == paragon_core::game::commands::DEATHBLOW {
         // AddCommand(attacker, CommandDeathBlow(..), TRUE, TRUE) (0x0066E0E0 to `QueueCommand` 0x0073CD10): commands.gda's
         // add behaviour for the type clears what the attacker was doing (the attack that found the kill), then the
         // command goes in front.
-        let install = world.resource::<crate::world::level::Install>().0.clone();
-        world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
-            world.resource_scope(|world, talks: Mut<Talks>| {
-                let mut script = world.resource_mut::<ScriptWorld>();
-                crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
-                    paragon_core::game::commands::queue::queue_new_command(&mut f.game, object, c, TABLE_DECIDES, true)
-                });
-            });
-        });
+        game(world, |f| {
+            paragon_core::game::commands::queue::queue_new_command(&mut f.game, object, c, TABLE_DECIDES, true)
+        })?;
     } else {
         script.add_command(object, c);
     }
@@ -287,13 +275,9 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
 fn with_orders<T>(
     world: &mut World,
     call: impl FnOnce(&mut paragon_core::scripting::commands::Functions<'_>) -> T,
-) -> T {
-    let install = world.resource::<crate::world::level::Install>().0.clone();
-    world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
-        world.resource_scope(|world, talks: Mut<Talks>| {
-            let mut script = world.resource_mut::<ScriptWorld>();
-            crate::input::controls::order_functions(&mut script.0, &install, &mut cache, Some(&talks), call)
-        })
+) -> Result<T, BrpError> {
+    scripts(world, |rules, install, cache, talks| {
+        crate::input::controls::order_functions(rules, install, cache, talks, call)
     })
 }
 
@@ -325,7 +309,7 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     let order = float3(param(&params, "order"));
     let attack = param(&params, "attack").map(|v| who(world, v)).transpose()?;
     let grid = crate::movement::walk::shown_grid_in(world).cloned();
-    let script = &mut world.resource_mut::<ScriptWorld>().0;
+    let script = rules::rules_mut(world);
     if let Some(o) = control {
         paragon_core::game::party::selection::select(
             &mut paragon_core::scripting::delivery::functions(script).game,
@@ -372,7 +356,7 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
                 Vec3::new(point[0], point[1], z).core(),
                 Some(&ground),
             )
-        });
+        })?;
     }
     if let Some(target) = attack {
         // The click's attack (`PerformActionOnTarget` 0x00712830, case 4), the core's one model of it.
@@ -383,9 +367,9 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
                 paragon_core::gui::explore_actions::KIND_ATTACK,
                 false,
             )
-        });
+        })?;
     }
-    let script = &mut world.resource_mut::<ScriptWorld>().0;
+    let script = rules::rules_mut(world);
     let controlled = paragon_core::game::party::selection::controlled(script);
     let perceived = script
         .creature(controlled)
@@ -443,7 +427,7 @@ pub(super) fn follower(In(params): In<Option<Value>>, world: &mut World) -> BrpR
         (None, None) => return Err(bad("follower wants a tag or an id")),
     };
     let state = param(&params, "state").and_then(Value::as_i64).unwrap_or(1) as i32;
-    paragon_core::game::party::membership::set_follower_state(&mut world.resource_mut::<ScriptWorld>().0, id, state);
+    paragon_core::game::party::membership::set_follower_state(rules::rules_mut(world), id, state);
     Ok(json!({ "object": id, "state": state }))
 }
 
@@ -458,7 +442,7 @@ pub(super) fn tactics(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
         (None, Some(tag)) => object_of(world, tag)?,
         (None, None) => return Err(bad("tactics wants a tag or an id")),
     };
-    let script = &world.resource::<ScriptWorld>().0;
+    let script = rules::rules(world);
     let Some(t) = paragon_core::ai::tactics::party_tactics::PartyTactics::of(script, id) else {
         return Ok(json!({ "object": id, "tactics": null }));
     };

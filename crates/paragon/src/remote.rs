@@ -7,6 +7,7 @@
 //! Positions are the game's (x, y, z with z up), as the scripts and Eluvian give them; facings
 //! the game's degrees.
 
+use crate::conversation::dialogue::talks::Talks;
 use crate::remote::combat_party::{command, follower, party, tactics};
 use crate::remote::debug::{effect, immortal, pin, plot, property, set_position, sight, stamps, tutorials};
 use crate::remote::game_control::{
@@ -20,7 +21,7 @@ use crate::remote::save_load::{load, save};
 use crate::remote::status::status;
 use crate::remote::talk::{choose, cutscene, dialogue, movie, talk};
 use crate::remote::view::{Recording, camera, pick, record, record_frames, screenshot};
-use crate::scripting::rules;
+use crate::scripting::{ScriptCache, rules};
 use bevy::prelude::*;
 use bevy::remote::http::RemoteHttpPlugin;
 use bevy::remote::{BrpError, RemotePlugin};
@@ -161,4 +162,27 @@ fn object_of(world: &World, tag: &str) -> Result<u32, BrpError> {
     rules::rules(world)
         .by_tag(tag, 0)
         .ok_or_else(|| bad(format!("no object tagged {tag}")))
+}
+
+/// The answer where a call needs the game and the app has none: no install, no script cache or no rules' world (an app
+/// still at its start).
+fn no_game() -> BrpError {
+    bad("no game: the install, the scripts or the rules' world is not there yet")
+}
+
+/// Core's script functions over the rules' world for one call (the seam's `with_game`), or [`no_game`].
+fn game<T>(
+    world: &mut World,
+    call: impl FnOnce(&mut paragon_core::scripting::commands::Functions<'_>) -> T,
+) -> Result<T, BrpError> {
+    rules::with_game(world, call).ok_or_else(no_game)
+}
+
+/// Core's world with the parts of a script call, the install, the scripts read so far and the talk tables where they
+/// are loaded, for a host's helper made over them (the seam's `with_scripts`), or [`no_game`].
+fn scripts<T>(
+    world: &mut World,
+    call: impl FnOnce(&mut paragon_core::world::World, &daolib_sys::Index, &mut ScriptCache, Option<&Talks>) -> T,
+) -> Result<T, BrpError> {
+    rules::with_scripts(world, call).ok_or_else(no_game)
 }

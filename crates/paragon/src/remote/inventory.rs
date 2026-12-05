@@ -1,8 +1,7 @@
 //! The remote control's items: gifts, stores, equipment, the quick bars, the level-up, the loot panel.
 
-use crate::conversation::dialogue::talks::Talks;
-use crate::remote::{bad, object_of, param};
-use crate::scripting::ScriptWorld;
+use crate::remote::{bad, game, object_of, param, scripts};
+use crate::scripting::rules;
 use bevy::prelude::*;
 use bevy::remote::{BrpError, BrpResult};
 use serde_json::{Value, json};
@@ -22,21 +21,16 @@ pub(super) fn gift(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
     let item = param(&params, "item")
         .and_then(Value::as_u64)
         .ok_or_else(|| bad("gift wants an item id"))? as u32;
-    let install = world.resource::<crate::world::level::Install>().0.clone();
-    world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
-        world.resource_scope(|world, talks: Mut<Talks>| {
-            let mut script = world.resource_mut::<ScriptWorld>();
-            if script.0.get(item).is_none() {
-                return Err(bad("no such item"));
-            }
-            let before = paragon_core::game::party::approval::for_script_get_follower_approval(&script.0, follower); // 0x006341C0
-            // GiftItemMessage's handler (0x00718210), as the screen's message runs it; its DeliverNow CALL is 0x007182A6.
-            crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
-                paragon_core::gui::gift::gift_item(f, follower, item) // the handler's work, 0x007182A6
-            });
-            Ok(json!({ "follower": follower, "item": item, "approval_before": before }))
-        })
-    })
+    let script = rules::rules(world);
+    if script.get(item).is_none() {
+        return Err(bad("no such item"));
+    }
+    let before = paragon_core::game::party::approval::for_script_get_follower_approval(script, follower); // 0x006341C0
+    // GiftItemMessage's handler (0x00718210), as the screen's message runs it; its DeliverNow CALL is 0x007182A6.
+    game(world, |f| {
+        paragon_core::gui::gift::gift_item(f, follower, item) // the handler's work, 0x007182A6
+    })?;
+    Ok(json!({ "follower": follower, "item": item, "approval_before": before }))
 }
 
 /// Makes `count` items of the template `item` in the inventory of `tag`, for a loot panel to show.
@@ -50,16 +44,10 @@ pub(super) fn give(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
         .to_owned();
     let count = param(&params, "count").and_then(Value::as_i64).unwrap_or(1) as i32;
     let object = object_of(world, tag)?;
-    let install = world.resource::<crate::world::level::Install>().0.clone();
-    world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
-        world.resource_scope(|world, talks: Mut<Talks>| {
-            let mut script = world.resource_mut::<ScriptWorld>();
-            let made = crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
-                paragon_core::game::items::loot::create_items_in(&mut f.game, object, &item, count)
-            });
-            Ok(json!({ "object": object, "item": made }))
-        })
-    })
+    let made = game(world, |f| {
+        paragon_core::game::items::loot::create_items_in(&mut f.game, object, &item, count)
+    })?;
+    Ok(json!({ "object": object, "item": made }))
 }
 
 /// A store (`tag`, as `store_camp_bodahn`) as the trade sees it, after what is asked of it, in this order: `markup` and
@@ -78,37 +66,31 @@ pub(super) fn store(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     let count = param(&params, "count").and_then(Value::as_i64).unwrap_or(1) as i32;
     let mark = |name: &str| param(&params, name).and_then(Value::as_i64).map(|v| v as i32);
     let (markup, markdown) = (mark("markup"), mark("markdown"));
-    let install = world.resource::<crate::world::level::Install>().0.clone();
-    let trades = world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
-        world.resource_scope(|world, talks: Mut<Talks>| {
-            let mut script = world.resource_mut::<ScriptWorld>();
-            crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
-                if let Some(s) = paragon_core::game::store::get_mut(f.game.world, store) {
-                    if let Some(percent) = markup {
-                        s.set_markup(percent);
-                    }
-                    if let Some(percent) = markdown {
-                        s.set_markdown(percent);
-                    }
-                }
-                let buyer = paragon_core::game::party::selection::controlled(f.game.world);
-                let sold = sell.map(|i| {
-                    format!(
-                        "{:?}",
-                        paragon_core::game::store::trade::sell(&mut f.game, store, buyer, i, count)
-                    )
-                });
-                let bought = buy.map(|i| {
-                    format!(
-                        "{:?}",
-                        paragon_core::game::store::trade::buy(&mut f.game, store, buyer, i, count)
-                    )
-                });
-                (sold, bought)
-            })
-        })
-    });
-    let script = &world.resource::<ScriptWorld>().0;
+    let trades = game(world, |f| {
+        if let Some(s) = paragon_core::game::store::get_mut(f.game.world, store) {
+            if let Some(percent) = markup {
+                s.set_markup(percent);
+            }
+            if let Some(percent) = markdown {
+                s.set_markdown(percent);
+            }
+        }
+        let buyer = paragon_core::game::party::selection::controlled(f.game.world);
+        let sold = sell.map(|i| {
+            format!(
+                "{:?}",
+                paragon_core::game::store::trade::sell(&mut f.game, store, buyer, i, count)
+            )
+        });
+        let bought = buy.map(|i| {
+            format!(
+                "{:?}",
+                paragon_core::game::store::trade::buy(&mut f.game, store, buyer, i, count)
+            )
+        });
+        (sold, bought)
+    })?;
+    let script = rules::rules(world);
     let o = script.get(store).ok_or_else(|| bad("no such store"))?;
     let stock: Vec<Value> = o
         .inventory
@@ -145,16 +127,10 @@ pub(super) fn equip(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
         .ok_or_else(|| bad("equip wants an item id"))? as u32;
     let slot = param(&params, "slot").and_then(Value::as_i64).unwrap_or(0) as i32;
     let object = object_of(world, tag)?;
-    let install = world.resource::<crate::world::level::Install>().0.clone();
-    world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
-        world.resource_scope(|world, talks: Mut<Talks>| {
-            let mut script = world.resource_mut::<ScriptWorld>();
-            let equipped = crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
-                paragon_core::game::items::equip_item_gui(&mut f.game, object, item, slot).done
-            });
-            Ok(json!({ "object": object, "item": item, "slot": slot, "equipped": equipped }))
-        })
-    })
+    let equipped = game(world, |f| {
+        paragon_core::game::items::equip_item_gui(&mut f.game, object, item, slot).done
+    })?;
+    Ok(json!({ "object": object, "item": item, "slot": slot, "equipped": equipped }))
 }
 
 /// Uses an item as the quickbar's click does (`spending::use_item`): `tag` the user, `item` the item's object id, `target`
@@ -173,25 +149,11 @@ pub(super) fn use_item(In(params): In<Option<Value>>, world: &mut World) -> BrpR
         None => None,
     };
     let ability = param(&params, "ability").and_then(Value::as_i64).map(|a| a as i32);
-    let install = world.resource::<crate::world::level::Install>().0.clone();
-    world.resource_scope(|world, talks: Mut<Talks>| {
-        let mut cache = std::mem::take(&mut *world.resource_mut::<crate::scripting::ScriptCache>());
-        let mut script = world.resource_mut::<ScriptWorld>();
-        let used = crate::scripting::spending::use_item(
-            &mut script,
-            &install,
-            &mut cache,
-            Some(&talks),
-            caster,
-            item,
-            target,
-            ability,
-            None,
-        );
-        *world.resource_mut::<crate::scripting::ScriptCache>() = cache;
-        used.map(|ability| json!({ "object": caster, "item": item, "ability": ability }))
-            .map_err(bad)
-    })
+    let used = scripts(world, |rules, install, cache, talks| {
+        crate::scripting::spending::use_item(rules, install, cache, talks, caster, item, target, ability, None)
+    })?;
+    used.map(|ability| json!({ "object": caster, "item": item, "ability": ability }))
+        .map_err(bad)
 }
 
 /// A creature's quick bars (`tag`, else the controlled creature): the bar shown, the lock, and each slot's bar, number,
@@ -201,18 +163,15 @@ pub(super) fn use_item(In(params): In<Option<Value>>, world: &mut World) -> BrpR
 pub(super) fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let o = match param(&params, "tag").and_then(Value::as_str) {
         Some(t) => object_of(world, t)?,
-        None => paragon_core::game::party::selection::controlled(&world.resource::<ScriptWorld>().0),
+        None => paragon_core::game::party::selection::controlled(rules::rules(world)),
     };
-    let install = world.resource::<crate::world::level::Install>().0.clone();
-    world.resource_scope(|world, talks: Mut<Talks>| {
-        let mut cache = std::mem::take(&mut *world.resource_mut::<crate::scripting::ScriptCache>());
-        let mut script = world.resource_mut::<ScriptWorld>();
+    scripts(world, |script, install, cache, talks| {
         if let Some(set) = param(&params, "set") {
             let int = |k: &str| set.get(k).and_then(Value::as_i64).map(|v| v as i32);
             let tag = set.get("tag").and_then(Value::as_str).unwrap_or("");
             // `learn`: the creature is given the ability first, through AddAbility (a test's spell, #340).
             let learn = int("ability").filter(|_| set.get("learn").and_then(Value::as_bool) == Some(true));
-            crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
+            crate::scripting::with_world_functions(script, install, cache, talks, |f| {
                 if let Some(ability) = learn {
                     paragon_core::game::abilities::giving::add_ability(
                         &mut f.game,
@@ -233,7 +192,7 @@ pub(super) fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpR
             });
         }
         // CanUseAbility for each slot of the bar shown (it may run an item's restriction scripts).
-        let shown: Vec<i32> = script.0.interface.quickbars.get(&o).map_or(Vec::new(), |bar| {
+        let shown: Vec<i32> = script.interface.quickbars.get(&o).map_or(Vec::new(), |bar| {
             bar.slots
                 .keys()
                 .filter(|(b, _)| *b == bar.current)
@@ -241,15 +200,13 @@ pub(super) fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpR
                 .collect()
         });
         let usable: std::collections::HashMap<i32, Result<(), Option<i32>>> =
-            crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
+            crate::scripting::with_world_functions(script, install, cache, talks, |f| {
                 shown
                     .into_iter()
                     .map(|n| (n, paragon_core::gui::quickbar::quickslot_usable(f, o, n)))
                     .collect()
             });
-        *world.resource_mut::<crate::scripting::ScriptCache>() = cache;
-        let script = world.resource::<ScriptWorld>();
-        let w = &script.0;
+        let w = &*script;
         let Some(bar) = w.interface.quickbars.get(&o) else {
             return Ok(json!({ "object": o, "bars": null }));
         };
@@ -274,13 +231,13 @@ pub(super) fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpR
                     let reason = usable.err().flatten();
                     v["usable"] = json!(usable.is_ok());
                     v["reason"] = json!(reason);
-                    v["reason_text"] = json!(reason.and_then(|r| talks.string(r as u32)));
+                    v["reason_text"] = json!(reason.and_then(|r| talks?.string(r as u32)));
                 }
                 v
             })
             .collect();
         Ok(json!({ "object": o, "current": bar.current, "locked": bar.locked, "slots": slots }))
-    })
+    })?
 }
 
 /// Spends a creature's level-up points as the level-up screen's confirm does (`spending::level_up`): `tag`,
@@ -314,33 +271,23 @@ pub(super) fn levelup(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
         specializations: ids("specializations"),
     };
     let points = |p: paragon_core::gui::levelup::Points| json!({ "attribute": p.attribute, "skill": p.skill, "talent": p.talent, "specialization": p.specialization });
-    let install = world.resource::<crate::world::level::Install>().0.clone();
-    world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
-        world.resource_scope(|world, talks: Mut<Talks>| {
-            let mut script = world.resource_mut::<ScriptWorld>();
-            if spend.attributes.is_empty() && spend.abilities.is_empty() && spend.specializations.is_empty() {
-                let left = crate::scripting::spending::level_up_points(
-                    &mut script,
-                    &install,
-                    &mut cache,
-                    Some(&talks),
-                    creature,
-                );
-                return Ok(json!({ "object": creature, "points": points(left) }));
-            }
-            crate::scripting::spending::level_up(&mut script, &install, &mut cache, Some(&talks), creature, &spend)
-                .map(|r| {
-                    json!({
-                        "object": creature,
-                        "before": points(r.before),
-                        "after": points(r.after),
-                        "attributes": r.attributes,
-                        "events": r.events,
-                    })
+    scripts(world, |rules, install, cache, talks| {
+        if spend.attributes.is_empty() && spend.abilities.is_empty() && spend.specializations.is_empty() {
+            let left = crate::scripting::spending::level_up_points(rules, install, cache, talks, creature);
+            return Ok(json!({ "object": creature, "points": points(left) }));
+        }
+        crate::scripting::spending::level_up(rules, install, cache, talks, creature, &spend)
+            .map(|r| {
+                json!({
+                    "object": creature,
+                    "before": points(r.before),
+                    "after": points(r.after),
+                    "attributes": r.attributes,
+                    "events": r.events,
                 })
-                .map_err(bad)
-        })
-    })
+            })
+            .map_err(bad)
+    })?
 }
 
 /// The loot panel's buttons (`paragon_core::game::items::loot::acquire_all_items`, `acquire_item`, `container_acquire_item`):
@@ -364,52 +311,43 @@ pub(super) fn loot(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
         Some(v) if !selected => Some(who(world, v)?),
         _ => None,
     };
-    let to_default = paragon_core::game::party::selection::controlled(&world.resource::<ScriptWorld>().0);
+    let to_default = paragon_core::game::party::selection::controlled(rules::rules(world));
     if into.is_none() && to_default == paragon_core::scripting::value::OBJECT_INVALID {
         return Err(bad("nobody is controlled, give `into`"));
     }
-    let install = world.resource::<crate::world::level::Install>().0.clone();
-    world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
-        world.resource_scope(|world, talks: Mut<Talks>| {
-            let mut script = world.resource_mut::<ScriptWorld>();
-            let to = into.unwrap_or(to_default);
-            let placeable = script
-                .0
-                .get(to)
-                .is_some_and(|o| o.kind == paragon_core::world::state::object::ObjectType::Placeable);
-            // The tags before the take: a merged item is gone after it.
-            let tags: std::collections::HashMap<u32, String> = container
-                .into_iter()
-                .filter_map(|c| script.0.get(c))
-                .flat_map(|c| script.0.backpack(c.id).iter().copied())
-                .chain(item)
-                .filter_map(|i| Some((i, script.0.get(i)?.tag.clone())))
-                .collect();
-            let taken =
-                crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
-                    match (container, item) {
-                        (Some(c), None) => Ok(paragon_core::game::items::loot::acquire_all_items(&mut f.game, to, c)),
-                        (c, Some(i)) => {
-                            if let Some(c) = c
-                                && !f.game.world.backpack(c).contains(&i)
-                            {
-                                return Err(bad("the container does not hold that item"));
-                            }
-                            Ok(if placeable {
-                                paragon_core::game::items::loot::container_acquire_item(&mut f.game, to, i)
-                            } else {
-                                paragon_core::game::items::loot::acquire_item(&mut f.game, to, i)
-                            })
-                        }
-                        (None, None) => Err(bad("loot wants a container or an item")),
-                    }
-                })?;
-            let moved: Vec<Value> = taken
-                .moved
-                .iter()
-                .map(|&i| json!({ "id": i, "tag": tags.get(&i) }))
-                .collect();
-            Ok(json!({ "receiver": to, "moved": moved, "failed": taken.failed }))
-        })
-    })
+    let to = into.unwrap_or(to_default);
+    let script = rules::rules(world);
+    let placeable = script
+        .get(to)
+        .is_some_and(|o| o.kind == paragon_core::world::state::object::ObjectType::Placeable);
+    // The tags before the take: a merged item is gone after it.
+    let tags: std::collections::HashMap<u32, String> = container
+        .into_iter()
+        .filter_map(|c| script.get(c))
+        .flat_map(|c| script.backpack(c.id).iter().copied())
+        .chain(item)
+        .filter_map(|i| Some((i, script.get(i)?.tag.clone())))
+        .collect();
+    let taken = game(world, |f| match (container, item) {
+        (Some(c), None) => Ok(paragon_core::game::items::loot::acquire_all_items(&mut f.game, to, c)),
+        (c, Some(i)) => {
+            if let Some(c) = c
+                && !f.game.world.backpack(c).contains(&i)
+            {
+                return Err(bad("the container does not hold that item"));
+            }
+            Ok(if placeable {
+                paragon_core::game::items::loot::container_acquire_item(&mut f.game, to, i)
+            } else {
+                paragon_core::game::items::loot::acquire_item(&mut f.game, to, i)
+            })
+        }
+        (None, None) => Err(bad("loot wants a container or an item")),
+    })??;
+    let moved: Vec<Value> = taken
+        .moved
+        .iter()
+        .map(|&i| json!({ "id": i, "tag": tags.get(&i) }))
+        .collect();
+    Ok(json!({ "receiver": to, "moved": moved, "failed": taken.failed }))
 }

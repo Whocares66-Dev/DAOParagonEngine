@@ -2,7 +2,7 @@
 
 use crate::remote::status::LoadGate;
 use crate::remote::{bad, param};
-use crate::scripting::ScriptWorld;
+use crate::scripting::rules;
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
 use serde_json::{Value, json};
@@ -65,7 +65,7 @@ pub(super) fn save(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
             .to_owned();
         let slot = param(&params, "slot").and_then(Value::as_i64).unwrap_or(1) as i32;
         let character = {
-            let w = &world.resource::<ScriptWorld>().0;
+            let w = rules::rules(world);
             w.get(w.hero())
                 .map(|h| h.name.text.clone().unwrap_or_else(|| h.tag.clone()))
                 .unwrap_or_default()

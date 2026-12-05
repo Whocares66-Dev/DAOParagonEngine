@@ -3,7 +3,7 @@
 use crate::conversation::dialogue::open_conversation::Dialogue;
 use crate::remote::bad;
 use crate::remote::talk::cutscene_status;
-use crate::scripting::ScriptWorld;
+use crate::scripting::rules;
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
 use serde_json::{Value, json};
@@ -18,7 +18,7 @@ pub(super) fn status(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
 /// down (the area ready to draw and the movie's Outro ended), so a driver waiting on it goes on when a player could.
 /// The mode alone ends while the screen is still drawn.
 fn loading(world: &World) -> bool {
-    crate::ui::loadscreen::load_mode(world.resource::<ScriptWorld>())
+    crate::ui::loadscreen::load_mode(rules::rules(world))
         || world
             .get_resource::<crate::ui::loadscreen::LoadScreen>()
             .is_some_and(crate::ui::loadscreen::LoadScreen::shown)
@@ -28,7 +28,8 @@ fn loading(world: &World) -> bool {
 /// while the load is still shown ([`loading`]).
 fn status_of(world: &World, loading: bool) -> Value {
     let time = world.resource::<Time<Virtual>>();
-    let (elapsed, paused) = (time.elapsed_secs_f64(), world.resource::<ScriptWorld>().0.paused());
+    let state = rules::rules(world);
+    let (elapsed, paused) = (time.elapsed_secs_f64(), state.paused());
     let area = world
         .resource::<crate::world::level::AreaToShow>()
         .0
@@ -36,9 +37,9 @@ fn status_of(world: &World, loading: bool) -> Value {
         .map(|a| a.tag.clone());
     let talking = world.resource::<Dialogue>().is_playing();
     // sf-creatures: the scripts' game mode (GM_*: 2 GM_DEAD once the party is dead).
-    let mode = world.resource::<ScriptWorld>().0.game_mode_controller.mode() as i32;
+    let mode = state.game_mode_controller.mode() as i32;
     // A conversation's participants, whose update stops (World.frozen).
-    let mut frozen: Vec<u32> = world.resource::<ScriptWorld>().0.frozen.iter().copied().collect();
+    let mut frozen: Vec<u32> = state.frozen.iter().copied().collect();
     frozen.sort_unstable();
     let held = world
         .get_resource::<crate::conversation::dialogue::open_conversation::RepliesHeld>()
@@ -144,7 +145,7 @@ mod tests {
         use super::loading;
         use crate::ui::loadscreen::LoadScreen;
         let mut world = bevy::prelude::World::new();
-        world.init_resource::<crate::scripting::ScriptWorld>();
+        crate::scripting::rules::rules_into(&mut world, paragon_core::world::World::default());
         assert!(!loading(&world), "no load screen");
         world.init_resource::<LoadScreen>();
         assert!(!loading(&world), "the screen down");

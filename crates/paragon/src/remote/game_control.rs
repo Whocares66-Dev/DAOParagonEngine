@@ -1,10 +1,9 @@
 //! The remote control's game control: quit, pause, travel, an object made, a creature selected, events and
 //! script commands sent, a placeable used, the hero made.
 
-use crate::conversation::dialogue::talks::Talks;
 use crate::remote::inspection::object_json;
-use crate::remote::{bad, float3, object_of, param};
-use crate::scripting::ScriptWorld;
+use crate::remote::{bad, float3, game, object_of, param, scripts};
+use crate::scripting::rules;
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
 use paragon_core::scripting::commands::NO_PERM_DEATH_CLEAR;
@@ -28,7 +27,7 @@ pub(super) fn spawn(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     let facing = param(&params, "facing").and_then(Value::as_f64).unwrap_or(0.0) as f32;
     let group = param(&params, "group").and_then(Value::as_i64);
     let (area, here) = {
-        let script = &world.resource::<ScriptWorld>().0;
+        let script = rules::rules(world);
         script
             .get(script.hero())
             .map(|h| (h.area, h.position))
@@ -36,37 +35,31 @@ pub(super) fn spawn(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     };
     let at = float3(param(&params, "at")).unwrap_or(here.to_array());
     let kind = if placeable { 512 } else { 32 };
-    let install = world.resource::<crate::world::level::Install>().0.clone();
-    let id = world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
-        world.resource_scope(|world, talks: Mut<Talks>| {
-            let mut script = world.resource_mut::<ScriptWorld>();
-            crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
-                let l = paragon_core::game::commands::Location {
-                    area,
-                    position: paragon_core::math::Vec3::from_array(at),
-                    facing,
-                    orientation: None,
-                };
-                // As the script's CreateObject does (no bNoPermDeath):
-                paragon_core::world::objects::create::create_object(
-                    &mut f.game,
-                    kind,
-                    &template,
-                    l,
-                    "",
-                    true,
-                    NO_PERM_DEATH_CLEAR,
-                ) // CALL 0x00687830 at 0x00669705
-            })
-        })
-    });
+    let id = game(world, |f| {
+        let l = paragon_core::game::commands::Location {
+            area,
+            position: paragon_core::math::Vec3::from_array(at),
+            facing,
+            orientation: None,
+        };
+        // As the script's CreateObject does (no bNoPermDeath):
+        paragon_core::world::objects::create::create_object(
+            &mut f.game,
+            kind,
+            &template,
+            l,
+            "",
+            true,
+            NO_PERM_DEATH_CLEAR,
+        ) // CALL 0x00687830 at 0x00669705
+    })?;
     if let Some(h) = param(&params, "hostile").and_then(Value::as_array) {
         let n = |i: usize| h.get(i).and_then(Value::as_i64).unwrap_or(0) as i32;
         let on = h.get(2).and_then(Value::as_bool).unwrap_or(true);
-        world.resource_mut::<ScriptWorld>().0.set_hostile(n(0), n(1), on);
+        rules::rules_mut(world).set_hostile(n(0), n(1), on);
     }
     if let Some(g) = group {
-        let script = &mut world.resource_mut::<ScriptWorld>().0;
+        let script = rules::rules_mut(world);
         if let Some(o) = script.get_mut(id) {
             o.allegiance.group = g as i32;
             paragon_core::game::combat::perception::cache_hostility(script, id);
@@ -99,24 +92,22 @@ pub(super) fn travel(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
     let hint = param(&params, "hint").and_then(Value::as_i64);
     let table = param(&params, "table").and_then(Value::as_i64).unwrap_or(206);
     let install = world.resource::<crate::world::level::Install>().0.clone();
-    let mut script = world.resource_mut::<ScriptWorld>();
+    let script = rules::rules_mut(world);
     if let Some(hint) = hint {
         // As SetLoadHint resolves it at the call (core's `set_load_hint`, 0x00660EE0): the row's StrRef, the earlier hint
         // kept for a table or row not found.
         let data = crate::scripting::install_data::InstallData::new(&install, None);
         if let Some(strref) = paragon_core::gui::script_commands::set_load_hint(&data, table as i32, hint as i32) {
-            script.0.interface.load_hint = Some(strref);
+            script.interface.load_hint = Some(strref);
         }
     }
-    script
-        .0
-        .ask_area_transition(area, waypoint, paragon_core::scripting::value::OBJECT_INVALID);
+    script.ask_area_transition(area, waypoint, paragon_core::scripting::value::OBJECT_INVALID);
     Ok(json!({ "area": area, "waypoint": waypoint }))
 }
 
 /// Sends an object an event of a type (its ints and objects as given), delivered this frame.
-/// Runs a script of the install at once (`scripting::run_now`, as RunScript runs one), for a test of what a script command
-/// asks of the host: `{script, tag?}`, the caller the object of that tag (`#module` by default).
+/// Runs a script of the install at once (`scripting::run_now_in`, as RunScript runs one), for a test of what a script
+/// command asks of the host: `{script, tag?}`, the caller the object of that tag (`#module` by default).
 pub(super) fn run(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let name = param(&params, "script")
         .and_then(Value::as_str)
@@ -126,13 +117,9 @@ pub(super) fn run(In(params): In<Option<Value>>, world: &mut World) -> BrpResult
         world,
         param(&params, "tag").and_then(Value::as_str).unwrap_or("#module"),
     )?;
-    let install = world.resource::<crate::world::level::Install>().0.clone();
-    let result = world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
-        world.resource_scope(|world, talks: Mut<Talks>| {
-            let mut script = world.resource_mut::<ScriptWorld>();
-            crate::scripting::run_now(&mut script, &install, &mut cache, Some(&talks), &name, caller)
-        })
-    });
+    let result = scripts(world, |rules, install, cache, talks| {
+        crate::scripting::run_now_in(rules, install, cache, talks, &name, caller)
+    })?;
     match result {
         Ok(value) => Ok(json!({ "script": name, "caller": caller, "result": value })),
         Err(e) => Err(bad(e)),
@@ -185,23 +172,18 @@ pub(super) fn script_command(In(params): In<Option<Value>>, world: &mut World) -
     });
     ops.push(Op::Retn);
     let script = std::sync::Arc::new(Script::assemble("remote", ops));
-    let caller = world
-        .get_resource::<ScriptWorld>()
-        .map(|w| paragon_core::game::party::selection::controlled(&w.0))
-        .unwrap_or(0);
-    let install = world.resource::<crate::world::level::Install>().0.clone();
-    let result = world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
-        world.resource_scope(|world, talks: Mut<Talks>| {
-            let mut scripts = world.resource_mut::<ScriptWorld>();
-            crate::scripting::with_functions(&mut scripts, &install, &mut cache, Some(&talks), |f| {
-                let mut machine = Machine::default();
-                machine.caller = caller;
-                machine
-                    .run(&script, f)
-                    .map(|()| machine.stack().iter().map(|c| format!("{c:?}")).collect::<Vec<_>>())
-            })
-        })
-    });
+    let caller = if rules::has_rules(world) {
+        paragon_core::game::party::selection::controlled(rules::rules(world))
+    } else {
+        0
+    };
+    let result = game(world, |f| {
+        let mut machine = Machine::default();
+        machine.caller = caller;
+        machine
+            .run(&script, f)
+            .map(|()| machine.stack().iter().map(|c| format!("{c:?}")).collect::<Vec<_>>())
+    })?;
     match result {
         Ok(stack) => Ok(json!({ "stack": stack })),
         Err(e) => Err(bad(e.to_string())),
@@ -222,7 +204,7 @@ pub(super) fn event(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
         .unwrap_or_default();
     // `delay`: seconds from now (a pending event, as DelayCommand's, for a test of the saves' event queue).
     let delay = param(&params, "delay").and_then(Value::as_f64).unwrap_or(0.0).max(0.0);
-    let script = &mut world.resource_mut::<ScriptWorld>().0;
+    let script = rules::rules_mut(world);
     let mut e = paragon_core::scripting::events::EventData::new(kind as i32);
     e.target = object;
     e.creator = script.hero();
@@ -263,9 +245,9 @@ pub(super) fn event(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
 /// refuses an unpause); the clock follows at the next frame's head. Answers the pause as it now stands.
 pub(super) fn pause(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let asked = param(&params, "paused").and_then(Value::as_bool).unwrap_or(true);
-    let mut script = world.resource_mut::<crate::scripting::ScriptWorld>();
-    script.0.set_paused(asked);
-    Ok(json!({ "paused": script.0.paused() }))
+    let script = rules::rules_mut(world);
+    script.set_paused(asked);
+    Ok(json!({ "paused": script.paused() }))
 }
 
 /// Makes the hero as character creation does: `race` (1 dwarf, 2 elf, 3 human), `gender` (1 male, 2
@@ -305,15 +287,11 @@ pub(super) fn chargen(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
         name: param(&params, "name").and_then(Value::as_str).unwrap_or("").to_owned(),
         exit: None,
     };
-    let log = world.resource_scope(|world, mut script_world: Mut<ScriptWorld>| {
-        world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
-            let install = world.resource::<crate::world::level::Install>().0.clone();
-            let talks = world.get_resource::<Talks>();
-            crate::scripting::chargen::make_character(&mut script_world, &install, &mut cache, talks, &c)
-        })
-    });
+    let log = scripts(world, |rules, install, cache, talks| {
+        crate::scripting::chargen::make_character(rules, install, cache, talks, &c)
+    })?;
     let log = log.map_err(bad)?;
-    let hero = world.resource::<ScriptWorld>().0.hero();
+    let hero = rules::rules(world).hero();
     let mut answer = object_json(world, hero);
     answer["log"] = json!(log);
     Ok(answer)
@@ -331,13 +309,9 @@ pub(super) fn use_placeable(In(params): In<Option<Value>>, world: &mut World) ->
                 .ok_or_else(|| bad("use wants a tag or an id"))?,
         )?,
     };
-    let install = world.resource::<crate::world::level::Install>().0.clone();
-    world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
-        world.resource_scope(|world, talks: Mut<Talks>| {
-            let mut script = world.resource_mut::<ScriptWorld>();
-            let hero = script.0.hero();
-            crate::world::interact::use_object(&mut script, &install, &mut cache, Some(&talks), object, hero);
-        })
-    });
+    scripts(world, |rules, install, cache, talks| {
+        let hero = rules.hero();
+        crate::world::interact::use_object(rules, install, cache, talks, object, hero);
+    })?;
     Ok(json!({ "object": object }))
 }
