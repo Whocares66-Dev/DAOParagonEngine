@@ -439,9 +439,11 @@ fn the_start_asks_the_gate_under_the_items_tag() {
     }
 }
 
-/// When a use's command starts, the use-ability command shall immediately queue the approach unless on itself or its
-/// flags hold bit 1, and the turn unless on itself or they hold bit 2. [UseAbilityStart 0x00743F50: 0x0074424A,
-/// 0x0074425D, 0x00744483, TEST AL,2 0x0074449C, 0x007441FC]
+/// When a use's command starts, the use-ability command shall immediately queue the approach unless on itself or the
+/// caster's appearance's own flags hold bit 1, and the turn unless on itself or they hold bit 2; the flags of the
+/// effects the caster is under shall not be read, so a caster an effect holds still is given both.
+/// [UseAbilityStart 0x00743F50: 0x0074424A; the holder's slot 3 (0x006A9000) called at 0x00744259 and 0x0074447F, TEST
+/// AL,1 0x0074425B, TEST AL,2 0x00744481]
 #[test]
 fn the_approach_and_the_turn_follow_the_target_and_the_flags() {
     /// apr_base rows of USE_ROWS whose DefaultEffectFlags are 1 (may not move) and 2 (may not turn), and one of none.
@@ -452,22 +454,34 @@ fn the_approach_and_the_turn_follow_the_target_and_the_flags() {
         case: &'static str,
         appearance: i32,
         on_self: bool,
+        /// The flags of an effect the caster is under.
+        held: i32,
         approach: bool,
         turn: bool,
     }
+    /// An effect's flags that forbid moving and turning both (bits 1 and 2).
+    const HELD_STILL: i32 = 3;
     #[rustfmt::skip]
     let rows = [
-        Row { case: "free, another target: both", appearance: FREE, on_self: false, approach: true, turn: true },
-        Row { case: "on itself: neither", appearance: FREE, on_self: true, approach: false, turn: false },
-        Row { case: "on itself, may not move: neither", appearance: STILL, on_self: true, approach: false, turn: false },
-        Row { case: "may not move: it still turns", appearance: STILL, on_self: false, approach: false, turn: true },
-        Row { case: "may not turn: it still approaches", appearance: UNTURNING, on_self: false, approach: true, turn: false },
+        Row { case: "free, another target: both", appearance: FREE, on_self: false, held: 0, approach: true, turn: true },
+        Row { case: "on itself: neither", appearance: FREE, on_self: true, held: 0, approach: false, turn: false },
+        Row { case: "on itself, may not move: neither", appearance: STILL, on_self: true, held: 0, approach: false, turn: false },
+        Row { case: "may not move: it still turns", appearance: STILL, on_self: false, held: 0, approach: false, turn: true },
+        Row { case: "may not turn: it still approaches", appearance: UNTURNING, on_self: false, held: 0, approach: true, turn: false },
+        Row { case: "held still by an effect: both all the same", appearance: FREE, on_self: false, held: HELD_STILL, approach: true, turn: true },
     ];
     for row in rows {
         let (mut w, area) = world();
         let c = living(&mut w, area);
         let t = living(&mut w, area);
         of_appearance(&mut w, c, row.appearance);
+        if row.held != 0 {
+            let effect = crate::game::effects::EffectData {
+                flags: row.held,
+                ..Default::default()
+            };
+            give_effect(&mut w, c, effect);
+        }
         let target = if row.on_self { c } else { t };
         let expected = UseMoves {
             approach: row.approach,

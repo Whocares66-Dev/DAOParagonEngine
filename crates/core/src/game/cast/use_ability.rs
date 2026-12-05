@@ -119,7 +119,7 @@ pub struct Casting {
     /// The conjure's loop clip's row (`AbilityRow::conjure_loop_anim`).
     pub loop_anim: Option<i32>,
     pub flight: Option<crate::game::combat::ability::Flight>,
-    /// Whether the use approaches and turns, as its start read the caster's effects ([`crate::game::combat::ability::use_moves`]).
+    /// Whether the use approaches and turns, as its start read the caster's own flags ([`crate::game::combat::ability::use_moves`]).
     pub moves: crate::game::combat::ability::UseMoves,
     /// The conjure's seconds as the start computed them ([`crate::game::combat::ability::conjure_seconds`]), and the id of its held visual
     /// effect, 0 for none (the use's int 3, [`crate::game::effects::engine_adds::add_conjure_effect`]).
@@ -629,6 +629,14 @@ impl Casting {
         let Some(there) = self.aim(game.world) else {
             return self.end(host, object, crate::game::combat::attack::TARGET_DESTROYED);
         };
+        // `ApproachTargetValid` (0x007A59C0), which the approaches to an object (sub-actions 4 and 15) open with on every
+        // run: a target in another area than the caster's, or the caster itself, is -7 too. The approach to a point (14)
+        // has no target to test.
+        if target != crate::scripting::value::OBJECT_INVALID
+            && crate::game::approach::elsewhere_or_itself(game.world, object, target)
+        {
+            return self.end(host, object, crate::game::combat::attack::TARGET_DESTROYED);
+        }
         self.seen = there;
         // The approach's sub-action takes its first step (`CSSubActionHandler::Execute` 0x007A7300 begins every
         // sub-action's progress).

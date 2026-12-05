@@ -35,14 +35,22 @@ pub fn effects_flags(world: &World, data: Option<&dyn Data>, object: u32) -> i32
         .get(object)
         .filter(|o| !matches!(o.kind, ObjectType::Area | ObjectType::Module))
         .map_or(0, |o| {
-            let base = if o.kind == ObjectType::Creature {
-                data.and_then(|d| d.m2da_int(TABLE_APPEARANCE, "DefaultEffectFlags", o.appearance, ""))
-                    .unwrap_or(0)
-            } else {
-                0
-            };
-            o.effects.valid().fold(base, |f, e| f | e.flags)
+            o.effects
+                .valid()
+                .fold(default_effect_flags(world, data, object), |f, e| f | e.flags)
         })
+}
+
+/// An object's own effect flags, with no effect's among them (`EffectsHolder`'s slot 3, +0xC, which `GetEffectsFlags`
+/// 0x00A64740 calls first at 0x00A64749): for a creature its appearance's `DefaultEffectFlags` (0x006A9000, apr_base), 0
+/// for anything else or an object not there. `Commands::UseAbilityStart` (0x00743F50) asks this slot itself, not
+/// `GetEffectsFlags`.
+pub fn default_effect_flags(world: &World, data: Option<&dyn Data>, object: u32) -> i32 {
+    world
+        .get(object)
+        .filter(|o| o.kind == ObjectType::Creature)
+        .and_then(|o| data.and_then(|d| d.m2da_int(TABLE_APPEARANCE, "DefaultEffectFlags", o.appearance, "")))
+        .unwrap_or(0)
 }
 
 /// `CCParty::GetCommonEffectFlags` (0x0062FFC0): the flags every selected creature has, the AND of each one's

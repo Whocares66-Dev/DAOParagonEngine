@@ -199,6 +199,11 @@ pub fn approach_run(
     let Some(there) = target_place(f.game.world, target) else {
         return fail(host, object, crate::game::combat::attack::TARGET_DESTROYED);
     };
+    // `ApproachTargetValid` (0x007A59C0), which both approaches open with on every run (0x007AA28B, and ApproachMelee's
+    // call with distance 0.0): a target in another area, or the attacker itself, is -7 too.
+    if crate::game::approach::elsewhere_or_itself(f.game.world, object, target) {
+        return fail(host, object, crate::game::combat::attack::TARGET_DESTROYED);
+    }
     let here = host.here();
     // The approach's first run (flag 0 clear) that does not answer 1 at once draws on the move: `SetWeaponState(creature,
     // int 2 = 1, overlay 1)` (0x007A4F90; ApproachMelee at 0x007AA76E after `InMeleeReach` failed at 0x007AA74D `JZ`,
@@ -385,10 +390,10 @@ pub fn strike_run(
         let set_up = match step.kind {
             StrikeKind::TurnAttack => pending_turn(f, host, object, target),
             StrikeKind::Swing | StrikeKind::Shot => {
-                if target_place(f.game.world, target).is_none() {
-                    return fail(host, object, crate::game::combat::attack::TARGET_DESTROYED);
-                }
-                // The pending step (COMMAND_PENDING asked of the scripts, or the command's forced result taken).
+                // The pending step (COMMAND_PENDING asked of the scripts, or the command's forced result taken). Its
+                // failures come in the exe's order, the attacker's before the target's (`Swing` 0x007A87C0: dead -1 at
+                // 0x007A8820, its flags' bit 4 -8 at 0x007A8830, then the target gone or dead -7 at 0x007A888A;
+                // `ShotPending` 0x007A6490: -3, -8, -7): no test of the target is made ahead of it here.
                 let ranged = step.kind == StrikeKind::Shot;
                 match crate::game::combat::attack::swing::attack_pending(&mut f.game, object, target, ranged) {
                     Err(status) => Err(status),
@@ -991,6 +996,51 @@ mod tests {
         assert_eq!(step(&mut f, &mut host, attacker, 0.0), Answer::Failed(destroyed));
         assert!(host.lines.last().unwrap().ends_with(&format!(": {destroyed}")));
         assert_eq!(current_kind(f.game.world, attacker), None);
+    }
+
+    /// If an attack's target is in another area than the attacker, then the approach shall end the attack with
+    /// COMMAND_FAILED_TARGET_DESTROYED on the run that finds it, walking nowhere. [ApproachTargetValid 0x007A59C0: the
+    /// area ids at 0x007A59F2; called first by ApproachMelee 0x007AA560 and ApproachRanged 0x007AA200]
+    #[test]
+    fn an_attack_whose_target_is_in_another_area_ends_target_destroyed() {
+        let mut world = World::default();
+        let (attacker, target, _) = attacking(&mut world, 0);
+        let elsewhere = world.add(ObjectType::Area, "b", "b", world.module(), Vec3::ZERO);
+        world.get_mut(target).unwrap().area = elsewhere;
+        let mut host = host();
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        let destroyed = crate::game::combat::attack::TARGET_DESTROYED;
+        assert_eq!(step(&mut f, &mut host, attacker, 0.0), Answer::Failed(destroyed));
+        assert_eq!(current_kind(f.game.world, attacker), None);
+    }
+
+    /// If a blow's first run finds both its attacker disabled (its effects' flags' bit 4) and its target gone, then the
+    /// attack shall end with the attacker's failure (-8), not the target's (-7), a swing and a shot alike. [Swing
+    /// 0x007A87C0: 0x007A8830 before 0x007A888A; ShotPending 0x007A6490: 0x007A6510 before 0x007A6530]
+    #[test]
+    fn a_disabled_attackers_blow_at_a_target_gone_ends_disabled() {
+        for kind in [StrikeKind::Swing, StrikeKind::Shot] {
+            let mut world = World::default();
+            let (attacker, target, order) = attacking(&mut world, 0);
+            at_blow(&mut world, attacker, order, kind, None);
+            world
+                .get_mut(attacker)
+                .unwrap()
+                .effects
+                .push(crate::game::effects::EffectData {
+                    flags: crate::game::combat::attack::swing::FLAG_SWING_DISABLED,
+                    ..Default::default()
+                });
+            world.destroy(target);
+            let mut host = host();
+            let mut f = crate::scripting::delivery::functions(&mut world);
+            let disabled = crate::game::combat::ability::DISABLED;
+            assert_eq!(
+                step(&mut f, &mut host, attacker, 0.0),
+                Answer::Failed(disabled),
+                "{kind:?}"
+            );
+        }
     }
 
     /// The approach's move update ends the attack with its status (0x007A9130's answer other than 0 or 1), and goes on

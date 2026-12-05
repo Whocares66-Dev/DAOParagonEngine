@@ -208,12 +208,15 @@ pub fn conjure_effect_ms(seconds: f32, speed: f32) -> i32 {
     (ms as f32 / speed) as i32
 }
 
-/// The sub-actions `Commands::UseAbilityStart` (0x00743F50) queues before the use's sub-action 50, by the caster's effects'
-/// flags as the builder reads them (`GetEffectsFlags`, the appearance's `DefaultEffectFlags` among them): none for a use on
-/// the caster itself (0x0074424A); else the approach (4, 14 or 15) unless bit 1 (`EFFECT_FLAG_DISABLE_MOVEMENT`) is set
-/// (`TEST AL, 1` at 0x0074425D), so a creature that may not move uses it from where it stands; and the turn to face (39 or
-/// 40) unless bit 2 is set (`TEST AL, 2` at 0x00744483), so one that may not turn uses it unturned. Read once, at the start:
-/// an effect taken or given later changes neither.
+/// The sub-actions `Commands::UseAbilityStart` (0x00743F50) queues before the use's sub-action 50, by the caster's own
+/// effect flags: the builder calls the effects holder's slot 3 (`MOV EAX, [EDX+0xC]; CALL EAX` at 0x00744253 and
+/// 0x00744479), which for a creature is its appearance's `DefaultEffectFlags` alone (0x006A9000,
+/// [`queries::default_effect_flags`]), not `GetEffectsFlags` (0x00A64740), so no effect the caster is under is in them.
+/// None for a use on the caster itself (0x0074424A); else the approach (4, 14 or 15) unless bit 1
+/// (`EFFECT_FLAG_DISABLE_MOVEMENT`) is set (`TEST AL, 1` at 0x0074425B), so a creature whose appearance may not move uses
+/// it from where it stands; and the turn to face (39 or 40) unless bit 2 is set (`TEST AL, 2` at 0x00744481). A caster an
+/// effect holds still is given the approach and the turn all the same, and it is those sub-actions' own tests that then
+/// hold or fail the use (`ApproachMelee`'s -8 at 0x007AA870, `TurnToward`'s -8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UseMoves {
     pub approach: bool,
@@ -227,7 +230,7 @@ pub fn use_moves(world: &World, data: &dyn Data, caster: u32, target: u32) -> Us
             turn: false,
         };
     }
-    let flags = queries::effects_flags(world, Some(data), caster);
+    let flags = queries::default_effect_flags(world, Some(data), caster);
     UseMoves {
         approach: flags & crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED == 0,
         turn: flags & crate::game::combat::attack::turn_toward::FLAG_TURN_DISABLED == 0,

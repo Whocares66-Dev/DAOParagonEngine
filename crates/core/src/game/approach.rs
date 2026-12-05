@@ -138,6 +138,23 @@ pub fn target_gone(dead: bool, allow_dead: bool, other_area: bool, itself: bool,
     (dead && !allow_dead) || other_area || (itself && away == 0.0)
 }
 
+/// `ApproachTargetValid` (0x007A59C0)'s two tests that are not of the target's life, for an approach with no away
+/// distance, as an attack's and an ability's are (`ApproachMelee` 0x007AA560 passes 0.0 itself; `AttackStart` 0x00742FD0
+/// and `UseAbilityStart` 0x00743F50 set no float 4 on sub-action 15's data): whether the target, being there, is in
+/// another area than the walker (the area ids compared at 0x007A59F2) or is the walker itself. Either ends the approach
+/// with COMMAND_FAILED_TARGET_DESTROYED (-7), on whichever run finds it.
+pub fn elsewhere_or_itself(world: &World, walker: u32, target: u32) -> bool {
+    world.get(target).is_some_and(|t| {
+        target_gone(
+            false,
+            false,
+            Some(t.area) != world.get(walker).map(|o| o.area),
+            target == walker,
+            0.0,
+        )
+    })
+}
+
 /// `CSSubActionHandler::SetApproachGoal` (0x007A6CA0)'s branch: whether the goal is `ChooseAwayGoal`'s (0x007A5450,
 /// [`crate::game::approach::away_goal::flee_goal`]) at `away` (float 4) from the target rather than `PlainApproachGoal`'s (0x007A31C0,
 /// [`crate::ai::move_update::plain_goal`]) about vector 1. Any float 4 but 0 asks the away goal, a NaN too (`FUCOM` unordered,
@@ -744,6 +761,23 @@ mod tests {
         assert_eq!(clamp_range(1.0, 3.0), (3.0, 3.0));
         assert_eq!(clamp_range(-5.0, 1.5), (1.5, 1.5));
         assert_eq!(clamp_range(4.0, 3.0), (4.0, 3.0));
+    }
+
+    /// While an approach has no away distance, its target shall be refused where it stands in another area than the
+    /// walker or is the walker itself, and taken where it is another object of the walker's area; a target that is not
+    /// there is the life test's to refuse. [ApproachTargetValid 0x007A59C0: 0x007A59F2 and the ids' compare]
+    #[test]
+    fn a_target_elsewhere_or_the_walker_itself_is_refused() {
+        let (mut w, area) = crate::test_support::world();
+        let walker = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        let near = crate::test_support::creature(&mut w, area, 0, Vec3::X);
+        let far = crate::test_support::creature(&mut w, area, 0, Vec3::X);
+        let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        w.get_mut(far).unwrap().area = elsewhere;
+        assert!(!elsewhere_or_itself(&w, walker, near));
+        assert!(elsewhere_or_itself(&w, walker, far));
+        assert!(elsewhere_or_itself(&w, walker, walker));
+        assert!(!elsewhere_or_itself(&w, walker, crate::scripting::value::OBJECT_INVALID));
     }
 
     /// Unordered compares (TEST AH,0x41 at 0x007A2298, JP at 0x007A22BB and 0x007A22E3): a NaN is not clamped and skips
