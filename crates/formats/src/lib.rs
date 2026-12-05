@@ -37,6 +37,8 @@
 //! - [`gad`]: a clip's root motion (`.gad`): its travel's and turn's keys.
 //! - [`anb`]: a blend tree (`.anb`): a creature's (GFF4), its named nodes and their clips; a room's (XML).
 //! - [`level`]: a level's layout (`.arl`), its rooms' definitions (`.rml`) and its rooms' lights (`_ll.mmh`, `_lc.mmh`).
+//! - [`walk_grid`]: the walk grid, a level's (in its `.arl`) and a placeable's patches (`.pwk`): cells, heights, sounds,
+//!   light subsets, the coarse levels and the static collision as written.
 
 pub mod addins;
 pub mod anb;
@@ -64,4 +66,5 @@ mod tags;
 pub mod talk_tables;
 pub mod template;
 pub mod tlk;
+pub mod walk_grid;
 pub mod xml;

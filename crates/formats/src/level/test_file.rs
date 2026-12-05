@@ -14,6 +14,8 @@ pub(crate) const GENERIC_REFS: u16 = LIST | REFERENCE;
 
 pub(crate) const U8: u16 = Type::U8 as u16;
 pub(crate) const S8: u16 = Type::S8 as u16;
+pub(crate) const U16: u16 = Type::U16 as u16;
+pub(crate) const S16: u16 = Type::S16 as u16;
 pub(crate) const U32: u16 = Type::U32 as u16;
 pub(crate) const S32: u16 = Type::S32 as u16;
 pub(crate) const F32: u16 = Type::F32 as u16;
@@ -112,6 +114,10 @@ impl Gff4 {
 
     pub(crate) fn u8(&mut self, at: At, label: u32, value: u8) {
         self.put(at, label, &[value]);
+    }
+
+    pub(crate) fn u16(&mut self, at: At, label: u32, value: u16) {
+        self.put(at, label, &value.to_le_bytes());
     }
 
     pub(crate) fn i32(&mut self, at: At, label: u32, value: i32) {
