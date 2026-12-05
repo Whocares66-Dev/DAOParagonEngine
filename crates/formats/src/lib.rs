@@ -26,6 +26,9 @@
 //!   by name.
 //! - [`tlk`]: a talk table (`.tlk`): its slots and the exe's hashed search for a string id.
 //! - [`talk_tables`]: the game's list of talk tables: a name's tables loaded, the gender's reorder, an id's text.
+//! - [`save`]: a saved game (`.das`) read whole into plain records, and its metadata (`.das.met`).
+
+
 
 pub mod bytes;
 pub mod conversation;
@@ -40,6 +43,8 @@ pub mod m2da;
 pub mod plot;
 pub mod resources;
 
+
+pub mod save;
 pub mod talk_tables;
 pub mod template;
 pub mod tlk;

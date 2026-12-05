@@ -1,0 +1,195 @@
+//! A saved game of the original (`<name>.das`): a GFF4 ([`crate::gff4`]) of type `SAVE`, read into plain records.
+//!
+//! Sources: the game's saves; DAOLib's reading (`src/dao/core/Savegame.cpp`, `Savegame.h`, `SavegameLabels.h`,
+//! `SaveMeta.cpp` at daa5266, and its `dev/SAVES.md`), whose labels and widths this follows; and the exe's loaders
+//! (DAODecomp), named in each part, which this follows where they differ from DAOLib. The records mirror daolib-sys's
+//! `Saved*` field for field, so that a caller moves from one to the other by name.
+//!
+//! # The file
+//!
+//! The top struct (`SAVE`) holds the campaign (16000, `MODU`), the areas kept (16001, a list of `ARE1`), the player
+//! (16002, `PLYR`, with the hero's `CRP1`), the party (16003, `PRTY`), the version (16004, `VERS`), the game's state
+//! (16005, `GMST`), the add-ins (16006) and the world database's id pools (16500, `WDBE` each).
+//!
+//! # The load's order
+//!
+//! `GameModeLoading::UpdateGameLoad` (0x006C76F0) restores a save step by step, and the parts are read in its order:
+//! the world database ([`meta`]'s id pools) and the game state's clock and effect counter ([`events`]); the campaign
+//! ([`campaign`], with the journal and plots of [`journal`] and the [`world_map`]), the hero's gender choosing the
+//! talk tables' (the hero's appearance in [`creature`]); the party made with the party list's ObjectID; the player
+//! and the hero ([`party`], [`creature`]); the party ([`party`], with its [`item`]s and plots); the areas ([`area`],
+//! with their [`placeable`]s, [`trigger`]s, creatures, waypoints, stores, sound objects and areas of effect, and on
+//! every object its [`effect`]s, commands and [`variables`]); and last the AI master's event queue ([`events`]).
+//!
+//! # Absent, unset, and the defaults
+//!
+//! The engine's getters read a field where the struct's template has it and give the caller's default where it has
+//! not; most of a save's loaders pass the object's own value as that default, the object having been made from its
+//! template first. So a field that a loader reads over an object (a creature, an item, a placeable, a trigger, a
+//! waypoint, a store, an area of effect, an effect's priority, a party flag) is an `Option` here, none where the file
+//! lacks it, and its doc says what the loader keeps. Where a loader also asks `IsFieldUnset` (a slot of 0xFF bytes) and
+//! keeps its value for such a field too, that field is none for an unset slot as well; every such field says so.
+//! Where a loader passes a constant instead (the journal's entries, the world map, the event queue, a sound object, the
+//! campaign's entry), the field is that constant where absent, and the part's doc says which.
+//!
+//! Every read is bounds-checked: [`Save::parse`] answers an error for bytes that are no GFF4 or no save, and a part
+//! that does not read gives what it held, as a damaged save loads in the engine. Nothing here panics on any bytes.
+//!
+//! # What is read
+//!
+//! Every part daolib-sys's `Saved*` records carry, from the version and the metadata to the event queue. Not read,
+//! though the loaders read them: a creature's looping animation, interaction radius, heartbeat, ghost, statue,
+//! show-as-ally, can-change-equipment, max items, crafting recipes, treasure group, default sound set and minimised
+//! headers; a placeable's RoomIDs (not saved); a trap's and a transition's fields (written, not read); the story so
+//! far of the save (16008, which the load reads nowhere).
+
+pub mod area;
+pub mod campaign;
+pub mod creature;
+pub mod effect;
+pub mod events;
+mod fields;
+pub mod item;
+pub mod journal;
+pub mod labels;
+pub mod meta;
+pub mod party;
+pub mod placeable;
+pub mod trigger;
+pub mod variables;
+pub mod world_map;
+
+#[cfg(test)]
+mod tests;
+
+use crate::bytes::ReadError;
+use crate::gff4::{File, Struct};
+
+/// The engine's id of no object.
+pub const NO_OBJECT: u32 = u32::MAX;
+/// The world database's group whose last id is the objects' (`last_object_id`).
+const OBJECT_GROUP: u32 = 0;
+
+/// Where a record was read from: a struct of a template at a place in the file's bytes, which
+/// [`crate::gff4::File::struct_at`] gives back, for a caller that reads the fields a load takes by their labels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Source {
+    pub template: usize,
+    pub offset: usize,
+}
+
+impl Source {
+    fn of(s: &Struct<'_>) -> Self {
+        Self {
+            template: s.template_index(),
+            offset: s.offset(),
+        }
+    }
+}
+
+/// A saved game, read whole.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Save {
+    /// The campaign; the record's default where the save has no campaign struct.
+    pub campaign: campaign::SavedCampaign,
+    /// The hero (the PLYR's CRP1); none where the save has none, which the engine's load refuses
+    /// (`LoadFromSavegame` fails, `LoadFailureCharacter`).
+    pub hero: Option<creature::SavedCreature>,
+    /// The party; none where the save has no party list, which the engine tells from an empty one
+    /// (`GetPartyListStruct` 0x00642F60 answers no struct) and the hero import refuses (0x0069DF70).
+    pub party: Option<party::SavedParty>,
+    /// The areas kept, in the list's order.
+    pub areas: Vec<area::SavedArea>,
+    /// The seconds played (16298); 0 where absent or unset.
+    pub seconds_played: i32,
+    pub version: meta::Version,
+    /// The player's area-map zoom (16295) and legend (16296, read only with the zoom); none keeps a new party's, 1.0
+    /// and false (`CreateParty` 0x0069D200).
+    pub map_zoom: Option<f32>,
+    pub map_legend: Option<bool>,
+    pub add_ins: Vec<meta::SavedAddIn>,
+    /// The world timer (16700): the day and the milliseconds into it; 0 where absent.
+    pub world_timer: (i32, i32),
+    /// The effect counter (16626): the id of the next effect made; none where absent or unset, which the load takes as
+    /// 1 (`UpdateGameLoad` 0x006C76F0).
+    pub next_effect_id: Option<i32>,
+    /// Every id pool (16500): its group and its last id, in file order.
+    pub id_pools: Vec<(u32, u32)>,
+    /// The AI master's queue: the events still to come.
+    pub events: Vec<events::SavedEvent>,
+}
+
+impl Save {
+    /// The save in a `.das`'s bytes: an error for bytes that are no GFF4, of another type than `SAVE`, or with no
+    /// struct.
+    pub fn parse(bytes: &[u8]) -> Result<Self, ReadError> {
+        let file = File::parse(bytes)?;
+        if file.file_type() != "SAVE" {
+            return Err(ReadError {
+                at: 12,
+                what: "a GFF4 of another type than a saved game (SAVE)",
+            });
+        }
+        let top = file.root().ok_or(ReadError {
+            at: 20,
+            what: "a saved game with no struct",
+        })?;
+        let state = top
+            .child(labels::GAME_STATE)
+            .map(|g| events::read(&g))
+            .unwrap_or_default();
+        let player = top
+            .child(labels::PLAYERCHAR)
+            .map(|p| party::player(&p))
+            .unwrap_or_default();
+        Ok(Self {
+            campaign: top
+                .child(labels::CAMPAIGN)
+                .map(|c| campaign::SavedCampaign::read(&c))
+                .unwrap_or_default(),
+            hero: player.hero,
+            party: top.child(labels::PARTY_LIST).map(|p| party::SavedParty::read(&p)),
+            areas: top
+                .structs(labels::AREA_LIST)
+                .iter()
+                .map(area::SavedArea::read)
+                .collect(),
+            seconds_played: player.seconds_played,
+            version: top
+                .child(labels::VERSION)
+                .map(|v| meta::Version::read(&v))
+                .unwrap_or_default(),
+            map_zoom: player.map_zoom,
+            map_legend: player.map_legend,
+            add_ins: meta::add_ins(&top),
+            world_timer: state.world_timer,
+            next_effect_id: state.next_effect_id,
+            id_pools: meta::id_pools(&top),
+            events: state.events,
+        })
+    }
+
+    /// The tags of the areas the save keeps, in order.
+    pub fn area_tags(&self) -> impl Iterator<Item = &str> {
+        self.areas.iter().map(|a| a.tag.as_str())
+    }
+
+    /// The area of a tag, found as `CSAreaList::FindArea` (0x006FA910) finds it: both tags upper-cased in ASCII, so
+    /// the case does not matter. None where the save keeps none, or keeps one the engine ignores
+    /// ([`area::SavedArea::used`]).
+    pub fn area(&self, tag: &str) -> Option<&area::SavedArea> {
+        self.areas
+            .iter()
+            .find(|a| a.tag.eq_ignore_ascii_case(tag))
+            .filter(|a| a.used())
+    }
+
+    /// The last id of the objects' pool (group 0): where the game numbered the objects it made. The first pool's,
+    /// where that is group 0, as daolib-sys gives it; 0 otherwise.
+    pub fn last_object_id(&self) -> u32 {
+        match self.id_pools.first() {
+            Some(&(OBJECT_GROUP, last)) => last,
+            _ => 0,
+        }
+    }
+}

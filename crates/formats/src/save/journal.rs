@@ -1,0 +1,147 @@
+//! The plots and the journal: the plot manager's flags (`PLMR`, the party's 16400: every plot the game knows, by
+//! GUID, read by 0x0075E300) and the journal (`JRNL`, the campaign's 16504), read by `Journal::ReadFromSave`
+//! (0x006F7290) in the order the groups, the active quests (AddPlot), the completed ones (AddPlot with completed forced,
+//! then CompletePlot), the orphans, the plot destinations, the conversations (in reverse list order), the story text,
+//! and last the marked quest (SetActivePlot with 16510, at 0x006F81F5, which finds the entry of that resref or none).
+//!
+//! A value a quest or another of the journal's structs lacks is the loader's own default, 0 or empty; a string
+//! reference none where the field is absent.
+
+use super::fields;
+use super::labels as l;
+use crate::gff4::Struct;
+
+/// The plot manager's flags of one plot (`PLEN`): its GUID (32 hexadecimal digits) and its four words of 32 flags.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SavedPlot {
+    pub guid: String,
+    pub words: [u32; 4],
+}
+
+impl SavedPlot {
+    fn read(s: &Struct<'_>) -> Self {
+        let mut words = [0; 4];
+        for (word, label) in words.iter_mut().zip(l::PLOT_FLAGS_1..) {
+            *word = fields::dword(s, label).unwrap_or(0);
+        }
+        Self {
+            guid: fields::text(s, l::PLOT_GUID).unwrap_or_default(),
+            words,
+        }
+    }
+}
+
+/// The plot manager's plots (16401) and the journal's unread codex entries (16521, wide strings as the plot manager
+/// writes them, 0x0075CE00).
+pub(super) fn plot_manager(s: &Struct<'_>) -> (Vec<SavedPlot>, Vec<String>) {
+    let plots = s.structs(l::PLOT_LIST).iter().map(SavedPlot::read).collect();
+    (plots, s.strings(l::UNREAD_CODEX))
+}
+
+/// A journal entry (`QEST`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SavedQuest {
+    /// Its plot's resref (16510).
+    pub resref: String,
+    /// Its parent plot (16509).
+    pub parent: String,
+    pub group: String,
+    pub completed: bool,
+    /// The title's and the text's string references (16507, 16508), none where the field is absent.
+    pub title: Option<u32>,
+    pub text: Option<u32>,
+    /// The Updated flag (changed since the player last looked; 16540).
+    pub updated: bool,
+    /// The tag of the area the quest sends the player to (16512); none where absent or empty.
+    pub area: Option<String>,
+    /// The quest's offer (16541, the entry's +0x180): read where not unset (Journal.cpp:2810); none where absent,
+    /// unset or empty.
+    pub offer_id: Option<String>,
+}
+
+impl SavedQuest {
+    fn read(s: &Struct<'_>) -> Self {
+        let nonempty = |t: Option<String>| t.filter(|t| !t.is_empty());
+        Self {
+            resref: fields::text(s, l::J_RESREF).unwrap_or_default(),
+            parent: fields::text(s, l::Q_PARENT).unwrap_or_default(),
+            group: fields::text(s, l::Q_GROUP).unwrap_or_default(),
+            completed: fields::flag(s, l::Q_COMPLETED).unwrap_or(false),
+            title: s.tlk(l::Q_TITLE).map(|t| t.strref),
+            text: s.tlk(l::Q_TEXT).map(|t| t.strref),
+            updated: fields::flag(s, l::Q_UPDATED).unwrap_or(false),
+            area: nonempty(fields::text(s, l::Q_AREA_TAG)),
+            offer_id: nonempty(fields::unset_aware(s, l::Q_OFFER, fields::text)),
+        }
+    }
+
+    fn list(s: &Struct<'_>, label: u32) -> Vec<Self> {
+        s.structs(label).iter().map(Self::read).collect()
+    }
+}
+
+/// A group of the journal's PlotGroups (16525), added on a load by `Journal::AddPlotGroup` (0x006F7290, 0x006F73B0).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SavedJournalGroup {
+    pub resref: String,
+    /// The group's Priority (+0xD4, 16529).
+    pub priority: u16,
+    /// Whether it is open in the current list (+0xB4, 16527) and in the completed one (+0xC4, 16528).
+    pub open_in_current: bool,
+    pub open_in_completed: bool,
+}
+
+/// The journal's fields of the campaign, as [`super::campaign::SavedCampaign`] holds them.
+#[derive(Default)]
+pub(super) struct Journal {
+    pub active: Vec<SavedQuest>,
+    pub completed: Vec<SavedQuest>,
+    /// The orphans (16522): parts `AddEntry` filed before their quest was in the journal.
+    pub orphans: Vec<SavedQuest>,
+    pub marked: String,
+    pub story_text: Option<u32>,
+    pub destinations: Vec<(String, Vec<String>)>,
+    pub conversations: Vec<Vec<[u32; 3]>>,
+    pub groups: Vec<SavedJournalGroup>,
+}
+
+pub(super) fn read(s: &Struct<'_>) -> Journal {
+    Journal {
+        active: SavedQuest::list(s, l::J_ACTIVE),
+        completed: SavedQuest::list(s, l::J_COMPLETE),
+        orphans: SavedQuest::list(s, l::J_ORPHANS),
+        marked: fields::text(s, l::J_RESREF).unwrap_or_default(),
+        story_text: s.tlk(l::J_STORY_TEXT).map(|t| t.strref),
+        destinations: s
+            .structs(l::J_PLOT_DESTINATIONS)
+            .iter()
+            .map(|d| (fields::text(d, l::PD_TAG).unwrap_or_default(), d.strings(l::PD_GUIDS)))
+            .collect(),
+        conversations: s
+            .structs(l::J_CONVERSATIONS)
+            .iter()
+            .map(|c| {
+                c.structs(l::CONV_LINES)
+                    .iter()
+                    .map(|line| {
+                        [
+                            fields::dword(line, l::CL_SPEAKER).unwrap_or(0),
+                            fields::dword(line, l::CL_TEXT).unwrap_or(0),
+                            u32::from(fields::byte(line, l::CL_REPLY).unwrap_or(0)),
+                        ]
+                    })
+                    .collect()
+            })
+            .collect(),
+        groups: s
+            .structs(l::J_GROUPS)
+            .iter()
+            .map(|g| SavedJournalGroup {
+                resref: fields::text(g, l::JG_RESREF).unwrap_or_default(),
+                priority: fields::word(g, l::JG_PRIORITY).unwrap_or(0),
+                open_in_current: fields::flag(g, l::JG_CURRENT).unwrap_or(false),
+                open_in_completed: fields::flag(g, l::JG_COMPLETED).unwrap_or(false),
+            })
+            .collect(),
+    }
+}

@@ -1,0 +1,165 @@
+//! The party (`PRTY`, the top struct's 16003) and the player (`PLYR`, 16002) with the hero (`CRP1`, its 16208).
+//!
+//! The player: `CCPlayer::LoadFromSavegame` (0x0069DBB0) reads the map's zoom (16295) and, only where the zoom is
+//! present, its legend (16296); the time played (16298), 0 where absent or unset (CCPlayer.cpp:442); and the hero.
+//!
+//! The party: `CCParty::Load` (0x00637D50, CCPartyLoad.cpp) over a party made fresh for the load, so a field the save
+//! lacks is the new party's: the pool (a creature whose id the world has already is skipped by the engine), the leader
+//! (applied only where that creature exists), the selected character (applied after the party is placed; -1 where
+//! absent), the plot manager, the inventory (0x00740790: MaxItems, backpack, plot items, money, recipes), the seen
+//! lines, the four flags (each only where present, the byte 1 alone true; the run flag only where not unset), the quick
+//! bar's expansion (where present and not unset), the picker's status (2 where absent), the backpack's sort (where not
+//! unset), the approvals (each description where present and not unset), the stored items, the new items.
+
+use super::creature::SavedCreature;
+use super::fields;
+use super::item::{SavedItem, items_if_present};
+use super::journal::{self, SavedPlot};
+use super::labels as l;
+use crate::gff4::Struct;
+
+/// The picker's status of a save that has none: PP_GUI_STATUS_USE, the load's default (CCPartyLoad.cpp, 0x3f92).
+const DEFAULT_PICKER_GUI_STATUS: i32 = 2;
+/// The byte a party flag is true for (`CCParty::Load` 0x00637D50: `cmp al,1; sete`).
+const FLAG_TRUE: u8 = 1;
+
+/// An item the party took from a member or from its backpack (`StoreFollowerInventory`, `StorePartyInventory`) and
+/// where it goes back (`PTIT` of 16288: item 16284, owner 16285, slot 16286, weapon set 16287).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SavedStoredItem {
+    pub item: u32,
+    pub owner: u32,
+    pub slot: u32,
+    pub weapon_set: u32,
+}
+
+/// The party (`PRTY`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SavedParty {
+    /// Its ObjectID, which `CreateParty` makes the party with (0 where absent, `UpdateGameLoad` 0x006C76F0).
+    pub id: u32,
+    /// The members of the pool other than the hero (`CRL1`, 16204), in the order they joined.
+    pub pool: Vec<SavedCreature>,
+    /// The one backpack (16210), the plot items (16211) and the purse (16212, copper).
+    pub backpack: Option<Vec<SavedItem>>,
+    pub plot_items: Option<Vec<SavedItem>>,
+    pub money: Option<i32>,
+    /// MaxItems (16226) of the backpack.
+    pub max_items: Option<i32>,
+    /// The crafting recipes known (16227).
+    pub recipes: Option<Vec<i32>>,
+    /// The selected character (16270); -1 where absent.
+    pub selected: u32,
+    /// The leader (16278); none keeps the new party's.
+    pub leader: Option<u32>,
+    /// Each approval record's follower and level (16275: 16276, 16277).
+    pub approval: Vec<(i32, i32)>,
+    /// Each approval record's description (16297), a string reference, by follower; a record without one, or with one
+    /// unset, is absent.
+    pub approval_desc: Vec<(i32, u32)>,
+    /// The party picker's status (16274: 0 no use, 1 read only, 2 use).
+    pub picker_gui_status: i32,
+    /// HoldPositions (16293), RunInDriveMode (16294), QuickbarLocked (16292) and AutoLevelDefault (16291): the byte 1
+    /// alone is true; none where the save lacks the field (RunInDriveMode also where unset).
+    pub hold_positions: Option<bool>,
+    pub run_in_drive_mode: Option<bool>,
+    pub quickbar_locked: Option<bool>,
+    pub auto_level_default: Option<bool>,
+    /// The backpack's sort (16299: 0 by type, 1 by name, 2 newest first); none where absent or unset.
+    pub backpack_sort: Option<i32>,
+    /// The quick bar's expansion (16310): the pixels its handle is dragged past the 14 slots; none where absent or
+    /// unset.
+    pub quickbar_expand: Option<f32>,
+    /// The stored items (16288), by item id.
+    pub stored_items: Vec<SavedStoredItem>,
+    /// The ids of the items newly acquired (16290).
+    pub new_items: Vec<u32>,
+    /// The plot manager's plots (16400's 16401).
+    pub plots: Vec<SavedPlot>,
+    /// The conversation lines seen (16503).
+    pub seen_lines: Vec<u32>,
+    /// The journal's unread codex entries (16400's 16521).
+    pub unread_codex: Vec<String>,
+}
+
+impl SavedParty {
+    pub(super) fn read(s: &Struct<'_>) -> Self {
+        let party_flag = |label| fields::byte(s, label).map(|b| b == FLAG_TRUE);
+        let approvals = s.structs(l::APPROVALS);
+        let (plots, unread_codex) = s
+            .child(l::PLOT_MANAGER)
+            .map(|m| journal::plot_manager(&m))
+            .unwrap_or_default();
+        Self {
+            id: fields::dword(s, l::OBJECT_ID).unwrap_or(0),
+            pool: s.structs(l::POOL_MEMBERS).iter().map(SavedCreature::read).collect(),
+            backpack: items_if_present(s, l::BACKPACK),
+            plot_items: items_if_present(s, l::PLOT_ITEMS),
+            money: fields::int(s, l::MONEY),
+            max_items: fields::int(s, l::MAX_ITEMS),
+            recipes: s.has(l::CRAFTING_RECIPES).then(|| fields::ints(s, l::CRAFTING_RECIPES)),
+            selected: fields::dword(s, l::SELECTED).unwrap_or(super::NO_OBJECT),
+            leader: fields::dword(s, l::LEADER),
+            approval: approvals
+                .iter()
+                .map(|a| {
+                    (
+                        fields::int(a, l::APPROVAL_ID).unwrap_or(0),
+                        fields::int(a, l::APPROVAL_LEVEL).unwrap_or(0),
+                    )
+                })
+                .collect(),
+            approval_desc: approvals
+                .iter()
+                .filter_map(|a| {
+                    let desc = fields::unset_aware(a, l::APPROVAL_DESC, |a, label| a.tlk(label))?;
+                    Some((fields::int(a, l::APPROVAL_ID).unwrap_or(0), desc.strref))
+                })
+                .collect(),
+            picker_gui_status: fields::int(s, l::PICKER_GUI).unwrap_or(DEFAULT_PICKER_GUI_STATUS),
+            hold_positions: party_flag(l::HOLD_POSITIONS),
+            run_in_drive_mode: fields::unset_aware(s, l::RUN_IN_DRIVE_MODE, fields::byte).map(|b| b == FLAG_TRUE),
+            quickbar_locked: party_flag(l::QUICKBAR_LOCKED),
+            auto_level_default: party_flag(l::AUTO_LEVEL_DEFAULT),
+            backpack_sort: fields::unset_aware(s, l::BACKPACK_SORT, fields::byte).map(i32::from),
+            quickbar_expand: fields::unset_aware(s, l::QBAR_EXPANSION, fields::float),
+            stored_items: s
+                .structs(l::ITEM_STORAGE)
+                .iter()
+                .map(|i| SavedStoredItem {
+                    item: fields::dword(i, l::ST_ITEM).unwrap_or(0),
+                    owner: fields::dword(i, l::ST_OWNER).unwrap_or(0),
+                    slot: fields::dword(i, l::ST_SLOT).unwrap_or(0),
+                    weapon_set: fields::dword(i, l::ST_WEAPONSET).unwrap_or(0),
+                })
+                .collect(),
+            new_items: s
+                .structs(l::NEW_ITEMS)
+                .iter()
+                .map(|n| fields::dword(n, l::NEW_ITEM_ID).unwrap_or(0))
+                .collect(),
+            plots,
+            seen_lines: s.numbers(l::SEEN_LINES),
+            unread_codex,
+        }
+    }
+}
+
+/// The player's own fields (`PLYR`) and the hero.
+#[derive(Default)]
+pub(super) struct Player {
+    pub hero: Option<SavedCreature>,
+    pub map_zoom: Option<f32>,
+    pub map_legend: Option<bool>,
+    pub seconds_played: i32,
+}
+
+pub(super) fn player(s: &Struct<'_>) -> Player {
+    let map_zoom = fields::float(s, l::MAP_ZOOM);
+    Player {
+        hero: s.child(l::PLAYER_CHAR).map(|h| SavedCreature::read(&h)),
+        map_zoom,
+        map_legend: map_zoom.and(fields::flag(s, l::MAP_LEGEND)),
+        seconds_played: fields::unset_aware(s, l::TIME_PLAYED, fields::int).unwrap_or(0),
+    }
+}
