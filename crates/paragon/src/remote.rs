@@ -20,7 +20,7 @@ use crate::remote::save_load::{load, save};
 use crate::remote::status::status;
 use crate::remote::talk::{choose, cutscene, dialogue, movie, talk};
 use crate::remote::view::{Recording, camera, pick, record, record_frames, screenshot};
-use crate::scripting::ScriptWorld;
+use crate::scripting::rules;
 use bevy::prelude::*;
 use bevy::remote::http::RemoteHttpPlugin;
 use bevy::remote::{BrpError, RemotePlugin};
@@ -152,15 +152,13 @@ fn game_space(v: Vec3) -> [f32; 3] {
 fn object_of(world: &World, tag: &str) -> Result<u32, BrpError> {
     // `#<id>` names an object by its id, `#module` the module (which has no tag): for an event to it.
     if let Some(rest) = tag.strip_prefix('#') {
-        let script = &world.resource::<ScriptWorld>().0;
+        let script = rules::rules(world);
         return match rest {
             "module" => Ok(script.module()),
             _ => rest.parse::<u32>().map_err(|_| bad(format!("no object {tag}"))),
         };
     }
-    world
-        .resource::<ScriptWorld>()
-        .0
+    rules::rules(world)
         .by_tag(tag, 0)
         .ok_or_else(|| bad(format!("no object tagged {tag}")))
 }
