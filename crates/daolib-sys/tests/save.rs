@@ -1188,3 +1188,155 @@ fn appearance_save_to_struct_0x00748e90_writes_the_seven_heraldry_slots() {
     let back = Save::parse(&written.bytes).expect("reads");
     assert_eq!(back.hero.appearance.heraldry, vec![1, 0, 2, 0, 0, 0, 3]);
 }
+
+/// The PLC1 fields `CCPlaceable::SaveToStruct` (0x0074D600) and its bases write on every save, each where the struct has
+/// it, that the native writer once wrote only into a struct it made (#512, #543): MaxHealth, MaxItems
+/// (`ListItemLocation::SaveItemList` 0x007CA810), TreasureGroup, Rank, PickLock, TrapDetected, the two trap checks,
+/// IsBodybag, LootableObjectId, the event script and the name's string (`CCObject::SaveToStruct` 0x00697EE0).
+const PLACEABLE_SAVED: [u32; 12] = [
+    16252, // SavegameObjectMaxHealth
+    16226, // MaxItems
+    16254, // SavegameObjectTreasureGroup
+    16253, // SavegameObjectRank
+    16258, // SavegameObjectPickLock
+    16259, // SavegameObjectTrapDetected
+    16260, // SavegameObjectDCDetectCheck
+    16261, // SavegameObjectDCDisarmCheck
+    16601, // SavegameIsBodybag
+    16602, // SavegameLootableObjectID
+    16221, // SavegameObjectEventScript
+    16255, // SavegameObjectName
+];
+
+/// Each PLC1 struct of the save's area of `tag` by its ObjectID, with the values of [`PLACEABLE_SAVED`] it has: a whole
+/// number, a float's bits, a text or a talk-table string's reference.
+fn placeable_saved_fields(bytes: &[u8], tag: &str) -> std::collections::BTreeMap<i64, Vec<(u32, String)>> {
+    const AREA_LIST: u32 = 16001;
+    const AREA_PLACEABLES: u32 = 16010;
+    const TAG: u32 = 1;
+    const OBJECT_ID: u32 = 23;
+    let file = daolib_sys::Gff4::parse(bytes).expect("the file parses");
+    let root = file.root().expect("a top struct");
+    let area = root
+        .list(AREA_LIST)
+        .into_iter()
+        .find(|a| a.string(TAG).is_some_and(|t| t.eq_ignore_ascii_case(tag)))
+        .expect("the area's struct");
+    area.list(AREA_PLACEABLES)
+        .into_iter()
+        .filter_map(|p| {
+            let id = p.int(OBJECT_ID)?;
+            let fields = PLACEABLE_SAVED
+                .iter()
+                .filter(|&&l| p.has(l))
+                .map(|&l| {
+                    let v = p
+                        .int(l)
+                        .map(|v| v.to_string())
+                        .or_else(|| p.float(l).map(|f| format!("f{:08x}", f.to_bits())))
+                        .or_else(|| p.strref(l).map(|s| format!("tlk {s}")))
+                        .or_else(|| p.string(l))
+                        .unwrap_or_default();
+                    (l, v)
+                })
+                .collect();
+            Some((id, fields))
+        })
+        .collect()
+}
+
+/// A placeable's run-time changes reach the struct the file already has, as `CCPlaceable::SaveToStruct` (0x0074D600)
+/// writes them on every save (#512, #543): its health's maximum, item limit, treasure, lock, trap, body bag, link and
+/// event script changed come back as written, a cleared link as none; and an area written with nothing changed keeps
+/// every placeable's struct as the file had it, those fields byte for byte.
+#[test]
+fn a_placeables_changed_fields_are_written_over_its_struct() {
+    let Some(path) = the_save() else {
+        return;
+    };
+    let original = std::fs::read(&path).expect("read");
+    let save = Save::parse(&original).expect("save");
+    let Some(area) = save
+        .area_tags
+        .iter()
+        .filter_map(|t| save.area(t))
+        .find(|a| a.placeables.len() >= 2)
+    else {
+        eprintln!("no area with placeables in this save");
+        return;
+    };
+    let tag = area.tag.clone();
+
+    let mut unchanged = Save::parse(&original).expect("save");
+    unchanged.areas.push(area.clone());
+    let same = unchanged.write_original(&original).expect("written");
+    assert_eq!(
+        placeable_saved_fields(&same.bytes, &tag),
+        placeable_saved_fields(&original, &tag),
+        "an area written unchanged keeps each placeable's fields as the file had them"
+    );
+
+    let mut changed_area = area;
+    let before = changed_area.placeables[0].clone();
+    let p = &mut changed_area.placeables[0];
+    p.max_health += 7.0;
+    p.max_items = p.max_items.map(|m| m + 2);
+    p.treasure_group += 1;
+    p.rank += 1;
+    p.pick_lock += 5;
+    p.trap_detected = !p.trap_detected;
+    p.detect_check = p.detect_check.map(|c| c + 3);
+    p.disarm_check = p.disarm_check.map(|c| c + 4);
+    p.body_bag = !p.body_bag;
+    p.lootable_object = match p.lootable_object {
+        Some(_) => None,
+        None => Some(save.hero.id),
+    };
+    p.event_script = "paragon_test_script".into();
+    let wanted = p.clone();
+    let mut changed = Save::parse(&original).expect("save");
+    changed.areas.push(changed_area);
+    let written = changed.write_original(&original).expect("written");
+    let again = Save::parse(&written.bytes).expect("reads");
+    let back = again.area(&tag).expect("the area");
+    let got = back
+        .placeables
+        .iter()
+        .find(|q| q.id == before.id)
+        .expect("the placeable");
+    assert_eq!(
+        (
+            got.max_health,
+            got.max_items,
+            got.treasure_group,
+            got.rank,
+            got.pick_lock,
+            got.trap_detected,
+            got.detect_check,
+            got.disarm_check,
+            got.body_bag,
+            got.lootable_object,
+            got.event_script.as_str(),
+        ),
+        (
+            wanted.max_health,
+            wanted.max_items,
+            wanted.treasure_group,
+            wanted.rank,
+            wanted.pick_lock,
+            wanted.trap_detected,
+            wanted.detect_check,
+            wanted.disarm_check,
+            wanted.body_bag,
+            wanted.lootable_object,
+            wanted.event_script.as_str(),
+        ),
+        "the changed placeable's fields are the model's"
+    );
+    let others = |b: &[u8]| {
+        let mut f = placeable_saved_fields(b, &tag);
+        f.remove(&i64::from(before.id));
+        f
+    };
+    assert_eq!(others(&written.bytes), others(&original), "the area's other placeables are as they were");
+}

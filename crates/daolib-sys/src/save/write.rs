@@ -415,6 +415,8 @@ fn placeable(a: &mut Arena, p: &SavedPlaceable) -> sys::dl_sv_placeable {
     o.detect_check = p.detect_check.unwrap_or(0);
     o.has_disarm_check = i32::from(p.disarm_check.is_some());
     o.disarm_check = p.disarm_check.unwrap_or(0);
+    o.has_name_strref = i32::from(p.name_strref.is_some());
+    o.name_strref = p.name_strref.unwrap_or(0);
     o.body_bag = u8::from(p.body_bag);
     o.lootable_object = p.lootable_object.map_or(-1, |c| c as i32);
     o.lootable_appearance = p.lootable_appearance.map_or(-1, i32::from);

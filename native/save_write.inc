@@ -952,27 +952,32 @@ void PutPlaceable(WriteCtx &ctx, sv::Placeable &p, const dl_sv_placeable &v, boo
     Put(p.plot, v.plot, make);
     Put(p.plotGiver, v.plot_giver, make);
     Put(p.health, static_cast<int32_t>(v.health), make);
-    if (make)
-        p.eventScript = Wide(v.event_script);
+    // The script (`CCObject::SaveToStruct` 0x00697EE0), the name's string and the class's fields (`CCPlaceable::SaveToStruct`
+    // 0x0074D600, MaxItems by `ListItemLocation::SaveItemList` 0x007CA810 at 0x007CA840) are written on every save, each
+    // where the struct has the field: a struct the file has takes the model's values too, not only one made here (#512,
+    // #543: a placeable of an area left in this game, whose record is all that is written).
+    Put(p.eventScript, Wide(v.event_script), make);
+    if (v.has_name_strref)
+        Put(p.nameStrref, v.name_strref, make);
     Put(p.teamId, v.team, make);
-    if (make)
-    {
-        Put(p.maxHealth, static_cast<int32_t>(v.max_health), true);
-        Put(p.maxItems, v.max_items, true);
-        Put(p.treasureGroup, v.treasure_group, true);
-        Put(p.rank, v.rank, true);
-        Put(p.pickLock, v.pick_lock, true);
-        Put(p.trapDetected, v.trap_detected, true);
-        if (v.has_detect_check)
-            Put(p.detectCheck, v.detect_check, true);
-        if (v.has_disarm_check)
-            Put(p.disarmCheck, v.disarm_check, true);
-        Put(p.isBodybag, v.body_bag, true);
-    }
+    Put(p.maxHealth, static_cast<int32_t>(v.max_health), make);
+    if (make || v.has_max_items)
+        Put(p.maxItems, v.max_items, make);
+    Put(p.treasureGroup, v.treasure_group, make);
+    Put(p.rank, v.rank, make);
+    Put(p.pickLock, v.pick_lock, make);
+    Put(p.trapDetected, v.trap_detected, make);
+    if (v.has_detect_check)
+        Put(p.detectCheck, v.detect_check, make);
+    if (v.has_disarm_check)
+        Put(p.disarmCheck, v.disarm_check, make);
+    Put(p.isBodybag, v.body_bag, make);
+    // The link always (0x0074D6BC, +0x664): none is -1, as 3337 of the 3345 placeables of a real save have it, so a link
+    // cleared in play is not left as the file had it.
     if (v.lootable_object >= 0)
         Put(p.lootableObjectId, static_cast<uint32_t>(v.lootable_object), true);
-    else if (make)
-        Put(p.lootableObjectId, 0xFFFFFFFFu, true); // none, as 3337 of the 3345 placeables of a real save have it
+    else
+        Put(p.lootableObjectId, 0xFFFFFFFFu, make);
     if (v.lootable_appearance >= 0)
         Put(p.lootableCreatureAppearanceType, static_cast<uint16_t>(v.lootable_appearance), true);
     // `CCPlaceable::SaveToStruct` writes the object's +0x3CC wherever the struct has the field (0x0074D7C3).

@@ -264,7 +264,8 @@ fn by_object_id<'f>(area: &Gff4Node<'f>, list: u32) -> std::collections::HashMap
 /// A save's bytes with each placeable struct of every area written again by the placeable's class from the world
 /// ([`paragon_core::world::objects::placeable::saved::save_to_struct`]), over what DAOLib's typed writer wrote: a struct whose
 /// ObjectID is a placeable of the world made from the struct's template. Its lists (items, effects, variables, commands)
-/// are the typed writer's, in the same struct. Each other struct is left as it is.
+/// are the typed writer's, in the same struct, but for the item list's MaxItems, which the location writes after the list
+/// from what it holds ([`ListsOfTheTypedWriter`]). Each other struct is left as it is.
 pub fn write_placeables(bytes: &[u8], world: &paragon_core::world::World) -> Result<Vec<u8>, String> {
     use paragon_core::save::labels;
     use paragon_core::world::state::object::ObjectType;
@@ -297,12 +298,16 @@ pub fn write_placeables(bytes: &[u8], world: &paragon_core::world::World) -> Res
     Ok(editor.bytes())
 }
 
-/// The lists of a struct DAOLib's typed writer wrote: each is in the struct already.
+/// The lists of a struct DAOLib's typed writer wrote: each is in the struct already, and the item list's MaxItems is set
+/// again from the world, since the typed writer writes it only into a struct it makes (`ListItemLocation::SaveItemList`
+/// 0x007CA810 sets it on every save, [`paragon_core::world::World::save_max_slots`]).
 struct ListsOfTheTypedWriter;
 
 impl paragon_core::world::state::object::saved::SaveLists for ListsOfTheTypedWriter {
     fn effects(&mut self, _: &paragon_core::world::World, _: u32, _: &mut dyn Sink) {}
     fn variables(&mut self, _: &paragon_core::world::World, _: u32, _: &mut dyn Sink) {}
     fn commands(&mut self, _: &paragon_core::world::World, _: u32, _: &mut dyn Sink) {}
-    fn items(&mut self, _: &paragon_core::world::World, _: u32, _: &mut dyn Sink) {}
+    fn items(&mut self, world: &paragon_core::world::World, id: u32, s: &mut dyn Sink) {
+        world.save_max_slots(id, s); // 0x007CA840, after the list
+    }
 }
