@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use daolib_sys::Index;
-use paragon_formats::{mesh, model};
+use paragon_formats::{mao, mesh, model};
 
 fn install() -> Option<Index> {
     let game = std::env::var("PARAGON_GAME")
@@ -413,4 +413,99 @@ fn the_installs_models_read_as_daolib_reads_them() {
     }
     println!("{cloths} cloths compared");
     t.finish("models", MODELS_AT_LEAST);
+}
+
+/// The `.mao` files the install reads, at the least (DAOLib's reading with DAOElgaraShaders': 2,632).
+const MATERIALS_AT_LEAST: usize = 2_000;
+
+/// A value's floats as daolib-sys writes them (`%.9g`, which gives a float back whole), each its bits; a NaN, which
+/// the C library writes in words of its own, as the one NaN.
+fn their_numbers(text: &str) -> Vec<u32> {
+    text.split_whitespace()
+        .map(|n| {
+            if n.to_ascii_lowercase().contains("nan") {
+                f32::NAN.to_bits()
+            } else {
+                n.parse::<f32>().map_or(u32::MAX, f32::to_bits)
+            }
+        })
+        .collect()
+}
+
+fn our_numbers(value: &mao::Value) -> Vec<u32> {
+    let bits = |f: &f32| if f.is_nan() { f32::NAN.to_bits() } else { f.to_bits() };
+    match value {
+        mao::Value::Float(f) => vec![bits(f)],
+        mao::Value::Vector4(v) => v.iter().map(bits).collect(),
+        mao::Value::Vector4Array(v) => v.iter().flatten().map(bits).collect(),
+        mao::Value::Matrix4x4(m) => m.iter().map(bits).collect(),
+        mao::Value::SoundType(n) => vec![(*n as f32).to_bits()],
+    }
+}
+
+/// Every material object the install reads shall be read alike by both readers: the same definition and semantic,
+/// the same textures (slot, resource, request) in order, and the same parameters (element, name, every number) in
+/// order. A file one refuses the other shall refuse.
+#[test]
+fn the_installs_material_objects_read_as_daolib_reads_them() {
+    let Some(index) = install() else { return };
+    let mut t = Tally::default();
+    for name in names(&index, "mao") {
+        let Ok(bytes) = index.read(&name) else {
+            t.unread += 1;
+            continue;
+        };
+        t.files += 1;
+        let (theirs, ours) = match (daolib_sys::Mao::parse(&bytes), mao::read(&bytes)) {
+            (Ok(theirs), Ok(ours)) => (theirs, ours),
+            (Err(_), Err(_)) => {
+                t.refused_both += 1;
+                continue;
+            }
+            (theirs, ours) => {
+                t.fault(
+                    &name,
+                    format!("DAOLib read: {}, ours: {:?}", theirs.is_ok(), ours.err()),
+                );
+                continue;
+            }
+        };
+        if (theirs.material(), theirs.semantic()) != (ours.material.clone(), ours.default_semantic.clone()) {
+            t.fault(&name, "material or semantic".into());
+        }
+        let their_textures: Vec<_> = theirs
+            .textures()
+            .into_iter()
+            .map(|x| (x.slot, x.resource, x.requires_id))
+            .collect();
+        let our_textures: Vec<_> = ours
+            .textures
+            .iter()
+            .map(|x| (x.slot.clone(), x.resource.clone(), x.requires_id))
+            .collect();
+        if their_textures != our_textures {
+            t.fault(
+                &name,
+                format!("textures: DAOLib {their_textures:?}, ours {our_textures:?}"),
+            );
+        }
+        let their_parameters: Vec<_> = theirs
+            .parameters()
+            .into_iter()
+            .map(|p| (p.kind, p.name, their_numbers(&p.value)))
+            .collect();
+        let our_parameters: Vec<_> = ours
+            .parameters
+            .iter()
+            .map(|p| (p.value.element().to_owned(), p.name.clone(), our_numbers(&p.value)))
+            .collect();
+        if their_parameters != our_parameters {
+            t.fault(
+                &name,
+                format!("parameters: DAOLib {their_parameters:?}, ours {our_parameters:?}"),
+            );
+        }
+        t.compared += their_textures.len() + their_parameters.len();
+    }
+    t.finish("material objects", MATERIALS_AT_LEAST);
 }

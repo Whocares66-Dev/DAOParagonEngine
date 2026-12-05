@@ -32,6 +32,7 @@
 //! - [`mesh`]: a model's mesh (`.msh`): its chunks with their vertex declarations, a vertex element's values decoded,
 //!   the indices.
 //! - [`model`]: a model's hierarchy (`.mmh`): its nodes with their transforms, bones, meshes, weapon trails and cloths.
+//! - [`mao`]: a material object (`.mao`, XML): its definition, textures and parameters, as the engine files them.
 
 pub mod addins;
 pub mod bytes;
@@ -44,12 +45,14 @@ pub mod gff3;
 pub mod gff4;
 
 pub mod m2da;
+pub mod mao;
 pub mod mesh;
 pub mod model;
 pub mod plot;
 pub mod resources;
 
 pub mod save;
+mod tags;
 pub mod talk_tables;
 pub mod template;
 pub mod tlk;
