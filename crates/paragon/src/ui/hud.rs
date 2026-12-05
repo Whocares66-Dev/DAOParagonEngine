@@ -264,18 +264,15 @@ fn center_on_party(
 
 /// `CenterOnObjectMessage` (0x0070C140): the object selected alone (`CCParty::Select(id, 0)`), then the camera snapped to the
 /// controlled creature (slot 0x20). `CenterOnObjectUnderCursorMessage` (0x0070C100, the select button's double click,
-/// input/clicks.rs) is the same with the hovered object's id.
-pub fn center_on_object(
-    world: &mut paragon_core::world::World,
-    id: u32,
-    targets: &mut MessageWriter<crate::camera::CameraTarget>,
-) {
+/// input/clicks.rs) is the same with the hovered object's id. The snap is answered for the caller to send.
+#[must_use]
+pub fn center_on_object(world: &mut paragon_core::world::World, id: u32) -> crate::camera::CameraTarget {
     paragon_core::game::party::selection::select(
         &mut paragon_core::scripting::delivery::functions(world).game,
         id,
         false,
     );
-    targets.write(crate::camera::CameraTarget::Snap);
+    crate::camera::CameraTarget::Snap
 }
 
 /// `ActivateQuickslot1..10` (1 to 0 by default): the quickbar's abilities used. The key sends `InvokeCallbackMessage
@@ -310,7 +307,7 @@ fn quickbar_keys(
         return;
     };
     crate::input::aim::perform_ability(
-        &mut world,
+        &mut world.0,
         &install.0,
         &mut cache,
         Some(&talks),

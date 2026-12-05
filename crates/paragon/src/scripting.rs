@@ -538,14 +538,16 @@ pub fn event_now(
     target: u32,
     event: paragon_core::scripting::events::EventData,
 ) -> Result<Vec<String>, String> {
-    event_now_with(world, install, cache, talks, target, event, None) // `RunEventScript` 0x00698960 (DeliverNow, 0x0064AD80)
+    // `RunEventScript` 0x00698960 (DeliverNow, 0x0064AD80).
+    event_now_with(&mut world.0, install, cache, talks, target, event, None)
 }
 
 /// [`event_now`] for an event with its own script (the wstring at the event's +0x2C, which the engine runs in place of the
 /// object's own where the event has one: `RunEventScript` 0x00698960, DAOLib dev/script_commands/events.md; no row of
-/// engineevents.gda names a script for the numbers the scripts' own events have).
+/// engineevents.gda names a script for the numbers the scripts' own events have). Over a bare world, as the aim's target event
+/// is run through the seam (scripting/rules.rs).
 pub fn event_now_with(
-    world: &mut ScriptWorld,
+    world: &mut World,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
@@ -557,7 +559,7 @@ pub fn event_now_with(
     let name = own
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
-        .or_else(|| world.0.get(target).map(|o| o.script.clone()))
+        .or_else(|| world.get(target).map(|o| o.script.clone()))
         .unwrap_or_default();
     if name.is_empty() {
         return Err(format!("object {target} has no script"));
@@ -568,7 +570,7 @@ pub fn event_now_with(
     };
     let script = scripts.load(&name).ok_or_else(|| format!("no script {name}"))?;
     let data = InstallData::new(install, talks);
-    let mut functions = paragon_core::scripting::delivery::functions(&mut world.0);
+    let mut functions = paragon_core::scripting::delivery::functions(world);
     functions.game.scripts = Some(&mut scripts);
     functions.game.tables = Some(&data);
     let result = paragon_core::scripting::events::run_event(&mut functions, &script, target, event);

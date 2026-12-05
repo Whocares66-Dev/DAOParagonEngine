@@ -31,7 +31,8 @@
 use crate::input::KeyMessage;
 use crate::input::controls::creature_kind;
 use crate::render::render_path::PathCamera;
-use crate::scripting::{ScriptObject, ScriptWorld};
+use crate::scripting::{ScriptObject, rules};
+use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
 use paragon_core::gui::target_cycle::{Candidate, TargetRule};
 
@@ -73,13 +74,14 @@ fn request(text: &str) -> Option<(TargetRule, i32)> {
 
 /// A selected target gone from the world is dropped, as the engine's object id would stop resolving.
 /// The candidates are collected as `StepSortedTarget` does through its iterator's collector (the call at 0x007C5308, `AreaObjectsIterator::CollectCandidates` 0x007C5430).
+/// Read over the rules; the target it selects, if the messages asked for any, is kept by [`select_cycled`].
 pub fn cycle(
+    world: &World,
     mut messages: MessageReader<KeyMessage>,
     cameras: Query<(&Camera, &GlobalTransform), With<PathCamera>>,
     objects: Query<(&ScriptObject, &GlobalTransform)>,
-    mut world: ResMut<ScriptWorld>,
     install: Res<crate::world::level::Install>,
-) {
+) -> Option<Option<u32>> {
     let asks: Vec<(TargetRule, i32)> = messages
         .read()
         .filter_map(|m| match m {
@@ -88,12 +90,10 @@ pub fn cycle(
         })
         .collect();
     if asks.is_empty() {
-        return;
+        return None;
     }
-    let Some((camera, eye)) = cameras.iter().find(|(c, _)| c.is_active) else {
-        return;
-    };
-    let w = &world.0;
+    let (camera, eye) = cameras.iter().find(|(c, _)| c.is_active)?;
+    let w = rules::rules(world);
     let mut selected = w.input.explore.selected_target;
     if selected.is_some_and(|id| w.get(id).is_none()) {
         selected = None;
@@ -204,8 +204,15 @@ pub fn cycle(
             info!("console: {line}");
         }
     }
-    if world.0.input.explore.selected_target != selected {
-        world.0.input.explore.selected_target = selected;
+    Some(selected)
+}
+
+/// The explore mode's selected target (`g_selectedTarget`) as [`cycle`] stepped it, written where it changed.
+pub fn select_cycled(In(selected): In<Option<Option<u32>>>, mut state: rules::StateMut) {
+    if let Some(selected) = selected
+        && state.input.explore.selected_target != selected
+    {
+        state.input.explore.selected_target = selected;
     }
 }
 
@@ -214,25 +221,28 @@ pub fn cycle(
 /// `PerformSecondaryActionOnTargetMessage` (0x00713390) on the target the cycling messages selected (`g_selectedTarget`): the
 /// object's primary or secondary kind, carried out as a click does (core `gui/explore_actions.rs`). An object gone does
 /// nothing.
-pub fn perform_actions(
-    mut messages: MessageReader<KeyMessage>,
-    under: Res<crate::input::controls::UnderCursor>,
-    install: Res<crate::world::level::Install>,
-    mut world: ResMut<ScriptWorld>,
-    mut cache: ResMut<crate::scripting::ScriptCache>,
-    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
-) {
-    for m in messages.read() {
+pub fn perform_actions(world: &mut World, frame: &mut SystemState<ActionFrame>) {
+    if !rules::has_rules(world) {
+        return;
+    }
+    let (messages, under, install) = {
+        let Ok(mut f) = frame.get_mut(world) else {
+            return;
+        };
+        let messages: Vec<KeyMessage> = f.messages.read().copied().collect();
+        (messages, *f.under, f.install.0.clone())
+    };
+    for m in &messages {
         let (target, secondary) = match m {
             // The pad's targeting modes select the object they begin from: `ActivateLinearTargetModeMessage` (0x0070D650,
             // [`paragon_core::gui::target_cycle::handle_message_activate_linear_target_mode_message`]) and `ActivateAnalogTargetModeMessage`
             // (0x0070D680, [`paragon_core::gui::target_cycle::handle_message_activate_analog_target_mode_message`]).
             KeyMessage::Other(text @ ("ActivateLinearTargetModeMessage" | "ActivateAnalogTargetModeMessage")) => {
-                let w = &world.0;
+                let w = rules::rules(world);
                 let pending = w.input.explore.pending_target();
                 let mut selected = w.input.explore.selected_target;
                 let can_glow =
-                    |id, o: &paragon_core::world::state::object::Object| pending_can_glow(w, &install.0, id, o);
+                    |id, o: &paragon_core::world::state::object::Object| pending_can_glow(w, &install, id, o);
                 let line = if *text == "ActivateLinearTargetModeMessage" {
                     paragon_core::gui::target_cycle::handle_message_activate_linear_target_mode_message(
                         w,
@@ -253,43 +263,57 @@ pub fn perform_actions(
                 if let Some(Some(line)) = line {
                     info!("console: {line}");
                 }
-                if world.0.input.explore.selected_target != selected {
-                    world.0.input.explore.selected_target = selected;
+                if w.input.explore.selected_target != selected {
+                    rules::rules_mut(world).input.explore.selected_target = selected;
                 }
                 continue;
             }
-            KeyMessage::PerformSecondaryActionUnderCursor => match *under {
+            KeyMessage::PerformSecondaryActionUnderCursor => match under {
                 crate::input::controls::UnderCursor::Object(id) => (id, true),
                 _ => continue,
             },
-            KeyMessage::Other("PerformDefaultActionOnTargetMessage") => match world.0.input.explore.selected_target {
-                Some(id) => (id, false),
-                None => continue,
-            },
-            KeyMessage::Other("PerformSecondaryActionOnTargetMessage") => match world.0.input.explore.selected_target {
-                Some(id) => (id, true),
-                None => continue,
-            },
+            KeyMessage::Other("PerformDefaultActionOnTargetMessage") => {
+                match rules::rules(world).input.explore.selected_target {
+                    Some(id) => (id, false),
+                    None => continue,
+                }
+            }
+            KeyMessage::Other("PerformSecondaryActionOnTargetMessage") => {
+                match rules::rules(world).input.explore.selected_target {
+                    Some(id) => (id, true),
+                    None => continue,
+                }
+            }
             _ => continue,
         };
-        if world.0.get(target).is_none() {
+        if rules::rules(world).get(target).is_none() {
             continue;
         }
-        let talkers = paragon_core::conversation::asking::with_conversation(&world.0);
-        let host = crate::input::controls::ClickHost::new(&install.0, talkers);
-        crate::input::controls::order_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
-            if secondary {
-                paragon_core::gui::explore_actions::perform_secondary_action(f, &host, target);
-            } else {
-                paragon_core::gui::explore_actions::perform_primary_action(f, &host, target);
-            }
+        let talkers = paragon_core::conversation::asking::with_conversation(rules::rules(world));
+        rules::with_scripts(world, |rules, install, cache, talks| {
+            let host = crate::input::controls::ClickHost::new(install, talkers);
+            crate::input::controls::order_functions(rules, install, cache, talks, |f| {
+                if secondary {
+                    paragon_core::gui::explore_actions::perform_secondary_action(f, &host, target);
+                } else {
+                    paragon_core::gui::explore_actions::perform_primary_action(f, &host, target);
+                }
+            });
+            info!(
+                "{} action on {}",
+                if secondary { "secondary" } else { "primary" },
+                rules.get(target).map_or("?", |o| o.tag.as_str())
+            );
         });
-        info!(
-            "{} action on {}",
-            if secondary { "secondary" } else { "primary" },
-            world.0.get(target).map_or("?", |o| o.tag.as_str())
-        );
     }
+}
+
+/// What the explore mode's action messages read of the app: the messages, the pick and the install.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct ActionFrame<'w, 's> {
+    messages: MessageReader<'w, 's, KeyMessage>,
+    under: Res<'w, crate::input::controls::UnderCursor>,
+    install: Res<'w, crate::world::level::Install>,
 }
 
 #[cfg(test)]

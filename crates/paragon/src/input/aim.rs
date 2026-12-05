@@ -23,7 +23,7 @@
 //! creature of the area within the radius and 5 m.
 
 use crate::input::controls::UnderCursor;
-use crate::scripting::ScriptWorld;
+use crate::scripting::rules;
 use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 use paragon_core::gui::explore_targeting::{CursorPick, Order, PerformAbility, handle_message_perform_ability_message};
@@ -59,7 +59,7 @@ impl Plugin for AimPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<AimArea>().add_systems(
             Update,
-            (take_script_request, perform_on_selected, update_aim)
+            (take_script_request, perform_on_selected, aim_area.pipe(update_aim))
                 .chain()
                 .in_set(AimSystems)
                 // The aim is the explore mode's update's (`GameModeExplore::Update` 0x00712F90), after the world pass
@@ -75,7 +75,7 @@ impl Plugin for AimPlugin {
 /// held now (`Input::IsDown`, 0x00711B50); `selected` the target the cycling messages selected (`g_selectedTarget`,
 /// core's `ExploreInput::selected_target`).
 pub fn perform_ability(
-    world: &mut ScriptWorld,
+    world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
@@ -85,7 +85,7 @@ pub fn perform_ability(
     force_self: bool,
     selected: Option<u32>,
 ) {
-    let performed = crate::scripting::with_functions(world, install, cache, talks, |f| {
+    let performed = crate::scripting::with_world_functions(world, install, cache, talks, |f| {
         handle_message_perform_ability_message(f, ability, caster, item, force_self, selected)
     });
     let (choice, target_type) = match performed {
@@ -110,7 +110,7 @@ pub fn perform_ability(
                     .and_then(|c| c.number())
                     .map(|n| n as f32)
             };
-            let w: &mut paragon_core::world::WorldState = &mut world.0;
+            let w: &mut paragon_core::world::WorldState = world;
             w.input
                 .aim
                 .begin_targeting(&mut w.interface, &cell, ability, caster, item, target_type);
@@ -121,17 +121,17 @@ pub fn perform_ability(
 }
 
 /// A script's `RequestTarget` begun as the aim, in the frame it was asked (core's `begin_requested_targeting`).
-/// The world is borrowed to write only in a frame that has a request.
-fn take_script_request(mut world: ResMut<ScriptWorld>) {
-    if world.0.interface.target_request.is_some() {
-        world.0.begin_requested_targeting();
+/// The state is borrowed to write only in a frame that has a request.
+fn take_script_request(mut state: rules::StateMut) {
+    if state.interface.target_request.is_some() {
+        state.begin_requested_targeting();
     }
 }
 
 /// `DeliverTargetEvent` (0x0070D8D0) and `EndTargeting` (0x007113F0): the script's event for a pick of `target` (none for the
 /// ground) at `point`, run at once on its receiver, and the aim ended.
 fn deliver_target_event(
-    world: &mut ScriptWorld,
+    world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
@@ -139,19 +139,19 @@ fn deliver_target_event(
     target: u32,
     point: Vec3,
 ) {
-    let event = request.build_target_event(&world.0, target, point.core());
+    let event = request.build_target_event(world, target, point.core());
     let receiver = request.receiver;
     if let Err(e) =
         crate::scripting::event_now_with(world, install, cache, talks, receiver, event, request.own_script())
     {
         info!("target event {}: {e}", request.event);
     }
-    world.0.input.aim.end();
+    world.input.aim.end();
 }
 
 /// A pick of `target` at `point` for the aim: its ability used (`UseAbility` 0x00711680), or its script's event delivered.
 fn pick_for_aim(
-    world: &mut ScriptWorld,
+    world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
@@ -162,7 +162,7 @@ fn pick_for_aim(
     match &aim.script {
         Some(request) => {
             // An object's pick carries the object's position (+0x120); the ground's has none of an object.
-            let at = point.or_else(|| world.0.get(target).map(|o| o.position.glam()));
+            let at = point.or_else(|| world.get(target).map(|o| o.position.glam()));
             deliver_target_event(world, install, cache, talks, request, target, at.unwrap_or_default());
         }
         None => use_ability(
@@ -184,44 +184,47 @@ fn pick_for_aim(
 /// (`GetAimTargetType`), as the click on it does (0x007116C0): the ability used on it (its point the zero vector), or the
 /// script's event delivered with the object's position. Nothing where no aim is up, or the object is not there or not taken.
 pub fn perform_on_object(
-    world: &mut ScriptWorld,
+    world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     object: u32,
 ) {
-    let aim = world.0.input.aim.aim().cloned();
+    let aim = world.input.aim.aim().cloned();
     let target_type = aim.as_ref().map(|a| a.target_type);
-    let picked = paragon_core::gui::explore_targeting::perform_ability_on_player_message(&world.0, target_type, object);
+    let picked = paragon_core::gui::explore_targeting::perform_ability_on_player_message(world, target_type, object);
     if let (Some(aim), Some(picked)) = (aim, picked) {
         pick_for_aim(world, install, cache, talks, &aim, picked, None);
     }
 }
 
-/// `PerformAbilityOnSelectedTargetMessage` from its key (0x00711A00).
+/// `PerformAbilityOnSelectedTargetMessage` from its key (0x00711A00). Exclusive: the aim's pick runs the rules whole.
 fn perform_on_selected(
-    mut keys: MessageReader<crate::input::KeyMessage>,
-    install: Res<crate::world::level::Install>,
-    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
-    mut world: ResMut<ScriptWorld>,
-    mut cache: ResMut<crate::scripting::ScriptCache>,
+    world: &mut World,
+    keys: &mut bevy::ecs::system::SystemState<MessageReader<'static, 'static, crate::input::KeyMessage>>,
 ) {
+    if !world.contains_resource::<crate::world::level::Install>() || !rules::has_rules(world) {
+        return;
+    }
+    let Ok(mut keys) = keys.get_mut(world) else { return };
     let asked = keys.read().any(|m| {
         matches!(
             m,
             crate::input::KeyMessage::Other("PerformAbilityOnSelectedTargetMessage")
         )
     });
-    let selected = world.0.input.explore.selected_target;
+    let selected = rules::rules(world).input.explore.selected_target;
     if let (true, Some(id)) = (asked, selected) {
-        perform_on_object(&mut world, &install.0, &mut cache, talks.as_deref(), id);
+        rules::with_scripts(world, |rules, install, cache, talks| {
+            perform_on_object(rules, install, cache, talks, id)
+        });
     }
 }
 
 /// `GameModeExplore::UseAbility` (0x00711680), core's `input::aim::use_ability` with the install's scripts and data: the
 /// order given (`Orders::UseAbility` 0x007F6690, the item with it), on `target` or at `point`, and the aim ended.
 fn use_ability(
-    world: &mut ScriptWorld,
+    world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
@@ -231,7 +234,7 @@ fn use_ability(
     target: u32,
     point: Option<Vec3>,
 ) {
-    let order = crate::scripting::with_functions(world, install, cache, talks, |f| {
+    let order = crate::scripting::with_world_functions(world, install, cache, talks, |f| {
         paragon_core::input::aim::use_ability(f, ability, caster, item, target, point.core())
     });
     info!("use ability {ability} of {caster} at {target} {point:?}: {order:?}");
@@ -258,14 +261,14 @@ fn cursor_object(under: &UnderCursor) -> Option<u32> {
 /// `PerformAbilityOnTargetUnderCursorMessage` (0x007116C0): the aim's pick of what is under the cursor, a portrait's
 /// creature (`portrait`, `GUITargetedPlayer`) first (core's `perform_ability_on_target_under_cursor_message`).
 pub fn perform_on_target_under_cursor(
-    world: &mut ScriptWorld,
+    world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     under: &UnderCursor,
     portrait: Option<u32>,
 ) {
-    let w = &world.0;
+    let w = &*world;
     let Some(aim) = w.input.aim.aim().cloned() else {
         return;
     };
@@ -288,16 +291,16 @@ pub fn perform_on_target_under_cursor(
     pick_for_aim(world, install, cache, talks, &aim, target, point);
 }
 
-/// `UpdateAim` (0x00710F80) and 0x00710B90: the mark, and what is inside the area.
-fn update_aim(
-    world: Res<ScriptWorld>,
+/// `UpdateAim` (0x00710F80) and 0x00710B90: the mark, and what is inside the area, read from the rules ([`update_aim`]
+/// keeps them).
+fn aim_area(
+    world: &World,
     install: Res<crate::world::level::Install>,
     over: Res<crate::ui::hud::PointerOverGui>,
     under: Res<UnderCursor>,
-    mut area: ResMut<AimArea>,
     ground: Option<Res<crate::movement::ground::Ground>>,
-) {
-    let w = &world.0;
+) -> (Option<Mark>, Vec<u32>) {
+    let w = rules::rules(world);
     // The tables a creature's personal space is read from (core's `per_space_of`, slot 0x9C).
     let data = crate::scripting::install_data::InstallData::new(&install.0, None);
     let (mark, inside) = w
@@ -341,7 +344,11 @@ fn update_aim(
             Some((mark, inside))
         })
         .unzip();
-    let inside = inside.unwrap_or_default();
+    (mark, inside.unwrap_or_default())
+}
+
+/// The aim's mark and what is inside its area kept for the renderer and the glow, each where it changed.
+fn update_aim(In((mark, inside)): In<(Option<Mark>, Vec<u32>)>, mut area: ResMut<AimArea>) {
     if area.mark != mark {
         area.mark = mark;
     }

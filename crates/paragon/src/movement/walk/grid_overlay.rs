@@ -234,9 +234,13 @@ pub(crate) fn click_route(
             let point = Vec3::new(hit.x, hit.y, height.unwrap_or(at.translation.z)).core();
             match install.as_ref() {
                 Some(install) => {
-                    crate::input::controls::order_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
-                        paragon_core::game::party::follow::move_click(&mut f.game, point, Some(&ground))
-                    })
+                    crate::input::controls::order_functions(
+                        &mut world.0,
+                        &install.0,
+                        &mut cache,
+                        talks.as_deref(),
+                        |f| paragon_core::game::party::follow::move_click(&mut f.game, point, Some(&ground)),
+                    )
                 }
                 // A level shown with no install's scripts: the move alone, its events left to the dispatcher.
                 None => world.0.with_installed_tables(|f| {

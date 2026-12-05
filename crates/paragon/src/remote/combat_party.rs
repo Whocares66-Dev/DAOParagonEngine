@@ -292,7 +292,7 @@ fn with_orders<T>(
     world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
         world.resource_scope(|world, talks: Mut<Talks>| {
             let mut script = world.resource_mut::<ScriptWorld>();
-            crate::input::controls::order_functions(&mut script, &install, &mut cache, Some(&talks), call)
+            crate::input::controls::order_functions(&mut script.0, &install, &mut cache, Some(&talks), call)
         })
     })
 }

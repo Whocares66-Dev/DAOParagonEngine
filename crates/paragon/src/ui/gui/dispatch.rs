@@ -232,7 +232,7 @@ pub(super) fn actions(
                 .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
             let selected = world.0.input.explore.selected_target;
             crate::input::aim::perform_ability(
-                &mut world,
+                &mut world.0,
                 &install.0,
                 &mut cache,
                 Some(&talks),
@@ -265,7 +265,7 @@ pub(super) fn actions(
                 let (user, object) = (user as u32, object as u32);
                 // The handler forwards the message unchecked (0x0070BC83 `CALL Orders::UseObject`, its result ignored): an object
                 // that is not in the world is `UseObject`'s own to refuse (-1) or to order on, the user's creature test being its.
-                crate::input::controls::order_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
+                crate::input::controls::order_functions(&mut world.0, &install.0, &mut cache, Some(&talks), |f| {
                     paragon_core::gui::explore_actions::perform_use_object(f, user, object, action as i32)
                 });
             }
@@ -275,14 +275,14 @@ pub(super) fn actions(
             .and_then(|a| a.parse::<i64>().ok())
         {
             // `PerformAbilityOnPlayerMessage` (0x00711940): the aim picks the party member (a portrait's click).
-            crate::input::aim::perform_on_object(&mut world, &install.0, &mut cache, Some(&talks), id as u32);
+            crate::input::aim::perform_on_object(&mut world.0, &install.0, &mut cache, Some(&talks), id as u32);
         } else if let Some(id) = message
             .strip_prefix("GameModeController.CenterOnObject ")
             .and_then(|a| a.split_whitespace().next())
             .and_then(|a| a.parse::<i64>().ok())
         {
             // `CenterOnObjectMessage` (0x0070C140): the object selected, the camera snapped to the controlled creature.
-            crate::ui::hud::center_on_object(&mut world.0, id as u32, &mut camera);
+            camera.write(crate::ui::hud::center_on_object(&mut world.0, id as u32));
         } else if message.trim() == "GameModeController.SkipDialogMessage" {
             // The slideshow's click, Enter or Space (Slideshow.as's listener): `SkipDialogMessage`, the message the Space binding
             // sends (input_actions R140, 0x00892820), whose handler is `GameModeDialog::HandleMessage_SkipDialogMessage`

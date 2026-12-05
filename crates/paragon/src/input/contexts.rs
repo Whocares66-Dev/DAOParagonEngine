@@ -12,7 +12,8 @@
 //!   the switch (crate::modes).
 
 use crate::input::controls::{DragBox, Orbit, UnderCursor};
-use crate::scripting::ScriptWorld;
+use crate::scripting::rules;
+use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
 use paragon_core::gui::GameMode;
 use paragon_core::gui::mode_effects::{enter_clears_pull_in, loading_enter_retargets_camera};
@@ -32,11 +33,11 @@ impl ContextCommands {
 }
 
 /// The movies' commands applied to the world's gate, in the order they came ([`apply`]).
-pub fn interface(commands: Res<ContextCommands>, mut world: ResMut<ScriptWorld>) {
+pub fn interface(commands: Res<ContextCommands>, mut state: rules::StateMut) {
     let commands = std::mem::take(&mut *commands.0.lock().unwrap());
     for command in commands {
         debug!("input context: {command:?}");
-        apply(&mut world.0.input.modes, command);
+        apply(&mut state.input.modes, command);
     }
 }
 
@@ -65,7 +66,7 @@ pub struct ModeContext {
 /// re-targets the camera (0x006C59BB). Run in `StateTransition`, after the mode's enter hooks.
 pub fn mode_changed(
     mut switches: MessageReader<StateTransitionEvent<GameMode>>,
-    world: Res<ScriptWorld>,
+    state: rules::State,
     mut camera: MessageWriter<crate::camera::CameraTarget>,
     mut clip: ResMut<crate::camera::projection::SceneClip>,
 ) {
@@ -84,7 +85,7 @@ pub fn mode_changed(
             camera.write(crate::camera::CameraTarget::ClearPullIn);
         }
         if mode == GameMode::Loading {
-            let (left, kind) = (previous.unwrap_or(GameMode::Explore), world.0.interface.loading_kind);
+            let (left, kind) = (previous.unwrap_or(GameMode::Explore), state.interface.loading_kind);
             if loading_enter_retargets_camera(left, kind) {
                 camera.write(crate::camera::CameraTarget::Entered);
             }
@@ -94,12 +95,12 @@ pub fn mode_changed(
 
 /// `SetTrainingMode` (0x00692E90): a session begun in explore or combat pushes `TrainingTutorialMode` (0x00692FBE), its end
 /// pops it (0x006930A2), as the world's training session changes ([`training_group`]).
-pub fn training(mut world: ResMut<ScriptWorld>, mut context: ResMut<ModeContext>) {
-    let session = world.0.interface.training_mode;
+pub fn training(mut state: rules::StateMut, mut context: ResMut<ModeContext>) {
+    let session = state.interface.training_mode;
     if session == context.training {
         return;
     }
-    let w = &mut world.0;
+    let w = &mut *state;
     match training_group(false, w.game_mode_controller.mode(), session, context.training) {
         Some(true) => w.input.modes.push(Group::TrainingTutorialMode),
         Some(false) => w.input.modes.pop(Group::TrainingTutorialMode),
@@ -111,30 +112,41 @@ pub fn training(mut world: ResMut<ScriptWorld>, mut context: ResMut<ModeContext>
 /// `CCCreature::RefreshInputEffectGroups` (0x0069F200) on the gate for each creature the party asked it of (core's
 /// `World::refresh_input_effect_groups`), with the install's tables. Every frame, its list nearly always empty: the take and
 /// the gate's groups are the input's own state, which no system waits on by change detection (`redraw_changed` and
-/// `redraw_worn` wait on the world's).
-pub fn effect_groups(mut world: ResMut<ScriptWorld>, install: Option<Res<crate::world::level::Install>>) {
+/// `redraw_worn` wait on the world's). Exclusive: the groups are the creatures' effects', read over the whole world.
+pub fn effect_groups(world: &mut World) {
+    if !rules::has_rules(world) {
+        return;
+    }
+    let install = world
+        .get_resource::<crate::world::level::Install>()
+        .map(|i| i.0.clone());
     let data = install
-        .as_ref()
-        .map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
-    world
-        .bypass_change_detection()
-        .0
-        .refresh_input_effect_groups(data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data));
+        .as_deref()
+        .map(|i| crate::scripting::install_data::InstallData::new(i, None));
+    rules::with_rules_unmarked(world, |rules| {
+        rules.refresh_input_effect_groups(data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data))
+    });
 }
 
 /// The cursor's group each frame (`UpdateInputContext` 0x00710120 in the explore and combat modes, 0x00694730 in the
 /// others), from what this frame's pick found: the camera's look latch, the drag box, the pointer over the interface, the
 /// cursor's object (a portrait's creature among them) and ground, and the aim's judgement of the pick's record. The group is
 /// the input gate's own state, set every frame and waited on by no system's change detection: the world is not marked
-/// changed for it.
-pub fn cursor(
-    mut world: ResMut<ScriptWorld>,
-    under: Res<UnderCursor>,
-    over: Res<crate::ui::hud::PointerOverGui>,
-    orbit: Res<Orbit>,
-    drag: Res<DragBox>,
-) {
-    let w = &world.0;
+/// changed for it. Exclusive: the group is judged over the cursor's object in the rules.
+pub fn cursor(world: &mut World, scene: &mut SystemState<CursorScene>) {
+    if !rules::has_rules(world) {
+        return;
+    }
+    let Ok(CursorScene {
+        under,
+        over,
+        orbit,
+        drag,
+    }) = scene.get(world)
+    else {
+        return;
+    };
+    let w = rules::rules(world);
     let portrait = over.targeted_player.filter(|id| w.get(*id).is_some());
     let aim = w.input.aim.aim().map(|aim| {
         let record = paragon_core::gui::explore_targeting::aim_record_valid(
@@ -145,7 +157,7 @@ pub fn cursor(
         );
         (record, aim.target_type)
     });
-    let scene = ExploreCursor {
+    let context = ExploreCursor {
         look: orbit.latched,
         dragging: drag.dragging(),
         over_gui: over.over,
@@ -156,7 +168,16 @@ pub fn cursor(
         walkable_ground: matches!(*under, UnderCursor::Ground { walkable: true, .. }),
         aim,
     };
-    world.bypass_change_detection().0.update_cursor_input_context(&scene);
+    rules::with_rules_unmarked(world, |rules| rules.update_cursor_input_context(&context));
+}
+
+/// What the cursor's group reads of the app: the pick, the pointer over the interface, the look's latch and the drag.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct CursorScene<'w> {
+    under: Res<'w, UnderCursor>,
+    over: Res<'w, crate::ui::hud::PointerOverGui>,
+    orbit: Res<'w, Orbit>,
+    drag: Res<'w, DragBox>,
 }
 
 #[cfg(test)]
@@ -177,8 +198,8 @@ mod tests {
     #[test]
     fn a_switch_moves_the_camera_as_the_mode_left_and_the_mode_entered_ask() {
         let mut app = App::new();
-        app.insert_resource(ScriptWorld(paragon_core::world::World::default()))
-            .init_resource::<SceneClip>()
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        app.init_resource::<SceneClip>()
             .add_message::<CameraTarget>()
             .init_resource::<Targets>()
             .add_plugins(crate::modes::ModesPlugin)
@@ -218,23 +239,15 @@ mod tests {
     #[test]
     fn a_training_session_pushes_the_tutorials_group_while_it_lasts() {
         let mut app = App::new();
-        app.insert_resource(ScriptWorld(paragon_core::world::World::default()))
-            .init_resource::<ModeContext>()
-            .add_systems(Update, training);
-        let pushed = |app: &App| {
-            app.world()
-                .resource::<ScriptWorld>()
-                .0
-                .input
-                .modes
-                .is_pushed(Group::TrainingTutorialMode)
-        };
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        app.init_resource::<ModeContext>().add_systems(Update, training);
+        let pushed = |app: &App| rules::rules(app.world()).input.modes.is_pushed(Group::TrainingTutorialMode);
         app.update();
         assert!(!pushed(&app));
-        app.world_mut().resource_mut::<ScriptWorld>().0.interface.training_mode = SESSION;
+        rules::rules_mut(app.world_mut()).interface.training_mode = SESSION;
         app.update();
         assert!(pushed(&app));
-        app.world_mut().resource_mut::<ScriptWorld>().0.interface.training_mode = 0;
+        rules::rules_mut(app.world_mut()).interface.training_mode = 0;
         app.update();
         assert!(!pushed(&app));
     }
@@ -277,8 +290,8 @@ mod tests {
         // The input's systems that need the install or the interface are passed over: the gate's read and the movies'
         // commands are asked.
         app.set_error_handler(bevy::ecs::error::ignore);
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
         app.add_plugins(crate::input::InputPlugin)
-            .insert_resource(ScriptWorld(paragon_core::world::World::default()))
             .insert_resource(crate::input::ActionKeys(
                 paragon_core::input::bindings::ActionKeys::load(Vec::<(String, String)>::new(), None),
             ))

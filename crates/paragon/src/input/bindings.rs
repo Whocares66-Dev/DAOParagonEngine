@@ -340,7 +340,7 @@ pub fn read(
     mut window: MessageReader<WindowEvent>,
     motion: Res<AccumulatedMouseMotion>,
     time: Res<Time<Real>>,
-    world: Res<crate::scripting::ScriptWorld>,
+    state: crate::scripting::rules::State,
     mut registered: ResMut<Registered>,
     mut inputs: ResMut<Inputs>,
     mut messages: MessageWriter<KeyMessage>,
@@ -370,7 +370,7 @@ pub fn read(
         buttons.get_pressed().filter_map(|b| mouse_code(*b)),
     );
     let modifiers = held(&keys);
-    let modes = &world.0.input.modes;
+    let modes = &state.input.modes;
     let dispatched = registered.mapper.dispatch(
         &events,
         modes,

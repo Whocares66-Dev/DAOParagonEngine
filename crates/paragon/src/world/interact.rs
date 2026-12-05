@@ -188,7 +188,7 @@ pub fn use_object(
         return;
     }
     let action = placeable_action_of(&world.0, install, object, 0);
-    crate::input::controls::order_functions(world, install, cache, talks, |f| {
+    crate::input::controls::order_functions(&mut world.0, install, cache, talks, |f| {
         paragon_core::world::interact::use_order(f, object, user, action)
     });
     info!("use order: {}", world.0.get(object).map_or("?", |o| o.tag.as_str()));

@@ -6,7 +6,8 @@
 //!   `Res<WorldState>` and `ResMut<WorldState>` after the switch.
 //! - [`Rules`], the read view a system that reads objects by id takes: the state, the object table and the objects.
 //! - [`rules`] and [`rules_mut`], core's world in an exclusive system or a `&World` reader (the cast of
-//!   `World::from_ecs` after the switch), and [`has_rules`], whether there is one.
+//!   `World::from_ecs` after the switch), [`with_rules_unmarked`] for the app's own bookkeeping, and [`has_rules`],
+//!   whether there is one.
 //! - [`with_scripts`] and [`with_game`], the one maker of a script call's parts and of core's `Functions` over them: the
 //!   install, the scripts read so far ([`ScriptCache`]) and the talk tables, scoped out of the world for the call.
 //! - [`rules_into`], a world made beside (a test's, a load's) made the app's.
@@ -115,8 +116,6 @@ pub(crate) fn has_rules(world: &World) -> bool {
 }
 
 /// Core's world, read: for a system that takes `&World` and calls core's rules over it.
-// Its first users are the input's systems (plan-b2c step P1).
-#[allow(dead_code)]
 pub(crate) fn rules(world: &World) -> &paragon_core::world::World {
     &world.resource::<ScriptWorld>().0
 }
@@ -124,6 +123,12 @@ pub(crate) fn rules(world: &World) -> &paragon_core::world::World {
 /// Core's world, to change it: for an exclusive system. It is marked changed, as a `ResMut` written is.
 pub(crate) fn rules_mut(world: &mut World) -> &mut paragon_core::world::World {
     &mut world.resource_mut::<ScriptWorld>().into_inner().0
+}
+
+/// `call` given core's world to change as the app's own bookkeeping (a drain, the input's gate, the pick's highlight),
+/// not marked changed: no reader of the world's changes (`redraw_changed`, `redraw_worn`) waits on it.
+pub(crate) fn with_rules_unmarked<T>(world: &mut World, call: impl FnOnce(&mut paragon_core::world::World) -> T) -> T {
+    call(&mut world.resource_mut::<ScriptWorld>().bypass_change_detection().0)
 }
 
 /// `world` made the app's rules' world, in place of the one it held.
@@ -159,8 +164,6 @@ pub(crate) fn with_scripts<T>(
 
 /// Core's script functions over the rules' world with the install's scripts and data, for one call ([`with_scripts`]'s
 /// parts): what the scripts print, logged.
-// Its first users are the input's systems (plan-b2c step P1).
-#[allow(dead_code)]
 pub(crate) fn with_game<T>(
     world: &mut World,
     call: impl FnOnce(&mut paragon_core::scripting::commands::Functions<'_>) -> T,
