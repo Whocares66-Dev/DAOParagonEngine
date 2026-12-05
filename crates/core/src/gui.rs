@@ -152,8 +152,8 @@ pub struct ConversationRequest {
 /// The party's "quest updated / quest completed" alert (`Party.Alerts` type 1) a plot flag's setting raised:
 /// `PartyAlerts::AddJournalAlert` (0x00629CA0, called at 0x007600A0 and 0x007600F0 of `SetPlotFlag`). The host's interface
 /// drops it in the loading mode (0x00629CAE, the mode read inside `SetPlotFlag`, so `mode` is the one when the flag was set)
-/// and keeps one alert of the type, rewriting it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// and keeps one alert of the type, rewriting it. The host reads it as a message.
+#[derive(Clone, Debug, Default, PartialEq, Eq, bevy_ecs::message::Message)]
 pub struct QuestNotice {
     pub resref: String,
     pub name: String,
@@ -162,8 +162,8 @@ pub struct QuestNotice {
 }
 
 /// The "new quest" banner (`Party.UberAlerts` type 1): `PartyAlerts::AddUberQuestAlert` (0x00628FE0, called at 0x0075FF59).
-/// Queued in order, not deduplicated, not gated by the game mode.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// Queued in order, not deduplicated, not gated by the game mode. The host reads it as a message.
+#[derive(Clone, Debug, Default, PartialEq, Eq, bevy_ecs::message::Message)]
 pub struct QuestBanner {
     pub resref: String,
     pub name: String,
@@ -174,8 +174,9 @@ pub struct QuestBanner {
 /// interface takes it (`take_alert_requests`). The exe's callers of the alert functions (xrefs of 0x00629690, 0x00629870,
 /// 0x006291C0): the gold commands, `SetNumTactics` and `AddAbility`. The offer (0x00629AB0, `OfferManager::Update`) and
 /// connection-lost (0x00629B20, `GUILogin::OnLoginStatus`) alerts come from the online service, and the screenshot alert
-/// (0x00629C20, `TakeScreenshot` 0x00653700) from the online AutoScreenshots option, both off in an offline install.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// (0x00629C20, `TakeScreenshot` 0x00653700) from the online AutoScreenshots option, both off in an offline install. The
+/// host reads it as a message.
+#[derive(Clone, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
 pub enum AlertRequest {
     /// `Notifications::AddMoney(amount)` (0x00629690): `AddGold` 0x0066AB30 (the amount given) and `SetGold` 0x0066AA00
     /// (the change), for a member of the active party, `bNotify` set and the amount not 0.
@@ -199,6 +200,34 @@ pub enum AlertRequest {
     /// name and icon) and `ShowAreaUnlockedNotification` (723, 0x00629360: kind 10, the area name and image as given): a
     /// new alert at the end of `UberAlerts`, no mode test, the uber list notified.
     UberNotification { kind: i32, text: String, icon: String },
+}
+
+/// An approval notice for the interface, as [`Interface::approval_notices`] holds it (AdjustFollowerApproval with bNotify,
+/// party+0x330's type 8): the follower and the amount. The host reads it as a message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
+pub struct ApprovalNotice {
+    pub follower: u32,
+    pub amount: i32,
+}
+
+/// A level-up mark for the interface, as [`Interface::level_up_notices`] holds it (`Notifications::SetLevelUp` 0x00629770):
+/// the creature and whether its mark is set. The host reads it as a message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
+pub struct LevelUpNotice {
+    pub creature: u32,
+    pub set: bool,
+}
+
+/// The party's "Items received" alert raised ([`Interface::items_alert`], `Party.Alerts`' type 3). The host reads it as a
+/// message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
+pub struct ItemsReceived;
+
+/// A creature whose portrait renders again, as [`Interface::portraits_to_render`] holds it (`CCCreature::UpdatePortrait`
+/// 0x006AE2D0). The host reads it as a message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
+pub struct PortraitRender {
+    pub creature: u32,
 }
 
 /// What a script asked of the floaty layer, in order, for the host's layer (paragon's ui/floaty.rs) to take: the

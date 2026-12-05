@@ -110,6 +110,7 @@ impl Plugin for GuiPlugin {
         if let Some(install) = app.world().get_resource::<crate::world::level::Install>() {
             convert_ahead(install.0.clone(), names.clone());
         }
+        crate::ui::approval::add_notices(app);
         app.init_non_send::<Movies>()
             .init_non_send::<Lend>()
             .insert_resource(shared.clone())
@@ -128,6 +129,13 @@ impl Plugin for GuiPlugin {
             .init_resource::<crate::ui::portrait::Registered>()
             .init_resource::<crate::ui::portrait::PortraitNames>()
             .add_systems(Startup, spawn_nodes)
+            // The notices the alerts are made of, relayed where the approval's refresh took them: after the scenes' hooks.
+            .configure_sets(
+                Update,
+                crate::ui::approval::NoticesTold
+                    .in_set(crate::frame::InterfaceUpdateSet)
+                    .after(crate::ui::scenes::hooks),
+            )
             // Before every reader of the pointer: the GUI's frame and the world's (controls.rs `Pointer`).
             .add_systems(PreUpdate, release_remote_pointer)
             .add_systems(
@@ -183,7 +191,7 @@ impl Plugin for GuiPlugin {
                 Update,
                 hud_on_mode_change
                     .after(crate::conversation::dialogue::DialogueSystems)
-                    .before(crate::ui::approval::refresh),
+                    .before(crate::ui::approval::NoticesTold),
             )
             .add_systems(
                 Update,

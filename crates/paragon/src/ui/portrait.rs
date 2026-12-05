@@ -36,6 +36,7 @@
 //!
 //! A creature with no head node is framed from the scene's origin, as PlaceCamera leaves the head's place there (0x007F356C).
 
+use crate::boundary::relay;
 use crate::render::material::{character::DaoCharacter, character::DaoCharacterParams};
 use crate::scripting::ScriptObject;
 use crate::vector::{ToCore, ToGlam};
@@ -49,6 +50,7 @@ use bevy::render::render_resource::{TextureFormat, TextureUsages};
 use bevy::render::view::{Msaa, Tonemapping};
 use bevy::render::{Render, RenderApp, RenderSystems};
 use daolib_sys::Clip;
+use paragon_core::gui::PortraitRender;
 use paragon_core::gui::portrait::paper_moves;
 use paragon_core::gui::portrait::{
     GENDER_FEMALE, PORTRAIT_CLEAR_COLOR, PORTRAIT_FAR, PORTRAIT_FOV, PORTRAIT_LIGHT_PROBE, PORTRAIT_LIGHT_RIG,
@@ -56,6 +58,7 @@ use paragon_core::gui::portrait::{
     static_portrait,
 };
 use paragon_core::gui::tree::Tree;
+use paragon_core::gui::views::Invoke;
 use paragon_gui::gfx::Image as Picture;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -149,12 +152,25 @@ struct Current {
 /// The scripts' calls into a movie (`Interface::movie_calls`, the `InvokeCallbackMessage`s `DisplayPortraitMessage` sends,
 /// 0x00662050) given to the movies' players through the interface tree's `invokes`; the GUI system takes them and the movie
 /// they name runs them (the GUI system's InvokeCallback handler; gui.rs runs the tree's `invokes`).
-fn script_messages(mut world: ResMut<crate::scripting::ScriptWorld>, tree: Res<crate::ui::gui::SharedTree>) {
-    if world.0.interface.movie_calls.is_empty() {
+fn script_messages(mut calls: MessageReader<Invoke>, tree: Res<crate::ui::gui::SharedTree>) {
+    if calls.is_empty() {
         return;
     }
-    let calls = std::mem::take(&mut world.0.interface.movie_calls);
-    tree.0.lock().unwrap().invokes.extend(calls);
+    tree.0.lock().unwrap().invokes.extend(calls.read().cloned());
+}
+
+/// The scripts' calls into movies since the last frame (`Interface::movie_calls`), taken for [`script_messages`].
+fn movie_calls(world: &mut paragon_core::world::World) -> Vec<Invoke> {
+    std::mem::take(&mut world.interface.movie_calls)
+}
+
+/// The creatures whose portraits the rules asked to render again since the last frame (`Interface::portraits_to_render`),
+/// taken for [`ask`].
+fn portraits_to_render(world: &mut paragon_core::world::World) -> Vec<PortraitRender> {
+    std::mem::take(&mut world.interface.portraits_to_render)
+        .into_iter()
+        .map(|creature| PortraitRender { creature })
+        .collect()
 }
 
 pub struct PortraitPlugin;
@@ -163,6 +179,8 @@ impl Plugin for PortraitPlugin {
     fn build(&self, app: &mut App) {
         let compiling = Compiling::default();
         app.init_resource::<Registered>()
+            .add_message::<Invoke>()
+            .add_message::<PortraitRender>()
             .init_resource::<PortraitNames>()
             .init_resource::<Studio>()
             .insert_resource(compiling.clone())
@@ -172,6 +190,7 @@ impl Plugin for PortraitPlugin {
                 Update,
                 (
                     read_rig,
+                    relay(portraits_to_render),
                     ask,
                     make,
                     char_gen_save_info,
@@ -181,7 +200,12 @@ impl Plugin for PortraitPlugin {
                     .chain()
                     .in_set(crate::frame::InterfaceUpdateSet),
             )
-            .add_systems(Update, script_messages.in_set(crate::frame::InterfaceUpdateSet));
+            .add_systems(
+                Update,
+                (relay(movie_calls), script_messages)
+                    .chain()
+                    .in_set(crate::frame::InterfaceUpdateSet),
+            );
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             render_app
                 .insert_resource(compiling)
@@ -413,7 +437,8 @@ pub(crate) fn paper_default(install: &daolib_sys::Index) -> Pose {
 fn ask(
     tree: Res<crate::ui::gui::SharedTree>,
     install: Res<Install>,
-    mut world: ResMut<crate::scripting::ScriptWorld>,
+    world: Res<crate::scripting::ScriptWorld>,
+    mut renders: MessageReader<PortraitRender>,
     mut studio: ResMut<Studio>,
     mut names: ResMut<PortraitNames>,
     objects: Query<(Entity, &ScriptObject)>,
@@ -488,10 +513,8 @@ fn ask(
     }
     // `CCCreature::UpdatePortrait` (0x006AE2D0) asked of the core (a follower chosen in the party picker away from camp,
     // `SelectEntry` 0x00766040): each creature's portrait is rendered again.
-    // Drained every frame, nearly always empty: the take is the interface's own bookkeeping, not a change of the world's
-    // (`redraw_changed` and `redraw_worn` wait on one).
-    for id in std::mem::take(&mut world.bypass_change_detection().0.interface.portraits_to_render) {
-        studio.asked.remove(&id);
+    for render in renders.read() {
+        studio.asked.remove(&render.creature);
     }
     // A portrait slider moved: the paper creature's portrait is rendered again (each SetPortrait* ends in
     // CCCreature::RenderPortrait; the Background's does not, 0x007FF450).

@@ -899,8 +899,9 @@ pub fn hud_closed_on_mode(mode: super::GameMode, hud: Hud) -> bool {
     hud == Hud::Down && mode != super::GameMode::Gui
 }
 
-/// A call the engine makes into a movie: `object.method` on the movie named, with its arguments.
-#[derive(Clone, Debug, PartialEq)]
+/// A call the engine makes into a movie: `object.method` on the movie named, with its arguments. The host reads the
+/// scripts' calls (`Interface::movie_calls`) as messages.
+#[derive(Clone, Debug, PartialEq, bevy_ecs::message::Message)]
 pub struct Invoke {
     pub movie: String,
     pub object: String,

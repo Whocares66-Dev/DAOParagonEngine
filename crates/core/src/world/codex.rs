@@ -116,8 +116,8 @@ pub enum CodexAlert {
     Banner,
 }
 
-/// The result of `UpdateCodexEntry` for the host.
-#[derive(Clone, Debug, PartialEq)]
+/// The result of `UpdateCodexEntry` for the host, which reads it as a message.
+#[derive(Clone, Debug, PartialEq, bevy_ecs::message::Message)]
 pub struct CodexUpdate {
     pub resref: String,
     /// Whether the entry was locked before.
