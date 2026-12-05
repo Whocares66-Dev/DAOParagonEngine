@@ -638,11 +638,13 @@ pub fn handle_message_exit_party_picker_message(t: &mut Tree) {
 /// The cover scene 0x22 shown (`ShowScene` 0x0060AEB0) and its `GUIFadeToBlackLoading::OnShow` 0x007281C0: its fade-complete
 /// byte (+0xC0) cleared as it comes up (0x007281C0), then the scene's own show (`GUIScene::OnShow` 0x00A55820). `ShowScene`
 /// shows a scene only where it is not up already (+0xBC, 0x0060AFA3): a cover already up is left, its byte as it was.
+/// The picker's enter (CALL at 0x0076D156) and exit (0x00765975) call the GUI system's slot 0x34, `ShowScene`, not
+/// `ShowAndPushScene` (0x00610CE0): the cover is on no full-screen stack, so it asks for no GUI mode (#508).
 pub fn gui_fade_to_black_loading_on_show(t: &mut Tree) {
     if t.up(Screen::FadeToBlackLoading) {
         return;
     }
-    t.full_screens.show_and_push(Screen::FadeToBlackLoading);
+    t.full_screens.show(Screen::FadeToBlackLoading);
     t.fade_complete = false;
 }
 
@@ -980,13 +982,11 @@ mod tests {
         handle_message_exit_party_picker_message(&mut t);
         assert!(t.fade_complete, "the cover is up: its OnShow is not run again");
         assert!(t.picker_phase.closing);
-        let covers = t
-            .full_screens
-            .ids()
-            .iter()
-            .filter(|s| **s == Screen::FadeToBlackLoading)
-            .count();
-        assert_eq!(covers, 1);
+        assert!(t.up(Screen::FadeToBlackLoading));
+        assert!(
+            !t.full_screens.ids().contains(&Screen::FadeToBlackLoading),
+            "shown by `ShowScene`, on no stack"
+        );
     }
 
     /// 0x0076597B: the exit sets the cover wait (+0xD4) back to 0, so time already waited, as on a second exit, is dropped: the
@@ -1059,13 +1059,11 @@ mod tests {
             t.fade_complete = byte;
             gui_fade_to_black_loading_on_show(&mut t);
             assert_eq!(t.fade_complete, byte);
-            let covers = t
-                .full_screens
-                .ids()
-                .iter()
-                .filter(|s| **s == Screen::FadeToBlackLoading)
-                .count();
-            assert_eq!(covers, 1);
+            assert!(t.up(Screen::FadeToBlackLoading));
+            assert!(
+                !t.full_screens.ids().contains(&Screen::FadeToBlackLoading),
+                "shown by `ShowScene`, on no stack"
+            );
         }
     }
 
@@ -1076,10 +1074,51 @@ mod tests {
         let mut t = Tree::default();
         gui_fade_to_black_loading_on_show(&mut t);
         assert!(fade_message("GUIFadeToBlackLoading.FadeComplete", &mut t));
-        t.full_screens.hide_and_unstack(Screen::FadeToBlackLoading);
+        t.full_screens.close(Screen::FadeToBlackLoading);
         gui_fade_to_black_loading_on_show(&mut t);
         assert!(t.up(Screen::FadeToBlackLoading));
         assert!(!t.fade_complete);
+    }
+
+    /// While the party picker opens and closes, its cover (scene 0x22, shown by `GameModePartyPicker::Enter`
+    /// 0x0076CF40 and the exit 0x00765960 through `ShowScene`, slot 0x34, and closed by the update 0x0076C720 and the
+    /// leave 0x0076BEC0 through `CloseScene`) shall stand on no full-screen stack, so the screens ask for no GUI mode:
+    /// once the picker has finished (+0x98, `IsFinished` 0x0076AAB0), the controller's update (`TakeRequest`
+    /// 0x00640C60) shall take the base request, explore, and no GUI mode (#508).
+    #[test]
+    fn the_pickers_cover_asks_no_gui_mode_and_the_finished_picker_returns_to_explore() {
+        use crate::game_modes::game_mode_controller::NoHost;
+        use crate::gui::full_screen::GuiModeFollow;
+        let mut world = World::default();
+        world.set_game_mode(GameMode::Explore, true);
+        world.update_game_mode(&mut NoHost);
+        world.set_game_mode(GameMode::PartyPicker, false);
+        world.update_game_mode(&mut NoHost);
+        assert_eq!(world.game_mode_controller.mode(), GameMode::PartyPicker);
+        let mut t = Tree {
+            front_end: crate::gui::tree::IN_GAME,
+            ..Default::default()
+        };
+        let mut follow = GuiModeFollow::default();
+        // The enter: the cover up, the opening's wait.
+        gui_fade_to_black_loading_on_show(&mut t);
+        t.picker_phase = crate::gui::mode_effects::PartyPickerPhase::entered();
+        t.follow_gui_mode(&mut world, &mut follow);
+        assert!(t.up(Screen::FadeToBlackLoading));
+        assert!(!t.any_screen(), "the cover is on no stack");
+        // The opening's end: the cover closed, the picker's scene up.
+        t.full_screens.close(Screen::FadeToBlackLoading);
+        t.full_screens.show_only(Screen::PartyPicker);
+        t.follow_gui_mode(&mut world, &mut follow);
+        // The exit, then the close: the cover up over the picker, then both closed and the mode finished.
+        handle_message_exit_party_picker_message(&mut t);
+        t.follow_gui_mode(&mut world, &mut follow);
+        t.full_screens.close(Screen::FadeToBlackLoading);
+        t.full_screens.hide_and_unstack(Screen::PartyPicker);
+        t.follow_gui_mode(&mut world, &mut follow);
+        world.finish_party_picker();
+        world.update_game_mode(&mut NoHost);
+        assert_eq!(world.game_mode_controller.mode(), GameMode::Explore);
     }
 
     /// `GameModePartyPicker::Enter` 0x0076CF40 shows the cover (CALL 0x0076D156) and sets the opening (+0xA0, 0x0076D160) with
@@ -1205,13 +1244,11 @@ mod tests {
         assert!(first > 0);
         assert!(submit(&mut t, &mut world));
         assert!(world.take_due_for_test().is_empty());
-        let covers = t
-            .full_screens
-            .ids()
-            .iter()
-            .filter(|s| **s == Screen::FadeToBlackLoading)
-            .count();
-        assert_eq!(covers, 1);
+        assert!(t.up(Screen::FadeToBlackLoading));
+        assert!(
+            !t.full_screens.ids().contains(&Screen::FadeToBlackLoading),
+            "shown by `ShowScene`, on no stack"
+        );
     }
 
     /// A picker whose chosen are the hero and one ACTIVE follower (slot 1), with the status given.

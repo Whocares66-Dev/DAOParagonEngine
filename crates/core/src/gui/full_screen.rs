@@ -362,16 +362,18 @@ impl FullScreenStack {
         &self.closed
     }
 
-    /// `ShowScene` (0x0060AEB0) of a full-screen scene: nothing for one shown already.
-    fn show(&mut self, screen: Screen) {
+    /// `ShowScene` (0x0060AEB0) of a full-screen scene: nothing for one shown already. The stack is not touched: a
+    /// scene shown so alone (the party picker's cover, 0x22, `GameModePartyPicker::Enter` 0x0076CF40) is up but on no
+    /// stack, so it asks for no GUI mode ([`Tree::follow_gui_mode`]).
+    pub fn show(&mut self, screen: Screen) {
         if !self.shown.contains(&screen) {
             self.shown.push(screen);
         }
     }
 
     /// `CloseScene` (0x00606650): a scene shown is closed (its `Close`, 0x00A55910: shown cleared, its movie finished);
-    /// one not shown is left.
-    fn close(&mut self, screen: Screen) {
+    /// one not shown is left. The stack is not touched.
+    pub fn close(&mut self, screen: Screen) {
         if let Some(at) = self.shown.iter().position(|s| *s == screen) {
             self.shown.remove(at);
             self.closed.push(screen);
@@ -628,9 +630,12 @@ impl Tree {
     }
 
     /// Every screen let go (a save or a load has begun: the game goes on without them), with what the screens held of the
-    /// world they were over: the loot panel's container, the store, the party picker, the Chanter's board.
+    /// world they were over: the loot panel's container, the store, the party picker, the Chanter's board. The picker's
+    /// cover, shown on no stack, is closed as the picker's leave closes it (`CloseScene(0x22)`,
+    /// `GameModePartyPicker::Leave` 0x0076BEC0).
     pub fn close_screens(&mut self, world: &mut World) {
         self.full_screens.pop_all();
+        self.full_screens.close(Screen::FadeToBlackLoading);
         self.handle_message_dialog_box_closed_message(world);
         self.saves.mode = 0;
         self.container = None;

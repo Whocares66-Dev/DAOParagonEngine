@@ -81,7 +81,8 @@ pub(crate) fn open_step(world: &mut World) {
     }
     t.picker_phase = Default::default();
     t.fade_complete = false;
-    t.full_screens.hide_and_unstack(Screen::FadeToBlackLoading);
+    // `CloseScene(0x22)` (0x0076C720): the cover was shown on no stack.
+    t.full_screens.close(Screen::FadeToBlackLoading);
     drop(t);
     let module = rules::rules(world).module();
     let mut e = paragon_core::scripting::events::EventData::new(PARTYPICKER_INIT);
@@ -415,7 +416,8 @@ pub(crate) fn close_step(world: &mut World) {
     t.picker = None;
     t.picker_phase = Default::default();
     t.fade_complete = false;
-    t.full_screens.hide_and_unstack(Screen::FadeToBlackLoading);
+    // The leave's `CloseScene(0x22)` (0x0076BEC0): the cover was shown on no stack.
+    t.full_screens.close(Screen::FadeToBlackLoading);
     t.full_screens.hide_and_unstack(Screen::PartyPicker);
     drop(t);
     close(rules::rules_mut(world));
