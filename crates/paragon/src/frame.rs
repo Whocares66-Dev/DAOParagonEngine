@@ -259,7 +259,8 @@ pub fn world_clock() -> Time<Virtual> {
 /// since the last update, uncapped, which is what the clock's `delta` answers until the next; the first update only stamps
 /// the clock, which has no step until its second.
 pub fn step_frame_clock(clock: &mut Time<Frame>, now: std::time::Instant) {
-    if let Some(last) = clock.context().last {
+    let last = clock.context().last;
+    if let Some(last) = last {
         clock.advance_by(now.saturating_duration_since(last));
     }
     clock.context_mut().last = Some(now);
