@@ -31,7 +31,7 @@ use crate::world::game::Data;
 const DEFAULT_MATERIAL_RULE: i32 = 1;
 /// The share of its counted cost an ammunition item keeps: the double at 0x00B1C4D8, read by the `FMUL`s at 0x00755609 and
 /// 0x00755628. Arrows are sold by the stack, so each one is worth a third of what its properties make it.
-const AMMUNITION_SHARE: f32 = 0.33;
+const AMMUNITION_SHARE: f64 = 0.33;
 /// The least an ammunition item with a positive count is worth (0x00755642).
 const LEAST_AMMUNITION_COST: i32 = 1;
 
@@ -84,7 +84,8 @@ fn cost_of(base_cost: i32, multiplier: f32, properties: Option<&[PropertyCost]>,
         value = value.saturating_add(p.base_cost.saturating_mul(p.power));
     }
     if ammunition && value > 0 {
-        value = ((value as f32 * AMMUNITION_SHARE) as i32).max(LEAST_AMMUNITION_COST);
+        // `FILD` the count, `FMUL qword`, `_ftol` (0x00755605 to 0x0075560F): the product is the double's, cut toward 0.
+        value = ((f64::from(value) * AMMUNITION_SHARE) as i32).max(LEAST_AMMUNITION_COST);
     }
     value
 }

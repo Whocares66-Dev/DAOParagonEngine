@@ -36,6 +36,30 @@ pub struct ItemCache {
     bases: std::collections::HashMap<i32, BaseTexts>,
     placed: std::collections::HashMap<String, String>,
     restriction: std::collections::HashMap<i32, bool>,
+    /// The icon a base item's variation names, by (base item, variation); empty where it names none.
+    variation_icons: std::collections::HashMap<(i32, i32), String>,
+}
+
+/// The table of base items (bitm_base), as `CRules` numbers it.
+const BASE_ITEMS: i32 = 6;
+
+/// An item's icon (`CItem::iconName`, +0x3C of the item's data, published as the tree's `Icon`): its template's Icon
+/// where that is not empty (`CCItem::ReadFields` 0x007572D0, after the variation is set), else the IconName of its
+/// variation's row in its base item's Variation_Worksheet, else its base item's DefaultIcon
+/// (`Items::GetVariationNames` 0x00A665C0: the variation's read at the column hash 0xBADA7B0E, the default taken while
+/// the name is still empty).
+fn icon_of(template: &str, variation: &str, default: &str) -> String {
+    [template, variation, default]
+        .into_iter()
+        .find(|icon| !icon.is_empty())
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// A template's Icon as the item keeps it: cut at its last '.', whatever follows (`Left(rfind('.'))` in
+/// `CCItem::ReadFields` 0x007572D0); whole where it has none.
+fn icon_stem(icon: &str) -> &str {
+    icon.rfind('.').map_or(icon, |dot| &icon[..dot])
 }
 
 impl ItemCache {
@@ -52,7 +76,7 @@ impl ItemCache {
                 icon: file
                     .as_ref()
                     .and_then(|g| g.text(ItemText::Icon))
-                    .map(|i| i.trim_end_matches(".dds").to_owned())
+                    .map(|i| icon_stem(&i).to_owned())
                     .unwrap_or_default(),
                 description: file
                     .as_ref()
@@ -70,6 +94,26 @@ impl ItemCache {
                 .and_then(|c| c.number())
                 .is_some_and(|n| n as i32 == paragon_core::game::items::can_use::RESTRICTION)
         })
+    }
+
+    /// The icon a variation of a base item names (`Items::GetVariationNames` 0x00A665C0): none for variation 0 or base
+    /// item 0 (the test at its head), for a base item with no Variation_Worksheet (hash 0x43B54707) or a sheet the game
+    /// has not, and for a row with no IconName.
+    fn variation_icon(&mut self, install: &daolib_sys::Index, base_item: i32, variation: i32) -> &str {
+        self.variation_icons
+            .entry((base_item, variation))
+            .or_insert_with(|| {
+                if variation <= 0 || base_item == 0 {
+                    return String::new();
+                }
+                install
+                    .worksheet_cell(BASE_ITEMS, base_item, "Variation_Worksheet")
+                    .ok()
+                    .and_then(|c| c.number())
+                    .and_then(|sheet| install.worksheet_cell(sheet as i32, variation, "IconName").ok())
+                    .and_then(|c| c.text().map(str::to_owned))
+                    .unwrap_or_default()
+            })
     }
 
     fn base(&mut self, install: &daolib_sys::Index, talks: &Talks, base_item: i32) -> &BaseTexts {
@@ -116,8 +160,8 @@ impl ItemCache {
     }
 }
 
-/// An item as the inventory movie reads it: its name and icon from its template (`.uti`: Name, Icon), else its base item's
-/// (bitm_base's NameStrRef and DefaultIcon).
+/// An item as the inventory movie reads it: its name from its template (`.uti`: Name), else its base item's (bitm_base's
+/// NameStrRef); its icon as [`icon_of`] says.
 pub fn item_view(
     w: &paragon_core::world::World,
     install: &daolib_sys::Index,
@@ -130,11 +174,10 @@ pub fn item_view(
     let template = cache.template(install, talks, &o.resref).clone();
     let base = cache.base(install, talks, data.base_item).clone();
     let name = template.name.or(base.name).unwrap_or_else(|| o.tag.clone());
-    let icon = if template.icon.is_empty() {
-        base.icon
-    } else {
-        template.icon
-    };
+    let variation_icon = cache
+        .variation_icon(install, data.base_item, data.variation)
+        .to_owned();
+    let icon = icon_of(&template.icon, &variation_icon, &base.icon);
     let restrictions = data
         .props
         .properties
@@ -201,5 +244,28 @@ pub fn gone_item_view(
         stack: 0,
         ability: paragon_core::game::items::can_use::NO_ITEM_ABILITY,
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{icon_of, icon_stem};
+
+    /// When an item's icon is asked, the item shall answer its template's Icon cut at its last '.', where the template
+    /// names one; else its variation's IconName; else its base item's DefaultIcon. [`CCItem::ReadFields` 0x007572D0;
+    /// `Items::GetVariationNames` 0x00A665C0: the column hash 0xBADA7B0E, the default at 0xA980657E]
+    #[test]
+    fn an_items_icon_is_its_templates_then_its_variations_then_its_base_items() {
+        // (case, the template's Icon, the variation's IconName, the base item's DefaultIcon, the icon)
+        let cases = [
+            ("the template's own, its extension cut", "ico_ring.dds", "ico_var", "ico_base", "ico_ring"),
+            ("cut at the last dot, whatever follows", "ico.ring.tga", "ico_var", "ico_base", "ico.ring"),
+            ("no template icon: the variation's", "", "ico_var", "ico_base", "ico_var"),
+            ("neither: the base item's", "", "", "ico_base", "ico_base"),
+            ("none at all", "", "", "", ""),
+        ];
+        for (case, template, variation, default, icon) in cases {
+            assert_eq!(icon_of(icon_stem(template), variation, default), icon, "{case}");
+        }
     }
 }
