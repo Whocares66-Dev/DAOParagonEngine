@@ -665,11 +665,11 @@ pub fn message(
 pub fn label_keys(
     mut messages: MessageReader<crate::input::KeyMessage>,
     tree: Res<SharedTree>,
-    world: Res<ScriptWorld>,
+    mode: Res<State<crate::modes::Mode>>,
 ) {
     for m in messages.read() {
         if let crate::input::KeyMessage::ShowAllGuiLabels(show) = *m
-            && world.0.game_mode_controller.mode() == paragon_core::gui::GameMode::Gui
+            && mode.get().0 == paragon_core::gui::GameMode::Gui
         {
             let call = paragon_core::gui::panels::map::show_all_labels(show);
             tree.0.lock().unwrap().invokes.push(call);
