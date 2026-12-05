@@ -165,7 +165,8 @@ impl crate::gui::tree::Tree {
                     ["ResRef"] => Some(g.resref.clone()),
                     ["Name"] => Some(g.name.clone()),
                     ["Priority"] => Some(g.priority.to_string()),
-                    ["ExpandedInCurrentQuests"] | ["ExpandedInCompletedQuests"] => Some("0".into()),
+                    ["ExpandedInCurrentQuests"] => Some(u8::from(g.expanded_in_current).to_string()),
+                    ["ExpandedInCompletedQuests"] => Some(u8::from(g.expanded_in_completed).to_string()),
                     _ => None,
                 }
             }
@@ -918,5 +919,54 @@ mod tests {
         assert!(!s.set("NotAMember", "x"));
         assert_eq!(s, before);
         assert_eq!(s.get(&["NotAMember"]), None);
+    }
+
+    /// While the journal is up, its movie shall read each group's priority as an unsigned 16-bit number (65535 for a group
+    /// no quest was yet filed under) and its two Expanded flags as the journal holds them, and of the active quest the
+    /// tag of its area and its offer. [`PlotGroup::PlotGroup` 0x006EC420; `Convert::Uint16ToString` 0x006F4E40;
+    /// `JournalEntry` 0x006EBD60's AreaTag and OfferId]
+    #[test]
+    fn the_movie_reads_a_groups_priority_and_flags_and_the_active_quests_area() {
+        use crate::gui::tree::Tree;
+        use crate::gui::views::{GroupView, JournalView, QuestView};
+        let t = Tree {
+            journal: JournalView {
+                plots: vec![QuestView {
+                    resref: "quest".into(),
+                    area: "den200ar_market".into(),
+                    offer_id: "offer".into(),
+                    ..Default::default()
+                }],
+                groups: vec![
+                    GroupView {
+                        resref: "grp".into(),
+                        priority: 3,
+                        expanded_in_current: true,
+                        ..Default::default()
+                    },
+                    GroupView {
+                        priority: crate::world::plots::journal::PLOT_GROUP_UNSET,
+                        expanded_in_completed: true,
+                        ..Default::default()
+                    },
+                ],
+                active: "quest".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let read = |path: &str| t.get(path).unwrap();
+        assert_eq!(read("Journal.PlotGroups.0.Priority"), "3");
+        assert_eq!(read("Journal.PlotGroups.1.Priority"), "65535", "unset, not -1");
+        assert_eq!(
+            (
+                read("Journal.PlotGroups.0.ExpandedInCurrentQuests").as_str(),
+                read("Journal.PlotGroups.0.ExpandedInCompletedQuests").as_str()
+            ),
+            ("1", "0")
+        );
+        assert_eq!(read("Journal.PlotGroups.1.ExpandedInCompletedQuests"), "1");
+        assert_eq!(read("Journal.ActivePlot.AreaTag"), "den200ar_market");
+        assert_eq!(read("Journal.ActivePlot.OfferId"), "offer");
     }
 }

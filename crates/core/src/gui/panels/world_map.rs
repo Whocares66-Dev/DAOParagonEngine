@@ -35,6 +35,13 @@ pub struct WorldMapView {
     pub player_area: String,
     /// `GUITravelStatus`, which the movie observes to draw the route and animate it.
     pub travel_status: u8,
+    /// `GUIStatus` (`WorldMap` +0x98, an unsigned attribute the constructor 0x00701F70 names): what a
+    /// script last set (`ForScript_SetWorldMapGuiStatus` 0x006FFB00), 0 in a new map. The movie reads it for whether the
+    /// pins may be used (2) or only read (1).
+    pub gui_status: u32,
+    /// `LastClickedPinIndex` (`WorldMap` +0xB8, unsigned, 0 in a new map): the index of the primary map's pin last
+    /// clicked, which a save keeps.
+    pub last_clicked_pin: u32,
     /// `TravelPathBeforeRandomEncounter`, `TravelPathAfterRandomEncounter`.
     pub before: Vec<(f32, f32)>,
     pub after: Vec<(f32, f32)>,
@@ -53,6 +60,10 @@ impl WorldMapView {
             pins: wm.pins_of(id).map(|(_, p)| pin_view(p, text)).collect(),
             player_area: wm.player_area(map).to_owned(),
             travel_status: wm.travel_state().number(),
+            // The attribute is unsigned (`SmartData::Attribute<unsigned int>`): a script's negative number reads as its
+            // 32 bits.
+            gui_status: wm.gui_status() as u32,
+            last_clicked_pin: wm.last_clicked_pin(),
             before: map.route_before_encounter().to_vec(),
             after: map.route_after_encounter().to_vec(),
         })
@@ -71,6 +82,7 @@ pub fn pin_view(p: &Pin, text: &dyn Fn(u32) -> String) -> PinView {
         state: p.status().0,
         x,
         y,
+        recently_activated: p.recently_activated(),
     }
 }
 
@@ -228,9 +240,9 @@ impl crate::gui::tree::Tree {
         let w = &self.worldmap;
         let index = |n: &str| n.parse::<usize>().ok();
         match rest {
-            ["GUIStatus"] => Some("2".into()),
+            ["GUIStatus"] => Some(w.gui_status.to_string()),
             ["GUITravelStatus"] => Some(w.travel_status.to_string()),
-            ["LastClickedPinIndex"] => Some("-1".into()),
+            ["LastClickedPinIndex"] => Some(w.last_clicked_pin.to_string()),
             // A `MapObject*` attribute (WorldMap+0x78, 0x00702175). Unset it reads 0, which disables the movie's toggle
             // button (`ToggleMapButton_mc_init`); set it is a node with no number of its own (as Eluvian reads it in
             // Denerim), null to the movie. `inferred`: the pointer attribute's text (slot 11 of vftable 0x00B15494, the
@@ -271,7 +283,7 @@ impl crate::gui::tree::Tree {
                     "Tooltip" => Some(p.tooltip.clone()),
                     "Tag" => Some(p.tag.clone()),
                     "AreaTag" => Some(p.area.clone()),
-                    "RecentlyActivated" => Some("0".into()),
+                    "RecentlyActivated" => Some(u8::from(p.recently_activated).to_string()),
                     _ => None,
                 }
             }

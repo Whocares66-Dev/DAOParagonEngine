@@ -156,7 +156,10 @@ impl PlotManager {
     }
 
     /// The GUID of the plot whose resref is the one given, exactly (`GetPlotGuidByResRef` 0x0075CB30, `GetPlotGUID`'s
-    /// backend): none for a GUID, a resref in another case, or no such plot.
+    /// backend): none for a GUID, a resref in another case, or no such plot. The exe compares the resref of the first
+    /// plot of each entry's file, whatever the entry's own index in it (the zero pushed at 0x0075CBD7 before
+    /// `GetPlotTemplateResRef` 0x0075C1B0); each of the install's 920 readable plot files holds one plot (counted over
+    /// their `PlotPlots` lists, 2026-12-04), so an entry's first plot is its own.
     pub fn guid_by_resref(&self, resref: &str) -> Option<&str> {
         self.plots().find(|p| p.resref == resref).map(|p| p.guid.as_str())
     }

@@ -301,6 +301,9 @@ pub struct PinView {
     pub state: i32,
     pub x: i32,
     pub y: i32,
+    /// `RecentlyActivated` (`MapLocation` +0x1A8, a bool attribute the constructor 0x007F7AE0 names): the pin's first
+    /// activation not yet shown. The world map's movie flashes the pin while it is set and writes it back clear.
+    pub recently_activated: bool,
 }
 
 /// A quest as the journal lists it (`Journal.PlotList.<n>.*`).
@@ -313,15 +316,26 @@ pub struct QuestView {
     pub description: String,
     pub completed: bool,
     pub updated: bool,
+    /// `AreaTag` (the entry's +0x100, `JournalEntry` 0x006EBD60): the area the quest sends the player to, which the area
+    /// and world maps read of the active quest (`Journal.ActivePlot.AreaTag`) to mark it.
     pub area: String,
+    /// `OfferId` (the entry's +0x180).
+    pub offer_id: String,
 }
 
-/// A quest group (`Journal.PlotGroups.<n>.*`), a plot of the group type.
+/// A quest group (`Journal.PlotGroups.<n>.*`), a plot of the group type: the journal's own record
+/// (`PlotGroup::PlotGroup` 0x006EC420 names ResRef, Name, the two Expanded flags and Priority).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GroupView {
     pub resref: String,
     pub name: String,
-    pub priority: i32,
+    /// `Priority`, an unsigned 16-bit attribute: its text is the number as `Convert::Uint16ToString` (0x006F4E40) gives
+    /// it, so a group no quest was yet filed under reads 65535.
+    pub priority: u16,
+    /// `ExpandedInCurrentQuests` and `ExpandedInCompletedQuests`: whether the journal shows the group open in each list,
+    /// which the movie writes as the player opens and closes it and a save keeps (0x408F, 0x4090).
+    pub expanded_in_current: bool,
+    pub expanded_in_completed: bool,
 }
 
 /// A codex entry (`...CodexList.<n>.*`).
@@ -369,7 +383,7 @@ impl QuestView {
             ["Completed"] => flag(self.completed),
             ["Updated"] => flag(self.updated),
             ["AreaTag"] => Some(self.area.clone()),
-            ["OfferId"] => Some(String::new()),
+            ["OfferId"] => Some(self.offer_id.clone()),
             _ => None,
         }
     }

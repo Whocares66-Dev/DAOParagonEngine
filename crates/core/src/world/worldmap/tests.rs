@@ -859,3 +859,29 @@ fn the_world_map_commands_pop_their_arguments() {
     assert_eq!(command(&mut w, OPEN_PRIMARY_WORLD_MAP, &[], 0), Ok(Vec::new()));
     assert!(w.world_map.screen_asked());
 }
+
+/// While the world map is up, its movie shall read the status a script last set, the index of the pin last clicked and
+/// each pin's first-activation mark as the game holds them, and a mark the movie writes back clear stays clear.
+/// [`WorldMap`'s attributes GUIStatus +0x98 and LastClickedPinIndex +0xB8, both unsigned and 0 in a new map;
+/// `MapLocation`'s RecentlyActivated +0x1A8, set by `SetStatus` 0x0066DA00]
+#[test]
+fn the_movie_reads_the_status_the_last_pin_and_a_pins_first_activation() {
+    let (mut w, c) = campaign();
+    let read = |w: &World, path: &str| {
+        let t = Tree {
+            worldmap: WorldMapView::of(&w.world_map, &|_| String::new(), |_| String::new()).unwrap(),
+            ..Default::default()
+        };
+        t.get(path).unwrap()
+    };
+    let flash = |w: &World, pin: usize| read(w, &format!("WorldMap.PrimaryMap.Locations.{pin}.RecentlyActivated"));
+    assert_eq!(read(&w, "WorldMap.GUIStatus"), "0", "a new map's, not a fixed 2");
+    w.world_map.set_gui_status(1);
+    assert!(w.world_map_travel("camp", REDCLIFFE));
+    w.world_map.set_pin_status(c.pins[LOTHERING], PinStatus::ACTIVE, false);
+    assert_eq!(read(&w, "WorldMap.GUIStatus"), "1");
+    assert_eq!(read(&w, "WorldMap.LastClickedPinIndex"), REDCLIFFE.to_string());
+    assert_eq!((flash(&w, LOTHERING).as_str(), flash(&w, CAMP).as_str()), ("1", "0"));
+    w.world_map.set_pin_recently_activated(c.pins[LOTHERING], false);
+    assert_eq!(flash(&w, LOTHERING), "0");
+}

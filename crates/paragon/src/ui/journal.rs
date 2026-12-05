@@ -37,11 +37,17 @@ fn quest(talks: &Talks, e: &paragon_core::world::plots::journal::JournalEntry) -
         resref: e.resref.clone(),
         parent: e.parent.clone(),
         group: e.group.clone(),
-        name: e.title.and_then(|t| talks.string(t)).unwrap_or_default(),
+        // A plot whose name has no text is named by its resref (`SetPlotFlag` 0x0075F7E0: `name.SetText(resref)` where
+        // the name's text is empty).
+        name: match e.title {
+            Some(t) => talks.string(t).unwrap_or_default(),
+            None => e.resref.clone(),
+        },
         description: e.text.and_then(|t| talks.string(t)).unwrap_or_default(),
         completed: e.completed,
         updated: e.updated,
-        area: String::new(),
+        area: e.area.clone(),
+        offer_id: e.offer_id.clone(),
     }
 }
 
@@ -53,12 +59,16 @@ pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
 /// While the journal is up its view is kept, looked at twice a second.
 pub fn journal_view(
     tree: Res<SharedTree>,
-    world: Res<ScriptWorld>,
+    mut world: ResMut<ScriptWorld>,
     talks: Res<Talks>,
     time: Res<Time<Real>>,
     mut next: Local<f32>,
 ) {
-    if !tree.0.lock().unwrap().up(Screen::Journal) || time.elapsed_secs() < *next {
+    if !tree.0.lock().unwrap().up(Screen::Journal) {
+        return;
+    }
+    take_group_writes(&tree, &mut world);
+    if time.elapsed_secs() < *next {
         return;
     }
     *next = time.elapsed_secs() + 0.5;
@@ -69,44 +79,57 @@ pub fn journal_view(
     }
 }
 
+/// What the movie wrote of the groups: a group's two Expanded flags, kept on the journal's own record (the attributes
+/// are the group's, set through the data tree; a save writes them, `Journal::WriteToSave` 0x006ED770) and shown in the
+/// view at once. The view's groups are the journal's, in its order. The world is written only where the movie wrote.
+fn take_group_writes(tree: &SharedTree, world: &mut ResMut<ScriptWorld>) {
+    let mut t = tree.0.lock().unwrap();
+    for n in 0..world.0.journal.groups.len() {
+        for (member, completed) in [("ExpandedInCurrentQuests", false), ("ExpandedInCompletedQuests", true)] {
+            let Some(v) = t.written.remove(&format!("Journal.PlotGroups.{n}.{member}")) else {
+                continue;
+            };
+            let open = matches!(v.as_str(), "true" | "1");
+            let group = &mut world.0.journal.groups[n];
+            let view = t.journal.groups.get_mut(n);
+            if completed {
+                group.open_in_completed = open;
+                if let Some(view) = view {
+                    view.expanded_in_completed = open;
+                }
+            } else {
+                group.open_in_current = open;
+                if let Some(view) = view {
+                    view.expanded_in_current = open;
+                }
+            }
+        }
+    }
+}
+
 /// What the screen reads of the journal, as the world has it now.
 fn view_of(w: &paragon_core::world::World, talks: &Talks) -> paragon_core::gui::tree::JournalView {
     let j = &w.journal;
     let plots_view: Vec<QuestView> = j.in_progress.iter().map(|e| quest(talks, e)).collect();
     let completed: Vec<QuestView> = j.completed.iter().map(|e| quest(talks, e)).collect();
-    // The journal's group of a resref (`FindGroup` 0x006F13B0, ignoring case), and its Name (+0x80, the string id
-    // `AddPlotGroup` 0x006F1DF0 last gave it) as the talk table has it, empty for none.
-    let group_of = |resref: &str| j.groups.iter().find(|g| g.resref.eq_ignore_ascii_case(resref));
-    let name_of = |resref: &str| group_of(resref).and_then(|g| talks.string(g.name)).unwrap_or_default();
-    // The groups the quests are filed under, by priority.
-    let mut groups: Vec<GroupView> = Vec::new();
-    for q in plots_view.iter().chain(&completed).filter(|q| !q.group.is_empty()) {
-        if groups.iter().any(|g| g.resref == q.group) {
-            continue;
-        }
-        groups.push(GroupView {
-            resref: q.group.clone(),
-            name: name_of(&q.group),
-            // The group's Priority (+0xD4): the id it was given when a quest was first filed under it
-            // (`PlotGroup::AssignIdIfUnset` 0x006EB5C0) or the one a save set (0x006F73B0); unset (0xFFFF) for none.
-            priority: i32::from(
-                group_of(&q.group).map_or(paragon_core::world::plots::journal::PLOT_GROUP_UNSET, |g| g.priority),
-            ),
-        });
-    }
-    // (The screen's own list sorts them, the highest priority first.)
-    if plots_view
+    // `Journal.PlotGroups` is the journal's whole list of groups (the attribute `Journal::Journal` 0x006F6350 files under
+    // that name), in its order: every heading plot the plots' load found and, last, the group "" it adds for the quests
+    // filed under none (`UNSORTED_QUESTS_NAME`, 0x0075E281), whether or not a quest is filed under it yet. Each is the
+    // record's own: its Name (+0x80, the string id `AddPlotGroup` 0x006F1DF0 last gave it) as the talk table has it,
+    // empty for none; its Priority (+0xD4), the id it was given when a quest was first filed under it
+    // (`PlotGroup::AssignIdIfUnset` 0x006EB5C0) or the one a save set (0x006F73B0), 0xFFFF unset; its two Expanded
+    // flags. (The screen's own list sorts them and leaves out a group with no quest.)
+    let groups: Vec<GroupView> = j
+        .groups
         .iter()
-        .chain(&completed)
-        .any(|q| q.group.is_empty() && q.parent.is_empty())
-    {
-        // The group "" the plot manager's load adds last, named `UNSORTED_QUESTS_NAME` (0x0075E281).
-        groups.push(GroupView {
-            resref: String::new(),
-            name: name_of(""),
-            priority: -1,
-        });
-    }
+        .map(|g| GroupView {
+            resref: g.resref.clone(),
+            name: talks.string(g.name).unwrap_or_default(),
+            priority: g.priority,
+            expanded_in_current: g.open_in_current,
+            expanded_in_completed: g.open_in_completed,
+        })
+        .collect();
     // The codex as the journal keeps it (world/codex.rs), each group's name the string its constructor was given
     // (`Journal::Journal` 0x006F6A80, `CodexGroup::CodexGroup` 0x006F2D20) as the talk table has it, empty for none.
     let codex: Vec<CodexGroupView> = j

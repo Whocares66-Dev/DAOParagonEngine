@@ -33,6 +33,15 @@ impl WorldMap {
         }
     }
 
+    /// The world map's movie writes a pin's `RecentlyActivated` back once it has shown the flash (the attribute is the
+    /// pin's own, `MapLocation` +0x1A8, set through the data tree), so the pin flashes once; a save keeps what it holds
+    /// (16789).
+    pub fn set_pin_recently_activated(&mut self, pin: u32, recently_activated: bool) {
+        if let Some(p) = self.pins.get_mut(&pin) {
+            p.recently_activated = recently_activated;
+        }
+    }
+
     /// The Fade map's movie writes each pin's `LastState` back with the status it showed (`FadeMap.StartScene`, through
     /// the data tree), so its next opening animates only what changed since.
     pub fn set_pin_last_state(&mut self, pin: u32, last_state: PinStatus) {

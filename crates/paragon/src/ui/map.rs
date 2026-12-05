@@ -409,7 +409,25 @@ pub fn map_view(
             .map(|n| map_image_name(&n, &daolib_sys::language(), |file| install.0.has(file)))
             .unwrap_or_default()
     };
-    if let Some(view) = WorldMapView::of(&w.world_map, &text, resource)
+    // What the movie wrote: a pin's RecentlyActivated, kept on the pin (it clears it once the flash is shown).
+    let pins: Vec<u32> = world
+        .0
+        .world_map
+        .primary()
+        .map(|(_, m)| m.pins().to_vec())
+        .unwrap_or_default();
+    for (n, id) in pins.into_iter().enumerate() {
+        if let Some(v) = t
+            .written
+            .remove(&format!("WorldMap.PrimaryMap.Locations.{n}.RecentlyActivated"))
+        {
+            world
+                .0
+                .world_map
+                .set_pin_recently_activated(id, matches!(v.as_str(), "true" | "1"));
+        }
+    }
+    if let Some(view) = WorldMapView::of(&world.0.world_map, &text, resource)
         && t.worldmap != view
     {
         t.worldmap = view;
@@ -499,6 +517,11 @@ fn pins(
             },
         ))
     };
+    // Left: the lists' own order. The exe keeps the plot givers in the order `Journal::AddPlotGiver` (0x006F4640) took
+    // their ids (`plotGiverIds`, which `RebuildPlotGivers` walks) and the map notes in the order `UpdateMapNoteList`
+    // (0x007C4370) pushed each waypoint; here both are drawn from the objects' flags, by id, so only the pins' indexes in
+    // their lists can differ. Keeping the exe's order needs the journal to hold the ids as `SetPlotGiver` gives them and
+    // the note list to be kept at each of its three callers.
     let mut ids = w.ids();
     ids.sort_unstable();
     if let Some(plot_area) = plot_area.filter(|_| plot_assist) {
