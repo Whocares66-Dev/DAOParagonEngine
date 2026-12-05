@@ -22,11 +22,7 @@ impl Functions<'_> {
             .unwrap_or_default();
         let icon = cla_data::icon(data, class);
         let kind = crate::gui::panels::approval::ALERT_SPEC_UNLOCKED;
-        self.game
-            .world
-            .interface
-            .alert_requests
-            .push(crate::gui::AlertRequest::UberNotification { kind, text, icon });
+        self.game.world.tell(crate::gui::AlertRequest::UberNotification { kind, text, icon });
         Ok(())
     }
 
@@ -40,11 +36,7 @@ impl Functions<'_> {
         // (`00663c55 CMP argc,1 / JLE 0x00663c70`), else it stays the empty string (constructed at 0x00663C12).
         let icon = (if args > 1 { m.pop_string()? } else { Arc::from("") }).to_string(); // StackPopString at 0x00663C67
         let kind = crate::gui::panels::approval::ALERT_AREA_UNLOCKED;
-        self.game
-            .world
-            .interface
-            .alert_requests
-            .push(crate::gui::AlertRequest::UberNotification { kind, text, icon });
+        self.game.world.tell(crate::gui::AlertRequest::UberNotification { kind, text, icon });
         Ok(())
     }
 
@@ -105,14 +97,13 @@ impl Functions<'_> {
         // DisplayPortraitMessage (oPlayerCreature, sMessage, nColour), 0x00661F40: the message "<object id> <colour>
         // <text>" (the id and the colour in decimal) sent as an InvokeCallbackMessage for the movie "Portraits" and
         // `SharedLibrary.Portrait.DisplayPortraitMessage` (0x00662050) to the GUI system (`[ClientExoApp+0x158]`), whose
-        // handler runs it with the rest of the line as its one string argument (the GUI system's InvokeCallback handler; the host takes
-        // `movie_calls`).
+        // handler runs it with the rest of the line as its one string argument (the GUI system's InvokeCallback handler; the host reads
+        // the `Invoke` told).
         let object = m.pop_object()?;
         let text = m.pop_string()?;
         let colour = m.pop_int()?; // StackPopInteger, called at 0x00662008
         self.game.print(format!("portrait: {text}"));
-        let ui = &mut self.game.world.interface;
-        ui.movie_calls.push(Invoke {
+        self.game.world.tell(Invoke {
             argument: Some(format!("{object} {colour} {text}")),
             ..Invoke::new("portraits", "SharedLibrary.Portrait", "DisplayPortraitMessage")
         });
@@ -218,7 +209,7 @@ mod tests {
         let mut functions = crate::scripting::delivery::functions(&mut w);
         functions.game.tables = Some(&Classes);
         machine.run(&script, &mut functions).unwrap();
-        w.interface.alert_requests.clone()
+        w.told::<crate::gui::AlertRequest>()
     }
 
     fn spec_alert(text: &str, icon: &str) -> crate::gui::AlertRequest {
@@ -283,7 +274,7 @@ mod tests {
         let mut machine = Machine::default();
         let mut functions = crate::scripting::delivery::functions(&mut w);
         machine.run(&script, &mut functions).unwrap();
-        w.interface.alert_requests.clone()
+        w.told::<crate::gui::AlertRequest>()
     }
 
     /// `SHOWAREAUNLOCKEDNOTIFICATION` 0x00663BD0 pops the area name first and the image second, and

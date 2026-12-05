@@ -189,31 +189,6 @@ pub(in crate::scripting) fn saved_animations(
     }
 }
 
-/// The idle row a pooled creature's reset plays (`ResetPooledCreature`'s `Play(1, 1.0, -1.0, 1)`, 0x006ABA30:
-/// `paragon_core::world::World::idle_plays`), asked of [`play_rows`] at the blend code -1.0 as [`PlayRowNow`].
-pub(in crate::scripting) fn idle_plays(mut state: rules::StateMut, mut rows: MessageWriter<PlayRowNow>) {
-    if state.idle_plays.is_empty() {
-        return;
-    }
-    for object in std::mem::take(&mut state.idle_plays) {
-        rows.write(PlayRowNow { object, row: 1 });
-    }
-}
-
-/// The pause a jump to a location plays (`CSSubActionHandler::JumpToLocation` 0x007A4100's `Play(1, 1.0, -2.0, 1)` at
-/// 0x007A41F5: `paragon_core::world::World::pause_plays`), asked of [`play_rows`] at the fifth of the clip as [`PlayRow`].
-pub(in crate::scripting) fn pause_plays(mut state: rules::StateMut, mut rows: MessageWriter<PlayRow>) {
-    if state.pause_plays.is_empty() {
-        return;
-    }
-    for object in std::mem::take(&mut state.pause_plays) {
-        rows.write(PlayRow {
-            object,
-            row: paragon_core::game::performing::PAUSE_ROW,
-        });
-    }
-}
-
 /// A creature made a statue (`CCCreature::SetIsStatue` 0x0069F4A0): its clips stand paused at speed 0 until it is made a
 /// creature again.
 #[derive(Component, Clone, Copy, Debug)]
@@ -267,32 +242,19 @@ pub(in crate::scripting) fn freeze_statues(mut statues: Query<&mut AnimationPlay
     }
 }
 
-/// The row `CCObject::ReplayEffectAnimation` (0x006964D0) plays on an object whose effects were resumed
-/// (`World::effect_animation_replays`, `CCObject::ResumeEffects` 0x006978F0, CALL at 0x00697904): `vfunction45(row, 1.0, -1.0)`
-/// then `SetNextAnimation`, asked of [`play_rows`] at the blend code -1.0 as [`PlayRowNow`].
-pub(in crate::scripting) fn effect_animation_replays(mut state: rules::StateMut, mut rows: MessageWriter<PlayRowNow>) {
-    if state.effect_animation_replays.is_empty() && state.clip_event_plays.is_empty() {
-        return;
-    }
-    for replay in std::mem::take(&mut state.effect_animation_replays) {
-        rows.write(PlayRowNow {
-            object: replay.object,
-            row: replay.row,
-        });
-    }
-    // The rows a clip's own events play (`World::clip_event_plays`: a deathblow's second clips, `OnDeathblowAttackEvent`
-    // 0x006AABB0 and `OnAnimEventDeathblowDieMerge` 0x006BFC80, `Play(row, 1.0, -1.0, 0)`): the same play at once.
-    for play in std::mem::take(&mut state.clip_event_plays) {
-        rows.write(PlayRowNow {
-            object: play.creature,
-            row: play.row,
-        });
-    }
-}
-
 /// The rows asked by `PlayRow` played, and a one-shot of them, done, handed to its TransitionTo as the animation set's Done
 /// does (0x00696C50, at 3.0: `TRANSITION_BLEND`): a gesture back to the pause, an enter clip on to its loop (800 to 802).
-/// A row loops by its Type bit 0 (`row_loops`), any other is a one-shot.
+/// A row loops by its Type bit 0 (`row_loops`), any other is a one-shot. Besides the app's asks, the rows the rules tell
+/// it plays at once, as each `Play` call is made at once in the exe: the pause a jump plays
+/// ([`PausePlay`](paragon_core::animation::play::PausePlay), `CSSubActionHandler::JumpToLocation` 0x007A4100's
+/// `Play(1, 1.0, -2.0, 1)` at 0x007A41F5) at the fifth of the clip; the idle row a pooled creature's reset plays
+/// ([`IdlePlay`](paragon_core::animation::play::IdlePlay), `ResetPooledCreature`'s `Play(1, 1.0, -1.0, 1)`, 0x006ABA30),
+/// the row `CCObject::ReplayEffectAnimation` (0x006964D0) plays on an object whose effects were resumed
+/// ([`EffectAnimationReplay`](paragon_core::game::effects::suspend::EffectAnimationReplay), `CCObject::ResumeEffects`
+/// 0x006978F0, CALL at 0x00697904: `vfunction45(row, 1.0, -1.0)` then `SetNextAnimation`) and the rows a clip's own
+/// events play ([`ClipEventPlay`](paragon_core::animation::clip_events::ClipEventPlay): a deathblow's second clips,
+/// `OnDeathblowAttackEvent` 0x006AABB0 and `OnAnimEventDeathblowDieMerge` 0x006BFC80, `Play(row, 1.0, -1.0, 0)`), each at
+/// the blend code -1.0. Of several asks of one creature in a frame the last is played, the kinds in this order.
 ///
 /// Exclusive: the play is core's (`CCObject::Play`, a draw of the C runtime's `rand()` for the pause among it). Each
 /// creature asked in turn: its clips loaded and its step's lengths and events read, the play made over the whole world,
@@ -312,20 +274,23 @@ pub(in crate::scripting) fn play_rows(world: &mut World, bodies: &mut SystemStat
             return;
         };
         // Each ask with the blend code it plays at: the fifth of the clip, the jump (-1.0), or `SetCombatTrees`' replay rate.
-        let mut asked: Vec<(PlayRow, f32)> = b
-            .asked
-            .read()
-            .map(|a| (*a, paragon_core::game::performing::BLEND_CODE_FIFTH))
-            .collect();
-        asked.extend(b.asked_now.read().map(|a| {
+        let fifth = paragon_core::game::performing::BLEND_CODE_FIFTH;
+        let pause = paragon_core::game::performing::PAUSE_ROW;
+        let at_once = |object: u32, row: i32| (PlayRow { object, row }, -1.0);
+        let mut asked: Vec<(PlayRow, f32)> = b.asked.read().map(|a| (*a, fifth)).collect();
+        asked.extend(b.pauses.read().map(|p| {
             (
                 PlayRow {
-                    object: a.object,
-                    row: a.row,
+                    object: p.creature,
+                    row: pause,
                 },
-                -1.0,
+                fifth,
             )
         }));
+        asked.extend(b.asked_now.read().map(|a| at_once(a.object, a.row)));
+        asked.extend(b.idles.read().map(|p| at_once(p.creature, pause)));
+        asked.extend(b.effect_replays.read().map(|r| at_once(r.object, r.row)));
+        asked.extend(b.clip_plays.read().map(|p| at_once(p.creature, p.row)));
         asked.extend(b.replayed.read().map(|a| {
             (
                 PlayRow {
@@ -514,7 +479,11 @@ const STEP_EVENTS: [i32; 2] = [0x1f, 0x20];
 #[derive(SystemParam)]
 pub(in crate::scripting) struct PlayBodies<'w, 's> {
     asked: MessageReader<'w, 's, PlayRow>,
+    pauses: MessageReader<'w, 's, paragon_core::animation::play::PausePlay>,
     asked_now: MessageReader<'w, 's, PlayRowNow>,
+    idles: MessageReader<'w, 's, paragon_core::animation::play::IdlePlay>,
+    effect_replays: MessageReader<'w, 's, paragon_core::game::effects::suspend::EffectAnimationReplay>,
+    clip_plays: MessageReader<'w, 's, paragon_core::animation::clip_events::ClipEventPlay>,
     replayed: MessageReader<'w, 's, ReplayRow>,
     graphs: ResMut<'w, Assets<AnimationGraph>>,
     clip_assets: crate::audio::creature_sound::NamedClips<'w>,

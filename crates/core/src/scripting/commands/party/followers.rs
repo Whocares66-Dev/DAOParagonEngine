@@ -800,7 +800,7 @@ mod tests {
         call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(0), I(1)]);
         call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(stranger), I(9), I(1)]);
         assert_eq!(call(&mut w, hero, GET_FOLLOWER_APPROVAL, &[O(f)]), [I(0)]);
-        assert_eq!(w.interface.approval_notices, [(f, 5)]);
+        assert_eq!(crate::gui::interface_queues::approval_notices_told(&w), [(f, 5)]);
         // The raw amount past the clamp, each call queued as it came.
         call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(f), I(1)]);
         call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(200), I(1)]);

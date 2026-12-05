@@ -874,11 +874,20 @@ pub(crate) fn recompute_weapon_style(world: &mut World, tables: &dyn Data, creat
 /// The changed appearance's projectiles (`CCCreature::SetAppearance` 0x006C1400, when the row or the gender differs or
 /// the call forces it, 0x006C1575): after the stats' modal check, every projectile stuck in the creature is removed
 /// (`CProjectileManager::RemoveProjectilesStuckInTarget` 0x00679A00 at 0x006C15AA), so a shapechanged creature's arrows
-/// vanish at once. The host removes them ([`crate::world::WorldState::unstuck`]).
+/// vanish at once. The host removes them ([`StuckRemoval`](crate::game::combat::projectile_manager::StuckRemoval) told;
+/// a creature told twice has nothing stuck in it the second time).
 pub(crate) fn remove_projectiles_stuck_in(world: &mut World, creature: u32) {
-    if !world.unstuck.contains(&creature) {
-        world.unstuck.push(creature);
-    }
+    world.tell(crate::game::combat::projectile_manager::StuckRemoval { target: creature });
+}
+
+/// The creatures whose stuck projectiles were told to go, kept, not taken, in order.
+#[cfg(test)]
+pub(crate) fn stuck_removals_told(world: &World) -> Vec<u32> {
+    world
+        .told::<crate::game::combat::projectile_manager::StuckRemoval>()
+        .into_iter()
+        .map(|r| r.target)
+        .collect()
 }
 
 /// `0x006AB100` (the corpse test of the on-unequip `0x006C19F0`, whose weapon-style recompute

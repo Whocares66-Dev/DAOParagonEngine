@@ -78,9 +78,9 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
             return Answer::GoingOn;
         }
         // Past its refusals the jump plays the pause (slot 0xB0, `CCCreature::Play(1, 1.0, -2.0, 1)` at 0x007A41F5), before the
-        // safe spot is asked, so a jump that finds none stands in it too; the host plays it (`World::pause_plays`). Its fourth
+        // safe spot is asked, so a jump that finds none stands in it too; the host plays it (a `PausePlay` told). Its fourth
         // argument lets the creature go of its pair (`after_play`, 0x006AA83B).
-        cx.game.world.pause_plays.push(object);
+        cx.game.world.tell(crate::animation::play::PausePlay { creature: object });
         sync_align::after_play(cx.game.world, object, crate::game::performing::PAUSE_ROW, true);
     }
     let mut face = None;

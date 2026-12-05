@@ -13,7 +13,7 @@
 //! `Journal::GetUnreadCodexEntryNames` 0x006F1EE0, `CodexGroup::FindEntry` 0x006EC7D0, `CodexGroup::RefreshUpdated`
 //! 0x006EC880, `CodexGroup::ClearUpdated` 0x006EC900, `CodexEntry::CodexEntry` 0x006F2810 and `CodexEntry::SetDescription`
 //! 0x006F2C50. The alerts (`Notifications::AddCodexAlert` 0x00629D00, dropped in the loading mode; `AddUberCodexAlert`
-//! 0x006290E0) are the interface's: an update leaves them in [`Codex::pending`] for the host.
+//! 0x006290E0) are the interface's: an update tells them to the host ([`crate::world::World::tell`]).
 
 use crate::scripting::commands::Functions;
 use crate::scripting::events::{EventData, Queued};
@@ -133,9 +133,6 @@ pub struct Codex {
     pub groups: Vec<CodexGroup>,
     /// The journal's own Updated (+0xAC): some group is.
     pub updated: bool,
-    /// The alerts `update_codex_entry` asked for and the host has not raised (`Notifications::AddCodexAlert` 0x00629D00 /
-    /// `AddUberCodexAlert` 0x006290E0), oldest first. The host drains it.
-    pub pending: Vec<CodexUpdate>,
 }
 
 impl Codex {
@@ -237,7 +234,6 @@ impl Codex {
                 })
                 .collect(),
             updated: false,
-            pending: Vec::new(),
         }
     }
 
@@ -269,7 +265,6 @@ impl Codex {
                 })
                 .collect(),
             updated: false,
-            pending: Vec::new(),
         }
     }
 
@@ -340,7 +335,7 @@ impl Functions<'_> {
         // `AddCodexAlert` does nothing in game mode 9 (the loading mode, 0x00629D00); the banner has no such test.
         let loading = self.game.world.game_mode_controller.mode() == crate::gui::GameMode::Loading;
         if update.alert == Some(CodexAlert::Banner) || (update.alert.is_some() && !loading) {
-            self.game.world.journal.codex.pending.push(update.clone());
+            self.game.world.tell(update.clone());
         }
         if notify {
             let module = self.game.world.module();
@@ -415,7 +410,6 @@ mod tests {
             }]
         );
         assert!(!c.updated);
-        assert!(c.pending.is_empty());
     }
 
     /// `Journal::Journal` (0x006F6350): the groups keep the rows' order (push_back at 0x006F6AC6); no table (`JZ` at 0x006F69FA)
@@ -749,7 +743,7 @@ mod tests {
             .update_codex_entry("cod_a", 0, 5, true, false, true)
             .unwrap();
         assert_eq!(u.alert, None);
-        assert!(w.journal.codex.pending.is_empty());
+        assert!(w.told::<crate::world::codex::CodexUpdate>().is_empty());
         assert!(codex_events(&w).is_empty());
     }
 
@@ -764,7 +758,7 @@ mod tests {
             let u = f.update_codex_entry("cod_a", 1, 6, true, true, uber).unwrap();
             assert!(!u.was_locked);
             assert_eq!(u.alert, Some(CodexAlert::Entry));
-            assert_eq!(w.journal.codex.pending, [u]);
+            assert_eq!(w.told::<crate::world::codex::CodexUpdate>(), [u]);
         }
     }
 
@@ -833,16 +827,16 @@ mod tests {
         w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Loading);
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.update_codex_entry("cod_a", 0, 5, true, true, false);
-        assert!(f.game.world.journal.codex.pending.is_empty());
+        assert!(f.game.world.told::<crate::world::codex::CodexUpdate>().is_empty());
         f.update_codex_entry("cod_a", 1, 6, true, true, false);
-        assert!(f.game.world.journal.codex.pending.is_empty());
+        assert!(f.game.world.told::<crate::world::codex::CodexUpdate>().is_empty());
         assert_eq!(codex_events(&w).len(), 2);
         let mut w = world_with_entry();
         w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Loading);
         let u = crate::scripting::delivery::functions(&mut w)
             .update_codex_entry("cod_a", 0, 5, true, true, true)
             .unwrap();
-        assert_eq!(w.journal.codex.pending, [u]);
+        assert_eq!(w.told::<crate::world::codex::CodexUpdate>(), [u]);
     }
 
     /// `CodexEntry::SetDescription` (0x006F2C50): an index at or past the end grows the list to exactly index + 1 (`JA` at
@@ -1182,7 +1176,6 @@ mod tests {
         Codex {
             groups,
             updated: true,
-            pending: Vec::new(),
         }
     }
 

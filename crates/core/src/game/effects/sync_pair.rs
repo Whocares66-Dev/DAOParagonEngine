@@ -11,7 +11,7 @@
 //!
 //! What this holds: on the effect, what its start took of its holder and no one has given back ([`Taken`]: three of
 //! the effect's engine flags, which a save keeps); on the world, what a release leaves the host's animation to do
-//! (`World::sync_effects_removed`, a [`Released`] each). Which effect is the other half is held nowhere: it is found
+//! (a [`Released`] each, told to it). Which effect is the other half is held nowhere: it is found
 //! each time by the ability and the creator the two share.
 //!
 //! What happens, in order:
@@ -344,8 +344,8 @@ pub fn taken_over_by_its_command(world: &mut World, holder: u32, kind: i32, loop
 }
 
 /// What the release of a sync effect leaves the host's animation of its holder to do, the tree first, as the exe
-/// does them (`World::sync_effects_removed`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// does them, told to the host ([`crate::world::World::tell`]).
+#[derive(Clone, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
 pub struct Released {
     pub holder: u32,
     /// The lent tree to take off (`ApplyAnimationTree` kind 2 with the creator's sync tree name, 0x006B93BF). The
@@ -370,7 +370,7 @@ pub struct Released {
 /// - [`Taken::Clip`]: the pause is played (0x006B944C), whose last argument lets go of the pair
 ///   ([`sync_align::after_play`]).
 ///
-/// The tree and the pause are the host's to do: one [`Released`] on `World::sync_effects_removed`.
+/// The tree and the pause are the host's to do: one [`Released`] told to it.
 pub(super) fn release(world: &mut World, data: Option<&dyn Data>, holder: u32, e: &mut EffectData) {
     if !world.get(holder).is_some_and(|o| o.kind == ObjectType::Creature) {
         return;
@@ -398,7 +398,7 @@ pub(super) fn release(world: &mut World, data: Option<&dyn Data>, holder: u32, e
         sync_align::after_play(world, holder, crate::game::performing::PAUSE_ROW, true);
     }
     if released.tree.is_some() || released.pause {
-        world.sync_effects_removed.push(released);
+        world.tell(released);
     }
 }
 

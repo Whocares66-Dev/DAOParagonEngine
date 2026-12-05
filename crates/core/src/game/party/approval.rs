@@ -32,7 +32,7 @@ fn record_mut(world: &mut World, follower: u32) -> Option<&mut ApprovalRecord> {
 /// for, not the change made after the clamp. Each call is queued as it came, in order: the merging with the follower's
 /// alert is `Notifications::AddApprovalChange`'s (`Alerts::add_approval_change`), which the host applies to each.
 pub(crate) fn queue_approval_notice(world: &mut World, follower: u32, amount: i32) {
-    world.interface.approval_notices.push((follower, amount));
+    world.tell(crate::gui::ApprovalNotice { follower, amount });
 }
 
 /// `ScriptBackend::ForScript_SetFollowerApprovalEnabled` (0x00635960): the list is searched for the record of the id

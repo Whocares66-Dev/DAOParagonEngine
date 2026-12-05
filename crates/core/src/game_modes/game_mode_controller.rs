@@ -294,9 +294,7 @@ impl World {
     /// the mode's constructor writes, from ClientOptions+0x6C4 (0x006DC62D), an offset no other code of the exe names.
     pub fn play_movie(&mut self) {
         self.set_game_mode(GameMode::Movie, false); // CALL 0x006DC6D0
-        self.interface
-            .sounds
-            .push(crate::gui::sound::SoundRequest::Engine(crate::audio::ducking::ON_MOVIE)); // CALL 0x005BC7F0 at 0x006DC6FD
+        self.tell(crate::gui::sound::SoundRequest::Engine(crate::audio::ducking::ON_MOVIE)); // CALL 0x005BC7F0 at 0x006DC6FD
         self.interface.movie.active = true; // MOV byte ptr [ESI + 0x84], 1 at 0x006DC713
     }
 

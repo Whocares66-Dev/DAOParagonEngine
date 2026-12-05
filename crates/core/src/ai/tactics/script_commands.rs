@@ -56,11 +56,7 @@ impl Functions<'_> {
         let gained = new as i32 - t.rows().len() as i32;
         t.set_row_count(new);
         if alert && gained > 0 {
-            self.game
-                .world
-                .interface
-                .alert_requests
-                .push(crate::gui::AlertRequest::TacticsSlots { creature, gained });
+            self.game.world.tell(crate::gui::AlertRequest::TacticsSlots { creature, gained });
         }
         Ok(())
     }
@@ -253,7 +249,7 @@ mod tests {
     fn set_num_tactics_with_two_arguments_asks_for_no_alert() {
         let (mut w, hero, a, _) = party();
         assert_eq!(call(&mut w, hero, SET_NUM_TACTICS, &[O(a), I(8)]), []);
-        assert!(w.interface.alert_requests.is_empty());
+        assert!(w.told::<crate::gui::AlertRequest>().is_empty());
         assert_eq!(
             super::super::party_tactics::PartyTactics::of(&w, a)
                 .unwrap()

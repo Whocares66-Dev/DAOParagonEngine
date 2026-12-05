@@ -428,14 +428,14 @@ fn an_attribute_set_by_a_script_places_the_item_again_beside_its_first_alike_ent
         let z = g.create("sword", holder, 1);
         g.w.get_mut(y).unwrap().tag = "sword".into();
         assert_eq!(held(&g, holder), [z, x, y], "{kind}: fixture");
-        g.w.interface.items_alert = false;
+        g.w.forget_told::<crate::gui::ItemsReceived>();
         g.data(y).newly_acquired = false;
         let events = (queued(&g, ADDED).len(), queued(&g, REMOVED).len());
         let hero = g.w.hero();
         g.call(hero, SET_ITEM_IRREMOVABLE, &[O(y), I(0)]);
         assert_eq!(held(&g, holder), [y, z, x], "{kind}");
         assert_eq!((queued(&g, ADDED).len(), queued(&g, REMOVED).len()), events, "{kind}");
-        assert!(!g.w.interface.items_alert && !g.data(y).newly_acquired, "{kind}");
+        assert!(!crate::gui::interface_queues::items_alert_told(&g.w) && !g.data(y).newly_acquired, "{kind}");
     }
 }
 

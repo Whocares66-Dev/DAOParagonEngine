@@ -9,8 +9,8 @@
 //! drawing's.
 
 /// A creature whose stuck projectiles go (`CProjectileManager::RemoveProjectilesStuckInTarget` 0x00679A00, which
-/// `CCCreature::SetAppearance` calls at 0x006C15AA when the appearance changes), as [`crate::world::WorldState::unstuck`] holds
-/// it: the host removes each projectile stuck in the target. The host reads it as a message.
+/// `CCCreature::SetAppearance` calls at 0x006C15AA when the appearance changes), told to the host
+/// ([`crate::world::World::tell`]): the host removes each projectile stuck in the target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
 pub struct StuckRemoval {
     pub target: u32,

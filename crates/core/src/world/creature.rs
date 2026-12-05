@@ -138,15 +138,12 @@ pub(crate) fn alert_ability_given(world: &mut World, tables: &dyn Data, creature
     }
     let name = d.m2da_int(1, "NameStrRef", ability, "").unwrap_or(0);
     let icon = d.m2da_string(1, "Icon", ability, "").unwrap_or_default();
-    world
-        .interface
-        .alert_requests
-        .push(crate::gui::AlertRequest::UberAbility {
-            creature,
-            ability,
-            kind,
-            name,
-            icon,
-            ability_type,
-        });
+    world.tell(crate::gui::AlertRequest::UberAbility {
+        creature,
+        ability,
+        kind,
+        name,
+        icon,
+        ability_type,
+    });
 }

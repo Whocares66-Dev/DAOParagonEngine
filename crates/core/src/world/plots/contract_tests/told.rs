@@ -136,7 +136,7 @@ fn set_all(w: &mut World, sets: &[(&str, i32)]) {
 /// What the player has been told: the banners, the alerts, the three lists, the completions, the codex's alerts and the
 /// tutorial pages.
 fn told(w: &World) -> String {
-    let codex = w.journal.codex.pending.len();
+    let codex = w.told::<crate::world::codex::CodexUpdate>().len();
     let lists = (listed(w), done(w), waiting(w));
     format!(
         "{:?} {:?} {lists:?} {:?} {codex} {}",
@@ -246,7 +246,7 @@ fn a_new_top_quest_of_priority_0_or_1_gets_the_banner() {
         set_all(&mut w, case.before);
         w.journal.in_progress.extend(case.listed.map(|r| entry(r, "")));
         w.journal.completed.extend(case.completed.map(|r| entry(r, "")));
-        w.interface.quest_banners.clear();
+        w.forget_told::<crate::gui::QuestBanner>();
         set_all(&mut w, &[(case.key, case.flag)]);
         let want: Vec<&str> = case.banner.then_some(case.key).into_iter().collect();
         assert_eq!(banners(&w), want, "{}", case.name);
@@ -282,7 +282,7 @@ fn a_quest_flag_filed_without_a_banner_says_updated() {
         let mut w = quests();
         set_all(&mut w, case.before);
         w.journal.completed.extend(case.completed.map(|r| entry(r, "")));
-        w.interface.quest_notices.clear();
+        w.forget_told::<crate::gui::QuestNotice>();
         set_all(&mut w, &[(case.key, case.flag)]);
         assert_eq!(notices(&w), case.notices, "{}", case.name);
     }
@@ -313,7 +313,7 @@ fn an_ending_flag_of_a_listed_quest_alerts_then_completes_it() {
     for case in cases {
         let mut w = quests();
         set_all(&mut w, case.before);
-        w.interface.quest_notices.clear();
+        w.forget_told::<crate::gui::QuestNotice>();
         set_all(&mut w, &[(case.key, case.flag)]);
         let got: Vec<(&str, bool)> = notices(&w).into_iter().map(|(r, _, c)| (r, c)).collect();
         assert_eq!(got, case.notices, "{}", case.name);
@@ -478,7 +478,7 @@ fn a_plot_of_no_quest_or_codex_type_tells_nothing() {
     let mut w = quests();
     set_all(&mut w, &[("story", 0)]);
     assert!(listed(&w).is_empty() && waiting(&w).is_empty() && notices(&w).is_empty() && banners(&w).is_empty());
-    assert!(w.journal.codex.pending.is_empty());
+    assert!(w.told::<crate::world::codex::CodexUpdate>().is_empty());
     assert!(read_by(&mut w, &quest_tables("board_top"), "story", 0));
 }
 
@@ -490,7 +490,7 @@ fn a_quest_alert_keeps_the_mode_it_was_raised_in() {
     w.game_mode_controller.set_mode_for_test(GameMode::Loading);
     set_all(&mut w, &[("top2", 0)]);
     w.enter_mode(GameMode::Explore);
-    let modes: Vec<GameMode> = w.interface.quest_notices.iter().map(|n| n.mode).collect();
+    let modes: Vec<GameMode> = w.told::<crate::gui::QuestNotice>().iter().map(|n| n.mode).collect();
     assert_eq!(modes, [GameMode::Loading]);
 }
 
@@ -669,7 +669,7 @@ fn a_newly_unlocked_article_raises_the_codex_banner() {
     for case in cases {
         let mut w = one_article(case.entry_type);
         set_by(&mut w, &codex_tables(), "cod_a", 2, true);
-        let alerts: Vec<_> = w.journal.codex.pending.iter().map(|u| u.alert).collect();
+        let alerts: Vec<_> = w.told::<crate::world::codex::CodexUpdate>().iter().map(|u| u.alert).collect();
         assert_eq!(alerts, case.alerts, "{}", case.name);
     }
 }

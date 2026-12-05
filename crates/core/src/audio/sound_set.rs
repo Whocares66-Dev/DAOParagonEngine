@@ -14,7 +14,7 @@
 //! 0x005B8630 (`SyncProjects`, a creature's destruction, a conversation's end), taking their bags with them: a project is
 //! held once for each load of its name ([`SoundSetBags::load_project`]) and goes at the unload of its last
 //! ([`SoundSetBags::unload_project`]). The creatures' loads and unloads reach the host in the order the exe made the
-//! calls, one list of [`ProjectStep`]s (`World::sound_set_steps`). A set whose project is not held (its load failed) gets
+//! calls, one message type of [`ProjectStep`]s told it ([`crate::world::World::tell`]). A set whose project is not held (its load failed) gets
 //! no bag, so an entry of several lines plays none of them and draws nothing.
 
 use std::collections::HashMap;
@@ -129,10 +129,10 @@ impl SoundSetBags {
     }
 }
 
-/// One call the creatures make on the sound manager's projects, for the host's audio to carry out, in the order the calls
-/// were made (`World::sound_set_steps`): `ForScript_SetSoundSet` unloads the set it replaces (0x006BD14D) before it loads
-/// the new one (0x006BD182), and a creature's destructor unloads (0x006BB3E4) between the steps asked before and after it.
-/// The host reads them as messages.
+/// One call the creatures make on the sound manager's projects, for the host's audio to carry out, told to it in the order
+/// the calls were made ([`crate::world::World::tell`]): `ForScript_SetSoundSet` unloads the set it replaces (0x006BD14D)
+/// before it loads the new one (0x006BD182), and a creature's destructor unloads (0x006BB3E4) between the steps asked
+/// before and after it.
 #[derive(Clone, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
 pub enum ProjectStep {
     /// `UnloadProject` (0x005B8630) of the set a creature leaves: [`SoundSetBags::unload_project`].
@@ -146,10 +146,10 @@ pub enum ProjectStep {
 #[cfg(test)]
 pub(crate) fn loads_asked(world: &crate::world::World) -> Vec<(u32, String)> {
     world
-        .sound_set_steps
-        .iter()
+        .told::<ProjectStep>()
+        .into_iter()
         .filter_map(|step| match step {
-            ProjectStep::Load(creature, set) => Some((*creature, set.clone())),
+            ProjectStep::Load(creature, set) => Some((creature, set)),
             ProjectStep::Unload(_) => None,
         })
         .collect()

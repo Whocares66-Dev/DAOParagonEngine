@@ -878,7 +878,7 @@ mod tests {
                 assert!(machine.run(&script, &mut f).is_ok());
                 assert!(f.game.printed().is_empty());
             }
-            assert!(w.interface.sounds.is_empty());
+            assert!(w.told::<crate::gui::sound::SoundRequest>().is_empty());
             assert!(!w.interface.end_credits_music);
         }
     }

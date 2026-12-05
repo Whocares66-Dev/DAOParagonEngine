@@ -1210,7 +1210,8 @@ mod tests {
                 DISPLAY_PORTRAIT_MESSAGE,
                 &[Value::Object(hero), string("Hello"), Value::Int(5)],
             );
-            let call = &w.interface.movie_calls[0];
+            let calls = w.told::<crate::gui::views::Invoke>();
+            let call = &calls[0];
             assert_eq!(
                 (call.movie.as_str(), call.object.as_str(), call.method.as_str()),
                 ("portraits", "SharedLibrary.Portrait", "DisplayPortraitMessage")

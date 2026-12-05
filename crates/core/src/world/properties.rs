@@ -249,8 +249,8 @@ const LEVEL_UP_POINTS: [i32; 3] = [34, 35, 36];
 
 /// `CCCreature::UpdateCanLevelUp` (0x006ACA10): the creature's level-up flag (+0xB84) is whether its attribute, skill and
 /// talent points (a property it lacks counts 0) add to more than 0. Read by `GetCanLevelUp` (633) and the party bar's
-/// `PortraitLevelUp` token. When the flag changes the engine calls `Notifications::SetLevelUp` (queued as
-/// `level_up_notices`, for the alerts' mark). Run by `SetCanLevelUp` (760, its flag argument unused) and by the save's
+/// `PortraitLevelUp` token. When the flag changes the engine calls `Notifications::SetLevelUp` (a
+/// [`crate::gui::LevelUpNotice`] told, for the alerts' mark). Run by `SetCanLevelUp` (760, its flag argument unused) and by the save's
 /// restore after the stats (0x006BE980).
 pub fn update_can_level_up(world: &mut World, creature: u32) {
     if world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
@@ -267,7 +267,7 @@ pub fn update_can_level_up(world: &mut World, creature: u32) {
     // A change tells the party's alerts (SetLevelUp with the flag for a member of the active party, else with 0), then
     // stores the flag.
     let marked = flag && membership::in_party(world, creature);
-    world.interface.level_up_notices.push((creature, marked));
+    world.tell(crate::gui::LevelUpNotice { creature, set: marked });
     if flag {
         world.interface.can_level_up.insert(creature);
     } else {

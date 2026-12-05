@@ -402,13 +402,13 @@ mod tests {
         );
         w.interface.can_level_up.insert(p);
         for o in [p, crate::scripting::value::OBJECT_INVALID, 0x7FFF_0000] {
-            w.interface.level_up_notices.clear();
+            w.forget_told::<crate::gui::LevelUpNotice>();
             assert_eq!(
                 set_can_level_up_run(&mut w, &[Value::Object(o), I(0)], 2),
                 (true, vec![I(5)]),
                 "{o:#x}"
             );
-            assert!(w.interface.level_up_notices.is_empty(), "{o:#x}");
+            assert!(crate::gui::interface_queues::level_up_notices_told(&w).is_empty(), "{o:#x}");
         }
         assert!(w.interface.can_level_up.contains(&p));
     }

@@ -1219,7 +1219,7 @@ pub(super) fn destroyed_told(w: &mut World) -> Vec<u32> {
 
 /// The clips the host was handed to play for an activation, since the last look, taken: (object, animation).
 pub(super) fn activation_clips(w: &mut World) -> Vec<(u32, i32)> {
-    std::mem::take(&mut w.appear_clips)
+    w.take_told::<crate::animation::play::AppearClip>()
         .into_iter()
         .map(|c| (c.creature, c.row))
         .collect()
@@ -3457,7 +3457,10 @@ pub(super) fn reset_untaken(w: &mut World, id: u32) {
 
 /// The creatures the host was asked to play the idle row on (slot 0xB0, `Play(1, 1.0, -1.0, 1)`), in order.
 pub(super) fn idle_plays(w: &World) -> Vec<u32> {
-    w.idle_plays.clone()
+    w.told::<crate::animation::play::IdlePlay>()
+        .into_iter()
+        .map(|p| p.creature)
+        .collect()
 }
 
 /// The script's GetResRef(o) (command 208), run by `caller`: its answer.

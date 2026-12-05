@@ -345,7 +345,9 @@ pub(super) fn release(
     // OnMovie ducking stopped once for each movie action, with those of a Stop the host had not yet taken; the player is
     // closed with its cut (video.rs `play`).
     playing.stop_movies();
-    world.interface.sounds.append(&mut playing.movie_stops);
+    for stop in playing.movie_stops.drain(..) {
+        world.tell(stop);
+    }
     // `CutscenePlayer::Teardown` (0x007E10A0) calls `Actor::Reset` (0x007D8920) on every actor first; its look-at part is the look-at's own
     // system's (`ActorReset`), told whether the cut's conversation lists the actor (`FindConversationParticipant` 0x007CD250).
     for acted in &playing.actors {

@@ -1154,7 +1154,7 @@ fn portrait_args(object: u32, text: &str, colour: i32) -> Vec<Op> {
 fn displayportraitmessage_0x00661f40_sends_one_call_to_the_portraits_movie() {
     let mut world = World::default();
     display_portrait_message(&mut world, portrait_args(7, "Hi", 3)).unwrap();
-    let calls = &world.interface.movie_calls;
+    let calls = &world.told::<crate::gui::views::Invoke>();
     assert_eq!(calls.len(), 1);
     assert_eq!(
         (
@@ -1173,7 +1173,7 @@ fn displayportraitmessage_0x00661f40_the_argument_is_id_colour_text() {
     let mut world = World::default();
     display_portrait_message(&mut world, portrait_args(42, "Some  text!", -5)).unwrap();
     display_portrait_message(&mut world, portrait_args(3, "", 16777215)).unwrap();
-    let args: Vec<_> = world.interface.movie_calls.iter().map(|c| c.argument.clone()).collect();
+    let args: Vec<_> = world.told::<crate::gui::views::Invoke>().iter().map(|c| c.argument.clone()).collect();
     assert_eq!(
         args,
         [Some("42 -5 Some  text!".to_owned()), Some("3 16777215 ".to_owned())]
@@ -1186,7 +1186,7 @@ fn displayportraitmessage_0x00661f40_the_argument_is_id_colour_text() {
 fn displayportraitmessage_0x00661f40_pops_object_then_text_then_colour() {
     let mut world = World::default();
     display_portrait_message(&mut world, vec![int(9), s("text"), Op::Const(Value::Object(5))]).unwrap();
-    assert_eq!(world.interface.movie_calls[0].argument, Some("5 9 text".to_owned()));
+    assert_eq!(world.told::<crate::gui::views::Invoke>()[0].argument, Some("5 9 text".to_owned()));
 }
 
 /// Any pop that fails answers -639 (0x00661FC6, 0x00661FF3): the script fails and no call is sent.
@@ -1201,7 +1201,7 @@ fn displayportraitmessage_0x00661f40_a_failed_pop_fails_and_sends_nothing() {
     for pushed in cases {
         let mut world = World::default();
         assert!(display_portrait_message(&mut world, pushed).is_err());
-        assert!(world.interface.movie_calls.is_empty());
+        assert!(world.told::<crate::gui::views::Invoke>().is_empty());
     }
 }
 
@@ -1211,7 +1211,7 @@ fn displayportraitmessage_0x00661f40_sends_an_id_that_names_no_object() {
     let mut world = World::default();
     display_portrait_message(&mut world, portrait_args(OBJECT_INVALID, "x", 1)).unwrap();
     assert_eq!(
-        world.interface.movie_calls[0].argument,
+        world.told::<crate::gui::views::Invoke>()[0].argument,
         Some(format!("{OBJECT_INVALID} 1 x"))
     );
 }
@@ -2622,7 +2622,7 @@ fn sounds_kept_on_their_objects_and_queued_for_the_host() {
         ],
     );
     assert_eq!(
-        world.interface.sounds,
+        world.told::<crate::gui::sound::SoundRequest>(),
         [
             SoundRequest::Play {
                 event: "amb/fire".into(),
@@ -2703,7 +2703,7 @@ fn an_areas_sound_objects_are_the_ones_activate_sound_by_tag_reaches() {
         ],
     );
     assert_eq!(
-        world.interface.sounds,
+        world.told::<crate::gui::sound::SoundRequest>(),
         [SoundRequest::ActivateObject {
             object: lit,
             active: false
@@ -6540,8 +6540,7 @@ fn unlock_notifications_reach_the_hosts_alerts() {
     machine.run(&script, &mut functions).unwrap();
     let kinds = |t: &str, i: &str| (t.to_owned(), i.to_owned());
     let got: Vec<(i32, (String, String))> = world
-        .interface
-        .alert_requests
+        .told::<crate::gui::AlertRequest>()
         .iter()
         .map(|r| match r {
             UberNotification { kind, text, icon } => (*kind, kinds(text, icon)),
@@ -6577,9 +6576,9 @@ fn show_spec_unlocked_notification_fails_on_a_cell_that_is_no_int() {
         let mut functions = crate::scripting::delivery::functions(&mut world);
         assert!(machine.run(&script, &mut functions).is_err());
         assert!(
-            world.interface.alert_requests.is_empty(),
+            world.told::<crate::gui::AlertRequest>().is_empty(),
             "{:?}",
-            world.interface.alert_requests
+            world.told::<crate::gui::AlertRequest>()
         );
     }
 }
@@ -6608,9 +6607,9 @@ fn show_area_unlocked_notification_fails_on_a_name_that_is_no_string() {
         let (result, _) = show_area_unlocked(&mut world, pushed, args);
         assert!(result.is_err());
         assert!(
-            world.interface.alert_requests.is_empty(),
+            world.told::<crate::gui::AlertRequest>().is_empty(),
             "{:?}",
-            world.interface.alert_requests
+            world.told::<crate::gui::AlertRequest>()
         );
     }
 }
@@ -6623,9 +6622,9 @@ fn show_area_unlocked_notification_fails_on_an_image_that_is_no_string() {
     let (result, _) = show_area_unlocked(&mut world, vec![int(3), s("Orzammar")], 2);
     assert!(result.is_err());
     assert!(
-        world.interface.alert_requests.is_empty(),
+        world.told::<crate::gui::AlertRequest>().is_empty(),
         "{:?}",
-        world.interface.alert_requests
+        world.told::<crate::gui::AlertRequest>()
     );
 }
 
@@ -6641,11 +6640,11 @@ fn show_area_unlocked_notification_of_one_argument_has_an_empty_image() {
     let kind = super::panels::approval::ALERT_AREA_UNLOCKED;
     assert!(
         matches!(
-            world.interface.alert_requests.as_slice(),
+            world.told::<crate::gui::AlertRequest>().as_slice(),
             [UberNotification { kind: k, text, icon }] if *k == kind && text == "Orzammar" && icon.is_empty()
         ),
         "{:?}",
-        world.interface.alert_requests
+        world.told::<crate::gui::AlertRequest>()
     );
 }
 
@@ -6660,11 +6659,11 @@ fn show_area_unlocked_notification_queues_the_name_and_the_image_as_type_10() {
     let kind = super::panels::approval::ALERT_AREA_UNLOCKED;
     assert!(
         matches!(
-            world.interface.alert_requests.as_slice(),
+            world.told::<crate::gui::AlertRequest>().as_slice(),
             [UberNotification { kind: k, text, icon }] if *k == kind && text == "Orzammar" && icon == "img"
         ),
         "{:?}",
-        world.interface.alert_requests
+        world.told::<crate::gui::AlertRequest>()
     );
 }
 
@@ -6676,7 +6675,7 @@ fn show_area_unlocked_notification_pushes_nothing() {
     let (result, stack) = show_area_unlocked(&mut world, vec![int(7), s("img"), s("Orzammar")], 2);
     result.unwrap();
     assert_eq!(stack, [Value::Int(7)]);
-    assert_eq!(world.interface.alert_requests.len(), 1);
+    assert_eq!(world.told::<crate::gui::AlertRequest>().len(), 1);
 }
 
 /// SetGameCompletionPercentage run over the given cells with one argument: the result and the stack left.
@@ -6800,11 +6799,11 @@ fn show_spec_unlocked_notification_pushes_nothing() {
     let kind = super::panels::approval::ALERT_SPEC_UNLOCKED;
     assert!(
         matches!(
-            world.interface.alert_requests.as_slice(),
+            world.told::<crate::gui::AlertRequest>().as_slice(),
             [UberNotification { kind: k, text, icon }] if *k == kind && text.is_empty() && icon.is_empty()
         ),
         "{:?}",
-        world.interface.alert_requests
+        world.told::<crate::gui::AlertRequest>()
     );
 }
 
@@ -7800,7 +7799,7 @@ fn is_prc_0x00652260_answers_false_whatever_it_is_asked() {
         assert_eq!(stack, [Value::Int(0)], "{name} {n}");
         assert!(world.interface.achievement_counts.is_empty());
         assert!(world.interface.achievements.is_empty());
-        assert!(world.interface.movie_calls.is_empty());
+        assert!(world.told::<crate::gui::views::Invoke>().is_empty());
     }
 }
 

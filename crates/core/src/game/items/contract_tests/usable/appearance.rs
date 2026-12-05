@@ -84,7 +84,7 @@ fn a_change_of_row_or_gender_lets_the_stuck_projectiles_go() {
         let mut g = Bench::new();
         let (c, sword) = built(&mut g);
         make_change(&mut g, c, sword, change);
-        assert_eq!(g.w.unstuck.contains(&c), unstuck, "{case}");
+        assert_eq!(crate::game::items::equipment::stuck_removals_told(&g.w).contains(&c), unstuck, "{case}");
     }
 }
 
@@ -139,7 +139,7 @@ fn an_equip_outside_the_weapon_slots_files_lod_class_1_and_a_weapon_does_not() {
         let class = g.w.get(c).unwrap().lod_class;
         assert_eq!(class, if filed { LOD_CLASS_LEFT } else { LOD_CLASS_PARTY }, "{case}");
     }
-    assert!(!g.w.unstuck.contains(&c));
+    assert!(!crate::game::items::equipment::stuck_removals_told(&g.w).contains(&c));
     assert!(!g.w.visuals.stops().iter().any(|stop| stop.0 == c));
 }
 

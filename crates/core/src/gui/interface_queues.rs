@@ -1,4 +1,5 @@
-//! The interface's queues the host drains: save requests, notices and alerts.
+//! The interface's queues the host drains: the save requests; and, for the tests, the notices and alerts told to it
+//! ([`crate::world::World::tell`]) in the shapes the tests read.
 
 use crate::world::WorldState;
 
@@ -12,25 +13,75 @@ pub fn take_post_campaign_save(world: &mut WorldState) -> bool {
     std::mem::take(&mut world.interface.post_campaign_save_asked)
 }
 
-/// The approval notices waiting for the interface (the floating "approval changed" text), taken: follower and amount.
-pub fn take_approval_notices(world: &mut WorldState) -> Vec<(u32, i32)> {
-    std::mem::take(&mut world.interface.approval_notices)
+/// The approval notices told the interface (the floating "approval changed" text) and not yet taken, taken: follower and
+/// amount.
+#[cfg(test)]
+pub(crate) fn take_approval_notices(world: &mut crate::world::World) -> Vec<(u32, i32)> {
+    world
+        .take_told::<crate::gui::ApprovalNotice>()
+        .into_iter()
+        .map(|n| (n.follower, n.amount))
+        .collect()
 }
 
-/// The level-up marks waiting for the interface (`Notifications::SetLevelUp`'s calls), taken: creature and flag.
-pub fn take_level_up_notices(world: &mut WorldState) -> Vec<(u32, bool)> {
-    std::mem::take(&mut world.interface.level_up_notices)
+/// The level-up marks told the interface (`Notifications::SetLevelUp`'s calls) and not yet taken, taken: creature and flag.
+#[cfg(test)]
+pub(crate) fn take_level_up_notices(world: &mut crate::world::World) -> Vec<(u32, bool)> {
+    world
+        .take_told::<crate::gui::LevelUpNotice>()
+        .into_iter()
+        .map(|n| (n.creature, n.set))
+        .collect()
 }
 
-/// The alerts the gold, tactics and ability commands raised, taken in order (see [`crate::gui::AlertRequest`]).
-pub fn take_alert_requests(world: &mut WorldState) -> Vec<crate::gui::AlertRequest> {
-    std::mem::take(&mut world.interface.alert_requests)
+/// The alerts the gold, tactics and ability commands told the interface and not yet taken, taken in order (see
+/// [`crate::gui::AlertRequest`]).
+#[cfg(test)]
+pub(crate) fn take_alert_requests(world: &mut crate::world::World) -> Vec<crate::gui::AlertRequest> {
+    world.take_told::<crate::gui::AlertRequest>()
 }
 
-/// The party's "Items received" alert, if one was raised since the last take (`Interface::items_alert`): the host's
-/// notifications movie shows it as `Party.Alerts`' type 3.
-pub fn take_items_alert(world: &mut WorldState) -> bool {
-    std::mem::take(&mut world.interface.items_alert)
+/// Whether the party's "Items received" alert was told since the last take: the host's notifications movie shows it as
+/// `Party.Alerts`' type 3.
+#[cfg(test)]
+pub(crate) fn take_items_alert(world: &mut crate::world::World) -> bool {
+    !world.take_told::<crate::gui::ItemsReceived>().is_empty()
+}
+
+/// Whether the party's "Items received" alert was told and is kept, not taken.
+#[cfg(test)]
+pub(crate) fn items_alert_told(world: &crate::world::World) -> bool {
+    !world.told::<crate::gui::ItemsReceived>().is_empty()
+}
+
+/// The level-up marks told and kept, not taken: creature and flag.
+#[cfg(test)]
+pub(crate) fn level_up_notices_told(world: &crate::world::World) -> Vec<(u32, bool)> {
+    world
+        .told::<crate::gui::LevelUpNotice>()
+        .into_iter()
+        .map(|n| (n.creature, n.set))
+        .collect()
+}
+
+/// The approval notices told and kept, not taken: follower and amount.
+#[cfg(test)]
+pub(crate) fn approval_notices_told(world: &crate::world::World) -> Vec<(u32, i32)> {
+    world
+        .told::<crate::gui::ApprovalNotice>()
+        .into_iter()
+        .map(|n| (n.follower, n.amount))
+        .collect()
+}
+
+/// The creatures whose portraits were told to render again, kept, not taken, in order.
+#[cfg(test)]
+pub(crate) fn portraits_told(world: &crate::world::World) -> Vec<u32> {
+    world
+        .told::<crate::gui::PortraitRender>()
+        .into_iter()
+        .map(|p| p.creature)
+        .collect()
 }
 
 #[cfg(test)]

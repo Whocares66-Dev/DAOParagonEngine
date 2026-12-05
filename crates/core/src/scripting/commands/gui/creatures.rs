@@ -230,11 +230,11 @@ mod tests {
     use crate::scripting::value::Value::Int as I;
 
     /// Runs `SetSoundSet` (182) with `cells` pushed in order (the last is the top: the creature), then pushes `after`: the
-    /// result and the stack left. The steps asked before are cleared first, so `sound_set_steps` holds this call's alone.
+    /// result and the stack left. The steps asked before are cleared first, so the steps told are this call's alone.
     fn set_sound_set(w: &mut crate::world::World, cells: &[Value], after: &[Value]) -> (Result<(), ()>, Vec<Value>) {
         use crate::scripting::commands::names::SET_SOUND_SET;
         use crate::scripting::machine::{Machine, Op, Script};
-        w.sound_set_steps.clear();
+        w.forget_told::<crate::audio::sound_set::ProjectStep>();
         let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
             command: SET_SOUND_SET,

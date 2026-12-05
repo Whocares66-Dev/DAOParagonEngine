@@ -815,7 +815,7 @@ fn poses(
     In(states): In<Option<std::collections::HashMap<Entity, i32>>>,
     time: Res<Time<Real>>,
     install: Res<Install>,
-    mut rules_state: rules::StateMut,
+    mut sounds: MessageWriter<paragon_core::gui::sound::SoundRequest>,
     mut figures: Query<(Entity, &mut PickerPose, &mut AnimationPlayer)>,
     mut last_sound: Local<f64>,
 ) {
@@ -850,15 +850,12 @@ fn poses(
             && now - *last_sound > SOUND_GAP
         {
             *last_sound = now;
-            rules_state
-                .interface
-                .sounds
-                .push(paragon_core::gui::sound::SoundRequest::SoundSet {
-                    creature: pose.id,
-                    entry,
-                    probability: 1.0,
-                    force: false,
-                });
+            sounds.write(paragon_core::gui::sound::SoundRequest::SoundSet {
+                creature: pose.id,
+                entry,
+                probability: 1.0,
+                force: false,
+            });
         }
         if let Some((next, left)) = pose.then {
             if left - dt <= 0.0 {

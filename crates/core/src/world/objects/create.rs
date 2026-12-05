@@ -271,8 +271,8 @@ pub(crate) fn reset_pooled_creature(game: &mut Game<'_>, id: u32) {
         game.world.change_team(id, original);
     }
     // 0x006ABA30: slot 0xB0, `Play(1, 1.0, -1.0, 1)`, after the reset whatever it did: the idle row at once, which the
-    // host plays (`World::idle_plays`).
-    game.world.idle_plays.push(id);
+    // host plays (an `IdlePlay` told).
+    game.world.tell(crate::animation::play::IdlePlay { creature: id });
 }
 
 /// `CCArea::CreatePool` (0x00687410) for the script's `CreatePool` (0x006598D0, DAOLib dev/script_commands/objects.md), in

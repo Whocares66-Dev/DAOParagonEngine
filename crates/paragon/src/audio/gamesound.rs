@@ -53,37 +53,13 @@ impl Plugin for GameSoundPlugin {
         .add_systems(
             Update,
             // What the scripts asked of the sound in the world pass and what the movies asked in the interface's update,
-            // each in the frame it was asked, as the exe's calls play at once: the world's lists relayed just before
-            // their reader (crate::boundary), which runs every frame.
-            (
-                (
-                    (
-                        crate::boundary::relay(project_steps),
-                        crate::boundary::relay(sounds_asked),
-                        script_requests,
-                    )
-                        .chain(),
-                    cutscene_sounds,
-                    interface_sounds,
-                ),
-                start_music,
-            )
+            // each in the frame it was asked, as the exe's calls play at once: the rules' messages read every frame, with
+            // no run condition (a reader skipped through a pause would read its backlog late).
+            ((script_requests, cutscene_sounds, interface_sounds), start_music)
                 .chain()
                 .after(crate::frame::InterfaceUpdateSet),
         );
     }
-}
-
-/// The creatures' calls on the sound projects since the last frame, in the order made (`World::sound_set_steps`), taken for
-/// [`script_requests`].
-fn project_steps(world: &mut paragon_core::world::WorldState) -> Vec<ProjectStep> {
-    std::mem::take(&mut world.sound_set_steps)
-}
-
-/// The sound functions' requests since the last frame, in the order made (`Interface::sounds`), taken for
-/// [`script_requests`].
-fn sounds_asked(world: &mut paragon_core::world::WorldState) -> Vec<SoundRequest> {
-    std::mem::take(&mut world.interface.sounds)
 }
 
 /// What a movie asks of the sound.
@@ -771,21 +747,13 @@ mod tests {
             .add_message::<crate::audio::CancelFadeOut>()
             .add_message::<ProjectStep>()
             .add_message::<SoundRequest>()
-            .add_systems(
-                Update,
-                (
-                    crate::boundary::relay(project_steps),
-                    crate::boundary::relay(sounds_asked),
-                    script_requests,
-                )
-                    .chain(),
-            );
+            .add_systems(Update, script_requests);
         app.world_mut().resource_mut::<Time<Virtual>>().pause();
         let click = SoundRequest::Gui {
             row: 0x2B,
             column: "Click",
         };
-        rules::rules_mut(app.world_mut()).interface.sounds.push(click);
+        rules::rules_mut(app.world_mut()).tell(click);
         let sounds = app.world().resource::<InterfaceSounds>().clone();
         let played = vec![InterfaceSound::Play(0x2B, "Click".to_owned())];
         app.update();

@@ -240,7 +240,10 @@ fn update_with(
     // ducking's stops go to the sounds.
     let movie_stopped = !playing.movie_stops.is_empty();
     if movie_stopped {
-        seam::rules_mut(world).interface.sounds.append(&mut playing.movie_stops);
+        let rules = seam::rules_mut(world);
+        for stop in playing.movie_stops.drain(..) {
+            rules.tell(stop);
+        }
     }
     // ActionSpeakLine's CALL to BuildVoiceOverName, 0x007DC329.
     let female = paragon_core::conversation::voice::voice_female(seam::rules(world));

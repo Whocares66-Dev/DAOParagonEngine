@@ -35,7 +35,7 @@ pub fn handle_message_test_sound_set(
     let Some(creature) = paper_creature.filter(|_| chargen_screen) else {
         return false;
     };
-    world.interface.sounds.push(crate::gui::sound::SoundRequest::SoundSet {
+    world.tell(crate::gui::sound::SoundRequest::SoundSet {
         creature,
         entry,
         probability: TEST_SOUND_SET_PROBABILITY,

@@ -58,7 +58,7 @@ impl Functions<'_> {
                 self.game.world.clear_all_commands_with(o, true, true); // ClearAllCommands(1, 1) called at 0x006619AA
             }
             script_commands::set_active(&mut self.game, o, true); // slot 0x140(1), with the tables: a creature's activation snaps it
-            // The clip is for the host to play at once (`World::appear_clips`, slot 0xB0), and a STATIC Wait of the
+            // The clip is for the host to play at once (an `AppearClip` told, slot 0xB0), and a STATIC Wait of the
             // clip's milliseconds less their blend (`Animation::BlendLength` 0x00694FE0 with the code -2.0 at
             // 0x00AFF63C, called at 0x00661A23: a fifth, in whole ms) is queued at the front (DAOLib dev/PARTY.md
             // "Activating with an animation queues a Wait"): the Harrowing's wisps wait 2.64 s, the demon 3.333 s,
@@ -68,7 +68,7 @@ impl Functions<'_> {
             // with no length from the host no Wait is queued, where the exe's `AnimationLength` answers 0 for an
             // object with no animation object (0x00694E58) and queues a Wait of 0 ms, which holds nothing.
             if animated && kind == ObjectType::Creature {
-                self.game.world.appear_clips.push(AppearClip {
+                self.game.world.tell(AppearClip {
                     creature: o,
                     row: animation,
                 });

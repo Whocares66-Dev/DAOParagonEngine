@@ -216,21 +216,23 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
     }
     let now = creature_clock(rules::rules(world));
     let data = InstallData::new(&install, None);
-    // Taken whole: a holder with no figure has nothing to show, and its part is dropped. Every frame, nearly always
-    // empty.
-    let removed = std::mem::take(&mut rules::rules_mut(world).sync_effects_removed);
     let looping = |row: i32| paragon_core::game::performing::row_type_loops(&data, row);
     let transition = |row: i32| paragon_core::game::performing::row_transition(&data, row);
     // The trace's lines, in the order they are made.
     let mut traced = Vec::new();
-    let creatures: Vec<(Entity, u32)> = {
-        let Ok(p) = poses.get_mut(world) else {
+    let (removed, creatures): (Vec<paragon_core::game::effects::sync_pair::Released>, Vec<(Entity, u32)>) = {
+        let Ok(mut p) = poses.get_mut(world) else {
             return;
         };
-        p.creatures
+        // What the sync effects' removals told, read whole: a holder with no figure has nothing to show, and its part is
+        // dropped. Every frame, nearly always none.
+        let removed = p.removed.read().cloned().collect();
+        let creatures = p
+            .creatures
             .iter()
             .filter_map(|(entity, draws, ..)| Some((entity, p.ids.get(draws.0).ok()?.0)))
-            .collect()
+            .collect();
+        (removed, creatures)
     };
     let bodied: std::collections::HashSet<u32> = creatures.iter().map(|&(_, object)| object).collect();
     'creatures: for (entity, object) in creatures {
@@ -956,6 +958,7 @@ fn raise_impacts(
 #[derive(SystemParam)]
 pub(in crate::scripting) struct Poses<'w, 's> {
     commands: Commands<'w, 's>,
+    removed: MessageReader<'w, 's, paragon_core::game::effects::sync_pair::Released>,
     graphs: ResMut<'w, Assets<AnimationGraph>>,
     clip_assets: crate::audio::creature_sound::NamedClips<'w>,
     creatures: Query<

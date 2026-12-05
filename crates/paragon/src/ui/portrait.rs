@@ -36,7 +36,6 @@
 //!
 //! A creature with no head node is framed from the scene's origin, as PlaceCamera leaves the head's place there (0x007F356C).
 
-use crate::boundary::relay;
 use crate::render::material::{character::DaoCharacter, character::DaoCharacterParams};
 use crate::scripting::{Draws, rules};
 use crate::transforms::head_transform;
@@ -152,7 +151,7 @@ struct Current {
     read: bool,
 }
 
-/// The scripts' calls into a movie (`Interface::movie_calls`, the `InvokeCallbackMessage`s `DisplayPortraitMessage` sends,
+/// The scripts' calls into a movie (the [`Invoke`]s the rules tell, the `InvokeCallbackMessage`s `DisplayPortraitMessage` sends,
 /// 0x00662050) given to the movies' players through the interface tree's `invokes`; the GUI system takes them and the movie
 /// they name runs them (the GUI system's InvokeCallback handler; gui.rs runs the tree's `invokes`).
 fn script_messages(mut calls: MessageReader<Invoke>, tree: Res<crate::ui::gui::SharedTree>) {
@@ -160,20 +159,6 @@ fn script_messages(mut calls: MessageReader<Invoke>, tree: Res<crate::ui::gui::S
         return;
     }
     tree.0.lock().unwrap().invokes.extend(calls.read().cloned());
-}
-
-/// The scripts' calls into movies since the last frame (`Interface::movie_calls`), taken for [`script_messages`].
-fn movie_calls(world: &mut paragon_core::world::WorldState) -> Vec<Invoke> {
-    std::mem::take(&mut world.interface.movie_calls)
-}
-
-/// The creatures whose portraits the rules asked to render again since the last frame (`Interface::portraits_to_render`),
-/// taken for [`ask`].
-fn portraits_to_render(world: &mut paragon_core::world::WorldState) -> Vec<PortraitRender> {
-    std::mem::take(&mut world.interface.portraits_to_render)
-        .into_iter()
-        .map(|creature| PortraitRender { creature })
-        .collect()
 }
 
 pub struct PortraitPlugin;
@@ -187,13 +172,11 @@ impl Plugin for PortraitPlugin {
             .init_resource::<PortraitNames>()
             .init_resource::<Studio>()
             .insert_resource(compiling.clone())
-            .insert_resource(super::PortraitsPlayed)
             .init_resource::<crate::save::savewrite::HeroFolder>()
             .add_systems(
                 Update,
                 (
                     read_rig,
-                    relay(portraits_to_render),
                     ask,
                     subject.pipe(make),
                     save_info_steps.pipe(char_gen_save_info),
@@ -203,12 +186,7 @@ impl Plugin for PortraitPlugin {
                     .chain()
                     .in_set(crate::frame::InterfaceUpdateSet),
             )
-            .add_systems(
-                Update,
-                (relay(movie_calls), script_messages)
-                    .chain()
-                    .in_set(crate::frame::InterfaceUpdateSet),
-            );
+            .add_systems(Update, script_messages.in_set(crate::frame::InterfaceUpdateSet));
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             render_app
                 .insert_resource(compiling)

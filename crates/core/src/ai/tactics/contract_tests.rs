@@ -229,8 +229,7 @@ fn set_num_tactics_resizes_rows_and_slots_and_the_switch_hides_only_the_count() 
     assert_eq!(row_ints(&mut w, a, 1), [3, 10, 2, 0, 1], "kept");
     assert_eq!(row_ints(&mut w, a, 2), [0; 5], "cut, then made new");
     assert!(
-        w.interface
-            .alert_requests
+        w.told::<crate::gui::AlertRequest>()
             .contains(&crate::gui::AlertRequest::TacticsSlots { creature: a, gained: 5 })
     );
     // A negative count changes nothing.

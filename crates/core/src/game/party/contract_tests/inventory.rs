@@ -172,9 +172,9 @@ fn an_arrival_in_the_party_raises_the_alert_unless_the_flag_0x2_or_0x4() {
         let mut g = Bench::new();
         let party = g.w.party();
         let sword = g.loose("sword");
-        g.w.interface.items_alert = false;
+        g.w.forget_told::<crate::gui::ItemsReceived>();
         assert!(moved(&mut g, sword, party, bits));
-        assert_eq!(g.w.interface.items_alert, alert, "{case}");
+        assert_eq!(crate::gui::interface_queues::items_alert_told(&g.w), alert, "{case}");
     }
 }
 
@@ -359,13 +359,13 @@ fn items_made_for_the_party_raise_the_alert_unless_suppressed_or_loading() {
         if loading {
             g.w.game_mode_controller.set_mode_for_test(GameMode::Loading);
         }
-        g.w.interface.items_alert = false;
+        g.w.forget_told::<crate::gui::ItemsReceived>();
         g.call(
             hero,
             CREATE_ITEM_ON_OBJECT,
             &[r("boots"), O(to), I(1), s(""), I(suppress), I(1)],
         );
-        assert_eq!(g.w.interface.items_alert, alert, "{case}");
+        assert_eq!(crate::gui::interface_queues::items_alert_told(&g.w), alert, "{case}");
     }
 }
 

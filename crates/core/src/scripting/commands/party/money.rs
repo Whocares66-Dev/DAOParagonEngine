@@ -36,11 +36,7 @@ impl Functions<'_> {
             self.game.world.set_money(o, coppers);
             if notify && coppers != old && in_party(self.game.world, o) {
                 let change = coppers.wrapping_sub(old);
-                self.game
-                    .world
-                    .interface
-                    .alert_requests
-                    .push(crate::gui::AlertRequest::Money(change));
+                self.game.world.tell(crate::gui::AlertRequest::Money(change));
             }
         }
         Ok(())
@@ -57,11 +53,7 @@ impl Functions<'_> {
         if purse::purse(self.game.world, o).is_some() {
             self.game.world.purse_add(o, coppers);
             if notify && coppers != 0 && in_party(self.game.world, o) {
-                self.game
-                    .world
-                    .interface
-                    .alert_requests
-                    .push(crate::gui::AlertRequest::Money(coppers));
+                self.game.world.tell(crate::gui::AlertRequest::Money(coppers));
             }
         }
         Ok(())

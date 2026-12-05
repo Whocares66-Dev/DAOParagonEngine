@@ -2099,7 +2099,7 @@ fn a_jump_to_a_location_in_another_area_moves_its_owner_there() {
         step(&mut w, &mut Bare::default(), c, 0.0);
         let o = w.get(c).unwrap();
         assert_eq!((o.area, o.position, o.orientation), (elsewhere, at, way), "{case}");
-        assert_eq!(w.pause_plays, [c], "{case}: the pause played before the move");
+        assert_eq!(crate::animation::play::pause_plays_told(&w), [c], "{case}: the pause played before the move");
     }
 }
 
@@ -2144,7 +2144,7 @@ fn a_refused_jump_to_a_location_leaves_its_owner_where_it_stood() {
             assert_eq!(ended(&mut w, c), [(JUMP_TO_LOCATION, result)], "{case}");
         }
         assert_eq!(w.get(c).unwrap().position, Vec3::ZERO, "{case}");
-        assert_eq!(w.pause_plays == [c], paused, "{case}: the pause");
+        assert_eq!(crate::animation::play::pause_plays_told(&w) == [c], paused, "{case}: the pause");
     }
 }
 
@@ -2162,7 +2162,7 @@ fn a_heros_jump_to_a_location_stays_under_way_while_it_is_in_no_area() {
     let o = w.get(c).unwrap();
     assert_eq!(o.current.as_ref().map(|q| q.kind), Some(JUMP_TO_LOCATION));
     assert_eq!(o.position, Vec3::ZERO);
-    assert!(w.pause_plays.is_empty(), "no pause played");
+    assert!(crate::animation::play::pause_plays_told(&w).is_empty(), "no pause played");
 }
 
 /// When a jump to a location passes its refusals, it shall in this order: play the pause, then ask the safe spot,
@@ -2181,7 +2181,7 @@ fn a_jump_to_a_location_plays_the_pause_before_it_asks_the_safe_spot() {
             step(&mut w, &mut host, c, 0.0);
         }
         assert_eq!(ended(&mut w, c), [(JUMP_TO_LOCATION, result)], "{case}");
-        assert_eq!(w.pause_plays, [c], "{case}: played though no spot is found");
+        assert_eq!(crate::animation::play::pause_plays_told(&w), [c], "{case}: played though no spot is found");
     }
 }
 

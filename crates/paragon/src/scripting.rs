@@ -48,10 +48,9 @@ use performer::{
     clips::fetch_clips, combat_moves::additive_animations, combat_moves::bound_to_cut,
     combat_moves::deathblow_safe_places, combat_moves::evade, level_of_detail::lod_bands, level_of_detail::scene_fades,
     mode_trees::appear_clips, mode_trees::apply_mode_trees, places::mark_named_nodes, places::place_early,
-    places::places_to_world, play_rows::PlayRow, play_rows::animation_requests, play_rows::effect_animation_replays,
-    play_rows::freeze_statues, play_rows::give_kept_rows, play_rows::idle_plays, play_rows::idle_twitch,
-    play_rows::pause_plays, play_rows::play_rows, play_rows::saved_animations, play_rows::start_rows,
-    play_rows::statues, stepping::trace_clips, weapons::hang_weapons, weapons::move_weapons,
+    places::places_to_world, play_rows::PlayRow, play_rows::animation_requests, play_rows::freeze_statues,
+    play_rows::give_kept_rows, play_rows::idle_twitch, play_rows::play_rows, play_rows::saved_animations,
+    play_rows::start_rows, play_rows::statues, stepping::trace_clips, weapons::hang_weapons, weapons::move_weapons,
 };
 use std::sync::Arc;
 
@@ -663,6 +662,14 @@ impl Plugin for ScriptPlugin {
             .add_message::<PlayRow>()
             .add_message::<performer::play_rows::PlayRowNow>()
             .add_message::<performer::play_rows::ReplayRow>()
+            // The rows the rules tell the bodies to play at once, which `play_rows` reads with the app's own, the appear
+            // clips and what a sync effect's removal left the body to do.
+            .add_message::<paragon_core::animation::play::PausePlay>()
+            .add_message::<paragon_core::animation::play::IdlePlay>()
+            .add_message::<paragon_core::game::effects::suspend::EffectAnimationReplay>()
+            .add_message::<paragon_core::animation::clip_events::ClipEventPlay>()
+            .add_message::<paragon_core::animation::play::AppearClip>()
+            .add_message::<paragon_core::game::effects::sync_pair::Released>()
             .add_systems(
                 Update,
                 (
@@ -704,22 +711,12 @@ impl Plugin for ScriptPlugin {
                     .before(world_pass::world_frame)
                     .run_if(resource_exists::<crate::world::level::Install>),
             )
-            // What the world pass asked to be played is played in its frame, as each `Play` call is made at once in the
-            // exe: after the pass, before the rows are played.
-            .add_systems(Update, idle_plays.after(world_pass::world_frame).before(play_rows))
-            .add_systems(Update, pause_plays.after(world_pass::world_frame).before(play_rows))
             .add_systems(
                 Update,
                 (
                     statues.after(world_pass::world_frame).before(play_rows),
                     freeze_statues.after(play_rows),
                 ),
-            )
-            .add_systems(
-                Update,
-                effect_animation_replays
-                    .after(apply_requested_effects)
-                    .before(play_rows),
             )
             // What the script world asked of the host: the modes' blend trees, a simulated death's hooks and the physics let go.
             .add_systems(

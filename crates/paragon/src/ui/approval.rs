@@ -13,8 +13,8 @@
 //! - The engine: GiftItemMessage is GameModeGUI's (0x00718210, DAOLib dev/message_handlers.csv), paragon-core's
 //!   `gift_item`; the scripts move the item and change the approval. AdjustFollowerApproval with bNotify queues a type-8
 //!   notification on the party (party+0x330, 0x006298F0, DAOLib dev/script_commands/Party.md), a pending one for the same
-//!   follower taking the amount and going if the sum is 0: here paragon-core's notices, read each frame as messages
-//!   (relayed from the world's lists just before [`refresh`], crate::boundary) into the alert list.
+//!   follower taking the amount and going if the sum is 0: here paragon-core's notices, which the rules tell as messages,
+//!   read each frame by [`refresh`] into the alert list.
 //! - notifications.gfx's ActionScript: `NotificationArea` observes `Party.Alerts` and rebuilds every alert on each notice
 //!   (`RemoveAllChildren`), plays each new one's sound and writes `.New` 0 for it (one with `.WasUber` set is shown silent,
 //!   in its "Default" frame); `Alert` writes "<LOC_APPROVAL_INCREASED with .ObjectID.Name> (+N)" (or decreased) from
@@ -27,26 +27,20 @@
 //!   (`Notifications`, party+0x330) holds `Alerts` (+0x68) and `UberAlerts` (+0x84), each an ordered list notified on every
 //!   add, rewrite and removal; `Party.HideAlert` is `RemoveByType` (0x0062F220 → 0x00628970), the first of the type taken off.
 
-use crate::boundary::relay;
 use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
 use crate::world::level::Install;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use paragon_core::gui::interface_queues;
 use paragon_core::gui::{AlertRequest, ApprovalNotice, ItemsReceived, LevelUpNotice, QuestBanner, QuestNotice};
 use paragon_core::world::codex::CodexUpdate;
 use paragon_formats::template::Template;
 
 use paragon_core::gui::panels::approval::*;
 
-/// The relays of the notices [`refresh`] reads, each from its list of the world's, run just before it: a notice raised
-/// before them in the frame is shown in that frame.
-#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) struct NoticesTold;
-
-/// The notices' messages and their relays ([`NoticesTold`], before [`refresh`], which reads them every frame).
+/// The notices' messages, which the rules tell and [`refresh`] reads every frame, with no run condition (a reader skipped
+/// through a pause would read its backlog late).
 pub(crate) fn add_notices(app: &mut App) {
     app.add_message::<ApprovalNotice>()
         .add_message::<ItemsReceived>()
@@ -54,62 +48,7 @@ pub(crate) fn add_notices(app: &mut App) {
         .add_message::<AlertRequest>()
         .add_message::<QuestNotice>()
         .add_message::<QuestBanner>()
-        .add_message::<CodexUpdate>()
-        .configure_sets(Update, NoticesTold.before(refresh))
-        .add_systems(
-            Update,
-            (
-                relay(approval_notices),
-                relay(items_received),
-                relay(level_up_notices),
-                relay(interface_queues::take_alert_requests),
-                relay(quest_notices),
-                relay(quest_banners),
-                relay(codex_updates),
-            )
-                .chain()
-                .in_set(NoticesTold),
-        );
-}
-
-/// AdjustFollowerApproval's notices (`Interface::approval_notices`), taken.
-fn approval_notices(world: &mut paragon_core::world::WorldState) -> Vec<ApprovalNotice> {
-    interface_queues::take_approval_notices(world)
-        .into_iter()
-        .map(|(follower, amount)| ApprovalNotice { follower, amount })
-        .collect()
-}
-
-/// The party's "Items received" alert (`Interface::items_alert`), taken: one message where it was raised.
-fn items_received(world: &mut paragon_core::world::WorldState) -> Vec<ItemsReceived> {
-    if interface_queues::take_items_alert(world) {
-        vec![ItemsReceived]
-    } else {
-        Vec::new()
-    }
-}
-
-/// `Notifications::SetLevelUp`'s marks (`Interface::level_up_notices`), taken.
-fn level_up_notices(world: &mut paragon_core::world::WorldState) -> Vec<LevelUpNotice> {
-    interface_queues::take_level_up_notices(world)
-        .into_iter()
-        .map(|(creature, set)| LevelUpNotice { creature, set })
-        .collect()
-}
-
-/// SetPlotFlag's quest alerts (`Interface::quest_notices`), taken.
-fn quest_notices(world: &mut paragon_core::world::WorldState) -> Vec<QuestNotice> {
-    std::mem::take(&mut world.interface.quest_notices)
-}
-
-/// SetPlotFlag's new-quest banners (`Interface::quest_banners`), taken.
-fn quest_banners(world: &mut paragon_core::world::WorldState) -> Vec<QuestBanner> {
-    std::mem::take(&mut world.interface.quest_banners).into()
-}
-
-/// UpdateCodexEntry's alerts (`Codex::pending`), taken.
-fn codex_updates(world: &mut paragon_core::world::WorldState) -> Vec<CodexUpdate> {
-    std::mem::take(&mut world.journal.codex.pending)
+        .add_message::<CodexUpdate>();
 }
 
 /// What the rules raised for the notifications since the last frame, each kind in the order raised.
@@ -287,7 +226,10 @@ mod tests {
         let follower = {
             let world = rules::rules_mut(app.world_mut());
             let follower = world.hero();
-            world.interface.approval_notices.push((follower, AMOUNT));
+            world.tell(ApprovalNotice {
+                follower,
+                amount: AMOUNT,
+            });
             follower
         };
         let shown = |app: &App| -> Vec<i32> {

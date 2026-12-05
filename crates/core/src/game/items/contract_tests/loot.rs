@@ -1291,7 +1291,7 @@ fn a_recipe_item_is_learnt_into_its_inventorys_list() {
         };
         assert_eq!(list, after, "{case}");
         assert_eq!(
-            (s.b.w.queue_len(), s.b.w.interface.items_alert),
+            (s.b.w.queue_len(), crate::gui::interface_queues::items_alert_told(&s.b.w)),
             (queued, false),
             "{case}"
         );

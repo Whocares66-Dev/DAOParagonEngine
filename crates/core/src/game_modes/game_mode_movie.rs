@@ -11,7 +11,7 @@ impl World {
     /// is taken; the start menu is asked once. The player's stop (slot +0x18 of the graphics' movie player, 0x006DC091) and
     /// the queue that gates all of it are the host's.
     pub fn finish_movie(&mut self) {
-        self.interface.sounds.push(crate::gui::sound::SoundRequest::Stop {
+        self.tell(crate::gui::sound::SoundRequest::Stop {
             event: crate::audio::ducking::ON_MOVIE.into(),
         }); // CALL 0x005BA100 at 0x006DC0DC
         self.interface.movie.finish(); // MOV byte ptr [ESI + 0x84], 0x0 at 0x006DC0F9

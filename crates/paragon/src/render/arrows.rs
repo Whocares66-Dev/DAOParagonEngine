@@ -84,9 +84,7 @@ impl Plugin for ArrowsPlugin {
                         .pipe(draw_fired)
                         .in_set(DrawFiredSet)
                         .after(crate::scripting::world_pass::world_frame),
-                    (crate::boundary::relay(stuck_removals), unstick_arrows)
-                        .chain()
-                        .after(draw_arrows),
+                    unstick_arrows.after(draw_arrows),
                     remove_projectiles.after(draw_arrows),
                     crate::world::level::drawing::draw_models
                         .after(draw_arrows)
@@ -599,23 +597,18 @@ fn remove_projectiles(
 /// The arrows stuck in a creature whose appearance changed go at once: `CProjectileManager::RemoveProjectilesStuckInTarget`
 /// (0x00679A00, from `CCCreature::SetAppearance` 0x006C15AA) calls the manager's slot 0, `RemoveProjectile` (0x00679B90,
 /// vtable 0x00B0D928), on each projectile that is stuck (+0x441) with the creature its target (+0x4C0), which destroys it
-/// with no fade. Core files the creature in `World::unstuck`, relayed as a [`StuckRemoval`] just before this.
+/// with no fade. Core tells the creature as a [`StuckRemoval`] at the change; a creature told twice is one removal, its
+/// arrows gone at the first.
 fn unstick_arrows(mut commands: Commands, mut removals: MessageReader<StuckRemoval>, arrows: Query<(Entity, &Drawn)>) {
-    for removal in removals.read() {
-        for (entity, d) in &arrows {
-            if d.stuck_in == Some(removal.target) {
-                commands.entity(entity).despawn();
-            }
+    if removals.is_empty() {
+        return;
+    }
+    let targets: HashSet<u32> = removals.read().map(|r| r.target).collect();
+    for (entity, d) in &arrows {
+        if d.stuck_in.is_some_and(|target| targets.contains(&target)) {
+            commands.entity(entity).despawn();
         }
     }
-}
-
-/// The creatures whose stuck projectiles go since the last frame (`World::unstuck`), taken for [`unstick_arrows`].
-fn stuck_removals(world: &mut paragon_core::world::WorldState) -> Vec<StuckRemoval> {
-    std::mem::take(&mut world.unstuck)
-        .into_iter()
-        .map(|target| StuckRemoval { target })
-        .collect()
 }
 
 /// An arrow's weapon trails (the arrow's `Cylinder01`; trails.rs): on from its load in the hand (0x007E6F70 calls
@@ -910,16 +903,18 @@ mod tests {
     fn an_appearance_change_removes_the_arrows_stuck_in_that_creature_only() {
         let mut app = App::new();
         let mut world = paragon_core::world::World::default();
-        world.unstuck.push(7);
+        world.tell(StuckRemoval { target: 7 });
         rules::rules_into(app.world_mut(), world);
-        app.add_message::<StuckRemoval>()
-            .add_systems(Update, (crate::boundary::relay(stuck_removals), unstick_arrows).chain());
+        app.add_message::<StuckRemoval>().add_systems(Update, unstick_arrows);
         let in_seven = app.world_mut().spawn(arrow(Some(7))).id();
         let in_eight = app.world_mut().spawn(arrow(Some(8))).id();
         let in_wall = app.world_mut().spawn(arrow(None)).id();
         app.update();
         assert!(app.world().get_entity(in_seven).is_err());
         assert!(app.world().get_entity(in_eight).is_ok() && app.world().get_entity(in_wall).is_ok());
-        assert!(rules::rules(app.world()).unstuck.is_empty());
+        // The removal is taken once: an arrow stuck in the same creature later stays.
+        let later_in_seven = app.world_mut().spawn(arrow(Some(7))).id();
+        app.update();
+        assert!(app.world().get_entity(later_in_seven).is_ok());
     }
 }

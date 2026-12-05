@@ -174,7 +174,7 @@ pub fn set_selection(world: &mut World, o: u32, click: bool) -> bool {
     on_selection_changed(world);
     follow::reset_catch_up(world);
     if found && click {
-        world.interface.sounds.push(crate::gui::sound::SoundRequest::Gui {
+        world.tell(crate::gui::sound::SoundRequest::Gui {
             row: SELECTION_CLICK,
             column: "Click",
         });

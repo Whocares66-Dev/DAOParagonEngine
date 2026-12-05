@@ -406,7 +406,7 @@ impl Alerts {
     /// `Notifications::AddItemsReceived` (0x00629620): only when there is no type 3 alert (`FindByType(3)` 0x00628500), a new
     /// one with its type set and nothing else (`ObjectID` left 0xFFFFFFFF as `Alert::Alert` makes it), the list notified
     /// (its slot 0x24, 0x0062967E). Its loading-mode test (GM_LOADING 9, 0x0062962F) is made where the add raises it
-    /// (`add_item`, `Interface::items_alert`), in the mode of the add.
+    /// (`add_item`, [`crate::gui::ItemsReceived`] told), in the mode of the add.
     pub fn add_items_received(&mut self) {
         if !self.list.iter().any(|a| a.kind == ALERT_ITEMS_RECEIVED) {
             self.list.push(AlertView::of(ALERT_ITEMS_RECEIVED));

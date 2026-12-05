@@ -41,6 +41,7 @@ pub(crate) mod pool;
 pub mod properties;
 pub mod rooms;
 pub mod state;
+pub mod told;
 pub mod transition;
 pub mod worldmap;
 
@@ -204,15 +205,6 @@ pub struct WorldState {
     /// (`ClearType2EffectVisualsInArea` 0x007F2FF0). Drained by [`crate::game::effects::suspend::apply_requested_effects`], which needs the install's
     /// tables (an effect's sync rules, its clip's length) that the world does not hold.
     pub effects_requests: Vec<(u32, HolderEffects)>,
-    /// The rows `CCObject::ReplayEffectAnimation` (0x006964D0) plays on an object at once, the top effect's animation (or its
-    /// transition to a looping one): the host plays each (`vfunction45(row, 1.0, -1.0)`, then `SetNextAnimation`). Filled by
-    /// [`crate::game::effects::suspend::apply_requested_effects`] for a [`HolderEffects::Resume`].
-    pub effect_animation_replays: Vec<crate::game::effects::suspend::EffectAnimationReplay>,
-    /// The rows a clip's own events play on a creature at once (`Play(row, 1.0, -1.0, 0)`): a deathblow's second clips,
-    /// asked by [`crate::animation::clip_events`] at the marks 31 and 32, each after the creature's root motion is let go
-    /// (the [`crate::animation::sync_align::SyncRequest::ResetRootMotion`] asked with it, which the host carries out before
-    /// the play). The host takes them.
-    pub clip_event_plays: Vec<crate::animation::clip_events::ClipEventPlay>,
     /// The creatures whose DEATH was raised and whose decay behaviour is not 2: their physics controller is destroyed
     /// (`CCCreature::DestroyPhysicsController`, in sub-action 51 after the event, 0x007AAC10), which the host takes as the
     /// removal of their collision body.
@@ -322,10 +314,6 @@ pub struct WorldState {
     /// read); the host runs them before the next dispatch, so before a placed creature's SPAWN. A creature a conversation or
     /// staged scene lets go has it read in its release (`scene_objects::release_look_at`).
     pub spawn_dead_pending: Vec<u32>,
-    /// Creatures whose stuck projectiles go (`CProjectileManager::RemoveProjectilesStuckInTarget` 0x00679A00, which
-    /// `CCCreature::SetAppearance` calls at 0x006C15AA when the appearance changes): the projectiles are the host's, which
-    /// removes each one stuck in such a creature (`projectile_manager::stuck_in`) and takes the list, before it draws.
-    pub unstuck: Vec<u32>,
     /// What changes of combat state asked of creatures' bodies, in the order asked, as (creature, change): the overlays
     /// and the trees `CCCreature::EnterCombat` (0x006ABA40) and `LeaveCombat` (0x006ABBF0) play and set inside the script's
     /// call ([`crate::game::combat::combat_state`]), which the host does at each creature's next turn.
@@ -403,17 +391,6 @@ pub struct WorldState {
     /// and enabled, a script's `SetLookAtEnabled`, resumed, its conversation slot written, its eye offset let go); heard by the
     /// look-at and let go once every look-at has heard it ([`crate::animation::looking::writes_heard`]).
     pub look_at_writes: std::collections::HashMap<u32, crate::animation::looking::LookAtWrites>,
-    /// The creatures a pooled creature's reset has played the idle row on (`ResetPooledCreature`'s slot 0xB0 call
-    /// `Play(1, 1.0, -1.0, 1)`, 0x006ABA30): the host plays row 1 on each at the blend code -1.0 and drains the list.
-    pub idle_plays: Vec<u32>,
-    /// The creatures a jump to a location has played the pause on (`CSSubActionHandler::JumpToLocation` 0x007A4100's slot
-    /// 0xB0 call `Play(1, 1.0, -2.0, 1)` at 0x007A41F5): the host plays row 1 on each at the blend code -2.0, a fade over a
-    /// fifth of its length, and drains the list.
-    pub pause_plays: Vec<u32>,
-    /// What the removals of sync effects left the host's animation of their holders to do, in order
-    /// (`SEffectsHolder_OnSyncEffectRemoved` 0x006B9330, [`crate::game::effects::sync_pair::Released`]): drained by the
-    /// effects' poses, dropped for a holder with no figure.
-    pub sync_effects_removed: Vec<crate::game::effects::sync_pair::Released>,
     /// The creatures made a statue (true) or a creature again (false) since the host last looked (`CCCreature::SetIsStatue`
     /// 0x0069F4A0): the host replays a new statue's next animation and freezes it, or thaws a creature again
     /// ([`crate::world::creature::setters::set_is_statue`]).
@@ -435,18 +412,6 @@ pub struct WorldState {
     /// Visual effects the engine places on an object itself, with no effect behind them (`VfxManager::Get` 0x0079E820 then
     /// `VfxManager::Place` 0x0079EDC0 on the object), played once. The host takes them.
     pub vfx_places: Vec<crate::game::effects::engine_adds::VfxPlace>,
-    /// The creatures' calls on the sound manager's projects, in the order made: the sets `ForScript_SetSoundSet` (0x006BD0E0)
-    /// assigns and loads (0x005BA220 at 0x006BD182), and those a creature lets go (`SoundManager::UnloadProject` 0x005B8630:
-    /// the set `ForScript_SetSoundSet` replaces, 0x006BD14D, and a destroyed creature's, `~CCCreature` 0x006BB3E4). The
-    /// order decides whether a project's count reaches its last holder. The host's audio takes them, and for a load reads
-    /// the project's `Disable2DAProbabilities` and raises the creature's flag (+0x969, 0x006BD1EB) at once, before any bark.
-    pub sound_set_steps: Vec<crate::audio::sound_set::ProjectStep>,
-    /// Temporary camera shake effects applied (`ApplyCameraShake` 0x0079F300 through `CCObject::ApplyCameraShake` 0x00695FE0):
-    /// the host starts the shake ([`crate::camera::CameraShake::apply_camera_shake`]).
-    pub camera_shakes: Vec<crate::game::effects::CameraShakeApplied>,
-    /// Creatures activated with an appear animation (`SetObjectActive` with nAnimation), each with the row for the host to
-    /// play at once (it also holds the creature with a Wait, queued by the command). The host takes them.
-    pub appear_clips: Vec<crate::animation::play::AppearClip>,
     /// What the host is told to do with the visuals of effects, in the order told
     /// ([`crate::game::effects::visuals::Orders`]). The host takes them.
     pub visuals: crate::game::effects::visuals::Orders,
@@ -515,8 +480,6 @@ impl Default for WorldState {
             shown_on: Vec::new(),
             visible_changed: Vec::new(),
             effects_requests: Vec::new(),
-            effect_animation_replays: Vec::new(),
-            clip_event_plays: Vec::new(),
             located: Vec::new(),
             map_icons: HashMap::new(),
             cutscene_mode: Default::default(),
@@ -571,7 +534,6 @@ impl Default for WorldState {
             sync_aligns: std::collections::BTreeMap::new(),
             sync_requests: Vec::new(),
             spawn_dead_pending: Vec::new(),
-            unstuck: Vec::new(),
             combat_body: Vec::new(),
             release_shown: Vec::new(),
             owed_updates: Vec::new(),
@@ -596,9 +558,6 @@ impl Default for WorldState {
             twitch_resets: Vec::new(),
             twitch_countdowns: std::collections::HashMap::new(),
             look_at_writes: std::collections::HashMap::new(),
-            idle_plays: Vec::new(),
-            pause_plays: Vec::new(),
-            sync_effects_removed: Vec::new(),
             statues: Vec::new(),
             animation_requests: std::collections::HashMap::new(),
             script_host: None,
@@ -607,9 +566,6 @@ impl Default for WorldState {
             #[cfg(test)]
             raised_now: Vec::new(),
             vfx_places: Vec::new(),
-            sound_set_steps: Vec::new(),
-            camera_shakes: Vec::new(),
-            appear_clips: Vec::new(),
             visuals: crate::game::effects::visuals::Orders::default(),
             pictures: Pictures::default(),
             layout_origin: None,
@@ -685,6 +641,7 @@ impl World {
         ecs.insert_resource(crate::world::state::object_table::Objects::default());
         ecs.insert_resource(WorldState::default());
         ecs.insert_resource(WorldClock::default());
+        told::register(ecs);
         let world = Self::from_ecs_mut(ecs);
         world.module = world.add(ObjectType::Module, "", "", OBJECT_INVALID, Vec3::ZERO);
         // The hero (the player's creature, tag "player") and the party, which exist from the
@@ -699,9 +656,10 @@ impl World {
         world
     }
 
-    /// This world made the rules' world of `ecs`, whole: its objects moved in under their ids (with its id pools) and its
-    /// state and clock put in, randoms and all, in place of the rules' world `ecs` held, whose objects are despawned with their
-    /// entities; `ecs`'s own entities and resources stay. A host's start takes the campaign's world it made beside so (the
+    /// This world made the rules' world of `ecs`, whole: its objects moved in under their ids (with its id pools), its
+    /// state and clock put in, randoms and all, and what it told the host and the host has not taken ([`told`]), in place
+    /// of the rules' world `ecs` held, whose objects are despawned with their entities; `ecs`'s own entities and resources
+    /// stay. A host's start takes the campaign's world it made beside so (the
     /// exe's first module is made in place, no `UnloadModule`: [`World::unload_module`] is the change of module), and a
     /// test the world it made.
     pub fn move_into(mut self, ecs: &mut bevy_ecs::world::World) -> &mut World {
@@ -714,8 +672,10 @@ impl World {
         if !ecs.contains_resource::<WorldClock>() {
             ecs.insert_resource(WorldClock::default());
         }
+        told::register(ecs);
         let world = Self::from_ecs_mut(ecs);
         world.replace_objects(&mut self);
+        told::replace(&mut world.0, &mut self.0);
         **world = std::mem::take(&mut *self);
         *world.clock_mut() = std::mem::take(self.clock_mut());
         world

@@ -2,8 +2,12 @@
 
 use crate::math::Vec3;
 
-/// A sound function's request for the host's audio (DAOLib dev/script_commands/sounds.md),
-/// queued in `Interface::sounds` in the order made; the host takes them and reads them as messages.
+/// A sound function's request for the host's audio (DAOLib dev/script_commands/sounds.md), told to it in the order made
+/// ([`crate::world::World::tell`]). A soundset line ([`SoundRequest::SoundSet`]) is chosen by the host as the exe's
+/// backend does (0x006B5740, sounds.md): COMBAT DEATH (18) forced, any other not while the creature speaks; the creature's
+/// soundset's `sst_<name>` Count by entry and `sse_<name>` StrID at row entry*100 + variation, a shuffle bag per soundset
+/// and entry when Count > 1; the probability the override where not 0, else ss_types' Probability (times
+/// ss_probabilitymodif's at the Count where BUseProbablityModifier is set), played when at least (rand(100) + 1) / 100.
 #[derive(Clone, Debug, PartialEq, bevy_ecs::message::Message)]
 pub enum SoundRequest {
     /// `PlayGUISound(row, column)` (`GUI::GUIManager::PlayGUISound`, called with the row and "Click" by `CCParty::SetSelection`
@@ -37,7 +41,7 @@ pub enum SoundRequest {
     /// the other value: stored, and played or stopped with it.
     ActivateObject { object: u32, active: bool },
     /// PlaySoundSet (0x006624C0): a line of a creature's soundset, for the host to choose and
-    /// play as the backend does (0x006B5740): see `Interface::sounds`.
+    /// play as the backend does (0x006B5740): see [`SoundRequest`].
     SoundSet {
         creature: u32,
         entry: i32,
@@ -194,7 +198,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            world.interface.sounds,
+            world.told::<SoundRequest>(),
             [SoundRequest::StartObject(sound), SoundRequest::StartObject(sound)]
         );
     }
@@ -205,7 +209,7 @@ mod tests {
         let (mut world, _, _) = sound_world();
         assert!(run_script(&mut world, vec![Op::Const(Value::Int(5)), play_sound_object()]).is_err());
         assert!(run_script(&mut world, vec![text("fire"), play_sound_object()]).is_err());
-        assert!(world.interface.sounds.is_empty());
+        assert!(world.told::<SoundRequest>().is_empty());
     }
 
     /// An id with no object plays nothing, and the script goes on (0x0065BD6E).
@@ -224,7 +228,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(stack, [Value::Int(1)]);
-        assert!(world.interface.sounds.is_empty());
+        assert!(world.told::<SoundRequest>().is_empty());
     }
 
     /// An object that is not a sound object plays nothing: its cast (slot +0x40) answers null (0x0065BD7B).
@@ -241,7 +245,7 @@ mod tests {
             ops.push(play_sound_object());
         }
         run_script(&mut world, ops).unwrap();
-        assert!(world.interface.sounds.is_empty());
+        assert!(world.told::<SoundRequest>().is_empty());
         for o in [creature, placeable, trigger, area, module] {
             assert!(world.get(o).unwrap().sound.is_none(), "{o}: no sound object's flags");
         }
@@ -285,7 +289,7 @@ mod tests {
         assert!(run_script(&mut world, vec![text("3"), set_music_intensity()]).is_err());
         assert!(run_script(&mut world, vec![Op::Const(Value::Float(3.0)), set_music_intensity()]).is_err());
         assert!(run_script(&mut world, vec![Op::Const(Value::Object(1)), set_music_intensity()]).is_err());
-        assert!(world.interface.sounds.is_empty());
+        assert!(world.told::<SoundRequest>().is_empty());
     }
 
     /// The int becomes the state as a float (`FILD` at 0x0065D0A5, stored at +0x8C by 0x005B6CD0) as it is: no clamp, 0
@@ -295,7 +299,7 @@ mod tests {
         for n in [3, 0, -2, 100] {
             let mut world = World::default();
             run_script(&mut world, vec![Op::Const(Value::Int(n)), set_music_intensity()]).unwrap();
-            assert_eq!(world.interface.sounds, [SoundRequest::MusicIntensity(n as f32)], "{n}");
+            assert_eq!(world.told::<SoundRequest>(), [SoundRequest::MusicIntensity(n as f32)], "{n}");
         }
     }
 
@@ -305,7 +309,7 @@ mod tests {
     fn music_setintensity_0x0065d070_asks_the_state_with_no_delay() {
         let mut world = World::default();
         run_script(&mut world, vec![Op::Const(Value::Int(2)), set_music_intensity()]).unwrap();
-        assert!(matches!(world.interface.sounds.as_slice(), [SoundRequest::MusicIntensity(s)] if *s == 2.0));
+        assert!(matches!(world.told::<SoundRequest>().as_slice(), [SoundRequest::MusicIntensity(s)] if *s == 2.0));
     }
 
     /// Each call writes the state again (0x005B6CD0 overwrites +0x88 and +0x8C): one request per call, in the script's
@@ -326,7 +330,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            world.interface.sounds,
+            world.told::<SoundRequest>(),
             [
                 SoundRequest::MusicIntensity(1.0),
                 SoundRequest::MusicIntensity(4.0),
@@ -374,7 +378,7 @@ mod tests {
         let (mut world, _, sound) = sound_world();
         let ops = vec![Op::Const(Value::Object(sound)), text("amb/fire"), play_sound()];
         assert!(run_script(&mut world, ops).is_err());
-        assert!(world.interface.sounds.is_empty());
+        assert!(world.told::<SoundRequest>().is_empty());
     }
 
     /// The string is popped second: a cell under the object that is not a string fails the script (0x0065CF32, -0x27F).
@@ -383,7 +387,7 @@ mod tests {
         let (mut world, _, sound) = sound_world();
         let ops = vec![Op::Const(Value::Int(5)), Op::Const(Value::Object(sound)), play_sound()];
         assert!(run_script(&mut world, ops).is_err());
-        assert!(world.interface.sounds.is_empty());
+        assert!(world.told::<SoundRequest>().is_empty());
     }
 
     /// An id `GetObjectById` (0x005D5BE0) answers null for plays nothing (0x0065CF5E), and the script goes on: an invalid
@@ -406,7 +410,7 @@ mod tests {
         ops.push(Op::Const(Value::Int(1)));
         let stack = run_script(&mut world, ops).unwrap();
         assert_eq!(stack, [Value::Int(1)]);
-        assert!(world.interface.sounds.is_empty());
+        assert!(world.told::<SoundRequest>().is_empty());
     }
 
     /// The event plays at the object's position as it is at the call (+0x120..+0x128, 0x0065CF60), in its area: moving
@@ -418,7 +422,7 @@ mod tests {
         run_script(&mut world, play_on(c, "amb/fire")).unwrap();
         world.get_mut(c).unwrap().position = Vec3::new(7.0, 8.0, 9.0);
         assert_eq!(
-            world.interface.sounds,
+            world.told::<SoundRequest>(),
             [SoundRequest::Play {
                 event: "amb/fire".into(),
                 area,
@@ -441,7 +445,7 @@ mod tests {
             position: Vec3::ZERO,
         };
         assert_eq!(
-            world.interface.sounds,
+            world.told::<SoundRequest>(),
             [play(" AMB/Fire\t"), play("b"), play(" AMB/Fire\t")]
         );
     }
@@ -455,10 +459,10 @@ mod tests {
         ops.push(Op::Const(Value::Int(1)));
         let stack = run_script(&mut world, ops).unwrap();
         assert_eq!(stack, [Value::Int(1)]);
-        assert!(world.interface.sounds.is_empty());
+        assert!(world.told::<SoundRequest>().is_empty());
         run_script(&mut world, play_on(sound, " ")).unwrap();
         assert_eq!(
-            world.interface.sounds,
+            world.told::<SoundRequest>(),
             [SoundRequest::Play {
                 event: " ".into(),
                 area,
@@ -483,7 +487,7 @@ mod tests {
         }
         let ops = objects.iter().flat_map(|&o| play_on(o, "e")).collect();
         run_script(&mut world, ops).unwrap();
-        assert_eq!(world.interface.sounds.len(), objects.len());
+        assert_eq!(world.told::<SoundRequest>().len(), objects.len());
     }
 
     /// The command answers 0 and pushes nothing (0x0065CFA9): what lay under its arguments is left, played or not.
@@ -519,7 +523,7 @@ mod tests {
         let mut ops = vec![Op::Const(Value::Int(9))];
         ops.extend(sound_set_on(c, 4, 0.25));
         assert_eq!(run_script(&mut world, ops).unwrap(), [Value::Int(9)]);
-        assert_eq!(world.interface.sounds, [sound_set(c, 4, 0.25)]);
+        assert_eq!(world.told::<SoundRequest>(), [sound_set(c, 4, 0.25)]);
     }
 
     /// `GetCreatureById` (0x005D58C0) answers only a creature: any other kind, an unknown or invalid id, an area or the
@@ -540,7 +544,7 @@ mod tests {
         let mut ops: Vec<Op> = others.iter().flat_map(|&o| sound_set_on(o, 4, 0.5)).collect();
         ops.push(Op::Const(Value::Int(1)));
         assert_eq!(run_script(&mut world, ops).unwrap(), [Value::Int(1)]);
-        assert!(world.interface.sounds.is_empty());
+        assert!(world.told::<SoundRequest>().is_empty());
     }
 
     /// A creature asks the backend (0x006B5740) once per call with force 0 (`PUSH 0x0` at 0x006625C6) and the
@@ -553,7 +557,7 @@ mod tests {
         ops.extend(sound_set_on(c, 1, 2.5));
         run_script(&mut world, ops).unwrap();
         assert_eq!(
-            world.interface.sounds,
+            world.told::<SoundRequest>(),
             [sound_set(c, 1, 2.5), sound_set(c, 1, -1.0), sound_set(c, 1, 2.5)]
         );
     }
@@ -565,7 +569,7 @@ mod tests {
         let mut ops = sound_set_on(c, -3, 0.0);
         ops.extend(sound_set_on(c, 1000, 0.0));
         run_script(&mut world, ops).unwrap();
-        assert_eq!(world.interface.sounds, [sound_set(c, -3, 0.0), sound_set(c, 1000, 0.0)]);
+        assert_eq!(world.told::<SoundRequest>(), [sound_set(c, -3, 0.0), sound_set(c, 1000, 0.0)]);
     }
 
     /// The command answers 0 and pushes nothing (0x006625E9), whether a line was asked or not.
@@ -594,7 +598,7 @@ mod tests {
         set_flags(&mut world, sound, true, true);
         assert!(run_script(&mut world, vec![Op::Const(Value::Int(5)), stop_sound_object()]).is_err());
         assert!(run_script(&mut world, vec![text("fire"), stop_sound_object()]).is_err());
-        assert!(world.interface.sounds.is_empty());
+        assert!(world.told::<SoundRequest>().is_empty());
         assert_eq!(flags(&world, sound), (true, true));
     }
 
@@ -614,7 +618,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(stack, [Value::Int(1)]);
-        assert!(world.interface.sounds.is_empty());
+        assert!(world.told::<SoundRequest>().is_empty());
     }
 
     /// An object that is not a sound object is not stopped: its cast (slot +0x40) answers null (0x0065BDCB).
@@ -631,7 +635,7 @@ mod tests {
             ops.push(stop_sound_object());
         }
         run_script(&mut world, ops).unwrap();
-        assert!(world.interface.sounds.is_empty());
+        assert!(world.told::<SoundRequest>().is_empty());
         for o in [creature, placeable, trigger, area, module] {
             assert!(world.get(o).unwrap().sound.is_none(), "{o}: no sound object's flags");
         }
@@ -655,7 +659,7 @@ mod tests {
         .unwrap();
         assert_eq!(flags(&world, sound), (false, false));
         assert_eq!(
-            world.interface.sounds,
+            world.told::<SoundRequest>(),
             [SoundRequest::StopObject(sound), SoundRequest::StopObject(sound)]
         );
     }
@@ -698,7 +702,7 @@ mod tests {
         let stack = run_script(&mut world, vec![text("amb/fire"), stop_sound()]).unwrap();
         assert!(stack.is_empty());
         assert_eq!(
-            world.interface.sounds,
+            world.told::<SoundRequest>(),
             [SoundRequest::Stop {
                 event: "amb/fire".into()
             }]
@@ -715,7 +719,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            world.interface.sounds,
+            world.told::<SoundRequest>(),
             [
                 SoundRequest::Stop {
                     event: " AMB/Fire\t".into()
@@ -730,10 +734,10 @@ mod tests {
     fn stopsound_0x00651190_fails_the_script_without_a_string() {
         let mut world = World::default();
         assert!(run_script(&mut world, vec![Op::Const(Value::Int(5)), stop_sound()]).is_err());
-        assert!(world.interface.sounds.is_empty());
+        assert!(world.told::<SoundRequest>().is_empty());
         let mut world = World::default();
         assert!(run_script(&mut world, vec![Op::Const(Value::Float(1.0)), stop_sound()]).is_err());
-        assert!(world.interface.sounds.is_empty());
+        assert!(world.told::<SoundRequest>().is_empty());
     }
 
     /// The command answers 0 and pushes nothing (0x00651219): what lay under its argument is left as it was.

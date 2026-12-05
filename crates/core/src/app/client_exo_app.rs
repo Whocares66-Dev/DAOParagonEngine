@@ -7,7 +7,8 @@ impl World {
     /// `CClientExoApp::UnloadModule` (0x005D6A50): the module let go, with everything that is its own. `made` is the world
     /// of the module that comes next (a save's, or a new game's under the start menu), which stands in this one's place:
     /// a world here is one module's, so the exe's deletions are this world's objects and state let go whole, in place (the
-    /// Bevy world is kept; its objects are despawned and `made`'s moved in under their ids). That is the module and its
+    /// Bevy world is kept; its objects are despawned and `made`'s moved in under their ids), with what it told the host that
+    /// the host has not taken, `made`'s told in its place ([`crate::world::told`]). That is the module and its
     /// objects (the scalar deleting destructor at 0x005D6A78, the id set to -1 at 0x005D6A80); every event waiting
     /// (`AIMaster::ClearEvents` 0x0064AC80 at 0x005D6A8A empties the list at +0x64, so none of the old module's is
     /// delivered in the next); the groups' hostility (`GroupHostility` deleted, +0x1B0 nulled, 0x005D6AB4 to 0x005D6AC4);
@@ -43,6 +44,7 @@ impl World {
             ui.saving_flag,
         );
         self.replace_objects(&mut made);
+        crate::world::told::replace(self.ecs_mut(), made.ecs_mut());
         let gone = std::mem::replace(&mut **self, std::mem::take(&mut *made));
         let gone_clock = std::mem::replace(self.clock_mut(), std::mem::take(made.clock_mut()));
         // The frame clock is the application's (`EclipseGame` +0xB4): a made world with none goes on with the one it had.

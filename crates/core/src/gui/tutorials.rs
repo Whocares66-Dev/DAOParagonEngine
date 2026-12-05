@@ -147,11 +147,11 @@ pub const REFRESH_TRAINING_TUTORIAL: (&str, &str) = ("PopupLayer", "RefreshTrain
 
 /// `TutorialControl::RefreshPopup` (0x006931E0): with a GUI system (`[ClientExoApp+0x158]`, tested at 0x0069320F), the
 /// popup layer's movie (scene 0x1E) is told to run `PopupLayer.RefreshTrainingTutorial` with the empty string as its one
-/// argument (0x00ADEF14; the system's slot +0x58, called at 0x0069324F). The host hands it to the movie
-/// (`Interface::movie_calls`) and drops it where no interface plays the movies.
+/// argument (0x00ADEF14; the system's slot +0x58, called at 0x0069324F): the [`Invoke`] told to the host, which hands it
+/// to the movie; where no interface plays the movies nothing reads it.
 pub fn refresh_popup(world: &mut World) {
     let (object, method) = REFRESH_TRAINING_TUTORIAL;
-    world.interface.movie_calls.push(Invoke {
+    world.tell(Invoke {
         argument: Some(String::new()),
         ..Invoke::new(POPUP_LAYER_MOVIE, object, method)
     });
@@ -1185,7 +1185,7 @@ mod send_event_tests {
         let mut w = training(2, crate::world::TRAINING_UNPAUSE + 1);
         assert!(!toggle(&mut w));
         assert!(w.paused());
-        assert_eq!(w.interface.movie_calls, [refresh_call()]);
+        assert_eq!(w.told::<crate::gui::views::Invoke>(), [refresh_call()]);
     }
 
     /// The step waiting for 1069 takes the player's toggle: the game goes on, with nothing refreshed.
@@ -1194,7 +1194,7 @@ mod send_event_tests {
         let mut w = training(2, crate::world::TRAINING_UNPAUSE);
         assert!(toggle(&mut w));
         assert!(!w.paused());
-        assert!(w.interface.movie_calls.is_empty());
+        assert!(w.told::<crate::gui::views::Invoke>().is_empty());
     }
 
     /// Each toggle reads the flag the last one left (0x006403CF), so two bring the game back where it was.
@@ -1242,13 +1242,13 @@ mod send_event_tests {
     fn a_refused_unpause_refreshes_the_training_popup_once() {
         let mut w = training(2, 5);
         assert!(!w.set_paused(false));
-        assert_eq!(w.interface.movie_calls, [refresh_call()]);
+        assert_eq!(w.told::<crate::gui::views::Invoke>(), [refresh_call()]);
         assert!(!crate::scripting::delivery::functions(&mut w).user_set_paused(false));
-        assert_eq!(w.interface.movie_calls, [refresh_call(), refresh_call()]);
+        assert_eq!(w.told::<crate::gui::views::Invoke>(), [refresh_call(), refresh_call()]);
 
         let mut w = training(2, 1069);
         assert!(!w.set_paused(false), "byPlayer 0 for the 1069 step is refused too");
-        assert_eq!(w.interface.movie_calls, [refresh_call()]);
+        assert_eq!(w.told::<crate::gui::views::Invoke>(), [refresh_call()]);
     }
 
     /// RefreshPopup changes nothing but the call: the game stays paused, the tutorial control as it was.
@@ -1270,7 +1270,7 @@ mod send_event_tests {
         assert_eq!(after.paused, before.paused);
         assert_eq!(after.waiting, before.waiting);
         assert_eq!(after.enabled, before.enabled);
-        assert_eq!(w.interface.movie_calls.len(), 1);
+        assert_eq!(w.told::<crate::gui::views::Invoke>().len(), 1);
     }
 
     /// An unpause let through (no training mode, or the player's for the 1069 step) and a call that changes nothing
@@ -1279,11 +1279,11 @@ mod send_event_tests {
     fn an_unpause_let_through_or_a_call_that_changes_nothing_refreshes_nothing() {
         let mut w = training(0, 5);
         assert!(w.set_paused(false));
-        assert!(w.interface.movie_calls.is_empty());
+        assert!(w.told::<crate::gui::views::Invoke>().is_empty());
 
         let mut w = training(2, 1069);
         assert!(crate::scripting::delivery::functions(&mut w).user_set_paused(false));
-        assert!(w.interface.movie_calls.is_empty());
+        assert!(w.told::<crate::gui::views::Invoke>().is_empty());
 
         let mut w = training(2, 5);
         assert!(w.set_paused(true), "already paused");
@@ -1291,8 +1291,8 @@ mod send_event_tests {
         let mut free = World::default();
         free.interface.training_mode = 2;
         assert!(free.set_paused(false), "already unpaused");
-        assert!(w.interface.movie_calls.is_empty());
-        assert!(free.interface.movie_calls.is_empty());
+        assert!(w.told::<crate::gui::views::Invoke>().is_empty());
+        assert!(free.told::<crate::gui::views::Invoke>().is_empty());
     }
 
     /// A training step hears only the event it waits for: its type, and its own event where one is named (SendEvent 0x00693290).

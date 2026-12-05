@@ -10,7 +10,7 @@ impl Functions<'_> {
     /// PlaySound (`ScriptCommand::PLAYSOUND` 0x0065CEB0): the object and the event's path popped; the event played once
     /// at the position (+0x120) of the object `GetObjectById` finds (`SoundManager::PlayOneShot`): nothing for no
     /// object, an area, the module or the party, or an empty name. What the audio does is the host's
-    /// (`Interface::sounds`), asked for here as the exe's handler calls the sound manager: at once, in the call.
+    /// (a [`SoundRequest`] told), asked for here as the exe's handler calls the sound manager: at once, in the call.
     pub(crate) fn play_sound(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let event = m.pop_string()?.to_string();
@@ -23,11 +23,7 @@ impl Functions<'_> {
         if let Some((area, position)) = at
             && !event.is_empty()
         {
-            self.game
-                .world
-                .interface
-                .sounds
-                .push(SoundRequest::Play { event, area, position });
+            self.game.world.tell(SoundRequest::Play { event, area, position });
         }
         Ok(())
     }
@@ -36,7 +32,7 @@ impl Functions<'_> {
     /// (`SoundManager::StopByPath`).
     pub(crate) fn stop_sound(&mut self, m: &mut Machine) -> Result<(), String> {
         let event = m.pop_string()?.to_string();
-        self.game.world.interface.sounds.push(SoundRequest::Stop { event });
+        self.game.world.tell(SoundRequest::Stop { event });
         Ok(())
     }
 
@@ -48,7 +44,7 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         if let Some(sound) = self.game.world.get_mut(o).and_then(|x| x.sound.as_mut()) {
             sound.playing = true;
-            self.game.world.interface.sounds.push(SoundRequest::StartObject(o));
+            self.game.world.tell(SoundRequest::StartObject(o));
         }
         Ok(())
     }
@@ -60,7 +56,7 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         if let Some(sound) = self.game.world.get_mut(o).and_then(|x| x.sound.as_mut()) {
             sound.playing = false;
-            self.game.world.interface.sounds.push(SoundRequest::StopObject(o));
+            self.game.world.tell(SoundRequest::StopObject(o));
         }
         Ok(())
     }
@@ -69,11 +65,7 @@ impl Functions<'_> {
     /// the music controller where the sound manager has one (`MusicController::SetIntensity`).
     pub(crate) fn set_music_intensity(&mut self, m: &mut Machine) -> Result<(), String> {
         let intensity = m.pop_int()?;
-        self.game
-            .world
-            .interface
-            .sounds
-            .push(SoundRequest::MusicIntensity(intensity as f32));
+        self.game.world.tell(SoundRequest::MusicIntensity(intensity as f32));
         Ok(())
     }
 
@@ -99,11 +91,7 @@ impl Functions<'_> {
                 active,
                 playing: active,
             };
-            self.game
-                .world
-                .interface
-                .sounds
-                .push(SoundRequest::ActivateObject { object: id, active });
+            self.game.world.tell(SoundRequest::ActivateObject { object: id, active });
         }
         Ok(())
     }
@@ -125,11 +113,7 @@ impl Functions<'_> {
                 continue;
             };
             music.enter_state = state;
-            self.game
-                .world
-                .interface
-                .sounds
-                .push(SoundRequest::MusicVolumeState { trigger: id, state });
+            self.game.world.tell(SoundRequest::MusicVolumeState { trigger: id, state });
         }
         Ok(())
     }
@@ -143,7 +127,7 @@ impl Functions<'_> {
         let entry = m.pop_int()?;
         let probability = if args > 2 { m.pop_float()? } else { 0.0 };
         if self.game.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
-            self.game.world.interface.sounds.push(SoundRequest::SoundSet {
+            self.game.world.tell(SoundRequest::SoundSet {
                 creature: o,
                 entry,
                 probability,
@@ -223,7 +207,7 @@ mod tests {
             },
         ];
         assert!(run_script(&mut world, ops).is_err());
-        assert!(world.interface.sounds.is_empty());
+        assert!(world.told::<SoundRequest>().is_empty());
         assert_eq!(flags(&world, fire), (true, true));
     }
 
@@ -241,7 +225,7 @@ mod tests {
             },
         ];
         assert!(run_script(&mut world, ops).is_err());
-        assert!(world.interface.sounds.is_empty());
+        assert!(world.told::<SoundRequest>().is_empty());
         assert_eq!(flags(&world, fire), (true, true));
     }
 
@@ -254,7 +238,7 @@ mod tests {
             run_script(&mut world, activate(n, "fire")).unwrap();
             assert_eq!(flags(&world, fire), (true, true), "{n}");
             assert_eq!(
-                world.interface.sounds,
+                world.told::<SoundRequest>(),
                 [SoundRequest::ActivateObject {
                     object: fire,
                     active: true
@@ -276,7 +260,7 @@ mod tests {
         let mut ops = activate(0, "fire");
         ops.push(Op::Const(Value::Int(1)));
         assert_eq!(run_script(&mut world, ops).unwrap(), [Value::Int(1)]);
-        assert!(world.interface.sounds.is_empty());
+        assert!(world.told::<SoundRequest>().is_empty());
         assert_eq!(flags(&world, fire), (true, true));
     }
 
@@ -291,7 +275,7 @@ mod tests {
         assert_eq!(flags(&world, here), (false, false));
         assert_eq!(flags(&world, away), (true, true));
         assert_eq!(
-            world.interface.sounds,
+            world.told::<SoundRequest>(),
             [SoundRequest::ActivateObject {
                 object: here,
                 active: false
@@ -337,7 +321,7 @@ mod tests {
             others.push(world.add(k, "fire", "fire", area, Vec3::ZERO));
         }
         run_script(&mut world, activate(0, "fire")).unwrap();
-        assert!(world.interface.sounds.is_empty());
+        assert!(world.told::<SoundRequest>().is_empty());
         for o in others {
             assert!(world.get(o).unwrap().sound.is_none(), "{o}: no sound object's flags");
         }
@@ -354,7 +338,7 @@ mod tests {
         run_script(&mut world, activate(0, "fire")).unwrap();
         assert_eq!(flags(&world, fire), (false, false));
         assert_eq!(
-            world.interface.sounds,
+            world.told::<SoundRequest>(),
             [
                 SoundRequest::ActivateObject {
                     object: fire,
@@ -386,7 +370,7 @@ mod tests {
         assert_eq!(flags(&world, off), (false, false));
         let bare = world.add(ObjectType::Sound, "bare", "bare", area, Vec3::ZERO);
         run_script(&mut world, activate(1, "bare")).unwrap();
-        assert!(world.interface.sounds.is_empty());
+        assert!(world.told::<SoundRequest>().is_empty());
         assert_eq!(flags(&world, bare), (true, false), "the flags it was made with");
     }
 
@@ -446,7 +430,7 @@ mod tests {
             },
         ];
         assert!(run_script(&mut world, ops).is_err());
-        assert!(world.interface.sounds.is_empty());
+        assert!(world.told::<SoundRequest>().is_empty());
         assert_eq!(enter_state(&world, t), Some(1));
     }
 
@@ -464,7 +448,7 @@ mod tests {
             },
         ];
         assert!(run_script(&mut world, ops).is_err());
-        assert!(world.interface.sounds.is_empty());
+        assert!(world.told::<SoundRequest>().is_empty());
         assert_eq!(enter_state(&world, t), Some(1));
     }
 
@@ -477,7 +461,7 @@ mod tests {
         let mut ops = volume_state(4, "mus");
         ops.push(Op::Const(Value::Int(1)));
         assert_eq!(run_script(&mut world, ops).unwrap(), [Value::Int(1)]);
-        assert!(world.interface.sounds.is_empty());
+        assert!(world.told::<SoundRequest>().is_empty());
         assert_eq!(enter_state(&world, t), Some(1));
     }
 
@@ -495,7 +479,7 @@ mod tests {
             (Some(4), Some(1))
         );
         assert_eq!(
-            world.interface.sounds,
+            world.told::<SoundRequest>(),
             [SoundRequest::MusicVolumeState {
                 trigger: here,
                 state: 4
@@ -511,7 +495,7 @@ mod tests {
         let creature = world.add(ObjectType::Creature, "mus", "mus", area, Vec3::ZERO);
         let sound = world.add(ObjectType::Sound, "mus", "mus", area, Vec3::ZERO);
         run_script(&mut world, volume_state(4, "mus")).unwrap();
-        assert!(world.interface.sounds.is_empty());
+        assert!(world.told::<SoundRequest>().is_empty());
         for o in [plain, creature, sound] {
             assert_eq!(enter_state(&world, o), None, "{o}");
         }
@@ -558,7 +542,7 @@ mod tests {
             run_script(&mut world, volume_state(n, "mus")).unwrap();
             assert_eq!(enter_state(&world, t), Some(n));
             assert_eq!(
-                world.interface.sounds,
+                world.told::<SoundRequest>(),
                 [SoundRequest::MusicVolumeState { trigger: t, state: n }],
                 "{n}"
             );
@@ -606,7 +590,7 @@ mod tests {
             },
         ];
         assert_eq!(run_script(&mut world, ops).unwrap(), [Value::Float(0.75)]);
-        assert_eq!(world.interface.sounds, [sound_set(c, 4, 0.0)]);
+        assert_eq!(world.told::<SoundRequest>(), [sound_set(c, 4, 0.0)]);
     }
 
     /// A cell of the wrong type at any of the three pops fails the script (-0x27F, 0x00662534) and plays nothing.
@@ -643,7 +627,7 @@ mod tests {
         for ops in [wrong_object, wrong_entry, wrong_probability] {
             assert!(run_script(&mut world, ops).is_err());
         }
-        assert!(world.interface.sounds.is_empty());
+        assert!(world.told::<SoundRequest>().is_empty());
     }
 
     /// One stop per call, in the script's order, among its other sound requests (one call at 0x00651203 each).
@@ -668,7 +652,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            world.interface.sounds,
+            world.told::<SoundRequest>(),
             [
                 SoundRequest::Stop { event: "a".into() },
                 SoundRequest::MusicIntensity(3.0),

@@ -606,7 +606,7 @@ fn remove(world: &mut World, tables: &dyn Data, o: u32, why: Leaving) -> bool {
         return false;
     }
     active.retain(|&m| m != o);
-    world.interface.level_up_notices.push((o, false));
+    world.tell(crate::gui::LevelUpNotice { creature: o, set: false });
     if o == controlled(world) {
         let first = world
             .party_state

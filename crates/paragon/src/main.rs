@@ -8,7 +8,6 @@
 //! PARAGON_SIZE="w,h" sizes the window, to match a picture of the game's).
 
 mod audio;
-mod boundary;
 mod camera;
 mod conversation;
 mod coords;
@@ -617,10 +616,6 @@ fn main() -> AppExit {
     app.add_systems(
         Last,
         ui::drop_floaty_requests.run_if(not(resource_exists::<ui::FloatyLayerPlayed>)),
-    );
-    app.add_systems(
-        Last,
-        ui::drop_movie_calls.run_if(not(resource_exists::<ui::PortraitsPlayed>)),
     );
     if daolib_sys::profile::enabled() {
         stage_marks(&mut app);

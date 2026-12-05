@@ -316,8 +316,8 @@ fn a_purchase_raises_no_items_received_alert() {
     let (store, hero) = (s.store, s.hero);
     crate::game::party::membership::set_follower_state(&mut s.b.w, hero, 1);
     give(&mut s, "arrows", hero, 1);
-    assert!(s.b.w.interface.items_alert, "an add without 0x4 raises it");
-    s.b.w.interface.items_alert = false;
+    assert!(crate::gui::interface_queues::items_alert_told(&s.b.w), "an add without 0x4 raises it");
+    s.b.w.forget_told::<crate::gui::ItemsReceived>();
     s.b.w.set_money(hero, PURSE);
     let sword = s.world_first(store);
     assert_eq!(
@@ -325,7 +325,7 @@ fn a_purchase_raises_no_items_received_alert() {
         Ok(SWORD_CHARGED)
     );
     assert!(s.b.w.backpack(hero).contains(&sword));
-    assert!(!s.b.w.interface.items_alert);
+    assert!(!crate::gui::interface_queues::items_alert_told(&s.b.w));
 }
 
 /// After a purchase, done or refused, the store shall leave the inventory's flags as they were before it. [BuyItem: or'd

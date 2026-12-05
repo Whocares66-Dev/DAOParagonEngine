@@ -1019,23 +1019,23 @@ mod tests {
         use crate::gui::sound::SoundRequest;
         use crate::scripting::commands::names::PLAY_MOVIE;
         let mut w = crate::world::World::default();
-        w.interface.sounds.clear();
+        w.forget_told::<crate::gui::sound::SoundRequest>();
         for name in ["Intro.bik", ""] {
             let (result, _) = run_one_argument_in(&mut w, PLAY_MOVIE, &[Value::Resource(name.into())]);
             assert!(result.is_ok());
         }
         assert_eq!(
-            w.interface.sounds,
+            w.told::<crate::gui::sound::SoundRequest>(),
             [
                 SoundRequest::Engine(crate::audio::ducking::ON_MOVIE),
                 SoundRequest::Engine(crate::audio::ducking::ON_MOVIE)
             ]
         );
         let mut w = crate::world::World::default();
-        w.interface.sounds.clear();
+        w.forget_told::<crate::gui::sound::SoundRequest>();
         let (result, _) = run_one_argument_in(&mut w, PLAY_MOVIE, &[I(1)]);
         assert!(result.is_err());
-        assert!(w.interface.sounds.is_empty(), "no event without the call");
+        assert!(w.told::<crate::gui::sound::SoundRequest>().is_empty(), "no event without the call");
     }
 
     /// `ForScript_PlayMovie` (0x006DC680): the not-finished byte (+0x84) is set (0x006DC713), so the movie mode, once taken, is
@@ -1068,14 +1068,14 @@ mod tests {
         let earlier = SoundRequest::Stop {
             event: "earlier".into(),
         };
-        w.interface.sounds = vec![earlier.clone()];
+        w.tell(earlier.clone());
         let before = w.game_mode_controller.mode();
         w.play_movie();
         assert!(w.interface.movies.is_empty());
         assert!(w.game_mode_controller.request_waiting());
         assert_eq!(w.game_mode_controller.mode(), before, "filed, not switched");
         assert_eq!(
-            w.interface.sounds,
+            w.told::<crate::gui::sound::SoundRequest>(),
             [earlier, SoundRequest::Engine(crate::audio::ducking::ON_MOVIE)]
         );
         assert!(w.interface.movie.active);

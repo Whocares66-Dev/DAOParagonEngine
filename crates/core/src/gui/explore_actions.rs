@@ -1024,7 +1024,7 @@ mod tests {
         act(&mut w, npc, KIND_TALK);
         act(&mut w, chest, KIND_USE);
         assert_eq!(w.layout_origin, Some(Vec3::new(3.0, 4.0, 5.0)));
-        assert!(w.camera_shakes.is_empty());
+        assert!(w.told::<crate::game::effects::CameraShakeApplied>().is_empty());
         assert_eq!([pose(&w, hero), pose(&w, npc), pose(&w, chest)], before);
     }
 

@@ -63,8 +63,8 @@ fn the_click() -> SoundRequest {
 
 /// How many Clicks were played since the last look, taken.
 fn clicks(w: &mut World) -> usize {
-    let n = w.interface.sounds.iter().filter(|s| **s == the_click()).count();
-    w.interface.sounds.clear();
+    let n = w.told::<crate::gui::sound::SoundRequest>().iter().filter(|s| **s == the_click()).count();
+    w.forget_told::<crate::gui::sound::SoundRequest>();
     n
 }
 

@@ -95,7 +95,7 @@ fn a_new_gender_rebuilds_the_model() {
         set_gender(&mut w, it, c.value);
         let rebuilt = w.get(it).unwrap().lod_class == LOD_CLASS_LEFT;
         assert_eq!(rebuilt, c.rebuilt, "{}", c.name);
-        assert_eq!(w.unstuck.contains(&it), c.let_go, "{}", c.name);
+        assert_eq!(crate::game::items::equipment::stuck_removals_told(&w).contains(&it), c.let_go, "{}", c.name);
     }
 }
 
@@ -168,6 +168,6 @@ fn a_gender_of_no_creature_changes_nothing() {
         set_gender(&mut w, o, GENDER_FEMALE);
     }
     assert!(w.creature(p).is_none_or(|c| c.identity.gender == 0));
-    assert!(w.unstuck.is_empty());
+    assert!(crate::game::items::equipment::stuck_removals_told(&w).is_empty());
     assert_eq!(w.party_state.talk_female, None);
 }

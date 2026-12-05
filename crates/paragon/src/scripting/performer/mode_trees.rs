@@ -193,10 +193,11 @@ fn apply_tree(
 /// A creature made active with an animation (SetObjectActive's nAnimation: the wisps' 1, the rage demon's 648 by
 /// WR_SetObjectActive where apr_base BHasAppearAnim says so) plays its clip at once, as the engine's slot 44 does with an
 /// instant blend (0x006618B0; DAOLib PARTY.md:16). The script world has queued the static Wait that holds the creature for
-/// 80 % of the clip, and a Wait plays nothing over it.
+/// 80 % of the clip, and a Wait plays nothing over it. The clips are the [`AppearClip`](paragon_core::animation::play::AppearClip)s
+/// the rules told; of two for one creature the later is played.
 pub(in crate::scripting) fn appear_clips(
     install: Res<crate::world::level::Install>,
-    mut state: rules::StateMut,
+    mut told: MessageReader<paragon_core::animation::play::AppearClip>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut clip_assets: crate::audio::creature_sound::NamedClips,
     mut creatures: Query<(
@@ -212,10 +213,10 @@ pub(in crate::scripting) fn appear_clips(
     ids: Query<&ObjectId>,
     mut bodies: crate::creature::clipset::RowsMut,
 ) {
-    if state.appear_clips.is_empty() {
+    if told.is_empty() {
         return;
     }
-    let asked = std::mem::take(&mut state.appear_clips);
+    let asked: Vec<paragon_core::animation::play::AppearClip> = told.read().copied().collect();
     for (entity, draws, mut performer, mut player, mut transitions, graph, rest, tree) in &mut creatures {
         let Ok(&ObjectId(object)) = ids.get(draws.0) else {
             continue;

@@ -211,11 +211,9 @@ pub struct ClipEvent {
     pub text: Arc<str>,
 }
 
-/// A row a clip's own event plays on a creature at once (`Play(row, 1.0, -1.0, 0)`): what [`crate::world::WorldState::clip_event_plays`]
-/// hands the host.
-///
-/// [`crate::world::WorldState::clip_event_plays`]: crate::world::WorldState::clip_event_plays
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+/// A row a clip's own event plays on a creature at once (`Play(row, 1.0, -1.0, 0)`), told to the host
+/// ([`crate::world::World::tell`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, bevy_ecs::message::Message)]
 pub struct ClipEventPlay {
     /// The creature that plays it.
     pub creature: u32,
@@ -391,7 +389,7 @@ fn on_deathblow_clip_event(world: &mut crate::world::World, creature: u32, kind:
     world
         .sync_requests
         .push(sync_align::SyncRequest::ResetRootMotion(creature));
-    world.clip_event_plays.push(ClipEventPlay { creature, row });
+    world.tell(ClipEventPlay { creature, row });
     true
 }
 
@@ -473,7 +471,7 @@ mod tests {
         s.raise(victim, DEATHBLOW_ATTACK, "");
         s.raise(killer, DEATHBLOW_DIE_MERGE, "");
         s.frame(FRAME_MS);
-        let mut played = s.w.clip_event_plays.clone();
+        let mut played = s.w.told::<crate::animation::clip_events::ClipEventPlay>();
         played.sort_unstable();
         let mut wanted = [
             ClipEventPlay {

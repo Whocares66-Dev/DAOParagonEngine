@@ -108,7 +108,7 @@ impl Functions<'_> {
             && text
             && !ends
         {
-            self.game.world.interface.quest_banners.push_back(QuestBanner {
+            self.game.world.tell(QuestBanner {
                 resref: resref.clone(),
                 name: name.clone(),
                 priority: plot.priority,
@@ -123,7 +123,7 @@ impl Functions<'_> {
         if text {
             self.update_entry(entry_of(plot, flag));
             if !banner && !ends && !self.game.world.journal.is_in_completed_plots(&resref) {
-                self.game.world.interface.quest_notices.push(QuestNotice {
+                self.game.world.tell(QuestNotice {
                     resref: resref.clone(),
                     name: name.clone(),
                     completed: false,
@@ -135,7 +135,7 @@ impl Functions<'_> {
             return;
         }
         if self.game.world.journal.is_in_plot_list(&resref) {
-            self.game.world.interface.quest_notices.push(QuestNotice {
+            self.game.world.tell(QuestNotice {
                 resref: resref.clone(),
                 name,
                 completed: top,

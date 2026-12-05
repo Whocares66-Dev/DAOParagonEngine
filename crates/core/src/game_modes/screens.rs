@@ -217,7 +217,7 @@ fn deselect_entry(chosen: &mut Vec<u32>, who: u32) -> bool {
 /// `GameModePartyPicker::SelectEntry` (0x00766040): nothing where four are chosen already (the count +0xA2, `JGE` at
 /// 0x00766050); else the entry chosen (its +8 := 1, 0x0076605D), its creature's portrait rendered again unless the party
 /// is in camp (`CCParty::IsInCamp` 0x0062F250 at 0x00766071, `CCCreature::UpdatePortrait` 0x006AE2D0 at 0x0076608A:
-/// [`crate::gui::Interface::portraits_to_render`]), and the first free slot of the four (the loop at 0x00766111, the first -1)
+/// a [`crate::gui::PortraitRender`] told), and the first free slot of the four (the loop at 0x00766111, the first -1)
 /// given it (0x00766173, the entry's +0x24 at 0x0076618A); a chosen list shorter than four has its free slots past its end.
 /// Whether it was chosen. The pose (the clone's AddAnimation at blend -2.0, 0x007660B2), the AddSound at most once in
 /// 0.1 s (0x007660F2), the crust effect (`PlaceEffect` 0x00765F90) and the tint (`RefreshTint` 0x00765830) follow the entry's
@@ -227,7 +227,7 @@ pub fn select_entry(world: &mut World, chosen: &mut Vec<u32>, who: u32) -> bool 
         return false;
     }
     if !crate::game::party::membership::in_camp(world) {
-        world.interface.portraits_to_render.push(who); // CALL 0x006AE2D0 at 0x0076608A
+        world.tell(crate::gui::PortraitRender { creature: who }); // CALL 0x006AE2D0 at 0x0076608A
     }
     match chosen.iter().position(|&c| c == PICKER_FREE) {
         Some(at) => chosen[at] = who,

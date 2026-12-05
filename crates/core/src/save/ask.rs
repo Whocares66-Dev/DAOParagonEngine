@@ -167,10 +167,7 @@ pub fn ask_for_save(
         return None;
     }
     if let Some(row) = kind.click() {
-        world
-            .interface
-            .sounds
-            .push(crate::gui::sound::SoundRequest::Gui { row, column: "Click" });
+        world.tell(crate::gui::sound::SoundRequest::Gui { row, column: "Click" });
     }
     let slot = kind.slot(slot, proxy_slot)?;
     if kind.needs_saving_enabled() && !saving_enabled(world) {

@@ -21,7 +21,7 @@ fn default_set(w: &World, c: u32) -> Option<String> {
 
 /// The projects asked of the host's audio so far, in order.
 fn steps(w: &mut World) -> Vec<ProjectStep> {
-    std::mem::take(&mut w.sound_set_steps)
+    std::mem::take(&mut w.told::<crate::audio::sound_set::ProjectStep>())
 }
 
 /// When SetSoundSet gives a name unlike the creature's set (case-sensitive), the creature shall immediately store it as
@@ -183,7 +183,7 @@ fn the_set_sound_set_message_sets_the_set_and_the_default() {
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         set_sound_set(&mut w, c, "ss_own", true);
         set_sound_set(&mut w, c, "ss_now", false);
-        w.sound_set_steps.clear();
+        w.forget_told::<crate::audio::sound_set::ProjectStep>();
         assert!(
             handle_message_set_sound_set_message(&mut w, c, row.name),
             "{}: handled",
@@ -210,7 +210,7 @@ fn the_set_sound_set_message_to_no_creature_is_not_handled() {
     }
     set_sound_set(&mut w, p, "ss_a", true);
     assert_eq!((w.get(c).unwrap().records(), w.get(p).unwrap().records()), before);
-    assert!(w.sound_set_steps.is_empty());
+    assert!(w.told::<crate::audio::sound_set::ProjectStep>().is_empty());
 }
 
 /// When the model is rebuilt after its appearance changed, the creature shall immediately take its default sound set
@@ -258,8 +258,8 @@ fn a_racial_type_rebuilds_unchanged_and_keeps_the_sound_set() {
     let c = creature(&mut w, area, 0, Vec3::ZERO);
     set_sound_set(&mut w, c, "ss_scripted", false);
     call(&mut w, c, SET_CREATURE_RACIAL_TYPE, &[O(c), I(3)]);
-    assert!(!w.unstuck.contains(&c), "unchanged: no stuck projectile let go");
+    assert!(!crate::game::items::equipment::stuck_removals_told(&w).contains(&c), "unchanged: no stuck projectile let go");
     assert_eq!(sound_set(&w, c), "ss_scripted");
     call(&mut w, c, SET_CREATURE_GENDER, &[O(c), I(2)]);
-    assert!(w.unstuck.contains(&c), "a new gender: a change");
+    assert!(crate::game::items::equipment::stuck_removals_told(&w).contains(&c), "a new gender: a change");
 }

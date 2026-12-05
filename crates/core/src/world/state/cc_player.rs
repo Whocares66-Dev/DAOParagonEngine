@@ -62,14 +62,13 @@ impl World {
         // The alert container (+0x330) is built empty (`Notifications::Notifications` 0x00629520, the CALL at 0x0063A81E):
         // an alert raised before this went into the old party's container, so what the host has not taken yet is not the
         // new party's. What the host already took, `Tree::set_party` empties.
-        let interface = &mut self.interface;
-        interface.approval_notices.clear();
-        interface.level_up_notices.clear();
-        interface.alert_requests.clear();
-        interface.items_alert = false;
-        interface.quest_notices.clear();
-        interface.quest_banners.clear();
-        self.journal.codex.pending.clear();
+        self.forget_told::<crate::gui::ApprovalNotice>();
+        self.forget_told::<crate::gui::LevelUpNotice>();
+        self.forget_told::<crate::gui::AlertRequest>();
+        self.forget_told::<crate::gui::ItemsReceived>();
+        self.forget_told::<crate::gui::QuestNotice>();
+        self.forget_told::<crate::gui::QuestBanner>();
+        self.forget_told::<crate::world::codex::CodexUpdate>();
         // `push 0x3f800000` for MapZoom's Set, `push 0` for LegendVisible's (0x0069D200).
         self.map_zoom = 1.0;
         self.legend_visible = false;
@@ -307,14 +306,13 @@ mod tests {
     #[test]
     fn ccparty_0x0063a3c0_alerts_raised_before_a_new_party_do_not_reach_it() {
         let mut w = World::default();
-        let i = &mut w.interface;
-        i.approval_notices.push((7, 5));
-        i.level_up_notices.push((7, true));
-        i.alert_requests.push(crate::gui::AlertRequest::Money(5));
-        i.items_alert = true;
-        i.quest_notices.push(Default::default());
-        i.quest_banners.push_back(Default::default());
-        w.journal.codex.pending.push(crate::world::codex::CodexUpdate {
+        w.tell(crate::gui::ApprovalNotice { follower: 7, amount: 5 });
+        w.tell(crate::gui::LevelUpNotice { creature: 7, set: true });
+        w.tell(crate::gui::AlertRequest::Money(5));
+        w.tell(crate::gui::ItemsReceived);
+        w.tell(crate::gui::QuestNotice::default());
+        w.tell(crate::gui::QuestBanner::default());
+        w.tell(crate::world::codex::CodexUpdate {
             resref: "c".into(),
             was_locked: true,
             name: 1,
@@ -325,9 +323,9 @@ mod tests {
         assert!(crate::gui::interface_queues::take_level_up_notices(&mut w).is_empty());
         assert!(crate::gui::interface_queues::take_alert_requests(&mut w).is_empty());
         assert!(!crate::gui::interface_queues::take_items_alert(&mut w));
-        assert!(w.interface.quest_notices.is_empty());
-        assert!(w.interface.quest_banners.is_empty());
-        assert!(w.journal.codex.pending.is_empty());
+        assert!(w.told::<crate::gui::QuestNotice>().is_empty());
+        assert!(w.told::<crate::gui::QuestBanner>().is_empty());
+        assert!(w.told::<crate::world::codex::CodexUpdate>().is_empty());
     }
 
     /// 0x0063A841-0x0063A869: a new party's PartyStoredItem map (+0x434) is empty.

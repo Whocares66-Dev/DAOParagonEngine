@@ -1250,14 +1250,14 @@ pub(crate) fn waiting(w: &World) -> Vec<&str> {
 
 /// The quest banners raised, by resref, in order.
 pub(crate) fn banners(w: &World) -> Vec<&str> {
-    w.interface.quest_banners.iter().map(|b| b.resref.as_str()).collect()
+    w.told_iter::<crate::gui::QuestBanner>()
+        .map(|b| b.resref.as_str())
+        .collect()
 }
 
 /// The quest alerts raised, as (resref, name, completed), in order.
 pub(crate) fn notices(w: &World) -> Vec<(&str, &str, bool)> {
-    let notices = &w.interface.quest_notices;
-    notices
-        .iter()
+    w.told_iter::<crate::gui::QuestNotice>()
         .map(|n| (n.resref.as_str(), n.name.as_str(), n.completed))
         .collect()
 }

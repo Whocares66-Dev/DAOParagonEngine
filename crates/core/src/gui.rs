@@ -30,7 +30,6 @@ pub mod system;
 pub mod target_cycle;
 pub mod tree;
 pub mod views;
-use views::Invoke;
 
 pub mod adjacent_character;
 #[cfg(test)]
@@ -46,7 +45,6 @@ pub mod tutorials;
 
 pub use game_mode::{ExploreOrCombat, GameMode, ModeSlots, MovieMode};
 use quickbar::Quickbar;
-use sound::SoundRequest;
 use std::collections::{HashMap, HashSet};
 
 /// One element of the save record's story-so-far list (`SavegameStorySoFarEventList`, 0x424A), its fields as
@@ -152,7 +150,7 @@ pub struct ConversationRequest {
 /// The party's "quest updated / quest completed" alert (`Party.Alerts` type 1) a plot flag's setting raised:
 /// `PartyAlerts::AddJournalAlert` (0x00629CA0, called at 0x007600A0 and 0x007600F0 of `SetPlotFlag`). The host's interface
 /// drops it in the loading mode (0x00629CAE, the mode read inside `SetPlotFlag`, so `mode` is the one when the flag was set)
-/// and keeps one alert of the type, rewriting it. The host reads it as a message.
+/// and keeps one alert of the type, rewriting it. Told to the host ([`crate::world::World::tell`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq, bevy_ecs::message::Message)]
 pub struct QuestNotice {
     pub resref: String,
@@ -162,7 +160,7 @@ pub struct QuestNotice {
 }
 
 /// The "new quest" banner (`Party.UberAlerts` type 1): `PartyAlerts::AddUberQuestAlert` (0x00628FE0, called at 0x0075FF59).
-/// Queued in order, not deduplicated, not gated by the game mode. The host reads it as a message.
+/// Told in order, not deduplicated, not gated by the game mode ([`crate::world::World::tell`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq, bevy_ecs::message::Message)]
 pub struct QuestBanner {
     pub resref: String,
@@ -170,12 +168,11 @@ pub struct QuestBanner {
     pub priority: i32,
 }
 
-/// An alert a script command raised for the party's notifications (`Notifications`, party+0x330), in order, until the host's
-/// interface takes it (`take_alert_requests`). The exe's callers of the alert functions (xrefs of 0x00629690, 0x00629870,
+/// An alert a script command raised for the party's notifications (`Notifications`, party+0x330), told to the host's interface
+/// in order ([`crate::world::World::tell`]). The exe's callers of the alert functions (xrefs of 0x00629690, 0x00629870,
 /// 0x006291C0): the gold commands, `SetNumTactics` and `AddAbility`. The offer (0x00629AB0, `OfferManager::Update`) and
 /// connection-lost (0x00629B20, `GUILogin::OnLoginStatus`) alerts come from the online service, and the screenshot alert
-/// (0x00629C20, `TakeScreenshot` 0x00653700) from the online AutoScreenshots option, both off in an offline install. The
-/// host reads it as a message.
+/// (0x00629C20, `TakeScreenshot` 0x00653700) from the online AutoScreenshots option, both off in an offline install.
 #[derive(Clone, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
 pub enum AlertRequest {
     /// `Notifications::AddMoney(amount)` (0x00629690): `AddGold` 0x0066AB30 (the amount given) and `SetGold` 0x0066AA00
@@ -202,29 +199,32 @@ pub enum AlertRequest {
     UberNotification { kind: i32, text: String, icon: String },
 }
 
-/// An approval notice for the interface, as [`Interface::approval_notices`] holds it (AdjustFollowerApproval with bNotify,
-/// party+0x330's type 8): the follower and the amount. The host reads it as a message.
+/// An approval notice AdjustFollowerApproval(bNotify) told the interface for a pool member (party+0x330's type 8, the floating
+/// "approval changed" text): the follower and the amount, one per call in order, which the host's interface takes into
+/// `Alerts::add_approval_change` (0x006298F0).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
 pub struct ApprovalNotice {
     pub follower: u32,
     pub amount: i32,
 }
 
-/// A level-up mark for the interface, as [`Interface::level_up_notices`] holds it (`Notifications::SetLevelUp` 0x00629770):
-/// the creature and whether its mark is set. The host reads it as a message.
+/// A level-up alert `UpdateCanLevelUp` told the interface (`Notifications::SetLevelUp` 0x00629770, the party's alert type 4):
+/// the creature and whether its mark is set (a flag that came on for a member of the active party), in order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
 pub struct LevelUpNotice {
     pub creature: u32,
     pub set: bool,
 }
 
-/// The party's "Items received" alert raised ([`Interface::items_alert`], `Party.Alerts`' type 3). The host reads it as a
-/// message.
+/// The party's "Items received" alert (`Party.Alerts`' type 3, notifications.gfx's ALERT_ITEMS), told the interface: raised by
+/// an item added to the party's inventory outside the loading mode and without the global flags 0x2 and 0x4 (`CCParty`'s
+/// OnItemAdded 0x006313A0, then 0x00629620); the alert is one at a time (0x00628500(3)), so any number told in a frame
+/// raise one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
 pub struct ItemsReceived;
 
-/// A creature whose portrait renders again, as [`Interface::portraits_to_render`] holds it (`CCCreature::UpdatePortrait`
-/// 0x006AE2D0). The host reads it as a message.
+/// A creature whose portrait `CCCreature::UpdatePortrait` (0x006AE2D0) renders again, which renders on every call
+/// (`PortraitRenderer::Render(1, 1, 1)` at 0x006AE347, no test of a change), told to the host's portrait studio in order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
 pub struct PortraitRender {
     pub creature: u32,
@@ -381,23 +381,8 @@ pub struct Interface {
     pub target_required: bool,
     pub show_special_move_floaties: bool,
     pub plot_assist: i32,
-    /// The sound functions' requests to the host's audio, in order, until the host takes them.
-    /// A soundset line (`SoundRequest::SoundSet`) is chosen by the host as the exe's backend does
-    /// (0x006B5740, sounds.md): COMBAT DEATH (18) forced, any other not while the creature speaks;
-    /// the creature's soundset's `sst_<name>` Count by entry and `sse_<name>` StrID at row
-    /// entry*100 + variation, a shuffle bag per soundset and entry when Count > 1; the probability
-    /// the override where not 0, else ss_types' Probability (times ss_probabilitymodif's at the
-    /// Count where BUseProbablityModifier is set), played when at least (rand(100) + 1) / 100.
-    pub sounds: Vec<SoundRequest>,
     /// The floaty layer's requests, in order, until the host takes them ([`FloatyRequest`]).
     pub floaties: Vec<FloatyRequest>,
-    /// The `InvokeCallbackMessage`s the scripts sent into a movie (`DisplayPortraitMessage`: "Portraits",
-    /// `SharedLibrary.Portrait.DisplayPortraitMessage`), in order, until the host hands them to the movie's player.
-    pub movie_calls: Vec<Invoke>,
-    /// The creatures whose portrait `CCCreature::UpdatePortrait` (0x006AE2D0) renders again, which renders on every call
-    /// (`PortraitRenderer::Render(1, 1, 1)` at 0x006AE347, no test of a change), in order, until the host's portrait studio
-    /// takes them.
-    pub portraits_to_render: Vec<u32>,
     /// The store OpenStore last opened, for the host's store GUI (the full-screen GUI `Store`).
     pub store: Option<u32>,
     /// The messages the panels' script commands sent the GUI system (OpenStore, ShowChantersGUI, ShowCraftingGUI,
@@ -463,25 +448,6 @@ pub struct Interface {
     pub death_hint: Option<u32>,
     /// The party's CapturedOnDeath, which ShowDeathScreen sets: the death screen shows its "captured" page.
     pub captured_on_death: bool,
-    /// The approval notices AdjustFollowerApproval(bNotify) queued for a pool member (party+0x330's type 8, the floating
-    /// "approval changed" text): the follower and the amount, one per call in order, until the host's interface takes them
-    /// into `Alerts::add_approval_change` (0x006298F0).
-    pub approval_notices: Vec<(u32, i32)>,
-    /// The level-up alerts `UpdateCanLevelUp` raised (`Notifications::SetLevelUp` 0x00629770, the party's alert type 4): the
-    /// creature and whether its mark is set (a flag that came on for a member of the active party), in order, until the host's
-    /// interface takes them (`take_level_up_notices`).
-    pub level_up_notices: Vec<(u32, bool)>,
-    /// The alerts script commands raised, in order, until the host's interface takes them (`take_alert_requests`).
-    pub alert_requests: Vec<AlertRequest>,
-    /// The party's "Items received" alert (`Party.Alerts`' type 3, notifications.gfx's ALERT_ITEMS): raised by an item
-    /// added to the party's inventory outside the loading mode and without the global flags 0x2 and 0x4 (`CCParty`'s
-    /// OnItemAdded 0x006313A0, then 0x00629620), at most one at a time (0x00628500(3)); until the host's
-    /// interface takes it (`take_items_alert`).
-    pub items_alert: bool,
-    /// The quest alerts `SetPlotFlag` raised (`journal_flag`), in order, until the host's interface takes them.
-    pub quest_notices: Vec<QuestNotice>,
-    /// The new-quest banners `SetPlotFlag` raised, in order, until the host's interface takes them.
-    pub quest_banners: std::collections::VecDeque<QuestBanner>,
     /// The tutorials' control (+0x498 of the module): the pages waiting, `Tutorials.Enabled`, the pause (tutorials.rs).
     pub tutorials: crate::gui::tutorials::TutorialControl,
     /// The movie mode's data (`GameModeMovie`): its not-finished byte (+0x84, [`MovieMode::active`]) is set by `ForScript_PlayMovie`
@@ -736,10 +702,7 @@ impl Default for Interface {
             target_required: false,
             show_special_move_floaties: false,
             plot_assist: 0,
-            sounds: Vec::new(),
             floaties: Vec::new(),
-            movie_calls: Vec::new(),
-            portraits_to_render: Vec::new(),
             store: None,
             screen_asks: Vec::new(),
             open_container: None,
@@ -762,12 +725,6 @@ impl Default for Interface {
             popups: Vec::new(),
             death_hint: None,
             captured_on_death: false,
-            approval_notices: Vec::new(),
-            level_up_notices: Vec::new(),
-            alert_requests: Vec::new(),
-            items_alert: false,
-            quest_notices: Vec::new(),
-            quest_banners: std::collections::VecDeque::new(),
             tutorials: Default::default(),
             movie: Default::default(),
             picker_finished: false,

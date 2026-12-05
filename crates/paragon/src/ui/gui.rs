@@ -146,13 +146,6 @@ impl Plugin for GuiPlugin {
             .init_resource::<crate::ui::portrait::PortraitNames>()
             // `OnlineFeatures::Initialize` (0x0048AA40): the content manager made and its installed list filled.
             .add_systems(Startup, (spawn_nodes, crate::ui::content::start))
-            // The notices the alerts are made of, relayed where the approval's refresh took them: after the scenes' hooks.
-            .configure_sets(
-                Update,
-                crate::ui::approval::NoticesTold
-                    .in_set(crate::frame::InterfaceUpdateSet)
-                    .after(crate::ui::scenes::hooks),
-            )
             // Before every reader of the pointer: the GUI's frame and the world's (controls.rs `Pointer`).
             .add_systems(PreUpdate, release_remote_pointer)
             .add_systems(
@@ -208,7 +201,7 @@ impl Plugin for GuiPlugin {
                 Update,
                 hud_on_mode_change
                     .after(crate::conversation::dialogue::DialogueSystems)
-                    .before(crate::ui::approval::NoticesTold),
+                    .before(crate::ui::approval::refresh),
             )
             .add_systems(
                 Update,

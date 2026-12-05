@@ -339,7 +339,7 @@ fn a_load_marks_unread_only_what_the_save_names_and_tells_nothing() {
     assert_eq!(marks, [(false, true), (false, false), (false, false)]);
     assert_eq!(w.journal.codex.get_unread_codex_entry_names(), ["cod_a"]);
     assert!(w.journal.codex.updated && w.journal.codex.groups[0].updated);
-    assert!(w.journal.codex.pending.is_empty());
+    assert!(w.told::<crate::world::codex::CodexUpdate>().is_empty());
     assert!(queued(&w, CODEX_UPDATED_EVENT).is_empty());
 }
 

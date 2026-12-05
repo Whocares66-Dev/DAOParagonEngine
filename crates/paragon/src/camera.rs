@@ -204,11 +204,6 @@ fn apply_camera_shake(
     }
 }
 
-/// The shakes the world's effects applied since the last frame, taken for [`apply_camera_shake`].
-fn shakes_applied(world: &mut paragon_core::world::WorldState) -> Vec<paragon_core::game::effects::CameraShakeApplied> {
-    std::mem::take(&mut world.camera_shakes)
-}
-
 pub struct GameCameraPlugin;
 
 impl Plugin for GameCameraPlugin {
@@ -238,12 +233,7 @@ impl Plugin for GameCameraPlugin {
             // The effects' shakes are started in the mode's update (`CCObject::ApplyCameraShake` 0x00695FE0), where the
             // player's steering runs too (`GameModeExplore::Update` 0x00712F90).
             .configure_sets(Update, CameraUpdateSet.in_set(crate::frame::ModeUpdateSet))
-            .add_systems(
-                Update,
-                (crate::boundary::relay(shakes_applied), apply_camera_shake)
-                    .chain()
-                    .in_set(CameraUpdateSet),
-            )
+            .add_systems(Update, apply_camera_shake.in_set(CameraUpdateSet))
             .add_systems(
                 Update,
                 crate::movement::steer::drive_leader.in_set(crate::frame::ModeUpdateSet),
@@ -341,16 +331,13 @@ mod tests {
     use crate::vector::ToCore;
     use paragon_core::game::effects::EffectData;
 
-    /// The world and the game's camera, with the system that starts the shakes after the relay of the world's shakes.
+    /// The world and the game's camera, with the system that starts the shakes the world's effects told.
     fn app() -> App {
         let mut app = App::new();
         crate::scripting::rules::rules_into(app.world_mut(), paragon_core::world::World::default());
         app.init_resource::<GameCamera>()
             .add_message::<paragon_core::game::effects::CameraShakeApplied>()
-            .add_systems(
-                Update,
-                (crate::boundary::relay(shakes_applied), apply_camera_shake).chain(),
-            );
+            .add_systems(Update, apply_camera_shake);
         app
     }
 
@@ -365,8 +352,7 @@ mod tests {
             ..EffectData::default()
         };
         crate::scripting::rules::rules_mut(app.world_mut())
-            .camera_shakes
-            .push(paragon_core::game::effects::CameraShakeApplied { holder: 1, effect });
+            .tell(paragon_core::game::effects::CameraShakeApplied { holder: 1, effect });
     }
 
     fn shake(app: &mut App) -> Mut<'_, paragon_core::camera::CameraShake> {
@@ -448,7 +434,6 @@ mod tests {
         shake(&mut app).update(0.1);
         shake_effect(&mut app, [5.0, 6.0, 9.0, 8.0], 2.0);
         frame(&mut app);
-        assert!(crate::scripting::rules::rules(app.world()).camera_shakes.is_empty());
         let at = offset_after(&mut app, 0.0);
         assert!(close(at[0], (2.0f32 * 0.1).sin() * 0.5 * 0.9), "{at:?}");
         assert!(close(at[1], (3.0f32 * 0.1).cos() * 0.25 * 0.9), "{at:?}");

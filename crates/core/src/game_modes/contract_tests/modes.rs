@@ -352,10 +352,10 @@ fn stop_on_movie() -> SoundRequest {
 #[test]
 fn a_finished_movie_stops_the_ducking_at_each_call() {
     let mut w = world_in(GameMode::Movie);
-    w.interface.sounds.clear();
+    w.forget_told::<crate::gui::sound::SoundRequest>();
     w.finish_movie();
     w.finish_movie();
-    assert_eq!(w.interface.sounds, [stop_on_movie(), stop_on_movie()]);
+    assert_eq!(w.told::<crate::gui::sound::SoundRequest>(), [stop_on_movie(), stop_on_movie()]);
 }
 
 /// A case of a movie's finish: whether the start-up list asked for it, paused before, the requests filed after.
