@@ -122,8 +122,14 @@ impl Tree {
                 _ => None,
             },
             "Client" if rest == ["VersionString"] => Some(version_string()),
+            // `ContentManager::ContentManager` (0x004AE9B0) names its counts of dirty offers and downloads
+            // (+0x58, +0x68), both 0 as it makes them. It names no `DlcEnabled`, nor does anything else in the
+            // exe (no such string in it): `GuiExternal::GetValue` (0x0051EC60) finds nothing and answers null,
+            // which the journal's NavIco6_init (Journal.as) tests `!= false`, so it shows its fifth tab, the
+            // available content, whatever the install holds (a string "0" equals false in ActionScript and hid
+            // it, #569).
             "ContentManager" => match rest {
-                ["DlcEnabled"] | ["DirtyOfferCount"] | ["DirtyProgressCount"] => Some("0".into()),
+                ["DirtyOfferCount"] | ["DirtyProgressCount"] => Some("0".into()),
                 _ => None,
             },
             // The manager's `Scaleform` token object holds two attributes, `EnableDebugMovie` (+0x190) and `Platform` (+0x1A0,
@@ -387,6 +393,17 @@ mod tests {
         let tree = Tree::default();
         assert_eq!(tree.get("Scaleform.IsMac"), None);
         assert_eq!(tree.get("Scaleform.Platform").as_deref(), Some("PC"));
+    }
+
+    /// The content manager (`ContentManager::ContentManager` 0x004AE9B0) names no `DlcEnabled`, so `GuiExternal::GetValue`
+    /// (0x0051EC60) answers null for `ContentManager.DlcEnabled` whatever the install holds, and the journal shows its
+    /// available-content tab; the dirty counts it does name read 0 (#569).
+    #[test]
+    fn content_manager_0x004ae9b0_has_no_dlc_enabled() {
+        let tree = Tree::default();
+        assert_eq!(tree.get("ContentManager.DlcEnabled"), None);
+        assert_eq!(tree.get("ContentManager.DirtyOfferCount").as_deref(), Some("0"));
+        assert_eq!(tree.get("ContentManager.DirtyProgressCount").as_deref(), Some("0"));
     }
 
     /// `GUIBookback::SetShowBlack` (0x00716A00) sets the attribute the movie reads: `GUIBookback.ShowBlack` reads 1 after true
