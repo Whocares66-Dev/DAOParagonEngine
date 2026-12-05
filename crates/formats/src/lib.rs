@@ -19,6 +19,8 @@
 //! - [`plot`]: a plot (`.plo`): its GUID, script, stored state and flags with their journal texts and map assists.
 //! - [`conversation`]: a conversation (`.dlg`): its lines with their speakers, checks, actions, cuts and children, its
 //!   starts, its end action and its voice bank.
+//! - [`template`]: the toolset's templates (`.utc`, `.uti`, `.utp`, `.utm`, `.utt`, all GFF3): typed views of the
+//!   fields the exe reads, each none where the template lacks it, and every other field by its label.
 
 pub mod bytes;
 pub mod conversation;
@@ -29,3 +31,4 @@ pub mod gff3;
 pub mod gff4;
 pub mod plot;
 pub mod resources;
+pub mod template;
