@@ -744,4 +744,25 @@ mod tests {
         let missing = HashMap::from_iter([("root".to_owned(), Vec3::Y)]);
         assert_ne!(rest_key(&clip, &base), rest_key(&clip, &missing));
     }
+
+    /// While two figures rest alike where a clip translates them, they shall share the clip made for one exactly when their
+    /// animation scales are equal, or when the clip's file says to ignore the scale. [CollectActiveClips 0x008149D0:
+    /// 0x00814AC6; SampleVector3Track 0x00811A60: 0x00811AFE-0x00811B10]
+    #[test]
+    fn figures_share_a_clip_only_where_its_keys_are_scaled_alike() {
+        let clip = |ignore_scale: bool| Clip {
+            length: 1.0,
+            additive: false,
+            is_override: false,
+            ignore_scale,
+            channels: vec![channel("pelvis", "translation", false)],
+        };
+        let rest = HashMap::from_iter([("pelvis".to_owned(), Vec3::Y)]);
+        let (small, large) = (Vec3::splat(0.9), Vec3::new(1.1, 1.1, 1.0));
+        let scaled = clip(false);
+        assert_eq!(fit_key(&scaled, &rest, small), fit_key(&scaled, &rest, small));
+        assert_ne!(fit_key(&scaled, &rest, small), fit_key(&scaled, &rest, large));
+        let ignoring = clip(true);
+        assert_eq!(fit_key(&ignoring, &rest, small), fit_key(&ignoring, &rest, large));
+    }
 }

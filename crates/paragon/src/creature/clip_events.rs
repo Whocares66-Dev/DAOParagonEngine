@@ -426,6 +426,59 @@ mod tests {
         app.world_mut().run_schedule(crate::scripting::world_pass::ClientPass);
     }
 
+    /// Fixture: a mark's time in its clip, crossed in the second of the 0.1 s steps (the first step is Bevy's first, of no
+    /// time).
+    const MARK_AT: f64 = 0.15;
+
+    /// While a clip plays through Bevy's player at the weight the body gives an entry of no weight, a mark its playhead
+    /// crosses shall raise nothing; at the least weight a tween holds it shall be raised.
+    /// [`ModelAnimationTree::Entry::FireEvents` 0x00811D10 hands `SweepEvents` 0x00815990 `tween.currentWeight > 0.0f`]
+    #[test]
+    fn a_clip_of_no_weight_raises_no_mark_through_bevys_player_and_one_of_a_trace_does() {
+        use bevy::animation::AnimationPlugin;
+        use bevy::time::TimeUpdateStrategy;
+        use paragon_core::animation::clip_end::BLEND_START_WEIGHT;
+        use paragon_core::animation::clip_set::normal_weight;
+        #[derive(Resource, Default)]
+        struct Heard(Vec<Entity>);
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), AnimationPlugin))
+            .insert_resource(TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(100)))
+            .add_message::<ClipEventCrossed>()
+            .init_resource::<Heard>()
+            .add_systems(
+                Last,
+                |mut crossed: MessageReader<ClipEventCrossed>, mut heard: ResMut<Heard>| {
+                    heard.0.extend(crossed.read().map(|m| m.entity));
+                },
+            );
+        let mut clip = AnimationClip::default();
+        let mark = daolib_sys::ClipEvent {
+            time: MARK_AT,
+            id: SHOW_NODE,
+            target: 0,
+            text: "hood".into(),
+        };
+        add_events("clip", &[mark], &mut clip);
+        clip.set_duration(1.0);
+        let clip = app.world_mut().resource_mut::<Assets<AnimationClip>>().add(clip);
+        let (graph, node) = AnimationGraph::from_clip(clip);
+        let graph = app.world_mut().resource_mut::<Assets<AnimationGraph>>().add(graph);
+        let mut playing = |weight: f32| {
+            let mut player = AnimationPlayer::default();
+            player.play(node).repeat().set_weight(weight);
+            app.world_mut().spawn((player, AnimationGraphHandle(graph.clone()))).id()
+        };
+        let silent = playing(normal_weight(0.0));
+        let trace = playing(normal_weight(BLEND_START_WEIGHT));
+        for _ in 0..5 {
+            app.update();
+        }
+        let heard = &app.world().resource::<Heard>().0;
+        assert!(!heard.contains(&silent), "an entry of no weight raised its mark");
+        assert!(heard.contains(&trace), "an entry of a trace of weight did not raise its mark");
+    }
+
     /// A node an event hides is not drawn until another event shows it (0x006A05C0); a name the model lacks does nothing.
     #[test]
     fn an_event_hides_a_named_node_and_another_shows_it() {

@@ -1560,4 +1560,89 @@ mod tests {
         assert!(player.is_playing_animation(other));
         assert_eq!(world.get_mut::<ClipSet>(creature).unwrap().take_released(), [node]);
     }
+
+    /// Fixture: the frame's step, and the length of a one-shot that ends a few steps in.
+    const STEP: Duration = Duration::from_millis(100);
+    const ONE_SHOT_LENGTH: f32 = 0.25;
+
+    /// The frames at which a one-shot's end was seen: Bevy's player finished it, the world held its Done after the frame's
+    /// animation, and the world's pass (in `Update`) first heard it.
+    #[derive(Resource, Default)]
+    struct DoneFrames {
+        now: u32,
+        ended: Option<u32>,
+        applied: Option<u32>,
+        heard: Option<u32>,
+    }
+
+    /// While the world's pass runs in `Update` and the clips in `PostUpdate`, a one-shot's Done shall be applied to the world
+    /// in the `PostUpdate` of the frame after the one in which Bevy's player finished its clip (the set reads `is_finished`
+    /// before the players advance), and the world's pass shall first hear it in the frame after that. Today's route, pinned
+    /// for the decision on Done's: core's `clip_end` has the exe raise Done with the clip's marks (#532), a frame earlier.
+    #[test]
+    fn a_one_shots_done_reaches_the_world_after_the_next_frames_world_pass() {
+        use crate::scripting::ScriptWorld;
+        use bevy::animation::AnimationPlugin;
+        use bevy::time::TimeUpdateStrategy;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), AnimationPlugin, ClipSetPlugin))
+            .insert_resource(TimeUpdateStrategy::ManualDuration(STEP))
+            .init_resource::<DoneFrames>();
+        // A creature whose deactivation waits on its clip's end (`OnAnimEventAnimationDone` 0x00696C50 carries it out).
+        let mut script = ScriptWorld::default();
+        let module = script.0.module();
+        let object = script.0.add(
+            paragon_core::world::state::object::ObjectType::Creature,
+            "c",
+            "c",
+            module,
+            paragon_core::math::Vec3::ZERO,
+        );
+        script.0.get_mut(object).unwrap().deactivating = true;
+        app.insert_resource(script);
+        let mut clip = AnimationClip::default();
+        clip.set_duration(ONE_SHOT_LENGTH);
+        let clip = app.world_mut().resource_mut::<Assets<AnimationClip>>().add(clip);
+        let (graph, node) = AnimationGraph::from_clip(clip);
+        let graph = app.world_mut().resource_mut::<Assets<AnimationGraph>>().add(graph);
+        let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
+        set.play(&mut player, ROW_A, node, Duration::ZERO);
+        let creature = app
+            .world_mut()
+            .spawn((
+                set,
+                player,
+                AnimationGraphHandle(graph),
+                crate::scripting::ScriptObject(object),
+            ))
+            .id();
+        let done = move |world: &ScriptWorld| world.0.get(object).is_some_and(|o| !o.deactivating);
+        app.add_systems(First, |mut frames: ResMut<DoneFrames>| frames.now += 1)
+            .add_systems(Update, move |world: Res<ScriptWorld>, mut frames: ResMut<DoneFrames>| {
+                if frames.heard.is_none() && done(&world) {
+                    frames.heard = Some(frames.now);
+                }
+            })
+            .add_systems(
+                Last,
+                move |world: Res<ScriptWorld>, players: Query<&AnimationPlayer>, mut frames: ResMut<DoneFrames>| {
+                    let finished = players
+                        .get(creature)
+                        .is_ok_and(|p| p.animation(node).is_some_and(|a| a.is_finished()));
+                    if frames.ended.is_none() && finished {
+                        frames.ended = Some(frames.now);
+                    }
+                    if frames.applied.is_none() && done(&world) {
+                        frames.applied = Some(frames.now);
+                    }
+                },
+            );
+        for _ in 0..8 {
+            app.update();
+        }
+        let frames = app.world().resource::<DoneFrames>();
+        let ended = frames.ended.expect("the one-shot ended");
+        assert_eq!(frames.applied, Some(ended + 1), "applied in the next frame's animation");
+        assert_eq!(frames.heard, Some(ended + 2), "heard by the world's pass a frame after that");
+    }
 }
