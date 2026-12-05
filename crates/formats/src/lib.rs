@@ -7,5 +7,9 @@
 //! is named by its path, and nothing is re-exported here.
 //!
 //! - [`bytes`]: little-endian reads over a byte slice, each bounds-checked, with the error every reader returns.
+//! - [`erf`]: the resource archive (`.erf`, and `.rim`, the same file): its header, its directory, an entry's bytes.
+//! - [`resources`]: which copy of a resource the game takes: the resource manager's sources, their order and its walk.
 
 pub mod bytes;
+pub mod erf;
+pub mod resources;
