@@ -1130,11 +1130,14 @@ fn interaction_count(s: &Stage, c: u32) -> Option<i32> {
 }
 
 /// When a deathblow by a combat humanoid starts, the owner's step shall immediately give the target the attacker's
-/// death effect, turn the attacker to it and play the cast once at the commands' blend. [Commands::DeathblowStart
-/// 0x00745E10 (the effect 0x00746234, the cast's sub-action 0x00746401)]
+/// death effect and play the cast once at the commands' blend, and shall not itself put the attacker facing its victim:
+/// the turn is the cast's placement's, carried out by the clip's root motion. [Commands::DeathblowStart 0x00745E10 (the
+/// effect 0x00746234, the cast's sub-action 0x00746401; no orientation is written); ComputeClipPlacement 0x007A5A30]
 #[test]
 fn a_deathblow_kills_its_target_and_plays_the_cast_in_the_step_that_starts_it() {
     let (mut s, a, t) = blow_stage(true);
+    // The attacker stands side on to its victim, which is along +x.
+    s.bodies.get_mut(&a).unwrap().controller.orientation = Vec3::Y;
     deathblow(&mut s, a, t);
     s.frame(FRAME_MS);
     assert_eq!(s.current(a), DEATHBLOW);
@@ -1142,10 +1145,7 @@ fn a_deathblow_kills_its_target_and_plays_the_cast_in_the_step_that_starts_it() 
     let body = &s.bodies[&a];
     assert_eq!(body.played, [(DEATHBLOW_DEFAULT_CAST, Blend::DEFAULT, false)]);
     let facing = body.controller.orientation;
-    assert!(
-        facing.x > 0.99 && facing.y.abs() < 1e-3,
-        "turned to the victim: {facing:?}"
-    );
+    assert!(facing.x < 0.99, "not put facing the victim by the start: {facing:?}");
 }
 
 /// When a deathblow's cast plays, the deathblow shall last the cast row's AnimationStepLength, within two steps after

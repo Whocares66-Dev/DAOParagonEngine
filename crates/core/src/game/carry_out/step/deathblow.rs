@@ -12,10 +12,14 @@
 //!    the pair is bound;
 //! 3. a start that added no cast (no humanoid, a refused weapon, a row with no cast animation) leaves a command with
 //!    nothing to do, which ends with success at the attacker's next step;
-//! 4. else the attacker turns to its victim, the body makes the cast's clips ready, and the cast's play is put on the
-//!    command's list ([`PlayingAnimation::added_by_start`], byte 0, so a soft clear ends the blow), which the runner
-//!    runs in the same step (`super::play_animation`): placed against the victim, its movement controller out of the
-//!    others' way until the clip's time is out;
+//! 4. else the body makes the cast's clips ready, and the cast's play is put on the command's list
+//!    ([`PlayingAnimation::added_by_start`], byte 0, so a soft clear ends the blow), which the runner runs in the same
+//!    step (`super::play_animation`): placed against the victim, its movement controller out of the others' way until
+//!    the clip's time is out. The start turns nothing itself (0x00745E10 writes no orientation): the attacker comes to
+//!    face its victim by the cast's placement (`ComputeClipPlacement` 0x007A5A30 gives the yaw toward the victim, or the
+//!    table row's), which the clip's root motion carries out over the placement's share of the clip
+//!    (`ApplyAnimationPlacement` 0x007A3370, `RootMotion::Update` 0x00A65ED0), and only for a clip with a gob track or
+//!    a root motion made to run without one (`RootMotion::Start` 0x00A65BD0, the test at 0x00A65ED0's head);
 //! 5. the attacker takes hold of the time scale and, with a placement, of the camera's follow ([`World::deathblow_begun`]).
 //!
 //! Stands for `Commands::DeathblowStart` (0x00745E10) as the command's start handler, which reads the attacker's body
@@ -34,7 +38,6 @@ use crate::game::combat::deathblow::DeathblowStarted;
 use crate::game::commands::CommandData;
 use crate::game::commands::START_REFUSED_END;
 use crate::game::commands::animation::PlayingAnimation;
-use crate::math::Vec3;
 use crate::scripting::value::OBJECT_INVALID;
 
 /// The piercing type a bare model's main hand is taken to have: a blade's (table 102's PiercingType 1), with the style
@@ -109,9 +112,6 @@ pub(super) fn begin_deathblow<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn Command
         cx.game.world.complete(attacker, START_REFUSED_END);
         return;
     }
-    if let Some(victim) = choice.victim {
-        face(cx, host, victim);
-    }
     host.fetch_clips(cast);
     // `AddPlayAnimationSubAction(cast, 0, 0, 1, -1, placement)` at 0x007463EF: the play at the list's back with byte 0
     // (`AddSubAction(0x25, .., 0, 0, 0)` at 0x007A5FC0), which the runner runs in this step.
@@ -130,12 +130,3 @@ fn stop_dead<N>(host: &mut dyn CommandHost<N>) {
     host.parts().1.drop_walk();
 }
 
-/// The attacker turned to its victim where it stands, before its cast plays.
-fn face<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, victim: u32) {
-    let Some(to) = cx.game.world.get(victim).map(|o| o.position) else {
-        return;
-    };
-    let from = host.here();
-    let toward = Vec3::new(to.x - from.x, to.y - from.y, 0.0);
-    host.parts().1.orientation = Vec3::from_angle(toward.to_angle());
-}
