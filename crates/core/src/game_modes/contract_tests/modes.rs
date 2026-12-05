@@ -309,8 +309,8 @@ fn a_scenes_enter_lets_the_partys_area_slots_go() {
         Slots { case: "explore", start: Combat, entered: |w| enter(w, Explore), released: false },
         Slots { case: "a cut", start: Explore, entered: |w| enter(w, Cutscene), released: true },
         Slots { case: "a conversation", start: Explore, entered: |w| enter(w, Dialog), released: true },
-        Slots { case: "explore after a cut", start: Cutscene, entered: |w| { assert!(w.mark_cutscene_finished()); w.update_game_mode(&mut NoHost) }, released: false },
-        Slots { case: "a cut following a cut", start: Cutscene, entered: |w| { w.load_cutscene("second".into(), Vec::new()); assert!(w.mark_cutscene_finished()); w.update_game_mode(&mut NoHost) }, released: true },
+        Slots { case: "explore after a cut", start: Cutscene, entered: |w| { assert!(w.mark_cutscene_finished()); w.update_game_mode(&mut NoHost); }, released: false },
+        Slots { case: "a cut following a cut", start: Cutscene, entered: |w| { w.load_cutscene("second".into(), Vec::new()); assert!(w.mark_cutscene_finished()); w.update_game_mode(&mut NoHost); }, released: true },
     ];
     for Slots {
         case,

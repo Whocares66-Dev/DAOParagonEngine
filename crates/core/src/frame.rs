@@ -275,6 +275,8 @@ pub struct FrameRun {
     pass: Option<Pass>,
     /// Whether the objects' update ran: World_Update did not return at its head (0x0064B027).
     updated: bool,
+    /// The switch the frame's head made, if any ([`World::update_game_mode`]).
+    switched: Option<crate::game_modes::game_mode_controller::Switch>,
 }
 
 impl FrameRun {
@@ -288,7 +290,7 @@ impl FrameRun {
         seconds: f32,
     ) -> Self {
         world.advance_clock(elapsed);
-        world.update_game_mode(modes);
+        let switched = world.update_game_mode(modes);
         let mode = world.game_mode_controller.mode();
         Self {
             at: 0,
@@ -296,7 +298,14 @@ impl FrameRun {
             seconds,
             pass: None,
             updated: false,
+            switched,
         }
+    }
+
+    /// The switch the frame's head made (`SwitchMode` at 0x00641F9A), none where the current mode took no request: what the
+    /// host publishes at [`HostPart::Switched`].
+    pub fn switched(&self) -> Option<crate::game_modes::game_mode_controller::Switch> {
+        self.switched
     }
 
     /// Core's steps over the game, in [`FRAME`]'s order, up to the next part only the host runs, which it answers; none

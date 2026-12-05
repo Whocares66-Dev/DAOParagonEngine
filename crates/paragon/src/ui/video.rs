@@ -61,7 +61,7 @@ impl Plugin for VideoPlugin {
                 Update,
                 (take, play, present).chain().in_set(crate::frame::ModeUpdateSet),
             )
-            .add_systems(Update, end_first_run);
+            .add_systems(OnEnter(crate::modes::Mode(GameMode::Pregame)), end_first_run);
     }
 }
 
@@ -360,14 +360,9 @@ fn keys(mut keys: MessageReader<crate::input::KeyMessage>, mut movies: ResMut<Mo
 }
 
 /// `GameModePregame::Enter` (0x0064CB50, at 0x0064CCE2): a FirstRun still set is cleared and the options saved (Paragon's own file:
-/// `ui::options::commit`), so the next run's movies can be skipped.
-fn end_first_run(world: Res<ScriptWorld>, mut movies: ResMut<Movies>, mut mode: Local<Option<GameMode>>) {
-    let now = world.0.game_mode_controller.mode();
-    let entered = now == GameMode::Pregame && *mode != Some(now);
-    *mode = Some(now);
-    if !entered {
-        return;
-    }
+/// `ui::options::commit`), so the next run's movies can be skipped. Run at the start menu's enter (`OnEnter`, the switch's
+/// own point: crate::modes).
+fn end_first_run(mut movies: ResMut<Movies>) {
     let mut options = crate::ui::options::load();
     if options.end_first_run() {
         crate::ui::options::commit(&mut options);

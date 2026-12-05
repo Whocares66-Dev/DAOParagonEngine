@@ -15,6 +15,7 @@ mod creature;
 mod frame;
 mod input;
 mod log_json;
+mod modes;
 mod movement;
 mod render;
 mod save;
@@ -141,12 +142,20 @@ fn stage_marks(app: &mut App) {
 
 /// PARAGON_LOAD's load, or a new game's module load, taken by the controller before the area is built (`GameModeController::Update` 0x00641F90, the
 /// switch at its head), so the area is built in the loading mode with the from-a-save mark set, as a load from the game's
-/// own screens builds it. With no load asked for, nothing waits and nothing changes.
-fn take_the_load(mut world: ResMut<scripting::ScriptWorld>) {
-    if world.0.game_mode_controller.has_loading_request() {
-        world
+/// own screens builds it. With no load asked for, nothing waits and nothing changes. The switch is published as the frame's
+/// head publishes its own ([`modes::publish_switch`]).
+fn take_the_load(world: &mut World) {
+    let switch = {
+        let mut script = world.resource_mut::<scripting::ScriptWorld>();
+        if !script.0.game_mode_controller.has_loading_request() {
+            return;
+        }
+        script
             .0
-            .update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
+            .update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost)
+    };
+    if let Some(switch) = switch {
+        modes::publish_switch(world, switch);
     }
 }
 
@@ -480,6 +489,8 @@ fn main() -> AppExit {
     .insert_resource(ClearColor(Color::srgb(0.35, 0.45, 0.6)))
     .insert_resource(world::level::AreaToShow(area))
     .insert_resource(scripting::ScriptWorld(script_world))
+    // The game mode's state, in the mode the script world starts in.
+    .add_plugins(modes::ModesPlugin)
     .insert_resource(talks)
     .insert_resource({
         let _phase = daolib_sys::profile::phase("Voices::from_env");

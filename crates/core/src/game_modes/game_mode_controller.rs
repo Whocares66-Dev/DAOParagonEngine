@@ -52,6 +52,14 @@ impl FrameHost for NoHost {}
 
 pub const GAMEMODE_CHANGE: i32 = 60;
 
+/// A switch the controller's update made (`SwitchMode` 0x00641D30): the mode entered and the mode left, the two ints event
+/// 60 gives the module (0x00641F72). A forced request for the current mode is a switch from it to itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Switch {
+    pub entered: GameMode,
+    pub left: GameMode,
+}
+
 /// What the second take of a switch gave (`TakeRequest` 0x00640C60 called again at 0x00641DE9).
 enum SecondTake {
     /// A request from the stack that replaces the first, its data accepted: its mode.
@@ -467,10 +475,13 @@ impl World {
     /// 0x00641D30 at 0x00641F9A, before the world's gate is asked), `host` holding the modes' parts the leave and the
     /// enter call on: where the current mode gives way to a request (no mode, a base mode, a finished mode, or an
     /// interruptible one with the queue not empty: the three slot calls at the take's loop head), the take
-    /// (`TakeRequest` 0x00640C60) is made and what it yields entered. It is the one place a mode changes.
-    pub fn update_game_mode(&mut self, host: &mut dyn FrameHost) {
+    /// (`TakeRequest` 0x00640C60) is made and what it yields entered. It is the one place a mode changes. Answers the switch
+    /// made, if any: a forced re-entry of the current mode is one, which comparing the mode before and after would miss.
+    pub fn update_game_mode(&mut self, host: &mut dyn FrameHost) -> Option<Switch> {
         if self.takes_request_now() {
-            self.take_and_switch(host);
+            self.take_and_switch(host)
+        } else {
+            None
         }
     }
 
@@ -489,33 +500,32 @@ impl World {
     ///
     /// The gate is asked again before the base request: where only the queue opened it (an interruptible mode, not
     /// finished) a take whose requests were all dropped ends with nothing taken (0x00640CC1 to 0x00640D86, false at
-    /// 0x00640E2B) and the base request waits.
-    fn take_and_switch(&mut self, host: &mut dyn FrameHost) {
+    /// 0x00640E2B) and the base request waits. Answers the switch made, if any.
+    fn take_and_switch(&mut self, host: &mut dyn FrameHost) -> Option<Switch> {
         loop {
             let Some(request) = self.game_mode_controller.requests.pop_front() else {
                 if !self.base_request_open() {
-                    return;
+                    return None;
                 }
                 let base = self.game_mode_controller.base_mode;
                 // A forced request for the current mode is taken all the same (0x00640D3E); an unforced one is dropped
                 // (0x00640D45). The request keeps its mode; its force word is zeroed by the switch (0x00641EB7).
                 let taken = base != self.game_mode_controller.current || self.game_mode_controller.base_force;
                 if taken {
-                    self.switch_taken(base, true, host, true);
+                    return self.switch_taken(base, true, host, true);
                 }
-                return;
+                return None;
             };
             if !request.force && request.mode == self.game_mode_controller.current {
                 continue;
             }
             if request.mode.takes_request_data() && request.data.is_none() {
-                return;
+                return None;
             }
             if !self.accept_data(request.data, host) {
                 continue;
             }
-            self.switch_taken(request.mode, request.force, host, false);
-            return;
+            return self.switch_taken(request.mode, request.force, host, false);
         }
     }
 
@@ -598,10 +608,12 @@ impl World {
     ///    yet read with it;
     /// 5. the interface told (`OnGameModeChanged` 0x0060BC60 at 0x00641ED4);
     /// 6. the module's script run at once with event 60 (`AIMaster::DeliverNow` 0x0064AD80 at 0x00641F72).
-    fn switch_taken(&mut self, mode: GameMode, force: bool, host: &mut dyn FrameHost, from_base: bool) {
+    ///
+    /// Answers the switch made (none for an unforced request for the current mode).
+    fn switch_taken(&mut self, mode: GameMode, force: bool, host: &mut dyn FrameHost, from_base: bool) -> Option<Switch> {
         let old = self.game_mode_controller.current;
         if old == mode && !force {
-            return;
+            return None;
         }
         self.game_mode_controller.previous = old;
         self.leave_game_mode(old, host);
@@ -644,8 +656,12 @@ impl World {
             self.cutscenes_asked.clear();
         }
         self.interface.on_game_mode_changed(mode);
+        let switch = Switch {
+            entered: mode,
+            left: old,
+        };
         if self.module == OBJECT_INVALID {
-            return;
+            return Some(switch);
         }
         let mut event = EventData::new(GAMEMODE_CHANGE);
         event.target = self.module;
@@ -654,6 +670,7 @@ impl World {
         event.data.set_ints(vec![mode as i32, old as i32]);
         let module = self.module;
         self.deliver_now(module, event, None); // AIMaster::DeliverNow, CALL at 0x00641F72
+        Some(switch)
     }
 }
 

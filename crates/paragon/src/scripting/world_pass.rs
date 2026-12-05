@@ -3,7 +3,8 @@
 //! [`paragon_core::frame::FRAME`]) and runs each part only the app can run ([`paragon_core::frame::HostPart`]) as a
 //! schedule of its own, holding nothing of the game between: core's steps run over the game the app lends each
 //! [`paragon_core::frame::FrameRun::next`]. The host's parts, in the frame's order:
-//! - [`FrameSwitched`], what the switch's Leave and Enter asked of the bodies: the party after a conversation
+//! - the switch the head made published as the game mode's state (crate::modes), its hooks run; then [`FrameSwitched`],
+//!   what the switch's Leave and Enter asked of the bodies: the party after a conversation
 //!   (movement/follow.rs), the dialogue's entry acts, a release's clip;
 //! - [`ClientPass`], the client pass's walk of the shown objects: the clip events' hand-out, the gate, the walk, the root
 //!   motion, the tilt, the look-at, the fades and the blocked tick;
@@ -308,6 +309,9 @@ pub(crate) fn world_frame(world: &mut World, head: &mut SystemState<Head>, core:
             .next(&mut run);
         core.apply(world);
         let Some(part) = part else { break };
+        if let (HostPart::Switched, Some(switch)) = (&part, run.switched()) {
+            crate::modes::publish_switch(world, switch);
+        }
         host_part(world, part);
     }
     let c = core.get_mut(world).expect("the world pass's resources");
