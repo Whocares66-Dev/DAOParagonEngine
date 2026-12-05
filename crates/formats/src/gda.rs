@@ -179,10 +179,12 @@ impl Table {
                 at: file.data_offset(),
                 what: "a table with no top struct",
             })?;
+            // The rows' template is the row list field's declared element type in the top struct's template, which a
+            // table of no rows (its list's offset null) declares as well as one with rows.
             let row_template = root
-                .list(ROW_LIST)
-                .filter(|list| list.element_flags() & gff4::STRUCT != 0 && list.element_kind() != gff4::GENERIC)
-                .map(|list| usize::from(list.element_kind()));
+                .field(ROW_LIST)
+                .filter(|f| f.is_list() && f.is_struct() && f.kind != gff4::GENERIC)
+                .map(|f| usize::from(f.kind));
             (
                 file.data_offset(),
                 file.type_version() == TYPED,

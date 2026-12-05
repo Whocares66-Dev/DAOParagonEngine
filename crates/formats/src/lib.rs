@@ -27,8 +27,6 @@
 //! - [`tlk`]: a talk table (`.tlk`): its slots and the exe's hashed search for a string id.
 //! - [`talk_tables`]: the game's list of talk tables: a name's tables loaded, the gender's reorder, an id's text.
 
-
-
 pub mod bytes;
 pub mod conversation;
 pub mod erf;
@@ -38,11 +36,9 @@ pub mod gda;
 pub mod gff3;
 pub mod gff4;
 
-
 pub mod m2da;
 pub mod plot;
 pub mod resources;
-
 
 pub mod talk_tables;
 pub mod template;
