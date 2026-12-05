@@ -445,6 +445,24 @@ pub(crate) fn stop(world: &mut World, holder: u32, id: i32) {
     stop_picture(world, holder, id);
 }
 
+/// [`stop`] for the effect the holder lists at `at` under `id` ([`super::manager::place_of`]): the removal of one
+/// listed effect stops that effect's visual (`RemoveVisualEffect` 0x007A0150 is given the effect and clears its own
+/// handle, +0x74, at 0x007A017E), never the visual of another copy listed under the same id. An effect whose visual
+/// is not made has nothing stopped (0x007A0162).
+pub(super) fn stop_listed(world: &mut World, holder: u32, id: i32, at: usize) {
+    let Some(place) = super::manager::place_of(world, holder, id, at) else {
+        return;
+    };
+    let Some(e) = world.get_mut(holder).map(|o| &mut o.effects.list[place]) else {
+        return;
+    };
+    if !e.visual.is_made() {
+        return;
+    }
+    e.visual = Visual::None;
+    stop_picture(world, holder, id);
+}
+
 /// Tells the host to stop the picture of a holder's effect: at once where the holder's immediate byte (+5) is set, as
 /// it is while a holder is emptied or suspended and while an item's visual effects are taken off it. For [`stop`],
 /// and for an effect the list has dropped with its visual still made.

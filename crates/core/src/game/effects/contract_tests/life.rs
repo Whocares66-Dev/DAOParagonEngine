@@ -1908,6 +1908,85 @@ fn a_removal_by_id_ends_the_valid_effect_of_that_id() {
     }
 }
 
+/// When a rule removes an effect by its id and the holder lists copies of it, the effects manager shall immediately
+/// end each copy the filter passes on its own and stop that copy's visual, leaving a copy of duration type 4, 5 or 6
+/// valid with its visual beside an ended one. [`SEffectsHolder::RemoveEffectById` 0x007A1740 through
+/// `RemoveMatchingEffects` 0x007A0C90; `ForEachMatchingEffect` 0x0079F5D0 walks the list's pointers; `EndEffect`
+/// 0x007A0A90 and `RemoveVisualEffect` 0x007A0150 are given the effect itself, 0x007A017E clearing its own handle]
+#[test]
+fn a_removal_by_id_ends_each_copy_of_the_id_on_its_own() {
+    const ID: i32 = 1;
+    const T: i32 = DURATION_TEMPORARY;
+    const E: i32 = DURATION_EQUIPPED;
+    struct Case {
+        case: &'static str,
+        durations: &'static [i32],
+        /// Each copy after, in list order: (valid, its visual made).
+        after: &'static [(bool, bool)],
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 3] = [
+        Case { case: "an equipped copy listed first: the timed one after it ends", durations: &[E, T], after: &[(true, true), (false, false)] },
+        Case { case: "an equipped copy listed last: the timed one before it ends", durations: &[T, E], after: &[(false, false), (true, true)] },
+        Case { case: "two timed copies: both end", durations: &[T, T], after: &[(false, false), (false, false)] },
+    ];
+    for Case { case, durations, after } in cases {
+        let (mut w, c) = holder("");
+        let copies: Vec<EffectData> = durations
+            .iter()
+            .map(|&duration_type| EffectData {
+                visual: crate::game::effects::Visual::Made,
+                ..fx(ID, TYPE_VISUAL_EFFECT, duration_type)
+            })
+            .collect();
+        w.get_mut(c).unwrap().effects = copies.into();
+        rule(&mut w, None, |f| {
+            crate::game::effects::life::remove_effect_by_id(&mut f.game, c, ID)
+        });
+        let got: Vec<(bool, bool)> = w
+            .get(c)
+            .unwrap()
+            .effects
+            .with_invalid()
+            .iter()
+            .map(|e| (!e.invalid, e.visual.is_made()))
+            .collect();
+        assert_eq!(got, after, "{case}");
+    }
+}
+
+/// When a holder's walk removes its effects and keeps them listed, the effects manager shall immediately stop the
+/// visual of each copy of an id, both copies staying listed and valid. [`ForEachMatchingEffect` 0x0079F5D0 walks the
+/// list's pointers, each once; `RemoveEffectKeep` 0x007A0C50; `RemoveVisualEffect` 0x007A0150]
+#[test]
+fn a_kept_removal_stops_the_visual_of_each_copy() {
+    const ID: i32 = 1;
+    let (mut w, c) = holder("");
+    let copy = EffectData {
+        visual: crate::game::effects::Visual::Made,
+        ..fx(ID, TYPE_VISUAL_EFFECT, DURATION_TEMPORARY)
+    };
+    w.get_mut(c).unwrap().effects = vec![copy.clone(), copy].into();
+    rule(&mut w, None, |f| {
+        crate::game::effects::manager::for_each_matching_effect(
+            &mut f.game,
+            c,
+            &EffectFilter::default(),
+            Callback::RemoveKeep,
+            Notify::Told,
+        )
+    });
+    let got: Vec<(bool, bool)> = w
+        .get(c)
+        .unwrap()
+        .effects
+        .with_invalid()
+        .iter()
+        .map(|e| (!e.invalid, e.visual.is_made()))
+        .collect();
+    assert_eq!(got, [(true, false), (true, false)]);
+}
+
 /// The filter of a row, built when the row runs.
 type Filter = fn() -> EffectFilter<'static>;
 

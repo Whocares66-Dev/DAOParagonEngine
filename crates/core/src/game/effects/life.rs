@@ -435,24 +435,43 @@ pub(crate) fn remove_matching_effects(
     super::manager::for_each_matching_effect(game, holder, &filter, Callback::End, Notify::Told);
 }
 
-/// Ends the holder's valid effect of an id: step 3 of the module's head (`EffectsManager::EndEffect` 0x007A0A90).
-/// The effect is invalid from before its removal runs, so its REMOVE_EFFECT script and every query see it so. The
-/// answer says whether the caller's walk takes it off the list now ([`Walked::Drop`]: only on a holder whose
-/// immediate byte is set, 0x007A0AC1) or leaves it for the holder's next update.
+/// Ends the holder's first valid effect of an id ([`end_listed_effect`] on it), for a caller that names the effect by
+/// its id alone.
+pub(super) fn end_effect(game: &mut Game<'_>, holder: u32, id: i32, notify: Notify) -> Walked {
+    let Some(at) = game
+        .world
+        .get(holder)
+        .and_then(|o| o.effects.list.iter().position(|e| e.id == id && !e.invalid))
+    else {
+        return Walked::Keep;
+    };
+    end_listed_effect(game, holder, id, at, notify)
+}
+
+/// Ends the effect the holder lists at `at` under `id`, if it is still valid: step 3 of the module's head
+/// (`EffectsManager::EndEffect` 0x007A0A90, which is given the effect itself, so a walk ends the copy it reached and
+/// never another listed under the same id: a copy keeps its id). The effect is invalid from before its removal runs,
+/// so its REMOVE_EFFECT script and every query see it so. The answer says whether the caller's walk takes it off the
+/// list now ([`Walked::Drop`]: only on a holder whose immediate byte is set, 0x007A0AC1) or leaves it for the
+/// holder's next update.
 ///
 /// Not ported: the undo (a removal answering other than 1 puts the invalid mark back, 0x007A0AD8); every removal
 /// the exe installs, and the scripted path, answers 1.
-pub(super) fn end_effect(game: &mut Game<'_>, holder: u32, id: i32, notify: Notify) -> Walked {
+pub(super) fn end_listed_effect(game: &mut Game<'_>, holder: u32, id: i32, at: usize, notify: Notify) -> Walked {
     if game.world.effect_events.removing.contains(&(holder, id)) {
         return Walked::Keep;
     }
-    let Some(o) = game.world.get_mut(holder) else {
+    let Some(at) = place_of(game.world, holder, id, at) else {
         return Walked::Keep;
     };
-    let Some(at) = o.effects.list.iter().position(|e| e.id == id && !e.invalid) else {
+    let Some(e) = game.world.get_mut(holder).map(|o| &mut o.effects.list[at]) else {
         return Walked::Keep;
     };
-    o.effects.list[at].invalid = true;
+    // Nothing is done to an effect already invalid (0x007A0A9E).
+    if e.invalid {
+        return Walked::Keep;
+    }
+    e.invalid = true;
     remove(game, holder, id, at, notify);
     crate::game::creature_update::mark_effects_dirty(game.world, holder); // the holder's slot 0x34, 0x007A0ABE
     if game.world.effect_events.keeping.contains(&holder) {
@@ -492,12 +511,12 @@ fn remove_engine_type(
         EngineType::Nothing | EngineType::CameraShake => {}
         // `RemoveVisualEffect` 0x007A0150, for a paralysis through `RemoveParalyze` 0x007A05F0.
         EngineType::Marker | EngineType::Visual | EngineType::Paralysis => {
-            visuals::stop(game.world, holder, id);
+            visuals::stop_listed(game.world, holder, id, at);
         }
         // `RemoveAreaOfEffect` 0x007A0520: the visual stopped, the object the apply made asked to end, and the
         // effect's link to it cleared (0x007A0588).
         EngineType::AreaOfEffect => {
-            visuals::stop(game.world, holder, id);
+            visuals::stop_listed(game.world, holder, id, at);
             let mut unlinked = e.clone();
             crate::game::combat::aoe::remove_area_of_effect(game.world, &mut unlinked);
             if let Some(listed) = listed_mut(game.world, holder, id, at) {
@@ -506,7 +525,7 @@ fn remove_engine_type(
         }
         // `RemoveDeathEffectHandler` 0x007A1410: the script told, then the holder's innate visuals shown again.
         EngineType::Death => {
-            raise_remove_effect(game, holder, e, notify);
+            raise_remove_effect(game, holder, e, at, notify);
             super::death::restart_innate_visuals(game, holder, notify);
         }
         EngineType::Total => totals::recompute(game.world, holder, e, Change::Removed),
@@ -519,7 +538,7 @@ fn remove_engine_type(
 /// simulated death's holder revived unless a death or another simulated death still holds it down (the holder's
 /// slot 0x7C, 0x007A09B0); an upkeep effect's cost taken out of the holder's total.
 fn remove_scripted_type(game: &mut Game<'_>, holder: u32, id: i32, at: usize, mut e: EffectData, notify: Notify) {
-    raise_remove_effect(game, holder, &e, notify);
+    raise_remove_effect(game, holder, &e, at, notify);
     sync_pair::release(game.world, game.tables, holder, &mut e);
     if let Some(listed) = listed_mut(game.world, holder, id, at) {
         listed.engine.set_flags(e.engine.flags().to_vec());
@@ -532,10 +551,10 @@ fn remove_scripted_type(game: &mut Game<'_>, holder: u32, id: i32, at: usize, mu
     }
 }
 
-/// Tells the holder's script of an effect being removed, then stops the effect's visual
+/// Tells the holder's script of the effect `e`, listed at `at`, being removed, then stops that effect's visual
 /// (`EffectsManager::RaiseRemoveEffect` 0x007A0840: EVENT_TYPE_REMOVE_EFFECT unless the holder's notify byte is
 /// off, 0x007A0874, then `RemoveVisualEffect` at 0x007A08C0 either way).
-pub(super) fn raise_remove_effect(game: &mut Game<'_>, holder: u32, e: &EffectData, notify: Notify) {
+pub(super) fn raise_remove_effect(game: &mut Game<'_>, holder: u32, e: &EffectData, at: usize, notify: Notify) {
     if notify == Notify::Told {
         game.world.effect_events.removing.push((holder, e.id));
         raise_effect_event(
@@ -546,7 +565,7 @@ pub(super) fn raise_remove_effect(game: &mut Game<'_>, holder: u32, e: &EffectDa
         );
         game.world.effect_events.removing.retain(|&r| r != (holder, e.id));
     }
-    visuals::stop(game.world, holder, e.id);
+    visuals::stop_listed(game.world, holder, e.id, at);
 }
 
 /// Takes an ended effect off its holder's list (`EffectList::RemoveEffect` 0x00A64840, then the holder's slot

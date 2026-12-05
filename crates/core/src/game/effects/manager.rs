@@ -195,12 +195,12 @@ fn run_callback(game: &mut Game<'_>, holder: u32, id: i32, at: usize, callback: 
         // one its answer is 1 (drop) only on a holder whose immediate byte (+5) is set (0x007A0AC1; the item visual
         // removals and `RemoveAllEffects` set it), else the effect stays listed, invalid, until the holder's update.
         Callback::End if invalid => Walked::Keep,
-        Callback::End => super::life::end_effect(game, holder, id, notify),
+        Callback::End => super::life::end_listed_effect(game, holder, id, at, notify),
         #[cfg(test)]
         Callback::RemoveAndDrop => {
             // `RemoveEffectAndDrop` (0x007A0C20): `EndEffect`, then the answer 1 whatever it answered.
             if !invalid {
-                crate::game::effects::life::end_effect(game, holder, id, notify);
+                crate::game::effects::life::end_listed_effect(game, holder, id, at, notify);
             }
             Walked::Drop
         }

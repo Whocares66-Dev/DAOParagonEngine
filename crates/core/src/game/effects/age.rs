@@ -133,7 +133,7 @@ pub(super) fn age_one(game: &mut Game<'_>, holder: u32, id: i32, at: usize) -> W
     // exe reads it (0x007A0B75).
     let is_temporary = Aged::read(game.world, holder, id, at).is_some_and(|now| now.is_temporary);
     if is_temporary && started && add_holders_step(game.world, holder, id, at) == Time::UsedUp {
-        super::life::end_effect(game, holder, id, Notify::Told);
+        super::life::end_listed_effect(game, holder, id, at, Notify::Told);
     }
     if effect.is_marker {
         shimmer::show_or_hide(game.world, holder, id);
