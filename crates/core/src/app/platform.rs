@@ -1,6 +1,9 @@
 //! The platform's cursor clip (`Eclipse::PlatformWin32`): the window's cursor confined to the client area or let go, across
-//! the window's messages, and which edge of the window the cursor is at. The host gives it the window's events and
-//! applies its answers.
+//! the window's messages, and which edge of the window the cursor is at; where the main window is placed, and the window
+//! its device asks for (windowed, or exclusive full screen at a mode of the display). The host gives it the window's events
+//! and the display's modes and applies its answers.
+
+use crate::gui::panels::options::{DisplayMode, ListedMode, full_screen_mode};
 
 /// What the platform does to the window's cursor clip: `ClipCursor` of the client area (winit's Confined) or
 /// `ClipCursor(NULL)`.
@@ -200,6 +203,65 @@ pub fn make_window_position(desktop: [i32; 2], window: [i32; 2]) -> [i32; 2] {
     [(desktop[0] - window[0]) / 2, (desktop[1] - window[1]) / 2]
 }
 
+/// The least width and height of a windowed back buffer: `D3DGraphicsDriverManager::ResetDevice` (0x00865B40) raises a
+/// smaller one to 200 (0x00865BBA, 0x00865BC2) and sizes the window's client area to the result (`SetWindowPos`).
+pub const LEAST_WINDOWED_SIDE: u32 = 200;
+
+/// How a windowed device's back buffer takes its size from the request: `FitCreationParametersToMode` (0x00866E00)'s size
+/// option (the sixth of its match options), kept as asked (1) or the adapter's mode nearest it (2,
+/// `FindClosestDisplayResolution` 0x00866250). A full-screen device's is always the nearest mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowedSize {
+    /// The start's: `D3DGraphicsDriverManager::AcquireGraphicsDriver` (0x00865860) asks 1 for a windowed device and 2 for
+    /// a full-screen one (`windowed ? 1 : 2`).
+    Kept,
+    /// `D3DGraphicsDriver::SetDisplayMode` (0x0086ADF0)'s, after an OK or Alt+Enter: 2 either way.
+    Nearest,
+}
+
+/// The window a device is made or changed for ([`device_window`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceWindow {
+    /// Windowed, the client area the back buffer's size.
+    Windowed { width: u32, height: u32 },
+    /// An exclusive full-screen swap chain (`pp.Windowed` 0) at a mode the default adapter's display lists, which the
+    /// display is switched to.
+    FullScreen(ListedMode),
+}
+
+/// The window the device asks for `mode`, from the default adapter's display (adapter 0, the one every request names and
+/// `ScoreModeAgainstRequest` 0x00866410 prefers: the primary display), its `listed` modes and the rate it runs at now:
+///
+/// - Full screen: an exclusive device at the mode [`full_screen_mode`] picks (the size nearest the asked, the refresh
+///   nearest the desktop's: `FitCreationParametersToMode` 0x00866E00), or None where the display lists none of the
+///   format, for which the exe's device cannot be made (`CreateDevice` given a mode the adapter has not) and the window
+///   is left as it is.
+/// - Windowed: the asked size, or the adapter's mode nearest it where `windowed_size` says so (none listed, the asked
+///   size, as `FindClosestDisplayResolution` hands it back), each side at least [`LEAST_WINDOWED_SIDE`].
+///
+/// The start (`EclipseGame::InitializeGraphics` 0x0040E4F0 -> `IGraphicsInternal::StartRenderer` 0x00529C70) asks the
+/// options' ResolutionWidth and ResolutionHeight (the command line's size in their place), windowed where FullScreen
+/// (+0x410) is 0, with [`WindowedSize::Kept`]; an OK's or Alt+Enter's `SetDisplayMode` asks with [`WindowedSize::Nearest`].
+pub fn device_window(
+    mode: DisplayMode,
+    windowed_size: WindowedSize,
+    listed: &[ListedMode],
+    desktop_refresh: Option<u32>,
+) -> Option<DeviceWindow> {
+    let want = (mode.width, mode.height);
+    if !mode.windowed {
+        return full_screen_mode(listed, want, desktop_refresh).map(DeviceWindow::FullScreen);
+    }
+    let (width, height) = match windowed_size {
+        WindowedSize::Kept => want,
+        WindowedSize::Nearest => full_screen_mode(listed, want, None).map_or(want, |m| (m.width, m.height)),
+    };
+    Some(DeviceWindow::Windowed {
+        width: width.max(LEAST_WINDOWED_SIDE),
+        height: height.max(LEAST_WINDOWED_SIDE),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,6 +287,108 @@ mod tests {
         assert_eq!(x + frame + width - 1, width - 1);
         // An odd excess halves toward zero, not toward minus infinity.
         assert_eq!(make_window_position([1920, 1080], [1921, 1081]), [0, 0]);
+    }
+
+    fn mode(width: u32, height: u32, windowed: bool) -> DisplayMode {
+        DisplayMode {
+            width,
+            height,
+            windowed,
+        }
+    }
+
+    fn listed(width: u32, height: u32, hz: u32) -> ListedMode {
+        ListedMode {
+            width,
+            height,
+            bits: 32,
+            refresh_millihertz: hz * 1000,
+        }
+    }
+
+    /// A display's modes: 1920 x 1080 at 60 and 144 Hz, 1280 x 720 and 1024 x 768 at 60 Hz.
+    fn display() -> [ListedMode; 4] {
+        [
+            listed(1920, 1080, 60),
+            listed(1920, 1080, 144),
+            listed(1280, 720, 60),
+            listed(1024, 768, 60),
+        ]
+    }
+
+    /// With FullScreen set, the start (StartRenderer 0x00529C70 -> AcquireGraphicsDriver 0x00865860) shall make the device
+    /// an exclusive full-screen one at the display's mode nearest the asked size, at the refresh nearest the desktop's,
+    /// never a window (#575).
+    #[test]
+    fn a_full_screen_start_asks_exclusive_full_screen_at_the_nearest_mode() {
+        let modes = display();
+        assert_eq!(
+            device_window(mode(1920, 1080, false), WindowedSize::Kept, &modes, Some(144_000)),
+            Some(DeviceWindow::FullScreen(modes[1]))
+        );
+        assert_eq!(
+            device_window(mode(1300, 740, false), WindowedSize::Kept, &modes, Some(60_000)),
+            Some(DeviceWindow::FullScreen(modes[2])),
+            "an unlisted size: the nearest listed"
+        );
+    }
+
+    /// A full-screen device shall not be asked where the display lists no mode of the format: the window is left as it is.
+    #[test]
+    fn a_full_screen_device_with_no_mode_listed_asks_nothing() {
+        assert_eq!(device_window(mode(1920, 1080, false), WindowedSize::Kept, &[], Some(60_000)), None);
+    }
+
+    /// AcquireGraphicsDriver 0x00865860 shall keep a windowed start's size as asked (its size option 1), not the display's
+    /// nearest mode.
+    #[test]
+    fn a_windowed_start_keeps_the_asked_size() {
+        assert_eq!(
+            device_window(mode(1000, 700, true), WindowedSize::Kept, &display(), Some(60_000)),
+            Some(DeviceWindow::Windowed {
+                width: 1000,
+                height: 700
+            })
+        );
+    }
+
+    /// SetDisplayMode 0x0086ADF0 shall give a windowed device the display's mode nearest the asked size (its size option
+    /// 2), and the asked size where the display lists none.
+    #[test]
+    fn set_display_mode_gives_a_window_the_nearest_listed_size() {
+        assert_eq!(
+            device_window(mode(1000, 700, true), WindowedSize::Nearest, &display(), Some(60_000)),
+            Some(DeviceWindow::Windowed {
+                width: 1024,
+                height: 768
+            })
+        );
+        assert_eq!(
+            device_window(mode(1000, 700, true), WindowedSize::Nearest, &[], None),
+            Some(DeviceWindow::Windowed {
+                width: 1000,
+                height: 700
+            })
+        );
+    }
+
+    /// ResetDevice 0x00865B40 shall raise a windowed back buffer's width or height under 200 to 200.
+    #[test]
+    fn a_windowed_back_buffer_is_at_least_200_a_side() {
+        assert_eq!(
+            device_window(mode(100, 150, true), WindowedSize::Kept, &[], None),
+            Some(DeviceWindow::Windowed {
+                width: LEAST_WINDOWED_SIDE,
+                height: LEAST_WINDOWED_SIDE
+            })
+        );
+        assert_eq!(
+            device_window(mode(100, 900, true), WindowedSize::Kept, &[], None),
+            Some(DeviceWindow::Windowed {
+                width: LEAST_WINDOWED_SIDE,
+                height: 900
+            })
+        );
     }
 
     /// GetCursorEdge (0x004139C0): no client point (GetCursorPos or ScreenToClient failed) is false, no edge.

@@ -420,7 +420,7 @@ fn main() -> AppExit {
     .insert_resource(bevy::ui::picking_backend::UiPickingSettings { require_markers: true })
     .insert_resource(Platform::from_options(&ui::options::load()))
     .add_systems(First, (on_window_message, pump_messages).chain())
-    .add_systems(Update, make_window_position)
+    .add_systems(Update, (make_window_position, start_device_window).chain())
     .add_plugins(render::distortion_mask::DistortionMaskPlugin)
     .add_plugins(render::dynamic_mesh::DynamicMeshPlugin)
     .add_plugins((
@@ -656,7 +656,8 @@ const MAIN_WINDOW_TITLE: &str = "Dragon Age";
 /// WS_SYSMENU and WS_MINIMIZEBOX, with no WS_THICKFRAME and no WS_MAXIMIZEBOX: a title bar with close and minimise, which
 /// cannot be resized or maximised; placed at the centre of the desktop's client rectangle. Bevy's `Centered` places it
 /// first, by its client area and never past the desktop's corner; [`make_window_position`] then gives it the exe's
-/// place, by its whole rectangle, once winit has made it and its frame is known.
+/// place, by its whole rectangle, once winit has made it and its frame is known. The window is always made windowed, as
+/// `MakeWindow` makes it; FullScreen takes it to exclusive full screen with the device, [`start_device_window`].
 ///
 /// Left to Bevy and winit, which make the window: the Win32 class registered once (+0x5C, 0x00416794-0x004167FC), the
 /// handle and the size kept on the platform (+0x48, +0x50, +0x54), and the false returned when the class or the window
@@ -711,6 +712,100 @@ fn make_window_position(
     *placed = true;
     let [x, y] = paragon_core::app::platform::make_window_position(desktop, outer);
     window.position = bevy::window::WindowPosition::At(IVec2::new(x, y));
+}
+
+/// The device `EclipseGame::InitializeGraphics` (0x0040E4F0) makes once the window is: `IGraphicsInternal::StartRenderer`
+/// (0x00529C70) asks `AcquireGraphicsDriver` (0x00865860) for one at the window's size (the options' resolution, or the
+/// command line's at +0x210 and +0x214 in its place, 0x0040E5B7 to 0x0040E5CF: `window_size`'s PARAGON_SIZE),
+/// windowed unless FullScreen (+0x410, the option [`paragon_core::app::platform::Platform::full_screen`] holds), on the
+/// default adapter, the primary display. Core's `device_window` with the start's `WindowedSize::Kept` says which window
+/// that is ([`set_device_window`]): with FullScreen set, exclusive full screen at the display's mode nearest the size
+/// (#575). It waits for winit to have listed the displays, as the device waits for the window. It is the window's own,
+/// made whether or not the game's interface plays (it was the options screen's, which only the `gui` feature builds).
+///
+/// Left to winit, which makes the full-screen window as Direct3D 9's exclusive swap chain does (the display switched to
+/// the mode, `ChangeDisplaySettingsExW`, and the window over the whole display): the full-screen style `ApplyWindowStyle`
+/// (0x00869BD0) sets, WS_POPUP | WS_VISIBLE | WS_SYSMENU (0x90080000).
+fn start_device_window(
+    mut started: Local<bool>,
+    platform: Res<Platform>,
+    mut primary: Query<&mut Window, With<PrimaryWindow>>,
+    monitor: Query<&bevy::window::Monitor, With<bevy::window::PrimaryMonitor>>,
+) {
+    if *started {
+        return;
+    }
+    let (Ok(mut window), Ok(monitor)) = (primary.single_mut(), monitor.single()) else {
+        return;
+    };
+    *started = true;
+    let asked = paragon_core::gui::panels::options::DisplayMode {
+        width: window.resolution.physical_width(),
+        height: window.resolution.physical_height(),
+        windowed: !platform.0.full_screen,
+    };
+    let device = paragon_core::app::platform::device_window(
+        asked,
+        paragon_core::app::platform::WindowedSize::Kept,
+        &listed_modes(monitor),
+        monitor.refresh_rate_millihertz,
+    );
+    set_device_window(&mut window, device, asked);
+}
+
+/// The display's modes as winit lists them, for core's `device_window`.
+pub(crate) fn listed_modes(monitor: &bevy::window::Monitor) -> Vec<paragon_core::gui::panels::options::ListedMode> {
+    monitor
+        .video_modes
+        .iter()
+        .map(|v| paragon_core::gui::panels::options::ListedMode {
+            width: v.physical_size.x,
+            height: v.physical_size.y,
+            bits: v.bit_depth,
+            refresh_millihertz: v.refresh_rate_millihertz,
+        })
+        .collect()
+}
+
+/// The window core's `device_window` answered `asked` with, given to the primary window: windowed at the back buffer's
+/// size in pixels, or Bevy's exclusive full screen (`WindowMode::Fullscreen`) on the primary display at the listed mode,
+/// which winit finds among the display's modes by its size, depth and rate. None (the display lists no mode of the
+/// format) leaves the window as it is.
+pub(crate) fn set_device_window(
+    window: &mut Window,
+    device: Option<paragon_core::app::platform::DeviceWindow>,
+    asked: paragon_core::gui::panels::options::DisplayMode,
+) {
+    use bevy::window::{MonitorSelection, VideoMode, VideoModeSelection, WindowMode};
+    use paragon_core::app::platform::DeviceWindow;
+    match device {
+        Some(DeviceWindow::Windowed { width, height }) => {
+            if window.mode != WindowMode::Windowed {
+                window.mode = WindowMode::Windowed;
+            }
+            if (window.resolution.physical_width(), window.resolution.physical_height()) != (width, height) {
+                window.resolution.set_physical_resolution(width, height);
+            }
+        }
+        Some(DeviceWindow::FullScreen(m)) => {
+            info!(
+                "display: full screen {}x{} at {} mHz",
+                m.width, m.height, m.refresh_millihertz
+            );
+            window.mode = WindowMode::Fullscreen(
+                MonitorSelection::Primary,
+                VideoModeSelection::Specific(VideoMode {
+                    physical_size: UVec2::new(m.width, m.height),
+                    bit_depth: m.bits,
+                    refresh_rate_millihertz: m.refresh_millihertz,
+                }),
+            );
+        }
+        None => warn!(
+            "display: no full-screen mode of the format near {}x{}; the window kept",
+            asked.width, asked.height
+        ),
+    }
 }
 
 /// The platform's cursor clip state ([`paragon_core::app::platform::Platform`]) as the app's resource.

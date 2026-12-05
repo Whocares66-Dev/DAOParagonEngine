@@ -6,7 +6,7 @@ use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
 use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
-use paragon_core::gui::panels::options::{DisplayChange, DisplayMode, ListedMode, full_screen_mode};
+use paragon_core::gui::panels::options::DisplayChange;
 use paragon_data::tables::Tables;
 
 /// The client options' group of the Controls tab, whose save, read and restore are the key bindings' too
@@ -80,7 +80,6 @@ pub struct ApplyFrame<'w, 's> {
     lights: Option<ResMut<'w, crate::world::level::lights::LevelLights>>,
     windows: Query<'w, 's, &'static mut Window, With<bevy::window::PrimaryWindow>>,
     monitors: Query<'w, 's, &'static bevy::window::Monitor, With<bevy::window::PrimaryMonitor>>,
-    started: Local<'s, bool>,
 }
 
 /// What the options tell the rules ([`apply`]): the difficulty, an OK's OPTIONS_CHANGED, the gore and the loot's shimmer,
@@ -147,7 +146,6 @@ fn apply_options(frame: ApplyFrame) -> OptionsTold {
         lights,
         mut windows,
         monitors,
-        mut started,
     } = frame;
     let mut t = tree.0.lock().unwrap();
     if !t.options.loaded() {
@@ -186,29 +184,14 @@ fn apply_options(frame: ApplyFrame) -> OptionsTold {
     if let Some(quality) = apply_changed_texture_pack(&saved) {
         info!("texture quality {quality}: mips follow now, the texture folder at the next start");
     }
-    // The display: the start's mode (`EclipseGame::InitializeGraphics` 0x0040E4F0 creates the device full screen where
-    // FullScreen says so; the window itself is made windowed at the size, main.rs), then what an OK or Alt+Enter asked of it
-    // (`ApplyChangedOptions` 0x005E1370, core's `Options::changed_display`).
-    // The start waits for the window and its display to be known (winit lists the displays as it starts).
+    // The display: what an OK or Alt+Enter asked of it (`ApplyChangedOptions` 0x005E1370, core's
+    // `Options::changed_display`). The start's mode is the window's own (main.rs `start_device_window`). A change waits for
+    // the display to be known (winit lists the displays as it starts).
     if let Ok(mut primary) = windows.single_mut()
         && let Ok(monitor) = monitors.single()
+        && let Some(change) = t.options.take_display_change()
     {
-        let change = if *started {
-            t.options.take_display_change()
-        } else {
-            *started = true;
-            let mode = t.options.display_mode();
-            // The size is the window's as made (PARAGON_SIZE's where given, as the exe's command-line size at +0x210 and
-            // +0x214 takes the place of the options', 0x0040E5B7 to 0x0040E5CF).
-            (!mode.windowed).then_some(DisplayChange::Mode(DisplayMode {
-                width: primary.resolution.physical_width(),
-                height: primary.resolution.physical_height(),
-                ..mode
-            }))
-        };
-        if let Some(change) = change {
-            apply_display_change(&mut primary, change, t.options.vsync(), Some(monitor));
-        }
+        apply_display_change(&mut primary, change, t.options.vsync(), monitor);
     }
     // The sun's shadow maps' flag and level, from the changed options (`ApplyChangedOptions` 0x005E1370: `EnableShadows` ->
     // `ShadowMaps::SetEnabled` 0x00451800, then the level -> `SetGraphicsDetailLevel` 0x00458EB0).
@@ -248,20 +231,14 @@ fn apply_options(frame: ApplyFrame) -> OptionsTold {
 ///
 /// - The device's reset (`ResetDevice` 0x00865B40, where both cases end) takes the vsync from the options each time it
 ///   runs (`g_useVSync`, PresentationInterval DEFAULT or IMMEDIATE, 0x00865B83: Fifo or AutoNoVsync).
-/// - `D3DGraphicsDriver::SetDisplayMode` (0x0086ADF0), windowed: the back buffer the options' size, at least 200 by 200
-///   (`ResetDevice` 0x00865BBA, 0x00865BC2), the window resized to it and centred on the desktop (`SetWindowPos`).
-/// - Full screen: the device made exclusive at the display mode `FindClosestDisplayResolution` (0x00866250) picks from
-///   the primary display's list (core's `full_screen_mode`; the default adapter is the primary display). With no mode of
-///   the format listed, the window is left as it is (the request handed back).
-fn apply_display_change(
-    window: &mut Window,
-    change: DisplayChange,
-    vsync: bool,
-    monitor: Option<&bevy::window::Monitor>,
-) {
-    use bevy::window::{MonitorSelection, VideoMode, VideoModeSelection, WindowMode, WindowPosition};
-    /// The least back buffer side a windowed reset keeps (the 200 compared at 0x00865BBA and 0x00865BC2).
-    const LEAST_WINDOWED_SIDE: u32 = 200;
+/// - `D3DGraphicsDriver::SetDisplayMode` (0x0086ADF0): the window core's `device_window` answers with
+///   `WindowedSize::Nearest` (main.rs `set_device_window`): windowed at the display's mode nearest the options' size, at
+///   least 200 by 200, the window centred on the desktop (`SetWindowPos`); full screen, the device made exclusive at the
+///   display mode `FindClosestDisplayResolution` (0x00866250) picks from the primary display's list (the default adapter
+///   is the primary display). With no mode of the format listed, the window is left as it is.
+fn apply_display_change(window: &mut Window, change: DisplayChange, vsync: bool, monitor: &bevy::window::Monitor) {
+    use bevy::window::{MonitorSelection, WindowPosition};
+    use paragon_core::app::platform::{DeviceWindow, WindowedSize, device_window};
     window.present_mode = if vsync {
         bevy::window::PresentMode::Fifo
     } else {
@@ -270,48 +247,15 @@ fn apply_display_change(
     let DisplayChange::Mode(mode) = change else {
         return;
     };
-    if mode.windowed {
-        window.mode = WindowMode::Windowed;
-        window.resolution.set(
-            mode.width.max(LEAST_WINDOWED_SIDE) as f32,
-            mode.height.max(LEAST_WINDOWED_SIDE) as f32,
-        );
+    let device = device_window(
+        mode,
+        WindowedSize::Nearest,
+        &crate::listed_modes(monitor),
+        monitor.refresh_rate_millihertz,
+    );
+    crate::set_device_window(window, device, mode);
+    if matches!(device, Some(DeviceWindow::Windowed { .. })) {
         window.position = WindowPosition::Centered(MonitorSelection::Primary);
-        return;
-    }
-    let listed: Vec<ListedMode> = monitor
-        .map(|m| {
-            m.video_modes
-                .iter()
-                .map(|v| ListedMode {
-                    width: v.physical_size.x,
-                    height: v.physical_size.y,
-                    bits: v.bit_depth,
-                    refresh_millihertz: v.refresh_rate_millihertz,
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    let desktop_refresh = monitor.and_then(|m| m.refresh_rate_millihertz);
-    match full_screen_mode(&listed, (mode.width, mode.height), desktop_refresh) {
-        Some(m) => {
-            info!(
-                "display: full screen {}x{} at {} mHz",
-                m.width, m.height, m.refresh_millihertz
-            );
-            window.mode = WindowMode::Fullscreen(
-                MonitorSelection::Primary,
-                VideoModeSelection::Specific(VideoMode {
-                    physical_size: UVec2::new(m.width, m.height),
-                    bit_depth: m.bits,
-                    refresh_rate_millihertz: m.refresh_millihertz,
-                }),
-            );
-        }
-        None => warn!(
-            "display: no full-screen mode of the format near {}x{}; the window kept",
-            mode.width, mode.height
-        ),
     }
 }
 

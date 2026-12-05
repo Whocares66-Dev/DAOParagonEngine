@@ -257,32 +257,57 @@ pub struct ListedMode {
 
 /// The bits per pixel of the format the listed modes are matched against (`FindClosestDisplayResolution` 0x00866250, a
 /// mode's +0xC with the request's +8, 0x008662E9): the creation parameters' format, A8R8G8B8 (0x15) where none is asked
-/// (`ApplyCreationParameterDefaults` 0x00865420), 32 bits per pixel. The display's mode list (winit's) gives a mode's
-/// format as its bits per pixel.
+/// (`ApplyCreationParameterDefaults` 0x00865420), 32 bits per pixel; the adapter's list holds the modes of X8R8G8B8 alone
+/// (`CD3DEnumeration::EnumerateAdapters` 0x0086DC80), 32 bits per pixel too. The display's mode list (winit's) gives a
+/// mode's format as its bits per pixel.
 const FULL_SCREEN_BITS: u16 = 32;
+
+/// The least width and height of a mode the adapter's list keeps: `CD3DEnumeration::CD3DEnumeration` (0x0086D630) sets
+/// its minWidth 800 and minHeight 600, which `EnumerateAdapters` (0x0086DC80) holds each enumerated mode to (its
+/// maximums and the refresh's bounds are the widest a value can be: no bound).
+const LEAST_LISTED_SIZE: (u32, u32) = (800, 600);
 
 /// The distance `FindClosestDisplayResolution` (0x00866250) starts from (0x0086627A): a mode farther than this is never
 /// taken.
 const CLOSEST_RESOLUTION_LIMIT: u64 = 100_000;
 
-/// The full-screen mode the device is changed to (`D3DGraphicsDriver::SetDisplayMode` 0x0086ADF0 through the manager):
+/// The adapter's mode list as `CD3DEnumeration::EnumerateAdapters` (0x0086DC80) keeps it from the display's: the modes of
+/// the format ([`FULL_SCREEN_BITS`]) at least [`LEAST_LISTED_SIZE`], sorted (`std::sort` with `DisplayModeLess`, its
+/// median at `std::_Med3` 0x0086BF10) wider first, then taller, then the higher format, then the higher refresh rate. The
+/// searches below take the first of equals, so this order, not the display's, settles a tie.
+fn adapter_modes(listed: &[ListedMode]) -> Vec<ListedMode> {
+    let (least_width, least_height) = LEAST_LISTED_SIZE;
+    let mut modes: Vec<ListedMode> = listed
+        .iter()
+        .copied()
+        .filter(|m| m.bits == FULL_SCREEN_BITS && m.width >= least_width && m.height >= least_height)
+        .collect();
+    modes.sort_by_key(|m| std::cmp::Reverse((m.width, m.height, m.refresh_millihertz)));
+    modes
+}
+
+/// The full-screen mode the device is made or changed at (`AcquireGraphicsDriver` 0x00865860 at the start,
+/// `D3DGraphicsDriver::SetDisplayMode` 0x0086ADF0 after, both through `FitCreationParametersToMode` 0x00866E00), from the
+/// adapter's list ([`adapter_modes`]):
 ///
-/// - The size: `D3DGraphicsDriverManager::FindClosestDisplayResolution` (0x00866250): of the listed modes of the format
-///   ([`FULL_SCREEN_BITS`]), the first with the least |dw| + |dh| from the wanted size (a later one only where strictly
-///   nearer, under [`CLOSEST_RESOLUTION_LIMIT`]; an exact size ends the search). None where no mode of the format is listed
-///   (the request handed back, false).
-/// - The refresh rate: `SetDisplayMode` zeroes its match options' refresh rate (+0x34, 0x0086AE57), so
+/// - The size: `D3DGraphicsDriverManager::FindClosestDisplayResolution` (0x00866250): of the adapter's modes, the first
+///   with the least |dw| + |dh| from the wanted size (a later one only where strictly nearer, under
+///   [`CLOSEST_RESOLUTION_LIMIT`]; an exact size ends the search). None where the adapter lists no mode (the request
+///   handed back, false).
+/// - The refresh rate: `SetDisplayMode` zeroes its match options' refresh rate (+0x34, 0x0086AE57), as
+///   `AcquireGraphicsDriver` does its own (the fourteenth, 0), so
 ///   `FitCreationParametersToMode` (0x00866E00) takes neither the request's rate (option 1, 0x00867520) nor the one nearest
 ///   it (option 2, 0x00867531) but starts from the desktop's (0x00867536: [ESP+0x68], the RefreshRate of the mode the
-///   adapter's `GetAdapterDisplayMode`, the Direct3D object's slot +0x20, wrote at 0x00866E41) and takes, of the listed modes
-///   of that size and format, the first with the least |refresh - desktop's|, an exact rate ending the search (0x008675CC
+///   adapter's `GetAdapterDisplayMode`, the Direct3D object's slot +0x20, wrote at 0x00866E41) and takes, of the adapter's
+///   modes of that size, the first with the least |refresh - desktop's|, an exact rate ending the search (0x008675CC
 ///   to 0x008675E7). The search starts from a distance of 100000 Hz (0x0086755B), which no two rates a display lists are
 ///   apart, so it is left out. With no desktop rate known (winit's `None`; the exe's 0 skips the search, 0x00867544), the
-///   size's first listed.
+///   size's first in the adapter's list.
 pub fn full_screen_mode(listed: &[ListedMode], want: (u32, u32), desktop_refresh: Option<u32>) -> Option<ListedMode> {
+    let modes = adapter_modes(listed);
     let distance = |m: &ListedMode| u64::from(m.width.abs_diff(want.0)) + u64::from(m.height.abs_diff(want.1));
     let mut best: Option<(&ListedMode, u64)> = None;
-    for mode in listed.iter().filter(|m| m.bits == FULL_SCREEN_BITS) {
+    for mode in &modes {
         let d = distance(mode);
         if d < best.map_or(CLOSEST_RESOLUTION_LIMIT, |b| b.1) {
             best = Some((mode, d));
@@ -295,9 +320,9 @@ pub fn full_screen_mode(listed: &[ListedMode], want: (u32, u32), desktop_refresh
     let Some(desktop) = desktop_refresh.filter(|r| *r != 0) else {
         return Some(*first);
     };
-    let at_size = |m: &&ListedMode| m.bits == FULL_SCREEN_BITS && m.width == first.width && m.height == first.height;
+    let at_size = |m: &&ListedMode| m.width == first.width && m.height == first.height;
     let mut nearest: Option<(&ListedMode, u32)> = None;
-    for mode in listed.iter().filter(at_size) {
+    for mode in modes.iter().filter(at_size) {
         let d = mode.refresh_millihertz.abs_diff(desktop);
         if nearest.is_none_or(|n| d < n.1) {
             nearest = Some((mode, d));
@@ -1739,8 +1764,9 @@ mod options_reset_tests {
         assert_eq!(full_screen_mode(&modes, (1920, 1080), None), Some(modes[1]));
     }
 
-    /// FindClosestDisplayResolution 0x00866250: no exact size gives the least |dw| + |dh|, the first listed on a tie
-    /// (only a strictly nearer one replaces it), and modes of another format (0x008662E9) are passed over.
+    /// FindClosestDisplayResolution 0x00866250 shall take, with no exact size listed, the mode of the least |dw| + |dh|,
+    /// on a tie the first in the adapter's list (EnumerateAdapters 0x0086DC80 sorts it wider first, so the wider; only a
+    /// strictly nearer one replaces it), passing over the modes of another format (0x008662E9).
     #[test]
     fn find_closest_display_resolution_0x00866250_least_distance_first_on_a_tie_same_format() {
         let modes = [
@@ -1750,8 +1776,8 @@ mod options_reset_tests {
         ];
         assert_eq!(
             full_screen_mode(&modes, (1600, 900), None),
-            Some(modes[1]),
-            "a tie: the first of the format"
+            Some(modes[2]),
+            "a tie: the wider, first in the adapter's order"
         );
         assert_eq!(full_screen_mode(&modes, (1700, 1000), None), Some(modes[2]));
         assert_eq!(full_screen_mode(&[listed(800, 600, 16, 60)], (800, 600), None), None);
@@ -1760,12 +1786,26 @@ mod options_reset_tests {
     /// FindClosestDisplayResolution 0x00866250 starts from 100000 (0x0086627A): a mode that far is never taken.
     #[test]
     fn find_closest_display_resolution_0x00866250_takes_nothing_past_its_limit() {
-        assert_eq!(full_screen_mode(&[listed(200_000, 1, 32, 60)], (1, 1), None), None);
+        assert_eq!(full_screen_mode(&[listed(200_000, 600, 32, 60)], (1, 600), None), None);
     }
 
-    /// FitCreationParametersToMode 0x00866E00 (0x008675CC-0x008675E7): of the chosen size's modes, the refresh nearest the
-    /// desktop's (GetAdapterDisplayMode's, read at 0x00867536), the first on a tie, an exact one ending the search; with
-    /// none known, the size's first listed.
+    /// EnumerateAdapters 0x0086DC80 shall keep no mode narrower than 800 or shorter than 600 (CD3DEnumeration's minWidth and
+    /// minHeight, 0x0086D630), so a smaller size asked is given the nearest mode of at least that size.
+    #[test]
+    fn enumerate_adapters_0x0086dc80_lists_no_mode_under_800_by_600() {
+        let modes = [
+            listed(640, 480, 32, 60),
+            listed(800, 600, 32, 60),
+            listed(1024, 768, 32, 60),
+        ];
+        assert_eq!(full_screen_mode(&modes, (640, 480), None), Some(modes[1]));
+        assert_eq!(full_screen_mode(&modes[..1], (640, 480), None), None);
+    }
+
+    /// FitCreationParametersToMode 0x00866E00 (0x008675CC-0x008675E7) shall take, of the chosen size's modes, the refresh
+    /// nearest the desktop's (GetAdapterDisplayMode's, read at 0x00867536), on a tie the first in the adapter's list (the
+    /// higher rate, EnumerateAdapters 0x0086DC80's order), an exact one ending the search; with none known, the size's first
+    /// in that list.
     #[test]
     fn fit_creation_parameters_to_mode_0x00866e00_takes_the_refresh_nearest_the_desktops() {
         let modes = [
@@ -1786,12 +1826,12 @@ mod options_reset_tests {
         );
         assert_eq!(
             full_screen_mode(&modes, (1920, 1080), Some(90_000)),
-            Some(modes[0]),
-            "a tie: the first"
+            Some(modes[1]),
+            "a tie: the higher, first in the adapter's order"
         );
         assert_eq!(
             full_screen_mode(&modes, (1920, 1080), None),
-            Some(modes[0]),
+            Some(modes[2]),
             "none known"
         );
     }
