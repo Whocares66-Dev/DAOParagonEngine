@@ -74,8 +74,10 @@ impl FrameEffects {
     /// `.arl` gives set as given (`SetValue` 0x0045ED90: no clamp), switched on (0x004583F6) and added unsorted
     /// (`LoadFile` 0x004582B0); an effect whose file gives nothing is passed over. The list is sorted once at the end.
     /// Then, where the list has a da_hsvmatrix (the first of that name in any case) and the area has a row, its four
-    /// values are set on its floats of exactly those names (`SetFloatParameter` 0x0067A1D0). The `.arl`'s vector
-    /// values are not given by DAOLib's layout reader and are left at their files'.
+    /// values are set on its floats of exactly those names (`SetFloatParameter` 0x0067A1D0). A vector resource's
+    /// override (kind 4, the value's four floats) is not given by DAOLib's layout reader and would be left at its
+    /// file's; no shipped layout has one: the install's 216 `.arl` name only da_bloom, da_hsvmatrix, da_fade and da_dof,
+    /// whose exposed resources are all floats (census 2026-12-04).
     pub fn load_area<'a>(
         &mut self,
         area: &str,

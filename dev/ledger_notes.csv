@@ -7205,7 +7205,7 @@ gog,decision,note
 0x0064bde0,replaced,"AIMaster::InitHostilityTable: the table made with its one empty row at a module's load; World::hostile starts with no pairs set, its two module-load defaults answered by World::hostile."
 0x0064be80,replaced,HostilityRow::Clear and AIMaster::ClearHostility: the table's rows emptied before a save's rows load and on unload; restore (save/savegame.rs) sets every pair the saved rows name.
 0x0064bf00,replaced,The hostility rows: World::hostile keyed by the group pair.
-0x0064c100,not-needed,"GroupHostility::LoadMasterlist: reads GroupMasterlist from the module's GFF3; the shipped campaign has none (DAOLib reaction.md, inferred) and module_core.nss sets the pairs, so World's matrix starts empty."
+0x0064c100,not-needed,"GroupHostility::LoadMasterlist: reads GroupMasterlist from the module's own GFF3 (the CResIFO, type 0x7DE, CCModule::Load 0x00605430 reads only for a module with no campaign .cif); every shipped module is a .cif (49 in the install and its add-ins, no .ifo: census 2026-12-04), whose load takes LoadCampaignCif and leaves that GFF3 unloaded, so the list is never found and the matrix is not even cleared. module_core.nss sets the pairs."
 0x0064c337,left,"GroupHostility::Load: a module struct without the 0x4042 list (the load leaves the table as it was) is not one a save of the exe or of Paragon holds: AIMaster::SaveHostility (0x0064BA50, called from CCModule::WriteToSave at 0x005FEFC7) sizes the 0x4042 list to the row count in every save it writes, to 0 rows when the row vector is null (0x0064BA82), so an empty list is present and clears the table as the load does."
 0x0064c3c0,not-needed,GroupHostility::~GroupHostility: Constructor/destructor of an engine structure.
 0x0064c3f0,not-needed,ScreenFade::ScreenFade: Constructor/destructor of an engine structure.
@@ -7314,7 +7314,7 @@ gog,decision,note
 0x006535c0,not-needed,Script debugger transport; Paragon has none.
 0x006535f0,not-needed,Script debugger transport; Paragon has none.
 0x00653650,not-needed,ScriptCommand::PrintResource: pops its two arguments; a debug print whose text Paragon only traces.
-0x00653700,not-needed,"ScriptCommand::TakeScreenshot: with the AutoScreenshots option on it sends TakeScreenshotMessage (the file output, the host's) and, with AutoScreenshotsNotification on, files the party's screenshot alert (Notifications::AddScreenshotAlert): an interface alert Paragon does not show, as it takes no automatic screenshots; no game state."
+0x00653700,not-needed,"ScriptCommand::TakeScreenshot: nothing unless the online option AutoScreenshots is on (0 in an offline install, CClientOptions +autoScreenshots): then a TakeScreenshotMessage to the game mode controller (the file is the host's) and, with AutoScreenshotsNotification on too and a party, the party's one alert of type 0 rewritten (Notifications::AddScreenshotAlert 0x00629C20: the text of string 0x60AFC, no icon, WasUber 0; nothing in the loading mode). Not ported with the online options it hangs on."
 0x00653c90,not-needed,"ScriptCommand::ASSIGNFUNCTION: NWN-style function-pointer command, in no script.ldf and called by none of the 2766 shipped .ncs (checked by their ACTION ids)"
 0x00653d20,not-needed,"ScriptCommand::DELAYFUNCTION: NWN-style delayed function command, in no script.ldf and called by none of the 2766 shipped .ncs"
 0x00653ef0,left,GetM2DAString: the short call is ported; the error codes of a failed pop are malformed-input paths
