@@ -6,7 +6,6 @@
 //! (world/transition.rs `change_area`, save/savegame/loading.rs), a creature drawn again is despawned before it is drawn
 //! (`redraw_changed`, `draw_made`'s body bag), and the hero redrawn keeps its entity (`redraw_hero`).
 
-use super::ScriptWorld;
 use bevy::ecs::lifecycle::HookContext;
 use bevy::ecs::system::SystemParam;
 use bevy::ecs::world::DeferredWorld;
@@ -93,14 +92,14 @@ impl Objects<'_> {
 /// entity draws the new one (`redraw_hero` inserts its [`ScriptObject`] again).
 pub(crate) fn despawn_destroyed(
     mut commands: Commands,
-    mut world: ResMut<ScriptWorld>,
+    mut state: crate::scripting::rules::StateMut,
     objects: Objects,
     walked: Query<(), With<crate::world::level::hero::Player>>,
 ) {
-    if world.0.destroyed.is_empty() {
+    if state.destroyed.is_empty() {
         return;
     }
-    for id in std::mem::take(&mut world.0.destroyed) {
+    for id in std::mem::take(&mut state.destroyed) {
         if let Some(entity) = objects.entity(id)
             && !walked.contains(entity)
         {
@@ -112,6 +111,7 @@ pub(crate) fn despawn_destroyed(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scripting::rules;
     use paragon_core::math::Vec3;
     use paragon_core::world::state::object::ObjectType;
 
@@ -152,12 +152,11 @@ mod tests {
     #[test]
     fn a_destroyed_objects_entity_is_gone_in_the_frame_of_the_destroy() {
         let mut app = App::new();
-        app.init_resource::<ScriptWorld>()
-            .init_resource::<ObjectEntities>()
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        app.init_resource::<ObjectEntities>()
             .add_systems(Last, despawn_destroyed);
         let (first, second, kept, hero) = {
-            let mut script = app.world_mut().resource_mut::<ScriptWorld>();
-            let w = &mut script.0;
+            let w = rules::rules_mut(app.world_mut());
             let area = w.module();
             let first = w.add(ObjectType::Placeable, "first", "", area, Vec3::ZERO);
             let second = w.add(ObjectType::Placeable, "second", "", area, Vec3::ZERO);
@@ -170,9 +169,9 @@ mod tests {
             .world_mut()
             .spawn((ScriptObject(hero), crate::world::level::hero::Player))
             .id();
-        app.add_systems(Update, move |mut world: ResMut<ScriptWorld>| {
+        app.add_systems(Update, move |world: &mut World| {
             for id in [second, first, hero] {
-                world.0.destroy(id);
+                rules::rules_mut(world).destroy(id);
             }
         });
         app.update();
@@ -181,7 +180,7 @@ mod tests {
         assert!(app.world().get_entity(kept_e).is_ok());
         assert!(app.world().get_entity(hero_e).is_ok());
         assert_eq!(index(&app).get(kept), Some(kept_e));
-        assert!(app.world().resource::<ScriptWorld>().0.destroyed.is_empty());
+        assert!(rules::rules(app.world()).destroyed.is_empty());
     }
 
     /// What a system after the destroy found of the destroyed object's drawing, frame by frame.
@@ -194,20 +193,20 @@ mod tests {
     #[test]
     fn a_destroyed_owners_drawing_is_found_by_its_id_through_the_frame_of_the_destroy() {
         let mut app = App::new();
-        app.init_resource::<ScriptWorld>()
-            .init_resource::<ObjectEntities>()
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        app.init_resource::<ObjectEntities>()
             .init_resource::<Found>()
             .add_systems(Last, despawn_destroyed);
         let owner = {
-            let w = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
+            let w = rules::rules_mut(app.world_mut());
             let area = w.module();
             w.add(ObjectType::Placeable, "owner", "", area, Vec3::ZERO)
         };
         let drawing = app.world_mut().spawn(ScriptObject(owner)).id();
-        let destroy_once = move |mut world: ResMut<ScriptWorld>, mut done: Local<bool>| {
+        let destroy_once = move |world: &mut World, mut done: Local<bool>| {
             if !*done {
                 *done = true;
-                world.0.destroy(owner);
+                rules::rules_mut(world).destroy(owner);
             }
         };
         let look_up = move |objects: Objects, mut found: ResMut<Found>| found.0.push(objects.entity(owner));

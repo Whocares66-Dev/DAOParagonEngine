@@ -604,20 +604,9 @@ pub(crate) fn queue_player_order(
     queued
 }
 
-/// The script functions over the world with the install's scripts and data, for one call; what
-/// the scripts print, logged. Over [`ScriptWorld`] for the callers not yet through the seam (scripting/rules.rs's
-/// `with_game` and `with_scripts`, plan-b2c step 5); gone at the switch.
-pub(crate) fn with_functions<T>(
-    world: &mut ScriptWorld,
-    install: &daolib_sys::Index,
-    cache: &mut ScriptCache,
-    talks: Option<&crate::conversation::dialogue::talks::Talks>,
-    call: impl FnOnce(&mut paragon_core::scripting::commands::Functions<'_>) -> T,
-) -> T {
-    with_world_functions(&mut world.0, install, cache, talks, call)
-}
-
-/// [`with_functions`] over a bare world: a save's load runs the scripts before the app holds one.
+/// The script functions over the world with the install's scripts and data, for one call; what the scripts print,
+/// logged. The seam's `with_game` and `with_scripts` (scripting/rules.rs) call it, and a save's load, which runs the
+/// scripts before the app holds the world.
 pub(crate) fn with_world_functions<T>(
     world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
