@@ -528,9 +528,11 @@ impl Functions<'_> {
         let from = m.pop_object()?;
         let to = m.pop_object()?;
         // The handler (0x00666020) moves nothing unless both are item possessors (GetItemPossessorById 0x005D5C20,
-        // the JZs at 0x0066608A and 0x0066608E): an area or an item, as source or target, is left as it is.
-        if from != to
-            && crate::game::items::inventory::possessor(self.game.world, from)
+        // the JZs at 0x0066608A and 0x0066608E): an area or an item, as source or target, is left as it is. One
+        // object as both is not refused: each of its items is moved into the location that holds it
+        // (`ItemLocation::MoveAllItems` 0x00762E90 copies the list first), which an inventory's items leave and join
+        // again.
+        if crate::game::items::inventory::possessor(self.game.world, from)
             && crate::game::items::inventory::possessor(self.game.world, to)
         {
             for item in crate::game::items::inventory::location_items(self.game.world, from) {

@@ -892,7 +892,8 @@ pub(crate) fn consume_one(game: &mut Game<'_>, item: u32) {
 }
 
 /// One item moved into `to` (`MoveItem`, 0x00762C40 over 0x00762990: remove, then add): nothing if the item is
-/// already there; refused if `to` cannot add it (`can_add`; the holder's `CanRemove` lets everything through that
+/// already at the place found for it in the list it goes to, which only a repository's item can be
+/// ([`move_item_to`]); refused if `to` cannot add it (`can_add`; the holder's `CanRemove` lets everything through that
 /// is read). Else it leaves its holder (`take_item`) and goes to `to` (`add_item`), merged onto a stack where one
 /// takes it, INVENTORY_ADDED to `to` after (the ADDED event at the end of the add, 0x00762558). The global flags
 /// say how: 0x2 no events, 0x400 delivered at once, 0x10 and 0x100 no limit, 0x4 no alert (`inventory_flags`).
@@ -925,21 +926,60 @@ fn move_item_to(game: &mut Game<'_>, item: u32, to: u32) -> bool {
     if to == OBJECT_INVALID || game.world.get(to).is_none() {
         return false;
     }
-    // Already in the inventory it goes to (the party's, for any pool member): a move done with nothing moved
-    // (0x00762A62). The test is the location, not the holder: an item `to` wears is in its equipment, another location
-    // than its backpack (0x00762A2C), and moves.
+    // The place asked for is found before anything moves (`FindLocationForOrInvalid` 0x00761340, CALL 0x00762CBD in
+    // `MoveItemToSlot`), the item still in its list and its own entry not passed by (0x007CA5E0): where it is the
+    // first entry it stacks or merges with, the place is its own.
     let pack = game.world.pack_of(to);
-    if game.world.get(pack).is_some_and(|o| o.inventory.contains(&item)) {
+    let held_at = game.world.get(pack).and_then(|o| o.inventory.iter().position(|&i| i == item));
+    let own_place = held_at.is_some() && {
+        let list = ListItemLocation::of(stacking::records(game.world, game.tables()), to, item);
+        matches!(list.find_location_for(item), ListPlace::Stack(e) | ListPlace::Before { entry: e, .. } if e == item)
+    };
+    // A move done with nothing moved (0x00762A64) needs the item's location to be the one it goes to (`CMP [ESI+0x4E8],
+    // EDI` at 0x00762A26) and its place there the one asked for (`SameKey`, the location's slot +0x20 at 0x00762A48; a
+    // list's compares the indices, 0x007CA5C0). The test is the location, not the holder: an item `to` wears is in its
+    // equipment and moves. And an `Inventory` (a creature's, the party's) is never an item's location: its `Add`
+    // (0x00740950) hands the item to its Backpack or PlotItems, and `ItemLocation::Add` (0x00762240) stores that list
+    // in the item's +0x4E8. So only in a repository (a placeable's, a store's: the list itself) is such a move done at
+    // once; an item moved into the inventory that holds it is taken out and added again, its holder told of both.
+    if own_place && !game.world.is_inventory(to) {
         return true;
     }
     if !can_add(game.world, game.tables(), to, item) {
         return false;
     }
+    let before = crate::game::items::inventory::item(game.world, item).map(|i| (i.stack, i.props.stacking_group));
     take_item(game, item);
     add_item(game, item, to);
+    // The add is given the place found before the item left (`TryAddItem(removed.item, location, *key)`, 0x00762AEE),
+    // not one found anew: an item whose place was its own, and which no stack took any of (`ItemLocation::Add`
+    // 0x00762240 tries only the entry now at that index), goes back in at its old index (`InsertItem` 0x007CAC30) in
+    // its old stacking group, the list in the order it had.
+    if let (true, Some(at), Some((stack, group))) = (own_place, held_at, before) {
+        put_back(game.world, pack, item, at, stack, group);
+    }
     // The move's answer is the add's (`TryAddItem`'s record copied at 0x00762B06): not done where `Add` (0x00762240)
     // refused the rest of an item merged in part, which is then in no holder.
     !crate::game::items::inventory::item(game.world, item).is_some_and(|i| i.owner == OBJECT_INVALID)
+}
+
+/// An item added again to the list of `pack` it had left, put where the place found before it left says: at the index
+/// `at` it had, in the stacking group `group` it had (`ListItemLocation::InsertItem` 0x007CAC30 with the location
+/// [`move_item_to`] asked for, whose index and group were the item's own). Nothing where a stack took some of it (its
+/// stack is no longer `stack`) or it is not in the list.
+fn put_back(world: &mut World, pack: u32, item: u32, at: usize, stack: i32, group: f32) {
+    if !crate::game::items::inventory::item(world, item).is_some_and(|i| i.stack == stack) {
+        return;
+    }
+    let Some(o) = world.get_mut(pack) else { return };
+    let Some(now) = o.inventory.iter().position(|&i| i == item) else {
+        return;
+    };
+    o.inventory.remove(now);
+    o.inventory.insert(at.min(o.inventory.len()), item);
+    if let Some(i) = crate::game::items::inventory::item_mut(world, item) {
+        i.props.stacking_group = group;
+    }
 }
 
 /// `body` run with the bits `bits` or'd into the global item flags, which are put back after.

@@ -273,6 +273,46 @@ fn a_full_list_refuses_a_stack_no_entry_takes() {
     assert!(!moved(&mut g, unlike, chest, 0));
 }
 
+/// When an item is moved into the repository it is already in and the place found for it is another entry's, the
+/// inventory shall immediately take it out and add it again at that place, the holder told of both. [`MoveItemTo`
+/// 0x00762990: `SameKey` at 0x00762A48 (a list's compares the indices, 0x007CA5C0) fails, so the remove at 0x00762AC5
+/// and `TryAddItem` at 0x00762AEE follow; the place is `FindLocationFor`'s, 0x007CA5E0]
+#[test]
+fn a_move_into_the_items_own_list_at_another_entrys_place_takes_it_out_and_adds_it_again() {
+    let mut g = Bench::new();
+    let chest = g.chest();
+    let sword = g.create("sword", chest, 1);
+    let shield = g.create("shield", chest, 1);
+    let alike = g.create("sword", chest, 1);
+    assert_eq!(held(&g, chest), [alike, sword, shield], "fixture: an alike entry before it");
+    let (added, removed) = (queued(&g, ADDED).len(), queued(&g, REMOVED).len());
+    assert!(moved(&mut g, sword, chest, 0));
+    assert_eq!(held(&g, chest), [sword, alike, shield], "just before the first entry alike to it");
+    assert_eq!(
+        (queued(&g, ADDED).len(), queued(&g, REMOVED).len()),
+        (added + 1, removed + 1)
+    );
+}
+
+/// When an item is moved into the creature's inventory that already holds it, the inventory shall immediately take it out
+/// and add it again where it was, as a move from any other holder: a backpack with no room refuses it, and one with
+/// room keeps its order. [`MoveItemTo` 0x00762990 at 0x00762A26 compares the item's location (+0x4E8), which is the
+/// Backpack `ItemLocation::Add` 0x00762240 stored, with the `Inventory` the creature gives (0x006BA800): never the
+/// same, so `CanAddChecked` at 0x00762AAD is asked with the item still in its list, and the add is given the place found
+/// before it left]
+#[test]
+fn a_move_into_the_inventory_that_holds_the_item_is_a_move_like_any_other() {
+    let mut g = Bench::new();
+    let c = g.stranger();
+    let sword = g.create("sword", c, 1);
+    let shield = g.create("shield", c, 1);
+    assert!(moved(&mut g, sword, c, 0));
+    assert_eq!(g.w.backpack(c), [sword, shield], "added again at the place it had");
+    g.w.set_max_slots(c, 2);
+    assert!(!moved(&mut g, sword, c, 0), "no room: refused, as an item arriving would be");
+    assert_eq!(g.w.backpack(c), [sword, shield]);
+}
+
 /// When an item is moved into the list it is already in, the inventory shall immediately answer the move done, nothing
 /// moving and no one told, even into a list with no room. [`MoveItemTo` 0x00762990 at 0x00762A26, 0x00762A79]
 #[test]

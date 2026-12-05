@@ -1087,8 +1087,9 @@ fn merged_into_occupant(game: &mut Game<'_>, creature: u32, item: u32, occupant:
 /// - made ammunition (+0x5D0, 0x006B773D): the set's made ammunition destroyed (`DestroyMadeAmmo` 0x006A5CD0), the
 ///   move done;
 /// - anything else moves into the creature's backpack (`MoveItemToSlot` 0x00762C40 to `MoveItemTo` 0x00762990), from
-///   wherever it is: nothing asks that it is equipped, so an item in another holder, or already in the backpack (a
-///   move done with nothing moved), is a move too; a backpack that refuses it (`CanAddChecked` 0x007611A0) leaves it
+///   wherever it is: nothing asks that it is equipped, so an item in another holder, or already in the backpack (taken
+///   out and added again, `MoveItemTo` 0x00762990), is a move too; a backpack that refuses it (`CanAddChecked`
+///   0x007611A0) leaves it
 ///   where it was, the move not done.
 ///
 /// After a move done (0x006B7797): ammunition (bitm_base `Type` 7) with a main hand in the set whose `Ammo` is not 0 has
