@@ -206,8 +206,9 @@ pub struct ClipEvent {
     pub kind: ClipEventKind,
     /// The file of the clip that raised it: the movement's animation tells its own clips by it.
     pub clip: Arc<str>,
-    /// The mark's text: a hand, a rate, a node's name, a row, by its kind.
-    pub text: String,
+    /// The mark's text: a hand, a rate, a node's name, a row, by its kind; made once with the clip, shared by every mark
+    /// crossed.
+    pub text: Arc<str>,
 }
 
 /// A row a clip's own event plays on a creature at once (`Play(row, 1.0, -1.0, 0)`): what [`World::clip_event_plays`]
@@ -323,7 +324,7 @@ fn creature_hears(f: &mut Functions<'_>, body: &mut dyn ClipEventBody, event: &C
 /// The creature's reader for an event's kind (the switch at 0x006C0C3E); whether one took it. A reader's own answer
 /// is not kept apart from "taken": the object's reader has no case for a kind a creature's reader has.
 fn creature_reader(f: &mut Functions<'_>, body: &mut dyn ClipEventBody, event: &ClipEvent) -> bool {
-    let (creature, text) = (event.owner, event.text.as_str());
+    let (creature, text) = (event.owner, &*event.text);
     match event.kind {
         ClipEventKind::AttackImpact => {
             if let Some((target, result)) = swing::on_anim_event_attack_impact(&mut f.game, creature, text) {
@@ -396,7 +397,7 @@ fn on_deathblow_clip_event(world: &mut crate::world::World, creature: u32, kind:
 
 /// The reader every object has (`CCObject::OnAnimationEvent` 0x00694EE0); whether it took the event.
 fn object_reader(f: &mut Functions<'_>, body: &mut dyn ClipEventBody, event: &ClipEvent) -> bool {
-    let (object, text) = (event.owner, event.text.as_str());
+    let (object, text) = (event.owner, &*event.text);
     match event.kind {
         ClipEventKind::BlendStart => body.blend_start(object, &event.clip),
         // `CCObject::OnAnimEventGameSpeed` 0x00696D20.

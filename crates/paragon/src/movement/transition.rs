@@ -107,7 +107,7 @@ pub struct SetTransition {
 #[derive(Message, Clone, Debug, PartialEq, Eq)]
 pub struct SetOffset {
     pub entity: Entity,
-    pub text: String,
+    pub text: Arc<str>,
 }
 
 /// A start clip's event 23 (`MvmtLock`, locked) or 24 (`MvmtUnlock`), reached (`OnAnimEvent` 0x00A6BFA0, cases 0x17 and 0x18, which

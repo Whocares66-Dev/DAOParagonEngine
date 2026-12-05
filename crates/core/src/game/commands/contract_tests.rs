@@ -696,7 +696,7 @@ impl Stage {
             owner: o,
             kind: ClipEventKind::of(id),
             clip: Arc::from(""),
-            text: text.to_owned(),
+            text: Arc::from(text),
         });
     }
 
@@ -839,7 +839,7 @@ impl Stage {
                     owner: id,
                     kind: ClipEventKind::of(kind),
                     clip: Arc::from(""),
-                    text: text.to_owned(),
+                    text: Arc::from(text),
                 });
             }
         }

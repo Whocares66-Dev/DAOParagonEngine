@@ -36,13 +36,13 @@ use paragon_core::animation::clip_events::{ClipEvent, ClipEventBody, ClipEventKi
 use std::sync::Arc;
 
 /// A playhead of `entity` crossed a mark of a clip: the mark's number in the clip's `.evt` file, the clip's file, and
-/// the mark's text.
+/// the mark's text (made once with the clip, [`add_events`]).
 #[derive(Message, Clone, Debug)]
 pub struct ClipEventCrossed {
     pub entity: Entity,
     pub id: u32,
     pub clip: Arc<str>,
-    pub text: String,
+    pub text: Arc<str>,
 }
 
 pub struct ClipEventsPlugin;
@@ -76,7 +76,7 @@ impl Plugin for ClipEventsPlugin {
 pub fn add_events(file: &str, events: &[daolib_sys::ClipEvent], clip: &mut AnimationClip) {
     let raising: Arc<str> = Arc::from(file);
     for e in events {
-        let (id, text, raising) = (e.id, e.text.clone(), raising.clone());
+        let (id, text, raising) = (e.id, Arc::<str>::from(e.text.as_str()), raising.clone());
         clip.add_event_fn(e.time as f32, move |commands, entity, _time, weight| {
             if !paragon_core::animation::clip_set::marks_raised(weight) {
                 return;
