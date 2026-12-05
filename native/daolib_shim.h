@@ -256,6 +256,23 @@ extern "C"
     int dl_model_node_cloth_rest(const dl_model *model, uint32_t node, float *positions, float *uvs, uint32_t *indices);
     // An attachment's type (MMHClothAttachmentType), vertex id (0xFFFFFFFF none) and two-way bit.
     int dl_model_node_cloth_attachment(const dl_model *model, uint32_t node, uint32_t at, uint32_t out[3]);
+    // The rest of an attachment as the file gives it (core's model::ClothAttachment; the engine's reader is
+    // ModelHierarchyReader::ReadClothAttachment 0x0058F3E0 and its user PhysicsCloth::AttachToShapes 0x008304F0): the
+    // tearable flag (the attach flags' bit 1, as two-way is bit 0) and MMHClothAttachmentLocalPos, the place in the
+    // shape's frame a type-3 vertex is attached at, where the file has one.
+    typedef struct dl_cloth_attachment
+    {
+        uint32_t type, vertex; // as dl_model_node_cloth_attachment's
+        uint8_t two_way, tearable, has_local_position;
+        float local_position[3];
+    } dl_cloth_attachment;
+    int dl_model_node_cloth_attachment_whole(const dl_model *model, uint32_t node, uint32_t at,
+                                             dl_cloth_attachment *out);
+    // MMHClothAttachmentShapeName, the object's shape a type-2 or type-3 attachment names (FindShapeByName 0x008391A0),
+    // as UTF-8 copied into `out` with its terminator, cut to `capacity` bytes; the name's whole length in bytes, 0 for
+    // an attachment with no name.
+    uint32_t dl_model_node_cloth_attachment_shape(const dl_model *model, uint32_t node, uint32_t at, char *out,
+                                                  uint32_t capacity);
     // A bone's node, or -1 for a bone no node carries.
     int32_t dl_model_bone_node(const dl_model *model, uint32_t bone);
 

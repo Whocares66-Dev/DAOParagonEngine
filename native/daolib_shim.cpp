@@ -1715,6 +1715,48 @@ extern "C"
         return 1;
     }
 
+    int dl_model_node_cloth_attachment_whole(const dl_model *model, uint32_t node, uint32_t at,
+                                             dl_cloth_attachment *out)
+    {
+        if (node >= model->hierarchy.nodes.size())
+            return 0;
+        const auto &cloth = model->hierarchy.nodes[node].cloth;
+        if (!cloth || at >= cloth->attachments.size())
+            return 0;
+        const auto &a = cloth->attachments[at];
+        *out = {};
+        out->type = a.type;
+        out->vertex = a.vertex;
+        out->two_way = a.twoWay ? 1 : 0;
+        out->tearable = a.tearable ? 1 : 0;
+        out->has_local_position = a.localPosition ? 1 : 0;
+        if (a.localPosition)
+            std::memcpy(out->local_position, a.localPosition->data(), sizeof(out->local_position));
+        return 1;
+    }
+
+    uint32_t dl_model_node_cloth_attachment_shape(const dl_model *model, uint32_t node, uint32_t at, char *out,
+                                                  uint32_t capacity)
+    {
+        return Guard([&]() -> uint32_t {
+            if (capacity != 0)
+                out[0] = '\0';
+            if (node >= model->hierarchy.nodes.size())
+                return 0;
+            const auto &cloth = model->hierarchy.nodes[node].cloth;
+            if (!cloth || at >= cloth->attachments.size())
+                return 0;
+            const std::string name = Utf8(cloth->attachments[at].shape);
+            if (capacity != 0)
+            {
+                const std::size_t n = std::min<std::size_t>(name.size(), capacity - 1);
+                std::memcpy(out, name.data(), n);
+                out[n] = '\0';
+            }
+            return static_cast<uint32_t>(name.size());
+        });
+    }
+
     uint32_t dl_model_node_bones_used(const dl_model *model, uint32_t node, const int32_t **out)
     {
         *out = nullptr;
@@ -8343,6 +8385,16 @@ extern "C"
                     for (const auto &s : solids)
                         scene->Add(s.kind, s.dimensions, s.radius, s.height, s.pose, mask != 0 ? mask : s.bits0);
                 };
+                // Which shapes the creature's controller sweeps: NxController::move's second argument is activeGroups, a
+                // mask of PhysX shape-group indices (CCCreature::UpdateController 0x006B6880 passes 0x2011134: groups 2,
+                // 4, 5, 8, 12, 16, 24, 25), beside the groups mask this scene's filter tests. The level's shapes are
+                // group 5 (set at load, 0x0082A830 and UserDataEncoder), the other controllers 4. A placeable's shapes
+                // are group 8 whatever its .phy says (MMHCollisionGroup is 0 in every file): PhysicsObject::CreateActor
+                // (0x00839DA0) hands PhysicsActor::Create (0x00820470) group 3 for a creature's object (0x00839EA2,
+                // after GetCreatureById 0x005D58C0) and 8 for a placeable's (0x00839EB9, after GetPlaceableById
+                // 0x005D5B40), and Create gives each shape that group. So both lists below are swept, as the exe's
+                // controller sweeps them; a creature's own body shapes (group 3) and a model that is neither's
+                // (its file's group, 0) are not, and neither is in this scene.
                 add(c->level, c->solids, 0);
                 for (auto &prop : c->props)
                 {

@@ -535,6 +535,7 @@ mod tests {
             kind: paragon_core::physics::cloth::ATTACH_TO_OBJECT,
             vertex: None,
             two_way: true,
+            ..Default::default()
         }]
     }
 

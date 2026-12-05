@@ -95,6 +95,17 @@ pub mod ffi {
 
     #[repr(C)]
     #[derive(Clone, Copy, Debug, Default)]
+    pub struct dl_cloth_attachment {
+        pub type_: u32,
+        pub vertex: u32,
+        pub two_way: u8,
+        pub tearable: u8,
+        pub has_local_position: u8,
+        pub local_position: [f32; 3],
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default)]
     pub struct dl_cloth {
         pub thickness: f32,
         pub density: f32,
@@ -548,6 +559,19 @@ pub mod ffi {
             indices: *mut u32,
         ) -> i32;
         pub fn dl_model_node_cloth_attachment(model: *const Model, node: u32, at: u32, out: *mut u32) -> i32;
+        pub fn dl_model_node_cloth_attachment_whole(
+            model: *const Model,
+            node: u32,
+            at: u32,
+            out: *mut dl_cloth_attachment,
+        ) -> i32;
+        pub fn dl_model_node_cloth_attachment_shape(
+            model: *const Model,
+            node: u32,
+            at: u32,
+            out: *mut c_char,
+            capacity: u32,
+        ) -> u32;
         pub fn dl_wind_cloth_read(bytes: *const u8, size: u32, out: *mut f32) -> i32;
 
         pub fn dl_room_parse(data: *const u8, len: usize) -> *mut Room;
@@ -2113,14 +2137,21 @@ impl Mesh {
     }
 }
 
-/// A cloth's attachment (core's model::ClothAttachment).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A cloth's attachment (core's model::ClothAttachment), as `PhysicsCloth::AttachToShapes` (0x008304F0) reads it.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ClothAttachment {
     /// MMHClothAttachmentType: 1 in the banners.
     pub kind: u32,
     /// MMHClothAttachmentVertexID, None for the file's null.
     pub vertex: Option<u32>,
+    /// MMHClothAttachmentFlagTwoWayAttachment: bit 0 of the flags handed to PhysX.
     pub two_way: bool,
+    /// MMHClothAttachmentFlagTearableAttachment: bit 1 of those flags.
+    pub tearable: bool,
+    /// MMHClothAttachmentShapeName: the object's shape a type-2 or type-3 attachment names, "" for none.
+    pub shape: String,
+    /// MMHClothAttachmentLocalPos: where in that shape's frame a type-3 vertex is attached, where the file has one.
+    pub local_position: Option<[f32; 3]>,
 }
 
 /// A cloth node's cloth (core's model::Cloth): the parts of PhysX 2.x's NxClothDesc the simulation uses, with the mesh
@@ -2283,14 +2314,23 @@ impl Model {
         }
         let attachments = (0..raw.attachment_count)
             .filter_map(|i| {
-                let mut out = [0u32; 3];
-                (unsafe { ffi::dl_model_node_cloth_attachment(self.0, at, i, out.as_mut_ptr()) } != 0).then_some(
-                    ClothAttachment {
-                        kind: out[0],
-                        vertex: (out[1] != u32::MAX).then_some(out[1]),
-                        two_way: out[2] != 0,
-                    },
-                )
+                let mut out = ffi::dl_cloth_attachment::default();
+                if unsafe { ffi::dl_model_node_cloth_attachment_whole(self.0, at, i, &mut out) } == 0 {
+                    return None;
+                }
+                // A shape's name is a model node's: far under this many bytes.
+                let mut name: [c_char; 256] = [0; 256];
+                unsafe {
+                    ffi::dl_model_node_cloth_attachment_shape(self.0, at, i, name.as_mut_ptr(), name.len() as u32);
+                }
+                Some(ClothAttachment {
+                    kind: out.type_,
+                    vertex: (out.vertex != u32::MAX).then_some(out.vertex),
+                    two_way: out.two_way != 0,
+                    tearable: out.tearable != 0,
+                    shape: text(name.as_ptr()),
+                    local_position: (out.has_local_position != 0).then_some(out.local_position),
+                })
             })
             .collect();
         Some(Cloth {
