@@ -31,6 +31,7 @@
 //! - [`addins`]: the settings' `AddIns.xml`, each item as the add-in manager reads it.
 //! - [`mesh`]: a model's mesh (`.msh`): its chunks with their vertex declarations, a vertex element's values decoded,
 //!   the indices.
+//! - [`model`]: a model's hierarchy (`.mmh`): its nodes with their transforms, bones, meshes, weapon trails and cloths.
 
 pub mod addins;
 pub mod bytes;
@@ -44,6 +45,7 @@ pub mod gff4;
 
 pub mod m2da;
 pub mod mesh;
+pub mod model;
 pub mod plot;
 pub mod resources;
 

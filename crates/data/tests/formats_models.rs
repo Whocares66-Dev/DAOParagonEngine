@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use daolib_sys::Index;
-use paragon_formats::mesh;
+use paragon_formats::{mesh, model};
 
 fn install() -> Option<Index> {
     let game = std::env::var("PARAGON_GAME")
@@ -123,12 +123,18 @@ fn the_installs_meshes_read_as_daolib_reads_them() {
                 continue;
             }
             (theirs, ours) => {
-                t.fault(&name, format!("DAOLib read: {}, ours: {:?}", theirs.is_ok(), ours.err()));
+                t.fault(
+                    &name,
+                    format!("DAOLib read: {}, ours: {:?}", theirs.is_ok(), ours.err()),
+                );
                 continue;
             }
         };
         if theirs.chunk_count() as usize != ours.chunks.len() {
-            t.fault(&name, format!("{} chunks, ours {}", theirs.chunk_count(), ours.chunks.len()));
+            t.fault(
+                &name,
+                format!("{} chunks, ours {}", theirs.chunk_count(), ours.chunks.len()),
+            );
             continue;
         }
         for (at, chunk) in ours.chunks.iter().enumerate() {
@@ -167,9 +173,7 @@ fn the_installs_meshes_read_as_daolib_reads_them() {
                     }
                 }
             }
-            let blend = chunk
-                .find(mesh::Usage::BlendIndices, 0)
-                .and_then(|e| chunk.shorts(e));
+            let blend = chunk.find(mesh::Usage::BlendIndices, 0).and_then(|e| chunk.shorts(e));
             let their_blend = theirs.blend_indices(c);
             let blend_hash = |v: &[[i16; 4]]| hash(v.iter().flatten().map(|s| *s as u16 as u32));
             if their_blend.as_deref().map(blend_hash) != blend.as_deref().map(blend_hash)
@@ -181,4 +185,232 @@ fn the_installs_meshes_read_as_daolib_reads_them() {
         }
     }
     t.finish("meshes", MESHES_AT_LEAST);
+}
+
+/// The `.mmh` files the install reads, at the least: every mesh has one.
+const MODELS_AT_LEAST: usize = 10_000;
+
+/// A model's node as daolib-sys gives it, from ours: its scale 1 where the file has none, its mesh's flags as the shim
+/// passes them.
+fn their_view_of(node: &model::Node) -> String {
+    let mesh = node.mesh.as_ref().map(|m| {
+        (
+            &m.chunk,
+            &m.material,
+            &m.part,
+            &m.bones_used,
+            m.cut_away,
+            m.use_variation_tint,
+            m.casts_runtime_shadow,
+        )
+    });
+    let trail = node.trail.as_ref().map(|t| {
+        (
+            &t.material,
+            t.segment_length.to_bits(),
+            t.duration.to_bits(),
+            t.use_variation_tint,
+        )
+    });
+    format!(
+        "{} {} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
+        node.name,
+        node.kind,
+        node.parent,
+        node.translation.map(f32::to_bits),
+        node.rotation.map(f32::to_bits),
+        node.scale.unwrap_or(1.0).to_bits(),
+        node.bone,
+        mesh,
+        trail
+    )
+}
+
+fn their_node(node: &daolib_sys::Node) -> String {
+    let mesh = node.mesh.as_ref().map(|m| {
+        (
+            &m.chunk,
+            &m.material,
+            &m.part,
+            &m.bones_used,
+            m.cut_away,
+            m.use_variation_tint,
+            m.casts_shadow,
+        )
+    });
+    let trail = node.trail.as_ref().map(|t| {
+        (
+            &t.material,
+            t.segment_length.to_bits(),
+            t.duration.to_bits(),
+            t.use_variation_tint,
+        )
+    });
+    format!(
+        "{} {} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
+        node.name,
+        node.kind,
+        node.parent,
+        node.translation.map(f32::to_bits),
+        node.rotation.map(f32::to_bits),
+        node.scale.to_bits(),
+        node.bone,
+        mesh,
+        trail
+    )
+}
+
+/// Our cloth as daolib-sys passes one: only with a mesh at rest that has places and whole indices; its places, its
+/// first texture coordinates (0 where it has none) and indices; an attachment's vertex none for the file's null.
+fn our_cloth(cloth: &model::Cloth) -> Option<String> {
+    let rest = cloth.rest.as_ref()?;
+    let places = rest.floats(rest.find(mesh::Usage::Position, 0)?)?;
+    let uvs = rest
+        .find(mesh::Usage::TexCoord, 0)
+        .and_then(|e| rest.floats(e))
+        .unwrap_or_default();
+    let uvs: Vec<[f32; 2]> = (0..places.len())
+        .map(|i| uvs.get(i).map_or([0.0; 2], |uv| [uv[0], uv[1]]))
+        .collect();
+    let attachments: Vec<_> = cloth
+        .attachments
+        .iter()
+        .map(|a| {
+            (
+                a.kind,
+                (a.vertex != u32::MAX).then_some(a.vertex),
+                a.two_way,
+                a.tearable,
+                &a.shape,
+                a.local_position.map(|p| p.map(f32::to_bits)),
+            )
+        })
+        .collect();
+    Some(format!(
+        "{} {:?} {} {:?} {:x} {:x} {:x} {:x} {:x} {:x}",
+        cloth.material,
+        [
+            cloth.stretching_stiffness,
+            cloth.bending_stiffness,
+            cloth.damping_coefficient,
+            cloth.density
+        ]
+        .map(f32::to_bits),
+        cloth.solver_iterations,
+        cloth.external_acceleration.map(f32::to_bits),
+        cloth.flags,
+        hash(places.iter().flat_map(|p| [p[0], p[1], p[2]]).map(f32::to_bits)),
+        hash(uvs.iter().flatten().map(|f| f.to_bits())),
+        hash(rest.indices()),
+        hash(
+            attachments
+                .iter()
+                .map(|a| format!("{a:?}"))
+                .flat_map(|t| t.into_bytes())
+                .map(u32::from)
+        ),
+        attachments.len()
+    ))
+}
+
+fn their_cloth(cloth: &daolib_sys::Cloth) -> String {
+    let attachments: Vec<_> = cloth
+        .attachments
+        .iter()
+        .map(|a| {
+            (
+                a.kind,
+                a.vertex,
+                a.two_way,
+                a.tearable,
+                &a.shape,
+                a.local_position.map(|p| p.map(f32::to_bits)),
+            )
+        })
+        .collect();
+    format!(
+        "{} {:?} {} {:?} {:x} {:x} {:x} {:x} {:x} {:x}",
+        cloth.material,
+        [
+            cloth.stretching_stiffness,
+            cloth.bending_stiffness,
+            cloth.damping,
+            cloth.density
+        ]
+        .map(f32::to_bits),
+        cloth.solver_iterations,
+        cloth.external_acceleration.map(f32::to_bits),
+        cloth.flags,
+        hash(cloth.positions.iter().flatten().map(|f| f.to_bits())),
+        hash(cloth.uvs.iter().flatten().map(|f| f.to_bits())),
+        hash(cloth.indices.iter().copied()),
+        hash(
+            attachments
+                .iter()
+                .map(|a| format!("{a:?}"))
+                .flat_map(|t| t.into_bytes())
+                .map(u32::from)
+        ),
+        attachments.len()
+    )
+}
+
+/// Every model hierarchy the install reads shall be read alike by both readers: the same name and mesh file; the
+/// same nodes in the same order, each with its name, kind, parent, transform, bone, mesh (chunk, material, id, bones
+/// used, flags) and weapon trail; the same cloths, with their parameters, flags, mesh at rest (by hash) and
+/// attachments; the same node for each bone. A file one refuses the other shall refuse.
+#[test]
+fn the_installs_models_read_as_daolib_reads_them() {
+    let Some(index) = install() else { return };
+    let mut t = Tally::default();
+    let mut cloths = 0usize;
+    for name in names(&index, "mmh") {
+        let Ok(bytes) = index.read(&name) else {
+            t.unread += 1;
+            continue;
+        };
+        t.files += 1;
+        let (theirs, ours) = match (daolib_sys::Model::parse(&bytes), model::read(&bytes)) {
+            (Ok(theirs), Ok(ours)) => (theirs, ours),
+            (Err(_), Err(_)) => {
+                t.refused_both += 1;
+                continue;
+            }
+            (theirs, ours) => {
+                t.fault(
+                    &name,
+                    format!("DAOLib read: {}, ours: {:?}", theirs.is_ok(), ours.err()),
+                );
+                continue;
+            }
+        };
+        if (theirs.name(), theirs.mesh_file()) != (ours.name.clone(), ours.mesh_file.clone()) {
+            t.fault(&name, "name or mesh file".into());
+        }
+        let nodes = theirs.nodes();
+        if nodes.len() != ours.nodes.len() {
+            t.fault(&name, format!("{} nodes, ours {}", nodes.len(), ours.nodes.len()));
+            continue;
+        }
+        for (at, (their, our)) in nodes.iter().zip(&ours.nodes).enumerate() {
+            let (a, b) = (their_node(their), their_view_of(our));
+            if a != b {
+                t.fault(&name, format!("node {at}: DAOLib {a}, ours {b}"));
+            }
+            let (a, b) = (
+                theirs.cloth(at).map(|c| their_cloth(&c)),
+                our.cloth.as_ref().and_then(our_cloth),
+            );
+            if a != b {
+                t.fault(&name, format!("node {at}'s cloth: DAOLib {a:?}, ours {b:?}"));
+            }
+            cloths += usize::from(b.is_some());
+            t.compared += 1;
+        }
+        if theirs.bones() != ours.bones().collect::<Vec<_>>() {
+            t.fault(&name, "bones".into());
+        }
+    }
+    println!("{cloths} cloths compared");
+    t.finish("models", MODELS_AT_LEAST);
 }

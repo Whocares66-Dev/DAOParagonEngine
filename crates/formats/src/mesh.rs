@@ -56,7 +56,8 @@ use crate::gff4::{self, Type};
 
 const NAME: u32 = 2;
 const CHUNK_VERTEX_SIZE: u32 = 8000;
-const CHUNK_VERTEX_COUNT: u32 = 8001;
+/// ChunkVertexCount: a chunk's vertices. A cloth's unused mesh group has the file's null here.
+pub(crate) const CHUNK_VERTEX_COUNT: u32 = 8001;
 const CHUNK_INDEX_COUNT: u32 = 8002;
 const CHUNK_PRIMITIVE: u32 = 8003;
 const CHUNK_INDEX_FORMAT: u32 = 8004;
@@ -531,7 +532,10 @@ pub(crate) mod tests {
     pub(crate) const U8: u16 = Type::U8 as u16;
     pub(crate) const U32: u16 = Type::U32 as u16;
     pub(crate) const S32: u16 = Type::S32 as u16;
+    pub(crate) const F32: u16 = Type::F32 as u16;
+    pub(crate) const VECTOR3: u16 = Type::Vector3 as u16;
     pub(crate) const VECTOR4: u16 = Type::Vector4 as u16;
+    pub(crate) const QUATERNION: u16 = Type::Quaternion as u16;
     pub(crate) const STRING: u16 = Type::String as u16;
     /// A list of structs of one template held by reference: (the template, these flags).
     pub(crate) const STRUCT_REFS: u16 = LIST | STRUCT | REFERENCE;
@@ -696,7 +700,11 @@ pub(crate) mod tests {
         );
         let bounds = g.template(
             b"bnds",
-            &[(BOUNDS_BOX_MIN, VECTOR4, 0), (BOUNDS_BOX_MAX, VECTOR4, 0), (BOUNDS_SPHERE, VECTOR4, 0)],
+            &[
+                (BOUNDS_BOX_MIN, VECTOR4, 0),
+                (BOUNDS_BOX_MAX, VECTOR4, 0),
+                (BOUNDS_SPHERE, VECTOR4, 0),
+            ],
         );
         let mut fields = vec![(NAME, STRING, 0)];
         fields.extend(CHUNK_COUNTS.iter().map(|&label| (label, U32, 0)));
@@ -752,7 +760,14 @@ pub(crate) mod tests {
         let root = g.add(top);
         g.string(root, NAME, "a_mesh");
         let position = declarator(&mut g, templates.0, Format::Float3 as u32, Usage::Position as u32, 0, 0);
-        let normal = declarator(&mut g, templates.0, Format::Float16x4 as u32, Usage::Normal as u32, 0, 12);
+        let normal = declarator(
+            &mut g,
+            templates.0,
+            Format::Float16x4 as u32,
+            Usage::Normal as u32,
+            0,
+            12,
+        );
         let end = declarator(&mut g, templates.0, gff4::NULL, gff4::NULL, 0, 0);
         let c = chunk(
             &mut g,
@@ -786,8 +801,13 @@ pub(crate) mod tests {
         let indices: Vec<u8> = [9u16, 0, 1].iter().flat_map(|i| i.to_le_bytes()).collect();
         let mesh = read(&one_chunk_mesh(&vertices, &indices, 2)).unwrap();
         assert_eq!(mesh.name, "a_mesh");
-        let [chunk] = mesh.chunks.as_slice() else { panic!("one chunk") };
-        assert_eq!((chunk.name.as_str(), chunk.vertex_count, chunk.base_vertex), ("body", 2, 10));
+        let [chunk] = mesh.chunks.as_slice() else {
+            panic!("one chunk")
+        };
+        assert_eq!(
+            (chunk.name.as_str(), chunk.vertex_count, chunk.base_vertex),
+            ("body", 2, 10)
+        );
         assert_eq!(chunk.declaration.len(), 2);
         assert_eq!(
             chunk.bounds,
@@ -863,15 +883,34 @@ pub(crate) mod tests {
             usage_index: 0,
         };
         let colour = chunk(vec![0, 51, 255, 255]);
-        assert_eq!(colour.floats(&element(Format::D3DColor)), Some(vec![[1.0, 0.2, 0.0, 1.0]]));
+        assert_eq!(
+            colour.floats(&element(Format::D3DColor)),
+            Some(vec![[1.0, 0.2, 0.0, 1.0]])
+        );
         let shorts = chunk([i16::MIN, 32767].iter().flat_map(|s| s.to_le_bytes()).collect());
-        assert_eq!(shorts.floats(&element(Format::Short2N)), Some(vec![[-1.0, 1.0, 0.0, 1.0]]));
-        assert_eq!(shorts.shorts(&element(Format::Short2)), Some(vec![[i16::MIN, 32767, 0, 0]]));
+        assert_eq!(
+            shorts.floats(&element(Format::Short2N)),
+            Some(vec![[-1.0, 1.0, 0.0, 1.0]])
+        );
+        assert_eq!(
+            shorts.shorts(&element(Format::Short2)),
+            Some(vec![[i16::MIN, 32767, 0, 0]])
+        );
         assert_eq!(shorts.shorts(&element(Format::Short2N)), None);
         let dec = chunk((511u32 | (512 << 10) | (1 << 20)).to_le_bytes().to_vec());
-        assert_eq!(dec.floats(&element(Format::Dec3N)), Some(vec![[1.0, -1.0, 1.0 / 511.0, 1.0]]));
-        assert_eq!(dec.floats(&element(Format::UDec3)), Some(vec![[511.0, 512.0, 1.0, 1.0]]));
-        assert_eq!(dec.floats(&element(Format::Float1)).map(|v| [v[0][1], v[0][2], v[0][3]]), Some([0.0, 0.0, 1.0]));
+        assert_eq!(
+            dec.floats(&element(Format::Dec3N)),
+            Some(vec![[1.0, -1.0, 1.0 / 511.0, 1.0]])
+        );
+        assert_eq!(
+            dec.floats(&element(Format::UDec3)),
+            Some(vec![[511.0, 512.0, 1.0, 1.0]])
+        );
+        assert_eq!(
+            dec.floats(&element(Format::Float1))
+                .map(|v| [v[0][1], v[0][2], v[0][3]]),
+            Some([0.0, 0.0, 1.0])
+        );
     }
 
     /// An element that does not lie in the vertex shall give no values, and a 32-bit chunk's indices shall be read
