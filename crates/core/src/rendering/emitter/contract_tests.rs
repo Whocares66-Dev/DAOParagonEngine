@@ -25,6 +25,7 @@ const EYE: Eye = Eye {
 fn frame(dt: f32) -> Frame {
     Frame {
         step: dt,
+        real_seconds: dt,
         node: NodeFrame::default(),
         carrier: Pose::default(),
         orientation: Quat::IDENTITY,
@@ -600,4 +601,64 @@ fn under_budget_every_particle_is_drawn() {
     let mut budget = QuadBudget::default();
     budget.next_frame();
     assert_eq!(sim.fill(&emitter, &frame(0.1), &mut budget).map(|q| q.len()), Some(100));
+}
+
+/// While a mesh particle with a flipbook lives, its flipbook shall advance by the frame's real seconds, whatever the
+/// Object's own step of animation time; a sprite's shall advance by that step. [ObjectNodeEmitterMesh::Update
+/// 0x00583F80: 0x00584300-0x00584315; UpdateParticles 0x005528E0: 0x0055290D-0x0055293A]
+#[test]
+fn a_mesh_particles_flipbook_runs_on_the_frames_real_seconds() {
+    // A flipbook of 2 by 2 cells at 8 frames a second, one particle alive, the Object's animation held (a step of 0)
+    // through a real frame of a quarter second.
+    let flipbook = Emitter {
+        flipbook_type: 1,
+        flipbook_frames_per_second: 8.0,
+        flipbook_rows: 2,
+        flipbook_columns: 2,
+        birth_rate: 30.0,
+        life: 100.0,
+        ..Emitter::default()
+    };
+    let held = Frame {
+        real_seconds: 0.25,
+        ..frame(0.0)
+    };
+    let advance = |emitter: Emitter| {
+        let mut running = Running::new(emitter);
+        for _ in 0..3 {
+            running.update(frame(0.1));
+        }
+        let before = running.particles()[0].frame;
+        running.update(held);
+        running.particles()[0].frame - before
+    };
+    let mesh = advance(Emitter {
+        mesh_particle_model: "chunk.mmh".to_owned(),
+        ..flipbook.clone()
+    });
+    assert!((mesh - 0.5).abs() < 1e-6, "{mesh}");
+    assert_eq!(advance(flipbook), 0.0);
+}
+
+/// While an Object does not emit, a sprite emitter of an effect with a presimulate time shall not be presimulated: it
+/// starts bare, where the same emitter of an emitting Object starts with the particles of its presimulated time.
+/// [Object::PresimulateEmitters 0x00548320; Update 0x00552CF0: the emit bit's test in every step]
+#[test]
+fn an_emitter_whose_object_does_not_emit_is_not_presimulated() {
+    let steady = Emitter {
+        birth_rate: 30.0,
+        life: 10.0,
+        ..Emitter::default()
+    };
+    let started = |emit: bool| {
+        let mut running = Running::new(steady.clone());
+        running.update(Frame {
+            presimulate: 1.0,
+            emit,
+            ..frame(0.0)
+        });
+        running.particles().len()
+    };
+    assert!(started(true) > 0);
+    assert_eq!(started(false), 0);
 }

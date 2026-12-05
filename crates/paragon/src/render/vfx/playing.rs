@@ -21,8 +21,9 @@ use paragon_core::rendering::visual_effect::phases::{
 use std::sync::Arc;
 
 /// The blend rate a phase's clip fades in at and the duration's fades out at (the float 3.0 at 0x00AE7130: 0x007E995C,
-/// 0x007E99DF): a weight moves by it per second (0x00815130, 0x008151F0; so a whole fade is about a third of a second,
-/// inferred from DAOLib ANIMATION.md's rate-to-time reading).
+/// 0x007E99DF): weight units a second, the tween linear (`ModelAnimationTree::SetWeight` 0x00813740 sets it with
+/// `WeightTween::SetLinear` 0x00815130, which keeps the rate over the weight's distance as the fraction a second that
+/// `Update` 0x008151F0 steps by), so a whole fade from 0 to 1 takes a third of a second.
 const BLEND_RATE: f32 = 3.0;
 
 /// The longest step the engine takes (0x008107F0: min(now - last, 0.1 s)).

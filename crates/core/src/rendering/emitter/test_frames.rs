@@ -119,6 +119,7 @@ fn frame_of(
 ) -> Frame {
     Frame {
         step: dt,
+        real_seconds: dt,
         node: now,
         carrier,
         orientation,
@@ -255,6 +256,7 @@ pub fn update(
 ) {
     let frame = Frame {
         step: input.step,
+        real_seconds: input.step,
         node: input.now,
         carrier: input.frame,
         orientation: input.orientation,

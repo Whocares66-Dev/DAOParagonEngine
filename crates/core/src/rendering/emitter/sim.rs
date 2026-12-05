@@ -295,6 +295,10 @@ impl Live {
 pub struct Frame {
     /// The Object's step of animation time: 0 while the game is paused and the Object does not animate in pause.
     pub step: f32,
+    /// The render clock's step, the graphics' frame seconds (`IGraphicsInternal::AdvanceApplicationTime` 0x0052AE80,
+    /// given the render timer's delta by `EclipseGame::UpdateRenderTimer` 0x00402690): real time, neither paused nor
+    /// scaled with the Object's animation.
+    pub real_seconds: f32,
     /// The node's world matrix and orientation now.
     pub node: NodeFrame,
     /// The frame its particles are carried with, now.
@@ -492,8 +496,11 @@ impl EmitterSim {
 
     /// `Object::PresimulateEmitters` (0x00548320) for this emitter, before its first step: with a presimulate time
     /// above 0, [`presimulate_steps`] steps of [`PRESIMULATE_STEP`] where it stands, with its values as they are,
-    /// emitting, nothing drawn. A mesh emitter has no minimum step, and its steps age only the particles it had before
-    /// them (the count it reads once, 0x005841D8), so what they bear is not aged by them.
+    /// nothing drawn. A mesh emitter has no minimum step, and its steps age only the particles it had before
+    /// them (the count it reads once, 0x005841D8), so what they bear is not aged by them. A sprite emitter's steps are
+    /// its update's own (`Update` 0x00552CF0 with `presimulate` true), so each tests the Object's emit bit after its
+    /// particles' update (0x00552CF0's test of the flags' bit 0): with the bit clear the first step bears nothing and
+    /// the update returns there, no step after it run. A mesh emitter tests no emit bit (0x00583F80).
     ///
     /// Departure: Paragon runs it at the emitter's first update that passes the gate, where the exe runs it at the
     /// scene's add; an emitter updated only when seen is not presimulated (inferred, #169: the exe tests the graphics
@@ -513,6 +520,7 @@ impl EmitterSim {
         if !mesh && emitter.update_only_when_visible {
             return;
         }
+        let emit = frame.emit || mesh;
         let mut updated = self.particles.len();
         for _ in 0..presimulate_steps(frame.presimulate, !mesh) {
             let step = Step {
@@ -520,9 +528,12 @@ impl EmitterSim {
                 before: frame.node,
                 carrier_before: frame.carrier,
                 frame,
-                emit: true,
+                emit,
             };
             self.step(emitter, &step, scene, random, mesh.then_some(&mut updated));
+            if !emit {
+                break;
+            }
         }
     }
 

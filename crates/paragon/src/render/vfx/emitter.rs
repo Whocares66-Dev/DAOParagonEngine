@@ -394,6 +394,7 @@ pub(crate) fn simulate_emitters(
             };
             let frame = Frame {
                 step: effect.step,
+                real_seconds: real.delta_secs(),
                 node: node_frame(now),
                 carrier: pose(carrier),
                 orientation: orientation.core(),

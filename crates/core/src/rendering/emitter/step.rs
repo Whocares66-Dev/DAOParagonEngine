@@ -50,7 +50,9 @@ struct Motion {
     /// (its update never writes it, 0x00583F80).
     world_acceleration: Vec3,
     pull: Option<Pull>,
-    /// The flipbook's advance this step (0x0055290D-0x0055293A): frames a second over rows times columns, unclamped.
+    /// The flipbook's advance this step: frames a second over rows times columns, unclamped, times the step's time for
+    /// a sprite (0x0055290D-0x0055293A) and times the graphics' frame seconds for a mesh particle, whatever the step
+    /// (`ObjectNodeEmitterMesh::Update` 0x00583F80: `FMUL [ECX+0x3C]` at 0x00584300, the divide at 0x00584315).
     flipbook: f32,
     radius_scale: f32,
 }
@@ -66,7 +68,12 @@ impl Motion {
             _ => live.world_acceleration,
         };
         let flipbook = if emitter.flipbook_type != 0 {
-            emitter.flipbook_frames_per_second * step.dt
+            let seconds = if sim.kind == NodeKind::Mesh {
+                frame.real_seconds
+            } else {
+                step.dt
+            };
+            emitter.flipbook_frames_per_second * seconds
                 / emitter.flipbook_rows.wrapping_mul(emitter.flipbook_columns) as f32
         } else {
             0.0
