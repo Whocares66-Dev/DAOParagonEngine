@@ -2,8 +2,8 @@
 //! its area, with the hero and the party as they were, the plots, the module's variables, and the
 //! area's objects as left, each under the id the save gave it.
 //!
-//! The reading is `daolib_sys::save`, core's typed reader of a saved game (DAOLib #202) copied into Paragon's
-//! model of a save, which its own saves share (capture.rs). What a load does is the engine's (DAOLib dev/LOAD_EVENTS.md, dev/SAVES.md):
+//! The reading is paragon-formats' (`paragon_data::savegame`), into Paragon's model of a save (daolib-sys's
+//! `save::Save`), which its own saves share (capture.rs). What a load does is the engine's (DAOLib dev/LOAD_EVENTS.md, dev/SAVES.md):
 //! the area is built from its saved struct rather than its template, the objects restored from
 //! save data send no SPAWN, and the area's load events are the save's (AREALOADSAVE_SPECIAL 41,
 //! PRELOADEXIT 42, POSTLOADEXIT 43), the game in mode 9 (Loading) until the last has run.
@@ -57,7 +57,7 @@ impl SaveTree {
         self.written
             .get(&key)
             .cloned()
-            .or_else(|| self.base.as_ref().and_then(|b| read_area(b, tag)))
+            .or_else(|| self.base.as_ref().and_then(|b| b.area(tag)))
     }
 
     /// An area's struct written (an area left).
@@ -87,19 +87,6 @@ impl SaveTree {
         }
         tags
     }
-}
-
-/// An area of a save, read whole, with each placeable's struct kept with its record where the save was read from an
-/// original's file: the struct the placeable's class reads its fields from (paragon-data's `keep_placeable_structs`);
-/// and each creature given the fields of its struct the typed record lacks (`keep_creature_fields`: its looping
-/// animation).
-pub fn read_area(save: &Save, tag: &str) -> Option<SavedArea> {
-    let mut area = save.area(tag)?;
-    if let Some(file) = save.structs() {
-        paragon_data::fields::keep_placeable_structs(file, &mut area);
-        paragon_data::fields::keep_creature_fields(file, &mut area);
-    }
-    Some(area)
 }
 
 /// What a placed object carries of the save it was restored from.
@@ -157,20 +144,15 @@ pub fn open(name: &str) -> Result<Arc<Save>, String> {
     let mut parsed = None;
     let read = paragon_core::gui::panels::saves::save_game_read(
         &bytes,
-        || matches!(parsed.insert(Save::parse(&bytes)), Ok(save) if save.supported()),
+        || matches!(parsed.insert(paragon_data::savegame::parse(&bytes)), Ok(save) if save.supported()),
         &path.to_string_lossy(),
         &players,
     );
-    let mut save = match parsed {
+    let save = match parsed {
         None => return Err(format!("save {name}: not a PC GFF V4.0 file")),
-        Some(Err(e)) => return Err(e.to_string()),
+        Some(Err(e)) => return Err(e),
         Some(Ok(save)) => save,
     };
-    // The hero's and the pool's fields their typed records lack (their looping animations, #571), as `read_area` gives
-    // an area's creatures theirs.
-    if let Some(file) = save.structs().cloned() {
-        paragon_data::fields::keep_party_fields(&file, &mut save);
-    }
     let Some(read) = read else {
         return Err(format!(
             "save {name}: build {} version {} is not one the game loads",

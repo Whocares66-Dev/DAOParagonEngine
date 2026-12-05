@@ -440,20 +440,20 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
     use paragon_core::world::objects::placeable::saved::load_from_struct;
     let queued = f.game.world.queue_len();
     let mut lists = PlaceableLists(p);
-    match &p.fields {
-        Some(fields) => load_from_struct(
-            &mut f.game,
-            id,
-            &paragon_data::fields::SaveFields(fields.node()),
-            &mut lists,
-        ),
-        None => load_from_struct(&mut f.game, id, &PlaceableRecord(p), &mut lists),
+    let loaded = p.fields.as_ref().and_then(|saved| {
+        paragon_data::fields::with_saved_struct(saved, |fields| {
+            load_from_struct(&mut f.game, id, fields, &mut lists);
+        })
+    });
+    if loaded.is_none() {
+        load_from_struct(&mut f.game, id, &PlaceableRecord(p), &mut lists);
     }
     f.game.world.truncate_queue(queued);
 }
 
-/// A placeable's record of Paragon's own model as the PLC1 struct it stands for, by label: what DAOLib's typed reader and
-/// Paragon's JSON keep of each field. A field the record keeps as absent (none) is absent here, as a struct without it.
+/// A placeable's record of Paragon's own model as the PLC1 struct it stands for, by label: what the model (paragon-data's
+/// read of a save) and Paragon's JSON keep of each field. A field the record keeps as absent (none) is absent here, as a
+/// struct without it.
 pub struct PlaceableRecord<'a>(pub &'a SavedPlaceable);
 
 impl paragon_core::world::state::record::Source for PlaceableRecord<'_> {
@@ -1948,7 +1948,7 @@ mod tests {
             return;
         };
         let path = daolib_sys::save::find_save(&name).expect("no such save");
-        let save = daolib_sys::save::Save::open(&path).expect("save");
+        let save = paragon_data::savegame::open(&path).expect("save");
         let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
         // The add-ins' plain copies (PARAGON_ADDINS) and the player's AddIns.xml, as main.rs builds the index: the hero's
         // weapons are an add-in's.

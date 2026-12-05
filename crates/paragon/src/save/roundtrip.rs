@@ -232,7 +232,7 @@ fn captured(name: &str) -> Option<(Save, Vec<u8>, World)> {
     let save = savegame::open(name).ok()?;
     let talks = crate::conversation::dialogue::talks::Talks::new(install.clone());
     let mut world = savegame::world_restore::world_from_save(&game, &install, &talks, &save, 0.0, None);
-    let saved_area = savegame::read_area(&save, &save.campaign.entry_area).expect("the entry area");
+    let saved_area = save.area(&save.campaign.entry_area).expect("the entry area");
     let area = put_area(&mut world, &saved_area, &install);
     paragon_core::game::party::membership::adopt_party(&mut world, area);
     // The load's later steps: the saved events taken back, the saved selection applied (core's `save::game_load`).
@@ -306,8 +306,8 @@ fn a_save_restored_and_captured_is_the_save() {
         keep("paragon.das", &written);
         eprintln!("{name}");
         let out = report(
-            &Save::parse(&original).expect("base"),
-            &Save::parse(&written).expect("reads"),
+            &paragon_data::savegame::parse(&original).expect("base"),
+            &paragon_data::savegame::parse(&written).expect("reads"),
         );
         wrong.extend(
             out.keys()
@@ -330,8 +330,8 @@ fn a_save_written_over_the_blank_is_listed_against_the_save() {
         keep("blank.das", &written);
         eprintln!("{name}");
         report(
-            &Save::parse(&original).expect("base"),
-            &Save::parse(&written).expect("reads"),
+            &paragon_data::savegame::parse(&original).expect("base"),
+            &paragon_data::savegame::parse(&written).expect("reads"),
         );
     }
 }
@@ -368,7 +368,7 @@ fn a_das_reloads_with_what_the_json_keeps() {
         let from_json: Save = serde_json::from_slice(&json).expect("json reads");
         let written = written(&again, &world, &daolib_sys::save::blank().expect("blank"));
         eprintln!("{name}");
-        let out = report(&from_json, &Save::parse(&written).expect("reads"));
+        let out = report(&from_json, &paragon_data::savegame::parse(&written).expect("reads"));
         lost.extend(
             out.keys()
                 .filter(|p| LISTS.iter().any(|l| p.starts_with(l)) && !KNOWN.iter().any(|k| p.starts_with(k)))

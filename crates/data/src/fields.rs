@@ -1,17 +1,18 @@
 //! Core's record walkers answered from the install's files: a template's fields by name over paragon-formats' GFF3
-//! reader, an area's instance by name over DAOLib's typed view of it, a save's struct by number over its GFF4 reader, and a save's
-//! struct written through its GFF4 editor ([`paragon_core::world::state::record::Source`] and [`Sink`]). Each reads or sets
-//! what the file has at a label and knows nothing of what the field is for; a record's declaration or a class's handle says
-//! which label a field is and at what width. A save's placeable structs are kept with their records for the load
-//! ([`keep_placeable_structs`]) and written again by the placeable's class over DAOLib's typed writer
-//! ([`write_placeables`]); a save's creatures are given the fields their typed records lack ([`keep_creature_fields`],
-//! [`keep_party_fields`]), and those fields written again over the typed writer's ([`write_looping_animations`]).
+//! reader, an area's instance by name over DAOLib's typed view of it, a save's struct by number over paragon-formats'
+//! GFF4 reader, and a save's struct written through DAOLib's GFF4 editor ([`paragon_core::world::state::record::Source`]
+//! and [`Sink`]). Each reads or sets what the file has at a label and knows nothing of what the field is for; a record's
+//! declaration or a class's handle says which label a field is and at what width. A save's placeable structs are kept
+//! with their records by the save's read (paragon-data's [`crate::savegame`]), read for the load
+//! ([`with_saved_struct`]) and written again by the placeable's class over DAOLib's typed writer ([`write_placeables`]);
+//! a save's creatures' looping animations, which the typed writer does not carry, are written over its
+//! ([`write_looping_animations`]).
 
 use daolib_sys::{Gff4Editor, Gff4Node};
 use paragon_core::scripting::value::OBJECT_INVALID;
 use paragon_core::world::state::object::TlkString;
 use paragon_core::world::state::record::{Label, Sink, Source, Value, Width};
-use paragon_formats::gff3;
+use paragon_formats::{gff3, gff4};
 
 /// A template's fields by name (`.utp`, `.utc`, ...), as `CResGFF::ReadField*` reads them: its top struct.
 pub struct TemplateFields<'a>(pub gff3::Struct<'a>);
@@ -75,7 +76,7 @@ impl Source for InstanceFields<'_> {
 }
 
 /// A save's struct by number (a PLC1, a CRE1, ...), as `Gff4::BlockRef::Get*` reads it.
-pub struct SaveFields<'a>(pub Gff4Node<'a>);
+pub struct SaveFields<'a>(pub gff4::Struct<'a>);
 
 impl Source for SaveFields<'_> {
     fn get(&self, label: Label, width: Width) -> Option<Value> {
@@ -88,20 +89,35 @@ impl Source for SaveFields<'_> {
         match width {
             Width::Text => self.0.string(number).map(Value::Text),
             Width::Tlk => {
-                let strref = self.0.strref(number)?;
+                let strref = self.0.tlk(number)?.strref;
                 Some(Value::Tlk(TlkString {
                     strref: (strref != OBJECT_INVALID).then_some(strref as i32),
                     text: self.0.tlk_text(number).filter(|t| !t.is_empty()),
                 }))
             }
-            Width::F32 => self.0.float(number).map(Value::Float),
+            Width::F32 => self
+                .0
+                .floats(number)
+                .and_then(|f| f.first().copied())
+                .map(Value::Float),
             Width::Vec3 | Width::Quat => {
-                let floats = self.0.floats(number);
-                (Some(floats.len()) == width.floats()).then_some(Value::Floats(floats))
+                let floats = self.0.floats(number)?;
+                (Some(floats.len()) == width.floats()).then(|| Value::Floats(floats.to_vec()))
             }
             _ => self.0.int(number).map(|v| Value::Int(width.narrow(v))),
         }
     }
+}
+
+/// The struct a placeable's record was read from ([`daolib_sys::save::SavedPlaceable::fields`]), its fields given to
+/// `then`: none where the file's bytes do not parse or name no such template (then the record stands for it).
+pub fn with_saved_struct<R>(
+    saved: &daolib_sys::save::SavedStruct,
+    then: impl FnOnce(&SaveFields<'_>) -> R,
+) -> Option<R> {
+    let file = gff4::File::parse(&saved.file).ok()?;
+    let at = file.struct_at(saved.template, saved.offset)?;
+    Some(then(&SaveFields(at)))
 }
 
 /// A save's struct being written, through the file's editor: a field set where the struct's template has it, at the
@@ -143,66 +159,6 @@ impl Sink for SaveStruct<'_, '_> {
     }
 }
 
-/// Each placeable struct of the save's area kept with its record, matched by its ObjectID: the struct the placeable's load
-/// reads its fields from ([`paragon_core::world::objects::placeable::saved::load_from_struct`]). The area is the save's
-/// ARE1 of the same tag (its list 16010); a record no struct matches keeps none.
-pub fn keep_placeable_structs(file: &std::sync::Arc<daolib_sys::Gff4>, area: &mut daolib_sys::save::SavedArea) {
-    let Some(node) = saved_area(file, &area.tag) else {
-        return;
-    };
-    let by_id = by_object_id(&node, paragon_core::save::labels::AREA_PLACEABLES);
-    for p in &mut area.placeables {
-        p.fields = by_id.get(&p.id).and_then(|n| n.owned(file));
-    }
-}
-
-/// Each creature of the save's area given what its struct holds that DAOLib's typed record does not carry, matched by
-/// its ObjectID in the area's list (16011): its looping animation (SavegameObjectLoopingAnimation 16256, which
-/// `CCObject::LoadFromStruct` 0x00698ED0 reads as a dword where the struct has it, 0x00698F90 to 0x00698FC6). A record
-/// no struct matches, or whose struct has no such field, keeps none.
-pub fn keep_creature_fields(file: &std::sync::Arc<daolib_sys::Gff4>, area: &mut daolib_sys::save::SavedArea) {
-    use paragon_core::save::labels;
-    let Some(node) = saved_area(file, &area.tag) else {
-        return;
-    };
-    let by_id = by_object_id(&node, labels::AREA_CREATURES);
-    for c in &mut area.creatures {
-        c.looping_animation = looping_animation(by_id.get(&c.id));
-    }
-}
-
-/// The hero and each member of the party's pool given what their structs hold that DAOLib's typed records do not carry:
-/// their looping animation, which their loads read as an area creature's is read (`CCObject::LoadFromStruct`
-/// 0x00698ED0, reached through `CCCreature::Load` 0x006ABDC0 after the template: the hero's from
-/// `CCPlayer::LoadFromSavegame` 0x0069DBB0 by `CreateHero` 0x0069D910, each pool member's from `CCParty::Load`
-/// 0x00637D50). The hero's struct is the player's (16002) CRP1 (16208), the pool's the party's (16003) CRL1s (16204),
-/// each member matched by its ObjectID; a record no struct matches, or whose struct has no such field, keeps none.
-pub fn keep_party_fields(file: &daolib_sys::Gff4, save: &mut daolib_sys::save::Save) {
-    use paragon_core::save::labels;
-    let Some(root) = file.root() else {
-        return;
-    };
-    let hero = root
-        .child(labels::PLAYERCHAR)
-        .and_then(|p| p.child(labels::PLAYER_CHAR_CHAR));
-    save.hero.looping_animation = looping_animation(hero.as_ref());
-    let Some(party) = root.child(labels::PARTY_LIST) else {
-        return;
-    };
-    let by_id = by_object_id(&party, labels::PARTY_POOL_MEMBERS);
-    for c in &mut save.party.pool {
-        c.looping_animation = looping_animation(by_id.get(&c.id));
-    }
-}
-
-/// A creature struct's SavegameObjectLoopingAnimation (16256), read as `CCObject::LoadFromStruct` (0x00698ED0) reads
-/// it: a raw dword where the struct's template has the field (`HasField` at 0x00698F90, `GetRawDword` at 0x00698FC6).
-fn looping_animation(creature: Option<&Gff4Node<'_>>) -> Option<u32> {
-    creature
-        .and_then(|n| n.int(paragon_core::save::labels::OBJECT_LOOPING_ANIMATION))
-        .map(|row| row as u32)
-}
-
 /// A save's bytes with each creature's looping animation (SavegameObjectLoopingAnimation 16256) written over what
 /// DAOLib's typed writer wrote, which carries no such field: the row the model holds for the creature (Paragon's
 /// capture: its body's next row, `CCObject::SaveToStruct` 0x00697EE0 at 0x00697FB2 to 0x00697FF2), into its struct
@@ -242,23 +198,6 @@ pub fn write_looping_animations(bytes: &[u8], save: &daolib_sys::save::Save) -> 
         }
     }
     Ok(editor.bytes())
-}
-
-/// The save's area struct of a tag: an ARE1 of the top struct's list 16001.
-fn saved_area<'f>(file: &'f daolib_sys::Gff4, tag: &str) -> Option<Gff4Node<'f>> {
-    use paragon_core::save::labels;
-    file.root()
-        .into_iter()
-        .flat_map(|r| r.list(labels::AREA_LIST))
-        .find(|a| a.string(labels::TAG).is_some_and(|t| t.eq_ignore_ascii_case(tag)))
-}
-
-/// The structs of one of an area's object lists, by their ObjectID.
-fn by_object_id<'f>(area: &Gff4Node<'f>, list: u32) -> std::collections::HashMap<u32, Gff4Node<'f>> {
-    area.list(list)
-        .into_iter()
-        .filter_map(|o| Some((o.int(paragon_core::save::labels::OBJECT_ID)? as u32, o)))
-        .collect()
 }
 
 /// A save's bytes with each placeable struct of every area written again by the placeable's class from the world

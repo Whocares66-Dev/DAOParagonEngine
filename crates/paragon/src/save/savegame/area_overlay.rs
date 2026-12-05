@@ -562,7 +562,7 @@ mod tests {
         let Some(path) = daolib_sys::save::find_save("Lyna/Slot_10") else {
             return;
         };
-        let save = daolib_sys::save::Save::open(&path).expect("save");
+        let save = paragon_data::savegame::open(&path).expect("save");
         let saved = save
             .hero
             .heroic_party_stats

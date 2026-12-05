@@ -155,7 +155,7 @@ fn original_saves(install: &daolib_sys::Index, hero: &str, talks: &Talks) -> Vec
             // `.das`'s own write time (`GatherSaves` 0x006D0A50, `AddSaveFileInfo` called at 0x006D0F2C regardless).
             let meta = std::fs::read(&met)
                 .ok()
-                .and_then(|b| daolib_sys::save::Meta::parse(&b).ok())
+                .and_then(|b| paragon_data::savegame::meta(&b).ok())
                 .unwrap_or_default();
             let modified = std::fs::metadata(&das).and_then(|m| m.modified()).map_or(0, unix_of);
             let kind = if own { kind - 10 } else { kind };
@@ -266,7 +266,7 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks, for_import: Option<&str>) 
                 }
                 let dir = daolib_sys::save::find_save(&e.load)?;
                 let met = PathBuf::from(format!("{}.met", dir.display()));
-                daolib_sys::save::Meta::parse(&std::fs::read(met).ok()?).ok()
+                paragon_data::savegame::meta(&std::fs::read(met).ok()?).ok()
             })
             .unwrap_or_default();
         if let Some(current) = for_import {

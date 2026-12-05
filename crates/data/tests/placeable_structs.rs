@@ -10,7 +10,7 @@
 //! PARAGON_TEST_SAVE names the save (`<character>/<slot>`, found as the game finds them: PARAGON_DOCUMENTS), PARAGON_GAME the
 //! install; skipped where either is missing.
 
-use daolib_sys::{Gff4, Gff4Node, Index};
+use daolib_sys::Index;
 use paragon_core::game::Game;
 use paragon_core::save::labels;
 use paragon_core::world::World;
@@ -21,6 +21,7 @@ use paragon_core::world::state::object::saved::{LoadLists, OBJECT_ID, SaveLists,
 use paragon_core::world::state::record::{Label, Sink, Source, Value, Width};
 use paragon_data::fields::SaveFields;
 use paragon_data::install_data::InstallData;
+use paragon_formats::gff4;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -149,13 +150,13 @@ fn every_placeable_struct_is_written_as_it_was_read() {
         return;
     };
     let bytes = std::fs::read(&path).expect("the save");
-    let file = Gff4::parse(&bytes).expect("a GFF4 file");
+    let file = gff4::File::parse(&bytes).expect("a GFF4 file");
     let data = InstallData::new(&index, None);
     let mut tally: BTreeMap<u32, Tally> = BTreeMap::new();
     let mut structs = 0;
-    let areas: Vec<Gff4Node<'_>> = file.root().expect("the top struct").list(labels::AREA_LIST);
+    let areas: Vec<gff4::Struct<'_>> = file.root().expect("the top struct").structs(labels::AREA_LIST);
     for area in areas {
-        for at in area.list(labels::AREA_PLACEABLES) {
+        for at in area.structs(labels::AREA_PLACEABLES) {
             assert_eq!(at.label(), SAVE);
             structs += 1;
             let source = Asked {

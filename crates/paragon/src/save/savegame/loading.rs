@@ -149,7 +149,7 @@ fn start_from_save(world: &mut bevy::ecs::world::World, loaded: LoadedGame) -> R
     let mut area = Area::read(&install, &save.campaign.entry_area)?;
     // The creatures the graphics detail chooses (CCArea::ReadCreatureList 0x00683820, ClientOptions +0x4F0; #438).
     let detail = rules::rules(world).interface.graphics_detail_level;
-    if let Some(saved) = crate::save::savegame::read_area(&save, &area.tag) {
+    if let Some(saved) = save.area(&area.tag) {
         overlay_area(&mut area, &saved, detail);
     } else {
         area.select_creatures(detail);

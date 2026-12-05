@@ -748,7 +748,7 @@ pub const GENDER_NAME_HASH: u32 = 0xB22D_0123;
 ///
 /// Left: the exe keeps the string's id in the LocString (0x004D1C70, 0x00401E90) for the interface to resolve, where
 /// the hero list here holds the text itself, the empty string where the talk table has none. The field is read from
-/// the GFF through its template view (0x004D54D0, 0x004D5230, 0x004E4300), here by the native `Meta::parse`. The table
+/// the GFF through its template view (0x004D54D0, 0x004D5230, 0x004E4300), here by paragon-formats' reader. The table
 /// store's global (0x00C1D090) and `FindTable` loading a worksheet on first use (0x004DF580) are the host's tables.
 /// The SEH frame, the security cookie and the temporaries' destructors (0x004C0DB0) are the compiler's.
 pub fn read_meta_gender(
@@ -780,7 +780,7 @@ pub const CLASS_NAME_HASH: u32 = 0x3273_F70D;
 ///
 /// Left: the exe keeps the string's id in the LocString (0x004D1C70, 0x00401E90) for the interface to resolve, where
 /// the hero list here holds the text itself, the empty string where the talk table has none. The field is read from
-/// the GFF through its template view (0x004D54D0, 0x004D5230, 0x004E4300), here by the native `Meta::parse`. The table
+/// the GFF through its template view (0x004D54D0, 0x004D5230, 0x004E4300), here by paragon-formats' reader. The table
 /// store's global (0x00C1D090) and `FindTable` loading a worksheet on first use (0x004DF580) are the host's tables.
 /// The SEH frame, the security cookie, the empty LocString's copy field by field (0x006CC330 to 0x006CC36A) and the
 /// temporaries' destructors (0x004C0DB0) are the compiler's.
@@ -818,7 +818,7 @@ pub const RACE_LABEL_HASH: u32 = 0xB49C_A166;
 ///
 /// Left: the exe keeps the string's id in the LocString (0x004D1C70, 0x00401E90) for the interface to resolve, where
 /// the hero list here holds the text itself, the empty string where the talk table has none. The fields are read from
-/// the GFF through its template view (0x004D54D0, 0x004D5230, 0x004E4300), here by the native `Meta::parse`. The table
+/// the GFF through its template view (0x004D54D0, 0x004D5230, 0x004E4300), here by paragon-formats' reader. The table
 /// store's global (0x00C1D090) and `FindTable` loading a worksheet on first use (0x004DF580), both tables before
 /// either is tested, are the host's tables. The SEH frame, the security cookies and the strings' constructor and
 /// destructors (0x004C0D90, 0x004C0DB0) are the compiler's.

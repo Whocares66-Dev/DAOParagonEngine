@@ -409,7 +409,7 @@ pub fn import_hero(
     save: &Save,
     appearance_only: bool,
 ) -> bool {
-    // A save the shim opened has the hero's record (`dl_save_open` refuses one without SavegamePlayerCharChar); its party
+    // A save read has the hero's record (`paragon_data::savegame` refuses one without SavegamePlayerCharChar); its party
     // list (16003, `GetPartyListStruct` 0x00642F60) it may lack.
     let saved = paragon_core::game_modes::chargen::cc_player::SavedHero {
         has_hero: true,

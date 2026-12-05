@@ -246,7 +246,7 @@ pub fn write_slot(
         Some(path) => {
             let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
             if meta.area.is_empty() {
-                meta.area = Meta::parse(&bytes).map_err(|e| e.to_string())?.area;
+                meta.area = paragon_data::savegame::meta(&bytes)?.area;
             }
             meta.write(Some(&bytes)).map_err(|e| e.to_string())?
         }
@@ -346,10 +346,10 @@ fn write_synced(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// What a written save must be before it is let near the disk: bytes core's reader reads back as a save with the same
-/// hero template, the same pool and every area given, and metadata it reads.
+/// What a written save must be before it is let near the disk: bytes the save's reader (paragon-data's `savegame`) reads
+/// back as a save with the same hero template, the same pool and every area given, and metadata it reads.
 fn verify(expected: &Save, bytes: &[u8], met: &[u8]) -> Result<(), String> {
-    let back = Save::parse(bytes).map_err(|e| format!("the written save does not read back: {e}"))?;
+    let back = paragon_data::savegame::parse(bytes).map_err(|e| format!("the written save does not read back: {e}"))?;
     if !back.hero.template.eq_ignore_ascii_case(&expected.hero.template) {
         return Err("the written save's hero is not the one given".into());
     }
@@ -361,7 +361,7 @@ fn verify(expected: &Save, bytes: &[u8], met: &[u8]) -> Result<(), String> {
             return Err(format!("the written save lacks the area {}", a.tag));
         }
     }
-    Meta::parse(met).map_err(|e| format!("the written metadata does not read back: {e}"))?;
+    paragon_data::savegame::meta(met).map_err(|e| format!("the written metadata does not read back: {e}"))?;
     Ok(())
 }
 
@@ -674,7 +674,7 @@ mod tests {
         save.areas.push(area);
         let blank = daolib_sys::save::blank().expect("core makes a blank");
         let written = save.write_original(&blank).expect("written");
-        let back = Save::parse(&written.bytes).expect("reads");
+        let back = paragon_data::savegame::parse(&written.bytes).expect("reads");
         assert_eq!(back.hero.template, "default_player");
         assert_eq!(back.hero.name.as_deref(), Some("Lyna"));
         assert_eq!(back.party.id, 3);
@@ -688,14 +688,14 @@ mod tests {
         let mut save = hero_save();
         let blank = daolib_sys::save::blank().expect("core makes a blank");
         let plain = save.write_original(&blank).expect("written");
-        assert!(!Save::parse(&plain.bytes).expect("reads").cheat_used);
+        assert!(!paragon_data::savegame::parse(&plain.bytes).expect("reads").cheat_used);
         save.cheat_used = true;
         let cheated = save.write_original(&blank).expect("written");
-        let back = Save::parse(&cheated.bytes).expect("reads");
+        let back = paragon_data::savegame::parse(&cheated.bytes).expect("reads");
         assert!(back.cheat_used);
         // Written again over the file that has it, the model read from it still has it: a load then a save keeps the flag.
         let again = back.write_original(&cheated.bytes).expect("written");
-        assert!(Save::parse(&again.bytes).expect("reads").cheat_used);
+        assert!(paragon_data::savegame::parse(&again.bytes).expect("reads").cheat_used);
     }
 
     /// The player's map zoom and legend (PLYR's 16295 and 16296, which `LoadFromSavegame` 0x0069DBB0 reads at 0x0069DC81
@@ -707,7 +707,7 @@ mod tests {
         save.map_legend = true;
         let blank = daolib_sys::save::blank().expect("core makes a blank");
         let written = save.write_original(&blank).expect("written");
-        let back = Save::parse(&written.bytes).expect("reads");
+        let back = paragon_data::savegame::parse(&written.bytes).expect("reads");
         assert_eq!((back.map_zoom, back.map_legend), (0.25, true));
     }
 
@@ -718,7 +718,7 @@ mod tests {
     fn a_save_without_a_cheat_used_is_rewritten_byte_for_byte() {
         let blank = daolib_sys::save::blank().expect("core makes a blank");
         let first = hero_save().write_original(&blank).expect("written");
-        let back = Save::parse(&first.bytes).expect("reads");
+        let back = paragon_data::savegame::parse(&first.bytes).expect("reads");
         assert!(!back.cheat_used);
         let second = back.write_original(&first.bytes).expect("written");
         assert!(first.bytes == second.bytes, "the rewrite changed the file");
@@ -872,7 +872,7 @@ mod tests {
         assert_eq!(made.das, folder.join("Beforethetower.das"));
         assert_eq!(std::fs::read(&made.das).unwrap(), made.written.bytes);
         let met = std::fs::read(folder.join("Beforethetower.das.met")).expect("the .met beside it");
-        let meta = Meta::parse(&met).expect("the metadata reads");
+        let meta = paragon_data::savegame::meta(&met).expect("the metadata reads");
         assert_eq!(meta.name, "Before: the tower!");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1037,7 +1037,7 @@ mod tests {
     fn a_sound_objects_active_flag_and_the_audio_regions_survive_a_das() {
         let blank = daolib_sys::save::blank().expect("core makes a blank");
         let first = audio_save().write_original(&blank).expect("written");
-        let back = Save::parse(&first.bytes).expect("reads");
+        let back = paragon_data::savegame::parse(&first.bytes).expect("reads");
         let area = back.area("tst100ar_audio").expect("the area");
         let flags: Vec<(&str, bool)> = area.sound_objects.iter().map(|s| (s.tag.as_str(), s.active)).collect();
         assert_eq!(flags, [("amb_a", true), ("amb_b", false)]);
@@ -1064,9 +1064,14 @@ mod tests {
         area.sound_objects[1].active = true;
         area.triggers[0].reverb = Some("hall".into());
         let mut changed = back;
-        changed.areas.push(area);
+        let held = changed
+            .areas
+            .iter_mut()
+            .find(|a| a.tag == "tst100ar_audio")
+            .expect("the area is held");
+        *held = area;
         let second = changed.write_original(&first.bytes).expect("written");
-        let area = Save::parse(&second.bytes)
+        let area = paragon_data::savegame::parse(&second.bytes)
             .expect("reads")
             .area("tst100ar_audio")
             .expect("area");
@@ -1093,7 +1098,7 @@ mod tests {
         });
         let blank = daolib_sys::save::blank().expect("core makes a blank");
         let written = save.write_original(&blank).expect("written");
-        let back = Save::parse(&written.bytes).expect("reads");
+        let back = paragon_data::savegame::parse(&written.bytes).expect("reads");
         let mut area = back.area("tst200ar_sound").expect("the area");
         assert_eq!(area.sound_objects.len(), 1);
         area.sound_objects.remove(0)

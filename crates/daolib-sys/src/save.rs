@@ -1154,11 +1154,10 @@ pub struct SavedCreature {
     pub portrait: Option<SavedPortrait>,
     /// SavegameObjectLoopingAnimation (16256, 0x3F80): the row its animation hands on to when saved (its next
     /// animation, +0x140, written by `CCObject::SaveToStruct` 0x00697EE0 at 0x00697FB2), which
-    /// `CCObject::LoadFromStruct` (0x00698ED0) plays again: a creature saved sitting sits (#566). The shim's record
-    /// does not carry it: Paragon's load reads it from the creature's struct (paragon-data's `keep_creature_fields` for
-    /// an area's, `keep_party_fields` for the hero and the pool), Paragon's capture gives it from the creature's body,
-    /// and its write lays it over the file (`write_looping_animations`, #571). None where the struct has no such field
-    /// and in a record of Paragon's own model from before it was kept.
+    /// `CCObject::LoadFromStruct` (0x00698ED0) plays again: a creature saved sitting sits (#566). paragon-formats' reader
+    /// gives it for the hero, the pool and an area's creatures alike, Paragon's capture gives it from the creature's body,
+    /// and its write lays it over the file (paragon-data's `write_looping_animations`, #571: DAOLib's typed writer does not
+    /// carry it). None where the struct has no such field and in a record of Paragon's own model from before it was kept.
     #[serde(default)]
     pub looping_animation: Option<u32>,
 }
@@ -1247,7 +1246,31 @@ pub struct SavedPlaceable {
     /// The PLC1 struct the record was read from, where it was read from an original's file: the fields a load reads by
     /// their labels (Paragon's `placeable::load_from_struct`). None for a record of Paragon's own model.
     #[serde(skip)]
-    pub fields: Option<crate::Gff4Struct>,
+    pub fields: Option<SavedStruct>,
+}
+
+/// A struct of an original's save held with the file's bytes, so that a record can keep the struct it was read from
+/// between the save's read and the object's load: the place paragon-formats' GFF4 reader gives it back from
+/// (`gff4::File::struct_at`, its template's index and its offset in the bytes). paragon-data's `fields::with_saved_struct`
+/// reads it.
+#[derive(Clone)]
+pub struct SavedStruct {
+    pub file: std::sync::Arc<[u8]>,
+    pub template: usize,
+    pub offset: usize,
+}
+
+impl std::fmt::Debug for SavedStruct {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "SavedStruct(template {} at {})", self.template, self.offset)
+    }
+}
+
+/// Two holders are equal by their own fields: the struct a record was read from is where it came from, not part of it.
+impl PartialEq for SavedStruct {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
 
 /// A trigger (`TRGR` and its kinds).

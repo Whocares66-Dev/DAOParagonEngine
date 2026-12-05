@@ -505,7 +505,7 @@ mod tests {
         });
         let blank = daolib_sys::save::blank().expect("core makes a blank");
         let written = save.write_original(&blank).expect("written");
-        let back = Save::parse(&written.bytes).expect("reads");
+        let back = paragon_data::savegame::parse(&written.bytes).expect("reads");
         let area = back.area("bhn100ar_castle_cousland").expect("the area reads back");
         let mut got: Vec<_> = area.creatures[0].vars.clone();
         got.sort_by(|a, b| a.name.cmp(&b.name));
@@ -620,10 +620,8 @@ mod tests {
         let blank = daolib_sys::save::blank().expect("core makes a blank");
         let written = save.write_original(&blank).expect("written");
         let bytes = paragon_data::fields::write_looping_animations(&written.bytes, &save).expect("laid over");
-        let mut back = Save::parse(&bytes).expect("reads");
-        let file = back.structs().cloned().expect("read from a file");
-        paragon_data::fields::keep_party_fields(&file, &mut back);
-        let area = savegame::read_area(&back, "bhn100ar_castle_cousland").expect("the area reads back");
+        let back = paragon_data::savegame::parse(&bytes).expect("reads");
+        let area = back.area("bhn100ar_castle_cousland").expect("the area reads back");
         assert_eq!(back.hero.looping_animation, Some(SITTING), "the hero");
         assert_eq!(
             back.party.pool.iter().map(|c| c.looping_animation).collect::<Vec<_>>(),
