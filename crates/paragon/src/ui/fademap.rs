@@ -22,7 +22,7 @@
 //! - A pin's `LastState` is its own attribute: the status before its last change (core's `world::worldmap::pins`), which
 //!   the movie writes back with the status it showed.
 
-use crate::scripting::ScriptWorld;
+use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 use paragon_core::gui::full_screen::Screen;
@@ -32,7 +32,7 @@ use paragon_core::gui::panels::fademap::{FadeMapView, take_last_states};
 /// wrote kept on the pins, and the view read again from the world map.
 pub(crate) fn refresh(
     tree: Res<SharedTree>,
-    mut world: ResMut<ScriptWorld>,
+    mut state: rules::StateMut,
     talks: Res<crate::conversation::dialogue::talks::Talks>,
 ) {
     let mut t = tree.0.lock().unwrap();
@@ -40,11 +40,11 @@ pub(crate) fn refresh(
         t.fademap = None;
         return;
     }
-    // What the movie wrote: each pin's LastState, kept on the pin. The world is marked changed only where a pin took one.
-    if take_last_states(&mut t, &mut world.bypass_change_detection().0.world_map) {
-        world.set_changed();
+    // What the movie wrote: each pin's LastState, kept on the pin. The state is marked changed only where a pin took one.
+    if take_last_states(&mut t, &mut state.bypass_change_detection().world_map) {
+        state.set_changed();
     }
-    let view = FadeMapView::of(&world.0.world_map, &|id| talks.string(id).unwrap_or_default());
+    let view = FadeMapView::of(&state.world_map, &|id| talks.string(id).unwrap_or_default());
     if t.fademap.as_ref() != Some(&view) {
         t.fademap = Some(view);
     }

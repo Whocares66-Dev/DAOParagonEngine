@@ -17,7 +17,7 @@
 //! and keeps the selection (0x00707CB0), so a reopened journal lands where it was left and a quest alert on its quest.
 
 use crate::conversation::dialogue::talks::Talks;
-use crate::scripting::ScriptWorld;
+use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 use paragon_core::gui::full_screen::Screen;
@@ -26,10 +26,10 @@ use paragon_core::gui::tree::{CodexGroupView, CodexView, GroupView, QuestView};
 
 /// The scene shown (`SetFullScreenGUI Journal`, every path to it): what it reads is made now, before the movie's first frame, and
 /// its show runs on it (0x00708280, the journal being the world's).
-pub(crate) fn on_show(tree: &SharedTree, world: &ScriptWorld, talks: &Talks) {
-    let view = view_of(&world.0.journal, talks);
+pub(crate) fn on_show(tree: &SharedTree, state: &paragon_core::world::WorldState, talks: &Talks) {
+    let view = view_of(&state.journal, talks);
     let mut t = tree.0.lock().unwrap();
-    t.journal_scene.on_show(&world.0.journal, &view.codex);
+    t.journal_scene.on_show(&state.journal, &view.codex);
     t.journal = view;
 }
 
@@ -60,7 +60,7 @@ pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
 /// While the journal is up its view is kept, looked at twice a second.
 pub fn journal_view(
     tree: Res<SharedTree>,
-    mut world: ResMut<ScriptWorld>,
+    mut state: rules::StateMut,
     talks: Res<Talks>,
     time: Res<Time<Real>>,
     mut next: Local<f32>,
@@ -68,18 +68,15 @@ pub fn journal_view(
     if !tree.0.lock().unwrap().up(Screen::Journal) {
         return;
     }
-    // What the movie wrote of the groups (core's `take_group_writes`): the world is marked changed only where it wrote.
-    if take_group_writes(
-        &mut tree.0.lock().unwrap(),
-        &mut world.bypass_change_detection().0.journal,
-    ) {
-        world.set_changed();
+    // What the movie wrote of the groups (core's `take_group_writes`): the state is marked changed only where it wrote.
+    if take_group_writes(&mut tree.0.lock().unwrap(), &mut state.bypass_change_detection().journal) {
+        state.set_changed();
     }
     if time.elapsed_secs() < *next {
         return;
     }
     *next = time.elapsed_secs() + 0.5;
-    let view = view_of(&world.0.journal, &talks);
+    let view = view_of(&state.journal, &talks);
     let mut t = tree.0.lock().unwrap();
     if t.journal != view {
         t.journal = view;
@@ -149,9 +146,9 @@ fn view_of(j: &paragon_core::world::plots::journal::Journal, talks: &Talks) -> p
 /// The journal's messages: the active quest marked (`Journal::SetActivePlot` 0x006F4080), a codex entry read
 /// (`HandleMessage_MarkCodexAsReadMessage` 0x006EEA50), every entry read (`HandleMessage_MarkAllCodexAsReadMessage` 0x006ED620).
 /// True where it was one.
-pub fn message(message: &str, world: &mut ScriptWorld) -> bool {
+pub fn message(message: &str, state: &mut paragon_core::world::WorldState) -> bool {
     let (name, args) = message.split_once(' ').unwrap_or((message, ""));
-    let journal = &mut world.0.journal;
+    let journal = &mut state.journal;
     match name {
         "Journal.SetActiveQuest" => journal.set_active_plot(args.trim()),
         "Journal.MarkCodexAsRead" => journal.codex.handle_message_mark_codex_as_read_message(args.trim()),

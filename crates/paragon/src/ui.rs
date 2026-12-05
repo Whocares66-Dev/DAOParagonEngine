@@ -81,9 +81,9 @@ use bevy::prelude::*;
 pub(crate) struct FloatyLayerPlayed;
 
 /// The scripts' floaty requests dropped where no floaty layer plays them (no interface, or its movie not played).
-pub(crate) fn drop_floaty_requests(mut world: ResMut<crate::scripting::ScriptWorld>) {
-    if !world.0.interface.floaties.is_empty() {
-        world.0.interface.floaties.clear();
+pub(crate) fn drop_floaty_requests(mut state: crate::scripting::rules::StateMut) {
+    if !state.interface.floaties.is_empty() {
+        state.interface.floaties.clear();
     }
 }
 
@@ -94,8 +94,8 @@ pub(crate) struct PortraitsPlayed;
 
 /// The scripts' calls into movies dropped where no portraits movie plays them (the exe's target `[ClientExoApp+0x158]` is
 /// null): no interface, or its movie not played.
-pub(crate) fn drop_movie_calls(mut world: ResMut<crate::scripting::ScriptWorld>) {
-    if !world.0.interface.movie_calls.is_empty() {
-        world.0.interface.movie_calls.clear();
+pub(crate) fn drop_movie_calls(mut state: crate::scripting::rules::StateMut) {
+    if !state.interface.movie_calls.is_empty() {
+        state.interface.movie_calls.clear();
     }
 }

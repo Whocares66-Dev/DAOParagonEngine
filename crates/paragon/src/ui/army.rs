@@ -21,7 +21,7 @@
 //! - The movie clears `NewActionSet` (after its intro) and an action's `Updated` (a rollover) by writing them; the writes
 //!   are taken back into the script world by core's `take_movie_writes`, and the view is core's `ArmyView::of`.
 
-use crate::scripting::ScriptWorld;
+use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 
@@ -29,18 +29,18 @@ use paragon_core::gui::panels::army::{ArmyView, take_movie_writes};
 
 /// The bar's data from the script world each frame: the action table read where it is not yet, the movie's writes
 /// taken back, the view for the tokens.
-pub(crate) fn sync(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, install: Res<crate::world::level::Install>) {
-    // The world is borrowed to write only for a load or a movie's write: a frame with neither leaves it unchanged.
-    if world.0.plot_actions.table.is_empty() {
+pub(crate) fn sync(tree: Res<SharedTree>, mut state: rules::StateMut, install: Res<crate::world::level::Install>) {
+    // The state is borrowed to write only for a load or a movie's write: a frame with neither leaves it unchanged.
+    if state.plot_actions.table.is_empty() {
         let data = crate::scripting::install_data::InstallData::new(&install.0, None);
-        world.0.plot_actions.load_army_infos_from_gda(&data);
+        state.plot_actions.load_army_infos_from_gda(&data);
     }
     let mut t = tree.0.lock().unwrap();
     // What the movie wrote: NewActionSet once its intro has played, an action's Updated at a rollover.
-    if take_movie_writes(&mut t, &mut world.bypass_change_detection().0.plot_actions) {
-        world.set_changed();
+    if take_movie_writes(&mut t, &mut state.bypass_change_detection().plot_actions) {
+        state.set_changed();
     }
-    let view = ArmyView::of(&world.0.plot_actions);
+    let view = ArmyView::of(&state.plot_actions);
     if t.army.as_ref() != Some(&view) {
         t.army = Some(view);
     }
@@ -49,7 +49,7 @@ pub(crate) fn sync(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, instal
 /// `ArmyControl.UsePlotAction <slot>` (0x006FC480): event 68 with the slot's action id, to the area. True where it was one.
 pub fn message(
     message: &str,
-    world: &mut ScriptWorld,
+    world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
     talks: &crate::conversation::dialogue::talks::Talks,
@@ -59,13 +59,13 @@ pub fn message(
     };
     let slot = args.trim().parse::<usize>().ok();
     let Some((area, e)) = slot
-        .and_then(|s| paragon_core::world::objects::plot_actions::handle_message_use_plot_action_message(&world.0, s))
+        .and_then(|s| paragon_core::world::objects::plot_actions::handle_message_use_plot_action_message(&*world, s))
     else {
         return true;
     };
     let id = e.data.ints()[0];
     info!("gui: plot action {id} (slot {slot:?}) used");
-    if let Err(err) = crate::scripting::event_now(world, install, cache, Some(talks), area, e) {
+    if let Err(err) = crate::scripting::event_now_with(world, install, cache, Some(talks), area, e, None) {
         warn!("gui: plot action {id}: {err}");
     }
     true

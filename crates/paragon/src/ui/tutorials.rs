@@ -9,15 +9,15 @@
 //! list (its length and head), which wakes the movie as the engine's change notice does.
 
 use crate::conversation::dialogue::talks::Talks;
-use crate::scripting::ScriptWorld;
+use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 
 use paragon_core::gui::panels::tutorials::{Entry, View};
 
 /// The tree's copy of the world's tutorial control, each frame.
-pub fn refresh(world: Res<ScriptWorld>, tree: Res<SharedTree>, talks: Res<Talks>) {
-    let control = &world.0.interface.tutorials;
+pub fn refresh(state: rules::State, tree: Res<SharedTree>, talks: Res<Talks>) {
+    let control = &state.interface.tutorials;
     let text = |id: u32| {
         if id == u32::MAX {
             String::new()
@@ -46,11 +46,11 @@ pub fn refresh(world: Res<ScriptWorld>, tree: Res<SharedTree>, talks: Res<Talks>
 
 /// `Tutorials.ConsumeTutorial <0 | 1>`: the head or the whole list, as the engine's handler (0x00693630); the tree's copy
 /// follows on the next refresh.
-pub fn consume(world: &mut ScriptWorld, mode: i32) {
+pub fn consume(world: &mut paragon_core::world::World, mode: i32) {
     consume_what(world, paragon_core::gui::tutorials::Consume::of(mode));
 }
 
 /// `ConsumeTutorial` in the game mode of now (core's `World::consume_tutorial`, its unpause included).
-pub fn consume_what(world: &mut ScriptWorld, what: paragon_core::gui::tutorials::Consume) {
-    world.0.consume_tutorial(what);
+pub fn consume_what(world: &mut paragon_core::world::World, what: paragon_core::gui::tutorials::Consume) {
+    world.consume_tutorial(what);
 }
