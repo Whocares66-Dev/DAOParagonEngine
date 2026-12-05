@@ -1,5 +1,6 @@
 //! A creature drawn again where it stands: an appearance changed, a cut's clothes, the hero's looks.
 
+use crate::scripting::rules;
 use crate::world::level::Install;
 use crate::world::level::creature_spawn::{ClipTree, DrawnAs};
 use crate::world::level::hero::{Player, Walker, spawn_character};
@@ -9,14 +10,14 @@ use bevy::prelude::*;
 /// draw_made to draw again from its appearance; the hero is redrawn in place (redraw_hero).
 pub fn redraw_changed(
     mut commands: Commands,
-    world: Res<crate::scripting::ScriptWorld>,
+    rules: rules::Rules,
     creatures: Query<(Entity, &crate::scripting::ScriptObject, &DrawnAs), Without<Player>>,
 ) {
-    if !world.is_changed() {
+    if !rules.is_changed() {
         return;
     }
     for (entity, object, drawn) in &creatures {
-        if let Some(o) = world.0.get(object.0)
+        if let Some(o) = rules.get(object.0)
             && o.appearance > 0
             && o.appearance != drawn.0
         {
@@ -44,11 +45,13 @@ pub struct Redress(pub(super) daolib_sys::Look);
 
 /// A creature other than the hero whose cut changed what it wears, drawn again in place where that changes its looks
 /// (Actor::Bind's IsDifferentFrom 0x00747EF0, then SetAppearance; a bareheaded creature in a cut that takes
-/// helmets off stays as it is). The hero's is `redraw_hero`.
+/// helmets off stays as it is). The hero's is `redraw_hero`. Its looks are core's read of the creature's equipment over the
+/// rules' world ([`crate::creature::character::worn_items`]); its writes are commands.
 pub fn redraw_worn(
     mut commands: Commands,
     install: Res<Install>,
-    world: Res<crate::scripting::ScriptWorld>,
+    world: &World,
+    changed: rules::Rules,
     creatures: Query<
         (
             Entity,
@@ -61,11 +64,12 @@ pub fn redraw_worn(
 ) {
     use crate::creature::character::{template_look, worn_items};
     use paragon_core::animation::character::{cut_keeps, wears_otherwise};
-    if !world.is_changed() {
+    if !changed.is_changed() {
         return;
     }
+    let world = rules::rules(world);
     for (entity, object, drawn, hands) in &creatures {
-        let Some(o) = world.0.get(object.0) else { continue };
+        let Some(o) = world.get(object.0) else { continue };
         let (now, was) = (o.creature_data().and_then(|c| c.cut_worn), drawn.and_then(|d| d.0));
         let held = DrawnHands(
             [0, 1]
@@ -89,7 +93,7 @@ pub fn redraw_worn(
             commands.entity(entity).insert(held);
         }
         // Its template in what it has equipped, whatever way it is drawn; a shape taken (no template's looks) is not touched.
-        let Some(mut look) = template_look(&install.0, &o.resref, worn_items(&world.0, object.0)) else {
+        let Some(mut look) = template_look(&install.0, &o.resref, worn_items(world, object.0)) else {
             continue;
         };
         if o.appearance > 0 && o.appearance != look.appearance {
@@ -150,9 +154,9 @@ pub(super) fn keep_through_redress(
     let level = e
         .get::<crate::scripting::ScriptObject>()
         .map(|o| o.0)
-        .zip(e.world().get_resource::<crate::scripting::ScriptWorld>())
+        .zip(rules::has_rules(e.world()).then(|| rules::rules(e.world())))
         .map(|(id, w)| {
-            paragon_core::rendering::model_node::lod_of_band(paragon_core::rendering::lod_band::band(&w.0, id)) as i32
+            paragon_core::rendering::model_node::lod_of_band(paragon_core::rendering::lod_band::band(w, id)) as i32
         });
     if let Some(mut walker) = e.get_mut::<Walker>() {
         let new = std::mem::replace(&mut *walker, old_walk);
@@ -208,7 +212,7 @@ pub(super) fn keep_through_redress(
 pub fn redraw_hero(world: &mut World) {
     // A hero made again (`ResetForCharGen` 0x0069E120 deletes the hero and makes a new creature) is the one walked.
     // Its object is inserted again (`ScriptObject` is immutable), so the index by id follows it.
-    let hero = world.resource::<crate::scripting::ScriptWorld>().0.hero();
+    let hero = rules::rules(world).hero();
     let mut walked = world.query_filtered::<(Entity, &crate::scripting::ScriptObject), With<Player>>();
     let moved: Vec<Entity> = walked
         .iter(world)
@@ -218,7 +222,7 @@ pub fn redraw_hero(world: &mut World) {
     for entity in moved {
         world.entity_mut(entity).insert(crate::scripting::ScriptObject(hero));
     }
-    let look = crate::creature::character::hero_look(&world.resource::<crate::scripting::ScriptWorld>().0);
+    let look = crate::creature::character::hero_look(rules::rules(world));
     let mut players = world.query_filtered::<(Entity, Option<&HeroDrawnFrom>), With<Player>>();
     let Some((entity, drawn)) = players.iter(world).next().map(|(e, d)| (e, d.map(|d| d.0.clone()))) else {
         return;
@@ -298,7 +302,7 @@ mod hero_redraw_tests {
 #[cfg(test)]
 mod redraw_changed_tests {
     use super::redraw_changed;
-    use crate::scripting::{ScriptObject, ScriptWorld};
+    use crate::scripting::{ScriptObject, rules};
     use crate::world::level::creature_spawn::DrawnAs;
     use bevy::prelude::*;
     use paragon_core::world::state::object::ObjectType;
@@ -310,9 +314,10 @@ mod redraw_changed_tests {
     /// A creature drawn as its appearance, and a first frame that saw it so.
     fn drawn_creature() -> (App, u32, Entity) {
         let mut app = App::new();
-        app.init_resource::<ScriptWorld>().add_systems(Update, redraw_changed);
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        app.add_systems(Update, redraw_changed);
         let object = {
-            let w = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
+            let w = rules::rules_mut(app.world_mut());
             let here = w.get(w.hero()).unwrap().area;
             let id = w.add(ObjectType::Creature, "shifter", "", here, Default::default());
             w.get_mut(id).unwrap().appearance = DRAWN;
@@ -330,20 +335,14 @@ mod redraw_changed_tests {
     fn a_creature_whose_appearance_changed_is_let_go_in_the_frame_the_world_changed() {
         let (mut app, object, entity) = drawn_creature();
         // Its appearance differs from its figure's, but no frame has changed the world since the last: the frame skips.
-        app.world_mut()
-            .resource_mut::<ScriptWorld>()
-            .bypass_change_detection()
-            .0
-            .get_mut(object)
-            .unwrap()
-            .appearance = TAKEN;
+        rules::with_rules_unmarked(app.world_mut(), |w| w.get_mut(object).unwrap().appearance = TAKEN);
         app.update();
         assert!(
             app.world().get_entity(entity).is_ok(),
             "a frame the world did not change lets none go"
         );
         // The scripts change the world: the creature drawn otherwise is let go in that frame.
-        app.world_mut().resource_mut::<ScriptWorld>().set_changed();
+        let _ = rules::rules_mut(app.world_mut());
         app.update();
         assert!(
             app.world().get_entity(entity).is_err(),
@@ -356,14 +355,14 @@ mod redraw_changed_tests {
 mod hero_made_again_tests {
     use super::redraw_hero;
     use crate::scripting::objects::{ObjectEntities, despawn_destroyed};
-    use crate::scripting::{ScriptObject, ScriptWorld};
+    use crate::scripting::{ScriptObject, rules};
     use crate::world::level::Player;
     use bevy::prelude::*;
 
     /// The hero deleted and a new creature made the hero in its place, as character creation's reset does
     /// (`ResetForCharGen` 0x0069E120; `CCPlayer::CreateHero` 0x0069D910), its template laid over with nothing to change.
-    fn make_the_hero_again(mut world: ResMut<ScriptWorld>) {
-        let w = &mut world.0;
+    fn make_the_hero_again(world: &mut World) {
+        let w = rules::rules_mut(world);
         let old = w.hero();
         w.destroy(old);
         paragon_core::game::party::player::create_hero(w, |_, _| true);
@@ -374,14 +373,14 @@ mod hero_made_again_tests {
     #[test]
     fn the_hero_made_again_is_walked_by_the_same_drawing() {
         let mut app = App::new();
-        app.init_resource::<ScriptWorld>()
-            .init_resource::<ObjectEntities>()
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        app.init_resource::<ObjectEntities>()
             .add_systems(Update, (make_the_hero_again, redraw_hero).chain())
             .add_systems(Last, despawn_destroyed);
-        let old = app.world().resource::<ScriptWorld>().0.hero();
+        let old = rules::rules(app.world()).hero();
         let walked = app.world_mut().spawn((ScriptObject(old), Player)).id();
         app.update();
-        let new = app.world().resource::<ScriptWorld>().0.hero();
+        let new = rules::rules(app.world()).hero();
         assert_ne!(new, old, "a new creature is the hero");
         assert_eq!(app.world().get::<ScriptObject>(walked), Some(&ScriptObject(new)));
         let index = app.world().resource::<ObjectEntities>();

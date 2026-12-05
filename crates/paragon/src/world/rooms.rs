@@ -44,9 +44,10 @@
 
 use crate::render::material::{character::DaoCharacter, static_mesh::DaoStatic};
 use crate::render::render_path::{PathMaterials, Vanilla};
-use crate::scripting::{ScriptObject, ScriptWorld};
+use crate::scripting::{ScriptObject, rules};
 use crate::world::level::{Install, LevelName};
 use bevy::asset::{UntypedAssetId, UntypedHandle};
+use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use std::ops::{Deref, DerefMut};
@@ -123,41 +124,58 @@ impl DerefMut for RoomVisibility {
     }
 }
 
-pub(crate) fn update_rooms(
-    clock: Res<Time<crate::frame::Frame>>,
-    ground: Option<Res<crate::movement::ground::Ground>>,
-    level: Option<Res<LevelName>>,
-    mut script: ResMut<ScriptWorld>,
-    install: Option<Res<Install>>,
-    shown: Option<Res<crate::world::level::ShownArea>>,
-    objects: Query<&ScriptObject>,
-    cutscenes: Option<Res<crate::conversation::cutscene::Cutscenes>>,
-    mut vis: ResMut<RoomVisibility>,
+/// The area's rooms each frame (`CCArea::Update` 0x0068AF30): the level's room lists taken when its ground changes, the
+/// party's rooms worked out (core's `World::update_area_rooms`), each room's fade stepped and the objects of rooms never
+/// seen hidden. Exclusive: the area's update is a rule over the rules' world, the level's rooms held out of the world for
+/// it.
+pub(crate) fn update_rooms(world: &mut World, objects: &mut QueryState<&'static ScriptObject>) {
+    if !rules::has_rules(world) || !world.contains_resource::<Time<crate::frame::Frame>>() {
+        return;
+    }
+    world.try_resource_scope(|world, mut vis: Mut<RoomVisibility>| update_area_rooms(world, objects, &mut vis));
+}
+
+/// [`update_rooms`]'s body, the level's rooms held.
+fn update_area_rooms(
+    world: &mut World,
+    objects: &mut QueryState<&'static ScriptObject>,
+    vis: &mut Mut<RoomVisibility>,
 ) {
-    let (Some(ground), Some(install), Some(area)) = (ground, install, shown.and_then(|s| s.0)) else {
+    let area = world.get_resource::<crate::world::level::ShownArea>().and_then(|s| s.0);
+    let (Some(area), true, true) = (
+        area,
+        world.contains_resource::<crate::movement::ground::Ground>(),
+        world.contains_resource::<Install>(),
+    ) else {
         if vis.engaged || !vis.hidden.is_empty() {
-            *vis = RoomVisibility::default();
+            **vis = RoomVisibility::default();
         }
         return;
     };
+    let ground = world.resource_ref::<crate::movement::ground::Ground>();
     if ground.is_changed() {
-        let name = level.map(|l| l.0.to_ascii_lowercase()).unwrap_or_default();
+        let name = world
+            .get_resource::<LevelName>()
+            .map(|l| l.0.to_ascii_lowercase())
+            .unwrap_or_default();
         let (sees, connects) = ground.room_lists();
         let lists = |m: &HashMap<i32, Vec<i32>>| m.iter().map(|(k, v)| (*k, v.clone())).collect();
-        *vis = RoomVisibility(paragon_core::world::rooms::RoomVisibility::for_level(
+        **vis = RoomVisibility(paragon_core::world::rooms::RoomVisibility::for_level(
             name,
             lists(sees),
             lists(connects),
         ));
         // The load steps' last step works the arrival's rooms out as its layout is shown (`RoomsSeen` at 0x006C947D).
-        script.0.mark_rooms_changed(area);
+        rules::rules_mut(world).mark_rooms_changed(area);
     }
+    let ground = world.resource::<crate::movement::ground::Ground>();
     // A terrain area, or a level with no room list, shows everything.
     if ground.chunked() || vis.sees.is_empty() {
         vis.disengage();
         return;
     }
-    let members = paragon_core::game::party::membership::members(&script.0); // CALL 0x005D57C0 at 0x0068AF78
+    let w = rules::rules(world);
+    let members = paragon_core::game::party::membership::members(w); // CALL 0x005D57C0 at 0x0068AF78
     if members.is_empty() {
         // A level shown alone, with no party (a Paragon view the game has no state for): everything is shown.
         vis.disengage();
@@ -166,10 +184,13 @@ pub(crate) fn update_rooms(
     // A cut suspends the area (the module's head says how), once as it starts (`SuspendForCutscene`, +0x3FC cleared), and the
     // area's update then skips the rooms until the cut lets it go (`ResumeAfterCutscene` 0x0067CAD0, +0x3FC set; +0x608 was
     // set by the suspend, so the next update works them out again): core's `World::update_area_rooms`.
-    let cut = cutscenes.is_some_and(|c| c.playing.is_some()); // CALL 0x0067C980 at 0x007E3F76, 0x0067CAD0 at 0x007E1784
-    let party = paragon_core::world::rooms::gather_member_rooms(&members, |m| ground.room_of(&script.0, m)); // CALL 0x00635FD0 at 0x0068AF97
-    let data = crate::scripting::install_data::InstallData::new(&install.0, None);
-    if let Some(view) = script.0.update_area_rooms(area, &mut vis, &party, cut, &data) {
+    let cut = world
+        .get_resource::<crate::conversation::cutscene::Cutscenes>()
+        .is_some_and(|c| c.playing.is_some()); // CALL 0x0067C980 at 0x007E3F76, 0x0067CAD0 at 0x007E1784
+    let party = paragon_core::world::rooms::gather_member_rooms(&members, |m| ground.room_of(w, m)); // CALL 0x00635FD0 at 0x0068AF97
+    let install = world.resource::<Install>().0.clone();
+    let data = crate::scripting::install_data::InstallData::new(&install, None);
+    if let Some(view) = rules::rules_mut(world).update_area_rooms(area, &mut **vis, &party, cut, &data) {
         debug!("rooms: party in {party:?}, in view {view:?}");
     }
     if vis.suspended {
@@ -179,13 +200,15 @@ pub(crate) fn update_rooms(
     // 0x0068AF30: the timer `FrameStep` 0x004025C0 advances), which the game's pause does not stop
     // (`SetWorldClocksStopped` 0x005D5540 stops the world timer, the animation manager and physics alone): a fade under way
     // runs on while paused, as the mode's update does.
-    vis.advance_fades(clock.delta_secs());
+    vis.advance_fades(world.resource::<Time<crate::frame::Frame>>().delta_secs());
     // The objects of a never-seen room are not drawn (`RoomVisibility::unseen`). A creature or a placeable is not among them:
     // each is drawn by its shown-in-room flag, which its update makes from its room's darkness or its rooms' state
     // (`paragon_core::world::creature::room_visibility::shown_in_its_room`).
+    let ground = world.resource::<crate::movement::ground::Ground>();
+    let w = rules::rules(world);
     let mut hidden = std::collections::HashSet::new();
-    for object in &objects {
-        let Some(o) = script.0.get(object.0).filter(|o| {
+    for object in objects.iter(world) {
+        let Some(o) = w.get(object.0).filter(|o| {
             !matches!(
                 o.kind,
                 paragon_core::world::state::object::ObjectType::Creature
@@ -199,58 +222,87 @@ pub(crate) fn update_rooms(
             .as_ref()
             .map(|h| (h.rooms.room_1, h.rooms.room_2))
             .filter(|&(a, b)| a >= 0 && b >= 0 && a != b);
-        if vis.unseen(rooms, || ground.room_of(&script.0, object.0)) {
+        if vis.unseen(rooms, || ground.room_of(w, object.0)) {
             hidden.insert(object.0);
         }
     }
     vis.hidden = hidden;
 }
 
+/// What a placeable's darkness is given to: its meshes' materials.
+#[derive(SystemParam)]
+struct PlaceableTint<'w, 's> {
+    commands: Commands<'w, 's>,
+    children: Query<'w, 's, &'static Children>,
+    meshes: Query<'w, 's, (&'static mut PathMaterials, Has<crate::render::glow::GlowOwn>)>,
+    statics: ResMut<'w, Assets<DaoStatic>>,
+    characters: ResMut<'w, Assets<DaoCharacter>>,
+}
+
 /// The client pass's update of each placeable (`ClientAIMaster::Update` 0x0064A2D0, slot 0x160: `CCPlaceable::AIUpdate`
 /// 0x0074D8C0, `paragon_core::world::objects::placeables::placeable_ai_update`), every unpaused frame, after the rooms' states are worked out: the room
 /// it stands in is the one its place casts into (`Ground::room_of`). A darkness it answers is its model's tint alpha
 /// (`Object::SetTintAlpha` 0x00546970: the alpha given, the colour the mesh's own; `ObjectNodeMesh::SetTintColor` 0x0055A970).
+/// Exclusive: each placeable's update is a rule over the rules' world; the alphas it answers are given to the meshes after.
 fn placeable_ai_updates(
-    mut commands: Commands,
-    ground: Option<Res<crate::movement::ground::Ground>>,
-    mut script: ResMut<ScriptWorld>,
-    objects: Query<(Entity, &ScriptObject)>,
-    vis: Res<RoomVisibility>,
-    children: Query<&Children>,
-    mut meshes: Query<(&mut PathMaterials, Has<crate::render::glow::GlowOwn>)>,
-    mut statics: ResMut<Assets<DaoStatic>>,
-    mut characters: ResMut<Assets<DaoCharacter>>,
+    world: &mut World,
+    objects: &mut QueryState<(Entity, &'static ScriptObject)>,
+    tint: &mut SystemState<PlaceableTint>,
 ) {
-    // `GameModeController::Update` (0x00641F90) runs the client pass only in a mode that runs the world, unpaused, and not
-    // while a cut holds it (as the creatures' pass, creature/update_gate.rs).
-    let w = &script.0;
-    if !w.world_runs() {
+    if !rules::has_rules(world)
+        || !world.contains_resource::<RoomVisibility>()
+        || !world.contains_resource::<Assets<DaoStatic>>()
+        || !world.contains_resource::<Assets<DaoCharacter>>()
+    {
         return;
     }
-    for (entity, object) in &objects {
-        if !script
-            .0
-            .get(object.0)
-            .is_some_and(|o| o.kind == paragon_core::world::state::object::ObjectType::Placeable)
-        {
-            continue;
+    // `GameModeController::Update` (0x00641F90) runs the client pass only in a mode that runs the world, unpaused, and not
+    // while a cut holds it (as the creatures' pass, creature/update_gate.rs).
+    if !rules::rules(world).world_runs() {
+        return;
+    }
+    let objects: Vec<(Entity, u32)> = objects.iter(world).map(|(entity, object)| (entity, object.0)).collect();
+    let alphas = world.resource_scope(|world, vis: Mut<RoomVisibility>| {
+        let mut alphas = Vec::new();
+        for (entity, id) in objects {
+            let w = rules::rules(world);
+            if !w
+                .get(id)
+                .is_some_and(|o| o.kind == paragon_core::world::state::object::ObjectType::Placeable)
+            {
+                continue;
+            }
+            // +0x610 clear: the placeable is a registered door of its area (`SetLocation` 0x00750C47).
+            let door = w
+                .get(id)
+                .and_then(|o| w.area_rooms(o.area))
+                .is_some_and(|rooms| rooms.is_door(id));
+            let stands_in = world
+                .get_resource::<crate::movement::ground::Ground>()
+                .and_then(|g| g.room_of(w, id));
+            if let Some(alpha) = paragon_core::world::objects::placeables::placeable_ai_update(
+                rules::rules_mut(world),
+                &vis,
+                id,
+                door,
+                stands_in,
+            ) {
+                alphas.push((entity, alpha));
+            }
         }
-        // +0x610 clear: the placeable is a registered door of its area (`SetLocation` 0x00750C47).
-        let door = script
-            .0
-            .get(object.0)
-            .and_then(|o| script.0.area_rooms(o.area))
-            .is_some_and(|rooms| rooms.is_door(object.0));
-        let stands_in = ground.as_deref().and_then(|g| g.room_of(&script.0, object.0));
-        let Some(alpha) = paragon_core::world::objects::placeables::placeable_ai_update(
-            &mut script.0,
-            &vis,
-            object.0,
-            door,
-            stands_in,
-        ) else {
-            continue;
-        };
+        alphas
+    });
+    let Ok(PlaceableTint {
+        mut commands,
+        children,
+        mut meshes,
+        mut statics,
+        mut characters,
+    }) = tint.get_mut(world)
+    else {
+        return;
+    };
+    for (entity, alpha) in alphas {
         crate::render::glow::tint_meshes(
             &mut commands,
             entity,
@@ -269,6 +321,7 @@ fn placeable_ai_updates(
             },
         );
     }
+    tint.apply(world);
 }
 
 /// The clones of a room's materials that carry its darkness.

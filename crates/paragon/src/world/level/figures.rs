@@ -35,7 +35,7 @@ pub fn draw_figures(
     mut paperdolls: Query<(Entity, &mut Paperdoll)>,
     redressed: Query<(Entity, &Redress, &Transform, &crate::scripting::ScriptObject)>,
     mut doing: Query<(&mut crate::scripting::performer::Performer, &mut Walker), With<Redress>>,
-    world: Option<Res<crate::scripting::ScriptWorld>>,
+    rules: Option<crate::scripting::rules::Rules>,
 ) {
     let Ok(root) = roots.single() else { return };
     if figures.iter().all(|(_, f)| f.drawn) && paperdolls.iter().all(|(_, p)| p.drawn) && redressed.is_empty() {
@@ -132,7 +132,7 @@ pub fn draw_figures(
     // A creature a cut's actor dressed otherwise (`redraw_worn`), its figure drawn again on the entity the cut holds, where it
     // stands. Its walker and pause are made anew: it is frozen with no commands, as the bind and the release leave it.
     for (entity, redress, at, object) in &redressed {
-        let Some(o) = world.as_ref().and_then(|w| w.0.get(object.0)) else {
+        let Some(o) = rules.as_ref().and_then(|r| r.get(object.0)) else {
             continue;
         };
         let placed = crate::world::area::Placed {

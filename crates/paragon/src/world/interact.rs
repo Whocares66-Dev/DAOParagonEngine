@@ -6,7 +6,7 @@
 //! stepping out EVENT_TYPE_EXIT (9), the creature the creator and target, as the scripts read them
 //! (GetEventCreator in the .utt scripts); its height is not looked at.
 
-use crate::scripting::ScriptWorld;
+use crate::scripting::rules;
 use bevy::prelude::*;
 use paragon_data::tables::Tables;
 
@@ -46,29 +46,34 @@ struct CollisionState {
 /// The event is delivered at the next drain, `AIMaster::Update` coming before the physics step in the world pass, so this
 /// runs after the world's frame. The creature's movement state is `World::moving` (the host keeps it as the walkers move).
 /// Unpaused is the game not paused and the world not held by a cutscene (INFERRED for the cutscene: no creature is
-/// updated while it is).
-fn placeable_collisions(
-    install: Option<Res<crate::world::level::Install>>,
-    ground: Option<Res<crate::movement::ground::Ground>>,
-    mut script: ResMut<ScriptWorld>,
-    mut state: Local<CollisionState>,
-) {
-    let (Some(install), Some(ground)) = (install, ground) else {
+/// updated while it is). Exclusive: the collision's event is a rule over the whole world.
+fn placeable_collisions(world: &mut World, mut state: Local<CollisionState>) {
+    if !rules::has_rules(world)
+        || !world.contains_resource::<crate::world::level::Install>()
+        || !world.contains_resource::<crate::movement::ground::Ground>()
+    {
         return;
-    };
-    let paused = script.0.paused() || script.0.world_held();
-    let who = paragon_core::game::party::selection::controlled(&script.0);
-    let moving = script.0.moving.contains(&who);
+    }
+    let w = rules::rules(world);
+    let paused = w.paused() || w.world_held();
+    let who = paragon_core::game::party::selection::controlled(w);
+    let moving = w.moving.contains(&who);
     let mut overlapping = std::collections::HashSet::new();
-    if !paused && let Some(feet) = script.0.get(who).map(|o| o.position) {
-        let capsule = script.bypass_change_detection().0.with_installed_tables(|f| {
-            paragon_core::world::placement::controller_of(f.game.world, f.game.tables(), who)
+    if !paused && let Some(feet) = w.get(who).map(|o| o.position) {
+        let capsule = rules::with_rules_unmarked(world, |w| {
+            w.with_installed_tables(|f| {
+                paragon_core::world::placement::controller_of(f.game.world, f.game.tables(), who)
+            })
         });
         let CollisionState { enabled, .. } = &mut *state;
         let enabled = std::cell::RefCell::new(enabled);
-        let world = &script.0;
+        let (install, ground) = (
+            world.resource::<crate::world::level::Install>(),
+            world.resource::<crate::movement::ground::Ground>(),
+        );
+        let w = rules::rules(world);
         let wanted = |owner: u32| {
-            let Some(o) = world.get(owner) else { return false };
+            let Some(o) = w.get(owner) else { return false };
             *enabled.borrow_mut().entry(o.appearance).or_insert_with(|| {
                 install
                     .0
@@ -81,7 +86,7 @@ fn placeable_collisions(
         overlapping = ground.trigger_overlaps(capsule, feet.to_array(), &wanted);
     }
     for placeable in state.tracker.step(paused, who, moving, &overlapping) {
-        paragon_core::game::traps::raise_placeable_collision_event(&mut script.0, placeable, who);
+        paragon_core::game::traps::raise_placeable_collision_event(rules::rules_mut(world), placeable, who);
     }
 }
 
@@ -97,24 +102,21 @@ fn placeable_collisions(
 /// actor, the shape PhysX reports for), against each box of each placeable's `.phy` whose own groups mask has
 /// `PLACEABLE_MASK`. Left: a placeable's spheres, capsules and meshes, which the per-prop query does not answer (the
 /// engine's report covers every shape), and the vector the event carries (the placeable actor's velocity, zero for
-/// one not being moved: zero is given always).
-fn controller_triggers(
-    ground: Option<Res<crate::movement::ground::Ground>>,
-    mut script: ResMut<ScriptWorld>,
-    mut tracker: Local<paragon_core::game::traps::ControllerTriggers>,
-) {
+/// one not being moved: zero is given always). Exclusive: the trap's events and the snap are rules over the whole world.
+fn controller_triggers(world: &mut World, mut tracker: Local<paragon_core::game::traps::ControllerTriggers>) {
     use paragon_core::game::traps;
     use paragon_core::world::placement;
     use paragon_core::world::state::object::ObjectType;
-    let Some(ground) = ground else {
+    if !rules::has_rules(world) || !world.contains_resource::<crate::movement::ground::Ground>() {
         return;
-    };
-    let paused = script.0.paused() || script.0.world_held();
+    }
+    let w = rules::rules(world);
+    let paused = w.paused() || w.world_held();
     let mut overlapping = std::collections::HashSet::new();
-    let who = paragon_core::game::party::selection::controlled(&script.0);
-    if !paused && let Some(area) = script.0.get(who).map(|o| o.area) {
-        let capsules: Vec<(u32, [f32; 3], placement::Controller)> =
-            script.bypass_change_detection().0.with_installed_tables(|f| {
+    let who = paragon_core::game::party::selection::controlled(w);
+    if !paused && let Some(area) = w.get(who).map(|o| o.area) {
+        let capsules: Vec<(u32, [f32; 3], placement::Controller)> = rules::with_rules_unmarked(world, |w| {
+            w.with_installed_tables(|f| {
                 let mut found = Vec::new();
                 for id in f.game.world.ids() {
                     let Some(feet) = f
@@ -132,9 +134,11 @@ fn controller_triggers(
                     }
                 }
                 found
-            });
-        let world = &script.0;
-        let wanted = |owner: u32| world.get(owner).is_some_and(|o| o.kind == ObjectType::Placeable);
+            })
+        });
+        let ground = world.resource::<crate::movement::ground::Ground>();
+        let w = rules::rules(world);
+        let wanted = |owner: u32| w.get(owner).is_some_and(|o| o.kind == ObjectType::Placeable);
         for (creature, feet, whole) in capsules {
             let report = placement::Controller {
                 radius: whole.radius * traps::REPORT_CAPSULE_SCALE,
@@ -148,13 +152,20 @@ fn controller_triggers(
     }
     let reports = tracker.step(paused, &overlapping);
     for (creature, placeable) in reports.entered {
-        traps::controller_entered(&mut script.0, creature, placeable, paragon_core::math::Vec3::ZERO);
+        traps::controller_entered(
+            rules::rules_mut(world),
+            creature,
+            placeable,
+            paragon_core::math::Vec3::ZERO,
+        );
     }
     if !reports.staying.is_empty() {
-        script.bypass_change_detection().0.with_installed_tables(|f| {
-            for (creature, placeable) in reports.staying {
-                traps::controller_stays(f.game.world, f.game.tables(), creature, placeable);
-            }
+        rules::with_rules_unmarked(world, |w| {
+            w.with_installed_tables(|f| {
+                for (creature, placeable) in reports.staying {
+                    traps::controller_stays(f.game.world, f.game.tables(), creature, placeable);
+                }
+            })
         });
     }
 }
@@ -162,9 +173,12 @@ fn controller_triggers(
 /// Each creature's crossings of the area's triggers and areas of effect, as ENTER and EXIT to each: the one record of
 /// what a creature stands in and its diff (paragon_core's `creatures_moved`, the engine's 0x006AE100; DAOLib
 /// dev/script_commands/aoe.md, "A creature walking in"), a trigger's test its outline (0x00799130, an even-odd crossing
-/// count in x and y), the outlines the area's load gave the world (`World::triggers`).
-fn cross_triggers(mut world: ResMut<ScriptWorld>) {
-    paragon_core::game::combat::aoe::creatures_moved(&mut world.0);
+/// count in x and y), the outlines the area's load gave the world (`World::triggers`). Exclusive: the crossings' events
+/// are rules over the whole world.
+fn cross_triggers(world: &mut World) {
+    if rules::has_rules(world) {
+        paragon_core::game::combat::aoe::creatures_moved(rules::rules_mut(world));
+    }
 }
 
 /// A placeable used by `user`: a use-object order, as a click gives it (what the user was doing
@@ -173,25 +187,22 @@ fn cross_triggers(mut world: ResMut<ScriptWorld>) {
 /// placeable's state controller offers for its state (`placeable_action`).
 #[cfg_attr(not(feature = "remote"), allow(dead_code))] // the remote control's use (remote.rs); a click goes through the core's rules
 pub fn use_object(
-    world: &mut ScriptWorld,
+    world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     object: u32,
     user: u32,
 ) {
-    if !world.0.get(object).is_some_and(interactive) {
-        info!(
-            "not interactive: {}",
-            world.0.get(object).map_or("?", |o| o.tag.as_str())
-        );
+    if !world.get(object).is_some_and(interactive) {
+        info!("not interactive: {}", world.get(object).map_or("?", |o| o.tag.as_str()));
         return;
     }
-    let action = placeable_action_of(&world.0, install, object, 0);
-    crate::input::controls::order_functions(&mut world.0, install, cache, talks, |f| {
+    let action = placeable_action_of(world, install, object, 0);
+    crate::input::controls::order_functions(world, install, cache, talks, |f| {
         paragon_core::world::interact::use_order(f, object, user, action)
     });
-    info!("use order: {}", world.0.get(object).map_or("?", |o| o.tag.as_str()));
+    info!("use order: {}", world.get(object).map_or("?", |o| o.tag.as_str()));
 }
 
 use paragon_core::world::interact::interactive;

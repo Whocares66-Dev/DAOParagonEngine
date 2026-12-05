@@ -12,7 +12,7 @@
 //! controller's update once the current mode gives way to it (a conversation's or a cutscene's end), and carried out by
 //! the mode's update ([`update_loading_mode`]); the area's load steps end it.
 
-use crate::scripting::ScriptWorld;
+use crate::scripting::rules;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{AreaToShow, Install, LevelBounds, LevelName, LevelRoot, StartAt};
 use bevy::camera_controller::free_camera::FreeCameraState;
@@ -57,11 +57,11 @@ impl Plugin for TransitionPlugin {
 /// routine is none once the load is finished.
 pub(crate) fn update_loading_mode(world: &mut World) {
     use paragon_core::game_modes::game_mode_loading::LoadRoutine;
-    let routine = world.resource::<ScriptWorld>().0.loading_routine();
+    let routine = rules::rules(world).loading_routine();
     match routine {
         Some(LoadRoutine::AreaTransition(arrival)) => change_area(world, &arrival.area, &arrival.waypoint),
         Some(LoadRoutine::GameLoad) => crate::save::savegame::loading::load_routine(world),
-        Some(LoadRoutine::AreaLoadSteps) => world.resource_mut::<ScriptWorld>().0.update_loading_mode(),
+        Some(LoadRoutine::AreaLoadSteps) => rules::rules_mut(world).update_loading_mode(),
         Some(LoadRoutine::Save) | None => {}
     }
 }
@@ -81,10 +81,7 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
     );
     if current {
         info!("area transition to {tag} at {waypoint}: the area is the current one, so nothing is done");
-        world
-            .resource_mut::<ScriptWorld>()
-            .0
-            .update_area_transition(&tag, |_| false);
+        rules::rules_mut(world).update_area_transition(&tag, |_| false);
         return;
     }
     // PARAGON_PROFILE: this transition's time and its phases, when the function ends.
@@ -110,10 +107,7 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
         Err(e) => {
             // The area's file does not open: the load fails (`FailLoad` 0x006C5A60 with 0x12, the swap's and the light
             // loading's failure), to the front end with its box.
-            let failure = world
-                .resource_mut::<ScriptWorld>()
-                .0
-                .fail_load(paragon_core::gui::mode_effects::FAIL_LOAD_AREA);
+            let failure = rules::rules_mut(world).fail_load(paragon_core::gui::mode_effects::FAIL_LOAD_AREA);
             warn!("area transition to {tag}: {e}: {:?}", failure.reason);
             return;
         }
@@ -131,13 +125,13 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
     // The screen the engine shows: LightLoading when the area is in the list in memory (state 5), Loading when another list
     // is swapped in (state 4; 0x006C7080).
     let same_list = {
-        let w = &world.resource::<ScriptWorld>().0;
+        let w = rules::rules(world);
         paragon_core::world::transition::same_list(w.current_list(), w.list_of(&tag).as_deref())
     };
     info!(
         "area transition: list {:?} to {:?}",
-        world.resource::<ScriptWorld>().0.current_list(),
-        world.resource::<ScriptWorld>().0.list_of(&tag)
+        rules::rules(world).current_list(),
+        rules::rules(world).list_of(&tag)
     );
     world.resource_mut::<crate::ui::loadscreen::LoadScreen>().next = if same_list {
         crate::ui::loadscreen::Kind::Light
@@ -158,18 +152,18 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
     }
     // The swap's step 1 pauses the game once the party has left (`UpdateAreaListSwap` 0x006C8800, 0x006C8B15).
     if !same_list {
-        world.resource_mut::<ScriptWorld>().0.update_area_list_swap_begin();
+        rules::rules_mut(world).update_area_list_swap_begin();
     }
     // Within the list in memory nothing is written or let go (the light loading, state 5): the area left keeps its objects and
     // the rooms seen in it. A swap writes and lets go every area of the list (state 4's steps 3 to 5).
-    let gone = paragon_core::world::transition::areas_to_let_go(&world.resource::<ScriptWorld>().0, &tag);
+    let gone = paragon_core::world::transition::areas_to_let_go(rules::rules(world), &tag);
     if !gone.is_empty() {
         crate::save::savegame::loading::leave_areas(world, &gone);
     }
     // The area is built in mode 9 (Loading), the mode in which a placed creature is not snapped to the ground (0x006B5F76);
     // the area's load steps end it (core's `World::update_loading_mode`). The kind's routine (`UpdateAreaTransition` 0x006C7380): the arrival found above, `ReadArrivalPoint` (0x006C7080) sets
     // the light loading's kind or the list swap's.
-    let failed = world.resource_mut::<ScriptWorld>().0.update_area_transition(&tag, |w| {
+    let failed = rules::rules_mut(world).update_area_transition(&tag, |w| {
         w.set_load_kind(paragon_core::world::transition::arrival_load_kind(same_list) as i32);
         true
     });
@@ -181,15 +175,13 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
     // `reset_world_for_load`): the area's own effects removed and every bark ended with its end action. The area's
     // sounds, visual effects and projectiles go with its root below. The list swap has no such step.
     if same_list {
-        let mut script = world.resource_mut::<ScriptWorld>();
-        script
-            .0
+        rules::rules_mut(world)
             .with_installed_tables(|f| paragon_core::game_modes::game_mode_loading::reset_world_for_load(&mut f.game));
     }
     // The creatures the graphics detail chooses (CCArea::ReadCreatureList 0x00683820, ClientOptions +0x4F0; #438).
-    let detail = world.resource::<ScriptWorld>().0.interface.graphics_detail_level;
+    let detail = rules::rules(world).interface.graphics_detail_level;
     let kept = {
-        let w = &world.resource::<ScriptWorld>().0;
+        let w = rules::rules(world);
         paragon_core::world::transition::area_named(w, &area.tag).and_then(|id| {
             let k = world.resource::<crate::world::area::KeptAreas>().0.get(&id)?;
             Some(k.area.clone())
@@ -249,7 +241,7 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
     // (`GetWaypointIdByTag` 0x005FF890). An empty tag, or one no waypoint has: the point is the origin, facing +y (0x006C7080,
     // 0x006C7288 .. 0x006C7320: the request's tag empty or GetWayPointById null; DAOLib dev/LOAD_EVENTS.md, "An arrival at an
     // empty or unknown waypoint"; #72). The party is then placed about it as about a waypoint (0x006C73C0).
-    let found = paragon_core::world::transition::find_waypoint(&world.resource::<ScriptWorld>().0, &waypoint)
+    let found = paragon_core::world::transition::find_waypoint(rules::rules(world), &waypoint)
         .map(|(at, turn)| (at.glam(), turn.glam()));
     if found.is_none() {
         warn!("area transition to {tag}: no waypoint {waypoint:?}; arriving at the origin, as the engine does");
@@ -266,9 +258,8 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
     // (World::placed, applied in the next frame) belongs to the area left, and would pull it back.
     let mut heroes = world.query_filtered::<&Transform, With<crate::world::level::hero::Player>>();
     if let Some(at) = heroes.iter(world).next().copied() {
-        let mut script = world.resource_mut::<ScriptWorld>();
         paragon_core::world::transition::put_hero(
-            &mut script.0,
+            rules::rules_mut(world),
             at.translation.core(),
             at.rotation.to_euler(EulerRot::ZYX).0.to_degrees(),
         );
@@ -282,7 +273,7 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
     let ground = world.get_resource::<crate::movement::ground::Ground>().cloned();
     let played;
     {
-        let mut script = world.resource_mut::<ScriptWorld>();
+        let script = rules::rules_mut(world);
         let (at, turn) = start;
         let arrival = paragon_core::world::transition::Arrival {
             at: at.core(),
@@ -290,7 +281,7 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
             ahead: (turn * Vec3::Y).core(),
             facing: turn.to_euler(EulerRot::ZYX).0.to_degrees(),
         };
-        played = paragon_core::world::transition::place_party(&mut script.0, arrival, |script, member, spot| {
+        played = paragon_core::world::transition::place_party(script, arrival, |script, member, spot| {
             let spot = spot.glam();
             let grid = grid.as_ref()?;
             // The reachable flag's ray (0x0067CFA0, creatures excluded) from the spot.
@@ -322,9 +313,9 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
         // `UpdateLightLoading` sets the loading mode's LOD gate right after `PlaceParty` (0x006C8650); the swap's steps 0xD and
         // 0xE set none and unpause the game (`UpdateAreaListSwap` 0x006C8800).
         if same_list {
-            script.0.set_loading_lod();
+            script.set_loading_lod();
         } else {
-            script.0.update_area_list_swap_end();
+            script.update_area_list_swap_end();
         }
     }
     // The pool's members in the party play the pause row (`CCCreature::Play(1, 1.0, 0x00AFF63C, 1)`, PlaceParty 0x006C7511).
