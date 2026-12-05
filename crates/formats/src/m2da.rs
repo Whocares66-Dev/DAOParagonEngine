@@ -11,9 +11,9 @@
 //!
 //! - **The store** (`GdaStore::Load` 0x004E0BF0): the listing of every `.gda` the manager has, in its order; the table
 //!   of prefix `M2DA_` merged from it (m2da_base.gda and each add-in's m2da_base_*.gda); then for each of that table's
-//!   rows, by its place, a table of the row's `Worksheet` text as its prefix, merged from the same listing, or for a row
-//!   whose `ID` is 10001 to 10999 (the AI's packages) from the one name `<worksheet>.gda`. A row with no worksheet
-//!   text gets no table.
+//!   rows, by its place, a table of the row's `Worksheet` text as its prefix, merged from the same listing, or for a
+//!   row whose `ID` is 10001 to 10999 (the AI's packages) from the one name `<worksheet>.gda`. A row with no
+//!   worksheet text gets no table.
 //! - **A table's parts** (`M2DA::AddMatchingParts` 0x004ECC90): each name of the listing, in its order, whose first
 //!   letters are the prefix, compared with `A`-`Z` folded (`ECString::PrefixEqualsNoCase` 0x004C0B00), and which
 //!   opens as a table (`G2DA::Load` 0x004ED340), is a part. Every part that opens is kept, whether or not it gives
