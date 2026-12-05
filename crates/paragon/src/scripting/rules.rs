@@ -98,6 +98,11 @@ impl Rules<'_> {
         self.world.0.creature(id)
     }
 
+    /// The hero's id (core's `World::hero`): the object a reader of the rules looks up most.
+    pub(crate) fn hero(&self) -> u32 {
+        self.world.0.hero()
+    }
+
     /// Every object's id, ascending.
     pub(crate) fn ids(&self) -> Vec<u32> {
         self.world.0.ids()
