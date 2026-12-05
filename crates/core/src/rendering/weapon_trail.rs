@@ -13,7 +13,9 @@
 //!   its arrival off (DAOLib dev/EFFECTS.md, "The states"), and by `AnimBaseWield` slot 22 (0x00A676F0) for a
 //!   creature's main and off hand weapons (slots 3 and 4; a curved trail, +0x1C3 = 1), which only the script command
 //!   `EnableWeaponTrail` calls (0x006A01B0). On: +0x1C0 and the reset +0x1C1 set; off: +0x1C2, fading, from 0. A switch to
-//!   what it is already does nothing.
+//!   what it is already does nothing. The command switches the weapons the creature holds as it runs and no other: the
+//!   byte it leaves on the creature (+0xB6D) is read by nothing, and a weapon's model loaded afterwards has nodes of its
+//!   own, off as their maker leaves them ([`TrailSetting`]).
 //!
 //! The ribbon drawn from the entries, and its material, are the app's (render/trails.rs).
 
@@ -22,6 +24,32 @@ use crate::math::{Quat, Vec3};
 /// The entries a second of a trail's duration keeps, and the rate its history moves at (0x005B1C2F; the update's
 /// 120.0 at 0x00AFE6B8).
 pub const RATE: f32 = 120.0;
+
+/// A creature's weapon trail setting as the weapons it held were last given it, the host's memory of
+/// `CCCreature::ForScript_EnableWeaponTrail` (0x006A01B0).
+///
+/// The command calls `AnimBaseWield::SetWeaponTrailsEnabled` (0x00A676F0) once, on the weapons in the main and the off
+/// hand at that moment, and leaves the setting in the creature's byte +0xB6D, which the constructor clears (the store
+/// of 0 beside the creature's other defaults) and nothing reads: a weapon taken up later keeps its own nodes' state, off
+/// from their maker (0x005B1900), until the command runs again. Core keeps the setting on the creature; the host hands
+/// it to this each frame and switches the held weapons only when it answers.
+///
+/// Left: a command that asks for what the creature's setting already is. The exe carries it out all the same, on the
+/// weapons then held, so it turns on a weapon taken up since the last command; the setting alone does not show such a
+/// command was run, and this answers nothing for it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TrailSetting(bool);
+
+impl TrailSetting {
+    /// The setting to hand the weapons held now, where the creature's `setting` is not the one they were last given;
+    /// nothing while it stands.
+    pub fn take(&mut self, setting: bool) -> Option<bool> {
+        (self.0 != setting).then(|| {
+            self.0 = setting;
+            setting
+        })
+    }
+}
 
 /// A weapon trail node's state (the instance's +0x1AC to +0x1D4).
 #[derive(Debug, Clone, PartialEq)]
@@ -188,6 +216,30 @@ mod tests {
 
     fn trail(entries: usize) -> WeaponTrail {
         WeaponTrail::new(entries as f32 / RATE, 0.03)
+    }
+
+    /// When EnableWeaponTrail changes a creature's setting, the trails of the weapons it holds then shall be switched,
+    /// and a weapon it takes up afterwards shall keep its trail off until the command changes the setting again.
+    /// [CCCreature::ForScript_EnableWeaponTrail 0x006A01B0; AnimBaseWield::SetWeaponTrailsEnabled 0x00A676F0; the
+    /// creature's +0xB6D is written and never read]
+    #[test]
+    fn a_trail_is_switched_on_the_weapons_held_when_the_command_runs() {
+        let mut setting = TrailSetting::default();
+        let mut held = trail(4);
+        // A creature the command never ran on: nothing is switched.
+        assert_eq!(setting.take(false), None);
+        // The command turns the trails on: the weapon held is switched.
+        let on = setting.take(true).expect("the command's setting");
+        held.switch(on, true);
+        assert!(held.drawn_now());
+        // A weapon taken up afterwards: the setting stands, so nothing is handed to it and its trail stays off.
+        let later = trail(4);
+        assert_eq!(setting.take(true), None);
+        assert!(!later.drawn_now());
+        // The command turns them off: the weapon held then is switched (the first one fades out).
+        let off = setting.take(false).expect("the command's setting");
+        held.switch(off, true);
+        assert!(held.fading && !held.on);
     }
 
     /// The middle filled foot's z after a fill from a head at (2, 0, 0) to one at (4, 0, 0) whose edge is along x: 0 on

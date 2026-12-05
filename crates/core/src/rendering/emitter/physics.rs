@@ -80,10 +80,18 @@ pub fn actor_radius_scale(tangents: bool, scale: f32) -> f32 {
     if tangents { 1.0 } else { scale }
 }
 
+/// Whether a body made under an emitter's `gravity` falls (`PhysicsParticleActor::Create` 0x0081AD50:
+/// `if (gravity <= 0.0f) raiseBodyFlag(NX_BF_DISABLE_GRAVITY)`, the gravity being the emitter's multiplier as
+/// `CreatePhysicsActor` 0x00554080 reads it then). A NaN is not 0 or under: it falls.
+pub fn body_falls(gravity: f32) -> bool {
+    gravity > 0.0 || gravity.is_nan()
+}
+
 /// One step of a body (`UpdateFromPhysics` 0x00554220 and the physics scene behind it): pushed by `acceleration` (the
-/// emitter's world-axis acceleration, `AddForce` 0x00819E30 in acceleration mode, 0x00554243) and, where the emitter's gravity is
-/// above 0, the scene's gravity (a gravity of 0 or less disables it on the actor, 0x005541A9); the particle takes the
-/// body's place. Gives the landing place where the body touched the world and its emitter can splat: the particle is
+/// emitter's world-axis acceleration, `AddForce` 0x00819E30 in acceleration mode, 0x00554243) and, where the body was
+/// made to fall, the scene's gravity ([`body_falls`]: decided once, with the emitter's gravity as it is when the body is
+/// made, and kept whatever the gravity becomes; Paragon makes the body at the particle's first step); the particle takes
+/// the body's place. Gives the landing place where the body touched the world and its emitter can splat: the particle is
 /// then dead. Its velocity stays its birth velocity, which its facing reads; the body keeps its own.
 pub fn step_body(
     p: &mut Particle,
@@ -95,8 +103,7 @@ pub fn step_body(
     dt: f32,
 ) -> Option<Vec3> {
     let material = register_physics(true, emitter.bounciness, emitter.friction)?;
-    // A NaN is not 0 or less: it falls.
-    let falls = live.gravity > 0.0 || live.gravity.is_nan();
+    let falls = *p.falls.get_or_insert_with(|| body_falls(live.gravity));
     let gravity = if falls { -SCENE_GRAVITY } else { 0.0 };
     let pushed = p.body + (acceleration + Vec3::new(0.0, 0.0, gravity)) * dt;
     let to = p.position + pushed * dt;
@@ -148,6 +155,15 @@ mod tests {
             on_contact(Vec3::new(4.0, 5.0, 6.0), Vec3::ZERO),
             Vec3::new(4.0, 5.0, 6.0)
         );
+    }
+
+    /// A body's gravity is decided when it is made: `0x0081AD50` disables it for a gravity of 0 or under, a NaN falls.
+    #[test]
+    fn a_body_falls_unless_its_emitters_gravity_is_zero_or_under() {
+        assert!(body_falls(1.0));
+        assert!(body_falls(f32::NAN));
+        assert!(!body_falls(0.0));
+        assert!(!body_falls(-2.0));
     }
 
     #[test]

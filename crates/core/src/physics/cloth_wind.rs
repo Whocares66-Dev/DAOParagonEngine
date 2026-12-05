@@ -265,6 +265,13 @@ pub fn bounding_sphere_centre(low: Vec3, high: Vec3) -> Vec3 {
     (low + high) * BOUNDS_HALF
 }
 
+/// `PhysicsCloth::GetBoundingSphere`'s radius (0x00830780): the length of the vertices' box's half extents
+/// (`NxBounds3::getExtents`, then `NxVec3::magnitude`), so the sphere holds the whole box. The frustum culler tests this
+/// sphere at [`bounding_sphere_centre`] for the cloth's view gate ([`cloth_runs`]).
+pub fn bounding_sphere_radius(low: Vec3, high: Vec3) -> f32 {
+    ((high - low) * BOUNDS_HALF).length()
+}
+
 /// The run gate's distance test (0x00563A1A-0x00563A73): the camera less the sphere's centre, `(y^2 + x^2) + z^2` on the
 /// x87 and stored as a float, is near unless it is greater than [`RUN_DISTANCE_SQUARED`] (`TEST AH, 0x41` takes less,
 /// equal and unordered alike), so a NaN is near.
@@ -279,8 +286,17 @@ pub fn is_near(apart: Vec3) -> bool {
 /// 0x00563570 and `DisableSimulation` 0x00563590), and then only while its object is shown and the camera is not far
 /// (0x00563B6A-0x00563B93). A cloth whose simulation is off leaves its update there, its wind not advanced, and keeps its
 /// pose; the far flag is measured before that test either way (0x00563A63, 0x00563A6C).
-pub fn cloth_runs(simulating: bool, shown: bool, far: bool) -> bool {
-    simulating && shown && !far
+///
+/// `in_view` is the frustum culler's gate (`simulateGate`, set in the constructor): the scene's culler
+/// (`Renderer::IGenericMeshFrustumCuller::TestNode` 0x00A24930, a cloth being a node of kind 10) tests the cloth's
+/// bounding sphere ([`bounding_sphere_centre`], [`bounding_sphere_radius`]) against the camera's frustum each time it
+/// is asked of the node, clears the gate where the sphere is outside and sets it where it is not. A cloth out of view is
+/// therefore made static where it is, its wind not advanced, and wakes when it is seen again; one the culler has not
+/// been asked of keeps the gate as it stands. The shadow casters' culler has a `TestNode` of its own
+/// (`CShadowCasterCuller::TestNode`), which answers true for a cloth without touching the gate, so only the view's
+/// frustum decides it.
+pub fn cloth_runs(simulating: bool, shown: bool, in_view: bool, far: bool) -> bool {
+    simulating && shown && in_view && !far
 }
 
 #[cfg(test)]
@@ -294,16 +310,27 @@ mod tests {
         assert!(wind.is_none());
     }
 
-    /// `ObjectNodeCloth::Update` (0x00563950): a cloth whose simulation byte is clear leaves at 0x00563AC3 whatever its
-    /// distance and showing; with it set, it runs only when shown and near (0x00563B6A-0x00563B93).
+    /// While a cloth's simulation is off it shall never step; while it is on it shall step only when its object is
+    /// shown, its bounding sphere is in the camera's frustum and the camera is not far.
+    /// [ObjectNodeCloth::Update 0x00563950: the leave at 0x00563AC3, the gate at 0x00563B6A-0x00563B93;
+    /// IGenericMeshFrustumCuller::TestNode 0x00A24930 writes the view gate]
     #[test]
-    fn cloth_runs_0x00563950_a_cloth_switched_off_never_runs() {
+    fn a_cloth_steps_only_while_on_shown_in_view_and_near() {
         for shown in [false, true] {
-            for far in [false, true] {
-                assert!(!cloth_runs(false, shown, far), "shown {shown}, far {far}");
-                assert_eq!(cloth_runs(true, shown, far), shown && !far, "shown {shown}, far {far}");
+            for in_view in [false, true] {
+                for far in [false, true] {
+                    let case = format!("shown {shown}, in view {in_view}, far {far}");
+                    assert!(!cloth_runs(false, shown, in_view, far), "{case}");
+                    assert_eq!(cloth_runs(true, shown, in_view, far), shown && in_view && !far, "{case}");
+                }
             }
         }
+    }
+
+    /// `GetBoundingSphere` (0x00830780): the radius is the box's half diagonal, so a box of 6 by 8 by 0 has one of 5.
+    #[test]
+    fn the_radius_is_the_boxs_half_diagonal() {
+        assert_eq!(bounding_sphere_radius(Vec3::new(-3.0, 0.0, 2.0), Vec3::new(3.0, 8.0, 2.0)), 5.0);
     }
 
     /// The run gate (0x00563A5E): `TEST AH, 0x41` takes equal as near and an unordered compare (a NaN distance) too; the

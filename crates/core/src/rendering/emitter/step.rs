@@ -440,6 +440,7 @@ mod tests {
             position: Vec3::ZERO,
             velocity: Vec3::ZERO,
             body: Vec3::ZERO,
+            falls: None,
             age: 0.5,
             inv_life: 1.0,
             size: 0.5,
@@ -473,6 +474,7 @@ mod tests {
             position: Vec3::ZERO,
             velocity: Vec3::ZERO,
             body: Vec3::ZERO,
+            falls: None,
             age: 0.5,
             inv_life: 1.0,
             size: 1.0,
@@ -510,6 +512,7 @@ mod tests {
             position: Vec3::ZERO,
             velocity: Vec3::ZERO,
             body: Vec3::ZERO,
+            falls: None,
             age,
             inv_life,
             size: 1.0,
@@ -691,6 +694,7 @@ mod tests {
             position: Vec3::new(x, 0.0, 0.0),
             velocity: Vec3::new(vx, 0.0, 0.0),
             body: Vec3::new(vx, 0.0, 0.0),
+            falls: None,
             age: 0.0,
             inv_life: 0.1,
             size: 1.0,
@@ -731,6 +735,7 @@ mod tests {
             position: Vec3::ZERO,
             velocity: Vec3::ZERO,
             body: Vec3::ZERO,
+            falls: None,
             age,
             inv_life: 0.01,
             size: 1.0,
@@ -1582,6 +1587,62 @@ mod tests {
         assert_eq!(fallen(f32::NAN), fallen(GRAVITY_LOW));
     }
 
+    /// When a physics particle's body has been made, the emitter's gravity changing afterwards shall not change whether
+    /// that body falls: one made falling goes on falling under a gravity of 0, and one made with gravity off does not
+    /// fall when the gravity rises. [PhysicsParticleActor::Create 0x0081AD50 raises the no-gravity flag once, from the
+    /// gravity as CreatePhysicsActor 0x00554080 reads it; nothing clears or raises it later]
+    #[test]
+    fn a_physics_particle_falls_or_not_as_its_body_was_made() {
+        // The particle's height after the run, its emitter's live gravity made `later` once its body exists.
+        let fallen = |born: f32, later: f32| {
+            let emitter = Emitter {
+                kind: 1,
+                birth_rate: 1.0,
+                life: LIFE,
+                is_physics_emitter: true,
+                gravity_multiplier: born,
+                ..Emitter::default()
+            };
+            let mut sim = EmitterSim::bare(&emitter);
+            sim.armed = true;
+            let mut random = Lcg::default();
+            let a = Default::default();
+            // The gravity changes once the first particle's body is made, and the run goes on STEPS steps from there.
+            let (mut changed, mut after) = (false, 0);
+            for _ in 0..20 * STEPS {
+                if after == STEPS {
+                    break;
+                }
+                if !changed && sim.particles.first().is_some_and(|p| p.falls.is_some()) {
+                    sim.live.gravity = later;
+                    changed = true;
+                }
+                after += usize::from(changed);
+                step_emitter(
+                    &mut sim,
+                    &emitter,
+                    STEP,
+                    a,
+                    a,
+                    a.pose(),
+                    a.pose(),
+                    Quat::IDENTITY,
+                    None,
+                    true,
+                    None,
+                    1.0,
+                    &mut random,
+                    &EYE,
+                );
+            }
+            assert!(changed, "a particle's body was made");
+            sim.particles[0].position.z
+        };
+        assert!(fallen(GRAVITY_LOW, GRAVITY_LOW) < 0.0);
+        assert_eq!(fallen(GRAVITY_LOW, 0.0), fallen(GRAVITY_LOW, GRAVITY_LOW));
+        assert_eq!(fallen(0.0, GRAVITY_HIGH), 0.0);
+    }
+
     /// Fixture: a physics burst of one at speed `speed` with the gravity value `gravity`.
     fn physics_burst(speed: f32, gravity: f32) -> Emitter {
         Emitter {
@@ -1781,6 +1842,7 @@ mod tests {
             position: Vec3::ZERO,
             velocity: Vec3::ZERO,
             body: Vec3::ZERO,
+            falls: None,
             age: if dead { -1.0 } else { 0.0 },
             inv_life: tag,
             size: 1.0,
@@ -2147,6 +2209,7 @@ mod tests {
             position: Vec3::ZERO,
             velocity: Vec3::ZERO,
             body: Vec3::ZERO,
+            falls: None,
             age: 0.0,
             inv_life: 0.1,
             size: 1.0,
@@ -2205,6 +2268,7 @@ mod tests {
             position: Vec3::ZERO,
             velocity: Vec3::ZERO,
             body: Vec3::ZERO,
+            falls: None,
             age: 0.0,
             inv_life: 0.1,
             size: 1.0,
@@ -2286,6 +2350,7 @@ mod tests {
         Particle {
             velocity: Vec3::new(vx, 0.0, 0.0),
             body: Vec3::new(vx, 0.0, 0.0),
+            falls: None,
             age,
             ..tagged(tag, false)
         }
@@ -3251,6 +3316,7 @@ mod tests {
             position: Vec3::new(4.0, 2.0, 2.0),
             velocity: Vec3::Z,
             body: Vec3::Z,
+            falls: None,
             age: 0.0,
             inv_life: 0.1,
             size: 1.0,
@@ -3388,6 +3454,7 @@ mod tests {
             position,
             velocity,
             body: velocity,
+            falls: None,
             age,
             inv_life: 0.1,
             size: 1.0,

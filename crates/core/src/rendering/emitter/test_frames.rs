@@ -300,6 +300,7 @@ pub fn sprite_particle_update(
         position: *position,
         velocity: *velocity,
         body: *velocity,
+        falls: None,
         age: *age,
         inv_life: 1.0,
         size: 1.0,

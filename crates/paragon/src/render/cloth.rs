@@ -11,9 +11,11 @@
 //!   vector for the whole cloth, which replaces the file's (0x005865B0, 0x00563CA3-0x00563CF2; core's
 //!   `physics::cloth::external_acceleration`).
 //! - **The run gate** (0x00563A3A-0x00563B93): the cloth steps only while its simulation is on (a cut's TogglePhysics
-//!   turns it off and on), its centre is within 100 m of the camera (`d^2 <= 10000.0`, 0x00BF87B0) and its object is
-//!   shown (core's `cloth_runs`); otherwise it is made static and keeps its last pose, and
-//!   steps again when the test passes.
+//!   turns it off and on), its centre is within 100 m of the camera (`d^2 <= 10000.0`, 0x00BF87B0), its object is
+//!   shown and its bounding sphere is in the camera's frustum, as the scene's frustum culler last found it
+//!   (0x00A24930; core's `cloth_runs`); otherwise it is made static and keeps its last pose, its wind not advanced, and
+//!   steps again when the test passes. The camera's `Frustum` stands for the culler's: Bevy's `ViewVisibility` would
+//!   not do, a shadow-casting light's view setting it too, where the game's shadow culler leaves the gate alone.
 //! - **Here**: a position-based sheet (stretch along every edge, bending across every shared edge, held where the
 //!   file's attachments say: core's `physics::cloth::held`)
 //!   stands for PhysX's solver, which Paragon does not step (its scene only answers queries). The mesh is rewritten
@@ -37,6 +39,7 @@ use crate::render::dynamic_mesh::VertexWrites;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::LevelRoot;
 use bevy::asset::RenderAssetUsages;
+use bevy::camera::primitives::Frustum;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
@@ -44,13 +47,17 @@ use daolib_sys::Cloth;
 use paragon_core::physics::cloth::{Attachment, external_acceleration, held};
 use paragon_core::physics::cloth_wind::ClothWindBlock;
 use paragon_core::physics::cloth_wind::GustTrain;
-use paragon_core::physics::cloth_wind::{bounding_sphere_centre, cloth_runs, is_near};
+use paragon_core::physics::cloth_wind::{bounding_sphere_centre, bounding_sphere_radius, cloth_runs, is_near};
 
 /// The time step the sheet is solved at.
 const STEP: f32 = 1.0 / 60.0;
 
 /// The steps one frame may take.
 const MOST_STEPS: usize = 4;
+
+/// The physics scene's gravity along z, which a cloth with the gravity flag falls by: -9.8 (`g_physicsGravityZ`, the
+/// float at 0x00B27634, given to the scene's description by `CreateScene` 0x00837410), not standard gravity's 9.81.
+const SCENE_GRAVITY_Z: f32 = -9.8;
 
 /// How near the top of the sheet a vertex must be to stand for one inside the object's shapes, in metres.
 const HELD_BAND: f32 = 0.02;
@@ -78,7 +85,11 @@ impl Solver {
             stretch: cloth.stretching_stiffness.clamp(0.0, 1.0),
             bend: cloth.bending_stiffness.clamp(0.0, 1.0),
             damping: cloth.damping.clamp(0.0, 1.0),
-            // The description's constructor gives 5 (0x0058E4B5); a file with none keeps it.
+            // Left: a file with no MMHClothSolverIterations. The exe's reader stores what it reads over the
+            // constructor's 5 (0x0058E4B5), with 0 for an absent field (`ReadClothBlueprint`, the default handed to
+            // `ReadDword`), and PhysX 2.8 refuses a description of fewer than 1 iteration (`NxClothDesc::isValid`),
+            // so such a cloth is never made there. Every cloth read so far has the field (the banner's is 5); 5
+            // stands for a file without it until a census of the install's `.mmh` says whether one exists.
             iterations: if cloth.solver_iterations == 0 {
                 5
             } else {
@@ -179,7 +190,7 @@ impl Sheet {
     pub fn step(&mut self, dt: f32, solver: &Solver, wind: Vec3) {
         let mut accel = external_acceleration(solver.external.core(), Some(wind.core())).glam();
         if solver.gravity {
-            accel += Vec3::new(0.0, 0.0, -9.81);
+            accel += Vec3::new(0.0, 0.0, SCENE_GRAVITY_Z);
         }
         let keep = if solver.damped { 1.0 - solver.damping } else { 1.0 };
         for i in 0..self.places.len() {
@@ -238,6 +249,10 @@ pub struct ClothNode {
     /// Whether the camera was last measured farther than [`RUN_DISTANCE_SQUARED`] from the sheet's centre (+0x5AD,
     /// clear in a new node, 0x0056507A); kept while there is no camera to measure from (0x005639EF, 0x00563A0A).
     far: bool,
+    /// The frustum culler's gate (`simulateGate`): whether the sheet's bounding sphere was in the camera's frustum when
+    /// last tested, set in a new node (the constructor 0x00564EB0) and kept while there is no camera frustum to test
+    /// against (the culler writes it only when it is asked of the node, 0x00A24930).
+    in_view: bool,
     /// Whether its simulation is on (+0x447): on from the constructor (0x00564EB0, at 0x00564FF3), switched by a cut's
     /// TogglePhysics on the model's cloth ([`set_cloth_simulation_in_tree`]).
     simulating: bool,
@@ -300,6 +315,7 @@ impl ClothNode {
             sheet: None,
             owed: 0.0,
             far: false,
+            in_view: true,
             simulating: true,
         }
     }
@@ -335,14 +351,17 @@ pub fn rest_mesh(cloth: &Cloth) -> Mesh {
 /// `ObjectNodeCloth::Update` (0x00563950) for every cloth: the run gate, the wind, the sheet's steps, the mesh.
 ///
 /// The far flag is measured only when there is a camera and kept otherwise (0x005639EF, 0x00563A0A); the rest of the
-/// update goes on either way. A cloth that runs advances its wind once a frame on the frame's time, and only when its
+/// update goes on either way. The view gate is the culler's (0x00A24930): the sheet's bounding sphere against the
+/// camera's frustum, kept likewise where there is none.
+///
+/// A cloth that runs advances its wind once a frame on the frame's time, and only when its
 /// sheet has vertices (0x00563BF8), and that one wind is the wind of every step the sheet takes in the frame
 /// (0x00563C54-0x00563CF2).
 fn simulate_cloth(
     time: Res<Time>,
     wind: Res<LevelClothWind>,
     mut random: ResMut<ClothRandom>,
-    cameras: Query<&GlobalTransform, With<Camera3d>>,
+    cameras: Query<(&GlobalTransform, Option<&Frustum>), With<Camera3d>>,
     roots: Query<&GlobalTransform, With<LevelRoot>>,
     mut cloths: Query<(&mut ClothNode, &GlobalTransform, &InheritedVisibility)>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -367,19 +386,31 @@ fn simulate_cloth(
             cloth.sheet = Some(Sheet::new(&rest, &cloth.indices.clone(), &held));
             cloth.wind = wind.0.map(GustTrain::new);
         }
-        // The camera in the game's frame against the sheet's centre (0x00563A3A-0x00563A73).
-        if let Some(eye) = eye {
+        // The camera in the game's frame against the sheet's centre (0x00563A3A-0x00563A73), and the sheet's bounding
+        // sphere against the camera's frustum (`IGenericMeshFrustumCuller::TestNode` 0x00A24930, its `TestSphere`).
+        if let Some((eye, frustum)) = eye {
             let eye_game = to_game.transform_point3(eye.translation());
-            let centre = {
+            let (centre, radius) = {
                 let places = &cloth.sheet.as_ref().expect("sheet").places;
                 let (low, high) = places
                     .iter()
                     .fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
-                bounding_sphere_centre(low.core(), high.core())
+                (
+                    bounding_sphere_centre(low.core(), high.core()),
+                    bounding_sphere_radius(low.core(), high.core()),
+                )
             };
             cloth.far = !is_near(eye_game.core() - centre);
+            if let Some(frustum) = frustum {
+                // The frustum is the world's; the level's root is turned, not scaled, so the radius stands.
+                let sphere = bevy::camera::primitives::Sphere {
+                    center: root.transform_point(centre.glam()).into(),
+                    radius,
+                };
+                cloth.in_view = frustum.intersects_sphere(&sphere, true);
+            }
         }
-        let runs = cloth_runs(cloth.simulating, shown.get(), cloth.far);
+        let runs = cloth_runs(cloth.simulating, shown.get(), cloth.in_view, cloth.far);
         let mut moved = sheet_born;
         if runs {
             // The wind runs once a frame on the frame's time and is handed to the cloth for its steps
@@ -1006,6 +1037,46 @@ mod tests {
         let mut app = world_with(Some(block()));
         remove_eye(&mut app);
         banner_at(&mut app, Vec3::new(200.0, 0.0, 0.0));
+        frame(&mut app, 0.05);
+        assert!(wind_ran(&app));
+    }
+
+    /// Gives the eye, at the origin looking along -z, a frustum of a quarter turn each way from a tenth of a metre on.
+    fn give_eye_a_frustum(app: &mut App) {
+        let clip_from_world = Mat4::perspective_infinite_reverse_rh(std::f32::consts::FRAC_PI_2, 1.0, 0.1);
+        // The far plane 1000 m out along the view, as Bevy gives a camera's: an infinite projection has none.
+        let frustum = Frustum(bevy::shape::ViewFrustum::from_clip_from_world_custom_far(
+            &clip_from_world,
+            &Vec3::ZERO,
+            &Vec3::Z,
+            1000.0,
+        ));
+        let mut cameras = app.world_mut().query_filtered::<Entity, With<Camera3d>>();
+        let eyes: Vec<Entity> = cameras.iter(app.world()).collect();
+        for eye in eyes {
+            app.world_mut().entity_mut(eye).insert(frustum);
+        }
+    }
+
+    /// While a cloth's bounding sphere is outside the camera's frustum the cloth shall be frozen where it is, its wind
+    /// not advanced; while it is inside it shall step. [IGenericMeshFrustumCuller::TestNode 0x00A24930 writes the
+    /// cloth's gate from TestSphere; ObjectNodeCloth::Update 0x00563950 tests it at 0x00563B6A-0x00563B93]
+    #[test]
+    fn a_cloth_out_of_the_cameras_view_is_frozen() {
+        // Behind the eye: frozen, its wind never run.
+        let mut app = world_with(Some(block()));
+        give_eye_a_frustum(&mut app);
+        let behind = banner_at(&mut app, Vec3::new(0.0, 0.0, 20.0));
+        for _ in 0..5 {
+            frame(&mut app, 0.05);
+        }
+        assert!(!wind_ran(&app));
+        assert!(!moved_from_rest(&app, behind));
+
+        // In front of it: it runs.
+        let mut app = world_with(Some(block()));
+        give_eye_a_frustum(&mut app);
+        banner_at(&mut app, Vec3::new(0.0, 0.0, -20.0));
         frame(&mut app, 0.05);
         assert!(wind_ran(&app));
     }

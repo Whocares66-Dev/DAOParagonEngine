@@ -791,6 +791,7 @@ mod tests {
             position: at,
             velocity,
             body: velocity,
+            falls: None,
             age: 0.0,
             inv_life: 1.0,
             size: 1.0,

@@ -23,6 +23,10 @@ pub struct Particle {
     /// A physics particle's body velocity: the particle reads only the body's position back (0x00554220), so `velocity`
     /// keeps its birth value, which its facing reads.
     pub body: Vec3,
+    /// Whether a physics particle's body falls, decided once, when the body is made
+    /// (`PhysicsParticleActor::Create` 0x0081AD50 turns gravity off on the actor where the emitter's gravity is 0 or
+    /// under, and nothing turns it back on): none until its first step makes it ([`super::physics::step_body`]).
+    pub falls: Option<bool>,
     pub age: f32,
     /// 1 / its life; -1 for one that never ages out.
     pub inv_life: f32,

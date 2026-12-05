@@ -87,20 +87,28 @@ pub fn switch_model(
     }
 }
 
-/// A creature's weapon trails as `EnableWeaponTrail` last set them (the creature's +0xB6D), on its weapons in the main
-/// and off hand (0x00A676F0: the models in appearance slots 3 and 4).
+/// `EnableWeaponTrail` carried out (`CCCreature::ForScript_EnableWeaponTrail` 0x006A01B0): when a creature's setting
+/// changes, the trails of the weapons it holds then, in the main and off hand (0x00A676F0: the models in appearance
+/// slots 3 and 4), are switched; a weapon it takes up afterwards keeps its own, off, until the setting changes again
+/// (core's `TrailSetting`, which says what is left).
 fn creatures_trails(
     world: Res<ScriptWorld>,
     creatures: Query<(&ScriptObject, &crate::creature::figure::HasFigure)>,
     figures: Query<&crate::world::level::creature_spawn::Weapons>,
     children: Query<&Children>,
     mut trails: Query<&mut WeaponTrail>,
+    mut settings: Local<std::collections::HashMap<u32, paragon_core::rendering::weapon_trail::TrailSetting>>,
 ) {
+    // A creature gone takes its setting with it: one made again starts as the constructor leaves it, off.
+    settings.retain(|id, _| world.0.creature(*id).is_some());
     for (object, figure) in &creatures {
         let Ok(weapons) = figures.get(figure.entity()) else {
             continue;
         };
-        let Some(on) = world.0.creature(object.0).map(|o| o.weapon_trail) else {
+        let Some(setting) = world.0.creature(object.0).map(|o| o.weapon_trail) else {
+            continue;
+        };
+        let Some(on) = settings.entry(object.0).or_default().take(setting) else {
             continue;
         };
         for wielded in weapons.0.iter().filter(|w| matches!(w.slot, 3 | 4)) {
