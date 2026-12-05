@@ -480,6 +480,23 @@ fn a_restored_items_stacking_group_is_kept_in_a_pack_and_not_in_the_equipment() 
     }
 }
 
+/// When a load restores an item into a backpack, the item location shall take the saved position's y cut toward zero as the
+/// item's stacking group, so two saved ys within one whole number are one group. [`ListItemLocation::PositionToLocation`
+/// 0x007CA6C0: `FISTP` truncating at 0x007CA704, the unsigned group stored at 0x007CA70A]
+#[test]
+fn a_restored_items_stacking_group_is_the_saved_y_cut_toward_zero() {
+    for (saved_y, group) in [(3.0, 3.0), (3.75, 3.0), (0.5, 0.0), (17.999, 17.0)] {
+        let mut b = Bench::new();
+        let c = b.stranger();
+        let mut item = saved("sword");
+        item.props.stacking_group = saved_y;
+        let restored = b
+            .with(|f| crate::game::items::saved::restore_item(&mut f.game, c, &item, IN_PACK))
+            .unwrap();
+        assert_eq!(b.data(restored).props.stacking_group, group, "saved y {saved_y}");
+    }
+}
+
 /// A case of [`a_saved_positions_slot_and_set_are_truncated_toward_zero`]: the saved Position, and the slot and set it gives.
 struct Position {
     case: &'static str,

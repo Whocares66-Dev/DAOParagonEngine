@@ -66,6 +66,14 @@ pub enum Holding {
     Slot { slot: i32, set: i32 },
 }
 
+/// The stacking group a container's list reads from a saved Position's y (`ListItemLocation::PositionToLocation`
+/// 0x007CA6C0: `FISTP qword` under a truncating control word at 0x007CA704, the low dword stored as the key's group at
+/// 0x007CA70A): the float cut toward zero as a 64-bit integer, its low 32 bits an unsigned group (`CCItem::StackingGroupID`
+/// is an `Attribute<unsigned int>`, +0x600), so a fraction never makes a group of its own.
+fn list_group_of(position_y: f32) -> f32 {
+    (position_y as i64) as u32 as f32
+}
+
 /// An item as a save's load puts it back (the item-list loader `ItemLocation::LoadItemList` 0x007626C0 with the global flags'
 /// 0x40, which keeps the newly-acquired mark off, and the item's own `CCItem::LoadFromStruct` 0x00758340): under its saved id, with its saved values over its
 /// template's, in its owner's slot or backpack. A pack item raises no event; a worn item of the active
@@ -137,7 +145,7 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
     // are there (an item with none writes them empty, which read as absent): it then clears the item's lists and adds each
     // entry through `AddProperty` (0x00756800), which refuses an id the item has; with them absent the template's stand.
     let (stacking_group, crafting_recipe, infinite) = (
-        saved.props.stacking_group,
+        list_group_of(saved.props.stacking_group),
         saved.props.crafting_recipe,
         saved.props.infinite,
     );
