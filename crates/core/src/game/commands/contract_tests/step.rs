@@ -363,7 +363,7 @@ fn a_start_that_adds_no_sub_action_ends_with_success_at_the_next_step() {
     s.give(c, &equip);
     s.frames(2);
     assert!(s.w.get(c).unwrap().equipped.is_empty(), "nothing equipped");
-    assert_eq!(s.w.get(item).unwrap().area, s.w.module(), "the item where it was");
+    assert_eq!(s.w.place(item).unwrap().area, s.w.module(), "the item where it was");
     // A placeable's or a trigger's finished wait ends at its next step as a creature's does (CCPlaceable::Update
     // 0x0074DA40, CCTrigger::Update 0x00798DB0).
     for kind in [ObjectType::Placeable, ObjectType::Trigger] {
@@ -1897,10 +1897,11 @@ fn a_flight_effect_or_deathblow_end_gives_the_controller_back() {
         let (mut w, _, c) = owner();
         set_controller_interaction_count(&mut w, c, before);
         if placed {
-            w.get_mut(c).unwrap().placement.manual = true;
+            w.place_mut(c).unwrap().placement.manual = true;
         }
         w.command_ended(c, &of(kind), status, status != CLEARED);
         let o = w.get(c).unwrap();
+        let place = w.place(c).unwrap();
         let count = Some(crate::test_support::creature_data(o).controller.interaction_count);
         assert_eq!(count, Some(if given_back { 1 } else { before }), "{case}");
         if given_back {
@@ -1910,7 +1911,7 @@ fn a_flight_effect_or_deathblow_end_gives_the_controller_back() {
                     "{case}: counted in the others' sweeps"
                 );
             }
-            assert!(!o.placement.manual, "{case}: the placement ended");
+            assert!(!place.placement.manual, "{case}: the placement ended");
             if kind != DEATHBLOW {
                 assert_eq!(
                     w.placement_snaps.contains(&c),
@@ -1943,12 +1944,13 @@ fn a_flight_or_effect_end_leaves_an_object_that_is_no_creature() {
         for status in RESULTS {
             let (mut w, area, c) = owner();
             let p = placeable(&mut w, area);
-            w.get_mut(p).unwrap().placement.manual = true;
+            w.place_mut(p).unwrap().placement.manual = true;
             running_rate(&mut w, p, c);
             w.command_ended(p, &of(kind), status, false);
             let o = w.get(p).unwrap();
+            let place = w.place(p).unwrap();
             assert!(o.creature_data().is_none(), "type {kind}, result {status}");
-            assert!(o.placement.manual, "type {kind}, result {status}");
+            assert!(place.placement.manual, "type {kind}, result {status}");
             assert!(w.placement_snaps.is_empty(), "type {kind}, result {status}");
             assert_eq!(rate(&w, p), 1.0, "type {kind}, result {status}");
         }

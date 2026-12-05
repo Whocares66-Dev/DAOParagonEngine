@@ -201,7 +201,7 @@ pub fn collect_active_party_members(world: &World) -> Vec<(u32, bool)> {
 /// are updated for an area; here it follows the controlled creature's area.
 pub fn in_camp(world: &World) -> bool {
     world
-        .get(controlled(world))
+        .place(controlled(world))
         .and_then(|c| world.get(c.area))
         .and_then(|a| a.locals.ints.get("AREA_PARTY_CAMP"))
         .is_some_and(|v| *v != 0)

@@ -240,9 +240,9 @@ pub(crate) fn turn_scene(at: Vec3, tail: Vec<Op>) -> (World, Table, u32, u32) {
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let owner = world.add(ObjectType::Creature, "owner", "owner", area, Vec3::ZERO);
     let target = world.add(ObjectType::Creature, "target", "target", area, at);
+    world.place_mut(owner).unwrap().orientation = Vec3::new(0.0, 1.0, 0.0);
     let o = world.get_mut(owner).unwrap();
     o.script = "owner_core".into();
-    o.orientation = Vec3::new(0.0, 1.0, 0.0);
     o.command_result = 0;
     let scripts = Table(HashMap::from([("owner_core".to_owned(), pending_turn_recorder(tail))]));
     (world, scripts, owner, target)

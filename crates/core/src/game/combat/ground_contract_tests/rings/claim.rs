@@ -103,7 +103,7 @@ fn an_attacker_or_a_target_that_is_no_creature_is_given_no_place() {
     let mut world = World::default();
     let target = creature(&mut world, HUMAN, Vec3::ZERO);
     let attacker = creature(&mut world, HUMAN, xyz(0.0, RING_FAR, 0.0));
-    let area = world.get(target).unwrap().area;
+    let area = world.place(target).unwrap().area;
     let chest = world.add(ObjectType::Placeable, "p", "p", area, xyz(0.0, RING_FAR, 0.0));
     let missing = (1..u32::MAX).find(|id| world.get(*id).is_none()).unwrap();
     // (case, attacker, target)
@@ -256,7 +256,7 @@ fn a_claim_first_releases_the_attackers_earlier_claim_on_that_target() {
     let a = creature(&mut world, HUMAN, xyz(0.0, RING_FAR, 0.0));
     claim(&mut world, a, a_target).unwrap();
     claim(&mut world, a, b_target).unwrap();
-    world.get_mut(a).unwrap().position = xyz(RING_FAR, 0.0, 0.0);
+    world.place_mut(a).unwrap().position = xyz(RING_FAR, 0.0, 0.0);
     let east = claim(&mut world, a, a_target).unwrap();
     assert_eq!(place_of(east, Vec2::ZERO), 10, "the new claim, from the east");
     assert_eq!(holders(&world, a_target, 0), [a], "listed once");
@@ -283,7 +283,7 @@ fn a_find_answers_the_place_a_claim_would_give_and_changes_no_claim() {
         Some(claimed),
         "its own claim is free to it"
     );
-    world.get_mut(a).unwrap().position = xyz(RING_FAR, 0.0, 0.0);
+    world.place_mut(a).unwrap().position = xyz(RING_FAR, 0.0, 0.0);
     let east = find(&mut world, a, target).unwrap();
     assert_eq!(place_of(east, Vec2::ZERO), 10, "found from the east");
     assert_eq!(holders(&world, target, 0), [a], "its claim stays");
@@ -613,7 +613,7 @@ fn the_approach_claims_on_the_walk_grid_with_its_own_stamp_lifted() {
             if other {
                 g.place_creature(target + 1000, stamp(want_at));
             }
-            let area = world.get(a).unwrap().area;
+            let area = world.place(a).unwrap().area;
             world.set_walk_grid(
                 area,
                 g,
@@ -627,11 +627,11 @@ fn the_approach_claims_on_the_walk_grid_with_its_own_stamp_lifted() {
             _ => assert_eq!(given, want, "{case}"),
         }
         if own {
-            let area = world.get(a).unwrap().area;
+            let area = world.place(a).unwrap().area;
             let back = world.walk_grid(area).unwrap().creature_stamp(a);
             assert_eq!(back, Some(&stamp(want_at)), "{case}: put back");
         } else if grid {
-            let area = world.get(a).unwrap().area;
+            let area = world.place(a).unwrap().area;
             let none = world.walk_grid(area).unwrap().creature_stamp(a);
             assert_eq!(none, None, "{case}: none placed");
         }

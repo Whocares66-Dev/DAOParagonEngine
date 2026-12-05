@@ -242,7 +242,9 @@ fn run(world: &mut World, object: u32, party: &Party, frame: &Frame, countdown: 
     }
     // Below AI level 2, a party member within 50 m on the ground (`CCParty::FindMemberWithinRange2D` 0x00630120, CALL at
     // 0x006AB777): the party's list is read here, the one place the twitch needs it.
-    let at = o.position;
+    let Some(at) = world.place(object).map(|p| p.position) else {
+        return;
+    };
     let near = crate::ai::ai_level::ai_level(world, object) >= TWITCH_ALWAYS_LEVEL
         || crate::game::creature_update::member_within_range_2d(world, at, TWITCH_RANGE_SQUARED).is_some(); // CALL 0x006AB777
     if !near {

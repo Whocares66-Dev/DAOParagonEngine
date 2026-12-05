@@ -65,7 +65,7 @@ fn a_load_lists_the_creatures_inside_a_region_in_silence_and_their_leaving_raise
         !w.save_marks.built_from_tree(area),
         "the word cleared after the placement"
     );
-    w.get_mut(inside).unwrap().position = Vec3::new(9.0, 0.0, 0.0);
+    w.place_mut(inside).unwrap().position = Vec3::new(9.0, 0.0, 0.0);
     crate::game::combat::aoe::creatures_moved(&mut w);
     assert_eq!(region_events(&w, aoe), [crate::game::combat::aoe::EXIT]);
 }

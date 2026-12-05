@@ -12,9 +12,10 @@ use paragon_core::world::World;
 use paragon_core::world::state::script_variables::Locals;
 
 /// The hero's turn in the scene from its saved quaternion: about z by the angle the loaded creature faces
-/// (`paragon_core::world::state::object::Object::loaded_facing`, degrees), made radians for Bevy's rotation.
+/// (`paragon_core::world::state::object::place::Place::loaded_facing`, degrees), made radians for Bevy's rotation.
 pub fn hero_turn(q: [f32; 4]) -> Quat {
-    let facing = paragon_core::world::state::object::Object::loaded_facing(paragon_core::math::Quat::from_array(q));
+    let facing =
+        paragon_core::world::state::object::place::Place::loaded_facing(paragon_core::math::Quat::from_array(q));
     Quat::from_rotation_z(paragon_core::math::angle::degrees_to_radians(facing))
 }
 
@@ -205,7 +206,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     // sets it (its constructor leaves it available); then SetLocation adds it to its area's pool.
     if !pool_name.is_empty()
         && !paragon_core::game::party::membership::pool(f.game.world).contains(&id)
-        && let Some(area) = f.game.world.get(id).map(|o| o.area)
+        && let Some(area) = f.game.world.place(id).map(|o| o.area)
     {
         f.game.world.ensure_pool_ref(id, pool_name);
         if let Some(available) = *pool_available {
@@ -224,14 +225,16 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         paragon_core::game::party::membership::add_non_party_follower(f.game.world, id); // CALL 0x006BEB09 in 0x006BE980
     }
     let data = f.game.tables;
+    if let Some(at) = f.game.world.place_mut(id) {
+        at.position = paragon_core::math::Vec3::from_array(c.position);
+        at.load_rotation(paragon_core::math::Quat::from_array(c.orientation));
+    }
     if let Some(o) = f.game.world.get_mut(id) {
         // Its saved Active, which a follower saved ACTIVE or LOCKED_ACTIVE overrides (0x006BEA6D).
         o.set_loaded_active(paragon_core::game::party::membership::load_from_struct_active(
             c.active,
             c.follower_state,
         ));
-        o.position = paragon_core::math::Vec3::from_array(c.position);
-        o.load_rotation(paragon_core::math::Quat::from_array(c.orientation));
         for (key, value) in [
             ("allegiance.group", c.group),
             ("allegiance.team", c.team),
@@ -1201,7 +1204,7 @@ mod tests {
     fn a_loaded_placeables_interaction_radius_is_the_saves() {
         for (saved, after) in [(Some(2.5), 2.5), (None, 1.0)] {
             let (mut world, id) = placeable_in_world();
-            world.get_mut(id).unwrap().interaction_radius = 1.0;
+            world.place_mut(id).unwrap().interaction_radius = 1.0;
             let record = SavedPlaceable {
                 active: true,
                 interaction_radius: saved,
@@ -1212,7 +1215,7 @@ mod tests {
                 id,
                 &record,
             );
-            assert_eq!(world.get(id).unwrap().interaction_radius, after, "saved {saved:?}");
+            assert_eq!(world.place(id).unwrap().interaction_radius, after, "saved {saved:?}");
         }
     }
 
@@ -1295,7 +1298,8 @@ mod tests {
             &saved,
         );
         let o = world.get(id).unwrap();
-        assert_eq!(o.position, paragon_core::math::Vec3::new(1.0, 2.0, 3.0));
+        let place = world.place(id).unwrap();
+        assert_eq!(place.position, paragon_core::math::Vec3::new(1.0, 2.0, 3.0));
         assert_eq!((o.protection.plot, o.allegiance.team), (true, 5));
         assert_eq!(o.locals.ints.get("SAVED"), Some(&4));
     }

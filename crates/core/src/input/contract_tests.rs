@@ -558,7 +558,7 @@ fn the_pick_is_made_at_most_fifteen_times_a_second_and_every_frame_while_aiming(
 fn cast() -> (World, u32, u32, u32, u32, u32) {
     let mut w = World::default();
     let hero = w.hero();
-    let area = w.get(hero).map_or(0, |o| o.area);
+    let area = w.place(hero).map_or(0, |o| o.area);
     crate::game::party::membership::set_follower_state(&mut w, hero, 1);
     w.party_state.selection.put(&[hero]);
     let at = crate::math::Vec3::ZERO;

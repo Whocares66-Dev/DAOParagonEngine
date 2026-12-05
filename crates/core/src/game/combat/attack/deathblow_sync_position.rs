@@ -68,7 +68,7 @@ pub(super) fn deathblow_position_of(
     target: u32,
     appearance: i32,
 ) -> i32 {
-    let (Some(a), Some(t), data) = (world.get(attacker), world.get(target), tables) else {
+    let (Some(a), Some(t), data) = (world.place(attacker), world.place(target), tables) else {
         return 0;
     };
     let rows = std::array::from_fn(|i| {

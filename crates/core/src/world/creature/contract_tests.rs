@@ -405,7 +405,7 @@ pub(super) fn humanoid(w: &mut World, area: u32) -> u32 {
 
 /// An item in `c`'s main hand (equipment slot 0), as its equip leaves it.
 pub(super) fn in_hand(w: &mut World, c: u32) -> u32 {
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
     w.get_mut(c).unwrap().equipped.insert(0, item);
     item
@@ -505,9 +505,9 @@ pub(super) fn frames_with(
 /// of the party's group (0).
 pub(super) fn leader(w: &mut World, at: Vec3) -> u32 {
     let hero = w.hero();
+    w.place_mut(hero).unwrap().position = at;
     let o = w.get_mut(hero).unwrap();
     o.active = true;
-    o.position = at;
     o.allegiance.group = crate::game::party::membership::PARTY_GROUP;
     crate::ai::ai_level::store_ai_level(w, hero, 1);
     for (p, kind, v) in [(HEALTH, BASE, 100.0), (HEALTH, CURRENT, 50.0)] {
@@ -1077,7 +1077,7 @@ pub(super) fn triggers_refreshed(w: &mut World, c: u32) {
 
 /// `c` put at `at` behind any script's back (no OnPositionChanged).
 pub(super) fn stand_at(w: &mut World, c: u32, at: Vec3) {
-    w.get_mut(c).expect("the creature").position = at;
+    w.place_mut(c).expect("the creature").position = at;
 }
 
 /// `c` dead or alive by its current health, as a death or a resurrection leaves it.

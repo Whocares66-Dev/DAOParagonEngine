@@ -129,14 +129,14 @@ fn place_in(world: &mut World, to: u32, item: u32) -> bool {
         o.inventory.insert(at.unwrap_or(o.inventory.len()), item);
     }
     let (area, position) = world
-        .get(to)
+        .place(to)
         .map_or((OBJECT_INVALID, Vec3::ZERO), |o| (o.area, o.position));
-    if let Some(o) = world.get_mut(item) {
+    if let Some(o) = world.place_mut(item) {
         o.area = area;
         o.position = position;
-        if let Some(i) = &mut o.item {
-            i.owner = holder;
-        }
+    }
+    if let Some(i) = world.get_mut(item).and_then(|o| o.item.as_mut()) {
+        i.owner = holder;
     }
     added
 }

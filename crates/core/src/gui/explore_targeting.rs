@@ -554,7 +554,7 @@ pub fn perform_ability_on_target_under_cursor_message(
     }
     let point = point?;
     let from = (shape == AimShape::Cone)
-        .then(|| w.get(caster).map(|o| o.position))
+        .then(|| w.place(caster).map(|o| o.position))
         .flatten();
     Some(CursorPick::Point(match from {
         Some(from) if crate::game::combat::perception::distance_2d(point, from) > reach => {
@@ -675,10 +675,10 @@ pub fn mark_aimed_area(
         return Vec::new();
     }
     let controlled = crate::game::party::selection::controlled(w);
-    let Some(home) = w.get(controlled).map(|o| o.area) else {
+    let Some(home) = w.place(controlled).map(|o| o.area) else {
         return Vec::new();
     };
-    let hit = |o: &crate::world::state::object::Object, radius: f32| match area.shape {
+    let hit = |o: &crate::world::state::object::place::Place, radius: f32| match area.shape {
         AimShape::Cone => crate::world::objects::shapes::in_cone_2d(
             o.position,
             radius,
@@ -699,8 +699,8 @@ pub fn mark_aimed_area(
         .ids()
         .into_iter()
         .filter(|&id| {
-            w.get(id).is_some_and(|o| {
-                o.area == home && o.kind == crate::world::state::object::ObjectType::Placeable && hit(o, 0.0)
+            w.get(id).zip(w.place(id)).is_some_and(|(o, place)| {
+                place.area == home && o.kind == crate::world::state::object::ObjectType::Placeable && hit(place, 0.0)
             })
         })
         .collect();
@@ -713,12 +713,14 @@ pub fn mark_aimed_area(
         crate::world::area::creature_tree::creatures_near(w, home, q, area.centre, reach)
     });
     for id in queried {
-        let Some(o) = w.get(id) else { continue };
+        let (Some(o), Some(place)) = (w.get(id), w.place(id)) else {
+            continue;
+        };
         let interactive = crate::world::interact::interactive(o);
         if id != controlled
             && interactive
             && hit(
-                o,
+                place,
                 crate::game::combat::attack::reach::per_space_of(data.unwrap_or(&crate::game::NoTables), o.appearance),
             )
             && !inside.contains(&id)
@@ -1163,7 +1165,7 @@ mod tests {
     fn with_controlled() -> (World, u32, u32) {
         let mut w = World::default();
         let hero = w.hero();
-        let area = w.get(hero).map_or(0, |o| o.area);
+        let area = w.place(hero).map_or(0, |o| o.area);
         let other = w.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
         crate::game::party::membership::set_follower_state(&mut w, hero, 1);
         w.party_state.selection.put(&[hero]);
@@ -1681,7 +1683,7 @@ mod tests {
     fn game_mode_explore_mark_aimed_area_0x00710b90_the_controlled_creature_is_not_marked() {
         let (mut w, _, me) = aimed_world();
         let at_me = AimedArea {
-            centre: w.get(me).unwrap().position,
+            centre: w.place(me).unwrap().position,
             ..circle()
         };
         build_trees(&mut w);
@@ -2177,7 +2179,7 @@ mod tests {
             size: 0.0,
         };
         let picked = perform_ability_on_player_message(&w, Some(request.target_type), a).unwrap();
-        let at = w.get(picked).unwrap().position;
+        let at = w.place(picked).unwrap().position;
         let event = request.build_target_event(&w, picked, at);
         assert_eq!(event.data.objects(), vec![a]);
         assert_eq!(event.data.vectors()[0], Vec3::new(4.0, 0.0, 0.0));
@@ -2478,7 +2480,7 @@ mod tests {
     #[test]
     fn perform_ability_message_0x00711b50_can_use_ability_is_asked_with_the_items_tag() {
         let (mut w, caster, _, _) = order_world();
-        let area = w.get(caster).unwrap().area;
+        let area = w.place(caster).unwrap().area;
         let item = w.add(ObjectType::Item, "potion", "potion", area, Vec3::ZERO);
         w.get_mut(caster)
             .unwrap()

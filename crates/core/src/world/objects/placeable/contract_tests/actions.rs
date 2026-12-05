@@ -123,8 +123,8 @@ fn a_use_must_name_an_action_the_state_offers() {
 fn a_use_tells_the_script_who_used_it_and_from_which_side() {
     for (user_at, front) in [(Vec3::new(0.0, 1.0, 0.0), 1), (Vec3::new(0.0, -1.0, 0.0), 0)] {
         let (mut w, p, user) = stage(DOOR, CLOSED);
-        object(&mut w, p).orientation = Vec3::new(0.0, 1.0, 0.0);
-        object(&mut w, user).position = user_at;
+        w.place_mut(p).unwrap().orientation = Vec3::new(0.0, 1.0, 0.0);
+        w.place_mut(user).unwrap().position = user_at;
         use_object(&mut w, &DOORS, p, user, OPEN);
         let used = events(&mut w, EVENT_USE);
         assert_eq!(used.len(), 1);
@@ -135,7 +135,7 @@ fn a_use_tells_the_script_who_used_it_and_from_which_side() {
     }
     // GetPlaceableAction answers the action the use stored.
     let (mut w, door) = made_of(1);
-    let area = seen(&w, door).area;
+    let area = w.place(door).unwrap().area;
     let user = w.add(ObjectType::Creature, "u", "u", area, Vec3::new(1.0, 0.0, 0.0));
     use_object(&mut w, &door_rows(), door, user, 1);
     assert_eq!(action_asked(&mut w, door), [Value::Int(1)]);
@@ -150,7 +150,7 @@ fn get_placeable_action_answers_the_action_in_use_of_a_placeable_alone() {
     assert_eq!(action_asked(&mut w, p), [Value::Int(0)], "none set");
     words(&mut w, p).begin_use(5);
     assert_eq!(action_asked(&mut w, p), [Value::Int(5)]);
-    let area = seen(&w, p).area;
+    let area = w.place(p).unwrap().area;
     let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     let module = w.module();
     for o in [c, area, module, OBJECT_INVALID] {
@@ -334,7 +334,7 @@ fn the_scripts_answer_clears_the_action_in_use_either_way() {
         assert_eq!(action_asked(&mut w, p), [Value::Int(0)], "{case}");
     }
     let (mut w, p) = made_of(1);
-    let area = seen(&w, p).area;
+    let area = w.place(p).unwrap().area;
     let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     object(&mut w, c).appearance = 1;
     for o in [c, area, OBJECT_INVALID] {
@@ -448,7 +448,7 @@ fn the_labels_are_the_actions_texts_or_a_question_mark_and_the_label() {
 fn a_loaded_placeables_labels_follow_its_own_fields() {
     // The template's: Destroy offered, not plot.
     let (mut w, plot) = made_of(40);
-    let area = seen(&w, plot).area;
+    let area = w.place(plot).unwrap().area;
     let plain = made_in(&mut w, area);
     object(&mut w, plain).appearance = 40;
     let refresh = |w: &mut World, p: u32| {

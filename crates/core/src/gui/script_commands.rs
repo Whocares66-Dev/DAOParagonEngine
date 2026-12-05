@@ -215,7 +215,7 @@ impl Functions<'_> {
         let Some(area) = self
             .game
             .world
-            .get(crate::game::party::selection::controlled(self.game.world))
+            .place(crate::game::party::selection::controlled(self.game.world))
             .map(|o| o.area)
         else {
             return Vec::new();
@@ -228,7 +228,8 @@ impl Functions<'_> {
                 self.game
                     .world
                     .get(id)
-                    .is_some_and(|o| o.kind == kind && o.area == area && o.tag == tag)
+                    .zip(self.game.world.place(id))
+                    .is_some_and(|(o, place)| o.kind == kind && place.area == area && o.tag == tag)
             })
             .collect()
     }

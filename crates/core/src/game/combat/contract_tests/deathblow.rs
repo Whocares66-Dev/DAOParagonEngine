@@ -137,7 +137,7 @@ fn a_deathblow_leaves_its_attacker_on_a_safe_place() {
     let mut w = World::default();
     let unsafe_place = attacker(&mut w);
     let safe = attacker(&mut w);
-    w.get_mut(safe).unwrap().position = Vec3::new(3.0, 0.0, 0.0);
+    w.place_mut(safe).unwrap().position = Vec3::new(3.0, 0.0, 0.0);
     for c in [unsafe_place, safe] {
         w.deathblow_begun(c, 0);
         end(&mut w, c, CLEARED);
@@ -146,8 +146,8 @@ fn a_deathblow_leaves_its_attacker_on_a_safe_place() {
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.tables = Some(&Unsafe);
     crate::game::combat::deathblow::deathblow_safe_places(&mut f.game);
-    assert_eq!(w.get(unsafe_place).unwrap().position, Vec3::new(1.0, 0.0, 0.0));
-    assert_eq!(w.get(safe).unwrap().position, Vec3::new(3.0, 0.0, 0.0));
+    assert_eq!(w.place(unsafe_place).unwrap().position, Vec3::new(1.0, 0.0, 0.0));
+    assert_eq!(w.place(safe).unwrap().position, Vec3::new(3.0, 0.0, 0.0));
     assert_eq!(w.placed, [unsafe_place], "only the one moved is placed");
     assert!(w.deathblow_ends.is_empty());
 }
@@ -183,10 +183,10 @@ fn a_deathblows_end_gives_the_manual_placement_back() {
         let mut w = World::default();
         let a = attacker(&mut w);
         if placed {
-            w.get_mut(a).unwrap().placement.manual = true;
+            w.place_mut(a).unwrap().placement.manual = true;
         }
         end(&mut w, a, CLEARED);
-        assert!(!w.get(a).unwrap().placement.manual, "{case}");
+        assert!(!w.place(a).unwrap().placement.manual, "{case}");
         assert_eq!(w.placement_snaps, if placed { vec![a] } else { vec![] }, "{case}");
         assert!(w.deathblow_ends.contains(&a), "{case}: the safe place to be asked");
     }
@@ -240,7 +240,7 @@ fn a_deathblows_end_chains_to_the_shared_end() {
     w.interface.time_scale.advance(1.0);
     let slowed = w.interface.time_scale.current();
     w.interface.camera_followed.push(p);
-    w.get_mut(p).unwrap().placement.manual = true;
+    w.place_mut(p).unwrap().placement.manual = true;
     w.command_ended(p, &done, CLEARED, false);
     assert_eq!(
         (w.interface.time_scale.current(), w.interface.camera_followed.clone()),
@@ -248,7 +248,10 @@ fn a_deathblows_end_chains_to_the_shared_end() {
         "held, followed"
     );
     let o = w.get(p).unwrap();
-    assert!(o.creature_data().is_none() && o.placement.manual, "kept");
+    assert!(
+        o.creature_data().is_none() && w.place(p).unwrap().placement.manual,
+        "kept"
+    );
     assert!(
         w.deathblow_ends.is_empty() && w.placement_snaps.is_empty(),
         "no safe place, no snap"
@@ -776,7 +779,7 @@ fn a_deathblow_binds_its_attacker_to_its_victim() {
     let (a, t) = pair(&mut w, HUMAN, PLAIN);
     begun(start(&mut w, a, t, SCRIPT_ROW, BLADE));
     assert_eq!(w.sync_align(a).unwrap().bound, Some(t));
-    assert_eq!(i32::from(w.get(a).unwrap().placement.manual), 1);
+    assert_eq!(i32::from(w.place(a).unwrap().placement.manual), 1);
 }
 
 /// When a deathblow is not refused, the deathblow command shall immediately set the attacker's dwarf offset to 1.0,
@@ -1282,7 +1285,7 @@ fn a_large_targets_sync_place_reads_its_row_and_the_attackers_space() {
         w.get_mut(a).unwrap().appearance = attacker_row;
         let t = w.add(ObjectType::Creature, "t", "t", 0, Vec3::ZERO);
         w.get_mut(t).unwrap().appearance = target_row;
-        w.get_mut(t).unwrap().set_facing(0.0);
+        w.place_mut(t).unwrap().set_facing(0.0);
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&LARGE_TABLES);
         let choice = deathblow_choice(&mut f.game, a, t, 0, false, Some((1, 1)), None, None, &mut || 0);

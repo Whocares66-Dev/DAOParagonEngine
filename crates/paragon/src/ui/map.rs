@@ -214,7 +214,7 @@ pub fn map_view(
     // The area's resref (+0x80), which names the map's picture where the level has no `_mmi.gff`.
     let resref = {
         let w = world;
-        w.get(w.hero())
+        w.place(w.hero())
             .and_then(|h| w.get(h.area))
             .map(|a| a.resref.clone())
             .unwrap_or_default()
@@ -230,7 +230,7 @@ pub fn map_view(
     // The fog: the grid of the player's area, the cell of the controlled creature marked as it changes (0x007C9D20).
     let tag = {
         let w = world;
-        w.get(w.hero())
+        w.place(w.hero())
             .and_then(|h| w.get(h.area))
             .map(|a| a.tag.to_ascii_lowercase())
             .unwrap_or_default()
@@ -244,12 +244,12 @@ pub fn map_view(
     if let Some(grid) = fog.grid.as_mut() {
         let place = {
             let w = world;
-            w.get(paragon_core::game::party::selection::controlled(w))
+            w.place(paragon_core::game::party::selection::controlled(w))
                 .map(|c| (c.position.x, c.position.y))
         };
         // RevealCurrentMap (0x00665030) asked for the area: every byte of its grid 0xFF. The ask is taken by
         // [`world_map_view`].
-        let area = world.get(world.hero()).map(|h| h.area);
+        let area = world.place(world.hero()).map(|h| h.area);
         let revealed = area.filter(|a| world.interface.revealed_maps.contains(a));
         if revealed.is_some() {
             told.revealed = revealed;
@@ -336,7 +336,7 @@ pub fn map_view(
     }
     fog.fogged = fogged;
     let w = world;
-    let hero = w.get(w.hero());
+    let hero = w.place(w.hero());
     let area = hero.map(|h| h.area);
     let (hx, hy) = hero.map_or((0.0, 0.0), |h| (h.position.x, h.position.y));
     // The area's `North` (`CCArea::ReadAreaFields` 0x00682A70 reads it from the .are), read once for each area.
@@ -532,12 +532,13 @@ fn pins(
     // The pins' objects, each list in its order; their flags are laid after, by `UpdateMapNoteVisibility` (0x007C9E30).
     let object = |id: u32, names: &mut HashMap<String, String>| {
         let o = w.get(id)?;
+        let place = w.place(id)?;
         Some((
             id,
             MapObject {
                 name: object_name(w, o, install, talks, names),
-                x: o.position.x,
-                y: o.position.y,
+                x: place.position.x,
+                y: place.position.y,
                 visible: true,
             },
         ))
@@ -551,9 +552,11 @@ fn pins(
     ids.sort_unstable();
     if let Some(plot_area) = plot_area.filter(|_| plot_assist) {
         for &id in &ids {
-            let Some(o) = w.get(id) else { continue };
+            let (Some(o), Some(place)) = (w.get(id), w.place(id)) else {
+                continue;
+            };
             if matches!(o.kind, ObjectType::Creature | ObjectType::Placeable)
-                && o.area == plot_area
+                && place.area == plot_area
                 && o.is_active()
                 && o.map_marker.plot_giver
             {
@@ -576,7 +579,9 @@ fn pins(
         }
     }
     for &id in &ids {
-        let Some(o) = w.get(id) else { continue };
+        let (Some(o), Some(place)) = (w.get(id), w.place(id)) else {
+            continue;
+        };
         // The map note list (`CCWayPoint::UpdateMapNoteList` 0x007C4370).
         if !paragon_core::gui::panels::map::update_map_note_list(w, id) {
             continue;
@@ -596,8 +601,8 @@ fn pins(
             NoteView {
                 at: MapObject {
                     name: format!("{text}|{icon}"),
-                    x: o.position.x,
-                    y: o.position.y,
+                    x: place.position.x,
+                    y: place.position.y,
                     visible: true,
                 },
                 text,

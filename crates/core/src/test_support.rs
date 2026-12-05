@@ -752,7 +752,7 @@ pub(crate) fn on_walk_grid<T>(
     grid: &mut crate::ai::pathfinding::grid::WalkGrid,
     run: impl FnOnce(&mut World) -> T,
 ) -> T {
-    let area = world.get(object).expect("the object").area;
+    let area = world.place(object).expect("the object").area;
     world.set_walk_grid(
         area,
         grid.clone(),
@@ -765,7 +765,7 @@ pub(crate) fn on_walk_grid<T>(
 
 /// `grid` made the walk grid of the area `object` is in.
 pub(crate) fn give_walk_grid(world: &mut World, object: u32, grid: crate::ai::pathfinding::grid::WalkGrid) {
-    let area = world.get(object).expect("the object").area;
+    let area = world.place(object).expect("the object").area;
     world.set_walk_grid(
         area,
         grid,

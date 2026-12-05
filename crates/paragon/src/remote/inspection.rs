@@ -8,7 +8,7 @@ use paragon_core::gui::GameMode;
 use serde_json::{Value, json};
 
 /// A facing as Eluvian reads it, `GetFacing`'s default (bMirrorYAxis TRUE, 0x00655090): the script facing, 180 minus the
-/// engine angle `Object::facing` holds (0 along +y, as `Vector::ToAngle` 0x004EE570 gives it), in (-180, 180]; the
+/// engine angle `Place::facing` holds (0 along +y, as `Vector::ToAngle` 0x004EE570 gives it), in (-180, 180]; the
 /// object keeps the engine angle and a script's `GetFacing` mirrors it itself (DAOLib dev/script_commands/posorient.md).
 pub(super) fn script_facing(engine: f32) -> f32 {
     paragon_core::game::commands::mirror_facing(engine)
@@ -29,7 +29,9 @@ pub(super) fn creatures(In(params): In<Option<Value>>, world: &mut World) -> Brp
     let rooms = world.resource::<crate::world::rooms::RoomVisibility>();
     let mut out = Vec::new();
     for (id, speed) in listed {
-        let Some(o) = script.get(id) else { continue };
+        let (Some(o), Some(place)) = (script.get(id), script.place(id)) else {
+            continue;
+        };
         let dialog = paragon_core::conversation::asking::conversation_resref(script, id);
         // Its room and that room's seen state (0 never, 1 in view, 2 seen before) and darkness, as Eluvian's creatures
         // tool gives them (rooms.rs); `shown` is false for one the room visibility culls.
@@ -38,7 +40,8 @@ pub(super) fn creatures(In(params): In<Option<Value>>, world: &mut World) -> Brp
             .and_then(|r| rooms.state_of(r))
             .map(paragon_core::world::rooms::RoomSeen::number);
         if let (Some(c), Some(r)) = (near, radius)
-            && o.position
+            && place
+                .position
                 .xy()
                 .distance_squared(paragon_core::math::Vec2::new(c[0], c[1]))
                 > r * r
@@ -48,8 +51,8 @@ pub(super) fn creatures(In(params): In<Option<Value>>, world: &mut World) -> Brp
         out.push(json!({
             "id": id,
             "tag": o.tag,
-            "position": o.position.to_array(),
-            "facing": script_facing(o.facing()),
+            "position": place.position.to_array(),
+            "facing": script_facing(place.facing()),
             "active": o.active,
             "script": o.script,
             "command": o.current.as_ref().map(|c| json!({ "kind": c.kind, "ints": c.ints, "floats": c.floats, "objects": c.objects })),
@@ -90,6 +93,7 @@ pub(super) fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
     if let Some(Value::Object(states)) = param(&params, "state")
         && let Some(o) = rules::rules_mut(world).get_mut(id)
     {
+        let mut placed = Vec::new();
         for (name, value) in states {
             // The combat record's words (combat_state, drawn_main, ...) are its own, written as given.
             if let Some(v) = value.as_i64()
@@ -99,15 +103,23 @@ pub(super) fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
             }
             // A field of the object's records by its path (`allegiance.group`), stored as it is; any other name is
             // none of the object's.
-            if let Some(v) = value.as_i64() {
-                o.set_field(name, paragon_core::world::state::record::Value::Int(v as i32));
+            if let Some(v) = value.as_i64()
+                && !o.set_field(name, paragon_core::world::state::record::Value::Int(v as i32))
+            {
+                placed.push((name, v));
+            }
+        }
+        // A field of the records of where it is (`placement.manual`), stored the same way.
+        if let Some(at) = rules::rules_mut(world).place_mut(id) {
+            for (name, v) in placed {
+                at.set_field(name, paragon_core::world::state::record::Value::Int(v as i32));
             }
         }
     }
     // With `at` ([x, y, z], the game's), it is put there at once (for trying places, as the room visibility's).
     if let Some(at) = float3(param(&params, "at")) {
         let script = rules::rules_mut(world);
-        if let Some(o) = script.get_mut(id) {
+        if let Some(o) = script.place_mut(id) {
             o.position = paragon_core::math::Vec3::from_array(at);
             script.placed.push(id);
         }
@@ -140,7 +152,7 @@ fn record_json(v: &paragon_core::world::state::record::Value) -> Value {
 
 pub(super) fn object_json(world: &World, id: u32) -> Value {
     let script = rules::rules(world);
-    let (Some(o), Some(listed)) = (script.get(id), script.effects(id)) else {
+    let (Some(o), Some(listed), Some(place)) = (script.get(id), script.effects(id), script.place(id)) else {
         return Value::Null;
     };
     // Each property the creature holds its own copy of: [id, value kind, value] for its base, current and modifier.
@@ -160,12 +172,14 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
     abilities.sort_unstable();
     // A creature's own fields; an object of another class has none, and answers null for each.
     let creature = o.creature_data();
+    // Its records and those of where it is, each by its name, as their declarations give them.
+    let records: Vec<_> = o.records().into_iter().chain(place.records()).collect();
     json!({
         "id": id,
         "tag": o.tag,
         "template": o.resref,
-        "area": o.area,
-        "position": o.position.to_array(),
+        "area": place.area,
+        "position": place.position.to_array(),
         "appearance": o.appearance,
         "active": o.active,
         "script": o.script,
@@ -176,7 +190,7 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
             .flatten()
             .collect::<std::collections::BTreeMap<_, _>>(),
         // Its records, each by its name, as their declarations give them.
-        "records": record_json(&paragon_core::world::state::record::Value::Record(o.records())),
+        "records": record_json(&paragon_core::world::state::record::Value::Record(records)),
         "ints": o.locals.ints.iter().collect::<std::collections::BTreeMap<_, _>>(),
         "strings": o.locals.strings.iter().collect::<std::collections::BTreeMap<_, _>>(),
         "resources": o.locals.resources.iter().collect::<std::collections::BTreeMap<_, _>>(),
@@ -301,12 +315,12 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
     };
     let script = rules::rules(world);
     let hero = script.hero();
-    let area = script.get(hero).map_or(OBJECT_INVALID, |h| h.area);
+    let area = script.place(hero).map_or(OBJECT_INVALID, |h| h.area);
     let mut creatures: Vec<&paragon_core::world::state::object::Object> = script
         .ids()
         .into_iter()
         .filter_map(|id| script.get(id))
-        .filter(|o| o.kind == ObjectType::Creature && o.area == area)
+        .filter(|o| o.kind == ObjectType::Creature && script.place(o.id).is_some_and(|at| at.area == area))
         .collect();
     creatures.sort_unstable_by_key(|o| o.id);
     let mut counts: HashMap<(&str, &str), u32> = HashMap::new();
@@ -330,7 +344,9 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
     };
     let mut listed = serde_json::Map::new();
     for o in &creatures {
-        let Some(c) = o.creature_data() else { continue };
+        let (Some(c), Some(place)) = (o.creature_data(), script.place(o.id)) else {
+            continue;
+        };
         let key = &keys[&o.id];
         let effects: Vec<Value> = script
             .effects(o.id)
@@ -352,10 +368,10 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
                 "tag": o.tag,
                 "template": o.resref,
                 "name": o.name.text.as_ref(),
-                "position": { "x": o.position.x, "y": o.position.y, "z": o.position.z },
+                "position": { "x": place.position.x, "y": place.position.y, "z": place.position.z },
                 // As Eluvian reads it, GetFacing's default (bMirrorYAxis TRUE): script facing, 180 minus the engine angle
-                // that Object::facing holds, in (-180, 180] (DAOLib dev/script_commands/posorient.md, GetFacing).
-                "facingDegrees": script_facing(o.facing()),
+                // that Place::facing holds, in (-180, 180] (DAOLib dev/script_commands/posorient.md, GetFacing).
+                "facingDegrees": script_facing(place.facing()),
                 // PROPERTY_DEPLETABLE_HEALTH 7 and PROPERTY_DEPLETABLE_MANA_STAMINA 8.
                 "health": depletable(o.id, 7),
                 "stamina": depletable(o.id, 8),

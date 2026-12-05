@@ -935,9 +935,11 @@ pub(super) fn place_projectile(
         && let Some(o) = world.get_mut(projectile)
     {
         from = hold.core();
-        o.position = from;
         if let Some(p) = o.projectile.as_mut() {
             p.flying = paragon_core::game::combat::projectile::Flying::new(from).held_in(turn.core());
+        }
+        if let Some(at) = world.place_mut(projectile) {
+            at.position = from;
         }
     }
     sounds.push(crate::audio::creature_sound::ProjectileSound {
@@ -1247,7 +1249,7 @@ mod cast_end_tests {
         let mut world = World::default();
         let (caster, target, state) = casting(&mut world);
         keep_event_ints(&mut world, caster);
-        world.get_mut(target).unwrap().position = Vec3::new(10.0, 0.0, 0.0).core();
+        world.place_mut(target).unwrap().position = Vec3::new(10.0, 0.0, 0.0).core();
         let mut state = state;
         let (answer, _) = hosted(&mut world, &install, |f, host| state.cast(&mut f.game, host, caster));
         assert_eq!(answer, Answer::Failed(-1));

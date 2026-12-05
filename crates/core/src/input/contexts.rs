@@ -293,7 +293,7 @@ mod tests {
         use crate::world::state::object::ObjectType::Placeable;
         let mut w = crate::world::World::default();
         let hero = w.hero();
-        let area = w.get(hero).map_or(0, |o| o.area);
+        let area = w.place(hero).map_or(0, |o| o.area);
         let at = crate::math::Vec3::ZERO;
         crate::game::party::membership::set_follower_state(&mut w, hero, 1);
         w.party_state.selection.put(&[hero]);

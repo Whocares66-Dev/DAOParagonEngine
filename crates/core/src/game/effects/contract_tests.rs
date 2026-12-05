@@ -268,7 +268,7 @@ fn hold_started_visual(world: &mut World, holder: u32, kind: i32, id: i32) {
 /// An item in a drawn creature's area holding visual effects (type 4, permanent) of the ids given.
 fn item_holding_visuals(world: &mut World, ids: &[i32]) -> u32 {
     let c = drawn(world, "");
-    let area = world.get(c).unwrap().area;
+    let area = world.place(c).unwrap().area;
     let item = world.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
     world.get_mut(item).unwrap().item = Some(crate::game::items::ItemData::of(
         &crate::game::items::ItemTemplate::default(),
@@ -306,7 +306,7 @@ fn alphas(valid: &[bool]) -> (World, u32) {
 fn armed() -> (World, u32, u32) {
     let mut w = World::default();
     let creature = w.hero();
-    let area = w.get(creature).unwrap().area;
+    let area = w.place(creature).unwrap().area;
     let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
     w.get_mut(creature).unwrap().equipped.insert(0, item);
     (w, creature, item)
@@ -555,12 +555,12 @@ fn list_of(w: &World, o: u32) -> &super::EffectList {
 
 /// The object's area.
 fn area_of(w: &World, o: u32) -> u32 {
-    object_of(w, o).area
+    w.place(o).unwrap().area
 }
 
 /// The object's position.
 fn position_of(w: &World, o: u32) -> Vec3 {
-    object_of(w, o).position
+    w.place(o).unwrap().position
 }
 
 /// The object's class.

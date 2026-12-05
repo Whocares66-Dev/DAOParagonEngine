@@ -122,23 +122,24 @@ pub(in crate::scripting) fn places_to_world(
         if let Some(c) = o.creature_data_mut() {
             c.movement_state = walker.map_or(0, |(state, _)| state);
         }
+        let Some(place) = w.place_mut(id) else { continue };
         if placed.contains(&id) {
             moves.push((
                 entity,
-                o.position.glam(),
-                Quat::from_rotation_z(o.facing().to_radians()),
-                o.orientation,
+                place.position.glam(),
+                Quat::from_rotation_z(place.facing().to_radians()),
+                place.orientation,
             ));
             continue;
         }
         if !acting {
-            o.position = at.translation.core();
+            place.position = at.translation.core();
             // The creature's orientation vector (+0x130) is what its movement controller's update leaves in the frame
             // (`MovementController::Update` 0x00A644E0 turns the frame's copy, `CCObject::SetOrientation` 0x00694CE0 writes it
             // back): the walker's vector as it is, not the bearing of the drawn turn made a vector again.
             match walker {
-                Some((_, orientation)) => o.orientation = orientation,
-                None => o.set_facing(at.rotation.to_euler(EulerRot::ZYX).0.to_degrees()),
+                Some((_, orientation)) => place.orientation = orientation,
+                None => place.set_facing(at.rotation.to_euler(EulerRot::ZYX).0.to_degrees()),
             }
         }
         let ModelPlaces {
@@ -150,6 +151,7 @@ pub(in crate::scripting) fn places_to_world(
         } = nodes.remove(&entity).unwrap_or_default();
         // What the model's pose hands the rules, for every object it poses (a placeable's crust hooks too: a projectile aims
         // at them, `GetTargetHookNode` 0x007E6F00, and a strike lands on hook 1, `CCPlaceable::GetStrikePoint` 0x0074D580).
+        let Some(o) = w.get_mut(id) else { continue };
         let c = &mut o.posed;
         c.root_node = root.map(|(at, turn)| (at.core(), turn.core()));
         // Its model's crust nodes, where the animation has them (the melee rings 1 to 9 are centred on them,
@@ -233,15 +235,17 @@ pub(in crate::scripting) fn place_early(
         let Ok((entity, draws, mut at, walker)) = item else {
             continue;
         };
-        let Some(o) = rules.drawn(draws) else { continue };
+        let (Some(o), Some(place)) = (rules.drawn(draws), rules.drawn_place(draws)) else {
+            continue;
+        };
         if !rules.placed.contains(&o.id) {
             continue;
         }
         teleports.write(crate::render::vfx::PlaceTeleport(entity));
-        at.translation = o.position.glam();
-        at.rotation = Quat::from_rotation_z(o.facing().to_radians());
+        at.translation = place.position.glam();
+        at.rotation = Quat::from_rotation_z(place.facing().to_radians());
         if let Some(mut walker) = walker {
-            walker.orientation = o.orientation;
+            walker.orientation = place.orientation;
         }
     }
 }
@@ -339,13 +343,13 @@ mod acting_places {
         );
         crate::scripting::objects::spawn_drawing(app.world_mut(), walking, moved);
         app.update();
-        let place = |app: &App, o: u32| rules::rules(app.world()).get(o).unwrap().position;
+        let place = |app: &App, o: u32| rules::rules(app.world()).place(o).unwrap().position;
         assert_eq!(place(&app, acting), Vec3::new(1.0, 2.0, 3.0).core());
         assert_eq!(place(&app, walking), Vec3::new(9.0, 9.0, 0.0).core());
         // A script's SetPosition on the acting creature: its place is the script's, and its drawing goes there.
         {
             let w = rules::rules_mut(app.world_mut());
-            w.get_mut(acting).unwrap().position = Vec3::new(5.0, 6.0, 7.0).core();
+            w.place_mut(acting).unwrap().position = Vec3::new(5.0, 6.0, 7.0).core();
             w.placed.push(acting);
         }
         app.update();

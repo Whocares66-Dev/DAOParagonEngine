@@ -563,7 +563,7 @@ pub fn use_item(
             objects: vec![target, item],
             strings: vec![tag],
             location: point.map(|position| Location {
-                area: world.get(caster).map_or(OBJECT_INVALID, |o| o.area),
+                area: world.place(caster).map_or(OBJECT_INVALID, |o| o.area),
                 position,
                 ..Location::default()
             }),

@@ -290,12 +290,12 @@ pub(super) fn exists(w: &World, id: u32) -> bool {
 
 /// The area `id` is in.
 pub(super) fn area_of(w: &World, id: u32) -> u32 {
-    w.get(id).expect("the object").area
+    w.place(id).expect("the object").area
 }
 
 /// Where `id` stands.
 pub(super) fn position_of(w: &World, id: u32) -> Vec3 {
-    w.get(id).expect("the object").position
+    w.place(id).expect("the object").position
 }
 
 // ---- The time and the queue's set-ups ----
@@ -553,7 +553,7 @@ pub(super) fn slice_clock(w: &mut World) -> Arc<std::sync::atomic::AtomicI64> {
 
 /// A creature in the hero's area (none: the module) on the update list of `level`.
 pub(super) fn listed(w: &mut World, level: i32) -> u32 {
-    let area = w.get(w.hero()).expect("the hero").area;
+    let area = w.place(w.hero()).expect("the hero").area;
     let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
     crate::ai::ai_level::store_ai_level(w, c, level);
     c
@@ -562,7 +562,7 @@ pub(super) fn listed(w: &mut World, level: i32) -> u32 {
 /// A creature given the id `id` (`WorldDatabase::AddObjectWithId` 0x004D6610) in the hero's area (none: the module), on
 /// the update list of `level`.
 pub(super) fn listed_as(w: &mut World, id: u32, level: i32) -> u32 {
-    let area = w.get(w.hero()).expect("the hero").area;
+    let area = w.place(w.hero()).expect("the hero").area;
     let c = w.add_as(Some(id), ObjectType::Creature, "c", "", area, Vec3::ZERO);
     crate::ai::ai_level::store_ai_level(w, c, level);
     c
@@ -1745,7 +1745,7 @@ pub(super) fn hostile_to_group(w: &World, group: i32, o: u32) -> bool {
 /// A load's reading of `o`'s placement struct (`CCObject::LoadPlacementFromStruct` 0x00697B50): field 5's quaternion, or
 /// none where the struct lacks it (the object's own rotation its default).
 pub(super) fn placement_loaded(w: &mut World, o: u32, rotation: Option<crate::math::Quat>) {
-    let x = w.get_mut(o).expect("the object");
+    let x = w.place_mut(o).expect("the object");
     let q = rotation.unwrap_or(x.rotation);
     x.load_rotation(q);
 }
@@ -1758,7 +1758,8 @@ pub(super) fn loaded_waypoint(w: &mut World, area: u32, at: Vec3, rotation: crat
 /// `o`'s rotation as held (`CCObject` +0x140) and the rotation a save writes of it (`CCObject::SaveToStruct` 0x00697EE0).
 pub(super) fn rotations(w: &World, o: u32) -> (crate::math::Quat, crate::math::Quat) {
     let x = w.get(o).expect("the object");
-    (x.rotation, x.saved_rotation())
+    let x_place = w.place(o).expect("the object");
+    (x_place.rotation, x_place.saved_rotation(x))
 }
 
 /// A placeable whose model never loaded (the no-model mark).
@@ -1770,7 +1771,7 @@ pub(super) fn modelless(w: &mut World, p: u32) {
 
 /// The facing a creature loaded with `rotation` takes (`CCObject` +0x130 from the quaternion's Y axis, 0x00698F7C).
 pub(super) fn loaded_facing(rotation: crate::math::Quat) -> f32 {
-    crate::world::state::object::Object::loaded_facing(rotation)
+    crate::world::state::object::place::Place::loaded_facing(rotation)
 }
 
 /// A local of `o` set by the engine: the ambient pattern a conversation's end restores (`restore_ambient`).
@@ -1855,7 +1856,7 @@ pub(super) fn leave(w: &mut World, id: u32) {
 
 /// `id` moved along x to `x` (`CCObject::OnPositionChanged` 0x00697AE0).
 pub(super) fn moved_to_x(w: &mut World, id: u32, x: f32) {
-    w.get_mut(id).expect("the object").position.x = x;
+    w.place_mut(id).expect("the object").position.x = x;
 }
 
 /// The frame's keeping of every area's x list as it stands.
@@ -1939,13 +1940,15 @@ pub(super) fn object_of(v: &Value) -> u32 {
 pub(super) fn nearest(w: &World, area: u32, at: Vec3, kinds: &[ObjectType], count: usize) -> Vec<u32> {
     let mask = kinds.iter().fold(0u32, |m, &k| m | k.bit() as u32);
     let info = |id: u32| {
-        w.get(id).map(|o| crate::world::area_index::Spatial {
-            kind: o.kind.type_byte(),
-            pos: o.position,
-        })
+        w.get(id)
+            .zip(w.place(id))
+            .map(|(o, place)| crate::world::area_index::Spatial {
+                kind: o.kind.type_byte(),
+                pos: place.position,
+            })
     };
     crate::world::area_index::nearest_objects(&w.objects_by_x(area), at, mask, count, info, |id| {
-        w.get(id).map(|o| o.position.x)
+        w.place(id).map(|o| o.position.x)
     })
 }
 
@@ -2179,23 +2182,23 @@ pub(super) fn unplaced(w: &mut World, kind: ObjectType, restored: bool) -> u32 {
 /// A creature at `at` in `area` whose orientation vector (`CCObject` +0x130) is `facing`.
 pub(super) fn facer(w: &mut World, area: u32, at: Vec3, facing: Vec3) -> u32 {
     let c = creature(w, area, "c", at);
-    w.get_mut(c).expect("the creature").orientation = facing;
+    w.place_mut(c).expect("the creature").orientation = facing;
     c
 }
 
 /// `o`'s orientation vector set behind any script's back, as a load leaves it.
 pub(super) fn orient(w: &mut World, o: u32, v: Vec3) {
-    w.get_mut(o).expect("the object").orientation = v;
+    w.place_mut(o).expect("the object").orientation = v;
 }
 
 /// `o`'s orientation vector as it is held (`CCObject` +0x130).
 pub(super) fn orientation_of(w: &World, o: u32) -> Vec3 {
-    w.get(o).expect("the object").orientation
+    w.place(o).expect("the object").orientation
 }
 
 /// The engine facing `o` holds, in degrees.
 pub(super) fn facing_of(w: &World, o: u32) -> f32 {
-    w.get(o).expect("the object").facing()
+    w.place(o).expect("the object").facing()
 }
 
 /// The script's GetAngleBetweenObjects(a, b), run by `a`.
@@ -2635,7 +2638,7 @@ pub(super) fn class_set_location(w: &mut World, object: u32, area: u32, at: Vec3
 pub(super) fn get_facing_of(v: Vec3, mirror: i32) -> f32 {
     let mut p = places();
     let c = p.c;
-    p.w.get_mut(c).unwrap().orientation = v;
+    p.w.place_mut(c).unwrap().orientation = v;
     float(&p.cmd(GET_FACING, &[O(c), I(mirror)]))
 }
 
@@ -2645,7 +2648,7 @@ pub(super) fn set_facing_stored(facing: f32, mirror: i32) -> Vec3 {
     let c = p.c;
     p.w.get_mut(c).unwrap().active = false;
     assert_eq!(p.cmd(SET_FACING, &[O(c), F(facing), I(mirror)]), [], "nothing pushed");
-    p.w.get(c).unwrap().orientation
+    p.w.place(c).unwrap().orientation
 }
 
 /// Who a row of `CCObject::SetLocation` moves.
@@ -2687,17 +2690,17 @@ pub(super) fn to_area(to: To, here: u32, there: u32) -> u32 {
 
 /// `o` put at `at` behind any script's back, as a load leaves it.
 pub(super) fn stand_at(w: &mut World, o: u32, at: Vec3) {
-    w.get_mut(o).expect("the object").position = at;
+    w.place_mut(o).expect("the object").position = at;
 }
 
 /// `id`'s area, position and orientation vector, if it is an object of the world.
 pub(super) fn place_of(w: &World, id: u32) -> Option<(u32, Vec3, Vec3)> {
-    w.get(id).map(|o| (o.area, o.position, o.orientation))
+    w.place(id).map(|o| (o.area, o.position, o.orientation))
 }
 
 /// `id`'s orientation vector, if it is an object of the world.
 pub(super) fn held_vector(w: &World, id: u32) -> Option<Vec3> {
-    w.get(id).map(|o| o.orientation)
+    w.place(id).map(|o| o.orientation)
 }
 
 /// Whether `o` is in `area`'s scene (the creatures the area's scene holds).
@@ -2848,7 +2851,7 @@ pub(super) fn arrival_read(w: &mut World, target: &str, row: bool) -> (bool, i32
     use crate::world::transition::{arrival_load_kind, is_current_area, same_list};
     let same = same_list(w.current_list(), w.list_of(target).as_deref());
     let here = w
-        .get(w.hero())
+        .place(w.hero())
         .and_then(|h| w.get(h.area))
         .is_some_and(|a| is_current_area(Some(&a.tag), target));
     w.begin_loading(crate::gui::mode_effects::LoadKind::AreaTransition as i32);
@@ -2886,7 +2889,7 @@ pub(super) fn arrival_waypoint(w: &World, tag: &str) -> Option<(Vec3, crate::mat
 
 /// `id`'s placed turn (a waypoint's quaternion), as its template gives it.
 pub(super) fn turned(w: &mut World, id: u32, turn: crate::math::Quat) {
-    w.get_mut(id).expect("the object").rotation = turn;
+    w.place_mut(id).expect("the object").rotation = turn;
 }
 
 /// A transition's arrival point at `at`, its right +x, its ahead +y, facing `facing` degrees.
@@ -2963,12 +2966,12 @@ pub(super) fn slot_spot(w: &World, member: u32, leader: u32) -> Vec3 {
 
 /// `id`'s facing in the game's degrees.
 pub(super) fn facing_degrees(w: &World, id: u32) -> f32 {
-    w.get(id).expect("the object").facing()
+    w.place(id).expect("the object").facing()
 }
 
 /// `id` turned to `facing` degrees.
 pub(super) fn faces(w: &mut World, id: u32, facing: f32) {
-    w.get_mut(id).expect("the object").set_facing(facing);
+    w.place_mut(id).expect("the object").set_facing(facing);
 }
 
 /// Whether `id` is active.
@@ -3128,10 +3131,11 @@ pub(super) fn hero_on_plate(at: Vec3) -> (World, u32) {
     let square = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| Vec2::new(x, y));
     w.triggers = vec![(trigger, square.to_vec())];
     crate::test_support::set_health(&mut w, hero, 10.0);
-    let h = w.get_mut(hero).expect("the hero");
-    h.active = true;
+    let h = w.place_mut(hero).expect("the hero");
     h.position = at;
     h.orientation = Vec3::new(1.0, 0.0, 0.0);
+    let h = w.get_mut(hero).expect("the hero");
+    h.active = true;
     crate::test_support::creature_data_mut(h).regions.push(trigger);
     (w, trigger)
 }
@@ -3152,13 +3156,16 @@ pub(super) fn hero_record(
 pub(super) fn saved_turn(facing: Vec3) -> [f32; 4] {
     let mut w = bare_world();
     let hero = w.hero();
-    w.get_mut(hero).expect("the hero").orientation = facing;
-    w.get(hero).expect("the hero").saved_rotation().to_array()
+    w.place_mut(hero).expect("the hero").orientation = facing;
+    w.place(hero)
+        .expect("the hero")
+        .saved_rotation(w.get(hero).expect("the hero"))
+        .to_array()
 }
 
 /// `id`'s orientation vector.
 pub(super) fn orientation_vector(w: &World, id: u32) -> Vec3 {
-    w.get(id).expect("the object").orientation
+    w.place(id).expect("the object").orientation
 }
 
 /// The script triggers `c` is listed in.
@@ -3242,7 +3249,7 @@ pub(super) fn let_go(w: &mut World, areas: &[u32]) {
     let mut gone: Vec<u32> = w
         .ids()
         .into_iter()
-        .filter(|id| w.get(*id).is_some_and(|o| areas.contains(&o.area)))
+        .filter(|id| w.place(*id).is_some_and(|o| areas.contains(&o.area)))
         .collect();
     gone.extend(areas);
     w.unload(&gone);

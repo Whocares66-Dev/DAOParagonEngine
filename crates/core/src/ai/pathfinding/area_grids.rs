@@ -96,20 +96,20 @@ impl World {
     /// The walk grid of the area `object` is in (its area id, +0x254, as `ApplyWalkPatch` 0x0074DBA0 and `RequestPath`
     /// 0x0073EA80 pass it to `AreaGridMap::Find`).
     pub fn walk_grid_of(&self, object: u32) -> Option<&WalkGrid> {
-        let area = self.get(object)?.area;
+        let area = self.place(object)?.area;
         self.walk_grids.get(area)
     }
 
     /// The walk grid of the area `object` is in, to write.
     pub fn walk_grid_of_mut(&mut self, object: u32) -> Option<&mut WalkGrid> {
-        let area = self.get(object)?.area;
+        let area = self.place(object)?.area;
         self.walk_grids.get_mut(area)
     }
 
     /// The walk grid of `object`'s area beside the scripts' random streams, for a search that draws from both (the away
     /// goal's candidates).
     pub(crate) fn walk_grid_and_random(&mut self, object: u32) -> (Option<&mut WalkGrid>, &mut crate::random::Randoms) {
-        let area = self.get(object).map(|o| o.area);
+        let area = self.place(object).map(|o| o.area);
         let state = &mut **self;
         (area.and_then(|a| state.walk_grids.get_mut(a)), &mut state.random)
     }

@@ -280,7 +280,7 @@ mod tests {
     #[test]
     fn setgroupid_0x0065bb00_another_object_is_a_plain_write() {
         let (mut w, me, _) = hostility_fixture(GROUP_FRIENDLY);
-        let area = w.get(me).unwrap().area;
+        let area = w.place(me).unwrap().area;
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         crate::test_support::creature_data_mut(w.get_mut(me).unwrap())
             .perception

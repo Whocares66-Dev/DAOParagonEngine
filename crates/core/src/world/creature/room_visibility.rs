@@ -101,7 +101,11 @@ pub fn refresh_shown_in_room(world: &mut crate::world::World, creature: u32, dar
 /// The objects turned on are filed in `World::shown_on`, for the host to wake their throttles.
 pub fn suspend_for_cutscene(world: &mut crate::world::World, area: u32, emit: bool) {
     for id in world.ids() {
-        if !world.get(id).is_some_and(|o| o.kind.is_object() && o.area == area) {
+        if !world
+            .get(id)
+            .zip(world.place(id))
+            .is_some_and(|(o, place)| o.kind.is_object() && place.area == area)
+        {
             continue;
         }
         let party = crate::game::party::membership::in_party(world, id);
@@ -119,7 +123,11 @@ pub fn suspend_for_cutscene(world: &mut crate::world::World, area: u32, emit: bo
 /// The objects turned on are filed as [`suspend_for_cutscene`] files them.
 pub fn resume_after_cutscene(world: &mut crate::world::World, area: u32) {
     for id in world.ids() {
-        if !world.get(id).is_some_and(|o| o.kind.is_object() && o.area == area) {
+        if !world
+            .get(id)
+            .zip(world.place(id))
+            .is_some_and(|(o, place)| o.kind.is_object() && place.area == area)
+        {
             continue;
         }
         if set_shown_in_room(world, id, true) {

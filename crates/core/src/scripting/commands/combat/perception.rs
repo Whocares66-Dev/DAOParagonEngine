@@ -69,16 +69,19 @@ impl Functions<'_> {
         // update skips a dead perceiver) nor get the APPEAR that puts a party member back in combat state.
         let a = m.pop_object()?;
         let b = m.pop_object()?;
-        let creature = |id: u32| self.game.world.get(id).filter(|o| o.kind == ObjectType::Creature);
+        let creature = |id: u32| {
+            let w = &self.game.world;
+            w.get(id).filter(|o| o.kind == ObjectType::Creature).zip(w.place(id))
+        };
         let seen = match (creature(a), creature(b)) {
-            (Some(x), Some(y)) => {
-                let d = perception::distance_2d(x.position, y.position); // CALL 0x0067A000 at 0x006A2C88
+            (Some((x, x_place)), Some((y, y_place))) => {
+                let d = perception::distance_2d(x_place.position, y_place.position); // CALL 0x0067A000 at 0x006A2C88
                 a != b
                     && !x.creature_data().is_some_and(|c| c.perception.perceives(b))
                     // The perceiver's area, `CCObject::Area` (0x00695180) as the handler finds it (0x0065A80C)
                     // and hands it on (0x006A2BB9: none, 0), and the other in it (+0x254, 0x006A2BF2).
                     && self.game.world.area(a).is_some()
-                    && x.area == y.area
+                    && x_place.area == y_place.area
                     && self
                         .game.tables()
                         .room_views(self.game.world, a, b)

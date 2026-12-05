@@ -74,7 +74,9 @@ impl StampSync {
         let mut placed_now = 0;
         self.seen.clear();
         for (id, mut walker) in creatures {
-            let Some(o) = world.get(id) else { continue };
+            let (Some(o), Some(at)) = (world.get(id), world.place(id)) else {
+                continue;
+            };
             if o.kind != ObjectType::Creature {
                 continue;
             }
@@ -83,7 +85,7 @@ impl StampSync {
                 personal_space: crate::game::combat::attack::reach::per_space_of(data, o.appearance),
                 decay: data.decay_behaviour(o.appearance).unwrap_or(0),
             });
-            let position = Vec2::new(o.position.x, o.position.y);
+            let position = Vec2::new(at.position.x, at.position.y);
             let dead = world.creature_dead(id);
             // A stop since the last frame (`StopMovement` 0x006A9430's `PlaceObstacle`), taken whatever comes of it: the dead
             // and the inactive are refused by its gates.

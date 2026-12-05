@@ -647,7 +647,7 @@ mod tests {
     fn a_cut_silences_the_party_but_its_own_actors() {
         let mut world = paragon_core::world::World::default();
         let hero = world.hero();
-        let area = world.get(hero).unwrap().area;
+        let area = world.place(hero).unwrap().area;
         let other = world.add(
             paragon_core::world::state::object::ObjectType::Creature,
             "o",

@@ -15,6 +15,7 @@ use crate::world::state::effect_pictures::VfxRemoval;
 use crate::world::state::effects_holder::Effects;
 use crate::world::state::object::Object;
 use crate::world::state::object::ObjectType;
+use crate::world::state::object::place::Place;
 use crate::world::state::script_variables::Locals;
 use bevy_ecs::change_detection::Mut;
 use bevy_ecs::entity::Entity;
@@ -131,10 +132,6 @@ impl World {
                 kind,
                 tag: tag.to_owned(),
                 resref: resref.to_owned(),
-                area,
-                position,
-                orientation: Vec3::new(0.0, 1.0, 0.0),
-                rotation: crate::math::Quat::IDENTITY,
                 active: true,
                 deactivating: false,
                 sub_actions: Default::default(),
@@ -160,7 +157,6 @@ impl World {
                 highlighted: false,
                 progress: Default::default(),
                 loaded: Default::default(),
-                interaction_radius: 0.0,
                 abilities: Default::default(),
                 timer: Default::default(),
                 disabled_events: Default::default(),
@@ -187,7 +183,6 @@ impl World {
                 interaction: Default::default(),
                 map_marker: Default::default(),
                 ai_level: Default::default(),
-                placement: Default::default(),
                 name: Default::default(),
                 dialog: Default::default(),
                 purse: if kind == ObjectType::Store {
@@ -197,6 +192,7 @@ impl World {
                 },
             },
             Effects::default(),
+            Place::new(area, position),
         ));
         if kind.is_object() {
             self.visible_order.push(id);
@@ -356,8 +352,10 @@ impl World {
             let Some(entity) = made.entity_of(id) else {
                 continue;
             };
-            if let Some((kind, object, effects)) = made.0.entity_mut(entity).take::<(Kind, Object, Effects)>() {
-                self.0.spawn((ObjectId(id), kind, object, effects));
+            if let Some((kind, object, effects, place)) =
+                made.0.entity_mut(entity).take::<(Kind, Object, Effects, Place)>()
+            {
+                self.0.spawn((ObjectId(id), kind, object, effects, place));
             }
         }
         self.0.resource_mut::<Objects>().ids = made.0.resource::<Objects>().ids;
@@ -413,7 +411,7 @@ impl World {
         }
         let in_area = creature
             && self
-                .get(id)
+                .place(id)
                 .is_some_and(|o| self.get(o.area).is_some_and(|a| a.kind == ObjectType::Area));
         if in_area {
             self.with_installed_tables(|f| crate::game::commands::script_commands::remove_from_area(&mut f.game, id)); // CALL 0x006BB143

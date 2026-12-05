@@ -258,7 +258,7 @@ pub fn handle_message_use_plot_action_message(
     slot: usize,
 ) -> Option<(u32, crate::scripting::events::EventData)> {
     let controlled = crate::game::party::selection::controlled(world);
-    let area = world.get(controlled)?.area;
+    let area = world.place(controlled)?.area;
     let id = world.plot_actions.shown.get(slot).copied()?;
     Some((area, use_plot_action_event(controlled, id)))
 }

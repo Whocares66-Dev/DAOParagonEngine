@@ -186,11 +186,11 @@ fn answer<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: &mut 
 /// `ApproachTargetValid` (0x007A59C0, the -7 exit of 0x007AA28B): a target gone, dead unless flag 13 allows it, in
 /// another area, or the creature itself with no away distance.
 fn target_gone(world: &World, object: u32, step: &ApproachRanged) -> bool {
-    world.get(step.target).is_none_or(|t| {
+    world.place(step.target).is_none_or(|t| {
         approach::target_gone(
             world.is_dead(step.target),
             step.allow_dead,
-            Some(t.area) != world.get(object).map(|o| o.area),
+            Some(t.area) != world.place(object).map(|o| o.area),
             step.target == object,
             step.away,
         )
@@ -210,7 +210,7 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
     if target_gone(cx.game.world, object, step) {
         return Answer::Failed(TARGET_DESTROYED);
     }
-    let Some(there) = cx.game.world.get(step.target).map(|t| t.position.xy()) else {
+    let Some(there) = cx.game.world.place(step.target).map(|t| t.position.xy()) else {
         return Answer::Failed(TARGET_DESTROYED);
     };
     let here = host.here();
@@ -309,7 +309,7 @@ fn follow<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut 
     if matches!(host.parts().0.blocked, Blocked::Waiting(_)) {
         return None;
     }
-    let there = cx.game.world.get(step.target).map(|t| t.position)?;
+    let there = cx.game.world.place(step.target).map(|t| t.position)?;
     if !approach::goal_moved(Some(seen), here.xy(), there.xy(), stop_left) {
         return None;
     }

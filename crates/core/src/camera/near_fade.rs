@@ -215,7 +215,7 @@ mod tests {
     fn fading_world() -> (World, u32) {
         let mut w = World::default();
         w.game_mode_controller.set_mode_for_test(GameMode::Explore);
-        let here = w.get(w.hero()).unwrap().area;
+        let here = w.place(w.hero()).unwrap().area;
         let p = w.add(
             crate::world::state::object::ObjectType::Placeable,
             "p",

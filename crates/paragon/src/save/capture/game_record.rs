@@ -49,7 +49,7 @@ pub fn capture_of_kind(
     data: Option<&dyn paragon_core::world::game::Data>,
 ) -> Result<Save, String> {
     let hero = world.hero();
-    let h = world.get(hero).ok_or("no hero")?;
+    let h = world.place(hero).ok_or("no hero")?;
     // `CCModule::WriteToSave` (0x005FEC00): the list, the area and the creature of the entry. None is not a save in play (a world
     // of no area list): the hero's area, the base's list and the place of the creature led, as before this port.
     let entry = paragon_core::world::transition::module_write_to_save_entry(
@@ -59,8 +59,8 @@ pub fn capture_of_kind(
     );
     let lead = entry
         .as_ref()
-        .and_then(|e| world.get(e.creature))
-        .or_else(|| world.get(paragon_core::game::party::selection::controlled(world)))
+        .and_then(|e| world.place(e.creature))
+        .or_else(|| world.place(paragon_core::game::party::selection::controlled(world)))
         .unwrap_or(h);
     let here = world.get(h.area).map(|a| a.tag.clone()).unwrap_or_default();
     // The areas the script world has objects of: each as a saved struct, the list's in its order (`WriteNextAreaToSave`
@@ -283,7 +283,7 @@ fn keep_pose(position: &mut [f32; 3], orientation: &mut [f32; 4], before: ([f32;
     if near(position, &before.0) {
         *position = before.0;
     }
-    // The quaternion is the exe's own rule (`Object::saved_rotation`, `CCObject::SaveToStruct` 0x00697EE0), its tilt and a
+    // The quaternion is the exe's own rule (`Place::saved_rotation`, `CCObject::SaveToStruct` 0x00697EE0), its tilt and a
     // placeable's roll included: only its rounding is put back.
     if near(orientation, &before.1) {
         *orientation = before.1;
@@ -730,6 +730,11 @@ mod tests {
 
     /// A world with one area of the party's and one placeable in it, `plc_x` tagged `door`, captured: the placeable as saved.
     fn captured_placeable(set: impl Fn(&mut paragon_core::world::state::object::Object)) -> SavedPlaceable {
+        captured_placed(|world, door| set(world.get_mut(door).unwrap()))
+    }
+
+    /// The placeable `captured_placeable` saves, set first by `set` given the world and the placeable's id.
+    fn captured_placed(set: impl Fn(&mut World, u32)) -> SavedPlaceable {
         let mut world = World::default();
         let area = world.add(
             ObjectType::Area,
@@ -747,7 +752,7 @@ mod tests {
             area,
             paragon_core::math::Vec3::ZERO,
         );
-        set(world.get_mut(door).unwrap());
+        set(&mut world, door);
         let tree = savegame::SaveTree::default();
         let save = capture(&world, None, &tree, &Default::default(), &|_, _| None).expect("capture");
         let area = save.areas.iter().find(|a| a.tag == "tst100ar").expect("the area");
@@ -762,7 +767,9 @@ mod tests {
     /// 0x00697F2F).
     #[test]
     fn save_to_struct_0x00697ee0_writes_the_position_as_it_stands() {
-        let saved = captured_placeable(|o| o.position = paragon_core::math::Vec3::new(4.0, -5.0, 6.0));
+        let saved = captured_placed(|w, door| {
+            w.place_mut(door).unwrap().position = paragon_core::math::Vec3::new(4.0, -5.0, 6.0)
+        });
         assert_eq!(saved.position, [4.0, -5.0, 6.0]);
     }
 
@@ -1410,9 +1417,9 @@ mod tests {
             area,
             Vec3::new(4.0, 5.0, 0.5).core(),
         );
+        world.place_mut(aoe).unwrap().set_facing(90.0);
         {
             let o = world.get_mut(aoe).unwrap();
-            o.set_facing(90.0);
             o.script = "bdn200ip_floor_pad".into();
             o.tag = "AOE_PRESSURE_PLATE_SQR_DWF".into();
             o.aoe = Some(paragon_core::game::combat::aoe::AoeData {
@@ -1482,9 +1489,10 @@ mod tests {
         let id = savegame::area_overlay::restore_aoe(&mut f, area2, &saved);
         assert_eq!(id, aoe);
         let o = again.get(id).unwrap();
+        let place = again.place(id).unwrap();
         let a = o.aoe.as_ref().unwrap();
         assert_eq!(
-            (o.area, o.position.to_array(), o.script.as_str(), o.tag.as_str()),
+            (place.area, place.position.to_array(), o.script.as_str(), o.tag.as_str()),
             (
                 area2,
                 [4.0, 5.0, 0.5],
@@ -1492,7 +1500,7 @@ mod tests {
                 "AOE_PRESSURE_PLATE_SQR_DWF"
             )
         );
-        assert!((o.facing() - 90.0).abs() < 1e-3);
+        assert!((place.facing() - 90.0).abs() < 1e-3);
         assert_eq!(
             (a.row, a.shape, a.width, a.length, a.creator, a.flags),
             (10, b'R', 1.5, 1.5, pad, 1)

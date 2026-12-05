@@ -112,7 +112,12 @@ impl Functions<'_> {
             // creator `GetObjectById` (0x005D5BE0 at 0x00658520, `World::object`) does not find: one not there, or
             // the module, an area or the party; the orientation (0, 0, 0, w) the empty one, which
             // GetFacingFromLocation reads back as -90 (0x00658577).
-            let area = self.game.world.object(e.creator).map_or(0, |o| o.area);
+            let area = self
+                .game
+                .world
+                .object(e.creator)
+                .and(self.game.world.place(e.creator))
+                .map_or(0, |o| o.area);
             let position = e.data.vectors().get(i).copied().unwrap_or(Vec3::ZERO);
             let v = script_commands::location_value(Location {
                 area,

@@ -443,7 +443,7 @@ mod tests {
 
     /// A projectile made by its maker's load, as the world holds one.
     fn loaded_projectile(world: &mut crate::world::World) -> u32 {
-        let area = world.get(world.hero()).unwrap().area;
+        let area = world.place(world.hero()).unwrap().area;
         let id = world.add(
             crate::world::state::object::ObjectType::Projectile,
             "",

@@ -145,13 +145,16 @@ pub fn area_load_minimap(
 /// `ForScript_SetMapPinState` 0x007C4930) run it each time one of these changes, so the list is this rule over the waypoints,
 /// read where it is shown. The call through the list's slot +0x24 after is `Stub::ReturnZero` (0x004137B0).
 pub fn update_map_note_list(world: &World, waypoint: u32) -> bool {
-    let Some((o, w)) = world.get(waypoint).and_then(|o| Some((o, o.waypoint.as_ref()?))) else {
+    let (Some(w), Some(place)) = (
+        world.get(waypoint).and_then(|o| o.waypoint.as_ref()),
+        world.place(waypoint),
+    ) else {
         return false;
     };
     w.map_note.has
         && w.map_note.enabled
-        && o.area != crate::scripting::value::OBJECT_INVALID
-        && o.area == crate::game::party::player::controlled_area(world)
+        && place.area != crate::scripting::value::OBJECT_INVALID
+        && place.area == crate::game::party::player::controlled_area(world)
 }
 
 /// The tooltip and active mark of a plot destination's pins (`Journal::RebuildPlotDestinations` 0x006F20E0): `root` gives a
@@ -217,7 +220,10 @@ pub fn rebuild_plot_destinations(
         let root = |guid: &str| w.plots.root_plot(guid);
         let (tooltip, active) = destination_tip(guids, &w.journal.active_quest, &root, text);
         for id in w.tagged(tag) {
-            if w.get(id).is_some_and(|o| o.area == area && o.is_active()) {
+            if w.get(id)
+                .zip(w.place(id))
+                .is_some_and(|(o, place)| place.area == area && o.is_active())
+            {
                 pins.push((id, tooltip.clone(), active));
             }
         }
@@ -634,7 +640,7 @@ pub fn update_shared_map_creatures(
     minimap: bool,
     shown: &mut HashMap<u32, Option<(f32, f32)>>,
 ) -> Built {
-    let area = w.get(w.hero()).map(|h| h.area);
+    let area = w.place(w.hero()).map(|h| h.area);
     let (px, py) = map.world_to_map_position(pivot.0, pivot.1);
     // 0x006110BB: the float 73 for the Minimap scene, else 0 (every place inside).
     let radius = if minimap { MINIMAP_RADIUS } else { 0.0 };
@@ -647,13 +653,15 @@ pub fn update_shared_map_creatures(
     let members = crate::game::party::membership::members(w);
     let controlled = crate::game::party::selection::controlled(w);
     for id in map_creatures(w, &members, controlled) {
-        let Some(o) = w.get(id) else { continue };
-        if o.kind != crate::world::state::object::ObjectType::Creature || Some(o.area) != area {
+        let (Some(o), Some(here)) = (w.get(id), w.place(id)) else {
+            continue;
+        };
+        if o.kind != crate::world::state::object::ObjectType::Creature || Some(here.area) != area {
             continue;
         }
         let at = update_map_icon_position(
             shown.entry(id).or_default(),
-            (o.position.x, o.position.y),
+            (here.position.x, here.position.y),
             dt,
             w.paused(),
         );
@@ -1559,7 +1567,7 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let hero = w.hero();
         w.put_in_area(hero, area);
-        w.get_mut(hero).unwrap().position = Vec3::new(200.0, 200.0, 0.0);
+        w.place_mut(hero).unwrap().position = Vec3::new(200.0, 200.0, 0.0);
         w.party_state.selection.put(&[hero]);
         let foe = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(300.0, 200.0, 0.0));
         w.get_mut(foe).unwrap().allegiance.group = 1;
@@ -1705,7 +1713,7 @@ mod tests {
     #[test]
     fn gui_map_on_show_0x0072f410_the_controlled_creature_is_listed_last() {
         let (mut w, hero, foe) = batch_world();
-        let area = w.get(hero).unwrap().area;
+        let area = w.place(hero).unwrap().area;
         let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::new(210.0, 200.0, 0.0));
         let list = super::map_creatures(&w, &[hero, b], b);
         assert_eq!(list.last(), Some(&b));
@@ -1743,7 +1751,7 @@ mod tests {
     fn gui_map_on_show_0x0072f410_updates_the_notes_visibility_from_the_explored_cells() {
         use crate::gui::panels::fog::{Grid, PLOT_ASSIST_DESTINATIONS_SHOWN};
         let (mut w, hero, _) = batch_world();
-        let area = w.get(hero).unwrap().area;
+        let area = w.place(hero).unwrap().area;
         let near = w.add(ObjectType::Waypoint, "n", "n", area, Vec3::new(100.0, 100.0, 0.0));
         let far = w.add(ObjectType::Waypoint, "f", "f", area, Vec3::new(380.0, 380.0, 0.0));
         let mut grid = Grid::new(0.0, 0.0, 400.0, 400.0);

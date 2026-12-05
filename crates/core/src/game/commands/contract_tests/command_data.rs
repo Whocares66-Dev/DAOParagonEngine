@@ -1795,7 +1795,7 @@ fn local_record(w: &World, object: u32, name: &str) -> Option<SavedCommand> {
 fn a_local_command_set_is_read_back_as_the_last_set() {
     let mut f = fixture();
     let c = f.c;
-    let area = f.w.get(c).unwrap().area;
+    let area = f.w.place(c).unwrap().area;
     let module = f.w.module();
     for (case, object) in [("a creature", c), ("an area", area), ("the module", module)] {
         let first = made(&mut f.w, c, COMMAND_WAIT, &[F(1.0)]);
@@ -1846,7 +1846,7 @@ fn a_local_command_is_a_copy_both_ways() {
 fn get_local_command_answers_the_null_command_where_none_is_found() {
     let mut f = fixture();
     let c = f.c;
-    let area = f.w.get(c).unwrap().area;
+    let area = f.w.place(c).unwrap().area;
     let module = f.w.module();
     let map = f.w.add(ObjectType::Map, "map", "map", area, Vec3::ZERO);
     let party = f.w.party();

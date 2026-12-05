@@ -212,6 +212,7 @@ pub fn use_spot(
     install: &daolib_sys::Index,
     grid: &paragon_core::ai::pathfinding::grid::WalkGrid,
     target: &paragon_core::world::state::object::Object,
+    target_place: &paragon_core::world::state::object::place::Place,
     ground: Option<&crate::movement::ground::Ground>,
     user: Vec3,
     personal_space: f32,
@@ -221,7 +222,7 @@ pub fn use_spot(
 ) -> Option<Vec2> {
     // Its InteractRadius (`GetInteractionRadius` 0x006953D0, +0x3CC): the .are instance's where it has one (no .utp has the
     // field), else the constructor's 0.
-    let interact = target.interaction_radius;
+    let interact = target_place.interaction_radius;
     // placeable_types.BaseType 1 is a door.
     let door = install
         .table_number("placeable_types.gda", target.appearance, "BaseType")
@@ -235,7 +236,7 @@ pub fn use_spot(
         retry,
         circle: paragon_core::world::doors::use_circle_radius(Some(&data), target, personal_space),
     };
-    let facing = facing_direction(target.facing());
+    let facing = facing_direction(target_place.facing());
     let state = target.placeable.as_ref().map_or(0, |p| p.state());
     // Combat::LineOfSight (0x0067C750) from a spot to the placeable, the spot given as its start (0x0074F240 with the spot's
     // ground height, `GetGridHeightAt`; the walk grid's cell height): raised by the user's `GetHeight(1)` (`eye`, the head
@@ -247,6 +248,7 @@ pub fn use_spot(
         let ray = paragon_core::game::combat::attack::line_of_sight::sight_ray_from(
             p.extend(grid.height(row, column) + eye),
             target,
+            target_place,
         );
         ground.attack_sight(
             ray.from.to_array(),
@@ -261,7 +263,7 @@ pub fn use_spot(
     let scene = crate::movement::walkgrid::SceneOf(ground);
     grid.melee_ring_spot(
         patch.as_ref(),
-        target.position,
+        target_place.position,
         facing,
         user.core(),
         ring,
@@ -402,15 +404,15 @@ mod tests {
             0,
             stairs.at.core(),
         );
-        let object = world.get_mut(id).expect("object");
-        object.appearance = appearance;
-        object.set_facing(z.to_degrees());
-        let object = &*object;
+        world.get_mut(id).expect("object").appearance = appearance;
+        world.place_mut(id).expect("object").set_facing(z.to_degrees());
+        let (object, place) = (world.get(id).expect("object"), world.place(id).expect("object"));
         let from = Vec2::new(16.0, -8.0);
         let spot = use_spot(
             &install,
             &grid,
             object,
+            place,
             None,
             from.extend(stairs.at.z),
             0.35,
@@ -524,15 +526,15 @@ mod tests {
             0,
             p.at.core(),
         );
-        let object = world.get_mut(id).expect("object");
-        object.appearance = appearance;
-        object.set_facing(z.to_degrees());
-        let object = &*object;
+        world.get_mut(id).expect("object").appearance = appearance;
+        world.place_mut(id).expect("object").set_facing(z.to_degrees());
+        let (object, place) = (world.get(id).expect("object"), world.place(id).expect("object"));
         let spot = |retry| {
             use_spot(
                 &install,
                 &grid,
                 object,
+                place,
                 ground.as_ref(),
                 from.extend(0.0),
                 0.35,
@@ -828,8 +830,11 @@ mod tests {
             let object = world.get_mut(id).expect("object");
             object.appearance = crate::world::area::placeable_appearance(&install, &p.template).unwrap_or(0);
             object.active = p.active;
-            object.set_facing(p.turn.to_euler(EulerRot::XYZ).2.to_degrees());
             object.placeable.as_mut().unwrap().load(p.state);
+            world
+                .place_mut(id)
+                .unwrap()
+                .set_facing(p.turn.to_euler(EulerRot::XYZ).2.to_degrees());
             world.put_in_area(id, area_object);
             crate::scripting::install_data::with_install_data(&mut world, &install, |f| f.on_model_ready(id, false));
             ids.insert(p.tag.clone(), id);
@@ -855,7 +860,7 @@ mod tests {
     fn stamped_near(app: &App, grid: &WalkGrid, bare: &WalkGrid, id: u32) -> bool {
         /// How far about the placeable its patch's cells are sought, in cells (2 m of half-metre cells).
         const REACH: i32 = 4;
-        let at = rules::rules(app.world()).get(id).expect("the placeable").position;
+        let at = rules::rules(app.world()).place(id).expect("the placeable").position;
         let (row, column) = grid.cell_of(at.xy());
         (row - REACH..=row + REACH)
             .any(|r| (column - REACH..=column + REACH).any(|c| grid.kind(r, c) != bare.kind(r, c)))
@@ -892,7 +897,7 @@ mod tests {
         };
         for (tag, from, to, y) in doors {
             let id = ids[tag];
-            let door = rules::rules(app.world()).get(id).expect("door").position.x;
+            let door = rules::rules(app.world()).place(id).expect("door").position.x;
             assert!(
                 !holds(&bare, door, from, to, y),
                 "{tag}: the bare grid lets the walker through"
@@ -906,7 +911,7 @@ mod tests {
             for (tag, from, to, y) in doors {
                 let id = ids[tag];
                 assert!(stamped_by(grid, id), "{pass}: {tag}");
-                let door = rules::rules(app.world()).get(id).expect("door").position.x;
+                let door = rules::rules(app.world()).place(id).expect("door").position.x;
                 assert!(holds(grid, door, from, to, y), "{pass}: {tag} lets the walker through");
             }
             let urn = grid
@@ -934,13 +939,13 @@ mod tests {
             let door = world
                 .ids()
                 .into_iter()
-                .filter_map(|id| world.get(id))
-                .find(|o| {
+                .filter_map(|id| world.get(id).zip(world.place(id)))
+                .find(|(o, place)| {
                     o.resref == "genip_door_tev_lrg"
-                        && Vec2::new(o.position.x, o.position.y).distance(Vec2::new(-19.2, -12.0)) < 0.5
+                        && Vec2::new(place.position.x, place.position.y).distance(Vec2::new(-19.2, -12.0)) < 0.5
                 })
                 .expect("the door");
-            (door.id, Vec2::new(door.position.x, door.position.y))
+            (door.0.id, Vec2::new(door.1.position.x, door.1.position.y))
         };
         let (from, to) = (Vec2::new(-19.2, -14.5), Vec2::new(-19.2, -9.5));
         assert!(
@@ -993,9 +998,8 @@ mod tests {
                 0,
                 p.at.core(),
             );
-            let object = world.get_mut(id).expect("object");
-            object.appearance = appearance;
-            object.set_facing(z.to_degrees());
+            world.get_mut(id).expect("object").appearance = appearance;
+            world.place_mut(id).expect("object").set_facing(z.to_degrees());
             if let Some(patch) = grid_patches_of(&install, appearance).and_then(|v| v.get(p.state as usize).cloned()) {
                 grid.stamp(id, &patch, p.at.truncate().core(), Vec2::new(-z.sin(), z.cos()).core());
             }
@@ -1024,12 +1028,14 @@ mod tests {
                 door = Some(id);
             }
         }
-        let door = world.get(door.expect("the tower door")).expect("object");
-        let user = Vec3::new(648.0, 278.0, door.position.z);
+        let door = door.expect("the tower door");
+        let (door, door_place) = (world.get(door).expect("object"), world.place(door).expect("object"));
+        let user = Vec3::new(648.0, 278.0, door_place.position.z);
         let spot = use_spot(
             &install,
             &grid,
             door,
+            door_place,
             ground.as_ref(),
             user,
             0.35,
@@ -1038,7 +1044,7 @@ mod tests {
             &paragon_core::world::placement::SafeProbe::default(),
         )
         .expect("a spot");
-        Some((grid, door.position.glam(), spot))
+        Some((grid, door_place.position.glam(), spot))
     }
 
     /// The ring as 0x0074F240 makes it for that door: the line from the user enters the rectangle at its west end, where the
@@ -1377,7 +1383,9 @@ mod haven_walk_tests {
         let ground = crate::movement::ground::Ground::read(install, &area.layout).expect("ground");
         // The placeables' shapes, as ground.rs's `placeable_shapes` puts them in: a door's by its state, the rest on.
         for id in world.ids() {
-            let Some(o) = world.get(id) else { continue };
+            let (Some(o), Some(place)) = (world.get(id), world.place(id)) else {
+                continue;
+            };
             if o.kind != paragon_core::world::state::object::ObjectType::Placeable || o.appearance <= 0 || !o.active {
                 continue;
             }
@@ -1392,12 +1400,12 @@ mod haven_walk_tests {
             let state = o.placeable.as_ref().map_or(0, |p| p.state());
             let on = !crate::movement::ground::is_door(install, o.appearance)
                 || paragon_data::install_data::placeable_blocks(install, o.appearance, state) == Some(true);
-            let half = o.facing().to_radians() * 0.5;
+            let half = place.facing().to_radians() * 0.5;
             ground.add_placeable(
                 id,
                 &phy,
                 &mmh,
-                o.position.to_array(),
+                place.position.to_array(),
                 [0.0, 0.0, half.sin(), half.cos()],
                 on,
                 false,
@@ -1442,7 +1450,7 @@ mod haven_walk_tests {
             Vec2::new(feet[0], feet[1])
         };
         let from = Vec2::new(334.0, 135.0);
-        let door = world.get(ids["urn100ip_to_chantry"]).expect("the chantry door");
+        let door = world.place(ids["urn100ip_to_chantry"]).expect("the chantry door");
         for to in [Vec2::new(300.0, 180.0), Vec2::new(door.position.x, door.position.y)] {
             let route = grid
                 .find_route(from.core(), to.core(), Mover::default())

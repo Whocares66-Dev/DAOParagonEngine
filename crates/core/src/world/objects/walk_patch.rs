@@ -78,7 +78,9 @@ impl World {
         if self.is_waiting(placeable) {
             return;
         }
-        let Some(o) = self.get(placeable) else { return };
+        let (Some(o), Some(place)) = (self.get(placeable), self.place(placeable)) else {
+            return;
+        };
         let Some(p) = o.placeable.as_ref() else { return };
         if !types.is_door(o.appearance) && !mask_lets_stamp(p.collision_mask()) {
             return;
@@ -89,7 +91,7 @@ impl World {
         let Some(patch) = state_patch(types.as_ref(), o.appearance, state) else {
             return;
         };
-        let (at, facing, area) = (o.position.xy(), facing_direction(o.facing()), o.area);
+        let (at, facing, area) = (place.position.xy(), facing_direction(place.facing()), place.area);
         let Some(grid) = self.walk_grids.get_mut(area) else {
             return;
         };
@@ -132,12 +134,14 @@ impl World {
     /// the health is asked: a trap on a model that never stamps its kinds is counted all the same.
     pub(crate) fn count_trap_patch(&mut self, placeable: u32, write: PatchWrite) {
         let Some(types) = self.walk_grids.types() else { return };
-        let Some(o) = self.get(placeable) else { return };
+        let (Some(o), Some(place)) = (self.get(placeable), self.place(placeable)) else {
+            return;
+        };
         let Some(p) = o.placeable.as_ref() else { return };
         let Some(patch) = state_patch(types.as_ref(), o.appearance, p.state()) else {
             return;
         };
-        let (at, facing, area) = (o.position.xy(), facing_direction(o.facing()), o.area);
+        let (at, facing, area) = (place.position.xy(), facing_direction(place.facing()), place.area);
         let Some(grid) = self.walk_grids.get_mut(area) else {
             return;
         };

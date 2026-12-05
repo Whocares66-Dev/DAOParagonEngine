@@ -721,6 +721,8 @@ pub fn add_waypoint(
     let id = world.add_as(saved_id, ObjectType::Waypoint, tag, template, area_object, at);
     if let Some(o) = world.get_mut(id) {
         o.active = active;
+    }
+    if let Some(o) = world.place_mut(id) {
         o.load_rotation(turn);
     }
     id
@@ -747,8 +749,10 @@ pub struct SoundObject<'a> {
 /// them to the area, so the area's list does not hold them.
 pub fn add_sound(world: &mut World, area_object: u32, s: SoundObject) -> u32 {
     let id = world.add_as(s.id, ObjectType::Sound, s.tag, "", area_object, s.at);
-    if let Some(o) = world.get_mut(id) {
+    if let Some(o) = world.place_mut(id) {
         o.load_rotation(s.turn);
+    }
+    if let Some(o) = world.get_mut(id) {
         if let Some(sound) = o.sound.as_mut() {
             sound.active = s.active;
         }
@@ -976,7 +980,7 @@ mod tests {
             at,
             None,
         );
-        let o = w.get(t).unwrap();
+        let o = w.place(t).unwrap();
         assert_eq!((o.area, o.position), (area, at));
         assert!(kinds_to(&mut w, t).contains(&SPAWN), "the first entry's SPAWN queued");
     }
@@ -1476,7 +1480,8 @@ mod store_tests {
         let id = add_store(&mut world, area, "store_x", "store_tpl", at, true, loads(), |_| {})
             .expect("a store whose template loads is placed");
         let o = world.get(id).expect("the store is in the world");
-        assert_eq!((o.area, o.position), (area, at));
+        let place = world.place(id).expect("thestoreisintheworld");
+        assert_eq!((place.area, place.position), (area, at));
         assert_eq!((o.tag.as_str(), o.resref.as_str()), ("store_x", "store_tpl"));
         assert!(o.active);
     }

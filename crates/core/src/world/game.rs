@@ -2955,7 +2955,7 @@ mod tests {
     fn get_creature_property_0x0066d0e0_answers_minus_one_for_anything_not_a_creature() {
         use crate::world::properties::{BASE, CURRENT, TOTAL};
         let (mut w, c, p) = set_creature_property_world();
-        let area = w.get(c).unwrap().area;
+        let area = w.place(c).unwrap().area;
         let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
         for o in [p, item, OBJECT_INVALID] {
             for kind in [TOTAL, BASE, CURRENT] {

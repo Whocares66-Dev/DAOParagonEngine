@@ -40,7 +40,7 @@ const DONT_INTERPOLATE: usize = 3;
 pub struct Placement {
     /// The game's coordinates, where it is moved; none where it stays.
     pub position: Option<Vec3>,
-    /// The engine's facing (degrees, 0 along +y, `Object::facing`), where it is turned; none where it is not.
+    /// The engine's facing (degrees, 0 along +y, `Place::facing`), where it is turned; none where it is not.
     pub facing: Option<f32>,
     /// The share of the clip's length the lerp takes: the sync row's `Percentage` (0.001 for a grab, 0.1 for an
     /// overwhelm), else the record's 0.25 (0x00AFF3E8). A share, not seconds (0x007A33D0..0x007A33E5, DAOLib
@@ -240,7 +240,7 @@ impl ClipRequest {
 /// A yaw of +a turns a facing by +a: `FromYawPitchRoll` (0x004EE200) is `FromAxisAngle` (0x004CBC40, cos and sin of half the angle) about
 /// +z of the angle in degrees, and `RotateVector` (0x004CB6D0) of such a quaternion takes (x, y) to (x cos a - y sin a, x sin a + y cos a).
 pub fn compute_clip_placement(world: &World, data: &dyn Data, actor: u32, req: &ClipRequest) -> Option<Placement> {
-    let me = world.get(actor)?;
+    let me = world.place(actor)?;
     let float2 = req.float2;
     let (mut position, mut facing, mut percentage) = (
         me.position,
@@ -252,7 +252,7 @@ pub fn compute_clip_placement(world: &World, data: &dyn Data, actor: u32, req: &
         },
     );
     let (mut turned, mut moved) = (false, false);
-    if let Some(p) = world.get(req.partner)
+    if let (Some(p), Some(p_place)) = (world.get(req.partner), world.place(req.partner))
         && p.id != actor
         && !req.face_point
     {
@@ -272,16 +272,17 @@ pub fn compute_clip_placement(world: &World, data: &dyn Data, actor: u32, req: &
             let (turn, then) = if req.initiator { (-targ, atk) } else { (atk, targ) };
             // The partner's orientation vector (+0x130) as it is, turned by `Quaternion::FromYawPitchRoll` of the row's
             // angle in degrees through `RotateVector`, times the distance, from the partner's place.
-            position = p.position + Quat::from_yaw_pitch_roll(turn, 0.0, 0.0).rotate(p.orientation) * distance;
+            position =
+                p_place.position + Quat::from_yaw_pitch_roll(turn, 0.0, 0.0).rotate(p_place.orientation) * distance;
             moved = true;
             // The partner's orientation reversed (`Vector::ToAngle` 0x004EE570 of its negated +0x130), turned by `then`.
-            facing = crate::game::commands::facing_from((-p.orientation).to_angle() + then);
+            facing = crate::game::commands::facing_from((-p_place.orientation).to_angle() + then);
         } else {
-            facing = (p.position - position).to_angle();
+            facing = (p_place.position - position).to_angle();
         }
         turned = true;
         if float2 < -EPSILON {
-            position = along_from(p.position, position, float2);
+            position = along_from(p_place.position, position, float2);
             moved = true;
         }
     }
@@ -543,7 +544,7 @@ mod tests {
 
     fn creature(world: &mut World, at: Vec3, facing: f32) -> u32 {
         let id = world.add(ObjectType::Creature, "c", "c", OBJECT_INVALID, at);
-        world.get_mut(id).unwrap().set_facing(facing);
+        world.place_mut(id).unwrap().set_facing(facing);
         id
     }
 
@@ -617,7 +618,7 @@ mod tests {
         let ogre = creature(&mut w, Vec3::new(0.0, 0.0, 0.0), 0.0);
         let hero = creature(&mut w, Vec3::new(0.0, 2.0, 0.0), 0.0);
         let held = Vec3::new(0.0, 2.0, 0.5);
-        w.get_mut(ogre).unwrap().orientation = held;
+        w.place_mut(ogre).unwrap().orientation = held;
         let p = placement(&w, &ROWS, hero, &effect(TYPE_GRABBED, ogre, 90036, hero)).unwrap();
         let at = p.position.unwrap();
         let turned = Quat::from_yaw_pitch_roll(1.75, 0.0, 0.0).rotate(held) * 2.33;
@@ -1433,7 +1434,7 @@ mod tests {
     fn back_turned(then: f32) -> f32 {
         let mut w = World::default();
         let partner = creature(&mut w, Vec3::ZERO, 0.0);
-        let held = w.get(partner).unwrap().orientation;
+        let held = w.place(partner).unwrap().orientation;
         crate::game::commands::facing_from((-held).to_angle() + then)
     }
 

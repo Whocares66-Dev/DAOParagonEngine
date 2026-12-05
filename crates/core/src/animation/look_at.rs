@@ -721,12 +721,12 @@ pub fn get_model_placement(
 /// Where another object's eyes are for the candidate slots (`GetObjectEyePlacement` with `aim`, outPos alone): its model's hook, else
 /// its own place.
 pub fn eyes_of(world: &crate::world::World, object: u32, aim: Option<&AimInfo>) -> Option<Vec3> {
-    let o = world.get(object)?;
+    let (o, at) = (world.get(object)?, world.place(object)?);
     // An object of another class holds no model pose: its own place.
     let pose = o.creature_data().map(|_| ModelPose::of(&o.posed));
     // The flat unit direction of its facing (`Vector3::FromAngle` 0x004EAE30 of `ToAngle`'s degrees).
-    let facing = Vec3::from_angle(o.facing());
-    Some(object_eye_placement(pose.as_ref(), o.position, facing, None, aim).position)
+    let facing = Vec3::from_angle(at.facing());
+    Some(object_eye_placement(pose.as_ref(), at.position, facing, None, aim).position)
 }
 
 /// What `LookAt::FillAttackTargetSlot` (0x006CACD0) makes of a creature's attack-target slot (slot 0): `slot` the object it holds
@@ -4956,7 +4956,7 @@ mod look_at_tests {
     fn ccmodule_current_area_0x005fe470_answers_the_stage_while_it_is_switched_to() {
         let mut world = World::default();
         let hero = world.hero();
-        let area = world.get(hero).unwrap().area;
+        let area = world.place(hero).unwrap().area;
         assert_eq!(current_area(&world), Some(area));
         let stage = world.add(ObjectType::Area, "char_stage", "char_stage", 0, Vec3::ZERO);
         world.stage_area = Some(stage);

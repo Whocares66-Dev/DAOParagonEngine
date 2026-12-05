@@ -1443,7 +1443,7 @@ mod script_command_tests {
             crate::world::state::object::ObjectType::Creature,
             "c",
             "c",
-            world.get(hero).unwrap().area,
+            world.place(hero).unwrap().area,
             Vec3::ZERO,
         );
         assert_eq!(set_and_get(&mut world, other), [Value::Int(0)]);

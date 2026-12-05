@@ -28,8 +28,8 @@ pub struct Selected(pub Option<u32>);
 fn drop_stale_selection(rules: rules::Rules, mut selected: ResMut<Selected>) {
     let Some(id) = selected.0 else { return };
     let w = &rules;
-    let here = w.get(w.hero()).map(|h| h.area);
-    if w.get(id).map(|o| o.area) != here || here.is_none() {
+    let here = w.place(w.hero()).map(|h| h.area);
+    if w.place(id).map(|o| o.area) != here || here.is_none() {
         selected.0 = None;
     }
 }

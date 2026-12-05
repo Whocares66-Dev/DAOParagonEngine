@@ -57,7 +57,10 @@ pub fn is_object_near_camera_focus(world: &World, object: u32) -> bool {
     let Some(origin) = world.layout_origin else {
         return false;
     };
-    let (dx, dy) = (origin.x - o.position.x, origin.y - o.position.y);
+    let Some(at) = world.place(object) else {
+        return false;
+    };
+    let (dx, dy) = (origin.x - at.position.x, origin.y - at.position.y);
     dx * dx + dy * dy < NEAR_FOCUS_SQUARED
 }
 
@@ -310,14 +313,14 @@ mod tests {
             Vec3::ZERO,
         );
         world.put_in_area(hero, area);
-        world.get_mut(hero).unwrap().position = FAR_AT;
+        world.place_mut(hero).unwrap().position = FAR_AT;
         assert!(!is_object_near_camera_focus(&world, hero), "no layout");
         world.layout_origin = Some(Vec3::new(0.0, 0.0, 0.0));
         assert!(
             !is_object_near_camera_focus(&world, hero),
             "50 m in 2-D is not under 2500"
         );
-        world.get_mut(hero).unwrap().position = NEAR_AT;
+        world.place_mut(hero).unwrap().position = NEAR_AT;
         assert!(is_object_near_camera_focus(&world, hero));
         world.slice.set_flagged([]);
         assert!(!is_object_near_camera_focus(&world, hero), "+0xCFC clear");

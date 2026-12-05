@@ -188,7 +188,7 @@ fn made_inactive(w: &mut World, _: &mut Sight, _: u32, b: u32) {
     w.get_mut(b).unwrap().active = false;
 }
 fn sixty_on_the_ground(w: &mut World, _: &mut Sight, _: u32, b: u32) {
-    w.get_mut(b).unwrap().position = Vec3::new(36.0, 48.0, 0.0);
+    w.place_mut(b).unwrap().position = Vec3::new(36.0, 48.0, 0.0);
 }
 fn hostile_in_stealth(w: &mut World, _: &mut Sight, _: u32, b: u32) {
     call(w, b, SET_GROUP_ID, &[O(b), I(HOSTILE)]);
@@ -198,14 +198,14 @@ fn put_61_off(w: &mut World, _: &mut Sight, a: u32, _: u32) {
     crate::world::placement::put_with_snap(w, &crate::game::NoTables, a, Vec3::new(-56.0, 5.0, 0.0));
 }
 fn above_unseen(w: &mut World, s: &mut Sight, a: u32, b: u32) {
-    w.get_mut(b).unwrap().position = Vec3::new(59.0, 0.0, 100.0);
+    w.place_mut(b).unwrap().position = Vec3::new(59.0, 0.0, 100.0);
     s.blind.push((a, b));
 }
 fn far_below(w: &mut World, _: &mut Sight, _: u32, b: u32) {
-    w.get_mut(b).unwrap().position = Vec3::new(36.0, 47.0, -300.0);
+    w.place_mut(b).unwrap().position = Vec3::new(36.0, 47.0, -300.0);
 }
 fn past_own_range(w: &mut World, _: &mut Sight, _: u32, b: u32) {
-    w.get_mut(b).unwrap().position = Vec3::new(40.0, 0.0, 0.0);
+    w.place_mut(b).unwrap().position = Vec3::new(40.0, 0.0, 0.0);
 }
 fn out_of_sight(_: &mut World, s: &mut Sight, a: u32, b: u32) {
     s.blind.push((a, b));
@@ -294,16 +294,16 @@ fn the_lost_are_let_go_in_ascending_id_before_the_newcomers_are_met() {
     let newcomer = creature(&mut w, area, FRIEND, Vec3::new(0.0, 50.0, 0.0));
     assert!(low < high, "fixture: the ids");
     frames(&mut w, &Sight::default(), &FRAME);
-    w.get_mut(low).unwrap().position = Vec3::new(6.0, 0.0, 0.0);
+    w.place_mut(low).unwrap().position = Vec3::new(6.0, 0.0, 0.0);
     frames(&mut w, &Sight::default(), &FRAME);
     assert!(
         perceives(&mut w, me, low) && perceives(&mut w, me, high),
         "fixture: the high one taken in first"
     );
     told(&mut w, me);
-    w.get_mut(low).unwrap().position = Vec3::new(70.0, 0.0, 0.0);
-    w.get_mut(high).unwrap().position = Vec3::new(0.0, -70.0, 0.0);
-    w.get_mut(newcomer).unwrap().position = Vec3::new(0.0, 3.0, 0.0);
+    w.place_mut(low).unwrap().position = Vec3::new(70.0, 0.0, 0.0);
+    w.place_mut(high).unwrap().position = Vec3::new(0.0, -70.0, 0.0);
+    w.place_mut(newcomer).unwrap().position = Vec3::new(0.0, 3.0, 0.0);
     frames(&mut w, &Sight::default(), &FRAME);
     let order: Vec<(i32, u32)> = told(&mut w, me).into_iter().map(|e| (e.0, e.1)).collect();
     assert_eq!(order, [(DISAPPEAR, low), (DISAPPEAR, high), (APPEAR, newcomer)]);
@@ -341,7 +341,7 @@ fn a_dead_arealess_or_roomless_perceiver_keeps_its_set() {
         told(&mut w, me);
         put(&mut w, &mut sight, me);
         // The friend walks past the kept range, and a newcomer and a change of hostility come.
-        w.get_mut(friend).unwrap().position = Vec3::new(500.0, 0.0, 0.0);
+        w.place_mut(friend).unwrap().position = Vec3::new(500.0, 0.0, 0.0);
         let newcomer = creature(&mut w, area, FRIEND, Vec3::new(3.0, 0.0, 0.0));
         call(&mut w, me, SET_GROUP_HOSTILITY, &[I(0), I(0), I(1)]);
         frames(&mut w, &sight, &[16.0, 16.0]);
@@ -358,7 +358,7 @@ fn a_dead_arealess_or_roomless_perceiver_keeps_its_set() {
     frames(&mut w, &Sight::default(), &FRAME);
     let mut roomless = Sight::default();
     leaves_every_room(&mut w, &mut roomless, me);
-    w.get_mut(friend).unwrap().position = Vec3::new(500.0, 0.0, 0.0);
+    w.place_mut(friend).unwrap().position = Vec3::new(500.0, 0.0, 0.0);
     frames(&mut w, &roomless, &FRAME);
     assert!(perceives(&mut w, me, friend));
     frames(&mut w, &Sight::default(), &FRAME);
@@ -405,7 +405,7 @@ fn a_non_combatant_outside_the_party_is_neither_told_of_nor_told() {
         frames(&mut w, &Sight::default(), &FRAME);
         assert_eq!(perceives(&mut w, me, other), outcome != Skipped, "{name}");
         assert_eq!(appears_of(&mut w, me, other).is_empty(), outcome != Told, "{name}");
-        w.get_mut(other).unwrap().position = Vec3::new(60.0, 0.0, 0.0);
+        w.place_mut(other).unwrap().position = Vec3::new(60.0, 0.0, 0.0);
         frames(&mut w, &Sight::default(), &FRAME);
         assert!(!perceives(&mut w, me, other), "{name}");
         let lost = told(&mut w, me).iter().any(|e| e.0 == DISAPPEAR && e.1 == other);
@@ -424,7 +424,7 @@ fn an_event_switched_off_is_never_queued() {
         frames(&mut w, &Sight::default(), &FRAME);
         assert!(perceives(&mut w, me, other), "{off}");
         let mut kinds: Vec<i32> = told(&mut w, me).into_iter().map(|e| e.0).collect();
-        w.get_mut(other).unwrap().position = Vec3::new(60.0, 0.0, 0.0);
+        w.place_mut(other).unwrap().position = Vec3::new(60.0, 0.0, 0.0);
         frames(&mut w, &Sight::default(), &FRAME);
         assert!(!perceives(&mut w, me, other), "{off}");
         kinds.extend(told(&mut w, me).into_iter().map(|e| e.0));
@@ -479,7 +479,7 @@ fn the_party_marks_what_it_takes_in() {
         frames(&mut w, &Sight::default(), &FRAME);
         assert!(perceives(&mut w, me, foe), "fixture: {name}");
         assert_eq!(mark(&w, foe), taken, "{name}: taken in");
-        w.get_mut(foe).unwrap().position = Vec3::new(90.0, 0.0, 0.0);
+        w.place_mut(foe).unwrap().position = Vec3::new(90.0, 0.0, 0.0);
         frames(&mut w, &Sight::default(), &FRAME);
         assert!(!perceives(&mut w, me, foe), "fixture: {name}");
         assert_eq!(mark(&w, foe), after, "{name}: let go");
@@ -579,7 +579,7 @@ fn the_handler_finds_the_set_already_changed() {
     frames(&mut w, &Sight::default(), &FRAME);
     let done = crate::scripting::events::dispatch(&mut w, &mut scripts, None);
     assert_eq!(done.log, ["25", "1"]);
-    w.get_mut(foe).unwrap().position = Vec3::new(70.0, 0.0, 0.0);
+    w.place_mut(foe).unwrap().position = Vec3::new(70.0, 0.0, 0.0);
     frames(&mut w, &Sight::default(), &FRAME);
     let done = crate::scripting::events::dispatch(&mut w, &mut scripts, None);
     assert_eq!(done.log, ["26", "0"]);
@@ -606,7 +606,7 @@ fn hostile_dies(w: &mut World, foe: u32) {
     set(w, foe, HEALTH, CURRENT, 0.0);
 }
 fn hostile_walks_off(w: &mut World, foe: u32) {
-    w.get_mut(foe).unwrap().position = Vec3::new(60.5, 0.0, 0.0);
+    w.place_mut(foe).unwrap().position = Vec3::new(60.5, 0.0, 0.0);
 }
 
 /// While a party member perceives a hostile, perception shall immediately answer IsPartyPerceivingHostiles 1, and 0
@@ -624,7 +624,7 @@ fn the_party_perceives_a_hostile_until_its_last_is_let_go() {
         let held = |w: &mut World| int(w, hero, IS_PARTY_PERCEIVING_HOSTILES, &[O(hero)]);
         frames(&mut w, &Sight::default(), &FRAME);
         assert_eq!(held(&mut w), 1, "{name}");
-        w.get_mut(foe).unwrap().position = Vec3::new(48.0, 0.0, 0.0);
+        w.place_mut(foe).unwrap().position = Vec3::new(48.0, 0.0, 0.0);
         frames(&mut w, &Sight::default(), &FRAME);
         assert_eq!(held(&mut w), 1, "{name}: 48 m off");
         assert!(told(&mut w, hero).iter().all(|e| e.0 != DISAPPEAR), "{name}");

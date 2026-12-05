@@ -66,7 +66,7 @@ mod party_tests {
     fn update_selected_target_marker_0x00712700_finds_the_target_every_selected_member_attacks() {
         let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
         let (hero, m) = (w.hero(), members[0]);
-        let area = w.get(hero).unwrap().area;
+        let area = w.place(hero).unwrap().area;
         let foe = creature(&mut w, area, 0, Vec3::new(0.0, 30.0, 0.0));
         let other = creature(&mut w, area, 0, Vec3::new(5.0, 30.0, 0.0));
         select_all(&mut w);
@@ -120,7 +120,7 @@ mod tests {
     /// A party of three with the hero and `a` selected, and two foes `x` and `y` in their area: (world, hero, a, b, x, y).
     fn marker_party() -> (World, u32, u32, u32, u32, u32) {
         let (mut w, hero, a, b) = party_of_three();
-        let here = w.get(hero).unwrap().area;
+        let here = w.place(hero).unwrap().area;
         let x = w.add(ObjectType::Creature, "x", "", here, Vec3::ZERO);
         let y = w.add(ObjectType::Creature, "y", "", here, Vec3::ZERO);
         assert!(set_selection_list(&mut w, &[hero, a], true));
@@ -239,7 +239,7 @@ mod tests {
     #[test]
     fn update_selected_target_marker_0x00712700_a_placeable_target_is_kept_but_not_marked() {
         let (mut w, hero, a, _, x, _) = marker_party();
-        let here = w.get(hero).unwrap().area;
+        let here = w.place(hero).unwrap().area;
         let chest = w.add(ObjectType::Placeable, "chest", "", here, Vec3::ZERO);
         attack(&mut w, hero, x);
         attack(&mut w, a, x);

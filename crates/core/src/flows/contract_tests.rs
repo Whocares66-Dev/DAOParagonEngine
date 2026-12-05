@@ -217,11 +217,8 @@ pub(super) fn scene(role: Role) -> Scene {
     let mut stage = Stage::new();
     stage.give_open_ground();
     let hero = stage.w.hero();
-    {
-        let o = stage.w.get_mut(hero).expect("the hero");
-        o.active = true;
-        o.position = START;
-    }
+    stage.w.get_mut(hero).expect("the hero").active = true;
+    stage.w.place_mut(hero).expect("the hero").position = START;
     stage.w.slice.object_timer_update(hero);
     crate::test_support::set_health(&mut stage.w, hero, HEALTH);
     let mut body = Bare::default();
@@ -513,7 +510,7 @@ impl Scene {
     fn away_from(&self, from: Vec3) -> f32 {
         self.stage
             .w
-            .get(self.hero)
+            .place(self.hero)
             .expect("the hero")
             .position
             .xy()

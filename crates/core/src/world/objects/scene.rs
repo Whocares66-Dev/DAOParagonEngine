@@ -166,13 +166,15 @@ pub fn set_visible(world: &mut World, o: u32, shown: bool, dt: f32, game_dt: f32
     }
     let fades = matches!(world.game_mode_controller.mode(), GameMode::Explore | GameMode::Combat);
     let target = fade_target_of(world, o, shown);
+    let Some(area) = world.place(o).map(|at| at.area) else {
+        return;
+    };
     let Some(c) = world.get_mut(o) else { return };
     if c.scene.shown == shown {
         return;
     }
     c.scene.shown = shown;
     c.scene.settled = false;
-    let area = c.area;
     if shown && world.get(area).is_some() && !world.object_in_dialog_or_cutscene(o) {
         // A shown object, whose area is found (`GetAreaById`, CALL at 0x0069A9BF, `JZ` at 0x0069A9C6 skipping all of this when it is
         // not; the area's +0x62C goes to slot 0x104)
@@ -557,7 +559,7 @@ mod tests {
     fn creature_in_explore() -> (World, u32) {
         let mut w = World::default();
         w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Explore);
-        let here = w.get(w.hero()).unwrap().area;
+        let here = w.place(w.hero()).unwrap().area;
         let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
         (w, c)
     }
@@ -567,7 +569,7 @@ mod tests {
     #[test]
     fn set_visible_0x006aa890_changes_nothing_when_the_visible_byte_is_as_asked() {
         let (mut w, c) = creature_in_explore();
-        let item = w.add(ObjectType::Item, "i", "", w.get(c).unwrap().area, Vec3::ZERO);
+        let item = w.add(ObjectType::Item, "i", "", w.place(c).unwrap().area, Vec3::ZERO);
         w.get_mut(c).unwrap().equipped.insert(3, item);
         assert!(controller_drawn(&w, c), "fixture: a creature starts shown");
         set_visible(&mut w, c, true, 0.0, 0.0);

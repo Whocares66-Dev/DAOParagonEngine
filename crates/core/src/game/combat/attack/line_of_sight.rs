@@ -4,6 +4,7 @@ use crate::game::Game;
 use crate::math::Vec3;
 use crate::world::World;
 use crate::world::doors;
+use crate::world::state::object::place::Place;
 
 /// A creature's head height where it has no model or no `head` node (0x00B0F44C).
 pub const DEFAULT_HEAD: f32 = 1.75;
@@ -60,42 +61,44 @@ pub struct SightRay {
 /// The heights are `GetHeight(1)` (`CCCreature::GetHeight` 0x006A1A30, [`head_height`]).
 pub fn sight_ray(
     attacker: &crate::world::state::object::Object,
+    attacker_place: &Place,
     target: &crate::world::state::object::Object,
+    target_place: &Place,
     start: Option<Vec3>,
     shift: f32,
 ) -> SightRay {
     use crate::world::state::object::ObjectType;
     let from = start.unwrap_or_else(|| {
-        let a = attacker.position;
+        let a = attacker_place.position;
         if attacker.kind != ObjectType::Creature {
             return a;
         }
-        let d = (target.position - a).normalized();
+        let d = (target_place.position - a).normalized();
         // d x (0, 0, 1) = (d.y, -d.x, 0).
         let right = Vec3::new(d.y, -d.x, 0.0).normalized();
         a + right * shift
     });
     let (Vec3 { x, y, z }, head) = (from, head_height(attacker));
-    sight_ray_from(Vec3::new(x, y, z + head), target)
+    sight_ray_from(Vec3::new(x, y, z + head), target, target_place)
 }
 
 /// [`sight_ray`] from a start already raised by the attacker's `GetHeight(1)`: the target's end, its unraised end and the
 /// mask, by what the target is (0x0067C88C, 0x0067C8E1, 0x0067C8EC).
-pub fn sight_ray_from(from: Vec3, target: &crate::world::state::object::Object) -> SightRay {
+pub fn sight_ray_from(from: Vec3, target: &crate::world::state::object::Object, target_place: &Place) -> SightRay {
     use crate::world::state::object::ObjectType;
     if target.kind == ObjectType::Creature {
-        let Vec3 { x, y, z } = target.position;
+        let Vec3 { x, y, z } = target_place.position;
         return SightRay {
             from,
             to: Vec3::new(x, y, z + head_height(target)),
-            end: target.position,
+            end: target_place.position,
             mask: CREATURE_SIGHT_MASK,
         };
     }
     let point = if target.kind == ObjectType::Placeable {
-        placeable_strike_point(target)
+        placeable_strike_point(target, target_place)
     } else {
-        target.position
+        target_place.position
     };
     SightRay {
         from,
@@ -122,14 +125,14 @@ pub fn head_height(o: &crate::world::state::object::Object) -> f32 {
 /// hook 1 (`Object::FindCrustHookNode(1)`, slot 0x7C at 0x0074D5C2: the first node of the hook), whose world place then
 /// replaces it ([`crate::world::doors::aim_point`]). The nodes are the app's (`Posed::crust_nodes`, as it last posed
 /// the model, by hook id in the model's order); with no model there are none (0x0074D5AF, 0x0074D5B9).
-pub fn placeable_strike_point(o: &crate::world::state::object::Object) -> Vec3 {
+pub fn placeable_strike_point(o: &crate::world::state::object::Object, place: &Place) -> Vec3 {
     let node = o
         .posed
         .crust_nodes
         .iter()
         .find(|(hook, _)| *hook == 1)
         .map(|&(_, Vec3 { x, y, z })| [x, y, z, 1.0]);
-    doors::aim_point(o.position, node)
+    doors::aim_point(place.position, node)
 }
 
 /// `CCCombatData::RangedSightOffset` (0x007C3680) of a creature: 0.35 m for a main hand of bitm `Type` 6 (a bow or crossbow),
@@ -185,8 +188,9 @@ pub fn line_of_sight_raised(passes: bool, hit: Vec3, end: Vec3) -> bool {
 pub fn attack_sight_ray(game: &mut Game<'_>, attacker: u32, target: u32) -> Option<SightRay> {
     let offset = ranged_sight_offset(game, attacker);
     let (a, t) = (game.world.get(attacker)?, game.world.get(target)?);
-    game.world.get(a.area)?;
-    Some(sight_ray(a, t, None, offset))
+    let (a_place, t_place) = (game.world.place(attacker)?, game.world.place(target)?);
+    game.world.get(a_place.area)?;
+    Some(sight_ray(a, a_place, t, t_place, None, offset))
 }
 
 /// `Combat::LineOfSightToPoint` (0x0067C700, cdecl: creature, point, ignore id): the ray from the creature's place to a point,
@@ -194,7 +198,7 @@ pub fn attack_sight_ray(game: &mut Game<'_>, attacker: u32, target: u32) -> Opti
 /// under mask 0x24, the point the unraised end a hit near which is let through. None where the creature is gone or in no area
 /// (its slot 0xA0 null, 0x0067C713: false). The ignore id is the caller's; [`NO_IGNORE`] is the -1 of AimWait (0x007A252D).
 pub fn point_sight_ray(world: &World, creature: u32, point: Vec3) -> Option<SightRay> {
-    let a = world.get(creature)?;
+    let a = world.place(creature)?;
     world.get(a.area)?;
     let raised = |Vec3 { x, y, z }: Vec3| Vec3::new(x, y, z + crate::game::combat::perception::EYE_HEIGHT);
     Some(SightRay {

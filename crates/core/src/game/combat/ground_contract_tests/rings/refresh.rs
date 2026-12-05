@@ -127,7 +127,7 @@ fn the_refresh_marks_the_perceived_creatures_up_to_the_owners_own_id() {
         let low = creature(&mut world, NARROW, at_bearing(Vec3::ZERO, middle(10), human_ring()));
         let owner = creature(&mut world, ALWAYS, Vec3::ZERO);
         let high = narrow_on(&mut world, owner, 30, human_ring());
-        let area = world.get(owner).unwrap().area;
+        let area = world.place(owner).unwrap().area;
         let on_20 = at_bearing(Vec3::ZERO, middle(20), human_ring());
         let chest = world.add(ObjectType::Placeable, "p", "p", area, on_20);
         let missing = (1..u32::MAX).find(|id| world.get(*id).is_none()).unwrap();
@@ -346,7 +346,7 @@ fn a_body_stays_on_the_ring_until_the_owners_perception_loses_it() {
     perceive(&mut world, owner, &[body]);
     refresh_open(&mut world, owner);
     assert_eq!(places_of(&world, owner, body), [10]);
-    world.get_mut(body).unwrap().position = at_bearing(Vec3::ZERO, middle(30), human_ring());
+    world.place_mut(body).unwrap().position = at_bearing(Vec3::ZERO, middle(30), human_ring());
     refresh_open(&mut world, owner);
     assert_eq!(places_of(&world, owner, body), [30], "marked afresh where it stands");
     crate::test_support::set_health(&mut world, body, 0.0);
@@ -440,12 +440,12 @@ fn the_disabled_arc_is_closed_from_the_owners_facing_at_its_refresh() {
         let refreshed = refresh == Refreshed;
         let mut world = World::default();
         let owner = creature(&mut world, row, Vec3::ZERO);
-        world.get_mut(owner).unwrap().orientation = facing;
+        world.place_mut(owner).unwrap().orientation = facing;
         if refreshed {
             refresh_open(&mut world, owner);
         }
         if let Some(turned) = then {
-            world.get_mut(owner).unwrap().orientation = turned;
+            world.place_mut(owner).unwrap().orientation = turned;
             refresh_open(&mut world, owner);
         }
         assert_eq!(refused_from_afar(&mut world, owner), want, "{case}");
@@ -529,7 +529,7 @@ fn a_place_a_wall_cuts_off_is_near_only() {
                 crate::game::combat::melee_ring::refresh_melee_ring(&mut world, &Book, owner, Walls::WalkGrid)
             }
             Ground::OpenGrid => {
-                let area = world.get(owner).unwrap().area;
+                let area = world.place(owner).unwrap().area;
                 world.set_walk_grid(
                     area,
                     crate::ai::pathfinding::grid::WalkGrid::test_grid(vec![0u8; 1600], 40),

@@ -144,11 +144,11 @@ pub fn target_gone(dead: bool, allow_dead: bool, other_area: bool, itself: bool,
 /// another area than the walker (the area ids compared at 0x007A59F2) or is the walker itself. Either ends the approach
 /// with COMMAND_FAILED_TARGET_DESTROYED (-7), on whichever run finds it.
 pub fn elsewhere_or_itself(world: &World, walker: u32, target: u32) -> bool {
-    world.get(target).is_some_and(|t| {
+    world.place(target).is_some_and(|t| {
         target_gone(
             false,
             false,
-            Some(t.area) != world.get(walker).map(|o| o.area),
+            Some(t.area) != world.place(walker).map(|o| o.area),
             target == walker,
             0.0,
         )
@@ -187,11 +187,13 @@ pub fn in_melee_reach(centre: Vec3, walker: Vec3, spot: Vec3) -> bool {
 /// object's `base_type` state, the byte +0x638 the
 /// host sets at the placeable's template load (`GetPlaceableBaseType` 0x0065EFC0, `placeable_types.BaseType`).
 pub fn use_arrived(world: &World, target: u32, here: Vec3, spot: Vec3) -> bool {
-    let Some(o) = world.get(target) else { return false };
+    let (Some(o), Some(place)) = (world.get(target), world.place(target)) else {
+        return false;
+    };
     if o.kind != ObjectType::Placeable || o.placeable.as_ref().and_then(|h| h.base_type) == Some(1) {
         return false;
     }
-    in_melee_reach(o.position, here, spot)
+    in_melee_reach(place.position, here, spot)
 }
 
 /// Whether ApproachMelee asks slot 33 (InMeleeReach, 0x006A3D00) of the walker on this run (0x007AA200..0x007AA8A0): at the first
@@ -773,7 +775,7 @@ mod tests {
         let near = crate::test_support::creature(&mut w, area, 0, Vec3::X);
         let far = crate::test_support::creature(&mut w, area, 0, Vec3::X);
         let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
-        w.get_mut(far).unwrap().area = elsewhere;
+        w.place_mut(far).unwrap().area = elsewhere;
         assert!(!elsewhere_or_itself(&w, walker, near));
         assert!(elsewhere_or_itself(&w, walker, far));
         assert!(elsewhere_or_itself(&w, walker, walker));

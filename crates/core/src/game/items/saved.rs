@@ -256,19 +256,22 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
             } else {
                 c.weapon_sets.insert((set, slot), id);
             }
-            let (area, position) = (c.area, c.position);
+            let Some(&crate::world::state::object::place::Place { area, position, .. }) = game.world.place(owner)
+            else {
+                return Some(id);
+            };
             let applied = if set == active || !WEAPON_SLOTS.contains(&slot) {
                 stats_of(game.tables(), base, material)
             } else {
                 Default::default()
             };
-            if let Some(o) = game.world.get_mut(id) {
+            if let Some(o) = game.world.place_mut(id) {
                 o.area = area;
                 o.position = position;
-                if let Some(i) = &mut o.item {
-                    i.owner = owner;
-                    i.applied = applied;
-                }
+            }
+            if let Some(i) = game.world.get_mut(id).and_then(|o| o.item.as_mut()) {
+                i.owner = owner;
+                i.applied = applied;
             }
             // The style is not saved (the creature's writer 0x006B2470 writes none of the combat data, its restore
             // 0x006BE980 calls neither 0x006B8D40 nor 0x006BDC70; DAOLib dev/ITEMS.md, "When it is recomputed",

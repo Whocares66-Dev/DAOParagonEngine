@@ -365,7 +365,7 @@ fn apply(world: &mut World, frame: &mut SystemState<Placed>) {
             }
             // With its manual placement set (+0x420) `ApplyRootMotion` places it by `SetPosition` itself (0x006A34CA), at
             // the ground under it.
-            let manual = w.get(object).is_some_and(|o| o.placement.manual);
+            let manual = w.place(object).is_some_and(|o| o.placement.manual);
             // Any other corpse has no capsule: `UpdateController`'s last branch, the walk line with its personal space
             // and height, then the ground at the place (`SnapToGround(float*)` 0x006A5DE0) by `SetPosition`. A body
             // the line is blocked for stays where it is.

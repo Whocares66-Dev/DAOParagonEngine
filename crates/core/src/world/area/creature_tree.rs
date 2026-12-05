@@ -250,13 +250,17 @@ impl SceneCreatures {
 pub fn rebuild_creature_trees(world: &mut World, view: &dyn Fn(&World, u32, u32) -> bool, rooms: RoomsSeen<'_>) {
     let mut scenes: std::collections::HashMap<u32, Vec<u32>> = std::collections::HashMap::new();
     for id in world.ids() {
-        if let Some(o) = world.get(id).filter(|o| o.kind == ObjectType::Creature) {
+        if let Some(o) = world
+            .get(id)
+            .filter(|o| o.kind == ObjectType::Creature)
+            .and(world.place(id))
+        {
             scenes.entry(o.area).or_default().push(id);
         }
     }
     world.scene_creatures = SceneCreatures(scenes);
     let Some(area) = world
-        .get(crate::game::party::selection::controlled(world))
+        .place(crate::game::party::selection::controlled(world))
         .map(|o| o.area)
     else {
         return; // no controlled creature's area: no rebuild (0x00686C31)
@@ -267,7 +271,8 @@ pub fn rebuild_creature_trees(world: &mut World, view: &dyn Fn(&World, u32, u32)
         .filter(|&&id| world.get(id).is_some_and(|o| o.kind == ObjectType::Creature) && view(world, id, id))
         .filter_map(|&id| {
             let o = world.get(id)?;
-            Some((id, o.position, o.active && !world.creature_dead(id)))
+            let place = world.place(id)?;
+            Some((id, place.position, o.active && !world.creature_dead(id)))
         })
         .collect();
     let tree = CreatureTree::build(members, X, &|id| rooms(world, id));
@@ -280,7 +285,13 @@ pub fn rebuild_creature_trees(world: &mut World, view: &dyn Fn(&World, u32, u32)
 pub fn creatures_near(world: &World, area: u32, query: RoomMask, centre: Vec3, radius: f32) -> Vec<u32> {
     let mut met = Vec::new();
     if let Some(tree) = world.area_lists(area).and_then(|a| a.tree.as_ref()) {
-        tree.walk(&|id| world.get(id).map(|o| o.position), query, centre, radius, &mut met);
+        tree.walk(
+            &|id| world.place(id).map(|o| o.position),
+            query,
+            centre,
+            radius,
+            &mut met,
+        );
     }
     met
 }
@@ -289,7 +300,7 @@ impl World {
     /// A creature taken out of its area's tree as it leaves (`CCCreature::RemoveFromArea` 0x006B6E60 ->
     /// `KDCreatureTree::RemoveCreature` 0x0067B4F0), measured where it stands as it goes.
     pub(crate) fn remove_from_creature_tree(&mut self, creature: u32, area: u32) {
-        let Some(at) = self.get(creature).map(|o| o.position) else {
+        let Some(at) = self.place(creature).map(|o| o.position) else {
             return;
         };
         if let Some(tree) = self.areas.get_mut(&area).and_then(|a| a.tree.as_mut()) {

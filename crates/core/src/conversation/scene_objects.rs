@@ -131,7 +131,7 @@ pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>)
     }
     let o = game.world.get(creature).filter(|o| o.kind == ObjectType::Creature)?;
     let (place, state) = (
-        o.position,
+        game.world.place(creature)?.position,
         o.locals.ints.get(AMBIENT_SYSTEM_STATE).copied().unwrap_or(0),
     );
     let Vec3 { x, y, z } = place;

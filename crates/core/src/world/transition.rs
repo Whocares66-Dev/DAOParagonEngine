@@ -34,7 +34,7 @@ pub fn find_waypoint(world: &World, waypoint: &str) -> Option<(Vec3, crate::math
     if waypoint.is_empty() {
         return None;
     }
-    let found = world.get(world.get_waypoint_id_by_tag(waypoint)?)?;
+    let found = world.place(world.get_waypoint_id_by_tag(waypoint)?)?;
     Some((found.position, found.rotation))
 }
 
@@ -209,7 +209,7 @@ pub fn areas_to_let_go(world: &World, target: &str) -> Vec<u32> {
     match world.current_list() {
         Some(_) => areas_in_list_order(world),
         None => world
-            .get(world.hero())
+            .place(world.hero())
             .map(|h| h.area)
             .filter(|a| {
                 world
@@ -262,8 +262,8 @@ pub fn drop_area_list(world: &mut World, areas: &[u32]) -> Vec<u32> {
         .ids()
         .into_iter()
         .filter(|id| {
-            world.get(*id).is_some_and(|o| {
-                areas.contains(&o.area)
+            world.get(*id).zip(world.place(*id)).is_some_and(|(o, place)| {
+                areas.contains(&place.area)
                     && matches!(
                         o.kind,
                         ObjectType::Creature
@@ -305,7 +305,7 @@ pub struct Arrival {
 pub fn put_hero(world: &mut World, position: Vec3, facing: f32) {
     let hero = world.hero();
     world.placed.retain(|o| *o != hero);
-    if let Some(o) = world.get_mut(hero) {
+    if let Some(o) = world.place_mut(hero) {
         o.position = position;
         o.set_facing(facing);
     }
@@ -353,7 +353,7 @@ pub fn place_party(
     mut safe: impl FnMut(&World, u32, Vec3) -> Option<Vec3>,
 ) -> Vec<u32> {
     let hero = world.hero();
-    let Some(area) = world.get(hero).map(|h| h.area) else {
+    let Some(area) = world.place(hero).map(|h| h.area) else {
         return Vec::new();
     };
     let plays: Vec<u32> = membership::members(world)
@@ -403,9 +403,11 @@ pub fn place_party(
             spot = found;
             moved = true;
         }
-        if let Some(o) = world.get_mut(member) {
+        if let Some(o) = world.place_mut(member) {
             o.position = spot;
             o.set_facing(arrival.facing);
+        }
+        if let Some(o) = world.get_mut(member) {
             o.commands.clear();
             o.current = None;
             // A member's move ending clears its deactivation pending and no more (World::command_ended); this drop of its move is
@@ -458,7 +460,7 @@ pub fn module_write_to_save_entry(world: &World, save_kind: i32, tables: &dyn Da
     let area_list = world.current_list()?.to_owned();
     let creature = selection::controlled(world);
     let area = world
-        .get(world.get(creature)?.area)
+        .get(world.place(creature)?.area)
         .filter(|a| a.kind == crate::world::state::object::ObjectType::Area)?
         .tag
         .clone();
@@ -505,7 +507,7 @@ pub fn game_mode_loading_worker_hero_place(
         return None;
     }
     let hero = world.hero();
-    let (place, turn) = world.get(hero).map(|h| (h.position, h.orientation))?;
+    let (place, turn) = world.place(hero).map(|h| (h.position, h.orientation))?;
     // The float getter (slot +0x24) leaves its out's 0 where the cell is absent (`FLDZ` at 0x006C6781, 0x006C67DC).
     let row = POST_CAMPAIGN_ENTRY_ROW;
     let table_place = Vec3::new(
@@ -519,15 +521,16 @@ pub fn game_mode_loading_worker_hero_place(
         post_game_save::orientation_z(tables, row),
     );
     placement::set_position(world, tables, hero, table_place, false); // CALL 0x00695540 at 0x006C67D7
-    if let Some(h) = world.get_mut(hero) {
+    if let Some(h) = world.place_mut(hero) {
         h.orientation = table_turn; // CALL 0x00694CE0 at 0x006C6830
     }
     // `CCPlayer::WriteToSave` (CALL at 0x006C6841): the record's place and quaternion, read while the hero stands there.
     let written = world
         .get(hero)
-        .map(|h| (h.position.to_array(), h.saved_rotation().to_array()));
+        .zip(world.place(hero))
+        .map(|(h, h_place)| (h_place.position.to_array(), h_place.saved_rotation(h).to_array()));
     placement::set_position(world, tables, hero, place, false); // CALL 0x00695540 at 0x006C684F
-    if let Some(h) = world.get_mut(hero) {
+    if let Some(h) = world.place_mut(hero) {
         h.orientation = turn; // CALL 0x00694CE0 at 0x006C685E
     }
     written

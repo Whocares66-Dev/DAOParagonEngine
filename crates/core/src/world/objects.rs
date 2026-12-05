@@ -84,7 +84,9 @@ pub const MAX_HEALTH: &str = "placeable.durability.max_health";
 ///
 /// `has_model` is whether the host built the object's model.
 pub fn get_height(world: &World, data: &dyn Data, id: u32, has_model: bool) -> f32 {
-    let Some(o) = world.get(id) else { return 0.0 };
+    let (Some(o), Some(place)) = (world.get(id), world.place(id)) else {
+        return 0.0;
+    };
     match o.kind {
         crate::world::state::object::ObjectType::Creature => {
             let gender = crate::world::creature::appearance::gender(o);
@@ -93,7 +95,7 @@ pub fn get_height(world: &World, data: &dyn Data, id: u32, has_model: bool) -> f
         crate::world::state::object::ObjectType::Placeable if has_model => {
             // 0x0074CCC6 `PUSH 0x5d`: placeable_types.
             let table = crate::tables::placeable_types::height(data, o.appearance);
-            placeables::model_top_height(table, None, o.position.z)
+            placeables::model_top_height(table, None, place.position.z)
         }
         _ => 0.0,
     }
@@ -108,10 +110,13 @@ pub fn get_height(world: &World, data: &dyn Data, id: u32, has_model: bool) -> f
 /// Left: the fourth float of the copy (+0x12C, the position vector's padding), which no caller reads, Paragon's position
 /// being three floats; and the re-ask of `ApproachMelee` after a barred path (0x007AA81E, the 5th argument 1), which only a
 /// target that is the walker's path blocker gets, and that is a placeable (`CCCreature::PathBlocker` 0x006A7E10).
-pub fn melee_ring_spot(target: &crate::world::state::object::Object) -> Option<crate::math::Vec3> {
+pub fn melee_ring_spot(
+    target: &crate::world::state::object::Object,
+    place: &crate::world::state::object::place::Place,
+) -> Option<crate::math::Vec3> {
     match target.kind {
         crate::world::state::object::ObjectType::Creature | crate::world::state::object::ObjectType::Placeable => None,
-        _ => Some(target.position),
+        _ => Some(place.position),
     }
 }
 

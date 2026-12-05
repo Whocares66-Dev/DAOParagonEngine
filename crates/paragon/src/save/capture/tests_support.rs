@@ -32,7 +32,7 @@ pub(super) fn party_world(members: &[(&str, i32)]) -> (World, Vec<u32>) {
 /// record as `CCCreature::SaveToStruct` (0x006B2470) writes it.
 pub(super) fn written(set: impl FnOnce(&mut World, u32)) -> SavedCreature {
     let (mut world, _) = party_world(&[]);
-    let area = world.get(world.hero()).map_or(u32::MAX, |h| h.area);
+    let area = world.place(world.hero()).map_or(u32::MAX, |h| h.area);
     let c = world.add(ObjectType::Creature, "c", "c", area, paragon_core::math::Vec3::ZERO);
     set(&mut world, c);
     creature_of(&world, c, false, &|_, _| None).expect("creature")

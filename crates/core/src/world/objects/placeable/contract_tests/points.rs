@@ -103,13 +103,15 @@ fn a_models_arrival_adds_a_use_point_for_each_node_in_order() {
     // Placed by the place and the quaternion: a quarter turn about z takes +x onto +y. Kept as made: a move after
     // keeps them, and the jump reads them.
     let p = standing(&mut w, 1, 0);
-    object(&mut w, p).position = Vec3::new(10.0, 20.0, 30.0);
-    object(&mut w, p).load_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2));
+    w.place_mut(p).unwrap().position = Vec3::new(10.0, 20.0, 30.0);
+    w.place_mut(p)
+        .unwrap()
+        .load_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2));
     arrive(&mut w, p, false);
     let held = seen(&w, p).placeable.as_ref().unwrap().use_points.clone();
     assert!((held[0] - Vec3::new(10.0, 21.0, 30.0)).length() < 1e-4, "{:?}", held[0]);
     assert!((held[1] - Vec3::new(8.0, 20.0, 30.5)).length() < 1e-4, "{:?}", held[1]);
-    object(&mut w, p).position = Vec3::new(8.0, 20.0, 30.0);
+    w.place_mut(p).unwrap().position = Vec3::new(8.0, 20.0, 30.0);
     assert_eq!(seen(&w, p).placeable.as_ref().unwrap().use_points, held);
     assert_eq!(jump_point_of_placeable(&w, p).map(|(spot, _)| spot), Some(held[1]));
 }
@@ -185,7 +187,11 @@ fn a_placeables_strike_point_is_its_first_crust_hook_1_node() {
         let (mut w, area) = crate::test_support::world();
         let lever = w.add(ObjectType::Placeable, "lever", "lever", area, AT);
         object(&mut w, lever).posed.crust_nodes = nodes;
-        assert_eq!(placeable_strike_point(seen(&w, lever)), point, "{case}");
+        assert_eq!(
+            placeable_strike_point(seen(&w, lever), w.place(lever).unwrap()),
+            point,
+            "{case}"
+        );
         let me = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
         let ray = attack_sight_ray(&mut no_rules(&mut w).game, me, lever).unwrap();
         let d = ray.to - point;

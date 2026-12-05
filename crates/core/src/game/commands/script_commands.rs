@@ -50,7 +50,7 @@ pub(crate) const SET_LOCATION_MODE_READD: i32 = 1;
 /// The object is `GetObjectById`'s (0x005D5BE0 at 0x0065B403, [`World::object`](crate::world::World::object)): an id not found, or the module's, an
 /// area's or the party's, changes nothing (`JZ` at 0x0065B40C).
 pub fn set_location(game: &mut Game<'_>, object: u32, area: u32, position: Vec3, orientation: Option<Vec3>) {
-    let Some(current) = game.world.object(object).map(|o| o.area) else {
+    let Some(current) = game.world.object(object).and(game.world.place(object)).map(|o| o.area) else {
         return;
     };
     if current != area && game.world.get(area).is_some_and(|a| a.kind == ObjectType::Area) {
@@ -59,10 +59,10 @@ pub fn set_location(game: &mut Game<'_>, object: u32, area: u32, position: Vec3,
     delivery::through_functions(game, |f| {
         placement::set_position(f.game.world, f.game.tables(), object, position, false)
     });
-    if let (Some(orientation), Some(o)) = (orientation, game.world.get_mut(object)) {
+    if let (Some(orientation), Some(o)) = (orientation, game.world.place_mut(object)) {
         o.orientation = orientation;
     }
-    game.world.place(object);
+    game.world.after_set_location(object);
 }
 
 /// A location as a script cell holds it.
@@ -157,7 +157,7 @@ pub(crate) fn remove_from_area(game: &mut Game<'_>, creature: u32) -> bool {
     game.world.path_clears.push(creature); // CALL 0x006B6E93
     let in_area = game
         .world
-        .get(creature)
+        .place(creature)
         .is_some_and(|c| game.world.get(c.area).is_some_and(|a| a.kind == ObjectType::Area));
     let cleared = in_area && game.world.clear_all_commands_hard(creature); // CALL 0x006B6EB6
     aoe::leave_areas_of_effect(game, creature); // CALL 0x006B6ED2, the loop at 0x006B6EE0
@@ -173,7 +173,12 @@ pub(crate) fn remove_from_area(game: &mut Game<'_>, creature: u32) -> bool {
 /// area and puts it back even where the area is the same ([`SET_LOCATION_MODE_READD`]); the script's command and the
 /// LOCATION event pass 0 ([`SET_LOCATION_MODE_MOVE`]: 0x0065B446, 0x006A26AF).
 pub(crate) fn class_set_location(game: &mut Game<'_>, object: u32, area: u32, position: Vec3, mode: i32) {
-    let Some((kind, current)) = game.world.get(object).map(|o| (o.kind, o.area)) else {
+    let Some((kind, current)) = game
+        .world
+        .get(object)
+        .zip(game.world.place(object))
+        .map(|(o, place)| (o.kind, place.area))
+    else {
         return;
     };
     let to_area = game.world.get(area).is_some_and(|a| a.kind == ObjectType::Area);
@@ -213,7 +218,7 @@ pub(crate) fn class_set_location(game: &mut Game<'_>, object: u32, area: u32, po
             delivery::through_functions(game, |f| {
                 placement::set_position(f.game.world, f.game.tables(), object, position, true)
             });
-        } else if let Some(o) = game.world.get_mut(object) {
+        } else if let Some(o) = game.world.place_mut(object) {
             o.position = position;
         }
         // Then for an object taken out its area and `CCArea::AddObject` (0x0068BF90, CALL at 0x00697001; its flag
@@ -239,7 +244,7 @@ pub(crate) fn class_set_location(game: &mut Game<'_>, object: u32, area: u32, po
         // `CCArea::AddObjectToTeam` (CALL at 0x0069703B), whether or not the object was taken out.
         game.world.add_to_team(object);
         // UpdateAILevel (slot 0x154, 0x00697042).
-        game.world.place(object);
+        game.world.after_set_location(object);
         // The object's effects applied again with the events off, the holder's slot 0x14 with 0 (`ApplyAllEffects`;
         // CALL EAX at 0x00697057), whenever the area is given, taken out or not.
         suspend::apply_all_effects(game, object, Notify::Quiet);
@@ -274,7 +279,7 @@ fn creature_set_location_tail(game: &mut Game<'_>, object: u32, area: u32, posit
     let has_appearance = game.world.get(object).is_some_and(|o| o.appearance != 0);
     if game.world.area(object).is_some() && has_appearance {
         let loading = game.world.game_mode_controller.mode() == crate::gui::GameMode::Loading;
-        let at = game.world.get(object).map_or(position, |o| o.position);
+        let at = game.world.place(object).map_or(position, |o| o.position);
         let built = if loading {
             at
         } else {
@@ -293,10 +298,10 @@ fn creature_set_location_tail(game: &mut Game<'_>, object: u32, area: u32, posit
             built
         };
         if landed != at {
-            if let Some(o) = game.world.get_mut(object) {
+            if let Some(o) = game.world.place_mut(object) {
                 o.position = landed;
             }
-            game.world.place(object); // kept for the host to move what shows it
+            game.world.after_set_location(object); // kept for the host to move what shows it
             aoe::position_set(game.world, object, at);
         }
         aoe::move_linked_objects(game.world, object);
@@ -314,7 +319,7 @@ fn creature_set_location_tail(game: &mut Game<'_>, object: u32, area: u32, posit
         game.world.add_pooled_object(area, object);
     }
     // Its map icon is drawn at its place from now (+0x120 copied to +0xD10, 0x006B6E43).
-    if let Some(at) = game.world.get(object).map(|o| (o.position.x, o.position.y)) {
+    if let Some(at) = game.world.place(object).map(|o| (o.position.x, o.position.y)) {
         game.world.map_icons.insert(object, Some(at));
     }
 }

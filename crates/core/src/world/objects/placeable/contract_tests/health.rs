@@ -93,7 +93,7 @@ fn an_empty_placeable_set_dead_is_not_interactive() {
     }
     // The script command does the same.
     let (mut w, empty) = alive();
-    let area = seen(&w, empty).area;
+    let area = w.place(empty).unwrap().area;
     let full = made_in(&mut w, area);
     held_item(&mut w, full, 1);
     call_with(

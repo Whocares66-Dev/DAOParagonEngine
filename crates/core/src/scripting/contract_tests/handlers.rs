@@ -22,15 +22,15 @@ fn an_engine_event_24_places_the_named_creature() {
     let mover = object_in(&mut w, elsewhere, ObjectType::Creature, "m", "rec");
     // Restored from the save with its first entry made, so the move to another area queues no SPAWN (0x006B6C0D).
     w.mark_spawned(mover);
-    w.get_mut(mover).unwrap().set_facing(90.0);
+    w.place_mut(mover).unwrap().set_facing(90.0);
     let mut book = reporters(&["rec"]);
     let now = w.world_ms();
     w.restore_location_event(receiver, location_event(now + 1000, Vec3::new(1.0, 2.0, 3.0), mover));
     assert!(drain(&mut w, &mut book).ran.is_empty());
-    assert_eq!(w.get(mover).unwrap().area, elsewhere, "not due yet");
+    assert_eq!(w.place(mover).unwrap().area, elsewhere, "not due yet");
     later(&mut w, 1000);
     assert!(drain(&mut w, &mut book).ran.is_empty(), "no script runs");
-    let m = w.get(mover).unwrap();
+    let m = w.place(mover).unwrap();
     assert_eq!((m.area, m.position), (a, Vec3::new(1.0, 2.0, 3.0)));
     assert!((m.facing() - 90.0).abs() < 1e-3, "the facing kept");
     // A mover that is not a creature, or a receiver that is not one, places nothing.
@@ -39,8 +39,8 @@ fn an_engine_event_24_places_the_named_creature() {
     w.restore_location_event(receiver, location_event(now, Vec3::new(5.0, 5.0, 5.0), placeable));
     w.restore_location_event(placeable, location_event(now, Vec3::new(5.0, 5.0, 5.0), mover));
     assert!(drain(&mut w, &mut book).ran.is_empty());
-    assert_eq!(w.get(placeable).unwrap().area, elsewhere);
-    assert_eq!(w.get(mover).unwrap().position, Vec3::new(1.0, 2.0, 3.0));
+    assert_eq!(w.place(placeable).unwrap().area, elsewhere);
+    assert_eq!(w.place(mover).unwrap().position, Vec3::new(1.0, 2.0, 3.0));
     assert!(queued(&w).is_empty(), "every one spent");
 }
 
@@ -53,11 +53,11 @@ fn an_engine_event_24_to_a_receiver_in_no_area_places_nothing() {
     let receiver = object_in(&mut w, a, ObjectType::Creature, "r", "rec");
     let mover = object_in(&mut w, a, ObjectType::Creature, "m", "");
     w.put_in_area(receiver, OBJECT_INVALID);
-    let before = w.get(mover).unwrap().position;
+    let before = w.place(mover).unwrap().position;
     let now = w.world_ms();
     w.restore_location_event(receiver, location_event(now, Vec3::new(7.0, 8.0, 9.0), mover));
     assert!(drain(&mut w, &mut reporters(&["rec"])).ran.is_empty(), "no script runs");
-    let m = w.get(mover).unwrap();
+    let m = w.place(mover).unwrap();
     assert_eq!((m.area, m.position), (a, before));
     assert!(queued(&w).is_empty(), "the event is spent");
 }
@@ -124,7 +124,7 @@ fn a_saves_plain_event_changes_its_object_as_its_owner_does() {
             }
         };
         let mut book = reporters(&["rec"]);
-        let before = w.get(o).map(|x| (x.area, x.position));
+        let before = w.place(o).map(|x| (x.area, x.position));
         let now = w.world_ms();
         assert!(w.restore_plain_event(kind, o, o, now + 1000), "{case}");
         if matches!(then, Then::Stack(..)) {
@@ -134,7 +134,7 @@ fn a_saves_plain_event_changes_its_object_as_its_owner_does() {
         later(&mut w, 1000);
         assert!(drain(&mut w, &mut book).ran.is_empty(), "{case}: no script runs");
         match then {
-            Then::Kept => assert_eq!(w.get(o).map(|x| (x.area, x.position)), before, "{case}"),
+            Then::Kept => assert_eq!(w.place(o).map(|x| (x.area, x.position)), before, "{case}"),
             Then::Destroyed => assert!(w.get(o).is_none(), "{case}"),
             Then::Stack(first, second) => {
                 assert_eq!(

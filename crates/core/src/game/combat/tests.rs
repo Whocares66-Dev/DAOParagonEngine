@@ -269,7 +269,7 @@ fn is_moving_reads_the_movers_state_not_the_command() {
 fn is_moving_answers_0_for_anything_not_a_creature() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     w.moving.insert(p);
     assert_eq!(call(&mut w, c, IS_MOVING, &[O(p)]), [I(0)], "a placeable");
@@ -311,7 +311,7 @@ fn is_moving_pops_one_object_and_pushes_one_int() {
 fn get_creature_property_type_answers_the_stores_class() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     let kind = |w: &mut World, o, property| call_abi(w, GET_CREATURE_PROPERTY_TYPE, &[O(o), I(property)]);
     assert_eq!(kind(&mut w, c, 1), [I(1)]);
@@ -371,7 +371,7 @@ fn getcreaturegorelevel_0x0065d5d0_fails_without_an_object() {
 fn getcreaturegorelevel_0x0065d5d0_answers_0_for_anything_but_a_creature() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     w.get_mut(p).unwrap().gore = 0.5;
     assert!(w.interface.show_gore);
@@ -385,7 +385,7 @@ fn getcreaturegorelevel_0x0065d5d0_answers_0_for_anything_but_a_creature() {
 fn getcreaturegorelevel_0x0065d5d0_answers_each_creatures_own_gore() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let d = w.add(ObjectType::Creature, "d", "d", area, Vec3::ZERO);
     call(&mut w, c, SET_CREATURE_GORE_LEVEL, &[O(c), F(0.25)]);
     call(&mut w, c, SET_CREATURE_GORE_LEVEL, &[O(d), F(0.75)]);
@@ -401,7 +401,7 @@ fn appearance_gender_race_gore_and_death_effect() {
     assert!(call(&mut w, c, PLAY_ADDITIVE_ANIMATION, &[O(c), I(103), I(0)]).is_empty());
     assert_eq!(w.additive_animations, [(c, 103, false)]);
     w.additive_animations.clear();
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     let wp = w.add(ObjectType::Waypoint, "w", "w", area, Vec3::ZERO);
     // SetAppearanceType: -1 or a row above 0, its low 16 bits.
@@ -551,7 +551,7 @@ fn health_and_mana() {
 fn health_of_placeables_waypoints_and_the_rest() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     let wp = w.add(ObjectType::Waypoint, "w", "w", area, Vec3::ZERO);
     let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
@@ -586,7 +586,7 @@ fn health_of_placeables_waypoints_and_the_rest() {
 fn set_max_health_0x0065a330_takes_its_two_arguments_and_pushes_nothing() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
     for o in [c, p, item, OBJECT_INVALID] {
@@ -600,7 +600,7 @@ fn set_max_health_0x0065a330_takes_its_two_arguments_and_pushes_nothing() {
 fn set_max_health_0x0065a330_passes_the_low_sixteen_bits_sign_extended() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     for (given, kept) in [
         (65536 + 20, 20),
@@ -795,7 +795,7 @@ fn set_health_0x006ab5b0_raises_no_health_change_so_zero_is_no_death() {
 fn set_max_health_0x0065a330_stores_a_placeables_maximum_and_leaves_its_health() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     if let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
         h.durability.health = 40;
@@ -818,7 +818,7 @@ fn set_max_health_0x0065a330_stores_a_placeables_maximum_and_leaves_its_health()
 fn set_max_health_0x0065a330_does_nothing_to_an_object_that_is_no_creature_or_placeable() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     for (kind, health) in [
         (ObjectType::Item, -1),
         (ObjectType::Trigger, -1),
@@ -846,7 +846,7 @@ fn set_max_health_0x0065a330_does_nothing_to_an_object_that_is_no_creature_or_pl
 fn set_max_health_0x0065a330_of_no_object_writes_nothing() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     call(
         &mut w,
@@ -869,7 +869,7 @@ fn set_max_health_0x0065a330_of_no_object_writes_nothing() {
 fn is_dead_and_get_health_agree() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     let wp = w.add(ObjectType::Waypoint, "w", "w", area, Vec3::ZERO);
     let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
@@ -944,7 +944,7 @@ fn get_health_of_a_creature_is_its_current_truncated() {
 fn get_health_of_other_kinds_is_their_slot() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     let wp = w.add(ObjectType::Waypoint, "w", "w", area, Vec3::ZERO);
     let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
@@ -1026,7 +1026,7 @@ fn is_dead_0x0065a3a0_of_a_creature_with_no_health_set_is_false() {
 fn is_dead_0x0065a3a0_of_a_placeable_is_its_health_at_or_below_0() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     assert_eq!(call(&mut w, c, IS_DEAD, &[O(p)]), [I(1)]);
     if let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
@@ -1044,7 +1044,7 @@ fn is_dead_0x0065a3a0_of_a_placeable_is_its_health_at_or_below_0() {
 fn is_dead_0x0065a3a0_of_a_waypoint_is_false() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let wp = w.add(ObjectType::Waypoint, "w", "w", area, Vec3::ZERO);
     assert_eq!(call(&mut w, c, IS_DEAD, &[O(wp)]), [I(0)]);
 }
@@ -1054,7 +1054,7 @@ fn is_dead_0x0065a3a0_of_a_waypoint_is_false() {
 fn is_dead_0x0065a3a0_of_an_item_or_trigger_is_true() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
     let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
     assert_eq!(call(&mut w, c, IS_DEAD, &[O(item)]), [I(1)]);
@@ -1155,7 +1155,7 @@ fn get_creature_mana_or_stamina_0x0066cc30_is_one_property_whatever_the_class() 
 fn get_creature_mana_or_stamina_0x0066cc30_answers_minus_1_for_anything_not_a_creature() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     for o in [p, OBJECT_INVALID] {
         assert_eq!(call(&mut w, c, GET_CREATURE_MANA, &[O(o)]), [I(-1)]);
@@ -1223,7 +1223,7 @@ fn stamina_cleared_and_dead() {
 fn perceiving_hostiles_alone_and_as_a_party() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let hero = w.hero();
     w.put_in_area(hero, area);
     let foe = w.add(ObjectType::Creature, "foe", "foe", area, Vec3::new(5.0, 0.0, 0.0));
@@ -1245,7 +1245,7 @@ fn perceiving_hostiles_alone_and_as_a_party() {
 
 /// A creature of `group` in `c`'s area, for the party's perception tests.
 fn of_group(w: &mut World, c: u32, group: i32, at: f32) -> u32 {
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let o = w.add(ObjectType::Creature, "g", "g", area, Vec3::new(at, 0.0, 0.0));
     w.get_mut(o).unwrap().allegiance.group = group;
     o
@@ -1336,7 +1336,7 @@ fn a_hostile_near_but_unperceived_does_not_hold_the_party() {
 fn perception_and_appearance() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let near = w.add(ObjectType::Creature, "n", "n", area, Vec3::new(10.0, 0.0, 0.0));
     let far = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(100.0, 0.0, 0.0));
     w.get_mut(near).unwrap().allegiance.group = 1;
@@ -1380,7 +1380,7 @@ fn print_integer_is_not_a_state() {
 }
 
 pub(crate) fn item(world: &mut World, holder: u32, droppable: bool) -> u32 {
-    let area = world.get(holder).unwrap().area;
+    let area = world.place(holder).unwrap().area;
     let id = world.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
     world.get_mut(id).unwrap().item = Some(crate::game::items::ItemData {
         base_item: 1,
@@ -1419,7 +1419,7 @@ pub(crate) fn item(world: &mut World, holder: u32, droppable: bool) -> u32 {
 fn body_bag_spawned_for_the_dead_with_loot() {
     let mut w = World::default();
     let c = creature(&mut w);
-    w.get_mut(c).unwrap().position = Vec3::new(3.0, 4.0, 5.0);
+    w.place_mut(c).unwrap().position = Vec3::new(3.0, 4.0, 5.0);
     // Alive, or dead with nothing to loot: no bag (unless forced).
     call(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
     w.set_dead_for_test(c, true);
@@ -1434,8 +1434,9 @@ fn body_bag_spawned_for_the_dead_with_loot() {
         panic!()
     };
     let b = w.get(bag).unwrap();
+    let b_place = w.place(bag).unwrap();
     assert_eq!(
-        (b.kind, b.resref.as_str(), b.position),
+        (b.kind, b.resref.as_str(), b_place.position),
         (ObjectType::Placeable, BODY_BAG, Vec3::new(3.0, 4.0, 5.0))
     );
     assert!(b.inventory.is_empty());
@@ -1493,7 +1494,7 @@ fn get_creature_body_bag_0x0065f3d0_answers_none_for_an_object_not_a_creature() 
     let c = creature(&mut w);
     let bag = spawn(&mut w, c, 1).unwrap();
     assert_eq!(call(&mut w, c, GET_CREATURE_BODY_BAG, &[O(bag)]), [O(OBJECT_INVALID)]);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     assert_eq!(call(&mut w, c, GET_CREATURE_BODY_BAG, &[O(p)]), [O(OBJECT_INVALID)]);
 }
@@ -1658,7 +1659,7 @@ fn spawn_body_bag_0x0065e3a0_takes_any_nonzero_bforce_as_forced() {
 fn spawn_body_bag_0x0065e3a0_ignores_an_object_not_a_creature() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     let before = w.get(p).unwrap().records();
     assert!(call(&mut w, c, SPAWN_BODY_BAG, &[O(p), I(1)]).is_empty());
@@ -1692,16 +1693,23 @@ fn a_dead_creature_with_loot_gets_a_new_bag_linked_both_ways() {
     let mut w = World::default();
     let c = creature(&mut w);
     item(&mut w, c, true);
-    let o = w.get_mut(c).unwrap();
+    let o = w.place_mut(c).unwrap();
     o.position = Vec3::new(1.0, 2.0, 3.0);
     o.orientation = Vec3::new(0.0, 2.0, 0.0);
-    o.name.text = Some("Genlock".into());
+    w.get_mut(c).unwrap().name.text = Some("Genlock".into());
     w.set_dead_for_test(c, true);
     let bag = spawn(&mut w, c, 0).unwrap();
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let b = w.get(bag).unwrap();
+    let b_place = w.place(bag).unwrap();
     assert_eq!(
-        (b.kind, b.resref.as_str(), b.area, b.position, b.orientation),
+        (
+            b.kind,
+            b.resref.as_str(),
+            b_place.area,
+            b_place.position,
+            b_place.orientation
+        ),
         (
             ObjectType::Placeable,
             BODY_BAG,
@@ -1734,15 +1742,16 @@ fn a_recorded_bag_is_used_again_and_moved_to_the_creature() {
     let bag = spawn(&mut w, c, 0).unwrap();
     // No loot left: the recorded bag still passes the test (0x006A9255).
     w.get_mut(i).unwrap().item.as_mut().unwrap().droppable = false;
-    let o = w.get_mut(c).unwrap();
+    let o = w.place_mut(c).unwrap();
     o.position = Vec3::new(7.0, 8.0, 9.0);
     o.orientation = Vec3::new(1.0, 0.0, 0.0);
     w.get_mut(bag).unwrap().interaction.interactive = false;
     assert_eq!(spawn(&mut w, c, 0), Some(bag));
     assert_eq!(bags(&w), 1);
     let b = w.get(bag).unwrap();
+    let b_place = w.place(bag).unwrap();
     assert_eq!(
-        (b.position, b.orientation),
+        (b_place.position, b_place.orientation),
         (Vec3::new(7.0, 8.0, 9.0), Vec3::new(1.0, 0.0, 0.0))
     );
     assert!(b.interaction.interactive);
@@ -1800,7 +1809,8 @@ fn a_reused_bag_keeps_its_area_and_activity() {
     w.get_mut(bag).unwrap().active = false;
     assert_eq!(spawn(&mut w, c, 0), Some(bag));
     let b = w.get(bag).unwrap();
-    assert_eq!((b.area, b.active), (elsewhere, false));
+    let b_place = w.place(bag).unwrap();
+    assert_eq!((b_place.area, b.active), (elsewhere, false));
 }
 
 /// `CCItem::IsDroppableByte` (0x006A4440) answers the item's byte +0x4B0: a creature with no money whose one item has it
@@ -1951,14 +1961,14 @@ fn set_orientation_0x00694ce0_the_body_bag_takes_the_creatures_vector_whole() {
     let mut w = World::default();
     let c = creature(&mut w);
     let facing = Vec3::new(0.0, 1.6, 1.2);
-    w.get_mut(c).unwrap().orientation = facing;
+    w.place_mut(c).unwrap().orientation = facing;
     item(&mut w, c, true);
     w.set_dead_for_test(c, true);
     call(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
     let [O(bag)] = call(&mut w, c, GET_CREATURE_BODY_BAG, &[O(c)])[..] else {
         panic!()
     };
-    assert_eq!(w.get(bag).unwrap().orientation, facing);
+    assert_eq!(w.place(bag).unwrap().orientation, facing);
 }
 
 /// GetWeaponStrengthModifier's case (0x2BD) in `ScriptCommand::GetWeaponCombatStat` (0x0066A3B0) gates its call to
@@ -1991,7 +2001,7 @@ fn a_creature_holding_weapons_gets_the_default_strength_modifier_for_either_hand
 fn get_weapon_combat_stat_attack_rating_of_no_creature_is_the_default() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     let i = item(&mut w, c, false);
     for o in [p, i, OBJECT_INVALID] {
@@ -2026,7 +2036,7 @@ fn get_weapon_combat_stat_attack_rating_of_a_creature_with_empty_hands_is_0() {
 fn get_weapon_combat_stat_base_damage_is_an_int_minus_1_for_no_creature() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     for o in [p, OBJECT_INVALID] {
         assert_eq!(
@@ -2060,7 +2070,7 @@ fn get_weapon_combat_stat_base_damage_of_a_creature_with_empty_hands_is_0() {
 fn get_weapon_combat_stat_deprecated_strength_modifier_is_0_for_a_creature_else_minus_1() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     assert_eq!(
         call(&mut w, c, DEPRECATED_GET_CREATURE_STRENGTH_MODIFIER, &[O(c)]),
@@ -2081,7 +2091,7 @@ fn get_weapon_combat_stat_deprecated_strength_modifier_is_0_for_a_creature_else_
 fn get_weapon_combat_stat_strength_modifier_of_no_creature_is_the_default_too() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     for o in [c, p, OBJECT_INVALID] {
         assert_eq!(
@@ -2100,7 +2110,7 @@ fn get_weapon_combat_stat_strength_modifier_of_no_creature_is_the_default_too() 
 fn get_weapon_combat_stat_armour_penetration_needs_a_creature_attacker_and_target() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let d = w.add(ObjectType::Creature, "d", "d", area, Vec3::ZERO);
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     for (attacker, target) in [(c, p), (p, c), (c, OBJECT_INVALID), (OBJECT_INVALID, c), (p, p)] {
@@ -2456,7 +2466,7 @@ fn is_creature_hostile_needs_two_creatures() {
     let a = creature_in_group(&mut w, 0);
     let b = creature_in_group(&mut w, 1);
     assert!(crate::game::combat::hostile_to(&w, a, b));
-    let area = w.get(a).unwrap().area;
+    let area = w.place(a).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     w.get_mut(p).unwrap().allegiance.group = 1;
     assert!(!crate::game::combat::hostile_to(&w, a, p));
@@ -2786,7 +2796,7 @@ fn set_creature_mana_or_stamina_0x0066cd00_is_one_property_for_both_commands() {
 #[test]
 fn set_creature_mana_or_stamina_0x0066cd00_leaves_anything_not_a_creature() {
     let (mut w, c) = mana_world(true);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     w.get_mut(p).unwrap().properties.store(MANA_STAMINA, BASE, 30.0);
     w.get_mut(p).unwrap().properties.store(MANA_STAMINA, CURRENT, 20.0);
@@ -2852,7 +2862,7 @@ fn get_creature_max_mana_or_stamina_0x0066cdc0_is_one_property_whatever_the_clas
 #[test]
 fn get_creature_max_mana_or_stamina_0x0066cdc0_answers_minus_1_for_anything_not_a_creature() {
     let (mut w, c) = mana_world(true);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     w.get_mut(p).unwrap().properties.store(MANA_STAMINA, BASE, 30.0);
     for o in [p, OBJECT_INVALID] {
@@ -2950,7 +2960,7 @@ fn get_creature_attribute_0x0066d0a0_answers_minus_1_for_a_type_outside_1_to_4()
 #[test]
 fn get_creature_attribute_0x0066d0a0_answers_minus_1_for_anything_not_a_creature() {
     let (mut w, c) = mana_world(true);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
     w.get_mut(p).unwrap().properties.store(MANA_STAMINA, BASE, 30.0);
@@ -3072,7 +3082,7 @@ fn set_creature_max_mana_or_stamina_0x0066ce90_raises_no_mana_stam_depleted() {
 #[test]
 fn set_creature_max_mana_or_stamina_0x0066ce90_leaves_anything_not_a_creature() {
     let (mut w, c) = mana_world(true);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
     w.get_mut(p).unwrap().properties.store(MANA_STAMINA, BASE, 30.0);
@@ -3127,7 +3137,7 @@ fn death_effects(w: &World, o: u32) -> usize {
 fn notify_property_changed_0x00719a00_of_a_non_creature_notifies_nothing() {
     use crate::world::properties::{BASE, CURRENT};
     let (mut w, c) = mana_world(true);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     let props = &mut w.get_mut(p).unwrap().properties;
     props.store(MANA_STAMINA, BASE, 30.0);
@@ -3508,7 +3518,7 @@ fn add_modifier_0x0071b2d0_of_another_property_does_not_notify_health() {
 fn add_modifier_0x0071b2d0_of_a_non_creature_notifies_nothing() {
     use crate::world::properties::{BASE, CURRENT};
     let (mut w, c) = set_modifier_world();
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     let props = &mut w.get_mut(p).unwrap().properties;
     props.store(HEALTH, BASE, 50.0);
@@ -3742,7 +3752,7 @@ fn update_creature_property_0x006699c0_notifies_with_the_flag_so_a_health_at_0_d
 fn update_creature_property_0x006699c0_leaves_anything_not_a_creature_alone() {
     use crate::world::properties::{BASE, CURRENT, MODIFIER};
     let (mut w, c) = set_modifier_world();
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     let props = &mut w.get_mut(p).unwrap().properties;
     props.store(HEALTH, BASE, 50.0);
@@ -3856,7 +3866,7 @@ fn set_current_health_0x006a7dd0_without_stats_does_nothing() {
 /// enable its hook queued is dropped here: the world starts with no look-at switch and no death notice.
 fn health_handler_world() -> (World, u32) {
     let (mut w, c) = set_modifier_world();
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let seen = w.add(ObjectType::Creature, "s", "s", area, Vec3::ZERO);
     crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
         .perception
@@ -3989,7 +3999,7 @@ fn on_health_changed_0x006bc4b0_clears_the_perception_list_at_a_death() {
 
 /// A party member in the active party with Survival rank 3 and health 50, in `c`'s area; the tracking worked out with it.
 fn tracking_member(w: &mut World, c: u32) -> u32 {
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let m = w.add(ObjectType::Creature, "m", "m", area, Vec3::ZERO);
     crate::game::party::membership::set_follower_state(w, m, crate::game::party::membership::ACTIVE);
     let o = w.get_mut(m).unwrap();
@@ -4114,7 +4124,7 @@ fn on_health_changed_0x006bc4b0_puts_a_revived_creature_back_in_its_regions() {
     use crate::game::combat::aoe::{ENTER, refresh_trigger_membership};
     use crate::math::Vec2;
     let (mut w, c) = health_handler_world();
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
     w.get_mut(trigger).unwrap().script = "plate".into();
     w.triggers = vec![(
@@ -4566,7 +4576,7 @@ fn switch_weapon_set_0x0065ccc0_a_set_out_of_range_changes_nothing() {
 #[test]
 fn switch_weapon_set_0x0065ccc0_skips_an_object_not_a_creature() {
     let (mut w, c, first, _) = two_sets();
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::X);
     for set in [1, -1] {
         call_with_sword_slots(&mut w, c, SWITCH_WEAPON_SET, &[O(p), I(set)]);
@@ -4580,7 +4590,7 @@ fn switch_weapon_set_0x0065ccc0_skips_an_object_not_a_creature() {
 #[test]
 fn switch_weapon_set_0x0065ccc0_pushes_nothing() {
     let (mut w, c, ..) = two_sets();
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::X);
     for (o, set) in [(c, 1), (c, 5), (p, 0), (OBJECT_INVALID, 0)] {
         assert!(
@@ -4678,7 +4688,7 @@ fn set_appearance_type_0x00674c80_ignores_a_row_of_zero_or_below_but_minus_one()
 fn set_appearance_type_0x00674c80_skips_an_object_not_a_creature() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     w.get_mut(p).unwrap().appearance = 3;
     assert!(set_appearance_type(&mut w, p, 5, 1).is_empty());
@@ -4839,7 +4849,7 @@ fn perceived_list(w: &mut World, caller: u32, o: u32, filter: i32) -> Vec<Value>
 fn get_perceived_creature_list_0x00670d40_pops_object_then_filter_and_pushes_one_array() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let seen = w.add(ObjectType::Creature, "s", "s", area, Vec3::new(2.0, 0.0, 0.0));
     crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
         .perception
@@ -4871,7 +4881,7 @@ fn get_perceived_creature_list_0x00670d40_pops_object_then_filter_and_pushes_one
 fn get_perceived_creature_list_0x00670d40_is_empty_for_anything_not_a_creature() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     assert_eq!(perceived_list(&mut w, c, p, 0), []);
     assert_eq!(perceived_list(&mut w, c, OBJECT_INVALID, 0), []);
@@ -4884,7 +4894,7 @@ fn get_perceived_creature_list_0x00670d40_is_empty_for_anything_not_a_creature()
 fn get_perceived_creature_list_0x00670d40_filter_0_answers_the_whole_set_ascending() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let a = w.add(ObjectType::Creature, "a", "a", area, Vec3::new(2.0, 0.0, 0.0));
     let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::new(3.0, 0.0, 0.0));
     let d = w.add(ObjectType::Creature, "d", "d", area, Vec3::new(4.0, 0.0, 0.0));
@@ -4903,7 +4913,7 @@ fn get_perceived_creature_list_0x00670d40_filter_0_answers_the_whole_set_ascendi
 fn get_perceived_creature_list_0x00670d40_filter_1_answers_the_hostile_of_the_creature() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let friend = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(2.0, 0.0, 0.0));
     w.get_mut(friend).unwrap().allegiance.group = 0;
     let foe1 = w.add(ObjectType::Creature, "x", "x", area, Vec3::new(3.0, 0.0, 0.0));
@@ -4928,7 +4938,7 @@ fn get_perceived_creature_list_0x00670d40_filter_1_answers_the_hostile_of_the_cr
 fn get_perceived_creature_list_0x00670d40_other_filters_answer_an_empty_array() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let foe = w.add(ObjectType::Creature, "x", "x", area, Vec3::new(3.0, 0.0, 0.0));
     w.get_mut(foe).unwrap().allegiance.group = 1;
     crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
@@ -4945,7 +4955,7 @@ fn get_perceived_creature_list_0x00670d40_other_filters_answer_an_empty_array() 
 fn get_perceived_creature_list_0x00670d40_answers_an_id_the_world_no_longer_has() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let seen = w.add(ObjectType::Creature, "s", "s", area, Vec3::new(2.0, 0.0, 0.0));
     let gone = 0x7777;
     assert!(w.get(gone).is_none() && seen < gone, "fixture");
@@ -4961,7 +4971,7 @@ fn get_perceived_creature_list_0x00670d40_answers_an_id_the_world_no_longer_has(
 fn get_perceived_creature_list_0x006b3330_an_empty_set_answers_an_empty_array() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let foe = w.add(ObjectType::Creature, "x", "x", area, Vec3::new(3.0, 0.0, 0.0));
     w.get_mut(foe).unwrap().allegiance.group = 1;
     assert!(
@@ -4977,7 +4987,7 @@ fn get_perceived_creature_list_0x006b3330_an_empty_set_answers_an_empty_array() 
 
 /// A body bag in the creature's area, flagged as one (+0x600) and linked to it (+0x664), as `ForScript_SpawnBodyBag` leaves it.
 fn add_body_bag_of(w: &mut World, c: u32) -> u32 {
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
     if let Some(h) = w.get_mut(bag).unwrap().placeable.as_mut() {
         h.container.lootable_object = Some(c);

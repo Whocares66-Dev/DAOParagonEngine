@@ -8,6 +8,7 @@ use daolib_sys::save::{
 };
 use paragon_core::world::World;
 use paragon_core::world::state::object::Object;
+use paragon_core::world::state::object::place::Place;
 use paragon_core::world::state::script_variables::Locals;
 
 /// Each live creature's looping animation as a save writes it (SavegameObjectLoopingAnimation, `CCObject::SaveToStruct`
@@ -205,6 +206,7 @@ pub(crate) fn quickslots_of(world: &World, id: u32) -> Vec<Quickslot> {
 
 pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) -> Option<SavedCreature> {
     let o = world.get(id)?;
+    let place = world.place(id)?;
     // `CCCreature::SaveToStruct` (0x006B2470): a creature's record alone.
     let c = o.creature_data()?;
     let set = c.gear.active_weapon_set;
@@ -240,8 +242,8 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         id,
         template: c.pool.as_ref().map_or_else(|| o.resref.clone(), |p| p.name.clone()),
         tag: o.tag.clone(),
-        position: o.position.to_array(),
-        orientation: o.saved_rotation().to_array(),
+        position: place.position.to_array(),
+        orientation: place.saved_rotation(o).to_array(),
         active: o.active,
         follower_state: paragon_core::game::party::membership::follower_state(world, id),
         event_script: o.script.clone(),
@@ -347,7 +349,7 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
     })
 }
 
-pub(super) fn placeable_of(world: &World, id: u32, o: &Object, live: Live<'_>) -> SavedPlaceable {
+pub(super) fn placeable_of(world: &World, id: u32, o: &Object, place: &Place, live: Live<'_>) -> SavedPlaceable {
     // The model of the JSON writer and of DAOLib's typed writer, from the placeable's records (the constructor's where none
     // is held): a `.das`'s struct is then written over by the placeable's class (paragon-data's `write_placeables`).
     let h = o.placeable.clone().unwrap_or_default();
@@ -357,8 +359,8 @@ pub(super) fn placeable_of(world: &World, id: u32, o: &Object, live: Live<'_>) -
         id,
         template: o.resref.clone(),
         tag: o.tag.clone(),
-        position: o.position.to_array(),
-        orientation: o.saved_rotation().to_array(),
+        position: place.position.to_array(),
+        orientation: place.saved_rotation(o).to_array(),
         state: paragon_core::world::objects::placeable::state_of(o),
         useable: paragon_core::world::interact::interactive(o),
         active: o.active,
@@ -393,7 +395,7 @@ pub(super) fn placeable_of(world: &World, id: u32, o: &Object, live: Live<'_>) -
             .and_then(|a| u16::try_from(a).ok()),
         // The object's +0x3CC, written wherever the struct has the field (`HasField` tested at 0x0074D7B3, SetFloat 0x3F86 at
         // 0x0074D7C3).
-        interaction_radius: Some(o.interaction_radius),
+        interaction_radius: Some(place.interaction_radius),
         effects: world.effects(id).map(effects_of).unwrap_or_default(),
         vars: script_variable_table_write_to_save(&o.locals), // CALL 0x006980E8
         commands,
@@ -407,7 +409,7 @@ pub(super) fn placeable_of(world: &World, id: u32, o: &Object, live: Live<'_>) -
 /// markdown (16150, +0x464), markup (16151, +0x454), gold (16152, +0x474) and most it pays (16153, +0x478), its buy lists in
 /// their order (16154 +0x480, 16155 +0x490), and its stock with the repository's MaxItems (16156). Its variables are not
 /// saved (the struct has none), nor its items' trade state (item +0x5C0).
-pub(super) fn store_of(world: &World, id: u32, o: &Object) -> SavedStore {
+pub(super) fn store_of(world: &World, id: u32, o: &Object, place: &Place) -> SavedStore {
     let d = o
         .store
         .as_ref()
@@ -418,7 +420,7 @@ pub(super) fn store_of(world: &World, id: u32, o: &Object) -> SavedStore {
         id,
         template: o.resref.clone(),
         tag: o.tag.clone(),
-        position: o.position.to_array(),
+        position: place.position.to_array(),
         event_script: o.script.clone(),
         markup: d.markup,
         markdown: d.markdown,
@@ -994,7 +996,13 @@ mod tests {
 
         let creature = creature_of(&world, corpse, false, &|_, _| None).unwrap();
         assert_eq!((creature.body_bag_id, creature.time_since_death), (Some(bag), 45_000));
-        let placeable = placeable_of(&world, bag, world.get(bag).unwrap(), &|_, _| None);
+        let placeable = placeable_of(
+            &world,
+            bag,
+            world.get(bag).unwrap(),
+            world.place(bag).unwrap(),
+            &|_, _| None,
+        );
         assert!(placeable.body_bag);
         assert_eq!(placeable.lootable_object, Some(corpse));
 
@@ -1071,7 +1079,13 @@ mod tests {
         if let Some(h) = world.get_mut(bag).unwrap().placeable.as_mut() {
             h.container.body_bag_appearance = KEPT;
         }
-        let placeable = placeable_of(&world, bag, world.get(bag).unwrap(), &|_, _| None);
+        let placeable = placeable_of(
+            &world,
+            bag,
+            world.get(bag).unwrap(),
+            world.place(bag).unwrap(),
+            &|_, _| None,
+        );
         assert_eq!(placeable.lootable_appearance, Some(3));
 
         let mut fresh = World::default();
@@ -1211,7 +1225,7 @@ mod tests {
         let mut id = 0;
         let saved = written(|w, c| {
             id = c;
-            w.get_mut(c).unwrap().position = paragon_core::math::Vec3::new(1.0, 2.0, 3.0);
+            w.place_mut(c).unwrap().position = paragon_core::math::Vec3::new(1.0, 2.0, 3.0);
         });
         assert_eq!(
             (saved.id, saved.tag.as_str(), saved.position),
@@ -1395,7 +1409,13 @@ mod tests {
             area,
             paragon_core::math::Vec3::ZERO,
         );
-        let saved = placeable_of(&world, chest, world.get(chest).unwrap(), &|_, _| None);
+        let saved = placeable_of(
+            &world,
+            chest,
+            world.get(chest).unwrap(),
+            world.place(chest).unwrap(),
+            &|_, _| None,
+        );
         assert_eq!((saved.detect_check, saved.disarm_check), (Some(0), Some(0)));
     }
 
@@ -1417,7 +1437,16 @@ mod tests {
             area,
             paragon_core::math::Vec3::ZERO,
         );
-        assert!(!placeable_of(&world, chest, world.get(chest).unwrap(), &|_, _| None).trap_detected);
+        assert!(
+            !placeable_of(
+                &world,
+                chest,
+                world.get(chest).unwrap(),
+                world.place(chest).unwrap(),
+                &|_, _| None
+            )
+            .trap_detected
+        );
         world
             .get_mut(chest)
             .unwrap()
@@ -1425,7 +1454,13 @@ mod tests {
             .as_mut()
             .unwrap()
             .load_trap_detected(1);
-        let placeable = placeable_of(&world, chest, world.get(chest).unwrap(), &|_, _| None);
+        let placeable = placeable_of(
+            &world,
+            chest,
+            world.get(chest).unwrap(),
+            world.place(chest).unwrap(),
+            &|_, _| None,
+        );
         assert!(placeable.trap_detected);
 
         let mut fresh = World::default();
@@ -1483,7 +1518,13 @@ mod tests {
         if let Some(h) = chest_o.placeable.as_mut() {
             h.durability.health = 10;
         }
-        let placeable = placeable_of(&world, chest, world.get(chest).unwrap(), &|_, _| None);
+        let placeable = placeable_of(
+            &world,
+            chest,
+            world.get(chest).unwrap(),
+            world.place(chest).unwrap(),
+            &|_, _| None,
+        );
 
         let mut fresh = World::default();
         let area = fresh.add(

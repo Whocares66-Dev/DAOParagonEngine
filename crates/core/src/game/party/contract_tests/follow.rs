@@ -88,7 +88,7 @@ fn party(n: usize, at: Vec3) -> (World, Vec<u32>) {
 /// A creature in the hero's area at `at`, perceived by it, made a non-party follower (`AddNonPartyFollower`).
 fn non_party(w: &mut World, tag: &str, at: Vec3) -> u32 {
     let hero = w.hero();
-    let area = w.get(hero).unwrap().area;
+    let area = w.place(hero).unwrap().area;
     let o = w.add(ObjectType::Creature, tag, "", area, at);
     crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
         .perception
@@ -162,7 +162,7 @@ fn party_byte(w: &mut World, o: u32) {
 
 /// The creature put at `at`.
 fn put(w: &mut World, o: u32, at: Vec3) {
-    w.get_mut(o).unwrap().position = at;
+    w.place_mut(o).unwrap().position = at;
 }
 
 /// The host's word that `o` walks a path ending at `destination` along `direction`.
@@ -357,7 +357,7 @@ fn queue_after_a_plan_with_a_static_wait_numbered(number: u64) -> Vec<i32> {
 fn group(n: usize, at: Vec3) -> (World, Vec<u32>) {
     let (mut w, f) = party(n, at);
     let hero = w.hero();
-    w.get_mut(hero).unwrap().orientation = Vec3::new(0.0, 1.0, 0.0);
+    w.place_mut(hero).unwrap().orientation = Vec3::new(0.0, 1.0, 0.0);
     w.party_state.follow.since_flip = 1.0;
     select_all(&mut w);
     (w, f)
@@ -388,7 +388,7 @@ fn plain_move() -> QueuedMove {
 /// A place 5 m east, facing 90 degrees.
 fn east(w: &World, o: u32) -> Location {
     Location {
-        area: w.get(o).unwrap().area,
+        area: w.place(o).unwrap().area,
         position: Vec3::new(5.0, 0.0, 0.0),
         facing: 90.0,
         orientation: None,
@@ -410,7 +410,7 @@ fn raised_on(w: &mut World, o: u32) -> Vec<i32> {
 /// A follower whose current command is the follow's move to (1, 1): walked, distance 1e-6, start delay 300, not the
 /// player's, flags 3 and 6 clear. Every event raised so far taken off.
 fn following(w: &mut World, o: u32) -> u64 {
-    let area = w.get(o).unwrap().area;
+    let area = w.place(o).unwrap().area;
     let mut c = CommandData {
         kind: MOVE_TO_LOCATION,
         ints: vec![0, 0, 300],
@@ -798,7 +798,7 @@ fn a_followers_slot_is_its_place_in_the_lists() {
             || {
                 let (mut w, _) = party(1, BEHIND);
                 let h = w.hero();
-                let area = w.get(h).unwrap().area;
+                let area = w.place(h).unwrap().area;
                 let stranger = w.add(ObjectType::Creature, "stranger", "", area, Vec3::ZERO);
                 (w, h, stranger)
             },
@@ -843,7 +843,7 @@ fn a_followers_slot_is_its_place_in_the_lists() {
             || {
                 let (mut w, f) = party(0, BEHIND);
                 let h = w.hero();
-                let area = w.get(h).unwrap().area;
+                let area = w.place(h).unwrap().area;
                 let camp = w.add(ObjectType::Creature, "camp", "", area, Vec3::new(50.0, 0.0, 0.0));
                 set_follower_state(&mut w, camp, crate::game::party::membership::AVAILABLE);
                 assert!(f.is_empty());
@@ -856,7 +856,7 @@ fn a_followers_slot_is_its_place_in_the_lists() {
             || {
                 let (mut w, _) = party(0, BEHIND);
                 let h = w.hero();
-                let area = w.get(h).unwrap().area;
+                let area = w.place(h).unwrap().area;
                 let camp = w.add(ObjectType::Creature, "camp", "", area, Vec3::new(50.0, 0.0, 0.0));
                 set_follower_state(&mut w, camp, crate::game::party::membership::AVAILABLE);
                 let a = w.add(ObjectType::Creature, "a", "", area, BEHIND);
@@ -870,7 +870,7 @@ fn a_followers_slot_is_its_place_in_the_lists() {
             || {
                 let (mut w, _) = party(1, BEHIND);
                 let h = w.hero();
-                let area = w.get(h).unwrap().area;
+                let area = w.place(h).unwrap().area;
                 let stranger = w.add(ObjectType::Creature, "stranger", "", area, Vec3::ZERO);
                 (w, stranger, h)
             },
@@ -903,7 +903,7 @@ fn a_followers_walking_spot_is_its_slot_about_the_leader() {
             3,
             |w, f| {
                 let h = w.hero();
-                w.get_mut(h).unwrap().set_facing(90.0);
+                w.place_mut(h).unwrap().set_facing(90.0);
                 (f[2], h)
             },
             Some(Vec3::new(2.5, 0.0, 0.0)),
@@ -924,7 +924,7 @@ fn a_followers_walking_spot_is_its_slot_about_the_leader() {
             1,
             |w, f| {
                 let h = w.hero();
-                w.get_mut(h).unwrap().orientation = Vec3::new(1.0, 0.0, 0.0);
+                w.place_mut(h).unwrap().orientation = Vec3::new(1.0, 0.0, 0.0);
                 walk_to(w, h, Vec3::new(0.0, 30.0, 0.0), Vec2::new(0.0, 0.99));
                 (f[0], h)
             },
@@ -935,7 +935,7 @@ fn a_followers_walking_spot_is_its_slot_about_the_leader() {
             1,
             |w, f| {
                 let h = w.hero();
-                w.get_mut(h).unwrap().orientation = Vec3::new(1.0, 0.0, 0.0);
+                w.place_mut(h).unwrap().orientation = Vec3::new(1.0, 0.0, 0.0);
                 walk_to(w, h, Vec3::new(0.0, 30.0, 0.0), Vec2::new(0.0, 0.98));
                 (f[0], h)
             },
@@ -975,7 +975,7 @@ fn a_followers_walking_spot_is_its_slot_about_the_leader() {
         let (mut w, f) = party(n, Vec3::ZERO);
         let (o, leader) = setup(&mut w, &f);
         let ground = |_: Vec3, _: Vec3| Some(Vec3::new(7.0, -2.0, 0.0));
-        let in_area = w.get(o).unwrap().area != crate::scripting::value::OBJECT_INVALID;
+        let in_area = w.place(o).unwrap().area != crate::scripting::value::OBJECT_INVALID;
         let got = would_be_of(&mut w, o, leader, None);
         match (got, want) {
             (Some(got), Some(want)) => assert!(near(got, want), "{case}: {got:?}"),
@@ -1144,7 +1144,7 @@ fn a_slot_past_the_formation_is_a_safe_place_about_the_leader() {
     let no_grid = would_be_with(&mut w, &crate::game::commands::queue::CommandsGda, f[0], -1, false);
     assert_eq!(no_grid, Some(leader_at), "no walk grid: the leader's place");
     // A stranger has no slot: the same rule, asked as a script asks it.
-    let area = w.get(hero).unwrap().area;
+    let area = w.place(hero).unwrap().area;
     let stranger = w.add(ObjectType::Creature, "s", "", area, Vec3::ZERO);
     assert_eq!(would_be_of(&mut w, stranger, hero, None), Some(leader_at));
     let grid = SlotGrid::new(None, true, SafeSearch::Found(safe));
@@ -1186,7 +1186,7 @@ fn an_arrival_spot_is_the_arrival_slot_about_the_controlled_creature() {
             "turned by the orientation +x, not the walk along +y",
             |w, f| {
                 let h = w.hero();
-                w.get_mut(h).unwrap().orientation = Vec3::new(1.0, 0.0, 0.0);
+                w.place_mut(h).unwrap().orientation = Vec3::new(1.0, 0.0, 0.0);
                 walk_to(w, h, Vec3::new(0.0, 30.0, 0.0), Vec2::new(0.0, 1.0));
                 f[0]
             },
@@ -1197,7 +1197,7 @@ fn an_arrival_spot_is_the_arrival_slot_about_the_controlled_creature() {
             |w, f| {
                 let h = w.hero();
                 put(w, h, Vec3::new(2.0, 3.0, 4.0));
-                w.get_mut(h).unwrap().orientation = Vec3::new(3.0, 0.0, 2.0);
+                w.place_mut(h).unwrap().orientation = Vec3::new(3.0, 0.0, 2.0);
                 f[0]
             },
             Vec3::new(1.5, 4.0, 4.0),
@@ -1415,7 +1415,7 @@ fn a_jump_to_a_creature_lands_at_both_personal_spaces() {
     for (case, setup) in cases {
         let (mut w, f) = party(1, BEHIND);
         let (mover, target) = setup(&mut w, &f);
-        let to = w.get(target).unwrap().position;
+        let to = w.place(target).unwrap().position;
         let mut fns = crate::scripting::delivery::functions(&mut w);
         let want =
             per_space(fns.game.world, fns.game.tables(), target) + per_space(fns.game.world, fns.game.tables(), mover);
@@ -1426,7 +1426,7 @@ fn a_jump_to_a_creature_lands_at_both_personal_spaces() {
     // A creature not the controlled one: one draw of RandomSymmetric(360) degrees turns +x about z; it faces the
     // target.
     let (mut w, f) = party(1, Vec3::ZERO);
-    let area = w.get(f[0]).unwrap().area;
+    let area = w.place(f[0]).unwrap().area;
     let at = Vec3::new(3.0, 4.0, 1.0);
     let target = w.add(ObjectType::Creature, "t", "", area, at);
     let mut stream = w.random;
@@ -1464,7 +1464,7 @@ fn a_jump_to_an_object_lands_by_its_type() {
             |w, area, _| {
                 let at = Vec3::new(-4.0, 6.0, 0.5);
                 let wp = w.add(ObjectType::Waypoint, "wp", "", area, at);
-                w.get_mut(wp).unwrap().orientation = Vec3::new(0.6, -0.8, 0.0);
+                w.place_mut(wp).unwrap().orientation = Vec3::new(0.6, -0.8, 0.0);
                 (wp, at, Vec3::new(0.6, -0.8, 0.0))
             },
             true,
@@ -1473,7 +1473,7 @@ fn a_jump_to_an_object_lands_by_its_type() {
             "an item: its personal space along its orientation",
             |w, area, mover| {
                 let item = w.add(ObjectType::Item, "i", "", area, Vec3::new(1.0, 1.0, 0.0));
-                w.get_mut(item).unwrap().orientation = Vec3::Y;
+                w.place_mut(item).unwrap().orientation = Vec3::Y;
                 let space = per_space(w, &crate::game::NoTables, mover);
                 (item, Vec3::new(1.0, 1.0 + space, 0.0), Vec3::new(0.0, -1.0, 0.0))
             },
@@ -1482,7 +1482,7 @@ fn a_jump_to_an_object_lands_by_its_type() {
     ];
     for (case, setup, draws_nothing) in cases {
         let (mut w, f) = party(1, Vec3::ZERO);
-        let area = w.get(f[0]).unwrap().area;
+        let area = w.place(f[0]).unwrap().area;
         let (target, want, facing) = setup(&mut w, area, f[0]);
         let stream = w.random;
         let mut fns = crate::scripting::delivery::functions(&mut w);
@@ -1648,7 +1648,7 @@ fn the_catch_up_is_zeroed_at_each_plan_and_selection() {
         let dog = non_party(&mut w, "dog", Vec3::new(3.0, 0.0, 0.0));
         let gone = non_party(&mut w, "gone", Vec3::new(4.0, 0.0, 0.0));
         w.destroy(gone);
-        let area = w.get(hero).unwrap().area;
+        let area = w.place(hero).unwrap().area;
         let stranger = w.add(ObjectType::Creature, "stranger", "", area, Vec3::new(5.0, 0.0, 0.0));
         for o in [hero, f[0], f[1], dog, gone, stranger] {
             w.party_state.catch_up.insert(o, 2.0);
@@ -1753,13 +1753,13 @@ fn a_conversations_end_places_the_members_out_of_sight() {
         let (mut w, o) = make();
         let leader = controlled(&w);
         let (before, area) = {
-            let c = w.get(o).unwrap();
+            let c = w.place(o).unwrap();
             (c.position, c.area)
         };
         let want = would_be_of(&mut w, o, leader, None);
         let reaches: fn(&World, u32, u32) -> bool = if ray { clear } else { blocked };
         party_after_conversation(&mut w, None, &clear, &reaches);
-        let after = w.get(o).unwrap();
+        let after = w.place(o).unwrap();
         if placed {
             assert!(near(after.position, want.unwrap()), "{case}: {:?}", after.position);
             assert_eq!(after.area, area, "{case}");
@@ -2028,7 +2028,7 @@ fn what_a_follower_is_doing_decides_whether_it_is_sent() {
         (
             "an attack target",
             |w, l, f| {
-                let area = w.get(l).unwrap().area;
+                let area = w.place(l).unwrap().area;
                 let foe = creature(w, area, 0, Vec3::new(0.0, 30.0, 0.0));
                 crate::test_support::creature_data_mut(w.get_mut(f).unwrap())
                     .combat
@@ -2555,7 +2555,7 @@ fn a_followers_done_move_is_left_until_it_ends() {
 fn a_follower_out_of_perception_jumps_to_its_arrival_spot() {
     let (mut w, f) = party(1, FAR_BEHIND);
     let hero = w.hero();
-    let area = w.get(hero).unwrap().area;
+    let area = w.place(hero).unwrap().area;
     crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
         .perception
         .forget_all();
@@ -2627,10 +2627,10 @@ fn a_jumped_follower_takes_the_leaders_orientation() {
     // (case, the leader's setup)
     let cases: [(&str, fn(&mut World, u32)); 2] = [
         ("facing 30", |w, l| {
-            w.get_mut(l).unwrap().set_facing(30.0);
+            w.place_mut(l).unwrap().set_facing(30.0);
         }),
         ("a vector tilted up, 5 long", |w, l| {
-            w.get_mut(l).unwrap().orientation = Vec3::new(0.0, 3.0, 4.0)
+            w.place_mut(l).unwrap().orientation = Vec3::new(0.0, 3.0, 4.0)
         }),
     ];
     for (case, setup) in cases {
@@ -2641,8 +2641,8 @@ fn a_jumped_follower_takes_the_leaders_orientation() {
             .forget_all();
         setup(&mut w, hero);
         follow(&mut w, 0.6);
-        let want = w.get(hero).unwrap().orientation.normalized();
-        let got = w.get(f[0]).unwrap().orientation;
+        let want = w.place(hero).unwrap().orientation.normalized();
+        let got = w.place(f[0]).unwrap().orientation;
         assert!(
             (got - want).to_array().iter().all(|d| d.abs() < 1e-6),
             "{case}: {got:?}"
@@ -2725,7 +2725,7 @@ fn a_group_move_sends_each_mover_to_its_slot_about_the_point() {
         let (mut w, f) = group(1, BEHIND);
         let h = w.hero();
         put(&mut w, h, at);
-        w.get_mut(h).unwrap().orientation = orientation;
+        w.place_mut(h).unwrap().orientation = orientation;
         (w, f)
     }
     // (case, the world, the point, the follower asked about, its spot)

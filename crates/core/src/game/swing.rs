@@ -329,7 +329,7 @@ pub struct Shot {
 
 /// Where a creature holds its arrow when its `Prop01` is not posed (the arrow's place until its hold node is drawn, and its
 /// launch's): [`ARROW_LAUNCH_HEIGHT`] above where it stands.
-pub fn launch_place(o: &crate::world::state::object::Object) -> Vec3 {
+pub fn launch_place(o: &crate::world::state::object::place::Place) -> Vec3 {
     o.position + Vec3::Z * ARROW_LAUNCH_HEIGHT
 }
 
@@ -358,8 +358,8 @@ pub fn aim_wait_failure(
     sees: impl FnOnce() -> bool,
     sees_point: impl FnOnce(crate::game::combat::attack::line_of_sight::SightRay) -> bool,
 ) -> Option<i32> {
-    let here = world.get(shooter)?.position;
-    let there = match world.get(target) {
+    let here = world.place(shooter)?.position;
+    let there = match world.place(target) {
         Some(t) => {
             if world.creature_dead(target) {
                 return Some(crate::game::combat::attack::TARGET_DESTROYED);

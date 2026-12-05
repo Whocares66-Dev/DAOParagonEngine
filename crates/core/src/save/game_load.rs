@@ -69,8 +69,8 @@ impl World {
                     .ids()
                     .into_iter()
                     .filter(|&id| {
-                        self.get(id).is_some_and(|o| {
-                            o.area == area
+                        self.get(id).zip(self.place(id)).is_some_and(|(o, place)| {
+                            place.area == area
                                 && o.kind == crate::world::state::object::ObjectType::Creature
                                 && !party.contains(&id)
                         })

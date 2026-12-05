@@ -138,7 +138,14 @@ fn an_attacks_sight_at_a_creature_runs_head_to_head_under_0x24() {
     ];
     for (case, at, shift, start) in cases {
         let t = creature(&mut w, area, 1, at);
-        let ray = sight_ray(w.get(plain).unwrap(), w.get(t).unwrap(), None, shift);
+        let ray = sight_ray(
+            w.get(plain).unwrap(),
+            w.place(plain).unwrap(),
+            w.get(t).unwrap(),
+            w.place(t).unwrap(),
+            None,
+            shift,
+        );
         assert!(close(ray.from, start), "{case}: {ray:?}");
     }
     // A start given (a use spot's) is taken unshifted, raised by the head alone.
@@ -146,7 +153,9 @@ fn an_attacks_sight_at_a_creature_runs_head_to_head_under_0x24() {
     for shift in [0.0, BOW_OFFSET, STAFF_OFFSET] {
         let given = sight_ray(
             w.get(plain).unwrap(),
+            w.place(plain).unwrap(),
             w.get(t).unwrap(),
+            w.place(t).unwrap(),
             Some(Vec3::new(7.0, 8.0, 0.5)),
             shift,
         );
@@ -158,7 +167,15 @@ fn an_attacks_sight_at_a_creature_runs_head_to_head_under_0x24() {
     // An attacker that is no creature is not shifted.
     let trap = w.add(ObjectType::Placeable, "trap", "trap", area, Vec3::new(1.0, 1.0, 0.0));
     let foe = creature(&mut w, area, 1, Vec3::new(5.0, 1.0, 0.0));
-    let unshifted = sight_ray(w.get(trap).unwrap(), w.get(foe).unwrap(), None, STAFF_OFFSET).from;
+    let unshifted = sight_ray(
+        w.get(trap).unwrap(),
+        w.place(trap).unwrap(),
+        w.get(foe).unwrap(),
+        w.place(foe).unwrap(),
+        None,
+        STAFF_OFFSET,
+    )
+    .from;
     assert!(
         (unshifted.x - 1.0).abs() < TOLERANCE && (unshifted.y - 1.0).abs() < TOLERANCE,
         "{unshifted:?}"
@@ -169,7 +186,7 @@ fn an_attacks_sight_at_a_creature_runs_head_to_head_under_0x24() {
         ..Tables::NONE
     };
     let (mut w, _, a, t) = crate::game::combat::attack::tests_support::fight(HIT, 0);
-    w.get_mut(t).unwrap().position = Vec3::new(3.0, 0.0, 4.0);
+    w.place_mut(t).unwrap().position = Vec3::new(3.0, 0.0, 4.0);
     let bow = w.add(ObjectType::Item, "bow", "bow", OBJECT_INVALID, Vec3::ZERO);
     w.get_mut(bow).unwrap().item = Some(ItemData::of(&ItemTemplate {
         base_item: 9,

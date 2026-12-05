@@ -261,7 +261,7 @@ impl World {
         front: bool,
         is_static: bool,
     ) -> bool {
-        let Some(orientation) = self.get(object).map(|o| o.orientation) else {
+        let Some(orientation) = self.place(object).map(|o| o.orientation) else {
             return false;
         };
         let mut command = CommandData {
@@ -443,7 +443,7 @@ impl World {
         if self.game_mode_controller.mode() == crate::gui::GameMode::Loading {
             return;
         }
-        let Some(at) = self.get(o).map(|x| x.position) else {
+        let Some(at) = self.place(o).map(|x| x.position) else {
             return;
         };
         let mut f = delivery::functions(self);
@@ -452,10 +452,10 @@ impl World {
         if landed == at {
             return;
         }
-        if let Some(x) = self.get_mut(o) {
+        if let Some(x) = self.place_mut(o) {
             x.position = landed;
         }
-        self.place(o);
+        self.after_set_location(o);
         crate::game::combat::aoe::position_set(self, o, at);
     }
 
@@ -499,7 +499,7 @@ impl World {
     pub(crate) fn clear_type2_effect_visuals_in_area(&mut self, area: u32, data: Option<&dyn Data>) {
         let objects: Vec<(u32, ObjectType)> = self
             .objects()
-            .filter(|o| o.area == area)
+            .filter(|o| self.place(o.id).is_some_and(|at| at.area == area))
             .map(|o| (o.id, o.kind))
             .collect();
         for (id, kind) in objects {
@@ -885,8 +885,8 @@ mod tests {
     fn queue_jump_to_location_0x0073d080_keeps_the_orientation_it_had_when_queued() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        w.get_mut(c).unwrap().set_facing(40.0);
-        let then = w.get(c).unwrap().orientation;
+        w.place_mut(c).unwrap().set_facing(40.0);
+        let then = w.place(c).unwrap().orientation;
         assert!(w.queue_jump_to_location(
             &crate::game::NoTables,
             c,
@@ -896,7 +896,7 @@ mod tests {
             false,
             false
         ));
-        w.get_mut(c).unwrap().set_facing(130.0);
+        w.place_mut(c).unwrap().set_facing(130.0);
         let at = w.get(c).unwrap().commands[0].location.unwrap();
         assert_eq!(at.vector(), then);
         assert!((at.facing - 40.0).abs() < 1e-3);
@@ -1120,8 +1120,8 @@ mod orientation_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let mut facing = |v: Vec3| {
-            w.get_mut(c).unwrap().orientation = v;
-            ring_facing(w.get(c).unwrap())
+            w.place_mut(c).unwrap().orientation = v;
+            ring_facing(w.place(c).unwrap())
         };
         let (s, k) = 45f32.to_radians().sin_cos();
         assert!(
@@ -1155,8 +1155,8 @@ mod orientation_tests {
             Vec3::new(-0.6, -0.6, 0.5),
             Vec3::new(0.6, -0.8, 0.0),
         ] {
-            w.get_mut(c).unwrap().orientation = v;
-            let q = w.get(c).unwrap().saved_rotation();
+            w.place_mut(c).unwrap().orientation = v;
+            let q = w.place(c).unwrap().saved_rotation(w.get(c).unwrap());
             assert!((q.yaw() - v.to_angle()).abs() < 1e-3, "{v:?}: yaw {}", q.yaw());
             assert!(
                 q.pitch().abs() < 1e-3 && q.roll().abs() < 1e-3,
@@ -1201,12 +1201,12 @@ mod orientation_tests {
             f.game.tables = Some(&data);
             machine.run(&script, &mut f).unwrap();
             placeable_update_turn(&mut w, Some(&data), p, 1.0);
-            let turned = w.get(p).unwrap().facing();
+            let turned = w.place(p).unwrap().facing();
             assert!((turned - after_one_second).abs() < 1e-3, "rate {rate}: {turned}");
             for _ in 0..10 {
                 placeable_update_turn(&mut w, Some(&data), p, 1.0);
             }
-            assert!((w.get(p).unwrap().facing() - 90.0).abs() < 1e-3, "rate {rate}");
+            assert!((w.place(p).unwrap().facing() - 90.0).abs() < 1e-3, "rate {rate}");
         }
     }
 }
@@ -1826,7 +1826,7 @@ mod creature_set_active_tests {
     }
 
     fn position(w: &World, c: u32) -> Vec3 {
-        w.get(c).unwrap().position
+        w.place(c).unwrap().position
     }
 
     /// A living, active creature at the origin of `area`: one `CreatePhysicsController` builds for.

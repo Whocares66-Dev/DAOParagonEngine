@@ -1211,7 +1211,7 @@ mod tests {
             hero,
             paragon_core::scripting::value::OBJECT_INVALID,
         );
-        let area = w.get(hero).map_or(0, |o| o.area);
+        let area = w.place(hero).map_or(0, |o| o.area);
         (w, hero, area)
     }
 

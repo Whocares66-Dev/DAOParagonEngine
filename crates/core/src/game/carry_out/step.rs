@@ -121,6 +121,7 @@ pub trait CommandHost<N> {
         &self,
         grid: &WalkGrid,
         target: &Object,
+        target_place: &crate::world::state::object::place::Place,
         user: Vec3,
         personal_space: f32,
         eye: f32,

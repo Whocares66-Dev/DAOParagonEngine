@@ -80,7 +80,7 @@ fn a_commands_end_releases_its_claim_on_that_targets_rings() {
                 );
             }
             Ends::OnNoCreature => {
-                let area = world.get(target).unwrap().area;
+                let area = world.place(target).unwrap().area;
                 let chest = world.add(ObjectType::Placeable, "p", "p", area, xyz(0.0, 10.0, 0.0));
                 let missing = (1..u32::MAX).find(|id| world.get(*id).is_none()).unwrap();
                 end_attack(&mut world, a, chest);

@@ -38,6 +38,7 @@ impl Functions<'_> {
             .game
             .world
             .object(from)
+            .and(self.game.world.place(from))
             .map(|f| f.position)
             .zip(self.game.world.area(from));
         let found = source.and_then(|(at, area)| {
@@ -88,7 +89,7 @@ impl Functions<'_> {
                 .world
                 .tagged(&tag) // `FindTagIndex`, CALL 0x006018CE
                 .into_iter()
-                .filter(|&id| self.game.world.get(id).is_some_and(|o| o.area == area))
+                .filter(|&id| self.game.world.place(id).is_some_and(|o| o.area == area))
                 .collect()
         };
         m.push(Value::array(OBJECTS, ids.into_iter().map(Value::Object).collect()));
@@ -153,7 +154,8 @@ impl Functions<'_> {
         // ray (the `JZ` at 0x00668ECB) and is FALSE; else its id must be the target's own area id (+0x254, the `CMP`
         // at 0x00668EA8).
         let source_area = self.game.world.area(a);
-        let seen = match (self.game.world.object(a), self.game.world.object(b), source_area) {
+        let w = &self.game.world;
+        let seen = match (w.object(a).and(w.place(a)), w.object(b).and(w.place(b)), source_area) {
             (Some(a), Some(b), Some(area)) if b.area == area => {
                 let eye = |p: Vec3| Vec3::new(p.x, p.y, p.z + crate::game::combat::perception::EYE_HEIGHT);
                 self.game

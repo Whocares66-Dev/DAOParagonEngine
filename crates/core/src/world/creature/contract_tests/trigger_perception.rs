@@ -29,11 +29,11 @@ fn as_made(_: &mut World, a: u32, b: u32, _: u32) -> (u32, u32) {
     (a, b)
 }
 fn high_above(w: &mut World, a: u32, b: u32, _: u32) -> (u32, u32) {
-    w.get_mut(b).unwrap().position = Vec3::new(59.0, 0.0, 200.0);
+    w.place_mut(b).unwrap().position = Vec3::new(59.0, 0.0, 200.0);
     (a, b)
 }
 fn sixty_on_the_ground(w: &mut World, a: u32, b: u32, _: u32) -> (u32, u32) {
-    w.get_mut(b).unwrap().position = Vec3::new(36.0, 48.0, 0.0);
+    w.place_mut(b).unwrap().position = Vec3::new(36.0, 48.0, 0.0);
     (a, b)
 }
 fn itself(_: &mut World, a: u32, _: u32, _: u32) -> (u32, u32) {

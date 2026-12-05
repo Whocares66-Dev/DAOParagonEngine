@@ -323,12 +323,15 @@ fn overlay_audio_trigger(t: &mut crate::world::area::Trigger, s: &SavedTrigger) 
 /// An area of effect as the save keeps it (0x007E4C70, DAOLib dev/script_commands/aoe.md): its object's place, facing
 /// and event script, and its own fields. Not the creatures inside: no field of the creature's keeps its +0xBA8, which
 /// its crossings build again after a load.
-pub fn aoe_of(o: &paragon_core::world::state::object::Object) -> Option<daolib_sys::save::SavedAoe> {
+pub fn aoe_of(
+    o: &paragon_core::world::state::object::Object,
+    place: &paragon_core::world::state::object::place::Place,
+) -> Option<daolib_sys::save::SavedAoe> {
     let a = o.aoe.as_ref()?;
     Some(daolib_sys::save::SavedAoe {
         id: o.id,
-        position: o.position.to_array(),
-        orientation: o.saved_rotation().to_array(),
+        position: place.position.to_array(),
+        orientation: place.saved_rotation(o).to_array(),
         event_script: o.script.clone(),
         tag: o.tag.clone(),
         row: a.row,
@@ -366,8 +369,10 @@ pub fn restore_aoe(
         area,
         paragon_core::math::Vec3::from_array(s.position),
     );
-    if let Some(o) = world.get_mut(id) {
+    if let Some(o) = world.place_mut(id) {
         o.load_rotation(paragon_core::math::Quat::from_array(s.orientation));
+    }
+    if let Some(o) = world.get_mut(id) {
         o.script = s.event_script.clone();
     }
     let saved = paragon_core::game::combat::aoe::AoeData {
@@ -387,8 +392,8 @@ pub fn restore_aoe(
     };
     paragon_core::game::combat::aoe::read_fields(functions.game.world, functions.game.tables(), id, saved);
     // Added to its area as the load builds it (slot 62, 0x007E60D0), its corners laid there.
+    let facing = functions.game.world.place(id).map_or(0.0, |o| o.facing());
     if let Some(o) = functions.game.world.get_mut(id) {
-        let facing = o.facing();
         if let Some(a) = o.aoe.as_mut() {
             a.place_corners(paragon_core::math::Vec3::from_array(s.position), facing);
         }
@@ -423,11 +428,11 @@ mod tests {
     #[test]
     fn save_to_struct_0x007e4c70_writes_the_objects_own_fields() {
         let (w, id) = aoe_world(paragon_core::game::combat::aoe::AoeData::default());
-        let o = w.get(id).unwrap();
-        let s = aoe_of(o).unwrap();
+        let (o, place) = (w.get(id).unwrap(), w.place(id).unwrap());
+        let s = aoe_of(o, place).unwrap();
         assert_eq!(s.id, id);
         assert_eq!(s.position, [1.0, 2.0, 3.0]);
-        assert_eq!(s.orientation, o.saved_rotation().to_array());
+        assert_eq!(s.orientation, place.saved_rotation(o).to_array());
         assert_eq!((s.event_script.as_str(), s.tag.as_str()), ("plate", "t"));
     }
 

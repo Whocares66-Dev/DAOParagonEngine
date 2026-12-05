@@ -252,7 +252,7 @@ fn ambient_continue_is_delivered_to_the_creature_inside_the_call() {
     assert_eq!(q.event.data.objects(), [c]);
     assert!(w.next_given_to().is_none(), "one event");
 
-    let area = w.get(w.hero()).unwrap().area;
+    let area = w.place(w.hero()).unwrap().area;
     let c = w.add(ObjectType::Creature, "d", "", area, Vec3::ZERO);
     w.get_mut(c).unwrap().script = "npc_events".into();
     let mut f = crate::scripting::delivery::functions(&mut w);
@@ -277,7 +277,7 @@ fn ambient_continue_is_delivered_to_the_creature_inside_the_call() {
 fn held_creature() -> (World, u32) {
     let mut w = World::default();
     w.slice.set_clock(|| 0);
-    let area = w.get(w.hero()).unwrap().area;
+    let area = w.place(w.hero()).unwrap().area;
     let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
     let o = w.get_mut(c).unwrap();
     o.active = true;
@@ -502,7 +502,7 @@ fn a_released_creature_is_placed_again() {
         w.party_state.selection.put(&[hero]);
         let o = match who {
             Who::Pooled(p) => {
-                w.get_mut(hero).unwrap().position = p;
+                w.place_mut(hero).unwrap().position = p;
                 hero
             }
             Who::Stranger(p, in_area) => {
@@ -520,7 +520,7 @@ fn a_released_creature_is_placed_again() {
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&ground);
         release_look_at(&mut f.game, o, None).unwrap();
-        assert_eq!(w.get(o).unwrap().position, after, "{case}");
+        assert_eq!(w.place(o).unwrap().position, after, "{case}");
         assert_eq!(ground.radius.get(), radius, "{case}: the safe search");
     }
 }
@@ -550,7 +550,7 @@ fn a_release_restarts_the_objects_timer() {
     // A creature: one released and one let go without the release, after the same hold.
     let mut w = World::default();
     w.slice.set_clock(|| 0);
-    let area = w.get(w.hero()).unwrap().area;
+    let area = w.place(w.hero()).unwrap().area;
     let [released, held]: [u32; 2] = std::array::from_fn(|i| {
         let id = w.add(ObjectType::Creature, &format!("c{i}"), "", area, Vec3::ZERO);
         let o = w.get_mut(id).unwrap();
@@ -581,7 +581,7 @@ fn a_release_restarts_the_objects_timer() {
     // A placeable: its timer read only after the release.
     let mut w = World::default();
     w.slice.set_clock(|| 0);
-    let area = w.get(w.hero()).unwrap().area;
+    let area = w.place(w.hero()).unwrap().area;
     let [released, kept]: [u32; 2] = std::array::from_fn(|i| {
         let id = w.add(ObjectType::Placeable, &format!("p{i}"), "", area, Vec3::ZERO);
         w.get_mut(id).unwrap().active = true;

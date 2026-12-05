@@ -2696,7 +2696,7 @@ fn an_areas_sound_objects_are_the_ones_activate_sound_by_tag_reaches() {
         Some((true, false)),
         "Active as read, the playing flag clear (0x007C1F10)"
     );
-    assert_eq!(world.get(lit).unwrap().area, area);
+    assert_eq!(world.place(lit).unwrap().area, area);
     run(
         &mut world,
         vec![
@@ -2752,7 +2752,7 @@ fn a_sound_objects_flags_and_its_object_of_the_area() {
 fn plot_givers_names_stores_and_the_party_picker() {
     let mut world = World::default();
     let hero = world.hero();
-    let area = world.get(hero).unwrap().area;
+    let area = world.place(hero).unwrap().area;
     let wp = world.add(ObjectType::Waypoint, "wp", "wp", area, Vec3::ZERO);
     let store = world.add(ObjectType::Store, "st", "st", area, Vec3::ZERO);
     world.get_mut(hero).unwrap().name.text = Some("Named".into());

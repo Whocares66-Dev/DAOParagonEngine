@@ -1207,7 +1207,7 @@ impl World {
     /// snapped to the ground (`SnapToGround(0)`), which the host's pass asks of the walk grid (`World::placement_snaps`,
     /// [`snap_ended_placements`]).
     pub fn end_manual_placement(&mut self, creature: u32) {
-        let Some(o) = self.get_mut(creature) else { return };
+        let Some(o) = self.place_mut(creature) else { return };
         if std::mem::take(&mut o.placement.manual) && !self.placement_snaps.contains(&creature) {
             self.placement_snaps.push(creature);
         }
@@ -1218,15 +1218,15 @@ impl World {
 /// the ground under it where that is elsewhere.
 pub fn snap_ended_placements(world: &mut World, tables: &dyn Data) {
     for creature in std::mem::take(&mut world.placement_snaps) {
-        let Some(at) = world.get(creature).map(|o| o.position) else {
+        let Some(at) = world.place(creature).map(|o| o.position) else {
             continue;
         };
         let snapped = placement::snap_placement(world, tables, creature, at);
         if snapped != at {
-            if let Some(o) = world.get_mut(creature) {
+            if let Some(o) = world.place_mut(creature) {
                 o.position = snapped;
             }
-            world.place(creature);
+            world.after_set_location(creature);
         }
     }
 }
@@ -1245,7 +1245,9 @@ pub fn disable_controller_collision(world: &mut World, creature: u32) {
         return;
     };
     c.root_motion.run_without_clip();
-    o.placement.manual = true;
+    if let Some(at) = world.place_mut(creature) {
+        at.placement.manual = true;
+    }
     set_controller_interaction_count(world, creature, 0);
 }
 
@@ -1280,7 +1282,7 @@ pub fn enable_controller_collision(world: &mut World, creature: u32) {
 pub fn plain_placed(world: &World, tables: &dyn Data, creature: u32) -> bool {
     // `ApplyRootMotion` (0x006A3150) tests +0x420 alone (CMP byte ptr [ESI + 0x420], 0 at 0x006A3492, the JNZ at 0x006A349D to the
     // plain `SetPosition`): a creature that is not dead too, a deathblow's attacker (`DeathblowStart` sets it, 0x007463D9) among them.
-    if world.get(creature).is_some_and(|o| o.placement.manual) {
+    if world.place(creature).is_some_and(|o| o.placement.manual) {
         return true;
     }
     if !world.creature_dead(creature) {
@@ -1353,7 +1355,7 @@ pub fn obstacles(
     positions: &HashMap<u32, Vec3>,
     toward: Vec2,
 ) -> Vec<(Vec3, placement::Controller)> {
-    let Some(area) = world.get(object).map(|o| o.area) else {
+    let Some(area) = world.place(object).map(|o| o.area) else {
         return Vec::new();
     };
     // The area's scene's creatures as the frame's rebuild found them (perception.rs's `SceneCreatures`), not a walk over the
@@ -1366,9 +1368,10 @@ pub fn obstacles(
         .filter(|&id| id != object)
         .filter_map(|id| {
             let o = world.get(id)?;
+            let place = world.place(id)?;
             // The controller's flag as last applied (ApplyControllerInteraction 0x0069EB60), not the creature's state now: an
             // EXCLUDEd controller (a count with a low byte of 0, or hidden when applied) is met by no sweep.
-            if o.kind != ObjectType::Creature || o.area != area || !controller_included(o) {
+            if o.kind != ObjectType::Creature || place.area != area || !controller_included(o) {
                 return None;
             }
             // A creature with no physics controller has no capsule for a sweep to meet, whatever its count
@@ -1376,7 +1379,7 @@ pub fn obstacles(
             if !placement::controller_stands(world, tables, id) {
                 return None;
             }
-            let feet = positions.get(&id).copied().unwrap_or(o.position);
+            let feet = positions.get(&id).copied().unwrap_or(place.position);
             ((feet.x - toward.x).hypot(feet.y - toward.y) <= OBSTACLE_REACH)
                 .then(|| (feet, placement::controller_of(world, tables, id)))
         })
@@ -2489,7 +2492,7 @@ mod controller_tests {
         // The world's own hero is not active here, so it has no controller: the other creature alone is met.
         let before = blocking(&mut w);
         assert_eq!(before, 1);
-        assert!(!w.get(other).unwrap().placement.manual);
+        assert!(!w.place(other).unwrap().placement.manual);
         disable_controller_collision(&mut w, other);
         assert_eq!(
             crate::test_support::creature_data(w.get(other).unwrap())
@@ -2497,12 +2500,12 @@ mod controller_tests {
                 .interaction_count,
             0
         );
-        assert_eq!(i32::from(w.get(other).unwrap().placement.manual), 1);
+        assert_eq!(i32::from(w.place(other).unwrap().placement.manual), 1);
         assert_eq!(blocking(&mut w), before - 1);
         // A placeable has no controller: nothing is set.
         let door = w.add(ObjectType::Placeable, "d", "d", area, Vec3::new(2.0, 0.0, 0.0));
         disable_controller_collision(&mut w, door);
-        assert!(!w.get(door).unwrap().placement.manual);
+        assert!(!w.place(door).unwrap().placement.manual);
     }
 
     /// The function is a CCCreature's (its callers, `OnAnimationEvent` 0x006C0BF0 and `Fly` 0x007A2B60, pass one): an object
@@ -2513,8 +2516,9 @@ mod controller_tests {
         let door = w.add(ObjectType::Placeable, "d", "d", area, Vec3::new(2.0, 0.0, 0.0));
         disable_controller_collision(&mut w, door);
         let o = w.get(door).unwrap();
+        let place = w.place(door).unwrap();
         assert!(o.creature_data().is_none());
-        assert!(!o.placement.manual);
+        assert!(!place.placement.manual);
     }
 
     /// 0x006A0DFB: the animation base's +0xEA, the root motion's no-clip byte `IsRootMotionLunging` (0x006A3CB0) reads, set to 1.
@@ -2542,7 +2546,7 @@ mod controller_tests {
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         crate::test_support::set_health(&mut w, c, 10.0);
         disable_controller_collision(&mut w, c);
-        assert_eq!(i32::from(w.get(c).unwrap().placement.manual), 1);
+        assert_eq!(i32::from(w.place(c).unwrap().placement.manual), 1);
         assert!(
             plain_placed(&w, &crate::game::NoTables, c),
             "+0x420 alone places it plainly, alive or not"
@@ -2593,10 +2597,11 @@ mod controller_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         disable_controller_collision(&mut w, c);
-        assert_eq!(i32::from(w.get(c).unwrap().placement.manual), 1);
+        assert_eq!(i32::from(w.place(c).unwrap().placement.manual), 1);
         enable_controller_collision(&mut w, c);
         let o = w.get(c).unwrap();
-        assert!(!o.placement.manual);
+        let place = w.place(c).unwrap();
+        assert!(!place.placement.manual);
         assert_eq!(crate::test_support::creature_data(o).controller.interaction_count, 1);
         assert_eq!(w.placement_snaps, [c]);
         // A second event finds +0x420 clear: no second snap.
@@ -2627,11 +2632,12 @@ mod controller_tests {
     fn on_animation_event_0x006c0bf0_case_0x24_does_nothing_for_an_object_that_is_no_creature() {
         let (mut w, area) = world();
         let door = w.add(ObjectType::Placeable, "d", "d", area, Vec3::new(2.0, 0.0, 0.0));
-        w.get_mut(door).unwrap().placement.manual = true;
+        w.place_mut(door).unwrap().placement.manual = true;
         enable_controller_collision(&mut w, door);
         let o = w.get(door).unwrap();
+        let place = w.place(door).unwrap();
         assert!(o.creature_data().is_none());
-        assert!(o.placement.manual);
+        assert!(place.placement.manual);
         assert!(w.placement_snaps.is_empty());
     }
 
@@ -2657,7 +2663,7 @@ mod controller_tests {
         let other = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         let meets_other = |w: &mut crate::world::World| {
             let f = crate::scripting::delivery::functions(w);
-            let at = f.game.world.get(other).unwrap().position;
+            let at = f.game.world.place(other).unwrap().position;
             obstacles(
                 f.game.world,
                 f.game.tables(),
@@ -2692,7 +2698,7 @@ mod controller_tests {
         crate::test_support::set_health(&mut w, other, 10.0);
         let meets_other = |w: &mut crate::world::World| {
             let f = crate::scripting::delivery::functions(w);
-            let at = f.game.world.get(other).unwrap().position;
+            let at = f.game.world.place(other).unwrap().position;
             obstacles(
                 f.game.world,
                 f.game.tables(),

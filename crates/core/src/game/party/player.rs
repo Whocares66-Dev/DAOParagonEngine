@@ -58,6 +58,7 @@ pub(super) fn set_controlled(world: &mut World, new: u32) {
         world
             .get(o)
             .filter(|c| c.kind == ObjectType::Creature)
+            .and(world.place(o))
             .map(|c| c.area)
             .filter(|&a| world.get(a).is_some())
     };
@@ -79,7 +80,7 @@ pub(super) fn set_controlled(world: &mut World, new: u32) {
 /// kin, the arrival area, the portraits) answers 0 for no party or no creature, where this is -1: neither names an area.
 pub fn controlled_area(world: &World) -> u32 {
     world
-        .get(crate::game::party::selection::controlled(world))
+        .place(crate::game::party::selection::controlled(world))
         .map_or(OBJECT_INVALID, |c| c.area)
 }
 

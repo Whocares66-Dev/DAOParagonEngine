@@ -49,7 +49,7 @@ fn a_placeables_patch_is_on_the_grid_from_its_placing_to_its_removal() {
     // Through the stage: a door out of its area.
     let (mut w, p, _) = stage(DOOR, CLOSED);
     on_grid(&mut w, p, true, false);
-    let area = seen(&w, p).area;
+    let area = w.place(p).unwrap().area;
     w.remove_object(p);
     let g = w.walk_grid(area).unwrap();
     assert!(
@@ -303,8 +303,8 @@ fn a_grid_read_again_is_stamped_by_the_areas_placeables() {
 /// The cover requirement's placeable: of `appearance` ([`Patches`]) at (10, 10, 0), faced along `orientation`.
 fn faced(appearance: i32, orientation: Vec3) -> (World, u32) {
     let (mut w, p) = made_of(appearance);
-    object(&mut w, p).position = Vec3::new(10.0, 10.0, 0.0);
-    object(&mut w, p).orientation = orientation;
+    w.place_mut(p).unwrap().position = Vec3::new(10.0, 10.0, 0.0);
+    w.place_mut(p).unwrap().orientation = orientation;
     (w, p)
 }
 
@@ -364,7 +364,12 @@ fn a_patch_covers_its_cells_and_margin_turned_with_the_placeable() {
     for case in cases {
         let (w, p) = faced(case.appearance, case.orientation);
         assert_eq!(
-            covers(Some(&Patches), seen(&w, p), Vec2::new(10.0, 10.0) + case.offset),
+            covers(
+                Some(&Patches),
+                seen(&w, p),
+                w.place(p).unwrap(),
+                Vec2::new(10.0, 10.0) + case.offset
+            ),
             case.covered,
             "{}",
             case.name
@@ -373,14 +378,27 @@ fn a_patch_covers_its_cells_and_margin_turned_with_the_placeable() {
     let (mut w, p) = faced(1, NORTH);
     words(&mut w, p).load(1);
     assert!(
-        !covers(Some(&Patches), seen(&w, p), Vec2::new(10.0, 10.0) + FAR_END),
+        !covers(
+            Some(&Patches),
+            seen(&w, p),
+            w.place(p).unwrap(),
+            Vec2::new(10.0, 10.0) + FAR_END
+        ),
         "a state with no patch"
     );
-    assert!(!covers(None, seen(&w, p), Vec2::new(10.0, 10.0)), "no rules");
-    let (mut w, p) = faced(1, NORTH);
-    object(&mut w, p).position.z = 50.0;
     assert!(
-        covers(Some(&Patches), seen(&w, p), Vec2::new(10.0, 10.0) + FAR_END),
+        !covers(None, seen(&w, p), w.place(p).unwrap(), Vec2::new(10.0, 10.0)),
+        "no rules"
+    );
+    let (mut w, p) = faced(1, NORTH);
+    w.place_mut(p).unwrap().position.z = 50.0;
+    assert!(
+        covers(
+            Some(&Patches),
+            seen(&w, p),
+            w.place(p).unwrap(),
+            Vec2::new(10.0, 10.0) + FAR_END
+        ),
         "height is not looked at"
     );
     // A 2 by 1 patch of 1 m cells: the angle sum of PointInPolygon2D takes a point 0.3 m past the margin as inside.

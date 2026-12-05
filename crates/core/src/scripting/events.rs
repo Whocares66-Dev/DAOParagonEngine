@@ -304,6 +304,7 @@ fn dispatch_within(
         if matches!(kind, 39 | 43) && std::mem::take(&mut world.pools_due) {
             let area = world
                 .object(selection::controlled(world))
+                .and(world.place(selection::controlled(world)))
                 .map_or(crate::scripting::value::OBJECT_INVALID, |c| c.area);
             let mut functions = crate::scripting::delivery::functions(world);
             functions.game.tables = data;
@@ -399,7 +400,7 @@ fn party_leaves_area(world: &mut World) -> bool {
 /// nobody is controlled (0x0069D2E0 null) or the controlled creature is in no area (0x00697060 tests `CCObject::Area` first).
 fn queue_controlled_exit(world: &mut World) -> bool {
     let controlled = selection::controlled(world);
-    let Some(area) = world.get(controlled).map(|c| c.area) else {
+    let Some(area) = world.place(controlled).map(|c| c.area) else {
         return false;
     };
     world.area_hears_exit(controlled, area)
@@ -708,7 +709,7 @@ mod tests {
             Vec3::ZERO,
             None,
         );
-        assert_eq!(world.get(other).unwrap().area, b);
+        assert_eq!(world.place(other).unwrap().area, b);
         assert!(!world.has_queued(EXIT));
     }
 
@@ -865,7 +866,7 @@ mod tests {
             Vec3::ZERO,
             None,
         );
-        assert_eq!(world.get(other).unwrap().area, b);
+        assert_eq!(world.place(other).unwrap().area, b);
         assert!(world.objects_by_x(b).contains(&other));
         assert!(!world.objects_by_x(a).contains(&other));
         assert!(!world.has_queued(ENTER));
@@ -1016,7 +1017,7 @@ mod tests {
         assert!(!crate::game::party::membership::pool(&world).contains(&stranger));
         controlled_exits_area(&mut world, &mut table(), None);
         assert!(world.get(stranger).unwrap().current.is_some());
-        assert_eq!(world.get(stranger).unwrap().area, area);
+        assert_eq!(world.place(stranger).unwrap().area, area);
     }
 
     /// A pool creature in no area goes through slot 0xFC too, but `CCCreature::RemoveFromArea` clears commands only where it has
@@ -1047,7 +1048,7 @@ mod tests {
         assert!(!crate::game::party::membership::pool(&world).contains(&dog));
         controlled_exits_area(&mut world, &mut table(), None);
         assert!(world.get(dog).unwrap().current.is_some());
-        assert_eq!(world.get(dog).unwrap().area, area);
+        assert_eq!(world.place(dog).unwrap().area, area);
     }
 
     /// An area load's step 5 (0x006C9186, `GameModeLoading::AreaLoadSteps`): the pools a script opened in the loading mode get their

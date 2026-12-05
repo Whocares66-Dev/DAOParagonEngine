@@ -65,7 +65,7 @@ fn into_stealth(w: &mut World, f: u32) {
     template_field(w, f, "creature.concealment.stealth_mode", 1);
 }
 fn walks_off(w: &mut World, f: u32) {
-    w.get_mut(f).unwrap().position = Vec3::new(70.0, 0.0, 0.0);
+    w.place_mut(f).unwrap().position = Vec3::new(70.0, 0.0, 0.0);
 }
 
 /// When a creature lets a perceived hostile go for its stealth alone, perception shall arm its stealth countdown afresh

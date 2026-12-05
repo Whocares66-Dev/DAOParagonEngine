@@ -162,7 +162,7 @@ fn pick_for_aim(
     match &aim.script {
         Some(request) => {
             // An object's pick carries the object's position (+0x120); the ground's has none of an object.
-            let at = point.or_else(|| world.get(target).map(|o| o.position.glam()));
+            let at = point.or_else(|| world.place(target).map(|o| o.position.glam()));
             deliver_target_event(world, install, cache, talks, request, target, at.unwrap_or_default());
         }
         None => use_ability(
@@ -245,7 +245,7 @@ fn use_ability(
 fn pick_point(under: &UnderCursor, w: &paragon_core::world::World) -> Option<Vec3> {
     match *under {
         UnderCursor::Ground { at, .. } => Some(at),
-        UnderCursor::Object(id) => w.get(id).map(|o| o.position.glam()),
+        UnderCursor::Object(id) => w.place(id).map(|o| o.position.glam()),
         UnderCursor::Nothing => None,
     }
 }
@@ -312,9 +312,9 @@ fn aim_area(
             let object = cursor_object(&under);
             let good =
                 paragon_core::gui::explore_targeting::aim_good(w, aim.target_type, object, pointed(&under), portrait);
-            let me = w.get(paragon_core::game::party::selection::controlled(w))?;
+            let me = w.place(paragon_core::game::party::selection::controlled(w))?;
             let at = object
-                .and_then(|id| w.get(id))
+                .and_then(|id| w.place(id))
                 .map(|o| o.position.glam())
                 .or_else(|| pick_point(&under, w))
                 .unwrap_or_default();

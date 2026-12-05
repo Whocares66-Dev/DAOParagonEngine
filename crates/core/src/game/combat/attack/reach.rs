@@ -54,7 +54,7 @@ pub fn has_ranged_weapon(game: &mut Game<'_>, creature: u32) -> bool {
 /// "PersonalSpaces(a, b)"). Line of sight, which the exe also
 /// asks (`0x0067C750`), is not asked here: the host's.
 pub fn in_ranged_reach(world: &World, tables: &dyn Data, attacker: u32, target: u32, range: f32) -> bool {
-    let (Some(a), Some(t)) = (world.get(attacker), world.get(target)) else {
+    let (Some(a), Some(t)) = (world.place(attacker), world.place(target)) else {
         return false;
     };
     let spaces = ranged_spaces(world, tables, attacker, target);
@@ -68,7 +68,7 @@ pub fn in_ranged_reach(world: &World, tables: &dyn Data, attacker: u32, target: 
 /// after the flight, not at the launch (side by side with the game, 2026-10-21: an arrow's impact about 0.1 s after
 /// the launch event).
 pub fn ranged_flight_seconds(game: &mut Game<'_>, attacker: u32, target: u32) -> f32 {
-    let (Some(a), Some(t)) = (game.world.get(attacker), game.world.get(target)) else {
+    let (Some(a), Some(t)) = (game.world.place(attacker), game.world.place(target)) else {
         return 0.0;
     };
     let d = (a.position.x - t.position.x).hypot(a.position.y - t.position.y);
@@ -144,7 +144,7 @@ pub const STRIKING_EXTRA: f32 = 1.0;
 /// floats widened. The test is out of reach only where the reach is below the distance (`TEST AH, 0x5; JP` at
 /// 0x006A3E57): a distance that is not a number (unordered) is in reach.
 pub fn in_striking_reach(world: &World, tables: &dyn Data, attacker: u32, target: u32) -> bool {
-    let (Some(a), Some(t)) = (world.get(attacker), world.get(target)) else {
+    let (Some(a), Some(t)) = (world.place(attacker), world.get(target)) else {
         return false;
     };
     if t.kind != crate::world::state::object::ObjectType::Creature {

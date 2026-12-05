@@ -245,7 +245,7 @@ mod tests {
     #[test]
     fn select_adjacent_character_0x0060ee60_walks_the_pool_in_camp_and_the_active_party_elsewhere() {
         let (mut w, _, a, _) = party_of_three();
-        let here = w.get(a).unwrap().area;
+        let here = w.place(a).unwrap().area;
         let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
         crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::AVAILABLE);
         let walk = |in_camp: bool| {

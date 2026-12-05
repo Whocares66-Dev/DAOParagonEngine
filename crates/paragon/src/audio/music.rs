@@ -215,7 +215,7 @@ fn regions(
         return;
     }
     let world_place = || {
-        w.get(paragon_core::game::party::selection::controlled(w))
+        w.place(paragon_core::game::party::selection::controlled(w))
             .map(|c| c.position)
     };
     let at = if switched { world_place() } else { None }.unwrap_or_else(|| {

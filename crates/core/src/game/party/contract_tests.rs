@@ -83,7 +83,7 @@ pub(super) fn hero_alone() -> (World, u32) {
 
 /// A creature in the hero's area, in no party yet.
 pub(super) fn stranger(w: &mut World, tag: &str) -> u32 {
-    let area = w.get(w.hero()).unwrap().area;
+    let area = w.place(w.hero()).unwrap().area;
     w.add(ObjectType::Creature, tag, "", area, Vec3::ZERO)
 }
 

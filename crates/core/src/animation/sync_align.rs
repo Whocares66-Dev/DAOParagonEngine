@@ -552,7 +552,7 @@ impl crate::world::World {
         if rate > EPS {
             let (hook, own_root) = (place_of(self, bound)?, root_of(self, owner)?);
             // The bound creature's orientation (+0x130 of the record's creature, 0x007C1BD6-0x007C1BDA).
-            let facing_vector = self.get(bound)?.orientation;
+            let facing_vector = self.place(bound)?.orientation;
             let (goal, rotation) =
                 self.sync_aligns
                     .get_mut(&owner)?
@@ -1949,8 +1949,8 @@ mod tests {
     #[test]
     fn a_victims_turn_is_its_bound_partners_facing_negated() {
         let (mut w, owner, partner) = pair(HOOK);
-        w.get_mut(partner).unwrap().orientation = Vec3::X;
-        w.get_mut(owner).unwrap().orientation = Vec3::Y;
+        w.place_mut(partner).unwrap().orientation = Vec3::X;
+        w.place_mut(owner).unwrap().orientation = Vec3::Y;
         on_attach_point_event(&mut w, owner, VICTIM_ATTACH_EVENT, &text(AT_ONCE + 1.0));
         assert!(!w.sync_align(owner).unwrap().record().unwrap().attacker);
         let model = (Vec3::ZERO, Quat::IDENTITY);
@@ -2062,12 +2062,12 @@ mod tests {
             !crate::ai::movement::plain_placed(&w, &crate::game::NoTables, owner),
             "clear: the controller"
         );
-        w.get_mut(owner).unwrap().placement.manual = true;
+        w.place_mut(owner).unwrap().placement.manual = true;
         assert!(
             crate::ai::movement::plain_placed(&w, &crate::game::NoTables, owner),
             "set: plainly"
         );
-        w.get_mut(owner).unwrap().placement.manual = false;
+        w.place_mut(owner).unwrap().placement.manual = false;
         assert!(
             !crate::ai::movement::plain_placed(&w, &crate::game::NoTables, owner),
             "a zero byte is clear"

@@ -55,14 +55,15 @@ fn an_applied_area_effect_stands_where_its_holder_says() {
         let stationary = stationary_is == Stationary;
         let (mut w, area) = scan_world();
         let c = w.add(ObjectType::Creature, "c", "c", area, xyz(4.0, 5.0, 0.0));
-        w.get_mut(c).unwrap().set_facing(30.0);
+        w.place_mut(c).unwrap().set_facing(30.0);
         let mut e = aoe_effect(SPHERE_ROW);
         e.script.set_vectors(vec![xyz(2.0, 3.0, 0.0), xyz(45.0, 0.0, 0.0)]);
         let holder = if at_area { area } else { c };
         assert_eq!(apply(&mut w, holder, &mut e), AreaOfEffectApplied::Made, "{case}");
         let o = w.get(e.script.objects()[0]).unwrap();
-        assert_eq!((o.area, o.position), (area, place), "{case}");
-        assert!((o.facing() - facing).abs() < 1e-3, "{case}: {}", o.facing());
+        let at = w.place(e.script.objects()[0]).unwrap();
+        assert_eq!((at.area, at.position), (area, place), "{case}");
+        assert!((at.facing() - facing).abs() < 1e-3, "{case}: {}", at.facing());
         assert_eq!(o.aoe.as_ref().unwrap().stationary, stationary, "{case}");
         assert_eq!(o.aoe.as_ref().unwrap().owner, holder, "{case}: attached to its holder");
     }

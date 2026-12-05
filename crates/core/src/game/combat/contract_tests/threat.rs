@@ -460,7 +460,7 @@ fn an_enemy_close_by_is_hated_more() {
     for (case, at, enemy_at, proximity) in cases {
         let mut w = World::default();
         let (c, _) = in_combat(&mut w, 0.0);
-        w.get_mut(c).unwrap().position = at;
+        w.place_mut(c).unwrap().position = at;
         let e = beside(&mut w, c, enemy_at.unwrap_or(Vec3::ZERO));
         if enemy_at.is_none() {
             w.get_mut(e).unwrap().kind = ObjectType::Placeable;
@@ -683,7 +683,7 @@ fn a_threat_command_given_a_cell_of_the_wrong_type_fails_the_script() {
 fn a_threat_command_on_anything_not_a_creature_changes_and_reads_nothing() {
     let mut w = World::default();
     let (c, a, _, _) = three_threats(&mut w);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     let (c_before, p_before) = (table(&w, c), table(&w, p));
     // (case, the command, the object, its other cells, the stack after)

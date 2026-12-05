@@ -913,7 +913,7 @@ mod tests {
     use crate::world::state::object::ObjectType;
 
     fn creature(w: &mut World, tag: &str, level: i32) -> u32 {
-        let area = w.get(w.hero()).unwrap().area;
+        let area = w.place(w.hero()).unwrap().area;
         let id = w.add(ObjectType::Creature, tag, "", area, Vec3::ZERO);
         w.get_mut(id).unwrap().active = true;
         crate::ai::ai_level::store_ai_level(w, id, level);
@@ -1052,7 +1052,7 @@ mod tests {
     #[test]
     fn a_placeable_updates_in_level_zero_its_finished_command_ending_at_its_turn() {
         let mut w = World::default();
-        let area = w.get(w.hero()).unwrap().area;
+        let area = w.place(w.hero()).unwrap().area;
         let p = w.add(ObjectType::Placeable, "lever", "", area, Vec3::ZERO);
         w.get_mut(p).unwrap().active = true;
         w.get_mut(p)
@@ -1076,7 +1076,7 @@ mod tests {
 
     /// An active placeable in the hero's area.
     fn placeable(w: &mut World) -> u32 {
-        let area = w.get(w.hero()).unwrap().area;
+        let area = w.place(w.hero()).unwrap().area;
         let p = w.add(ObjectType::Placeable, "chest", "", area, Vec3::ZERO);
         w.get_mut(p).unwrap().active = true;
         p
@@ -1250,7 +1250,7 @@ mod tests {
         let mut w = World::default();
         w.slice.set_clock(|| 0);
         let p = placeable(&mut w);
-        let area = w.get(p).unwrap().area;
+        let area = w.place(p).unwrap().area;
         let item = w.add(ObjectType::Item, "gem", "", area, Vec3::ZERO);
         w.get_mut(p).unwrap().inventory.push(item);
         w.take_due_for_test();
@@ -1270,7 +1270,7 @@ mod tests {
     /// An active item in the hero's area, at the AI level a script gave it (`SetAILevel`, `ForScript_SetAILevel` 0x0064B480);
     /// `None` leaves it at the -1 it is made with.
     fn item(w: &mut World, level: Option<i32>) -> u32 {
-        let area = w.get(w.hero()).unwrap().area;
+        let area = w.place(w.hero()).unwrap().area;
         let i = w.add(ObjectType::Item, "gem", "", area, Vec3::ZERO);
         w.get_mut(i).unwrap().active = true;
         if let Some(level) = level {
@@ -1433,7 +1433,7 @@ mod tests {
 
     /// A trigger with a command a past step finished, its active byte as given.
     fn finished_trigger(w: &mut World, active: bool) -> u32 {
-        let area = w.get(w.hero()).unwrap().area;
+        let area = w.place(w.hero()).unwrap().area;
         let t = w.add(ObjectType::Trigger, "trap", "", area, Vec3::ZERO);
         w.get_mut(t).unwrap().active = true;
         w.add_command(
@@ -1478,7 +1478,7 @@ mod tests {
     #[test]
     fn update_0x00798db0_a_trigger_ages_no_effects() {
         let mut w = World::default();
-        let area = w.get(w.hero()).unwrap().area;
+        let area = w.place(w.hero()).unwrap().area;
         let with_instant = |w: &mut World, kind: ObjectType| {
             let id = w.add(kind, "o", "", area, Vec3::ZERO);
             w.get_mut(id).unwrap().active = true;
@@ -1530,7 +1530,7 @@ mod tests {
     #[test]
     fn an_area_of_effect_ages_its_effects_unless_its_duration_ran_out() {
         let aoe = |w: &mut World, duration_ms: u32| {
-            let area = w.get(w.hero()).unwrap().area;
+            let area = w.place(w.hero()).unwrap().area;
             let id = w.add(ObjectType::AreaOfEffect, "aoe", "", area, Vec3::ZERO);
             let o = w.get_mut(id).unwrap();
             o.active = true;
@@ -1584,7 +1584,7 @@ mod tests {
     #[test]
     fn update_0x007e4af0_steps_the_commands_only_of_an_area_of_effect_that_goes_on() {
         let aoe = |w: &mut World, duration_ms: u32| {
-            let area = w.get(w.hero()).unwrap().area;
+            let area = w.place(w.hero()).unwrap().area;
             let id = w.add(ObjectType::AreaOfEffect, "aoe", "", area, Vec3::ZERO);
             let o = w.get_mut(id).unwrap();
             o.active = true;

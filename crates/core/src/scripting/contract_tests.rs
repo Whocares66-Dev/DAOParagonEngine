@@ -133,7 +133,7 @@ pub(crate) fn world() -> World {
 pub(crate) fn area(w: &mut World) -> u32 {
     let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
     let hero = w.hero();
-    w.get_mut(hero).unwrap().area = area;
+    w.place_mut(hero).unwrap().area = area;
     area
 }
 

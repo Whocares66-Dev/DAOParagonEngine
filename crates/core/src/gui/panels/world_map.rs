@@ -168,7 +168,7 @@ pub fn travel_with(t: &mut Tree, f: &mut Functions<'_>, poll: &mut TravelPoll, l
 /// animating, it is told the area is loaded, once a leg (the exe tells it at every poll; here the call reaches the movie
 /// a frame later, and a second one made before the first has run would stop the movie short).
 fn poll_movie(t: &mut Tree, world: &mut World, area: &mut u32, log: &mut Vec<String>) {
-    let here = world.get(world.hero()).map_or(0, |h| h.area);
+    let here = world.place(world.hero()).map_or(0, |h| h.area);
     let moved = std::mem::replace(area, here) != here;
     let loading = world.game_mode_controller.mode() == GameMode::Loading
         || AREA_LOAD_EVENTS.clone().any(|kind| world.has_queued(kind));

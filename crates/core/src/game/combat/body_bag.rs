@@ -93,8 +93,10 @@ pub(crate) fn spawn_body_bag(game: &mut Game<'_>, creature: u32, force: bool) {
     }
     let name = bag_name(game.world, game.tables(), creature);
     let world = &mut *game.world;
-    let Some(o) = world.get(creature) else { return };
-    if world.get(o.area).is_none() {
+    let (Some(o), Some(place)) = (world.get(creature), world.place(creature)) else {
+        return;
+    };
+    if world.get(place.area).is_none() {
         return;
     }
     // +0x790 as it stands (0x006A9255, 0x006A92B9): a bag destroyed since is still recorded.
@@ -106,7 +108,7 @@ pub(crate) fn spawn_body_bag(game: &mut Game<'_>, creature: u32, force: bool) {
     {
         return;
     }
-    let (area, position, orientation) = (o.area, o.position, o.orientation);
+    let (area, position, orientation) = (place.area, place.position, place.orientation);
     let bag = if recorded == OBJECT_INVALID {
         let bag = world.add(ObjectType::Placeable, BODY_BAG, BODY_BAG, area, position);
         if let Some(b) = world.get_mut(bag) {
@@ -127,10 +129,10 @@ pub(crate) fn spawn_body_bag(game: &mut Game<'_>, creature: u32, force: bool) {
     if let Some(o) = world.creature_mut(creature) {
         o.corpse.body_bag = Some(bag);
     }
-    if let Some(b) = world.get_mut(bag) {
-        if let Some(h) = b.placeable.as_mut() {
-            h.container.lootable_object = Some(creature);
-        }
+    if let Some(h) = world.get_mut(bag).and_then(|b| b.placeable.as_mut()) {
+        h.container.lootable_object = Some(creature);
+    }
+    if let Some(b) = world.place_mut(bag) {
         b.position = position;
         b.orientation = orientation;
         // The creature's appearance is not taken here: `CacheBodyBagAppearanceType` (0x0074CB30) takes it at the first ask of

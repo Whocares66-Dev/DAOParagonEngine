@@ -450,7 +450,7 @@ pub fn is_object_in_member_room(world: &World, data: &dyn Data, o: u32) -> bool 
 pub fn current_area(world: &World) -> Option<u32> {
     world
         .stage_area
-        .or_else(|| world.get(controlled(world)).map(|c| c.area))
+        .or_else(|| world.place(controlled(world)).map(|c| c.area))
 }
 
 /// `CClientExoApp::GetControlledCreatureArea` (0x005D6B30): the controlled creature (`GetControlledCreature` 0x005D5CC0, a
@@ -460,6 +460,7 @@ pub fn get_controlled_creature_area(world: &World) -> Option<u32> {
     world
         .get(controlled(world))
         .filter(|c| c.kind == ObjectType::Creature)
+        .and(world.place(controlled(world)))
         .map(|c| c.area)
         .filter(|&a| world.get(a).is_some_and(|o| o.kind == ObjectType::Area))
 }

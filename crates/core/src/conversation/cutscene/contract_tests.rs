@@ -368,7 +368,7 @@ fn the_end_puts_each_bound_object_where_its_cut_says() {
     let moved = w.add(ObjectType::Creature, "b", "b", area, Vec3::new(2.0, 0.0, 0.0));
     let placeable = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(3.0, 0.0, 0.0));
     let record = |w: &World, cut: &CutscenePlayer, object: u32| {
-        let o = w.get(object).unwrap();
+        let o = w.place(object).unwrap();
         BindRecord {
             object,
             position: o.position,
@@ -384,7 +384,7 @@ fn the_end_puts_each_bound_object_where_its_cut_says() {
         .iter()
         .map(|&o| (record(&w, &script, o), record(&w, &line, o)))
         .collect();
-    w.get_mut(moved).unwrap().position = Vec3::new(9.0, 9.0, 0.0);
+    w.place_mut(moved).unwrap().position = Vec3::new(9.0, 9.0, 0.0);
     for (in_script, _) in &records {
         assert_eq!(script.end_place(&w, in_script), Some(EndPlace::Bound));
     }

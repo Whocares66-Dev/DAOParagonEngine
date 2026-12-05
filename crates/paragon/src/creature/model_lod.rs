@@ -232,7 +232,7 @@ mod tests {
         app.add_systems(Update, show_lod);
         let object = {
             let w = rules::rules_mut(app.world_mut());
-            let here = w.get(w.hero()).unwrap().area;
+            let here = w.place(w.hero()).unwrap().area;
             w.add(
                 paragon_core::world::state::object::ObjectType::Creature,
                 "wielder",

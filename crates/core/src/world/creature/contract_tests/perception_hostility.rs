@@ -100,7 +100,7 @@ fn a_creature_announces_its_own_again_in_ascending_id() {
     perception_range(&mut w, other, 10.0);
     assert!(low < high, "fixture: the ids");
     frames(&mut w, &Sight::default(), &FRAME);
-    w.get_mut(low).unwrap().position = Vec3::new(0.0, 5.0, 0.0);
+    w.place_mut(low).unwrap().position = Vec3::new(0.0, 5.0, 0.0);
     frames(&mut w, &Sight::default(), &FRAME);
     told(&mut w, other);
     // Groups 0 and 2 are each hostile to 1 and not to 0.

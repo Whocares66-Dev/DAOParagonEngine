@@ -761,6 +761,8 @@ fn make_area_contents(
         );
         if let Some(o) = world.get_mut(object) {
             o.active = placed.active;
+        }
+        if let Some(o) = world.place_mut(object) {
             // Its facing from the area's orientation, as a waypoint's above, before anything reads it (#284). Its shapes
             // go into the physics scene turned by it once, the first frame `ground::placeable_shapes` sees the object (the
             // engine's AddToScene 0x0074F7A0, DAOLib dev/PLACEABLES.md); `places_to_world`, which until now gave a
@@ -770,6 +772,8 @@ fn make_area_contents(
             // when the facing changes (#80). INFERRED: that the engine's load sets the orientation before AddToScene
             // (the order inside CCPlaceable's load is not read).
             o.load_rotation(placed.turn.core());
+        }
+        if let Some(o) = world.get_mut(object) {
             // Its state from the area's InitialState, as the engine's load sets it
             // (SetPlaceableState(InitialState, 1): no transition, the state's idle and patch).
             if let Some(placeable) = o.placeable.as_mut() {
@@ -905,7 +909,7 @@ fn make_area_contents(
             |locals| t.placed.set_vars(locals),
         );
         // Its orientation as placed or saved (the common read 0x00698ED0), which a save writes back.
-        if let Some(o) = world.get_mut(id) {
+        if let Some(o) = world.place_mut(id) {
             o.load_rotation(t.placed.turn.core());
         }
         if let Some(saved) = &t.placed.saved {
@@ -1003,10 +1007,6 @@ fn make_area_contents(
             for (key, v) in placed.instance_state(o.kind) {
                 o.set_field(key, paragon_core::world::state::record::Value::Int(v));
             }
-            // Its InteractRadius (+0x3CC, CCObject's part of the reader 0x0069AAD0): the instance's where it has one.
-            if let Some(r) = placed.fields.interact_radius {
-                o.interaction_radius = r;
-            }
             // Its Importance (+0xCF8): the instance's (`CCCreature::ReadFields` 0x006C06F0, 0x006C076A) or the save's
             // (`LoadFromStruct` 0x006BE980, 0x3F87), which its save writes again (`SaveToStruct` 0x006B2470).
             if let Some(importance) = placed.importance
@@ -1022,6 +1022,12 @@ fn make_area_contents(
             {
                 c.combat.set_keeps_weapons_drawn(true);
             }
+        }
+        // Its InteractRadius (+0x3CC, CCObject's part of the reader 0x0069AAD0): the instance's where it has one.
+        if let Some(r) = placed.fields.interact_radius
+            && let Some(o) = world.place_mut(object)
+        {
+            o.interaction_radius = r;
         }
         // The template's lists (`LoadTemplateAbilityLists` 0x0071F1F0, from `LoadFromTemplate`), before its items: each
         // ability given with its passive, or, for a creature a save restores, quietly (`CCCreature::Load` 0x006ABDC0 holds

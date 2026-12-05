@@ -126,7 +126,7 @@ fn impact(w: &mut World, data: Option<&dyn Data>, caster: u32, record: CastRecor
 fn set_ability_result_fills_the_cast_record_from_the_use_under_way() {
     let (mut w, caster, target) = using();
     let hero = w.hero();
-    let area = w.get(caster).unwrap().area;
+    let area = w.place(caster).unwrap().area;
     let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
     let point = Vec3::new(3.0, 4.0, 5.0);
     // (case, the use's item, the record before, the cells, the arguments, the record after, the cells left)
@@ -198,7 +198,7 @@ fn set_ability_result_fills_the_cast_record_from_the_use_under_way() {
 fn set_ability_result_writes_nothing_without_a_creatures_use_under_way() {
     let (mut w, caster, _) = using();
     let hero = w.hero();
-    let area = w.get(caster).unwrap().area;
+    let area = w.place(caster).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     w.get_mut(p).unwrap().current = Some(use_of(ARCANE_BOLT, p, None, Vec3::new(1.0, 1.0, 1.0)));
     let queued = in_area(&mut w, Vec3::ZERO);
@@ -550,7 +550,7 @@ fn a_cast_clips_impact_is_the_records_from_set_ability_result() {
 #[test]
 fn a_load_hands_the_whole_cast_record_to_the_projectile() {
     let (mut w, caster, target) = using();
-    let area = w.get(caster).unwrap().area;
+    let area = w.place(caster).unwrap().area;
     let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
     let record = CastRecord { item, ..filled(target) };
     crate::test_support::creature_data_mut(w.get_mut(caster).unwrap()).cast = record;
@@ -717,7 +717,7 @@ fn an_ability_projectiles_arrival_queues_cast_impact_to_its_receiver() {
 #[test]
 fn an_arrivals_objects_name_the_hits_or_the_records_target() {
     let (mut w, caster, target) = using();
-    let area = w.get(caster).unwrap().area;
+    let area = w.place(caster).unwrap().area;
     let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
     let item = of_type(ITEM_TYPE);
     let flying = launched_toward(Vec3::new(14.0, 5.0, 6.0));

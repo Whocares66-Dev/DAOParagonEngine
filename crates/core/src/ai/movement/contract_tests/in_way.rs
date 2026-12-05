@@ -456,7 +456,7 @@ fn a_creature_that_cannot_be_pushed_is_asked_nothing() {
 fn a_pushed_creature_is_queued_a_running_move_to_the_spot_found() {
     let mut w = World::default();
     let (hero, one) = hero_and_member(&mut w, Vec3::new(0.1, 0.5, 0.0));
-    let area = w.get(one).unwrap().area;
+    let area = w.place(one).unwrap().area;
     let found = Vec3::new(4.0, 5.0, 1.0);
     let tables = PushTables::sized(Some(found));
     assert_eq!(
@@ -559,7 +559,7 @@ fn out_of_combat_party_bytes_and_bump_levels_choose_who_is_pushed() {
         crate::game::creature_update::refresh_party_byte(&mut w, hero);
         let make = |w: &mut World, who: Who, at: Vec3| match who {
             Who::Hero => {
-                w.get_mut(hero).unwrap().position = at;
+                w.place_mut(hero).unwrap().position = at;
                 hero
             }
             Who::Member(look) | Who::Stranger(look) => {
@@ -851,7 +851,7 @@ fn in_combat_a_walker_in_no_room_does_nothing() {
     let streams = w.random;
     let mut blocked = Blocked::Clear;
     let verdict = on_game(&mut w, None, |f| {
-        let at = f.game.world.get(walker).unwrap().position;
+        let at = f.game.world.place(walker).unwrap().position;
         crate::ai::in_way::step(
             &mut f.game,
             walker,

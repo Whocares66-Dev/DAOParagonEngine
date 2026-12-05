@@ -232,7 +232,7 @@ fn a_regions_diff_tells_each_left_then_each_entered() {
     let (mut w, _, c, trigger, _) = affecting(xyz(2.0, 0.0, 0.0));
     refresh_trigger_membership(&mut w, c);
     assert!(told(&mut w).is_empty() && regions(&w, c).is_empty());
-    w.get_mut(c).unwrap().position = xyz(0.5, 0.0, 50.0);
+    w.place_mut(c).unwrap().position = xyz(0.5, 0.0, 50.0);
     refresh_trigger_membership(&mut w, c);
     assert_eq!((told(&mut w), regions(&w, c)), (vec![(trigger, ENTER)], vec![trigger]));
 }
@@ -322,7 +322,11 @@ fn a_regions_event_carries_the_creature_and_the_regions_creator() {
             w.get_mut(trigger).unwrap().disabled_events.insert(EXIT);
         }
         let region = if trigger_kind { trigger } else { aoe };
-        let untouched = |w: &World| w.get(aoe).map(|o| (o.position, o.area, o.active));
+        let untouched = |w: &World| {
+            w.get(aoe)
+                .zip(w.place(aoe))
+                .map(|(o, place)| (place.position, place.area, o.active))
+        };
         let before = untouched(&w);
         enter_regions(&mut w, c, vec![region]);
         enter_regions(&mut w, c, Vec::new());
@@ -491,7 +495,7 @@ fn a_creatures_life_and_place_diff_its_regions_inside_the_call() {
     for (case, x, life, ends, events) in walks {
         let (dead, inside) = (life == Dead, ends == ListedIn);
         w.set_dead_for_test(walker, dead);
-        let was = std::mem::replace(&mut w.get_mut(walker).unwrap().position, xyz(x, 0.0, 0.0));
+        let was = std::mem::replace(&mut w.place_mut(walker).unwrap().position, xyz(x, 0.0, 0.0));
         position_set(&mut w, walker, was);
         assert_eq!(listed(&w, walker, aoe), inside, "{case}");
         assert_eq!(told(&mut w), events, "{case}");
@@ -549,9 +553,10 @@ fn a_walk_into_or_out_of_a_region_is_heard_at_the_next_update() {
     );
     let aoe = the_aoe(&w).expect("an area effect made");
     let o = w.get(aoe).unwrap();
+    let place = w.place(aoe).unwrap();
     let a = record(&w, aoe);
     assert_eq!(
-        (o.area, o.position, o.tag.as_str()),
+        (place.area, place.position, o.tag.as_str()),
         (area, xyz(10.0, 10.0, 0.0), "AOE_PRESSURE_PLATE_SQR_DWF")
     );
     assert_eq!(
@@ -583,7 +588,7 @@ fn a_walk_into_or_out_of_a_region_is_heard_at_the_next_update() {
     ];
     for (case, at, ran, after) in steps {
         let inside = after == OnThePlate;
-        w.get_mut(c).unwrap().position = at;
+        w.place_mut(c).unwrap().position = at;
         assert_eq!(frame(&mut w, 16), ran, "{case}");
         assert_eq!(is_in_aoe(&mut w, c, aoe), inside, "{case}");
         let want = if inside { vec![O(c)] } else { Vec::new() };
@@ -608,7 +613,7 @@ fn a_walk_into_or_out_of_a_region_is_heard_at_the_next_update() {
         ("off it: EXIT", 2.0, printed(EXIT, c, c, 0, trigger, WhileUnlisted)),
         ("back: ENTER", 0.0, printed(ENTER, c, c, 0, trigger, WhileListed)),
     ] {
-        w.get_mut(c).unwrap().position = xyz(x, 0.0, 0.0);
+        w.place_mut(c).unwrap().position = xyz(x, 0.0, 0.0);
         assert_eq!(step(&mut w), ran, "{case}");
     }
     let aoe = sphere_at(&mut w, area, 0.0, 1.0);
@@ -711,7 +716,7 @@ fn a_creature_carries_its_attached_area_effects_where_it_moves() {
                 attach_to_object(&mut w, aoe, other);
                 assert!(owned_areas_of_effect(&w, owner).is_empty(), "{case}");
                 assert_eq!(owned_areas_of_effect(&w, other), [aoe], "{case}");
-                w.get_mut(other).unwrap().position = v(-8.0, 0.0, 0.0);
+                w.place_mut(other).unwrap().position = v(-8.0, 0.0, 0.0);
                 move_linked_objects(&mut w, other);
             }
             Setup::Second => {
@@ -723,14 +728,14 @@ fn a_creature_carries_its_attached_area_effects_where_it_moves() {
             _ => {}
         }
         if !matches!(setup, Setup::Still) {
-            w.get_mut(owner).unwrap().position = v(10.0, 0.0, 0.0);
+            w.place_mut(owner).unwrap().position = v(10.0, 0.0, 0.0);
         }
         move_linked_objects(&mut w, owner);
-        assert_eq!(w.get(aoe).unwrap().position, at, "{case}");
+        assert_eq!(w.place(aoe).unwrap().position, at, "{case}");
         assert_eq!(listed(&w, near, aoe), near_listed, "{case}");
         if let Some(s) = second {
             assert_eq!(
-                w.get(s).unwrap().position,
+                w.place(s).unwrap().position,
                 v(10.0, 0.0, 0.0),
                 "{case}: the other follows"
             );
@@ -762,7 +767,7 @@ fn a_creature_carries_its_attached_area_effects_where_it_moves() {
     assert_eq!(by_x(&w), [plate, near]);
     crate::world::placement::set_position(&mut w, &crate::game::NoTables, plate, xyz(20.0, 0.0, 0.0), false);
     assert_eq!(
-        (w.get(plate).unwrap().position, w.get(aoe).unwrap().position),
+        (w.place(plate).unwrap().position, w.place(aoe).unwrap().position),
         (xyz(20.0, 0.0, 0.0), Vec3::ZERO)
     );
     assert!(!listed(&w, near, aoe) && drain(&mut w).is_empty());
@@ -770,10 +775,10 @@ fn a_creature_carries_its_attached_area_effects_where_it_moves() {
     // An inactive owner walking carries it all the same (every position change, active or not).
     let (mut w, _, owner, _, aoe) = linked(true);
     w.get_mut(owner).unwrap().active = false;
-    w.get_mut(owner).unwrap().position = xyz(10.0, 0.0, 0.0);
+    w.place_mut(owner).unwrap().position = xyz(10.0, 0.0, 0.0);
     crate::game::combat::aoe::creatures_moved(&mut w);
     assert_eq!(
-        w.get(aoe).unwrap().position,
+        w.place(aoe).unwrap().position,
         xyz(10.0, 0.0, 0.0),
         "an inactive owner's walk"
     );
@@ -855,7 +860,7 @@ fn an_owners_placement_takes_its_area_effects_along_and_tells_those_inside_again
         }
         if moved {
             who.push(creature_at(&mut w, area, 11.0));
-            w.get_mut(owner).unwrap().position = xyz(10.0, 0.0, 0.0);
+            w.place_mut(owner).unwrap().position = xyz(10.0, 0.0, 0.0);
         }
         if owner_listed {
             list_on(&mut w, owner, aoe);
@@ -873,13 +878,17 @@ fn an_owners_placement_takes_its_area_effects_along_and_tells_those_inside_again
             .collect();
         assert_eq!(entered, enters.iter().map(|&i| who[i]).collect::<Vec<_>>(), "{case}");
         assert_eq!(regions(&w, owner), [aoe], "{case}: the owner listed once");
-        assert_eq!(w.get(aoe).unwrap().position, w.get(owner).unwrap().position, "{case}");
+        assert_eq!(
+            w.place(aoe).unwrap().position,
+            w.place(owner).unwrap().position,
+            "{case}"
+        );
     }
     // A walk, then a placement there, then another area: it follows each time (the follow of a jump and of an area
     // change).
     let (mut w, _, owner, near, aoe) = linked(true);
     let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
-    w.get_mut(owner).unwrap().position = xyz(10.0, 0.0, 0.0);
+    w.place_mut(owner).unwrap().position = xyz(10.0, 0.0, 0.0);
     assert_eq!(
         frame(&mut w, 16),
         printed(ENTER, OBJECT_INVALID, near, 0, aoe, WhileListed),
@@ -899,7 +908,7 @@ fn an_owners_placement_takes_its_area_effects_along_and_tells_those_inside_again
     assert!(listed(&w, owner, aoe) && listed(&w, near, aoe));
     w.put_in_area(owner, elsewhere);
     with_scripts(&mut w, |f| crate::game::combat::aoe::carry_attached(&mut f.game, owner));
-    assert_eq!(w.get(aoe).unwrap().area, elsewhere, "another area: it goes too");
+    assert_eq!(w.place(aoe).unwrap().area, elsewhere, "another area: it goes too");
     // Taken out of its area with its owner, a rectangle joins the same area again with its owner, its corners laid at
     // the new place; one not put back enters no one.
     let (mut w, area, owner, near, aoe) = linked(true);
@@ -909,23 +918,23 @@ fn an_owners_placement_takes_its_area_effects_along_and_tells_those_inside_again
         a.place_corners(Vec3::ZERO, 0.0);
     }
     with_scripts(&mut w, |f| leave_areas_of_effect(&mut f.game, owner));
-    w.get_mut(near).unwrap().position = xyz(1.0, 0.0, 0.0);
+    w.place_mut(near).unwrap().position = xyz(1.0, 0.0, 0.0);
     crate::game::combat::aoe::creatures_moved(&mut w);
     assert!(!listed(&w, near, aoe), "in no area: enters no one");
     let at = xyz(5.0, 0.0, 0.0);
-    w.get_mut(owner).unwrap().position = at;
+    w.place_mut(owner).unwrap().position = at;
     with_scripts(&mut w, |f| crate::game::combat::aoe::carry_attached(&mut f.game, owner));
-    let o = w.get(aoe).unwrap();
+    let (o, here) = (w.get(aoe).unwrap(), w.place(aoe).unwrap());
     let mut laid = o.aoe.clone().unwrap();
-    laid.place_corners(at, o.facing());
+    laid.place_corners(at, here.facing());
     assert_eq!(
-        (o.area, &record(&w, aoe).corners),
+        (here.area, &record(&w, aoe).corners),
         (area, &laid.corners),
         "joined again, corners laid there"
     );
     // Placed while inactive or dead, the owner carries nothing; alive and active again, it does.
     let (mut w, _, owner, _, aoe) = linked(true);
-    w.get_mut(owner).unwrap().position = xyz(10.0, 0.0, 0.0);
+    w.place_mut(owner).unwrap().position = xyz(10.0, 0.0, 0.0);
     for (case, active, dead, at) in [
         ("inactive: left where it was", false, false, Vec3::ZERO),
         ("dead: left where it was", true, true, Vec3::ZERO),
@@ -934,7 +943,7 @@ fn an_owners_placement_takes_its_area_effects_along_and_tells_those_inside_again
         w.get_mut(owner).unwrap().active = active;
         w.set_dead_for_test(owner, dead);
         with_scripts(&mut w, |f| crate::game::combat::aoe::carry_attached(&mut f.game, owner));
-        assert_eq!(w.get(aoe).unwrap().position, at, "{case}");
+        assert_eq!(w.place(aoe).unwrap().position, at, "{case}");
     }
 }
 

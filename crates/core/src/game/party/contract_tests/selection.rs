@@ -258,7 +258,7 @@ fn a_new_party_controls_no_one() {
 #[test]
 fn an_area_hears_the_controlled_creature_leave() {
     let (mut w, hero, a, _) = three();
-    let area = w.get(hero).unwrap().area;
+    let area = w.place(hero).unwrap().area;
     assert!(set_selection_list(&mut w, &[a], true));
     assert!(!w.area_hears_exit(hero, area), "the hero, not controlled");
     assert!(w.area_hears_exit(a, area), "the controlled member");
@@ -295,7 +295,7 @@ fn control_in_another_area_makes_it_current() {
 fn the_controlled_creatures_area_is_asked_of_the_controlled_creature() {
     let areas = |w: &World| (get_controlled_area(w), get_controlled_creature_area(w), current_area(w));
     let (mut w, hero, a, _) = three();
-    let here = w.get(hero).unwrap().area;
+    let here = w.place(hero).unwrap().area;
     let there = w.add(ObjectType::Area, "there", "there", w.module(), Vec3::ZERO);
     w.put_in_area(a, there);
     assert_eq!(areas(&w), (Some(here), Some(here), Some(here)), "the hero controlled");
@@ -338,7 +338,7 @@ fn the_controlled_creatures_area_is_asked_of_the_controlled_creature() {
     assert_eq!(areas(&w), (None, None, None), "nobody controlled");
     call(&mut w, hero, SET_PRIMARY_CONTROLLED, &[O(hero)]);
     assert!(members(&w).is_empty());
-    let here = w.get(hero).unwrap().area;
+    let here = w.place(hero).unwrap().area;
     assert_eq!(areas(&w), (None, Some(here), Some(here)), "an empty active party");
 }
 
@@ -705,7 +705,7 @@ fn making_the_selection_one_creature() {
         ObjectType::Placeable,
         "chest",
         "",
-        w.get(hero).unwrap().area,
+        w.place(hero).unwrap().area,
         Vec3::new(1.0, 0.0, 0.0),
     );
     assert!(!set_selection(&mut w, chest, true), "a placeable is no creature");
@@ -1322,7 +1322,7 @@ fn the_bar_holds_the_first_four_members_and_their_summons() {
 
     let (mut w, m) = party_of(2, Vec3::new(0.0, -3.0, 0.0));
     let hero = w.hero();
-    let area = w.get(hero).unwrap().area;
+    let area = w.place(hero).unwrap().area;
     let pet = crate::test_support::creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
     let key = "creature.summon_link.summoned_creature";
     w.get_mut(m[0])
@@ -1375,7 +1375,7 @@ fn the_bar_counts_its_living_and_selected_members() {
 
     let (mut w, m) = party_of(1, Vec3::new(0.0, -3.0, 0.0));
     let hero = w.hero();
-    let area = w.get(hero).unwrap().area;
+    let area = w.place(hero).unwrap().area;
     let pet = crate::test_support::creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
     assert!(set_selection_list(&mut w, &[pet], true));
     assert_eq!(counts(&w).1, 0, "a summon no slot carries");

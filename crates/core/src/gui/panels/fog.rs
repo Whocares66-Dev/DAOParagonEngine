@@ -194,7 +194,7 @@ impl Grid {
     /// explored cell is near its place (`!NoExploredCellNear` of its x and y, +0x120, at 0x007C9C0A-0x007C9C1A). An id that
     /// names no object gives none (`GetObjectById` 0x005D5BE0 null, the JZ at 0x007C9C08).
     pub fn update_map_note_visible(&self, world: &crate::world::World, id: u32) -> Option<bool> {
-        let o = world.get(id)?;
+        let o = world.place(id)?;
         Some(!self.no_explored_cell_near(o.position.x, o.position.y))
     }
 
@@ -1437,9 +1437,9 @@ mod tests {
     fn an_object_is_tested_where_it_stands() {
         let (mut w, note, g) = noted(Vec3::new(30.0, 12.0, 0.0));
         assert_eq!(g.update_map_note_visible(&w, note), Some(true));
-        w.get_mut(note).unwrap().position = Vec3::new(30.0, 50.0, 0.0);
+        w.place_mut(note).unwrap().position = Vec3::new(30.0, 50.0, 0.0);
         assert_eq!(g.update_map_note_visible(&w, note), Some(false));
-        w.get_mut(note).unwrap().position = Vec3::new(31.0, 13.0, 0.0);
+        w.place_mut(note).unwrap().position = Vec3::new(31.0, 13.0, 0.0);
         assert_eq!(g.update_map_note_visible(&w, note), Some(true));
     }
 
@@ -1463,7 +1463,7 @@ mod tests {
     /// The world of [`noted`] with a second object, far (40 m above the explored corner, past SEEN): (world, near, far, grid).
     fn near_and_far() -> (crate::world::World, u32, u32, Grid) {
         let (mut w, near, g) = noted(Vec3::new(31.0, 13.0, 0.0));
-        let area = w.get(near).unwrap().area;
+        let area = w.place(near).unwrap().area;
         let far = w.add(
             crate::world::state::object::ObjectType::Placeable,
             "f",

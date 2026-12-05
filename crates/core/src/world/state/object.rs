@@ -2,7 +2,6 @@
 
 use crate::game::commands::CommandData;
 use crate::game::commands::Location;
-use crate::math::Vec3;
 use crate::rendering::model_lod_level::LEVEL_1_UNAVAILABLE;
 use crate::rendering::model_lod_level::NO_MODEL_LEVEL;
 use crate::rendering::model_lod_level::forced_unavailable_levels;
@@ -14,6 +13,7 @@ use crate::world::state::script_variables::Locals;
 use std::collections::VecDeque;
 use std::hash::Hash;
 
+pub mod place;
 pub mod saved;
 
 /// An object's type, as `GetObjectType` answers it: script.ldf's `OBJECT_TYPE_*`, one bit each.
@@ -111,23 +111,6 @@ pub struct Object {
     pub tag: String,
     /// Its template's name (a `.utc`, `.utp`, ... without the extension).
     pub resref: String,
-    /// The area it is in; the module's own id for an area, none for the module.
-    pub area: u32,
-    /// Where it is, in the game's axes (z up).
-    pub position: Vec3,
-    /// Its orientation vector, `CCObject` +0x130, in the game's axes: the one stored truth of where it faces, written raw by
-    /// `CCObject::SetOrientation` (0x00694CE0), neither normalized nor flattened. The constructor's is (0, 1, 0) (0x006999E8).
-    /// Movement, root motion and `SetFacingAngle` write it horizontal and unit ([`Object::set_facing`]); `SetLocation`,
-    /// `CreateObject`, `JumpToLocation` and the party picker copy a location's or a marker's as it is, (0, 0, 0) for one
-    /// never set; `SetOrientation`, `SetFacing` on an inactive object and the loaders leave it unit but possibly tilted
-    /// (DAOLib dev/script_commands/posorient.md, "Who can leave a creature's +0x130 tilted or not unit"). The model takes its
-    /// yaw alone ([`Object::facing`]); the melee ring and `GetAngleBetweenObjects` read it in 3-D.
-    pub orientation: Vec3,
-    /// The quaternion its placement was read with, `CCObject` +0x140 (x, y, z, w): field 5 of the struct it was loaded from
-    /// (`CCObject::LoadPlacementFromStruct` 0x00697B50, which then gives +0x130 its Y axis), the constructor's identity
-    /// (0x006997E3 to 0x006997F7) for one never loaded. A placeable's model is turned by it when it is made
-    /// (`CCPlaceable::OnModelReady` 0x00751FB0, its `AnimBase::SetOrientation` at 0x00752015), so its pitch and roll are what the save writes ([`Object::saved_rotation`]).
-    pub rotation: crate::math::Quat,
     pub active: bool,
     /// A deactivation pending: the exe's creature byte +0x421, set by a CommandMoveToLocation with
     /// bDeactivateAtEnd when it starts (0x00745770, lib-agent-2's reading) and cleared by
@@ -202,11 +185,6 @@ pub struct Object {
     /// object's queue at +0x158 ([`crate::game::end_shared::LoadedShots`]), a creature's and a placeable's alike (a
     /// placeable's container loads its shots too).
     pub loaded: crate::game::end_shared::LoadedShots,
-    /// How far from its edge a user stands to use it, metres: `CCObject` +0x3CC, `GetInteractionRadius` 0x006953D0 (the
-    /// constructor's 0, `ReadFields` 0x0069AAD0 over the instance's or the template's `InteractRadius`, saved as
-    /// `SavegameInteractionRadius` 16262). A placeable's approach adds it to the user's PersonalSpace
-    /// ([`crate::ai::pathfinding::grid::WalkGrid::melee_ring_spot`]).
-    pub interaction_radius: f32,
     /// The abilities it holds, with their cooldowns ([`crate::game::abilities::held`]).
     pub abilities: crate::game::abilities::held::Abilities,
     /// The event types its script is not sent (EnablevEvent).
@@ -271,8 +249,6 @@ pub struct Object {
     pub map_marker: MapMarker,
     /// Its AI level and the script's pin on it.
     pub ai_level: AiLevel,
-    /// How it is set down.
-    pub placement: Placement,
     /// Its name (`CCObject` +0xD4, a `LocString`): what its template's LocName, SetLocName or SetName gave it.
     pub name: TlkString,
     /// Its purse and its backpack's size, where its items are kept in an `Inventory` or an `ItemRepository`.
@@ -558,7 +534,6 @@ impl Object {
             ("interaction", R(view(&self.interaction))),
             ("map_marker", R(view(&self.map_marker))),
             ("ai_level", R(view(&self.ai_level))),
-            ("placement", R(view(&self.placement))),
             ("scene", R(view(&self.scene))),
             ("name", record::Value::Tlk(self.name.clone())),
             ("purse", R(view(&self.purse))),
@@ -634,7 +609,6 @@ impl Object {
             "interaction" => record::set(&mut self.interaction, rest, value),
             "map_marker" => record::set(&mut self.map_marker, rest, value),
             "ai_level" => record::set(&mut self.ai_level, rest, value),
-            "placement" => record::set(&mut self.placement, rest, value),
             "scene" => record::set(&mut self.scene, rest, value),
             "name" => self.name.set(rest, value),
             "purse" => record::set(&mut self.purse, rest, value),
@@ -664,7 +638,6 @@ impl Object {
             "interaction" => record::get(&self.interaction, rest),
             "map_marker" => record::get(&self.map_marker, rest),
             "ai_level" => record::get(&self.ai_level, rest),
-            "placement" => record::get(&self.placement, rest),
             "scene" => record::get(&self.scene, rest),
             "name" => self.name.get(rest),
             "purse" => record::get(&self.purse, rest),
@@ -728,68 +701,6 @@ impl Object {
         self.unavailable_levels = forced_unavailable_levels(lod);
     }
 
-    /// Its facing, the engine angle in degrees (-180 to 180, 0 along +y, counter-clockwise): the orientation's yaw alone,
-    /// `Vector::ToAngle` (0x004EE570) atan2(-x, y), which ignores z and length, as the model's turn takes it (slot +0x80,
-    /// 0x00A5CBE0) and `GetFacing` (0x00655090) reads it.
-    pub fn facing(&self) -> f32 {
-        self.orientation.to_angle()
-    }
-
-    /// Faced along the engine angle `facing` (degrees) on the ground: `CCObject::SetFacing(float)` (0x00699EB0) writes
-    /// (-sin a, cos a, 0) (`Vector::FromAngle` 0x004EAE30), horizontal and unit, as the movement, the root motion and a
-    /// placeable's turn do.
-    pub fn set_facing(&mut self, facing: f32) {
-        self.orientation = Vec3::from_angle(facing);
-    }
-
-    /// Placed as a loader places it (`CCObject::LoadPlacementFromStruct` 0x00697B50, `ReadFields` 0x0069AC75, `LoadFromStruct`
-    /// 0x00698F84): the file's quaternion kept (+0x140) and its Y axis the orientation vector (`Quaternion::GetYAxis`
-    /// 0x004CBD30 into `SetOrientation`).
-    pub fn load_rotation(&mut self, q: crate::math::Quat) {
-        self.rotation = q;
-        self.orientation = q.y_axis();
-    }
-
-    /// The engine angle, in degrees, of a creature a save holds with the quaternion `q`: the loader takes the quaternion
-    /// as it is, with no normalizing, and makes its Y axis the orientation vector (`CCObject::LoadFromStruct` 0x00698ED0:
-    /// `Quaternion::GetYAxis` at 0x00698F7C into `SetOrientation` at 0x00698F84), and a creature's model is made level and
-    /// turned to that vector's `ToAngle` (`CCCreature::OnModelLoaded` 0x006C04C0 at 0x006C0531).
-    pub fn loaded_facing(q: crate::math::Quat) -> f32 {
-        q.y_axis().to_angle()
-    }
-
-    /// The quaternion a save writes for it, field 5 (`CCObject::SaveToStruct` 0x00697EE0, 0x00697F34 to 0x00697FAD): its model's
-    /// (`AnimBase::GetOrientation` 0x00A5CD00) where it has one, else `FromYawPitchRoll(ToAngle(+0x130), Elevation(+0x130), 0)`
-    /// (0x00697F5E to 0x00697F81), so a trigger's or a waypoint's tilt is kept and its roll lost.
-    ///
-    /// A model takes only the yaw of +0x130, keeping its own pitch and roll (each `SetOrientation`'s slot +0x80, a creature's
-    /// 0x006A0190 reaching `CCObject::OnOrientationChanged` 0x006955C0, `AnimBase::SetFacingFromDirection` 0x00A5CBE0 with its elevation flag
-    /// off, the flag being the type byte +0x14 equal to 0x12, a visual effect's, at 0x006955D4; then the WorldOrientationY
-    /// attribute, +0xA8's slot 0x54, is given `ToAngle(+0x130)`): a creature's model is made level and given the vector so (`CCCreature::OnModelLoaded` 0x006C04C0 at 0x006C0531,
-    /// `BuildModel` 0x006BDC70 at 0x006BDD1F), so it writes the yaw alone and a tilted +0x130 loses its tilt; a placeable's model is made with +0x140
-    /// (`OnModelReady` 0x00751FB0 at 0x00752015), so it writes the file's quaternion until it is turned, then that pitch and roll under the
-    /// new yaw. The model is not kept here: a placeable whose vector is still its loaded quaternion's Y axis has not been
-    /// turned since, which is what the save can see (a turn to the very same vector gives back the same quaternion to a
-    /// rounding). Whether the holder answers an object (the `CALL EAX` of slot 0x60 at 0x00697F4A, `CCObject::GetAnimation` 0x0069A000, the pointer the model's load stores) is the model's being made: a placeable whose appearance has no model (an empty ModelName, a body bag) never has one, which the host marks on the placeable
-    /// ([`Placeable::no_model`](crate::world::objects::placeable::Placeable::no_model)) and which is saved as any object without a model; one that has is saved after its area's load, in the explore mode, with its model (the orientation enters at 0x00752015, when `OnModelReady`'s callback says it loaded).
-    pub fn saved_rotation(&self) -> crate::math::Quat {
-        use crate::math::Quat;
-        let v = self.orientation;
-        let yaw = v.to_angle();
-        match self.kind {
-            ObjectType::Creature => Quat::from_yaw_pitch_roll(yaw, 0.0, 0.0),
-            ObjectType::Placeable if self.placeable.as_ref().is_some_and(|p| p.no_model) => {
-                Quat::from_yaw_pitch_roll(yaw, v.elevation(), 0.0)
-            }
-            ObjectType::Placeable if self.rotation.y_axis() == v => self.rotation,
-            ObjectType::Placeable => {
-                let model = self.rotation;
-                Quat::from_yaw_pitch_roll(yaw, model.pitch(), model.roll())
-            }
-            _ => Quat::from_yaw_pitch_roll(yaw, v.elevation(), 0.0),
-        }
-    }
-
     /// Its activity as a load gives it: one loaded inactive is out of the scene at once (`SetActive(0)` at load is
     /// `SetVisible(0)` in the loading mode, which does not fade).
     pub fn set_loaded_active(&mut self, active: bool) {
@@ -826,7 +737,7 @@ impl World {
     /// stored area dword (`MOV ESI, [EAX+0x254]` at 0x00655048, reached by the `JNZ` at 0x00655046 for command 0xDF), read directly and for an item too, with no call to the
     /// holder. OBJECT_INVALID for an id `GetObjectById` does not find (an area, the module, the party, a world map, a pin).
     pub fn area_of(&self, id: u32) -> u32 {
-        self.object(id).map_or(OBJECT_INVALID, |o| o.area)
+        self.object(id).and(self.place(id)).map_or(OBJECT_INVALID, |o| o.area)
     }
 
     /// `CCObject::Area` (0x00695180): the area an object is in. Its slot 0xA0 (`CCObject::GetArea` 0x00695CD0, called at
@@ -837,18 +748,8 @@ impl World {
     /// is one object named by its id, so the id is the answer. GetArea's test of the game object array (0x00695CE5) has
     /// no case here: a `World` always holds its objects.
     pub fn area(&self, id: u32) -> Option<u32> {
-        let area = self.get(id)?.area;
+        let area = self.place(id)?.area;
         self.get(area).filter(|a| a.kind == ObjectType::Area).map(|_| area)
-    }
-
-    /// An object's place or facing set by a script: kept for the host (`placed`).
-    pub(crate) fn place(&mut self, object: u32) {
-        if self.get(object).is_some() && !self.placed.contains(&object) {
-            self.placed.push(object);
-        }
-        // CCObject::SetLocation (0x00696F90) runs UpdateAILevel.
-        crate::ai::ai_level::update_ai_level(self, object);
-        crate::world::objects::placeables::update_ai_level(self, object); // slot 0x154, 0x00697042
     }
 
     /// `CCObject::SetEventEnabled` (0x00698C00, EnablevEvent's body): the event type is put in the object's switched-off set

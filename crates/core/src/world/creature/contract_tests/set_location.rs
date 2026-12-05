@@ -29,9 +29,9 @@ fn set_location_refreshes_the_triggers_only_for_a_new_place() {
         let (mut w, area, trigger, c) = plate(from);
         let l = crate::game::commands::script_commands::location_value(faced(area, inside, 0.0).with_vector(Vec3::X));
         call(&mut w, c, SET_LOCATION, &[O(c), l]);
-        let o = w.get(c).unwrap();
+        let (o, at) = (w.get(c).unwrap(), w.place(c).unwrap());
         assert_eq!(
-            (o.position, o.orientation),
+            (at.position, at.orientation),
             (inside, Vec3::X),
             "{case}: placed and turned"
         );
@@ -173,7 +173,7 @@ fn a_creature_set_at_a_place_is_listed_in_the_triggers_it_stands_in() {
             f.game.tables = Some(&snap);
         }
         crate::game::commands::script_commands::class_set_location(&mut f.game, c, area, given, SET_LOCATION_MODE_MOVE);
-        assert_eq!(p.w.get(c).unwrap().position, ends, "{case}");
+        assert_eq!(p.w.place(c).unwrap().position, ends, "{case}");
         assert!(crate::game::combat::aoe::listed(&p.w, c, trigger), "{case}");
         if snapped {
             assert_eq!(
@@ -206,9 +206,9 @@ fn a_creatures_areas_of_effect_go_with_it_and_a_placeables_stay() {
             ..crate::game::combat::aoe::AoeData::default()
         });
         class_set_location(&mut p.w, holder, there, at, SET_LOCATION_MODE_MOVE);
-        let h = p.w.get(holder).unwrap();
+        let h = p.w.place(holder).unwrap();
         assert_eq!((h.area, h.position), (there, at), "{case}: the holder moved");
-        let a = p.w.get(aoe).unwrap();
+        let a = p.w.place(aoe).unwrap();
         let want = if creature { (there, at) } else { (here, Vec3::ZERO) };
         assert_eq!((a.area, a.position), want, "{case}");
     }
@@ -281,7 +281,7 @@ fn a_creatures_first_entry_into_an_area_queues_spawn() {
     assert!(!w.has_queued(SPAWN), "fixture: none queued");
     call(&mut w, c, SET_LOCATION, &[O(c), here]);
     assert!(w.has_queued(SPAWN));
-    assert_eq!(w.get(c).unwrap().area, area);
+    assert_eq!(w.place(c).unwrap().area, area);
 }
 
 /// When a creature is set in an area, `CCCreature::SetLocation` shall immediately set up its movement path with its
@@ -326,7 +326,7 @@ fn a_creature_with_an_appearance_set_into_an_area_is_snapped_to_the_ground() {
             GIVEN,
             SET_LOCATION_MODE_MOVE,
         );
-        assert_eq!(w.get(c).unwrap().position, Vec3::new(GIVEN.x, GIVEN.y, z), "{case}");
+        assert_eq!(w.place(c).unwrap().position, Vec3::new(GIVEN.x, GIVEN.y, z), "{case}");
     }
 }
 
@@ -434,7 +434,8 @@ fn a_creature_removed_from_its_area_has_its_commands_cleared_hard() {
     w.start_next(c, &crate::game::NoTables);
     class_set_location(&mut w, c, OBJECT_INVALID, Vec3::ZERO, SET_LOCATION_MODE_MOVE);
     let o = w.get(c).unwrap();
-    assert!(o.current.is_none() && o.area == OBJECT_INVALID && w.has_queued(EXIT));
+    let place = w.place(c).unwrap();
+    assert!(o.current.is_none() && place.area == OBJECT_INVALID && w.has_queued(EXIT));
 }
 
 /// When a creature is removed from its area, it shall immediately be listed in no region, EXIT queued to each it was
@@ -474,7 +475,7 @@ fn a_creature_removed_from_its_area_leaves_every_region() {
 fn a_creature_removed_from_its_area_takes_its_areas_of_effect_out() {
     let mut p = places();
     let (owner, area) = (p.c, p.area);
-    p.w.get_mut(owner).unwrap().position = Vec3::new(10.0, 0.0, 0.0);
+    p.w.place_mut(owner).unwrap().position = Vec3::new(10.0, 0.0, 0.0);
     let other =
         p.w.add(ObjectType::Creature, "o", "o", area, Vec3::new(-10.0, 0.0, 0.0));
     let inside = p.w.add(ObjectType::Creature, "i", "i", area, Vec3::new(1.0, 0.0, 0.0));

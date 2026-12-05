@@ -146,7 +146,7 @@ impl CreatureHost for Host<'_> {
 /// (core's `World::area_doors`).
 fn doors(world: &World) -> Vec<paragon_core::world::rooms::Door> {
     let rules = rules::rules(world);
-    let Some(hero_area) = rules.get(rules.hero()).map(|h| h.area) else {
+    let Some(hero_area) = rules.place(rules.hero()).map(|h| h.area) else {
         return Vec::new();
     };
     let Some(install) = world.get_resource::<crate::world::level::Install>() else {

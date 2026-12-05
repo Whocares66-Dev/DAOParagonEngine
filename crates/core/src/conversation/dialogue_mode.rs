@@ -144,7 +144,7 @@ pub(super) fn begin_conversation(screen: &mut Screen, talk: &mut Talk<'_>, conve
     let owner = conversation.owner();
     let controlled = crate::game::party::selection::controlled(world);
     let partner = staging::partner_is(controlled, owner, world.hero(), OBJECT_INVALID);
-    let at = |id: u32| world.get(id).filter(|_| is_creature(world, id)).map(|o| o.position);
+    let at = |id: u32| world.place(id).filter(|_| is_creature(world, id)).map(|o| o.position);
     let steps = staging::entry_steps(world.get(controlled).is_some(), at(owner), at(partner));
     for step in steps {
         match step {

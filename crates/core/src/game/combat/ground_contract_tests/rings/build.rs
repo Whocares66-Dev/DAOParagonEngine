@@ -164,7 +164,7 @@ fn ring_0_is_centred_off_the_position_by_its_offset_along_the_orientation() {
     {
         let mut world = World::default();
         let c = creature(&mut world, row, Vec3::ZERO);
-        world.get_mut(c).unwrap().orientation = orientation;
+        world.place_mut(c).unwrap().orientation = orientation;
         let got = centre(&mut world, c, 0);
         assert!(near(got, want), "{case}: {got:?}");
     }
@@ -202,10 +202,10 @@ fn a_rings_centre_stays_until_it_is_made_again() {
         let mut world = World::default();
         let c = with_nodes(&mut world, HANDS, Vec3::ZERO, &[(LEFT, old_node)]);
         let _ = centres(&mut world, c);
-        let o = world.get_mut(c).unwrap();
+        let o = world.place_mut(c).unwrap();
         o.position = new_at;
         o.orientation = Vec3::X;
-        o.posed.crust_nodes = vec![(LEFT, new_node)];
+        world.get_mut(c).unwrap().posed.crust_nodes = vec![(LEFT, new_node)];
         match remake {
             Remake::Nothing => {}
             Remake::ClientPass => update_melee_ring_centre(&mut world, c),

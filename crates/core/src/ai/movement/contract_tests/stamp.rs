@@ -727,7 +727,7 @@ fn alive_in_its_area() -> (World, u32, u32) {
     let mut w = World::default();
     let c = in_area(&mut w, Vec3::new(5.0, 5.0, 0.0));
     crate::test_support::set_health(&mut w, c, ALIVE);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     w.set_walk_grid(
         area,
         ones(),
@@ -855,7 +855,7 @@ fn open_item_w3_a_corpse_of_decay_behaviour_2_keeps_its_stamp_until_it_moves() {
         sync_drawn(&mut sync, &mut w, area, &data, &[c]);
         crate::test_support::set_health(&mut w, c, 0.0);
         if case.moved {
-            w.get_mut(c).unwrap().position = Vec3::new(6.0, 5.0, 0.0);
+            w.place_mut(c).unwrap().position = Vec3::new(6.0, 5.0, 0.0);
         }
         sync_drawn(&mut sync, &mut w, area, &data, &[c]);
         assert_eq!(stamp_of(&w, area, c).is_some(), case.kept, "{}", case.name);

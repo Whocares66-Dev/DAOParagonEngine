@@ -12,7 +12,7 @@
 //! `SetOrientation` 0x00694CE0), so a pure yaw of theta about +Z gives (-sin theta, cos theta); and the yaw is counter-clockwise
 //! about +Z (`Quaternion::FromYawPitchRoll` 0x004EE200 builds Rz(yaw) Rx(pitch) Ry(roll), `RotateVector` turns x, y by the usual
 //! cos and sin). The spot's height is the partner's plus Distance times the rotated vector's z, the partner's for a horizontal one.
-//! The host passes the partner's +0x130 as it holds it (`Object::orientation`).
+//! The host passes the partner's +0x130 as it holds it (`Place::orientation`).
 
 use super::CommandData;
 use crate::ai::movement;
@@ -443,14 +443,17 @@ pub fn begin(
     let (Some(p), Some(me)) = (world.get(partner), world.get(object)) else {
         return Err(crate::game::combat::attack::TARGET_DESTROYED);
     };
+    let (Some(p_place), Some(me_place)) = (world.place(partner), world.place(object)) else {
+        return Err(crate::game::combat::attack::TARGET_DESTROYED);
+    };
     let (id, ..) = asks(command);
     let row = (p.kind == crate::world::state::object::ObjectType::Placeable)
         .then(|| sync_placement(tables, id))
         .flatten()
-        .map(|r| (r, p.position, p.orientation));
+        .map(|r| (r, p_place.position, p_place.orientation));
     let per_space = reach::per_space_of(tables, me.appearance);
-    let choice = reposition(command.flag(FLAG_SKIP), row, me.position, per_space);
-    Ok((partner, plan_start(choice, p.position)))
+    let choice = reposition(command.flag(FLAG_SKIP), row, me_place.position, per_space);
+    Ok((partner, plan_start(choice, p_place.position)))
 }
 
 /// Sub-action 53's first run (0x007A6EA0) takes the creature's controller out of the way: the interaction count 0
@@ -458,7 +461,7 @@ pub fn begin(
 /// at 0x007A7139, [`Placement::manual`](crate::world::state::object::Placement::manual)). [`interact_end`] gives both back.
 pub fn controller_off(world: &mut World, object: u32) {
     movement::set_controller_interaction_count(world, object, 0);
-    if let Some(o) = world.get_mut(object) {
+    if let Some(o) = world.place_mut(object) {
         o.placement.manual = true;
     }
 }

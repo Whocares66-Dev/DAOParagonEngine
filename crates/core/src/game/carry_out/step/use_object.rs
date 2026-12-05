@@ -210,7 +210,7 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
     if use_target_gone(cx.game.world, object, step.target) {
         return Answer::Failed(crate::game::combat::attack::TARGET_DESTROYED);
     }
-    let Some(there) = cx.game.world.get(step.target).map(|o| o.position) else {
+    let Some(there) = cx.game.world.place(step.target).map(|o| o.position) else {
         return Answer::Failed(crate::game::combat::attack::TARGET_DESTROYED);
     };
     let here = host.here();
@@ -237,11 +237,11 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
 /// `CSSubActionHandler::ApproachTargetValid` (0x007A59C0) as `ApproachMelee` asks it of its target on every run (no away
 /// distance, dead not allowed): false is the target gone ([`approach::target_gone`]).
 fn use_target_gone(world: &World, object: u32, target: u32) -> bool {
-    world.get(target).is_none_or(|t| {
+    world.place(target).is_none_or(|t| {
         approach::target_gone(
             world.is_dead(target),
             false,
-            Some(t.area) != world.get(object).map(|o| o.area),
+            Some(t.area) != world.place(object).map(|o| o.area),
             target == object,
             0.0,
         )
@@ -265,17 +265,18 @@ fn ask_use_spot<N>(
         placement::safe_probe(f.game.world, f.game.tables(), object, false)
     });
     let t = cx.game.world.get(target)?;
-    let base = objects::melee_ring_spot(t);
+    let t_place = cx.game.world.place(target)?;
+    let base = objects::melee_ring_spot(t, t_place);
     match (base, cx.game.world.walk_grid_of(object)) {
         (Some(base), _) => Some(base),
-        (None, None) => Some(t.position.xy().extend(0.0)),
+        (None, None) => Some(t_place.position.xy().extend(0.0)),
         (None, Some(g)) => {
             // The user's `GetHeight(1)` (0x006A1A30), its eye for the spot's sight test.
             let eye = cx.game.world.get(object).map_or(
                 crate::game::combat::attack::line_of_sight::DEFAULT_HEAD,
                 crate::game::combat::attack::line_of_sight::head_height,
             );
-            host.use_spot(g, t, here, personal_space, eye, false, &probe)
+            host.use_spot(g, t, t_place, here, personal_space, eye, false, &probe)
                 .map(|s| s.extend(g.grid_height_at(s)))
         }
     }
@@ -289,7 +290,8 @@ fn use_spot_floor(cx: &StepCx<'_, '_>, target: u32, spot: Vec2) -> f32 {
         .game
         .world
         .get(target)
-        .and_then(crate::world::objects::melee_ring_spot);
+        .zip(cx.game.world.place(target))
+        .and_then(|(o, place)| crate::world::objects::melee_ring_spot(o, place));
     match base {
         Some(base) => base.z,
         None => cx
@@ -333,7 +335,7 @@ fn later_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
         host.parts().1.stop_movement(true);
         return Some(arrived(cx, host, &mut step.walk));
     }
-    let there = cx.game.world.get(target).map_or(Vec2::ZERO, |t| t.position.xy());
+    let there = cx.game.world.place(target).map_or(Vec2::ZERO, |t| t.position.xy());
     let stop_left = host.stop_left(cx.game.world, object);
     // ApproachGoalMoved (0x007A50F0) of vector 3 to vector 0 (the target's place), int 3 less the update's milliseconds.
     let seen = step.seen;
@@ -379,6 +381,7 @@ fn respot_barred<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step
     if let Some(probe) = probe
         && let Some(g) = cx.game.world.walk_grid_of(object)
         && let Some(t) = cx.game.world.get(target)
+        && let Some(t_place) = cx.game.world.place(target)
     {
         // The blocker is a placeable (`CCCreature::PathBlocker` 0x006A7E10 answers no other object), so the spot asked
         // again is the placeable's own: the base slot (`CCObject::MeleeRingSpot` 0x0069A0E0) is never asked here.
@@ -387,7 +390,7 @@ fn respot_barred<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step
             crate::game::combat::attack::line_of_sight::DEFAULT_HEAD,
             crate::game::combat::attack::line_of_sight::head_height,
         );
-        let Some(spot) = host.use_spot(g, t, here, step.personal_space, eye, true, &probe) else {
+        let Some(spot) = host.use_spot(g, t, t_place, here, step.personal_space, eye, true, &probe) else {
             step.walk.let_go(host);
             return Answer::Failed(crate::game::swing::NO_SPACE);
         };

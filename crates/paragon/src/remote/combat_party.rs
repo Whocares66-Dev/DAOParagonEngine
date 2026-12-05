@@ -72,7 +72,7 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
         let ground = |spot: paragon_core::math::Vec3, toward: paragon_core::math::Vec3| {
             crate::movement::follow::free_toward(grid.as_ref()?, spot, toward)
         };
-        let z = script.get(object).map_or(0.0, |o| o.position.z);
+        let z = script.place(object).map_or(0.0, |o| o.position.z);
         with_orders(world, |f| {
             paragon_core::game::party::follow::group_move(
                 &mut f.game,
@@ -83,7 +83,7 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
         })?;
         return Ok(json!({ "object": object }));
     }
-    let area = script.get(object).map_or(0, |o| o.area);
+    let area = script.place(object).map_or(0, |o| o.area);
     let place = || {
         float3(param(&params, "to")).map(|p| Location {
             area,
@@ -349,7 +349,7 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     if let Some(point) = order {
         // What each mover was doing is hard-cleared by its new move's add behaviour (issue_move, commands.gda row 20).
         let z = script
-            .get(paragon_core::game::party::selection::controlled(script))
+            .place(paragon_core::game::party::selection::controlled(script))
             .map_or(0.0, |o| o.position.z);
         let ground = |spot: paragon_core::math::Vec3, toward: paragon_core::math::Vec3| {
             crate::movement::follow::free_toward(grid.as_ref()?, spot, toward)
@@ -394,12 +394,13 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
         .into_iter()
         .filter_map(|m| {
             let o = script.get(m)?;
+            let place = script.place(m)?;
             Some(json!({
                 "id": m,
                 "tag": o.tag,
                 "slot": (m != controlled).then(|| paragon_core::game::party::follow::slot_of(script, m, controlled)).flatten(),
-                "position": o.position.to_array(),
-                "facing": script_facing(o.facing()),
+                "position": place.position.to_array(),
+                "facing": script_facing(place.facing()),
                 "command": o.current.as_ref().map(|c| json!({ "kind": c.kind, "ints": c.ints,
                     "to": c.location.map(|l| l.position.to_array()), "player": c.player_issued })),
                 "queued": o.commands.len(),

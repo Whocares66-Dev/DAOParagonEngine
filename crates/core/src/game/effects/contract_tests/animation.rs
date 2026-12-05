@@ -1697,7 +1697,7 @@ fn controller_counts(w: &World, creature: u32) -> Option<i32> {
 
 /// Whether the creature is placed by its root motion alone.
 fn placed_by_root_motion(w: &World, creature: u32) -> bool {
-    object_of(w, creature).placement.manual
+    w.place(creature).unwrap().placement.manual
 }
 
 /// What the effect's start took and has not given back, as (clip, tree, controller).
@@ -1961,7 +1961,7 @@ fn a_sync_half_outranked_or_too_far_is_refused() {
     let mut w = World::default();
     let spider = drawn(&mut w, "keeper");
     let prey = drawn(&mut w, "keeper");
-    w.get_mut(prey).unwrap().position = Vec3::new(0.0, 2.0, 0.0);
+    w.place_mut(prey).unwrap().position = Vec3::new(0.0, 2.0, 0.0);
     apply_sync(&mut w, spider, spider, TYPE_OVERWHELMING, prey, DURATION_TEMPORARY);
     apply_by(
         &mut w,
@@ -1985,7 +1985,7 @@ fn a_sync_half_outranked_or_too_far_is_refused() {
         "within reach: it stands"
     );
     w.effects_mut(prey).unwrap().clear();
-    w.get_mut(prey).unwrap().position = Vec3::new(0.0, 3.2, 0.0);
+    w.place_mut(prey).unwrap().position = Vec3::new(0.0, 3.2, 0.0);
     apply_sync(&mut w, spider, prey, TYPE_OVERWHELMED, prey, DURATION_PERMANENT);
     assert!(effect_on(&w, prey).is_empty(), "too far");
     // A listed top applied again is compared with itself: refused, no APPLY_EFFECT.
@@ -2055,7 +2055,7 @@ fn a_refused_sync_half_ends_the_other_half() {
         [(TYPE_OVERWHELMED, false)],
         "within Distance and a metre"
     );
-    w.get_mut(prey).unwrap().position = Vec3::new(0.0, 3.2, 0.0);
+    w.place_mut(prey).unwrap().position = Vec3::new(0.0, 3.2, 0.0);
     sync(&mut w, spider, spider, TYPE_OVERWHELMING, prey, DURATION_TEMPORARY);
     assert_eq!(listed(&w, spider), [(TYPE_OVERWHELMING, true)], "refused");
     assert_eq!(listed(&w, prey), [(TYPE_OVERWHELMED, true)], "the partner's half ended");
@@ -2063,7 +2063,7 @@ fn a_refused_sync_half_ends_the_other_half() {
     let mut w = World::default();
     let spider = drawn(&mut w, "keeper");
     let prey = drawn(&mut w, "keeper");
-    w.get_mut(prey).unwrap().position = Vec3::new(0.0, 2.0, 0.0);
+    w.place_mut(prey).unwrap().position = Vec3::new(0.0, 2.0, 0.0);
     apply_sync(&mut w, spider, spider, TYPE_OVERWHELMING, prey, DURATION_TEMPORARY);
     apply_by(
         &mut w,
@@ -2438,7 +2438,7 @@ fn a_removed_sync_half_gives_back_what_it_took_in_order() {
         let holder = pair_creature(&mut w, Vec3::ZERO);
         let partner = pair_creature(&mut w, Vec3::ZERO);
         set_controller_interaction_count(&mut w, holder, 0);
-        w.get_mut(holder).unwrap().placement.manual = true;
+        w.place_mut(holder).unwrap().placement.manual = true;
         let record = w.sync_align_mut(holder).record_mut();
         record.creature = Some(partner);
         record.a = Some(1);
@@ -2512,7 +2512,7 @@ fn a_removed_sync_half_gives_back_what_it_took_in_order() {
 fn holder_of_a_started_effect(w: &mut World, kind: i32) -> u32 {
     let holder = pair_creature(w, Vec3::ZERO);
     set_controller_interaction_count(w, holder, 0);
-    w.get_mut(holder).unwrap().placement.manual = true;
+    w.place_mut(holder).unwrap().placement.manual = true;
     let e = EffectData {
         engine: DataArrays::from(Lists {
             flags: vec![1, 0, 1],

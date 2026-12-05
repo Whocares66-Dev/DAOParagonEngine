@@ -99,7 +99,7 @@ pub(super) fn bind(
             acted.bound_at = Some(*at);
             // The bind record takes the object's facing as the creature update before it left it (BindObjectToActor 0x007E30B0,
             // +0x130): a turn the owner began at the conversation's entry is kept to the release.
-            if let Some(o) = world.get_mut(object) {
+            if let Some(o) = world.place_mut(object) {
                 o.set_facing(at.rotation.to_euler(EulerRot::ZYX).0.to_degrees());
             }
             record_bind(&mut playing.player, actor, object, world);
@@ -261,7 +261,7 @@ pub(super) fn bind(
 /// The bind record of an actor's world object (`BindObjectToActor` 0x007E30B0): the object's place and facing as the world
 /// holds them now, the actor's `FinalPos` and `FinalOri`, and whether the end puts it back (`Actor::Bind` 0x007E36B0).
 pub(super) fn record_bind(player: &mut CutscenePlayer, actor: &Actor, object: u32, world: &paragon_core::world::World) {
-    let Some(o) = world.get(object) else { return };
+    let Some(o) = world.place(object) else { return };
     let leader = paragon_core::game::party::membership::leader(world);
     let record = BindRecord {
         object,
@@ -437,7 +437,10 @@ pub(super) fn release(
         };
         let back = match place {
             Some(EndPlace::Bound) => acted.bound_at,
-            Some(EndPlace::Current) => world.get(record.object).map(|o| (o.position, o.facing())).and_then(at),
+            Some(EndPlace::Current) => world
+                .place(record.object)
+                .map(|o| (o.position, o.facing()))
+                .and_then(at),
             Some(EndPlace::Stage { position, facing }) => at((position, facing)),
             None => None,
         };
@@ -454,7 +457,7 @@ pub(super) fn release(
             });
             // Kept by the world as a script's place is, so the drawn one follows.
             world.placed.push(record.object);
-            if let Some(o) = world.get_mut(record.object) {
+            if let Some(o) = world.place_mut(record.object) {
                 o.position = back.translation.core();
                 o.set_facing(back.rotation.to_euler(EulerRot::ZYX).0.to_degrees());
             }
@@ -566,7 +569,7 @@ mod tests {
                 entities.push((entity, object));
             }
             // A script's SetPosition on the first during the cut (UT_LocalJump).
-            world.get_mut(entities[0].1).unwrap().position = Vec3::new(350.0, 332.0, 37.0).core();
+            world.place_mut(entities[0].1).unwrap().position = Vec3::new(350.0, 332.0, 37.0).core();
             let mut queue = bevy::ecs::world::CommandQueue::default();
             release(&mut queue, playing, &mut world, None, None);
             queue.apply(&mut ecs);
@@ -575,7 +578,7 @@ mod tests {
                 .map(|(e, o)| {
                     (
                         ecs.get::<Transform>(*e).unwrap().translation,
-                        world.get(*o).unwrap().position,
+                        world.place(*o).unwrap().position,
                     )
                 })
                 .collect::<Vec<_>>()
@@ -701,10 +704,13 @@ mod tests {
                 ..Default::default()
             });
             if moved {
-                world.get_mut(creature).unwrap().position = Vec3::new(30.0, 0.0, 0.0).core();
+                world.place_mut(creature).unwrap().position = Vec3::new(30.0, 0.0, 0.0).core();
             }
             release_now(&mut ecs, playing, &mut world, None);
-            (world.get(creature).unwrap().position, world.get(aoe).unwrap().position)
+            (
+                world.place(creature).unwrap().position,
+                world.place(aoe).unwrap().position,
+            )
         };
         let line = || -> Option<LineKey> { Some(("c".into(), 1)) };
         assert_eq!(run(line(), false), (FINAL_AT.core(), FINAL_AT.core()), "stage place");
@@ -846,7 +852,7 @@ mod tests {
         playing.actors[0].position = None;
         release_now(&mut ecs, playing, &mut world, None);
         assert_eq!(ecs.get::<Transform>(bound[0].0).unwrap().translation, FINAL_AT);
-        assert_eq!(world.get(bound[0].1).unwrap().position, FINAL_AT.core());
+        assert_eq!(world.place(bound[0].1).unwrap().position, FINAL_AT.core());
     }
 
     /// 0x007E142D..0x007E14CA: the stage end place is the stage's place plus FinalPos turned by the stage's orientation, and the
@@ -870,7 +876,7 @@ mod tests {
         let drawn = ecs.get::<Transform>(bound[0].0).unwrap();
         assert!(drawn.translation.distance(stage_at + Vec3::Y * FINAL_AT.x) < 1e-4);
         assert!((drawn.rotation * Vec3::Y).distance(Vec3::NEG_X) < 1e-4);
-        assert!((world.get(bound[0].1).unwrap().facing() - 90.0).abs() < 1e-3);
+        assert!((world.place(bound[0].1).unwrap().facing() - 90.0).abs() < 1e-3);
     }
 
     /// 0x007E1124 and 0x007E11B1: every actor is reset (`Actor::Reset` 0x007D8920: a bound creature's look-at told, one that is

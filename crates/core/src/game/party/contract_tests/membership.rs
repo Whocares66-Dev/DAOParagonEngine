@@ -887,7 +887,7 @@ fn is_follower_answers_true_exactly_for_the_active_list() {
 fn without_a_party_nothing_is_a_member() {
     let (mut w, hero, a, b) = hero_a_b();
     set_follower_state(&mut w, a, AVAILABLE);
-    let dog = w.add(ObjectType::Creature, "dog", "", w.get(hero).unwrap().area, Vec3::ZERO);
+    let dog = w.add(ObjectType::Creature, "dog", "", w.place(hero).unwrap().area, Vec3::ZERO);
     w.get_mut(dog).unwrap().active = false;
     set_selection(&mut w, b, false);
     assert_eq!(get_party(&w), Some(w.party()));
@@ -1017,7 +1017,7 @@ fn add_non_party_follower_lists_a_creature_outside_the_pool() {
     let f = follower(&mut w, "f", AVAILABLE);
     w.get_mut(f).unwrap().active = false;
     let class = lod(&w, f);
-    let area = w.get(hero).unwrap().area;
+    let area = w.place(hero).unwrap().area;
     let thing = w.add(ObjectType::Placeable, "p", "", area, Vec3::ZERO);
     w.band_pass_due = false;
     // (case, the id)

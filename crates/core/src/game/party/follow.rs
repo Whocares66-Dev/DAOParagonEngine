@@ -278,8 +278,8 @@ pub fn would_be_location(
     arrival: bool,
     ground: Option<Ground>,
 ) -> Option<Vec3> {
-    let leader_at = game.world.get(leader)?.position;
-    let in_area = |o: u32| game.world.get(o).is_some_and(|o| game.world.get(o.area).is_some());
+    let leader_at = game.world.place(leader)?.position;
+    let in_area = |o: u32| game.world.place(o).is_some_and(|o| game.world.get(o.area).is_some());
     match usize::try_from(slot) {
         Ok(slot) if slot < SLOTS => {
             let ground = ground.filter(|_| in_area(follower)); // `movement` tested at 0x0076068E
@@ -322,7 +322,7 @@ fn non_party(world: &World) -> Vec<u32> {
 /// offset, turned by its way while it moves, by its facing when it stands; the sides as the party
 /// has them; on free ground where the host has it.
 pub fn would_be(world: &World, leader: u32, slot: usize, arrival: bool, ground: Option<Ground>) -> Option<Vec3> {
-    let l = world.get(leader)?;
+    let l = world.place(leader)?;
     let moving = world.party_state.motion.get(&leader).map(|m| m.direction);
     let way = moving
         .filter(|d| d.x.hypot(d.y) >= UNIT)
@@ -345,7 +345,8 @@ pub fn would_be(world: &World, leader: u32, slot: usize, arrival: bool, ground: 
 /// The host then asks GetSafeLocation within 5 m of the answer.
 pub fn jump_spot(game: &mut Game<'_>, mover: u32, target: u32) -> Option<(Vec3, Option<Vec3>)> {
     let t = game.world.get(target)?;
-    let (kind, at, orientation) = (t.kind, t.position, t.orientation);
+    let t_place = game.world.place(target)?;
+    let (kind, at, orientation) = (t.kind, t_place.position, t_place.orientation);
     // Where the jump lands, the way to the target from there made unit (`Vector3::Normalized` 0x00451A30, CALL at 0x007A3ED2):
     // the facing the creature is given (`CCObject::SetOrientation` 0x00694CE0 at 0x007A3F8C).
     let facing_target = |spot: Vec3| (spot, Some((at - spot).normalized()));
@@ -395,7 +396,7 @@ const NEAR_CONTROLLED_SQUARED: f32 = 0.01;
 /// creature or spot, the spot given. The exe then asks GetSafeLocation about the answer, as the callers here do.
 pub fn place_near_controlled_in_formation(game: &mut Game<'_>, creature: u32, at: Vec3) -> Vec3 {
     let leader = controlled(game.world);
-    let Some(l) = game.world.get(leader) else { return at };
+    let Some(l) = game.world.place(leader) else { return at };
     let near = at.xy().distance_squared(l.position.xy()) < NEAR_CONTROLLED_SQUARED;
     if near && creature_update::party_byte(game.world, creature) && creature != leader {
         return place_in_party_formation(game, creature, leader).unwrap_or(at);
@@ -424,7 +425,7 @@ pub fn place_in_party_formation(game: &mut Game<'_>, creature: u32, controlled: 
     if !creature_update::party_byte(world, creature) || creature == selection::controlled(world) {
         return None;
     }
-    let (leader_at, orientation) = world.get(controlled).map(|l| (l.position, l.orientation))?;
+    let (leader_at, orientation) = world.place(controlled).map(|l| (l.position, l.orientation))?;
     // A slot outside the table (none counted, -1) takes the table's last, as `slot_offset` does past it.
     let slot = usize::try_from(slot_raw(world, creature, controlled)).unwrap_or(SLOTS); // CALL 0x00631D90 at 0x006AA47B
     let offset = slot_offset(slot, true, world.party_state.follow.swapped);
@@ -443,7 +444,7 @@ pub fn place_in_party_formation(game: &mut Game<'_>, creature: u32, controlled: 
 /// 0x006AA49C). None for a follower in no area, or a host with no grid: the slot's spot then stays where its offset puts it
 /// (`JZ 0x007607D2` at 0x00760699).
 fn area_grid<'t>(world: &World, tables: &'t dyn Data, follower: u32) -> Option<&'t dyn Data> {
-    let in_area = world.get(follower).is_some_and(|o| world.get(o.area).is_some());
+    let in_area = world.place(follower).is_some_and(|o| world.get(o.area).is_some());
     in_area.then_some(tables)
 }
 
@@ -525,18 +526,21 @@ pub fn should_move(world: &World, tables: &dyn Data, follower: u32, leader: u32,
     let (Some(o), Some(l)) = (world.get(follower), world.get(leader)) else {
         return false;
     };
+    let (Some(o_place), Some(l_place)) = (world.place(follower), world.place(leader)) else {
+        return false;
+    };
     // `PartyFollow::ShouldMove` (0x00760980) is given the two creatures.
     let (Some(oc), Some(lc)) = (o.creature_data(), l.creature_data()) else {
         return false;
     };
     let motion = world.party_state.motion.get(&leader);
-    let reference = motion.map_or(l.position, |m| m.destination);
+    let reference = motion.map_or(l_place.position, |m| m.destination);
     let standing = motion.is_none();
     let start =
         reach::per_space(world, tables, follower) + slot_length(slot) + MARGIN + if standing { MARGIN } else { 0.0 };
     // Measured in line as `Distance2D` (0x0067A000) measures it (0x00760A33-0x00760A68: the sum, then its root, each
     // stored as a float).
-    if distance_2d(o.position, reference) < start {
+    if distance_2d(o_place.position, reference) < start {
         return false;
     }
     // The leader's command under way (`GetCurrentCommandType` 0x0073C600 at 0x00760AFC, which reads the current record
@@ -551,7 +555,7 @@ pub fn should_move(world: &World, tables: &dyn Data, follower: u32, leader: u32,
     // update asks of, so it is not made here: the active members are those of state ACTIVE or LOCKEDACTIVE (`members`),
     // the hero too, which joins the pool's follower map by its state like any other (`CCParty::AddToPool` 0x0063A020, its
     // SetHero branch), and the followers outside the party are not IsInParty's.
-    if o.area == l.area
+    if o_place.area == l_place.area
         && !world.creature_dead(follower)
         && oc.combat.state().is_out()
         && oc.combat.attack_target().is_none()
@@ -595,7 +599,7 @@ pub fn reset_catch_up(world: &mut World) {
 /// and not on the screen (`IsObjectOnScreen` 0x007C4D20) runs (distance - 2) / 2.5 m/s faster than its run speed until the
 /// next plan (0x00AE1998, 0x00AE7108, 0x0076050B).
 pub fn set_catch_up(world: &mut World, leader: u32, follower: u32) {
-    let (Some(l), Some(o)) = (world.get(leader), world.get(follower)) else {
+    let (Some(l), Some(o), Some(o_place)) = (world.place(leader), world.get(follower), world.place(follower)) else {
         return;
     };
     // The follower is a creature (`PartyFollow::SetCatchUp` 0x00760460 reads its combat data, +0xC60).
@@ -605,7 +609,7 @@ pub fn set_catch_up(world: &mut World, leader: u32, follower: u32) {
     // The difference in single precision (`SUBPS`, 0x00760491), its squares summed on the x87 stack unrounded, x² + y²
     // then + z² (0x007604A5-0x007604B3), the sum stored as a float (0x007604B5) before its root (`_CIsqrt` 0x008E6240),
     // itself stored as a float (0x007604C2), as `distance_2d` takes its two.
-    let [dx, dy, dz] = (l.position - o.position).to_array().map(f64::from);
+    let [dx, dy, dz] = (l.position - o_place.position).to_array().map(f64::from);
     let sum = (dx * dx + dy * dy + dz * dz) as f32;
     let d = f64::from(sum).sqrt() as f32;
     if d > CATCH_UP_FROM && !world.party_state.on_screen.contains(&follower) {
@@ -827,7 +831,7 @@ fn inventory_full(game: &mut Game<'_>) {
 ///   its slot lengths out of range at 0x00760A87); [`slot_of`] gives none and the follower is passed over.
 pub fn follow_update(game: &mut Game<'_>, ground: Option<Ground>) {
     let leader = controlled(game.world);
-    let Some(l) = game.world.get(leader) else { return };
+    let Some(l) = game.world.place(leader) else { return };
     let (area, leader_orientation) = (l.area, l.orientation);
     if game.world.creature_dead(leader) {
         return;
@@ -860,7 +864,7 @@ pub fn follow_update(game: &mut Game<'_>, ground: Option<Ground>) {
         let Some(spot) = would_be_location(game, follower, leader, slot as i32, false, ground) else {
             continue;
         };
-        let here = game.world.get(follower).map_or(spot, |o| o.position);
+        let here = game.world.place(follower).map_or(spot, |o| o.position);
         // CALL 0x0067A000 at 0x00760FFF.
         if distance_2d(spot, here) <= NEAR {
             continue;
@@ -905,7 +909,7 @@ pub fn follow_update(game: &mut Game<'_>, ground: Option<Ground>) {
         // it stood after carrying out the jump. (The host shows the jump, not the turn.)
         // `ForScript_ClearAllCommands(1, 0)` (0x007610F7-0x00761102): hard, a static command kept.
         game.world.clear_all_commands_hard(follower);
-        if let Some(o) = game.world.get_mut(follower) {
+        if let Some(o) = game.world.place_mut(follower) {
             o.orientation = leader_orientation.normalized();
         }
         // `QueueJumpToLocation` (0x0073D080) with (spot, area, 1, 1, 0): reachable, in front, the follower's own facing the
@@ -1035,8 +1039,10 @@ const TRAINING_MOVE: i32 = 0x431;
 /// drag's list 0x007121E0, 0x006377E0 for a controlled creature leaving), whose slots are their party indices less one.
 pub fn group_move(game: &mut Game<'_>, point: Vec3, run: bool, ground: Option<Ground>) {
     let leader = controlled(game.world);
-    let Some(l) = game.world.get(leader) else { return };
-    let (area, from, orientation) = (l.area, l.position, l.orientation);
+    let (Some(l), Some(l_place)) = (game.world.get(leader), game.world.place(leader)) else {
+        return;
+    };
+    let (area, from, orientation) = (l_place.area, l_place.position, l_place.orientation);
     // The real clock, not the world's (`GetTickCount`, 0x00764040): a second passes while the game is paused. The count
     // is 32 bits and the difference is taken unsigned (`SUB / CMP EAX,0x3e8 / JNC`), so it wraps as the exe's does.
     let now = game.world.slice.now_us().div_euclid(MICROSECONDS_PER_MS) as u32;
@@ -1118,7 +1124,7 @@ pub fn group_move(game: &mut Game<'_>, point: Vec3, run: bool, ground: Option<Gr
     let leader_off = ground_off(from);
     let last_off = movers
         .last()
-        .and_then(|&m| game.world.get(m))
+        .and_then(|&m| game.world.place(m))
         .map_or(0.0, |o| ground_off(o.position));
     let extra = if leader_off > last_off { STAGGER_MS } else { 0 };
     let fighting = game
@@ -1167,12 +1173,12 @@ pub fn party_after_conversation(
         // The slot past the table is the leader's own place here (GetSafeLocation within 4 m in the exe: 0x00632640's note).
         let spot = match usize::try_from(slot_raw(world, member, leader)) {
             Ok(slot) if slot < SLOTS => would_be(world, leader, slot, false, ground),
-            _ => world.get(leader).map(|l| l.position),
+            _ => world.place(leader).map(|l| l.position),
         };
         let Some(spot) = spot else { continue };
-        if let Some(o) = world.get_mut(member) {
+        if let Some(o) = world.place_mut(member) {
             o.position = spot;
         }
-        world.place(member);
+        world.after_set_location(member);
     }
 }

@@ -34,7 +34,7 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> 
         _ => command
             .objects
             .first()
-            .and_then(|o| cx.game.world.get(*o))
+            .and_then(|o| cx.game.world.place(*o))
             .map(|o| o.position),
     };
     let Some(target) = target else {
@@ -73,7 +73,7 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
         {
             return Answer::Failed(crate::game::combat::attack::FAILED);
         }
-        let in_area = world.get(object).and_then(|o| world.get(o.area)).is_some();
+        let in_area = world.place(object).and_then(|o| world.get(o.area)).is_some();
         if !in_area && world.is_hero(object) {
             return Answer::GoingOn;
         }
@@ -101,7 +101,7 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
             // The area is the target's (`CCObject::Area` 0x00695180 of the target at 0x007A3EE4); one in none answers -1
             // (0x007A3EED).
             let world = &*cx.game.world;
-            let area = world.get(to).map(|t| t.area).filter(|&a| {
+            let area = world.place(to).map(|t| t.area).filter(|&a| {
                 world
                     .get(a)
                     .is_some_and(|a| a.kind == crate::world::state::object::ObjectType::Area)
@@ -129,7 +129,7 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
         placement::safe_probe(f.game.world, f.game.tables(), object, true)
     });
     // The grid asked is the creature's area's: a location in another area has none here to ask.
-    let same_area = jump_area.is_none_or(|a| cx.game.world.get(object).is_some_and(|o| o.area == a));
+    let same_area = jump_area.is_none_or(|a| cx.game.world.place(object).is_some_and(|o| o.area == a));
     let target = match cx.game.world.walk_grid_of(object).filter(|_| same_area) {
         Some(g) => {
             // Reachable: a jump to a location asks its command's flag 0 (0x007A4166, kept 0x007A4178, pushed
@@ -165,7 +165,7 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
     // transition (`SetGameMode(9)` with the spot as its arrival point, 0x007A3FB0-0x007A4094), which the host's transition
     // (`World::ask_area_transition`, an area and a waypoint by tag) cannot carry; it is moved as any other.
     if let Some(area) = jump_area
-        && cx.game.world.get(object).is_some_and(|o| o.area != area)
+        && cx.game.world.place(object).is_some_and(|o| o.area != area)
     {
         let orientation = (kind == JUMP_TO_LOCATION)
             .then(|| command.location.map(|l| l.vector()))
@@ -188,7 +188,7 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
     {
         face = Some(l.vector());
     }
-    if let Some(o) = cx.game.world.get_mut(object) {
+    if let Some(o) = cx.game.world.place_mut(object) {
         o.position = target;
         match (kind, command.location, face) {
             (JUMP_TO_LOCATION, Some(l), _) => o.orientation = l.vector(),

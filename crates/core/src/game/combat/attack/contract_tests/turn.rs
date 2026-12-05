@@ -235,9 +235,9 @@ fn an_attacks_pending_turn_plays_179_right_or_180_left() {
         };
         let (mut w, mut scripts, owner, mut target) = turn_scene(at, tail);
         match scene {
-            Case::Oriented(_, orientation) => w.get_mut(owner).unwrap().orientation = orientation,
+            Case::Oriented(_, orientation) => w.place_mut(owner).unwrap().orientation = orientation,
             Case::Door => {
-                let area = w.get(owner).unwrap().area;
+                let area = w.place(owner).unwrap().area;
                 target = w.add(ObjectType::Placeable, "door", "door", area, Vec3::new(2.0, 0.0, 0.0));
                 w.get_mut(target).unwrap().posed.crust_nodes = vec![(1, Vec3::new(-2.0, 2.0, 0.0))];
             }

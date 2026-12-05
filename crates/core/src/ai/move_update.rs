@@ -193,7 +193,7 @@ pub fn request_path(
     let ground = |world: &World, at: Vec2| world.walk_grid_of(object).map_or(0.0, |grid| grid.ground(at));
     if let Some(start) = request.moved_start {
         let z = ground(world, start);
-        if let Some(o) = world.get_mut(object) {
+        if let Some(o) = world.place_mut(object) {
             o.position = start.extend(z);
         }
         if !world.placed.contains(&object) {
@@ -232,19 +232,20 @@ pub fn path_blocker(world: &World, tables: &dyn Data, object: u32, barred: Vec3)
             world
                 .get(id)
                 .filter(|o| o.kind == crate::world::state::object::ObjectType::Placeable)
+                .zip(world.place(id))
         })
-        .find(|p| {
+        .find(|(p, at)| {
             // SUBPS of the placeable's place from the position (0x006A7EAE), the products and sums on the x87 stack.
             let (dx, dy, dz) = (
-                f64::from(barred.x - p.position.x),
-                f64::from(barred.y - p.position.y),
-                f64::from(barred.z - p.position.z),
+                f64::from(barred.x - at.position.x),
+                f64::from(barred.y - at.position.y),
+                f64::from(barred.z - at.position.z),
             );
             let squared = ((dx * dx + dy * dy) + dz * dz) as f32;
             // A NaN is unordered and fails (the JP at 0x006A7EE5).
-            f64::from(squared) <= PATH_BLOCKER_REACH_SQUARED && placeables::covers(Some(tables), p, barred.xy())
+            f64::from(squared) <= PATH_BLOCKER_REACH_SQUARED && placeables::covers(Some(tables), p, at, barred.xy())
         })
-        .map_or(crate::scripting::value::OBJECT_INVALID, |p| p.id)
+        .map_or(crate::scripting::value::OBJECT_INVALID, |(p, _)| p.id)
 }
 
 /// The radius `PlainApproachGoal` searches about its point at least: the double 0.5 at 0x00AE70F8 (loaded at 0x007A3285).

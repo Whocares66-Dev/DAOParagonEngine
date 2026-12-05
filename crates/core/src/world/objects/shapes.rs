@@ -78,7 +78,9 @@ pub(super) fn facing_along(x: f32, y: f32) -> f32 {
 pub(crate) fn apply_facing(world: &mut World, tables: &dyn Data, id: u32, d: Vec3) -> bool {
     let Some(o) = world.get_mut(id) else { return false };
     if !o.is_active() {
-        o.orientation = d;
+        if let Some(at) = world.place_mut(id) {
+            at.orientation = d;
+        }
         return true;
     }
     match o.kind {
@@ -94,7 +96,9 @@ pub(crate) fn apply_facing(world: &mut World, tables: &dyn Data, id: u32, d: Vec
             true
         }
         _ => {
-            o.set_facing(facing_along(d.x, d.y));
+            if let Some(at) = world.place_mut(id) {
+                at.set_facing(facing_along(d.x, d.y));
+            }
             true
         }
     }
@@ -222,12 +226,12 @@ pub(crate) fn filter_or_get_objects_in_shape(
         _ => Vec::new(),
     });
     ids.retain(|&id| {
-        world.get(id).is_some_and(|o| {
+        world.get(id).zip(world.place(id)).is_some_and(|(o, place)| {
             o.is_active()
                 && o.kind.bit() & kind != 0
                 && !(exclude_dead && world.is_dead(id))
                 && in_shape(
-                    o.position,
+                    place.position,
                     crate::game::combat::attack::reach::space_of_target(world, tables, id),
                     shape,
                     l,
@@ -267,16 +271,16 @@ pub(crate) fn cluster_center(
         area: OBJECT_INVALID,
         ..Location::default()
     };
-    let Some(me) = world.get(creator) else {
+    let (Some(me), Some(me_place)) = (world.get(creator), world.place(creator)) else {
         return none;
     };
     let Some(perception) = me.creature_data().map(|c| &c.perception) else {
         return none;
     };
-    if world.get(me.area).is_none() {
+    if world.get(me_place.area).is_none() {
         return none;
     }
-    let (area, at) = (me.area, me.position);
+    let (area, at) = (me_place.area, me_place.position);
     let range = match perception.range() {
         r if r > 0.0 => r,
         _ => crate::game::combat::perception::DEFAULT_RANGE,
@@ -291,14 +295,14 @@ pub(crate) fn cluster_center(
         .unwrap_or(crate::world::rooms::RoomMask::ALL);
     let found: Vec<(u32, Vec3, bool, bool)> = creature_tree::creatures_near(world, area, query, at, range)
         .into_iter()
-        .filter_map(|id| world.get(id).map(|o| (id, o)))
-        .filter(|&(_, o)| {
+        .filter_map(|id| world.get(id).zip(world.place(id)).map(|(o, place)| (id, o, place)))
+        .filter(|&(_, o, place)| {
             o.creature_data().is_none_or(|c| c.concealment.stealth_mode == 0)
-                || at.distance(o.position) <= STEALTH_RADIUS
+                || at.distance(place.position) <= STEALTH_RADIUS
         })
-        .map(|(id, o)| {
+        .map(|(id, _, place)| {
             let hostile = combat::hostile_to(world, creator, id);
-            (id, o.position, hostile, world.creature_dead(id))
+            (id, place.position, hostile, world.creature_dead(id))
         })
         .collect();
     let n = found.len();

@@ -1538,7 +1538,7 @@ fn a_bolt_strikes_the_creatures_its_rays_pass_through() {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let hero = w.hero();
         w.put_in_area(hero, area);
-        w.get_mut(hero).unwrap().position = APART;
+        w.place_mut(hero).unwrap().position = APART;
         let trap = w.add(ObjectType::Placeable, "trap", "t", area, Vec3::ZERO);
         let mut names = Vec::new();
         let mut target = OBJECT_INVALID;
@@ -2052,6 +2052,7 @@ fn creature_shapes(
                 world
                     .get(id)
                     .filter(|o| o.kind == ObjectType::Creature)
+                    .and(world.place(id))
                     .map(|o| (id, o.position))
             })
             .collect();

@@ -140,7 +140,7 @@ fn refusal(world: &World, data: &dyn Data, holder: u32, e: &EffectData) -> Optio
         return Some(Refusal::Outranked);
     }
     let reach = data.m2da_float(TABLE_SYNC_ABILITIES, "Distance", e.ability, "")?;
-    let (a, b) = (world.get(holder)?, world.get(partner(holder, e))?);
+    let (a, b) = (world.place(holder)?, world.place(partner(holder, e))?);
     (a.position.distance(b.position) > reach + DISTANCE_SLACK).then_some(Refusal::PartnerTooFar)
 }
 
@@ -299,7 +299,7 @@ fn take_holder(world: &mut World, data: &dyn Data, holder: u32, e: &mut EffectDa
     if e.engine.ints().get(UNCOLLIDE_INT).copied() == Some(UNCOLLIDE) {
         e.take(Taken::Controller);
         crate::ai::movement::set_controller_interaction_count(world, holder, 0);
-        if let Some(o) = world.get_mut(holder) {
+        if let Some(o) = world.place_mut(holder) {
             o.placement.manual = true;
         }
     }

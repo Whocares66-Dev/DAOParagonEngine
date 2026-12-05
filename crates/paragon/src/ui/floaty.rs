@@ -386,7 +386,7 @@ fn update(
     let w = rules::rules(world);
     let controlled = paragon_core::game::party::selection::controlled(w);
     let members = paragon_core::game::party::membership::members(w);
-    let area = w.get(controlled).or_else(|| w.get(w.hero())).map(|o| o.area);
+    let area = w.place(controlled).or_else(|| w.place(w.hero())).map(|o| o.area);
     let mut frame = Frame {
         w,
         view: &view,

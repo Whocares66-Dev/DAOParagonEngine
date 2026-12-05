@@ -225,7 +225,7 @@ fn the_contact_test_lets_through_the_start_within_reach_and_the_walk_target() {
 fn the_creature_a_mover_last_walked_to_is_no_blocker_of_its_safe_place() {
     let mut w = World::default();
     let hero = w.hero();
-    let area = w.get(hero).unwrap().area;
+    let area = w.place(hero).unwrap().area;
     let walked_to = in_room(&mut w, area, Vec3::new(1.0, 0.0, 0.0));
     let bystander = in_room(&mut w, area, Vec3::new(2.0, 0.0, 0.0));
     assert_eq!(
@@ -245,7 +245,7 @@ fn the_creature_a_mover_last_walked_to_is_no_blocker_of_its_safe_place() {
 fn a_probes_discs_are_the_active_creatures_shown_and_not_stealthed() {
     let mut w = World::default();
     let hero = w.hero();
-    let area = w.get(hero).unwrap().area;
+    let area = w.place(hero).unwrap().area;
     let a = in_room(&mut w, area, Vec3::new(1.0, 0.0, 0.0));
     let b = in_room(&mut w, area, Vec3::new(2.0, 0.0, 0.0));
     assert_eq!(probe_discs(&mut w, hero, &[a, b]), [a, b], "both active and shown");

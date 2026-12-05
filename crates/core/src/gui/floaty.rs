@@ -55,6 +55,7 @@ use crate::world::interact;
 use crate::world::objects;
 use crate::world::state::object::Object;
 use crate::world::state::object::ObjectType;
+use crate::world::state::object::place::Place;
 use std::collections::{BTreeMap, HashMap};
 
 /// A floaty's kind (+0x28): `IsKind`'s number (0x007645D0 1, 0x007645F0 2, 0x00764620 3, 0x00764640 4, 0x00764660 5,
@@ -813,15 +814,17 @@ pub fn height(f: &impl Frame, o: &Object) -> f32 {
 }
 
 /// The object's visible byte (+0x1AC, which `CCObject::SetVisible` 0x0069A950 writes at 0x0069A985 and `UpdatePlotMarker`
-/// 0x006979A0 tests first), in the controlled creature's area (the area whose objects the explore update walks).
-pub fn in_world(f: &impl Frame, o: &Object) -> bool {
-    o.scene.shown() && Some(o.area) == f.area()
+/// 0x006979A0 tests first), in the controlled creature's area (the area whose objects the explore update walks): the
+/// object of id `id`, none for one that is gone.
+pub fn in_world(f: &impl Frame, id: u32) -> bool {
+    let w = f.world();
+    w.get(id).is_some_and(|o| o.scene.shown()) && w.place(id).is_some_and(|at| Some(at.area) == f.area())
 }
 
 /// The owner's place raised by its height and 0.1 m (`Floaty::Update` 0x00764820); none where it is gone or out of the world.
 pub fn raised(f: &impl Frame, owner: u32) -> Option<Vec3> {
-    let o = f.world().get(owner)?;
-    in_world(f, o).then(|| o.position + Vec3::Z * (height(f, o) + ABOVE))
+    let (o, at) = (f.world().get(owner)?, f.world().place(owner)?);
+    in_world(f, owner).then(|| at.position + Vec3::Z * (height(f, o) + ABOVE))
 }
 
 /// The creature's cached IsHostile (+0x4E8): hostile to the party's group (`OnGroupChanged` 0x006B8250 sets it from the party's
@@ -841,7 +844,7 @@ pub fn plot_icon_of(f: &impl Frame, o: &Object, id: u32, plot_assist: bool) -> &
         .any(|(tag, _)| tag.eq_ignore_ascii_case(&o.tag));
     let giver = o.map_marker.plot_giver;
     plot_icon(
-        in_world(f, o),
+        in_world(f, id),
         plot_assist,
         f.members().contains(&id),
         destination,
@@ -907,15 +910,16 @@ impl<F: Frame> Scene for FrameScene<'_, F> {
         let f = self.0;
         let w = f.world();
         let o = w.get(owner).filter(|o| o.kind == ObjectType::Creature)?;
+        let place = w.place(owner)?;
         let (kind, shows) = creature_arrow(
-            o,
+            place,
             f.area(),
             f.members().contains(&owner),
             w.game_mode_controller.mode(),
             f.tactical(),
         );
         // The owner's place raised by its height (0x00696152; the fit to the running game's arrow says the same).
-        let at = o.position + Vec3::Z * height(f, o);
+        let at = place.position + Vec3::Z * height(f, o);
         Some((kind, shows, f.offscreen_indicator_position(at)))
     }
 }
@@ -980,7 +984,7 @@ impl FloatyLayer {
                 FloatyRequest::Icon { creature, icon } => self.show_floaty_icon(creature, &icon),
                 FloatyRequest::Status { text, colour } => self.batch.status.push((text, colour)),
                 FloatyRequest::Damage { damager, target } => {
-                    let (Some(d), Some(t)) = (w.get(damager), w.get(target)) else {
+                    let (Some(d), Some(t)) = (w.place(damager), w.place(target)) else {
                         continue;
                     };
                     // `ScriptCommand::SIGNALDAMAGE` (0x00662310): the target's in-party byte (+0x4F8, 0x0066237C), the damager's
@@ -1017,7 +1021,7 @@ impl FloatyLayer {
         // Gone, or out of the world: its floaties go (`~CCObject`).
         let owners: Vec<u32> = self.floaties.values().map(|x| x.owner).collect();
         for owner in owners {
-            if !w.get(owner).is_some_and(|o| in_world(f, o)) {
+            if !in_world(f, owner) {
                 self.remove_owner(owner);
             }
         }
@@ -1026,7 +1030,7 @@ impl FloatyLayer {
         // frame's area may stand on the hero's where none is controlled; the markers do not. The exe's second exit, a
         // controlled creature whose area is no object (0x0070D357), is not ported: the explore update (0x00712F90) runs only
         // with the area loaded and the controlled creature in it.
-        let controlled_area = w.get(selection::controlled(w)).map(|c| c.area);
+        let controlled_area = w.place(selection::controlled(w)).map(|c| c.area);
         let explore = w.game_mode_controller.mode().is_explore_or_combat() && controlled_area.is_some();
         let eye = f.eye();
         let plot_assist = options.plot_assist;
@@ -1035,12 +1039,14 @@ impl FloatyLayer {
             self.plot.clear();
         }
         for id in w.ids() {
-            let Some(o) = w.get(id) else { continue };
-            if !matches!(o.kind, ObjectType::Creature | ObjectType::Placeable) || Some(o.area) != f.area() {
+            let (Some(o), Some(place)) = (w.get(id), w.place(id)) else {
+                continue;
+            };
+            if !matches!(o.kind, ObjectType::Creature | ObjectType::Placeable) || Some(place.area) != f.area() {
                 continue;
             }
-            let in_world = in_world(f, o);
-            let to_camera = o.position.distance(eye);
+            let in_world = in_world(f, id);
+            let to_camera = place.position.distance(eye);
             let interactive = interact::interactive(o);
             let lit = highlight_key || o.highlighted;
             if explore {
@@ -1146,7 +1152,7 @@ impl FloatyLayer {
 /// [`arrow_kind_and_shows`]. No visible byte (+0x1AC) is read from 0x00765255 to 0x007652E6, nor in
 /// `GetOffscreenIndicatorPosition` (0x006960C0): a hidden creature's arrow shows by the same rules. Only an owner in the
 /// controlled creature's area, the one whose objects the exe has, shows.
-fn creature_arrow(o: &Object, area: Option<u32>, party: bool, mode: GameMode, tactical: bool) -> (i32, bool) {
+fn creature_arrow(o: &Place, area: Option<u32>, party: bool, mode: GameMode, tactical: bool) -> (i32, bool) {
     let (kind, shows) = arrow_kind_and_shows(party, mode, tactical);
     (kind, shows && Some(o.area) == area)
 }
@@ -1158,8 +1164,10 @@ impl FloatyLayer {
     /// objects are the creatures and placeables of the area, the ones [`FloatyLayer::markers`] gives icons.
     pub fn on_show(&mut self, w: &World, area: Option<u32>, icon: impl Fn(&Object, u32) -> &'static str) {
         for id in w.ids() {
-            let Some(o) = w.get(id) else { continue };
-            if !matches!(o.kind, ObjectType::Creature | ObjectType::Placeable) || Some(o.area) != area {
+            let (Some(o), Some(place)) = (w.get(id), w.place(id)) else {
+                continue;
+            };
+            if !matches!(o.kind, ObjectType::Creature | ObjectType::Placeable) || Some(place.area) != area {
                 continue;
             }
             let icon = icon(o, id);
@@ -2648,7 +2656,7 @@ mod tests {
             for mode in MODES {
                 for tactical in [false, true] {
                     assert_eq!(
-                        creature_arrow(o, Some(1), party, mode, tactical),
+                        creature_arrow(w.place(c).unwrap(), Some(1), party, mode, tactical),
                         arrow_kind_and_shows(party, mode, tactical),
                         "{party} {mode:?} {tactical}"
                     );
@@ -2656,15 +2664,15 @@ mod tests {
             }
         }
         assert_eq!(
-            creature_arrow(o, Some(1), false, GameMode::Combat, false),
+            creature_arrow(w.place(c).unwrap(), Some(1), false, GameMode::Combat, false),
             (ARROW_OTHER, true)
         );
         assert_eq!(
-            creature_arrow(o, Some(1), true, GameMode::Combat, true),
+            creature_arrow(w.place(c).unwrap(), Some(1), true, GameMode::Combat, true),
             (ARROW_PARTY, true)
         );
         assert_eq!(
-            creature_arrow(o, Some(2), false, GameMode::Combat, false),
+            creature_arrow(w.place(c).unwrap(), Some(2), false, GameMode::Combat, false),
             (ARROW_OTHER, false)
         );
     }
@@ -4029,10 +4037,10 @@ mod tests {
     #[test]
     fn display_floaty_message_0x00662180_an_object_away_from_the_focus_is_sent_nothing() {
         let (mut h, c) = near_focus_host();
-        h.w.get_mut(c).unwrap().position = Vec3::new(30.0, 40.0, 0.0);
+        h.w.place_mut(c).unwrap().position = Vec3::new(30.0, 40.0, 0.0);
         let layer = display_floaty_message(&mut h, c, "Hello", 0, 7, 3.0);
         assert!(layer.find(c, Kind::Message).is_none(), "50 m away");
-        h.w.get_mut(c).unwrap().position = Vec3::ZERO;
+        h.w.place_mut(c).unwrap().position = Vec3::ZERO;
         crate::world::objects::scene::set_visible(&mut h.w, c, false, 0.0, 0.0);
         let layer = display_floaty_message(&mut h, c, "Hello", 0, 7, 3.0);
         assert!(layer.find(c, Kind::Message).is_none(), "not shown");
@@ -4042,7 +4050,7 @@ mod tests {
     fn near_focus_placeable() -> (Host, u32) {
         let (mut h, _) = near_focus_host();
         let hero = h.w.hero();
-        let area = h.w.get(hero).unwrap().area;
+        let area = h.w.place(hero).unwrap().area;
         let p = h.w.add(ObjectType::Placeable, "chest", "", area, Vec3::ZERO);
         crate::world::objects::scene::set_visible(&mut h.w, p, true, 0.0, 0.0);
         (h, p)
@@ -4120,7 +4128,7 @@ mod tests {
         let (target, damager) = (ids[0], ids[1]);
         crate::game::party::membership::set_follower_state(&mut h.w, target, crate::game::party::membership::ACTIVE);
         h.members = vec![target];
-        h.w.get_mut(damager).unwrap().position = DAMAGER_AT;
+        h.w.place_mut(damager).unwrap().position = DAMAGER_AT;
         h.off_screen = vec![DAMAGER_AT];
         set_cached_hostile(&mut h, damager, true);
         (h, target, damager)
@@ -4191,7 +4199,7 @@ mod tests {
     #[test]
     fn signaldamage_0x00662310_a_target_off_the_screen_gives_no_arrow() {
         let (mut h, target, damager) = signal_damage_host();
-        let at = h.w.get(target).unwrap().position;
+        let at = h.w.place(target).unwrap().position;
         h.off_screen.push(at);
         assert!(!signal(&mut h, damager, target));
     }
@@ -4317,7 +4325,7 @@ mod tests {
     /// A placeable at `x` metres from the camera, hovered, in the explore mode; whether its marker (0x0074CA80) is made.
     fn placeable_marked_at(x: f32) -> bool {
         let (mut h, p, _, _) = placeable_host();
-        h.w.get_mut(p).unwrap().position = Vec3::new(x, 0.0, 0.0);
+        h.w.place_mut(p).unwrap().position = Vec3::new(x, 0.0, 0.0);
         h.w.switch_mode_at_once(GameMode::Explore, true);
         let mut layer = FloatyLayer::default();
         hover(&mut h, Some(p));

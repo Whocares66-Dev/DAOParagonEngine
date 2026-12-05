@@ -18,7 +18,7 @@ use crate::world::World;
 /// earlier joiner is found. None for an empty tag (0x0069748C) or a reference with no area ([`World::area`], `CCObject::Area`
 /// 0x00695180 answering 0: `JZ` at 0x0069742F to the same `return -1`), its area id naming nothing or no area included.
 pub fn find_nearest_by_tag(world: &World, reference: u32, tag: &str, include_inactive: bool) -> Option<u32> {
-    let from = world.get(reference)?;
+    let from = world.place(reference)?;
     let area = world.area(reference)?;
     if tag.is_empty() {
         return None;
@@ -26,11 +26,15 @@ pub fn find_nearest_by_tag(world: &World, reference: u32, tag: &str, include_ina
     // 0x00697564: `operator==(obj+0xB8, FUN_004c3bc0(tag))`; the empty test above (0x0069748C) is on the tag as given.
     let filtered = filter_tag(tag);
     let mut best: Option<(f32, u32)> = None;
-    for o in world.objects_by_x(area).into_iter().filter_map(|id| world.get(id)) {
+    for (o, at) in world
+        .objects_by_x(area)
+        .into_iter()
+        .filter_map(|id| world.get(id).zip(world.place(id)))
+    {
         if o.tag != filtered || !(o.is_active() || include_inactive) {
             continue;
         }
-        let d = o.position.distance(from.position);
+        let d = at.position.distance(from.position);
         if best.is_none_or(|(b, _)| b >= d) {
             best = Some((d, o.id));
         }

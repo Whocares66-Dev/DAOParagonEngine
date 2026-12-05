@@ -41,6 +41,7 @@ use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
+use crate::world::state::object::place::Place as ObjectPlace;
 
 /// `WithinBand` (`0x007A3090`, DAOLib dev/TURN_BASED.md, "Why an attacker with a ring offset is never in
 /// reach at its place"): the flat distance between `a` and `b` (z ignored) lies from `least` less 0.05 (not
@@ -621,8 +622,13 @@ fn ring_datas(world: &World, tables: &dyn Data, object: u32) -> Vec<RingData> {
 /// the throttle), the owner's refresh for a creature whose visible byte (+0x1AC) is clear (CALL 0x006AC54C) and the build
 /// (CALL 0x006AC4F9). Nothing for a creature whose rings were never built, nor for an object that is no creature.
 pub fn update_melee_ring_centre(world: &mut World, creature: u32) {
+    let Some(&ObjectPlace {
+        position, orientation, ..
+    }) = world.place(creature)
+    else {
+        return;
+    };
     let Some(o) = world.get_mut(creature) else { return };
-    let (position, orientation) = (o.position, o.orientation);
     let (crust_nodes, Some(c)) = (&o.posed.crust_nodes, o.creature.as_mut()) else {
         return;
     };
@@ -648,13 +654,13 @@ pub fn update_melee_ring_centre(world: &mut World, creature: u32) {
 /// (`CCPlaceable::GetStrikePoint` 0x0074D580, [`crate::game::combat::attack::line_of_sight::placeable_strike_point`]); every other object
 /// keeps the base `CCObject::GetStrikePoint` (0x0069A090): its position (+0x120..+0x128), whatever `from` is.
 pub fn striking_point(world: &World, target: u32, from: Vec3) -> Vec3 {
-    let Some(t) = world.get(target) else {
+    let (Some(t), Some(t_place)) = (world.get(target), world.place(target)) else {
         return from;
     };
     match t.kind {
-        ObjectType::Creature => nearest_usable_ring(world, target, from).map_or(t.position, |(centre, _)| centre),
-        ObjectType::Placeable => line_of_sight::placeable_strike_point(t),
-        _ => t.position,
+        ObjectType::Creature => nearest_usable_ring(world, target, from).map_or(t_place.position, |(centre, _)| centre),
+        ObjectType::Placeable => line_of_sight::placeable_strike_point(t, t_place),
+        _ => t_place.position,
     }
 }
 
@@ -769,7 +775,7 @@ pub fn wrap_angle(angle: f32) -> f32 {
 /// acos of the 3-D dot not normalized, so acos(y): the yaw only for a horizontal unit vector; a tilted or short one is
 /// another angle, and (0, 0, 0) is +90 (DAOLib dev/TURN_BASED.md, "The angle's sign"). The places wrap it to 0..360 as
 /// they use it (`WrapAngle` 0x007CAD20), so the range is not seen.
-pub fn ring_facing(o: &crate::world::state::object::Object) -> f32 {
+pub fn ring_facing(o: &ObjectPlace) -> f32 {
     // Wrapped as the places wrap it (`WrapAngle` 0x007CAD20).
     o.orientation.signed_angle_between(Vec3::Y).rem_euclid(360.0)
 }
@@ -884,7 +890,8 @@ pub fn melee_ring_place(
     claim: bool,
     fits: RingFit<'_>,
 ) -> Option<Vec3> {
-    let at = world.get(attacker).filter(|a| a.kind == ObjectType::Creature)?.position;
+    world.get(attacker).filter(|a| a.kind == ObjectType::Creature)?;
+    let at = world.place(attacker)?.position;
     build_if_never_built(world, tables, target);
     build_if_never_built(world, tables, attacker);
     let me = Attacker {
@@ -1170,9 +1177,9 @@ pub fn refresh_melee_ring(world: &mut World, tables: &dyn Data, owner: u32, wall
         }
         return;
     }
-    let face = world.get(owner).map_or(0.0, ring_facing);
+    let face = world.place(owner).map_or(0.0, ring_facing);
     let bodies = perceived_bodies(world, tables, owner);
-    let area = world.get(owner).map(|o| o.area);
+    let area = world.place(owner).map(|o| o.area);
     // The owner's area's grid (`AreaGridMap::Find` 0x00A486A0 in 0x00A46FC0, 0x00A471E0 and 0x00A473A0), as it stands now.
     let grid = area.and_then(|a| world.walk_grids.get(a));
     let ring_clear = |c: Vec2, r: f32| grid.is_some_and(|g| g.is_free_with(c, r, false, false));
@@ -1217,8 +1224,8 @@ fn perceived_bodies(world: &World, tables: &dyn Data, owner: u32) -> Vec<(u32, V
         .into_iter()
         .take_while(|&who| who != owner)
         .filter_map(|who| {
-            let o = world.get(who).filter(|o| o.kind == ObjectType::Creature)?;
-            Some((who, o.position, reach::per_space(world, tables, who)))
+            world.get(who).filter(|o| o.kind == ObjectType::Creature)?;
+            Some((who, world.place(who)?.position, reach::per_space(world, tables, who)))
         })
         .collect()
 }
@@ -1353,7 +1360,7 @@ impl Stall {
 /// `InMeleeReach` (slot 33, `0x006A3D00`): the centres at most both personal spaces and 1.2 m
 /// apart, and the attacker `WithinBand` (1.2 m, least 0) of the place in x and y alone.
 pub fn in_melee_reach(world: &World, tables: &dyn Data, attacker: u32, target: u32, place: Vec2) -> bool {
-    let (Some(a), Some(t)) = (world.get(attacker), world.get(target)) else {
+    let (Some(a), Some(t)) = (world.place(attacker), world.place(target)) else {
         return false;
     };
     let (a, t) = (a.position, t.position);
@@ -1389,7 +1396,10 @@ pub fn creatures_in_ring(world: &World, owner: u32, start: f32, end: f32, hostil
     };
     // The owner as `GetCreatureById` (0x005D58C0, called at 0x006713D4) answers it: anything not a creature skips the
     // search (`JZ` at 0x006713DD) and the empty list is pushed.
-    let Some(o) = world.get(owner).filter(|o| o.kind == ObjectType::Creature) else {
+    let (Some(_), Some(o)) = (
+        world.get(owner).filter(|o| o.kind == ObjectType::Creature),
+        world.place(owner),
+    ) else {
         return Vec::new();
     };
     let Some(ring) = rings_of(world, owner).and_then(|r| r.rings.get(ring)) else {

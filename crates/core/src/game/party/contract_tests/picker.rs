@@ -27,7 +27,7 @@ fn the_picker_lists_the_hero_then_a_seat_a_tag() {
     w.get_mut(a).unwrap().tag = "a".into();
     w.get_mut(b).unwrap().tag = "b".into();
     set_state(&mut w, b, AVAILABLE);
-    let here = w.get(hero).unwrap().area;
+    let here = w.place(hero).unwrap().area;
     let outside = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
     w.get_mut(outside).unwrap().tag = "c".into();
     let none = OBJECT_INVALID;

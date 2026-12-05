@@ -266,10 +266,12 @@ pub fn fly_at(
     has_clip: &dyn Fn(i32) -> bool,
     clip_events: &dyn Fn(i32) -> Option<FlyClip>,
 ) -> Fly {
-    let Some(o) = world
-        .get(creature)
-        .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
-    else {
+    let (Some(_), Some(o)) = (
+        world
+            .get(creature)
+            .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature),
+        world.place(creature),
+    ) else {
         return Fly::Failed(FLY_NOT_A_CREATURE); // 0x007A3075
     };
     let point = place.position;
@@ -379,7 +381,7 @@ pub fn use_object(world: &mut World, tables: &dyn Data, target: u32, user: u32, 
     if crate::scripting::events::gated(world, target, USE) {
         return SUCCESSFUL;
     }
-    let front = match (world.get(target), world.get(user)) {
+    let front = match (world.place(target), world.place(user)) {
         // `Vector3::Dot3` (0x008D8B60) of +0x130 and the normalised way to the user (0x007A7B2A).
         (Some(p), Some(u)) => p.orientation.dot((u.position - p.position).normalized()) >= 0.0,
         _ => true,
@@ -617,6 +619,7 @@ pub(crate) mod tests {
             &self,
             _: &WalkGrid,
             _: &crate::world::state::object::Object,
+            _: &crate::world::state::object::place::Place,
             _: Vec3,
             radius: f32,
             _: f32,

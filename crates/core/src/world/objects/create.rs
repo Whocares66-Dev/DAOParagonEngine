@@ -41,6 +41,7 @@ pub fn create_object(
     let Some(area) = game
         .world
         .object(selection::controlled(game.world))
+        .and(game.world.place(selection::controlled(game.world)))
         .map(|c| c.area)
         .filter(|&a| game.world.get(a).is_some())
     else {
@@ -109,10 +110,12 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
             if let Some(c) = o.creature_data_mut() {
                 c.morph_name = character::set_morph_name(&t.head_morph).to_owned();
             }
+            o.set_loaded_active(active);
             // The location's orientation vector as it is (`CCObject::SetOrientation` at 0x00669734), (0, 0, 0) for a
             // default location's.
-            o.orientation = l.vector();
-            o.set_loaded_active(active);
+            if let Some(at) = game.world.place_mut(id) {
+                at.orientation = l.vector();
+            }
             // A made object is out of the scene until something shows it: `CCObject`'s constructor (0x00699670) zeroes the
             // shown byte (+0x18C), the visibility target (+0x18D) and the fade's alpha (+0x190). `SetActive` (0x00698CD0)
             // then asks the band pass for its `SetVisible(1)` (0x0069A950), which fades it in over half a second in explore
@@ -176,7 +179,7 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
             // the void, beyond a wall) moves the creature to one that is. Read 2026-11-04; Eluvian's spawns agree.
             if k == ObjectType::Creature && game.world.game_mode_controller.mode() != GameMode::Loading {
                 let landed = placement::snap_placement_forced(game.world, game.tables(), id, position);
-                if let Some(o) = game.world.get_mut(id) {
+                if let Some(o) = game.world.place_mut(id) {
                     o.position = landed;
                 }
             }
@@ -212,11 +215,11 @@ fn take_pooled(game: &mut Game<'_>, area: u32, name: &str, l: Location, script: 
         l.position.y,
         l.position.z,
         l.area,
-        game.world.get(id).map(|o| o.position)
+        game.world.place(id).map(|o| o.position)
     ));
     game.world.set_pool_available(id, false);
     reset_pooled_creature(game, id);
-    if let Some(o) = game.world.get_mut(id) {
+    if let Some(o) = game.world.place_mut(id) {
         o.position = l.position;
         o.orientation = l.vector();
     }
@@ -229,9 +232,9 @@ fn take_pooled(game: &mut Game<'_>, area: u32, name: &str, l: Location, script: 
     }
     game.note(format!(
         "create_object: {id:x} after the snap at {:?}",
-        game.world.get(id).map(|o| o.position)
+        game.world.place(id).map(|o| o.position)
     ));
-    game.world.place(id);
+    game.world.after_set_location(id);
     id
 }
 

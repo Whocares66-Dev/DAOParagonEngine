@@ -324,7 +324,7 @@ mod redraw_changed_tests {
         app.add_systems(Update, redraw_changed);
         let object = {
             let w = rules::rules_mut(app.world_mut());
-            let here = w.get(w.hero()).unwrap().area;
+            let here = w.place(w.hero()).unwrap().area;
             let id = w.add(ObjectType::Creature, "shifter", "", here, Default::default());
             w.get_mut(id).unwrap().appearance = DRAWN;
             id

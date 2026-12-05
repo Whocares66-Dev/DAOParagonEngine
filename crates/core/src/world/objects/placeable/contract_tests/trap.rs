@@ -215,7 +215,7 @@ fn a_placeables_trigger_twins_are_grown_by_a_fifth_of_a_metre() {
 #[test]
 fn set_trap_detected_gives_the_value_to_the_placeable_named() {
     let (mut w, trap) = made();
-    let area = seen(&w, trap).area;
+    let area = w.place(trap).unwrap().area;
     let other = made_in(&mut w, area);
     let detected = |w: &World, o: u32| seen(w, o).placeable.as_ref().map_or(0, |p| p.trap_detected());
     let set = |w: &mut World, o: u32, v: i32| {

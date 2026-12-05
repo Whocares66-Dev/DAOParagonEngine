@@ -25,8 +25,8 @@ fn ground(height: f32) -> impl Fn(Vec2, f32) -> Option<f32> {
 /// The scripted scene with its attacker off its ring place facing the target.
 fn lunger() -> (World, u32, u32) {
     let (mut w, _, a, t) = scripted(HIT, 0);
-    w.get_mut(a).unwrap().position = OFF_THE_PLACE;
-    w.get_mut(a).unwrap().set_facing(FACING_THE_TARGET);
+    w.place_mut(a).unwrap().position = OFF_THE_PLACE;
+    w.place_mut(a).unwrap().set_facing(FACING_THE_TARGET);
     (w, a, t)
 }
 
@@ -92,25 +92,25 @@ fn a_swing_lunges_to_its_ring_place_when_off_it_and_facing_it() {
                     .run_without_clip();
             }
             Case::AtAPlaceable => {
-                let area = w.get(a).unwrap().area;
+                let area = w.place(a).unwrap().area;
                 t = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::new(2.0, 0.0, 0.0));
             }
-            Case::FacingAway => w.get_mut(a).unwrap().set_facing(-FACING_THE_TARGET),
+            Case::FacingAway => w.place_mut(a).unwrap().set_facing(-FACING_THE_TARGET),
             Case::Off(degrees) => {
                 let spot = lunge_over(&mut w, a, t, 0.0).unwrap().expect("a lunge");
                 let way = striking_point(human_spaces(&mut w).game.world, t, OFF_THE_PLACE) - spot;
                 crate::test_support::creature_data_mut(w.get_mut(a).unwrap())
                     .root_motion
                     .clear_flags();
-                w.get_mut(a).unwrap().set_facing(way.to_angle() + degrees);
+                w.place_mut(a).unwrap().set_facing(way.to_angle() + degrees);
             }
             Case::Flags(flags) => w.effects_mut(a).unwrap().push(EffectData {
                 flags,
                 ..EffectData::default()
             }),
             Case::HighTarget => {
-                w.get_mut(t).unwrap().position.z = HIGH;
-                let at = w.get(a).unwrap().position;
+                w.place_mut(t).unwrap().position.z = HIGH;
+                let at = w.place(a).unwrap().position;
                 let spot = lunge_over(&mut w, a, t, 0.0).unwrap().expect("a lunge");
                 let way = striking_point(human_spaces(&mut w).game.world, t, at) - spot;
                 let steep = Vec3::X.angle_between_unit_degrees(way.normalized());
@@ -150,19 +150,19 @@ fn a_swing_never_lunges_from_its_ring_place() {
     crate::test_support::creature_data_mut(w.get_mut(a).unwrap())
         .root_motion
         .clear_flags();
-    w.get_mut(a).unwrap().position = spot;
+    w.place_mut(a).unwrap().position = spot;
     assert_eq!(lunge_over(&mut w, a, t, 0.0), Ok(None), "on its place");
     // The place stands on the cell's height: an attacker a metre under it is off it.
     let (mut w, a, t) = lunger();
     let spot = lunge_over(&mut w, a, t, RAISED).unwrap().expect("a lunge");
     assert!((spot.z - RAISED).abs() < 1e-6, "the place stands on the cell: {spot:?}");
     let under = Vec3::new(spot.x, spot.y, 0.0);
-    w.get_mut(a).unwrap().position = under;
+    w.place_mut(a).unwrap().position = under;
     crate::test_support::creature_data_mut(w.get_mut(a).unwrap())
         .root_motion
         .clear_flags();
     let way = striking_point(human_spaces(&mut w).game.world, t, under) - spot;
-    w.get_mut(a).unwrap().orientation = Vec3::new(way.x, way.y, 0.0).normalized();
+    w.place_mut(a).unwrap().orientation = Vec3::new(way.x, way.y, 0.0).normalized();
     assert!(
         lunge_over(&mut w, a, t, RAISED).unwrap().is_some(),
         "a metre under its place"
@@ -241,8 +241,8 @@ fn only_a_creature_with_turn_attacks_strikes_to_the_side() {
     ];
     for (case, appearance, turned, side) in cases {
         let (mut w, _, a, t) = scripted(HIT, 0);
-        let o = w.get_mut(a).unwrap();
-        o.appearance = appearance;
+        w.get_mut(a).unwrap().appearance = appearance;
+        let o = w.place_mut(a).unwrap();
         match turned {
             Turned::Facing(degrees) => o.set_facing(degrees),
             Turned::Orientation(v) => o.orientation = v,

@@ -189,7 +189,7 @@ pub fn get_destination(world: &World, target: u32, hook: &mut u32, point: Vec3) 
     if let Some(node) = get_target_hook_node(world, target, hook) {
         return node;
     }
-    world.get(target).map_or(point, |o| o.position)
+    world.place(target).map_or(point, |o| o.position)
 }
 
 /// The conjure's loop clip takes over from its start at this time: only where both clips exist and the start is shorter than
@@ -399,7 +399,7 @@ mod tests {
         let seen = Vec3::new(40.0, 25.0, 0.0);
         // Killed: the body is still an object, so it is where it lies (the destination does not look at its health).
         let lies = Vec3::new(41.0, 25.0, 0.0);
-        w.get_mut(target).unwrap().position = lies;
+        w.place_mut(target).unwrap().position = lies;
         let mut hook = 0;
         assert_eq!(get_destination(&w, target, &mut hook, seen), lies);
         w.destroy(target);
@@ -951,7 +951,7 @@ mod tests {
         let (mut w, t) = target_with_nodes(Vec::new());
         let mut hook = FALLBACK_TARGET_HOOK;
         assert_eq!(get_destination(&w, t, &mut hook, Vec3::ZERO), Vec3::new(4.0, 5.0, 0.0));
-        w.get_mut(t).unwrap().position = Vec3::new(6.0, 5.0, 0.0);
+        w.place_mut(t).unwrap().position = Vec3::new(6.0, 5.0, 0.0);
         assert_eq!(get_destination(&w, t, &mut hook, Vec3::ZERO), Vec3::new(6.0, 5.0, 0.0));
         w.get_mut(t).unwrap().posed.crust_nodes = vec![(FALLBACK_TARGET_HOOK as i32, Vec3::new(6.0, 5.0, 1.2))];
         assert_eq!(get_destination(&w, t, &mut hook, Vec3::ZERO), Vec3::new(6.0, 5.0, 1.2));
@@ -976,7 +976,7 @@ mod tests {
     #[test]
     fn a_script_projectile_keeps_the_hook_its_destination_fell_back_to() {
         let (mut w, t) = target_with_nodes(vec![(FALLBACK_TARGET_HOOK as i32, Vec3::new(4.0, 5.0, 1.2))]);
-        let area = w.get(t).unwrap().area;
+        let area = w.place(t).unwrap().area;
         let p = w.add(ObjectType::Projectile, "", "", area, Vec3::ZERO);
         w.get_mut(p).unwrap().projectile = Some(crate::game::effects::projectiles::Projectile {
             kind: 1,

@@ -163,7 +163,7 @@ pub(super) fn effect(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
     let mut object = object_of(world, tag)?;
     // With `at`, on the object's area at that place, as Engine_ApplyEffectAtLocation applies it.
     if at.is_some()
-        && let Some(o) = rules::rules(world).get(object)
+        && let Some(o) = rules::rules(world).place(object)
     {
         object = o.area;
     }

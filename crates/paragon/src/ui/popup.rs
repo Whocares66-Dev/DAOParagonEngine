@@ -245,7 +245,7 @@ mod tests {
         }
         let mut w = paragon_core::world::World::default();
         let hero = w.hero();
-        let here = w.get(hero).unwrap().area;
+        let here = w.place(hero).unwrap().area;
         let a = w.add(
             paragon_core::world::state::object::ObjectType::Creature,
             "a",

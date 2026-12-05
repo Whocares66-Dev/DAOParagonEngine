@@ -263,7 +263,7 @@ fn a_barred_path_notes_the_placeable_over_the_barred_cell() {
     let mut g = wide_door();
     let (a, b) = ends(&g);
     let (mut w, area, object) = area_with_creature();
-    w.get_mut(object).unwrap().position = a.extend(0.0);
+    w.place_mut(object).unwrap().position = a.extend(0.0);
     g.place_creature(object, stamp_at(a));
     let ctx = walk_context(&nowhere);
     let Answer::Barred(at) = search_to_answer(&mut w, &Patches, &ctx, &mut g, object, a, b) else {
@@ -286,7 +286,7 @@ fn a_barred_path_notes_the_placeable_over_the_barred_cell() {
     let (mut w, area, object) = area_with_creature();
     let door = placeable_at(&mut w, area, BIG_PATCH, g.centre(2, 8));
     placeable_at(&mut w, area, BIG_PATCH, g.centre(2, 8) + Vec3::new(0.0, 0.0, 9.0));
-    w.get_mut(object).unwrap().position = a.extend(0.0);
+    w.place_mut(object).unwrap().position = a.extend(0.0);
     g.place_creature(object, stamp_at(a));
     assert!(matches!(
         search_to_answer(&mut w, &Patches, &ctx, &mut g, object, a, b),
@@ -340,7 +340,7 @@ fn the_path_blocker_is_the_first_covering_placeable_within_5_m() {
     // Turned with the placeable, a 2 by 2 square covers the same.
     let (mut w, area, creature) = area_with_creature();
     let door = placeable_at(&mut w, area, SMALL_PATCH, Vec3::new(1.0, 1.0, 0.0));
-    w.get_mut(door).unwrap().set_facing(90.0);
+    w.place_mut(door).unwrap().set_facing(90.0);
     assert_eq!(path_blocker(&w, &Patches, creature, Vec3::new(1.5, 0.5, 0.0)), door);
     // A state with no patch, then one; no host data.
     let (mut w, area, creature) = area_with_creature();

@@ -178,6 +178,7 @@ pub fn controller_stays(world: &mut World, tables: &dyn Data, creature: u32, pla
     let Some(at) = world
         .get(creature)
         .filter(|c| c.kind == ObjectType::Creature)
+        .and(world.place(creature))
         .map(|c| c.position)
     else {
         return false;
@@ -190,10 +191,10 @@ pub fn controller_stays(world: &mut World, tables: &dyn Data, creature: u32, pla
     }
     let landed = placement::snap_placement(world, tables, creature, at);
     if landed != at {
-        if let Some(c) = world.get_mut(creature) {
+        if let Some(c) = world.place_mut(creature) {
             c.position = landed;
         }
-        world.place(creature); // kept for the host to move what shows it
+        world.after_set_location(creature); // kept for the host to move what shows it
         crate::game::combat::aoe::position_set(world, creature, at);
     }
     true

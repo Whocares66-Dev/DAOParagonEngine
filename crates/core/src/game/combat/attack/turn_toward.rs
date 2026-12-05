@@ -81,11 +81,12 @@ pub fn turn_toward_run(world: &mut World, tables: &dyn Data, object: u32, way: V
 /// toward its data's point.
 pub fn turn_goal(game: &mut Game<'_>, owner: u32, target: u32) -> Option<Vec3> {
     let o = game.world.get(owner)?;
+    let place = game.world.place(owner)?;
     if o.kind != crate::world::state::object::ObjectType::Creature || game.world.is_dead(owner) {
         return None;
     }
-    let here = o.position;
-    let there = game.world.get(target)?.position;
+    let here = place.position;
+    let there = game.world.place(target)?.position;
     if crate::game::items::equipment::ranged_attack_range(game.world, game.tables(), owner).is_some() {
         Some(there)
     } else {
@@ -158,6 +159,7 @@ pub fn attack_pending_turn(game: &mut Game<'_>, owner: u32, target: u32) -> Resu
         .world
         .get(owner)
         .filter(|o| o.command_result == 1)
+        .and(game.world.place(owner))
         .map(|o| (o.position, o.orientation))
     else {
         return Err(FAILED);

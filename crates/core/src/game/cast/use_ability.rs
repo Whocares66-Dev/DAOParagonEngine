@@ -524,7 +524,11 @@ impl Casting {
             point,
             seen: point,
             // `UseAbilityStart` (0x00743F50): the target there (its +0x120), else the command's own vector 0.
-            vector: game.world.object(target).map_or(point, |o| o.position),
+            vector: game
+                .world
+                .object(target)
+                .and(game.world.place(target))
+                .map_or(point, |o| o.position),
             item,
             row,
             reach,
@@ -595,7 +599,7 @@ impl Casting {
             return Some(self.point);
         }
         world
-            .get(self.target)
+            .place(self.target)
             .filter(|_| self.row.approach_allows_dead() || !world.creature_dead(self.target))
             .map(|o| o.position)
     }

@@ -417,10 +417,10 @@ fn the_tracked_set_is_made_afresh_at_each_of_the_leaders_updates() {
     frames(&mut w, &Sight::default(), &[16.0]);
     assert!(tracked(&w, foe) && !perceives(&mut w, hero, foe));
     assert!(told(&mut w, hero).is_empty());
-    w.get_mut(foe).unwrap().position = Vec3::new(75.0, 0.0, 0.0);
+    w.place_mut(foe).unwrap().position = Vec3::new(75.0, 0.0, 0.0);
     frames(&mut w, &Sight::default(), &[16.0]);
     assert!(!tracked(&w, foe), "past the 71 m");
-    w.get_mut(foe).unwrap().position = Vec3::new(20.0, 0.0, 0.0);
+    w.place_mut(foe).unwrap().position = Vec3::new(20.0, 0.0, 0.0);
     frames(&mut w, &Sight::default(), &[16.0]);
     assert!(perceives(&mut w, hero, foe) && !tracked(&w, foe));
     assert_eq!(

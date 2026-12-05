@@ -91,7 +91,7 @@ impl HostOrders {
         ui.completed_training |= std::mem::take(&mut self.completed_training);
         if let Some(at) = self.hero_at.take() {
             let hero = world.hero();
-            if let Some(h) = world.get_mut(hero) {
+            if let Some(h) = world.place_mut(hero) {
                 h.position = at;
             }
         }
@@ -101,7 +101,7 @@ impl HostOrders {
                 told.push(format!("PARAGON_MOVE: no object tagged {tag}"));
                 continue;
             };
-            let area = world.get(object).map_or(0, |o| o.area);
+            let area = world.place(object).map_or(0, |o| o.area);
             if let Some(o) = world.get_mut(object) {
                 o.commands.clear();
             }
@@ -189,7 +189,7 @@ mod tests {
         let at = Vec3::new(4.0, -2.0, 1.5);
         orders.place_hero(at);
         orders.apply(&mut w);
-        assert_eq!(w.get(w.hero()).map(|h| h.position), Some(at));
+        assert_eq!(w.place(w.hero()).map(|h| h.position), Some(at));
     }
 
     /// PARAGON_MOVE: the first object of the tag has its queue cleared and CommandMoveToLocation to (x, y) in its own area

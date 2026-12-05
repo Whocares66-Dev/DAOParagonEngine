@@ -205,7 +205,7 @@ fn step(game: &mut Game<'_>, creature: u32, at_end: bool) {
 /// drawing, core keeps no scene; and a bag with no area gets no ground (JZ 0x007527D8), which the only caller
 /// (`DecayCorpse` 0x006B98E0) never passes: the bag is made in its creature's area (`spawn_body_bag`).
 fn init_body_bag_from_creature(game: &mut Game<'_>, bag: u32, creature: u32) {
-    let Some(facing) = game.world.get(creature).map(|o| o.facing()) else {
+    let Some(facing) = game.world.place(creature).map(|o| o.facing()) else {
         return;
     };
     // The body bag's flag (+0x600, 0x0075272B).
@@ -228,9 +228,11 @@ fn init_body_bag_from_creature(game: &mut Game<'_>, bag: u32, creature: u32) {
     // The bag is no longer a body bag (`SetIsBodyBag(0)`, CALL 0x0075276D): it is drawn from here on, and the creature's
     // destructor (0x006BB17F) leaves it.
     placeables::set_is_body_bag(game.world, bag, 0); // CALL 0x0075276D
-    let Some(b) = game.world.get(bag) else { return };
-    let ground = game.tables().ground_height(b.position);
-    let Some(b) = game.world.get_mut(bag) else { return };
+    let Some(b_place) = game.world.place(bag) else {
+        return;
+    };
+    let ground = game.tables().ground_height(b_place.position);
+    let Some(b) = game.world.place_mut(bag) else { return };
     b.set_facing(facing);
     // CALL 0x00752815, unforced: nothing where the bag lies on the ground already.
     if let Some(z) = ground {
@@ -536,7 +538,7 @@ mod tests {
         // UpdateCorpseDecay returns for the living (0x006BC67F): only the health handler resets the clock.
         assert_eq!(crate::test_support::creature_data(w.get(c).unwrap()).decay, before);
         w.set_dead_for_test(c, true);
-        let area = w.get(c).unwrap().area;
+        let area = w.place(c).unwrap().area;
         let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
         crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
             .corpse
@@ -724,7 +726,7 @@ mod tests {
     fn init_body_bag_from_creature_destroys_an_emptied_bag_first() {
         let mut w = World::default();
         let c = corpse(&mut w, DECAYING_APPEARANCE);
-        let area = w.get(c).unwrap().area;
+        let area = w.place(c).unwrap().area;
         let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
         let plain = w.add(ObjectType::Placeable, "box", "box", area, Vec3::ZERO);
         let dying = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
@@ -777,7 +779,7 @@ mod tests {
         // a bag whose own destroy is pending.
         let mut w = World::default();
         let c = corpse(&mut w, 3);
-        let area = w.get(c).unwrap().area;
+        let area = w.place(c).unwrap().area;
         let mut bags = Vec::new();
         for _ in 0..2 {
             let bag = w.add(
@@ -794,8 +796,8 @@ mod tests {
             bags.push(bag);
         }
         crate::world::destroy::queue(&mut w, bags[1], 1000);
-        let dying_facing = w.get(bags[1]).unwrap().facing();
-        w.get_mut(c).unwrap().set_facing(1.25);
+        let dying_facing = w.place(bags[1]).unwrap().facing();
+        w.place_mut(c).unwrap().set_facing(1.25);
         let data = Behaviours;
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&data);
@@ -803,8 +805,9 @@ mod tests {
             crate::game::combat::decay::init_body_bag_from_creature(&mut f.game, bag, c);
         }
         let (live, dying) = (w.get(bags[0]).unwrap(), w.get(bags[1]).unwrap());
-        assert_eq!(live.position, Vec3::new(4.0, 0.0, 0.0));
-        assert!((live.facing() - 1.25).abs() < 1e-3, "{}", live.facing());
+        let (live_place, dying_place) = (w.place(bags[0]).unwrap(), w.place(bags[1]).unwrap());
+        assert_eq!(live_place.position, Vec3::new(4.0, 0.0, 0.0));
+        assert!((live_place.facing() - 1.25).abs() < 1e-3, "{}", live_place.facing());
         assert!(
             live.placeable
                 .as_ref()
@@ -814,9 +817,9 @@ mod tests {
         // The dying bag skips the dressing (0x0075273E): it stays a body bag (no `SetIsBodyBag(0)`), keeps its own facing and
         // is not snapped. (Its appearance may still be cached: the emptied check before it, 0x0074E710, names the linked corpse's
         // model at 0x0074E7A5 for a bag not to be added to, as every new placeable is, `InitFields` 0x0074EC94.)
-        assert_eq!(dying.position, Vec3::new(4.0, 0.0, 9.0));
+        assert_eq!(dying_place.position, Vec3::new(4.0, 0.0, 9.0));
         assert_eq!(dying.placeable.as_ref().map(|h| h.container.is_body_bag), Some(1));
-        assert_eq!(dying.facing(), dying_facing);
+        assert_eq!(dying_place.facing(), dying_facing);
     }
 
     /// The creature's destructor (0x006BAFE0) destroys its bag only while the bag is a body bag (+0x600, 0x006BB17F).
@@ -826,7 +829,7 @@ mod tests {
         let mut pairs = Vec::new();
         for flag in [1, 0] {
             let c = corpse(&mut w, 0);
-            let area = w.get(c).unwrap().area;
+            let area = w.place(c).unwrap().area;
             let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
             crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
                 .corpse
@@ -844,7 +847,7 @@ mod tests {
     fn set_is_body_bag_hides_the_bag_and_clearing_it_shows_it_again() {
         let mut w = World::default();
         let c = corpse(&mut w, 0);
-        let area = w.get(c).unwrap().area;
+        let area = w.place(c).unwrap().area;
         let bag = w.add(
             ObjectType::Placeable,
             "bag",
@@ -864,7 +867,7 @@ mod tests {
 
     /// A body bag recorded on the creature (+0x790) and linked back to it (+0x664).
     fn bagged(w: &mut World, c: u32) -> u32 {
-        let area = w.get(c).unwrap().area;
+        let area = w.place(c).unwrap().area;
         let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
         if let Some(h) = w.get_mut(bag).unwrap().placeable.as_mut() {
             h.container.lootable_object = Some(c);
@@ -1028,7 +1031,7 @@ mod tests {
         let c = corpse(&mut w, 0);
         let bag = bagged(&mut w, c);
         w.set_money(c, PURSE);
-        w.get_mut(c).unwrap().set_facing(1.25);
+        w.place_mut(c).unwrap().set_facing(1.25);
         {
             let mut f = crate::scripting::delivery::functions(&mut w);
             f.game.tables = Some(&WithCopper);
@@ -1037,8 +1040,9 @@ mod tests {
         assert_eq!(w.money(c), 0, "the money moved");
         assert!(!w.backpack(bag).is_empty(), "as copper in the bag");
         let b = w.get(bag).unwrap();
+        let b_place = w.place(bag).unwrap();
         assert_eq!(b.placeable.as_ref().map(|h| h.container.is_body_bag), Some(0));
-        assert!((b.facing() - 1.25).abs() < 1e-3, "{}", b.facing());
+        assert!((b_place.facing() - 1.25).abs() < 1e-3, "{}", b_place.facing());
     }
 
     /// 0x006B9947: a recorded bag gone or no placeable (`GetPlaceableById` null): stepped and destroyed, no loot moved.
@@ -1046,7 +1050,7 @@ mod tests {
     fn decay_corpse_with_its_bag_gone_or_no_placeable_moves_no_loot() {
         let mut w = World::default();
         let c = corpse(&mut w, 0);
-        let area = w.get(c).unwrap().area;
+        let area = w.place(c).unwrap().area;
         // A creature under the recorded id, linked back as a bag would be.
         let not_bag = w.add(ObjectType::Creature, "x", "x", area, Vec3::ZERO);
         if let Some(h) = w.get_mut(not_bag).unwrap().placeable.as_mut() {
@@ -1131,7 +1135,7 @@ mod tests {
             crate::game::combat::decay::step(&mut f.game, c, false);
         };
         let hold = |w: &mut World, bag: u32| {
-            let area = w.get(bag).unwrap().area;
+            let area = w.place(bag).unwrap().area;
             let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
             w.get_mut(bag).unwrap().inventory.push(item);
         };
@@ -1421,7 +1425,7 @@ mod tests {
         let passed = corpse(&mut w, PASSED);
         let recorded = corpse(&mut w, RECORDED);
         let bag = bagged(&mut w, recorded);
-        let area = w.get(recorded).unwrap().area;
+        let area = w.place(recorded).unwrap().area;
         let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
         w.get_mut(bag).unwrap().inventory.push(item);
         let mut f = crate::scripting::delivery::functions(&mut w);
@@ -1467,12 +1471,12 @@ mod tests {
         let c = corpse(&mut w, 0);
         let high = bagged(&mut w, c);
         // The test's ground at x 6 is 1.0.
-        w.get_mut(high).unwrap().position = Vec3::new(6.0, 3.0, 20.0);
+        w.place_mut(high).unwrap().position = Vec3::new(6.0, 3.0, 20.0);
         let data = Behaviours;
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&data);
         crate::game::combat::decay::init_body_bag_from_creature(&mut f.game, high, c);
-        assert_eq!(w.get(high).unwrap().position, Vec3::new(6.0, 3.0, 1.0));
+        assert_eq!(w.place(high).unwrap().position, Vec3::new(6.0, 3.0, 1.0));
         assert!(w.placed.contains(&high));
     }
 
@@ -1484,13 +1488,13 @@ mod tests {
         let c = corpse(&mut w, 0);
         let low = bagged(&mut w, c);
         // The test's ground at x 6 is 1.0.
-        w.get_mut(low).unwrap().position = Vec3::new(6.0, 5.0, 1.0);
+        w.place_mut(low).unwrap().position = Vec3::new(6.0, 5.0, 1.0);
         w.placed.clear();
         let data = Behaviours;
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&data);
         crate::game::combat::decay::init_body_bag_from_creature(&mut f.game, low, c);
-        assert_eq!(w.get(low).unwrap().position, Vec3::new(6.0, 5.0, 1.0));
+        assert_eq!(w.place(low).unwrap().position, Vec3::new(6.0, 5.0, 1.0));
         assert!(!w.placed.contains(&low), "no position change");
         assert_eq!(
             w.get(low).unwrap().placeable.as_ref().map(|h| h.container.is_body_bag),
@@ -1504,21 +1508,22 @@ mod tests {
     fn init_body_bag_from_creature_leaves_a_placeable_that_is_no_body_bag() {
         let mut w = World::default();
         let c = corpse(&mut w, 12);
-        w.get_mut(c).unwrap().set_facing(1.25);
-        let area = w.get(c).unwrap().area;
+        w.place_mut(c).unwrap().set_facing(1.25);
+        let area = w.place(c).unwrap().area;
         let plain = w.add(ObjectType::Placeable, "box", "box", area, Vec3::new(6.0, 3.0, 20.0));
         if let Some(h) = w.get_mut(plain).unwrap().placeable.as_mut() {
             h.container.lootable_object = Some(c);
         }
-        let facing = w.get(plain).unwrap().facing();
+        let facing = w.place(plain).unwrap().facing();
         w.placed.clear();
         let data = Behaviours;
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&data);
         crate::game::combat::decay::init_body_bag_from_creature(&mut f.game, plain, c);
         let p = w.get(plain).unwrap();
-        assert_eq!(p.position, Vec3::new(6.0, 3.0, 20.0));
-        assert_eq!(p.facing(), facing);
+        let p_place = w.place(plain).unwrap();
+        assert_eq!(p_place.position, Vec3::new(6.0, 3.0, 20.0));
+        assert_eq!(p_place.facing(), facing);
         assert!(
             !p.placeable
                 .as_ref()
@@ -1534,11 +1539,11 @@ mod tests {
         let mut w = World::default();
         let c = corpse(&mut w, 0);
         let bag = bagged(&mut w, c);
-        w.get_mut(c).unwrap().set_facing(100.0);
-        w.get_mut(bag).unwrap().set_facing(10.0);
+        w.place_mut(c).unwrap().set_facing(100.0);
+        w.place_mut(bag).unwrap().set_facing(10.0);
         let mut f = crate::scripting::delivery::functions(&mut w);
         crate::game::combat::decay::init_body_bag_from_creature(&mut f.game, bag, c);
-        let facing = w.get(bag).unwrap().facing();
+        let facing = w.place(bag).unwrap().facing();
         assert!((facing - 100.0).abs() < 1e-3, "{facing}");
     }
 
@@ -1549,7 +1554,7 @@ mod tests {
         let mut w = World::default();
         let c = corpse(&mut w, 0);
         let bag = bagged(&mut w, c);
-        let area = w.get(c).unwrap().area;
+        let area = w.place(c).unwrap().area;
         let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
         let b = w.get_mut(bag).unwrap();
         b.inventory.push(item);
@@ -1580,7 +1585,7 @@ mod tests {
     fn a_shown_corpse_decays_through_a_conversation_and_a_hidden_one_does_not() {
         let mut w = World::default();
         let shown = corpse(&mut w, 0);
-        let area = w.get(shown).unwrap().area;
+        let area = w.place(shown).unwrap().area;
         // The hero in the area: the hidden corpse is at an AI level, so its update runs.
         let hero = w.hero();
         w.put_in_area(hero, area);

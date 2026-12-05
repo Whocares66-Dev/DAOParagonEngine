@@ -27,6 +27,7 @@ use bevy::prelude::*;
 use paragon_core::world::WorldState;
 use paragon_core::world::state::effects_holder::Effects;
 use paragon_core::world::state::object::Object;
+use paragon_core::world::state::object::place::Place;
 use paragon_core::world::state::object_table::Objects;
 
 /// The rules' state read, for a system that reads no object.
@@ -72,6 +73,7 @@ pub(crate) struct Rules<'w, 's> {
     state: Res<'w, WorldState>,
     table: Res<'w, Objects>,
     objects: Query<'w, 's, &'static Object>,
+    places: Query<'w, 's, &'static Place>,
 }
 
 impl Rules<'_, '_> {
@@ -90,6 +92,17 @@ impl Rules<'_, '_> {
     /// drawing reaches its object by, with no id looked up (its id is the object's `id`).
     pub(crate) fn drawn(&self, draws: &super::objects::Draws) -> Option<&Object> {
         self.objects.get(draws.0).ok()
+    }
+
+    /// Where the object of id `id` is, whatever its kind (core's `World::place`).
+    pub(crate) fn place(&self, id: u32) -> Option<&Place> {
+        self.places.get(self.table.entity(id)?).ok()
+    }
+
+    /// Where the object a drawing draws is, read off the object's entity its [`Draws`](super::objects::Draws) names, as
+    /// [`Self::drawn`] reads the object.
+    pub(crate) fn drawn_place(&self, draws: &super::objects::Draws) -> Option<&Place> {
+        self.places.get(draws.0).ok()
     }
 
     /// A creature's own fields by its id (core's `World::creature`).
@@ -131,6 +144,7 @@ pub(crate) fn rules_components(world: &World) -> Vec<bevy::ecs::component::Compo
         world.component_id::<Objects>(),
         world.component_id::<Object>(),
         world.component_id::<Effects>(),
+        world.component_id::<Place>(),
     ]
     .into_iter()
     .flatten()

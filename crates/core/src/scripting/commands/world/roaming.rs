@@ -51,9 +51,10 @@ impl Functions<'_> {
             .world
             .get(o)
             .filter(|c| c.kind == ObjectType::Creature)
-            .map_or_else(crate::game::commands::Location::empty, |c| {
+            .zip(self.game.world.place(o))
+            .map_or_else(crate::game::commands::Location::empty, |(c, at)| {
                 crate::game::commands::Location {
-                    area: c.area,
+                    area: at.area,
                     position: c.roam.map_or(Vec3::ZERO, |r| r.position),
                     ..crate::game::commands::Location::empty() // the constructor's CALL at 0x00666916
                 }

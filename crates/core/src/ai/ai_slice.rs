@@ -990,7 +990,7 @@ mod tests {
     }
 
     fn creatures(w: &mut crate::world::World, level: i32, n: usize) -> Vec<u32> {
-        let area = w.get(w.hero()).unwrap().area;
+        let area = w.place(w.hero()).unwrap().area;
         (0..n)
             .map(|i| {
                 let id = w.add(
@@ -1114,7 +1114,7 @@ mod tests {
         let mut w = crate::world::World::default();
         fake_clock(&mut w);
         let c = unlevelled(&mut w, 1)[0];
-        let area = w.get(w.hero()).unwrap().area;
+        let area = w.place(w.hero()).unwrap().area;
         let p = w.add(
             crate::world::state::object::ObjectType::Placeable,
             "p",
@@ -1154,7 +1154,7 @@ mod tests {
     #[test]
     fn clear_ai_level_0x0064b240_takes_a_destroyed_object_off_its_list_at_once() {
         let mut w = crate::world::World::default();
-        let area = w.get(w.hero()).unwrap().area;
+        let area = w.place(w.hero()).unwrap().area;
         let kept = w.add(
             crate::world::state::object::ObjectType::Placeable,
             "k",
@@ -1176,7 +1176,7 @@ mod tests {
     /// Creatures holding no level (+0x2B0 -1) and in no list, so their lists are what `set_ai_level` makes of them: placed,
     /// they were given one (SetLocation 0x00696F90 runs `UpdateAILevel`), which `ClearAILevel` (0x0064B240) takes back.
     fn unlevelled(w: &mut crate::world::World, n: usize) -> Vec<u32> {
-        let area = w.get(w.hero()).unwrap().area;
+        let area = w.place(w.hero()).unwrap().area;
         (0..n)
             .map(|i| {
                 let id = w.add(

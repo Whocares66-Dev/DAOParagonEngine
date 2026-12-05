@@ -125,9 +125,10 @@ impl crate::world::World {
     /// (`CCArea::ReadSoundList` 0x0067DA40, `world::area::add_sound`), and a world made again by a load holds other objects
     /// under the ids, which are left alone.
     pub fn sound_object_mut(&mut self, id: u32, area: u32) -> Option<&mut crate::world::objects::sound::Sound> {
-        self.get_mut(id)
-            .filter(|o| o.area == area)
-            .and_then(|o| o.sound.as_mut())
+        if self.place(id)?.area != area {
+            return None;
+        }
+        self.get_mut(id).and_then(|o| o.sound.as_mut())
     }
 }
 
@@ -424,7 +425,7 @@ mod tests {
         let (mut world, area, _) = sound_world();
         let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::new(1.0, 2.0, 3.0));
         run_script(&mut world, play_on(c, "amb/fire")).unwrap();
-        world.get_mut(c).unwrap().position = Vec3::new(7.0, 8.0, 9.0);
+        world.place_mut(c).unwrap().position = Vec3::new(7.0, 8.0, 9.0);
         assert_eq!(
             world.told::<SoundRequest>(),
             [SoundRequest::Play {

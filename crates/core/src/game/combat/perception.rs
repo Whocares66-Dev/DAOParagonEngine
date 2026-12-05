@@ -384,7 +384,7 @@ fn find_newcomers(
     senses: Senses<'_>,
     due: bool,
 ) -> bool {
-    let Some(me) = world.get(perceiver) else { return false };
+    let Some(me) = world.place(perceiver) else { return false };
     let (area, at) = (me.area, me.position);
     let range = own_range(world, perceiver);
     let party = &frame.tracking;
@@ -399,7 +399,7 @@ fn find_newcomers(
         if o == perceiver || world.creature(perceiver).is_some_and(|p| p.perception.perceives(o)) {
             continue;
         }
-        let Some(x) = world.get(o) else { continue };
+        let Some(x) = world.place(o) else { continue };
         let d2 = at.distance_squared(x.position);
         if x.area != area || d2 > query_range * query_range || !(senses.view)(world, perceiver, o) {
             continue;
@@ -469,13 +469,16 @@ fn still_perceived(
     view: &dyn Fn(&World, u32, u32) -> bool,
     ray: &dyn Fn(&World, u32, u32) -> bool,
 ) -> Result<(), Lost> {
-    let (Some(p), Some(x)) = (world.get(perceiver), world.get(other)) else {
+    let (Some(p), Some(x)) = (world.place(perceiver), world.get(other)) else {
+        return Err(Lost::Out);
+    };
+    let Some(x_place) = world.place(other) else {
         return Err(Lost::Out);
     };
     if world.get(p.area).is_none()
         || !view(world, perceiver, perceiver)
         || x.kind != ObjectType::Creature
-        || p.area != x.area
+        || p.area != x_place.area
         || !view(world, perceiver, other)
         || world.creature_dead(perceiver)
         || !x.active
@@ -487,7 +490,7 @@ fn still_perceived(
         Keep::WithinKeepRange => KEEP_RANGE,
         Keep::WithinOwnRangeInSight => own_range(world, perceiver),
     };
-    if distance_2d(p.position, x.position) >= measure {
+    if distance_2d(p.position, x_place.position) >= measure {
         return Err(Lost::Out);
     }
     if stealthed(world, other) && hostile_to(world, perceiver, other) {
@@ -641,14 +644,15 @@ fn put_pending(world: &mut World, perceiver: u32, other: u32) {
 /// which no other visit reads.
 pub(crate) fn group_hostility_changed(world: &mut World, a: i32, b: i32) {
     let area = world
-        .get(selection::controlled(world))
+        .place(selection::controlled(world))
         .map(|o| o.area)
         .filter(|&area| world.get(area).is_some_and(|o| o.kind == ObjectType::Area));
     let Some(area) = area else { return };
     for id in world.ids() {
         if !world
             .get(id)
-            .is_some_and(|o| o.kind == ObjectType::Creature && o.area == area)
+            .zip(world.place(id))
+            .is_some_and(|(o, place)| o.kind == ObjectType::Creature && place.area == area)
         {
             continue;
         }
@@ -701,8 +705,10 @@ pub fn cache_hostility(world: &mut World, creature: u32) {
 /// 0x006B8352) that perceives it and whose group's hostility differs puts it on its own.
 pub(crate) fn group_changed(world: &mut World, creature: u32, old: i32) {
     cache_hostility(world, creature);
-    let Some(me) = world.get(creature) else { return };
-    let (area, new) = (me.area, group(world, creature));
+    let (Some(me), Some(me_place)) = (world.get(creature), world.place(creature)) else {
+        return;
+    };
+    let (area, new) = (me_place.area, group(world, creature));
     let Some(me) = me.creature_data() else { return };
     let differs = |g: i32| world.hostile(g, old) != world.hostile(g, new);
     let mine: Vec<u32> = me
@@ -716,8 +722,8 @@ pub(crate) fn group_changed(world: &mut World, creature: u32, old: i32) {
         .into_iter()
         .filter(|&id| {
             in_area
-                && world.get(id).is_some_and(|o| {
-                    o.area == area
+                && world.get(id).zip(world.place(id)).is_some_and(|(o, place)| {
+                    place.area == area
                         && o.creature_data().is_some_and(|c| c.perception.perceives(creature))
                         && differs(group(world, id))
                 })

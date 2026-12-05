@@ -34,7 +34,7 @@ fn stage(far: f32, result: i32) -> (World, u32, u32) {
     let mut w = World::default();
     let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
     let hero = w.hero();
-    w.get_mut(hero).unwrap().area = area;
+    w.place_mut(hero).unwrap().area = area;
     let shooter = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
     let target = crate::test_support::creature(&mut w, area, 1, Vec3::new(far, 0.0, 0.0));
     crate::test_support::creature_data_mut(w.get_mut(shooter).unwrap())
@@ -200,7 +200,7 @@ fn a_stopped_arrow_is_blocked_unless_it_missed() {
     ];
     for (case, result, struck, wanted) in cases {
         let (mut w, shooter, target) = stage(30.0, result);
-        let area = w.get(shooter).unwrap().area;
+        let area = w.place(shooter).unwrap().area;
         let in_the_way = crate::test_support::creature(&mut w, area, 2, Vec3::new(12.0, 0.0, 0.0));
         let struck = match struck {
             Struck::Object(_) => Struck::Object(in_the_way),

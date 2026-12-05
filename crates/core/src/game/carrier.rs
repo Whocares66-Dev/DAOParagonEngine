@@ -135,7 +135,7 @@ pub fn turn_to_face<H: CarrierHost + ?Sized>(
             host.turn_done();
         }
     }
-    if let Some(o) = f.game.world.get_mut(object) {
+    if let Some(o) = f.game.world.place_mut(object) {
         o.orientation = host.orientation();
     }
     run
@@ -311,7 +311,7 @@ mod tests {
         );
         assert!(turning);
         assert_eq!(host.asked, ["turn_toward"]);
-        assert_eq!(f.game.world.get(c).unwrap().orientation, Vec3::X);
+        assert_eq!(f.game.world.place(c).unwrap().orientation, Vec3::X);
         // The recorded body turned the whole way in its step: the next run is within a degree.
         assert_eq!(turn_to_face(&mut f, &mut host, c, Vec3::X, &mut turning), TurnRun::Done);
         assert_eq!(host.asked, ["turn_toward", "turn_toward", "turn_done"]);
@@ -403,7 +403,7 @@ mod tests {
         );
         assert_eq!(host.asked, ["turn_toward"]);
         // `CCObject::SetOrientation` at 0x007A53E2: the creature faces as the step left its body.
-        assert_eq!(f.game.world.get(c).unwrap().orientation, -Vec3::Y);
+        assert_eq!(f.game.world.place(c).unwrap().orientation, -Vec3::Y);
     }
 
     /// 0x007A53E7..0x007A5403: a later run within a degree steps the controller once more, then lets its goal go, and answers 1.

@@ -750,8 +750,9 @@ fn emitter_rules(world: &World, creatures: Query<(Entity, &Draws)>) -> HashMap<E
             let o = world
                 .get::<paragon_core::world::state::object::Object>(draws.0)
                 .filter(|o| o.kind == paragon_core::world::state::object::ObjectType::Creature)?;
+            let at = world.get::<paragon_core::world::state::object::place::Place>(draws.0)?;
             let has_area = w
-                .get(o.area)
+                .get(at.area)
                 .is_some_and(|a| a.kind == paragon_core::world::state::object::ObjectType::Area);
             let controlled = o.id == w.hero();
             // `InitMembers` makes the appearance object with the creature (0x006B4114), so `GetHeight(0)` is always asked.
@@ -1614,9 +1615,8 @@ mod tests {
             w.add(ObjectType::Creature, "c", "c", area, CoreVec3::ZERO)
         };
         w.put_in_area(creature, area);
-        let o = w.get_mut(creature).unwrap();
-        o.position = CoreVec3::new(10.0, 20.0, 0.0);
-        o.appearance = 1;
+        w.place_mut(creature).unwrap().position = CoreVec3::new(10.0, 20.0, 0.0);
+        w.get_mut(creature).unwrap().appearance = 1;
         let mut app = App::new();
         rules::rules_into(app.world_mut(), w);
         let entity = crate::scripting::objects::spawn_drawing(
@@ -1701,7 +1701,7 @@ mod tests {
         let (mut app, entity) = emitter_app(install, false);
         let id = crate::scripting::objects::drawn_id(app.world(), entity).unwrap();
         // The cut moved the model; the object stays where it was.
-        rules::rules_mut(app.world_mut()).get_mut(id).unwrap().position =
+        rules::rules_mut(app.world_mut()).place_mut(id).unwrap().position =
             paragon_core::math::Vec3::new(-50.0, -60.0, 0.0);
         app.world_mut()
             .resource_mut::<Time>()

@@ -176,7 +176,7 @@ fn fail(host: &mut dyn AttackHost, object: u32, status: i32) -> Answer {
 /// Where the target stands, none where it is gone or dead: COMMAND_FAILED_TARGET_DESTROYED for every step of the attack.
 fn target_place(world: &World, target: u32) -> Option<Vec3> {
     world
-        .get(target)
+        .place(target)
         .filter(|_| !world.creature_dead(target))
         .map(|o| o.position)
 }
@@ -486,7 +486,7 @@ fn swinging(f: &mut Functions<'_>, host: &mut dyn AttackHost, object: u32, targe
             if let Some(id) = crate::game::combat::ability::projectile_launched(&mut f.game, object, None) {
                 crate::game::effects::projectiles::launch_projectile(&mut f.game, id);
             }
-            let at = |id: u32| f.game.world.get(id).map(|o| o.position + Vec3::Z * PROJECTILE_HEIGHT);
+            let at = |id: u32| f.game.world.place(id).map(|o| o.position + Vec3::Z * PROJECTILE_HEIGHT);
             if let (Some(shot), Some(from), Some(to)) = (shot, at(object), at(target)) {
                 host.arrow_launched(object, target, shot.row, from, to, shot.seconds);
             }
@@ -619,8 +619,13 @@ fn melee_swing(
     // The play begins the attacker's root motion anew (`RootMotion::Start` 0x00A65BD0, from `PlayAnimationById` 0x00A5E670):
     // no gob track held (a swing's clip moves the body by the lunge alone), its place and facing, the swing's rate; the
     // lunge's target and flags are set beside it after.
-    if let Some(o) = f.game.world.get_mut(object) {
-        let (place, orientation) = (o.position, o.orientation);
+    if let Some(&crate::world::state::object::place::Place {
+        position: place,
+        orientation,
+        ..
+    }) = f.game.world.place(object)
+        && let Some(o) = f.game.world.get_mut(object)
+    {
         if let Some(c) = o.creature_data_mut() {
             c.root_motion.play(None, place, orientation, speed);
         }
@@ -1006,7 +1011,7 @@ mod tests {
         let mut world = World::default();
         let (attacker, target, _) = attacking(&mut world, 0);
         let elsewhere = world.add(ObjectType::Area, "b", "b", world.module(), Vec3::ZERO);
-        world.get_mut(target).unwrap().area = elsewhere;
+        world.place_mut(target).unwrap().area = elsewhere;
         let mut host = host();
         let mut f = crate::scripting::delivery::functions(&mut world);
         let destroyed = crate::game::combat::attack::TARGET_DESTROYED;
@@ -1049,7 +1054,7 @@ mod tests {
     fn an_attack_out_of_reach_draws_on_the_move_and_walks_until_the_walk_ends() {
         let mut world = World::default();
         let (attacker, target, _) = attacking(&mut world, 0);
-        world.get_mut(target).unwrap().position = HERE + Vec3::X * 6.0;
+        world.place_mut(target).unwrap().position = HERE + Vec3::X * 6.0;
         crate::test_support::give_walk_grid(&mut world, attacker, open_ground());
         let mut host = host();
         let mut f = crate::scripting::delivery::functions(&mut world);
@@ -1182,7 +1187,7 @@ mod tests {
         for (health, goes_on) in [(0, false), (3, true)] {
             let mut world = World::default();
             let (attacker, creature, order) = in_reach(&mut world, 1);
-            let area = world.get(creature).unwrap().area;
+            let area = world.place(creature).unwrap().area;
             let placeable = world.add(ObjectType::Placeable, "p", "p", area, HERE + Vec3::X);
             if let Some(h) = world.get_mut(placeable).unwrap().placeable.as_mut() {
                 h.durability.health = health;
@@ -1291,7 +1296,7 @@ mod tests {
         for (appearance, at) in [(1, HERE + Vec3::X), (47, HERE + Vec3::Y)] {
             let mut world = World::default();
             let (attacker, target, _) = in_reach(&mut world, appearance);
-            world.get_mut(target).unwrap().position = at;
+            world.place_mut(target).unwrap().position = at;
             let mut host = reach_host(&mut world, attacker, None);
             // The host's body faces as the world's does, +y.
             host.orientation = Some(Vec3::Y);
@@ -1320,7 +1325,7 @@ mod tests {
         ] {
             let mut world = World::default();
             let (attacker, target, _) = in_reach(&mut world, 47);
-            world.get_mut(target).unwrap().position = start;
+            world.place_mut(target).unwrap().position = start;
             let mut host = reach_host(&mut world, attacker, Some(1.0));
             host.orientation = Some(Vec3::Y);
             {
@@ -1328,7 +1333,7 @@ mod tests {
                 f.game.tables = Some(&OGRE);
                 assert_eq!(step(&mut f, &mut host, attacker, 0.0), Answer::GoingOn, "the draw");
             }
-            world.get_mut(target).unwrap().position = moved;
+            world.place_mut(target).unwrap().position = moved;
             let mut f = crate::scripting::delivery::functions(&mut world);
             f.game.tables = Some(&OGRE);
             step(&mut f, &mut host, attacker, 1.0);

@@ -477,11 +477,11 @@ fn talk_stage(at: Vec3, placeable: Option<(f32, Vec3)>) -> (Stage, u32, u32) {
         Some((radius, orientation)) => {
             let area = s.area;
             let t = s.w.add(ObjectType::Placeable, "t", "t", area, at);
-            let o = s.w.get_mut(t).unwrap();
             // Alive: a placeable's health is its own state.
-            if let Some(h) = o.placeable.as_mut() {
+            if let Some(h) = s.w.get_mut(t).unwrap().placeable.as_mut() {
                 h.durability.health = 10;
             }
+            let o = s.w.place_mut(t).unwrap();
             o.interaction_radius = radius;
             o.orientation = orientation;
             t
@@ -617,7 +617,7 @@ fn a_talk_cleared_between_its_steps_says_nothing() {
 fn a_talk_to_a_target_with_no_radius_follows_it_to_its_reach() {
     let mut w = World::default();
     let new = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
-    let new_radius = w.get(new).unwrap().interaction_radius;
+    let new_radius = w.place(new).unwrap().interaction_radius;
     // (case, radius, PerSpace, target's facing, speaker's place, reach)
     let cases = [
         (
@@ -959,8 +959,8 @@ fn a_use_queues_use_to_the_placeable_saying_which_side_the_user_is_on() {
     ];
     for (case, orientation, at, front) in cases {
         let (mut w, door, user) = door_and_user();
-        w.get_mut(door).unwrap().orientation = orientation;
-        w.get_mut(user).unwrap().position = at;
+        w.place_mut(door).unwrap().orientation = orientation;
+        w.place_mut(user).unwrap().position = at;
         assert_eq!(use_object(&mut w, &door_data(), door, user, 5), SUCCESSFUL, "{case}");
         let used: Vec<(u32, u32, Vec<i32>)> = queued(&mut w, USE)
             .into_iter()

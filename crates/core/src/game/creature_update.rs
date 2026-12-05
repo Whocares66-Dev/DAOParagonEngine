@@ -196,11 +196,13 @@ pub(crate) fn statue_party_byte(world: &mut World, id: u32) {
 pub(crate) fn check_roam_distance(world: &mut World, id: u32, ms: f32) {
     // The creature's own update time (`ObjectTimer` +8): all the frames since its last update.
     let ms = world.update_ms(id, ms);
+    let Some(at) = world.place(id).map(|p| p.position) else {
+        return;
+    };
     let Some(o) = world.get_mut(id) else { return };
-    let (radius, centre, at) = (
+    let (radius, centre) = (
         o.roam_radius,
         o.roam.as_ref().map_or(Vec3::ZERO, |l: &Location| l.position),
-        o.position,
     );
     if radius == 0.0 {
         return;
@@ -288,13 +290,13 @@ const AMBIENT_RANGE_SQUARED: f32 = 2500.0;
 /// id that is no creature (`CClientExoApp::GetCreatureById` 0x005D58C0 answers null, 0x0063018E) is passed over.
 pub fn member_within_range_2d(world: &World, at: Vec3, range_squared: f32) -> Option<u32> {
     crate::game::party::membership::members(world).into_iter().find(|&m| {
-        world.get(m).is_some_and(|m| {
+        world.get(m).zip(world.place(m)).is_some_and(|(m, m_place)| {
             // 0x0063018C `TEST EAX, EAX; JZ`: no creature by that id, the next member.
             if m.kind != ObjectType::Creature {
                 return false;
             }
             // 0x00630120: `dx * dx + dy * dy + 0.0 < rangeSquared` (the update's 2500.0, 0x00B0FC58).
-            let (dx, dy) = (at.x - m.position.x, at.y - m.position.y);
+            let (dx, dy) = (at.x - m_place.position.x, at.y - m_place.position.y);
             dx * dx + dy * dy < range_squared
         })
     })
@@ -329,9 +331,11 @@ pub fn ambient(
     // Run where the turn's ambient flag is set ([`crate::world_update::Turn::ambient`]: 0x006BE5C2 `JNZ 0x006BE6D7`, in the
     // party; 0x006BE5EC `TEST CL, 0x1; SETG AL` ... `JZ 0x006BE6D7`, the state's ENABLED bit).
     let ms = world.update_ms(id, frame_ms);
+    let Some(at) = world.place(id).map(|p| p.position) else {
+        return;
+    };
     let Some(o) = world.get_mut(id) else { return };
     let state = o.locals.ints.get("AMBIENT_SYSTEM_STATE").copied().unwrap_or(0);
-    let at = o.position;
     let Some(c) = o.creature_data_mut() else { return };
     // 0x006BE5FE-0x006BE610: +0xC84 += the ObjectTimer ms; 0x006BE616 `FCOMP [0x00B106AC]; TEST AH, 0x41; JNZ` past it
     // only strictly; 0x006BE62A-0x006BE62C zeroed; 0x006BE627 `TEST CL, 0x40` ... 0x006BE632 `JNZ` (RUNNING sends none).
@@ -609,7 +613,7 @@ mod tests {
     fn setup() -> (World, u32) {
         let mut w = World::default();
         let hero = w.hero();
-        let area = w.get(hero).unwrap().area;
+        let area = w.place(hero).unwrap().area;
         let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
         (w, c)
     }
@@ -935,11 +939,8 @@ mod tests {
     #[test]
     fn roaming_beyond_the_radius_is_told_once() {
         let (mut w, c) = setup();
-        {
-            let o = w.get_mut(c).unwrap();
-            o.roam_radius = 5.0;
-            o.position = Vec3::new(10.0, 0.0, 0.0);
-        }
+        w.get_mut(c).unwrap().roam_radius = 5.0;
+        w.place_mut(c).unwrap().position = Vec3::new(10.0, 0.0, 0.0);
         // The timer passes 2,000 ms on the third frame; the check runs on the fourth.
         for _ in 0..3 {
             raise_update_events(&mut w, 1000.0);
@@ -951,11 +952,11 @@ mod tests {
             raise_update_events(&mut w, 1000.0);
         }
         assert!(drained(&mut w).is_empty(), "once until back inside");
-        w.get_mut(c).unwrap().position = Vec3::new(1.0, 0.0, 0.0);
+        w.place_mut(c).unwrap().position = Vec3::new(1.0, 0.0, 0.0);
         for _ in 0..4 {
             raise_update_events(&mut w, 1000.0);
         }
-        w.get_mut(c).unwrap().position = Vec3::new(10.0, 0.0, 0.0);
+        w.place_mut(c).unwrap().position = Vec3::new(10.0, 0.0, 0.0);
         for _ in 0..4 {
             raise_update_events(&mut w, 1000.0);
         }
@@ -965,15 +966,16 @@ mod tests {
     /// A creature with a roam radius and centre, at `at`, its roam timer at `timer_ms` and its told-flag `out`.
     fn roamer(radius: f32, centre: Vec3, at: Vec3, timer_ms: f32, out: bool) -> (World, u32) {
         let (mut w, c) = setup();
+        let area = w.place(c).unwrap().area;
+        w.place_mut(c).unwrap().position = at;
         let o = w.get_mut(c).unwrap();
         o.roam_radius = radius;
         o.roam = Some(Location {
-            area: o.area,
+            area,
             position: centre,
             facing: 0.0,
             orientation: None,
         });
-        o.position = at;
         crate::test_support::creature_data_mut(o).timers.roam_ms = timer_ms;
         crate::test_support::creature_data_mut(o).timers.roam_out = out;
         (w, c)
@@ -1039,8 +1041,8 @@ mod tests {
         check_roam_distance(&mut w, c, 100.0);
         assert!(!roam_timers(&w, c).1);
         assert_eq!(w.queue_len(), 0);
+        w.place_mut(c).unwrap().position = Vec3::new(10.0, 0.0, 0.0);
         let o = w.get_mut(c).unwrap();
-        o.position = Vec3::new(10.0, 0.0, 0.0);
         crate::test_support::creature_data_mut(o).timers.roam_ms = ROAM_CHECK_MS + 1.0;
         check_roam_distance(&mut w, c, 100.0);
         assert!(roam_timers(&w, c).1);
@@ -1779,7 +1781,7 @@ mod tests {
     }
 
     fn member(w: &mut World, at: Vec3) -> u32 {
-        let area = w.get(w.hero()).unwrap().area;
+        let area = w.place(w.hero()).unwrap().area;
         let m = w.add(ObjectType::Creature, "m", "", area, at);
         crate::game::party::membership::set_follower_state(w, m, 1);
         m
@@ -1835,7 +1837,7 @@ mod tests {
     /// A party of the hero, far off, then members at these places, joined in this order.
     fn party_at(w: &mut World, places: &[Vec3]) -> Vec<u32> {
         let hero = w.hero();
-        w.get_mut(hero).unwrap().position = Vec3::new(1000.0, 1000.0, 0.0);
+        w.place_mut(hero).unwrap().position = Vec3::new(1000.0, 1000.0, 0.0);
         places.iter().map(|&p| member(w, p)).collect()
     }
 
@@ -1908,7 +1910,7 @@ mod tests {
     fn the_updates_events_are_queued_in_the_pass_order() {
         let mut w = World::default();
         let hero = w.hero();
-        let area = w.get(hero).unwrap().area;
+        let area = w.place(hero).unwrap().area;
         let stranger = w.add(ObjectType::Creature, "s", "", area, Vec3::ZERO);
         let m = member(&mut w, Vec3::ZERO);
         crate::game::party::selection::restore_selected(&mut w, hero, hero);

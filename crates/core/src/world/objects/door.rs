@@ -80,7 +80,8 @@ impl Functions<'_> {
                 self.game
                     .world
                     .get(id)
-                    .is_some_and(|p| p.area == area && p.placeable.is_some())
+                    .zip(self.game.world.place(id))
+                    .is_some_and(|(p, p_place)| p_place.area == area && p.placeable.is_some())
             })
             .collect();
         for o in placeables {

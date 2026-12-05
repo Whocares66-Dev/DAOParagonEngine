@@ -116,7 +116,9 @@ pub fn save_to_struct(world: &World, id: u32, s: &mut dyn Sink, lists: &mut dyn 
     PLOT_GIVER.write_save(s, &o.map_marker.plot_giver);
     lists.items(world, id, s);
     record::write_save(&o.allegiance, s); // TeamID always (+0x3C4)
-    object::INTERACTION_RADIUS.write_save(s, &o.interaction_radius);
+    if let Some(at) = world.place(id) {
+        object::INTERACTION_RADIUS.write_save(s, &at.interaction_radius);
+    }
     TRAP_DETECTED.write_save(s, &p.trap_detected());
     record::write_save(&p.trap, s); // DCDetectCheck, DCDisarmCheck where it has them
 }

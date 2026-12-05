@@ -113,7 +113,11 @@ pub(crate) fn get_nearest_objects(
     // The walk from the source's index (0x00684D71-0x00684DA3, one code with 0x00684DD0's: `area_index::walk_nearest`),
     // the ends of the list at 0x00684B8F and 0x00684BB7, the stop test at 0x00684CAD, the insertion at 0x00684D2F.
     let found = area_index::walk_nearest(&sorted, start, at, wanted, found, |id| {
-        world.get(id).filter(|o| passes(o)).map(|o| o.position)
+        world
+            .get(id)
+            .filter(|o| passes(o))
+            .and(world.place(id))
+            .map(|o| o.position)
     });
     // The caller (the command's handler, 0x00671828) keeps the first `count` of the list given.
     found

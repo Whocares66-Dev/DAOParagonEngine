@@ -342,7 +342,9 @@ fn creatures_projectiles(rules: &rules::Rules) -> Vec<ArrowSeen> {
     use paragon_core::game::effects::projectiles::{Phase, attach_to_hold_node};
     let mut frames = Vec::new();
     for id in rules.ids() {
-        let Some(o) = rules.get(id) else { continue };
+        let (Some(o), Some(place)) = (rules.get(id), rules.place(id)) else {
+            continue;
+        };
         let Some(p) = o.projectile.as_ref() else { continue };
         if !rules
             .get(p.owner)
@@ -356,7 +358,7 @@ fn creatures_projectiles(rules: &rules::Rules) -> Vec<ArrowSeen> {
                 crust: p.crust,
             },
             Phase::Flying => ArrowPhase::Flying {
-                at: o.position.glam(),
+                at: place.position.glam(),
                 heading: Some(p.flying.heading().glam())
                     .filter(|h| *h != Vec3::ZERO)
                     .unwrap_or(Vec3::Y),
@@ -464,7 +466,7 @@ fn fired_seen<'a>(
         seen.drawn.insert(
             d.id,
             FiredObject {
-                at: object.map(|o| o.position.glam()),
+                at: world.place(d.id).map(|o| o.position.glam()),
                 flying,
             },
         );
@@ -473,7 +475,9 @@ fn fired_seen<'a>(
         if ids.contains(&id) {
             continue;
         }
-        let Some(o) = world.get(id) else { continue };
+        let (Some(o), Some(place)) = (world.get(id), world.place(id)) else {
+            continue;
+        };
         let Some(p) = paragon_core::game::effects::projectiles::drawn_projectile(world, o, shown) else {
             continue;
         };
@@ -481,7 +485,7 @@ fn fired_seen<'a>(
             id,
             row: p.kind,
             crust: p.crust,
-            at: o.position.glam(),
+            at: place.position.glam(),
             turn: p.flying.rotation().map_or(Quat::IDENTITY, ToGlam::glam),
         });
     }

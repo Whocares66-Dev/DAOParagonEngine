@@ -276,7 +276,7 @@ fn placeable_ai_updates(
             }
             // +0x610 clear: the placeable is a registered door of its area (`SetLocation` 0x00750C47).
             let door = w
-                .get(id)
+                .place(id)
                 .and_then(|o| w.area_rooms(o.area))
                 .is_some_and(|rooms| rooms.is_door(id));
             let stands_in = world

@@ -68,7 +68,7 @@ fn an_item_added_is_held_told_and_makes_the_placeable_interactive() {
 #[test]
 fn a_placeable_as_made_emptied_stops_being_interactive_and_stays() {
     let (mut w, p) = made();
-    let area = seen(&w, p).area;
+    let area = w.place(p).unwrap().area;
     let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     crate::game::items::loot::emptied(&mut no_rules(&mut w).game, p);
     assert_eq!(interactive_byte(&w, p), Some(0), "it cannot be added to");
@@ -145,7 +145,7 @@ fn the_interactive_marker_shows_for_an_interactive_holder_offering_unlock_or_0xb
         !placeable_should_show_interactive_effect(&w, None, p),
         "no rules: GetAction answers 0"
     );
-    let area = seen(&w, p).area;
+    let area = w.place(p).unwrap().area;
     let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     object(&mut w, c).appearance = 300;
     object(&mut w, c).inventory.push(1);
@@ -373,9 +373,9 @@ fn a_projectile_load_makes_one_of_the_first_item_with_a_projectile() {
     let before = seen(&w, p).loaded.clone();
     let first = load(&mut w, &data, p).unwrap();
     let shot = seen(&w, first).projectile.clone().unwrap();
-    let area = seen(&w, p).area;
+    let area = w.place(p).unwrap().area;
     assert_eq!(
-        (seen(&w, first).kind, seen(&w, first).area),
+        (seen(&w, first).kind, w.place(first).unwrap().area),
         (ObjectType::Projectile, area)
     );
     assert_eq!((shot.kind, shot.base_item, shot.owner, shot.crust), (3, 7, p, 0));
@@ -410,12 +410,15 @@ fn a_loaded_projectile_is_held_through_the_projectiles_updates() {
     let id = functions(&mut w, &bitm(&[(9, 11)]), None)
         .placeable_on_anim_event_projectile_load(p)
         .unwrap();
-    let at = seen(&w, id).position;
+    let at = w.place(id).unwrap().position;
     for _ in 0..3 {
         w.clock_mut().now += 0.5;
         fly_projectiles(&mut w, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
     }
     assert!(w.next_due().is_none());
     assert_eq!(seen(&w, id).projectile.as_ref().map(|s| s.phase), Some(Phase::Held));
-    assert_eq!((seen(&w, id).position, &seen(&w, p).loaded.queue), (at, &vec![id]));
+    assert_eq!(
+        (w.place(id).unwrap().position, &seen(&w, p).loaded.queue),
+        (at, &vec![id])
+    );
 }

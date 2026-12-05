@@ -663,7 +663,9 @@ impl CameraRig {
     /// called at 0x006C3027 of `UpdateLookAt` 0x006C3010) takes `CClientExoApp::GetGameObjectById` (0x005D5840) and its
     /// virtual +0x18 (the object itself, none for the module, an area or the party: [`crate::world::World::object`]).
     pub fn update_in_world(&mut self, dt: f32, world: &crate::world::World) {
-        self.update(dt, &|id| world.object(id).map(|o| lanes(o.position)));
+        self.update(dt, &|id| {
+            world.object(id).and(world.place(id)).map(|o| lanes(o.position))
+        });
     }
 
     /// [`Self::update_around`] with only the places of the objects a look-at can be on.

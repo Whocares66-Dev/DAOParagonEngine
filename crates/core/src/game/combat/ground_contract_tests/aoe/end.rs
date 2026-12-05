@@ -146,8 +146,9 @@ fn a_used_up_area_effect_is_placed_and_beats_before_it_ends() {
     assert!(!on);
     assert_eq!(log, printed(HEARTBEAT, owner, aoe, 0, aoe, WhileUnlisted));
     let o = w.get(aoe).unwrap();
+    let place = w.place(aoe).unwrap();
     assert_eq!(
-        (o.area, o.position, o.destroy_pending),
+        (place.area, place.position, o.destroy_pending),
         (area, xyz(4.0, 0.0, 0.0), true)
     );
 }
@@ -402,10 +403,10 @@ fn the_removal_runs_exit_for_each_listed_creature_inside() {
         let aoe = the_aoe(&w).unwrap();
         frame(&mut w, 16);
         for c in [on, off] {
-            w.get_mut(c).unwrap().position = xyz(10.5, 10.6, 0.1);
+            w.place_mut(c).unwrap().position = xyz(10.5, 10.6, 0.1);
         }
         assert_eq!(frame(&mut w, 16).len(), 12, "{area_id:?}: both entered");
-        w.get_mut(off).unwrap().position = xyz(30.0, 0.0, 0.0);
+        w.place_mut(off).unwrap().position = xyz(30.0, 0.0, 0.0);
         match area_id {
             AreaId::Found => {}
             AreaId::Nothing => w.put_in_area(aoe, 0x7fff_0001),
@@ -424,7 +425,7 @@ fn the_removal_runs_exit_for_each_listed_creature_inside() {
             (!found, true),
             "{area_id:?}"
         );
-        assert_eq!(w.get(aoe).unwrap().area, OBJECT_INVALID, "{area_id:?}: in no area");
+        assert_eq!(w.place(aoe).unwrap().area, OBJECT_INVALID, "{area_id:?}: in no area");
         assert!(
             crossings(&mut w).iter().all(|e| e.1 != EXIT),
             "{area_id:?}: no EXIT queued"

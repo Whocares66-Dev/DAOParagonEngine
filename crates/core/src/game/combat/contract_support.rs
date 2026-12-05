@@ -61,7 +61,7 @@ pub(crate) fn run_script(
 pub(crate) fn in_area(w: &mut World, at: Vec3) -> u32 {
     let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
     let hero = w.hero();
-    w.get_mut(hero).unwrap().area = area;
+    w.place_mut(hero).unwrap().area = area;
     let c = w.add(ObjectType::Creature, "c", "c", area, at);
     w.get_mut(c).unwrap().allegiance.group = 0;
     c
@@ -69,7 +69,7 @@ pub(crate) fn in_area(w: &mut World, at: Vec3) -> u32 {
 
 /// Another creature in `c`'s area, at `at`.
 pub(crate) fn beside(w: &mut World, c: u32, at: Vec3) -> u32 {
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     w.add(ObjectType::Creature, "e", "e", area, at)
 }
 
@@ -435,11 +435,10 @@ pub(crate) fn with_book(world: &mut World) -> Functions<'_> {
 
 /// A creature of appearance `row` at `at`, facing +Y, in the hero's area (so updated: a ring's refresh is its owner's).
 pub(crate) fn creature(world: &mut World, row: i32, at: Vec3) -> u32 {
-    let area = world.get(world.hero()).unwrap().area;
+    let area = world.place(world.hero()).unwrap().area;
     let c = world.add(ObjectType::Creature, "c", "c", area, at);
-    let o = world.get_mut(c).unwrap();
-    o.appearance = row;
-    o.orientation = Vec3::Y;
+    world.get_mut(c).unwrap().appearance = row;
+    world.place_mut(c).unwrap().orientation = Vec3::Y;
     c
 }
 

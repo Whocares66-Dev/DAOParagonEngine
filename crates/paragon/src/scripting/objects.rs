@@ -223,6 +223,7 @@ mod tests {
     use paragon_core::math::Vec3;
     use paragon_core::world::state::effects_holder::Effects;
     use paragon_core::world::state::object::ObjectType;
+    use paragon_core::world::state::object::place::Place;
 
     /// An app with the rules' world installed, the despawn's observer and the end of the frame's let-go, as the script
     /// plugin has them.
@@ -381,5 +382,39 @@ mod tests {
         app.add_systems(Update, (list_once, read).chain());
         app.update();
         assert_eq!(app.world().resource::<EffectsRead>().0, [vec![LISTED]]);
+    }
+
+    /// Where a reader of the drawings read their objects to stand in each frame, a drawing at a time.
+    #[derive(Resource, Default)]
+    struct PlacesRead(Vec<Vec3>);
+
+    /// When the rules move an object in a frame, a system after them in that frame shall read the new place through the
+    /// object's drawing (its `Draws`, to the place on the object's entity), with no lookup by the object's id.
+    #[test]
+    fn a_drawing_reads_its_objects_place_in_the_frame_it_is_moved() {
+        /// Fixture: where the object is moved.
+        const MOVED: Vec3 = Vec3::new(3.0, -4.0, 5.0);
+        let mut app = app();
+        app.init_resource::<PlacesRead>();
+        let moved = placeable(&mut app, "moved");
+        spawn_drawing(app.world_mut(), moved, ());
+        let move_once = move |world: &mut World, mut done: Local<bool>| {
+            if !*done {
+                *done = true;
+                if let Some(place) = rules::rules_mut(world).place_mut(moved) {
+                    place.position = MOVED;
+                }
+            }
+        };
+        let read = |drawings: Query<&Draws>, places: Query<&Place>, mut seen: ResMut<PlacesRead>| {
+            for draws in &drawings {
+                if let Ok(place) = places.get(draws.0) {
+                    seen.0.push(place.position);
+                }
+            }
+        };
+        app.add_systems(Update, (move_once, read).chain());
+        app.update();
+        assert_eq!(app.world().resource::<PlacesRead>().0, [MOVED]);
     }
 }

@@ -463,7 +463,7 @@ pub(crate) fn weapon_column(world: &World, tables: &dyn Data, creature: u32, mai
 /// whose MaterialProgress is not 0 takes that cell's material, a 0 or unread cell skipping
 /// it, by `SetItemMaterialType` even where the material is the same (its stats off and on).
 pub(crate) fn scale_equipped_items(game: &mut Game<'_>, creature: u32, level: i32) {
-    let Some(o) = game.world.get(creature) else {
+    let (Some(o), Some(place)) = (game.world.get(creature), game.world.place(creature)) else {
         return;
     };
     let Some(c) = o.creature_data() else {
@@ -472,7 +472,7 @@ pub(crate) fn scale_equipped_items(game: &mut Game<'_>, creature: u32, level: i3
     if (c.items_scaled && level == 0) || c.profile.combatant != 0 || membership::in_party(game.world, creature) {
         return;
     }
-    let area = o.area;
+    let area = place.area;
     if let Some(o) = game.world.creature_mut(creature) {
         o.items_scaled = true;
     }
@@ -1030,13 +1030,13 @@ fn equip_move(game: &mut Game<'_>, creature: u32, item: u32, slot: i32, set: i32
     } else {
         o.weapon_sets.insert((set, slot), item);
     }
-    let (area, position) = (o.area, o.position);
-    if let Some(o) = game.world.get_mut(item) {
+    let &crate::world::state::object::place::Place { area, position, .. } = game.world.place(creature)?;
+    if let Some(o) = game.world.place_mut(item) {
         o.area = area;
         o.position = position;
-        if let Some(i) = &mut o.item {
-            i.owner = creature;
-        }
+    }
+    if let Some(i) = game.world.get_mut(item).and_then(|o| o.item.as_mut()) {
+        i.owner = creature;
     }
     if in_active {
         // `CCCreature::OnItemEquipped` (0x006C16E0), which the equipment's add runs for the active set alone (0x00797D10),

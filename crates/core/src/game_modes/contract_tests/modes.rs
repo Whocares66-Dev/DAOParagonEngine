@@ -178,7 +178,7 @@ fn the_auto_level_up_tests_each_member_when_its_turn_comes() {
     use crate::gui::explore_targeting::auto_level_up_next;
     let mut w = world();
     let hero = w.hero();
-    let area = w.get(hero).unwrap().area;
+    let area = w.place(hero).unwrap().area;
     let other = w.add(
         crate::world::state::object::ObjectType::Creature,
         "m",

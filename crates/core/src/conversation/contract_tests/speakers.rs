@@ -186,7 +186,7 @@ fn a_lines_listener_is_the_active_object_of_its_tag_or_the_other_party() {
 #[test]
 fn owner_and_player_name_the_owner_and_the_leader() {
     let (mut world, owner, _, decoys) = party_world(&["OWNER", PLAYER_TAG]);
-    let area = world.get(decoys[0]).unwrap().area;
+    let area = world.place(decoys[0]).unwrap().area;
     let sign = world.add(ObjectType::Placeable, "sign", "s", area, Vec3::ZERO);
     let hero = leader(&world);
     // (case, the tag, the owner given, who it names)
@@ -387,7 +387,7 @@ fn an_objects_tag_names_its_nearest_object_to_the_owner_or_the_leader() {
     let sign = world.add(ObjectType::Placeable, "sign", "sign", here, Vec3::new(9.0, 0.0, 0.0));
     let hero = leader(&world);
     world.put_in_area(hero, here);
-    world.get_mut(hero).unwrap().position = Vec3::new(1.5, 0.0, 0.0);
+    world.place_mut(hero).unwrap().position = Vec3::new(1.5, 0.0, 0.0);
     // (case, the tag, the owner, inactive ones included, who it names)
     let rows = [
         (

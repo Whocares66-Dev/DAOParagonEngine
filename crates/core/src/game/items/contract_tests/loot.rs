@@ -333,7 +333,7 @@ fn a_take_all_from_nothing_answers_done_and_from_no_possessor_failed() {
         Loot::default(),
         "an empty chest"
     );
-    let area = s.b.w.get(hero).unwrap().area;
+    let area = s.b.w.place(hero).unwrap().area;
     let waypoint = s.b.w.add(ObjectType::Waypoint, "d", "d", area, Vec3::ZERO);
     assert_eq!(
         s.b.with_printed(|f| crate::game::items::loot::acquire_all_items(&mut f.game, hero, waypoint))

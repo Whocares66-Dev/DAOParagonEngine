@@ -587,6 +587,14 @@ impl std::fmt::Debug for World {
         f.debug_struct("World")
             .field("objects", &self.objects().collect::<Vec<_>>())
             .field("effects", &effects)
+            .field(
+                "places",
+                &self
+                    .ids()
+                    .into_iter()
+                    .map(|id| (id, self.place(id)))
+                    .collect::<Vec<_>>(),
+            )
             .field("state", &**self)
             .field("clock", self.clock())
             .finish()

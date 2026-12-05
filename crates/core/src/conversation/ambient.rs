@@ -206,8 +206,8 @@ pub fn arm_ambient_dialog(
 /// line answers true, unarmed); the creature's is slot 4.
 pub fn near_hero(world: &World, speaker: u32) -> bool {
     match (
-        world.object(speaker),
-        world.get(crate::game::party::selection::controlled(world)),
+        world.object(speaker).and(world.place(speaker)),
+        world.place(crate::game::party::selection::controlled(world)),
     ) {
         (Some(s), Some(h)) => {
             let d = [

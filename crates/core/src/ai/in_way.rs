@@ -288,7 +288,7 @@ pub fn in_the_way(at: Vec3, r: f32, probe: Vec3, near: &[Near]) -> Vec<u32> {
 /// frame's rebuild saw them, the nearer side of each branch first; the sphere is centred on the mover's own position (+0x120,
 /// `MOVSS` of `param_1 + 0x120` into the sphere, 0x0073F0E0) and has the radius the caller gives (`param_2`); the party filter (0x0073F0E0's third argument) is 0.
 pub fn near(world: &World, tables: &dyn Data, mover: u32, view: &dyn Fn(&World, u32, u32) -> bool) -> Vec<Near> {
-    let Some((area, centre)) = world.get(mover).map(|o| (o.area, o.position)) else {
+    let Some((area, centre)) = world.place(mover).map(|o| (o.area, o.position)) else {
         return Vec::new();
     };
     if !view(world, mover, mover) {
@@ -314,7 +314,7 @@ pub fn near(world: &World, tables: &dyn Data, mover: u32, view: &dyn Fn(&World, 
             }
             Some(Near {
                 id,
-                at: o.position,
+                at: world.place(id)?.position,
                 radius: radius(world, tables, id),
             })
         })
@@ -367,7 +367,7 @@ fn push(
     if !pushable(game.world, b, in_combat) {
         return false;
     }
-    let Some((there, area, facing)) = game.world.get(b).map(|o| (o.position, o.area, o.facing())) else {
+    let Some((there, area, facing)) = game.world.place(b).map(|o| (o.position, o.area, o.facing())) else {
         return false;
     };
     let p = project_on_line(at, probe, there);

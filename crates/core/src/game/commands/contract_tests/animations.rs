@@ -945,7 +945,7 @@ fn start(
     let creature = w.add(ObjectType::Creature, "c", "c", area, me);
     let partner = w.add(kind, "p", "p", area, at);
     w.get_mut(creature).unwrap().appearance = APPEARANCE;
-    w.get_mut(partner).unwrap().orientation = facing;
+    w.place_mut(partner).unwrap().orientation = facing;
     let mut flags = vec![false; FLAG_PLAY_EXIT + 1];
     flags[FLAG_SKIP] = skip;
     let command = CommandData {
@@ -1864,7 +1864,7 @@ fn an_interactions_end_puts_its_creature_back_in_the_others_way() {
             0,
             "{case}: out of the way"
         );
-        assert!(s.w.get(c).unwrap().placement.manual, "{case}");
+        assert!(s.w.place(c).unwrap().placement.manual, "{case}");
         assert!(s.w.placement_snaps.is_empty(), "{case}: no snap while it plays");
         match ends {
             Ends::ItsOwnFinish => {}
@@ -1881,7 +1881,7 @@ fn an_interactions_end_puts_its_creature_back_in_the_others_way() {
             1,
             "{case}"
         );
-        assert!(!s.w.get(c).unwrap().placement.manual, "{case}");
+        assert!(!s.w.place(c).unwrap().placement.manual, "{case}");
         assert_eq!(s.w.placement_snaps, [c], "{case}");
         assert_eq!(s.completes(c), [(INTERACT, result)], "{case}");
     }
@@ -1923,10 +1923,10 @@ fn an_interacts_end_counts_a_creature_in_once_and_leaves_any_other_object() {
         let (mut w, area) = world();
         let o = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         let p = creature(&mut w, area, 0, Vec3::X);
-        w.get_mut(o).unwrap().placement.manual = true;
+        w.place_mut(o).unwrap().placement.manual = true;
         w.command_ended(o, &interact_command(p), status, false);
         assert!(w.creature(o).is_none(), "{status}: no creature");
-        assert!(w.get(o).unwrap().placement.manual, "{status}");
+        assert!(w.place(o).unwrap().placement.manual, "{status}");
         assert!(w.placement_snaps.is_empty(), "{status}");
         assert!(w.has_queued(COMMAND_COMPLETE), "{status}: the shared end still runs");
     }

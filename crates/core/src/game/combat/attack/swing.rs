@@ -285,7 +285,7 @@ pub fn swing_lunge(
     target: u32,
     fits: crate::game::combat::melee_ring::RingFit<'_>,
 ) -> Result<Option<Vec3>, i32> {
-    let (Some(a), Some(t)) = (world.get(attacker), world.get(target)) else {
+    let (Some(a), Some(t)) = (world.place(attacker), world.get(target)) else {
         return Ok(None);
     };
     // 0x007A8AA5 `TEST EBX, EBX; JZ 0x007a8bac` (no creature target: no lunge); 0x007A8AAD-0x007A8AD2: the target's combat data
@@ -341,14 +341,14 @@ pub fn movement_disabled(world: &World, tables: &dyn Data, object: u32) -> bool 
 /// `==` read together, DAOLib 2920c1d), attacks with the side turn ([`attack_pending_turn`](crate::game::combat::attack::turn_toward::attack_pending_turn), sub-action 13) in place of the turn
 /// to face and the swing (39 and 1).
 pub fn turn_attack_wanted(world: &World, tables: &dyn Data, attacker: u32, target: u32) -> bool {
-    let (Some(a), data) = (world.get(attacker), tables) else {
+    let (Some(a), Some(a_place), data) = (world.get(attacker), world.place(attacker), tables) else {
         return false;
     };
     // 0x007A62C4 `CALL GetAppearanceHasTurnAttacks`, 0x007A62CB `JZ 0x007a6348` (the turn and the swing).
     if world.get(target).is_none() || !effect_queries::appearance_has_turn_attacks(data, a.appearance) {
         return false;
     }
-    let (here, orientation) = (a.position, a.orientation);
+    let (here, orientation) = (a_place.position, a_place.orientation);
     let aim = melee_ring::striking_point(world, target, here);
     // 0x007A62FE `Vector3::Normalized` of the way to the striking point (its (1, 0, 0) where there is none), 0x007A630F
     // `AngleBetweenUnitDegrees(+0x130, ..)`, 0x007A631F `FSUB double [0x00b02cc0]` (90), `FABS`, 0x007A6337 `FCOMP float
@@ -371,7 +371,7 @@ fn swing_may_strike(game: &mut Game<'_>, attacker: u32, target: u32) -> bool {
     if !reach::in_striking_reach(game.world, game.tables(), attacker, target) {
         return false;
     }
-    let (Some(a), Some(t)) = (game.world.get(attacker), game.world.get(target)) else {
+    let (Some(a), Some(t)) = (game.world.place(attacker), game.world.place(target)) else {
         return false;
     };
     if elevation(a.position, t.position).abs() > MOST_ELEVATION {

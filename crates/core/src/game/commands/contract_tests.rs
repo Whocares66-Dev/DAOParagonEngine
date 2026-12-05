@@ -504,7 +504,7 @@ fn move_drawn(f: &mut Functions<'_>, bodies: &mut HashMap<u32, Bare>, clips: &mu
         }
         let whole_ms = crate::ai::movement::controller_ms(ms / 1000.0);
         body.carrying.movement_tick(&mut body.controller, whole_ms);
-        let Some(at) = f.game.world.get(o).map(|c| c.position) else {
+        let Some(at) = f.game.world.place(o).map(|c| c.position) else {
             continue;
         };
         let drawn = crate::world::objects::scene::controller_drawn(f.game.world, o);
@@ -547,7 +547,7 @@ fn move_drawn(f: &mut Functions<'_>, bodies: &mut HashMap<u32, Bare>, clips: &mu
         let held = updated.clip_began || anim.root_motion_clip_held();
         if let Some(turned) = updated.turned.filter(|_| !held) {
             body.controller.orientation = turned;
-            if let Some(c) = f.game.world.get_mut(o) {
+            if let Some(c) = f.game.world.place_mut(o) {
                 c.orientation = turned;
             }
         }
@@ -578,7 +578,7 @@ fn step_body(
 ) {
     let Some(body) = bodies.get_mut(&id) else { return };
     // The body is drawn where the world has its creature, as the app's drawing follows the world's place.
-    if let Some(o) = f.game.world.get(id) {
+    if let Some(o) = f.game.world.place(id) {
         body.here = o.position;
     }
     let update_ms = f.game.world.update_ms(id, ms);

@@ -656,7 +656,7 @@ mod get_m2da_rows_tests {
     fn get_visual_effect_location_0x006646b0_an_objects_place_area_and_raw_orientation() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::new(1.0, 2.0, 3.0));
-        w.get_mut(c).unwrap().orientation = Vec3::new(0.0, 0.6, 0.8);
+        w.place_mut(c).unwrap().orientation = Vec3::new(0.0, 0.6, 0.8);
         let e = visual_effect(crate::game::effects::TYPE_VISUAL_EFFECT, vec![c], vec![]);
         let l = visual_effect_location(&mut w, e);
         assert_eq!(
@@ -753,7 +753,7 @@ mod get_m2da_rows_tests {
             OBJECT_INVALID,
             Vec3::new(4.0, 5.0, 6.0),
         );
-        w.get_mut(o).unwrap().orientation = Vec3::new(0.0, 1.0, 0.0);
+        w.place_mut(o).unwrap().orientation = Vec3::new(0.0, 1.0, 0.0);
         let e = visual_effect(crate::game::effects::TYPE_VISUAL_EFFECT, vec![o], vec![]);
         let l = visual_effect_location(&mut w, e);
         assert_eq!(
@@ -951,7 +951,7 @@ mod get_m2da_rows_tests {
     fn get_melee_ring_position_0x0066cac0_answers_the_rings_centre() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::new(1.0, 2.0, 3.0));
-        w.get_mut(c).unwrap().orientation = Vec3::new(0.0, 1.0, 0.0);
+        w.place_mut(c).unwrap().orientation = Vec3::new(0.0, 1.0, 0.0);
         let host = RingOffset(0.5);
         let offset = 0.5 * crate::game::combat::melee_ring::OFFSET_SHARE;
         assert_eq!(
@@ -967,7 +967,7 @@ mod get_m2da_rows_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::new(1.0, 2.0, 3.0));
         crate::game::combat::melee_ring::create_melee_rings(&mut w, &crate::game::NoTables, c);
-        w.get_mut(c).unwrap().position = Vec3::new(7.0, 8.0, 9.0);
+        w.place_mut(c).unwrap().position = Vec3::new(7.0, 8.0, 9.0);
         assert_eq!(ring_position(&mut w, c, 0, None), floats(Vec3::new(1.0, 2.0, 3.0)));
         crate::game::combat::melee_ring::update_melee_ring_centre(&mut w, c);
         assert_eq!(ring_position(&mut w, c, 0, None), floats(Vec3::new(7.0, 8.0, 9.0)));

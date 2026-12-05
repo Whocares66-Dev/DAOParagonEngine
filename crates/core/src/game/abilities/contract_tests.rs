@@ -953,7 +953,7 @@ pub(super) fn source(w: &World, c: u32, ability: i32, tag: &str, item: Option<u3
 
 /// The area `o` stands in.
 pub(super) fn area_of(w: &World, o: u32) -> u32 {
-    w.get(o).unwrap().area
+    w.place(o).unwrap().area
 }
 
 /// `o` in its conjure of `ability` (its list's front step the conjure), or out of it with no step left (`None`), as the
@@ -1130,7 +1130,7 @@ pub(super) fn in_backpack(w: &mut World, c: u32, item: u32) {
 
 /// `o` placed at `at`, as an area's load or a move leaves it.
 pub(super) fn placed_at(w: &mut World, o: u32, at: Vec3) {
-    w.get_mut(o).unwrap().position = at;
+    w.place_mut(o).unwrap().position = at;
 }
 
 /// The use's start choosing `target` (none for the ground) for `c` (`UseAbilityStart` 0x00743F50 at 0x007441F8).

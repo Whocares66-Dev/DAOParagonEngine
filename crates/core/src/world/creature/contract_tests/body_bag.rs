@@ -82,7 +82,8 @@ fn a_new_body_bag_is_a_hidden_plot_interactive_empty_placeable() {
     call(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
     let bag = bag_of(&mut w, c);
     let b = w.get(bag).expect("a bag");
-    assert_eq!((b.kind, b.position), (ObjectType::Placeable, at));
+    let b_place = w.place(bag).expect("abag");
+    assert_eq!((b.kind, b_place.position), (ObjectType::Placeable, at));
     assert_eq!(
         b.placeable.as_ref().map(|h| h.container.is_body_bag),
         Some(1),
@@ -127,12 +128,13 @@ fn an_unlooted_corpse_decays_into_its_shown_bag() {
     );
     assert!(w.backpack(bag).contains(&loot), "the loot in the bag");
     let b = w.get(bag).unwrap();
+    let b_place = w.place(bag).unwrap();
     assert_eq!(
         b.placeable.as_ref().map(|h| h.container.is_body_bag).unwrap_or(0),
         0,
         "shown"
     );
-    assert_eq!((b.position.x, b.position.y), (at.x, at.y));
+    assert_eq!((b_place.position.x, b_place.position.y), (at.x, at.y));
 }
 
 /// When a corpse's bag is emptied, the corpse shall immediately make the creature no longer interactive and take its

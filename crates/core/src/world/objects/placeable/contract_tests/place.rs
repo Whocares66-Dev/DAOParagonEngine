@@ -70,7 +70,7 @@ fn a_placeable_is_the_door_between_two_different_rooms_when_a_state_blocks() {
 fn a_placeables_first_placing_queues_spawn_once() {
     let spawned = |w: &World, p: u32| seen(w, p).lifecycle().map(|l| l.spawned);
     let (mut w, p) = made_of(1);
-    let area = seen(&w, p).area;
+    let area = w.place(p).unwrap().area;
     let other = area_of(&mut w);
     place(&mut w, p, OBJECT_INVALID);
     assert_eq!((spawns(&w), spawned(&w, p)), (vec![], Some(false)), "no area");
@@ -228,7 +228,7 @@ fn a_placeable_is_shown_for_rooms_in_view_or_seen_before() {
     assert!(seen(&w, p).shown_in_room, "a door needs no room of its own");
     // A cut's suspension is replaced by the next update.
     let (mut w, p) = in_rooms([A, B]);
-    let area = seen(&w, p).area;
+    let area = w.place(p).unwrap().area;
     suspend_for_cutscene(&mut w, area, true);
     assert!(seen(&w, p).shown_in_room);
     placeable_ai_update(&mut w, &rooms(&[(A, NeverSeen), (B, NeverSeen)], &[]), p, true, None);
@@ -276,7 +276,7 @@ fn a_placeables_update_level_follows_its_activity_life_and_area() {
 /// A placeable facing `from`, told by SetFacingAngle to turn to `to`.
 fn turned(from: f32, to: f32) -> (World, u32) {
     let (mut w, p) = made();
-    object(&mut w, p).set_facing(from);
+    w.place_mut(p).unwrap().set_facing(from);
     placeable_set_facing_angle(&mut w, p, to);
     (w, p)
 }
@@ -287,17 +287,17 @@ fn turned(from: f32, to: f32) -> (World, u32) {
 #[test]
 fn set_facing_angle_keeps_the_target_and_begins_the_turn() {
     let (mut w, p) = made();
-    object(&mut w, p).set_facing(30.0);
-    let before = seen(&w, p).facing();
+    w.place_mut(p).unwrap().set_facing(30.0);
+    let before = w.place(p).unwrap().facing();
     assert!(!turning(&w, p));
     placeable_set_facing_angle(&mut w, p, 100.0);
     assert!(turning(&w, p));
-    assert_eq!(seen(&w, p).facing(), before, "unchanged until an update");
+    assert_eq!(w.place(p).unwrap().facing(), before, "unchanged until an update");
     let (mut w, p) = turned(10.0, 50.0);
     placeable_set_facing_angle(&mut w, p, 120.0);
     placeable_update_turn(&mut w, Some(&turn_rate(0.0)), p, 0.1);
     assert!(
-        (seen(&w, p).facing() - 120.0).abs() < 1e-3,
+        (w.place(p).unwrap().facing() - 120.0).abs() < 1e-3,
         "the later target replaces the earlier"
     );
 }
@@ -349,17 +349,17 @@ fn a_placeable_turns_at_its_rate_the_nearer_way_to_its_target() {
     ];
     for case in cases {
         let (mut w, p) = made();
-        object(&mut w, p).set_facing(case.from);
+        w.place_mut(p).unwrap().set_facing(case.from);
         if let Some(to) = case.to {
             placeable_set_facing_angle(&mut w, p, to);
         }
         let table = case.rate.map(turn_rate);
         placeable_update_turn(&mut w, table.as_ref().map(|t| t as &dyn Data), p, case.dt);
         assert!(
-            (seen(&w, p).facing() - case.facing).abs() < 1e-3,
+            (w.place(p).unwrap().facing() - case.facing).abs() < 1e-3,
             "{}: {}",
             case.name,
-            seen(&w, p).facing()
+            w.place(p).unwrap().facing()
         );
         assert_eq!(turning(&w, p), case.still, "{}", case.name);
     }

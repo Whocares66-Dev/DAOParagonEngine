@@ -39,7 +39,7 @@ pub(crate) fn hero_and_follower() -> (World, u32, u32) {
 pub(crate) fn hero_a_b() -> (World, u32, u32, u32) {
     let mut w = World::default();
     let hero = w.hero();
-    let area = w.get(hero).unwrap().area;
+    let area = w.place(hero).unwrap().area;
     let a = w.add(ObjectType::Creature, "a", "", area, Vec3::ZERO);
     let b = w.add(ObjectType::Creature, "b", "", area, Vec3::ZERO);
     for o in [a, b] {
@@ -70,7 +70,7 @@ pub(crate) const OTHER_AREA: u32 = 1000;
 
 /// Fixture: a creature in the hero's area, so its AI level is 1 and the band's bonus (0x007C49B0).
 pub(crate) fn banded_creature(w: &mut World) -> u32 {
-    let here = w.get(w.hero()).unwrap().area;
+    let here = w.place(w.hero()).unwrap().area;
     w.add(ObjectType::Creature, "banded", "", here, Vec3::ZERO)
 }
 
@@ -102,7 +102,7 @@ pub(crate) fn party_of(n: usize, at: Vec3) -> (crate::world::World, Vec<u32>) {
     let (mut w, area) = world();
     let hero = w.hero();
     w.get_mut(hero).unwrap().active = true;
-    w.get_mut(hero).unwrap().set_facing(0.0);
+    w.place_mut(hero).unwrap().set_facing(0.0);
     set_follower_state(&mut w, hero, 1);
     let members = (0..n)
         .map(|_| {
@@ -120,7 +120,7 @@ pub(crate) fn party_of(n: usize, at: Vec3) -> (crate::world::World, Vec<u32>) {
 pub(crate) fn party_of_three() -> (World, u32, u32, u32) {
     let mut w = World::default();
     let hero = w.hero();
-    let here = w.get(hero).unwrap().area;
+    let here = w.place(hero).unwrap().area;
     let a = w.add(ObjectType::Creature, "a", "", here, Vec3::ZERO);
     let b = w.add(ObjectType::Creature, "b", "", here, Vec3::ZERO);
     set_follower_state(&mut w, a, crate::game::party::membership::ACTIVE);

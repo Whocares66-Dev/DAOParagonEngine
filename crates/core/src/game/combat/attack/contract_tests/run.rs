@@ -73,7 +73,7 @@ fn a_swings_first_run_fails_in_its_order_before_the_scripts() {
     ];
     for (case, scene, expected) in cases {
         let (mut w, mut scripts, mut a, mut t) = scripted(HIT, 0);
-        let area = w.get(a).unwrap().area;
+        let area = w.place(a).unwrap().area;
         let mut sight = true;
         match scene {
             Scene::Plain => {}
@@ -100,7 +100,7 @@ fn a_swings_first_run_fails_in_its_order_before_the_scripts() {
                     h.durability.health = 0;
                 }
             }
-            Scene::TargetAt(at) => w.get_mut(t).unwrap().position = at,
+            Scene::TargetAt(at) => w.place_mut(t).unwrap().position = at,
             Scene::NoSight => sight = false,
         }
         let got = swing(&mut w, &mut scripts, a, t, sight).map(|_| ());
@@ -207,7 +207,7 @@ fn a_shots_run_fails_in_its_order_before_the_scripts() {
     ];
     for (case, scene, expected) in cases {
         let (mut w, mut scripts, mut a, mut t) = turn_scene(TWO_AHEAD, result_is(1));
-        let area = w.get(a).unwrap().area;
+        let area = w.place(a).unwrap().area;
         match scene {
             Scene::AttackerDead => {
                 hold_flags(&mut w, a, FLAG_SWING_DISABLED);
@@ -244,7 +244,7 @@ fn a_shots_run_fails_in_its_order_before_the_scripts() {
     }
     // A placeable with health left is shot at, the scripts asked.
     let (mut w, mut scripts, a, t) = turn_scene(TWO_AHEAD, result_is(1));
-    let area = w.get(t).unwrap().area;
+    let area = w.place(t).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, TWO_AHEAD);
     if let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
         h.durability.health = 3;
@@ -291,7 +291,7 @@ fn an_attacks_turn_fails_in_its_order_before_the_scripts() {
         let (mut w, mut scripts, mut owner, target) = turn_scene(TWO_AHEAD, result_is(1));
         match scene {
             Case::OwnerPlaceable => {
-                let area = w.get(target).unwrap().area;
+                let area = w.place(target).unwrap().area;
                 owner = w.add(ObjectType::Placeable, "post", "post", area, Vec3::ZERO);
                 w.get_mut(owner).unwrap().script = "owner_core".into();
             }

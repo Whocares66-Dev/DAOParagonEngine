@@ -171,7 +171,7 @@ fn module_printer() -> Table {
 /// A world whose module runs `module_core`, a creature `a` other than the hero controlled.
 fn presave_world() -> (World, u32) {
     let mut w = world();
-    let here = w.get(w.hero()).unwrap().area;
+    let here = w.place(w.hero()).unwrap().area;
     let a = w.add(ObjectType::Creature, "a", "", here, Vec3::ZERO);
     assert!(crate::game::party::selection::set_selection(&mut w, a, false));
     let module = w.module();

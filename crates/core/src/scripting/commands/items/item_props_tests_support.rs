@@ -48,7 +48,7 @@ pub(crate) mod tests {
     /// the item, whose id the item keeps at the property's index.
     pub(crate) fn worn(w: &mut World, props: &[(i32, i32)]) -> (u32, u32) {
         let hero = w.hero();
-        let area = w.get(hero).unwrap().area;
+        let area = w.place(hero).unwrap().area;
         let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
         let mut data = crate::game::items::ItemData::of(&Default::default());
         data.base_item = 2;

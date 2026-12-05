@@ -830,11 +830,12 @@ impl Ground {
     /// none gets no room (0x00695D8E, `SetRoom(0)`).
     pub fn room_of(&self, world: &paragon_core::world::World, id: u32) -> Option<i32> {
         let o = world.get(id)?;
+        let place = world.place(id)?;
         // 0x00695D8C `TEST EDI, EDI`: no area, no room.
         world
-            .get(o.area)
+            .get(place.area)
             .filter(|a| a.kind == paragon_core::world::state::object::ObjectType::Area)?;
-        let at = o.position;
+        let at = place.position;
         let mut kept = self.0.rooms.lock().ok()?;
         if let Some((was, room)) = kept.get(&id)
             && *was == at
@@ -1032,7 +1033,7 @@ impl Ground {
     /// Whether one creature sees another (0x0067C530): the ray between their eyes, each
     /// [`paragon_core::game::combat::perception::EYE_HEIGHT`] above its place, is clear.
     pub fn sees(&self, world: &paragon_core::world::World, a: u32, b: u32) -> bool {
-        let (Some(a), Some(b)) = (world.get(a), world.get(b)) else {
+        let (Some(a), Some(b)) = (world.place(a), world.place(b)) else {
             return true;
         };
         let eye = |p: [f32; 3]| [p[0], p[1], p[2] + paragon_core::game::combat::perception::EYE_HEIGHT];
@@ -1127,7 +1128,7 @@ pub(crate) fn placeable_shapes(
     if new {
         added.clear();
     }
-    let hero_area = w.get(w.hero()).map(|h| h.area);
+    let hero_area = w.place(w.hero()).map(|h| h.area);
     // A placeable destroyed takes its shapes with it (#296: the Alienage's gate, removed when dead; a bricked wall
     // DestroyObject takes): its prop out of the scene once the object is gone. INFERRED (#169): the deleting destructor
     // (0x007515B0) and the area's remove (0x00697060) are not read for the physics object's release; that a destroyed
@@ -1142,10 +1143,12 @@ pub(crate) fn placeable_shapes(
         }
     }
     for id in w.ids() {
-        let Some(o) = w.get(id) else { continue };
+        let (Some(o), Some(place)) = (w.get(id), w.place(id)) else {
+            continue;
+        };
         if o.kind != paragon_core::world::state::object::ObjectType::Placeable
             || o.appearance <= 0
-            || Some(o.area) != hero_area
+            || Some(place.area) != hero_area
         {
             continue;
         }
@@ -1226,13 +1229,13 @@ pub(crate) fn placeable_shapes(
             continue;
         };
         // Its facing about z, as GetFacing has it (0 along +y).
-        let turn = Quat::from_rotation_z(o.facing().to_radians()).to_array();
+        let turn = Quat::from_rotation_z(place.facing().to_radians()).to_array();
         let blocks_sight = blocks_sight(&install.0, o.appearance);
         match ground.add_placeable(
             id,
             &phy.0,
             &phy.1,
-            o.position.to_array(),
+            place.position.to_array(),
             turn,
             shapes != Shapes::Off,
             blocks_sight,
@@ -1741,7 +1744,7 @@ mod tests {
     fn put(g: &Ground, w: &World, rooms: &[(u32, Option<i32>)]) {
         let mut kept = g.0.rooms.lock().unwrap();
         for &(id, room) in rooms {
-            kept.insert(id, (w.get(id).unwrap().position, room));
+            kept.insert(id, (w.place(id).unwrap().position, room));
         }
     }
 
@@ -2570,7 +2573,7 @@ mod tests {
     #[test]
     fn update_room_drops_the_room_of_an_object_that_leaves_its_area_where_it_stands() {
         let (mut w, a, _) = two();
-        let area = w.get(a).unwrap().area;
+        let area = w.place(a).unwrap().area;
         let g = scene(&[]);
         assert_eq!(g.room_of(&w, a), Some(paragon_core::world::rooms::LAYOUT_CHUNK));
         w.put_in_area(a, paragon_core::scripting::value::OBJECT_INVALID);
@@ -2601,7 +2604,7 @@ mod tests {
             Some(paragon_core::world::rooms::LAYOUT_CHUNK),
             "a room of the tower"
         );
-        w.get_mut(waypoint).unwrap().position = paragon_core::math::Vec3::from_array(away);
+        w.place_mut(waypoint).unwrap().position = paragon_core::math::Vec3::from_array(away);
         assert_eq!(g.room_of(&w, waypoint), g.room_at(away));
     }
 
@@ -2620,7 +2623,7 @@ mod tests {
         let [x, y] = TOWER_FLOOR;
         let at = [x, y, z];
         let (mut w, creature, waypoint) = creature_and_waypoint(at);
-        let area = w.get(creature).unwrap().area;
+        let area = w.place(creature).unwrap().area;
         let placeable = w.add(
             ObjectType::Placeable,
             "p",
@@ -2655,11 +2658,11 @@ mod tests {
         assert_eq!(on, g.room_at([x, y, floor + h]));
         // Far enough under the floor that even the raised point is under it.
         let deep = floor - 30.0;
-        w.get_mut(creature).unwrap().position = Vec3::new(x, y, deep).core();
+        w.place_mut(creature).unwrap().position = Vec3::new(x, y, deep).core();
         let under = g.room_of(&w, creature);
         assert_eq!(under, g.room_at([x, y, deep + h]));
         assert_ne!(under, on, "under the floor is not the floor's room");
-        w.get_mut(creature).unwrap().position = Vec3::new(x, y, floor).core();
+        w.place_mut(creature).unwrap().position = Vec3::new(x, y, floor).core();
         assert_eq!(g.room_of(&w, creature), on);
     }
 
@@ -2673,7 +2676,7 @@ mod tests {
         let room = Some(paragon_core::world::rooms::LAYOUT_CHUNK);
         assert_eq!(g.room_of(&w, a), room);
         assert_eq!(g.room_of(&w, a), room, "asked again where it stands");
-        w.get_mut(a).unwrap().position = Vec3::new(3.0, 4.0, 0.0).core();
+        w.place_mut(a).unwrap().position = Vec3::new(3.0, 4.0, 0.0).core();
         assert_eq!(g.room_of(&w, a), room, "moved within the same room");
     }
 
@@ -2683,7 +2686,7 @@ mod tests {
     #[test]
     fn update_0x0074da40_a_placeable_with_no_room_is_given_one_and_keeps_it() {
         let (mut w, a, _) = two();
-        let area = w.get(a).unwrap().area;
+        let area = w.place(a).unwrap().area;
         let placeable = w.add(ObjectType::Placeable, "p", "", area, Vec3::ZERO.core());
         let g = scene(&[]);
         let room = Some(paragon_core::world::rooms::LAYOUT_CHUNK);

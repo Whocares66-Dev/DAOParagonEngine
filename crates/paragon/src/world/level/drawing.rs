@@ -645,19 +645,20 @@ pub fn draw_made(
         .filter(|id| *id != hero && !drawn.contains(id))
         .filter_map(|id| {
             let o = w.get(id)?;
+            let place = w.place(id)?;
             let creature = match o.kind {
                 paragon_core::world::state::object::ObjectType::Creature => true,
                 paragon_core::world::state::object::ObjectType::Placeable => false,
                 _ => return None,
             };
-            (o.area == area_object && !o.resref.is_empty()).then(|| {
+            (place.area == area_object && !o.resref.is_empty()).then(|| {
                 (
                     id,
                     crate::world::area::Placed {
                         template: o.resref.clone(),
                         tag: o.tag.clone(),
-                        at: o.position.glam(),
-                        turn: Quat::from_rotation_z(o.facing().to_radians()),
+                        at: place.position.glam(),
+                        turn: Quat::from_rotation_z(place.facing().to_radians()),
                         active: o.active,
                         vars: Vec::new(),
                         floats: Vec::new(),

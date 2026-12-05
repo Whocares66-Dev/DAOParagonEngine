@@ -79,7 +79,8 @@ impl Functions<'_> {
                 .game
                 .world
                 .get(creator)
-                .is_some_and(|o| o.kind != ObjectType::Module && o.area == l.area);
+                .zip(self.game.world.place(creator))
+                .is_some_and(|(o, place)| o.kind != ObjectType::Module && place.area == l.area);
         if !in_area {
             return Ok(());
         }
@@ -155,6 +156,7 @@ impl Functions<'_> {
             .world
             .get(creator)
             .filter(|o| !matches!(o.kind, ObjectType::Area | ObjectType::Module))
+            .and(self.game.world.place(creator))
             .map(|o| o.area)
             .filter(|&a| self.game.world.get(a).is_some_and(|a| a.kind == ObjectType::Area))
         else {
@@ -192,9 +194,10 @@ impl Functions<'_> {
             .game
             .world
             .get(creator)
-            .and_then(|c| match c.kind {
+            .zip(self.game.world.place(creator))
+            .and_then(|(c, c_place)| match c.kind {
                 ObjectType::Area => Some(creator),
-                k if k.is_object() => Some(c.area),
+                k if k.is_object() => Some(c_place.area),
                 _ => None,
             })
             .filter(|&a| self.game.world.get(a).is_some_and(|a| a.kind == ObjectType::Area));
@@ -495,7 +498,7 @@ mod tests {
         fn applyorremoveeffectmodifyproperty_0x0066b3c0_only_a_creature_self_is_changed() {
             let mut w = World::default();
             let c = creature(&mut w);
-            let area = w.get(c).unwrap().area;
+            let area = w.place(c).unwrap().area;
             let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
             for caller in [p, area, 9999] {
                 let e = effect(TYPE_MODIFY_PROPERTY, &[5], &[2.0]);
@@ -1929,7 +1932,7 @@ mod tests {
         #[test]
         fn get_effects_0x00673d70_reads_only_the_targets_effects() {
             let (mut w, c) = holder(vec![with(1, 1013, 0, OBJECT_INVALID, 3)]);
-            let area = w.get(c).unwrap().area;
+            let area = w.place(c).unwrap().area;
             let d = creature(&mut w, area, 0, Vec3::ZERO);
             *w.effects_mut(d).unwrap() = vec![with(2, 1013, 0, OBJECT_INVALID, 3)].into();
             assert_eq!(get(&mut w, c, 0, 0, OBJECT_INVALID, 0, -1), [1]);

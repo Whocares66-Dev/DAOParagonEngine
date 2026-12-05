@@ -191,14 +191,16 @@ pub fn threat_update(game: &mut Game<'_>, id: u32, ms: f32) {
     });
     let world = &mut *game.world;
     let ms = world.update_ms(id, ms);
-    let Some(o) = world.get(id) else { return };
+    let (Some(o), Some(place)) = (world.get(id), world.place(id)) else {
+        return;
+    };
     let Some(c) = o.creature_data() else { return };
     if c.combat.threat().is_empty() || c.combat.state().is_out() {
         return;
     }
     // The seconds (`secs_of_ms`, 0x006AB6A3) times the rate, a float (0x006AB6BB-0x006AB6BF).
     let by = ai_slice::secs_of_ms(ms) * o.properties.value(THREAT_DECREASE_RATE, TOTAL);
-    let at = o.position;
+    let at = place.position;
     // Only a creature (`GetCreatureById` at 0x00741B7E) is hated for being close; anything else, and an id no object has,
     // gets 0.
     let proximities: Vec<f32> = c
@@ -210,6 +212,7 @@ pub fn threat_update(game: &mut Game<'_>, id: u32, ms: f32) {
             world
                 .get(e.enemy)
                 .filter(|x| x.kind == ObjectType::Creature)
+                .and(world.place(e.enemy))
                 .map_or(0.0, |x| proximity(at, x.position))
         })
         .collect();

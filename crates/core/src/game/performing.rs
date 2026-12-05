@@ -646,7 +646,7 @@ pub fn play_miss_evade_reaction(
     if !has_evade {
         return None;
     }
-    let from = f.game.world.get(attacker)?.position;
+    let from = f.game.world.place(attacker)?.position;
     // `HasRangedWeapon` (0x006A2AD0) asked before the target's object is borrowed: it reads and changes nothing, so the
     // swing's test below has the same answer.
     let ranged = crate::game::combat::attack::reach::has_ranged_weapon(&mut f.game, target);
@@ -655,7 +655,12 @@ pub fn play_miss_evade_reaction(
         .world
         .get(target)
         .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)?;
-    let (at, orientation, current) = (o.position, o.orientation, o.current.as_ref().map(|c| c.kind));
+    let target_place = f.game.world.place(target)?;
+    let (at, orientation, current) = (
+        target_place.position,
+        target_place.orientation,
+        o.current.as_ref().map(|c| c.kind),
+    );
     let swinging = o.sub_actions.swinging().is_some_and(|(at, swing)| {
         at == attacker
             && !ranged // CALL 0x006A2AD0 at 0x006AAF07
@@ -868,10 +873,11 @@ pub const DEAD_BAND_FACTOR: f64 = 1.2;
 /// skips the area tests (0x006170F9) is 0 from both ported callers (`RebuildBands` 0x00618E76, `UpdateObjectBand`
 /// 0x00618AB3; `BandOfObject` 0x006173C0, the third, is not ported); and the world always has its player (0x0061712D).
 pub fn band_distance(world: &World, id: u32, eye: Vec3, model: Option<Vec3>, size: f32, door: bool) -> f32 {
-    let Some(o) = world.get(id) else {
+    let (Some(o), Some(place)) = (world.get(id), world.place(id)) else {
         return UNMEASURED_BAND_DISTANCE;
     };
-    if o.area == crate::scripting::value::OBJECT_INVALID || o.area != crate::game::party::player::controlled_area(world)
+    if place.area == crate::scripting::value::OBJECT_INVALID
+        || place.area != crate::game::party::player::controlled_area(world)
     {
         return UNMEASURED_BAND_DISTANCE;
     }
@@ -1506,7 +1512,7 @@ mod tests {
     fn evade_pair() -> (World, u32, u32) {
         let (mut w, area) = crate::test_support::world();
         let target = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
-        w.get_mut(target).unwrap().orientation = Vec3::new(0.0, 1.0, 0.0);
+        w.place_mut(target).unwrap().orientation = Vec3::new(0.0, 1.0, 0.0);
         let attacker = crate::test_support::creature(&mut w, area, 0, Vec3::new(0.0, 1.0, 0.0));
         (w, attacker, target)
     }
@@ -1610,7 +1616,7 @@ mod tests {
         assert_eq!(evades(&mut w, attacker, target, || ODD), Some(EVADE_V1));
 
         let (mut w, attacker, target) = evade_pair();
-        let area = w.get(target).unwrap().area;
+        let area = w.place(target).unwrap().area;
         let other = crate::test_support::creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
         swinging_at(&mut w, target, other, true, [0, 0]);
         assert_eq!(evades(&mut w, attacker, target, || ODD), None);
@@ -1680,7 +1686,7 @@ mod tests {
     #[test]
     fn play_miss_evade_reaction_needs_striking_reach() {
         let (mut w, attacker, target) = evade_pair();
-        w.get_mut(attacker).unwrap().position = Vec3::new(0.0, 20.0, 0.0);
+        w.place_mut(attacker).unwrap().position = Vec3::new(0.0, 20.0, 0.0);
         assert_eq!(evades(&mut w, attacker, target, || ODD), None);
         assert!(w.get(target).unwrap().commands.is_empty());
     }
@@ -1689,17 +1695,17 @@ mod tests {
     #[test]
     fn play_miss_evade_reaction_needs_the_target_facing() {
         let (mut w, attacker, target) = evade_pair();
-        w.get_mut(attacker).unwrap().position = Vec3::new(0.7, 0.7, 0.0);
+        w.place_mut(attacker).unwrap().position = Vec3::new(0.7, 0.7, 0.0);
         assert_eq!(evades(&mut w, attacker, target, || ODD), None);
         // 20 degrees off, and well above: faced.
         let (x, y) = (20f32.to_radians().sin(), 20f32.to_radians().cos());
-        w.get_mut(attacker).unwrap().position = Vec3::new(x, y, 1.0);
+        w.place_mut(attacker).unwrap().position = Vec3::new(x, y, 1.0);
         assert_eq!(evades(&mut w, attacker, target, || ODD), Some(EVADE_V1));
 
         let (mut w, attacker, target) = evade_pair();
-        w.get_mut(attacker).unwrap().position = Vec3::ZERO;
+        w.place_mut(attacker).unwrap().position = Vec3::ZERO;
         assert_eq!(evades(&mut w, attacker, target, || ODD), None);
-        w.get_mut(target).unwrap().orientation = Vec3::new(1.0, 0.0, 0.0);
+        w.place_mut(target).unwrap().orientation = Vec3::new(1.0, 0.0, 0.0);
         assert_eq!(evades(&mut w, attacker, target, || ODD), Some(EVADE_V1));
     }
 
@@ -1712,9 +1718,9 @@ mod tests {
             n
         };
         let (mut w, attacker, target) = evade_pair();
-        w.get_mut(attacker).unwrap().position = Vec3::new(0.0, 20.0, 0.0);
+        w.place_mut(attacker).unwrap().position = Vec3::new(0.0, 20.0, 0.0);
         assert_eq!(evades(&mut w, attacker, target, || draw(ODD)), None);
-        w.get_mut(attacker).unwrap().position = Vec3::new(1.0, 0.0, 0.0);
+        w.place_mut(attacker).unwrap().position = Vec3::new(1.0, 0.0, 0.0);
         assert_eq!(evades(&mut w, attacker, target, || draw(ODD)), None);
         assert_eq!(draws.get(), 0);
 
@@ -1805,8 +1811,8 @@ mod tests {
     #[test]
     fn play_miss_evade_reaction_only_for_a_creature_target() {
         let (mut w, attacker, target) = evade_pair();
-        let area = w.get(target).unwrap().area;
-        w.get_mut(target).unwrap().position = Vec3::new(9.0, 9.0, 0.0);
+        let area = w.place(target).unwrap().area;
+        w.place_mut(target).unwrap().position = Vec3::new(9.0, 9.0, 0.0);
         let place = w.add(
             crate::world::state::object::ObjectType::Placeable,
             "p",
@@ -1814,7 +1820,7 @@ mod tests {
             area,
             Vec3::ZERO,
         );
-        w.get_mut(place).unwrap().orientation = Vec3::new(0.0, 1.0, 0.0);
+        w.place_mut(place).unwrap().orientation = Vec3::new(0.0, 1.0, 0.0);
         let draws = std::cell::Cell::new(0);
         let draw = || {
             draws.set(draws.get() + 1);
@@ -1967,7 +1973,7 @@ mod tests {
     /// Fixture: `n` creatures in the hero's area.
     fn creatures(w: &mut World, n: usize) -> Vec<u32> {
         let hero = w.hero();
-        let here = w.get(hero).unwrap().area;
+        let here = w.place(hero).unwrap().area;
         (0..n)
             .map(|_| {
                 w.add(
@@ -4067,12 +4073,13 @@ mod lod_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 1, Vec3::new(9.0, 0.0, 0.0));
         crate::test_support::set_health(&mut w, c, 0.0);
-        let before = (w.get(c).unwrap().position, w.get(c).unwrap().lod_class);
+        let before = (w.place(c).unwrap().position, w.get(c).unwrap().lod_class);
         let first = band_distance(&w, c, EYE, Some(MODEL), 1.0, false);
         assert_eq!(band_distance(&w, c, EYE, Some(MODEL), 1.0, false), first);
         let o = w.get(c).unwrap();
-        assert_eq!((o.position, o.lod_class), before);
-        assert_eq!(o.area, area);
+        let place = w.place(c).unwrap();
+        assert_eq!((place.position, o.lod_class), before);
+        assert_eq!(place.area, area);
         assert!(w.creature_dead(c));
     }
 

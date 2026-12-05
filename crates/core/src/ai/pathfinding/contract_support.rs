@@ -641,7 +641,7 @@ pub(crate) fn in_area(w: &mut World, at: Vec3) -> u32 {
 
 /// Another creature at `at` in `c`'s area, active.
 pub(crate) fn beside(w: &mut World, c: u32, at: Vec3) -> u32 {
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let o = w.add(ObjectType::Creature, "o", "o", area, at);
     w.get_mut(o).unwrap().active = true;
     o
@@ -762,7 +762,7 @@ pub(crate) fn way_step(
     fighting: bool,
     blocked: &mut Blocked,
 ) -> Verdict {
-    let at = f.game.world.get(walker).map_or(Vec3::ZERO, |o| o.position);
+    let at = f.game.world.place(walker).map_or(Vec3::ZERO, |o| o.position);
     crate::ai::in_way::step(
         &mut f.game,
         walker,
@@ -1213,7 +1213,7 @@ pub(crate) fn hero_in_an_area(w: &mut World) -> u32 {
 
 /// Where `c` stands.
 pub(crate) fn position_of(w: &World, c: u32) -> Vec3 {
-    w.get(c).unwrap().position
+    w.place(c).unwrap().position
 }
 
 // The walk grid's, continued: grids of a size and the map abstraction's levels, blocks and routes.

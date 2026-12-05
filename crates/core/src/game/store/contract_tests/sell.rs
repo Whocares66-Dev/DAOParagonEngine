@@ -159,7 +159,7 @@ fn an_item_bought_and_sold_back_merges_into_the_stock() {
 fn a_sale_pays_the_messages_creature() {
     let mut s = paying_store(-1);
     let (store, hero) = (s.store, s.hero);
-    let area = s.b.w.get(hero).unwrap().area;
+    let area = s.b.w.place(hero).unwrap().area;
     let other = s.b.w.add(ObjectType::Creature, "other", "other", area, Vec3::ZERO);
     s.b.w.set_money(other, 0);
     let arrows = give(&mut s, "arrows", other, 2);

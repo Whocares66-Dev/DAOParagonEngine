@@ -59,7 +59,7 @@ fn placeable_collisions(world: &mut World, mut state: Local<CollisionState>) {
     let who = paragon_core::game::party::selection::controlled(w);
     let moving = w.moving.contains(&who);
     let mut overlapping = std::collections::HashSet::new();
-    if !paused && let Some(feet) = w.get(who).map(|o| o.position) {
+    if !paused && let Some(feet) = w.place(who).map(|o| o.position) {
         let capsule = rules::rules_mut(world).with_installed_tables(|f| {
             paragon_core::world::placement::controller_of(f.game.world, f.game.tables(), who)
         });
@@ -112,7 +112,7 @@ fn controller_triggers(world: &mut World, mut tracker: Local<paragon_core::game:
     let paused = w.paused() || w.world_held();
     let mut overlapping = std::collections::HashSet::new();
     let who = paragon_core::game::party::selection::controlled(w);
-    if !paused && let Some(area) = w.get(who).map(|o| o.area) {
+    if !paused && let Some(area) = w.place(who).map(|o| o.area) {
         let capsules: Vec<(u32, [f32; 3], placement::Controller)> =
             rules::rules_mut(world).with_installed_tables(|f| {
                 let mut found = Vec::new();
@@ -121,7 +121,9 @@ fn controller_triggers(world: &mut World, mut tracker: Local<paragon_core::game:
                         .game
                         .world
                         .get(id)
-                        .filter(|o| o.kind == ObjectType::Creature && o.area == area)
+                        .filter(|o| o.kind == ObjectType::Creature)
+                        .and(f.game.world.place(id))
+                        .filter(|o| o.area == area)
                         .map(|o| o.position.to_array())
                     else {
                         continue;

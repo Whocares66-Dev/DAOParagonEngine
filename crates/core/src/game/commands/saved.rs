@@ -220,7 +220,7 @@ impl World {
         queued: &[SavedCommand],
         subactions: Option<Vec<Subaction>>,
     ) {
-        let Some(o) = self.get(object) else { return };
+        let Some(o) = self.place(object) else { return };
         let (area, facing) = (o.area, o.facing());
         if current.is_none() && queued.is_empty() {
             return;

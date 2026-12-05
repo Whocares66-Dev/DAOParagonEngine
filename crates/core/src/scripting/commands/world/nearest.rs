@@ -19,7 +19,8 @@ impl Functions<'_> {
         // slot +0x18, 0x00655AC9/0x00655ADA, as `GetObjectById` 0x005D5BE0 takes it): the module, an area or the
         // party is no object, and the answer stays -1 (0x00655A59). No area test: two objects in different areas
         // give the plain difference of their positions (+0x120, `SUBPS` at 0x00655B2A, `Magnitude` 0x00451990).
-        let d = match (self.game.world.object(a), self.game.world.object(b)) {
+        let w = &self.game.world;
+        let d = match (w.object(a).and(w.place(a)), w.object(b).and(w.place(b))) {
             (Some(a), Some(b)) => a.position.distance(b.position),
             _ => -1.0,
         };
@@ -79,6 +80,7 @@ impl Functions<'_> {
                 .game
                 .world
                 .object(from)
+                .and(self.game.world.place(from))
                 .and_then(|o| self.game.world.area(from).map(|area| (area, o.position)));
             let found = source.map_or_else(Vec::new, |(area, at)| {
                 crate::world::creature::get_nearest_objects(
@@ -110,12 +112,15 @@ impl Functions<'_> {
             kind as u32,
             count,
             |id| {
-                world.get(id).map(|o| crate::world::area_index::Spatial {
-                    kind: o.kind.bit().trailing_zeros() as u8 + 1,
-                    pos: o.position,
-                })
+                world
+                    .get(id)
+                    .zip(world.place(id))
+                    .map(|(o, place)| crate::world::area_index::Spatial {
+                        kind: o.kind.bit().trailing_zeros() as u8 + 1,
+                        pos: place.position,
+                    })
             },
-            |id| world.get(id).map(|o| o.position.x),
+            |id| world.place(id).map(|o| o.position.x),
         );
         let found: Vec<Value> = found.into_iter().take(count).map(Value::Object).collect();
         m.push(Value::array(crate::game::combat::OBJECTS, found)); // StackPushArray called at 0x006718C4

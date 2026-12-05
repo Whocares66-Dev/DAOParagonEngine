@@ -47,7 +47,7 @@ fn arm_world() -> (World, u32) {
     let hero = world.hero();
     let area = world.add(ObjectType::Area, "a", "a", module, Vec3::ZERO);
     world.put_in_area(hero, area);
-    if let Some(h) = world.get_mut(hero) {
+    if let Some(h) = world.place_mut(hero) {
         h.position = Vec3::ZERO;
     }
     (world, area)
@@ -344,7 +344,7 @@ fn a_bark_line_turns_its_speaker_and_listener_to_each_other() {
 #[test]
 fn a_bark_lines_listener_is_its_tags_object_or_the_other_party() {
     let (mut world, speaker, listener, _) = bark_pair_world();
-    let area = world.get(speaker).unwrap().area;
+    let area = world.place(speaker).unwrap().area;
     let initiator = world.add(ObjectType::Creature, "initiator", "i", area, Vec3::new(6.0, 0.0, 0.0));
     // (case, the line's listener tag, the other party, the one the speaker is turned to)
     let cases = [

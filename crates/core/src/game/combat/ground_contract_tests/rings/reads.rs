@@ -47,7 +47,7 @@ fn get_melee_ring_position_answers_a_rings_stored_centre() {
     let dragon = creature(&mut world, HANDS, Vec3::ZERO);
     let right = xyz(-3.0, 0.0, 0.0);
     world.get_mut(dragon).unwrap().posed.crust_nodes = vec![(RIGHT, right)];
-    let area = world.get(human).unwrap().area;
+    let area = world.place(human).unwrap().area;
     let chest = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     // (case, the object, the ring, the answer)
     struct Case {
@@ -164,7 +164,7 @@ fn get_creatures_in_melee_ring_answers_the_bodies_on_the_arc_from_the_facing() {
         }
         perceive(&mut world, owner, &made);
         refresh_open(&mut world, owner);
-        world.get_mut(owner).unwrap().orientation = facing;
+        world.place_mut(owner).unwrap().orientation = facing;
         let got = in_melee_ring(&mut world, owner, &[O(owner), F(start), F(end), I(0)]).unwrap();
         let want: Vec<u32> = want.iter().map(|&i| made[i]).collect();
         assert_eq!(got, want, "{case}");
@@ -234,7 +234,7 @@ fn get_creatures_in_melee_ring_pops_its_arguments_the_ring_last_and_optional() {
     let b1 = creature(&mut world, NARROW, at_bearing(NODE, middle(0), r));
     perceive(&mut world, owner, &[b0, far, b1]);
     refresh_open(&mut world, owner);
-    let area = world.get(owner).unwrap().area;
+    let area = world.place(owner).unwrap().area;
     let chest = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     // (case, the arguments, the bodies pushed)
     struct Case {
@@ -395,7 +395,7 @@ fn an_object_of_another_kind_strikes_at_its_position() {
     let at = xyz(3.0, -4.0, 5.0);
     for kind in kinds {
         let mut world = World::default();
-        let area = world.get(world.hero()).unwrap().area;
+        let area = world.place(world.hero()).unwrap().area;
         let o = world.add(kind, "o", "o", area, at);
         // An appearance whose ring 0 would sit along the facing, were the object a creature.
         world.get_mut(o).unwrap().appearance = FAR_FORWARD;

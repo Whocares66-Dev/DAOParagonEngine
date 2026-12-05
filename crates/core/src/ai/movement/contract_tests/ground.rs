@@ -203,7 +203,7 @@ fn a_long_move_is_snapped_to_the_ground() {
             case.name
         );
     }
-    w.get_mut(c).unwrap().placement.manual = true;
+    w.place_mut(c).unwrap().placement.manual = true;
     assert!(
         !on_position_changed(
             &w,
@@ -215,7 +215,7 @@ fn a_long_move_is_snapped_to_the_ground() {
         ),
         "manual placement"
     );
-    w.get_mut(c).unwrap().placement.manual = false;
+    w.place_mut(c).unwrap().placement.manual = false;
     w.get_mut(c).unwrap().active = false;
     assert!(
         !on_position_changed(
@@ -257,7 +257,7 @@ fn a_long_move_is_snapped_to_the_ground() {
                 .controller
                 .ghost = 1;
         }
-        w.get_mut(c).unwrap().placement.manual = m.manual;
+        w.place_mut(c).unwrap().placement.manual = m.manual;
         if m.loading {
             w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Loading);
         }
@@ -328,7 +328,7 @@ fn a_snap_takes_the_ground_and_on_an_overlap_the_searchs_spot() {
     // clears the controller's +0x75, 0x007F25BD).
     let mut w = World::default();
     let hero = hero_in_an_area(&mut w);
-    w.get_mut(hero).unwrap().set_facing(33.0);
+    w.place_mut(hero).unwrap().set_facing(33.0);
     let host = SnapHost::new(true, Some(FOUND));
     on_game(&mut w, Some(&host), |g| {
         crate::world::placement::snap_placement(g.game.world, g.game.tables(), hero, PUT)

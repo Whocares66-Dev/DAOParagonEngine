@@ -19,6 +19,7 @@ impl Functions<'_> {
             .world
             .get(o)
             .filter(|x| !matches!(x.kind, ObjectType::Area | ObjectType::Module | ObjectType::Party))
+            .and(self.game.world.place(o))
             .map(|x| (x.area, x.position));
         if let Some((area, position)) = at
             && !event.is_empty()

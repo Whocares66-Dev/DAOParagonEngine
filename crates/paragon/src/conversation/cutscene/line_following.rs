@@ -117,7 +117,7 @@ fn follow_with(
         };
         match cut {
             Ok(cut) => {
-                let place = |id: u32| rules.get(id).map(|o| o.position.glam());
+                let place = |id: u32| rules.place(id).map(|o| o.position.glam());
                 // The party leader (+0x1E8): the stage's nearest entry is measured from it, and a stage at the speaker's place faces it
                 // (SetStageByTag 0x007D2AA0).
                 let hero = place(paragon_core::game::party::membership::leader(rules)).unwrap_or(Vec3::ZERO);
@@ -249,7 +249,7 @@ fn follow_with(
         );
         // The box walkers are kept out of: the speaker's place and the camera partner's, widened by a metre (`ShowLine` 0x0068E250,
         // 0x0068E9C0-0x0068EA77: set where the speaker is there, and the partner).
-        if let (Some(speaker), Some(partner)) = (state.get(speaker), state.get(partner)) {
+        if let (Some(speaker), Some(partner)) = (state.place(speaker), state.place(partner)) {
             let (speaker, partner) = (speaker.position, partner.position);
             seam::rules_mut(world).keep_out.around(speaker, partner);
         }

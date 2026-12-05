@@ -48,12 +48,15 @@ pub(crate) fn area_of(
     // The area's object-id array in its own order (`CCArea` +0x694, the list kept sorted by x: `WriteToSave` 0x00683C80 walks it
     // from the first, 0x00683EAD), so each saved list is in the order the area's load puts its objects back in.
     for id in world.objects_by_x(area) {
-        let Some(o) = world.get(id).filter(|o| o.area == area && !travelling.contains(&id)) else {
+        let (Some(o), Some(place)) = (world.get(id), world.place(id)) else {
             continue;
         };
+        if place.area != area || travelling.contains(&id) {
+            continue;
+        }
         match o.kind {
             ObjectType::Creature => out.creatures.extend(creature_of(world, id, false, live)),
-            ObjectType::Placeable => out.placeables.push(placeable_of(world, id, o, live)),
+            ObjectType::Placeable => out.placeables.push(placeable_of(world, id, o, place, live)),
             ObjectType::Trigger => {
                 let (commands, current_command, current_subactions) =
                     crate::save::savecommand::commands_of(world, id, live);
@@ -66,8 +69,8 @@ pub(crate) fn area_of(
                     kind: paragon_core::world::area::trigger_save_label(shape.map(|s| s.trigger_type)).to_string(),
                     template: o.resref.clone(),
                     tag: o.tag.clone(),
-                    position: o.position.to_array(),
-                    orientation: o.saved_rotation().to_array(),
+                    position: place.position.to_array(),
+                    orientation: place.saved_rotation(o).to_array(),
                     active: o.active,
                     event_script: o.script.clone(),
                     // Each point less the trigger's place, x, y and z, as the engine's writer keeps it (0x00799E10).
@@ -80,13 +83,15 @@ pub(crate) fn area_of(
                     music: None,
                 });
             }
-            ObjectType::Store => out.stores.push(store_of(world, id, o)),
-            ObjectType::AreaOfEffect => out.aoe_objects.extend(crate::save::savegame::area_overlay::aoe_of(o)),
+            ObjectType::Store => out.stores.push(store_of(world, id, o, place)),
+            ObjectType::AreaOfEffect => out
+                .aoe_objects
+                .extend(crate::save::savegame::area_overlay::aoe_of(o, place)),
             ObjectType::Waypoint => out.waypoints.push(SavedWaypoint {
                 id,
                 tag: o.tag.clone(),
-                position: o.position.to_array(),
-                orientation: o.saved_rotation().to_array(),
+                position: place.position.to_array(),
+                orientation: place.saved_rotation(o).to_array(),
                 active: o.active,
                 map_note: crate::ui::fog::map_note_of(o),
             }),

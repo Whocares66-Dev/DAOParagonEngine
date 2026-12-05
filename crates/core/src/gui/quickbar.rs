@@ -1515,7 +1515,7 @@ mod tests {
     #[test]
     fn set_quickslot_0x0071f230_leaves_a_creature_without_party_data() {
         let mut r = Rig::new();
-        let area = r.w.get(r.hero).unwrap().area;
+        let area = r.w.place(r.hero).unwrap().area;
         let c = r.w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         {
             let mut f = crate::scripting::delivery::functions(&mut r.w);
@@ -1788,7 +1788,7 @@ mod tests {
     #[test]
     fn handle_message_set_quickslot_message_0x006a74b0_leaves_a_creature_without_party_data() {
         let mut r = Rig::new();
-        let area = r.w.get(r.hero).unwrap().area;
+        let area = r.w.place(r.hero).unwrap().area;
         let c = r.w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         r.handle(c, 3, SPELL, "", "");
         assert!(!r.w.interface.quickbars.contains_key(&c));
@@ -1826,7 +1826,7 @@ mod tests {
     #[test]
     fn game_mode_explore_handle_message_set_quickslot_message_0x0070be30_ignores_an_object_that_is_no_creature() {
         let mut r = Rig::new();
-        let area = r.w.get(r.hero).unwrap().area;
+        let area = r.w.place(r.hero).unwrap().area;
         let p = r.w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         r.w.interface.quickbars.entry(p).or_default().dirty = true;
         r.explore(p, 3, SPELL, "", "");
@@ -1858,7 +1858,7 @@ mod tests {
     fn game_mode_explore_handle_message_set_quickslot_message_0x0070be30_always_handles_the_message() {
         let mut r = Rig::new();
         let hero = r.hero;
-        let area = r.w.get(hero).unwrap().area;
+        let area = r.w.place(hero).unwrap().area;
         let p = r.w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         assert!(r.explore(hero, 3, SPELL, "", ""), "a creature");
         assert!(
@@ -2258,7 +2258,7 @@ mod tests {
     /// made); no selected character.
     fn selectable(slots: &[((i32, i32), QuickSlot)]) -> (World, u32, u32) {
         let (mut w, hero) = refresh_bar(0, &[]);
-        let area = w.get(hero).unwrap().area;
+        let area = w.place(hero).unwrap().area;
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         let bar = Quickbar {
             slots: slots.iter().cloned().collect(),
@@ -2484,7 +2484,7 @@ mod tests {
             dirty(&w, benched),
             "a pool member out of the active party is not walked outside camp"
         );
-        let area = w.get(hero).unwrap().area;
+        let area = w.place(hero).unwrap().area;
         w.get_mut(area).unwrap().locals.ints.insert("AREA_PARTY_CAMP".into(), 1);
         update_quickbars(&mut crate::scripting::delivery::functions(&mut w));
         assert!(!dirty(&w, benched), "in camp the pool is walked");
@@ -2495,9 +2495,9 @@ mod tests {
     #[test]
     fn update_member_gui_stats_0x0062fd60_skips_an_id_that_is_no_creature() {
         let (mut w, hero, member, _) = gui_party();
-        let gone = w.add(ObjectType::Creature, "g", "g", w.get(hero).unwrap().area, Vec3::ZERO);
+        let gone = w.add(ObjectType::Creature, "g", "g", w.place(hero).unwrap().area, Vec3::ZERO);
         crate::game::party::membership::set_follower_state(&mut w, gone, crate::game::party::membership::ACTIVE);
-        let late = w.add(ObjectType::Creature, "l", "l", w.get(hero).unwrap().area, Vec3::ZERO);
+        let late = w.add(ObjectType::Creature, "l", "l", w.place(hero).unwrap().area, Vec3::ZERO);
         crate::game::party::membership::set_follower_state(&mut w, late, crate::game::party::membership::ACTIVE);
         w.destroy(gone);
         w.set_money(hero, 3);
@@ -2729,7 +2729,7 @@ mod tests {
     #[test]
     fn set_quickslot_0x0066b690_sets_nothing_for_a_non_creature() {
         let mut r = Rig::new();
-        let area = r.w.get(r.hero).unwrap().area;
+        let area = r.w.place(r.hero).unwrap().area;
         let chest = r.w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
         r.w.interface.quickbars.insert(chest, Quickbar::default());
         let (run, stack) = r.set_quickslot_command(

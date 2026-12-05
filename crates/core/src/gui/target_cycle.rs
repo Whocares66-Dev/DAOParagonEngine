@@ -89,7 +89,7 @@ impl AreaObjectsIterator {
         let unlisted: Vec<u32> = world
             .ids()
             .into_iter()
-            .filter(|&id| world.get(id).is_some_and(|o| o.area == area && id != area) && !ids.contains(&id))
+            .filter(|&id| world.place(id).is_some_and(|o| o.area == area && id != area) && !ids.contains(&id))
             .collect();
         ids.extend(unlisted);
         ids

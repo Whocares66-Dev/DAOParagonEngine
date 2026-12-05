@@ -247,7 +247,7 @@ fn an_attack_approaches_then_turns_then_swings() {
     );
     // The walk brought it beside its target.
     let beside = HERE + Vec3::X * (FAR - CLOSE);
-    s.w.get_mut(a).unwrap().position = beside;
+    s.w.place_mut(a).unwrap().position = beside;
     s.fighters.get_mut(&a).unwrap().here = beside;
     until_swing(&mut s, a);
     let asked = &s.fighters[&a].asked;

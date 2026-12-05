@@ -282,7 +282,7 @@ pub fn deathblow_bind(
     world
         .sync_align_mut(attacker)
         .set_dwarf_offset_from_table(attacker_appearance == Some(DWARF_APPEARANCE), value);
-    if let Some(o) = world.get_mut(attacker) {
+    if let Some(o) = world.place_mut(attacker) {
         o.placement.manual = true;
     }
     placed
@@ -296,7 +296,7 @@ pub fn deathblow_safe_places(game: &mut Game<'_>) {
     let tables = game.tables();
     crate::ai::movement::snap_ended_placements(game.world, tables);
     for attacker in std::mem::take(&mut game.world.deathblow_ends) {
-        let Some(at) = game.world.get(attacker).map(|o| o.position) else {
+        let Some(at) = game.world.place(attacker).map(|o| o.position) else {
             continue;
         };
         let probe = through_functions(game, |f| {

@@ -96,7 +96,7 @@ pub(super) fn camera_rules(In(zoom): In<Option<f32>>, world: &World) -> (Option<
         .collect::<bevy::platform::collections::HashSet<_>>()
         .into_iter()
         .filter(|&t| paragon_core::game::combat::hostile_to(world, controlled, t))
-        .filter_map(|t| world.get(t).filter(|o| o.active))
+        .filter_map(|t| world.get(t).filter(|o| o.active).and(world.place(t)))
         .map(|o| o.position)
         .collect();
     (zoom, CameraRules { collected, hostile })
@@ -170,7 +170,7 @@ pub(super) fn update_camera(
     }
     let dt = time.delta_secs();
     let find = |id: u32| {
-        world.object(id).map(|o| {
+        world.object(id).and(world.place(id)).map(|o| {
             let paragon_core::math::Vec3 { x, y, z } = o.position;
             [x, y, z, 0.0]
         })
@@ -230,7 +230,7 @@ pub(super) fn update_camera(
             .iter()
             .filter_map(|&(member, selected)| {
                 Some(Member {
-                    place: world.get(member)?.position,
+                    place: world.place(member)?.position,
                     selected,
                     space: space_of(member),
                 })

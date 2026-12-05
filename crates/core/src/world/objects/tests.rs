@@ -225,32 +225,32 @@ fn a_creature_put_inside_a_shape_lands_at_the_nearest_safe_place() {
         Machine::default().run(&script, &mut f).unwrap();
     };
     run(&mut w, Vec3::new(5.0, 0.0, 0.0));
-    assert_eq!(w.get(c).unwrap().position, Vec3::new(6.5, 0.0, 7.0));
+    assert_eq!(w.place(c).unwrap().position, Vec3::new(6.5, 0.0, 7.0));
     run(&mut w, Vec3::new(15.0, 0.0, 0.0));
-    assert_eq!(w.get(c).unwrap().position, Vec3::new(15.0, 0.0, 7.0));
+    assert_eq!(w.place(c).unwrap().position, Vec3::new(15.0, 0.0, 7.0));
     // A short move onto free ground: the mover's own controller, where it stood, never counts (0x006B1600 excludes
     // its id), so no search runs and the ground's z alone is taken.
     run(&mut w, Vec3::new(15.2, 0.0, 0.0));
-    assert_eq!(w.get(c).unwrap().position, Vec3::new(15.2, 0.0, 7.0));
+    assert_eq!(w.place(c).unwrap().position, Vec3::new(15.2, 0.0, 7.0));
     // Another creature's controller is in the mask too: put onto it, the creature takes the search's point.
     w.add(ObjectType::Creature, "o", "o", area, Vec3::new(30.0, 0.0, 7.0));
     run(&mut w, Vec3::new(30.1, 0.0, 0.0));
-    assert_eq!(w.get(c).unwrap().position, Vec3::new(6.5, 0.0, 7.0));
+    assert_eq!(w.place(c).unwrap().position, Vec3::new(6.5, 0.0, 7.0));
     // A moving creature's search is NearestFree (0x00A630E0), a standing one's GetSafeLocation, and one held by a scene
     // (bound: its controller off, +0x75 clear) counts as standing.
     w.moving.insert(c);
     w.move_direction.insert(c, Vec2::new(3.0, 0.0));
     run(&mut w, Vec3::new(5.0, 0.0, 0.0));
-    assert_eq!(w.get(c).unwrap().position, Vec3::new(8.5, 0.0, 7.0));
+    assert_eq!(w.place(c).unwrap().position, Vec3::new(8.5, 0.0, 7.0));
     w.movement_off.insert(c);
     run(&mut w, Vec3::new(5.0, 0.0, 0.0));
-    assert_eq!(w.get(c).unwrap().position, Vec3::new(6.5, 0.0, 7.0));
+    assert_eq!(w.place(c).unwrap().position, Vec3::new(6.5, 0.0, 7.0));
     w.movement_off.clear();
     w.moving.clear();
     // Loading: as given.
     w.game_mode_controller.set_mode_for_test(GameMode::Loading);
     run(&mut w, Vec3::new(5.0, 0.0, 0.0));
-    assert_eq!(w.get(c).unwrap().position, Vec3::new(5.0, 0.0, 0.0));
+    assert_eq!(w.place(c).unwrap().position, Vec3::new(5.0, 0.0, 0.0));
 }
 
 /// CreateObject's creature is snapped by AddToArea's CreatePhysicsController (0x006B1ED0), which calls SnapToGround(1)
@@ -310,14 +310,14 @@ fn a_created_creature_is_snapped_like_a_placed_one() {
         crate::world::objects::create::create_object(&mut f.game, 32, "hurlock", at(x), "", true, NO_PERM_DEATH_CLEAR)
     };
     let inside = make(&mut w, 5.0);
-    assert_eq!(w.get(inside).unwrap().position, Vec3::new(6.5, 0.0, 7.0));
+    assert_eq!(w.place(inside).unwrap().position, Vec3::new(6.5, 0.0, 7.0));
     let clear = make(&mut w, 15.0);
-    assert_eq!(w.get(clear).unwrap().position, Vec3::new(15.0, 0.0, 7.0));
+    assert_eq!(w.place(clear).unwrap().position, Vec3::new(15.0, 0.0, 7.0));
     let void = make(&mut w, 45.0);
-    assert_eq!(w.get(void).unwrap().position, Vec3::new(6.5, 0.0, 7.0));
+    assert_eq!(w.place(void).unwrap().position, Vec3::new(6.5, 0.0, 7.0));
     w.game_mode_controller.set_mode_for_test(GameMode::Loading);
     let loading = make(&mut w, 5.0);
-    assert_eq!(w.get(loading).unwrap().position, Vec3::new(5.0, 0.0, 7.0));
+    assert_eq!(w.place(loading).unwrap().position, Vec3::new(5.0, 0.0, 7.0));
 }
 
 /// A pool of two hurlocks parked and available (what `CreatePoolCreatures` 0x00687570 leaves), in an area.
@@ -1334,7 +1334,7 @@ fn cluster_world(places: &[(Vec3, i32)], creator_in_tree: bool) -> (World, u32, 
         crate::world::rooms::RoomMask::ALL
     });
     let within = |&&o: &&u32| {
-        let p = world.get(o).unwrap().position;
+        let p = world.place(o).unwrap().position;
         p.x * p.x + p.y * p.y + p.z * p.z <= DEFAULT_RANGE * DEFAULT_RANGE
     };
     let walk: Vec<u32> = creator_in_tree
@@ -1605,13 +1605,13 @@ fn it_draws_once_for_each_cluster_that_reaches_the_ally_test() {
     let (mut twin, ..) = cluster_world(&pair, true);
     let draws: Vec<i32> = (0..3).map(|_| twin.random_below(100)).collect();
     let (mut world, _, me, ids) = cluster_world(&pair, true);
-    let before: Vec<_> = ids.iter().map(|&o| world.get(o).unwrap().position).collect();
+    let before: Vec<_> = ids.iter().map(|&o| world.place(o).unwrap().position).collect();
     assert_eq!(cluster_with(&mut world, &AREAS, me, 3, 0), no_cluster());
     assert_eq!(world.random_below(100), draws[0]);
     let (mut world, _, me, ids) = cluster_world(&pair, true);
     cluster_with(&mut world, &AREAS, me, 2, 0);
     assert_eq!(world.random_below(100), draws[2]);
-    let after: Vec<_> = ids.iter().map(|&o| world.get(o).unwrap().position).collect();
+    let after: Vec<_> = ids.iter().map(|&o| world.place(o).unwrap().position).collect();
     assert_eq!(before, after);
 }
 
@@ -1620,7 +1620,7 @@ fn a_visual_effects_location_and_the_traps() {
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::new(1.0, 2.0, 0.0));
-    world.get_mut(me).unwrap().orientation = Vec3::new(0.0, 0.6, 0.8);
+    world.place_mut(me).unwrap().orientation = Vec3::new(0.0, 0.6, 0.8);
     // ApplyEffectVisualEffect(me, me, 77, PERMANENT, 0.0, 0); then where it is, with the
     // effect GetEffects finds on it.
     run(
@@ -1655,7 +1655,7 @@ fn a_visual_effects_location_and_the_traps() {
     let l = location_of(&at[0]);
     assert_eq!((l.area, l.position), (area, Vec3::new(1.0, 2.0, 0.0)));
     // Its holder's +0x130 as it is (0x006647B4), a tilt kept.
-    assert_eq!(l.orientation, Some(world.get(me).unwrap().orientation));
+    assert_eq!(l.orientation, Some(world.place(me).unwrap().orientation));
     // Held by an area (applied at a location): vectors 0 and 1 as position and orientation (0x00664768 to 0x00664786).
     let placed = Value::Engine(Engine::new(
         EFFECT,
@@ -2377,7 +2377,11 @@ fn melee_ring_spot_0x0069a0e0_answers_the_objects_own_position() {
         ObjectType::AreaOfEffect,
     ] {
         let o = w.add(kind, "o", "o", 0, at);
-        assert_eq!(melee_ring_spot(w.get(o).unwrap()), Some(at), "{kind:?}");
+        assert_eq!(
+            melee_ring_spot(w.get(o).unwrap(), w.place(o).unwrap()),
+            Some(at),
+            "{kind:?}"
+        );
     }
 }
 
@@ -2388,8 +2392,8 @@ fn melee_ring_spot_0x0069a0e0_follows_the_object_where_it_is() {
     let mut w = World::default();
     let o = w.add(ObjectType::Item, "o", "o", 0, Vec3::new(1.0, 1.0, 0.0));
     let moved = Vec3::new(-2.0, 5.0, 0.75);
-    w.get_mut(o).unwrap().position = moved;
-    assert_eq!(melee_ring_spot(w.get(o).unwrap()), Some(moved));
+    w.place_mut(o).unwrap().position = moved;
+    assert_eq!(melee_ring_spot(w.get(o).unwrap(), w.place(o).unwrap()), Some(moved));
 }
 
 /// A creature (`CCCreature::MeleeRingSpot` 0x006A8EE0) and a placeable (`CCPlaceable::MeleeRingSpot` 0x0074F240) answer
@@ -2399,7 +2403,11 @@ fn melee_ring_spot_0x0069a0e0_is_not_a_creatures_nor_a_placeables() {
     let mut w = World::default();
     for kind in [ObjectType::Creature, ObjectType::Placeable] {
         let o = w.add(kind, "o", "o", 0, Vec3::new(2.0, 2.0, 0.0));
-        assert_eq!(melee_ring_spot(w.get(o).unwrap()), None, "{kind:?}");
+        assert_eq!(
+            melee_ring_spot(w.get(o).unwrap(), w.place(o).unwrap()),
+            None,
+            "{kind:?}"
+        );
     }
 }
 

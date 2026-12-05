@@ -194,7 +194,7 @@ impl Functions<'_> {
         let spot = crate::game::party::follow::get_follower_would_be_location(&mut self.game, o, leader, Some(&ground)); // CALL 0x00632BB0 at 0x006666D5, 0x00632640 at 0x00632BCD, 0x00760810 at 0x00632691, 0x0073E370 at 0x0076092B
         // The location is the controlled creature's area and orientation vector (+0x254, +0x130: `MOVAPS` at 0x00666725,
         // 0x0066672C) at the spot; where the exe answered false, the default `CScriptLocation` (0x007ABD00, 0x006666F6).
-        let l = match (self.game.world.get(leader), spot) {
+        let l = match (self.game.world.place(leader), spot) {
             (Some(l), Some(spot)) => Location {
                 area: l.area,
                 position: spot,
@@ -1466,10 +1466,10 @@ mod tests {
         let spot = would_be_of(&mut w, stranger, hero, None).unwrap();
         assert!(near(spot, Vec3::new(0.0, 0.0, 0.0)), "{spot:?}");
         // The controlled creature itself: the exe answers false (0x00632640 `param_1 != param_2`).
-        w.get_mut(hero).unwrap().position = Vec3::new(3.0, 4.0, 0.0);
+        w.place_mut(hero).unwrap().position = Vec3::new(3.0, 4.0, 0.0);
         assert_eq!(would_be_of(&mut w, hero, hero, None), None);
         // The host's free ground replaces the slot's spot (the cleanup of `SlotLocation`).
-        let free = w.get(hero).unwrap().position;
+        let free = w.place(hero).unwrap().position;
         let ground = |_: Vec3, _: Vec3| Some(free);
         assert_eq!(would_be_of(&mut w, a, hero, Some(&ground)), Some(free));
     }
@@ -1518,10 +1518,10 @@ mod tests {
     #[test]
     fn get_follower_would_be_location_0x00666650_takes_the_controlled_creatures_area_and_orientation() {
         let (mut w, hero, area, a) = hero_and_follower_in_area();
-        w.get_mut(hero).unwrap().orientation = LEADER_ORIENTATION;
+        w.place_mut(hero).unwrap().orientation = LEADER_ORIENTATION;
         let elsewhere = w.add(ObjectType::Area, "elsewhere", "", w.module(), Vec3::ZERO);
         w.put_in_area(a, elsewhere);
-        w.get_mut(a).unwrap().orientation = Vec3::new(1.0, 0.0, 0.0);
+        w.place_mut(a).unwrap().orientation = Vec3::new(1.0, 0.0, 0.0);
         let got = call(&mut w, hero, GET_FOLLOWER_WOULD_BE_LOCATION, &[O(a)]);
         let l = kept_location(&got);
         assert_eq!((l.area, l.orientation), (area, Some(LEADER_ORIENTATION)));
@@ -1532,8 +1532,8 @@ mod tests {
     #[test]
     fn get_follower_would_be_location_0x00666650_of_the_controlled_creature_is_the_default_location() {
         let (mut w, hero, _, _) = hero_and_follower_in_area();
-        w.get_mut(hero).unwrap().position = Vec3::new(3.0, 4.0, 0.0);
-        w.get_mut(hero).unwrap().orientation = LEADER_ORIENTATION;
+        w.place_mut(hero).unwrap().position = Vec3::new(3.0, 4.0, 0.0);
+        w.place_mut(hero).unwrap().orientation = LEADER_ORIENTATION;
         let got = call(&mut w, hero, GET_FOLLOWER_WOULD_BE_LOCATION, &[O(hero)]);
         assert_eq!(kept_location(&got), Location::empty());
     }
@@ -1543,8 +1543,8 @@ mod tests {
     #[test]
     fn get_follower_would_be_location_0x00666650_past_the_table_is_the_controlled_creatures_place() {
         let (mut w, hero, area, _) = hero_and_follower_in_area();
-        w.get_mut(hero).unwrap().position = Vec3::new(3.0, 4.0, 0.0);
-        w.get_mut(hero).unwrap().orientation = LEADER_ORIENTATION;
+        w.place_mut(hero).unwrap().position = Vec3::new(3.0, 4.0, 0.0);
+        w.place_mut(hero).unwrap().orientation = LEADER_ORIENTATION;
         let stranger = w.add(ObjectType::Creature, "s", "", area, Vec3::new(9.0, 9.0, 0.0));
         let got = call(&mut w, hero, GET_FOLLOWER_WOULD_BE_LOCATION, &[O(stranger)]);
         let l = kept_location(&got);
@@ -1586,13 +1586,13 @@ mod tests {
     #[test]
     fn get_follower_would_be_location_0x00666650_changes_nothing() {
         let (mut w, hero, _, a) = hero_and_follower_in_area();
-        w.get_mut(a).unwrap().position = Vec3::new(7.0, 2.0, 0.0);
+        w.place_mut(a).unwrap().position = Vec3::new(7.0, 2.0, 0.0);
         let before = (members(&w), pool(&w), controlled(&w));
         let first = call(&mut w, hero, GET_FOLLOWER_WOULD_BE_LOCATION, &[O(a)]);
         let first = kept_location(&first);
         let second = call(&mut w, hero, GET_FOLLOWER_WOULD_BE_LOCATION, &[O(a)]);
         assert_eq!(kept_location(&second), first);
-        assert_eq!(w.get(a).unwrap().position, Vec3::new(7.0, 2.0, 0.0));
+        assert_eq!(w.place(a).unwrap().position, Vec3::new(7.0, 2.0, 0.0));
         assert_eq!((members(&w), pool(&w), controlled(&w)), before);
     }
 

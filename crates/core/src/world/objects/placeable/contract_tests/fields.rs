@@ -293,7 +293,7 @@ fn a_placeables_getters_answer_its_fields_and_nothing_else_has_them() {
             "{}: as made",
             case.command
         );
-        let area = seen(&w, p).area;
+        let area = w.place(p).unwrap().area;
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         for o in [p, c, area] {
             match (case.field, &case.set) {
@@ -328,7 +328,7 @@ fn a_placeables_getters_answer_its_fields_and_nothing_else_has_them() {
     assert_eq!(ask(&mut w, p), [Value::Int(0)], "never set");
     words(&mut w, p).load(3);
     assert_eq!(ask(&mut w, p), [Value::Int(3)]);
-    let area = seen(&w, p).area;
+    let area = w.place(p).unwrap().area;
     let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     let module = w.module();
     for o in [c, area, module, OBJECT_INVALID] {
@@ -362,7 +362,7 @@ fn a_rank_and_a_category_are_each_classs_own() {
     use crate::scripting::commands::names::{GET_CREATURE_RANK, GET_CREATURE_TREASURE_CATEGORY};
     use crate::world::area::{InstanceValues, instance_state};
     let (mut w, p) = made();
-    let area = seen(&w, p).area;
+    let area = w.place(p).unwrap().area;
     let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     let given = |rank, category| InstanceValues {
         rank: Some(rank),
@@ -433,7 +433,7 @@ fn get_placeable_base_type_answers_the_byte_or_its_types_low_8_bits() {
         [Value::Int(1)],
         "the byte, no tables"
     );
-    let area = seen(&w, p).area;
+    let area = w.place(p).unwrap().area;
     let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     object(&mut w, c).appearance = 7;
     if let Some(h) = object(&mut w, c).placeable.as_mut() {
@@ -455,7 +455,7 @@ fn get_placeable_popup_text_answers_the_resolved_text_of_a_placeable_alone() {
         call_with(w, data, OBJECT_INVALID, GET_PLACEABLE_POPUP_TEXT, &[Value::Object(o)])
     };
     let (mut w, p) = made();
-    let area = seen(&w, p).area;
+    let area = w.place(p).unwrap().area;
     let (q, bare) = (made_in(&mut w, area), made_in(&mut w, area));
     object(&mut w, p).placeable.as_mut().unwrap().labels.popup.strref = Some(77);
     object(&mut w, q).placeable.as_mut().unwrap().labels.popup.strref = Some(5);

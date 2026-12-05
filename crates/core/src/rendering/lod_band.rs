@@ -257,7 +257,7 @@ mod tests {
     #[test]
     fn set_model_lod_level_0x0069f180_is_a_creatures_only() {
         let mut w = World::default();
-        let here = w.get(w.hero()).unwrap().area;
+        let here = w.place(w.hero()).unwrap().area;
         let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
         let before = held_ai_level(&w, p);
         set_band(&mut w, p, Some(0));
@@ -351,7 +351,7 @@ mod party_tests {
         use crate::rendering::model_lod_level::LOD_CLASS_PARTY;
         let (mut w, members) = party_of(1, Vec3::new(1.0, 0.0, 0.0));
         let hero = w.hero();
-        let area = w.get(hero).unwrap().area;
+        let area = w.place(hero).unwrap().area;
         let class = |w: &crate::world::World, o: u32| w.get(o).unwrap().lod_class;
         assert_eq!(class(&w, members[0]), LOD_CLASS_PARTY, "CCParty::Add");
         call(&mut w, hero, REMOVE_FROM_PARTY, &[O(members[0])]);

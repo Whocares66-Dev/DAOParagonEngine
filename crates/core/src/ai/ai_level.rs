@@ -37,7 +37,9 @@ fn banded(world: &World, o: u32, base: i32) -> i32 {
 /// party member 3; a creature in the controlled creature's area 0x007C49B0(self, 1), 1..3; else -1 (in no list: never
 /// updated). With nobody controlled the area test fails.
 pub fn chosen_ai_level(world: &World, o: u32) -> i32 {
-    let Some(c) = world.get(o) else { return -1 };
+    let (Some(c), Some(c_place)) = (world.get(o), world.place(o)) else {
+        return -1;
+    };
     if o == controlled(world) {
         return AI_CONTROLLED;
     }
@@ -47,7 +49,10 @@ pub fn chosen_ai_level(world: &World, o: u32) -> i32 {
     if in_party(world, o) {
         return AI_MEMBER;
     }
-    if world.get(controlled(world)).is_some_and(|there| there.area == c.area) {
+    if world
+        .place(controlled(world))
+        .is_some_and(|there| there.area == c_place.area)
+    {
         return banded(world, o, 1);
     }
     -1
@@ -66,8 +71,8 @@ pub fn updated(world: &World, o: u32) -> bool {
 }
 
 /// `UpdateAILevel` run (CCCreature slot 85) for a creature, from where the engine runs it: SetLocation (0x00696F90:
-/// `World::place`), SetCombatState (0x006AE0A0), a change of control (0x0069D540) and the party code (0x006378F8), a
-/// band change (0x0069F180) [I: the callers are not exhaustive]. The chosen level goes through
+/// `World::after_set_location`), SetCombatState (0x006AE0A0), a change of control (0x0069D540) and the party code
+/// (0x006378F8), a band change (0x0069F180) [I: the callers are not exhaustive]. The chosen level goes through
 /// `ForScript_SetAILevel` (CALL 0x006A5481), which keeps a script's pin, the level held and a -1's clear
 /// ([`for_script_set_ai_level`]). Not a creature: nothing.
 pub fn update_ai_level(world: &mut World, o: u32) {
@@ -256,7 +261,7 @@ mod tests {
         let second = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(SHARED_X, 3.0, 0.0));
         let moved = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(FAR_X, 0.0, 0.0));
         assert_eq!(objects_of_area(&w, area), [hero, second, first, moved]);
-        w.get_mut(moved).unwrap().position = Vec3::new(NEAR_X, 0.0, 0.0);
+        w.place_mut(moved).unwrap().position = Vec3::new(NEAR_X, 0.0, 0.0);
         assert_eq!(objects_of_area(&w, area), [hero, moved, second, first]);
     }
 
@@ -458,7 +463,7 @@ mod tests {
     fn setailevel_0x00659e40_minus_1_unlocks_and_lets_a_creature_choose() {
         let mut w = World::default();
         let hero = w.hero();
-        let here = w.get(hero).unwrap().area;
+        let here = w.place(hero).unwrap().area;
         let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
         call(&mut w, hero, SET_AI_LEVEL, &[O(c), I(4)]);
         assert_eq!(held_ai_level(&w, c), 4);
@@ -473,7 +478,7 @@ mod tests {
     fn setailevel_0x00659e40_minus_1_lets_a_placeable_choose() {
         let mut w = World::default();
         let hero = w.hero();
-        let here = w.get(hero).unwrap().area;
+        let here = w.place(hero).unwrap().area;
         let plate = w.add(ObjectType::Placeable, "plate", "", here, Vec3::ZERO);
         if let Some(h) = w.get_mut(plate).unwrap().placeable.as_mut() {
             h.durability.health = 1;
@@ -490,7 +495,7 @@ mod tests {
     fn setailevel_0x00659e40_minus_1_on_another_class_only_unlocks() {
         let mut w = World::default();
         let hero = w.hero();
-        let here = w.get(hero).unwrap().area;
+        let here = w.place(hero).unwrap().area;
         let item = w.add(ObjectType::Item, "i", "", here, Vec3::ZERO);
         call(&mut w, hero, SET_AI_LEVEL, &[O(item), I(2)]);
         assert_eq!(held_ai_level(&w, item), 2);
@@ -535,7 +540,7 @@ mod tests {
     fn setailevel_0x00659e40_the_first_pin_holds_until_minus_1() {
         let mut w = World::default();
         let hero = w.hero();
-        let here = w.get(hero).unwrap().area;
+        let here = w.place(hero).unwrap().area;
         let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
         call(&mut w, hero, SET_AI_LEVEL, &[O(c), I(0)]);
         call(&mut w, hero, SET_AI_LEVEL, &[O(c), I(3)]);
@@ -588,7 +593,7 @@ mod tests {
     fn ai_levels_in_the_exes_order() {
         let mut w = World::default();
         let hero = w.hero();
-        let here = w.get(hero).unwrap().area;
+        let here = w.place(hero).unwrap().area;
         let near = w.add(ObjectType::Creature, "n", "", here, Vec3::ZERO);
         let far = w.add(ObjectType::Creature, "f", "", OTHER_AREA, Vec3::ZERO);
         let member = w.add(ObjectType::Creature, "m", "", here, Vec3::ZERO);
@@ -693,7 +698,7 @@ mod tests {
     fn the_stored_level_changes_at_the_events() {
         let mut w = World::default();
         let hero = w.hero();
-        let here = w.get(hero).unwrap().area;
+        let here = w.place(hero).unwrap().area;
         let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
         assert_eq!(ai_level(&w, c), 1);
         w.put_in_area(c, OTHER_AREA);
@@ -709,7 +714,7 @@ mod tests {
     fn a_placeable_takes_the_level_update_ai_level_chooses() {
         let mut w = World::default();
         let hero = w.hero();
-        let here = w.get(hero).unwrap().area;
+        let here = w.place(hero).unwrap().area;
         let plate = w.add(ObjectType::Placeable, "plate", "", here, Vec3::ZERO);
         if let Some(h) = w.get_mut(plate).unwrap().placeable.as_mut() {
             h.durability.health = 1;
@@ -730,7 +735,7 @@ mod tests {
     #[test]
     fn update_ai_level_0x0074d840_a_dead_placeable_in_the_controlled_area_is_at_0() {
         let mut w = World::default();
-        let here = w.get(w.hero()).unwrap().area;
+        let here = w.place(w.hero()).unwrap().area;
         let plate = w.add(ObjectType::Placeable, "plate", "", here, Vec3::ZERO);
         if let Some(h) = w.get_mut(plate).unwrap().placeable.as_mut() {
             h.durability.health = 0;
@@ -744,7 +749,7 @@ mod tests {
     #[test]
     fn update_ai_level_0x0074d840_an_inactive_placeable_is_at_minus_1() {
         let mut w = World::default();
-        let here = w.get(w.hero()).unwrap().area;
+        let here = w.place(w.hero()).unwrap().area;
         let plate = w.add(ObjectType::Placeable, "plate", "", here, Vec3::ZERO);
         if let Some(h) = w.get_mut(plate).unwrap().placeable.as_mut() {
             h.durability.health = 1;
@@ -772,7 +777,7 @@ mod tests {
     #[test]
     fn request_ai_level_update_0x00695170_a_creature_takes_its_chosen_level() {
         let mut w = World::default();
-        let here = w.get(w.hero()).unwrap().area;
+        let here = w.place(w.hero()).unwrap().area;
         let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
         w.get_mut(c).unwrap().ai_level.level = 3;
         request_ai_level_update(&mut w, c);
@@ -806,7 +811,7 @@ mod tests {
     #[test]
     fn request_ai_level_update_0x00695170_another_object_changes_nothing() {
         let mut w = World::default();
-        let here = w.get(w.hero()).unwrap().area;
+        let here = w.place(w.hero()).unwrap().area;
         let t = w.add(ObjectType::Trigger, "t", "", here, Vec3::ZERO);
         w.get_mut(t).unwrap().ai_level.level = 2;
         let before = all_lists(&w);
@@ -854,7 +859,7 @@ mod tests {
     fn a_pinned_level_holds_until_unpinned() {
         let mut w = World::default();
         let hero = w.hero();
-        let here = w.get(hero).unwrap().area;
+        let here = w.place(hero).unwrap().area;
         let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
         set_ai_level(&mut w, c, 0);
         set_ai_level(&mut w, c, 4);
@@ -872,7 +877,7 @@ mod tests {
     /// Creatures in the hero's area holding no level (+0x2B0 -1) and in no list: placed, they were given one
     /// (SetLocation 0x00696F90 runs `UpdateAILevel`), which `ClearAILevel` (0x0064B240) takes back.
     fn unlevelled(w: &mut World, n: usize) -> Vec<u32> {
-        let here = w.get(w.hero()).unwrap().area;
+        let here = w.place(w.hero()).unwrap().area;
         (0..n)
             .map(|i| {
                 let id = w.add(ObjectType::Creature, &format!("u{i}"), "", here, Vec3::ZERO);
@@ -967,7 +972,7 @@ mod tests {
     #[test]
     fn clear_ai_level_0x0064b240_takes_a_new_trigger_and_area_of_effect_off_level_0() {
         let mut w = World::default();
-        let here = w.get(w.hero()).unwrap().area;
+        let here = w.place(w.hero()).unwrap().area;
         let t = w.add(ObjectType::Trigger, "t", "", here, Vec3::ZERO);
         let a = w.add(ObjectType::AreaOfEffect, "a", "", here, Vec3::ZERO);
         crate::ai::ai_slice::begin_frame(&mut w, 16.0, false);

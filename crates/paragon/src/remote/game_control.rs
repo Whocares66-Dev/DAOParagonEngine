@@ -29,7 +29,7 @@ pub(super) fn spawn(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     let (area, here) = {
         let script = rules::rules(world);
         script
-            .get(script.hero())
+            .place(script.hero())
             .map(|h| (h.area, h.position))
             .ok_or_else(|| bad("no hero"))?
     };

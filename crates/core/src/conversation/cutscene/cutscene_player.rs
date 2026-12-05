@@ -348,12 +348,12 @@ impl CutscenePlayer {
     /// Where the end leaves a bound object, by its record (`CutscenePlayer::~CutscenePlayer` 0x007E10A0): none for an
     /// object that is gone or is neither a creature nor a placeable, which the end passes by (0x007E1359).
     pub fn end_place(&self, world: &World, record: &BindRecord) -> Option<EndPlace> {
-        let o = world.get(record.object)?;
+        let (o, at) = (world.get(record.object)?, world.place(record.object)?);
         match o.kind {
             ObjectType::Placeable => Some(EndPlace::Bound),
             ObjectType::Creature if record.put_back => Some(EndPlace::Bound),
             // `Vector3::Equals` (0x004D4EB0) of the place, then of the facing: exact.
-            ObjectType::Creature if (o.position, o.facing()) != (record.position, record.facing) => {
+            ObjectType::Creature if (at.position, at.facing()) != (record.position, record.facing) => {
                 Some(EndPlace::Current)
             }
             ObjectType::Creature => {
@@ -540,12 +540,12 @@ mod tests {
         let module = w.module();
         let area = w.add(ObjectType::Area, "area", "area", module, Vec3::ZERO);
         let o = w.add(kind, "o", "o", area, at);
-        w.get_mut(o).unwrap().set_facing(facing);
+        w.place_mut(o).unwrap().set_facing(facing);
         (w, o)
     }
 
     fn record(w: &World, o: u32, put_back: bool) -> BindRecord {
-        let object = w.get(o).unwrap();
+        let object = w.place(o).unwrap();
         BindRecord {
             object: o,
             position: object.position,
@@ -581,7 +581,7 @@ mod tests {
         let at = Vec3::new(1.0, 2.0, 3.0);
         let (mut w, placeable) = one(ObjectType::Placeable, at, 90.0);
         let kept = record(&w, placeable, false);
-        w.get_mut(placeable).unwrap().position = Vec3::ZERO;
+        w.place_mut(placeable).unwrap().position = Vec3::ZERO;
         assert_eq!(p.end_place(&w, &kept), Some(EndPlace::Bound));
         let (mut w, c) = one(ObjectType::Creature, at, 45.0);
         let put_back = record(&w, c, true);
@@ -593,11 +593,11 @@ mod tests {
                 facing: 0.0
             })
         );
-        w.get_mut(c).unwrap().position = Vec3::new(1.0, 2.0, 4.0);
+        w.place_mut(c).unwrap().position = Vec3::new(1.0, 2.0, 4.0);
         assert_eq!(p.end_place(&w, &put_back), Some(EndPlace::Bound));
         assert_eq!(p.end_place(&w, &kept), Some(EndPlace::Current), "moved");
-        w.get_mut(c).unwrap().position = at;
-        w.get_mut(c).unwrap().set_facing(55.0);
+        w.place_mut(c).unwrap().position = at;
+        w.place_mut(c).unwrap().set_facing(55.0);
         assert_eq!(p.end_place(&w, &kept), Some(EndPlace::Current), "turned");
     }
 

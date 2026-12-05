@@ -284,7 +284,7 @@ pub(crate) fn on_grid(w: &mut World, p: u32, door: bool, removed_when_dead: bool
         door,
         removed_when_dead,
     };
-    let area = w.get(p).unwrap().area;
+    let area = w.place(p).unwrap().area;
     let grid = crate::ai::pathfinding::grid::WalkGrid::test_grid(vec![0u8; 100], 10);
     w.set_walk_grid(area, grid, Arc::new(types));
     w.set_active(p, true);
@@ -292,7 +292,7 @@ pub(crate) fn on_grid(w: &mut World, p: u32, door: bool, removed_when_dead: bool
 
 /// The kind and the placeable counter of the walk grid's cell under the placeable.
 pub(crate) fn under(w: &World, p: u32) -> (u8, u8) {
-    let o = w.get(p).unwrap();
+    let o = w.place(p).unwrap();
     let g = w.walk_grid_of(p).unwrap();
     let (r, c) = g.point_cell(o.position.xy() + crate::math::Vec2::new(0.25, 0.25));
     (g.kind(r, c), g.placeable_count(r, c))

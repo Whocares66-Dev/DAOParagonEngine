@@ -68,7 +68,7 @@ fn a_conversation_left_by_the_switch_is_left_at_the_switchs_host_part() {
 
 /// An active creature of `level` in the hero's area.
 fn creature(w: &mut World, level: i32) -> u32 {
-    let area = w.get(w.hero()).expect("the hero").area;
+    let area = w.place(w.hero()).expect("the hero").area;
     let id = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
     w.get_mut(id).expect("made").active = true;
     crate::ai::ai_level::store_ai_level(w, id, level);

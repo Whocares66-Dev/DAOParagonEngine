@@ -485,7 +485,7 @@ fn a_moved_area_effect_scans_at_once() {
     crate::world::placement::set_position(&mut w, &crate::game::NoTables, aoe, xyz(10.5, 0.0, 0.0), false);
     assert!(listed(&w, near, aoe) && drain(&mut w).is_empty(), "inside both");
     // The area's list by x is made again before the scan walks it.
-    let area = w.get(aoe).unwrap().area;
+    let area = w.place(aoe).unwrap().area;
     crate::world::placement::set_position(&mut w, &crate::game::NoTables, aoe, xyz(12.0, 0.0, 0.0), false);
     let order: Vec<u32> = w
         .objects_by_x(area)

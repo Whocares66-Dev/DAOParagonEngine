@@ -720,7 +720,14 @@ impl Functions<'_> {
                 .iter()
                 .any(|k| p.field(k).and_then(|v| v.word()).unwrap_or(-1) != -1)
         };
-        if let Some(area) = self.game.world.get(o).filter(|p| named_room(p)).map(|p| p.area) {
+        if let Some(area) = self
+            .game
+            .world
+            .get(o)
+            .filter(|p| named_room(p))
+            .and(self.game.world.place(o))
+            .map(|p| p.area)
+        {
             self.game.world.mark_rooms_changed(area);
         }
         let stored = if (0..count).contains(&state) { state } else { 0 };
@@ -731,7 +738,7 @@ impl Functions<'_> {
         if self
             .game
             .world
-            .get(o)
+            .place(o)
             .is_some_and(|p| p.area != crate::scripting::value::OBJECT_INVALID)
         {
             self.update_door_collision(o, false);

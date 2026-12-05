@@ -188,7 +188,7 @@ fn a_loaded_ownerless_area_effect_is_attached_by_the_effect_naming_it() {
             "named {named}"
         );
         assert!(
-            !listed(&w, c, aoe) && w.get(aoe).unwrap().position == Vec3::ZERO,
+            !listed(&w, c, aoe) && w.place(aoe).unwrap().position == Vec3::ZERO,
             "named {named}"
         );
     }
@@ -315,7 +315,7 @@ fn a_pending_placing_puts_the_area_effect_at_its_owner() {
         let ran = with_scripts(&mut w, |f| {
             update_area_of_effect(&mut f.game, aoe, 16.0);
         });
-        let o = w.get(aoe).unwrap();
+        let o = w.place(aoe).unwrap();
         assert_eq!(
             (o.position, o.area),
             (at, if in_owners { area } else { held }),
@@ -342,7 +342,7 @@ fn a_placing_into_another_area_leaves_the_old_and_joins_the_new() {
     let a = record_mut(&mut w, rect);
     (a.owner, a.linked, a.heartbeat_pending) = (owner, true, false);
     let mut laid = record(&w, rect).clone();
-    laid.place_corners(xyz(4.0, 0.0, 0.0), w.get(rect).unwrap().facing());
+    laid.place_corners(xyz(4.0, 0.0, 0.0), w.place(rect).unwrap().facing());
     let ran = with_scripts(&mut w, |f| {
         update_area_of_effect(&mut f.game, aoe, 16.0);
     });

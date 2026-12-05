@@ -475,7 +475,7 @@ pub fn use_ability(
         f.run_event_script(creature, event);
         return AbilityOrder::Event;
     }
-    let area = f.game.world.get(creature).map_or(OBJECT_INVALID, |o| o.area);
+    let area = f.game.world.place(creature).map_or(OBJECT_INVALID, |o| o.area);
     let order = CommandData {
         kind: crate::game::commands::USE_ABILITY,
         ints: vec![ability],
@@ -1017,7 +1017,7 @@ mod tests {
         let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::new(1.0, 2.0, 0.0));
         w.layout_origin = Some(Vec3::new(3.0, 4.0, 5.0));
         let pose = |w: &World, id: u32| {
-            let o = w.get(id).unwrap();
+            let o = w.place(id).unwrap();
             (o.position, o.orientation)
         };
         let before = [pose(&w, hero), pose(&w, npc), pose(&w, chest)];

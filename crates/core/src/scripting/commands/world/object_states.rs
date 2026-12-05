@@ -289,6 +289,7 @@ impl Functions<'_> {
             .game
             .world
             .object(o)
+            .and(self.game.world.place(o))
             .is_some_and(|x| self.game.world.get(x.area).is_some_and(|a| a.kind == ObjectType::Area));
         if !in_area {
             return Ok(());

@@ -50,7 +50,9 @@ pub(in crate::game::carry_out) fn start_conversation_start(
         .copied()
         .unwrap_or(crate::scripting::value::OBJECT_INVALID);
     let talk = Entry::giving_way(SubAction::Talk { target, waited: false });
-    let (Some(listener), Some(speaker)) = (world.get(target), world.get(object)) else {
+    let (Some(listener), Some(speaker), Some(speaker_place)) =
+        (world.place(target), world.get(object), world.place(object))
+    else {
         return vec![talk];
     };
     let personal_space = reach::per_space_of(tables, speaker.appearance);
@@ -59,7 +61,7 @@ pub(in crate::game::carry_out) fn start_conversation_start(
         personal_space,
         listener.position,
         listener.orientation,
-        speaker.position,
+        speaker_place.position,
     );
     match approach {
         TalkApproach::Follow { reach } => {

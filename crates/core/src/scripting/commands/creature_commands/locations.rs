@@ -24,13 +24,19 @@ impl Functions<'_> {
         // (0x0065514F): `Machine::push` cannot fail.
         let object = m.pop_object()?;
         let mirror = if args > 1 { m.pop_int()? } else { 1 }; // `JLE` at 0x006550CE
-        m.push(Value::Float(self.game.world.object(object).map_or(-1.0, |o| {
-            let mut v = o.orientation;
-            if mirror == 1 {
-                v.y = -v.y;
-            }
-            v.to_angle()
-        })));
+        m.push(Value::Float(
+            self.game
+                .world
+                .object(object)
+                .and(self.game.world.place(object))
+                .map_or(-1.0, |o| {
+                    let mut v = o.orientation;
+                    if mirror == 1 {
+                        v.y = -v.y;
+                    }
+                    v.to_angle()
+                }),
+        ));
         Ok(())
     }
 
@@ -60,7 +66,7 @@ impl Functions<'_> {
         if self.game.world.object(object).is_some() {
             // SETFACING's call, 0x00655272.
             if shapes::apply_facing(self.game.world, self.game.tables(), object, direction) {
-                self.game.world.place(object);
+                self.game.world.after_set_location(object);
             }
         }
         Ok(())
@@ -74,7 +80,13 @@ impl Functions<'_> {
     // `MOVAPS` copies (+0x12C, 0x00655477): `StackPushVector` (0x00A2D6D0) pushes x, y and z alone.
     pub(crate) fn get_position(&mut self, m: &mut Machine) -> Result<(), String> {
         let object = m.pop_object()?;
-        m.push_vector(self.game.world.object(object).map_or(Vec3::ZERO, |o| o.position));
+        m.push_vector(
+            self.game
+                .world
+                .object(object)
+                .and(self.game.world.place(object))
+                .map_or(Vec3::ZERO, |o| o.position),
+        );
         Ok(())
     }
 
@@ -136,7 +148,7 @@ impl Functions<'_> {
         let object = m.pop_object()?;
         // The default location (0x007ABD00: zero vectors, area -1) for an id not found; else the object's
         // position, orientation vector (+0x130, raw) and area.
-        let l = self.game.world.get(object).map_or(Location::empty(), Location::of);
+        let l = self.game.world.place(object).map_or(Location::empty(), Location::of);
         let v = script_commands::location_value(l);
         m.push(v);
         Ok(())

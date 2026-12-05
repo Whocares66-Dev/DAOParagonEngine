@@ -88,7 +88,7 @@ pub trait SaveLists {
 /// instance gave it, in the function's order. A field the struct lacks leaves the object's own. The looping animation
 /// (0x3F80) is in no object struct a placeable has (PLC1).
 pub fn load_from_struct(game: &mut Game<'_>, id: u32, s: &dyn Source, lists: &mut dyn LoadLists) {
-    if let Some(o) = game.world.get_mut(id) {
+    if let Some(o) = game.world.place_mut(id) {
         o.position = POSITION.read_save(s).unwrap_or(o.position); // SetPosition, 0x00698F2C
         if let Some(rotation) = ORIENTATION.read_save(s) {
             o.load_rotation(rotation); // GetYAxis into SetOrientation, 0x00698F84
@@ -137,6 +137,8 @@ pub fn load_from_struct(game: &mut Game<'_>, id: u32, s: &dyn Source, lists: &mu
     }
     if let Some(o) = world.get_mut(id) {
         record::read_save(&mut o.allegiance, s); // TeamID, with the current team as the default
+    }
+    if let Some(o) = world.place_mut(id) {
         o.interaction_radius = INTERACTION_RADIUS.read_save(s).unwrap_or(o.interaction_radius);
     }
     lists.commands(game, id);
@@ -148,10 +150,12 @@ pub fn load_from_struct(game: &mut Game<'_>, id: u32, s: &dyn Source, lists: &mu
 /// Left: the looping animation (0x3F80), in no struct a placeable has; the event script's set byte (+0x288), which the exe
 /// tests before writing the script: Paragon keeps no such byte, and writes the script the object has.
 pub fn save_to_struct(world: &World, id: u32, s: &mut dyn Sink, lists: &mut dyn SaveLists) {
-    let Some(o) = world.get(id) else { return };
+    let (Some(o), Some(place)) = (world.get(id), world.place(id)) else {
+        return;
+    };
     OBJECT_ID.write_save(s, &(id as i32));
-    POSITION.write_save(s, &o.position);
-    ORIENTATION.write_save(s, &o.saved_rotation());
+    POSITION.write_save(s, &place.position);
+    ORIENTATION.write_save(s, &place.saved_rotation(o));
     lists.effects(world, id, s);
     // An object about to deactivate is written inactive (0x00697FF8 to 0x0069800E).
     ACTIVE.write_save(s, &(o.active && !o.deactivating));
@@ -176,7 +180,9 @@ pub fn read_fields(world: &mut World, id: u32, s: &dyn Source) {
     record::read_template(&mut o.protection, s);
     record::read_template(&mut o.removal, s);
     o.protection.immortal = Protection::IMMORTAL.read_template(s).unwrap_or(o.protection.immortal); // 0x0069AE92
-    o.interaction_radius = INTERACTION_RADIUS.read_template(s).unwrap_or(o.interaction_radius);
+    if let Some(at) = world.place_mut(id) {
+        at.interaction_radius = INTERACTION_RADIUS.read_template(s).unwrap_or(at.interaction_radius);
+    }
     if let Some(name) = name {
         crate::world::objects::placeables::for_script_set_loc_name(world, id, name.text, name.strref);
     }

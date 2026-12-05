@@ -1,6 +1,6 @@
 //! The objects in an area: what an area keeps of them, and the one place where an object enters an area, leaves it, and
 //! joins its area's team, so that the area's lists follow every change of
-//! [`Object::area`](crate::world::state::object::Object::area).
+//! [`Place::area`](crate::world::state::object::place::Place::area).
 //!
 //! What an area keeps ([`Area`], `CCArea`'s): its static objects (stores, triggers, placeables, areas of effect,
 //! waypoints, sounds) and its mobile ones (creatures and items) each in the order they entered, every one of them in
@@ -198,7 +198,7 @@ impl World {
     /// entered. The exe's such object has no area yet: its area id is the constructor's (`CCObject::CCObject` 0x00699670,
     /// stored at 0x006998D6) until `CCObject::SetLocation` (0x00696F90) gives it the area's.
     pub(crate) fn is_waiting(&self, object: u32) -> bool {
-        self.get(object)
+        self.place(object)
             .and_then(|o| self.areas.get(&o.area))
             .is_some_and(|a| a.waiting_placeables.contains(&object) || a.waiting_creatures.contains(&object))
     }
@@ -216,7 +216,7 @@ impl World {
             return Vec::new();
         };
         let mut ids = a.by_x.clone();
-        carry_by_x(&mut ids, &|id| self.get(id).map(|o| o.position.x));
+        carry_by_x(&mut ids, &|id| self.place(id).map(|o| o.position.x));
         ids
     }
 
@@ -231,7 +231,7 @@ impl World {
         // The lists are taken out for the pass, so the objects' places are read where they stand.
         let mut areas = std::mem::take(&mut self.areas);
         for a in areas.values_mut() {
-            carry_by_x(&mut a.by_x, &|id| self.get(id).map(|o| o.position.x));
+            carry_by_x(&mut a.by_x, &|id| self.place(id).map(|o| o.position.x));
         }
         self.areas = areas;
     }
@@ -241,14 +241,14 @@ impl World {
     /// 0x00682450, `AddObjectToTeam` 0x00687980). Into the area it is in, nothing changes; [`OBJECT_INVALID`] leaves it in
     /// none.
     pub fn put_in_area(&mut self, object: u32, area: u32) {
-        let Some(from) = self.get(object).map(|o| o.area) else {
+        let Some(from) = self.place(object).map(|o| o.area) else {
             return;
         };
         if from == area {
             return;
         }
         self.leave_lists(object, from);
-        if let Some(o) = self.get_mut(object) {
+        if let Some(o) = self.place_mut(object) {
             o.area = area;
         }
         self.join_lists(object, area);
@@ -258,7 +258,11 @@ impl World {
     /// `object`'s id put in `area`'s lists (`AddToObjectLists` 0x00682450); a projectile never is, and an object in no area
     /// is in no list.
     pub(crate) fn join_lists(&mut self, object: u32, area: u32) {
-        let Some((kind, x)) = self.get(object).map(|o| (o.kind, o.position.x)) else {
+        let Some((kind, x)) = self
+            .get(object)
+            .zip(self.place(object))
+            .map(|(o, place)| (o.kind, place.position.x))
+        else {
             return;
         };
         if area == OBJECT_INVALID || kind == ObjectType::Projectile {
@@ -266,7 +270,7 @@ impl World {
         }
         // The area's lists are taken out for the join, so the objects' places are read where they stand.
         let mut lists = self.areas.remove(&area).unwrap_or_default();
-        lists.join(object, kind, x, &|id| self.get(id).map(|o| o.position.x));
+        lists.join(object, kind, x, &|id| self.place(id).map(|o| o.position.x));
         self.areas.insert(area, lists);
     }
 
@@ -285,7 +289,7 @@ impl World {
 
     /// An object destroyed leaves its area's lists and team; an area destroyed takes what it kept with it.
     pub(crate) fn forget_in_area(&mut self, object: u32) {
-        if let Some(area) = self.get(object).map(|o| o.area) {
+        if let Some(area) = self.place(object).map(|o| o.area) {
             self.leave_lists(object, area);
         }
         self.areas.remove(&object);
@@ -315,7 +319,7 @@ impl World {
         if !self.get(area).is_some_and(|a| a.kind == ObjectType::Area) {
             return false;
         }
-        if let Some(o) = self.get_mut(object) {
+        if let Some(o) = self.place_mut(object) {
             o.area = area;
         }
         self.join_lists(object, area);
@@ -348,7 +352,7 @@ impl World {
             self.apply_current_walk_patch(object, crate::world::objects::walk_patch::PatchWrite::Lift);
         }
         self.leave_lists(object, area);
-        if let Some(o) = self.get_mut(object) {
+        if let Some(o) = self.place_mut(object) {
             o.area = OBJECT_INVALID;
         }
         let queued = self.area_hears_exit(object, area);
@@ -413,7 +417,11 @@ impl World {
     /// it after those that joined before, and twice where it joined twice.
     pub fn add_to_team(&mut self, object: u32) {
         let team = self.team_of(object);
-        let Some((kind, area)) = self.get(object).map(|o| (o.kind, o.area)) else {
+        let Some((kind, area)) = self
+            .get(object)
+            .zip(self.place(object))
+            .map(|(o, place)| (o.kind, place.area))
+        else {
             return;
         };
         if area != OBJECT_INVALID {
@@ -436,7 +444,7 @@ impl World {
     /// An object's team changed (SetTeamId 0x0065BC30, a pooled creature's reset 0x006AB900): out of its old team's list in
     /// its area, the team written, at the back of the new one's.
     pub(crate) fn change_team(&mut self, object: u32, team: i32) {
-        let Some(area) = self.get(object).map(|o| o.area) else {
+        let Some(area) = self.place(object).map(|o| o.area) else {
             return;
         };
         self.remove_from_team(object, area);
@@ -484,7 +492,7 @@ impl World {
         position: crate::math::Vec3,
     ) -> u32 {
         let id = self.add_as(wanted, kind, tag, resref, OBJECT_INVALID, position);
-        if let Some(o) = self.get_mut(id) {
+        if let Some(o) = self.place_mut(id) {
             o.area = area;
         }
         let waiting = self.area_entry(area);

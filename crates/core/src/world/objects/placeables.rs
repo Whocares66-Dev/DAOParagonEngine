@@ -57,7 +57,7 @@ impl Functions<'_> {
 
     /// `CCPlaceable::OnModelReady` (0x00751FB0), which the model's load calls back (`OnModelReadyCallback` 0x007520E0) with
     /// whether it failed: a failed one does nothing. Else the model is placed at the placeable's place (+0x120, 0x00752007) and
-    /// turned by its loaded quaternion (+0x140, 0x00752015, [`crate::world::state::object::Object::rotation`]) and given its type's
+    /// turned by its loaded quaternion (+0x140, 0x00752015, [`crate::world::state::object::place::Place::rotation`]) and given its type's
     /// `BlendTree` (placeable_types, hash 0x70F463FA, AnimBase slot 0x8C at 0x00752068): the host's drawing. Then the stored
     /// state is applied again with the instant flag (0x00752076, [`Functions::for_script_set_placeable_state`]), the use
     /// points are collected (`CollectNodePoints` 0x00751EA0 at 0x0075207D, [`Functions::collect_node_points`]), the activity
@@ -108,8 +108,9 @@ impl Functions<'_> {
             return;
         };
         let nodes = self.game.tables.map(|d| d.use_points(appearance)).unwrap_or_default();
+        let Some(at) = self.game.world.place(o) else { return };
+        let placed = Mat4::from_quaternion_translation(at.rotation, at.position);
         let Some(p) = self.game.world.get_mut(o) else { return };
-        let placed = Mat4::from_quaternion_translation(p.rotation, p.position);
         // The placeable's own list: `CollectNodePoints` is a `CCPlaceable` method, called only for one.
         let Some(placeable) = p.placeable.as_mut() else { return };
         placeable.use_points.extend(
@@ -289,7 +290,7 @@ impl Functions<'_> {
         let area = self
             .game
             .world
-            .get(o)
+            .place(o)
             .map_or(crate::scripting::value::OBJECT_INVALID, |p| p.area);
         // The constructor's source: nothing here writes it; the start hangs the model on its owner's hold node
         // (`AttachToHoldNode` 0x007E6F70, the host's).
@@ -352,6 +353,7 @@ const TURN_DONE: f32 = 1e-6;
 /// than the angle left (0x0074CEFB), the way of its sign (0x0074CF1D). The facing is set (`SetOrientation`) on every update that
 /// is turning.
 pub fn placeable_update_turn(world: &mut World, data: Option<&dyn Data>, o: u32, dt: f32) {
+    let facing = world.place(o).map_or(0.0, |at| at.facing());
     let Some(p) = world.get_mut(o).filter(|p| p.kind == ObjectType::Placeable) else {
         return;
     };
@@ -366,7 +368,7 @@ pub fn placeable_update_turn(world: &mut World, data: Option<&dyn Data>, o: u32,
     let rate = turn_rate(data, p.appearance);
     // `Angle::Wrap(target - facing, -180, 180)` (CALL 0x004EDD70 at 0x0074CEAE): into [-180, 180], both ends kept.
     use crate::math::angle::{HALF_TURN, wrap_degrees};
-    let left = wrap_degrees(target - p.facing(), -HALF_TURN, HALF_TURN);
+    let left = wrap_degrees(target - facing, -HALF_TURN, HALF_TURN);
     // 0x0074CEDE `TEST AH, 0x41` and 0x0074CEED `TEST AH, 0x5; JP`: an unordered compare ends the turn as well.
     let done = left.is_nan() || left.abs() <= TURN_DONE || rate.is_nan() || rate <= 0.0;
     let at = if done {
@@ -376,9 +378,11 @@ pub fn placeable_update_turn(world: &mut World, data: Option<&dyn Data>, o: u32,
         target
     } else {
         let step = (rate * dt).min(left.abs());
-        p.facing() + step.copysign(left)
+        facing + step.copysign(left)
     };
-    p.set_facing(at);
+    if let Some(place) = world.place_mut(o) {
+        place.set_facing(at);
+    }
 }
 
 /// `CCPlaceable::AIUpdate` (0x0074D8C0, slot 0x160, the client pass's update of a placeable, every unpaused frame): its
@@ -425,7 +429,8 @@ pub fn placeable_ai_update(
 ) -> Option<f32> {
     use crate::world::rooms::{ROOM_1, ROOM_2, RoomSeen::InView, RoomSeen::NeverSeen, RoomSeen::SeenBefore};
     let p = world.get(o).filter(|p| p.kind == ObjectType::Placeable)?;
-    let in_area = world.get(p.area).is_some_and(|a| a.kind == ObjectType::Area);
+    let p_place = world.place(o)?;
+    let in_area = world.get(p_place.area).is_some_and(|a| a.kind == ObjectType::Area);
     // The room +0x150 names, as the area is asked for it (0x0074D8F6): a door does not ask.
     let own_room = stands_in.filter(|_| in_area && !door);
     let state = if !in_area {
@@ -544,10 +549,11 @@ pub fn nearest_use_point(placeable_at: Vec3, points: &[Vec3], from: Vec3) -> Vec
 /// this for a placeable.
 pub fn jump_point_of_placeable(world: &World, target: u32) -> Option<(Vec3, Vec3)> {
     let t = world.get(target)?;
+    let t_place = world.place(target)?;
     let placeable = t.placeable.as_ref()?;
     // `GetNearestPointInList` (0x0074F650 at 0x007A3DC0) from the placeable's own place (+0x120, 0x007A3DAF).
-    let spot = nearest_use_point(t.position, &placeable.use_points, t.position);
-    Some((spot, (t.position - spot).normalized()))
+    let spot = nearest_use_point(t_place.position, &placeable.use_points, t_place.position);
+    Some((spot, (t_place.position - spot).normalized()))
 }
 
 /// `CCPlaceable::UpdateAILevel` (slot 0x154, 0x0074D840) run for a placeable, from `CCObject::SetLocation` (0x00697042): the level
@@ -559,7 +565,8 @@ pub fn update_ai_level(world: &mut World, o: u32) {
         return;
     };
     let controlled = selection::controlled(world);
-    let in_controlled_area = world.get(controlled).is_some_and(|c| c.area == p.area);
+    let area = world.place(o).map(|at| at.area);
+    let in_controlled_area = world.place(controlled).is_some_and(|c| Some(c.area) == area);
     let level = chosen_ai_level(p.active, world.is_dead(o), in_controlled_area);
     ai_level::for_script_set_ai_level(world, o, level);
 }
@@ -664,7 +671,12 @@ pub fn patch_covers(corners: &[Vec2; 4], cell: f32, orientation: Vec3, at: Vec2,
 /// The corners are the patch's cells (0, 0), (0, columns - 1), (rows - 1, columns - 1) and (rows - 1, 0) by
 /// `Pathfinding::Grid::CellPosition` (0x00A49B70: the index times the cell plus the padding plus the base, on the x87 stack,
 /// rounded once to a float); the place (+0x120) and facing (+0x130) are the placeable's own.
-pub fn covers(data: Option<&dyn Data>, placeable: &crate::world::state::object::Object, point: Vec2) -> bool {
+pub fn covers(
+    data: Option<&dyn Data>,
+    placeable: &crate::world::state::object::Object,
+    place: &crate::world::state::object::place::Place,
+    point: Vec2,
+) -> bool {
     let state = state_of(placeable);
     let Some(patch) = data.and_then(|d| d.walk_patch(placeable.appearance, state)) else {
         return false;
@@ -682,13 +694,7 @@ pub fn covers(data: Option<&dyn Data>, placeable: &crate::world::state::object::
         cell(last_row, last_column),
         cell(last_row, 0),
     ];
-    patch_covers(
-        &corners,
-        patch.cell,
-        placeable.orientation,
-        placeable.position.xy(),
-        point,
-    )
+    patch_covers(&corners, patch.cell, place.orientation, place.position.xy(), point)
 }
 
 /// A placeable's shapes in the scene.

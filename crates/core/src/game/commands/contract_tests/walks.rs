@@ -439,7 +439,7 @@ fn use_walking() -> (World, u32, u32, Bare, WalkGrid, f32) {
 fn flyer(at: Vec3, facing: Vec3) -> (World, u32) {
     let mut w = World::default();
     let c = w.add(ObjectType::Creature, "c", "c", w.module(), at);
-    let o = w.get_mut(c).unwrap();
+    let o = w.place_mut(c).unwrap();
     o.position = at;
     o.orientation = facing;
     (w, c)
@@ -520,7 +520,7 @@ fn fly_step(w: &mut World, host: &mut Bare, c: u32, now: f32) {
 /// A live creature at the origin facing +y with `command` queued.
 fn flier(command: CommandData) -> (World, u32) {
     let (mut w, c) = mover(command);
-    w.get_mut(c).unwrap().orientation = Vec3::Y;
+    w.place_mut(c).unwrap().orientation = Vec3::Y;
     (w, c)
 }
 
@@ -553,7 +553,7 @@ fn jumping_to_location(position: Vec3, orientation: Vec3, area: Option<u32>) -> 
 fn jumping_elsewhere(at: Vec3, orientation: Vec3) -> (World, u32, u32) {
     let (mut w, _) = world();
     let elsewhere = w.add(ObjectType::Area, "elsewhere", "elsewhere", w.module(), Vec3::ZERO);
-    let own = w.get(w.hero()).unwrap().area;
+    let own = w.place(w.hero()).unwrap().area;
     let c = creature(&mut w, own, 0, Vec3::ZERO);
     set_health(&mut w, c, 10.0);
     w.add_command(
@@ -594,7 +594,7 @@ fn jumping(kind: ObjectType, at: Vec3) -> (World, u32, u32, u32) {
 
 /// `c` bound to a new creature, each one's sync record at a running rate: the partner.
 fn paired(w: &mut World, c: u32) -> u32 {
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let partner = creature(w, area, 0, Vec3::new(9.0, 9.0, 0.0));
     w.sync_align_mut(c).partner = Some(partner);
     let r = w.sync_align_mut(c).record_mut();
@@ -697,7 +697,7 @@ fn until_over(s: &mut Stage, c: u32) -> usize {
             return frame;
         }
     }
-    panic!("the command never ended: {:?}", s.w.get(c).unwrap().position);
+    panic!("the command never ended: {:?}", s.w.place(c).unwrap().position);
 }
 
 /// Frames until `c`'s command is finished (its list run empty), at most [`MOST_FRAMES`].
@@ -720,7 +720,7 @@ fn complete_events(s: &mut Stage, c: u32) -> Vec<EventData> {
 
 /// How far `c` is from `from` over the ground, metres.
 fn away(s: &Stage, c: u32, from: Vec3) -> f32 {
-    s.w.get(c).unwrap().position.xy().distance(from.xy())
+    s.w.place(c).unwrap().position.xy().distance(from.xy())
 }
 
 /// Frames of a walker that stands (no speed), its AI level kept above 1, until its move has ended: how many passed.
@@ -845,10 +845,10 @@ fn talker(at: Vec3, radius: f32, orientation: Vec3) -> (World, u32, u32) {
     let c = creature(&mut w, area, 0, Vec3::ZERO);
     set_health(&mut w, c, 10.0);
     let t = w.add(ObjectType::Placeable, "t", "t", area, at);
-    let o = w.get_mut(t).unwrap();
-    if let Some(h) = o.placeable.as_mut() {
+    if let Some(h) = w.get_mut(t).unwrap().placeable.as_mut() {
         h.durability.health = 10;
     }
+    let o = w.place_mut(t).unwrap();
     o.interaction_radius = radius;
     o.orientation = orientation;
     w.add_command(
@@ -888,9 +888,10 @@ fn a_move_by_an_object_that_is_no_creature_ends_with_success_at_the_next_step() 
         assert!(steps(&w, p).is_empty(), "{case}: no sub-action");
         assert!(w.finished(p), "{case}");
         let o = w.get(p).unwrap();
-        assert_eq!(o.position, Vec3::ZERO, "{case}");
+        let place = w.place(p).unwrap();
+        assert_eq!(place.position, Vec3::ZERO, "{case}");
         assert!(!o.deactivating, "{case}: flag 10 marks nothing");
-        assert!(!o.placement.manual, "{case}");
+        assert!(!place.placement.manual, "{case}");
         assert!(ends(&mut w, p).is_empty(), "{case}: not ended in its own step");
         assert_eq!(ended(&mut w, p), [(kind, SUCCESSFUL)], "{case}");
     }
@@ -1233,7 +1234,7 @@ fn a_walker_not_drawn_is_carried_to_its_place_by_its_moves_own_runs() {
     let (mut s, c) = walker(false);
     send(&mut s, c, GOAL);
     until_over(&mut s, c);
-    let o = s.w.get(c).unwrap();
+    let o = s.w.place(c).unwrap();
     assert!(away(&s, c, GOAL) < ARRIVED_WITHIN, "{:?}", o.position);
     assert!(
         o.orientation.angle_between(GOAL - START) < FACED_WITHIN,
@@ -1268,7 +1269,7 @@ fn a_walker_not_drawn_turns_toward_its_new_move_target_in_the_run_that_takes_it(
     let (mut s, c) = walker(false);
     s.bodies.get_mut(&c).unwrap().strafes = true;
     let foe = s.creature(START + Vec3::new(1.5, 0.8, 0.0));
-    s.w.get_mut(c).unwrap().orientation = Vec3::X;
+    s.w.place_mut(c).unwrap().orientation = Vec3::X;
     send(&mut s, c, START + Vec3::new(2.0, 0.0, 0.0));
     for _ in 0..MOST_FRAMES {
         if away(&s, c, START) > 0.6 {
@@ -1276,7 +1277,7 @@ fn a_walker_not_drawn_turns_toward_its_new_move_target_in_the_run_that_takes_it(
         }
         s.frame(FRAME_MS);
     }
-    let before = s.w.get(c).unwrap().orientation;
+    let before = s.w.place(c).unwrap().orientation;
     assert!(before.y.abs() < EAST_WITHIN, "fixture: facing its way east: {before:?}");
     let o = s.w.get_mut(c).unwrap();
     crate::test_support::creature_data_mut(o)
@@ -1285,14 +1286,14 @@ fn a_walker_not_drawn_turns_toward_its_new_move_target_in_the_run_that_takes_it(
     crate::test_support::creature_data_mut(o)
         .combat
         .set_state(CombatState::InCombat);
-    let was = s.w.get(c).unwrap().position;
+    let was = s.w.place(c).unwrap().position;
     for _ in 0..MOST_FRAMES {
         s.frame(FRAME_MS);
-        if s.w.get(c).unwrap().position != was {
+        if s.w.place(c).unwrap().position != was {
             break;
         }
     }
-    let facing = s.w.get(c).unwrap().orientation;
+    let facing = s.w.place(c).unwrap().orientation;
     assert_eq!(
         s.bodies[&c].controller.move_target,
         Some(foe),
@@ -1464,7 +1465,7 @@ fn a_creature_in_a_drawn_walkers_way_holds_its_move_and_never_fails_it_with_minu
         matches!(blocked, Blocked::Waiting(_) | Blocked::Repath),
         "it waits or searches again: {blocked:?}"
     );
-    assert!(away(&s, c, IN_THE_WAY) > 0.0 && s.w.get(c).unwrap().position.x < IN_THE_WAY.x);
+    assert!(away(&s, c, IN_THE_WAY) > 0.0 && s.w.place(c).unwrap().position.x < IN_THE_WAY.x);
     assert!(complete_events(&mut s, c).is_empty(), "its move goes on");
     s.w.destroy(blocker);
     until_over(&mut s, c);
@@ -1519,7 +1520,7 @@ fn a_drawn_walk_cleared_mid_way_stops_where_it_is_with_no_stop_clip() {
     while away(&s, c, START) < ON_ITS_WAY {
         s.frame(FRAME_MS);
     }
-    let there = s.w.get(c).unwrap().position;
+    let there = s.w.place(c).unwrap().position;
     s.clear(c, true);
     s.frames(3);
     assert_eq!(s.previous(c), MOVE_TO_LOCATION);
@@ -2058,7 +2059,7 @@ fn a_jump_to_a_location_places_its_owner_in_the_step_that_starts_it() {
             Some(_) => step_on(&mut w, &mut host, c, 0.0, &mut open_ground()),
             None => step(&mut w, &mut host, c, 0.0),
         }
-        let o = w.get(c).unwrap();
+        let o = w.place(c).unwrap();
         assert_eq!((o.position, o.orientation), (lands, orientation), "{case}");
         assert!(searching(&w, c).is_none(), "{case}: a jump does not walk");
         assert_eq!(
@@ -2082,7 +2083,7 @@ fn a_jump_to_a_location_places_its_owner_in_the_step_that_starts_it() {
     let jump = s.cmd(c, COMMAND_JUMP_TO_LOCATION, &[place]).remove(0);
     s.give(c, &jump);
     s.frame(FRAME_MS);
-    assert_eq!(s.w.get(c).unwrap().position, THERE);
+    assert_eq!(s.w.place(c).unwrap().position, THERE);
     assert_eq!(s.current(c), JUMP_TO_LOCATION);
     s.frame(FRAME_MS);
     assert_eq!(s.completes(c), [(JUMP_TO_LOCATION, SUCCESSFUL)]);
@@ -2097,7 +2098,7 @@ fn a_jump_to_a_location_in_another_area_moves_its_owner_there() {
     for (case, way) in [("unit", Vec3::X), ("not unit, kept raw", Vec3::new(0.0, 2.0, 0.0))] {
         let (mut w, c, elsewhere) = jumping_elsewhere(at, way);
         step(&mut w, &mut Bare::default(), c, 0.0);
-        let o = w.get(c).unwrap();
+        let o = w.place(c).unwrap();
         assert_eq!((o.area, o.position, o.orientation), (elsewhere, at, way), "{case}");
         assert_eq!(
             crate::animation::play::pause_plays_told(&w),
@@ -2147,7 +2148,7 @@ fn a_refused_jump_to_a_location_leaves_its_owner_where_it_stood() {
         if let Some(result) = result {
             assert_eq!(ended(&mut w, c), [(JUMP_TO_LOCATION, result)], "{case}");
         }
-        assert_eq!(w.get(c).unwrap().position, Vec3::ZERO, "{case}");
+        assert_eq!(w.place(c).unwrap().position, Vec3::ZERO, "{case}");
         assert_eq!(
             crate::animation::play::pause_plays_told(&w) == [c],
             paused,
@@ -2168,8 +2169,9 @@ fn a_heros_jump_to_a_location_stays_under_way_while_it_is_in_no_area() {
     step(&mut w, &mut Bare::default(), c, 0.0);
     assert!(ended(&mut w, c).is_empty(), "not ended");
     let o = w.get(c).unwrap();
+    let place = w.place(c).unwrap();
     assert_eq!(o.current.as_ref().map(|q| q.kind), Some(JUMP_TO_LOCATION));
-    assert_eq!(o.position, Vec3::ZERO);
+    assert_eq!(place.position, Vec3::ZERO);
     assert!(
         crate::animation::play::pause_plays_told(&w).is_empty(),
         "no pause played"
@@ -2238,7 +2240,7 @@ fn a_jump_to_a_location_asks_its_safe_spot_within_20_m_as_its_flag_0_says() {
     for (case, reachable) in [("reachable", true), ("not reachable", false)] {
         let (mut w, c) = jumping_to_location(there, Vec3::X, None);
         w.get_mut(c).unwrap().commands[0].flags = vec![reachable];
-        let area = w.get(c).unwrap().area;
+        let area = w.place(c).unwrap().area;
         let other = creature(&mut w, area, 0, Vec3::new(-3.0, -3.0, 0.0));
         set_health(&mut w, other, 10.0);
         let o = w.get_mut(other).unwrap();
@@ -2259,7 +2261,7 @@ fn a_party_members_jump_onto_the_controlled_creatures_spot_lands_at_its_formatio
     let hero = w.hero();
     let area = w.add(ObjectType::Area, "area", "", w.module(), Vec3::ZERO);
     let on_it = Vec3::new(5.0, 5.0, 0.0);
-    let h = w.get_mut(hero).unwrap();
+    let h = w.place_mut(hero).unwrap();
     (h.area, h.position) = (area, on_it);
     let f = creature(&mut w, area, 0, Vec3::ZERO);
     set_health(&mut w, f, 10.0);
@@ -2294,7 +2296,7 @@ fn a_party_members_jump_onto_the_controlled_creatures_spot_lands_at_its_formatio
     assert_ne!(slot, on_it);
     step(&mut w, &mut Bare::default(), f, 0.0);
     assert_eq!(ended(&mut w, f), [(JUMP_TO_LOCATION, SUCCESSFUL)]);
-    assert_eq!(w.get(f).unwrap().position, slot);
+    assert_eq!(w.place(f).unwrap().position, slot);
 }
 
 /// The sync table with one row, ability 1's: its effects are sync.
@@ -2337,7 +2339,7 @@ fn a_jump_to_a_location_that_lands_carries_its_owners_areas_of_effect() {
     let there = Vec3::new(3.0, 0.0, 0.0);
     let (mut w, c) = jumping_to_location(there, Vec3::X, None);
     w.get_mut(c).unwrap().active = true;
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, Vec3::ZERO);
     w.get_mut(aoe).unwrap().aoe = Some(crate::game::combat::aoe::AoeData {
         shape: b'S',
@@ -2348,8 +2350,8 @@ fn a_jump_to_a_location_that_lands_carries_its_owners_areas_of_effect() {
     });
     step(&mut w, &mut Bare::default(), c, 0.0);
     assert_eq!(ended(&mut w, c), [(JUMP_TO_LOCATION, SUCCESSFUL)]);
-    assert_eq!(w.get(c).unwrap().position, there);
-    assert_eq!(w.get(aoe).unwrap().position, there);
+    assert_eq!(w.place(c).unwrap().position, there);
+    assert_eq!(w.place(aoe).unwrap().position, there);
 }
 
 /// When a jump to an object in its owner's area runs, it shall immediately put its owner at object 0, facing as it
@@ -2366,7 +2368,7 @@ fn a_jump_to_an_object_places_its_owner_at_object_0_facing_as_it_faces() {
         .iter()
         .map(|&p| w.add(ObjectType::Waypoint, "wp", "wp", area, p))
         .collect();
-    w.get_mut(objects[0]).unwrap().orientation = turned;
+    w.place_mut(objects[0]).unwrap().orientation = turned;
     w.add_command(
         c,
         CommandData {
@@ -2377,7 +2379,7 @@ fn a_jump_to_an_object_places_its_owner_at_object_0_facing_as_it_faces() {
     );
     events(&mut w);
     step(&mut w, &mut Bare::default(), c, 0.0);
-    let o = w.get(c).unwrap();
+    let o = w.place(c).unwrap();
     assert_eq!(
         (o.position, o.orientation),
         (first, turned),
@@ -2418,7 +2420,7 @@ fn a_refused_jump_to_an_object_fails_and_leaves_its_owner_where_it_stood() {
             step(&mut w, &mut host, c, 0.0);
         }
         assert_eq!(ended(&mut w, c), [(JUMP_TO_OBJECT, result)], "{case}");
-        assert_eq!(w.get(c).unwrap().position, Vec3::ZERO, "{case}");
+        assert_eq!(w.place(c).unwrap().position, Vec3::ZERO, "{case}");
         if refusal == "itself" {
             assert_eq!(w.random, stream, "{case}");
         }
@@ -2434,11 +2436,11 @@ fn a_jump_to_an_object_in_another_area_moves_its_owner_there_and_ends_cleared() 
     let (mut w, c, t, _) = jumping(ObjectType::Waypoint, at);
     let elsewhere = w.add(ObjectType::Area, "elsewhere", "elsewhere", w.module(), Vec3::ZERO);
     w.put_in_area(t, elsewhere);
-    w.get_mut(t).unwrap().orientation = Vec3::new(0.0, -1.0, 0.0);
-    let before = w.get(c).unwrap().orientation;
+    w.place_mut(t).unwrap().orientation = Vec3::new(0.0, -1.0, 0.0);
+    let before = w.place(c).unwrap().orientation;
     step(&mut w, &mut Bare::default(), c, 0.0);
     assert_eq!(ended(&mut w, c), [(JUMP_TO_OBJECT, CLEARED)]);
-    let o = w.get(c).unwrap();
+    let o = w.place(c).unwrap();
     assert_eq!((o.area, o.position), (elsewhere, at));
     assert_eq!(o.orientation, before, "no orientation is set");
 }
@@ -2454,8 +2456,9 @@ fn a_creatures_flight_plays_its_clip_toward_its_point() {
     fly_step(&mut w, &mut fly_body(), c, 2.0);
     assert!(!w.finished(c), "the flight plays");
     let o = w.get(c).unwrap();
+    let place = w.place(c).unwrap();
     assert!(o.sub_actions.plays_animation(), "the clip's play is on the list");
-    assert!(o.placement.manual);
+    assert!(place.placement.manual);
     // (case, the point, its vector 1, whether finished)
     let cases = [
         ("at its point facing its way: done", Vec3::ZERO, Vec3::Y, true),
@@ -2920,7 +2923,7 @@ fn a_creatures_use_asks_the_use_spot_with_its_personal_space() {
 fn a_uses_walk_keeps_no_move_target() {
     let at = Vec3::new(1.2, 0.0, 0.0);
     let (mut w, c, _) = using(ObjectType::Waypoint, at);
-    let area = w.get(c).unwrap().area;
+    let area = w.place(c).unwrap().area;
     let foe = w.add(ObjectType::Creature, "foe", "", area, Vec3::new(0.0, 1.0, 0.0));
     crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
         .combat
@@ -3096,7 +3099,7 @@ fn dead_since() -> Vec<(i32, i32)> {
 /// The use's walk to a placeable moved to another area.
 fn in_another_area() -> Vec<(i32, i32)> {
     let (mut w, c, p) = use_fixture(ObjectType::Creature, Vec3::new(3.0, 0.0, 0.0), |t| use_of(t, 0.0));
-    w.get_mut(p).unwrap().area += 1;
+    w.place_mut(p).unwrap().area += 1;
     let mut host = Bare {
         spot: Some(Vec2::new(2.0, 0.0)),
         ..Bare::default()
@@ -3138,7 +3141,7 @@ fn no_spot_again() -> Vec<(i32, i32)> {
 /// The use's walk whose target moved, finding no spot.
 fn moved_no_spot() -> Vec<(i32, i32)> {
     let (mut w, c, p, mut host, mut grid, now) = use_walking();
-    w.get_mut(p).unwrap().position = Vec3::new(3.0, 2.0, 0.0);
+    w.place_mut(p).unwrap().position = Vec3::new(3.0, 2.0, 0.0);
     host.spot = None;
     step_on(&mut w, &mut host, c, now, &mut grid);
     ended(&mut w, c)
@@ -3180,9 +3183,8 @@ fn door_in_reach() -> Vec<(i32, i32)> {
 /// A later run of a move to a placeable within 1.0 of the walker, its spot due again and none to find; a door's or not.
 fn in_reach_later(door: bool) -> Vec<(i32, i32)> {
     let (mut w, c, p, mut host, mut grid, now) = walking_to_placeable(|t| move_to_placeable(t, 0.0));
-    let o = w.get_mut(p).unwrap();
-    o.position = Vec3::new(0.5, 0.0, 0.0);
-    if door && let Some(h) = o.placeable.as_mut() {
+    w.place_mut(p).unwrap().position = Vec3::new(0.5, 0.0, 0.0);
+    if door && let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
         h.base_type = Some(1);
     }
     use_walk_mut(&mut w, c).unwrap().renew_ms = 0;

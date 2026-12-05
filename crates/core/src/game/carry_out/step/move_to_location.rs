@@ -403,7 +403,7 @@ fn step_undrawn<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, updat
     if scene::controller_drawn(cx.game.world, object) || !cx.game.world.movement_enabled(object) {
         return;
     }
-    let Some(was) = cx.game.world.get(object).map(|o| o.position) else {
+    let Some(was) = cx.game.world.place(object).map(|o| o.position) else {
         return;
     };
     let in_combat = approach::is_in_combat(cx.game.world, object);
@@ -444,7 +444,7 @@ fn step_undrawn<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, updat
             placement::set_position(f.game.world, f.game.tables(), object, to, false)
         });
     }
-    if let Some(o) = cx.game.world.get_mut(object) {
+    if let Some(o) = cx.game.world.place_mut(object) {
         o.orientation = facing;
     }
 }
@@ -484,7 +484,7 @@ fn take_move_target<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, h
 /// has it, its own step having put it there ([`step_undrawn`]).
 fn standing_at<N>(cx: &StepCx<'_, '_>, host: &dyn CommandHost<N>) -> Vec3 {
     let drawn = scene::controller_drawn(cx.game.world, cx.object);
-    let placed = cx.game.world.get(cx.object).map(|o| o.position);
+    let placed = cx.game.world.place(cx.object).map(|o| o.position);
     placed.filter(|_| !drawn).unwrap_or_else(|| host.here())
 }
 
