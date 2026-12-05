@@ -115,6 +115,12 @@ pub(crate) fn has_rules(world: &World) -> bool {
     world.contains_resource::<ScriptWorld>()
 }
 
+/// The components through which a system has access to the rules' world, for the frame's order check
+/// (`frame::unordered_world_writers`); none before the rules' world is registered.
+pub(crate) fn rules_components(world: &World) -> Vec<bevy::ecs::component::ComponentId> {
+    world.component_id::<ScriptWorld>().into_iter().collect()
+}
+
 /// Core's world, read: for a system that takes `&World` and calls core's rules over it.
 pub(crate) fn rules(world: &World) -> &paragon_core::world::World {
     &world.resource::<ScriptWorld>().0
