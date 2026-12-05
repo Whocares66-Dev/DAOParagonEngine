@@ -10,7 +10,7 @@
 //! 11 (auto) or 12 (quick), which is what the movie hands back with the slot.
 
 use crate::conversation::dialogue::talks::Talks;
-use crate::scripting::ScriptWorld;
+use crate::scripting::rules;
 use bevy::prelude::*;
 use paragon_core::gui::panels::saves::{hero_folders, kind_word, newest_first, original_folder, own_slot, stem};
 use paragon_core::gui::tree::{HeroEntry, SaveEntry};
@@ -373,7 +373,7 @@ fn saves_of(install: &daolib_sys::Index, hero: &str, all: bool, talks: &Talks) -
 /// the save game's own string (`g_clientExoApp` +0x14C, +0x18, read at 0x006CC032), which differs where the name was
 /// taken and a number follows it (`MakeNewHeroFolderName` 0x00645A60). [`list_saves`] finds a hero's saves by that
 /// cleaned name, so the saves listed are the hero's all the same.
-fn party_hero(world: &ScriptWorld) -> paragon_core::gui::views::PartyHero {
+fn party_hero(world: &paragon_core::world::World) -> paragon_core::gui::views::PartyHero {
     let name = hero_raw_name(world);
     paragon_core::gui::views::PartyHero {
         folder: paragon_core::gui::panels::saves::hero_folder(&name),
@@ -382,8 +382,7 @@ fn party_hero(world: &ScriptWorld) -> paragon_core::gui::views::PartyHero {
 }
 
 /// The creature's name as typed, which a save's sidecar keeps and the engine's folder name is made from.
-fn hero_raw_name(world: &ScriptWorld) -> String {
-    let w = &world.0;
+fn hero_raw_name(w: &paragon_core::world::World) -> String {
     w.get(w.hero())
         .map(|h| h.name.text.clone().unwrap_or_else(|| h.tag.clone()))
         .unwrap_or_default()
@@ -403,7 +402,7 @@ pub enum Choose {
 /// the character chosen as `choose` says.
 pub fn refresh(
     tree: &crate::ui::gui::SharedTree,
-    world: &ScriptWorld,
+    world: &paragon_core::world::World,
     install: &daolib_sys::Index,
     talks: &Talks,
     choose: Choose,
@@ -424,18 +423,18 @@ pub fn refresh(
 /// makes the same two calls itself (0x006D1A8A, 0x006D1A91), not this function.
 pub fn choose_hero_and_refresh_saves(
     tree: &crate::ui::gui::SharedTree,
-    world: &ScriptWorld,
+    world: &paragon_core::world::World,
     install: &daolib_sys::Index,
     talks: &Talks,
 ) {
     let mut t = tree.0.lock().unwrap();
     let t = &mut *t;
     // The party and its hero object exist (0x006CBFD9, 0x006CBFF2): its folder name is chosen over the list's first.
-    let playing = t.front_end != 0 && world.0.get(world.0.hero()).is_some();
+    let playing = t.front_end != 0 && world.get(world.hero()).is_some();
     let class_id = hero_class_id(t);
     t.saves
         .choose_hero_and_refresh_saves(playing.then(|| party_hero(world)), |saves| {
-            list_saves(saves, class_id, world.0.play_time(), install, talks); // RefreshSaves 0x006D1160
+            list_saves(saves, class_id, world.play_time(), install, talks); // RefreshSaves 0x006D1160
         });
 }
 
@@ -443,12 +442,12 @@ pub fn choose_hero_and_refresh_saves(
 /// the party hero's.
 fn refresh_saves(
     t: &mut paragon_core::gui::tree::Tree,
-    world: &ScriptWorld,
+    world: &paragon_core::world::World,
     install: &daolib_sys::Index,
     talks: &Talks,
 ) {
     let class_id = hero_class_id(t);
-    list_saves(&mut t.saves, class_id, world.0.play_time(), install, talks);
+    list_saves(&mut t.saves, class_id, world.play_time(), install, talks);
 }
 
 /// The party hero's class, which the New Save entry takes (0 where the hero is not a member).
@@ -478,11 +477,11 @@ fn handle_message_refresh_heroes_message(
 /// the tree's `chargen_import` once the screen is open). The saves' list is not made again.
 fn handle_message_refresh_heroes_for_import_message(
     tree: &crate::ui::gui::SharedTree,
-    world: &ScriptWorld,
+    world: &paragon_core::world::World,
     install: &daolib_sys::Index,
     talks: &Talks,
 ) {
-    let heroes = heroes(install, talks, Some(&world.0.module_name));
+    let heroes = heroes(install, talks, Some(&world.module_name));
     heroes_for_import(&mut tree.0.lock().unwrap(), heroes);
 }
 
@@ -548,7 +547,7 @@ pub struct SaveJob {
 pub fn message(
     message: &str,
     tree: &crate::ui::gui::SharedTree,
-    world: &ScriptWorld,
+    world: &paragon_core::world::World,
     install: &daolib_sys::Index,
     talks: &Talks,
     job: &mut SaveJob,
@@ -565,13 +564,13 @@ pub fn message(
             let mut t = tree.0.lock().unwrap();
             let t = &mut *t;
             // The party and its hero object exist (0x006CBFD9, 0x006CBFF2): ChooseHero takes its folder name.
-            let playing = t.front_end != 0 && world.0.get(world.0.hero()).is_some();
+            let playing = t.front_end != 0 && world.get(world.hero()).is_some();
             let class_id = hero_class_id(t);
             return t.saves.handle_message_set_save_load_mode_message(
                 mode,
                 playing.then(|| party_hero(world)),
                 |saves| {
-                    list_saves(saves, class_id, world.0.play_time(), install, talks); // RefreshSaves 0x006D1160
+                    list_saves(saves, class_id, world.play_time(), install, talks); // RefreshSaves 0x006D1160
                 },
             );
         }
@@ -599,7 +598,7 @@ pub fn message(
         "SaveLoad.LoadGame" | "LoadGameMessage" => {
             let (slot, kind) = (n.first().copied().unwrap_or(-1), n.get(1).copied().unwrap_or(0));
             let mode = tree.0.lock().unwrap().saves.mode;
-            let ask = paragon_core::save::ask::load_game_message(&world.0, mode, slot, kind);
+            let ask = paragon_core::save::ask::load_game_message(world, mode, slot, kind);
             job.click |= ask.click;
             if ask.choose_hero {
                 choose_hero_and_refresh_saves(tree, world, install, talks);
@@ -668,13 +667,13 @@ pub fn message(
             let mut t = tree.0.lock().unwrap();
             let t = &mut *t;
             // The party and its hero object exist (0x006CBFD9, 0x006CBFF2): ChooseHero takes its folder name.
-            let playing = t.front_end != 0 && world.0.get(world.0.hero()).is_some();
+            let playing = t.front_end != 0 && world.get(world.hero()).is_some();
             let class_id = hero_class_id(t);
             let load = paragon_core::save::ask::resume_game(
-                &world.0,
+                world,
                 &mut t.saves,
                 playing.then(|| party_hero(world)),
-                |saves| list_saves(saves, class_id, world.0.play_time(), install, talks), // RefreshSaves 0x006D1160
+                |saves| list_saves(saves, class_id, world.play_time(), install, talks), // RefreshSaves 0x006D1160
                 last_played,
                 loadable, // CanOpenForRead 0x006CB910
             );
@@ -803,14 +802,12 @@ pub fn run_jobs(world: &mut World) {
             Err(e) => Err((paragon_core::gui::load_slot::SlotLoad::Unreadable, e)),
         };
         let loaded = outcome.map_err(|(failure, e)| {
-            let interface = &mut world.resource_mut::<ScriptWorld>().0.interface;
+            let interface = &mut rules::rules_mut(world).interface;
             interface.load_game_from_slot(failure);
             e
         });
         if let (Ok(_), Some((character, slot, kind))) = (&loaded, job.load_as) {
-            world
-                .resource_mut::<ScriptWorld>()
-                .0
+            rules::rules_mut(world)
                 .interface
                 .load_game_from_slot(paragon_core::gui::load_slot::SlotLoad::Loaded { character, slot, kind });
         }
@@ -846,10 +843,10 @@ fn delete_own_slot(load: &str) {
 /// area 16800, the time played, the level and the class; the race 16805 by `GetRacialType`, the gender 16804 by the
 /// appearance's, the background 16806 by property 37, 0x0071AFB0), the area's name being the one the screens show.
 pub fn write_meta(world: &World, name: &str, save_name: String) {
-    let Some(script) = world.get_resource::<ScriptWorld>() else {
+    if !rules::has_rules(world) {
         return;
-    };
-    let w = &script.0;
+    }
+    let w = rules::rules(world);
     let h = w.hero();
     let area = world
         .get_resource::<crate::ui::gui::SharedTree>()
@@ -857,7 +854,7 @@ pub fn write_meta(world: &World, name: &str, save_name: String) {
         .unwrap_or_default();
     let meta = OwnMeta {
         name: save_name,
-        hero: hero_raw_name(script),
+        hero: hero_raw_name(w),
         area,
         seconds: w.play_time() as i32,
         saved_at: unix_of(std::time::SystemTime::now()),
@@ -901,7 +898,7 @@ fn refresh_world(world: &mut World) {
     let tree = world.resource::<crate::ui::gui::SharedTree>().clone();
     let install = world.resource::<crate::world::level::Install>().0.clone();
     let talks = world.resource::<Talks>().clone();
-    refresh(&tree, world.resource::<ScriptWorld>(), &install, &talks, Choose::Keep); // DeleteSaveGame's CALL 0x006D174B
+    refresh(&tree, rules::rules(world), &install, &talks, Choose::Keep); // DeleteSaveGame's CALL 0x006D174B
 }
 
 /// A game loaded, by the load screen, the death screen's Load last save or the remote control (#159): every screen let go
@@ -945,10 +942,10 @@ fn close_screens(world: &mut World) {
     let Some(tree) = world.get_resource::<crate::ui::gui::SharedTree>().cloned() else {
         return;
     };
-    let Some(mut script) = world.get_resource_mut::<crate::scripting::ScriptWorld>() else {
+    if !rules::has_rules(world) {
         return;
-    };
-    tree.0.lock().unwrap().close_screens(&mut script.0);
+    }
+    tree.0.lock().unwrap().close_screens(rules::rules_mut(world));
 }
 
 /// An uncompressed 32-bit DDS of a picture, 320 wide (the size the screens show it at is about that).

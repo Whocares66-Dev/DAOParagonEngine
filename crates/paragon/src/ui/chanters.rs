@@ -20,7 +20,6 @@
 //!
 //! Not done: the board's Texture (the movie reads no path for it).
 
-use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 use paragon_core::gui::full_screen::Screen;
@@ -53,7 +52,7 @@ pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
 pub(crate) fn message(
     message: &str,
     tree: &SharedTree,
-    world: &mut ScriptWorld,
+    world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
     talks: &crate::conversation::dialogue::talks::Talks,
@@ -64,20 +63,19 @@ pub(crate) fn message(
             let Ok(index) = args.trim().parse::<usize>() else {
                 return true;
             };
-            let done = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
+            let done = crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
                 f.accept_chanters_quest(index)
             });
             let entry = world
-                .0
                 .chanter_board
                 .as_ref()
                 .and_then(|b| b.entries.get(index))
                 .map(|e| (e.plot_res_ref.clone(), e.accepted_flag));
             info!("gui: chanter's board: accept {index} {entry:?}: {done}");
-            tree.0.lock().unwrap().chanters.clone_from(&world.0.chanter_board);
+            tree.0.lock().unwrap().chanters.clone_from(&world.chanter_board);
         }
         "Journal.ClearChanterBoard" | "ClearChanterBoardMessage" => {
-            paragon_core::scripting::delivery::functions(&mut world.0).clear_chanter_board();
+            paragon_core::scripting::delivery::functions(world).clear_chanter_board();
             tree.0.lock().unwrap().chanters = None;
         }
         _ => return false,

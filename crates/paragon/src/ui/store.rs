@@ -26,7 +26,6 @@
 //! scene for the conversation's end.
 
 use crate::conversation::dialogue::talks::Talks;
-use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 use paragon_core::gui::full_screen::Screen;
@@ -60,7 +59,7 @@ fn flash_full_overlay() -> paragon_core::gui::tree::Invoke {
 pub(crate) fn message(
     message: &str,
     tree: &SharedTree,
-    world: &mut ScriptWorld,
+    world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
     talks: &Talks,
@@ -69,7 +68,7 @@ pub(crate) fn message(
     let n: Vec<i64> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
     match name {
         "Store.BuyItem" | "Store.SellItem" => {
-            let Some(store) = world.0.interface.store else {
+            let Some(store) = world.interface.store else {
                 return true;
             };
             let (Some(&who), Some(&item)) = (n.first(), n.get(1)) else {
@@ -79,7 +78,7 @@ pub(crate) fn message(
             // include/BuyItemMessage.h:10): the handlers (0x007ED340, 0x007EC740) pass it on as it is.
             let count = n.get(2).copied().unwrap_or(0) as i32;
             let (who, item) = (who as u32, item as u32);
-            let done = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
+            let done = crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
                 if name == "Store.BuyItem" {
                     paragon_core::game::store::trade::buy(&mut f.game, store, who, item, count)
                 } else {
@@ -87,8 +86,8 @@ pub(crate) fn message(
                 }
             });
             // The purse as the movie reads it, before the send returns.
-            let party = world.0.party();
-            tree.0.lock().unwrap().money = world.0.money(party);
+            let party = world.party();
+            tree.0.lock().unwrap().money = world.money(party);
             match done {
                 Ok(copper) => info!("gui: {name} {item} x{count}: {copper} copper"),
                 Err(why) => {
@@ -109,7 +108,7 @@ pub(crate) fn message(
         // GUIStore's `SetBackpackSortMessage` handler (0x00729A70): the party's sort (`CCParty::SetBackpackSort` 0x00630380).
         "GUIStore.SetBackpackSort" | "GUIStore.SetSort" => {
             let sort = n.first().copied().unwrap_or(0) as i32;
-            return handle_message_set_backpack_sort_message(&mut tree.0.lock().unwrap(), &mut world.0, sort);
+            return handle_message_set_backpack_sort_message(&mut tree.0.lock().unwrap(), world, sort);
         }
         // The item split's box (the store's how-many, a stack's split): written under GUIPopupLayer by the movie that asked.
         "GUI.ShowItemSplitDialog" => {

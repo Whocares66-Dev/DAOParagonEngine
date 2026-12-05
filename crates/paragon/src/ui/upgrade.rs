@@ -28,7 +28,6 @@
 //! screen's copy is changed with it ([`view_changed`]) for the movie's lists right after, and rebuilt from the world once a
 //! frame.
 
-use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 
@@ -39,7 +38,7 @@ use paragon_core::gui::panels::upgrade::view_changed;
 pub(crate) fn message(
     message: &str,
     tree: &SharedTree,
-    world: &mut ScriptWorld,
+    world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
     talks: &crate::conversation::dialogue::talks::Talks,
@@ -65,19 +64,21 @@ pub(crate) fn message(
         info!("gui: {name}: no item at {token}");
         return true;
     };
-    let done = crate::scripting::with_functions(world, install, cache, Some(talks), |f| match (attach, n.as_slice()) {
-        (true, [rune, slot, ..]) => paragon_core::game::items::runes::attach_rune(
-            &mut f.game,
-            item,
-            *rune as u32,
-            usize::try_from(*slot).unwrap_or(usize::MAX),
-        ),
-        (false, [slot, ..]) => paragon_core::game::items::runes::detach_rune(
-            &mut f.game,
-            item,
-            usize::try_from(*slot).unwrap_or(usize::MAX),
-        ),
-        _ => false,
+    let done = crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
+        match (attach, n.as_slice()) {
+            (true, [rune, slot, ..]) => paragon_core::game::items::runes::attach_rune(
+                &mut f.game,
+                item,
+                *rune as u32,
+                usize::try_from(*slot).unwrap_or(usize::MAX),
+            ),
+            (false, [slot, ..]) => paragon_core::game::items::runes::detach_rune(
+                &mut f.game,
+                item,
+                usize::try_from(*slot).unwrap_or(usize::MAX),
+            ),
+            _ => false,
+        }
     });
     info!(
         "gui: {name} {args} on {item}: {}",

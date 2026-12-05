@@ -32,7 +32,7 @@ fn refresh_view(tree: &mut Tree, world: &paragon_core::world::World) {
 pub(crate) fn message(
     message: &str,
     tree: &crate::ui::gui::SharedTree,
-    world: &mut crate::scripting::ScriptWorld,
+    world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
     talks: &crate::conversation::dialogue::talks::Talks,
@@ -47,11 +47,11 @@ pub(crate) fn message(
         return false;
     };
     let mut display = item_display(install, talks);
-    let handled = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
+    let handled = crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
         screen::message(f, creature, message, &mut display)
     });
     if handled {
-        refresh_view(&mut tree.0.lock().unwrap(), &world.0);
+        refresh_view(&mut tree.0.lock().unwrap(), &*world);
     }
     handled
 }
@@ -76,14 +76,14 @@ pub(crate) fn set_value(tree: &mut Tree, world: &mut paragon_core::world::World,
 /// One of the screen's seven questions (`ListTactic*`) answered from the world: `_root.fsc_retval`'s ints and, for
 /// targets and conditions, `_root.fsc_retval2`'s.
 pub(crate) fn question(
-    world: &mut crate::scripting::ScriptWorld,
+    world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
     talks: &crate::conversation::dialogue::talks::Talks,
     name: &str,
     args: &str,
 ) -> Option<(Vec<i32>, Option<Vec<i32>>)> {
-    crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
+    crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
         screen::question(f.game.world, f.game.tables?, name, args)
     })
 }

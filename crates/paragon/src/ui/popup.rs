@@ -41,7 +41,7 @@
 //! keeps the first asked and drops the rest as 0x00606BD0 would have.
 
 use crate::conversation::dialogue::talks::Talks;
-use crate::scripting::ScriptWorld;
+use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
 use crate::world::level::Install;
 use bevy::prelude::*;
@@ -58,26 +58,26 @@ use paragon_core::gui::panels::popup::{PendingShown, gate, show_pending_dialog_b
 
 /// The script box waiting, shown when no box is up and the mode runs the pending box: written under `GUIPopupLayer` and shown
 /// by the popup movie, which takes the pointer and the keys until a button is pressed.
-pub(crate) fn show(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, install: Res<Install>, talks: Res<Talks>) {
+pub(crate) fn show(tree: Res<SharedTree>, mut state: rules::StateMut, install: Res<Install>, talks: Res<Talks>) {
     let mut t = tree.0.lock().unwrap();
     // ShowPopup (0x00606BD0) over the boxes asked for: a box with no text, or asked for over one waiting or up, is refused.
-    // The gate works on the boxes asked for alone: with none, the world is not borrowed to write.
-    let dropped = if world.0.interface.popups.is_empty() {
+    // The gate works on the boxes asked for alone: with none, the state is not borrowed to write.
+    let dropped = if state.interface.popups.is_empty() {
         0
     } else {
-        show_popup(&mut world.0.interface.popups, t.popup, |id| talks.string(id))
+        show_popup(&mut state.interface.popups, t.popup, |id| talks.string(id))
     };
     if dropped > 0 {
         debug!("gui: {dropped} popups refused: no text, or one is up or waiting");
     }
-    let mode = world.0.game_mode_controller.mode();
-    if world.0.interface.popups.is_empty() || t.popup || t.front_end != 2 || !shows_pending(mode) {
+    let mode = state.game_mode_controller.mode();
+    if state.interface.popups.is_empty() || t.popup || t.front_end != 2 || !shows_pending(mode) {
         return;
     }
     let Some(PendingShown {
         shown: p,
         switch_to_gui,
-    }) = show_pending_dialog_box(&mut world.0.interface.popups, &mut t.popup, mode)
+    }) = show_pending_dialog_box(&mut state.interface.popups, &mut t.popup, mode)
     else {
         return;
     };
@@ -137,14 +137,14 @@ pub(crate) fn show(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, instal
 pub(crate) fn message(
     message: &str,
     tree: &SharedTree,
-    world: &mut ScriptWorld,
+    world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
     talks: &Talks,
 ) -> bool {
     if let Some(answer) = gui_dialog_result(message) {
         // `HandleMessage_GUIDialogResultMessage` (0x005DAA30): an add-in prompt's answer is one Paragon raises no box for.
-        if handle_message_gui_dialog_result_message(&mut tree.0.lock().unwrap(), &mut world.0, answer) {
+        if handle_message_gui_dialog_result_message(&mut tree.0.lock().unwrap(), world, answer) {
             warn!("gui: the add-in prompt's answer {answer}: Paragon raises no add-in prompt");
         }
         return true;
@@ -157,7 +157,7 @@ pub(crate) fn message(
         tree.0
             .lock()
             .unwrap()
-            .handle_message_dialog_box_closed_message(&mut world.0);
+            .handle_message_dialog_box_closed_message(world);
         return true;
     };
     handle_message_script_dialog_result_message(
@@ -167,7 +167,7 @@ pub(crate) fn message(
         button,
         n.get(OWNER_ARG).copied(),
         |world, module, e| {
-            if let Err(err) = crate::scripting::event_now(world, install, cache, Some(talks), module, e) {
+            if let Err(err) = crate::scripting::event_now_with(world, install, cache, Some(talks), module, e, None) {
                 warn!("gui: popup result: {err}");
             }
         },
@@ -185,11 +185,11 @@ pub(crate) fn message(
 /// with a module (0x007099E3), false without (0x007099E7).
 pub(crate) fn handle_message_script_dialog_result_message(
     tree: &SharedTree,
-    world: &mut ScriptWorld,
+    world: &mut paragon_core::world::World,
     kind: i64,
     button: i64,
     owner: Option<i64>,
-    deliver_now: impl FnOnce(&mut ScriptWorld, u32, paragon_core::scripting::events::EventData),
+    deliver_now: impl FnOnce(&mut paragon_core::world::World, u32, paragon_core::scripting::events::EventData),
 ) -> bool {
     let input = tree
         .0
@@ -203,25 +203,22 @@ pub(crate) fn handle_message_script_dialog_result_message(
         .and_then(|o| u32::try_from(o).ok())
         .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
     info!("gui: popup row {kind}: button {button} (owner {owner})");
-    let Some(e) = paragon_core::game_modes::screens::popup_result(&world.0, owner, kind as i32, button as i32, &input)
+    let Some(e) = paragon_core::game_modes::screens::popup_result(world, owner, kind as i32, button as i32, &input)
     else {
         warn!("gui: popup result with no module: nothing done");
         return false;
     };
-    let module = world.0.module();
+    let module = world.module();
     deliver_now(world, module, e);
     // The event runs before the close clears the box up (+0x1FA): with it up, a box the event's scripts ask for is
     // refused (`ShowPopup` 0x00606BD0's JNZ at 0x00606BE4), as is any asked while this one was up. The byte is read, as
     // the exe reads it: with no box up the first asked waits.
     let up = tree.0.lock().unwrap().popup;
-    let refused = gate(&mut world.0.interface.popups, up);
+    let refused = gate(&mut world.interface.popups, up);
     if refused > 0 {
         debug!("gui: {refused} popups asked over the box up: refused");
     }
-    tree.0
-        .lock()
-        .unwrap()
-        .handle_message_dialog_box_closed_message(&mut world.0);
+    tree.0.lock().unwrap().handle_message_dialog_box_closed_message(world);
     true
 }
 
@@ -241,7 +238,7 @@ mod tests {
     use paragon_core::game_modes::screens::POPUP_RESULT;
 
     /// A box up with `input` typed in it, over a world whose controlled creature is `a` (not the hero).
-    fn boxed(input: &str) -> (SharedTree, ScriptWorld, u32) {
+    fn boxed(input: &str) -> (SharedTree, paragon_core::world::World, u32) {
         let tree = SharedTree::default();
         {
             let mut t = tree.0.lock().unwrap();
@@ -260,13 +257,19 @@ mod tests {
             paragon_core::math::Vec3::ZERO,
         );
         assert!(paragon_core::game::party::selection::set_selection(&mut w, a, false));
-        (tree, ScriptWorld(w), a)
+        (tree, w, a)
     }
 
     /// What the delivery was given: the receiver, the event, and whether the box was still up then.
     type Delivered = Vec<(u32, paragon_core::scripting::events::EventData, bool)>;
 
-    fn press(tree: &SharedTree, world: &mut ScriptWorld, kind: i64, button: i64, owner: Option<i64>) -> Delivered {
+    fn press(
+        tree: &SharedTree,
+        world: &mut paragon_core::world::World,
+        kind: i64,
+        button: i64,
+        owner: Option<i64>,
+    ) -> Delivered {
         let mut delivered = Vec::new();
         handle_message_script_dialog_result_message(tree, world, kind, button, owner, |_, to, e| {
             let up = tree.0.lock().unwrap().popup;
@@ -279,7 +282,7 @@ mod tests {
     #[test]
     fn a_button_raises_popup_result_to_the_module() {
         let (tree, mut world, _) = boxed("");
-        let module = world.0.module();
+        let module = world.module();
         let d = press(&tree, &mut world, 1, 1, Some(-1));
         assert_eq!(d.len(), 1);
         assert_eq!((d[0].0, d[0].1.kind, d[0].1.target), (module, POPUP_RESULT, module));
@@ -289,7 +292,7 @@ mod tests {
     #[test]
     fn the_popup_results_creator_is_the_controlled_creature_not_the_hero() {
         let (tree, mut world, a) = boxed("");
-        assert_ne!(a, world.0.hero());
+        assert_ne!(a, world.hero());
         let d = press(&tree, &mut world, 1, 2, None);
         assert_eq!(d[0].1.creator, a);
     }
@@ -320,10 +323,10 @@ mod tests {
     #[test]
     fn the_popup_result_is_delivered_within_the_handler() {
         let (tree, mut world, _) = boxed("");
-        let queued = world.0.queue_len();
+        let queued = world.queue_len();
         let d = press(&tree, &mut world, 1, 1, None);
         assert_eq!(d.len(), 1, "delivered before the handler returns");
-        assert_eq!(world.0.queue_len(), queued, "nothing queued");
+        assert_eq!(world.queue_len(), queued, "nothing queued");
     }
 
     /// 0x007099CA after 0x00709996: the box is still up while the module's script runs, and closed after.
@@ -343,12 +346,11 @@ mod tests {
         let (tree, mut world, _) = boxed("");
         handle_message_script_dialog_result_message(&tree, &mut world, 1, 1, None, |world, _, _| {
             world
-                .0
                 .interface
                 .popups
                 .push(paragon_core::gui::load_slot::failed_popup());
         });
-        assert!(world.0.interface.popups.is_empty());
+        assert!(world.interface.popups.is_empty());
         assert!(!tree.0.lock().unwrap().popup, "the box closes");
     }
 
@@ -360,17 +362,15 @@ mod tests {
         tree.0.lock().unwrap().popup = false;
         handle_message_script_dialog_result_message(&tree, &mut world, 1, 1, None, |world, _, _| {
             world
-                .0
                 .interface
                 .popups
                 .push(paragon_core::gui::load_slot::failed_popup());
             world
-                .0
                 .interface
                 .popups
                 .push(paragon_core::gui::load_slot::failed_popup());
         });
-        assert_eq!(world.0.interface.popups.len(), 1);
+        assert_eq!(world.interface.popups.len(), 1);
     }
 
     /// 0x00709977: the input text is the layer's at the press, read before the delivery.
@@ -393,8 +393,8 @@ mod tests {
     #[test]
     fn without_a_module_nothing_is_raised_and_the_box_stays_up() {
         let (tree, mut world, _) = boxed("");
-        let module = world.0.module();
-        world.0.destroy(module);
+        let module = world.module();
+        world.destroy(module);
         let d = press(&tree, &mut world, 1, 1, None);
         assert!(d.is_empty());
         let t = tree.0.lock().unwrap();
@@ -413,8 +413,8 @@ mod tests {
             None,
             |_, _, _| {}
         ));
-        let module = world.0.module();
-        world.0.destroy(module);
+        let module = world.module();
+        world.destroy(module);
         assert!(!handle_message_script_dialog_result_message(
             &tree,
             &mut world,

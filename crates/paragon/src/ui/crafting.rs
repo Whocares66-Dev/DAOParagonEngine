@@ -19,7 +19,6 @@
 //! - Eluvian's `craft` tool (DAOEluvianMCP src/core/Craft.cpp) drives the same tree in the running game: what was seen
 //!   there (each recipe's Name with "?" before it, the Create's message) agrees.
 
-use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 use paragon_core::gui::full_screen::Screen;
@@ -123,7 +122,7 @@ pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
 pub(crate) fn message(
     message: &str,
     tree: &SharedTree,
-    world: &mut ScriptWorld,
+    world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
     talks: &crate::conversation::dialogue::talks::Talks,
@@ -136,7 +135,7 @@ pub(crate) fn message(
     let (Some(&recipe), Some(&character)) = (n.first(), n.get(1)) else {
         return true;
     };
-    let (made, listed) = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
+    let (made, listed) = crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
         let made = paragon_core::game::crafting::craft_item(&mut f.game, recipe as i32, character as u32);
         (made, recipes(f, install, talks))
     });
