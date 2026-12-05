@@ -87,7 +87,7 @@ pub(crate) fn dialogue_view(
     let speaking = (cutscenes.playing.is_none())
         .then(|| dialogue.speaker())
         .flatten()
-        .and_then(&place);
+        .and_then(place);
     // No partner (none drawn): the close-up is 0.9 m along the speaker's facing (0x0068D4B0).
     let partner = partner_place(partner_id);
     // The partner is faded to 0 every frame of a line with no cut, before the camera is placed (`Update` 0x0068DDD0 at 0x0068E0C2),

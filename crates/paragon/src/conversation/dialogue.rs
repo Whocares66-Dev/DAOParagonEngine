@@ -32,7 +32,6 @@ pub(crate) mod talks;
 mod text;
 
 pub(crate) use open_conversation::Dialogue;
-pub(crate) use talks::Talks;
 
 /// The conversation's systems: the mode's entry and its update.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]

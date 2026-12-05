@@ -640,6 +640,11 @@ pub(crate) fn creature_clock(state: &paragon_core::world::WorldState) -> f32 {
     state.now as f32
 }
 
+/// [`show_active`] with the reading of the rules it is piped from (`active_wanted`): a piped system is named by a set, as a
+/// system with an input or an output is no set of its own.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct ShowActiveSet;
+
 pub struct ScriptPlugin;
 
 impl Plugin for ScriptPlugin {
@@ -771,7 +776,7 @@ impl Plugin for ScriptPlugin {
                 (
                     test_move,
                     new_game,
-                    active_wanted.pipe(show_active),
+                    active_wanted.pipe(show_active).in_set(ShowActiveSet),
                     // The pause's speed is drawn as the pause becomes the main clip (0x0069B478), the animation's.
                     // A draw's or a sheathing's clip events are handed out at the head of the client pass
                     // (`CCObject::DispatchAnimationEvents` 0x0069A600 to `OnEquipAnimationEvent` 0x006AAC00), before any

@@ -481,7 +481,7 @@ fn creatures_made_already(world: &paragon_core::world::World, area: &crate::worl
 
 /// What the drawing of the area shown made before its objects are: each placeable's entity (none for one not placed) and
 /// each creature's figure (none for one not made), with the meshes drawn.
-struct Drawn {
+struct AreaDrawn {
     placeables: Vec<Option<Entity>>,
     creatures: Vec<Option<(Entity, Creature)>>,
     drawn: usize,
@@ -495,7 +495,7 @@ fn draw_area(
     models: &[Option<String>],
     creature_looks: &[Option<daolib_sys::Look>],
     skipped: &[bool],
-) -> Drawn {
+) -> AreaDrawn {
     let mut drawn = 0;
     let mut placeables = Vec::with_capacity(area.placeables.len());
     for (placed, model) in area.placeables.iter().zip(models) {
@@ -517,7 +517,7 @@ fn draw_area(
             (entity, built)
         }));
     }
-    Drawn {
+    AreaDrawn {
         placeables,
         creatures,
         drawn,
@@ -542,7 +542,7 @@ enum Finish {
 }
 
 /// The drawing of the area shown given what its objects are ([`Finish`]), in the order they were made.
-fn finish_area(d: &mut Drawing, area: &crate::world::area::Area, drawn: Drawn, finish: Vec<Finish>) {
+fn finish_area(d: &mut Drawing, area: &crate::world::area::Area, drawn: AreaDrawn, finish: Vec<Finish>) {
     let mut creatures = drawn.creatures;
     for f in finish {
         match f {
@@ -691,7 +691,7 @@ fn make_area_contents(
     area_object: u32,
     creature_looks: &[Option<daolib_sys::Look>],
     models: &[Option<String>],
-    drawn: Option<&Drawn>,
+    drawn: Option<&AreaDrawn>,
 ) -> (MadeObjects, Vec<Finish>) {
     let mut made = MadeObjects {
         triggers: Default::default(),

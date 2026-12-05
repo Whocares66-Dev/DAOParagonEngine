@@ -304,10 +304,7 @@ pub(crate) fn world_frame(world: &mut World, head: &mut SystemState<Head>, core:
     }
     spawn_dead(world);
     world.init_resource::<PassCreature>();
-    loop {
-        let Some(part) = next(world, core, &mut run) else {
-            break;
-        };
+    while let Some(part) = next(world, core, &mut run) {
         if let (HostPart::Switched, Some(switch)) = (&part, run.switched()) {
             crate::modes::publish_switch(world, switch);
         }

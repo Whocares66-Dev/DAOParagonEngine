@@ -79,7 +79,7 @@ impl Plugin for RoomsPlugin {
                 (update_rooms, placeable_ai_updates, apply_rooms)
                     .chain()
                     .after(crate::scripting::world_pass::world_frame)
-                    .before(crate::scripting::commands::show_active),
+                    .before(crate::scripting::ShowActiveSet),
             );
     }
 }
@@ -190,7 +190,7 @@ fn update_area_rooms(
     let party = paragon_core::world::rooms::gather_member_rooms(&members, |m| ground.room_of(w, m)); // CALL 0x00635FD0 at 0x0068AF97
     let install = world.resource::<Install>().0.clone();
     let data = crate::scripting::install_data::InstallData::new(&install, None);
-    if let Some(view) = rules::rules_mut(world).update_area_rooms(area, &mut **vis, &party, cut, &data) {
+    if let Some(view) = rules::rules_mut(world).update_area_rooms(area, vis, &party, cut, &data) {
         debug!("rooms: party in {party:?}, in view {view:?}");
     }
     if vis.suspended {

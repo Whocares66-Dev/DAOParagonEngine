@@ -46,9 +46,11 @@ impl Plugin for ModesPlugin {
             app.add_plugins(StatesPlugin);
         }
         let world = app.world();
-        let mode = rules::has_rules(world)
-            .then(|| rules::rules(world).game_mode_controller.mode())
-            .unwrap_or_default();
+        let mode = if rules::has_rules(world) {
+            rules::rules(world).game_mode_controller.mode()
+        } else {
+            Default::default()
+        };
         app.insert_state(mode).add_computed_state::<ExploreOrCombat>();
     }
 }

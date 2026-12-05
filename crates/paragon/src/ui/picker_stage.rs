@@ -1168,7 +1168,6 @@ fn camera(
 mod tests {
     use super::*;
     use bevy::ecs::schedule::ScheduleLabel;
-    use bevy::ecs::system::System as _;
 
     /// Whether the schedule of `label` runs the clones' look-at, as the stage's plugin places it.
     fn runs_look(app: &mut App, label: impl ScheduleLabel) -> bool {

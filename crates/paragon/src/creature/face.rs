@@ -60,7 +60,7 @@ impl Plugin for FacePlugin {
         app.add_systems(
             PostUpdate,
             (
-                (begin, clock).chain().before(crate::audio::speak),
+                (begin, clock).chain().before(crate::audio::SpeakSet),
                 restore.after(AnimationSystems).before(crate::creature::lookat::look_at),
                 apply
                     .after(crate::creature::lookat::look_at)

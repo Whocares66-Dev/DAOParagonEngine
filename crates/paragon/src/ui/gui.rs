@@ -92,6 +92,11 @@ pub(crate) struct SharedTree(pub(crate) Arc<Mutex<Tree>>);
 
 pub struct GuiPlugin(pub Vec<String>);
 
+/// The data tree's refresh, [`refresh_tree`] piped to [`refreshed`]: a piped system is named by a set, as a system with an
+/// input or an output is no set of its own.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+struct TreeRefreshSet;
+
 /// Whether the app has what a script call needs: the rules' world, the install, the scripts read so far and the talk
 /// tables (the interface's systems that make one ran only with all four).
 fn scripts_ready(world: &World) -> bool {
@@ -158,7 +163,7 @@ impl Plugin for GuiPlugin {
                     crate::ui::tutorials::refresh,
                     quickbars_update,
                     announce_selection_change,
-                    refresh_tree.pipe(refreshed),
+                    refresh_tree.pipe(refreshed).in_set(TreeRefreshSet),
                     write_back_newly_acquired,
                     over_frame,
                     // `UpdateGUI` (0x0052A470, F5) is after the world pass and the mode's update (F3).
@@ -213,7 +218,7 @@ impl Plugin for GuiPlugin {
                     crate::ui::popup::show,
                     // The scripts' screens shown before the refresh builds their views: the loot panel's inventory
                     // has its container's view the frame it opens, which the scene's event reads.
-                    script_screen_asks.before(refresh_tree),
+                    script_screen_asks.before(TreeRefreshSet),
                     (crate::ui::fademap::refresh, crate::ui::army::sync).chain(),
                     (
                         crate::ui::party::open_step.run_if(in_state(paragon_core::gui::GameMode::PartyPicker)),

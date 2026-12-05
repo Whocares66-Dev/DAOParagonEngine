@@ -546,7 +546,7 @@ pub(super) fn walk(world: &mut World, walkers: &mut SystemState<DrawnWalkers>) {
                     let bodies = walkers.iter_mut().zip(players.iter_mut()).zip(sets.iter_mut());
                     for (&(entity, object), ((walker, player), set)) in order.iter().zip(bodies) {
                         if let Some(walker) = walker.as_mut() {
-                            let body = Body {
+                            let body = WalkerBody {
                                 entity,
                                 object,
                                 walker,
@@ -574,7 +574,7 @@ struct WalkFrame<'a> {
 }
 
 /// One walker as the walk holds it out of the world: its drawing, the creature it is, and its walker, player and clip set.
-struct Body<'b> {
+struct WalkerBody<'b> {
     entity: Entity,
     object: Option<u32>,
     walker: &'b mut Walker,
@@ -590,9 +590,9 @@ fn walk_one(
     motions: &mut ClipMotions,
     frame: &WalkFrame,
     positions: &mut std::collections::HashMap<u32, paragon_core::math::Vec3>,
-    body: Body,
+    body: WalkerBody,
 ) {
-    let Body {
+    let WalkerBody {
         entity,
         object,
         walker,
@@ -688,7 +688,10 @@ fn walk_one(
         let move_target = controller.move_target;
         let aim = |from: paragon_core::math::Vec3| {
             move_target.map(|target| {
-                paragon_core::ai::strafe::direction_to_target(from, paragon_core::ai::strafe::aim_point(w, target, from))
+                paragon_core::ai::strafe::direction_to_target(
+                    from,
+                    paragon_core::ai::strafe::aim_point(w, target, from),
+                )
             })
         };
         let mut step = Frame {
@@ -829,7 +832,11 @@ fn walk_one(
 pub(super) type DrawnWalkers<'w, 's> = Query<
     'w,
     's,
-    (Entity, &'static Transform, Option<&'static crate::scripting::ScriptObject>),
+    (
+        Entity,
+        &'static Transform,
+        Option<&'static crate::scripting::ScriptObject>,
+    ),
     (With<Walker>, Without<crate::conversation::cutscene::Acting>),
 >;
 

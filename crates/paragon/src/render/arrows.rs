@@ -81,6 +81,7 @@ impl Plugin for ArrowsPlugin {
                     draw_arrows.after(crate::scripting::world_pass::world_frame),
                     fired_projectiles
                         .pipe(draw_fired)
+                        .in_set(DrawFiredSet)
                         .after(crate::scripting::world_pass::world_frame),
                     (crate::boundary::relay(stuck_removals), unstick_arrows)
                         .chain()
@@ -88,14 +89,19 @@ impl Plugin for ArrowsPlugin {
                     remove_projectiles.after(draw_arrows),
                     crate::world::level::drawing::draw_models
                         .after(draw_arrows)
-                        .after(draw_fired),
+                        .after(DrawFiredSet),
                     fade_arrows,
-                    stop_attached_effect.after(draw_arrows).after(draw_fired),
+                    stop_attached_effect.after(draw_arrows).after(DrawFiredSet),
                     arrow_trails.after(crate::world::level::drawing::draw_models),
                 ),
             );
     }
 }
+
+/// [`draw_fired`] with the projectiles' reading it is piped from: a piped system is named by a set, as a system with an
+/// input or an output is no set of its own.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+struct DrawFiredSet;
 
 /// The model turned along `heading`: its +y, the way it points (the arrow's tip, as a spell projectile's way,
 /// scripting/abilities.rs). Inferred: the turn 0x007E9170 makes (its roll) is not read; the shortest arc from +y is taken.
@@ -384,7 +390,7 @@ fn model_of(install: &daolib_sys::Index, row: i32) -> Option<String> {
 
 /// The projectiles of the script world as the rules hold them this frame, read for [`draw_fired`] ([`fired_seen`]).
 fn fired_projectiles(world: &World, shown: Res<ShownArea>, drawn: Query<&Fired>) -> FiredSeen {
-    fired_seen(rules::rules(world), &drawn, shown.0)
+    fired_seen(rules::rules(world), drawn, shown.0)
 }
 
 /// The projectiles of the script world drawn each frame, after core has flown them ([`fired_frame`]).
@@ -758,7 +764,7 @@ mod tests {
     }
 
     fn fired_test_seen(world: &World, drawn: Query<&Fired>) -> FiredSeen {
-        fired_seen(rules::rules(world), &drawn, None)
+        fired_seen(rules::rules(world), drawn, None)
     }
 
     fn fired_test_frame(

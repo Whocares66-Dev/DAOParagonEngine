@@ -376,7 +376,7 @@ impl Plugin for SoundPlugin {
             .add_systems(
                 PostUpdate,
                 (
-                    paper_creature.pipe(speak),
+                    paper_creature.pipe(speak).in_set(SpeakSet),
                     hush_orphans,
                     follow_speakers.before(crate::audio::mixer::DriveSet),
                     reap_mixer_voices.after(crate::audio::mixer::DriveSet),
@@ -391,6 +391,11 @@ fn paper_creature(world: &World, paper: Query<(), With<crate::world::level::figu
     (crate::scripting::rules::has_rules(world) && !paper.is_empty())
         .then(|| crate::scripting::rules::rules(world).hero())
 }
+
+/// [`speak`] with the paper creature it is piped from, which the faces' clips begin before: a piped system is named by a
+/// set, as a system with an input or an output is no set of its own.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct SpeakSet;
 
 pub(crate) fn speak(
     In(paper_creature): In<Option<u32>>,
