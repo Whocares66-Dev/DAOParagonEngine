@@ -1616,10 +1616,10 @@ mod tests {
                 crate::scripting::ScriptObject(object),
             ))
             .id();
-        let done = move |world: &ScriptWorld| world.0.get(object).is_some_and(|o| !o.deactivating);
+        let done = move |world: &paragon_core::world::World| world.get(object).is_some_and(|o| !o.deactivating);
         app.add_systems(First, |mut frames: ResMut<DoneFrames>| frames.now += 1)
             .add_systems(Update, move |world: Res<ScriptWorld>, mut frames: ResMut<DoneFrames>| {
-                if frames.heard.is_none() && done(&world) {
+                if frames.heard.is_none() && done(&world.0) {
                     frames.heard = Some(frames.now);
                 }
             })
@@ -1632,7 +1632,7 @@ mod tests {
                     if frames.ended.is_none() && finished {
                         frames.ended = Some(frames.now);
                     }
-                    if frames.applied.is_none() && done(&world) {
+                    if frames.applied.is_none() && done(&world.0) {
                         frames.applied = Some(frames.now);
                     }
                 },
