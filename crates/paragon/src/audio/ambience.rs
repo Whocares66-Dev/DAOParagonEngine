@@ -509,7 +509,14 @@ fn play_sounds(world: &mut World, frame: &mut SystemState<SoundsFrame>) {
             ambience.link(area, &tag, &sounds);
         }
         world.resource_scope(|world, mut mixer: Mut<Mixer>| {
-            play(rules::rules_mut(world), &mut ambience, &mut mixer, &listener, seconds, mode);
+            play(
+                rules::rules_mut(world),
+                &mut ambience,
+                &mut mixer,
+                &listener,
+                seconds,
+                mode,
+            );
         });
     });
 }

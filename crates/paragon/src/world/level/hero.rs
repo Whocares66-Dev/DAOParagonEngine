@@ -253,7 +253,9 @@ pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
         };
         // The creature walked is the scripts' hero (GetHero, the party, the player conversations speak
         // to), its place theirs.
-        commands.entity(walker).queue(crate::scripting::objects::drawing_of(hero));
+        commands
+            .entity(walker)
+            .queue(crate::scripting::objects::drawing_of(hero));
         let lighting = match &level_lights {
             Some(lights) => lights.for_figure(at + Vec3::Z, area.ambient, fills_from),
             None => ObjectLighting {

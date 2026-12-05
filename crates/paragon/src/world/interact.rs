@@ -113,25 +113,26 @@ fn controller_triggers(world: &mut World, mut tracker: Local<paragon_core::game:
     let mut overlapping = std::collections::HashSet::new();
     let who = paragon_core::game::party::selection::controlled(w);
     if !paused && let Some(area) = w.get(who).map(|o| o.area) {
-        let capsules: Vec<(u32, [f32; 3], placement::Controller)> = rules::rules_mut(world).with_installed_tables(|f| {
-            let mut found = Vec::new();
-            for id in f.game.world.ids() {
-                let Some(feet) = f
-                    .game
-                    .world
-                    .get(id)
-                    .filter(|o| o.kind == ObjectType::Creature && o.area == area)
-                    .map(|o| o.position.to_array())
-                else {
-                    continue;
-                };
-                if placement::has_controller(f.game.world, f.game.tables(), id) {
-                    let whole = placement::controller_of(f.game.world, f.game.tables(), id);
-                    found.push((id, feet, whole));
+        let capsules: Vec<(u32, [f32; 3], placement::Controller)> =
+            rules::rules_mut(world).with_installed_tables(|f| {
+                let mut found = Vec::new();
+                for id in f.game.world.ids() {
+                    let Some(feet) = f
+                        .game
+                        .world
+                        .get(id)
+                        .filter(|o| o.kind == ObjectType::Creature && o.area == area)
+                        .map(|o| o.position.to_array())
+                    else {
+                        continue;
+                    };
+                    if placement::has_controller(f.game.world, f.game.tables(), id) {
+                        let whole = placement::controller_of(f.game.world, f.game.tables(), id);
+                        found.push((id, feet, whole));
+                    }
                 }
-            }
-            found
-        });
+                found
+            });
         let ground = world.resource::<crate::movement::ground::Ground>();
         let w = rules::rules(world);
         let wanted = |owner: u32| w.get(owner).is_some_and(|o| o.kind == ObjectType::Placeable);

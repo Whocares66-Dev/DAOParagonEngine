@@ -47,7 +47,10 @@ pub struct Gone(pub u32);
 /// rules' world has the object (a drawing of another object moves to this one; a drawing of an id with no object draws no
 /// entity). A drawing made to draw is no longer [`Gone`].
 pub(crate) fn draw(entity: &mut EntityWorldMut, id: u32) {
-    let object = entity.world().get_resource::<Table>().and_then(|table| table.entity(id));
+    let object = entity
+        .world()
+        .get_resource::<Table>()
+        .and_then(|table| table.entity(id));
     entity.insert(ScriptObject(id)).remove::<Gone>();
     match object {
         Some(object) => {

@@ -495,9 +495,7 @@ fn apply_sync(world: &mut World, frame: &mut SystemState<Placed>) {
         let left = left_place.unwrap_or(start);
         let orientation = left_orientation.unwrap_or(own_orientation);
         let model = (start.core(), transform.rotation.core());
-        let Some(step) =
-            rules::rules_mut(world).sync_root_pose(object, dt, model, left.core(), orientation)
-        else {
+        let Some(step) = rules::rules_mut(world).sync_root_pose(object, dt, model, left.core(), orientation) else {
             continue;
         };
         let goal = step.goal.glam();

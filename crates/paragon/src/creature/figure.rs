@@ -318,6 +318,9 @@ mod tests {
         ("RingOf", Home::Relationship),
         ("EffectParts", Home::Relationship),
         ("PartOf", Home::Relationship),
+        // A drawing's object and an object's drawings (scripting/objects.rs).
+        ("Draws", Home::Relationship),
+        ("Drawings", Home::Relationship),
         ("VisualEffect", Home::Own),
         ("TrailRibbon", Home::Own),
         // A party picker clone's held crust effect (picker_stage.rs): placed on the clone's hooks and taken away by
