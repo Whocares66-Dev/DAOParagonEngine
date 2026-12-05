@@ -36,7 +36,8 @@ pub fn take_last_states(tree: &mut Tree, wm: &mut WorldMap) -> bool {
     let pins: Vec<u32> = wm.fade_map().map(|(_, m)| m.pins().to_vec()).unwrap_or_default();
     let mut taken = false;
     for (n, pin) in pins.into_iter().enumerate() {
-        if let Some(v) = tree.written.remove(&format!("WorldMap.FadeMap.Locations.{n}.LastState"))
+        let path = format!("WorldMap.FadeMap.Locations.{n}.LastState");
+        if let Some(v) = tree.written.remove(&path)
             && let Ok(v) = v.parse::<i32>()
         {
             wm.set_pin_last_state(pin, PinStatus(v));

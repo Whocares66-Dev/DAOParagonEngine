@@ -231,6 +231,25 @@ fn run_leg_without_movie(t: &mut Tree, f: &mut Functions<'_>, poll: &mut TravelP
     t.full_screens.pop_all();
 }
 
+/// The movie's writes of the primary map's pins' `RecentlyActivated` kept on the pins: the movie writes a pin's back once it
+/// has shown the flash, so the pin flashes once (the attribute is the pin's own, `MapLocation` +0x1A8, which a save keeps).
+/// `WorldMap.PrimaryMap.Locations.<n>.RecentlyActivated` is the primary map's n-th pin; "true" or "1" sets it, any other
+/// text clears it. Each write is taken out of the tree. True where a pin took one.
+pub fn take_recently_activated(tree: &mut Tree, wm: &mut WorldMap) -> bool {
+    let pins: Vec<u32> = wm.primary().map(|(_, m)| m.pins().to_vec()).unwrap_or_default();
+    let mut taken = false;
+    for (n, pin) in pins.into_iter().enumerate() {
+        if let Some(v) = tree
+            .written
+            .remove(&format!("WorldMap.PrimaryMap.Locations.{n}.RecentlyActivated"))
+        {
+            wm.set_pin_recently_activated(pin, matches!(v.as_str(), "true" | "1"));
+            taken = true;
+        }
+    }
+    taken
+}
+
 /// The world map as its movie reads it below the root `WorldMap`: its status, the primary map (its kind, picture, pins
 /// and the player's area), the secondary map's toggle, and the travel's route. The pin list's own text is empty; it tells
 /// its observers when a pin's tag or state changes (lists.rs).
@@ -300,5 +319,33 @@ impl crate::gui::tree::Tree {
             "WorldMap.PrimaryMap.TravelPathAfterRandomEncounter" => Some(w.after.len()),
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::worldmap::test_support::{LOTHERING, campaign};
+
+    /// The movie's `RecentlyActivated` of a primary map's pin is kept on the pin of that index, "true" or "1" setting it and
+    /// any other text clearing it, each write taken out of the tree.
+    #[test]
+    fn the_movies_recently_activated_is_kept_on_the_primary_maps_pins() {
+        let (mut w, _) = campaign();
+        let path = format!("WorldMap.PrimaryMap.Locations.{LOTHERING}.RecentlyActivated");
+        let flashed = |wm: &WorldMap| {
+            let (id, _) = wm.primary().expect("the primary map");
+            wm.pins_of(id)
+                .nth(LOTHERING)
+                .is_some_and(|(_, p)| p.recently_activated())
+        };
+        let mut tree = Tree::default();
+        tree.written.insert(path.clone(), "1".into());
+        assert!(take_recently_activated(&mut tree, &mut w.world_map));
+        assert!(flashed(&w.world_map));
+        tree.written.insert(path, "false".into());
+        assert!(take_recently_activated(&mut tree, &mut w.world_map));
+        assert!(!flashed(&w.world_map));
+        assert!(tree.written.is_empty());
     }
 }

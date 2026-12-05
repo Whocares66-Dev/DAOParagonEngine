@@ -411,23 +411,13 @@ pub fn map_view(
             .map(|n| map_image_name(&n, &daolib_sys::language(), |file| install.0.has(file)))
             .unwrap_or_default()
     };
-    // What the movie wrote: a pin's RecentlyActivated, kept on the pin (it clears it once the flash is shown).
-    let pins: Vec<u32> = world
-        .0
-        .world_map
-        .primary()
-        .map(|(_, m)| m.pins().to_vec())
-        .unwrap_or_default();
-    for (n, id) in pins.into_iter().enumerate() {
-        if let Some(v) = t
-            .written
-            .remove(&format!("WorldMap.PrimaryMap.Locations.{n}.RecentlyActivated"))
-        {
-            world
-                .0
-                .world_map
-                .set_pin_recently_activated(id, matches!(v.as_str(), "true" | "1"));
-        }
+    // What the movie wrote: a pin's RecentlyActivated, kept on the pin (it clears it once the flash is shown). The world is
+    // marked changed only where a pin took one.
+    if paragon_core::gui::panels::world_map::take_recently_activated(
+        &mut t,
+        &mut world.bypass_change_detection().0.world_map,
+    ) {
+        world.set_changed();
     }
     if let Some(view) = WorldMapView::of(&world.0.world_map, &text, resource)
         && t.worldmap != view
