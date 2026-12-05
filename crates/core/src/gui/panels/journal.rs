@@ -1,7 +1,9 @@
 //! The journal screen's rules: `GUIJournal`'s attributes (the constructor 0x007083F0), `GoToQuest`, `OnShow`, `Close`, the group lookups
 //! (`Journal::GetPlotGroup` 0x006EBC70, `GetCodexGroup` 0x006EE300) and the quest groups' priority. Moved from the app's ui/journal.rs (#392).
 
+use crate::gui::tree::Tree;
 use crate::gui::views::CodexGroupView;
+use crate::world::plots::journal::Journal;
 
 /// `GUIJournal`'s thirteen attributes (the constructor 0x007083F0: +0xC0 to +0x258).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -236,9 +238,78 @@ impl crate::gui::tree::Tree {
     }
 }
 
+/// The movie's writes of a quest group's two Expanded flags (`Journal.PlotGroups.<n>.ExpandedInCurrentQuests` and
+/// `.ExpandedInCompletedQuests`, written as the player opens or closes the group in either list) kept on the journal's n-th
+/// group, whose attributes they are (a save writes them, `Journal::WriteToSave` 0x006ED770), and on the screen's view of it
+/// at once: "true" or "1" is open, any other text closed. Each write is taken out of the tree; one past the journal's groups
+/// is left. True where a group took one.
+pub fn take_group_writes(tree: &mut Tree, journal: &mut Journal) -> bool {
+    let mut taken = false;
+    for (n, group) in journal.groups.iter_mut().enumerate() {
+        for (member, completed) in [("ExpandedInCurrentQuests", false), ("ExpandedInCompletedQuests", true)] {
+            let Some(v) = tree.written.remove(&format!("Journal.PlotGroups.{n}.{member}")) else {
+                continue;
+            };
+            let open = matches!(v.as_str(), "true" | "1");
+            let view = tree.journal.groups.get_mut(n);
+            if completed {
+                group.open_in_completed = open;
+                if let Some(view) = view {
+                    view.expanded_in_completed = open;
+                }
+            } else {
+                group.open_in_current = open;
+                if let Some(view) = view {
+                    view.expanded_in_current = open;
+                }
+            }
+            taken = true;
+        }
+    }
+    taken
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The movie's writes of a group's Expanded flags are kept on the journal's group of that index and on its view at
+    /// once, "true" or "1" opening and any other text closing; a write past the journal's groups is left in the tree.
+    #[test]
+    fn the_movies_expanded_writes_are_kept_on_the_group_and_its_view() {
+        let group = crate::world::plots::journal::plot_group;
+        let mut journal = Journal {
+            groups: vec![group("a", 1), group("b", 2)],
+            ..Default::default()
+        };
+        let mut tree = Tree::default();
+        let shown = crate::gui::views::GroupView {
+            expanded_in_current: true,
+            expanded_in_completed: true,
+            ..Default::default()
+        };
+        tree.journal.groups = vec![shown; 2];
+        for (path, value) in [
+            ("Journal.PlotGroups.0.ExpandedInCurrentQuests", "false"),
+            ("Journal.PlotGroups.1.ExpandedInCompletedQuests", "0"),
+            ("Journal.PlotGroups.1.ExpandedInCurrentQuests", "1"),
+            ("Journal.PlotGroups.2.ExpandedInCurrentQuests", "false"),
+        ] {
+            tree.written.insert(path.into(), value.into());
+        }
+        assert!(take_group_writes(&mut tree, &mut journal));
+        let flags = |g: &crate::world::plots::journal::PlotGroup| (g.open_in_current, g.open_in_completed);
+        assert_eq!(flags(&journal.groups[0]), (false, true));
+        assert_eq!(flags(&journal.groups[1]), (true, false));
+        let shown: Vec<(bool, bool)> = tree
+            .journal
+            .groups
+            .iter()
+            .map(|g| (g.expanded_in_current, g.expanded_in_completed))
+            .collect();
+        assert_eq!(shown, [(false, true), (true, false)]);
+        assert_eq!(tree.written.len(), 1, "the write past the groups is left");
+    }
 
     fn entry(resref: &str, parent: &str, group: &str) -> crate::world::plots::journal::JournalEntry {
         crate::world::plots::journal::JournalEntry {

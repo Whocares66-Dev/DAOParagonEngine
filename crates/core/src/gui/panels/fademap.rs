@@ -3,7 +3,7 @@
 
 use crate::gui::panels::world_map::pin_view;
 use crate::gui::tree::{PinView, Tree};
-use crate::world::worldmap::WorldMap;
+use crate::world::worldmap::{PinStatus, WorldMap};
 
 /// The Fade map as the movie reads it (`WorldMap.FadeMap.*`).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -27,6 +27,23 @@ impl FadeMapView {
             player_area: wm.player_area(map).to_owned(),
         }
     }
+}
+
+/// The movie's writes of the pins' `LastState` kept on the pins: `FadeMap.StartScene` writes each pin's back with the status
+/// it showed, so the map's next opening animates only what changed since. `WorldMap.FadeMap.Locations.<n>.LastState` is the
+/// Fade map's n-th pin; each write is taken out of the tree, and one that is no number is dropped. True where a pin took one.
+pub fn take_last_states(tree: &mut Tree, wm: &mut WorldMap) -> bool {
+    let pins: Vec<u32> = wm.fade_map().map(|(_, m)| m.pins().to_vec()).unwrap_or_default();
+    let mut taken = false;
+    for (n, pin) in pins.into_iter().enumerate() {
+        if let Some(v) = tree.written.remove(&format!("WorldMap.FadeMap.Locations.{n}.LastState"))
+            && let Ok(v) = v.parse::<i32>()
+        {
+            wm.set_pin_last_state(pin, PinStatus(v));
+            taken = true;
+        }
+    }
+    taken
 }
 
 /// A path the screen answers: `Some(answer)`, `None` for one it does not know.
@@ -111,5 +128,31 @@ mod tests {
         tree.written
             .insert("WorldMap.FadeMap.Locations.1.LastState".into(), "2".into());
         assert_eq!(tree.get("WorldMap.FadeMap.Locations.1.LastState").as_deref(), Some("2"));
+    }
+
+    /// The movie's `LastState` of a pin is kept on the Fade map's pin of that index, the write taken out of the tree; a
+    /// write that is no number is dropped and leaves its pin as it was.
+    #[test]
+    fn the_movies_last_states_are_kept_on_the_fade_maps_pins() {
+        use crate::world::worldmap::maps::MapDef;
+        use crate::world::worldmap::test_support::{map, pin};
+        let mut w = crate::world::World::default();
+        w.add_world_maps(vec![MapDef {
+            name: "fade_map.map".into(),
+            ..map("wm_fade", vec![pin("raw", "raw_ar"), pin("sloth", "sloth_ar")])
+        }]);
+        let last = |wm: &WorldMap| -> Vec<i32> {
+            let (id, _) = wm.fade_map().expect("the Fade map");
+            wm.pins_of(id).map(|(_, p)| p.last_state().0).collect()
+        };
+        let before = last(&w.world_map);
+        let mut tree = Tree::default();
+        tree.written
+            .insert("WorldMap.FadeMap.Locations.0.LastState".into(), "x".into());
+        tree.written
+            .insert("WorldMap.FadeMap.Locations.1.LastState".into(), "2".into());
+        assert!(take_last_states(&mut tree, &mut w.world_map));
+        assert_eq!(last(&w.world_map), [before[0], 2]);
+        assert!(tree.written.is_empty());
     }
 }

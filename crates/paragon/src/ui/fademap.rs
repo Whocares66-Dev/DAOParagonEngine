@@ -26,8 +26,7 @@ use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 use paragon_core::gui::full_screen::Screen;
-use paragon_core::gui::panels::fademap::FadeMapView;
-use paragon_core::world::worldmap::PinStatus;
+use paragon_core::gui::panels::fademap::{FadeMapView, take_last_states};
 
 /// The Fade map's pins while its scene is up (OpenFadeMap's message opens it, core's panels/openers.rs): what the movie
 /// wrote kept on the pins, and the view read again from the world map.
@@ -41,19 +40,9 @@ pub(crate) fn refresh(
         t.fademap = None;
         return;
     }
-    // What the movie wrote: each pin's LastState, kept on the pin.
-    let ids: Vec<u32> = world
-        .0
-        .world_map
-        .fade_map()
-        .map(|(_, m)| m.pins().to_vec())
-        .unwrap_or_default();
-    for (n, id) in ids.into_iter().enumerate() {
-        if let Some(v) = t.written.remove(&format!("WorldMap.FadeMap.Locations.{n}.LastState"))
-            && let Ok(v) = v.parse::<i32>()
-        {
-            world.0.world_map.set_pin_last_state(id, PinStatus(v));
-        }
+    // What the movie wrote: each pin's LastState, kept on the pin. The world is marked changed only where a pin took one.
+    if take_last_states(&mut t, &mut world.bypass_change_detection().0.world_map) {
+        world.set_changed();
     }
     let view = FadeMapView::of(&world.0.world_map, &|id| talks.string(id).unwrap_or_default());
     if t.fademap.as_ref() != Some(&view) {

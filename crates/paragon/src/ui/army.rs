@@ -19,13 +19,13 @@
 //!   the action's id to the area at once (`AIMaster::DeliverNow`). The target is the area of the controlled creature
 //!   (`GetControlledCreature` 0x005D5CC0 gives the controlled creature, whose area, creature+0x254, is the delivery's receiver, 0x006FC480); the event's creator is the controlled creature and its target is left invalid (0x006FC535).
 //! - The movie clears `NewActionSet` (after its intro) and an action's `Updated` (a rollover) by writing them; the writes
-//!   are taken back into the script world here.
+//!   are taken back into the script world by core's `take_movie_writes`, and the view is core's `ArmyView::of`.
 
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 
-use paragon_core::gui::panels::army::{ArmySlot, ArmyView, empty};
+use paragon_core::gui::panels::army::{ArmyView, take_movie_writes};
 
 /// The bar's data from the script world each frame: the action table read where it is not yet, the movie's writes
 /// taken back, the view for the tokens.
@@ -37,44 +37,10 @@ pub(crate) fn sync(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, instal
     }
     let mut t = tree.0.lock().unwrap();
     // What the movie wrote: NewActionSet once its intro has played, an action's Updated at a rollover.
-    if t.written.remove("ArmyControl.NewActionSet").is_some() {
-        world.0.plot_actions.new_set = false;
+    if take_movie_writes(&mut t, &mut world.bypass_change_detection().0.plot_actions) {
+        world.set_changed();
     }
-    for n in 0..world.0.plot_actions.shown.len() {
-        if t.written.remove(&format!("ArmyControl.Armies.{n}.Updated")).is_some() {
-            let pa = &mut world.0.plot_actions;
-            let id = pa.shown[n];
-            pa.updated.remove(&id);
-        }
-    }
-    let pa = &world.0.plot_actions;
-    let slots = pa
-        .shown
-        .iter()
-        .map(|&id| {
-            if id == 0 {
-                return empty();
-            }
-            ArmySlot {
-                id,
-                state: pa.states.get(&id).copied().unwrap_or(0),
-                health: pa
-                    .counts
-                    .get(&id)
-                    .copied()
-                    .unwrap_or(paragon_core::world::objects::plot_actions::ARMY_INFO_DEFAULT_COUNT),
-                updated: pa.updated.contains(&id),
-                cooldown_time: pa.cooldowns.get(&id).map_or(0.0, |c| c.remaining),
-                cooldown_percent: pa.cooldowns.get(&id).map_or(0.0, |c| c.percent),
-            }
-        })
-        .collect();
-    let view = ArmyView {
-        action_set: pa.set,
-        new_action_set: pa.new_set,
-        enabled: pa.enabled,
-        slots,
-    };
+    let view = ArmyView::of(&world.0.plot_actions);
     if t.army.as_ref() != Some(&view) {
         t.army = Some(view);
     }

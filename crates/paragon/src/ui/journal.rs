@@ -21,12 +21,13 @@ use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 use paragon_core::gui::full_screen::Screen;
+use paragon_core::gui::panels::journal::take_group_writes;
 use paragon_core::gui::tree::{CodexGroupView, CodexView, GroupView, QuestView};
 
 /// The scene shown (`SetFullScreenGUI Journal`, every path to it): what it reads is made now, before the movie's first frame, and
 /// its show runs on it (0x00708280, the journal being the world's).
 pub(crate) fn on_show(tree: &SharedTree, world: &ScriptWorld, talks: &Talks) {
-    let view = view_of(&world.0, talks);
+    let view = view_of(&world.0.journal, talks);
     let mut t = tree.0.lock().unwrap();
     t.journal_scene.on_show(&world.0.journal, &view.codex);
     t.journal = view;
@@ -67,49 +68,23 @@ pub fn journal_view(
     if !tree.0.lock().unwrap().up(Screen::Journal) {
         return;
     }
-    take_group_writes(&tree, &mut world);
+    // What the movie wrote of the groups (core's `take_group_writes`): the world is marked changed only where it wrote.
+    if take_group_writes(&mut tree.0.lock().unwrap(), &mut world.bypass_change_detection().0.journal) {
+        world.set_changed();
+    }
     if time.elapsed_secs() < *next {
         return;
     }
     *next = time.elapsed_secs() + 0.5;
-    let view = view_of(&world.0, &talks);
+    let view = view_of(&world.0.journal, &talks);
     let mut t = tree.0.lock().unwrap();
     if t.journal != view {
         t.journal = view;
     }
 }
 
-/// What the movie wrote of the groups: a group's two Expanded flags, kept on the journal's own record (the attributes
-/// are the group's, set through the data tree; a save writes them, `Journal::WriteToSave` 0x006ED770) and shown in the
-/// view at once. The view's groups are the journal's, in its order. The world is written only where the movie wrote.
-fn take_group_writes(tree: &SharedTree, world: &mut ResMut<ScriptWorld>) {
-    let mut t = tree.0.lock().unwrap();
-    for n in 0..world.0.journal.groups.len() {
-        for (member, completed) in [("ExpandedInCurrentQuests", false), ("ExpandedInCompletedQuests", true)] {
-            let Some(v) = t.written.remove(&format!("Journal.PlotGroups.{n}.{member}")) else {
-                continue;
-            };
-            let open = matches!(v.as_str(), "true" | "1");
-            let group = &mut world.0.journal.groups[n];
-            let view = t.journal.groups.get_mut(n);
-            if completed {
-                group.open_in_completed = open;
-                if let Some(view) = view {
-                    view.expanded_in_completed = open;
-                }
-            } else {
-                group.open_in_current = open;
-                if let Some(view) = view {
-                    view.expanded_in_current = open;
-                }
-            }
-        }
-    }
-}
-
 /// What the screen reads of the journal, as the world has it now.
-fn view_of(w: &paragon_core::world::World, talks: &Talks) -> paragon_core::gui::tree::JournalView {
-    let j = &w.journal;
+fn view_of(j: &paragon_core::world::plots::journal::Journal, talks: &Talks) -> paragon_core::gui::tree::JournalView {
     let plots_view: Vec<QuestView> = j.in_progress.iter().map(|e| quest(talks, e)).collect();
     let completed: Vec<QuestView> = j.completed.iter().map(|e| quest(talks, e)).collect();
     // `Journal.PlotGroups` is the journal's whole list of groups (the attribute `Journal::Journal` 0x006F6350 files under
