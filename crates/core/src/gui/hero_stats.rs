@@ -10,7 +10,8 @@ use crate::TABLE_ABILITIES;
 use crate::game::abilities::held::AbilityType;
 use crate::game::combat::{HEALTH, MANA_STAMINA};
 use crate::game::items::{SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO};
-use crate::scripting::commands::Functions;
+use crate::world::World;
+use crate::world::game::Data;
 use crate::world::properties::{BASE, CURRENT, MODIFIER, TOTAL};
 use crate::world::state::object::Object;
 
@@ -259,9 +260,12 @@ impl HeroStatsXml {
 /// - `operator new` answering null for an element (0x007B910C and its like): the exe's own allocation failure;
 /// - the abilities' labels (`CRules::GetString` 0x00A2CC40 at 0x007B98EC) and each item's name (0x007BA36C), read and
 ///   used for nothing.
-pub fn write_hero_stats_xml(f: &Functions<'_>, players: &Path, folder: &str) -> Option<HeroStatsXml> {
-    let world = &*f.game.world;
-    let data = f.game.tables;
+pub fn write_hero_stats_xml(
+    world: &World,
+    data: Option<&dyn Data>,
+    players: &Path,
+    folder: &str,
+) -> Option<HeroStatsXml> {
     let hero = world.hero();
     let h = world.get(hero)?;
     let hc = h.creature_data()?;
@@ -384,7 +388,7 @@ pub fn write_hero_stats_xml(f: &Functions<'_>, players: &Path, folder: &str) -> 
         if stack > 1 {
             e.set_attribute("StackSize", stack);
         }
-        let properties = crate::game::items::item_props::item_property_ids(f.game.world, item, true);
+        let properties = crate::game::items::item_props::item_property_ids(world, item, true);
         if !properties.is_empty() {
             let mut ids = Element::new("ItemPropertyList");
             let mut powers = Element::new("ItemPropertyPowerList");
@@ -397,7 +401,7 @@ pub fn write_hero_stats_xml(f: &Functions<'_>, players: &Path, folder: &str) -> 
                 power.set_attribute("Index", index);
                 power.set_attribute(
                     "ID",
-                    crate::game::items::item_props::item_property_power(f.game.world, item, item_property, true),
+                    crate::game::items::item_props::item_property_power(world, item, item_property, true),
                 );
                 powers.children.push(power);
             }
@@ -427,7 +431,6 @@ mod tests {
     use crate::math::Vec3;
     use crate::scripting::value::OBJECT_INVALID;
     use crate::test_support::{Fixture, Strings, TableRows};
-    use crate::world::World;
     use crate::world::state::object::ObjectType;
 
     /// Fixture: the tables the function reads, by what it asks them.
@@ -460,9 +463,7 @@ mod tests {
 
     /// What the function answers for the world's hero, the characters' folder `players`.
     fn written(w: &mut World, data: &Fixture, folder: &str) -> Option<HeroStatsXml> {
-        let mut f = crate::scripting::delivery::functions(w);
-        f.game.tables = Some(data);
-        write_hero_stats_xml(&f, Path::new("players"), folder)
+        write_hero_stats_xml(w, Some(data), Path::new("players"), folder)
     }
 
     /// The `PlayerCharacter` element written for the folder `Ana`.

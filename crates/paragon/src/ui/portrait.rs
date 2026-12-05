@@ -314,7 +314,7 @@ fn update_character_portrait(
 /// exe opens it, with no folder made for it (`fopen_s` at 0x004B53E0): where that fails nothing is written.
 fn write_hero_stats_xml(
     mut chargen: ResMut<crate::ui::gui::chargen_messages::CharGenState>,
-    mut world: ResMut<crate::scripting::ScriptWorld>,
+    world: Res<crate::scripting::ScriptWorld>,
     install: Option<Res<Install>>,
     talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
     folder: Res<crate::save::savewrite::HeroFolder>,
@@ -327,12 +327,9 @@ fn write_hero_stats_xml(
     let Some(install) = install else { return };
     let players = daolib_sys::save::own_characters_dir();
     let data = crate::scripting::install_data::InstallData::new(&install.0, talks.as_deref());
-    let mut functions = paragon_core::scripting::delivery::functions(&mut world.0);
-    functions.game.tables = Some(&data);
     let folder = folder.0.as_deref().unwrap_or_default();
-    let Some(stats) = paragon_core::gui::hero_stats::write_hero_stats_xml(&functions, &players, folder) else {
-        return;
-    };
+    let stats = paragon_core::gui::hero_stats::write_hero_stats_xml(&world.0, Some(&data), &players, folder);
+    let Some(stats) = stats else { return };
     match std::fs::write(&stats.path, stats.file_bytes()) {
         Ok(()) => info!("hero stats: {}", stats.path.display()),
         Err(e) => warn!("hero stats: {}: {e}", stats.path.display()),
