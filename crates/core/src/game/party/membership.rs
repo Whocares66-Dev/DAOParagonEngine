@@ -448,6 +448,10 @@ pub(crate) fn script_backend_set_follower_state(game: &mut Game<'_>, o: u32, sta
     }
 }
 
+/// The tag `CCParty::AddToPool` tests for the dog (the wide string at 0x00B05EF8, pushed at 0x0063A160), compared by
+/// `ECString::operator==(const wchar_t *)` (0x004C0E10), which is `wstring::compare` over both lengths: exact, case and all.
+const DOG_TAG: &str = "gen00fl_dog";
+
 /// `CCParty::AddToPool` (0x0063A020). A pool member only has its record's state rewritten. A newcomer (a creature) is
 /// appended to the pool with a new record, and then, in the exe's order:
 /// - it takes the party's auto-level default unless its own is forced (2), where it already has party data
@@ -479,7 +483,7 @@ fn add_to_pool(game: &mut Game<'_>, o: u32, state: FollowerState) {
     } else if let Some(name) = game
         .world
         .get(o)
-        .filter(|c| c.tag.eq_ignore_ascii_case("gen00fl_dog"))
+        .filter(|c| c.tag == DOG_TAG)
         .and_then(|c| c.name.text.as_ref().filter(|n| !n.is_empty()).cloned())
     {
         game.world.party_state.names.dog = name; // 0x0063A172

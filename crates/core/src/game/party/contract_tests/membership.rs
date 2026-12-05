@@ -247,14 +247,16 @@ fn a_creature_joining_the_pool_takes_the_auto_level_default() {
 }
 
 /// When a creature joins the pool, the party shall immediately take its name as the hero's for rank 1, else as the
-/// dog's for the tag gen00fl_dog. [AddToPool 0x0063A020: 0x0063A14D, SetHero 0x00630240, 0x0063A15E, 0x0063A172]
+/// dog's for the tag gen00fl_dog, spelled exactly so. [AddToPool 0x0063A020: 0x0063A14D, SetHero 0x00630240,
+/// 0x0063A15E, 0x0063A160 `operator==` 0x004C0E10, 0x0063A172]
 #[test]
 fn a_creature_joining_the_pool_names_the_hero_or_the_dog() {
     // (case, tag, rank, name, the hero's name after, the dog's name after)
-    let cases: [(&str, &str, i32, &str, &str, &str); 4] = [
+    let cases: [(&str, &str, i32, &str, &str, &str); 5] = [
         ("rank 2", "b", 2, "Other", "", ""),
         ("another follower", "gen00fl_alistair", 2, "Alistair", "", ""),
         ("the dog", "gen00fl_dog", 2, "Barkspawn", "", "Barkspawn"),
+        ("the tag in capitals", "GEN00FL_DOG", 2, "Barkspawn", "", ""),
         ("rank 1", "a", 1, "Star", "Star", ""),
     ];
     for (case, tag, r, name, first, dog) in cases {
