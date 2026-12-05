@@ -112,14 +112,24 @@ const NEAR: f32 = 1.0;
 /// A movement direction shorter than this is none: the facing turns the formation (0x00B1CE68).
 const UNIT: f32 = 0.99;
 /// The party's follow state: its 0.5 s accumulator (party +0x224), the time since the sides last
-/// swapped (+0x228) and whether they are swapped (the byte +0x450 being 0); and the last move
-/// order's time and point (the steering's, 0x00764020).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// swapped (+0x228) and whether they are swapped (the byte +0x450 being 0); and each creature's
+/// last move order as its own steering keeps it (`PlayerSteering`'s `lastMoveTick` and
+/// `lastMovePoint`, 0x00764020), by the creature steered.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct FollowState {
     pub timer: f32,
     pub since_flip: f32,
     pub swapped: bool,
-    pub last_order: Option<(f64, Vec3)>,
+    pub last_orders: std::collections::HashMap<u32, LastOrder>,
+}
+
+/// A steering's last kept move order (`PlayerSteering::MoveToPoint` 0x00764020, the stores at 0x00764131): the real
+/// clock's reading in whole milliseconds as `GetTickCount` gives it (`CALL 0x0041E870` at 0x00764040, a 32-bit count
+/// that wraps), and the point.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LastOrder {
+    pub tick: u32,
+    pub point: Vec3,
 }
 
 /// How a creature moves, as the host's mover has it: where its path ends (the movement
@@ -923,10 +933,12 @@ pub fn replan(world: &mut World) {
     world.party_state.follow.timer = PERIOD;
 }
 
-/// How long a click's same point is ignored, seconds, and how near is the same, metres squared
+/// How long a click's same point is ignored, in the real clock's milliseconds, and how near is the same, metres squared
 /// (0x00764020: 1000 ms, `0076404a CMP EAX,0x3e8`; 0.01 squared, the float at 0x00AF7498).
-const REPEAT_WITHIN: f64 = 1.0;
+const REPEAT_WITHIN_MS: u32 = 1000;
 const SAME_POINT: f32 = 0.01;
+/// The microseconds of a millisecond, by which the real clock's reading is made `GetTickCount`'s unit.
+const MICROSECONDS_PER_MS: i64 = 1000;
 /// A point this near the controlled creature's own move's end gives no new order (0x00764020).
 const SAME_DESTINATION: f32 = 0.1;
 /// Each mover's start put off by this much more than the last's, milliseconds (0x006389F0).
@@ -1025,21 +1037,29 @@ pub fn group_move(game: &mut Game<'_>, point: Vec3, run: bool, ground: Option<Gr
     let leader = controlled(game.world);
     let Some(l) = game.world.get(leader) else { return };
     let (area, from, orientation) = (l.area, l.position, l.orientation);
-    let now = game.world.now;
-    // The repeat: strictly under 0.01 squared on the ground (z taken as 0, `00764061 FLDZ / FMUL ST0`), within the second
-    // (`0076404a CMP EAX,0x3e8 / JNC 0x00764080`); `0076406f FCOMP [0x00af7498] / TEST AH,0x5 / JNP 0x0076413b` leaves before
-    // the keep, so neither the point nor the tick is kept then.
-    if let Some((at, last)) = game.world.party_state.follow.last_order
-        && now - at < REPEAT_WITHIN
+    // The real clock, not the world's (`GetTickCount`, 0x00764040): a second passes while the game is paused. The count
+    // is 32 bits and the difference is taken unsigned (`SUB / CMP EAX,0x3e8 / JNC`), so it wraps as the exe's does.
+    let now = game.world.slice.now_us().div_euclid(MICROSECONDS_PER_MS) as u32;
+    // The repeat, against the steered creature's own last order (the steering is each creature's, so another creature's
+    // click is no repeat of this one's): strictly under 0.01 squared on the ground (z taken as 0, `00764061 FLDZ / FMUL
+    // ST0`), within the second (`0076404a CMP EAX,0x3e8 / JNC 0x00764080`); `0076406f FCOMP [0x00af7498] / TEST AH,0x5 /
+    // JNP 0x0076413b` leaves before the keep, so neither the point nor the tick is kept then. A creature never ordered has
+    // the constructor's tick 0 and the origin (0x00763650), which a machine up over a second never repeats: none here.
+    if let Some(last) = game.world.party_state.follow.last_orders.get(&leader)
+        && now.wrapping_sub(last.tick) < REPEAT_WITHIN_MS
         && {
-            let (dx, dy) = (last.x - point.x, last.y - point.y);
+            let (dx, dy) = (last.point.x - point.x, last.point.y - point.y);
             dx * dx + dy * dy < SAME_POINT
         }
     {
         return;
     }
     // Kept whether or not the group move follows (0x00764131).
-    game.world.party_state.follow.last_order = Some((now, point));
+    game.world
+        .party_state
+        .follow
+        .last_orders
+        .insert(leader, LastOrder { tick: now, point });
     // The walk's own goal (the path object B's +0x30, `[[creature+0xA40]+0x30]`, which every stop zeroes, 0x00A62F30; DAOLib
     // dev/PATHFINDING.md): a click strictly within 0.1 m of it, in three dimensions (`007640af FLD [EAX+0x30]` ..
     // `00764108 FCOMP double ptr [0x00ae7d70] / TEST AH,0x1 / JNZ 0x00764131`), orders nothing.

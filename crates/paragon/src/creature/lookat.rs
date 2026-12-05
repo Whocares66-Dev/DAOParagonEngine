@@ -115,6 +115,7 @@ pub(crate) fn controlled_look(
     under: Option<Res<crate::input::controls::UnderCursor>>,
     selected: Option<Res<crate::input::target_cycle::SelectedTarget>>,
     over: Option<Res<crate::ui::hud::PointerOverGui>>,
+    cutoff: Option<Res<crate::camera::cutoff::Cutoff>>,
     controlled: Query<(Entity, &ScriptObject, &Transform), With<crate::movement::follow::Controlled>>,
     mut figures: Query<(&crate::creature::figure::FigureOf, &mut LookAt)>,
     mut hover: Local<CursorHover>,
@@ -138,7 +139,13 @@ pub(crate) fn controlled_look(
             .is_some_and(|i| i.is_down(paragon_core::input::tables::NumberedInput::FreeLookMode));
         // Combat's `UpdateLookAtOffset` does nothing (core's `GameMode::updates_look_at_offset`): the offset stays (0, 0).
         if world.0.game_mode_controller.mode().updates_look_at_offset() {
-            offset = controlled_look_offset(view, facing.core(), free_look, camera.is_tactical_view());
+            // The pitch goes where the camera is above the roof cutoff over its focus (the controller's slot 0x38,
+            // 0x0076F6E0, at 0x0070B91D), which is not the tactical view's flag; with no area's cutoff, the default's.
+            let above = cutoff.as_deref().map_or_else(
+                || crate::camera::cutoff::Cutoff::default().camera_above(camera),
+                |c| c.camera_above(camera),
+            );
+            offset = controlled_look_offset(view, facing.core(), free_look, above);
         }
         let globals = figures
             .iter()

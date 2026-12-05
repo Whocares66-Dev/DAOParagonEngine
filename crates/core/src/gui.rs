@@ -350,9 +350,10 @@ pub struct Interface {
     /// The client options the getters read (`ClientOptions` 0x00C32938; the host sets them from DragonAge.ini): AutoPauseCombat
     /// (+0xB8), ShowSpecialMoveFloaties (+0xF8) and the plot assist level (+0xA8, GAME_PLOT_ASSIST_*).
     pub auto_pause_combat: bool,
-    /// The option byte `GameModeExplore::BeginTargeting` (0x0070BA30, 0x0070BA69) reads through `Stub::GetByte_0xC` at
-    /// `ClientOptions` +0x614: set, an ability's order shows "Target Required" and begins no aim. The host keeps it off
-    /// (the default) until a reading finds the ini key that sets it (#169).
+    /// The option `GameModeExplore::BeginTargeting` (0x0070BA30, 0x0070BA69) reads: the debug options' `EnableController`
+    /// (`ClientOptions` +0x614, the bool attribute at +0x98 of its `DebugOptions`, DragonAge.ini's [DebugOptions]
+    /// EnableController, false where the file has none: the options' constructor registers it so). Set, an ability's
+    /// order shows "Target Required" and begins no aim. The host keeps it off, the default.
     pub target_required: bool,
     pub show_special_move_floaties: bool,
     pub plot_assist: i32,
@@ -587,7 +588,7 @@ impl Interface {
         });
     }
 
-    /// The head of `GameModeExplore::BeginTargeting` (0x0070BA30): with the option at `ClientOptions` +0x614 set
+    /// The head of `GameModeExplore::BeginTargeting` (0x0070BA30): with the debug option EnableController set
     /// ([`Interface::target_required`], 0x0070BA69) it shows "Target Required" and returns without beginning the aim;
     /// whether it did.
     pub fn refuses_targeting(&mut self) -> bool {

@@ -51,8 +51,8 @@ const EVENT_INVENTORY_FULL: i32 = crate::scripting::event_types::inventory_full:
 const FOLLOW_REMOVED_COMMAND: u64 = 20;
 /// The distance of the follow's moves (0x00B1CE64).
 const FOLLOW_MOVE_DISTANCE: f32 = 1e-6;
-/// A click's same point is ignored this long, seconds (0x0076404A).
-const REPEAT_WITHIN: f64 = 1.0;
+/// A click's same point is ignored this long, the real clock's milliseconds (0x0076404A).
+const REPEAT_WITHIN_MS: u32 = 1000;
 /// A click this near the walk's goal orders nothing, metres (0x00AE7D70).
 const SAME_DESTINATION: f32 = 0.1;
 /// Each group mover's start is put off this much more, milliseconds (0x006389F0).
@@ -3279,7 +3279,7 @@ fn a_queued_moves_override_clears_the_queue() {
     );
     w.get_mut(hero).unwrap().commands.clear();
     w.add_command(hero, wait(true));
-    w.party_state.follow.last_order = None;
+    w.party_state.follow.last_orders.clear();
     group_move(&mut commands(&mut w).game, Vec3::new(5.0, 30.0, 0.0), true, None);
     let kinds: Vec<i32> = queued(&w, hero).iter().map(|c| c.kind).collect();
     assert_eq!(kinds, vec![WAIT, MOVE_TO_LOCATION]);
@@ -3287,30 +3287,44 @@ fn a_queued_moves_override_clears_the_queue() {
 
 // The click.
 
-/// When the player clicks a move within 1000 ms of the last kept point and under 0.1 m from it on the ground, the
-/// steering shall immediately order nothing and keep nothing. [MoveToPoint 0x00764020: 0x0076404A, 0x0076406F]
+/// When the player clicks a move within 1000 ms of the real clock of the steered creature's last kept point and under
+/// 0.1 m from it on the ground, the steering shall immediately order nothing and keep nothing; the world's own clock,
+/// which stands in a pause, plays no part. [MoveToPoint 0x00764020: GetTickCount 0x00764040, 0x0076404A, 0x0076406F]
 #[test]
 fn a_click_repeated_within_a_second_orders_nothing() {
     let p = Vec3::new(0.0, 10.0, 0.0);
     let q = Vec3::new(0.0, 10.2, 0.0);
-    // (case, the second click's time, its point, whether it is ordered, the point and time kept)
+    // (case, the second click's real time in ms, its point, whether it is ordered, the tick and point kept)
     let cases = [
         (
             "0.09 m off on the ground and 5 m up, within",
-            REPEAT_WITHIN - 0.01,
+            REPEAT_WITHIN_MS - 10,
             Vec3::new(0.09, 10.0, 5.0),
             false,
-            (0.0, p),
+            (0, p),
         ),
-        ("0.2 m off, within", 0.5, q, true, (0.5, q)),
-        ("the same point 1 s later", REPEAT_WITHIN, p, true, (REPEAT_WITHIN, p)),
+        ("0.2 m off, within", 500, q, true, (500, q)),
+        ("the same point 1 s later", REPEAT_WITHIN_MS, p, true, (REPEAT_WITHIN_MS, p)),
     ];
     for (case, now, at, ordered, kept) in cases {
         let (mut w, _) = group(1, BEHIND);
+        let hero = w.hero();
+        let ms = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(0));
+        let clock = ms.clone();
+        w.slice
+            .set_clock(move || clock.load(std::sync::atomic::Ordering::Relaxed) * 1000);
         assert!(clicked(&mut w, p).is_some(), "{case}: the first click");
-        w.now = now;
+        // The world's clock does not move: a pause.
+        ms.store(i64::from(now), std::sync::atomic::Ordering::Relaxed);
         assert_eq!(clicked(&mut w, at).map(|g| g.1), ordered.then_some(at), "{case}");
-        assert_eq!(w.party_state.follow.last_order, Some(kept), "{case}");
+        assert_eq!(
+            w.party_state.follow.last_orders.get(&hero),
+            Some(&LastOrder {
+                tick: kept.0,
+                point: kept.1
+            }),
+            "{case}"
+        );
     }
     // A group move's repeat alike.
     let (mut w, f) = party(2, Vec3::new(0.0, -100.0, 0.0));
@@ -3318,6 +3332,21 @@ fn a_click_repeated_within_a_second_orders_nothing() {
     select_all(&mut w);
     group_move(&mut commands(&mut w).game, p, false, None);
     assert_eq!(goal(&w, f[1]), None);
+}
+
+/// When the player clicks a point for a creature newly controlled, the steering shall order the move though another
+/// creature was sent to that point within the second: each creature's steering keeps its own last order.
+/// [PlayerSteering::MoveToPoint 0x00764020: lastMoveTick and lastMovePoint are the steering's own, made 0 at 0x00763650]
+#[test]
+fn a_click_repeats_only_the_same_creatures_last_order() {
+    let p = Vec3::new(0.0, 10.0, 0.0);
+    let (mut w, f) = group(1, BEHIND);
+    w.slice.set_clock(|| 0);
+    assert!(clicked(&mut w, p).is_some(), "the hero's click");
+    set_selection(&mut w, f[0], false);
+    w.get_mut(f[0]).unwrap().commands.clear();
+    group_move(&mut commands(&mut w).game, p, true, None);
+    assert_eq!(goal(&w, f[0]).map(|g| g.1), Some(p), "the other creature's first order to the same point");
 }
 
 /// When the player clicks a move under 0.1 m in 3-D from the controlled creature's walk's goal, the steering shall
@@ -3335,7 +3364,11 @@ fn a_click_on_the_walks_goal_orders_nothing() {
         let hero = w.hero();
         walk_to(&mut w, hero, end, Vec2::new(0.0, 1.0));
         assert_eq!(clicked(&mut w, at).map(|g| g.1), ordered.then_some(at), "{case}");
-        assert_eq!(w.party_state.follow.last_order, Some((0.0, at)), "{case}: kept");
+        assert_eq!(
+            w.party_state.follow.last_orders.get(&hero).map(|o| o.point),
+            Some(at),
+            "{case}: kept"
+        );
     }
     // A group move alike, past the repeat's second.
     let (mut w, f) = group(1, Vec3::new(0.0, 2.0, 0.0));

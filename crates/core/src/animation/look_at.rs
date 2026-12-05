@@ -1104,11 +1104,13 @@ impl Aim {
 /// (`view` the way the rig looks, the quaternion at rig +0x90's yaw and pitch) minus the creature's facing (`facing`, CCObject
 /// +0x130: `Vector3::ToAngle` 0x004EE570 = atan2(-x, y) and `Elevation` 0x004EE5A0 = atan2(z, hypot(x, y))), each brought into
 /// -180..180 (`Angle::Wrap`). Both are 0 with no rig (`view` none), under `FreeLookMode` (input 25), and when the yaw is more than 120
-/// degrees off (double 0x00AFE6B8); the pitch alone is 0 in the tactical view (the controller's vtable +0x38, CAMERA.md:245).
+/// degrees off (double 0x00AFE6B8); the pitch alone is 0 where the camera is above the roof cutoff (`above_roof_cutoff`: the
+/// explore controller's slot 0x38, `CameraControllerExplore::IsCameraAboveRoofCutoff` 0x0076F6E0, the rig's place more than the
+/// area's cutoff height over the orbit's focus; not the tactical view's flag, which is the slots 0x3C and 0x44).
 /// The rig quaternion's `Quaternion::Yaw` (0x004EE310) is atan2(-2(xy - wz), 1 - 2(x^2 + z^2)) times 180/pi (the doubles -2.0 at 0x00AF2660
 /// and 57.29578 at 0x00AF0E50), the y axis `GetYAxis` (0x004CBD30) gives, through `ToAngle`'s atan2(-x, y); `Pitch` (0x004EE370) is the
 /// same axis' `Elevation`: `view` is that axis.
-pub fn controlled_look_offset(view: Option<Vec3>, facing: Vec3, free_look: bool, tactical: bool) -> (f32, f32) {
+pub fn controlled_look_offset(view: Option<Vec3>, facing: Vec3, free_look: bool, above_roof_cutoff: bool) -> (f32, f32) {
     let Some(view) = view.filter(|_| !free_look) else {
         return (0.0, 0.0);
     };
@@ -1125,7 +1127,7 @@ pub fn controlled_look_offset(view: Option<Vec3>, facing: Vec3, free_look: bool,
     if yaw.abs() > 120.0 {
         return (0.0, 0.0);
     }
-    (yaw, if tactical { 0.0 } else { pitch })
+    (yaw, if above_roof_cutoff { 0.0 } else { pitch })
 }
 
 /// `LookAt::SetTargetSlot` (0x006CA950, through `CCCreature::SetLookAtTarget` 0x0069EAA0): what a look-at slot (+0x14C + 4 x slot)
@@ -1717,8 +1719,8 @@ mod tests {
             Vec3::from_angle(30.0),
             Vec3::new(0.0, 0.9, 0.4),
         ] {
-            for tactical in [false, true] {
-                assert_eq!(controlled_look_offset(Some(view), facing, true, tactical), (0.0, 0.0));
+            for above in [false, true] {
+                assert_eq!(controlled_look_offset(Some(view), facing, true, above), (0.0, 0.0));
             }
         }
     }
@@ -1768,9 +1770,11 @@ mod tests {
         }
     }
 
-    /// The tactical view (controller vtable +0x38, 0x0070B91D) zeroes the pitch alone; the yaw stays.
+    /// While the camera is above the area's roof cutoff over its focus, the controlled creature's resting look shall keep
+    /// its yaw and take no pitch. [UpdateLookAtOffset 0x0070B7D0: the controller's slot 0x38 at 0x0070B91D,
+    /// IsCameraAboveRoofCutoff 0x0076F6E0]
     #[test]
-    fn update_look_at_offset_tactical_view_drops_only_the_pitch() {
+    fn a_camera_above_the_roof_cutoff_drops_only_the_looks_pitch() {
         let view = Vec3::new(-0.9397, 0.0, -0.342);
         let facing = Vec3::new(0.0, 1.0, 0.0);
         let (yaw, pitch) = controlled_look_offset(Some(view), facing, false, true);
@@ -1780,7 +1784,7 @@ mod tests {
     }
 
     /// `GameModeExplore::UpdateCamera` (0x0070B6C0) with no rig (`this+0x58` null, the JZ at 0x0070B6EE) does not call
-    /// `UpdateLookAtOffset`, and with no view that offset is zero, whatever the creature faces or the tactical view.
+    /// `UpdateLookAtOffset`, and with no view that offset is zero, whatever the creature faces or the camera's height.
     #[test]
     fn update_camera_0x0070b6c0_with_no_rig_gives_no_look_offset() {
         for facing in [
@@ -1788,8 +1792,8 @@ mod tests {
             Vec3::new(-1.0, 0.0, 0.0),
             Vec3::new(0.6, -0.8, 0.0),
         ] {
-            for tactical in [false, true] {
-                assert_eq!(controlled_look_offset(None, facing, false, tactical), (0.0, 0.0));
+            for above in [false, true] {
+                assert_eq!(controlled_look_offset(None, facing, false, above), (0.0, 0.0));
             }
         }
     }

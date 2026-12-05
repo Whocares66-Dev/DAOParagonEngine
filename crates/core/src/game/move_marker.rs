@@ -1,9 +1,11 @@
-//! The destination marker of a move order (#353): the "Movement Indicator", vfx row 30000 (`SR_MOV`), drawn at the place the
-//! controlled creature was ordered to walk to.
+//! The destination marker of a move order (#353): the "Movement Indicator", vfx row 30000 (`SR_MOV`), drawn at the place
+//! each selected member of the party was ordered to walk to.
 //!
-//! `CCCreature::UpdatePartyAreaSlot` (0x006AE780), run for each creature by its update: a creature in the party that is the
-//! controlled one and not dead (slot 0x1D0) and whose `move_target` answers has its place held in an **area slot**;
-//! otherwise any slot it holds is released. A held slot is kept while the target stays the same; a new target releases it
+//! `CCCreature::UpdatePartyAreaSlot` (0x006AE780), which `CCParty::RefreshMembers` (0x00630040) runs for each active
+//! member in the explore and the combat mode's update (`GameModeExplore::UpdatePartyFollowers` 0x0070C020): a creature in
+//! the party that is selected (`CCParty::IsSelected` 0x006316D0, the whole selection +0x184, not the controlled creature
+//! alone) and not dead (slot 0x1D0) and whose `move_target` answers has its place held in an **area slot**; otherwise any
+//! slot it holds is released. So a group ordered together shows a marker at each member's own place. A held slot is kept while the target stays the same; a new target releases it
 //! (`ReleaseAreaSlot` 0x006A0D40: `CCArea::StopVfxByKey` 0x0067D110 hides the pooled visual and frees its entry) and reserves
 //! another (`ReserveAreaSlot` 0x006A0CE0: `CCArea::PlacePooledVfx` 0x00685E50 takes a free pooled visual of the area, else
 //! places a new one of row 30000, and shows it at the position). The pool is the exe's way of not making visuals again; here a
@@ -52,7 +54,7 @@ impl AreaSlots {
     /// `UpdatePartyAreaSlot` for one creature: its slot after the update, none where it holds none.
     pub fn update(&mut self, world: &World, creature: u32) -> Option<Slot> {
         let wanted = (crate::game::party::membership::in_party(world, creature)
-            && crate::game::party::selection::controlled(world) == creature
+            && crate::game::party::selection::selection(world).contains(&creature)
             && !world.creature_dead(creature))
         .then(|| get_move_to_location_target(world, creature))
         .flatten();
@@ -111,7 +113,27 @@ mod tests {
         o.commands.push_back(c);
     }
 
-    /// The marker follows the player's own move order of the controlled creature: kept while the place stays, replaced when it
+    /// While a party member is selected, alive and holds a move order of the player's, the game shall keep a destination
+    /// marker at that order's place, for every selected member and not the first alone; a member not selected has none.
+    /// [CCCreature::UpdatePartyAreaSlot 0x006AE780; CCParty::IsSelected 0x006316D0; RefreshMembers 0x00630040]
+    #[test]
+    fn every_selected_member_with_a_players_order_has_its_marker() {
+        use crate::game::party::selection::set_selection_list;
+        let (mut w, hero, a, b) = crate::game::party::tests_support::hero_a_b();
+        assert!(set_selection_list(&mut w, &[hero, a], true));
+        let mut slots = AreaSlots::default();
+        for (member, x) in [(hero, 1.0), (a, 2.0), (b, 3.0)] {
+            order(&mut w, member, Vec3::new(x, 0.0, 0.0), true);
+        }
+        let first = slots.update(&w, hero).expect("the first selected");
+        let second = slots.update(&w, a).expect("a selected member that is not the first");
+        assert_eq!((first.at.x, second.at.x), (1.0, 2.0), "each at its own place");
+        assert_eq!(slots.update(&w, b), None, "a member not selected");
+        assert!(set_selection_list(&mut w, &[hero], true));
+        assert_eq!(slots.update(&w, a), None, "its marker goes when it is no longer selected");
+    }
+
+    /// The marker follows the player's own move order of a selected member: kept while the place stays, replaced when it
     /// changes, gone when the order is (0x006AE780); a move a script gave (not the player's) shows none.
     #[test]
     fn the_marker_follows_the_controlled_creatures_player_order() {
