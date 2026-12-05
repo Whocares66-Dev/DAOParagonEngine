@@ -25,9 +25,9 @@ const DEPTH: u32 = 48;
 /// The extensions looked at: the kinds DAOLib's notes name as GFF, and their neighbours. One that is neither GFF
 /// version is counted as such and left.
 const EXTENSIONS: &[&str] = &[
-    "gda", "tlk", "dlg", "dlb", "cut", "cub", "plo", "cif", "arl", "rml", "are", "mmh", "msh", "phy", "ani", "gad", "mor",
-    "mop", "chr", "tnt", "stg", "cam", "utc", "uti", "utp", "utt", "utm", "utw", "uts", "bic", "lst", "ifo", "fxa", "fxm",
-    "vfx", "mao", "mat", "evt", "sav", "das", "gff", "erf",
+    "gda", "tlk", "dlg", "dlb", "cut", "cub", "plo", "cif", "arl", "rml", "are", "mmh", "msh", "phy", "ani", "gad",
+    "mor", "mop", "chr", "tnt", "stg", "cam", "utc", "uti", "utp", "utt", "utm", "utw", "uts", "bic", "lst", "ifo",
+    "fxa", "fxm", "vfx", "mao", "mat", "evt", "sav", "das", "gff", "erf",
 ];
 
 fn install() -> Option<Index> {
@@ -45,7 +45,9 @@ fn install() -> Option<Index> {
 fn sample(index: &Index) -> BTreeMap<String, Vec<String>> {
     let mut by_kind: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for name in index.names() {
-        let Some((_, extension)) = name.rsplit_once('.') else { continue };
+        let Some((_, extension)) = name.rsplit_once('.') else {
+            continue;
+        };
         if EXTENSIONS.contains(&extension) {
             by_kind.entry(extension.to_owned()).or_default().push(name);
         }
@@ -97,7 +99,13 @@ fn element_of(kind: u16) -> Option<(Element, gff4::Type)> {
 
 /// One struct read both ways: its label, its fields, and every value DAOLib's reading offers. The error names the
 /// first field that differs, by the path of labels to it.
-fn same_gff4(theirs: Gff4Node<'_>, ours: gff4::Struct<'_>, depth: u32, path: &str, tally: &mut Tally) -> Result<(), String> {
+fn same_gff4(
+    theirs: Gff4Node<'_>,
+    ours: gff4::Struct<'_>,
+    depth: u32,
+    path: &str,
+    tally: &mut Tally,
+) -> Result<(), String> {
     tally.structs += 1;
     if theirs.label() != ours.label() {
         return Err(format!("{path}: label {:?} against {:?}", theirs.label(), ours.label()));
@@ -105,7 +113,11 @@ fn same_gff4(theirs: Gff4Node<'_>, ours: gff4::Struct<'_>, depth: u32, path: &st
     let their_fields = theirs.fields();
     let our_fields = ours.fields();
     if their_fields.len() != our_fields.len() {
-        return Err(format!("{path}: {} fields against {}", their_fields.len(), our_fields.len()));
+        return Err(format!(
+            "{path}: {} fields against {}",
+            their_fields.len(),
+            our_fields.len()
+        ));
     }
     for (i, (t, f)) in their_fields.iter().zip(our_fields).enumerate() {
         if (t.label, t.kind, t.flags) != (f.label, f.kind, f.flags) {
@@ -195,7 +207,13 @@ fn as_their_text(bytes: &[u8]) -> String {
 
 /// One GFF3 struct read both ways: every field DAOLib's path reading offers, by the path it reads it with
 /// (`"A/B[2]/C"`). `prefix` is the path to this struct, empty or ending in a slash.
-fn same_gff3(theirs: &TheirGff3, ours: &gff3::Struct<'_>, prefix: &str, depth: u32, tally: &mut Tally) -> Result<(), String> {
+fn same_gff3(
+    theirs: &TheirGff3,
+    ours: &gff3::Struct<'_>,
+    prefix: &str,
+    depth: u32,
+    tally: &mut Tally,
+) -> Result<(), String> {
     tally.structs += 1;
     for (i, f) in ours.fields().iter().enumerate() {
         let label = f.label;
@@ -313,7 +331,13 @@ fn the_installs_gff4_files_read_as_daolib_reads_them() {
     }
     println!("GFF4 files read by extension: {counts:?}");
     tally.print();
-    assert!(wrong.is_empty(), "{} of {} files differ, the first: {:#?}", wrong.len(), tally.files, &wrong[..wrong.len().min(10)]);
+    assert!(
+        wrong.is_empty(),
+        "{} of {} files differ, the first: {:#?}",
+        wrong.len(),
+        tally.files,
+        &wrong[..wrong.len().min(10)]
+    );
     assert!(tally.files > 0, "the install has GFF4 files");
 }
 
@@ -349,6 +373,12 @@ fn the_installs_gff3_files_read_as_daolib_reads_them() {
     }
     println!("GFF3 files read by extension: {counts:?}");
     tally.print();
-    assert!(wrong.is_empty(), "{} of {} files differ, the first: {:#?}", wrong.len(), tally.files, &wrong[..wrong.len().min(10)]);
+    assert!(
+        wrong.is_empty(),
+        "{} of {} files differ, the first: {:#?}",
+        wrong.len(),
+        tally.files,
+        &wrong[..wrong.len().min(10)]
+    );
     assert!(tally.files > 0, "the install has GFF3 files");
 }

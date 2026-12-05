@@ -457,7 +457,11 @@ impl<'a> Struct<'a> {
 
     /// A Struct field's struct. None for an index that names no struct of the file.
     pub fn child(&self, label: &str) -> Option<Struct<'a>> {
-        struct_at(self.bytes, self.sections, self.typed(label, Type::Struct)?.data as usize)
+        struct_at(
+            self.bytes,
+            self.sections,
+            self.typed(label, Type::Struct)?.data as usize,
+        )
     }
 
     /// Where a List field's entries are, as bytes of the file, if the count and all of them lie in the list indices.
@@ -490,7 +494,9 @@ impl<'a> Struct<'a> {
 
     /// A List field's structs, an entry that names no struct of the file left out. Empty for a field that is no list.
     pub fn list(&self, label: &str) -> Vec<Struct<'a>> {
-        let Some(entries) = self.entries(label) else { return Vec::new() };
+        let Some(entries) = self.entries(label) else {
+            return Vec::new();
+        };
         entries
             .chunks_exact(4)
             .filter_map(|c| {
@@ -570,17 +576,30 @@ mod tests {
     fn the_top_struct_is_the_first_and_its_fields_carry_the_files_labels() {
         let bytes = file(
             &[(0xFFFF_FFFF, vec![0, 1]), (7, vec![2])],
-            &[("Tag", Type::Dword, 5), ("Inner", Type::Struct, 1), ("Value", Type::Int, (-2i32) as u32)],
+            &[
+                ("Tag", Type::Dword, 5),
+                ("Inner", Type::Struct, 1),
+                ("Value", Type::Int, (-2i32) as u32),
+            ],
             &[],
             &[],
         );
         let f = File::parse(&bytes).unwrap();
         assert_eq!((f.file_type(), f.version(), f.struct_count()), ("UTC", "V3.2", 2));
         let root = f.root();
-        assert_eq!(root.fields().iter().map(|x| x.label).collect::<Vec<_>>(), ["Tag", "Inner"]);
-        assert_eq!((root.u32("Tag"), root.i32("Tag"), root.u32("None")), (Some(5), None, None));
+        assert_eq!(
+            root.fields().iter().map(|x| x.label).collect::<Vec<_>>(),
+            ["Tag", "Inner"]
+        );
+        assert_eq!(
+            (root.u32("Tag"), root.i32("Tag"), root.u32("None")),
+            (Some(5), None, None)
+        );
         let inner = root.child("Inner").unwrap();
-        assert_eq!((inner.id(), inner.index(), inner.i32("Value"), inner.int("Value")), (7, 1, Some(-2), Some(-2)));
+        assert_eq!(
+            (inner.id(), inner.index(), inner.i32("Value"), inner.int("Value")),
+            (7, 1, Some(-2), Some(-2))
+        );
     }
 
     /// A field wider than 32 bits shall be read from the field data at its offset: a String and a Void after a 32-bit
@@ -641,10 +660,10 @@ mod tests {
         let f = File::parse(&bytes).unwrap();
         let s = f.root();
         assert_eq!(s.list_len("Items"), 3);
-        assert_eq!(s.list("Items").iter().map(|x| (x.id(), x.u8("N"))).collect::<Vec<_>>(), [
-            (10, Some(1)),
-            (20, Some(2))
-        ]);
+        assert_eq!(
+            s.list("Items").iter().map(|x| (x.id(), x.u8("N"))).collect::<Vec<_>>(),
+            [(10, Some(1)), (20, Some(2))]
+        );
         assert_eq!(s.list_item("Items", 2).map(|x| x.id()), Some(20));
         assert!(s.list_item("Items", 1).is_none() && s.list_item("Items", 3).is_none());
     }

@@ -23,7 +23,9 @@ fn files(folder: &Path, extension: &str) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut left = vec![folder.to_path_buf()];
     while let Some(next) = left.pop() {
-        let Ok(entries) = std::fs::read_dir(&next) else { continue };
+        let Ok(entries) = std::fs::read_dir(&next) else {
+            continue;
+        };
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_dir() {
@@ -39,7 +41,11 @@ fn files(folder: &Path, extension: &str) -> Vec<PathBuf> {
 
 /// Fails naming the file and the field where the two readings differ.
 fn same<T: PartialEq + std::fmt::Debug>(file: &Path, field: &str, new: T, old: T) {
-    assert!(new == old, "{}: {field}: paragon-formats {new:?}, DAOLib {old:?}", file.display());
+    assert!(
+        new == old,
+        "{}: {field}: paragon-formats {new:?}, DAOLib {old:?}",
+        file.display()
+    );
 }
 
 /// A float as its bits, so that a NaN compares as itself.
@@ -72,24 +78,55 @@ fn compare_event(file: &Path, new: &fev::EventPath<'_>, old: &daolib_sys::FevEve
     same(file, &at("simple"), e.simple, old.simple);
     same(file, &at("volume"), bits(e.volume), bits(old.volume));
     same(file, &at("pitch"), bits(e.pitch), bits(old.pitch));
-    same(file, &at("pitch randomization"), bits(e.pitch_randomization), bits(old.pitch_randomization));
-    same(file, &at("volume randomization"), bits(e.volume_randomization), bits(old.volume_randomization));
+    same(
+        file,
+        &at("pitch randomization"),
+        bits(e.pitch_randomization),
+        bits(old.pitch_randomization),
+    );
+    same(
+        file,
+        &at("volume randomization"),
+        bits(e.volume_randomization),
+        bits(old.volume_randomization),
+    );
     same(file, &at("max playbacks"), e.max_playbacks, old.max_playbacks);
     same(file, &at("mode"), e.mode, old.mode);
     same(file, &at("min distance"), bits(e.min_distance), bits(old.min_distance));
     same(file, &at("max distance"), bits(e.max_distance), bits(old.max_distance));
     same(file, &at("cone inside"), bits(e.cone_inside), bits(old.cone_inside));
     same(file, &at("cone outside"), bits(e.cone_outside), bits(old.cone_outside));
-    same(file, &at("cone outside volume"), bits(e.cone_outside_volume), bits(old.cone_outside_volume));
+    same(
+        file,
+        &at("cone outside volume"),
+        bits(e.cone_outside_volume),
+        bits(old.cone_outside_volume),
+    );
     same(file, &at("fade in"), e.fade_in_ms, old.fade_in_ms);
     same(file, &at("fade out"), e.fade_out_ms, old.fade_out_ms);
 
-    let new_parameters: Vec<_> = e.parameters.iter().map(|p| (p.name.clone(), bits(p.min), bits(p.max))).collect();
-    let old_parameters: Vec<_> = old.parameters.iter().map(|p| (p.name.clone(), bits(p.min), bits(p.max))).collect();
+    let new_parameters: Vec<_> = e
+        .parameters
+        .iter()
+        .map(|p| (p.name.clone(), bits(p.min), bits(p.max)))
+        .collect();
+    let old_parameters: Vec<_> = old
+        .parameters
+        .iter()
+        .map(|p| (p.name.clone(), bits(p.min), bits(p.max)))
+        .collect();
     same(file, &at("parameters"), new_parameters, old_parameters);
 
-    let new_properties: Vec<_> = e.properties.iter().map(|p| property_key(&p.name, &property(&p.value))).collect();
-    let old_properties: Vec<_> = old.properties.iter().map(|(name, value)| property_key(name, value)).collect();
+    let new_properties: Vec<_> = e
+        .properties
+        .iter()
+        .map(|p| property_key(&p.name, &property(&p.value)))
+        .collect();
+    let old_properties: Vec<_> = old
+        .properties
+        .iter()
+        .map(|(name, value)| property_key(name, value))
+        .collect();
     same(file, &at("user properties"), new_properties, old_properties);
 
     same(file, &at("layer count"), e.layers.len(), old.layers.len());
@@ -99,22 +136,58 @@ fn compare_event(file: &Path, new: &fev::EventPath<'_>, old: &daolib_sys::FevEve
         let new_instances: Vec<_> = layer
             .instances
             .iter()
-            .map(|i| (u32::from(i.definition), bits(i.start), bits(i.length), i.loop_mode, i.loop_count, i.unknown1))
+            .map(|i| {
+                (
+                    u32::from(i.definition),
+                    bits(i.start),
+                    bits(i.length),
+                    i.loop_mode,
+                    i.loop_count,
+                    i.unknown1,
+                )
+            })
             .collect();
         let old_instances: Vec<_> = old_layer
             .instances
             .iter()
-            .map(|i| (i.definition, bits(i.start), bits(i.length), i.loop_mode, i.loop_count, i.mode))
+            .map(|i| {
+                (
+                    i.definition,
+                    bits(i.start),
+                    bits(i.length),
+                    i.loop_mode,
+                    i.loop_count,
+                    i.mode,
+                )
+            })
             .collect();
         same(file, &at("instances"), new_instances, old_instances);
-        same(file, &at("envelope count"), layer.envelopes.len(), old_layer.envelopes.len());
+        same(
+            file,
+            &at("envelope count"),
+            layer.envelopes.len(),
+            old_layer.envelopes.len(),
+        );
         for (n, (envelope, old_envelope)) in layer.envelopes.iter().zip(&old_layer.envelopes).enumerate() {
             let at = |field: &str| format!("event {} layer {l} envelope {n}: {field}", new.path);
-            same(file, &at("parameter"), envelope.parameter_index(), old_envelope.parameter);
+            same(
+                file,
+                &at("parameter"),
+                envelope.parameter_index(),
+                old_envelope.parameter,
+            );
             same(file, &at("effect"), envelope.dsp.as_str(), old_envelope.dsp.as_str());
             same(file, &at("flags"), envelope.flags, old_envelope.flags);
-            let new_points: Vec<_> = envelope.points.iter().map(|p| (bits(p.x), bits(p.y), p.curve)).collect();
-            let old_points: Vec<_> = old_envelope.points.iter().map(|p| (bits(p.0), bits(p.1), p.2)).collect();
+            let new_points: Vec<_> = envelope
+                .points
+                .iter()
+                .map(|p| (bits(p.x), bits(p.y), p.curve))
+                .collect();
+            let old_points: Vec<_> = old_envelope
+                .points
+                .iter()
+                .map(|p| (bits(p.0), bits(p.1), p.2))
+                .collect();
             same(file, &at("points"), new_points, old_points);
         }
     }
@@ -135,16 +208,33 @@ fn compare_project(file: &Path, new: &fev::Project, old: &Fev) {
     let new_groups: Vec<_> = new
         .groups
         .iter()
-        .flat_map(|g| g.properties.iter().map(|p| (g.name.clone(), property_key(&p.name, &property(&p.value)))))
+        .flat_map(|g| {
+            g.properties
+                .iter()
+                .map(|p| (g.name.clone(), property_key(&p.name, &property(&p.value))))
+        })
         .collect();
-    let old_groups: Vec<_> =
-        old.group_properties.iter().map(|p| (p.group.clone(), property_key(&p.name, &p.value))).collect();
+    let old_groups: Vec<_> = old
+        .group_properties
+        .iter()
+        .map(|p| (p.group.clone(), property_key(&p.name, &p.value)))
+        .collect();
     same(file, "group properties", new_groups, old_groups);
 
-    same(file, "sound definition count", new.definitions.len(), old.definitions.len());
+    same(
+        file,
+        "sound definition count",
+        new.definitions.len(),
+        old.definitions.len(),
+    );
     for (d, (definition, old_definition)) in new.definitions.iter().zip(&old.definitions).enumerate() {
         let at = |field: &str| format!("sound definition {d} ({}): {field}", definition.name);
-        same(file, &at("name"), definition.name.as_str(), old_definition.name.as_str());
+        same(
+            file,
+            &at("name"),
+            definition.name.as_str(),
+            old_definition.name.as_str(),
+        );
         // The bindings give a definition its template's values, zeros where it names a template the project lacks.
         let template = new.templates.get(definition.template as usize);
         let new_template = template.map_or((0, 0, 0, 0, 0, 0, 0, 0, [0; 6]), |t| {
@@ -157,7 +247,14 @@ fn compare_project(file: &Path, new: &fev::Project, old: &Fev) {
                 t.spawn_min,
                 t.spawn_max,
                 t.max_spawned,
-                [t.unknown1[0], t.unknown1[1], t.unknown1[2], t.unknown2[0], t.unknown2[1], t.unknown2[2]],
+                [
+                    t.unknown1[0],
+                    t.unknown1[1],
+                    t.unknown1[2],
+                    t.unknown2[0],
+                    t.unknown2[1],
+                    t.unknown2[2],
+                ],
             )
         });
         let old_template = (
@@ -176,9 +273,12 @@ fn compare_project(file: &Path, new: &fev::Project, old: &Fev) {
             .entries
             .iter()
             .map(|e| match &e.sound {
-                fev::Sound::Wave { file, bank, sample_index, length_ms } => {
-                    (0, e.weight, bank.clone(), file.clone(), *sample_index, *length_ms)
-                }
+                fev::Sound::Wave {
+                    file,
+                    bank,
+                    sample_index,
+                    length_ms,
+                } => (0, e.weight, bank.clone(), file.clone(), *sample_index, *length_ms),
                 fev::Sound::Oscillator { .. } => (1, e.weight, String::new(), String::new(), 0, 0),
                 fev::Sound::Silence => (2, e.weight, String::new(), String::new(), 0, 0),
             })
@@ -186,7 +286,16 @@ fn compare_project(file: &Path, new: &fev::Project, old: &Fev) {
         let old_entries: Vec<_> = old_definition
             .entries
             .iter()
-            .map(|e| (e.kind, e.weight, e.bank.clone(), e.file.clone(), e.sample_index, e.length_ms))
+            .map(|e| {
+                (
+                    e.kind,
+                    e.weight,
+                    e.bank.clone(),
+                    e.file.clone(),
+                    e.sample_index,
+                    e.length_ms,
+                )
+            })
             .collect();
         same(file, &at("entries"), new_entries, old_entries);
     }
@@ -195,7 +304,13 @@ fn compare_project(file: &Path, new: &fev::Project, old: &Fev) {
     for (r, (reverb, old_reverb)) in new.reverbs.iter().zip(&old.reverbs).enumerate() {
         let new_values = (
             reverb.name.clone(),
-            [reverb.room, reverb.room_hf, reverb.reflections, reverb.reverb, reverb.room_lf],
+            [
+                reverb.room,
+                reverb.room_hf,
+                reverb.reflections,
+                reverb.reverb,
+                reverb.room_lf,
+            ],
             [
                 reverb.room_rolloff,
                 reverb.decay_time,
@@ -211,7 +326,13 @@ fn compare_project(file: &Path, new: &fev::Project, old: &Fev) {
         );
         let old_values = (
             old_reverb.name.clone(),
-            [old_reverb.room, old_reverb.room_hf, old_reverb.reflections, old_reverb.reverb, old_reverb.room_lf],
+            [
+                old_reverb.room,
+                old_reverb.room_hf,
+                old_reverb.reflections,
+                old_reverb.reverb,
+                old_reverb.room_lf,
+            ],
             [
                 old_reverb.room_rolloff,
                 old_reverb.decay_time,
@@ -256,7 +377,9 @@ fn bank_headers(file: &Path) -> std::io::Result<(Vec<u8>, u64)> {
     let mut head = vec![0; fsb::HEADER_SIZE.min(size as usize)];
     input.read_exact(&mut head)?;
     // A file that is no bank is handed on as it is, for the reader to refuse.
-    let wanted = fsb::headers_len(&head).map_or(head.len() as u64, |len| len as u64).min(size);
+    let wanted = fsb::headers_len(&head)
+        .map_or(head.len() as u64, |len| len as u64)
+        .min(size);
     head.resize(wanted as usize, 0);
     input.seek(SeekFrom::Start(0))?;
     input.read_exact(&mut head)?;
@@ -312,22 +435,42 @@ fn every_sample_bank_of_the_install_reads_as_daolib_reads_it() {
             same(file, &at("channels"), u32::from(sample.channels), old_sample.channels);
             same(file, &at("codec"), codec(sample.codec), old_sample.codec);
             same(file, &at("mode"), sample.mode, old_sample.mode);
-            same(file, &at("sync points"), sample.sync_points.as_slice(), old_sample.sync_points.as_slice());
+            same(
+                file,
+                &at("sync points"),
+                sample.sync_points.as_slice(),
+                old_sample.sync_points.as_slice(),
+            );
         }
         let last = new.samples.len().saturating_sub(1);
         for i in [0, last] {
-            let Some(sample) = new.samples.get(i).filter(|s| s.size <= COMPARED_BYTES) else { continue };
+            let Some(sample) = new.samples.get(i).filter(|s| s.size <= COMPARED_BYTES) else {
+                continue;
+            };
             let bytes = bytes_at(file, sample.offset, sample.size).expect("the sample's bytes");
             let old_bytes = old.read(i).expect("DAOLib's bytes of the sample");
-            assert!(bytes == old_bytes, "{}: sample {i} ({}): its bytes differ from DAOLib's", file.display(), sample.name);
+            assert!(
+                bytes == old_bytes,
+                "{}: sample {i} ({}): its bytes differ from DAOLib's",
+                file.display(),
+                sample.name
+            );
         }
-        let ima = new.samples.iter().position(|s| s.codec == fsb::Codec::ImaAdpcm && s.size <= COMPARED_BYTES);
+        let ima = new
+            .samples
+            .iter()
+            .position(|s| s.codec == fsb::Codec::ImaAdpcm && s.size <= COMPARED_BYTES);
         if let Some(i) = ima {
             let sample = &new.samples[i];
             let bytes = bytes_at(file, sample.offset, sample.size).expect("the sample's bytes");
             let pcm = fsb::decode_ima(&bytes, sample.frames, sample.channels).expect("the sample decoded");
             let old_pcm = old.decode_ima(i).expect("DAOLib's decode of the sample");
-            assert!(pcm == old_pcm, "{}: sample {i} ({}): its PCM differs from DAOLib's", file.display(), sample.name);
+            assert!(
+                pcm == old_pcm,
+                "{}: sample {i} ({}): its PCM differs from DAOLib's",
+                file.display(),
+                sample.name
+            );
         }
     }
 }

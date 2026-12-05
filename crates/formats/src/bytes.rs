@@ -90,7 +90,13 @@ mod tests {
         assert_eq!(u32_at(&b, 0, "word"), Ok(0x1234_5678));
         assert_eq!(u16_at(&b, 3, "half"), Ok(0xFF12));
         assert_eq!(u32_at(&b, 2, "word"), Err(ReadError { at: 2, what: "word" }));
-        assert_eq!(slice(&b, usize::MAX, 2, "tail"), Err(ReadError { at: usize::MAX, what: "tail" }));
+        assert_eq!(
+            slice(&b, usize::MAX, 2, "tail"),
+            Err(ReadError {
+                at: usize::MAX,
+                what: "tail"
+            })
+        );
     }
 
     /// Text shall be read as UTF-16LE code units, a lone surrogate becoming the replacement character.

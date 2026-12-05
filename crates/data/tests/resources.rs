@@ -128,7 +128,10 @@ fn walk(root: &Path, parts: &mut Vec<String>, out: &mut Vec<(Vec<String>, PathBu
 fn directory_of(path: &Path) -> Option<Directory> {
     let mut file = File::open(path).ok()?;
     let mut start = Vec::new();
-    file.by_ref().take(HEADER_SIZE_V22 as u64).read_to_end(&mut start).ok()?;
+    file.by_ref()
+        .take(HEADER_SIZE_V22 as u64)
+        .read_to_end(&mut start)
+        .ok()?;
     let header = read_header(&start).ok()?;
     let whole = header.directory_size()?;
     // The first read took a 2.2 header's worth, which a small 2.0 archive's whole directory may be within.
@@ -147,7 +150,9 @@ fn add_root(tiers: &mut Tiers, root: &Path, label: &str, place: &dyn Fn(&[&str])
     for (parts, path) in files {
         let lowered: Vec<String> = parts.iter().map(|p| p.to_ascii_lowercase()).collect();
         let lowered: Vec<&str> = lowered.iter().map(String::as_str).collect();
-        let Some((priority, level)) = place(&lowered) else { continue };
+        let Some((priority, level)) = place(&lowered) else {
+            continue;
+        };
         let file_name = parts.last().expect("a file has a name").clone();
         let extension = lowered.last().and_then(|n| n.rsplit_once('.')).map_or("", |(_, e)| e);
         if extension == "erf" || extension == "rim" {
@@ -181,7 +186,9 @@ fn add_root(tiers: &mut Tiers, root: &Path, label: &str, place: &dyn Fn(&[&str])
         }
         let folder = format!("{label}/{}", parts[..parts.len() - 1].join("/"));
         let size = std::fs::metadata(&path).map_or(0, |m| m.len());
-        let held = folders.entry(folder).or_insert_with(|| (priority, level, Vec::new(), Vec::new()));
+        let held = folders
+            .entry(folder)
+            .or_insert_with(|| (priority, level, Vec::new(), Vec::new()));
         held.2.push(Resource { name: file_name, size });
         held.3.push(Place::Loose(path));
     }
@@ -224,7 +231,11 @@ fn compare(chosen: impl Fn(usize, &str) -> bool) {
     if daolib_sys::campaign() != "Single Player" {
         return;
     }
-    let (language, voice, textures) = (daolib_sys::language(), daolib_sys::voice(), daolib_sys::texture_folder());
+    let (language, voice, textures) = (
+        daolib_sys::language(),
+        daolib_sys::voice(),
+        daolib_sys::texture_folder(),
+    );
     let mut tiers = Tiers::default();
     add_root(
         &mut tiers,

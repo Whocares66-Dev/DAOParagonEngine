@@ -176,7 +176,10 @@ pub struct Sample {
 /// alone (the file's first [`HEADER_SIZE`] bytes): what a caller reads before [`Bank::parse_headers`].
 pub fn headers_len(header: &[u8]) -> Result<usize, ReadError> {
     let size = bytes::u32_at(header, 8, "the size of the samples' headers")? as usize;
-    HEADER_SIZE.checked_add(size).ok_or(ReadError { at: 8, what: "the size of the samples' headers" })
+    HEADER_SIZE.checked_add(size).ok_or(ReadError {
+        at: 8,
+        what: "the size of the samples' headers",
+    })
 }
 
 /// A bank's header and its samples.
@@ -199,7 +202,10 @@ impl Bank {
     /// sample whose bytes would lie past the file's end.
     pub fn parse_headers(headers: &[u8], file_size: u64) -> Result<Self, ReadError> {
         if bytes::slice(headers, 0, 4, "the FSB4 magic")? != b"FSB4" {
-            return Err(ReadError { at: 0, what: "the FSB4 magic" });
+            return Err(ReadError {
+                at: 0,
+                what: "the FSB4 magic",
+            });
         }
         let mut hash = [0; 16];
         hash.copy_from_slice(bytes::slice(headers, 32, 16, "the bank's hash")?);
@@ -212,12 +218,23 @@ impl Bank {
             hash,
         };
         if header.version != VERSION {
-            return Err(ReadError { at: 16, what: "an FSB4 version this reads (0x00040000)" });
+            return Err(ReadError {
+                at: 16,
+                what: "an FSB4 version this reads (0x00040000)",
+            });
         }
         if header.mode & (bank_mode::BASIC_HEADERS | bank_mode::ENCRYPTED) != 0 {
-            return Err(ReadError { at: 20, what: "a bank with full sample headers that is not enciphered" });
+            return Err(ReadError {
+                at: 20,
+                what: "a bank with full sample headers that is not enciphered",
+            });
         }
-        let table = bytes::slice(headers, HEADER_SIZE, header.headers_size as usize, "the samples' headers")?;
+        let table = bytes::slice(
+            headers,
+            HEADER_SIZE,
+            header.headers_size as usize,
+            "the samples' headers",
+        )?;
         // A header is at least 80 bytes, so the table bounds the count whatever the file says.
         let mut samples = Vec::with_capacity((header.samples as usize).min(table.len() / SAMPLE_HEADER_SIZE));
         let mut offset = HEADER_SIZE as u64 + u64::from(header.headers_size);
@@ -226,13 +243,19 @@ impl Bank {
             let at = HEADER_SIZE + place;
             let size = usize::from(bytes::u16_at(table, place, "a sample header's size")?);
             if size < SAMPLE_HEADER_SIZE {
-                return Err(ReadError { at, what: "a sample header of 80 bytes or more" });
+                return Err(ReadError {
+                    at,
+                    what: "a sample header of 80 bytes or more",
+                });
             }
             let mut sample = sample_of(bytes::slice(table, place, size, "a sample's header")?, at)?;
             let end = offset
                 .checked_add(u64::from(sample.size))
                 .filter(|end| *end <= file_size)
-                .ok_or(ReadError { at, what: "a sample's bytes within the file" })?;
+                .ok_or(ReadError {
+                    at,
+                    what: "a sample's bytes within the file",
+                })?;
             sample.offset = offset;
             offset = end;
             place += size;
@@ -244,7 +267,10 @@ impl Bank {
     /// The sample of a name in any case of ASCII letters, with or without its extension; the first in the bank's order.
     pub fn find(&self, name: &str) -> Option<&Sample> {
         self.samples.iter().find(|sample| {
-            let stem = sample.name.rfind('.').map_or(sample.name.as_str(), |dot| &sample.name[..dot]);
+            let stem = sample
+                .name
+                .rfind('.')
+                .map_or(sample.name.as_str(), |dot| &sample.name[..dot]);
             sample.name.eq_ignore_ascii_case(name) || stem.eq_ignore_ascii_case(name)
         })
     }
@@ -279,7 +305,10 @@ fn sample_of(header: &[u8], at: usize) -> Result<Sample, ReadError> {
         vary_rate: bytes::i32_at(header, 72, "a sample's frequency variation")?,
         vary_volume: bytes::u16_at(header, 76, "a sample's volume variation")?,
         vary_pan: bytes::i16_at(header, 78, "a sample's pan variation")?,
-        sync_points: sync_points(header.get(SAMPLE_HEADER_SIZE..).unwrap_or_default(), at + SAMPLE_HEADER_SIZE)?,
+        sync_points: sync_points(
+            header.get(SAMPLE_HEADER_SIZE..).unwrap_or_default(),
+            at + SAMPLE_HEADER_SIZE,
+        )?,
         offset: 0,
         codec: codec_of(mode),
     })
@@ -293,9 +322,14 @@ fn sync_points(extra: &[u8], at: usize) -> Result<Vec<u32>, ReadError> {
     }
     let count = bytes::u32_at(extra, 4, "a sample's sync point count")? as usize;
     if count > (extra.len() - SYNC_HEADER) / 4 {
-        return Err(ReadError { at, what: "a sample's sync points within its header" });
+        return Err(ReadError {
+            at,
+            what: "a sample's sync points within its header",
+        });
     }
-    (0..count).map(|i| bytes::u32_at(extra, SYNC_HEADER + 4 * i, "a sample's sync point")).collect()
+    (0..count)
+        .map(|i| bytes::u32_at(extra, SYNC_HEADER + 4 * i, "a sample's sync point"))
+        .collect()
 }
 
 /// A channel's block of IMA ADPCM: a 4-byte header and 32 bytes of nibbles.
@@ -326,13 +360,19 @@ const IMA_LAST_STEP: i32 = IMA_STEPS.len() as i32 - 1;
 pub fn decode_ima(data: &[u8], frames: u32, channels: u16) -> Result<Vec<i16>, ReadError> {
     let channels = usize::from(channels);
     if !(1..=2).contains(&channels) {
-        return Err(ReadError { at: 0, what: "IMA ADPCM of one or two channels" });
+        return Err(ReadError {
+            at: 0,
+            what: "IMA ADPCM of one or two channels",
+        });
     }
     let frames = frames as usize;
     let block = IMA_BLOCK * channels;
     let blocks = frames.div_ceil(IMA_FRAMES);
     if data.len() / block < blocks {
-        return Err(ReadError { at: data.len(), what: "IMA ADPCM blocks for every frame" });
+        return Err(ReadError {
+            at: data.len(),
+            what: "IMA ADPCM blocks for every frame",
+        });
     }
     let mut pcm = vec![0i16; frames * channels];
     for (b, input) in data.chunks_exact(block).take(blocks).enumerate() {
@@ -359,7 +399,11 @@ pub fn decode_ima(data: &[u8], frames: u32, channels: u16) -> Result<Vec<i16>, R
                 if nibble & 4 != 0 {
                     delta += step;
                 }
-                let moved = if nibble & 8 != 0 { sample - delta } else { sample + delta };
+                let moved = if nibble & 8 != 0 {
+                    sample - delta
+                } else {
+                    sample + delta
+                };
                 sample = moved.clamp(i32::from(i16::MIN), i32::from(i16::MAX));
                 index = (index + IMA_INDEX_STEPS[usize::from(nibble & 7)]).clamp(0, IMA_LAST_STEP);
                 pcm[(first + f) * channels + c] = sample as i16;
@@ -429,18 +473,44 @@ mod tests {
     fn a_bank_gives_its_header_and_each_samples_fields() {
         let bytes = bank(
             &[
-                sample_header("36451_m.wav", 1000, 64, mode::MPEG | mode::MONO | mode::IS_3D, 44100, &[]),
-                sample_header("fire_lp.wav", 128, 96, mode::IMA_ADPCM | mode::STEREO | mode::IMA_ADPCM_STEREO, 22050, &[]),
+                sample_header(
+                    "36451_m.wav",
+                    1000,
+                    64,
+                    mode::MPEG | mode::MONO | mode::IS_3D,
+                    44100,
+                    &[],
+                ),
+                sample_header(
+                    "fire_lp.wav",
+                    128,
+                    96,
+                    mode::IMA_ADPCM | mode::STEREO | mode::IMA_ADPCM_STEREO,
+                    22050,
+                    &[],
+                ),
             ],
             0,
             160,
         );
         let bank = Bank::parse(&bytes).unwrap();
-        assert_eq!((bank.header.samples, bank.header.headers_size, bank.header.data_size), (2, 160, 160));
-        assert_eq!((bank.header.version, bank.header.mode, bank.header.hash), (VERSION, 0x20, [0xAB; 16]));
+        assert_eq!(
+            (bank.header.samples, bank.header.headers_size, bank.header.data_size),
+            (2, 160, 160)
+        );
+        assert_eq!(
+            (bank.header.version, bank.header.mode, bank.header.hash),
+            (VERSION, 0x20, [0xAB; 16])
+        );
         let voice = &bank.samples[0];
-        assert_eq!((voice.name.as_str(), voice.frames, voice.size, voice.rate), ("36451_m.wav", 1000, 64, 44100));
-        assert_eq!((voice.loop_start, voice.loop_end, voice.channels, voice.codec), (0, 999, 1, Codec::Mpeg));
+        assert_eq!(
+            (voice.name.as_str(), voice.frames, voice.size, voice.rate),
+            ("36451_m.wav", 1000, 64, 44100)
+        );
+        assert_eq!(
+            (voice.loop_start, voice.loop_end, voice.channels, voice.codec),
+            (0, 999, 1, Codec::Mpeg)
+        );
         assert_eq!((voice.volume, voice.pan, voice.priority), (255, 128, 128));
         assert_eq!((voice.min_distance, voice.max_distance), (1.0, 10000.0));
         assert!(voice.sync_points.is_empty());
@@ -453,7 +523,10 @@ mod tests {
     #[test]
     fn the_samples_bytes_follow_one_another_after_the_headers_and_their_padding() {
         let bytes = bank(
-            &[sample_header("a.wav", 10, 64, mode::MPEG, 8000, &[]), sample_header("b.wav", 10, 32, mode::MPEG, 8000, &[])],
+            &[
+                sample_header("a.wav", 10, 64, mode::MPEG, 8000, &[]),
+                sample_header("b.wav", 10, 32, mode::MPEG, 8000, &[]),
+            ],
             16,
             96,
         );
@@ -469,10 +542,17 @@ mod tests {
     /// every sample's header, and the bank read from those bytes and the file's size is the one read from the whole.
     #[test]
     fn a_bank_is_read_from_its_headers_and_its_files_size_alone() {
-        let bytes = bank(&[sample_header("a.wav", 10, 64, mode::MPEG, 8000, &sync(&[0, 5]))], 0, 64);
+        let bytes = bank(
+            &[sample_header("a.wav", 10, 64, mode::MPEG, 8000, &sync(&[0, 5]))],
+            0,
+            64,
+        );
         let len = headers_len(&bytes[..HEADER_SIZE]).unwrap();
         assert_eq!(len, HEADER_SIZE + SAMPLE_HEADER_SIZE + 16);
-        assert_eq!(Bank::parse_headers(&bytes[..len], bytes.len() as u64), Bank::parse(&bytes));
+        assert_eq!(
+            Bank::parse_headers(&bytes[..len], bytes.len() as u64),
+            Bank::parse(&bytes)
+        );
     }
 
     /// Where a sample's header is larger than 80 bytes and goes on with `SYNC`, the sample shall have that many sync
@@ -481,13 +561,20 @@ mod tests {
     #[test]
     fn a_larger_sample_header_holds_its_sync_points() {
         fn with(extra: &[u8]) -> Result<Bank, ReadError> {
-            Bank::parse(&bank(&[sample_header("m.wav", 100, 32, mode::MPEG, 8000, extra)], 0, 32))
+            Bank::parse(&bank(
+                &[sample_header("m.wav", 100, 32, mode::MPEG, 8000, extra)],
+                0,
+                32,
+            ))
         }
         assert_eq!(with(&sync(&[0, 40, 80])).unwrap().samples[0].sync_points, [0, 40, 80]);
         assert!(with(b"JUNKJUNKJUNK").unwrap().samples[0].sync_points.is_empty());
         let mut short = sync(&[0, 40]);
         short[4] = 3;
-        assert_eq!(with(&short).unwrap_err().what, "a sample's sync points within its header");
+        assert_eq!(
+            with(&short).unwrap_err().what,
+            "a sample's sync points within its header"
+        );
     }
 
     /// A sample shall be found by its name in any case, with or without its extension; a name no sample has finds none.
@@ -522,8 +609,14 @@ mod tests {
         }
         let mut small = good.clone();
         small[HEADER_SIZE] = 79;
-        assert_eq!(Bank::parse(&small).unwrap_err().what, "a sample header of 80 bytes or more");
-        assert_eq!(Bank::parse(&good[..good.len() - 1]).unwrap_err().what, "a sample's bytes within the file");
+        assert_eq!(
+            Bank::parse(&small).unwrap_err().what,
+            "a sample header of 80 bytes or more"
+        );
+        assert_eq!(
+            Bank::parse(&good[..good.len() - 1]).unwrap_err().what,
+            "a sample's bytes within the file"
+        );
         let mut many = good.clone();
         many[4] = 2;
         assert!(Bank::parse(&many).is_err());

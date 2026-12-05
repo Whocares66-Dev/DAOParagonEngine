@@ -383,7 +383,12 @@ mod tests {
     #[test]
     fn a_copy_of_no_bytes_shadows_nothing() {
         let mut index = Index::new();
-        index.add(source("override", Kind::Folder, 1, &[("abi_base.gda", 0), ("gone.gda", 0)]));
+        index.add(source(
+            "override",
+            Kind::Folder,
+            1,
+            &[("abi_base.gda", 0), ("gone.gda", 0)],
+        ));
         index.add(source("core/data/2da.erf", Kind::Erf, 100_005, &[("abi_base.gda", 10)]));
         assert_eq!(taken(&index, "abi_base.gda"), Some("core/data/2da.erf"));
         assert_eq!(index.find("gone.gda"), None);
@@ -414,7 +419,12 @@ mod tests {
             assert_eq!(is_valid_resource_name(name), valid, "{name:?}");
         }
         let mut index = Index::new();
-        index.add(source("override", Kind::Folder, 1, &[("notes.json", 5), ("a+b.gda", 5)]));
+        index.add(source(
+            "override",
+            Kind::Folder,
+            1,
+            &[("notes.json", 5), ("a+b.gda", 5)],
+        ));
         index.add(source("mod.erf", Kind::Erf, 2, &[("a+b.gda", 7)]));
         assert_eq!(index.find("notes.json"), None);
         assert_eq!(taken(&index, "a+b.gda"), Some("mod.erf"));
@@ -436,7 +446,12 @@ mod tests {
     fn a_listing_gives_each_name_from_its_first_source_and_passes_over_excluded_sources() {
         let mut index = Index::new();
         index.add(source("ENV:tables", Kind::Folder, 1, &[("b.gda", 4), ("z.gda", 4)]));
-        index.add(source("core/2da.erf", Kind::Erf, 9, &[("b.gda", 8), ("A.GDA", 8), ("empty.gda", 0), ("x.tlk", 3)]));
+        index.add(source(
+            "core/2da.erf",
+            Kind::Erf,
+            9,
+            &[("b.gda", 8), ("A.GDA", 8), ("empty.gda", 0), ("x.tlk", 3)],
+        ));
         let named = |exclude: &str| -> Vec<(String, String)> {
             index
                 .list("GDA", exclude)

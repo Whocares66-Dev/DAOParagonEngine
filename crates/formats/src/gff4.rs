@@ -829,7 +829,9 @@ impl<'f> Struct<'f> {
     /// A list of strings (a campaign's package list): each element a string's slot. A string that does not read ends
     /// the list there. Empty for a field that is no such list.
     pub fn strings(&self, label: u32) -> Vec<String> {
-        let Some(list) = self.list(label) else { return Vec::new() };
+        let Some(list) = self.list(label) else {
+            return Vec::new();
+        };
         if !plain_string(list.kind, list.flags & !REFERENCE) {
             return Vec::new();
         }
@@ -1011,9 +1013,15 @@ mod tests {
             &words(&[42]),
         );
         let f = File::parse(&bytes).unwrap();
-        assert_eq!((f.file_type(), f.type_version(), f.version()), ("TEST", "V0.1", Version::V40));
+        assert_eq!(
+            (f.file_type(), f.type_version(), f.version()),
+            ("TEST", "V0.1", Version::V40)
+        );
         let root = f.root().unwrap();
-        assert_eq!((root.label(), root.offset(), root.template_index()), ("TOP", f.data_offset(), 0));
+        assert_eq!(
+            (root.label(), root.offset(), root.template_index()),
+            ("TOP", f.data_offset(), 0)
+        );
         assert_eq!(root.u32(7), Some(42));
     }
 
@@ -1050,7 +1058,10 @@ mod tests {
         assert_eq!((s.u8(3), s.i8(3)), (Some(0xFE), None));
         assert_eq!(s.f32(4), Some(1.5));
         assert_eq!(s.floats(4).as_deref(), Some(&[1.5f32][..]));
-        assert_eq!((s.int(2), s.int(3), s.int(5), s.int(4)), (Some(-5), Some(0xFE), Some(-1), None));
+        assert_eq!(
+            (s.int(2), s.int(3), s.int(5), s.int(4)),
+            (Some(-5), Some(0xFE), Some(-1), None)
+        );
     }
 
     /// A field whose slot is all 0xFF bytes shall count as unset, as the game's writer leaves one, and a field that
@@ -1107,7 +1118,11 @@ mod tests {
                 Shape {
                     label: b"TOP ",
                     size: 16,
-                    fields: vec![(1, 1, STRUCT, 0), (2, 1, STRUCT | REFERENCE, 4), (3, 1, STRUCT | REFERENCE, 8)],
+                    fields: vec![
+                        (1, 1, STRUCT, 0),
+                        (2, 1, STRUCT | REFERENCE, 4),
+                        (3, 1, STRUCT | REFERENCE, 8),
+                    ],
                 },
                 Shape {
                     label: b"IN  ",
@@ -1135,7 +1150,13 @@ mod tests {
         data.extend_from_slice(&words(&[2, 100, 101])); // +12: two structs in place
         data.extend_from_slice(&words(&[3, 16, NULL, 20])); // +24: three references: +16, null, +20
         // +40: a generic list of two: a struct of template 1 at +16, a struct of template 2 at +20
-        data.extend_from_slice(&words(&[2, 1 | (u32::from(STRUCT) << 16), 16, 2 | (u32::from(STRUCT) << 16), 20]));
+        data.extend_from_slice(&words(&[
+            2,
+            1 | (u32::from(STRUCT) << 16),
+            16,
+            2 | (u32::from(STRUCT) << 16),
+            20,
+        ]));
         let bytes = file(
             &[
                 Shape {
@@ -1204,7 +1225,12 @@ mod tests {
     #[test]
     fn a_generic_field_names_its_values_type_and_follows_its_reference() {
         // 1: generic, in place, an S32 of -3. 2: generic by reference, an F32 at data + 16.
-        let mut data = words(&[u32::from(Type::S32 as u16), (-3i32) as u32, u32::from(Type::F32 as u16), 16]);
+        let mut data = words(&[
+            u32::from(Type::S32 as u16),
+            (-3i32) as u32,
+            u32::from(Type::F32 as u16),
+            16,
+        ]);
         data.extend_from_slice(&2.5f32.to_le_bytes());
         let bytes = file(
             &[Shape {

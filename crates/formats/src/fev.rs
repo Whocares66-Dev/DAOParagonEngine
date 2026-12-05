@@ -364,12 +364,18 @@ impl Project {
     pub fn parse(bytes: &[u8]) -> Result<Self, ReadError> {
         let mut input = Cursor { bytes, at: 0 };
         if bytes::slice(bytes, 0, 4, "the FEV1 magic")? != b"FEV1" {
-            return Err(ReadError { at: 0, what: "the FEV1 magic" });
+            return Err(ReadError {
+                at: 0,
+                what: "the FEV1 magic",
+            });
         }
         input.at = 4;
         let version = input.u32("the version")?;
         if version != VERSION {
-            return Err(ReadError { at: 4, what: "an FEV1 version this reads (0x003A0000)" });
+            return Err(ReadError {
+                at: 4,
+                what: "an FEV1 version this reads (0x003A0000)",
+            });
         }
         let unknown = input.u32s("the header's unknown words")?;
         let name = input.string("the project's name")?;
@@ -386,7 +392,18 @@ impl Project {
         let definitions = input.list(12, "the sound definition count", read_definition)?;
         let reverbs = input.list(4 + 56 + 76, "the reverb count", read_reverb)?;
         let trailer = bytes.get(input.at..).unwrap_or_default().to_vec();
-        Ok(Self { version, unknown, name, banks, categories, groups, templates, definitions, reverbs, trailer })
+        Ok(Self {
+            version,
+            unknown,
+            name,
+            banks,
+            categories,
+            groups,
+            templates,
+            definitions,
+            reverbs,
+            trailer,
+        })
     }
 
     /// Every event with its path, in file order: the top groups in turn, a group's subgroups before its own events.
@@ -415,7 +432,10 @@ fn collect_events<'a>(group: &'a Group, parent: &str, out: &mut Vec<EventPath<'a
         collect_events(sub, &path, out);
     }
     for event in &group.events {
-        out.push(EventPath { path: format!("{path}/{}", event.name), event });
+        out.push(EventPath {
+            path: format!("{path}/{}", event.name),
+            event,
+        });
     }
 }
 
@@ -433,7 +453,10 @@ pub struct Directive {
 pub fn directive_of(parameter_name: &str) -> Option<Directive> {
     let (kind, rest) = parameter_name.strip_prefix('#')?.split_once(':')?;
     let trim = |text: &str| text.trim_matches([' ', '\t']).to_owned();
-    Some(Directive { kind: trim(kind), fields: rest.split(',').map(trim).collect() })
+    Some(Directive {
+        kind: trim(kind),
+        fields: rest.split(',').map(trim).collect(),
+    })
 }
 
 /// A place in the file, moved on by each read.
@@ -534,10 +557,21 @@ fn read_category(input: &mut Cursor<'_>, depth: usize) -> Result<Category, ReadE
     let at = input.at;
     let children = input.count(24, "a category's child count")?;
     if depth > MAX_DEPTH {
-        return Err(ReadError { at, what: "categories nested no deeper than 64" });
+        return Err(ReadError {
+            at,
+            what: "categories nested no deeper than 64",
+        });
     }
-    let children = (0..children).map(|_| read_category(input, depth + 1)).collect::<Result<_, _>>()?;
-    Ok(Category { name, volume, pitch, unknown, children })
+    let children = (0..children)
+        .map(|_| read_category(input, depth + 1))
+        .collect::<Result<_, _>>()?;
+    Ok(Category {
+        name,
+        volume,
+        pitch,
+        unknown,
+        children,
+    })
 }
 
 fn read_properties(input: &mut Cursor<'_>) -> Result<Vec<Property>, ReadError> {
@@ -548,7 +582,12 @@ fn read_properties(input: &mut Cursor<'_>) -> Result<Vec<Property>, ReadError> {
             0 => PropertyValue::Integer(input.i32("a user property's integer")?),
             1 => PropertyValue::Float(input.f32("a user property's float")?),
             2 => PropertyValue::Text(input.string("a user property's text")?),
-            _ => return Err(ReadError { at, what: "a user property's type (0, 1 or 2)" }),
+            _ => {
+                return Err(ReadError {
+                    at,
+                    what: "a user property's type (0, 1 or 2)",
+                });
+            }
         };
         Ok(Property { name, value })
     })
@@ -595,11 +634,20 @@ fn read_layer(input: &mut Cursor<'_>) -> Result<Layer, ReadError> {
     let instances = usize::from(input.u16("a layer's instance count")?);
     let envelopes = usize::from(input.u16("a layer's envelope count")?);
     if instances > input.remaining() / INSTANCE_SIZE {
-        return Err(ReadError { at, what: "a layer's instance count" });
+        return Err(ReadError {
+            at,
+            what: "a layer's instance count",
+        });
     }
     let instances = (0..instances).map(|_| read_instance(input)).collect::<Result<_, _>>()?;
     let envelopes = (0..envelopes).map(|_| read_envelope(input)).collect::<Result<_, _>>()?;
-    Ok(Layer { flags, priority, parameter, instances, envelopes })
+    Ok(Layer {
+        flags,
+        priority,
+        parameter,
+        instances,
+        envelopes,
+    })
 }
 
 fn read_parameter(input: &mut Cursor<'_>) -> Result<Parameter, ReadError> {
@@ -654,19 +702,37 @@ fn read_event(input: &mut Cursor<'_>) -> Result<Event, ReadError> {
         COMPLEX_EVENT => {
             // A layer's header alone is 10 bytes.
             if layer_count > input.remaining() / 10 {
-                return Err(ReadError { at: layers_at, what: "an event's layer count" });
+                return Err(ReadError {
+                    at: layers_at,
+                    what: "an event's layer count",
+                });
             }
             let layers = (0..layer_count).map(|_| read_layer(input)).collect::<Result<_, _>>()?;
             let parameters = input.list(32, "an event's parameter count", read_parameter)?;
             (false, layers, parameters, read_properties(input)?)
         }
         SIMPLE_EVENT if layer_count == 1 => {
-            let layer =
-                Layer { flags: 0, priority: 0, parameter: -1, instances: vec![read_instance(input)?], envelopes: Vec::new() };
+            let layer = Layer {
+                flags: 0,
+                priority: 0,
+                parameter: -1,
+                instances: vec![read_instance(input)?],
+                envelopes: Vec::new(),
+            };
             (true, vec![layer], Vec::new(), Vec::new())
         }
-        SIMPLE_EVENT => return Err(ReadError { at: layers_at, what: "a simple event's layer count (1)" }),
-        _ => return Err(ReadError { at: type_at, what: "an event's type (8 or 16)" }),
+        SIMPLE_EVENT => {
+            return Err(ReadError {
+                at: layers_at,
+                what: "a simple event's layer count (1)",
+            });
+        }
+        _ => {
+            return Err(ReadError {
+                at: type_at,
+                what: "an event's type (8 or 16)",
+            });
+        }
     };
     Ok(Event {
         simple,
@@ -714,11 +780,21 @@ fn read_group(input: &mut Cursor<'_>, depth: usize) -> Result<Group, ReadError> 
     let events = input.u32("a group's event count")? as usize;
     // Each of them is more than a byte, so together they cannot outnumber the bytes left.
     if depth > MAX_DEPTH || subgroups.saturating_add(events) > input.remaining() {
-        return Err(ReadError { at, what: "a group's counts" });
+        return Err(ReadError {
+            at,
+            what: "a group's counts",
+        });
     }
-    let groups = (0..subgroups).map(|_| read_group(input, depth + 1)).collect::<Result<_, _>>()?;
+    let groups = (0..subgroups)
+        .map(|_| read_group(input, depth + 1))
+        .collect::<Result<_, _>>()?;
     let events = (0..events).map(|_| read_event(input)).collect::<Result<_, _>>()?;
-    Ok(Group { name, properties, groups, events })
+    Ok(Group {
+        name,
+        properties,
+        groups,
+        events,
+    })
 }
 
 fn read_template(input: &mut Cursor<'_>) -> Result<Template, ReadError> {
@@ -758,7 +834,12 @@ fn read_definition(input: &mut Cursor<'_>) -> Result<SoundDefinition, ReadError>
                     frequency: input.f32("an oscillator's frequency")?,
                 },
                 2 => Sound::Silence,
-                _ => return Err(ReadError { at, what: "an entry's type (0, 1 or 2)" }),
+                _ => {
+                    return Err(ReadError {
+                        at,
+                        what: "an entry's type (0, 1 or 2)",
+                    });
+                }
             };
             Ok(Entry { weight, sound })
         })?,
@@ -852,7 +933,18 @@ mod tests {
         }
         /// An instance's 58 bytes: definition 3, from 0.25 for 0.5 of the range, looping without limit.
         fn instance(self) -> Self {
-            self.u16(3).f32(0.25).f32(0.5).u32(1).u32(2).i32(-1).zeros(16).f32(1.0).f32(-1.0).f32(-1.0).u32(4).u32(5)
+            self.u16(3)
+                .f32(0.25)
+                .f32(0.5)
+                .u32(1)
+                .u32(2)
+                .i32(-1)
+                .zeros(16)
+                .f32(1.0)
+                .f32(-1.0)
+                .f32(-1.0)
+                .u32(4)
+                .u32(5)
         }
         /// An event up to its layer count: type, name, GUID and the 132 bytes of fixed properties, with a volume of
         /// 0.5, fades of 100 and 200 ms and 3 playbacks at most.
@@ -959,8 +1051,18 @@ mod tests {
     fn a_project_gives_its_banks_categories_and_events_by_path_in_file_order() {
         let project = Project::parse(&sample()).unwrap();
         assert_eq!((project.name.as_str(), project.unknown), ("proj", [20, 21]));
-        assert_eq!(project.banks, [Bank { flags: 0x80, unknown: 2, name: "music_bank".into() }]);
-        assert_eq!((project.categories.name.as_str(), project.categories.volume), ("master", 1.0));
+        assert_eq!(
+            project.banks,
+            [Bank {
+                flags: 0x80,
+                unknown: 2,
+                name: "music_bank".into()
+            }]
+        );
+        assert_eq!(
+            (project.categories.name.as_str(), project.categories.volume),
+            ("master", 1.0)
+        );
         assert!(project.categories.find("master").is_some() && project.categories.find("vo").is_none());
         let paths: Vec<_> = project.events().into_iter().map(|e| e.path).collect();
         assert_eq!(paths, ["proj/VO/deep/one", "proj/VO/two"]);
@@ -976,7 +1078,10 @@ mod tests {
         let project = Project::parse(&sample()).unwrap();
         let one = project.event("proj/VO/deep/one").unwrap();
         assert!(one.simple);
-        assert_eq!((one.volume, one.max_playbacks, one.fade_in_ms, one.fade_out_ms), (0.5, 3, 100, 200));
+        assert_eq!(
+            (one.volume, one.max_playbacks, one.fade_in_ms, one.fade_out_ms),
+            (0.5, 3, 100, 200)
+        );
         assert_eq!((one.min_distance, one.max_distance, one.mode), (1.0, 40.0, 0x10));
         assert_eq!(one.guid, [7; 16]);
         assert_eq!(one.layers.len(), 1);
@@ -984,7 +1089,10 @@ mod tests {
         let instance = &one.layers[0].instances[0];
         assert_eq!((instance.definition, instance.start, instance.length), (3, 0.25, 0.5));
         assert_eq!((instance.loop_mode, instance.unknown1, instance.loop_count), (1, 2, -1));
-        assert_eq!((instance.unknown3, instance.fade_in_curve, instance.fade_out_curve), ([1.0, -1.0, -1.0], 4, 5));
+        assert_eq!(
+            (instance.unknown3, instance.fade_in_curve, instance.fade_out_curve),
+            ([1.0, -1.0, -1.0], 4, 5)
+        );
         assert!(one.parameters.is_empty() && one.properties.is_empty());
         assert_eq!((one.unknown_tail, one.category.as_str()), (1, "VOambient"));
     }
@@ -998,16 +1106,36 @@ mod tests {
         let two = project.event("proj/VO/two").unwrap();
         assert!(!two.simple);
         let time = &two.parameters[0];
-        assert_eq!((time.name.as_str(), time.velocity, time.min, time.max), ("time", 0.2, 0.0, 5.0));
+        assert_eq!(
+            (time.name.as_str(), time.velocity, time.min, time.max),
+            ("time", 0.2, 0.0, 5.0)
+        );
         assert_eq!((time.flags, time.seek_speed, time.unknown), (3, 0.5, [15, 16]));
         let layer = &two.layers[0];
         assert_eq!((layer.flags, layer.priority, layer.parameter_index()), (9, -2, Some(0)));
         let envelope = &layer.envelopes[0];
-        assert_eq!((envelope.parameter_index(), envelope.dsp.as_str()), (Some(0), "FMOD Lowpass Simple"));
-        assert_eq!((envelope.unknown1, envelope.flags, envelope.unknown2, envelope.unknown3), (11, 0x204, 12, [13, 14]));
+        assert_eq!(
+            (envelope.parameter_index(), envelope.dsp.as_str()),
+            (Some(0), "FMOD Lowpass Simple")
+        );
+        assert_eq!(
+            (envelope.unknown1, envelope.flags, envelope.unknown2, envelope.unknown3),
+            (11, 0x204, 12, [13, 14])
+        );
         assert_eq!(
             envelope.points,
-            [EnvelopePoint { x: 0.0, y: 1.0, curve: 1 }, EnvelopePoint { x: 1.0, y: 0.25, curve: 2 }]
+            [
+                EnvelopePoint {
+                    x: 0.0,
+                    y: 1.0,
+                    curve: 1
+                },
+                EnvelopePoint {
+                    x: 1.0,
+                    y: 0.25,
+                    curve: 2
+                }
+            ]
         );
     }
 
@@ -1018,12 +1146,24 @@ mod tests {
         let project = Project::parse(&sample()).unwrap();
         assert_eq!(
             project.groups[0].properties,
-            [Property { name: "Disable2DAProbabilities".into(), value: PropertyValue::Integer(1) }]
+            [Property {
+                name: "Disable2DAProbabilities".into(),
+                value: PropertyValue::Integer(1)
+            }]
         );
         let two = project.event("proj/VO/two").unwrap();
-        assert_eq!(two.property("UseMaxPlaybacksFix").map(|p| &p.value), Some(&PropertyValue::Integer(1)));
-        assert_eq!(two.property("gain").map(|p| &p.value), Some(&PropertyValue::Float(0.75)));
-        assert_eq!(two.property("note").map(|p| &p.value), Some(&PropertyValue::Text("hello".into())));
+        assert_eq!(
+            two.property("UseMaxPlaybacksFix").map(|p| &p.value),
+            Some(&PropertyValue::Integer(1))
+        );
+        assert_eq!(
+            two.property("gain").map(|p| &p.value),
+            Some(&PropertyValue::Float(0.75))
+        );
+        assert_eq!(
+            two.property("note").map(|p| &p.value),
+            Some(&PropertyValue::Text("hello".into()))
+        );
         assert_eq!(two.property("usemaxplaybacksfix"), None);
     }
 
@@ -1081,9 +1221,23 @@ mod tests {
             .0;
         let project = Project::parse(&bytes).unwrap();
         let template = &project.templates[0];
-        assert_eq!((template.play_mode, template.spawn_min, template.spawn_max, template.max_spawned), (5, 100, 200, 2));
-        assert_eq!((template.volume, template.volume_randomization, template.pitch), (0.5, 0.1, -1.0));
-        assert_eq!((template.pitch_randomization, template.position_randomization), (0.2, 3.0));
+        assert_eq!(
+            (
+                template.play_mode,
+                template.spawn_min,
+                template.spawn_max,
+                template.max_spawned
+            ),
+            (5, 100, 200, 2)
+        );
+        assert_eq!(
+            (template.volume, template.volume_randomization, template.pitch),
+            (0.5, 0.1, -1.0)
+        );
+        assert_eq!(
+            (template.pitch_randomization, template.position_randomization),
+            (0.2, 3.0)
+        );
         let definition = project.definition("/vo/line").unwrap();
         assert_eq!(definition.template, 0);
         assert_eq!(
@@ -1098,13 +1252,28 @@ mod tests {
                         length_ms: 1500
                     }
                 },
-                Entry { weight: 50, sound: Sound::Oscillator { oscillator: 2, frequency: 440.0 } },
-                Entry { weight: 25, sound: Sound::Silence },
+                Entry {
+                    weight: 50,
+                    sound: Sound::Oscillator {
+                        oscillator: 2,
+                        frequency: 440.0
+                    }
+                },
+                Entry {
+                    weight: 25,
+                    sound: Sound::Silence
+                },
             ]
         );
         let reverb = &project.reverbs[0];
-        assert_eq!((reverb.name.as_str(), reverb.room, reverb.room_hf, reverb.decay_time), ("DA_parking_lot", -1000, -200, 1.5));
-        assert_eq!((reverb.reflections, reverb.reverb, reverb.room_lf, reverb.lf_reference), (-300, -400, -50, 250.0));
+        assert_eq!(
+            (reverb.name.as_str(), reverb.room, reverb.room_hf, reverb.decay_time),
+            ("DA_parking_lot", -1000, -200, 1.5)
+        );
+        assert_eq!(
+            (reverb.reflections, reverb.reverb, reverb.room_lf, reverb.lf_reference),
+            (-300, -400, -50, 250.0)
+        );
         assert!(project.trailer.is_empty());
     }
 
@@ -1128,9 +1297,24 @@ mod tests {
     /// anything is made for it: a bank count, a string's length, a layer's instance count, a group's counts.
     #[test]
     fn a_count_the_file_cannot_hold_is_refused() {
-        let banks = Build::default().raw(b"FEV1").u32(VERSION).u32(0).u32(0).text("p").u32(u32::MAX).zeros(64).0;
+        let banks = Build::default()
+            .raw(b"FEV1")
+            .u32(VERSION)
+            .u32(0)
+            .u32(0)
+            .text("p")
+            .u32(u32::MAX)
+            .zeros(64)
+            .0;
         assert_eq!(Project::parse(&banks).unwrap_err().what, "the bank count");
-        let name = Build::default().raw(b"FEV1").u32(VERSION).u32(0).u32(0).u32(u32::MAX).zeros(64).0;
+        let name = Build::default()
+            .raw(b"FEV1")
+            .u32(VERSION)
+            .u32(0)
+            .u32(0)
+            .u32(u32::MAX)
+            .zeros(64)
+            .0;
         assert_eq!(Project::parse(&name).unwrap_err().what, "the project's name");
         let layer = Build::head("p")
             .u32(1)
@@ -1147,7 +1331,14 @@ mod tests {
             .zeros(64)
             .0;
         assert_eq!(Project::parse(&layer).unwrap_err().what, "a layer's instance count");
-        let group = Build::head("p").u32(1).text("g").u32(0).u32(u32::MAX).u32(u32::MAX).zeros(64).0;
+        let group = Build::head("p")
+            .u32(1)
+            .text("g")
+            .u32(0)
+            .u32(u32::MAX)
+            .u32(u32::MAX)
+            .zeros(64)
+            .0;
         assert_eq!(Project::parse(&group).unwrap_err().what, "a group's counts");
     }
 
@@ -1156,13 +1347,40 @@ mod tests {
     #[test]
     fn an_unknown_type_word_is_refused() {
         let event = |kind, layers| {
-            Build::head("p").u32(1).text("g").u32(0).u32(0).u32(1).event_head(kind, "e", layers).zeros(128).0
+            Build::head("p")
+                .u32(1)
+                .text("g")
+                .u32(0)
+                .u32(0)
+                .u32(1)
+                .event_head(kind, "e", layers)
+                .zeros(128)
+                .0
         };
-        assert_eq!(Project::parse(&event(4, 1)).unwrap_err().what, "an event's type (8 or 16)");
-        assert_eq!(Project::parse(&event(SIMPLE_EVENT, 2)).unwrap_err().what, "a simple event's layer count (1)");
+        assert_eq!(
+            Project::parse(&event(4, 1)).unwrap_err().what,
+            "an event's type (8 or 16)"
+        );
+        assert_eq!(
+            Project::parse(&event(SIMPLE_EVENT, 2)).unwrap_err().what,
+            "a simple event's layer count (1)"
+        );
         let property = Build::head("p").u32(1).text("g").u32(1).text("n").u32(3).zeros(64).0;
-        assert_eq!(Project::parse(&property).unwrap_err().what, "a user property's type (0, 1 or 2)");
-        let entry = Build::head("p").u32(0).u32(0).u32(1).text("d").u32(0).u32(1).u32(9).u32(1).zeros(64).0;
+        assert_eq!(
+            Project::parse(&property).unwrap_err().what,
+            "a user property's type (0, 1 or 2)"
+        );
+        let entry = Build::head("p")
+            .u32(0)
+            .u32(0)
+            .u32(1)
+            .text("d")
+            .u32(0)
+            .u32(1)
+            .u32(9)
+            .u32(1)
+            .zeros(64)
+            .0;
         assert_eq!(Project::parse(&entry).unwrap_err().what, "an entry's type (0, 1 or 2)");
     }
 
@@ -1179,9 +1397,18 @@ mod tests {
         );
         assert_eq!(
             directive_of("#music: bhm_mage_end ,\t1"),
-            Some(Directive { kind: "music".into(), fields: vec!["bhm_mage_end".into(), "1".into()] })
+            Some(Directive {
+                kind: "music".into(),
+                fields: vec!["bhm_mage_end".into(), "1".into()]
+            })
         );
-        assert_eq!(directive_of("#pause:"), Some(Directive { kind: "pause".into(), fields: vec![String::new()] }));
+        assert_eq!(
+            directive_of("#pause:"),
+            Some(Directive {
+                kind: "pause".into(),
+                fields: vec![String::new()]
+            })
+        );
         assert_eq!(directive_of("time"), None);
         assert_eq!(directive_of("#nocolon"), None);
         assert_eq!(directive_of(""), None);
