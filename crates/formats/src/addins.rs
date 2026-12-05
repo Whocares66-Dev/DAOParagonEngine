@@ -247,7 +247,7 @@ mod tests {
     use super::*;
 
     /// Fixture: an AddIns.xml of two items, the first with every field the manager reads, the second an item with no
-    /// format, so its texts are not read.
+    /// format, so its texts are skipped.
     const FIXTURE: &str = r#"<?xml version="1.0" encoding="utf-8" ?>
 <!--   AddIn information -->
 <AddInsList>
@@ -274,7 +274,7 @@ mod tests {
         </PrereqList>
     </AddInItem>
     <AddInItem UID="old" ModuleName="Single Player" Enabled="0">
-        <Title DefaultText="Not read"/>
+        <Title DefaultText="Skipped"/>
     </AddInItem>
 </AddInsList>"#;
 

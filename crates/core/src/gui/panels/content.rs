@@ -10,7 +10,7 @@
 //! is under way, so that list stays empty; no entitlement comes back (`ParseEntitlementListResponse` 0x0049E6D0).
 //!
 //! Left: the offers' list (`UpdateOfferList` 0x004AFAE0), which the offer manager makes from the settings' offers.xml
-//! (`OfferManager::LoadOffers` 0x004A3D40, in its constructor 0x004A48C0): offers.xml is not read yet, so the list is empty
+//! (`OfferManager::LoadOffers` 0x004A3D40, in its constructor 0x004A48C0): offers.xml is not ported yet (#572), so the list is empty
 //! and `DirtyOfferCount` stays 0. The array members of an entry (`PreRequisites`, `PreRequisiteMicroContentIDs`,
 //! `PreRequisiteTitles`), whose text no movie reads, answer nothing.
 

@@ -182,7 +182,7 @@ const MKTIME64_LAST_YEAR: i64 = 3000;
 /// `Online::ParseReleaseDate` (0x004AA890): a release date written "day/month/year" (`swscanf_s` with L"%d/%d/%d", each
 /// number after optional blanks and a sign, the slashes exact) made a date by `_mktime64` (a day or month out of range
 /// carried into the next, as `mktime` normalises) and written with the locale's `date_pattern` (`FormatDate` 0x006208A0,
-/// the `DateFormat` column, through `ApplyDateTimeFormat` 0x0061FFE0); none, the text kept as it is, where it does not read
+/// the `DateFormat` column, through `ApplyDateTimeFormat` 0x0061FFE0); none, the text kept as it is, where it fails to parse
 /// as three numbers or the date is not one `_mktime64` gives a time for (before 1970 or after 3000; inferred: the local
 /// midnight of 1970-01-01 itself, negative east of Greenwich, is taken as a time).
 pub fn parse_release_date(text: &str, dates: &Dates, date_pattern: &str) -> Option<String> {
