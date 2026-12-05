@@ -16,7 +16,7 @@
 
 use crate::audio::mixer::{Listener, Mixer, Spatial};
 use crate::movement::ground::RayScene;
-use crate::scripting::ScriptWorld;
+use crate::scripting::rules::Rules;
 use crate::vector::ToCore;
 use crate::world::level::Install;
 use bevy::platform::collections::HashMap;
@@ -74,7 +74,7 @@ fn surface_factor(install: &daolib_sys::Index, rows: &mut HashMap<i32, Option<f3
 fn occlude(
     time: Res<Time<crate::frame::Frame>>,
     listener: Res<Listener>,
-    world: Res<ScriptWorld>,
+    world: Rules,
     install: Res<Install>,
     volumes: Res<crate::audio::mixer::Volumes>,
     ground: RayScene,
@@ -87,7 +87,7 @@ fn occlude(
         return;
     }
     let dt = time.delta_secs();
-    let mode = world.0.game_mode_controller.mode();
+    let mode = world.game_mode_controller.mode();
     mixer.each_spatial(&volumes, |spec: &Spatial, state: &mut OcclusionState, gain: f32| {
         state.smooth_occlusion(dt);
         let at_start = state.take_start();
@@ -118,7 +118,7 @@ fn occlude(
                     .map(|(hit, owner)| match hit.bits0 {
                         b if b & 0x4 != 0 => Occluder::Placeable(
                             owner
-                                .and_then(|o| world.0.get(o))
+                                .and_then(|o| world.get(o))
                                 .map_or(0.0, |o| placeable_factor(&install.0, &mut factors, o.appearance)),
                         ),
                         b if b & 0x1000 != 0 => Occluder::Tree { angle: hit.edge_angle },

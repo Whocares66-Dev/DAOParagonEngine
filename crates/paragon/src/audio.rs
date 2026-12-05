@@ -376,7 +376,7 @@ impl Plugin for SoundPlugin {
             .add_systems(
                 PostUpdate,
                 (
-                    speak,
+                    paper_creature.pipe(speak),
                     hush_orphans,
                     follow_speakers.before(crate::audio::mixer::DriveSet),
                     reap_mixer_voices.after(crate::audio::mixer::DriveSet),
@@ -385,7 +385,14 @@ impl Plugin for SoundPlugin {
     }
 }
 
+/// The paper creature, the hero (gui.rs's `GUI.TestSoundSet`), while character creation's paperdoll has its figure made:
+/// read from the rules' world for [`speak`].
+fn paper_creature(world: &World, paper: Query<(), With<crate::world::level::figures::Paperdoll>>) -> Option<u32> {
+    (crate::scripting::rules::has_rules(world) && !paper.is_empty()).then(|| crate::scripting::rules::rules(world).hero())
+}
+
 pub(crate) fn speak(
+    In(paper_creature): In<Option<u32>>,
     mut commands: Commands,
     mut hushes: MessageReader<Hush>,
     mut speaks: MessageReader<Speak>,
@@ -403,14 +410,8 @@ pub(crate) fn speak(
     listener: Option<Res<crate::audio::mixer::Listener>>,
     speakers: Query<(&crate::scripting::ScriptObject, &GlobalTransform)>,
     objects: crate::scripting::Objects,
-    (world, paper): (
-        Option<Res<crate::scripting::ScriptWorld>>,
-        Query<(), With<crate::world::level::figures::Paperdoll>>,
-    ),
 ) {
     let _phase = daolib_sys::profile::phase("sys audio::speak");
-    // The paper creature, the hero (gui.rs's `GUI.TestSoundSet`), while character creation's paperdoll has its figure made.
-    let paper_creature = world.filter(|_| !paper.is_empty()).map(|w| w.0.hero());
     let dialog = volumes.map_or(1.0, |v| v.dialog);
     // The voices of each slot, those spawned this frame too (not yet in the query).
     let mut voices: Vec<(VoiceSlot, Entity, Vec<crate::audio::mixer::VoiceId>)> = playing

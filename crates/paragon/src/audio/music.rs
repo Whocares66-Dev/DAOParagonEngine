@@ -16,7 +16,7 @@
 
 use crate::audio::mixer::{Listener, Mixer, VoiceId, VoiceSpec};
 use crate::audio::soundbank::{EventRef, parts};
-use crate::scripting::ScriptWorld;
+use crate::scripting::rules::Rules;
 use crate::vector::ToCore;
 use bevy::prelude::*;
 use paragon_core::audio::event::{MusicOrder, Repeat};
@@ -202,11 +202,11 @@ fn commands(mut reader: MessageReader<MusicCommand>, mut music: ResMut<Music>, m
 fn regions(
     mut music: ResMut<Music>,
     listener: Res<Listener>,
-    world: Res<ScriptWorld>,
+    world: Rules,
     player: Query<&GlobalTransform, With<crate::movement::follow::Controlled>>,
     mut seen: Local<u64>,
 ) {
-    let w = &world.0;
+    let w = &world;
     let switched = std::mem::replace(&mut *seen, w.party_state.selection.serial()) != w.party_state.selection.serial();
     if music.regions.is_empty() || !listener.placed {
         return;

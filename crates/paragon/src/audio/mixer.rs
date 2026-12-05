@@ -1034,14 +1034,14 @@ impl Plugin for MixerPlugin {
 /// the game's pause flag changes, with the mode it is then in (its duck too: `paragon_core::audio::ducking::Ducking::set_paused`).
 /// The other is the switch's ([`picker_categories`]).
 fn track_mode(
-    world: Option<Res<crate::scripting::ScriptWorld>>,
+    state: Option<crate::scripting::rules::State>,
     mut mixer: ResMut<Mixer>,
     ducking: Option<ResMut<crate::audio::ducking::Ducking>>,
 ) {
-    let Some(world) = world else { return };
-    let mode = world.0.game_mode_controller.mode();
+    let Some(state) = state else { return };
+    let mode = state.game_mode_controller.mode();
     mixer.mode = mode;
-    if let Some((categories, paused)) = ducking.and_then(|mut d| d.0.set_paused(world.0.paused(), mode)) {
+    if let Some((categories, paused)) = ducking.and_then(|mut d| d.0.set_paused(state.paused(), mode)) {
         for category in categories {
             mixer.set_category_paused(category, paused);
         }
@@ -1476,8 +1476,8 @@ mod tests {
         let ambient = test_voice(&mut m, "ambient");
         let combat = test_voice(&mut m, "vfxamb_combat");
         let mut app = App::new();
-        app.insert_resource(crate::scripting::ScriptWorld(paragon_core::world::World::default()))
-            .insert_resource(m)
+        crate::scripting::rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        app.insert_resource(m)
             .add_plugins(crate::modes::ModesPlugin);
         add_mode_hooks(&mut app);
         app.update();
@@ -2149,13 +2149,11 @@ mod tests {
     #[test]
     fn update_0x005bd880_takes_the_mode_each_frame_gives() {
         let mut app = App::new();
-        app.insert_resource(crate::scripting::ScriptWorld(paragon_core::world::World::default()))
-            .insert_resource(test_mixer())
+        crate::scripting::rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        app.insert_resource(test_mixer())
             .add_systems(Update, track_mode);
         for mode in [GameMode::Dialog, GameMode::Cutscene, GameMode::Explore] {
-            app.world_mut()
-                .resource_mut::<crate::scripting::ScriptWorld>()
-                .0
+            crate::scripting::rules::rules_mut(app.world_mut())
                 .game_mode_controller
                 .set_mode_for_test(mode);
             app.update();

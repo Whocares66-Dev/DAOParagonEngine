@@ -22,7 +22,9 @@
 
 use crate::audio::mixer::{Listener, Mixer, Spatial, VoiceId, VoiceSpec};
 use crate::audio::soundbank::{EventRef, Part, parts, rand};
+use crate::scripting::rules;
 use crate::vector::{ToCore, ToGlam};
+use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
 use daolib_sys::AreaSound;
 use paragon_core::audio::event::Repeat;
@@ -355,132 +357,190 @@ impl Plugin for AmbiencePlugin {
 }
 
 /// The area shown sets its sound objects (and ends those of the one left).
-fn area_sounds(
-    shown: Res<crate::world::level::AreaToShow>,
-    mut ambience: ResMut<Ambience>,
-    mut mixer: ResMut<Mixer>,
-    mut world: Option<ResMut<crate::scripting::ScriptWorld>>,
-) {
+///
+/// Exclusive: the old area's objects keep their playing flags in the rules' world (core's `sound_object_mut`), written
+/// after the area's objects are set (nothing here reads them back).
+fn area_sounds(world: &mut World, frame: &mut SystemState<AreaSounds>) {
     let _phase = daolib_sys::profile::phase("sys ambience::area_sounds");
-    if !shown.is_changed() {
-        return;
-    }
-    let Some(area) = &shown.0 else { return };
-    // The load's reset takes the old area out of the world (`CCArea::SetSoundsAndMusicActive(false)` from
-    // `ResetWorldForLoad`, CALL 0x006C5E61): each of its sound objects' in-world setter (slot 0x140, CALL 0x0067C1D2) stops
-    // it and deletes its instance. The stop clears the playing flag (0x007C1FF0), which the object in the script world keeps
-    // for the area's next showing.
-    let linked = ambience.linked.take();
-    for mut o in ambience.objects.drain(..) {
-        let mut state = o.state();
-        let order = state.set_in_world(false); // CALL 0x0067C1D2
-        o.keep(state);
-        if let (Some(area), Some(world)) = (linked, world.as_deref_mut())
-            && let Some(w) = o.world_object(&mut world.0, area)
-        {
-            w.playing = o.started;
+    let has_rules = rules::has_rules(world);
+    let kept = {
+        let mut f = frame.get_mut(world);
+        if !f.shown.is_changed() {
+            return;
         }
-        if order != InWorldOrder::StopAndDelete {
-            continue;
+        let AreaSounds {
+            shown,
+            ambience,
+            mixer,
+        } = &mut f;
+        let Some(area) = &shown.0 else { return };
+        // The load's reset takes the old area out of the world (`CCArea::SetSoundsAndMusicActive(false)` from
+        // `ResetWorldForLoad`, CALL 0x006C5E61): each of its sound objects' in-world setter (slot 0x140, CALL 0x0067C1D2) stops
+        // it and deletes its instance. The stop clears the playing flag (0x007C1FF0), which the object in the script world keeps
+        // for the area's next showing.
+        let linked = ambience.linked.take();
+        // The flags kept, by object and area, where the old area's objects were linked; none where there were none.
+        let mut kept = None;
+        for mut o in ambience.objects.drain(..) {
+            let mut state = o.state();
+            let order = state.set_in_world(false); // CALL 0x0067C1D2
+            o.keep(state);
+            let kept = kept.get_or_insert_with(Vec::new);
+            if let (Some(area), Some(object)) = (linked, o.object) {
+                kept.push((object, area, o.started));
+            }
+            if order != InWorldOrder::StopAndDelete {
+                continue;
+            }
+            for r in o.runs {
+                if let Some(v) = r.voice {
+                    // The area's teardown stops an object and deletes its instance at once, which cuts the fade (INFERRED, #169).
+                    mixer.stop(v);
+                }
+            }
         }
-        for r in o.runs {
-            if let Some(v) = r.voice {
-                // The area's teardown stops an object and deletes its instance at once, which cuts the fade (INFERRED, #169).
-                mixer.stop(v);
+        let mut objects = Vec::new();
+        let mut add = |sound: &AreaSound, region: Option<(usize, Region)>| {
+            let event = (!sound.event.is_empty())
+                .then(|| mixer.bank.event(&sound.event))
+                .flatten();
+            if event.is_none() && !sound.event.is_empty() {
+                warn!("ambience: no event {}", sound.event);
+            }
+            let reverb = reverb_preset_at(
+                &area.reverb_preset,
+                area.triggers
+                    .iter()
+                    .map(|t| (t.kind, t.outline.as_slice(), t.reverb.as_str())),
+                Vec2::new(sound.at[0], sound.at[1]),
+            )
+            .to_owned();
+            objects.push(Object {
+                sound: sound.clone(),
+                event,
+                trigger: region.as_ref().map(|(i, _)| *i),
+                region: region.map(|(_, region)| region),
+                pannable: Pannable::default(),
+                heard: Vec3::from_array(sound.at),
+                reverb,
+                runs: Vec::new(),
+                started: false,
+                object: None,
+            });
+        };
+        for s in &area.sounds {
+            add(s, None);
+        }
+        for (i, t) in area.triggers.iter().enumerate().filter(|(_, t)| t.kind == 4) {
+            // Its corners as the outline places them (its place added, not turned), with their heights.
+            let at = t.placed.at.core();
+            let corners: Vec<paragon_core::math::Vec3> = t
+                .geometry
+                .iter()
+                .map(|p| (t.placed.at + Vec3::from_array(*p)).core())
+                .collect();
+            let region = || Region {
+                outline: t.outline.clone(),
+                radius: audio_volume_radius(at, &corners),
+                corners: corners.clone(),
+                at,
+            };
+            for s in &t.sounds {
+                add(s, Some((i, region())));
+            }
+        }
+        info!(
+            "ambience: area {} (reverb {:?}) has {} sound objects ({} in its sounds regions, in {} reverb regions, {} under another preset), {} with an event",
+            area.tag,
+            area.reverb_preset,
+            objects.len(),
+            objects.iter().filter(|o| o.region.is_some()).count(),
+            area.triggers.iter().filter(|t| !t.reverb.is_empty()).count(),
+            objects.iter().filter(|o| o.reverb != area.reverb_preset).count(),
+            objects.iter().filter(|o| o.event.is_some()).count()
+        );
+        ambience.objects = objects;
+        ambience.area = area.tag.clone();
+        kept
+    };
+    // The world is marked changed where the old area had objects, as when each was given back.
+    if has_rules && let Some(kept) = kept {
+        let w = rules::rules_mut(world);
+        for (object, area, started) in kept {
+            if let Some(sound) = w.sound_object_mut(object, area) {
+                sound.playing = started;
             }
         }
     }
-    let mut objects = Vec::new();
-    let mut add = |sound: &AreaSound, region: Option<(usize, Region)>| {
-        let event = (!sound.event.is_empty())
-            .then(|| mixer.bank.event(&sound.event))
-            .flatten();
-        if event.is_none() && !sound.event.is_empty() {
-            warn!("ambience: no event {}", sound.event);
-        }
-        let reverb = reverb_preset_at(
-            &area.reverb_preset,
-            area.triggers
-                .iter()
-                .map(|t| (t.kind, t.outline.as_slice(), t.reverb.as_str())),
-            Vec2::new(sound.at[0], sound.at[1]),
-        )
-        .to_owned();
-        objects.push(Object {
-            sound: sound.clone(),
-            event,
-            trigger: region.as_ref().map(|(i, _)| *i),
-            region: region.map(|(_, region)| region),
-            pannable: Pannable::default(),
-            heard: Vec3::from_array(sound.at),
-            reverb,
-            runs: Vec::new(),
-            started: false,
-            object: None,
-        });
-    };
-    for s in &area.sounds {
-        add(s, None);
-    }
-    for (i, t) in area.triggers.iter().enumerate().filter(|(_, t)| t.kind == 4) {
-        // Its corners as the outline places them (its place added, not turned), with their heights.
-        let at = t.placed.at.core();
-        let corners: Vec<paragon_core::math::Vec3> = t
-            .geometry
-            .iter()
-            .map(|p| (t.placed.at + Vec3::from_array(*p)).core())
-            .collect();
-        let region = || Region {
-            outline: t.outline.clone(),
-            radius: audio_volume_radius(at, &corners),
-            corners: corners.clone(),
-            at,
-        };
-        for s in &t.sounds {
-            add(s, Some((i, region())));
-        }
-    }
-    info!(
-        "ambience: area {} (reverb {:?}) has {} sound objects ({} in its sounds regions, in {} reverb regions, {} under another preset), {} with an event",
-        area.tag,
-        area.reverb_preset,
-        objects.len(),
-        objects.iter().filter(|o| o.region.is_some()).count(),
-        area.triggers.iter().filter(|t| !t.reverb.is_empty()).count(),
-        objects.iter().filter(|o| o.reverb != area.reverb_preset).count(),
-        objects.iter().filter(|o| o.event.is_some()).count()
-    );
-    ambience.objects = objects;
-    ambience.area = area.tag.clone();
 }
 
-fn play_sounds(
-    time: Res<Time>,
-    listener: Res<Listener>,
-    mut world: ResMut<crate::scripting::ScriptWorld>,
-    mut ambience: ResMut<Ambience>,
-    mut mixer: ResMut<Mixer>,
-    (shown_area, kept): (
-        Option<Res<crate::world::level::ShownArea>>,
-        Option<Res<crate::world::area::KeptAreas>>,
-    ),
-) {
-    let mode = world.0.game_mode_controller.mode();
-    let _phase = daolib_sys::profile::phase("sys ambience::play_sounds");
-    // The own list's objects follow their objects in the script world, once the area's load has made them.
-    if let (Some(area), Some(kept)) = (shown_area.and_then(|s| s.0), kept)
-        && let Some(k) = kept.0.get(&area)
-    {
-        ambience.link(area, &k.area.tag, &k.sounds);
+/// What the area's sound objects are set from and kept in.
+#[derive(SystemParam)]
+struct AreaSounds<'w> {
+    shown: Res<'w, crate::world::level::AreaToShow>,
+    ambience: ResMut<'w, Ambience>,
+    mixer: ResMut<'w, Mixer>,
+}
+
+/// Exclusive: the area's own objects follow their objects in the rules' world and give their flags back to them (core's
+/// `sound_object_mut`), with the ambience and the mixer scoped out of the world for the frame.
+fn play_sounds(world: &mut World, frame: &mut SystemState<SoundsFrame>) {
+    if !rules::has_rules(world) {
+        return;
     }
-    // The sound objects' flags read, the tick's given back below and the timers' draws: none is a change any system waits
-    // on (`redraw_changed` and `redraw_worn` wait on the world's), and this runs every frame.
-    let world = world.bypass_change_detection();
-    ambience.follow(&mut world.0);
+    let mode = rules::rules(world).game_mode_controller.mode();
+    let _phase = daolib_sys::profile::phase("sys ambience::play_sounds");
+    let (seconds, listener) = {
+        let f = frame.get(world);
+        (f.time.delta_secs(), *f.listener)
+    };
+    world.resource_scope(|world, mut ambience: Mut<Ambience>| {
+        // The own list's objects follow their objects in the script world, once the area's load has made them.
+        // A list linked already stays as it is (`Ambience::link`).
+        let linked = ambience
+            .linked
+            .is_none()
+            .then(|| frame.get(world))
+            .and_then(|f| {
+                f.shown_area
+                    .as_ref()
+                    .and_then(|s| s.0)
+                    .zip(f.kept.as_ref())
+                    .and_then(|(area, kept)| kept.0.get(&area).map(|k| (area, k.area.tag.clone(), k.sounds.clone())))
+            });
+        if let Some((area, tag, sounds)) = linked {
+            ambience.link(area, &tag, &sounds);
+        }
+        world.resource_scope(|world, mut mixer: Mut<Mixer>| {
+            // The sound objects' flags read, the tick's given back below and the timers' draws: none is a change any system
+            // waits on (`redraw_changed` and `redraw_worn` wait on the world's), and this runs every frame.
+            rules::with_rules_unmarked(world, |world| play(world, &mut ambience, &mut mixer, &listener, seconds, mode));
+        });
+    });
+}
+
+/// What the ambience's frame reads of the app: the clock, the listener, the area shown and the areas' objects kept.
+#[derive(SystemParam)]
+struct SoundsFrame<'w> {
+    time: Res<'w, Time>,
+    listener: Res<'w, Listener>,
+    shown_area: Option<Res<'w, crate::world::level::ShownArea>>,
+    kept: Option<Res<'w, crate::world::area::KeptAreas>>,
+}
+
+/// The area's own objects followed from the rules' world, ticked and played by the mixer, and their flags given back.
+fn play(
+    world: &mut paragon_core::world::World,
+    ambience: &mut Ambience,
+    mixer: &mut Mixer,
+    listener: &Listener,
+    seconds: f32,
+    mode: GameMode,
+) {
+    ambience.follow(world);
     if !listener.placed {
         return;
     }
-    let seconds = time.delta_secs();
     ambience.clock += seconds;
     let now = ambience.clock;
     let mut playing = ambience.playing();
@@ -488,7 +548,7 @@ fn play_sounds(
         let Some(event) = o.event.clone() else { continue };
         // A sounds region's object is placed by its own tick, the C runtime's rand() drawn for its timer.
         let range = o.range();
-        o.pannable_ai_update(seconds, mixer.mode, &listener, range, || world.0.random.crt_rand());
+        o.pannable_ai_update(seconds, mixer.mode, listener, range, || world.random.crt_rand());
         let at = o.heard;
         let d = at.distance(listener.at);
         // Sounding is the event's, FMOD's: an active object, or one a script played (PlaySoundObject leaves Active
@@ -609,7 +669,7 @@ fn play_sounds(
             r.next_at = None;
         }
     }
-    ambience.give_back(&mut world.0);
+    ambience.give_back(world);
 }
 
 /// The area's reverb each frame, after the listener is placed (`CClientExoApp::UpdateSound` 0x005D54B0 runs after
