@@ -154,7 +154,7 @@ impl World {
         self.0.resource_mut::<Messages<M>>().drain().collect()
     }
 
-    /// The records of type `M` told and not yet taken let go: a reader that has not read them never will.
+    /// The records of type `M` told and not yet taken let go: a reader that has yet to see them never will.
     pub fn forget_told<M: Message>(&mut self) {
         self.0.resource_mut::<Messages<M>>().clear();
     }

@@ -153,7 +153,7 @@ impl Loader<'_> {
 
     /// A model's box as its blueprint holds it: its file's last `bbox` as the readers meet it
     /// (`ModelHierarchyReader::ReadNodeBoundingBox` 0x0058D2F0, `paragon_formats::model`), the blueprint's zeros where
-    /// the file has none or does not read.
+    /// the file has none or fails to read.
     pub(super) fn model_box(&mut self, name: &str) -> [[f32; 4]; 2] {
         let key = name.to_ascii_lowercase();
         if let Some(found) = self.cache.boxes.get(&key) {
