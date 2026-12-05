@@ -68,7 +68,6 @@ extern "C"
     typedef struct dl_ncs dl_ncs;
     typedef struct dl_campaign dl_campaign;
     typedef struct dl_conversation dl_conversation;
-    typedef struct dl_talk dl_talk;
     typedef struct dl_cutscene dl_cutscene;
     typedef struct dl_walk_patches dl_walk_patches;
     typedef struct dl_effect dl_effect;
@@ -1116,11 +1115,6 @@ extern "C"
                       float base[2], float *padding);
     const uint8_t *dl_walk_patch_cells(const dl_walk_patches *patches, uint32_t state); // columns * rows bytes
 
-    // -- A talk table (core's TalkTableFile, a .tlk): a string by its reference, "" for none.
-    dl_talk *dl_talk_parse(const uint8_t *data, size_t len);
-    void dl_talk_free(dl_talk *talk);
-    const char *dl_talk_string(dl_talk *talk, uint32_t id, int *found);
-
     // -- The talk tables as the game searches them (core's install::Strings, DAOLib #106): the add-ins' and
     // offers' included, in the game's order for a hero of this gender (female 1 puts the _f tables ahead).
     // Null with the error set where it cannot be built.
@@ -1368,14 +1362,8 @@ extern "C"
     // The entry's struct ID.
     int dl_template_entry_id(const dl_template *t, uint32_t list, uint32_t at, uint32_t *out);
 
-    // -- A data table's cell as text or a number: of the table file the game takes (`table`,
-    // "apr_base.gda") or of a merged table by its m2da_base ID, merged as the game merges it (core's
-    // m2da). Returns 1 for a number (written to *number), 2 for text (written to text), 0 for none.
-    int dl_table_cell(const dl_index *index, const char *table, int32_t row, const char *column, double *number,
-                      char *text, size_t capacity);
-    // The IDs of the rows of the table file the game takes (`table`, "ts_x.gda"), in the file's order: how
-    // many there are, -1 for none; up to `capacity` are written.
-    int64_t dl_table_rows(const dl_index *index, const char *table, int32_t *ids, size_t capacity);
+    // -- The files of a prefix or a type, in the order the game lists them.
+
     // The table files whose names start with `prefix` ("prcscr_", any case), each the copy the game takes, in the order
     // the game lists them (core's Index::SortFiles: their sources' order, then by name), as an M2DA built from a prefix
     // takes its parts (`M2DA::M2DA(L"PRCSCR_")`, 0x006FBA00). Their names, ".gda" kept, each ended by a newline, written to
@@ -1386,43 +1374,19 @@ extern "C"
     // .map files (`WorldMap::LoadMapResources` 0x00701990 through `ListNames` 0x004C56B0). Their names, each ended by a
     // newline, written to `out` up to `capacity` bytes; returns the bytes the whole list takes, -1 on an error.
     int64_t dl_listed_files(const dl_index *index, const char *extension, char *out, size_t capacity);
-    int dl_worksheet_cell(const dl_index *index, int32_t worksheet, int32_t row, const char *column, double *number,
-                          char *text, size_t capacity);
 
-    // -- A merged table's shape, as the scripts' GetM2DARows, GetM2DARowIdFromRowIndex and
-    // GetM2DAColumns ask it, and a cell by its column's hash (GetHashedM2DAInt; the hash is
-    // dl_gda_column_hash's, core's GdaColumnHash: the CRC32 of the name lowercased, UTF-16LE). The
-    // rows are the ones the game takes, in the merged table's order (core's m2da::Merged: part by
-    // part, each in its file's order). dl_worksheet_rows writes the IDs of up to `capacity` rows
-    // and returns how many there are; dl_worksheet_columns the hashes of up to `capacity` columns
-    // (the ID column too) and returns how many there are; each -1 for a table there is not.
-    uint32_t dl_gda_column_hash(const char *name);
-    // An effect type's script constant, "EFFECT_TYPE_STUN" (DAOLib's generated ScriptConstants.h,
+    // -- An effect type's script constant, "EFFECT_TYPE_STUN" (DAOLib's generated ScriptConstants.h,
     // from script.ldf and effect_constants_h.nss); "" for a type no constant names.
     const char *dl_effect_type_name(int32_t type);
-    int64_t dl_worksheet_rows(const dl_index *index, int32_t worksheet, int32_t *ids, size_t capacity);
-    int64_t dl_worksheet_columns(const dl_index *index, int32_t worksheet, uint32_t *hashes, size_t capacity);
-    // The columns of one table file as the game takes it ("bitm_base.gda", one part of a worksheet), in the file's
-    // order (core's GdaFile::Columns()): each column's hash, and its GFF4 type as the rows' template holds it (0 u8,
-    // 5 s32, 8 f32, 14 string; -1 where the template has no such field), up to `capacity` of each written to `hashes`
-    // and `types`. Returns how many columns the file has, -1 for a file there is not or that is no table.
-    int64_t dl_worksheet_column_types(const dl_index *index, const char *file, uint32_t *hashes, int32_t *types,
-                                      size_t capacity);
-    // As dl_worksheet_cell, the column by its hash.
-    int dl_worksheet_cell_hashed(const dl_index *index, int32_t worksheet, int32_t row, uint32_t column,
-                                 double *number, char *text, size_t capacity);
-    // 1 when that cell is a float (its column's type 2, the M2DA's float read), 0 for any other cell or none: a
-    // number's two kinds, which dl_worksheet_cell_hashed answers alike.
-    int dl_worksheet_cell_is_float(const dl_index *index, int32_t worksheet, int32_t row, uint32_t column);
 
-    // -- A data table's row read whole, by its ID: of the table file the game takes (dl_table_row, `table`
-    // "statecnt_door.gda") or the row the game takes of a merged table by its m2da_base ID (dl_worksheet_row).
-    // Null, the error set, for no table, no ID column or no such row; freed by dl_row_free.
-    dl_row *dl_table_row(const dl_index *index, const char *table, int32_t id);
+    // -- The row the game takes of a merged table by its m2da_base ID (core's m2da), read whole by its ID: the VFX
+    // row daolib-sys's effect_row reads its sounds' levels from, until the effects leave the shim (the tables are
+    // paragon-formats' since #565's tables stage). Null, the error set, for no table or no such row; freed by
+    // dl_row_free.
     dl_row *dl_worksheet_row(const dl_index *index, int32_t worksheet, int32_t id);
     // How many cells the row has: one a column, in the columns' order.
     size_t dl_row_count(const dl_row *row);
-    // A cell of the row by its place: its column's hash (dl_gda_column_hash's) in *hash; returns 1 for a number
+    // A cell of the row by its place: its column's hash (core's GdaColumnHash) in *hash; returns 1 for a number
     // (in *number), 2 for text (*text, UTF-8, the row's own until it is freed), 0 for none.
     int dl_row_cell(const dl_row *row, size_t at, uint32_t *hash, double *number, const char **text);
     void dl_row_free(dl_row *row);
@@ -2317,28 +2281,6 @@ extern "C"
     // the time played, level, area, name, character, class, gender, race and background set. A null string is written
     // as empty; `story` is not read.
     dl_save_written *dl_save_meta_write(const uint8_t *original, size_t len, const dl_save_meta *meta);
-
-    // -- An area's colour grade, as its row of areadata.gda (Area Data) gives it, read by
-    // lib-agent in play and in the exe (2026-10-17): the curve texture the frame's last pass
-    // (da_hsvmatrix) reads per channel, and the HSV values written over the pass's own.
-
-    typedef struct dl_area_grade
-    {
-        char curve[64];     // ColorCurves: the texture's name (cc_bhm100); "" where the row has none
-        float brightness;   // HSVBrightness
-        float contrast;     // HSVContrast
-        float hue;          // HSVHue, degrees
-        float saturation;   // HSVSaturation
-    } dl_area_grade;
-
-    // The grade of the area whose AREA_ID is `area` (the area's local int); 0 if the table or the
-    // row is not there.
-    int dl_area_grade_of(const dl_index *index, int32_t area, dl_area_grade *out);
-
-    // -- A data table's number (core's GdaFile): the cell of the row whose ID is `id` in the column
-    // named `column`, from the table file the game takes (its base file; a merged table's other
-    // parts are not read here). 0 if there is no such table, row or column, or the cell is text.
-    int dl_table_number(const dl_index *index, const char *table, int32_t id, const char *column, double *out);
 
     // -- A texture's picture (core's dds::Decode), for converting it to another layout.
 

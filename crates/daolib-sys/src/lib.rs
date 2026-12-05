@@ -218,7 +218,6 @@ pub mod ffi {
     pub type Ncs = Opaque;
     pub type Campaign = Opaque;
     pub type Conversation = Opaque;
-    pub type Talk = Opaque;
     pub type Strings = Opaque;
     pub type Cutscene = Opaque;
     pub type WalkPatches = Opaque;
@@ -435,16 +434,6 @@ pub mod ffi {
     pub type Morph = Opaque;
     pub type HeadPreset = Opaque;
     pub type TableRow = Opaque;
-
-    #[repr(C)]
-    #[derive(Clone, Copy, Debug)]
-    pub struct dl_area_grade {
-        pub curve: [c_char; 64],
-        pub brightness: f32,
-        pub contrast: f32,
-        pub hue: f32,
-        pub saturation: f32,
-    }
 
     #[repr(C)]
     #[derive(Clone, Copy, Debug, Default)]
@@ -1000,9 +989,6 @@ pub mod ffi {
             out: *mut c_char,
             capacity: usize,
         ) -> i32;
-        pub fn dl_talk_parse(data: *const u8, len: usize) -> *mut Talk;
-        pub fn dl_talk_free(talk: *mut Talk);
-        pub fn dl_talk_string(talk: *mut Talk, id: u32, found: *mut i32) -> *const c_char;
         pub fn dl_strings_build(index: *const Index, female: i32) -> *mut Strings;
         pub fn dl_strings_free(strings: *mut Strings);
         pub fn dl_strings_table_count(strings: *const Strings) -> usize;
@@ -1238,50 +1224,10 @@ pub mod ffi {
         pub fn dl_template_entry_float(t: *const Template, list: u32, at: u32, field: u32, out: *mut f64) -> i32;
         pub fn dl_template_entry_id(t: *const Template, list: u32, at: u32, out: *mut u32) -> i32;
         pub fn dl_gff3_struct_id(gff: *const Gff3, path: *const c_char, out: *mut u32) -> i32;
-        pub fn dl_table_cell(
-            index: *const Index,
-            table: *const c_char,
-            row: i32,
-            column: *const c_char,
-            number: *mut f64,
-            text: *mut c_char,
-            capacity: usize,
-        ) -> i32;
-        pub fn dl_worksheet_cell(
-            index: *const Index,
-            worksheet: i32,
-            row: i32,
-            column: *const c_char,
-            number: *mut f64,
-            text: *mut c_char,
-            capacity: usize,
-        ) -> i32;
-        pub fn dl_gda_column_hash(name: *const c_char) -> u32;
-        pub fn dl_worksheet_cell_is_float(index: *const Index, worksheet: i32, row: i32, column: u32) -> i32;
         pub fn dl_effect_type_name(kind: i32) -> *const c_char;
-        pub fn dl_table_rows(index: *const Index, table: *const c_char, ids: *mut i32, capacity: usize) -> i64;
         pub fn dl_prefix_files(index: *const Index, prefix: *const c_char, out: *mut c_char, capacity: usize) -> i64;
         pub fn dl_listed_files(index: *const Index, extension: *const c_char, out: *mut c_char, capacity: usize)
         -> i64;
-        pub fn dl_worksheet_rows(index: *const Index, worksheet: i32, ids: *mut i32, capacity: usize) -> i64;
-        pub fn dl_worksheet_columns(index: *const Index, worksheet: i32, hashes: *mut u32, capacity: usize) -> i64;
-        pub fn dl_worksheet_column_types(
-            index: *const Index,
-            file: *const c_char,
-            hashes: *mut u32,
-            types: *mut i32,
-            capacity: usize,
-        ) -> i64;
-        pub fn dl_worksheet_cell_hashed(
-            index: *const Index,
-            worksheet: i32,
-            row: i32,
-            column: u32,
-            number: *mut f64,
-            text: *mut c_char,
-            capacity: usize,
-        ) -> i32;
-        pub fn dl_table_row(index: *const Index, table: *const c_char, id: i32) -> *mut TableRow;
         pub fn dl_worksheet_row(index: *const Index, worksheet: i32, id: i32) -> *mut TableRow;
         pub fn dl_row_count(row: *const TableRow) -> usize;
         pub fn dl_row_cell(
@@ -1414,15 +1360,6 @@ pub mod ffi {
         pub fn dl_g4e_string(e: *mut Gff4Editor, s: *const dl_g4s, label: u32, text: *const c_char) -> i32;
         pub fn dl_g4e_tlk(e: *mut Gff4Editor, s: *const dl_g4s, label: u32, strref: u32, text: *const c_char) -> i32;
         pub fn dl_g4e_bytes(e: *const Gff4Editor, out: *mut *const u8) -> usize;
-
-        pub fn dl_area_grade_of(index: *const Index, area: i32, out: *mut dl_area_grade) -> i32;
-        pub fn dl_table_number(
-            index: *const Index,
-            table: *const c_char,
-            id: i32,
-            column: *const c_char,
-            out: *mut f64,
-        ) -> i32;
 
         pub fn dl_image_decode(data: *const u8, len: usize, side_most: u32, normals: i32) -> *mut Image;
         pub fn dl_image_free(image: *mut Image);

@@ -269,13 +269,6 @@ static dl_cutscene *CutsceneHandle(core::cutscene::Cutscene cutscene)
     return out.release();
 }
 
-struct dl_talk
-{
-    std::vector<std::byte> bytes;
-    std::optional<core::TalkTableFile> file;
-    std::string last;
-};
-
 // The talk tables of an index in the game's order, read (core's install::Strings, DAOLib #106).
 struct dl_strings
 {
@@ -3304,63 +3297,6 @@ extern "C"
         return bytes.size();
     }
 
-    // -- Area grades
-
-    int dl_area_grade_of(const dl_index *index, int32_t area, dl_area_grade *out)
-    {
-        return Guard([&]() -> int {
-            const auto *copies = index->index->Find("areadata.gda");
-            if (!copies || copies->empty())
-            {
-                Fail("no areadata.gda");
-                return 0;
-            }
-            const auto bytes = index->index->Read(copies->front());
-            const auto table = bytes ? core::GdaFile::Parse(*bytes) : std::nullopt;
-            if (!table)
-            {
-                Fail("areadata.gda is no data table");
-                return 0;
-            }
-            const auto id = table->ColumnOf("ID");
-            if (!id)
-            {
-                Fail("areadata.gda has no ID column");
-                return 0;
-            }
-            for (const auto &row : table->Rows())
-            {
-                const auto *key = std::get_if<std::int64_t>(&row[*id]);
-                if (!key || *key != area)
-                    continue;
-                const auto number = [&](std::string_view column, float fallback) {
-                    const auto at = table->ColumnOf(column);
-                    if (!at)
-                        return fallback;
-                    if (const auto *f = std::get_if<double>(&row[*at]))
-                        return static_cast<float>(*f);
-                    if (const auto *n = std::get_if<std::int64_t>(&row[*at]))
-                        return static_cast<float>(*n);
-                    return fallback;
-                };
-                *out = dl_area_grade{};
-                if (const auto at = table->ColumnOf("ColorCurves"))
-                    if (const auto *name = std::get_if<std::wstring>(&row[*at]))
-                    {
-                        const auto text = Utf8(*name);
-                        std::memcpy(out->curve, text.data(), std::min(text.size(), sizeof(out->curve) - 1));
-                    }
-                out->brightness = number("HSVBrightness", 1.0f);
-                out->contrast = number("HSVContrast", 1.0f);
-                out->hue = number("HSVHue", 0.0f);
-                out->saturation = number("HSVSaturation", 1.0f);
-                return 1;
-            }
-            Fail("areadata.gda has no row " + std::to_string(area));
-            return 0;
-        });
-    }
-
     // -- Walk grids
 
     dl_grid *dl_grid_parse(const uint8_t *arl, size_t len)
@@ -3990,40 +3926,6 @@ extern "C"
         }
         std::memcpy(emotions, state.emotionWeights.data(), sizeof(float) * 8);
         return 1;
-    }
-
-    // -- Data tables
-
-    int dl_table_number(const dl_index *index, const char *table, int32_t id, const char *column, double *out)
-    {
-        return Guard([&]() -> int {
-            const auto gda = index->index->Table(table);
-            if (!gda)
-            {
-                Fail(std::string("no table ") + table);
-                return 0;
-            }
-            const auto wanted = gda->ColumnOf(column);
-            if (!gda->ColumnOf("ID") || !wanted)
-            {
-                Fail(std::string(table) + " has no ID or no " + column + " column");
-                return 0;
-            }
-            // The row by its ID and the column by its hash, both kept on the table as it is read (DAOLib #274).
-            const auto *row = gda->Row(id);
-            if (!row)
-            {
-                Fail(std::string(table) + " has no row " + std::to_string(id));
-                return 0;
-            }
-            if (const auto *f = std::get_if<double>(&(*row)[*wanted]))
-                *out = *f;
-            else if (const auto *n = std::get_if<std::int64_t>(&(*row)[*wanted]))
-                *out = static_cast<double>(*n);
-            else
-                return 0;
-            return 1;
-        });
     }
 
     // -- Templates
@@ -5038,38 +4940,10 @@ extern "C"
         });
     }
 
-    // -- Table cells
-
 } // extern "C"
 
 namespace
 {
-int WriteCell(const core::GdaFile::Cell &cell, double *number, char *text, size_t capacity)
-    {
-        if (const auto *f = std::get_if<double>(&cell))
-        {
-            *number = *f;
-            return 1;
-        }
-        if (const auto *n = std::get_if<std::int64_t>(&cell))
-        {
-            *number = static_cast<double>(*n);
-            return 1;
-        }
-        if (const auto *w = std::get_if<std::wstring>(&cell))
-        {
-            const auto t = Utf8(*w);
-            if (capacity)
-            {
-                const auto k = std::min(t.size(), capacity - 1);
-                std::memcpy(text, t.data(), k);
-                text[k] = '\0';
-            }
-            return 2;
-        }
-        return 0;
-    }
-
 // An animation tree by its file's name, kept on the index once read; null where there is none.
 const core::anb::Tree *TreeNamed(const dl_index *index, std::string name)
 {
@@ -5138,47 +5012,6 @@ struct dl_row
 
 extern "C"
 {
-    int dl_table_cell(const dl_index *index, const char *table, int32_t row, const char *column, double *number,
-                      char *text, size_t capacity)
-    {
-        return Guard([&]() -> int {
-            const auto gda = index->index->Table(table);
-            const auto wanted = gda ? gda->ColumnOf(column) : std::nullopt;
-            if (!wanted || !gda->ColumnOf("ID"))
-            {
-                Fail(std::string("no ID or ") + column + " in " + table);
-                return 0;
-            }
-            // The row by its ID and the column by its hash, both kept on the table as it is read (DAOLib #274).
-            if (const auto *r = gda->Row(row))
-                return WriteCell((*r)[*wanted], number, text, capacity);
-            Fail(std::string(table) + " has no row " + std::to_string(row));
-            return 0;
-        });
-    }
-
-    int64_t dl_table_rows(const dl_index *index, const char *table, int32_t *ids, size_t capacity)
-    {
-        return Guard([&]() -> int64_t {
-            const auto gda = index->index->Table(table);
-            const auto key = gda ? gda->ColumnOf("ID") : std::nullopt;
-            if (!key)
-            {
-                Fail(std::string("no table ") + table + " with an ID column");
-                return -1;
-            }
-            int64_t count = 0;
-            for (const auto &r : gda->Rows())
-                if (const auto *id = std::get_if<std::int64_t>(&r[*key]))
-                {
-                    if (static_cast<size_t>(count) < capacity)
-                        ids[count] = static_cast<int32_t>(*id);
-                    ++count;
-                }
-            return count;
-        });
-    }
-
     int64_t dl_prefix_files(const dl_index *index, const char *prefix, char *out, size_t capacity)
     {
         return Guard([&]() -> int64_t {
@@ -5829,34 +5662,6 @@ extern "C"
         return core::cutscene::ValueAt(curve, time);
     }
 
-    dl_talk *dl_talk_parse(const uint8_t *data, size_t len)
-    {
-        return Guard([&]() -> dl_talk * {
-            auto out = std::make_unique<dl_talk>();
-            out->bytes = Copied(data, len);
-            out->file = core::TalkTableFile::Parse(out->bytes);
-            if (!out->file)
-            {
-                Fail("not a talk table");
-                return nullptr;
-            }
-            return out.release();
-        });
-    }
-
-    void dl_talk_free(dl_talk *talk)
-    {
-        delete talk;
-    }
-
-    const char *dl_talk_string(dl_talk *talk, uint32_t id, int *found)
-    {
-        const auto s = talk->file->String(id);
-        *found = s ? 1 : 0;
-        talk->last = s ? Utf8(*s) : std::string();
-        return talk->last.c_str();
-    }
-
     dl_strings *dl_strings_build(const dl_index *index, int female)
     {
         return Guard([&]() -> dl_strings * {
@@ -6361,11 +6166,14 @@ extern "C"
         // bitm_base Ammo base item, and its variation row's DefaultAmmoVariation, 1 where it has none (MakeAmmunition
         // 0x006A0750): the quiver on an archer's back. A world's item list has its own (paragon_core's default_ammo).
         const auto numberOf = [&](std::int32_t table, std::int32_t row, const char *column) -> std::optional<std::int32_t> {
-            double number = 0;
-            char text[8];
-            return dl_worksheet_cell(index, table, row, column, &number, text, sizeof text) == 1
-                       ? std::optional<std::int32_t>(static_cast<std::int32_t>(number))
-                       : std::nullopt;
+            const auto *merged = MergedOf(index, table);
+            const auto *taken = merged ? core::m2da::Taken(*merged, row) : nullptr;
+            const auto *cell = taken ? core::m2da::CellOf(*merged, *taken, std::string_view(column)) : nullptr;
+            if (const auto *n = cell ? std::get_if<std::int64_t>(cell) : nullptr)
+                return static_cast<std::int32_t>(*n);
+            if (const auto *f = cell ? std::get_if<double>(cell) : nullptr)
+                return static_cast<std::int32_t>(*f);
+            return std::nullopt;
         };
         const auto inSlot = [&](std::int32_t slot) {
             return std::ranges::find_if(creature.equipment,
@@ -6641,26 +6449,6 @@ extern "C"
         return w.offset;
     }
 
-    int dl_worksheet_cell(const dl_index *index, int32_t worksheet, int32_t row, const char *column, double *number,
-                          char *text, size_t capacity)
-    {
-        return Guard([&]() -> int {
-            const auto kind =
-                dl_worksheet_cell_hashed(index, worksheet, row, core::GdaColumnHash(column), number, text, capacity);
-            if (kind == 0 && MergedOf(index, worksheet) != nullptr)
-                Fail("worksheet " + std::to_string(worksheet) + " has no column " + column + " or no row " +
-                     std::to_string(row));
-            return kind;
-        });
-    }
-
-    // -- A merged table's shape and a cell by its column's hash: the merged table kept on the index.
-
-    uint32_t dl_gda_column_hash(const char *name)
-    {
-        return core::GdaColumnHash(name);
-    }
-
     const char *dl_effect_type_name(int32_t type)
     {
         // A name is a literal of the generated header, so its view ends in a NUL.
@@ -6668,119 +6456,9 @@ extern "C"
         return name.empty() ? "" : name.data();
     }
 
-    int64_t dl_worksheet_rows(const dl_index *index, int32_t worksheet, int32_t *ids, size_t capacity)
-    {
-        return Guard([&]() -> int64_t {
-            const auto *merged = MergedOf(index, worksheet);
-            if (merged == nullptr)
-            {
-                Fail("m2da_base names no worksheet " + std::to_string(worksheet));
-                return -1;
-            }
-            // The engine's merged table is one row vector sorted by ID (DAOLib dev/FILES.md:96), and a row index (the
-            // interface's Get2DAValueByRowIndex*, the scripts' GetM2DARowIdFromRowIndex) is a place in it; core's
-            // Merged keeps the parts' own order, so the taken rows are sorted here (#160).
-            std::vector<int32_t> taken;
-            for (const auto &r : merged->rows)
-                if (r.taken && r.id)
-                    taken.push_back(static_cast<int32_t>(*r.id));
-            std::sort(taken.begin(), taken.end());
-            for (size_t i = 0; i < taken.size() && i < capacity; ++i)
-                ids[i] = taken[i];
-            return static_cast<int64_t>(taken.size());
-        });
-    }
-
-    int64_t dl_worksheet_columns(const dl_index *index, int32_t worksheet, uint32_t *hashes, size_t capacity)
-    {
-        return Guard([&]() -> int64_t {
-            const auto *merged = MergedOf(index, worksheet);
-            if (merged == nullptr)
-            {
-                Fail("m2da_base names no worksheet " + std::to_string(worksheet));
-                return -1;
-            }
-            for (size_t i = 0; i < merged->columns.size() && i < capacity; ++i)
-                hashes[i] = merged->columns[i].hash;
-            return static_cast<int64_t>(merged->columns.size());
-        });
-    }
-
-    int64_t dl_worksheet_column_types(const dl_index *index, const char *file, uint32_t *hashes, int32_t *types,
-                                      size_t capacity)
-    {
-        return Guard([&]() -> int64_t {
-            const auto table = index->index->Table(file);
-            if (table == nullptr)
-            {
-                Fail(std::string("no table file ") + file);
-                return -1;
-            }
-            const auto &columns = table->Columns();
-            for (size_t i = 0; i < columns.size() && i < capacity; ++i)
-            {
-                hashes[i] = columns[i].hash;
-                types[i] = columns[i].type ? static_cast<int32_t>(*columns[i].type) : -1;
-            }
-            return static_cast<int64_t>(columns.size());
-        });
-    }
-
-    int dl_worksheet_cell_hashed(const dl_index *index, int32_t worksheet, int32_t row, uint32_t column,
-                                 double *number, char *text, size_t capacity)
-    {
-        return Guard([&]() -> int {
-            const auto *merged = MergedOf(index, worksheet);
-            if (merged == nullptr)
-            {
-                Fail("m2da_base names no worksheet " + std::to_string(worksheet));
-                return 0;
-            }
-            // The taken row by its ID and the column by its hash, both kept on the merged table (DAOLib #274).
-            const auto *taken = core::m2da::Taken(*merged, row);
-            if (taken == nullptr)
-            {
-                Fail("worksheet " + std::to_string(worksheet) + " has no row " + std::to_string(row));
-                return 0;
-            }
-            if (const auto *cell = core::m2da::CellOf(*merged, *taken, column))
-                return WriteCell(*cell, number, text, capacity);
-            Fail("worksheet " + std::to_string(worksheet) + " has no column of hash " + std::to_string(column));
-            return 0;
-        });
-    }
-
-    int dl_worksheet_cell_is_float(const dl_index *index, int32_t worksheet, int32_t row, uint32_t column)
-    {
-        return Guard([&]() -> int {
-            const auto *merged = MergedOf(index, worksheet);
-            const auto *taken = merged ? core::m2da::Taken(*merged, row) : nullptr;
-            const auto *cell = taken ? core::m2da::CellOf(*merged, *taken, column) : nullptr;
-            return cell && std::holds_alternative<double>(*cell) ? 1 : 0;
-        });
-    }
-
-    // -- A row read whole: the row by its ID from the lookups core keeps on the table (DAOLib #274), every cell at
-    // once, so a caller that wants several of a row's cells asks once.
-
-    dl_row *dl_table_row(const dl_index *index, const char *table, int32_t id)
-    {
-        return Guard([&]() -> ::dl_row * {
-            const auto gda = index->index->Table(table);
-            if (!gda || !gda->ColumnOf("ID"))
-            {
-                Fail(std::string("no table ") + table + " with an ID column");
-                return nullptr;
-            }
-            const auto *row = gda->Row(id);
-            if (!row)
-            {
-                Fail(std::string(table) + " has no row " + std::to_string(id));
-                return nullptr;
-            }
-            return new ::dl_row(gda->Columns(), *row);
-        });
-    }
+    // -- A merged table's row read whole: the row by its ID from the lookups core keeps on the table (DAOLib #274),
+    // every cell at once, for daolib-sys's effect_row until the effects leave the shim (the tables are paragon-formats'
+    // since #565's tables stage).
 
     dl_row *dl_worksheet_row(const dl_index *index, int32_t worksheet, int32_t id)
     {
