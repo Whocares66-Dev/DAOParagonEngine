@@ -112,7 +112,10 @@ pub fn load_add_ins(
     crate::msvc_sort::sort(&mut order, |a, b| kept[*a].priority < kept[*b].priority);
     let mut records: Vec<AddInRecord> = order.into_iter().map(|i| kept[i].clone()).collect();
     for record in records.iter_mut().rev() {
-        if !IMAGE_EXTENSIONS.iter().any(|ext| has_resource(&format!("{}{ext}", record.image))) {
+        if !IMAGE_EXTENSIONS
+            .iter()
+            .any(|ext| has_resource(&format!("{}{ext}", record.image)))
+        {
             record.image = DEFAULT_IMAGE.to_owned();
         }
         record.meets_requirements = check_game_version(&record.game_version, executable_version);
@@ -166,8 +169,10 @@ mod tests {
             EXECUTABLE_VERSION,
             |_| true,
         );
-        let kept: Vec<(&str, bool, bool)> =
-            records.iter().map(|r| (r.uid.as_str(), r.enabled, r.authorized)).collect();
+        let kept: Vec<(&str, bool, bool)> = records
+            .iter()
+            .map(|r| (r.uid.as_str(), r.enabled, r.authorized))
+            .collect();
         assert_eq!(kept, [("a", false, false), ("b", true, true), ("c", true, false)]);
     }
 

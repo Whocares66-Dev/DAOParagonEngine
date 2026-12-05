@@ -128,8 +128,8 @@ impl Plugin for GuiPlugin {
             // portrait plugin, added only with the portraits movie, fills them (PARAGON_GUI=mainmenu alone panicked).
             .init_resource::<crate::ui::portrait::Registered>()
             .init_resource::<crate::ui::portrait::PortraitNames>()
-<<<<<<< HEAD
-            .add_systems(Startup, spawn_nodes)
+            // `OnlineFeatures::Initialize` (0x0048AA40): the content manager made and its installed list filled.
+            .add_systems(Startup, (spawn_nodes, crate::ui::content::start))
             // The notices the alerts are made of, relayed where the approval's refresh took them: after the scenes' hooks.
             .configure_sets(
                 Update,
@@ -137,10 +137,6 @@ impl Plugin for GuiPlugin {
                     .in_set(crate::frame::InterfaceUpdateSet)
                     .after(crate::ui::scenes::hooks),
             )
-=======
-            // `OnlineFeatures::Initialize` (0x0048AA40): the content manager made and its installed list filled.
-            .add_systems(Startup, (spawn_nodes, crate::ui::content::start))
->>>>>>> 9898380e (The content manager answers the journal's available-content page as the exe makes it (#572))
             // Before every reader of the pointer: the GUI's frame and the world's (controls.rs `Pointer`).
             .add_systems(PreUpdate, release_remote_pointer)
             .add_systems(

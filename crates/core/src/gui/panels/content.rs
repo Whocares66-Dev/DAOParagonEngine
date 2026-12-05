@@ -270,14 +270,28 @@ mod tests {
     fn content_manager_0x004ae9b0_sets_its_attributes() {
         let cm = ContentManager::default();
         let read = |name: &str| cm.get(&[name]);
-        for name in ["JournalOfferListVisible", "JournalProgressListVisible", "JournalEnabledListVisible"] {
+        for name in [
+            "JournalOfferListVisible",
+            "JournalProgressListVisible",
+            "JournalEnabledListVisible",
+        ] {
             assert_eq!(read(name).as_deref(), Some("1"), "{name}");
         }
         assert_eq!(read("WalletBalance").as_deref(), Some("-2"));
-        for name in ["PurchasePrice", "DirtyOfferCount", "DirtyProgressCount", "DirtyStatusCount"] {
+        for name in [
+            "PurchasePrice",
+            "DirtyOfferCount",
+            "DirtyProgressCount",
+            "DirtyStatusCount",
+        ] {
             assert_eq!(read(name).as_deref(), Some("0"), "{name}");
         }
-        for name in ["PurchaseOfferId", "PurchaseOfferTitle", "PurchaseOfferImage", "PurchaseOfferDescription"] {
+        for name in [
+            "PurchaseOfferId",
+            "PurchaseOfferTitle",
+            "PurchaseOfferImage",
+            "PurchaseOfferDescription",
+        ] {
             assert_eq!(read(name).as_deref(), Some(""), "{name}");
         }
         for name in ["EntitlementQueryActive", "PurchaseAlreadyOwn"] {
@@ -328,8 +342,11 @@ mod tests {
         let mut a = record("a", "A");
         a.enabled = false;
         cm.update_installed_content_list(&[a.clone(), record("c", "C")]);
-        let listed: Vec<(&str, i32, bool)> =
-            cm.installed.iter().map(|c| (c.uid.as_str(), c.unique_id, c.status)).collect();
+        let listed: Vec<(&str, i32, bool)> = cm
+            .installed
+            .iter()
+            .map(|c| (c.uid.as_str(), c.unique_id, c.status))
+            .collect();
         assert_eq!(listed, [("a", 0, false), ("c", 2, true)]);
         assert_eq!(cm.dirty_status_count, 2);
         cm.update_installed_content_list(&[a, record("c", "C")]);

@@ -318,7 +318,12 @@ mod tests {
     fn a_sound_whose_entity_is_gone_starts_nothing_and_raises_no_error() {
         let mut world = World::new();
         world.insert_resource(bevy::ecs::error::FallbackErrorHandler(bevy::ecs::error::panic));
-        for mode in [PlaybackMode::Once, PlaybackMode::Loop, PlaybackMode::Despawn, PlaybackMode::Remove] {
+        for mode in [
+            PlaybackMode::Once,
+            PlaybackMode::Loop,
+            PlaybackMode::Despawn,
+            PlaybackMode::Remove,
+        ] {
             let entity = world.spawn_empty().id();
             let (player, _queue) = Player::new();
             let mut commands = world.commands();

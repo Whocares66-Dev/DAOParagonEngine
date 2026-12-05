@@ -47,7 +47,12 @@ pub fn date_pattern(install: &Index) -> String {
             .ok()
             .and_then(|c| c.text().map(str::to_owned))
     };
-    read_column(&rows, &cell, LOCALE, paragon_core::gui::panels::datetime::DATE_FORMAT_COLUMN)
+    read_column(
+        &rows,
+        &cell,
+        LOCALE,
+        paragon_core::gui::panels::datetime::DATE_FORMAT_COLUMN,
+    )
 }
 
 /// `FormatDateAndTime` (0x006208D0): the DateTimeFormat pattern over a moment.

@@ -93,7 +93,11 @@ pub fn load_add_ins(
         .map(|item| {
             let complete = paragon_core::app::add_ins::is_complete(&item.uid, &item.kind, item.priority);
             // `AddParsedEntry` (0x005FA590) asks `FindAddInFolder` only of a complete entry, by its UID as read (`w0`).
-            let found = if complete { folder(&item.uid) } else { AddInFolder::Missing };
+            let found = if complete {
+                folder(&item.uid)
+            } else {
+                AddInFolder::Missing
+            };
             (to_add_in_record(item, &release_date), complete, found)
         })
         .collect();
@@ -136,7 +140,10 @@ mod tests {
         assert_eq!(uids, ["a", "b"], "c has no type: incomplete");
         let b = &records[1];
         assert_eq!((b.title.as_str(), b.publisher.as_str()), ("Bee", " P "));
-        assert_eq!((b.image.as_str(), b.release_date.as_str()), (DEFAULT_IMAGE, "3/11/2009"));
+        assert_eq!(
+            (b.image.as_str(), b.release_date.as_str()),
+            (DEFAULT_IMAGE, "3/11/2009")
+        );
         assert_eq!((b.kind, b.enabled, b.requires_authorization), (1, true, true));
         assert_eq!(records[0].image, "a_img");
     }

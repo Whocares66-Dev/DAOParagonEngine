@@ -367,7 +367,10 @@ fn the_looping_animation_is_read_for_the_hero_the_pool_and_an_area() {
         [Some(PAUSE), Some(SITTING)],
         "the pool"
     );
-    let area = area(vec![(l::AREA_CREATURES, V::Structs(vec![n(b"CRE1", looping(SITTING))]))]);
+    let area = area(vec![(
+        l::AREA_CREATURES,
+        V::Structs(vec![n(b"CRE1", looping(SITTING))]),
+    )]);
     assert_eq!(area.creatures[0].looping_animation, Some(SITTING), "an area's creature");
     assert_eq!(hero(vec![]).looping_animation, None, "no such field");
 }

@@ -410,21 +410,35 @@ mod tests {
     #[test]
     fn the_journals_content_page_reads_the_content_manager() {
         let mut tree = Tree::default();
-        assert_eq!(tree.get("ContentManager.JournalEnabledListVisible").as_deref(), Some("1"));
+        assert_eq!(
+            tree.get("ContentManager.JournalEnabledListVisible").as_deref(),
+            Some("1")
+        );
         assert_eq!(tree.get("ContentManager.WalletBalance").as_deref(), Some("-2"));
         assert_eq!(tree.count("ContentManager.PRCInstalledContentList"), 0);
-        tree.content.update_installed_content_list(&[crate::app::add_ins::AddInRecord {
-            uid: "DAO_PRC_CP_1".into(),
-            title: "The King's Armor".into(),
-            enabled: true,
-            ..Default::default()
-        }]);
+        tree.content
+            .update_installed_content_list(&[crate::app::add_ins::AddInRecord {
+                uid: "DAO_PRC_CP_1".into(),
+                title: "The King's Armor".into(),
+                enabled: true,
+                ..Default::default()
+            }]);
         assert_eq!(tree.count("ContentManager.PRCInstalledContentList"), 1);
         assert_eq!(tree.count("ContentManager.PRCOffersList"), 0);
-        assert_eq!(tree.get("ContentManager.PRCInstalledContentList.0.Status").as_deref(), Some("1"));
-        assert_eq!(tree.get("ContentManager.PRCInstalledContentList.0.Name").as_deref(), Some("The King's Armor"));
-        tree.written.insert("ContentManager.JournalEnabledListVisible".into(), "0".into());
-        assert_eq!(tree.get("ContentManager.JournalEnabledListVisible").as_deref(), Some("0"));
+        assert_eq!(
+            tree.get("ContentManager.PRCInstalledContentList.0.Status").as_deref(),
+            Some("1")
+        );
+        assert_eq!(
+            tree.get("ContentManager.PRCInstalledContentList.0.Name").as_deref(),
+            Some("The King's Armor")
+        );
+        tree.written
+            .insert("ContentManager.JournalEnabledListVisible".into(), "0".into());
+        assert_eq!(
+            tree.get("ContentManager.JournalEnabledListVisible").as_deref(),
+            Some("0")
+        );
     }
 
     /// `GUIBookback::SetShowBlack` (0x00716A00) sets the attribute the movie reads: `GUIBookback.ShowBlack` reads 1 after true

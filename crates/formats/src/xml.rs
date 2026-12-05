@@ -38,12 +38,12 @@ impl Element {
     }
 
     /// `FirstChildElement(name)`: the first child element of that name (matched exactly).
-    pub fn first_child_element(&self, name: &str) -> Option<&Element> {
+    pub fn first_child_element<'a>(&'a self, name: &str) -> Option<&'a Element> {
         self.child_elements(name).next()
     }
 
     /// The child elements of that name, in order (`FirstChildElement` then `NextSiblingElement` with the name).
-    pub fn child_elements<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Element> + 'a {
+    pub fn child_elements<'a, 'n>(&'a self, name: &'n str) -> impl Iterator<Item = &'a Element> + use<'a, 'n> {
         self.children.iter().filter_map(move |c| match c {
             Node::Element(e) if e.name == name => Some(e),
             _ => None,
@@ -191,7 +191,9 @@ impl<'a> Parser<'a> {
                 // An unquoted value runs to white space, `/` or `>`.
                 _ => {
                     let rest = self.rest();
-                    let len = rest.find(|c: char| is_white(c) || c == '/' || c == '>').unwrap_or(rest.len());
+                    let len = rest
+                        .find(|c: char| is_white(c) || c == '/' || c == '>')
+                        .unwrap_or(rest.len());
                     self.at += len;
                     entities(&rest[..len])
                 }
@@ -232,13 +234,24 @@ impl<'a> Parser<'a> {
 /// A text as `ReadText` reads it with its white space condensed: none at either end, a run inside made one space, the
 /// entities read.
 fn condensed(raw: &str) -> String {
-    entities(&raw.split(is_white).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "))
+    entities(
+        &raw.split(is_white)
+            .filter(|w| !w.is_empty())
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
 }
 
 /// The entities read (`TiXmlBase::GetEntity`): the five named, `&#x<hex>;` and `&#<decimal>;` as their character; any other
 /// `&` kept as it is.
 fn entities(raw: &str) -> String {
-    const NAMED: [(&str, char); 5] = [("&amp;", '&'), ("&lt;", '<'), ("&gt;", '>'), ("&quot;", '"'), ("&apos;", '\'')];
+    const NAMED: [(&str, char); 5] = [
+        ("&amp;", '&'),
+        ("&lt;", '<'),
+        ("&gt;", '>'),
+        ("&quot;", '"'),
+        ("&apos;", '\''),
+    ];
     let mut out = String::with_capacity(raw.len());
     let mut rest = raw;
     while let Some(at) = rest.find('&') {

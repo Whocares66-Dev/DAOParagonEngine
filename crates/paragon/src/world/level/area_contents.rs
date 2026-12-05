@@ -192,7 +192,14 @@ pub fn spawn_area(
                 // The area's script triggers and their outlines, which a creature's regions are sought among (aoe.rs
                 // `regions_at`).
                 world.0.triggers = made.outlines.clone();
-                keep_area(&mut fixtures, &mut kept, &mut looping.0, area_object, area.clone(), made);
+                keep_area(
+                    &mut fixtures,
+                    &mut kept,
+                    &mut looping.0,
+                    area_object,
+                    area.clone(),
+                    made,
+                );
                 continue;
             }
             let mut other = match crate::world::area::Area::read(&install.0, &tag) {

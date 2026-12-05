@@ -745,7 +745,8 @@ mod tests {
         let (pause, sitting) = nodes();
         let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
         set.play(&mut player, PAUSE_ROW, pause, Duration::ZERO).repeat();
-        set.load_saved(&mut player, ROW_B, sitting, BLEND_TWO_AND_A_HALF).repeat();
+        set.load_saved(&mut player, ROW_B, sitting, BLEND_TWO_AND_A_HALF)
+            .repeat();
         assert_eq!(set.main(), Some(sitting));
         assert_eq!((set.row(), set.next_animation()), (ROW_B, ROW_B));
         assert!(set.releasing.contains(&pause));

@@ -568,7 +568,12 @@ mod tests {
         let pause = paragon_core::animation::playing::PAUSE as u32;
         assert_eq!(
             area.creatures.iter().map(|c| c.looping_animation).collect::<Vec<_>>(),
-            [Some(SITTING as u32), Some(SITTING as u32), Some(pause), Some(SAVED_BEFORE)]
+            [
+                Some(SITTING as u32),
+                Some(SITTING as u32),
+                Some(pause),
+                Some(SAVED_BEFORE)
+            ]
         );
     }
 

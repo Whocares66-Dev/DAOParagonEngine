@@ -11,8 +11,9 @@ use crate::xml::Element;
 
 /// The language codes of an item's ten titles, in the working entry's order (+0x17C to +0x278 of the record: the
 /// `FirstChildElement` names of `ParseAddInItem`, 0x005F65C0).
-pub const TITLE_LANGUAGES: [&str; 10] =
-    ["en-us", "fr-fr", "it-it", "de-de", "es-es", "pl-pl", "ru-ru", "pseudo", "cs-cz", "hu-hu"];
+pub const TITLE_LANGUAGES: [&str; 10] = [
+    "en-us", "fr-fr", "it-it", "de-de", "es-es", "pl-pl", "ru-ru", "pseudo", "cs-cz", "hu-hu",
+];
 
 /// `Type`'s text before an item gives one (`ResetWorkingEntry` 0x005F1BC0 sets the working entry's `w12` to "-1").
 const NO_TYPE: &str = "-1";
@@ -287,7 +288,14 @@ mod tests {
         assert_eq!(items.len(), 2);
         let a = &items[0];
         assert_eq!(
-            (a.uid.as_str(), a.module.as_str(), a.priority, a.enabled, a.state, a.format),
+            (
+                a.uid.as_str(),
+                a.module.as_str(),
+                a.priority,
+                a.enabled,
+                a.state,
+                a.format
+            ),
             ("DAO_PRC_CP_1", "Single Player", 200, true, 2, 1)
         );
         assert!(a.bioware && a.requires_authorization);
@@ -299,7 +307,13 @@ mod tests {
         assert_eq!(a.publisher, "BioWare", "DefaultText before the element's own text");
         assert_eq!(a.url, "", "no URL element");
         assert_eq!(
-            (a.image.as_str(), a.release_date.as_str(), a.version.as_str(), a.game_version.as_str(), a.kind.as_str()),
+            (
+                a.image.as_str(),
+                a.release_date.as_str(),
+                a.version.as_str(),
+                a.game_version.as_str(),
+                a.kind.as_str()
+            ),
             ("prc_cp1", "03/11/2009", "1.0", "1.0", "1")
         );
         assert_eq!(
@@ -311,7 +325,10 @@ mod tests {
             }]
         );
         let b = &items[1];
-        assert_eq!((b.module.as_str(), b.priority, b.enabled, b.format), ("Single Player", -1, false, 0));
+        assert_eq!(
+            (b.module.as_str(), b.priority, b.enabled, b.format),
+            ("Single Player", -1, false, 0)
+        );
         assert_eq!((b.title.as_str(), b.kind.as_str()), ("", "-1"));
     }
 
@@ -321,7 +338,10 @@ mod tests {
     fn read_localized_text_0x005f1530_takes_the_locales_child_first() {
         let items = read(FIXTURE.as_bytes(), "fr-FR").unwrap();
         assert_eq!(items[0].title, "L'armure du roi");
-        assert_eq!(items[0].description, "Default description", "no fr-fr child: the DefaultText");
+        assert_eq!(
+            items[0].description, "Default description",
+            "no fr-fr child: the DefaultText"
+        );
         let e = crate::xml::read(b"<T DefaultText=\"d\"><de-de/></T>").unwrap();
         assert_eq!(read_localized_text(Some(&e), "de-de"), "");
     }

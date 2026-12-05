@@ -220,7 +220,14 @@ fn scan_int(s: &str) -> Option<(i32, &str)> {
     let value = s[sign..end]
         .bytes()
         .fold(0i32, |v, d| v.wrapping_mul(10).wrapping_add(i32::from(d - b'0')));
-    Some((if s.starts_with('-') { value.wrapping_neg() } else { value }, &s[end..]))
+    Some((
+        if s.starts_with('-') {
+            value.wrapping_neg()
+        } else {
+            value
+        },
+        &s[end..],
+    ))
 }
 
 /// Days since 1970-01-01 of a proleptic Gregorian date (month 1 to 12).
@@ -268,9 +275,18 @@ mod tests {
     fn parse_release_date_0x004aa890_writes_the_date_in_the_locales_format() {
         let d = dates("en-us");
         let en_us = "[d]/[M]/[yyyy]";
-        assert_eq!(parse_release_date("03/11/2009", &d, en_us).as_deref(), Some("3/11/2009"));
-        assert_eq!(parse_release_date(" 16/3/2010", &d, en_us).as_deref(), Some("16/3/2010"));
-        assert_eq!(parse_release_date("31/2/2010", &d, "[dd].[MM].[yyyy]").as_deref(), Some("03.03.2010"));
+        assert_eq!(
+            parse_release_date("03/11/2009", &d, en_us).as_deref(),
+            Some("3/11/2009")
+        );
+        assert_eq!(
+            parse_release_date(" 16/3/2010", &d, en_us).as_deref(),
+            Some("16/3/2010")
+        );
+        assert_eq!(
+            parse_release_date("31/2/2010", &d, "[dd].[MM].[yyyy]").as_deref(),
+            Some("03.03.2010")
+        );
         assert_eq!(parse_release_date("29/2/2012", &d, en_us).as_deref(), Some("29/2/2012"));
         assert_eq!(parse_release_date("1/13/2009", &d, en_us).as_deref(), Some("1/1/2010"));
         assert_eq!(parse_release_date("2009-11-03", &d, en_us), None);
