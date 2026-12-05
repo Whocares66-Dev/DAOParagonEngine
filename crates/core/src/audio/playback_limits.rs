@@ -4,17 +4,21 @@ use crate::math::Vec3;
 
 // --- Playback limits (SoundManager::UpdatePlaybackLimits 0x005BBFF0, SoundEventInstance::LessByDistance 0x005B6180) ---
 
-/// The fade-out the engine gives an event under the max-playbacks fix when it is 3-D and not head-relative and its own
-/// is shorter (the literal at `Resolve` 0x005BA530, "fade out for max playback hack"): ms.
-pub const LIMITED_MIN_FADE_OUT_MS: i32 = 100;
+/// The fade-in the engine gives an event under the max-playbacks fix when it is 3-D and not head-relative and its own is
+/// shorter (the literal 0x64 at 0x005BAB4B in `Resolve` 0x005BA530): ms. It is the fade-in, not the fade-out the table's
+/// label for this fix speaks of (`sound_settings` row 8, which the exe does not read): the field compared and written is
+/// the properties' +0x44 (`[ESP+0x6C]` of the block at `ESP+0x28`), which `CContent_FMOD::SetEventProperties` (0x005BEC30)
+/// gives FMOD as property 0x24, the fade-in; the fade-out is +0x48, property 0x25.
+pub const LIMITED_MIN_FADE_IN_MS: i32 = 100;
 
-/// `Resolve` 0x005BA530, after the event is registered for limits: the fade-out its event gets. Only a 3-D event that
-/// is not head-relative, with a fade-out under [`LIMITED_MIN_FADE_OUT_MS`], is raised (then `SetEventProperties`).
-pub fn limited_fade_out_ms(is_3d: bool, head_relative: bool, fade_out_ms: i32) -> i32 {
-    if is_3d && !head_relative && fade_out_ms < LIMITED_MIN_FADE_OUT_MS {
-        LIMITED_MIN_FADE_OUT_MS
+/// `Resolve` 0x005BA530, after the event is registered for limits (0x005BAB36-0x005BAB5F): the fade-in its event gets.
+/// Only a 3-D event (+0x14 is 1) that is not head-relative (+0x24 is 0), with a fade-in under [`LIMITED_MIN_FADE_IN_MS`]
+/// (`JGE` past the store), is raised (then `SetEventProperties`); the fade-out is left as it is.
+pub fn limited_fade_in_ms(is_3d: bool, head_relative: bool, fade_in_ms: i32) -> i32 {
+    if is_3d && !head_relative && fade_in_ms < LIMITED_MIN_FADE_IN_MS {
+        LIMITED_MIN_FADE_IN_MS
     } else {
-        fade_out_ms
+        fade_in_ms
     }
 }
 
@@ -159,9 +163,19 @@ mod tests {
         let mut near = limited(1.0, false);
         near.stopped = true;
         assert!(update_playback_limits(&mut [near], Vec3::ZERO).is_empty());
-        assert_eq!(limited_fade_out_ms(true, false, 34), 100);
-        assert_eq!(limited_fade_out_ms(true, true, 34), 34);
-        assert_eq!(limited_fade_out_ms(false, false, 34), 34);
+    }
+
+    /// Where an event under the max-playbacks fix is 3-D and not head-relative, the engine shall raise its fade-in to 100
+    /// ms where it is shorter, and leave a longer one, a head-relative event's and a 2-D event's as they are. [Resolve
+    /// 0x005BA530: 0x005BAB36-0x005BAB5F, the properties' +0x44]
+    #[test]
+    fn a_limited_3d_events_fade_in_is_at_least_a_tenth_of_a_second() {
+        assert_eq!(limited_fade_in_ms(true, false, 0), 100);
+        assert_eq!(limited_fade_in_ms(true, false, 99), 100);
+        assert_eq!(limited_fade_in_ms(true, false, 100), 100);
+        assert_eq!(limited_fade_in_ms(true, false, 250), 250);
+        assert_eq!(limited_fade_in_ms(true, true, 0), 0);
+        assert_eq!(limited_fade_in_ms(false, false, 0), 0);
     }
 
     // LessByDistance 0x005B6180: `a` goes before `b` only when its distance is strictly less, so the nearer instance

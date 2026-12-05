@@ -115,9 +115,34 @@ pub fn update(header: &BinkHeader, external: f32, next: u32, shown: u32) -> Opti
     header.next_key_frame(target).filter(|&k| k > target)
 }
 
+/// Whether a movie's sound is on, as `CClientOptions::ApplyAudioOptions` (0x005DDA30) tells the player with the audio
+/// options (`MoviePlayerInternal::SetSoundEnabled` 0x00468E10, the byte +0x54): off where the sound effects are disabled
+/// (`TEST BL, BL` at 0x005DDA90) or their slider is 0 or under (`FLDZ`, `FCOMP` at 0x005DDA9E: a slider that is not a
+/// number leaves it on), else on. `ApplyVolume` (0x00468270) gives each movie it opens Bink's volume 0 with the sound
+/// off, the player's own (0x8000, full) with it on. The music's and the dialogue's options play no part.
+pub fn sound_enabled(effects_disabled: bool, effects_slider: f32) -> bool {
+    !(effects_disabled || effects_slider <= 0.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// While the sound effects are disabled or their volume slider is at 0 or under, a movie the player opens shall be
+    /// silent, and otherwise sound at the player's full volume. [CClientOptions::ApplyAudioOptions 0x005DDA30:
+    /// 0x005DDA90-0x005DDAA9; MoviePlayerInternal::ApplyVolume 0x00468270]
+    #[test]
+    fn a_movies_sound_follows_the_sound_effects_option() {
+        assert!(sound_enabled(false, 10.0));
+        assert!(sound_enabled(false, 0.01));
+        assert!(!sound_enabled(false, 0.0));
+        assert!(!sound_enabled(false, -1.0));
+        assert!(!sound_enabled(true, 10.0));
+        assert!(
+            sound_enabled(false, f32::NAN),
+            "an unordered compare leaves the sound on"
+        );
+    }
 
     /// A Bink 1 file's header: `frames` frames at `rate` / `div`, `tracks` audio tracks, key frames at `keys` (1-based).
     fn bik(frames: u32, rate: u32, div: u32, tracks: u32, keys: &[u32]) -> Vec<u8> {

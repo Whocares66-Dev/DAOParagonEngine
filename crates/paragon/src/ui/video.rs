@@ -636,6 +636,7 @@ fn present(
     mut images: ResMut<Assets<Image>>,
     mut sounds: ResMut<Assets<MovieSound>>,
     cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
+    volumes: Option<Res<crate::audio::mixer::Volumes>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut nodes: Query<&mut Node>,
 ) {
@@ -661,7 +662,9 @@ fn present(
             && active.info.audio_rate > 0
         {
             let handle = sounds.add(MovieSound(stream));
-            active.sound = Some(commands.spawn((AudioPlayer(handle), movie_playback())).id());
+            // The sound's switch as the options have it when the movie opens (`ApplyVolume` 0x00468270 in the open).
+            let sound = volumes.as_ref().is_none_or(|v| v.movie_sound);
+            active.sound = Some(commands.spawn((AudioPlayer(handle), movie_playback(sound))).id());
         }
     } else {
         // The movie's own pace (BinkWait 0x00468680), a cut's as any other.
@@ -748,11 +751,15 @@ fn present(
     }
 }
 
-/// How a movie's sound plays: on and at full volume, the player's own from its constructor
-/// (`MoviePlayerInternal::MoviePlayerInternal` 0x00468D00: sound enabled, +0x54 = 1 at 0x00468D87, at Bink's full volume,
-/// +0x50 = 0x8000 at 0x00468D7D), which `ApplyVolume` 0x00468270 sets on each movie; let go with the movie.
-pub fn movie_playback() -> PlaybackSettings {
-    PlaybackSettings::DESPAWN
+/// How a movie's sound plays (`ApplyVolume` 0x00468270, on each movie as it opens): with the sound on (+0x54, which the
+/// constructor `MoviePlayerInternal::MoviePlayerInternal` 0x00468D00 sets at 0x00468D87 and the audio options keep,
+/// [`paragon_core::video::movie_player::sound_enabled`]) at Bink's full volume (+0x50 = 0x8000 at 0x00468D7D), with it off
+/// at volume 0; let go with the movie.
+pub fn movie_playback(sound: bool) -> PlaybackSettings {
+    PlaybackSettings {
+        muted: !sound,
+        ..PlaybackSettings::DESPAWN
+    }
 }
 
 /// The picture's size in a window, centred (`OpenMovie` 0x00469120): the window's aspect against the movie's. A window
@@ -799,10 +806,16 @@ mod tests {
     /// ApplyVolume 0x00468270 sets: a movie's sound plays unmuted, unpaused, at volume 1.
     #[test]
     fn a_new_players_sound_is_on_at_full_volume() {
-        let settings = movie_playback();
+        let settings = movie_playback(true);
         assert!(!settings.muted);
         assert!(!settings.paused);
         assert_eq!(settings.volume, bevy::audio::Volume::Linear(1.0));
+    }
+
+    /// ApplyVolume 0x00468270 with the sound off (+0x54 clear, the sound effects disabled or at 0): the movie is silent.
+    #[test]
+    fn a_movie_opened_with_the_sound_off_is_silent() {
+        assert!(movie_playback(false).muted);
     }
 
     /// SetCropToFill(true) stores +0x44 (0x004682E9): the next movie covers, full width in a wider window, full height in

@@ -10,7 +10,7 @@ use crate::audio::music_controller::{COMBAT_AFTER_SCENE_S, MusicController};
 use crate::audio::music_ducks::stop_sound_matches;
 use crate::audio::music_theme::{COMBAT, DEATH, MAIN, ThemeState};
 use crate::audio::music_volume_trigger::{MusicRegion, MusicRegions, MusicStateOrder, MusicVolumeTrigger};
-use crate::audio::playback_limits::{LIMITED_MIN_FADE_OUT_MS, LimitOrder, limited_fade_out_ms, update_playback_limits};
+use crate::audio::playback_limits::{LIMITED_MIN_FADE_IN_MS, LimitOrder, limited_fade_in_ms, update_playback_limits};
 use crate::audio::reverb_groups::ReverbGroups;
 use crate::audio::reverb_regions::{AreaReverb, ReverbRegion, ReverbRegionKind};
 use crate::audio::sound_object::{ActiveOrder, SoundObjectState};
@@ -174,7 +174,7 @@ fn an_ambient_voice_beyond_the_limit_is_refused() {
 
 /// 5 (exact). Of an event's instances under `UseMaxPlaybacksFix`, the nearest `max playbacks` sound; a farther one is
 /// stopped once more than 0.5 beyond the last kept, and one within the count and within 1.1 x its max distance + 2 starts
-/// again; such a 3-D event's fade-out is at least 100 ms (0x005BBFF0, 0x005BAB1D).
+/// again; such a 3-D event that is not head-relative has a fade-in of at least 100 ms (0x005BBFF0, 0x005BAB36).
 #[test]
 fn only_the_nearest_instances_of_a_limited_event_sound() {
     let mut group = [
@@ -186,8 +186,8 @@ fn only_the_nearest_instances_of_a_limited_event_sound() {
     let orders = update_playback_limits(&mut group, Vec3::new(0.0, 0.0, 0.0));
     // Sorted nearest first: 10 (silent: started again), 20 (kept), 20.4 (within 0.5 of the last kept: left), 30 (stopped).
     assert_eq!(orders, [LimitOrder::Stop(3), LimitOrder::Start(0)]);
-    assert_eq!(limited_fade_out_ms(true, false, 34), LIMITED_MIN_FADE_OUT_MS);
-    assert_eq!(limited_fade_out_ms(false, false, 34), 34);
+    assert_eq!(limited_fade_in_ms(true, false, 34), LIMITED_MIN_FADE_IN_MS);
+    assert_eq!(limited_fade_in_ms(false, false, 34), 34);
 }
 
 /// 6 (to a tolerance; the thresholds exact). A slider s gives its categories 0 dB above 9.99, (10 - s) x -3 dB down to

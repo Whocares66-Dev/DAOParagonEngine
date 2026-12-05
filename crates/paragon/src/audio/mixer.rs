@@ -514,17 +514,17 @@ impl Mixer {
                 e.instance = voices[0];
             }
         }
-        // `Resolve` registers the instance for its event's limit, and raises a 3-D event's fade-out to at least 100 ms
-        // (0x005BAB1D).
+        // `Resolve` registers the instance for its event's limit, and raises a 3-D event's fade-in to at least 100 ms
+        // (0x005BAB36-0x005BAB5F): the event's own fade-in where it is longer, which FMOD plays in the exe.
         let e = event.event();
         if e.property_integer(USE_MAX_PLAYBACKS_FIX) == Some(1) {
             let three_d = e.mode & paragon_core::audio::event::MODE_3D != 0;
             let relative = e.mode & paragon_core::audio::event::MODE_HEAD_RELATIVE != 0;
-            let fade_out =
-                paragon_core::audio::playback_limits::limited_fade_out_ms(three_d, relative, e.fade_out_ms as i32);
+            let fade_in =
+                paragon_core::audio::playback_limits::limited_fade_in_ms(three_d, relative, e.fade_in_ms as i32);
             for v in voices {
                 if let Some(entry) = self.voices.get_mut(v) {
-                    entry.spec.fade_out = paragon_core::audio::event::fade_out_seconds(fade_out.max(0) as u32);
+                    entry.spec.fade_in = fade_in.max(0) as f32 / 1000.0;
                 }
             }
             if let Some(first) = voices.first().and_then(|v| self.voices.get_mut(v)) {
@@ -1050,6 +1050,9 @@ pub struct Volumes {
     pub effects: f32,
     pub music: f32,
     pub dialog: f32,
+    /// Whether a movie's sound is on ([`paragon_core::video::movie_player::sound_enabled`]): the sound effects' switch and
+    /// slider alone.
+    pub movie_sound: bool,
 }
 
 impl Default for Volumes {
@@ -1058,6 +1061,7 @@ impl Default for Volumes {
             effects: 1.0,
             music: 1.0,
             dialog: 1.0,
+            movie_sound: true,
         }
     }
 }
@@ -1075,6 +1079,10 @@ impl Volumes {
             effects: gain("AudioOptions.SFXDisabled", "AudioOptions.SoundFXVolume"),
             music: gain("AudioOptions.MusicDisabled", "AudioOptions.MusicVolume"),
             dialog: gain("AudioOptions.DialogDisabled", "AudioOptions.DialogVolume"),
+            movie_sound: paragon_core::video::movie_player::sound_enabled(
+                o.number("AudioOptions.SFXDisabled") != 0.0,
+                o.number("AudioOptions.SoundFXVolume"),
+            ),
         }
     }
 
