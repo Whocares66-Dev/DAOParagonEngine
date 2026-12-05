@@ -257,6 +257,38 @@ where
     Some(answer)
 }
 
+/// One component of each of `entities` held by `call` across a core call that needs the whole world, as [`body_scope`]
+/// holds one entity's: each taken out in place (its default left, change detection bypassed) and handed to `call` in the
+/// order of `entities`, none for an entity that has none; put back after without marking it changed, the call's writes
+/// being the host's own bookkeeping (the stamps' stops, the walk's frame). Where `call` despawned an entity, its component
+/// is dropped.
+pub(crate) fn bodies_scope<C, T>(
+    world: &mut World,
+    entities: &[Entity],
+    call: impl FnOnce(&mut World, &mut [Option<C>]) -> T,
+) -> T
+where
+    C: Component<Mutability = Mutable> + Default,
+{
+    let mut held: Vec<Option<C>> = entities
+        .iter()
+        .map(|&entity| {
+            world
+                .get_mut::<C>(entity)
+                .map(|mut slot| std::mem::take(slot.bypass_change_detection()))
+        })
+        .collect();
+    let answer = call(world, &mut held);
+    for (&entity, held) in entities.iter().zip(held) {
+        if let Some(held) = held
+            && let Some(mut slot) = world.get_mut::<C>(entity)
+        {
+            *slot.bypass_change_detection() = held;
+        }
+    }
+    answer
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
