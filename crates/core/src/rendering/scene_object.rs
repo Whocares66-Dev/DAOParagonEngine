@@ -14,7 +14,8 @@
 //! - `Object::ComputeBoundsFromMeshNodes` (0x00549140): the box of the mesh nodes that have bounds, each box moved by its
 //!   node's world translation and by minus the object's place; none gives zeros.
 
-use crate::math::Vec3;
+use crate::math::vec4::{Vec4, normalize_w};
+use crate::math::{Mat4, Quat, Vec3};
 /// The object's flag 1: shown (SCENE.md; 0x00543B40's proxy and the node flag read it).
 pub const SHOWN: u32 = 0x1;
 /// The object's flag 2: the second half of the node-visible test of `OnFlagsChanged` (set, the nodes are hidden).
@@ -181,6 +182,166 @@ pub fn bounds_from_mesh_nodes(place: Vec3, nodes: &[NodeBox]) -> (Vec3, Vec3) {
 /// (`GetWorldBoundingSphere`, the `TEST ..., 0x10000` at 0x0054576C). The flag a prop-class mesh gives its
 /// object (the light manager's `prop`).
 pub const KEEPS_SPHERE: u32 = 0x1_0000;
+
+/// The object's flag 0x40: its placement baked (`Object::BakeStatic` 0x00545E30 sets it with the sphere it holds), so
+/// `GetWorldBoundingSphere` gives the held sphere (the `TEST CL, 0x40` at 0x0054556D).
+pub const BAKED_STATIC: u32 = 0x40;
+/// The object's flag 0x20000: the sphere it holds is made (the `PUSH 0x20000` to `SetFlagBits` at 0x00545785, and
+/// `BakeStatic`'s). With [`KEEPS_SPHERE`] the held one is given (the `CMP EDX, 0x30000` at 0x00545582).
+pub const SPHERE_HELD: u32 = 0x2_0000;
+/// The least squared diagonal of an object's box that makes a sphere: the float 0.0001 as a double (0x00AE7D58), which
+/// the squared length, stored as a float, is compared with (`FCOMP` at 0x005455C8): one no longer makes none.
+const LEAST_SQUARED_DIAGONAL: f32 = 0.0001;
+/// The half of the box's diagonal a radius is, and of its sides the centre is (the double 0.5 at 0x00AE70F8).
+const HALF: f64 = 0.5;
+/// The quarter of the squared diagonal a tracked object's place is compared with (the double 0.25 at 0x00AE7FE8): the
+/// square of the half diagonal.
+const QUARTER: f64 = 0.25;
+/// The name of the node an object tracks (`Object::s_rootBoneName`, `L"Root"`): `Object::RegisterBoneNode` (0x00546D10)
+/// keeps the first bone node so named, the case not compared (`EqualsNoCase`), while the game draws.
+pub const ROOT_BONE: &str = "Root";
+
+/// What `GraphicsStructures::Object::GetWorldBoundingSphere` (0x00545540, the `IBaseObject`'s slot 47) reads of an object:
+/// its flags (slot 41, `GetFlags` 0x0054F850), its box (`boundsMin`, `boundsMax`), its place, orientation and uniform
+/// scale, the world translation of the node it tracks (`trackedNode`, [`ROOT_BONE`]), and the sphere it holds
+/// (`boundingSphereCenter`, `boundingSphereRadius`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ObjectBounds {
+    pub flags: u32,
+    pub box_min: Vec3,
+    pub box_max: Vec3,
+    pub place: Vec3,
+    pub orientation: Quat,
+    /// `Object::Object` (0x0054F990) makes it 1; only `SetUniformScale` (0x00545330) changes it.
+    pub scale: f32,
+    /// The tracked node's world translation (its slot 0x74, called at 0x0054560E), none where the object has no such
+    /// node.
+    pub tracked: Option<Vec3>,
+    pub sphere_centre: Vec3,
+    pub sphere_radius: f32,
+}
+
+impl Default for ObjectBounds {
+    /// As `Object::Object` (0x0054F990) leaves it: no flags, a box of zeros, at the origin unturned, a scale of 1, no
+    /// node tracked and no sphere held.
+    fn default() -> Self {
+        Self {
+            flags: 0,
+            box_min: Vec3::ZERO,
+            box_max: Vec3::ZERO,
+            place: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            scale: 1.0,
+            tracked: None,
+            sphere_centre: Vec3::ZERO,
+            sphere_radius: 0.0,
+        }
+    }
+}
+
+/// A lane of `MINPS`: the held value where it is less than the other, else the other.
+fn min_lane(held: f32, other: f32) -> f32 {
+    if held < other { held } else { other }
+}
+
+/// A lane of `MAXPS`: the held value where it is greater than the other, else the other.
+fn max_lane(held: f32, other: f32) -> f32 {
+    if held > other { held } else { other }
+}
+
+/// A blueprint's corner as the file keeps it (x, y, z, w) put over its w: `Math::Vector4f::NormalizeW` (0x004D4650).
+fn corner_over_w(corner: Vec4) -> Vec3 {
+    let [x, y, z, _] = normalize_w(corner);
+    Vec3::new(x, y, z)
+}
+
+impl ObjectBounds {
+    /// `ObjectBlueprint::Instantiate` (0x00568590): the object's box is its blueprint's (the model's last `bbox`,
+    /// `ModelHierarchyReader::ReadNodeBoundingBox` 0x0058D2F0), each corner over its w; then each part's
+    /// `ExpandObjectBounds` (0x00566410), in the parts' order, widens it by the part's blueprint's box: each corner times
+    /// 1 over its w (1 where the w is 0: the `FDIVRP` at 0x005664F0, the `FLD1` at 0x005664F4), the minimum by `MINPS`
+    /// (0x00566538) and the maximum by `MAXPS`, which keep the object's lane only where it is strictly beyond the part's,
+    /// so an equal or unordered compare takes the part's. Everything else is as [`ObjectBounds::default`].
+    pub fn instantiate(blueprint: [Vec4; 2], parts: impl IntoIterator<Item = [Vec4; 2]>) -> Self {
+        let [min, max] = blueprint;
+        let mut bounds = Self {
+            box_min: corner_over_w(min),
+            box_max: corner_over_w(max),
+            ..Self::default()
+        };
+        let times_reciprocal = |[x, y, z, w]: Vec4| {
+            let f = if w != 0.0 { 1.0 / w } else { 1.0 };
+            [x * f, y * f, z * f]
+        };
+        for part in parts {
+            let [lo, hi] = part.map(times_reciprocal);
+            let held = (bounds.box_min.to_array(), bounds.box_max.to_array());
+            bounds.box_min = Vec3::from_array(std::array::from_fn(|i| min_lane(held.0[i], lo[i])));
+            bounds.box_max = Vec3::from_array(std::array::from_fn(|i| max_lane(held.1[i], hi[i])));
+        }
+        bounds
+    }
+
+    /// `GetWorldBoundingSphere` (0x00545540): the object's sphere in the world, none where its box is too small to make
+    /// one.
+    ///
+    /// An object with [`BAKED_STATIC`], or with both [`KEEPS_SPHERE`] and [`SPHERE_HELD`], gives the sphere it holds
+    /// (0x005457D4). Else its box's squared diagonal (y² + x² + z², stored as a float at 0x005455C0) no greater than
+    /// [`LEAST_SQUARED_DIAGONAL`] gives none (an unordered compare goes on: `TEST AH, 0x41` and `JP` at 0x005455D0).
+    /// The centre is the box's middle (each side's half added to its least corner, 0x00545660-0x005456A6) through the
+    /// matrix of the object's orientation, scale and a translation (`FromQuaternionTranslationScale` 0x004D3E30,
+    /// `MultiplyVector4` 0x004D3730, then over its w): the tracked node's world translation where the object has
+    /// [`FLAG_0X100`] and tracks a node (0x005455E2-0x0054560E), its place otherwise. The radius is half the diagonal
+    /// (0x00545750); for an object so tracked, the distance from its place to the centre where its square is more than a
+    /// quarter of the squared diagonal (stored as a float, 0x0054570D; an unordered compare takes the half diagonal). An
+    /// object with [`KEEPS_SPHERE`] then holds the sphere made, its centre's w 1, and takes [`SPHERE_HELD`]
+    /// (0x0054576C-0x005457C7).
+    ///
+    /// `Math::FastSqrt` (0x0052CFF0) is the processor's estimate refined; the exact root is taken.
+    pub fn world_bounding_sphere(&mut self) -> Option<(Vec3, f32)> {
+        let flags = self.flags;
+        let keeps = KEEPS_SPHERE | SPHERE_HELD;
+        if flags & BAKED_STATIC != 0 || flags & keeps == keeps {
+            return Some((self.sphere_centre, self.sphere_radius));
+        }
+        let side = self.box_max - self.box_min;
+        let squared_diagonal = side.y * side.y + side.x * side.x + side.z * side.z;
+        if f64::from(squared_diagonal) <= f64::from(LEAST_SQUARED_DIAGONAL) {
+            return None;
+        }
+        let tracked = self.tracked.filter(|_| flags & FLAG_0X100 != 0);
+        let matrix = Mat4::from_quaternion_translation_scale(
+            self.orientation,
+            tracked.unwrap_or(self.place),
+            Vec3::new(self.scale, self.scale, self.scale),
+        );
+        let middle = |least: f32, side: f32| (f64::from(side) * HALF + f64::from(least)) as f32;
+        let centre = matrix.transform_point(Vec3::new(
+            middle(self.box_min.x, side.x),
+            middle(self.box_min.y, side.y),
+            middle(self.box_min.z, side.z),
+        ));
+        let half_diagonal = (f64::from(squared_diagonal.sqrt()) * HALF) as f32;
+        let radius = match tracked {
+            Some(_) => {
+                let squared_distance = self.place.distance_squared(centre);
+                let quarter = (f64::from(squared_diagonal) * QUARTER) as f32;
+                if squared_distance > quarter {
+                    squared_distance.sqrt()
+                } else {
+                    half_diagonal
+                }
+            }
+            None => half_diagonal,
+        };
+        if flags & KEEPS_SPHERE != 0 {
+            self.sphere_centre = centre;
+            self.sphere_radius = radius;
+            self.flags |= SPHERE_HELD;
+        }
+        Some((centre, radius))
+    }
+}
 
 /// `GraphicsStructures::Object::SetTextureVariant` (0x005459E0): the object is given the name of its texture variant.
 /// `variant` is the name the object holds (the wide string at +0x158 from the `this` the function is given, which
@@ -825,5 +986,129 @@ mod tests {
     fn set_texture_variant_0x005459e0_tells_in_list_order_once_each() {
         let mut variant = String::new();
         assert_eq!(set_texture_variant(&mut variant, "a", &[true; 4]), [0, 1, 2, 3]);
+    }
+}
+
+#[cfg(test)]
+mod bounds_tests {
+    use super::*;
+
+    /// A humanoid's box: a metre square about its feet, two high.
+    const FIGURE_BOX: [Vec4; 2] = [[-0.5, -0.5, 0.0, 1.0], [0.5, 0.5, 2.0, 1.0]];
+
+    fn close(a: Vec3, b: Vec3) -> bool {
+        a.distance(b) < 1e-5
+    }
+
+    fn figure_at(place: Vec3) -> ObjectBounds {
+        ObjectBounds {
+            place,
+            ..ObjectBounds::instantiate(FIGURE_BOX, [])
+        }
+    }
+
+    /// `Instantiate` (0x00568590) and `ExpandObjectBounds` (0x00566410): an object's box shall be its blueprint's, each
+    /// corner over its w, widened by each part's blueprint's box, a part's corner of w 0 taken as it is.
+    #[test]
+    fn instantiate_0x00568590_widens_the_blueprints_box_by_each_parts() {
+        let bounds = ObjectBounds::instantiate(
+            [[-2.0, -2.0, 0.0, 2.0], [2.0, 2.0, 4.0, 2.0]],
+            [
+                [[-2.0, 0.0, 0.0, 2.0], [4.0, 4.0, 4.0, 2.0]],
+                [[0.0, -3.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]],
+            ],
+        );
+        assert_eq!(bounds.box_min, Vec3::new(-1.0, -3.0, 0.0));
+        assert_eq!(bounds.box_max, Vec3::new(2.0, 2.0, 2.0));
+        assert_eq!(
+            (bounds.flags, bounds.scale, bounds.tracked),
+            (0, 1.0, None),
+            "the rest as the constructor leaves it"
+        );
+    }
+
+    /// 0x0054556D-0x005455DD: an object whose box's squared diagonal is no more than 0.0001 shall make no sphere; one a
+    /// little longer shall.
+    #[test]
+    fn world_bounding_sphere_0x00545540_a_box_too_small_makes_none() {
+        assert_eq!(ObjectBounds::default().world_bounding_sphere(), None);
+        let mut thin = ObjectBounds::instantiate([[0.0; 4], [0.02, 0.0, 0.0, 1.0]], []);
+        assert!(thin.world_bounding_sphere().is_some());
+    }
+
+    /// 0x00545612-0x005456B5, 0x00545750: an object that tracks no node shall have the middle of its box, turned and
+    /// scaled with it, at its place as the centre, and half its box's diagonal as the radius.
+    #[test]
+    fn world_bounding_sphere_0x00545540_is_the_box_about_the_place() {
+        let (centre, radius) = figure_at(Vec3::new(10.0, 0.0, 0.0)).world_bounding_sphere().unwrap();
+        assert!(close(centre, Vec3::new(10.0, 0.0, 1.0)), "{centre:?}");
+        assert!((radius - 6.0f32.sqrt() * 0.5).abs() < 1e-6, "{radius}");
+        let half_turn = std::f32::consts::FRAC_1_SQRT_2;
+        let mut turned = ObjectBounds {
+            orientation: Quat::from_xyzw(0.0, 0.0, half_turn, half_turn),
+            scale: 2.0,
+            ..ObjectBounds::instantiate([[0.0, -0.5, 0.0, 1.0], [2.0, 0.5, 2.0, 1.0]], [])
+        };
+        let (centre, _) = turned.world_bounding_sphere().unwrap();
+        assert!(close(centre, Vec3::new(0.0, 2.0, 2.0)), "{centre:?}");
+    }
+
+    /// 0x005455E2-0x0054560E, 0x005456C0-0x0054574E: an object with flag 0x100 that tracks a node shall have its box's
+    /// middle about that node's world translation, and its radius the distance from its place to that centre where that
+    /// is more than half the diagonal, half the diagonal otherwise; without flag 0x100 the node shall not count.
+    #[test]
+    fn world_bounding_sphere_0x00545540_a_figure_follows_its_root_bone() {
+        let half_diagonal = 6.0f32.sqrt() * 0.5;
+        let mut lifted = ObjectBounds {
+            flags: FLAG_0X100,
+            tracked: Some(Vec3::new(0.0, 0.0, 0.5)),
+            ..figure_at(Vec3::ZERO)
+        };
+        let (centre, radius) = lifted.world_bounding_sphere().unwrap();
+        assert!(close(centre, Vec3::new(0.0, 0.0, 1.5)), "{centre:?}");
+        assert!((radius - 1.5).abs() < 1e-6, "the place 1.5 from the centre: {radius}");
+        let mut sunk = ObjectBounds {
+            tracked: Some(Vec3::new(0.0, 0.0, -1.0)),
+            ..lifted
+        };
+        let (centre, radius) = sunk.world_bounding_sphere().unwrap();
+        assert!(close(centre, Vec3::ZERO), "{centre:?}");
+        assert!((radius - half_diagonal).abs() < 1e-6, "the place at the centre: {radius}");
+        let mut untracked = ObjectBounds { flags: 0, ..lifted };
+        let (centre, radius) = untracked.world_bounding_sphere().unwrap();
+        assert!(close(centre, Vec3::new(0.0, 0.0, 1.0)), "{centre:?}");
+        assert!((radius - half_diagonal).abs() < 1e-6, "{radius}");
+    }
+
+    /// 0x00545582, 0x0054576C-0x005457C7: an object with flag 0x10000 shall hold the first sphere it makes and give that
+    /// one after, wherever it goes; one without shall make its sphere anew each time.
+    #[test]
+    fn world_bounding_sphere_0x00545540_flag_0x10000_holds_the_first_sphere() {
+        let mut kept = ObjectBounds {
+            flags: KEEPS_SPHERE,
+            ..figure_at(Vec3::ZERO)
+        };
+        let first = kept.world_bounding_sphere().unwrap();
+        assert_eq!(kept.flags, KEEPS_SPHERE | SPHERE_HELD);
+        kept.place = Vec3::new(5.0, 0.0, 0.0);
+        assert_eq!(kept.world_bounding_sphere(), Some(first), "the held sphere");
+        let mut moving = figure_at(Vec3::ZERO);
+        moving.world_bounding_sphere();
+        moving.place = Vec3::new(5.0, 0.0, 0.0);
+        let (centre, _) = moving.world_bounding_sphere().unwrap();
+        assert!(close(centre, Vec3::new(5.0, 0.0, 1.0)), "{centre:?}");
+        assert_eq!(moving.flags, 0, "nothing held");
+    }
+
+    /// 0x0054556D: an object with flag 0x40 (baked static) shall give the sphere it holds, whatever its box.
+    #[test]
+    fn world_bounding_sphere_0x00545540_a_baked_object_gives_its_held_sphere() {
+        let mut baked = ObjectBounds {
+            flags: BAKED_STATIC,
+            sphere_centre: Vec3::new(1.0, 2.0, 3.0),
+            sphere_radius: 4.0,
+            ..figure_at(Vec3::ZERO)
+        };
+        assert_eq!(baked.world_bounding_sphere(), Some((Vec3::new(1.0, 2.0, 3.0), 4.0)));
     }
 }

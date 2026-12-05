@@ -554,6 +554,14 @@ pub(super) fn spawn_creature(
         }
         lods.extend(lod_masks(install, &lod_undrawn, model, files));
     }
+    // The body's one Object: the skeleton's model with every other part merged into it, the head's among them (the head
+    // base node is the Object's own, `Object::RegisterBoneNode` 0x00546D10), lit as one figure (render/lights.rs).
+    if let Some(bounds) = loader.object_bounds(&models) {
+        commands.entity(body_node).insert(crate::render::lights::FigureObject {
+            bounds,
+            root: assembly.root,
+        });
+    }
     // Weapons, sheathed: each model's tree under the body's prop node it hangs from.
     // Each weapon held by a holder under its sheathed node, and moved to its drawn node in combat
     // (scripting/commands.rs's `stance`).
@@ -671,6 +679,13 @@ pub(super) fn spawn_creature(
             &mut own,
             true,
         );
+        // A weapon is an Object of its own, attached to the body's node (`AttachWeaponToNode` 0x00A66B70), lit apart.
+        if let Some(bounds) = loader.object_bounds(std::slice::from_ref(&weapon.model)) {
+            commands.entity(holder).insert(crate::render::lights::FigureObject {
+                bounds,
+                root: own.root,
+            });
+        }
         // A weapon's model is changed with the body's (AnimBaseWield's slot 0x44, 0x00A669C0: the body's, then its two
         // held items').
         let mut files = vec![(weapon.model.clone(), std::mem::take(&mut own.meshes))];

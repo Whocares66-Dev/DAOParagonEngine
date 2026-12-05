@@ -87,6 +87,10 @@ pub(super) struct Assembly {
     /// Whether the model being spawned is a head part's lower level (model_lod.rs), whose face bones are the level 0
     /// head's (`face_bones`), so that the face's animation moves them alike.
     pub(super) lower_head: bool,
+    /// The node the model's Object tracks: the skeleton's first bone node (kind `node`) named
+    /// [`ROOT_BONE`](paragon_core::rendering::scene_object::ROOT_BONE), case aside (`Object::RegisterBoneNode`
+    /// 0x00546D10, called for every bone node by `ObjectNodeBoneBlueprint::Instantiate` 0x005B09A0).
+    pub(super) root: Option<Entity>,
 }
 
 /// A model's node tree spawned under `parent`, skinned where its mesh nodes use bones: each such
@@ -216,6 +220,12 @@ pub(super) fn spawn_model_tree(
             assembly.face_bones.insert(key.clone(), entity.id());
         }
         if skeleton {
+            if assembly.root.is_none()
+                && node.kind == "node"
+                && node.name.eq_ignore_ascii_case(paragon_core::rendering::scene_object::ROOT_BONE)
+            {
+                assembly.root = Some(entity.id());
+            }
             assembly.translations.insert(key.clone(), posed.translation);
             assembly
                 .rest

@@ -78,6 +78,9 @@ const SCALE: u32 = 6278;
 const TRAIL_SEGMENT_LENGTH: u32 = 6292;
 const TRAIL_DURATION: u32 = 6293;
 const SOUND_MATERIAL: u32 = 6330;
+/// MMHBoundingBoxMin and MMHBoundingBoxMax (0x17A6, 0x17A7): a `bbox` child's corners, four floats each.
+const BOUNDING_BOX_MIN: u32 = 6054;
+const BOUNDING_BOX_MAX: u32 = 6055;
 const USE_VARIATION_TINT: u32 = 6340;
 const MESH_DEFAULT_HIDDEN: u32 = 6346;
 const MMH_NAME: u32 = 6000;
@@ -283,6 +286,10 @@ pub struct Hierarchy {
     pub total_bones: u32,
     /// In the file's order, each before its children.
     pub nodes: Vec<Node>,
+    /// The model's box, min and max (x, y, z, w, as the file keeps them): the blueprint's (+0xE0 and +0xF0), which each
+    /// `bbox` child read sets anew (`ReadNodeBoundingBox` 0x0058D2F0), so the last in the readers' walk; zeros where
+    /// the file has none (the blueprint's constructor, 0x00568A30).
+    pub bounding_box: [[f32; 4]; 2],
 }
 
 impl Hierarchy {
@@ -489,6 +496,37 @@ fn walk(s: &gff4::Struct<'_>, parent: Option<usize>, deep: usize, nodes: &mut Ve
     }
 }
 
+/// The node kinds whose readers read a `bbox` child (`ReadBoneBlueprint` 0x00595610, `ReadMeshBlueprint` 0x00594D40,
+/// `ReadEmitterTargetBlueprint` 0x00595A90, `ReadCrustBlueprint` 0x00591460, each calling `ReadNodeBoundingBox`); any
+/// other kind's reader passes one over.
+const READS_BOX: [&str; 4] = ["node", "mshh", "emtg", "crst"];
+
+/// A corner a `bbox` gives: its field's four floats, (0, 0, 0, 1) where it has none (`ReadFloatVector4`'s default,
+/// 0x0058D2F0).
+fn corner(s: &gff4::Struct<'_>, label: u32) -> [f32; 4] {
+    s.vector4(label).unwrap_or([0.0, 0.0, 0.0, 1.0])
+}
+
+/// The model's box as its readers leave the blueprint's: a node's children are read in the file's order, a child node
+/// read whole where it is met (each reader's loop over MMHChildren), and each `bbox` child of a node of a kind in
+/// [`READS_BOX`] sets the box anew, so the last such `bbox` met is the model's. The walk goes through the nodes
+/// [`read`]'s does, no deeper than [`NODES_DEEP`].
+fn bounding_box(s: &gff4::Struct<'_>, deep: usize, held: &mut [[f32; 4]; 2]) {
+    if deep > NODES_DEEP {
+        return;
+    }
+    let reads_box = READS_BOX.contains(&s.label());
+    for child in s.structs(CHILDREN) {
+        if child.label() == "bbox" {
+            if reads_box {
+                *held = [corner(&child, BOUNDING_BOX_MIN), corner(&child, BOUNDING_BOX_MAX)];
+            }
+        } else if is_node(&child) {
+            bounding_box(&child, deep + 1, held);
+        }
+    }
+}
+
 /// Reads a model's hierarchy. Refuses bytes that are no GFF4, or whose top struct names no mesh file (6005).
 pub fn read(bytes: &[u8]) -> Result<Hierarchy, ReadError> {
     let file = gff4::File::parse(bytes)?;
@@ -497,9 +535,11 @@ pub fn read(bytes: &[u8]) -> Result<Hierarchy, ReadError> {
         what: "a model hierarchy: a top struct with a mesh file",
     })?;
     let mut nodes = Vec::new();
+    let mut box_held = [[0.0; 4]; 2];
     for top in root.structs(CHILDREN) {
         if is_node(&top) {
             walk(&top, None, 0, &mut nodes);
+            bounding_box(&top, 0, &mut box_held);
         }
     }
     Ok(Hierarchy {
@@ -507,6 +547,7 @@ pub fn read(bytes: &[u8]) -> Result<Hierarchy, ReadError> {
         mesh_file: root.string(MODEL_MESH_FILE).unwrap_or_default(),
         total_bones: word(&root, TOTAL_BONES),
         nodes,
+        bounding_box: box_held,
     })
 }
 
@@ -515,7 +556,8 @@ mod tests {
     use super::*;
     use crate::gff4::GENERIC;
     use crate::mesh::tests::{
-        At, F32, GENERIC_REFS, Gff, QUATERNION, S32, STRING, U8, U32, VECTOR3, chunk, chunk_templates, declarator,
+        At, F32, GENERIC_REFS, Gff, QUATERNION, S32, STRING, U8, U32, VECTOR3, VECTOR4, chunk, chunk_templates,
+        declarator,
     };
 
     /// The templates of a model file the tests make.
@@ -654,6 +696,49 @@ mod tests {
         assert!(mesh.cut_away && !mesh.use_variation_tint && !mesh.casts_runtime_shadow);
         assert_eq!(h.bones().collect::<Vec<_>>(), vec![None, Some(0), None]);
         assert_eq!(h.sound_material(), 7);
+    }
+
+    /// A model whose top node holds a `bbox` of corners at -1 and 1 and a mesh node holding one at -2 and 2, and,
+    /// where `last`, one at -3 and 3 after the mesh node; the model's box as read.
+    fn boxed(last: bool) -> [[f32; 4]; 2] {
+        let mut g = Gff::new(b"MMH ");
+        let t = templates(&mut g);
+        let bbox = g.template(
+            b"bbox",
+            &[(BOUNDING_BOX_MIN, VECTOR4, 0), (BOUNDING_BOX_MAX, VECTOR4, 0)],
+        );
+        let a_box = |g: &mut Gff, low: f32, high: f32| {
+            let b = g.add(bbox);
+            g.f32s(b, BOUNDING_BOX_MIN, &[low, low, low, 1.0]);
+            g.f32s(b, BOUNDING_BOX_MAX, &[high, high, high, 1.0]);
+            b
+        };
+        let root = g.add(t.root);
+        g.string(root, MODEL_MESH_FILE, "boxed.msh");
+        let top = g.add(t.node);
+        g.string(top, MMH_NAME, "GOB");
+        let mesh = g.add(t.mesh);
+        g.string(mesh, MMH_NAME, "mesh");
+        let first = a_box(&mut g, -1.0, 1.0);
+        let inner = a_box(&mut g, -2.0, 2.0);
+        g.generic_refs(mesh, CHILDREN, &[inner]);
+        let mut children = vec![first, mesh];
+        if last {
+            children.push(a_box(&mut g, -3.0, 3.0));
+        }
+        g.generic_refs(top, CHILDREN, &children);
+        g.generic_refs(root, CHILDREN, &[top]);
+        read(&g.bytes()).unwrap().bounding_box
+    }
+
+    /// `ReadNodeBoundingBox` (0x0058D2F0): the model's box shall be the last `bbox` its readers meet, a node's children
+    /// read in the file's order and a child node read whole where it is met; a model with none shall keep the
+    /// blueprint's zeros (0x00568A30).
+    #[test]
+    fn the_box_is_the_last_bbox_met() {
+        assert_eq!(boxed(false), [[-2.0, -2.0, -2.0, 1.0], [2.0, 2.0, 2.0, 1.0]]);
+        assert_eq!(boxed(true), [[-3.0, -3.0, -3.0, 1.0], [3.0, 3.0, 3.0, 1.0]]);
+        assert_eq!(read(&model()).unwrap().bounding_box, [[0.0; 4]; 2]);
     }
 
     /// A tree deeper than [`NODES_DEEP`] shall be cut there: a chain of nodes each under the last is read to that

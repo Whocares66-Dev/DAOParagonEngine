@@ -14,12 +14,15 @@ use crate::world::level::prepared::Prepared;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use daolib_sys::{Index, Materials, Model};
+use paragon_core::rendering::scene_object::{self, ObjectBounds};
 use std::sync::Arc;
 
 /// What a level's spawn reads more than once: each model, mesh chunk, material and texture once.
 #[derive(Default)]
 pub(super) struct Cache {
     pub(super) models: HashMap<String, Option<Arc<Model>>>,
+    /// Each model's box as its blueprint holds it ([`Loader::model_box`]).
+    boxes: HashMap<String, [[f32; 4]; 2]>,
     meshes: HashMap<String, Option<Arc<daolib_sys::Mesh>>>,
     /// The probes' reflection cubes by file, as cube images.
     pub(super) cubes: HashMap<String, Option<Handle<Image>>>,
@@ -146,6 +149,44 @@ impl Loader<'_> {
             .ok();
         self.cache.models.insert(key, model.clone());
         model
+    }
+
+    /// A model's box as its blueprint holds it: its file's last `bbox` as the readers meet it
+    /// (`ModelHierarchyReader::ReadNodeBoundingBox` 0x0058D2F0, `paragon_formats::model`), the blueprint's zeros where
+    /// the file has none or does not read.
+    pub(super) fn model_box(&mut self, name: &str) -> [[f32; 4]; 2] {
+        let key = name.to_ascii_lowercase();
+        if let Some(found) = self.cache.boxes.get(&key) {
+            return *found;
+        }
+        let read = self
+            .install
+            .read(&format!("{key}.mmh"))
+            .ok()
+            .and_then(|bytes| paragon_formats::model::read(&bytes).ok())
+            .map_or([[0.0; 4]; 2], |hierarchy| hierarchy.bounding_box);
+        self.cache.boxes.insert(key, read);
+        read
+    }
+
+    /// The Object a model and the parts merged into it make (`ObjectBlueprint::Instantiate` 0x00568590): its box, the
+    /// first model's widened by each other's in order (core's `ObjectBounds::instantiate`), and the flags its meshes'
+    /// materials give it: 0x100 (`ObjectNodeMesh::CreateMaterialInstance` 0x0055A050, at 0x0055A281), which only a
+    /// mesh of a character's material sets and so every Object whose meshes are lit as a figure's has, and 0x10000 where
+    /// any of its meshes' material is a prop's ([`Loader::owner_prop`]). None for no model.
+    pub(super) fn object_bounds(&mut self, models: &[String]) -> Option<ObjectBounds> {
+        let (first, parts) = models.split_first()?;
+        let blueprint = self.model_box(first);
+        let parts: Vec<[[f32; 4]; 2]> = parts.iter().map(|part| self.model_box(part)).collect();
+        let mut bounds = ObjectBounds::instantiate(blueprint, parts);
+        bounds.flags |= scene_object::FLAG_0X100;
+        let prop = models
+            .iter()
+            .any(|model| self.model(model).is_some_and(|read| self.owner_prop(&read.nodes())));
+        if prop {
+            bounds.flags |= scene_object::KEEPS_SPHERE;
+        }
+        Some(bounds)
     }
 
     fn mesh_file(&mut self, name: &str) -> Option<Arc<daolib_sys::Mesh>> {

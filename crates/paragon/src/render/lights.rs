@@ -4,9 +4,9 @@
 //! Each frame, in order (as `TickScene` 0x0052A090 and `Renderer::DrawVisible` 0x0045BDB0 run it):
 //! 1. [`prepare_lights`]: the manager is told the controlled creature's place and the focus room's dynamic shadow, and
 //!    prepares the frame (the frame stamp, the shadows' way, the sun); the lights' waves step;
-//! 2. [`light_figures`]: each figure a camera sees is chosen for once, as one body (a model of class `character` has
-//!    one light state, 0x00568590), from its meshes' bounds, its room and its light subset; its registers go into each of
-//!    its meshes' materials;
+//! 2. [`light_figures`]: each Object of a figure a camera sees (the body, a held weapon: [`FigureObject`]) is chosen
+//!    for once, as one body (an Object with a mesh of class `character` has one light state, 0x00568590), from its world
+//!    bounding sphere, its figure's room and light subset; its registers go into each of its meshes' materials;
 //! 3. [`light_level_meshes`]: while the level has dynamic lights (an effect's), each level mesh a camera sees has its
 //!    dynamic group chosen, and its dynamic register bound on a copy of its material while a light is held;
 //! 4. [`flicker_statics`]: the static meshes' instance rows take their lamps' flicker (their lamps were chosen as the
@@ -20,10 +20,10 @@ use crate::scripting::rules;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::lights::LevelLights;
 use crate::world::level::{LevelRoot, creature_spawn::DrawnAs, hero::Player};
-use bevy::camera::primitives::Aabb;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::rendering::lights::node::Body;
+use paragon_core::rendering::scene_object::ObjectBounds;
 use paragon_core::rendering::lights::state::{LightState, LitBy, Registers};
 use paragon_core::rendering::lights::subset::light_subset_of;
 
@@ -50,9 +50,20 @@ impl Plugin for SceneLightsPlugin {
     }
 }
 
-/// A figure's light state (one for its whole model, `ObjectBlueprint::Instantiate` 0x00568590), on the figure.
+/// An Object of a figure's light state (one for its whole model, `ObjectBlueprint::Instantiate` 0x00568590), on the
+/// Object's entity ([`FigureObject`]; the figure's own where its meshes are under none).
 #[derive(Component, Default)]
 pub struct FigureLit(LightState);
+
+/// An Object of a figure (`GraphicsStructures::Object`), on the entity its meshes hang from: the body (the skeleton's
+/// model with the parts merged into it) or a model attached apart (a held weapon). Its bounds, whose world bounding
+/// sphere its light state's body is (`BoundsOf` 0x00462520), and the node it tracks ([`Self::root`]).
+#[derive(Component)]
+pub struct FigureObject {
+    pub bounds: ObjectBounds,
+    /// Its first bone node named `Root` (`Object::RegisterBoneNode` 0x00546D10), none where its model has none.
+    pub root: Option<Entity>,
+}
 
 /// A level mesh's light state, kept while effects' lights may reach it.
 #[derive(Component, Default)]
@@ -115,27 +126,37 @@ pub(crate) fn prepare_lights(
     manager.advance_flicker(time.delta_secs());
 }
 
-/// A figure's meshes as the frame finds them: their bounds in the level's space, and whether a camera draws any.
-#[derive(Default)]
-struct FigureMeshes {
+/// An Object of a figure as the frame finds it: the figure it is of, its meshes, and whether a camera draws any.
+struct ObjectMeshes {
+    figure: Entity,
     meshes: Vec<Entity>,
-    spheres: Vec<(Vec3, f32)>,
     seen: bool,
 }
 
-/// A figure a camera draws this frame, as [`light_figures`] found it: its meshes, the one body about them (its room's
-/// with it) and its light subset.
+/// Where an Object of a figure stands this frame, in the level's space: its entity's place and turn, and the world
+/// translation of the node it tracks.
+#[derive(Clone, Copy)]
+struct Stands {
+    place: paragon_core::math::Vec3,
+    orientation: paragon_core::math::Quat,
+    tracked: Option<paragon_core::math::Vec3>,
+}
+
+/// An Object of a figure a camera draws this frame, as [`light_figures`] found it: its meshes, where it stands, and its
+/// figure's room and light subset.
 struct FigureBody {
-    figure: Entity,
+    object: Entity,
     meshes: Vec<Entity>,
-    body: Body,
+    stands: Stands,
+    room: Option<i32>,
     subset: Option<usize>,
 }
 
-/// `ChooseForMoving` (0x00464560) for each figure a camera draws this frame, its body and its subset read here (the room of
-/// its object as the rules place it, the subset of the grid shown), its choice and `LightState::Fill` (0x0046B260) into its
-/// meshes' materials made by [`fill_figures`]. A figure no camera draws keeps its held lights as they were until it is
-/// seen again.
+/// `ChooseForMoving` (0x00464560) for each Object of a figure a camera draws this frame: where it stands, the room of its
+/// figure as the rules place it and the subset of the grid shown are read here (an attached Object, a weapon, takes its
+/// figure's: inferred, #169), its body (`BoundsOf` 0x00462520), its choice and `LightState::Fill` (0x0046B260) into its
+/// meshes' materials made by [`fill_figures`]. A mesh is of the nearest [`FigureObject`] above it, or of its figure
+/// where it is under none. An Object no camera draws keeps its held lights as they were until it is seen again.
 fn light_figures(
     world: &World,
     lights: Option<Res<LevelLights>>,
@@ -151,40 +172,49 @@ fn light_figures(
         ),
         Or<(With<DrawnAs>, With<Player>)>,
     >,
-    meshes: Query<(Entity, &PathMaterials, &GlobalTransform, &Aabb, &ViewVisibility)>,
+    objects: Query<&FigureObject>,
+    nodes: Query<&GlobalTransform>,
+    meshes: Query<(Entity, &PathMaterials, &ViewVisibility)>,
 ) -> Vec<FigureBody> {
     let (Some(_), Ok(root)) = (lights, roots.single()) else {
         return Vec::new();
     };
     let script = rules::has_rules(world).then(|| rules::rules(world));
     let to_level = root.affine().inverse();
-    let mut by_figure: HashMap<Entity, FigureMeshes> = HashMap::default();
-    for (entity, path, global, aabb, seen) in &meshes {
+    let mut by_object: HashMap<Entity, ObjectMeshes> = HashMap::default();
+    for (entity, path, seen) in &meshes {
         if !matches!(path.vanilla, Vanilla::Character(_)) {
             continue;
         }
-        // The figure the mesh is a part of: the creature (or the hero) it is, or is under.
-        let Some(figure) = std::iter::once(entity)
-            .chain(parents.iter_ancestors(entity))
-            .find(|e| figures.contains(*e))
-        else {
+        // The figure the mesh is a part of (the creature, or the hero, it is or is under) and the Object it is a node of.
+        let line: Vec<Entity> = std::iter::once(entity).chain(parents.iter_ancestors(entity)).collect();
+        let Some(figure) = line.iter().copied().find(|e| figures.contains(*e)) else {
             continue;
         };
-        let part = by_figure.entry(figure).or_default();
+        let object = line
+            .iter()
+            .copied()
+            .take_while(|e| *e != figure)
+            .find(|e| objects.contains(*e))
+            .unwrap_or(figure);
+        let part = by_object.entry(object).or_insert_with(|| ObjectMeshes {
+            figure,
+            meshes: Vec::new(),
+            seen: false,
+        });
         part.meshes.push(entity);
-        // The mesh's bounding sphere in the level's space, its radius not scaled by the node's matrix (0x00A24A0C).
-        let centre = to_level.transform_point3(global.transform_point(Vec3::from(aabb.center)));
-        part.spheres.push((centre, Vec3::from(aabb.half_extents).length()));
         part.seen |= seen.get();
     }
     let ground = crate::movement::ground::current();
     let mut bodies = Vec::new();
-    for (figure, part) in by_figure {
+    for (object_entity, part) in by_object {
         // Only what a camera draws this frame (0x0045BE65).
         if !part.seen {
             continue;
         }
-        let Ok((transform, object, held_subset, held_room)) = figures.get(figure) else {
+        let (Ok((transform, object, held_subset, held_room)), Ok(global)) =
+            (figures.get(part.figure), nodes.get(object_entity))
+        else {
             continue;
         };
         let at = transform.translation;
@@ -198,25 +228,39 @@ fn light_figures(
                 .and_then(|w| crate::movement::walk::shown_grid(w, shown.as_deref()))
                 .and_then(|g| g.light_subset(at.truncate().core()))
         });
+        let (_, orientation, place) = (to_level * global.affine()).to_scale_rotation_translation();
+        let tracked = objects
+            .get(object_entity)
+            .ok()
+            .and_then(|o| o.root)
+            .and_then(|node| nodes.get(node).ok())
+            .map(|node| to_level.transform_point3(node.translation()).core());
         bodies.push(FigureBody {
-            figure,
+            object: object_entity,
             meshes: part.meshes,
-            body: sphere_about(&part.spheres, room),
+            stands: Stands {
+                place: place.core(),
+                orientation: orientation.core(),
+                tracked,
+            },
+            room,
             subset,
         });
     }
     bodies
 }
 
-/// Each figure [`light_figures`] found chosen for once, as one body (`ChooseForMoving` 0x00464560), and its registers put
-/// into each of its meshes' materials (`LightState::Fill` 0x0046B260).
+/// Each Object of a figure [`light_figures`] found chosen for once, as one body (`ChooseForMoving` 0x00464560): its world
+/// bounding sphere where it stands, or its place where it makes none (`BoundsOf` 0x00462520; an Object Paragon holds no
+/// bounds for, a figure's meshes under no [`FigureObject`], as one of no box), and its registers put into each of its
+/// meshes' materials (`LightState::Fill` 0x0046B260).
 fn fill_figures(
     In(bodies): In<Vec<FigureBody>>,
     mut commands: Commands,
     lights: Option<Res<LevelLights>>,
     time: Res<Time>,
     roots: Query<&GlobalTransform, With<LevelRoot>>,
-    mut figures: Query<Option<&mut FigureLit>, Or<(With<DrawnAs>, With<Player>)>>,
+    mut objects: Query<(Option<&mut FigureLit>, Option<&mut FigureObject>)>,
     meshes: Query<(&PathMaterials, Option<&MeshMaterial3d<DaoCharacter>>)>,
     mut materials: ResMut<Assets<DaoCharacter>>,
 ) {
@@ -226,15 +270,22 @@ fn fill_figures(
     let manager = &lights.scene.manager;
     let dt = time.delta_secs();
     for FigureBody {
-        figure,
+        object,
         meshes: parts,
-        body,
+        stands,
+        room,
         subset,
     } in bodies
     {
-        let Ok(lit) = figures.get_mut(figure) else {
+        let Ok((lit, mut bounds)) = objects.get_mut(object) else {
             continue;
         };
+        let mut no_box = ObjectBounds::default();
+        let bounds = bounds.as_deref_mut().map_or(&mut no_box, |o| &mut o.bounds);
+        bounds.place = stands.place;
+        bounds.orientation = stands.orientation;
+        bounds.tracked = stands.tracked;
+        let body = Body::of_object(bounds, room);
         let registers = match lit {
             Some(mut lit) => {
                 manager.choose_for_figure(&mut lit.0, &body, subset, dt);
@@ -244,7 +295,7 @@ fn fill_figures(
                 let mut state = LightState::default();
                 manager.choose_for_figure(&mut state, &body, subset, dt);
                 let registers = state.registers(|id| manager.light(id));
-                commands.entity(figure).insert(FigureLit(state));
+                commands.entity(object).insert(FigureLit(state));
                 registers
             }
         };
@@ -265,23 +316,6 @@ fn fill_figures(
                 fill_figure(&mut materials, &handle, &registers, &lights, root);
             }
         }
-    }
-}
-
-/// One body about a figure's meshes' spheres: the object's world bounding sphere, which `BoundsOf` (0x00462520) takes for
-/// a state of the whole model (+0x21C).
-fn sphere_about(spheres: &[(Vec3, f32)], room: Option<i32>) -> Body {
-    let (low, high) = spheres
-        .iter()
-        .fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(l, h), (c, _)| {
-            (l.min(*c), h.max(*c))
-        });
-    let centre = (low + high) * 0.5;
-    let radius = spheres.iter().map(|(c, r)| c.distance(centre) + r).fold(0.0, f32::max);
-    Body {
-        centre: centre.core(),
-        radius,
-        room,
     }
 }
 
@@ -584,8 +618,35 @@ mod tests {
                     vanilla: Vanilla::Character(material),
                     instance: None,
                 },
-                Aabb::from_min_max(Vec3::splat(-0.5), Vec3::splat(0.5)),
                 seen,
+            ))
+            .id()
+    }
+
+    /// A mesh a camera draws, of a figure's material, under `parent`.
+    fn mesh_under(app: &mut App, parent: Entity) -> Entity {
+        let material = app.world_mut().resource_mut::<Assets<DaoCharacter>>().add(character());
+        app.world_mut()
+            .spawn((
+                GlobalTransform::default(),
+                PathMaterials {
+                    vanilla: Vanilla::Character(material),
+                    instance: None,
+                },
+                ViewVisibility::VISIBLE,
+                ChildOf(parent),
+            ))
+            .id()
+    }
+
+    /// An Object of a figure under `parent`: a box two high about its feet, tracking no node.
+    fn object_under(app: &mut App, parent: Entity) -> Entity {
+        let bounds = ObjectBounds::instantiate([[-0.5, -0.5, 0.0, 1.0], [0.5, 0.5, 2.0, 1.0]], []);
+        app.world_mut()
+            .spawn((
+                FigureObject { bounds, root: None },
+                GlobalTransform::default(),
+                ChildOf(parent),
             ))
             .id()
     }
@@ -627,6 +688,28 @@ mod tests {
             Some(vec![(Fade::Held, 1.0)]),
             "chosen the frame it is seen"
         );
+    }
+
+    /// `ObjectBlueprint::Instantiate` (0x00568590), `BoundsOf` (0x00462520): each Object of a figure (its body, a weapon
+    /// it holds) shall have one light state, chosen once for all its meshes, and the figure none of its own.
+    #[test]
+    fn each_object_of_a_figure_has_one_light_state() {
+        let mut app = level();
+        let figure = app
+            .world_mut()
+            .spawn((Player, Transform::default(), GlobalTransform::default()))
+            .id();
+        let body = object_under(&mut app, figure);
+        let head = mesh_under(&mut app, body);
+        mesh_under(&mut app, head);
+        let weapon = object_under(&mut app, head);
+        mesh_under(&mut app, weapon);
+        frame(&mut app, 0.0);
+        for object in [body, weapon] {
+            assert_eq!(held(&app, object), Some(vec![(Fade::Held, 1.0)]), "{object:?}");
+        }
+        assert!(app.world().get::<FigureLit>(figure).is_none());
+        assert!(app.world().get::<FigureLit>(head).is_none(), "a mesh is lit by its Object's state");
     }
 
     /// `LightState::Fill` (0x0046B260): the held static light's place and reach (the radius) and its colour times its

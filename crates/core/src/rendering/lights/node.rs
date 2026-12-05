@@ -12,6 +12,7 @@
 //! score reads the node as it stands. A light's flicker and its slot's fade never change its score.
 
 use crate::math::Vec3;
+use crate::rendering::scene_object::ObjectBounds;
 use std::collections::HashMap;
 
 /// Whom a light is for: `MMHNodeLightAffectDomain` (the node's +0x18C), which decides the list it joins
@@ -175,6 +176,17 @@ pub struct Body {
     pub room: Option<i32>,
 }
 
+impl Body {
+    /// `BoundsOf` (0x00462520) for a state of the whole model (`useOwnerBounds`, which `ObjectBlueprint::Instantiate`
+    /// 0x00568590 sets on the one state of an object with flag 0x100): the owner's world bounding sphere (its slot 47,
+    /// `GetWorldBoundingSphere` 0x00545540), or where it makes none, the owner's place (slot 13, `GetPlace`
+    /// 0x0054F8C0, over its w) and a radius of 0.
+    pub fn of_object(object: &mut ObjectBounds, room: Option<i32>) -> Self {
+        let (centre, radius) = object.world_bounding_sphere().unwrap_or((object.place, 0.0));
+        Self { centre, radius, room }
+    }
+}
+
 /// The rooms' light lists: each room's `EnvRoomLightVisList` (field 3164, `CRoom` +0xC0, read at 0x005D3C73), the other
 /// rooms its lights reach. A room with no list reaches none but its own; a list of the one entry -1 reaches every room.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -251,4 +263,35 @@ pub fn probe_score(place: Vec3, centre: Vec3) -> f32 {
 /// 0x0053CE60); alpha does not count.
 pub fn brightness(colour: [f32; 4]) -> f32 {
     (colour[0].abs() + colour[1].abs() + colour[2].abs()) / 3.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `BoundsOf` (0x00462520): a figure's body shall be its object's world bounding sphere, in the room given; an object
+    /// whose box makes no sphere shall be a body at its place with no radius.
+    #[test]
+    fn bounds_of_0x00462520_is_the_objects_sphere_or_its_place() {
+        let mut figure = ObjectBounds {
+            place: Vec3::new(3.0, 4.0, 0.0),
+            ..ObjectBounds::instantiate([[-0.5, -0.5, 0.0, 1.0], [0.5, 0.5, 2.0, 1.0]], [])
+        };
+        let body = Body::of_object(&mut figure, Some(7));
+        assert_eq!(body.centre, Vec3::new(3.0, 4.0, 1.0));
+        assert!((body.radius - 6.0f32.sqrt() * 0.5).abs() < 1e-6, "{}", body.radius);
+        assert_eq!(body.room, Some(7));
+        let mut boxless = ObjectBounds {
+            place: Vec3::new(3.0, 4.0, 0.0),
+            ..ObjectBounds::default()
+        };
+        assert_eq!(
+            Body::of_object(&mut boxless, None),
+            Body {
+                centre: Vec3::new(3.0, 4.0, 0.0),
+                radius: 0.0,
+                room: None,
+            }
+        );
+    }
 }
