@@ -207,22 +207,26 @@ pub struct EffectData {
     pub started: bool,
 }
 
-/// The effect counter a save keeps (`SavegameEffectStartingID` 16626, in the game's state: the id the next effect made
-/// takes).
+/// The effect counter a save keeps (`SavegameEffectStartingID` 16626, in the game's state): `s_nextEffectId`
+/// (0x00C1CF10) as it stands, the id the next effect made takes unless it is -1. A new game's is 1 (the counter's
+/// initial value in the exe's data).
 pub fn effect_counter(world: &World) -> i32 {
-    following(world.effect_events.last_id)
+    world.effect_events.last_id.wrapping_add(1)
 }
 
-/// The effect counter put back from a save (DAOLib dev/SAVES.md, load step 5: 1 when the save has none): the next effect
-/// made takes `next`, so it does not number from 1 beside the restored effects under their saved ids.
+/// The effect counter put back from a save, as the load stores the field's own value (`GetRawDword` into
+/// `s_nextEffectId`, GameModeLoading.cpp:1464; 1 where the save has none, which the save's reader gives): the next effect
+/// made takes `next`, so it does not number from 1 beside the restored effects under their saved ids. A counter of 0
+/// is kept, and gives the id 0.
 pub fn restore_effect_counter(world: &mut World, next: i32) {
-    world.effect_events.last_id = next.max(1).wrapping_sub(1);
+    world.effect_events.last_id = next.wrapping_sub(1);
 }
 
-/// The id after `last` (`s_nextEffectId`, 0x00C1CF10): the next number, which is never -1 or 0 (1 where it would be).
+/// The id after `last`, as the effect's constructor takes it from the counter (0x00A65321..0x00A65334: the counter, 1
+/// where it is -1, then the counter set to that and one): the next number, which is never -1.
 fn following(last: i32) -> i32 {
     match last.wrapping_add(1) {
-        -1 | 0 => 1,
+        -1 => 1,
         n => n,
     }
 }

@@ -189,7 +189,8 @@ fn a_new_effect_takes_the_next_id_of_the_game_wide_counter() {
 }
 
 /// When a game is saved and loaded, the effect commands shall immediately give the next effect made the saved counter's
-/// id, 1 for a counter of 0. [the counter 0x00C1CF10, the save's SavegameEffectStartingID 16626]
+/// id, a counter of 0 included, and 1 for a counter of -1 alone. [the counter 0x00C1CF10, taken by the effect's
+/// constructor at 0x00A65321..0x00A65334; the save's SavegameEffectStartingID 16626]
 #[test]
 fn the_effect_id_counter_goes_on_from_the_saved_one() {
     const SAVED: i32 = 40;
@@ -207,7 +208,7 @@ fn the_effect_id_counter_goes_on_from_the_saved_one() {
         "the counter moves on"
     );
     // (case, the counter loaded, the next id)
-    for (case, saved, id) in [("a saved counter", SAVED, SAVED), ("a save with none", 0, 1)] {
+    for (case, saved, id) in [("a saved counter", SAVED, SAVED), ("a counter of 0", 0, 0), ("a counter of -1", -1, 1)] {
         let (mut loaded, c) = holder("");
         crate::game::effects::restore_effect_counter(&mut loaded, saved);
         let e = made(&mut loaded, None, c, TYPE_DAMAGE);
