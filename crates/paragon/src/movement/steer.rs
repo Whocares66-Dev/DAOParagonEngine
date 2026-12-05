@@ -266,7 +266,7 @@ pub(crate) fn drive_leader(
         {
             rules::body_scope(world, stance, |world, player: &mut AnimationPlayer| {
                 let bare = crate::scripting::performer::Performer::new(AnimationNodeIndex::new(0), Default::default());
-                rules::body_scope_as(world, stance, bare, |world, performer| {
+                rules::body_scope_or(world, stance, bare, |world, performer| {
                     crate::scripting::performer::weapons::set_weapon_state(
                         rules::rules_mut(world),
                         performer,

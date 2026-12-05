@@ -12,7 +12,8 @@
 //! - [`with_scripts`] and [`with_game`], the one maker of a script call's parts and of core's `Functions` over them: the
 //!   install, the scripts read so far ([`ScriptCache`]) and the talk tables, scoped out of the world for the call.
 //! - [`rules_into`], a world made beside (a test's, a load's) made the app's.
-//! - [`body_scope`], one of a creature's components held across a core call that needs the whole world.
+//! - [`body_scope`] (and [`body_scope_or`] for a component with no default), one of a creature's components held across
+//!   a core call that needs the whole world; [`bodies_scope`], one component of many creatures.
 
 use super::{ScriptCache, ScriptWorld, with_world_functions};
 use crate::conversation::dialogue::talks::Talks;
@@ -72,16 +73,12 @@ impl std::ops::DerefMut for StateMut<'_> {
 }
 
 /// The rules read by a system that reads objects by their id and calls no rule: the state (through `Deref`), and each
-/// object found by its id or walked in ascending id, the order every pass over the objects takes.
-// Its users come with the subsystems' steps (plan-b2c step 5).
-#[allow(dead_code)]
+/// object found by its id, or every id walked ascending, the order every pass over the objects takes.
 #[derive(SystemParam)]
 pub(crate) struct Rules<'w> {
     world: Res<'w, ScriptWorld>,
 }
 
-// Its users come with the subsystems' steps (plan-b2c step 5).
-#[allow(dead_code)]
 impl Rules<'_> {
     /// The object of id `id`, whatever its kind.
     pub(crate) fn get(&self, id: u32) -> Option<&Object> {
@@ -106,11 +103,6 @@ impl Rules<'_> {
     /// Every object's id, ascending.
     pub(crate) fn ids(&self) -> Vec<u32> {
         self.world.0.ids()
-    }
-
-    /// Every object, in ascending id order.
-    pub(crate) fn objects(&self) -> impl Iterator<Item = &Object> + '_ {
-        self.world.0.objects()
     }
 
     /// Whether the rules changed since the system last ran: the whole world's change, which the redraws wait on until
@@ -175,8 +167,6 @@ pub(crate) fn with_rules_beside<T>(
 }
 
 /// `world` made the app's rules' world, in place of the one it held.
-// Its users come with the subsystems' steps (plan-b2c step 5) and the tests.
-#[allow(dead_code)]
 pub(crate) fn rules_into(app: &mut World, world: paragon_core::world::World) {
     app.insert_resource(ScriptWorld(world));
 }
@@ -231,27 +221,9 @@ where
     body_scope_or(world, entity, C::default(), call)
 }
 
-/// [`body_scope`] for a component with no default of its own: `placeholder` left in its place for the call.
+/// [`body_scope`] for a component with no default of its own: `placeholder` left in its place for the call (a creature's
+/// performer, held while the command step or the steering's drive changes its weapons).
 pub(crate) fn body_scope_or<C, T>(
-    world: &mut World,
-    entity: Entity,
-    placeholder: C,
-    call: impl FnOnce(&mut World, &mut C) -> T,
-) -> Option<T>
-where
-    C: Component<Mutability = Mutable>,
-{
-    let mut held = std::mem::replace(world.get_mut::<C>(entity)?.bypass_change_detection(), placeholder);
-    let answer = call(world, &mut held);
-    if let Some(mut slot) = world.get_mut::<C>(entity) {
-        *slot = held;
-    }
-    Some(answer)
-}
-
-/// [`body_scope`] for a component with no default: `placeholder` stands in its place for the call (a creature's
-/// performer, held while the steering's drive changes its weapons).
-pub(crate) fn body_scope_as<C, T>(
     world: &mut World,
     entity: Entity,
     placeholder: C,
@@ -310,7 +282,7 @@ mod tests {
     #[derive(Resource, Default)]
     struct Walked(Vec<u32>);
 
-    /// When objects were made under ids out of order (a save's), the rules' view shall walk them in ascending id, the order
+    /// When objects were made under ids out of order (a save's), the rules' view shall walk their ids ascending, the order
     /// every pass over the objects takes, whatever order they were made in.
     #[test]
     fn the_rules_view_walks_the_objects_in_ascending_id() {
@@ -326,12 +298,11 @@ mod tests {
         rules_into(app.world_mut(), made);
         app.init_resource::<Walked>()
             .add_systems(Update, |rules: Rules, mut walked: ResMut<Walked>| {
-                walked.0 = rules.objects().map(|o| o.id).collect();
+                walked.0 = rules.ids();
             });
         app.update();
         let walked = &app.world().resource::<Walked>().0;
         assert!(walked.is_sorted(), "{walked:?}");
-        assert_eq!(*walked, rules(app.world()).ids());
         for id in SAVED {
             assert!(walked.contains(&id), "{id} walked");
         }
