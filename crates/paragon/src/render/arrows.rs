@@ -13,7 +13,7 @@
 //! are drawn by [`draw_fired`]: the model at the object's place, turned along its flight, and its crust effect (+0x4AC)
 //! placed on it (0x007E6F70).
 
-use crate::scripting::{Objects, ScriptWorld};
+use crate::scripting::{Objects, rules};
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{Install, LevelRoot, ShownArea, drawing::DrawModel};
 use bevy::platform::collections::{HashMap, HashSet};
@@ -79,7 +79,9 @@ impl Plugin for ArrowsPlugin {
                 Update,
                 (
                     draw_arrows.after(crate::scripting::world_pass::world_frame),
-                    draw_fired.after(crate::scripting::world_pass::world_frame),
+                    fired_projectiles
+                        .pipe(draw_fired)
+                        .after(crate::scripting::world_pass::world_frame),
                     (crate::boundary::relay(stuck_removals), unstick_arrows)
                         .chain()
                         .after(draw_arrows),
@@ -124,7 +126,7 @@ fn node_named(entity: Entity, name: &str, children: &Query<&Children>, names: &Q
 fn draw_arrows(
     mut commands: Commands,
     mut seen: MessageReader<ArrowSeen>,
-    world: Res<ScriptWorld>,
+    rules: rules::Rules,
     install: Res<Install>,
     objects: Objects,
     mut drawn: Query<(Entity, &mut Drawn, &mut Transform)>,
@@ -140,7 +142,7 @@ fn draw_arrows(
         return;
     };
     let to_level = root_at.affine().inverse();
-    let mut events = creatures_projectiles(&world.0);
+    let mut events = creatures_projectiles(&rules);
     events.extend(seen.read().cloned());
     if !events.is_empty() {
         let mut made: HashMap<(u32, u32), Entity> = HashMap::default();
@@ -325,13 +327,13 @@ fn draw_arrows(
 }
 
 /// The frame of each projectile a creature owns, as its world object stands: held at its owner's hand, or in flight.
-fn creatures_projectiles(world: &paragon_core::world::World) -> Vec<ArrowSeen> {
+fn creatures_projectiles(rules: &rules::Rules) -> Vec<ArrowSeen> {
     use paragon_core::game::effects::projectiles::{Phase, attach_to_hold_node};
     let mut frames = Vec::new();
-    for id in world.ids() {
-        let Some(o) = world.get(id) else { continue };
+    for id in rules.ids() {
+        let Some(o) = rules.get(id) else { continue };
         let Some(p) = o.projectile.as_ref() else { continue };
-        if !world
+        if !rules
             .get(p.owner)
             .is_some_and(|w| w.kind == paragon_core::world::state::object::ObjectType::Creature)
         {
@@ -380,20 +382,23 @@ fn model_of(install: &daolib_sys::Index, row: i32) -> Option<String> {
         .filter(|t| !t.is_empty())
 }
 
+/// The projectiles of the script world as the rules hold them this frame, read for [`draw_fired`] ([`fired_seen`]).
+fn fired_projectiles(world: &World, shown: Res<ShownArea>, drawn: Query<&Fired>) -> FiredSeen {
+    fired_seen(rules::rules(world), &drawn, shown.0)
+}
+
 /// The projectiles of the script world drawn each frame, after core has flown them ([`fired_frame`]).
 fn draw_fired(
+    In(seen): In<FiredSeen>,
     mut commands: Commands,
-    world: Res<ScriptWorld>,
     install: Res<Install>,
-    shown: Res<ShownArea>,
     mut drawn: Query<(Entity, &mut Fired, &mut Transform)>,
     roots: Query<Entity, With<LevelRoot>>,
 ) {
     let Ok(root) = roots.single() else { return };
     fired_frame(
         &mut commands,
-        &world.0,
-        shown.0,
+        seen,
         root,
         &mut drawn,
         |row| model_of(&install.0, row),
@@ -401,38 +406,109 @@ fn draw_fired(
     );
 }
 
-/// One frame of the script world's projectiles drawn, `model` and `landed` reading prj_base. Each `CProjectile` drawn in the
-/// area shown (core's `drawn_projectile`: flying, in no area or the one shown) gets its model, as `LoadModel` (0x007E7390)
-/// loads row +0x4A4's ModelName (the string at +0xC of its cache entry) and the launch (0x007E80E0) plays its anim 501 (the
-/// ModelEffect), under the level's root at its object's place (+0x4D0, the source, for a script's: `AttachToHoldNode`
-/// 0x007E6F70 sets the position there at 0x007E705D, as it has no owner +0x4BC to hold it). Each frame the drawn model
-/// follows its object, turned as the flight turns it ([`paragon_core::game::combat::projectile::Flying::rotation`]). Its crust effect (+0x4AC, not 0)
-/// is placed on it, a visual effect row owned by the projectile at scale 1 (`VfxManager::Place` from 0x007E7062, `FLD1` at
-/// 0x007E706E): asked the frame after the model is made, once its nodes (and crust hooks) are drawn. Its object landed or
-/// gone (the impact destroys it, `land_projectiles`), it stays where it was last seen and `Landed` runs it, as for an arrow.
+/// A drawn projectile's object as the rules hold it: its place where it stands, and while its projectile flies, the
+/// flight's turn (none where the flight gives none).
+struct FiredObject {
+    at: Option<Vec3>,
+    flying: Option<Option<Quat>>,
+}
+
+/// A projectile of the area shown that has no drawing yet: its object, its prj_base row (+0x4A4), its crust effect (+0x4AC),
+/// its place and its turn.
+struct NewFired {
+    id: u32,
+    row: i32,
+    crust: i32,
+    at: Vec3,
+    turn: Quat,
+}
+
+/// What [`fired_frame`] reads of the rules in a frame: each drawn projectile still flying by its object's id, and the
+/// projectiles to draw, in ascending id.
+#[derive(Default)]
+struct FiredSeen {
+    drawn: HashMap<u32, FiredObject>,
+    new: Vec<NewFired>,
+}
+
+/// [`FiredSeen`] read from the rules' world: of each drawn projectile not landed, its object; then each projectile core's
+/// `drawn_projectile` draws in the area `shown` (flying, in no area or the one shown) that has no drawing.
+fn fired_seen<'a>(
+    world: &paragon_core::world::World,
+    drawn: impl IntoIterator<Item = &'a Fired>,
+    shown: Option<u32>,
+) -> FiredSeen {
+    let mut seen = FiredSeen::default();
+    let mut ids: HashSet<u32> = HashSet::default();
+    for d in drawn {
+        ids.insert(d.id);
+        if d.landed {
+            continue;
+        }
+        let object = world.get(d.id);
+        let flying = object
+            .and_then(|o| o.projectile.as_ref())
+            .filter(|p| p.in_flight())
+            .map(|p| p.flying.rotation().map(ToGlam::glam));
+        seen.drawn.insert(
+            d.id,
+            FiredObject {
+                at: object.map(|o| o.position.glam()),
+                flying,
+            },
+        );
+    }
+    for id in world.ids() {
+        if ids.contains(&id) {
+            continue;
+        }
+        let Some(o) = world.get(id) else { continue };
+        let Some(p) = paragon_core::game::effects::projectiles::drawn_projectile(world, o, shown) else {
+            continue;
+        };
+        seen.new.push(NewFired {
+            id,
+            row: p.kind,
+            crust: p.crust,
+            at: o.position.glam(),
+            turn: p.flying.rotation().map_or(Quat::IDENTITY, ToGlam::glam),
+        });
+    }
+    seen
+}
+
+/// One frame of the script world's projectiles drawn from what [`fired_seen`] read, `model` and `landed` reading prj_base.
+/// Each `CProjectile` drawn in the area shown (core's `drawn_projectile`: flying, in no area or the one shown) gets its model,
+/// as `LoadModel` (0x007E7390) loads row +0x4A4's ModelName (the string at +0xC of its cache entry) and the launch
+/// (0x007E80E0) plays its anim 501 (the ModelEffect), under the level's root at its object's place (+0x4D0, the source, for a
+/// script's: `AttachToHoldNode` 0x007E6F70 sets the position there at 0x007E705D, as it has no owner +0x4BC to hold it). Each
+/// frame the drawn model follows its object, turned as the flight turns it
+/// ([`paragon_core::game::combat::projectile::Flying::rotation`]). Its crust effect (+0x4AC, not 0) is placed on it, a visual
+/// effect row owned by the projectile at scale 1 (`VfxManager::Place` from 0x007E7062, `FLD1` at 0x007E706E): asked the frame
+/// after the model is made, once its nodes (and crust hooks) are drawn. Its object landed or gone (the impact destroys it,
+/// `land_projectiles`), it stays where it was last seen and `Landed` runs it, as for an arrow.
 fn fired_frame(
     commands: &mut Commands,
-    world: &paragon_core::world::World,
-    shown: Option<u32>,
+    seen: FiredSeen,
     root: Entity,
     drawn: &mut Query<(Entity, &mut Fired, &mut Transform)>,
     model: impl Fn(i32) -> Option<String>,
     landed: impl Fn(i32) -> crate::render::vfx::Landed,
 ) {
-    let mut seen: HashSet<u32> = HashSet::default();
     for (entity, mut d, mut place) in drawn.iter_mut() {
-        seen.insert(d.id);
         if d.landed {
             continue;
         }
-        let object = world.get(d.id);
-        if let Some(o) = object {
-            place.translation = o.position.glam();
+        let Some(object) = seen.drawn.get(&d.id) else {
+            continue;
+        };
+        if let Some(at) = object.at {
+            place.translation = at;
         }
-        match object.and_then(|o| o.projectile.as_ref()).filter(|p| p.in_flight()) {
-            Some(p) => {
-                if let Some(turn) = p.flying.rotation() {
-                    place.rotation = turn.glam();
+        match object.flying {
+            Some(turn) => {
+                if let Some(turn) = turn {
+                    place.rotation = turn;
                 }
                 if !d.crust_placed {
                     d.crust_placed = true;
@@ -449,31 +525,22 @@ fn fired_frame(
             }
         }
     }
-    for id in world.ids() {
-        if seen.contains(&id) {
-            continue;
-        }
-        let Some(o) = world.get(id) else { continue };
-        let Some(p) = paragon_core::game::effects::projectiles::drawn_projectile(world, o, shown) else {
-            continue;
-        };
-        let Some(model) = model(p.kind) else { continue };
-        let at = o.position.glam();
-        let turn = p.flying.rotation().map_or(Quat::IDENTITY, ToGlam::glam);
+    for p in seen.new {
+        let Some(model) = model(p.row) else { continue };
         commands.spawn((
             Name::new(format!("projectile {model}")),
             Fired {
-                id,
-                row: p.kind,
+                id: p.id,
+                row: p.row,
                 crust: p.crust,
                 crust_placed: false,
                 landed: false,
             },
-            Transform::from_translation(at).with_rotation(turn),
+            Transform::from_translation(p.at).with_rotation(p.turn),
             Visibility::default(),
             DrawModel {
                 model: model.clone(),
-                at,
+                at: p.at,
             },
             crate::render::vfx::ModelEffect(model),
             ChildOf(root),
@@ -490,9 +557,10 @@ enum Gone {
     CutOff,
 }
 
-/// [`Gone`] for an arrow drawn, none while its object stands or once it has arrived.
-fn gone(world: &paragon_core::world::World, d: &Drawn) -> Option<Gone> {
-    if d.landed || world.get(d.key).is_some_and(|o| o.projectile.is_some()) {
+/// [`Gone`] for an arrow drawn, its world object `object` (none where it went), none while its object stands or once it has
+/// arrived.
+fn gone(object: Option<&paragon_core::world::state::object::Object>, d: &Drawn) -> Option<Gone> {
+    if d.landed || object.is_some_and(|o| o.projectile.is_some()) {
         return None;
     }
     Some(if d.flying { Gone::CutOff } else { Gone::Released })
@@ -501,12 +569,12 @@ fn gone(world: &paragon_core::world::World, d: &Drawn) -> Option<Gone> {
 /// The arrows whose world object went with no arrival drawn ([`Gone`]).
 fn remove_projectiles(
     mut commands: Commands,
-    world: Res<crate::scripting::ScriptWorld>,
+    rules: rules::Rules,
     install: Res<Install>,
     arrows: Query<(Entity, &Drawn), Without<crate::render::vfx::Landed>>,
 ) {
     for (entity, d) in &arrows {
-        match gone(&world.0, d) {
+        match gone(rules.get(d.key), d) {
             Some(Gone::CutOff) => {
                 commands
                     .entity(entity)
@@ -622,30 +690,30 @@ mod tests {
             stuck_in: None,
             crust_placed: false,
         };
-        let mut world = crate::scripting::ScriptWorld(paragon_core::world::World::default());
-        let standing = world.0.add(
+        let mut world = paragon_core::world::World::default();
+        let standing = world.add(
             paragon_core::world::state::object::ObjectType::Projectile,
             "",
             "",
             paragon_core::scripting::value::OBJECT_INVALID,
             paragon_core::math::Vec3::ZERO,
         );
-        world.0.get_mut(standing).unwrap().projectile =
+        world.get_mut(standing).unwrap().projectile =
             Some(paragon_core::game::effects::projectiles::Projectile::default());
         /// Fixture: an object id the world does not hold.
         const GONE: u32 = 4_000;
-        assert_eq!(gone(&world.0, &held(GONE)), Some(Gone::Released));
-        assert_eq!(gone(&world.0, &held(standing)), None);
+        assert_eq!(gone(world.get(GONE), &held(GONE)), Some(Gone::Released));
+        assert_eq!(gone(world.get(standing), &held(standing)), None);
         let flying = Drawn {
             flying: true,
             ..held(GONE)
         };
-        assert_eq!(gone(&world.0, &flying), Some(Gone::CutOff));
+        assert_eq!(gone(world.get(GONE), &flying), Some(Gone::CutOff));
         let arrived = Drawn {
             landed: true,
             ..held(GONE)
         };
-        assert_eq!(gone(&world.0, &arrived), None);
+        assert_eq!(gone(world.get(GONE), &arrived), None);
     }
 
     /// Fixture: a prj_base row and the model it names.
@@ -689,17 +757,20 @@ mod tests {
         }
     }
 
+    fn fired_test_seen(world: &World, drawn: Query<&Fired>) -> FiredSeen {
+        fired_seen(rules::rules(world), &drawn, None)
+    }
+
     fn fired_test_frame(
+        In(seen): In<FiredSeen>,
         mut commands: Commands,
-        world: Res<ScriptWorld>,
         mut drawn: Query<(Entity, &mut Fired, &mut Transform)>,
         roots: Query<Entity, With<LevelRoot>>,
     ) {
         let root = roots.single().expect("the level's root");
         fired_frame(
             &mut commands,
-            &world.0,
-            None,
+            seen,
             root,
             &mut drawn,
             |row| (row == ROW).then(|| MODEL.to_owned()),
@@ -723,8 +794,8 @@ mod tests {
         let point = Vec3::new(6.0, 2.0, 0.5);
         let id = fire(&mut world, source, point);
         let mut app = App::new();
-        app.insert_resource(ScriptWorld(world))
-            .add_systems(Update, fired_test_frame);
+        rules::rules_into(app.world_mut(), world);
+        app.add_systems(Update, fired_test_seen.pipe(fired_test_frame));
         let root = app.world_mut().spawn((LevelRoot, Transform::IDENTITY)).id();
         let drawn = |app: &mut App| -> Vec<Entity> {
             let mut q = app.world_mut().query_filtered::<Entity, With<Fired>>();
@@ -755,13 +826,13 @@ mod tests {
         assert!(e.get::<crate::render::vfx::Landed>().is_none());
         // Core flies it: with no tables at hand it arrives on its first update, at its point, and its object goes.
         {
-            let mut w = app.world_mut().resource_mut::<ScriptWorld>();
+            let w = rules::rules_mut(app.world_mut());
             paragon_core::game::effects::projectiles::update_projectile(
-                &mut paragon_core::scripting::delivery::functions(&mut w.0).game,
+                &mut paragon_core::scripting::delivery::functions(w).game,
                 &mut paragon_core::game::effects::projectiles::NoLevel,
                 id,
             );
-            assert!(w.0.get(id).is_none(), "gone at its arrival");
+            assert!(w.get(id).is_none(), "gone at its arrival");
         }
         app.update();
         // The drawing stays where it was last seen, left to Landed, and no other is made.
@@ -828,10 +899,10 @@ mod tests {
     #[test]
     fn an_appearance_change_removes_the_arrows_stuck_in_that_creature_only() {
         let mut app = App::new();
-        let mut world = crate::scripting::ScriptWorld(paragon_core::world::World::default());
-        world.0.unstuck.push(7);
-        app.insert_resource(world)
-            .add_message::<StuckRemoval>()
+        let mut world = paragon_core::world::World::default();
+        world.unstuck.push(7);
+        rules::rules_into(app.world_mut(), world);
+        app.add_message::<StuckRemoval>()
             .add_systems(Update, (crate::boundary::relay(stuck_removals), unstick_arrows).chain());
         let in_seven = app.world_mut().spawn(arrow(Some(7))).id();
         let in_eight = app.world_mut().spawn(arrow(Some(8))).id();
@@ -839,12 +910,6 @@ mod tests {
         app.update();
         assert!(app.world().get_entity(in_seven).is_err());
         assert!(app.world().get_entity(in_eight).is_ok() && app.world().get_entity(in_wall).is_ok());
-        assert!(
-            app.world()
-                .resource::<crate::scripting::ScriptWorld>()
-                .0
-                .unstuck
-                .is_empty()
-        );
+        assert!(rules::rules(app.world()).unstuck.is_empty());
     }
 }
