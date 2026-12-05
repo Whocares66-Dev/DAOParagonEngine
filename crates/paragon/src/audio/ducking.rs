@@ -74,7 +74,7 @@ impl Plugin for DuckingPlugin {
 /// `SoundManager::UpdateDucking` (0x005BD220), first in the manager's update: the modes' and the music's ducking events
 /// (the track the music left sounding last frame), the categories' ducking events, then every duck stepped.
 fn duck(
-    time: crate::frame::ModeClock,
+    time: Res<Time<crate::frame::Frame>>,
     music: Res<crate::audio::music::Music>,
     mut ducking: ResMut<Ducking>,
     mut mixer: ResMut<Mixer>,

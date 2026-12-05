@@ -1169,7 +1169,7 @@ fn place_listener(
 ///   release after it, ducking.rs), and the 2 s are FMOD's load, which this mixer's own stands for.
 /// - The backend's own update (the manager's +0x90, slot +0xC, 0x005BDCB3): FMOD's.
 fn drive(
-    time: crate::frame::ModeClock,
+    time: Res<Time<crate::frame::Frame>>,
     listener: Res<Listener>,
     volumes: Res<Volumes>,
     reverb: Option<Res<crate::audio::ambience::ListenerReverbState>>,
@@ -1930,7 +1930,7 @@ mod tests {
     /// An app that runs the mixer's frame over `m`, as the game does.
     fn driven(m: Mixer) -> App {
         let mut app = App::new();
-        app.init_resource::<Time<Real>>()
+        app.init_resource::<Time<crate::frame::Frame>>()
             .init_resource::<Listener>()
             .init_resource::<Volumes>()
             .init_resource::<Assets<Clip>>()

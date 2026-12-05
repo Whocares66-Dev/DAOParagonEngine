@@ -155,12 +155,12 @@ impl Plugin for ControlsPlugin {
 
 /// The pick (`UpdateCursor` 0x0070F270; [`UnderCursor`]). At most 15 times a second, as
 /// the mode's update's countdown lets it ([`paragon_core::input::cursor::PickCountdown`]: +0x6E4, 0x0071302D..0x007130A6), by
-/// the mode's seconds, which run while the game is paused ([`crate::frame::ModeClock`]: a paused move order needs the pick, #519),
+/// the mode's seconds, which run while the game is paused (the frame clock, [`crate::frame::Frame`]: a paused move order needs the pick, #519),
 /// at every frame while an ability is aimed, and on the frame after one with no pointer in the window. Between runs the last
 /// answer stands, and so do the cursor shape's and the look-at hover's (their own dt is the frame's: INFERRED, that
 /// `UpdateCursorShape` is called every frame).
 pub fn update_cursor(
-    time: crate::frame::ModeClock,
+    time: Res<Time<crate::frame::Frame>>,
     mut countdown: Local<paragon_core::input::cursor::PickCountdown>,
     pointer: Pointer,
     inputs: Res<crate::input::Inputs>,

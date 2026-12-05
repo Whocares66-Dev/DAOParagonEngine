@@ -803,10 +803,11 @@ impl Plugin for ScriptPlugin {
                     trace_clips.run_if(|| std::env::var_os("PARAGON_ANIM_TRACE").is_some()),
                     fade_corpses,
                     // FrameUpdate's tail (0x005D7560), after the mode's update, whose clip events (the game speed) are read
-                    // first: the scale of the frame; and `LodManager::Update` (0x00619060) after the camera's update.
+                    // first: the scale of the frame, before `FrameStep`; and `LodManager::Update` (0x00619060) after the
+                    // camera's update.
                     game_time_scale
                         .after(crate::frame::ModeUpdateSet)
-                        .before(crate::frame::InterfaceUpdateSet),
+                        .before(crate::frame::FrameStepSet),
                     lod_bands
                         .in_set(crate::frame::ModeUpdateSet)
                         .after(crate::camera::CameraUpdateSet),
@@ -821,6 +822,13 @@ impl Plugin for ScriptPlugin {
                 Last,
                 objects::despawn_destroyed.before(crate::world::transition::update_loading_mode),
             )
+            // `FrameStep` (0x004025C0): the animation manager's update after the frame clock's.
+            .add_systems(
+                Update,
+                step_animation
+                    .in_set(crate::frame::FrameStepSet)
+                    .after(crate::frame::frame_step),
+            )
             // The overlay's weight stepped with the animation's update (`UpdateWeights` 0x00814340), before the clip set
             // weighs its clips.
             .add_systems(
@@ -830,39 +838,37 @@ impl Plugin for ScriptPlugin {
     }
 }
 
-/// The game's time scale (`CClientExoApp::FrameUpdate` 0x005D7560): its fade advances by the frame's real seconds, none while
-/// the world timer's own step is 0 (the test after `UpdateSound`: the timer frozen by `SetWorldClocksStopped` 0x005D5540,
-/// which the game's pause and a cutscene's hold both reach), and a value of 0 or more is the game clock's speed (the world timer's +0x54;
-/// the animation manager and the effects take it from the same clock). Only a deathblow's slow motion moves it from 1.0
-/// (core's `time_scale`).
+/// The game's time scale (`CClientExoApp::FrameUpdate` 0x005D7560): its fade advances by the frame clock's step as
+/// `FrameUpdate` reads it (0x005D759B, before `FrameStep` updates the clock), none while the world timer's own step is 0 (the
+/// test after `UpdateSound`: the timer frozen by `SetWorldClocksStopped` 0x005D5540, which the game's pause and a cutscene's
+/// hold both reach), and a value of 0 or more is the game clock's speed (the world timer's +0x54; the animation manager takes
+/// the value as its scale, [`step_animation`]). Only a deathblow's slow motion moves it from 1.0 (core's `time_scale`).
 fn game_time_scale(
     mut world: ResMut<ScriptWorld>,
     mut time: ResMut<Time<Virtual>>,
-    real: Res<Time<Real>>,
-    mut step: ResMut<crate::frame::AnimationStep>,
-    mut clock: Option<ResMut<crate::frame::FrameClock>>,
+    frame: Res<Time<crate::frame::Frame>>,
 ) {
     // Every frame, the scale's fade nearly always at rest: its step is waited on by no system's change detection
     // (`redraw_changed` and `redraw_worn` wait on the world's), so the world is not marked changed for it.
     let ui = &mut world.bypass_change_detection().0.interface;
     let stopped = ui.animation_pause.clocks_are_stopped();
-    // The fade takes the frame clock's step as `FrameUpdate` read it (0x005D759B); then `FrameStep` updates the clock
-    // (0x004025C0) and the clips take the new step. Without a frame clock both are Bevy's real step.
-    let bevy = real.delta_secs();
-    let (before, after) = match clock.as_deref_mut() {
-        Some(clock) => {
-            let before = clock.delta_secs().unwrap_or(bevy);
-            (before, clock.step_at(std::time::Instant::now()).unwrap_or(bevy))
-        }
-        None => (bevy, bevy),
-    };
-    step.0 = crate::frame::step_time_scale_between(
-        &mut ui.time_scale,
-        &ui.animation_pause,
-        stopped,
-        &mut time,
-        before,
-        after,
+    crate::frame::advance_time_scale(&mut ui.time_scale, stopped, &mut time, frame.delta_secs());
+}
+
+/// `FrameStep`'s update of the animation manager (0x004025C0 calls `AnimationManager::Update` 0x0080E280 once the frame
+/// clock is updated): the frame clock's new step, scaled by the fade's value of the frame, none while the manager's byte is
+/// set (core's `Interface::animation_pause`).
+fn step_animation(
+    world: Res<ScriptWorld>,
+    frame: Res<Time<crate::frame::Frame>>,
+    mut clock: ResMut<Time<crate::frame::Animation>>,
+) {
+    let ui = &world.0.interface;
+    crate::frame::step_animation_clock(
+        &mut clock,
+        frame.delta_secs(),
+        ui.time_scale.current(),
+        ui.animation_pause.paused(),
     );
 }
 

@@ -121,7 +121,7 @@ pub(crate) struct RoofFade(paragon_core::game_modes::roof_fade::RoofFade);
 /// not the world timer.
 pub(super) fn fade_roofs(
     mut commands: Commands,
-    time: crate::frame::ModeClock,
+    time: Res<Time<crate::frame::Frame>>,
     game: Res<crate::camera::GameCamera>,
     mut resets: MessageReader<crate::camera::CameraReset>,
     cutoff: Res<Cutoff>,
@@ -188,7 +188,7 @@ mod tests {
         let mut world = World::new();
         world.init_resource::<Assets<DaoStatic>>();
         world.init_resource::<Assets<DaoCharacter>>();
-        world.init_resource::<Time<Real>>();
+        world.init_resource::<Time<crate::frame::Frame>>();
         world.init_resource::<Messages<crate::camera::CameraReset>>();
         world.init_resource::<crate::scripting::ScriptWorld>();
         world.init_resource::<crate::conversation::dialogue::Dialogue>();

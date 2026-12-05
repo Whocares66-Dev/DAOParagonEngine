@@ -352,8 +352,6 @@ fn main() -> AppExit {
     // The world's clock steps at most 0.1 s a frame, as the engine's (EC::WorldTimer::Update 0x00A358F0): below 10 fps
     // its world runs slow rather than leaping. Bevy's own cap is 0.25 s; TimePlugin keeps a Time<Virtual> already there.
     app.insert_resource(frame::world_clock());
-    // The game's frame clock, which only the game itself keeps: a test's schedule runs on Bevy's real step.
-    app.init_resource::<frame::FrameClock>();
     // PARAGON_FPS: the frame rate in the log, once a second; PARAGON_GPU: and each render pass's time on the GPU and the
     // CPU (Bevy's render diagnostics, which need the adapter's timestamp queries; the interface's own passes, Ruffle's, are
     // not among them).

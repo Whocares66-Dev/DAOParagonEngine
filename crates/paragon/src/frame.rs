@@ -31,8 +31,9 @@
 //! `FrameUpdate` has just set from the fade, so a change of the scale is seen by the clips in the frame it is made; the world
 //! timer's `Update` (0x00A358F0) caps its frame at the same 0.1 s but multiplies by the speed stored a frame before. Bevy's
 //! `Time` is the world's (`Time<Virtual>`, capped at 100 ms in main.rs, and `set_relative_speed` taking effect at the next
-//! frame's `First`, as the timer's speed does); [`AnimationStep`] is the animation's, which `animation_time_in` gives the clip
-//! systems as their `Time`.
+//! frame's `First`, as the timer's speed does); the frame clock and the animation manager's are two clocks of our own on
+//! Bevy's `Time<T>`, `Time<`[`Frame`]`>` and `Time<`[`Animation`]`>`, both stepped in [`FrameStepSet`], and
+//! `animation_time_in` gives the clip systems the animation's step as their `Time`.
 //!
 //! Not pipelined away: the exe's render is pipelined with the simulation as Bevy's is, so `PipelinedRenderingPlugin` stays on.
 //! `TickScene` (0x0052A090) waits for the render thread (`WaitForRenderThread` 0x00527840, `RenderCommandProcessorTask::
@@ -74,25 +75,65 @@ pub struct ModeUpdateSet;
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct InterfaceUpdateSet;
 
-/// The animation clock's step this frame, seconds (`AnimationManager::Update` 0x0080E280): set by the time scale's system
-/// ([`step_time_scale_between`]), read by the clip systems through `Time` between [`animation_time_in`] and [`animation_time_out`].
-#[derive(Resource, Default, Debug, Clone, Copy)]
-pub struct AnimationStep(pub f32);
+/// `FrameStep` (0x004025C0), called by `EclipseGame::Update` (0x00412EB0) after `FrameUpdate` and before `UpdateGUI`: the
+/// frame clock's update ([`frame_step`]), then the animation manager's from it (the script world's `step_animation`).
+/// After the mode's update and the time scale's fade, before the interface's update.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct FrameStepSet;
 
-/// The world's `Time` while the clip systems have the animation's.
-#[derive(Resource, Default)]
-struct WorldTime(Option<Time>);
+/// The frame clock (`EclipseGame` +0xB4, an `ITimer`) as the context of Bevy's `Time<Frame>`: `FrameStep` (0x004025C0)
+/// updates it once a frame, after `CClientExoApp::FrameUpdate` and before the animation manager's update, by the real time
+/// since its last update (`ITimer::Update` 0x004CB160, from `Clock::Microseconds`, with no cap), and nothing pauses it. Its
+/// step therefore spans the last frame's drawing and this frame's update: what reads it before [`FrameStepSet`] reads the step
+/// the frame before left (`FrameUpdate` reads the clock at 0x005D759B, before `FrameStep` at 0x00412FD4), what reads it after
+/// the step made this frame.
+///
+/// Its readers before the set are the mode's update (`CClientExoApp::FrameUpdate` 0x005D7560 passes
+/// `GameModeController::Update` the clock's step, slot 8 at 0x005D759B, to the call at 0x005D75BA): the game's pause stops
+/// only the world timer (`WorldTimer::Advance` 0x00A35A10 is jumped over at 0x005D757E while `pausedFlag` is set), so the
+/// mode's countdowns run while paused: the cursor's pick (+0x6E4) and the post-cutscene filter in `GameModeExplore::Update`
+/// (0x00712F90), the camera, the roof fade, the sound's update and the time scale's fade. On the world's clock, a pause froze
+/// the pick, and a paused training step's move click found no ground (#519).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Frame {
+    /// When `FrameStep` last updated the clock: none before its first update, which only stamps it.
+    last: Option<std::time::Instant>,
+    /// The instant the next update reads in place of the machine's clock, taken by it: a test's.
+    pub next: Option<std::time::Instant>,
+}
+
+/// The animation manager's clock (`AnimationManager::Update` 0x0080E280, which `FrameStep` 0x004025C0 calls with the frame
+/// clock's total once the frame clock is updated) as the context of Bevy's `Time<Animation>`: the `Time`'s step is the game
+/// step (`GetFrameDelta(true)` 0x00810340), `min(frame, 0.1) x scale`, and 0 while the manager is paused; the context keeps
+/// the pause-independent step (`GetFrameDelta(false)`), the same product, which the pause leaves running, for an object with
+/// the real clock's flag 0x2000 (`Object::GetFrameDelta` 0x005502D0).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Animation {
+    /// The pause-independent step, seconds.
+    pause_independent: f32,
+}
+
+impl Animation {
+    /// The step that runs under the manager's pause (`GetFrameDelta(false)` 0x00810340), seconds, none below 0 (the clocks'
+    /// readers take no step back).
+    pub fn pause_independent_secs(&self) -> f32 {
+        self.pause_independent.max(0.0)
+    }
+}
 
 pub struct FrameOrderPlugin;
 
 impl Plugin for FrameOrderPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<AnimationStep>()
-            .init_resource::<WorldTime>()
+        app.init_resource::<Time<Frame>>()
+            .init_resource::<Time<Animation>>()
+            .init_resource::<Time<Virtual>>()
             .configure_sets(
                 Update,
                 (InputDispatchSet, WorldPassSet, ModeUpdateSet, InterfaceUpdateSet).chain(),
             )
+            .configure_sets(Update, FrameStepSet.after(ModeUpdateSet).before(InterfaceUpdateSet))
+            .add_systems(Update, frame_step.in_set(FrameStepSet))
             .add_systems(Startup, log_unordered_world_writers.run_if(order_check_asked))
             // The clip events' readers come first in the client pass, before its gate and its walk.
             .configure_sets(
@@ -214,62 +255,20 @@ pub fn world_clock() -> Time<Virtual> {
     Time::<Virtual>::from_max_delta(world_frame_max())
 }
 
-/// The seconds the game mode's update is given (`CClientExoApp::FrameUpdate` 0x005D7560 passes `GameModeController::Update`
-/// the frame clock's step, `EclipseGame` +0xB4 slot 8 at 0x005D759B, to the call at 0x005D75BA; `FrameStep` 0x004025C0 steps
-/// that clock each frame). The game's pause stops only the world timer (`WorldTimer::Advance` 0x00A35A10 is jumped over at
-/// 0x005D757E while `pausedFlag` is set),
-/// so the mode's countdowns run while paused: the cursor's pick (+0x6E4) and the post-cutscene filter in
-/// `GameModeExplore::Update` (0x00712F90). Paragon's world clock is `Time<Virtual>`, paused with the game, so these take
-/// Bevy's real clock: on the world's, a pause froze the pick, and a paused training step's move click found no ground (#519).
-///
-/// The step it is given is the one the frame clock's last update left: `FrameUpdate` reads the clock (0x005D7590-0x005D759B)
-/// before `FrameStep` updates it later in the same frame (the call at 0x00412FD4, after `FrameUpdate`'s at 0x00412FAD), so
-/// the mode, the camera, the roof fade, the sound update and the time scale's fade take the time between the last two
-/// `FrameStep`s, and only the animation manager, which `FrameStep` steps after the update, takes the new one
-/// ([`FrameClock`]). Where the app keeps no frame clock (a test's schedule), the step is Bevy's real one for the frame.
-#[derive(bevy::ecs::system::SystemParam)]
-pub struct ModeClock<'w> {
-    real: Res<'w, Time<Real>>,
-    frame: Option<Res<'w, FrameClock>>,
+/// `FrameStep`'s update of the frame clock at `now` (0x004025C0, `ITimer::Update` 0x004CB160): the step becomes the time
+/// since the last update, uncapped, which is what the clock's `delta` answers until the next; the first update only stamps
+/// the clock, which has no step until its second.
+pub fn step_frame_clock(clock: &mut Time<Frame>, now: std::time::Instant) {
+    if let Some(last) = clock.context().last {
+        clock.advance_by(now.saturating_duration_since(last));
+    }
+    clock.context_mut().last = Some(now);
 }
 
-impl ModeClock<'_> {
-    /// The seconds the mode's update is given this frame.
-    pub fn delta_secs(&self) -> f32 {
-        self.frame
-            .as_ref()
-            .and_then(|clock| clock.delta_secs())
-            .unwrap_or_else(|| self.real.delta_secs())
-    }
-}
-
-/// The frame clock (`EclipseGame` +0xB4, an `ITimer`): `FrameStep` (0x004025C0) updates it once a frame, after
-/// `CClientExoApp::FrameUpdate` and before the animation manager's update, by the real time since its last update
-/// (`ITimer::Update` 0x004CB160, from `Clock::Microseconds`, with no cap). Its step therefore spans the last frame's
-/// drawing and this frame's update, and what reads it before `FrameStep` reads the step the frame before left.
-#[derive(Resource, Debug, Default)]
-pub struct FrameClock {
-    /// When `FrameStep` last updated the clock.
-    last: Option<std::time::Instant>,
-    /// The step that update made, seconds: none until the clock has been updated twice.
-    step: Option<f32>,
-}
-
-impl FrameClock {
-    /// `FrameStep`'s update of the clock at `now` (0x004025C0): the step becomes the time since the last update, which is
-    /// what the answer and [`FrameClock::delta_secs`] give until the next.
-    pub fn step_at(&mut self, now: std::time::Instant) -> Option<f32> {
-        if let Some(last) = self.last {
-            self.step = Some(now.saturating_duration_since(last).as_secs_f32());
-        }
-        self.last = Some(now);
-        self.step
-    }
-
-    /// The clock's step as its last update left it (slot 8, the read at 0x005D759B), seconds.
-    pub fn delta_secs(&self) -> Option<f32> {
-        self.step
-    }
+/// `FrameStep`'s update of the frame clock (0x004025C0) at the machine's clock now, or at the instant a test gave.
+pub fn frame_step(mut clock: ResMut<Time<Frame>>) {
+    let now = clock.context_mut().next.take().unwrap_or_else(std::time::Instant::now);
+    step_frame_clock(&mut clock, now);
 }
 
 /// The world timer's speed (+0x54), which `EC::WorldTimer::Update` (0x00A358F0) multiplies the frame by after capping it
@@ -285,45 +284,48 @@ pub fn set_world_speed(time: &mut Time<Virtual>, speed: f32) {
 }
 
 /// The game's time scale for the frame (`CClientExoApp::FrameUpdate` 0x005D7560, after the mode's update): the fade advances by
-/// the frame clock's seconds, none while the world timer's step is 0 (`stopped`: the world clocks stopped, the timer frozen with a
-/// delta of 0, by the game's pause or a cutscene's hold); a value of 0 or more is the world timer's speed (+0x54, which its
-/// next `Advance` takes: Bevy's relative speed, applied at the next `First`), and the animation manager's scale, which
-/// `FrameStep` steps the clips with in this same frame: the returned [`AnimationStep`]. The clips stop by the animation
-/// manager's own byte, which the world clocks' changes set (`World::set_world_clocks_stopped`, 0x005D5540, reached from the
-/// game's pause and a cutscene's hold) and character creation clears with the clock stopped.
-///
-/// The frame clock's two steps are apart: the fade advances by `before`, the step `FrameUpdate` read before `FrameStep`
-/// updated the clock (0x005D759B), and the clips are stepped by `real`, the step that update made
-/// (`AnimationManager::Update` 0x0080E280, called by `FrameStep` 0x004025C0 once the clock is updated).
-pub fn step_time_scale_between(
+/// `frame`, the frame clock's step as `FrameUpdate` reads it before `FrameStep` updates the clock (0x005D759B), none while the
+/// world timer's step is 0 (`stopped`: the world clocks stopped, the timer frozen with a delta of 0, by the game's pause or a
+/// cutscene's hold); a value of 0 or more is the world timer's speed (+0x54, which its next `Advance` takes: Bevy's relative
+/// speed, applied at the next `First`). The animation manager takes the same value as its scale in this same frame
+/// ([`step_animation_clock`]).
+pub fn advance_time_scale(
     scale: &mut paragon_core::app::time_scale::TimeScale,
-    animations: &paragon_core::app::time_scale::AnimationPause,
     stopped: bool,
     time: &mut Time<Virtual>,
-    before: f32,
-    real: f32,
-) -> f32 {
-    scale.advance(if stopped { 0.0 } else { before });
+    frame: f32,
+) {
+    scale.advance(if stopped { 0.0 } else { frame });
     let current = scale.current();
     if current >= 0.0 && time.relative_speed() != current {
         set_world_speed(time, current);
     }
-    paragon_core::app::time_scale::animation_step(real, current, animations.paused())
 }
 
-/// The clip systems' `Time` is the animation clock's for the frame: the step `FrameStep` gives `AnimationManager::Update`
-/// (0x0080E280). The world's is kept to be put back by [`animation_time_out`].
-fn animation_time_in(step: Res<AnimationStep>, mut time: ResMut<Time>, mut kept: ResMut<WorldTime>) {
-    let mut clip = *time;
-    clip.advance_by(std::time::Duration::from_secs_f32(step.0.max(0.0)));
-    kept.0 = Some(std::mem::replace(&mut *time, clip));
+/// The animation manager's update (`AnimationManager::Update` 0x0080E280, called by `FrameStep` 0x004025C0 once the frame
+/// clock is updated): `frame`, the step that update made, capped and scaled by the fade's value `FrameUpdate` has just set
+/// (`SetTimeScale`, slot 0x18), whatever its sign; the game step is 0 while the manager's byte is set (`paused`, which the
+/// world clocks' changes set, `World::set_world_clocks_stopped` 0x005D5540, and character creation clears with the clock
+/// stopped), the pause-independent step runs on. Answers the game step; the clock steps by it, none below 0.
+pub fn step_animation_clock(clock: &mut Time<Animation>, frame: f32, scale: f32, paused: bool) -> f32 {
+    use paragon_core::app::time_scale::animation_step;
+    clock.context_mut().pause_independent = animation_step(frame, scale, false);
+    let game = animation_step(frame, scale, paused);
+    clock.advance_by(std::time::Duration::from_secs_f32(game.max(0.0)));
+    game
 }
 
-/// The world's `Time` put back after the clips are stepped.
-fn animation_time_out(mut time: ResMut<Time>, mut kept: ResMut<WorldTime>) {
-    if let Some(world) = kept.0.take() {
-        *time = world;
-    }
+/// The clip systems' `Time` is the animation clock's for the frame: the world's moved on by the step `FrameStep` gives
+/// `AnimationManager::Update` (0x0080E280). The world's own elapsed time is kept under it for the `PostUpdate` systems that
+/// read `Time` beside the clips (the face's clock), which [`animation_time_out`] puts back whole.
+fn animation_time_in(animation: Res<Time<Animation>>, mut time: ResMut<Time>) {
+    time.advance_by(animation.delta());
+}
+
+/// The world's `Time` put back after the clips are stepped, as Bevy's `run_fixed_main_schedule` gives it back: the world
+/// clock's.
+fn animation_time_out(mut time: ResMut<Time>, world: Res<Time<Virtual>>) {
+    *time = world.as_generic();
 }
 
 #[cfg(test)]
@@ -338,7 +340,8 @@ mod tests {
     #[derive(Resource, Default)]
     struct Log(Vec<&'static str>);
 
-    /// [`step_time_scale_between`] on a frame clock whose step before and after its update is the one `real`.
+    /// The frame's tail on a frame clock whose step before and after its update is the one `real`: the fade
+    /// ([`advance_time_scale`]), then the animation manager's update ([`step_animation_clock`]); answers its game step.
     fn step_time_scale(
         scale: &mut TimeScale,
         animations: &AnimationPause,
@@ -346,7 +349,8 @@ mod tests {
         time: &mut Time<Virtual>,
         real: f32,
     ) -> f32 {
-        step_time_scale_between(scale, animations, stopped, time, real, real)
+        advance_time_scale(scale, stopped, time, real);
+        step_animation_clock(&mut Time::default(), real, scale.current(), animations.paused())
     }
 
     fn log(what: &'static str) -> impl Fn(ResMut<Log>) {
@@ -377,20 +381,22 @@ mod tests {
         struct Seen(f32, f32);
         let mut app = App::new();
         app.init_resource::<Seen>()
-            .insert_resource(Time::<Real>::new(std::time::Instant::now()))
+            .insert_resource(Time::<()>::default())
             .insert_resource(world_clock())
+            .add_plugins(FrameOrderPlugin)
             .add_systems(
                 Update,
-                |mode: ModeClock, world: Res<Time<Virtual>>, mut seen: ResMut<Seen>| {
+                (|mode: Res<Time<Frame>>, world: Res<Time<Virtual>>, mut seen: ResMut<Seen>| {
                     seen.0 += mode.delta_secs();
                     seen.1 += world.delta_secs();
-                },
+                })
+                .in_set(ModeUpdateSet),
             );
         let start = std::time::Instant::now();
         app.world_mut().resource_mut::<Time<Virtual>>().pause();
         for frame in 1..=3u32 {
             let at = start + Duration::from_millis(u64::from(frame) * 50);
-            app.world_mut().resource_mut::<Time<Real>>().update_with_instant(at);
+            app.world_mut().resource_mut::<Time<Frame>>().context_mut().next = Some(at);
             app.update();
         }
         let seen = app.world().resource::<Seen>();
@@ -441,17 +447,64 @@ mod tests {
     /// 0x00412FD4; ITimer::Update 0x004CB160]
     #[test]
     fn the_frame_clock_answers_its_last_step_until_frame_step_updates_it() {
+        /// The clock's step as a reader finds it: none while it has made none.
+        fn delta_secs(clock: &Time<Frame>) -> Option<f32> {
+            (!clock.delta().is_zero()).then(|| clock.delta_secs())
+        }
+        /// `FrameStep`'s update at `now`, answering the step it leaves.
+        fn step_at(clock: &mut Time<Frame>, now: std::time::Instant) -> Option<f32> {
+            step_frame_clock(clock, now);
+            delta_secs(clock)
+        }
         let start = std::time::Instant::now();
-        let mut clock = FrameClock::default();
-        assert_eq!(clock.delta_secs(), None);
-        assert_eq!(clock.step_at(start), None);
+        let mut clock = Time::<Frame>::default();
+        assert_eq!(delta_secs(&clock), None);
+        assert_eq!(step_at(&mut clock, start), None);
         // The second frame: its update reads nothing yet, its FrameStep makes the first step.
-        assert_eq!(clock.delta_secs(), None);
-        assert_eq!(clock.step_at(start + Duration::from_millis(20)), Some(0.02));
+        assert_eq!(delta_secs(&clock), None);
+        assert_eq!(step_at(&mut clock, start + Duration::from_millis(20)), Some(0.02));
         // The third frame stalls for half a second: its update still reads the 20 ms, and the stall is the next frame's.
-        assert_eq!(clock.delta_secs(), Some(0.02));
-        assert_eq!(clock.step_at(start + Duration::from_millis(520)), Some(0.5));
-        assert_eq!(clock.delta_secs(), Some(0.5));
+        assert_eq!(delta_secs(&clock), Some(0.02));
+        assert_eq!(step_at(&mut clock, start + Duration::from_millis(520)), Some(0.5));
+        assert_eq!(delta_secs(&clock), Some(0.5));
+    }
+
+    /// While a frame's update runs, the mode's update shall read the step the frame clock's last update made, and what runs
+    /// after `FrameStep` (the clips, in `PostUpdate`) the step its update made in this frame; a stall is the mode's a frame
+    /// late. [CClientExoApp::FrameUpdate 0x005D7560: the read at 0x005D759B; EclipseGame::Update 0x00412EB0: FrameUpdate at
+    /// 0x00412FAD, FrameStep 0x004025C0 at 0x00412FD4; ITimer::Update 0x004CB160]
+    #[test]
+    fn the_modes_update_reads_the_last_frames_step_and_the_clips_this_frames() {
+        #[derive(Resource, Default)]
+        struct Seen(Vec<(&'static str, f32)>);
+        let mut app = App::new();
+        app.init_resource::<Seen>()
+            .insert_resource(Time::<()>::default())
+            .add_plugins(FrameOrderPlugin)
+            .add_systems(
+                Update,
+                (|clock: Res<Time<Frame>>, mut seen: ResMut<Seen>| seen.0.push(("mode", clock.delta_secs())))
+                    .in_set(ModeUpdateSet),
+            )
+            .add_systems(PostUpdate, |clock: Res<Time<Frame>>, mut seen: ResMut<Seen>| {
+                seen.0.push(("clips", clock.delta_secs()))
+            });
+        let start = std::time::Instant::now();
+        for ms in [0, 20, 520] {
+            app.world_mut().resource_mut::<Time<Frame>>().context_mut().next = Some(start + Duration::from_millis(ms));
+            app.update();
+        }
+        assert_eq!(
+            app.world().resource::<Seen>().0,
+            [
+                ("mode", 0.0),
+                ("clips", 0.0),
+                ("mode", 0.0),
+                ("clips", 0.02),
+                ("mode", 0.02),
+                ("clips", 0.5)
+            ]
+        );
     }
 
     /// `FrameUpdate` (0x005D7560) gives the animation manager the scale of the frame, which `FrameStep` (0x004025C0) steps by
@@ -767,9 +820,15 @@ mod tests {
             )
             .add_systems(
                 PostUpdate,
-                (|mut t: ResMut<Time>| t.advance_by(std::time::Duration::from_millis(20))).before(animation_time_in),
+                (|mut world: ResMut<Time<Virtual>>, mut t: ResMut<Time>| {
+                    world.advance_by(std::time::Duration::from_millis(20));
+                    *t = world.as_generic();
+                })
+                .before(animation_time_in),
             );
-        app.world_mut().resource_mut::<AnimationStep>().0 = 0.005;
+        app.world_mut()
+            .resource_mut::<Time<Animation>>()
+            .advance_by(std::time::Duration::from_secs_f32(0.005));
         app.update();
         let seen = &app.world().resource::<Seen>().0;
         assert!((seen[0] - 0.005).abs() < 1e-6, "{seen:?}");

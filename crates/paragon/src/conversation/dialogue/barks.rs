@@ -54,7 +54,7 @@ pub(crate) struct BarkHost<'w> {
 /// not the world timer's: a line's 7 seconds do not stretch with the game's time scale.
 pub(super) fn bark_on(
     mut commands: Commands,
-    clock: crate::frame::ModeClock,
+    clock: Res<Time<crate::frame::Frame>>,
     mut talk: TalkWorld,
     mut barks: ResMut<Barks>,
     mut host: BarkHost,

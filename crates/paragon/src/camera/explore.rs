@@ -67,7 +67,7 @@ pub(super) struct Followed<'w, 's> {
 /// and `DecreasePitch` (9, 10); the wheel's `CameraZoomInMessage` and `CameraZoomOutMessage`, which the explore mode's
 /// handlers alone take (0x0070BD70, 0x0070BD90): in another mode the notches are dropped.
 pub(super) fn update_camera(
-    time: crate::frame::ModeClock,
+    time: Res<Time<crate::frame::Frame>>,
     mut input: CameraInput,
     platform: Res<crate::Platform>,
     mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>,
@@ -362,7 +362,7 @@ mod tests {
 
     /// The camera's frame in the explore mode with nothing pressed and no creature followed, and the world's clock paused:
     /// what the game's pause leaves (`FrameUpdate` 0x005D7560 jumps over `WorldTimer::Advance` alone, 0x005D757E).
-    fn paused_app(start: Instant) -> App {
+    fn paused_app() -> App {
         let mut app = App::new();
         let mut world = crate::scripting::ScriptWorld::default();
         world.0.game_mode_controller.set_mode_for_test(GameMode::Explore);
@@ -370,7 +370,7 @@ mod tests {
         game.set_on(true);
         app.insert_resource(world)
             .insert_resource(game)
-            .insert_resource(Time::<Real>::new(start))
+            .insert_resource(Time::<crate::frame::Frame>::default())
             .insert_resource(crate::frame::world_clock())
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ButtonInput<MouseButton>>()
@@ -400,6 +400,11 @@ mod tests {
         app
     }
 
+    /// The frame clock's update at `at` (`FrameStep` 0x004025C0), the step the frame's update then reads.
+    fn frame_step_at(app: &mut App, at: Instant) {
+        crate::frame::step_frame_clock(&mut app.world_mut().resource_mut::<Time<crate::frame::Frame>>(), at);
+    }
+
     /// The contract's property 11: the camera's clock is the frame's, not the world's. `CClientExoApp::FrameUpdate`
     /// (0x005D7560) reads the frame clock's step (`EclipseGame` +0xB4, its slot 2, at 0x005D759B) whether or not the game
     /// is paused, and hands it to `GameModeController::Update` (0x00641F90), whose mode runs the controller and the rig
@@ -409,10 +414,10 @@ mod tests {
     #[test]
     fn frame_update_0x005d7560_the_zoom_and_the_shake_run_by_the_frames_clock_while_the_game_is_paused() {
         let start = Instant::now();
-        let mut app = paused_app(start);
+        let mut app = paused_app();
         // The first update gives the frame's clock its start (a step of nothing) and starts the orbit with the zoom on
         // the setting.
-        app.world_mut().resource_mut::<Time<Real>>().update_with_instant(start);
+        frame_step_at(&mut app, start);
         app.update();
         {
             let mut game = app.world_mut().resource_mut::<GameCamera>();
@@ -421,9 +426,7 @@ mod tests {
         }
         let zoom = app.world().resource::<GameCamera>().rig.zoom();
         for frame in 1..=5u32 {
-            app.world_mut()
-                .resource_mut::<Time<Real>>()
-                .update_with_instant(start + FRAME * frame);
+            frame_step_at(&mut app, start + FRAME * frame);
             app.update();
         }
         assert_eq!(app.world().resource::<Time<Virtual>>().elapsed_secs(), 0.0);

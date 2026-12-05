@@ -124,7 +124,7 @@ impl DerefMut for RoomVisibility {
 }
 
 pub(crate) fn update_rooms(
-    clock: crate::frame::ModeClock,
+    clock: Res<Time<crate::frame::Frame>>,
     ground: Option<Res<crate::movement::ground::Ground>>,
     level: Option<Res<LevelName>>,
     mut script: ResMut<ScriptWorld>,

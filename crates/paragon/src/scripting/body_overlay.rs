@@ -143,10 +143,10 @@ pub(super) fn overlay(
 /// `step_move_weights` says why a world creature's is that), with the animation's update, and the clip weighed at what it
 /// comes to.
 pub(super) fn step_weight(
-    step: Res<crate::frame::AnimationStep>,
+    step: Res<Time<crate::frame::Animation>>,
     mut creatures: Query<(&mut BodyOverlay, &mut ClipSet)>,
 ) {
-    let dt = step.0.max(0.0);
+    let dt = step.delta_secs();
     for (mut overlay, mut set) in &mut creatures {
         if let Some(node) = overlay.node {
             let weight = overlay.asks.step(dt);

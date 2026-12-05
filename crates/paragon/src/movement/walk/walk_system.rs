@@ -837,13 +837,13 @@ pub(super) fn route_to_walker(route: Res<Route>, mut walkers: Query<&mut Walker,
 /// has the real clock's flag 0x2000, which only the paperdoll's and character creation's figures are given
 /// (`GUIPaperdoll::RefreshPaperCreature` 0x007B8600, `GUIPaperdoll::CommandCreateCreature::Execute` 0x007C0BF0,
 /// `ScriptBackend::ForScript_PreloadCharGen` 0x007C0480), and no function changes its speed from its constructor's 1.0, so
-/// its delta is the animation clock's game step ([`crate::frame::AnimationStep`]): none while the game is paused, and slowed
+/// its delta is the animation clock's game step (`Time<`[`crate::frame::Animation`]`>`): none while the game is paused, and slowed
 /// with the time scale in the frame the scale is set.
 pub fn step_move_weights(
-    step: Res<crate::frame::AnimationStep>,
+    step: Res<Time<crate::frame::Animation>>,
     mut walkers: Query<(&mut Walker, Option<&mut ClipSet>), Without<crate::conversation::cutscene::Acting>>,
 ) {
-    let dt = step.0.max(0.0);
+    let dt = step.delta_secs();
     for (mut walker, set) in &mut walkers {
         let Some(weights) = walker.anim.step_weights(dt) else {
             continue;
@@ -1066,7 +1066,9 @@ mod tree_weight_tests {
     /// was given.
     fn one_frame(step: f32) -> (f32, Vec<(AnimationNodeIndex, f32)>) {
         let mut world = World::new();
-        world.insert_resource(crate::frame::AnimationStep(step));
+        let mut clock = Time::<crate::frame::Animation>::default();
+        clock.advance_by(std::time::Duration::from_secs_f32(step));
+        world.insert_resource(clock);
         let walker = world.spawn((fading_to_a_run(), ClipSet::default())).id();
         world.run_system_once(step_move_weights).unwrap();
         let run = world.get::<Walker>(walker).unwrap().anim.weights().unwrap().run;

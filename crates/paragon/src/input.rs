@@ -114,7 +114,7 @@ mod game_mode_explore {
     /// 0x00713135, byPlayer 0) every frame one of the pausing inputs is down (`paragon_core::input::target_mode_down`). It
     /// only pauses (a held key does not toggle) and the world's training-mode refusal is of an unpause.
     pub(super) fn update(
-        clock: crate::frame::ModeClock,
+        clock: Res<Time<crate::frame::Frame>>,
         inputs: Res<Inputs>,
         mut world: ResMut<crate::scripting::ScriptWorld>,
         install: Option<Res<crate::world::level::Install>>,
