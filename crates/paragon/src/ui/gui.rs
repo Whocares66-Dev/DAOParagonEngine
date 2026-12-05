@@ -180,7 +180,7 @@ impl Plugin for GuiPlugin {
                 (
                     crate::ui::journal::journal_view,
                     crate::ui::requirements::ask_item_property_conditions,
-                    crate::ui::map::map_view,
+                    crate::ui::map::map_view.pipe(crate::ui::map::world_map_view),
                     crate::ui::map::script_open,
                     crate::ui::map::label_keys,
                     crate::ui::map::travel,
@@ -222,7 +222,7 @@ impl Plugin for GuiPlugin {
                         crate::ui::party::close_step,
                     )
                         .chain(),
-                    (crate::ui::death::tell,),
+                    (crate::ui::death::tell.pipe(crate::ui::death::leave),),
                     actions,
                     appearance_head,
                     portrait_talk.pipe(talk_to),

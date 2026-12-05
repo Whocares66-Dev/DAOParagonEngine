@@ -19,7 +19,7 @@
 
 use crate::conversation::dialogue::talks::Talks;
 use crate::save::savegame::SaveTree;
-use crate::scripting::ScriptWorld;
+use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
 use crate::world::level::{Install, LevelName};
 use bevy::prelude::*;
@@ -165,10 +165,21 @@ pub struct Batch {
     map_was_up: bool,
 }
 
-/// The map views, made each frame while a map movie is up (and the area's map when the level changes).
+/// What [`map_view`] read for the rules, which [`world_map_view`] writes: the area whose map a script revealed, the area's
+/// explored cells where they changed, the creatures' icons as a batch moved them, and whether a map screen is up.
+#[derive(Default)]
+pub struct MapViewTold {
+    revealed: Option<u32>,
+    explored: Option<(String, Vec<u8>)>,
+    icons: Option<std::collections::HashMap<u32, Option<(f32, f32)>>>,
+    screens_up: bool,
+}
+
+/// The map views, made each frame while a map movie is up (and the area's map when the level changes). The rules are read
+/// here; what the frame changes of them is answered for [`world_map_view`], which writes it after, in the same order.
 pub fn map_view(
     tree: Res<SharedTree>,
-    mut world: ResMut<ScriptWorld>,
+    world: &World,
     install: Res<Install>,
     talks: Res<Talks>,
     level: Option<Res<LevelName>>,
@@ -177,7 +188,9 @@ pub fn map_view(
     mut cache: Local<Option<(String, String, Option<AreaMap>)>>,
     mut fog: Local<Fog>,
     (camera, time, mut batch): (Option<Res<crate::camera::GameCamera>>, Res<Time<Real>>, Local<Batch>),
-) {
+) -> MapViewTold {
+    let world = rules::rules(world);
+    let mut told = MapViewTold::default();
     let (screens_up, map_up, front_end, plot_assist, plot_assist_level) = {
         let t = tree.0.lock().unwrap();
         (
@@ -192,15 +205,15 @@ pub fn map_view(
         )
     };
     if front_end != 2 {
-        return;
+        return told;
     }
     let layout = level.map(|l| l.0.clone()).unwrap_or_default();
     if layout.is_empty() {
-        return;
+        return told;
     }
     // The area's resref (+0x80), which names the map's picture where the level has no `_mmi.gff`.
     let resref = {
-        let w = &world.0;
+        let w = world;
         w.get(w.hero())
             .and_then(|h| w.get(h.area))
             .map(|a| a.resref.clone())
@@ -216,37 +229,39 @@ pub fn map_view(
     let map = cache.as_ref().and_then(|(_, _, m)| m.clone()).unwrap_or_default();
     // The fog: the grid of the player's area, the cell of the controlled creature marked as it changes (0x007C9D20).
     let tag = {
-        let w = &world.0;
+        let w = world;
         w.get(w.hero())
             .and_then(|h| w.get(h.area))
             .map(|a| a.tag.to_ascii_lowercase())
             .unwrap_or_default()
     };
     if !tag.is_empty() && (fog.tag != tag || fog.layout != layout || fog.grid.is_none() && !map.texture.is_empty()) {
-        fog.grid = Fog::make(&world.0, saves.as_deref(), &tag, &map);
+        fog.grid = Fog::make(world, saves.as_deref(), &tag, &map);
         fog.tag = tag.clone();
         fog.layout = layout.clone();
         fog.version += 1;
     }
     if let Some(grid) = fog.grid.as_mut() {
         let place = {
-            let w = &world.0;
+            let w = world;
             w.get(paragon_core::game::party::selection::controlled(w))
                 .map(|c| (c.position.x, c.position.y))
         };
-        // RevealCurrentMap (0x00665030) asked for the area: every byte of its grid 0xFF.
-        let area = world.0.get(world.0.hero()).map(|h| h.area);
-        let revealed = area.is_some_and(|a| world.0.interface.revealed_maps.contains(&a));
-        if revealed {
-            world.0.interface.revealed_maps.retain(|a| Some(*a) != area);
+        // RevealCurrentMap (0x00665030) asked for the area: every byte of its grid 0xFF. The ask is taken by
+        // [`world_map_view`].
+        let area = world.get(world.hero()).map(|h| h.area);
+        let revealed = area.filter(|a| world.interface.revealed_maps.contains(a));
+        if revealed.is_some() {
+            told.revealed = revealed;
             grid.set_all(true);
         }
-        // The cell the creature stands in as the area becomes the current one, and as it changes.
-        if revealed
+        // The cell the creature stands in as the area becomes the current one, and as it changes: kept by
+        // [`world_map_view`].
+        if revealed.is_some()
             || place.is_some_and(|(x, y)| grid.mark_position(x, y))
-            || !world.0.interface.explored.contains_key(&tag) && grid.any()
+            || !world.interface.explored.contains_key(&tag) && grid.any()
         {
-            world.0.interface.explored.insert(tag.clone(), grid.bytes().to_vec());
+            told.explored = Some((tag.clone(), grid.bytes().to_vec()));
             fog.version += 1;
         }
     }
@@ -320,7 +335,7 @@ pub fn map_view(
         }
     }
     fog.fogged = fogged;
-    let w = &world.0;
+    let w = world;
     let hero = w.get(w.hero());
     let area = hero.map(|h| h.area);
     let (hx, hy) = hero.map_or((0.0, 0.0), |h| (h.position.x, h.position.y));
@@ -357,12 +372,10 @@ pub fn map_view(
         let Some(step) = shared_map_batch_due(&mut batch.since, dt, minimap) else {
             continue;
         };
-        // The icons' places are the creatures' (`World::map_icons`, +0xD10), lent to the build and put back: the minimap's
-        // own state, kept in the world and waited on by no system's change detection (`redraw_changed` and `redraw_worn`
-        // wait on the world's), so the world is not marked changed for it.
-        let mut icons = std::mem::take(&mut world.bypass_change_detection().0.map_icons);
-        let mut built = update_shared_map_creatures(&world.0, &map, (pivot, look), step, scale, minimap, &mut icons);
-        world.bypass_change_detection().0.map_icons = icons;
+        // The icons' places are the creatures' (`World::map_icons`, +0xD10), the build's from the last build of the frame
+        // or else the world's, kept by [`world_map_view`]: the build reads no icon of the world's.
+        let icons = told.icons.get_or_insert_with(|| world.map_icons.clone());
+        let mut built = update_shared_map_creatures(world, &map, (pivot, look), step, scale, minimap, icons);
         batch.serial += 1;
         built.serial = batch.serial;
         if minimap {
@@ -371,7 +384,7 @@ pub fn map_view(
             batch.map = built;
         }
     }
-    let w = &world.0;
+    let w = world;
     let Fog { grid, names, .. } = &mut *fog;
     let (givers, destinations, notes) = pins(
         w,
@@ -393,14 +406,39 @@ pub fn map_view(
         notes,
         fogged: fog.fogged,
     };
-    // The world map: the pins of the map the party's area is on (else the wide open world), their states as kept.
     let mut t = tree.0.lock().unwrap();
     if t.mapview != view {
         t.mapview = view;
     }
-    if !screens_up {
+    told.screens_up = screens_up;
+    told
+}
+
+/// What [`map_view`] read of the rules kept in them, in the order it was made (the area's reveal taken, its explored cells,
+/// the icons), then, while a map screen is up, the world map: the pins of the map the party's area is on (else the wide
+/// open world), their states as kept.
+pub fn world_map_view(
+    In(told): In<MapViewTold>,
+    tree: Res<SharedTree>,
+    mut state: rules::StateMut,
+    install: Res<Install>,
+    talks: Res<Talks>,
+) {
+    if let Some(area) = told.revealed {
+        state.interface.revealed_maps.retain(|a| *a != area);
+    }
+    if let Some((tag, cells)) = told.explored {
+        state.interface.explored.insert(tag, cells);
+    }
+    // The minimap's own state, kept in the world and waited on by no system's change detection (`redraw_changed` and
+    // `redraw_worn` wait on the world's), so the world is not marked changed for it.
+    if let Some(icons) = told.icons {
+        state.bypass_change_detection().map_icons = icons;
+    }
+    if !told.screens_up {
         return;
     }
+    let mut t = tree.0.lock().unwrap();
     // The primary map the scripts set (`SetWorldMapPrimary`), its pins as the script world keeps them; its picture the
     // `Map` text of its row of worldmaps (`MapObject::LoadFromResource`, CALL 0x00701B2A).
     let text = |id: u32| talks.string(id).unwrap_or_default();
@@ -417,11 +455,11 @@ pub fn map_view(
     // marked changed only where a pin took one.
     if paragon_core::gui::panels::world_map::take_recently_activated(
         &mut t,
-        &mut world.bypass_change_detection().0.world_map,
+        &mut state.bypass_change_detection().world_map,
     ) {
-        world.set_changed();
+        state.set_changed();
     }
-    if let Some(view) = WorldMapView::of(&world.0.world_map, &text, resource)
+    if let Some(view) = WorldMapView::of(&state.world_map, &text, resource)
         && t.worldmap != view
     {
         t.worldmap = view;
@@ -613,16 +651,13 @@ fn pins(
 /// A leg of a journey, each frame (paragon-core's `panels::world_map::travel_with`).
 /// The events it raises to the module (the pre-transition, the close) are delivered at once, with the scripts
 /// (`AIMaster::DeliverNow` 0x0064AD80): the game is paused under the world map, and the frame's drain does not run.
-pub fn travel(
-    tree: Res<SharedTree>,
-    mut world: ResMut<ScriptWorld>,
-    install: Res<crate::world::level::Install>,
-    mut cache: ResMut<crate::scripting::ScriptCache>,
-    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
-    mut poll: Local<TravelPoll>,
-) {
+/// Exclusive: the leg runs the rules whole.
+pub fn travel(world: &mut World, mut poll: Local<TravelPoll>) {
+    let Some(tree) = world.get_resource::<SharedTree>().cloned() else {
+        return;
+    };
     let mut log = Vec::new();
-    crate::scripting::with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
+    rules::with_game(world, |f| {
         paragon_core::gui::panels::world_map::travel_with(&mut tree.0.lock().unwrap(), f, &mut poll, &mut log);
     });
     for line in log {
@@ -636,13 +671,13 @@ pub fn travel(
 pub fn message(
     message: &str,
     tree: &SharedTree,
-    world: &mut ScriptWorld,
+    world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
     talks: &crate::conversation::dialogue::talks::Talks,
 ) -> bool {
     let mut log = Vec::new();
-    let taken = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
+    let taken = crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
         paragon_core::gui::panels::map::message_with(message, &mut tree.0.lock().unwrap(), f, &mut log)
     });
     for line in log {
@@ -672,8 +707,8 @@ pub fn label_keys(
 /// A script's open of the world map (`OpenPrimaryWorldMap`, command 757) shows the screen, as `CloseWorldMap` (387) hides it.
 /// An open asked while the screen cannot come up (out of the game, another screen closing, a load's mode) waits until it can,
 /// rather than being taken as done (#158).
-pub fn script_open(tree: Res<SharedTree>, world: Res<ScriptWorld>, mut last: Local<bool>) {
-    let want = world.0.world_map.screen_asked();
+pub fn script_open(tree: Res<SharedTree>, state: rules::State, mut last: Local<bool>) {
+    let want = state.world_map.screen_asked();
     if want == *last {
         return;
     }
@@ -685,12 +720,12 @@ pub fn script_open(tree: Res<SharedTree>, world: Res<ScriptWorld>, mut last: Loc
         *last = true;
         // OpenPrimaryWorldMap (0x006FFF40) only sends SetFullScreenGUIMessage("WorldMap"), which the handler (0x0060B260)
         // drops while the world map's GUI status is 0: the open is taken as done and nothing shows.
-        let status = world.0.world_map.gui_status();
+        let status = state.world_map.gui_status();
         if !t.up(Screen::WorldMap)
             && t.handle_message_set_full_screen_gui_message(
                 Screen::WorldMap.name(),
                 status,
-                world.0.game_mode_controller.mode(),
+                state.game_mode_controller.mode(),
             )
             .is_some()
         {

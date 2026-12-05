@@ -20,25 +20,26 @@
 //! `SaveLoadProxy::CanOpenForRead` (0x006CB910) before it loads.
 
 use crate::conversation::dialogue::talks::Talks;
-use crate::scripting::ScriptWorld;
+use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
 use crate::world::level::Install;
 use bevy::prelude::*;
 use paragon_core::gui::GameMode;
 
 /// What the screen reads, kept in the tree while the mode lasts; the save list made for the load as the mode is entered.
+/// Read over the rules; whether the mode was left this frame is answered for [`leave`], which writes it.
 pub(crate) fn tell(
     tree: Res<SharedTree>,
-    mut world: ResMut<ScriptWorld>,
+    world: &World,
     install: Res<Install>,
     talks: Res<Talks>,
     mut was: Local<bool>,
-) {
-    let dead = world.0.game_mode_controller.mode() == GameMode::Dead && tree.0.lock().unwrap().front_end == 2;
+) -> bool {
+    let world = rules::rules(world);
+    let dead = world.game_mode_controller.mode() == GameMode::Dead && tree.0.lock().unwrap().front_end == 2;
     if dead && !*was {
         // SetDeathHint's row was resolved when it was called (core): the text of the StrRef kept.
         let hint = world
-            .0
             .interface
             .death_hint
             .and_then(|strref| talks.string(strref))
@@ -48,11 +49,11 @@ pub(crate) fn tell(
             t.death_hint = hint;
             t.saves.mode = 2;
         }
-        crate::ui::saves::choose_hero_and_refresh_saves(&tree, &world, &install.0, &talks); // CALL 0x006D15D0 at 0x0076E239
+        crate::ui::saves::choose_hero_and_refresh_saves(&tree, world, &install.0, &talks); // CALL 0x006D15D0 at 0x0076E239
         let t = tree.0.lock().unwrap();
         info!(
             "death screen: up ({}captured), hint {:?}, {} saves",
-            if world.0.interface.captured_on_death {
+            if world.interface.captured_on_death {
                 ""
             } else {
                 "not "
@@ -61,21 +62,26 @@ pub(crate) fn tell(
             t.saves.files.len()
         );
     }
-    // The mode's leave (paragon-core's `game_mode_dead_leave`, 0x0076E2D0): the scene closed, its hint emptied, the
-    // full-screen screens popped.
-    if *was && !dead {
-        paragon_core::game_modes::screens::game_mode_dead_leave(&mut world.0.interface, &mut tree.0.lock().unwrap());
-    }
-    tree.0.lock().unwrap().captured = world.0.interface.captured_on_death;
+    let left = *was && !dead;
     *was = dead;
+    left
+}
+
+/// The mode's leave as [`tell`] saw it (paragon-core's `game_mode_dead_leave`, 0x0076E2D0): the scene closed, its hint
+/// emptied, the full-screen screens popped; then whether the death was captured kept in the tree.
+pub(crate) fn leave(In(left): In<bool>, tree: Res<SharedTree>, mut state: rules::StateMut) {
+    if left {
+        paragon_core::game_modes::screens::game_mode_dead_leave(&mut state.interface, &mut tree.0.lock().unwrap());
+    }
+    tree.0.lock().unwrap().captured = state.interface.captured_on_death;
 }
 
 /// Captured's OK: the module told to raise the party (its handler sets explore again).
-pub(crate) fn message(message: &str, world: &mut ScriptWorld) -> bool {
+pub(crate) fn message(message: &str, world: &mut paragon_core::world::World) -> bool {
     if message != "GameModeController.DeathResurrectPartyMessage" {
         return false;
     }
-    if paragon_core::game_modes::screens::death_resurrect(&mut world.0) {
+    if paragon_core::game_modes::screens::death_resurrect(world) {
         info!("death screen: the party raised (DEATH_RES_PARTY)");
     }
     true
