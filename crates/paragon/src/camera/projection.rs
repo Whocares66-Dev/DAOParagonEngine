@@ -76,10 +76,10 @@ pub struct SplitBlend(pub f32);
 /// (`GameModeController::SwitchMode` 0x00641D30, its call of `ClearBehaviours` at 0x00641E7E).
 pub fn frame_update_split_blend(
     game: Res<super::GameCamera>,
-    world: Res<crate::scripting::ScriptWorld>,
+    mode: Res<State<crate::modes::Mode>>,
     mut blend: ResMut<SplitBlend>,
 ) {
-    let mode = world.0.game_mode_controller.mode();
+    let mode = mode.get().0;
     let orbit_zoom = (game.is_on() && mode.is_explore_or_combat()).then(|| game.rig.zoom());
     if let Some(value) = paragon_core::rendering::scene_camera::frame_update_split_blend(mode, orbit_zoom)
         && blend.0 != value
@@ -433,6 +433,7 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<crate::camera::GameCamera>()
             .init_resource::<crate::scripting::ScriptWorld>()
+            .add_plugins(crate::modes::ModesPlugin)
             .init_resource::<SplitBlend>()
             .add_systems(Update, frame_update_split_blend);
         set(&mut app, mode, on, zoom);
@@ -440,11 +441,7 @@ mod tests {
     }
 
     fn set(app: &mut App, mode: paragon_core::gui::GameMode, on: bool, zoom: f32) {
-        app.world_mut()
-            .resource_mut::<crate::scripting::ScriptWorld>()
-            .0
-            .game_mode_controller
-            .set_mode_for_test(mode);
+        crate::modes::enter_for_test(app.world_mut(), mode);
         let mut game = app.world_mut().resource_mut::<crate::camera::GameCamera>();
         game.set_on(on);
         game.rig.clear_behaviours();

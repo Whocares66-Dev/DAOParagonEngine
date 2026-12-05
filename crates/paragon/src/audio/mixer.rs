@@ -1124,7 +1124,7 @@ impl Volumes {
 /// left where it was.
 fn place_listener(
     cutscenes: Option<Res<crate::conversation::cutscene::Cutscenes>>,
-    world: Res<crate::scripting::ScriptWorld>,
+    mode: Res<State<crate::modes::Mode>>,
     mixer: Res<Mixer>,
     mut listener: ResMut<Listener>,
     cameras: Query<&GlobalTransform, With<Camera3d>>,
@@ -1143,7 +1143,7 @@ fn place_listener(
     }
     let cam = cameras.iter().next();
     let cam_at = cam.map(|c| to_game(c.translation()));
-    let mode = world.0.game_mode_controller.mode();
+    let mode = mode.get().0;
     let place = paragon_core::audio::listener::update_sound_listener(
         mode,
         cam_at.core(),

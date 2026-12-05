@@ -2,7 +2,6 @@
 //! the duration's as one voice that follows it. The effects themselves are render/vfx's.
 
 use crate::render::vfx::playing::VisualEffect;
-use crate::scripting::ScriptWorld;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::gui::GameMode;
@@ -27,12 +26,12 @@ pub(crate) fn effect_sounds(
     listener: Res<crate::audio::mixer::Listener>,
     effects: Query<(Entity, &VisualEffect)>,
     globals: Query<&GlobalTransform>,
-    world: Res<ScriptWorld>,
+    mode: Res<State<crate::modes::Mode>>,
 ) {
     if mixer.off {
         return;
     }
-    let loading = world.0.game_mode_controller.mode() == GameMode::Loading;
+    let loading = mode.get().0 == GameMode::Loading;
     for (entity, effect) in &effects {
         let (seen, voice) = sounds.seen.entry(entity).or_insert((None, Vec::new()));
         // The effect's position, or with x and y both 0 its model's animated one (0x007EA2C9-0x007EA2E6): the root's is both.
