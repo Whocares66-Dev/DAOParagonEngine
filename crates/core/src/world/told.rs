@@ -11,6 +11,11 @@
 //! is paused no fixed step runs and every message told in the pause stays readable to its end. So each type has one
 //! reader in the host that runs every frame, with no run condition: a reader skipped for a while, or one added later,
 //! would read the pause's backlog again; and a reader that does not run for two updates loses what it missed.
+//!
+//! A record that is a call on one object (B5: a creature located, a death's hook, a death's step begun again, its physics
+//! let go) is an entity event told on the object's entity ([`World::tell_on`]): its observers run inside the rule's call.
+//! The host's observers mark what they draw for the system that carries the record out at its point of the frame, so the
+//! record is carried out where its list was taken.
 
 use crate::world::World;
 use bevy_ecs::message::{Message, MessageRegistry, Messages};
@@ -59,6 +64,36 @@ pub(crate) fn register(ecs: &mut bevy_ecs::world::World) {
         }
     }
     each_told(&mut Register(ecs));
+    #[cfg(test)]
+    {
+        hear::<crate::world::creature::selection_ring::Located>(ecs);
+        hear::<crate::game::effects::death::DeathNotice>(ecs);
+        hear::<crate::game::effects::death::DeathRestart>(ecs);
+        hear::<crate::game::effects::death::PhysicsReleased>(ecs);
+    }
+}
+
+/// The objects an entity event of type `E` was told on, by id, in order: what a test's world heard ([`World::told_on`]).
+#[cfg(test)]
+#[derive(bevy_ecs::resource::Resource)]
+struct Heard<E>(Vec<u32>, std::marker::PhantomData<E>);
+
+/// An observer of `E` in `ecs` that records each object it is told on ([`Heard`]), once.
+#[cfg(test)]
+fn hear<E: bevy_ecs::event::EntityEvent>(ecs: &mut bevy_ecs::world::World) {
+    use bevy_ecs::observer::On;
+    use bevy_ecs::system::{Query, ResMut};
+    if ecs.contains_resource::<Heard<E>>() {
+        return;
+    }
+    ecs.insert_resource(Heard::<E>(Vec::new(), std::marker::PhantomData));
+    ecs.add_observer(
+        |told: On<E>, ids: Query<&crate::world::state::object_table::ObjectId>, mut heard: ResMut<Heard<E>>| {
+            if let Ok(id) = ids.get(told.event_target()) {
+                heard.0.push(id.0);
+            }
+        },
+    );
 }
 
 /// `to`'s untaken messages of every type let go, and `from`'s put in their place in their order (`from`'s emptied): a rules'
@@ -81,6 +116,18 @@ pub(crate) fn replace(to: &mut bevy_ecs::world::World, from: &mut bevy_ecs::worl
 }
 
 impl World {
+    /// A call on the object `object` told to the host: the event `event` makes for the object's entity, triggered there, its
+    /// observers run at once. An id with no object tells nothing.
+    pub fn tell_on<'a, E: bevy_ecs::event::Event<Trigger<'a>: Default>>(
+        &mut self,
+        object: u32,
+        event: impl FnOnce(bevy_ecs::entity::Entity) -> E,
+    ) {
+        if let Some(entity) = self.entity_of(object) {
+            self.0.trigger(event(entity));
+        }
+    }
+
     /// A record told to the host: written to its type's message buffer, which the type's reader takes in write order.
     pub fn tell<M: Message>(&mut self, message: M) {
         let written = self.0.write_message(message);
@@ -107,6 +154,19 @@ impl World {
     /// The records of type `M` told and not yet taken let go: a reader that has not read them never will.
     pub fn forget_told<M: Message>(&mut self) {
         self.0.resource_mut::<Messages<M>>().clear();
+    }
+
+    /// The objects the entity event `E` was told on in this test's world since its making or the last
+    /// [`World::forget_told_on`], by id, in order.
+    #[cfg(test)]
+    pub(crate) fn told_on<E: Send + Sync + 'static>(&self) -> Vec<u32> {
+        self.0.resource::<Heard<E>>().0.clone()
+    }
+
+    /// What [`World::told_on`] answers for `E` emptied.
+    #[cfg(test)]
+    pub(crate) fn forget_told_on<E: Send + Sync + 'static>(&mut self) {
+        self.0.resource_mut::<Heard<E>>().0.clear();
     }
 }
 

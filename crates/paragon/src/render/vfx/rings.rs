@@ -8,10 +8,12 @@ use crate::render::vfx::asset::EffectLibrary;
 use crate::render::vfx::materials::VfxAssets;
 use crate::render::vfx::playing::{VisualEffect, end, kept_life_of, spawn_visual};
 use crate::render::vfx::start::{LocationAnchor, spawn_effect};
+use crate::scripting::objects::Drawings;
 use crate::scripting::{Draws, rules};
 use crate::world::level::{Install, LevelRoot, MaterialDefinitions};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+use paragon_core::world::creature::selection_ring::Located;
 use paragon_core::{gui::GameMode, world::creature::selection_ring};
 
 /// On the effect that draws a creature's selection ring: the creature it stands under. The creature's
@@ -43,6 +45,22 @@ pub(crate) struct SelectionRing {
     held: Option<i64>,
     active: bool,
     targeted: bool,
+    /// `SetLocation` was told on the creature since the rings last ran ([`ring_located`]): its held row is placed again.
+    located: bool,
+}
+
+/// `CCCreature::SetLocation` (0x006B6BC0) told on a creature ([`Located`]): the rings of its drawings marked for
+/// [`selection_rings`] to place the held row again (0x006B6DE3) at the rings' point of the frame. A drawing with no ring
+/// state yet is passed over, as the rings pass over a creature they meet first.
+pub(crate) fn ring_located(located: On<Located>, objects: Query<&Drawings>, mut rings: Query<&mut SelectionRing>) {
+    let Ok(drawings) = objects.get(located.entity) else {
+        return;
+    };
+    for drawing in drawings.iter() {
+        if let Ok(mut ring) = rings.get_mut(drawing) {
+            ring.located = true;
+        }
+    }
 }
 
 /// The rings under the creatures: a creature's ring is the engine's own effect (`CCCreature` +0xA08 its handle, +0xA0C its
@@ -54,13 +72,12 @@ pub(crate) struct SelectionRing {
 /// flag zc < 0.5, CAMERA.md), or with input state 0x3A held; every other mode's (dialog, cutscene, GUI, ...) is the
 /// base's no (0x005C5E80). Input state 0x3A is `RadialPartySelectMode`, read from [`crate::input::Inputs`]. The ring's cursor flag (+0xA10) is the party's common attack target and its hostile flag (+0x4E8) the cached IsHostile, as below. The engine
 /// re-chooses only when a caller asks (below), and `SetLocation` places the held row again after a move (0x006B6DE3, core's
-/// `selection_ring::set_location`, asked by `World::located`). The slot 0x1D0 is `CCCreature::IsDead` (0x006A3660: no stats, or
+/// `selection_ring::set_location`, told as [`Located`] and marked by [`ring_located`]). The slot 0x1D0 is `CCCreature::IsDead` (0x006A3660: no stats, or
 /// the health at slot 0x120 below 1).
 /// The mode's slot 0x40 and each creature's inputs are read over the rules by [`ring_creatures`].
 pub(crate) fn selection_rings(
     In(seen): In<RingsSeen>,
     mut commands: Commands,
-    mut rules_state: rules::StateMut,
     install: Res<Install>,
     definitions: Res<MaterialDefinitions>,
     look: Res<AreaLook>,
@@ -79,15 +96,21 @@ pub(crate) fn selection_rings(
     roots: Query<Entity, With<LevelRoot>>,
 ) {
     let Ok(level_root) = roots.single() else { return };
-    // The creatures `CCCreature::SetLocation` was called on (0x006B6BC0): each places its held row again (0x006B6DE3).
-    // A drain, nearly always empty, by presentation.
-    let located = std::mem::take(&mut rules_state.located);
     let RingsSeen {
         shown,
         paused_pass,
         creatures,
     } = seen;
-    for (entity, draws, ring, state, gate, figure) in &mut objects {
+    for (entity, draws, ring, mut state, gate, figure) in &mut objects {
+        // The creatures `CCCreature::SetLocation` was called on (0x006B6BC0) since the last run: each places its held row
+        // again (0x006B6DE3). The mark is taken whether or not the creature's ring is chosen this frame.
+        let located = match state.as_mut() {
+            Some(s) if s.located => {
+                s.located = false;
+                true
+            }
+            _ => false,
+        };
         let Some(creature) = ids.get(draws.0).ok().and_then(|id| creatures.get(&id.0)) else {
             continue;
         };
@@ -104,7 +127,7 @@ pub(crate) fn selection_rings(
         let cursor = state.targeted != inputs.targeted;
         state.targeted = inputs.targeted;
         // `SetActive` (0x006B5D90, 0x006B5E67) places the held row again or takes it away as the creature's activity turns.
-        let placement = if located.contains(&object.0) {
+        let placement = if located {
             selection_ring::set_location(state.held)
         } else if inputs.active != state.active {
             state.active = inputs.active;

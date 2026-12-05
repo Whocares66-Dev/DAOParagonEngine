@@ -888,7 +888,8 @@ fn a_waiting_deaths_command_begun_again_restarts_its_step() {
     tick(&mut w, None);
     assert!(update_execute_effect(&mut w, v), "the command queued again");
     w.start_next(v, &crate::game::NoTables);
-    assert_eq!(std::mem::take(&mut w.death_restarts), [v]);
+    assert_eq!(w.told_on::<crate::game::effects::death::DeathRestart>(), [v]);
+    w.forget_told_on::<crate::game::effects::death::DeathRestart>();
     let trace = Trace::run(&mut w, |w| heard(w, v), |w| play_death(w, v, 1.0), 3, |w| tick(w, None));
     trace.within_updates(2, 2, &death_heard(killer));
 }
@@ -906,7 +907,7 @@ fn death_runs_no_second_time_for_a_command_begun_again() {
     w.clear_all_commands(v);
     assert!(update_execute_effect(&mut w, v));
     w.start_next(v, &crate::game::NoTables);
-    assert!(w.death_restarts.is_empty() && w.dying.is_empty(), "nothing waits");
+    assert!(w.told_on::<crate::game::effects::death::DeathRestart>().is_empty() && w.dying.is_empty(), "nothing waits");
     w.clock_mut().now += 10.0;
     tick(&mut w, None);
     assert!(heard(&mut w, v).is_empty());
@@ -991,9 +992,9 @@ fn death_releases_the_creatures_physics_body_unless_its_decay_keeps_it() {
         });
         play_death(&mut w, v, 1.0);
         tick(&mut w, Some(&DecayRows));
-        assert!(w.physics_released.is_empty(), "{case}: not before DEATH");
+        assert!(w.told_on::<crate::game::effects::death::PhysicsReleased>().is_empty(), "{case}: not before DEATH");
         tick(&mut w, Some(&DecayRows));
-        assert_eq!(w.physics_released.contains(&v), released, "{case}");
+        assert_eq!(w.told_on::<crate::game::effects::death::PhysicsReleased>().contains(&v), released, "{case}");
     }
 }
 
@@ -1208,12 +1209,12 @@ fn a_death_hands_the_host_one_death_notice() {
         Case { case: "two simulated deaths applied", happen: two_simulated_deaths, notices: 1 },
         Case { case: "a spawn playing dead: the apply's and its own", happen: playing_dead, notices: 2 },
         Case { case: "a death under a held simulated death", happen: |w, c| { simulating(w, c, 950); kill(w, c); }, notices: 0 },
-        Case { case: "a revive", happen: |w, c| { kill(w, c); w.death_notices.clear(); revive(w, c); }, notices: 0 },
+        Case { case: "a revive", happen: |w, c| { kill(w, c); w.forget_told_on::<crate::game::effects::death::DeathNotice>(); revive(w, c); }, notices: 0 },
     ];
     for Case { case, happen, notices } in CASES {
         let (mut w, c, _) = standing_in_a_trigger();
         happen(&mut w, c);
-        assert_eq!(w.death_notices.iter().filter(|&&x| x == c).count(), notices, "{case}");
+        assert_eq!(w.told_on::<crate::game::effects::death::DeathNotice>().iter().filter(|&&x| x == c).count(), notices, "{case}");
     }
 }
 
@@ -1730,7 +1731,7 @@ fn a_spawn_read_as_another_value_changes_nothing() {
         spawn_dead(&mut w, c);
         assert!(!w.creature_dead(c), "{value}");
         assert_eq!(effect_on(&w, c).len(), 1, "{value}");
-        assert!(w.death_notices.is_empty(), "{value}");
+        assert!(w.told_on::<crate::game::effects::death::DeathNotice>().is_empty(), "{value}");
     }
 }
 
@@ -1760,7 +1761,7 @@ fn a_spawn_dead_read_answers_whether_the_variable_is_set() {
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     w.get_mut(p).unwrap().locals.set_int(SPAWN_DEAD, 2);
     assert!(!spawn_dead(&mut w, p), "a placeable");
-    assert!(list_of(&w, p).is_empty() && w.death_notices.is_empty());
+    assert!(list_of(&w, p).is_empty() && w.told_on::<crate::game::effects::death::DeathNotice>().is_empty());
 }
 
 /// When an inactive creature reads CREATURE_SPAWN_DEAD as 2, the creature shall immediately enter the trigger regions

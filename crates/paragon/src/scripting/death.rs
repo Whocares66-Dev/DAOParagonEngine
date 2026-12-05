@@ -19,7 +19,7 @@ use crate::creature::clipset::{ClipSet, Next, PAUSE_ROW};
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
 use paragon_core::animation::{StepRows, animation_step_length};
-use paragon_core::game::effects::death::DeathPlay;
+use paragon_core::game::effects::death::{DeathNotice, DeathPlay, DeathRestart};
 use paragon_core::game::performing::{row_loops, row_transition};
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object_table::ObjectId;
@@ -153,37 +153,59 @@ pub(super) fn controller_off(
     due.apply(world);
 }
 
+/// A drawing whose creature's death hook was told ([`DeathNotice`]), for [`death_hooks`].
+#[derive(Component)]
+pub(super) struct DeathNoticed;
+
+/// A drawing whose creature's death began its step again ([`DeathRestart`]), for [`die`].
+#[derive(Component)]
+pub(super) struct DeathRestarted;
+
+/// A creature's death hook told ([`DeathNotice`], `SEffectsHolder_OnDeath` 0x006B3620): its drawings marked for
+/// [`death_hooks`], which carries out the host's part where the frame took the rules' notices.
+pub(super) fn death_noticed(notice: On<DeathNotice>, objects: Query<&super::objects::Drawings>, mut commands: Commands) {
+    let Ok(drawings) = objects.get(notice.entity) else {
+        return;
+    };
+    for drawing in drawings.iter() {
+        commands.entity(drawing).try_insert(DeathNoticed);
+    }
+}
+
+/// A dying creature's ExecuteEffect begun again told ([`DeathRestart`], core's `death_command_started`): its drawings
+/// marked for [`die`], which plays the step's first tick again.
+pub(super) fn death_restarted(restart: On<DeathRestart>, objects: Query<&super::objects::Drawings>, mut commands: Commands) {
+    let Ok(drawings) = objects.get(restart.entity) else {
+        return;
+    };
+    for drawing in drawings.iter() {
+        commands.entity(drawing).try_insert(DeathRestarted);
+    }
+}
+
 /// The death hooks the script world asked the host for. A death with no SimulateDeath held (the health handler) or a
-/// SimulateDeath applied to a creature with no death on top (`World::death_notices`, 0x007A0E30) runs the holder's slot 0x78, `SEffectsHolder_OnDeath` 0x006B3620: its look-at back to
+/// SimulateDeath applied to a creature with no death on top (a [`DeathNotice`] told, 0x007A0E30, marked by
+/// [`death_noticed`]) runs the holder's slot 0x78, `SEffectsHolder_OnDeath` 0x006B3620: its look-at back to
 /// neutral and its movement controller hard-stopped (`MovementController::HardStop` 0x00A63AF0, [`hard_stop`]); its
 /// `LiftObstacle` and `RefreshTriggerMembership` are not done here (the stamps and triggers follow a creature's life and
 /// position, not this event: a playing-dead creature keeps its stamp, which the exe's hook lifts: left to the movement
 /// side).
 ///
-/// `World::physics_released` (a creature's DEATH with a decay behaviour other than 2: `DestroyPhysicsController`) is
-/// drained and does nothing here: the creature's collision body is its walker's, which the other walkers take as an obstacle
-/// and which lives in walk.rs's controller (a corpse is dropped as an obstacle there by `creature_dead`, not by this
-/// release). A change that makes the release exact is inside that controller, paragon-agent's; until then the queue is
-/// emptied so it does not grow.
+/// A creature's DEATH with a decay behaviour other than 2 (`DestroyPhysicsController`, core's `PhysicsReleased` told) has
+/// no observer here: the creature's collision body is its walker's, which the other walkers take as an obstacle and which
+/// lives in walk.rs's controller (a corpse is dropped as an obstacle there by `creature_dead`, not by this release). A
+/// change that makes the release exact is inside that controller.
 pub(super) fn death_hooks(
     mut commands: Commands,
-    mut state: rules::StateMut,
-    mut creatures: Query<(Entity, &Draws, &mut Performer, &mut crate::world::level::Walker)>,
-    ids: Query<&ObjectId>,
+    marked: Query<Entity, With<DeathNoticed>>,
+    mut creatures: Query<(Entity, &mut crate::world::level::Walker), (With<DeathNoticed>, With<Draws>, With<Performer>)>,
     mut figures: Query<(&crate::creature::figure::FigureOf, &mut crate::creature::lookat::LookAt)>,
 ) {
-    // Emptied every frame, nearly always empty already: the world is borrowed to write only where there is something.
-    if !state.physics_released.is_empty() {
-        state.physics_released.clear();
+    // Every mark taken, whether or not its drawing is a walking creature's, as the notices were.
+    for entity in &marked {
+        commands.entity(entity).remove::<DeathNoticed>();
     }
-    if state.death_notices.is_empty() {
-        return;
-    }
-    let notices = std::mem::take(&mut state.death_notices);
-    for (entity, draws, _, mut walker) in &mut creatures {
-        if !ids.get(draws.0).is_ok_and(|id| notices.contains(&id.0)) {
-            continue;
-        }
+    for (entity, mut walker) in &mut creatures {
         super::performer::stops::hard_stop(&mut commands, entity, &mut walker);
         for (of, mut look) in &mut figures {
             if of.0 == entity {
@@ -196,6 +218,7 @@ pub(super) fn death_hooks(
 /// What a death's playing reads and writes of the app ([`die`]).
 #[derive(SystemParam)]
 pub(super) struct DeathBodies<'w, 's> {
+    restarted: Query<'w, 's, (Entity, &'static Draws), With<DeathRestarted>>,
     graphs: ResMut<'w, Assets<AnimationGraph>>,
     clip_assets: crate::audio::creature_sound::NamedClips<'w>,
     commands: Commands<'w, 's>,
@@ -237,19 +260,27 @@ pub(super) fn die(world: &mut World, bodies: &mut SystemState<DeathBodies>) {
     };
     let now = creature_clock(rules::rules(world));
     let data = InstallData::new(&install, None);
-    // The deaths whose ExecuteEffect began again after a clear: its first tick is played again (core `death_command_started`).
-    // Taken every frame, nearly always empty.
-    let restarted: Vec<u32> = std::mem::take(&mut rules::rules_mut(world).death_restarts);
-    let list: Vec<(Entity, u32, bool)> = match bodies.get_mut(world) {
-        Ok(b) => b
-            .creatures
-            .iter()
-            .filter_map(|(entity, draws, _, _, _, _, dying, ..)| {
-                Some((entity, b.ids.get(draws.0).ok()?.0, dying.is_some()))
-            })
-            .collect(),
+    // The deaths whose ExecuteEffect began again after a clear (core `death_command_started`, marked by
+    // [`death_restarted`]): its first tick is played again. Taken at the start of every run, nearly always none.
+    let (restarted, list): (Vec<(Entity, Option<u32>)>, Vec<(Entity, u32, bool)>) = match bodies.get_mut(world) {
+        Ok(b) => (
+            b.restarted
+                .iter()
+                .map(|(entity, draws)| (entity, b.ids.get(draws.0).ok().map(|id| id.0)))
+                .collect(),
+            b.creatures
+                .iter()
+                .filter_map(|(entity, draws, _, _, _, _, dying, ..)| {
+                    Some((entity, b.ids.get(draws.0).ok()?.0, dying.is_some()))
+                })
+                .collect(),
+        ),
         Err(_) => return,
     };
+    for &(entity, _) in &restarted {
+        world.entity_mut(entity).remove::<DeathRestarted>();
+    }
+    let restarted: Vec<u32> = restarted.into_iter().filter_map(|(_, object)| object).collect();
     for (entity, object, dying) in list {
         let dead = rules::rules(world).creature_dead(object);
         match (dying, dead) {

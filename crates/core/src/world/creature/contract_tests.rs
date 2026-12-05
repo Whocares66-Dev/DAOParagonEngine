@@ -173,7 +173,7 @@ pub(super) fn creature(w: &mut World, area: u32, group: i32, at: Vec3) -> u32 {
         set(w, c, p, kind, v);
     }
     w.look_at_writes.clear();
-    w.death_notices.clear();
+    w.forget_told_on::<crate::game::effects::death::DeathNotice>();
     c
 }
 
@@ -514,7 +514,7 @@ pub(super) fn leader(w: &mut World, at: Vec3) -> u32 {
         set(w, hero, p, kind, v);
     }
     w.look_at_writes.clear();
-    w.death_notices.clear();
+    w.forget_told_on::<crate::game::effects::death::DeathNotice>();
     hero
 }
 

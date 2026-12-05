@@ -40,6 +40,28 @@ use crate::world::World;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 
+/// A creature's death hook ran ([`on_death`], `SEffectsHolder_OnDeath` 0x006B3620): told on its entity, for the host's part
+/// of the hook, the look-at neutral and the movement stopped.
+#[derive(bevy_ecs::event::EntityEvent, Clone, Copy, Debug)]
+pub struct DeathNotice {
+    pub entity: bevy_ecs::entity::Entity,
+}
+
+/// A dying creature's ExecuteEffect begun again after it was cleared ([`death_command_started`]): told on its entity, for
+/// the host to play the step's first tick once more and give its time with [`play_death`].
+#[derive(bevy_ecs::event::EntityEvent, Clone, Copy, Debug)]
+pub struct DeathRestart {
+    pub entity: bevy_ecs::entity::Entity,
+}
+
+/// A creature's physics controller destroyed at its DEATH (`DestroyPhysicsController`, sub-action 51 after the event,
+/// 0x007AAC10, with a decay behaviour other than 2; [`finish_death`]): told on its entity, for the host to take its
+/// collision body away.
+#[derive(bevy_ecs::event::EntityEvent, Clone, Copy, Debug)]
+pub struct PhysicsReleased {
+    pub entity: bevy_ecs::entity::Entity,
+}
+
 /// How long a death takes, in seconds, where the host plays no death animation: its creature's death is finished this
 /// long after the death effect took it, where the exe finishes it at the end of its sub-action's clip.
 pub const DEATH_DELAY: f64 = 2.0;
@@ -47,7 +69,7 @@ pub const DEATH_DELAY: f64 = 2.0;
 /// A creature's death hook, the holder's slot 0x78 (`SEffectsHolder_OnDeath` 0x006B3620), from both its callers (a death
 /// without a SimulateDeath held, and a SimulateDeath with no death on top): the look-at back to neutral (`GetLookAt` 0x0069E9D0,
 /// `ResetToNeutralNoRestart` 0x006CAB40), the movement controller hard-stopped (0x00A63AF0) and the obstacle lifted unless
-/// DecayBehaviour is 2 (0x006B364A) are the host's, from `World::death_notices`; then, where the creature has an area (slot
+/// DecayBehaviour is 2 (0x006B364A) are the host's, from the [`DeathNotice`] told; then, where the creature has an area (slot
 /// 0xA0, the JZ at 0x006B3671), `RefreshTriggerMembership` (CALL 0x006B367D) inside the call; and last, area or none, the
 /// creature's slot 0x154 (the tail jump at 0x006B368E: `UpdateAILevel` 0x006A53E0), which chooses its AI level again: a
 /// creature now dead is listed one level under its base (0x007C49B0).
@@ -55,7 +77,7 @@ pub(crate) fn on_death(world: &mut World, creature: u32) {
     if world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
         return;
     }
-    world.death_notices.push(creature);
+    world.tell_on(creature, |entity| DeathNotice { entity });
     // `refresh_trigger_membership` itself returns for a creature with no area (slot 0xA0).
     crate::game::combat::aoe::refresh_trigger_membership(world, creature); // CALL 0x006B367D
     crate::ai::ai_level::update_ai_level(world, creature); // JMP EDX at 0x006B368E, slot 0x154
@@ -103,7 +125,7 @@ pub(crate) fn death_command_ended(world: &mut World, creature: u32) {
 }
 
 /// The creature's ExecuteEffect (32) begun (`StepCommands` 0x0073D320 starting it): a death waiting for it starts its step
-/// afresh, its sub-action's first tick (0x007AACD3..0x007AB30B) the host's to play again (`World::death_restarts`), whose
+/// afresh, its sub-action's first tick (0x007AACD3..0x007AB30B) the host's to play again (a [`DeathRestart`] told), whose
 /// [`play_death`] gives the step's time; [`DEATH_DELAY`] stands where the host plays none.
 pub(crate) fn death_command_started(world: &mut World, creature: u32) {
     let now = world.clock().now;
@@ -113,7 +135,7 @@ pub(crate) fn death_command_started(world: &mut World, creature: u32) {
         .find(|d| d.creature == creature && d.due.is_none())
     {
         d.due = Some(now + DEATH_DELAY);
-        world.death_restarts.push(creature);
+        world.tell_on(creature, |entity| DeathRestart { entity });
     }
 }
 
@@ -125,7 +147,7 @@ pub(crate) fn death_command_started(world: &mut World, creature: u32) {
 /// killer. Then, as sub-action 51 does after raising it (0x007AAC10, read): a creature in the party (`IsInParty`, +0x504) is
 /// deselected (`CCParty::Deselect` 0x00639DB0, [`crate::game::party::selection::on_death`]: control passes on where it was the only one
 /// selected), so a dying hero stays selected and controlled through the fall; and unless its decay behaviour is 2 its physics
-/// controller is destroyed (`DestroyPhysicsController`: its id is put in `World::physics_released` for the host to take its
+/// controller is destroyed (`DestroyPhysicsController`: a [`PhysicsReleased`] told for the host to take its
 /// collision body away, which from here on stops blocking rays and the projectiles' mask).
 pub fn finish_death(game: &mut Game<'_>, creature: u32) {
     let dying = &mut game.world.dying;
@@ -149,7 +171,7 @@ pub fn finish_death(game: &mut Game<'_>, creature: u32) {
     if game.world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature) {
         crate::game::party::selection::on_death(game.world, creature);
         if crate::game::combat::decay::behaviour(game.world, game.tables(), creature) != 2 {
-            game.world.physics_released.push(creature);
+            game.world.tell_on(creature, |entity| PhysicsReleased { entity });
         }
     }
 }

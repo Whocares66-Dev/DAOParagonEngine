@@ -89,7 +89,7 @@ fn a_creature_set_into_an_area_has_its_effects_applied_again() {
         assert_eq!(w.visuals.shown(), want, "{case}: the creature's, then the item's");
         assert_eq!(w.effects(item).unwrap()[0].visual.is_made(), shown, "{case}");
         if let By::Class = by {
-            assert_eq!(w.located, [c], "{case}: its ring placed again");
+            assert_eq!(w.told_on::<crate::world::creature::selection_ring::Located>(), [c], "{case}: its ring placed again");
         }
     }
 }

@@ -658,7 +658,7 @@ pub(crate) fn set_position(world: &mut World, tables: &dyn Data, object: u32, p:
 /// Whether the creature has a physics controller, which is all the IsLocationSafe ray and the overlap test can hit
 /// (`CCCreature::CreatePhysicsController` 0x006B1ED0): it builds one for a creature that is active (slot 0x6C, the JZ at
 /// 0x006B1F13; +0x2C5 set and +0x421 clear: [`Object::is_active`](crate::world::state::object::Object::is_active)), not a corpse (`IsDead` slot 0x1D0 and a
-/// `DecayBehaviour` other than 2, 0x006B1F29..0x006B1F3E, the same test `DEATH` destroys it by: `World::physics_released`),
+/// `DecayBehaviour` other than 2, 0x006B1F29..0x006B1F3E, the same test `DEATH` destroys it by: [`crate::game::effects::death::PhysicsReleased`]),
 /// not playing dead (`HasSimulateDeath` 0x006B1F49), with script local int 11 clear (0x006B1F6E), in an area (slot 0xA0
 /// and the area's slot 8, 0x006B1F94 and 0x006B1FB1: [`crate::world::World::area`]), and not a ghost (+0xC90, the JNZ at
 /// 0x006B1FC5 after `DestroyPhysicsController`: the `ghost` state SetCreatureIsGhost leaves).

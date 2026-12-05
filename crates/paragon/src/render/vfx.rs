@@ -48,7 +48,7 @@ use crate::render::vfx::materials::fog_to_materials;
 use crate::render::vfx::playing::advance_effects;
 use crate::render::vfx::projectile::land_projectiles;
 use crate::render::vfx::remote::{remote_choices, remote_materials};
-use crate::render::vfx::rings::{aim_ring, ring_creatures, selection_rings};
+use crate::render::vfx::rings::{aim_ring, ring_creatures, ring_located, selection_rings};
 use crate::render::vfx::start::{plan_effects, start_effects, start_paperdoll_effects, take_effect_orders};
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
@@ -70,6 +70,7 @@ impl Plugin for VfxPlugin {
             .init_resource::<Lcg>()
             .init_resource::<start::MoveMarkers>()
             .add_message::<PlaceTeleport>()
+            .add_observer(ring_located)
             .add_systems(
                 Update,
                 (

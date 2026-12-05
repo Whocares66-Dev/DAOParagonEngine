@@ -38,7 +38,7 @@ use chargen::new_game;
 use commands::{
     active_wanted, carry_out, clear_paths, hard_stops, setup_movement_paths, show_active, stance, test_move,
 };
-use death::{controller_off, corpse_fades, death_hooks, die, fade_corpses};
+use death::{controller_off, corpse_fades, death_hooks, death_noticed, death_restarted, die, fade_corpses};
 use install_data::InstallData;
 use paragon_core::app::host_orders::HostOrders;
 use paragon_core::world::World;
@@ -649,6 +649,8 @@ impl Plugin for ScriptPlugin {
             World::install(app.world_mut());
         }
         app.add_observer(objects::mark_gone)
+            .add_observer(death_noticed)
+            .add_observer(death_restarted)
             .init_resource::<ScriptCache>()
             .init_resource::<ScriptTrace>()
             .init_resource::<HostOrders>()

@@ -111,3 +111,11 @@ pub fn set_active(held: Option<i64>, activated: bool, mode_shows: bool) -> Place
 pub fn set_location(held: Option<i64>) -> Placement {
     set_selection_vfx(held, held, true)
 }
+
+/// A creature whose location was set (`CCCreature::SetLocation` 0x006B6BC0, which the script's SetLocation, CreateObject
+/// and JumpToLocation go through): told on the creature's entity, for the host to place its selection ring again
+/// ([`set_location`], 0x006B6DE3). A call, not a change: a walk does not tell it.
+#[derive(bevy_ecs::event::EntityEvent, Clone, Copy, Debug)]
+pub struct Located {
+    pub entity: bevy_ecs::entity::Entity,
+}

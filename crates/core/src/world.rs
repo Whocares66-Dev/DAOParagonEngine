@@ -134,10 +134,6 @@ pub struct WorldState {
     /// with what it changed to, since the host last took them: it stores their update throttles' wake-up value for a show and 0
     /// for a hide (+0xD00, [`crate::game::creature_throttle::UpdateThrottle`]).
     pub visible_changed: Vec<(u32, bool)>,
-    /// The creatures whose location was set ([`crate::game::commands::script_commands::set_location`]: `CCCreature::SetLocation` 0x006B6BC0, which the
-    /// script's SetLocation, CreateObject and JumpToLocation go through) since the host last took them: it places their
-    /// selection ring again (0x006B6DE3).
-    pub located: Vec<u32>,
     /// Where each creature's map icon is drawn (`CCCreature` +0xD10), which `UpdateMapIconPosition` (0x006A9480,
     /// [`crate::interface::panels::map::update_map_icon_position`](crate::gui::panels::map::update_map_icon_position)) moves toward its real place each time the map's batch is
     /// built, and `CCCreature::SetLocation` (0x006B6BC0, the `MOVAPS` at 0x006B6E43) sets to its place, so a creature
@@ -192,10 +188,6 @@ pub struct WorldState {
     /// The animations the scripts asked a creature to play over what it does (`PlayAdditiveAnimation`):
     /// the object, the anim_base row and bForce, for the host to play and clear.
     pub additive_animations: Vec<(u32, i32, bool)>,
-    /// The creatures whose death hook ran (`SEffectsHolder_OnDeath` 0x006B3620, [`crate::game::effects::death::on_death`]): a death
-    /// with no SimulateDeath held, or a SimulateDeath (0x415) applied with no death effect on top and no simulated death held.
-    /// Its look-at neutral and movement stopped are the host's.
-    pub death_notices: Vec<u32>,
     /// The holders whose effects the exe applies again (`SEffectsHolder::ApplyAllEffects` 0x007A17D0 with its argument 0, holder
     /// slot 0x14) or removes with their handlers run and kept (`SEffectsHolder::RemoveAllEffects` 0x007A1710, slot 0x18), in the
     /// order asked: an object shown (`CCObject::SetVisible` 0x0069A950, [`crate::world::objects::scene::set_visible`]), one activated or whose
@@ -205,10 +197,6 @@ pub struct WorldState {
     /// (`ClearType2EffectVisualsInArea` 0x007F2FF0). Drained by [`crate::game::effects::suspend::apply_requested_effects`], which needs the install's
     /// tables (an effect's sync rules, its clip's length) that the world does not hold.
     pub effects_requests: Vec<(u32, HolderEffects)>,
-    /// The creatures whose DEATH was raised and whose decay behaviour is not 2: their physics controller is destroyed
-    /// (`CCCreature::DestroyPhysicsController`, in sub-action 51 after the event, 0x007AAC10), which the host takes as the
-    /// removal of their collision body.
-    pub physics_released: Vec<u32>,
     /// The plot actions control (objects.rs).
     pub plot_actions: crate::world::objects::plot_actions::PlotActions,
     /// The journal as a save keeps it (issue #20): no script command writes it yet, so it is what a load gave.
@@ -239,10 +227,6 @@ pub struct WorldState {
     /// Creatures a death effect took, for the host to play their death (effects.rs). `expire_effects` finishes each
     /// `effects::death::DEATH_DELAY` after it was taken; a host playing the death animation moves the time with `play_death`.
     pub dying: Vec<Dying>,
-    /// The dying creatures whose ExecuteEffect began again after it was cleared, for the host to play the step's first tick
-    /// once more (sub-action 51's start, 0x007AACD3..0x007AB30B: the death's row through SkipToStateLoop) and give its time
-    /// with `play_death`.
-    pub death_restarts: Vec<u32>,
     /// The corpses' decay globals and the corpses waiting to fade (decay.rs).
     pub decay: crate::game::combat::decay::Decays,
     /// Objects whose update the engine skips while a conversation plays: its owner and the
@@ -320,7 +304,7 @@ pub struct WorldState {
     pub combat_body: Vec<(u32, crate::game::combat::combat_state::BodyChange)>,
     /// What each release made (`scene_objects::release_look_at`, run inside the call that lets the creature go) asks the creature's
     /// model to play, with its current row before the release where the caller knows it: for the host to play on the
-    /// creature's entity, as `death_notices` hands its own over.
+    /// creature's entity, as the death's notice is told.
     pub release_shown: Vec<(u32, crate::conversation::scene_objects::ReleaseShown, Option<i32>)>,
     /// The creatures' updates called out of the pass's order (`CCCreature::Update` 0x006BE4B0 through the creature's slot
     /// 0x15C, as `Conversation::SendAmbientContinue` 0x007F26F0 calls it at 0x007F27B3), each with the time its `ObjectTimer`
@@ -480,7 +464,6 @@ impl Default for WorldState {
             shown_on: Vec::new(),
             visible_changed: Vec::new(),
             effects_requests: Vec::new(),
-            located: Vec::new(),
             map_icons: HashMap::new(),
             cutscene_mode: Default::default(),
             loading_mode: Default::default(),
@@ -499,8 +482,6 @@ impl Default for WorldState {
             path_targets: HashMap::new(),
             destroyed: Vec::new(),
             additive_animations: Vec::new(),
-            death_notices: Vec::new(),
-            physics_released: Vec::new(),
             plot_actions: Default::default(),
             journal: Default::default(),
             chanter_board: None,
@@ -514,7 +495,6 @@ impl Default for WorldState {
             party_rows_loaded: false,
             party_properties: crate::world::properties::definitions::party_list_without_tables(),
             dying: Vec::new(),
-            death_restarts: Vec::new(),
             decay: crate::game::combat::decay::Decays::default(),
             frozen: Default::default(),
             slice: Default::default(),
