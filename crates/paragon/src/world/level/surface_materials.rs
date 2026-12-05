@@ -167,10 +167,7 @@ impl Loader<'_> {
                 .unwrap_or_default(),
         };
         if let Some(found) = self.cache.statics.get(&cache_key) {
-            return (
-                found.clone(),
-                crate::render::material::static_mesh::add_static_instance(row, fed_by),
-            );
+            return (found.clone(), self.instances.add(row, fed_by));
         }
         let defaults = self.defaults;
         let mut texture = |slot: &str, fallback: &Handle<Image>| {
@@ -242,10 +239,7 @@ impl Loader<'_> {
             state: object.draw,
         });
         self.cache.statics.insert(cache_key, handle.clone());
-        (
-            handle,
-            crate::render::material::static_mesh::add_static_instance(row, fed_by),
-        )
+        (handle, self.instances.add(row, fed_by))
     }
 
     /// A terrain tile's ground (Terrain1, `shaders/dao_terrain.wesl`): the level's palette and

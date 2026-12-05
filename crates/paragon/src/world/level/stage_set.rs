@@ -57,6 +57,7 @@ pub(crate) fn spawn_stage_set(
         ResMut<Assets<crate::render::material::distortion::DaoDistortion>>,
     ),
     mut images: ResMut<Assets<Image>>,
+    mut instances: ResMut<crate::render::material::static_mesh::StaticInstances>,
 ) {
     let layout = install
         .0
@@ -73,6 +74,7 @@ pub(crate) fn spawn_stage_set(
         meshes: &mut meshes,
         standard: &mut standard,
         statics: &mut statics,
+        instances: &mut instances,
         terrains: &mut terrains,
         skies: &mut skies,
         clouds: &mut clouds,

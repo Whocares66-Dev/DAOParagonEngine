@@ -7,7 +7,7 @@
 use crate::render::material::character::face_heads;
 use crate::render::material::effects::{DaoVfx, DaoVfxMesh};
 use crate::render::material::sky::{DaoClouds, DaoSky};
-use crate::render::material::static_mesh::{STATIC_INSTANCES, instance_buffer, upload_static_instances};
+use crate::render::material::static_mesh::{STATIC_INSTANCES, StaticInstances, upload_static_instances};
 use crate::render::material::terrain::{DaoTerrain, DaoVista};
 use crate::render::material::tree::DaoTree;
 use crate::render::material::water::{DaoFlowingWater, DaoLava, DaoWater};
@@ -60,10 +60,12 @@ impl Plugin for DaoMaterialPlugin {
         embedded_asset!(app, "shaders/dao_vfx.wesl");
         embedded_asset!(app, "shaders/dao_vfx_mesh.wesl");
         embedded_asset!(app, "shaders/dao_tree.wesl");
+        app.init_resource::<StaticInstances>();
+        let buffer = app.world_mut().resource_mut::<StaticInstances>().buffer();
         if let Err(e) = app
             .world_mut()
             .resource_mut::<Assets<ShaderBuffer>>()
-            .insert(STATIC_INSTANCES.id(), instance_buffer())
+            .insert(STATIC_INSTANCES.id(), buffer)
         {
             error!("the static instances' buffer: {e}");
         }

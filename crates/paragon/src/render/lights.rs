@@ -14,7 +14,7 @@
 
 use crate::render::material::TakesDynamicLight;
 use crate::render::material::character::{DaoCharacter, DaoCharacterParams};
-use crate::render::material::static_mesh::{DaoStatic, PointLight, set_static_instance_colours, static_instance_feeds};
+use crate::render::material::static_mesh::{DaoStatic, PointLight, StaticInstances};
 use crate::render::render_path::{PathMaterials, Vanilla};
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::lights::LevelLights;
@@ -437,7 +437,7 @@ fn bind_dynamic_light<M: TakesDynamicLight>(
 /// The colour registers of the level's static meshes that a flickering lamp feeds (their rows of the instance buffer,
 /// the lamps of their registers in order): each lamp's colour times its flicker (`LightState::Fill` 0x0046B260). Lightmaps
 /// do not flicker: they are baked.
-fn flicker_statics(lights: Option<Res<LevelLights>>) {
+fn flicker_statics(lights: Option<Res<LevelLights>>, mut instances: ResMut<StaticInstances>) {
     let Some(lights) = lights else { return };
     let flickers = |i: usize| lights.lamp(i).is_some_and(|lamp| lamp.flicker.variation > 0.0);
     if !(0..lights.lamp_count()).any(flickers) {
@@ -452,21 +452,19 @@ fn flicker_statics(lights: Option<Res<LevelLights>>) {
             .and_then(|light| light.point())
             .map_or(1.0, |point| point.flicker)
     };
-    for (row, fed_by) in static_instance_feeds() {
-        if !fed_by.iter().any(|&i| flickers(i)) {
-            continue;
-        }
-        let colours: Vec<Vec4> = fed_by
-            .iter()
-            .take(4)
-            .map(|&i| {
-                lights
-                    .lamp(i)
-                    .map_or(Vec4::ZERO, |lamp| (lamp.colour * flicker_of(i)).extend(1.0))
-            })
-            .collect();
-        set_static_instance_colours(row, &colours);
-    }
+    instances.feed(|fed_by| {
+        fed_by.iter().any(|&i| flickers(i)).then(|| {
+            fed_by
+                .iter()
+                .take(4)
+                .map(|&i| {
+                    lights
+                        .lamp(i)
+                        .map_or(Vec4::ZERO, |lamp| (lamp.colour * flicker_of(i)).extend(1.0))
+                })
+                .collect()
+        })
+    });
 }
 
 #[cfg(test)]

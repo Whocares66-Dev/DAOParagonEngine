@@ -124,75 +124,75 @@ impl StaticInstance {
 /// The buffer of every static mesh's [`StaticInstance`], found by the same handle in every [`DaoStatic`].
 pub const STATIC_INSTANCES: Handle<ShaderBuffer> = bevy::asset::uuid_handle!("6c1d6d0a-2f5e-4d5b-9d0b-3a2d5c1e7f10");
 
-/// The rows, and which of them a flickering lamp feeds (render/lights.rs `flicker_statics`: the lamps of its registers in order).
-struct InstanceTable {
+/// Every static mesh's [`StaticInstance`] row, and which of them a flickering lamp feeds (render/lights.rs `flicker_statics`:
+/// the lamps of its registers in order): given at the level's load, uploaded as [`STATIC_INSTANCES`] when a row changed.
+#[derive(Resource)]
+pub struct StaticInstances {
     rows: Vec<StaticInstance>,
     feeds: Vec<(u32, Vec<usize>)>,
     dirty: bool,
 }
 
-static INSTANCES: std::sync::Mutex<Option<InstanceTable>> = std::sync::Mutex::new(None);
-
-fn with_table<R>(f: impl FnOnce(&mut InstanceTable) -> R) -> R {
-    let mut guard = INSTANCES.lock().unwrap();
-    f(guard.get_or_insert_with(|| InstanceTable {
-        // Row 0 is the default, what a mesh with no row of its own reads (tag 0).
-        rows: vec![StaticInstance::default()],
-        feeds: Vec::new(),
-        dirty: true,
-    }))
-}
-
-/// Gives a mesh its row; `fed_by` the level's lamps of its registers where any of them flickers. The tag to set.
-pub fn add_static_instance(row: StaticInstance, fed_by: Vec<usize>) -> u32 {
-    with_table(|t| {
-        let at = t.rows.len() as u32;
-        t.rows.push(row);
-        if !fed_by.is_empty() {
-            t.feeds.push((at, fed_by));
+impl Default for StaticInstances {
+    /// Row 0 is the default, what a mesh with no row of its own reads (tag 0).
+    fn default() -> Self {
+        Self {
+            rows: vec![StaticInstance::default()],
+            feeds: Vec::new(),
+            dirty: true,
         }
-        t.dirty = true;
+    }
+}
+
+impl StaticInstances {
+    /// Gives a mesh its row; `fed_by` the level's lamps of its registers where any of them flickers. The tag to set.
+    pub fn add(&mut self, row: StaticInstance, fed_by: Vec<usize>) -> u32 {
+        let at = self.rows.len() as u32;
+        self.rows.push(row);
+        if !fed_by.is_empty() {
+            self.feeds.push((at, fed_by));
+        }
+        self.dirty = true;
         at
-    })
-}
+    }
 
-/// The rows a flickering lamp feeds and their lamps, for the flicker.
-pub fn static_instance_feeds() -> Vec<(u32, Vec<usize>)> {
-    with_table(|t| t.feeds.clone())
-}
-
-/// Sets the colour registers of a row (the lamps' colours times their flicker).
-pub fn set_static_instance_colours(at: u32, colours: &[Vec4]) {
-    with_table(|t| {
-        if let Some(row) = t.rows.get_mut(at as usize) {
+    /// Sets the colour registers of each row a flickering lamp feeds: `colours_of` the row's lamps (the lamps' colours times
+    /// their flicker), none to leave the row as it is.
+    pub fn feed(&mut self, mut colours_of: impl FnMut(&[usize]) -> Option<Vec<Vec4>>) {
+        let Self { rows, feeds, dirty } = self;
+        for (at, fed_by) in feeds.iter() {
+            let (Some(colours), Some(row)) = (colours_of(fed_by.as_slice()), rows.get_mut(*at as usize)) else {
+                continue;
+            };
             for (register, colour) in colours.iter().take(4).enumerate() {
                 if row.light_color[register] != *colour {
                     row.light_color[register] = *colour;
-                    t.dirty = true;
+                    *dirty = true;
                 }
             }
         }
-    });
-}
+    }
 
-/// The buffer as the rows are now, padded to a power of two rows so that it keeps its size (a buffer of another size is a
-/// new buffer and each material's bind group is made again; the same size is written in place).
-pub(super) fn instance_buffer() -> ShaderBuffer {
-    with_table(|t| {
-        let capacity = t.rows.len().next_power_of_two().max(64);
+    /// The buffer as the rows are now, padded to a power of two rows so that it keeps its size (a buffer of another size is
+    /// a new buffer and each material's bind group is made again; the same size is written in place).
+    pub(super) fn buffer(&mut self) -> ShaderBuffer {
+        let capacity = self.rows.len().next_power_of_two().max(64);
         let mut bytes = Vec::with_capacity(capacity * StaticInstance::BYTES);
-        for row in &t.rows {
+        for row in &self.rows {
             row.write(&mut bytes);
         }
         bytes.resize(capacity * StaticInstance::BYTES, 0);
-        t.dirty = false;
+        self.dirty = false;
         ShaderBuffer::new(bytes, RenderAssetUsages::default())
-    })
+    }
 }
 
-pub(super) fn upload_static_instances(mut buffers: ResMut<Assets<ShaderBuffer>>) {
-    if with_table(|t| t.dirty)
-        && let Err(e) = buffers.insert(STATIC_INSTANCES.id(), instance_buffer())
+pub(super) fn upload_static_instances(
+    mut instances: ResMut<StaticInstances>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
+) {
+    if instances.dirty
+        && let Err(e) = buffers.insert(STATIC_INSTANCES.id(), instances.buffer())
     {
         error!("the static instances' buffer: {e}");
     }
@@ -305,9 +305,10 @@ mod static_instance_tests {
     /// material's bind group would be made again) until it is full.
     #[test]
     fn the_buffer_keeps_its_size_while_rows_are_added() {
-        let before = instance_buffer().buffer_size();
-        add_static_instance(StaticInstance::default(), Vec::new());
-        assert_eq!(instance_buffer().buffer_size(), before);
+        let mut instances = StaticInstances::default();
+        let before = instances.buffer().buffer_size();
+        instances.add(StaticInstance::default(), Vec::new());
+        assert_eq!(instances.buffer().buffer_size(), before);
         assert_eq!(before as usize % StaticInstance::BYTES, 0);
     }
 }

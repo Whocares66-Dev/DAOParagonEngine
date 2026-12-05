@@ -1,6 +1,9 @@
 //! The loader of a level's spawn and its cache: each model, mesh file and chunk read once.
 
-use crate::render::material::{DefaultTextures, static_mesh::DaoStatic};
+use crate::render::material::{
+    DefaultTextures,
+    static_mesh::{DaoStatic, StaticInstances},
+};
 use crate::render::render_path::AreaLook;
 use crate::render::state::Sampler;
 use crate::world::level::lights::{LevelLamp, LevelProbe};
@@ -88,6 +91,8 @@ pub(super) struct Loader<'a> {
     pub(super) meshes: &'a mut Assets<Mesh>,
     pub(super) standard: &'a mut Assets<StandardMaterial>,
     pub(super) statics: &'a mut Assets<DaoStatic>,
+    /// The static meshes' rows ([`crate::render::material::static_mesh::StaticInstance`]), a row given to each mesh drawn so.
+    pub(super) instances: &'a mut StaticInstances,
     pub(super) terrains: &'a mut Assets<crate::render::material::terrain::DaoTerrain>,
     pub(super) skies: &'a mut Assets<crate::render::material::sky::DaoSky>,
     pub(super) clouds: &'a mut Assets<crate::render::material::sky::DaoClouds>,

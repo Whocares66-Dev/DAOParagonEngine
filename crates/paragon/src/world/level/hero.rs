@@ -208,6 +208,7 @@ pub fn spawn_character(
         meshes: &mut assets.meshes,
         standard: &mut assets.standard,
         statics: &mut assets.statics,
+        instances: &mut assets.instances,
         terrains: &mut assets.terrains,
         skies: &mut assets.skies,
         clouds: &mut assets.clouds,

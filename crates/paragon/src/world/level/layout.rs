@@ -56,13 +56,14 @@ pub fn spawn_level(
     mut meshes: ResMut<Assets<Mesh>>,
     mut standard: ResMut<Assets<StandardMaterial>>,
     mut statics: ResMut<Assets<DaoStatic>>,
-    (mut terrains, mut skies, mut waters, mut bindposes, mut tree_materials, game): (
+    (mut terrains, mut skies, mut waters, mut bindposes, mut tree_materials, game, mut instances): (
         ResMut<Assets<crate::render::material::terrain::DaoTerrain>>,
         ResMut<Assets<crate::render::material::sky::DaoSky>>,
         ResMut<Assets<crate::render::material::water::DaoWater>>,
         ResMut<Assets<SkinnedMeshInverseBindposes>>,
         ResMut<Assets<crate::render::material::tree::DaoTree>>,
         Res<GameDir>,
+        ResMut<crate::render::material::static_mesh::StaticInstances>,
     ),
     mut characters: ResMut<Assets<crate::render::material::character::DaoCharacter>>,
     (mut flows, mut lavas, mut clouds, mut vistas, mut distortions): (
@@ -88,6 +89,7 @@ pub fn spawn_level(
         meshes: &mut meshes,
         standard: &mut standard,
         statics: &mut statics,
+        instances: &mut instances,
         terrains: &mut terrains,
         skies: &mut skies,
         clouds: &mut clouds,
