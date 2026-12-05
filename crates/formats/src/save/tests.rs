@@ -920,7 +920,7 @@ fn the_metadata_gives_the_load_screens_fields() {
 }
 
 /// A list whose count runs past the bytes, or a child whose offset is past them, shall read as nothing, never a
-/// panic, the rest of the save read as it is: a campaign that does not read is the record's default.
+/// panic, the rest of the save read as it is: a campaign that fails to read is the record's default.
 #[test]
 fn a_list_or_child_past_the_end_reads_as_nothing() {
     let mut bytes = gff(

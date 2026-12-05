@@ -91,7 +91,7 @@ impl Table {
                 VERSION_HUFFMAN => {
                     return Err(ReadError {
                         at: 16,
-                        what: "a Huffman-coded talk table (TLK V0.5), which is not read",
+                        what: "a Huffman-coded talk table (TLK V0.5), which is refused",
                     });
                 }
                 _ => {
@@ -158,8 +158,8 @@ impl Table {
             Text::At(at) => at,
         };
         let mut units = Vec::new();
-        for pair in self.bytes.get(at..)?.chunks_exact(2) {
-            let unit = u16::from_le_bytes([pair[0], pair[1]]);
+        for pair in self.bytes.get(at..)?.as_chunks::<2>().0 {
+            let unit = u16::from_le_bytes(*pair);
             if unit == 0 {
                 return Some(
                     char::decode_utf16(units)

@@ -303,7 +303,7 @@ fn key(name: &str) -> u32 {
 impl Store {
     /// The store built as `GdaStore::Load` (0x004E0BF0) builds it from the listing of every `.gda` in the resource
     /// manager's order (`ResMan::ListNames` with no exclusion) and `open`, the copy the game takes of a name in any
-    /// case, read as a table (none where there is none or it does not read). An empty listing builds nothing.
+    /// case, read as a table (none where there is none or it fails to read). An empty listing builds nothing.
     pub fn load<S: AsRef<str>>(listing: &[S], mut open: impl FnMut(&str) -> Option<Arc<Table>>) -> Self {
         let mut store = Self::default();
         if listing.is_empty() {

@@ -72,7 +72,7 @@ pub fn f64_at(bytes: &[u8], at: usize, what: &'static str) -> Result<f64, ReadEr
 /// UTF-16LE text of `units` code units at `at`, a lone surrogate becoming U+FFFD.
 pub fn utf16_at(bytes: &[u8], at: usize, units: usize, what: &'static str) -> Result<String, ReadError> {
     let raw = slice(bytes, at, units.checked_mul(2).ok_or(ReadError { at, what })?, what)?;
-    let units = raw.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]]));
+    let units = raw.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c));
     Ok(char::decode_utf16(units)
         .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
         .collect())

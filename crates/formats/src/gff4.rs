@@ -31,7 +31,7 @@
 //!
 //! # Reading
 //!
-//! [`File::parse`] checks the header and the templates and answers a [`ReadError`] for a file it does not read. After
+//! [`File::parse`] checks the header and the templates and answers a [`ReadError`] for a file it refuses. After
 //! that every read of a field answers an `Option`: none where the struct has no such field, where the field is of
 //! another kind than asked, where its reference is null, or where the value would lie outside the bytes. A field that
 //! is there and holds 0 is `Some(0)`: the game's own readers tell the two apart ([`Struct::has`],
@@ -272,7 +272,7 @@ impl<'a> File<'a> {
             b"PS3 " | b"X360" => {
                 return Err(ReadError {
                     at: 8,
-                    what: "a console's GFF4 (big-endian), which is not read",
+                    what: "a console's GFF4 (big-endian), which is refused",
                 });
             }
             _ => {
@@ -290,7 +290,7 @@ impl<'a> File<'a> {
             if bytes::u32_at(bytes, 24, "GFF4 shared string count")? != 0 {
                 return Err(ReadError {
                     at: 24,
-                    what: "a GFF4 V4.1 with shared strings, which is not read",
+                    what: "a GFF4 V4.1 with shared strings, which is refused",
                 });
             }
             at = 32;
@@ -435,8 +435,8 @@ impl<'a> File<'a> {
     fn floats_at(&self, at: usize, count: usize) -> Option<Floats> {
         let raw = bytes::slice(self.bytes, at, count.checked_mul(4)?, "GFF4 floats").ok()?;
         let mut values = [0.0; 16];
-        for (value, four) in values.iter_mut().zip(raw.chunks_exact(4)) {
-            *value = f32::from_le_bytes([four[0], four[1], four[2], four[3]]);
+        for (value, four) in values.iter_mut().zip(raw.as_chunks::<4>().0) {
+            *value = f32::from_le_bytes(*four);
         }
         Some(Floats { values, len: count })
     }
@@ -821,12 +821,14 @@ impl<'f> Struct<'f> {
             .or_else(|| self.list_bytes(label, Type::S32))
             .unwrap_or_default();
         bytes
-            .chunks_exact(4)
-            .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| u32::from_le_bytes(*c))
             .collect()
     }
 
-    /// A list of strings (a campaign's package list): each element a string's slot. A string that does not read ends
+    /// A list of strings (a campaign's package list): each element a string's slot. A string that fails to read ends
     /// the list there. Empty for a field that is no such list.
     pub fn strings(&self, label: u32) -> Vec<String> {
         let Some(list) = self.list(label) else {
@@ -855,8 +857,10 @@ impl<'f> Struct<'f> {
     pub fn float_list(&self, label: u32) -> Vec<f32> {
         self.list_bytes(label, Type::F32)
             .unwrap_or_default()
-            .chunks_exact(4)
-            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| f32::from_le_bytes(*c))
             .collect()
     }
 }

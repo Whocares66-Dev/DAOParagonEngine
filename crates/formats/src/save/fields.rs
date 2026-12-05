@@ -102,7 +102,7 @@ pub(super) fn quaternions(s: &Struct<'_>, label: u32) -> Vec<[f32; 4]> {
 
 /// Sixteen-byte elements as four little-endian floats each.
 fn floats_of(bytes: &[u8]) -> impl Iterator<Item = [f32; 4]> + '_ {
-    bytes.chunks_exact(16).map(|e| {
+    bytes.as_chunks::<16>().0.iter().map(|e| {
         let f = |i: usize| f32::from_le_bytes([e[i], e[i + 1], e[i + 2], e[i + 3]]);
         [f(0), f(4), f(8), f(12)]
     })

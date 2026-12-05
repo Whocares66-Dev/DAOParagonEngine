@@ -53,7 +53,7 @@ pub enum Kind {
     /// A folder of loose files (`DirectorySource`, rank 0).
     Folder,
     /// A folder whose `DirectorySource` has its word at +0xC0 set (rank 1, `GetSortRank` 0x004CF1B0). What sets it is
-    /// not read; the caller that knows gives it.
+    /// inferred, open on #169; the caller that knows gives it.
     FolderRanked,
     /// A `.rim` archive (`RIMSource`, rank 2).
     Rim,
@@ -195,7 +195,7 @@ impl Index {
     /// the same name was added before, which stands.
     ///
     /// Inferred: that the types a source is listed under are its resources' own (the exe keeps a list of types on the
-    /// source, filled where the source is opened, which was not read).
+    /// source, filled where the source is opened, whose reading is open on #169).
     pub fn add(&mut self, source: Source) -> Option<usize> {
         let at = self.place_in(&self.order, &source)?;
         let place = self.sources.len();

@@ -33,14 +33,14 @@
 //! campaign's entry), the field is that constant where absent, and the part's doc says which.
 //!
 //! Every read is bounds-checked: [`Save::parse`] answers an error for bytes that are no GFF4 or no save, and a part
-//! that does not read gives what it held, as a damaged save loads in the engine. Nothing here panics on any bytes.
+//! that fails to read gives what it held, as a damaged save loads in the engine. Nothing here panics on any bytes.
 //!
 //! # What is read
 //!
-//! Every part daolib-sys's `Saved*` records carry, from the version and the metadata to the event queue. Not read,
+//! Every part daolib-sys's `Saved*` records carry, from the version and the metadata to the event queue. Left out,
 //! though the loaders read them: a creature's looping animation, interaction radius, heartbeat, ghost, statue,
 //! show-as-ally, can-change-equipment, max items, crafting recipes, treasure group, default sound set and minimised
-//! headers; a placeable's RoomIDs (not saved); a trap's and a transition's fields (written, not read); the story so
+//! headers; a placeable's RoomIDs (not saved); a trap's and a transition's fields (written, ignored on load); the story so
 //! far of the save (16008, which the load reads nowhere).
 
 pub mod area;

@@ -498,9 +498,11 @@ impl<'a> Struct<'a> {
             return Vec::new();
         };
         entries
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter_map(|c| {
-                let item = u32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+                let item = u32::from_le_bytes(*c);
                 struct_at(self.bytes, self.sections, item as usize)
             })
             .collect()

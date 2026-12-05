@@ -65,7 +65,7 @@ impl TalkTables {
     /// where `has` says the manager has no file of the language (`ResMan::HasResource` 0x004C5E40), opened and added
     /// at the end; then, only where that table was added, the same name's `_f` table of the same language where `has`
     /// says there is one. False where the plain table was not added. `open` is the copy the game takes of a name in
-    /// any case, read as a table; one that is there but does not read counts as not added (the exe adds whatever bytes
+    /// any case, read as a table; one that is there but fails to read counts as not added (the exe adds whatever bytes
     /// it finds).
     pub fn load_tables(
         &mut self,

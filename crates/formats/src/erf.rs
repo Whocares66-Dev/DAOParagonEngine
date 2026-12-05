@@ -12,7 +12,7 @@
 //! |---|---|---|
 //! | 0 | 16 | the magic, `ERF V2.0` as eight UTF-16LE units |
 //! | 16 | 4 | the number of entries |
-//! | 20 | 12 | a year, a day and a word, not read |
+//! | 20 | 12 | a year, a day and a word, which the reader skips |
 //! | 32 | 72 each | the entries: the name as 32 UTF-16LE units, NUL-padded, then the offset (u32) and the size (u32) |
 //!
 //! Version 2.2 (as DAOLib reads it, after xoreos's `erffile.cpp`):
@@ -22,8 +22,8 @@
 //! | 0 | 16 | the magic, `ERF V2.2` |
 //! | 16 | 4 | the number of entries |
 //! | 32 | 4 | flags: bits 4 to 7 how the entries are enciphered (0 not), bits 29 to 31 how compressed (0 not) |
-//! | 36 | 4 | a module id, not read |
-//! | 40 | 16 | a password's digest, not read |
+//! | 36 | 4 | a module id, which the reader skips |
+//! | 40 | 16 | a password's digest, which the reader skips |
 //! | 56 | 76 each | the entries: the name, the offset, the packed size, the size |
 //!
 //! An archive is large (the largest of the install is 425 MiB), so the reader takes the directory's bytes alone
@@ -165,7 +165,7 @@ pub struct Directory {
 
 impl Directory {
     /// Reads the directory from the archive's first bytes, which must hold it whole ([`Header::directory_size`]): a
-    /// directory cut short is refused, not read in part.
+    /// directory cut short is refused whole, none of it kept.
     pub fn read(start: &[u8]) -> Result<Self, ReadError> {
         let header = read_header(start)?;
         let (first, entry_size) = header.sizes();
@@ -249,8 +249,10 @@ impl Directory {
 fn name_at(start: &[u8], at: usize) -> Result<String, ReadError> {
     let field = bytes::slice(start, at, NAME_SIZE, "an entry's name")?;
     let units = field
-        .chunks_exact(2)
-        .position(|unit| unit == [0, 0])
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .position(|unit| *unit == [0, 0])
         .unwrap_or(NAME_UNITS);
     bytes::utf16_at(start, at, units, "an entry's name")
 }

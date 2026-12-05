@@ -1,7 +1,7 @@
 //! The campaign and the module's state (`MODU`, the top struct's 16000), read by the module's load (0x005FF8B0) in the
 //! order the entry area list, the entry area, its position and orientation, the time before decay, the variables, the
 //! groups (replacing all), the journal, the world map, the plot actions, the resource, the ambient dialogues. The
-//! module's own ObjectID (23) is written and not read.
+//! module's own ObjectID (23) is written and ignored on load.
 //!
 //! A value the struct lacks is the loader's own default (0, empty; the entry's orientation (1, 0, 0), `ReadVector3ById`
 //! with that default at CCModule.cpp:870), except the time before decay, which is none where absent or unset.
@@ -30,7 +30,7 @@ pub struct SavedBark {
 /// The module and its state (`MODU`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SavedCampaign {
-    /// The module's ObjectID as written (-1 where absent); the engine does not read it.
+    /// The module's ObjectID as written (-1 where absent); the engine's load ignores it.
     pub id: u32,
     /// The campaign's .cif (16014).
     pub resource: String,

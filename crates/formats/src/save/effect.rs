@@ -6,7 +6,7 @@
 //! - An effect (`GME1`, the object's 16623): `CGameEffect::ReadFromSave` (0x00A656F0) lays the save over a new effect
 //!   (its constructor 0x00A652A0: creator -1) and applies nothing.
 //! - A command (`CMD1`, the object's 16721 list, and its action queue's current command): read by 0x00744DF0; its
-//!   SavegameCommandID (16723) is written and not read, a restored command getting a new id.
+//!   SavegameCommandID (16723) is written and ignored on load, a restored command getting a new id.
 //! - A sub-action (`SAC1`, the action queue `CAQ1` 16740's list 16730): read by 0x00744FC0.
 //!
 //! An object's commands and action queue are restored only on a saved game's load, not when an area is returned to

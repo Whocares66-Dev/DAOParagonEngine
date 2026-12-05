@@ -1,7 +1,7 @@
 //! The game's file formats, read in Rust with no dependencies: Paragon's own readers, which take over from DAOLib's
 //! C++ core and the native shim family by family (the user's decision, 2026-12-04: Paragon stands on its own).
 //!
-//! A reader here takes bytes and gives plain values: no file is opened, no install is assumed, so each is tested alone
+//! A reader here takes bytes and gives plain values: no file is opened, no install is needed, so each is tested alone
 //! on bytes made in the test. Until a family is switched over, DAOLib's reader of it (through daolib-sys) is the
 //! oracle: paragon-data's tests read the same files of the player's install both ways and compare every value. An item
 //! is named by its path, and nothing is re-exported here.

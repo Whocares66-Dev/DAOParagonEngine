@@ -5,7 +5,7 @@
 //! 0x0067A690: 0 plain, 1 transition, 2 trap, 3 reverb, 4 reverb with sounds, 5 music, any other plain; an absent one
 //! reads 0 at 0x00687B9D), not by the struct's label, and loads it from its template, then the save over it
 //! (0x0079A7E0 and its kin). The outline's points (16101) are each less the trigger's position, as the writer
-//! (0x00799E10) makes them, and the load adds the position back. The ObjectID is written and not read (a trigger gets a
+//! (0x00799E10) makes them, and the load adds the position back. The ObjectID is written and ignored on load (a trigger gets a
 //! new id at each load), nor are a trap's 16103 to 16107 or a transition's 16110. A field that is none keeps the
 //! template's value.
 
@@ -29,7 +29,7 @@ pub struct SavedMusic {
 /// A trigger (`TRGR` and its kinds).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SavedTrigger {
-    /// The ObjectID as written; the engine does not read it.
+    /// The ObjectID as written; the engine's load ignores it.
     pub id: Option<u32>,
     /// The struct's template label (`TRGR`, `TRAT`, ...), a cross-check of `trigger_type`.
     pub kind: String,

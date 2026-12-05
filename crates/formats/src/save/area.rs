@@ -184,7 +184,7 @@ impl SavedWaypoint {
     }
 }
 
-/// A store (`STO1`, an area's 16017), read by 0x007EC0B0 over its template: the ObjectID is not read (a store gets a
+/// A store (`STO1`, an area's 16017), read by 0x007EC0B0 over its template: the ObjectID is ignored (a store gets a
 /// new id at each load), the buy lists are appended to the template's, the items are its stock as left.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SavedStore {
