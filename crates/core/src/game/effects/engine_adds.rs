@@ -114,6 +114,28 @@ pub fn on_anim_event_decapitate_vfx(world: &mut World, tables: Option<&dyn Data>
     world.vfx_places.push((object, DECAPITATE_BLOOD_VFX));
 }
 
+/// The visual effects row of a blocked weapon's spark (`OnAnimEventWeaponBlocked` 0x006A5B70: `MOV dword ptr [ESP + 8], 8`
+/// at 0x006A5BBC, the request's row).
+pub const WEAPON_BLOCKED_VFX: i32 = 8;
+
+/// The farthest model level of detail a blocked weapon still sparks at (`Lod::IsModelLevelAtMost2` 0x007C4990: `CMP EAX,
+/// 2; SETLE AL` at 0x007C499F, signed, so a creature with no model, level -1, passes).
+pub const WEAPON_BLOCKED_FARTHEST_LEVEL: i32 = 2;
+
+/// `CCCreature::OnAnimEventWeaponBlocked` (0x006A5B70; the animation event 21): a creature whose model is drawn at level
+/// of detail [`WEAPON_BLOCKED_FARTHEST_LEVEL`] or nearer (`GetModelLodLevel`, slot 0x64 of its effects holder, CALL
+/// 0x006A5B97, `JE` at 0x006A5BA1) has the spark [`WEAPON_BLOCKED_VFX`] placed on it (`VfxManager::Place` with no
+/// position and no effect behind it); a farther one, nothing. The event is taken either way. Not for a thing that is
+/// not a creature. The level is the one the host last gave ([`World::model_levels`]).
+pub fn on_anim_event_weapon_blocked(world: &mut World, object: u32) {
+    let creature = world
+        .get(object)
+        .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
+    if creature && world.get_model_lod_level(object) <= WEAPON_BLOCKED_FARTHEST_LEVEL {
+        world.vfx_places.push((object, WEAPON_BLOCKED_VFX));
+    }
+}
+
 /// The engine integer `EffectMatcher::VfxIs` (0x00742D10) reads: `PUSH 0x2` before `CDataArrays::GetInteger` (0x00742D14).
 const VFX_IS_INT: usize = 2;
 

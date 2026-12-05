@@ -83,10 +83,9 @@ pub enum ClipEventKind {
     AnimationDone,
     /// 16: an emitter is detonated (`OnAnimEventDetonateEmitter` 0x006958A0). Not handed out here: it only draws.
     DetonateEmitter,
-    /// 21: a blocked weapon's spark (`OnAnimEventWeaponBlocked` 0x006A5B70: where the creature's model is at level of
-    /// detail 2 or nearer, `Lod::IsModelLevelAtMost2`, the visual effect 8 is placed on it through `VfxManager::Place`
-    /// with no position, and the event is taken either way). Not handed out here: it only draws, and its port wants the
-    /// model's level of detail asked of the body and effect 8 placed by the effects' visuals.
+    /// 21: a blocked weapon's spark (`OnAnimEventWeaponBlocked` 0x006A5B70,
+    /// [`engine_adds::on_anim_event_weapon_blocked`]): where the creature's model is at level of detail 2 or nearer the
+    /// visual effect 8 is placed on it, and the event is taken either way.
     WeaponBlocked,
     /// 23 and 24: a start clip locks and unlocks the movement's animation; 25: a clip names the stop clip to play next;
     /// 26: a clip sets the phase the walk and run loops restart at. The movement's animation takes these
@@ -336,6 +335,7 @@ fn creature_reader(f: &mut Functions<'_>, body: &mut dyn ClipEventBody, event: &
             engine_adds::on_anim_event_decapitate_vfx(f.game.world, f.game.tables, creature)
         }
         ClipEventKind::DeathblowDamage => engine_adds::on_anim_event_deathblow_damage(&mut f.game, creature, text),
+        ClipEventKind::WeaponBlocked => engine_adds::on_anim_event_weapon_blocked(f.game.world, creature),
         ClipEventKind::VictimAttach | ClipEventKind::AttackerAttach => {
             // `CCCreature::OnAttachPointEvent` 0x0069E5B0.
             let kind = event.kind.id() as i32;

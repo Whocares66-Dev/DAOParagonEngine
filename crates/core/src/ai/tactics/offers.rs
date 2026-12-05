@@ -470,12 +470,13 @@ mod tests {
         assert_eq!(offers.targets(a), [(3, NamedFollower::NoFollower)]);
     }
 
-    /// `ListCommands` (0x007AFE80): a command whose cells do not all read is passed over; a `UseType` other than 0, 2 and 4
-    /// is never offered; a target whose `Type` is 0 has none.
+    /// When the commands for a target are listed, a command whose four cells do not all read shall be passed over, one
+    /// whose `UseType` is not 0, 2 or 4 shall never be offered, and a target whose `Type` is 0 shall have none.
+    /// [PartyTactics::ListCommands 0x007AFE80]
     #[test]
     fn a_command_needs_every_cell_and_a_known_use() {
         let (w, _, a, _) = party();
-        let data = tables()
+        let mut data = tables()
             .int(141, "FollowerAI", 8, 1)
             .int(141, "ValidForTarget", 8, 4)
             .int(141, "FollowerAI", 19, 1)
@@ -483,9 +484,13 @@ mod tests {
             .int(141, "UseType", 19, 3)
             .int(141, "UseItem", 19, 0)
             .int(140, "FollowerAI", 7, 1)
-            .int(140, "Type", 7, 0)
-            .ids(141, &[2, 8, 19]);
+            .int(140, "Type", 7, 0);
+        // The command table's rows are these three alone: the first list given for a table is the one read, so the
+        // fixture's own is taken out first, else rows 8 and 19 would never be walked.
+        data.ids.retain(|(table, _)| *table != 141);
+        let data = data.ids(141, &[2, 8, 19]);
         let offers = Offers::new(&w, &data);
+        assert_eq!(offers.rows(141), [2, 8, 19], "the two refused rows are walked");
         assert_eq!(
             offers.commands(a, 3, 0),
             [2],

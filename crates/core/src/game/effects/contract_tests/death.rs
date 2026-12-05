@@ -15,7 +15,7 @@ use crate::game::effects::death::{
     DEAD, DIE_ANIMATION, DeathPlay, SPAWN_DEAD, SPAWNED_DEAD_MARK, death_placement, death_shown, death_step,
     execute_effect_holds_dead, get_death_animation, play_death,
 };
-use crate::game::effects::engine_adds::{DEATHBLOW_BLOOD_EFFECT, DECAPITATE_BLOOD_VFX};
+use crate::game::effects::engine_adds::{DEATHBLOW_BLOOD_EFFECT, DECAPITATE_BLOOD_VFX, WEAPON_BLOCKED_VFX};
 use crate::game::effects::{DURATION_EQUIPPED, DURATION_INSTANT, TYPE_VISUAL_EFFECT, Visual};
 use crate::game::party::membership::{ACTIVE, join_new_game};
 use crate::game::party::selection::selection;
@@ -1844,6 +1844,24 @@ fn a_decapitation_places_the_blood_on_a_creature_that_bleeds() {
             w.visuals.played_once().is_empty() && effect_on(&w, c).is_empty(),
             "{case}: no effect"
         );
+    }
+}
+
+/// When a clip's weapon-blocked event comes to a creature whose model is drawn at level of detail 2 or nearer, the
+/// creature shall immediately place visual row 8 on itself, once; a creature drawn farther shall place nothing, and one
+/// with no model (level -1) places it. [OnAnimEventWeaponBlocked 0x006A5B70: IsModelLevelAtMost2 0x007C4990 `CMP EAX, 2;
+/// SETLE`, the row at 0x006A5BBC]
+#[test]
+fn a_blocked_weapon_sparks_on_a_creature_drawn_near() {
+    for (level, placed) in [(Some(0), true), (Some(2), true), (Some(3), false), (None, true)] {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        if let Some(level) = level {
+            w.model_levels.insert(c, level);
+        }
+        crate::game::effects::engine_adds::on_anim_event_weapon_blocked(&mut w, c);
+        let places = if placed { vec![(c, WEAPON_BLOCKED_VFX)] } else { Vec::new() };
+        assert_eq!(w.vfx_places, places, "level {level:?}");
     }
 }
 
