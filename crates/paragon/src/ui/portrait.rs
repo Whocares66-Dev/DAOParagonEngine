@@ -39,6 +39,7 @@
 use crate::boundary::relay;
 use crate::render::material::{character::DaoCharacter, character::DaoCharacterParams};
 use crate::scripting::{ScriptObject, rules};
+use crate::ui::stage::head_transform;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{Install, figures::Paperdoll};
 use bevy::camera::RenderTarget;
@@ -49,6 +50,7 @@ use bevy::render::render_resource::PipelineCache;
 use bevy::render::render_resource::{TextureFormat, TextureUsages};
 use bevy::render::view::{Msaa, Tonemapping};
 use bevy::render::{Render, RenderApp, RenderSystems};
+use bevy::transform::helper::TransformHelper;
 use daolib_sys::Clip;
 use paragon_core::gui::PortraitRender;
 use paragon_core::gui::portrait::paper_moves;
@@ -588,11 +590,20 @@ pub(crate) struct Rig;
 #[derive(bevy::ecs::system::SystemParam)]
 struct Figures<'w, 's> {
     children: Query<'w, 's, &'static Children>,
-    named: Query<'w, 's, (&'static Name, &'static GlobalTransform)>,
-    transforms: Query<'w, 's, &'static GlobalTransform>,
+    names: Query<'w, 's, &'static Name>,
     meshes: Query<'w, 's, (), With<Mesh3d>>,
     characters: ResMut<'w, Assets<DaoCharacter>>,
-    locals: Query<'w, 's, &'static mut Transform, Without<Rig>>,
+    /// The figures' local transforms (the pose written), the camera's and its light's, and the places made from the locals
+    /// ([`TransformHelper`], which reads every `Transform`): one at a time.
+    transforms: ParamSet<
+        'w,
+        's,
+        (
+            Query<'w, 's, &'static mut Transform, Without<Rig>>,
+            Query<'w, 's, &'static mut Transform, With<Rig>>,
+            TransformHelper<'w, 's>,
+        ),
+    >,
     rests: Query<'w, 's, &'static crate::world::level::creature_spawn::ClipRest>,
     materials: Query<'w, 's, &'static MeshMaterial3d<DaoCharacter>>,
     standards: Query<'w, 's, (), With<MeshMaterial3d<StandardMaterial>>>,
@@ -656,7 +667,6 @@ fn make(
     objects: crate::scripting::Objects,
     paper: Query<(Entity, &Paperdoll)>,
     figures: Figures,
-    mut rigs: Query<&mut Transform, With<Rig>>,
     compiling: Res<Compiling>,
 ) {
     // Whether a subject has a figure in the scene (one not drawn yet, or not in the area, has no portrait yet).
@@ -669,11 +679,10 @@ fn make(
     };
     let Figures {
         children,
-        named,
-        transforms,
+        names,
         meshes,
         mut characters,
-        mut locals,
+        mut transforms,
         rests,
         materials,
         standards,
@@ -741,7 +750,7 @@ fn make(
             current.dressed = true;
             current.bones = children
                 .iter_descendants(current.sitter)
-                .filter_map(|d| named.get(d).ok().map(|(n, _)| (n.as_str().to_ascii_lowercase(), d)))
+                .filter_map(|d| names.get(d).ok().map(|n| (n.as_str().to_ascii_lowercase(), d)))
                 .collect();
             // On the portrait layer alone, and each character material its own, which the rig lights.
             for d in children.iter_descendants(current.sitter) {
@@ -763,17 +772,11 @@ fn make(
         if current.dressed {
             if let Some(clip) = &current.clip {
                 let rest = rests.get(current.sitter).ok();
-                pose(clip, current.pose.expression, rest, &current.bones, &mut locals);
+                pose(clip, current.pose.expression, rest, &current.bones, &mut transforms.p0());
             }
-            let head = children.iter_descendants(current.sitter).find_map(|d| {
-                named
-                    .get(d)
-                    .ok()
-                    .filter(|(n, _)| n.as_str().eq_ignore_ascii_case("head"))
-                    .map(|(_, t)| t.translation())
-            });
-            if let Ok(scene) = transforms.get(current.scene) {
-                let shot = place_camera(scene, head, &current.pose, rig);
+            let shot = shoot(current.sitter, current.scene, &current.pose, rig, &children, &names, &transforms.p2());
+            if let Some(shot) = shot {
+                let mut rigs = transforms.p1();
                 if let Ok(mut t) = rigs.get_mut(current.camera) {
                     *t = shot.camera;
                 }
@@ -993,6 +996,25 @@ pub(crate) fn sitter_look(
         )
     });
     (resref, look)
+}
+
+/// `PlaceCamera` (0x007F3130) for the studio's figure `sitter` in its scene `scene`: the head read as
+/// `CCCreature::HeadTransform` (0x006A1EF0) reads it, after the clone's pose and turn are set (`RefreshClone`'s clip time,
+/// then `SetOrientation` at 0x007F35CD), its transforms brought up to date ([`head_transform`]). The studio runs before the
+/// frame's propagation: the sitter's nodes, drawn earlier in the frame (`draw_sitters`), and the pose [`pose`] has just
+/// written are not in their `GlobalTransform`s yet. None where the scene is gone.
+fn shoot(
+    sitter: Entity,
+    scene: Entity,
+    pose: &Pose,
+    rig: &PortraitRig,
+    children: &Query<&Children>,
+    names: &Query<&Name>,
+    transforms: &TransformHelper,
+) -> Option<Shot> {
+    let scene = transforms.compute_global_transform(scene).ok()?;
+    let head = head_transform(sitter, children, names, transforms);
+    Some(place_camera(&scene, head, pose, rig))
 }
 
 /// Where PlaceCamera (0x007F3130) puts the camera and the rig for a figure whose `head` node is at `head` (Bevy's space;
@@ -1230,6 +1252,7 @@ pub(crate) fn aim(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::ecs::system::SystemState;
 
     /// PortraitRenderer::Setup sets the scene's flag (0x007F41A4), so the figure's blended passes keep the larger alpha:
     /// a hair pass blending SRCALPHA over INVSRCALPHA blends its alpha ONE and ONE by MAX in the portrait.
@@ -1307,5 +1330,50 @@ mod tests {
             position_v: 7.0,
         };
         assert_eq!(record_camera(&r), (1.0, 2.0, 5.0, 7.0, -6.0));
+    }
+
+    /// Fixture: where the portrait's scene stands, far under the level, and the head node's height over the sitter's
+    /// feet, metres, as two nodes give it.
+    const SCENE_AT: Vec3 = Vec3::new(0.0, -2000.0, 0.0);
+    const NECK: f32 = 1.5;
+    const HEAD_OVER_NECK: f32 = 0.2;
+
+    /// `PlaceCamera` (0x007F3130) frames the clone from its head as `CCCreature::HeadTransform` (0x006A1EF0) reads it,
+    /// the node's transforms brought up to date: a sitter drawn this frame, nothing of it propagated, is framed from its
+    /// head where it stands in the portrait's scene, not from the origin.
+    #[test]
+    fn a_sitter_drawn_this_frame_is_framed_from_where_its_head_stands() {
+        let mut world = World::new();
+        // The scene in the game's axes, as the studio turns it: the game's z up under Bevy's y up.
+        let scene_at =
+            Transform::from_translation(SCENE_AT).with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2));
+        let scene = world.spawn(scene_at).id();
+        let sitter = world.spawn((Transform::IDENTITY, ChildOf(scene))).id();
+        let neck = world
+            .spawn((Name::new("neck"), Transform::from_xyz(0.0, 0.0, NECK), ChildOf(sitter)))
+            .id();
+        let head = world
+            .spawn((
+                Name::new("head"),
+                Transform::from_xyz(0.0, 0.0, HEAD_OVER_NECK),
+                ChildOf(neck),
+            ))
+            .id();
+        // Nothing has propagated: the head's and the scene's GlobalTransforms are still at the origin.
+        assert_eq!(world.get::<GlobalTransform>(head).unwrap().translation(), Vec3::ZERO);
+        assert_eq!(world.get::<GlobalTransform>(scene).unwrap().translation(), Vec3::ZERO);
+        let mut state: SystemState<(Query<&Children>, Query<&Name>, TransformHelper)> = SystemState::new(&mut world);
+        let (children, names, transforms) = state.get(&world).unwrap();
+        let rig = PortraitRig::default();
+        let shot = shoot(sitter, scene, &Pose::DEFAULT, &rig, &children, &names, &transforms).unwrap();
+        // The head stands its height up the scene's z, Bevy's y.
+        let head_at = SCENE_AT + Vec3::Y * (NECK + HEAD_OVER_NECK);
+        let expected = place_camera(&GlobalTransform::from(scene_at), Some(head_at), &Pose::DEFAULT, &rig);
+        assert!(
+            shot.camera.translation.distance(expected.camera.translation) < 1e-3,
+            "{:?} against {:?}",
+            shot.camera.translation,
+            expected.camera.translation
+        );
     }
 }

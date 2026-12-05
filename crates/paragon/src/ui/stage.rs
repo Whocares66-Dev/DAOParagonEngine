@@ -449,23 +449,23 @@ fn tell_tree(
     tree.paperdoll.tint = pose.tint;
 }
 
-/// `CCCreature::HeadTransform` (0x006A1EF0): the world place of the figure's node named `head`, in the game's frame
-/// (Bevy's (x, y, z) is the game's (x, z, -y)), none where the figure has no such node yet. The exe brings the node's
-/// transforms up to date before it reads the place (`EnsureTransformsUpdated`, then `GetWorldTranslation`), so a creature
-/// made that frame gives its head where it stands; Bevy's own form of that is [`TransformHelper`], the place made from the
-/// local transforms of the node and its ancestors. The camera runs before the frame's propagation, where a figure drawn
-/// this frame still has every node's `GlobalTransform` at the origin (#520: the head's camera at the floor).
-fn head_transform(
+/// `CCCreature::HeadTransform` (0x006A1EF0): the world place of the figure's node named `head`, in Bevy's space, none
+/// where the figure has no such node yet. The exe brings the node's transforms up to date before it reads the place
+/// (`EnsureTransformsUpdated`, then `GetWorldTranslation`), so a creature made or posed that frame gives its head where it
+/// stands; Bevy's own form of that is [`TransformHelper`], the place made from the local transforms of the node and its
+/// ancestors. Its callers run before the frame's propagation, where a figure drawn this frame still has every node's
+/// `GlobalTransform` at the origin (#520: the head's camera at the floor): the creation stage's camera (`camera`) and
+/// the portraits' studio (`PlaceCamera` 0x007F3130, portrait.rs).
+pub(crate) fn head_transform(
     figure: Entity,
     children: &Query<&Children>,
     names: &Query<&Name>,
     transforms: &TransformHelper,
-) -> Option<paragon_core::math::Vec3> {
+) -> Option<Vec3> {
     let head = children
         .iter_descendants(figure)
         .find(|&node| names.get(node).is_ok_and(|n| n.as_str().eq_ignore_ascii_case("head")))?;
-    let b = transforms.compute_global_transform(head).ok()?.translation();
-    Some(Vec3::new(b.x, -b.z, b.y).core())
+    Some(transforms.compute_global_transform(head).ok()?.translation())
 }
 
 /// The camera over the stage: `UpdateCamera`'s targets when due, then the paperdoll's blend, given to the rig and the rig's
@@ -491,9 +491,11 @@ fn camera(
         return;
     }
     if stage.recamera {
+        // The head in the game's frame.
         let head = figures
             .iter()
-            .find_map(|figure| head_transform(figure, &children, &names, &transforms));
+            .find_map(|figure| head_transform(figure, &children, &names, &transforms))
+            .map(|head| crate::coords::to_game(head).core());
         // The exe calls `UpdateCamera` again as the creature is made (the command that makes it, 0x007C0BF0); here it stays
         // due until the head's preset has a figure to take the head of.
         let done = stage.update_camera(head);
@@ -551,9 +553,9 @@ mod tests {
         assert_eq!(world.get::<GlobalTransform>(head).unwrap().translation(), Vec3::ZERO);
         let mut state: SystemState<(Query<&Children>, Query<&Name>, TransformHelper)> = SystemState::new(&mut world);
         let (children, names, transforms) = state.get(&world).unwrap();
-        let place = head_transform(figure, &children, &names, &transforms).unwrap();
+        let place = crate::coords::to_game(head_transform(figure, &children, &names, &transforms).unwrap());
         let expected = MARK + Vec3::new(0.0, 0.0, NECK + HEAD_OVER_NECK);
-        assert!(place.glam().distance(expected) < 1e-4, "{place:?} against {expected}");
+        assert!(place.distance(expected) < 1e-4, "{place:?} against {expected}");
     }
 
     /// `CCCreature::HeadTransform` (0x006A1EF0) answers false where the model has no node named `head`: a figure whose
