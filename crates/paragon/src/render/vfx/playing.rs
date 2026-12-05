@@ -260,9 +260,13 @@ pub(crate) fn kept_life_of(asset: &EffectAsset) -> EffectLife {
 }
 
 /// What `FitDurationToVisual` (0x0079FA70) makes of an effect's duration for its visual (core's
-/// `ClipLengths::fitted_duration`).
+/// `ClipLengths::fitted_duration`, which works in the exe's whole milliseconds), in the seconds the host plays by.
 pub(crate) fn fitted_duration(asset: &EffectAsset, duration_type: i32, duration: f32) -> Option<(i32, f32)> {
-    tree_of(asset).1.fitted_duration(duration_type, duration)
+    let ms = paragon_core::ai::ai_slice::ms_of(duration) as i32;
+    tree_of(asset)
+        .1
+        .fitted_duration(duration_type, ms)
+        .map(|(kind, ms)| (kind, ms as f32 / paragon_core::ai::ai_slice::MS_PER_SECOND))
 }
 
 impl VisualEffect {

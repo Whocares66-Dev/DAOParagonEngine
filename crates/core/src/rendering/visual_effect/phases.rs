@@ -145,8 +145,12 @@ impl ClipLengths {
     /// an instant one with more than an impact, or a lasting one with an impact only, becomes temporary for its impact
     /// and duration clips; a temporary one ends the cessation's length early, an impact-only one no later than its clips.
     /// A clip of negative length counts as none (0x0079FAFE, 0x0079FB20, 0x0079FB4B). None: unchanged. The answer is the
-    /// duration type and the duration in seconds.
-    pub fn fitted_duration(&self, duration_type: i32, duration: f32) -> Option<(i32, f32)> {
+    /// duration type and the duration.
+    ///
+    /// All of it is in whole milliseconds, as the exe's ints are: the effect's duration (+0x24) and each clip's length as
+    /// `CCObject::AnimationLength` (0x00694E50) answers it, cut to a millisecond clip by clip (`GetLengthMs`) before any
+    /// is added or taken off, so two clips of 1.2345 s and 0.5678 s are 1801 ms together, not 1802.
+    pub fn fitted_duration(&self, duration_type: i32, duration_ms: i32) -> Option<(i32, i32)> {
         let only = self.impact_only();
         match duration_type {
             DURATION_INSTANT if only => return None,
@@ -154,13 +158,13 @@ impl ClipLengths {
             _ if !only => return None,
             _ => {}
         }
-        let length = |phase: Phase| self.of(phase).max(0.0);
+        let length = |phase: Phase| self.milliseconds(phase).max(0);
         let clips = length(Phase::Impact) + length(Phase::Duration);
         if duration_type != DURATION_TEMPORARY {
             return Some((DURATION_TEMPORARY, clips));
         }
-        let lasting = if only { duration.min(clips) } else { duration };
-        Some((DURATION_TEMPORARY, (lasting - length(Phase::Cessation)).max(0.0)))
+        let lasting = if only { duration_ms.min(clips) } else { duration_ms };
+        Some((DURATION_TEMPORARY, (lasting - length(Phase::Cessation)).max(0)))
     }
 }
 
@@ -389,8 +393,27 @@ mod tests {
         ClipLengths::new(seconds).impact_only()
     }
 
+    /// The fit of a duration given, and answered, in seconds that are whole milliseconds.
     fn fitted_duration(seconds: [f32; CLIP_PHASES], duration_type: i32, duration: f32) -> Option<(i32, f32)> {
-        ClipLengths::new(seconds).fitted_duration(duration_type, duration)
+        ClipLengths::new(seconds)
+            .fitted_duration(duration_type, (duration * 1000.0) as i32)
+            .map(|(kind, ms)| (kind, ms as f32 / 1000.0))
+    }
+
+    /// When a visual effect's duration is fitted to its visual, the engine shall work in whole milliseconds, each clip's
+    /// length cut to a millisecond before the clips are added or taken off the effect's own whole milliseconds.
+    /// [EffectsManager::FitDurationToVisual 0x0079FA70; CCObject::AnimationLength 0x00694E50]
+    #[test]
+    fn a_fitted_duration_is_whole_milliseconds_clip_by_clip() {
+        let clips = ClipLengths::new([0.0, 1.2345, 0.5678, 0.2509]);
+        assert_eq!(
+            clips.fitted_duration(INSTANT, 0),
+            Some((DURATION_TEMPORARY, 1234 + 567))
+        );
+        assert_eq!(
+            clips.fitted_duration(DURATION_TEMPORARY, 4999),
+            Some((DURATION_TEMPORARY, 4999 - 250))
+        );
     }
 
     /// An instant effect's duration type.

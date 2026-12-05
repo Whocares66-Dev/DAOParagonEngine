@@ -420,12 +420,11 @@ fn fit_duration(data: Option<&dyn crate::world::game::Data>, e: &mut EffectData)
     let Some(clips) = data.and_then(|data| data.visual_clip_seconds(e.visual_row_named())) else {
         return;
     };
-    // The clips' lengths are seconds as the files give them; the effect's duration is whole milliseconds, as the exe's
-    // `AnimationLength` (0x00694E50) answers each clip and the fit adds them (0x0079FA70).
-    let seconds = e.duration_ms as f32 / crate::ai::ai_slice::MS_PER_SECOND;
-    if let Some((duration_type, fitted)) = clips.fitted_duration(e.duration_type, seconds) {
+    // The clips' lengths are seconds as the files give them; the effect's duration is whole milliseconds, and the fit
+    // works in them, as the exe's `AnimationLength` (0x00694E50) answers each clip (0x0079FA70).
+    if let Some((duration_type, fitted)) = clips.fitted_duration(e.duration_type, e.duration_ms) {
         e.duration_type = duration_type;
-        e.duration_ms = crate::ai::ai_slice::ms_of(fitted) as i32;
+        e.duration_ms = fitted;
     }
 }
 
