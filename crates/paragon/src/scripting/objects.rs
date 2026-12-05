@@ -87,12 +87,14 @@ pub struct Gone(pub u32);
 
 /// `entity` made the drawing of the object of id `id`: it [`Draws`] the object's entity where the rules' world has the
 /// object (a drawing of another object moves to this one; a drawing of an id with no object draws no entity). A drawing
-/// made to draw is no longer [`Gone`].
+/// made to draw is no longer [`Gone`]. A body's rows go with its drawing to the object it draws now
+/// (`creature::clipset::rows_holder`).
 pub(crate) fn draw(entity: &mut EntityWorldMut, id: u32) {
     let object = entity
         .world()
         .get_resource::<Table>()
         .and_then(|table| table.entity(id));
+    let rows = crate::creature::clipset::take_rows(entity);
     entity.remove::<Gone>();
     match object {
         Some(object) => {
@@ -101,6 +103,9 @@ pub(crate) fn draw(entity: &mut EntityWorldMut, id: u32) {
         None => {
             entity.remove::<Draws>();
         }
+    }
+    if let Some(rows) = rows {
+        crate::creature::clipset::put_rows(entity, rows);
     }
 }
 

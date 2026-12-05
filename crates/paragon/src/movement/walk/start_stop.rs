@@ -9,6 +9,7 @@ use crate::world::level::{ClipTree, Install, Walker};
 use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
 use paragon_core::ai::movement::transition::{Held, Kind, start_translation_scale, stop_translation_scale};
+use paragon_core::animation::playing::PlayingRows;
 use std::sync::Arc;
 
 /// A transition row's clip for a creature (its node in its graph, its `.gad` and the root motion's totals): none in
@@ -91,13 +92,14 @@ pub(super) fn clear_transition(
     }
 }
 
-/// The clip of a creature's next animation (AnimBase +0x140), whose weight `PlayTransition` (0x00A6A300) reads at 0x00A6A3A9
-/// and sets to 0 at 0x00A6A6CE ([`ClipSet::play_transition`]): none for a row the creature has no clip of.
+/// The clip of a creature's next animation (AnimBase +0x140, its body's `rows`), whose weight `PlayTransition`
+/// (0x00A6A300) reads at 0x00A6A3A9 and sets to 0 at 0x00A6A6CE ([`ClipSet::play_transition`]): none for a row the
+/// creature has no clip of.
 pub(super) fn next_animation_clip(
-    transitions: &ClipSet,
+    rows: &PlayingRows,
     performer: Option<&crate::scripting::performer::Performer>,
 ) -> Option<AnimationNodeIndex> {
-    let row = transitions.next_animation();
+    let row = rows.next();
     performer?.clips.get(&row).map(|&(node, _)| node)
 }
 
@@ -120,10 +122,11 @@ pub(super) fn enter_stop(
     stop: Option<(TransitionClip, f32)>,
     performer: Option<&crate::scripting::performer::Performer>,
     player: Option<&mut AnimationPlayer>,
-    transitions: Option<&mut ClipSet>,
+    transitions: Option<(&mut ClipSet, &mut PlayingRows)>,
 ) -> Option<Held<AnimationNodeIndex>> {
     let row = stop_row_of(walker);
-    let (Some(((node, gad, totals), remaining)), Some(player), Some(transitions)) = (stop, player, transitions) else {
+    let (Some(((node, gad, totals), remaining)), Some(player), Some((transitions, rows))) = (stop, player, transitions)
+    else {
         return None;
     };
     let scale = stop_translation_scale(remaining, totals.travel);
@@ -144,8 +147,8 @@ pub(super) fn enter_stop(
             rate: 1.0,
         },
     );
-    let next = next_animation_clip(transitions, performer);
-    transitions.play_transition(player, node, crate::scripting::performer::MOVE_BLEND, next);
+    let next = next_animation_clip(rows, performer);
+    transitions.play_transition(rows, player, node, crate::scripting::performer::MOVE_BLEND, next);
     Some(Held {
         kind: Kind::Stop,
         row,
@@ -177,13 +180,13 @@ pub(super) fn enter_start(
     clip_of: &mut impl FnMut(i32) -> Option<TransitionClip>,
     performer: Option<&crate::scripting::performer::Performer>,
     player: Option<&mut AnimationPlayer>,
-    transitions: Option<&mut ClipSet>,
+    transitions: Option<(&mut ClipSet, &mut PlayingRows)>,
 ) -> Option<Held<AnimationNodeIndex>> {
     let running = paragon_core::ai::movement::is_run_speed(target_speed, walker.run_speed);
     let start = walker.start_clip(running);
     let (row, yaw_scale) = start.unwrap_or_default();
     match (start.and_then(|_| clip_of(row)), player, transitions) {
-        (Some((node, gad, totals)), Some(player), Some(transitions)) => {
+        (Some((node, gad, totals)), Some(player), Some((transitions, rows))) => {
             let scale = start_translation_scale(remaining, totals.travel);
             debug!(
                 "start row {row} at {:.3?}: translation x{scale:.3}, yaw x{yaw_scale:.3}",
@@ -202,19 +205,19 @@ pub(super) fn enter_start(
                     rate: 1.0,
                 },
             );
-            let next = next_animation_clip(transitions, performer);
-            transitions.play_transition(player, node, crate::scripting::performer::MOVE_BLEND, next);
+            let next = next_animation_clip(rows, performer);
+            transitions.play_transition(rows, player, node, crate::scripting::performer::MOVE_BLEND, next);
             Some(Held {
                 kind: Kind::Start,
                 row,
                 node,
             })
         }
-        (None, Some(player), Some(transitions)) => {
+        (None, Some(player), Some((transitions, rows))) => {
             if let Some((cycle, rate)) = performer.and_then(|p| p.cycle(walker.running)) {
                 let phase = walker.anim.restart_loops_phase();
                 transitions
-                    .play_movement(player, cycle, crate::scripting::performer::MOVE_BLEND)
+                    .play_movement(rows, player, cycle, crate::scripting::performer::MOVE_BLEND)
                     .repeat()
                     .set_speed(rate)
                     .set_seek_time(phase);
@@ -556,7 +559,8 @@ mod play_transition_tests {
         let began = world
             .run_system_once(
                 move |mut commands: Commands, mut walkers: Query<(&mut Walker, &mut AnimationPlayer, &mut ClipSet)>| {
-                    let (mut walker, mut player, mut transitions) = walkers.get_mut(entity).unwrap();
+                    let (mut walker, mut player, transitions) = walkers.get_mut(entity).unwrap();
+                    let mut rows = PlayingRows::default();
                     let at = Transform::default();
                     let mut root = RecordView::default();
                     if stop {
@@ -569,7 +573,7 @@ mod play_transition_tests {
                             None,
                             None,
                             Some(&mut player),
-                            Some(&mut transitions),
+                            Some((transitions.into_inner(), &mut rows)),
                         )
                     } else {
                         enter_start(
@@ -583,7 +587,7 @@ mod play_transition_tests {
                             &mut |_| None,
                             None,
                             Some(&mut player),
-                            Some(&mut transitions),
+                            Some((transitions.into_inner(), &mut rows)),
                         )
                     }
                 },

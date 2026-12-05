@@ -220,6 +220,7 @@ pub(crate) struct Bodies<'w, 's> {
     visibility: Query<'w, 's, &'static mut Visibility>,
     performers: Query<'w, 's, &'static mut Performer>,
     sets: Query<'w, 's, &'static mut ClipSet>,
+    rows: crate::creature::clipset::Rows<'w, 's>,
     transitions: MessageWriter<'w, SetTransition>,
     locks: MessageWriter<'w, MvmtLock>,
     offsets: MessageWriter<'w, SetOffset>,
@@ -430,8 +431,9 @@ impl BodyWrites<'_, '_, '_> {
         if paragon_core::animation::clip_end::blend_start(performer.kinds.of(node))
             == paragon_core::animation::clip_end::BlendStart::Done
             && let Ok(mut set) = self.of.sets.get_mut(entity)
+            && let Some(rows) = self.of.rows.of(entity)
         {
-            set.end_at_blend_start(node);
+            set.end_at_blend_start(node, rows);
         }
     }
 

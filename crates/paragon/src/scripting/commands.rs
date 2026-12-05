@@ -16,6 +16,7 @@ use bevy::ecs::world::CommandQueue;
 use bevy::prelude::*;
 use paragon_core::ai::movement::movement_controller::MovementController;
 use paragon_core::ai::pathfinding::grid::WalkGrid;
+use paragon_core::animation::playing::PlayingRows;
 use paragon_core::game::carry_out::{self, Carrying, CommandHost, StepCx, step_commands};
 use paragon_core::game::combat::combat_state;
 use paragon_core::game::commands::CommandData;
@@ -107,7 +108,7 @@ pub(super) fn stance(world: &mut World) {
         .get_resource::<crate::world::level::Install>()
         .map(|i| i.0.clone());
     let now = creature_clock(rules::rules(world));
-    let replay = with_body(world, entity, |world, performer, player, transitions, walker| {
+    let replay = with_body(world, entity, |world, performer, player, transitions, rows, walker| {
         // What changes of the combat state asked of this body (`CCCreature::EnterCombat` 0x006ABA40, `LeaveCombat` 0x006ABBF0,
         // decided and queued inside the script's call by core's `combat_state`), taken at the creature's turn.
         let mut asked = Vec::new();
@@ -136,7 +137,7 @@ pub(super) fn stance(world: &mut World) {
                 combat_state::BodyChange::Overlay { row, unless } => {
                     // `CCObject::IsAnimationActive` (0x00694E20): the row's clip has weight, as the playing animation
                     // (`GetPlayingAnimation` 0x006956B8, the recorded +0x13C) or the overlay under way.
-                    let playing = Some(transitions.row());
+                    let playing = Some(rows.current());
                     if !unless
                         .iter()
                         .any(|&r| is_animation_active(playing, performer.drawing, r, now))
@@ -160,7 +161,7 @@ pub(super) fn stance(world: &mut World) {
         // The animation playing (AnimBase +0x13C) and the file its row comes from, before and after the trees' order changes: the
         // exe replays it where the tree it is found in changed (0x006A82DA), whatever the animation is, and not otherwise.
         // The recorded row (`GetPlayingAnimation` 0x006956B8): the movement controller's 0 while it walks, which no tree holds.
-        let current = Some(transitions.row()); // SetCombatTrees reads +0x13C at 0x006A80FF
+        let current = Some(rows.current()); // SetCombatTrees reads +0x13C at 0x006A80FF
         let file_of = |performer: &Performer, row: i32| {
             install
                 .as_deref()
@@ -207,7 +208,7 @@ pub(super) fn stance(world: &mut World) {
             Some(row) if row == crate::creature::clipset::PAUSE_ROW => {
                 let blend =
                     std::time::Duration::from_secs_f32(1.0 / paragon_core::game::performing::COMBAT_TREES_REPLAY_BLEND);
-                transitions.play(player, PAUSE_ROW, to.pause, blend).repeat();
+                transitions.play(rows, player, PAUSE_ROW, to.pause, blend).repeat();
                 // The replay is `CCCreature::Play(anim, 1.0, 2.5, 1)` (0x006A8301), which lets go of the pair (0x006AA820).
                 paragon_core::animation::sync_align::after_play(rules::rules_mut(world), object, PAUSE_ROW, true);
                 None
@@ -222,24 +223,37 @@ pub(super) fn stance(world: &mut World) {
 }
 
 /// A creature's body held apart from the app's world across a rule over the whole world, at its turn in the world pass
-/// (the seam's component scope, `rules::body_scope`, plan-b2c section 4): its performer, player, clip set and walker,
-/// each taken out in place and put back after `call`. None where the creature has no such body.
+/// (the seam's component scope, `rules::body_scope`, plan-b2c section 4): its performer, player, clip set, the rows its
+/// plays record (on its object, `clipset::rows_holder`) and walker, each taken out in place and put back after `call`.
+/// None where the creature has no such body. The rules read no body's rows within a creature's step (its own are the
+/// host's to answer, [`CommandHost::playing_row`]).
 fn with_body<T>(
     world: &mut World,
     entity: Entity,
-    call: impl FnOnce(&mut World, &mut Performer, &mut AnimationPlayer, &mut ClipSet, &mut crate::world::level::Walker) -> T,
+    call: impl FnOnce(
+        &mut World,
+        &mut Performer,
+        &mut AnimationPlayer,
+        &mut ClipSet,
+        &mut PlayingRows,
+        &mut crate::world::level::Walker,
+    ) -> T,
 ) -> Option<T> {
     // A performer has no default: the one held is replaced by a bare one for the call.
     let placeholder = Performer::new(AnimationNodeIndex::default(), Default::default());
+    let holder = crate::creature::clipset::rows_holder(entity, world.get::<Draws>(entity));
     rules::body_scope_or(world, entity, placeholder, |world, performer| {
         rules::body_scope(world, entity, |world, player: &mut AnimationPlayer| {
             rules::body_scope(world, entity, |world, transitions: &mut ClipSet| {
-                rules::body_scope(world, entity, |world, walker: &mut crate::world::level::Walker| {
-                    call(world, performer, player, transitions, walker)
+                rules::body_scope(world, holder, |world, rows: &mut PlayingRows| {
+                    rules::body_scope(world, entity, |world, walker: &mut crate::world::level::Walker| {
+                        call(world, performer, player, transitions, rows, walker)
+                    })
                 })
             })
         })
     })
+    .flatten()
     .flatten()
     .flatten()
     .flatten()
@@ -328,7 +342,7 @@ pub(crate) fn carry_out_frame(world: &mut World, frame: &mut SystemState<ClientF
     let drawn: Vec<u32> = f
         .creatures
         .iter()
-        .filter_map(|(draws, ..)| f.ids.get(draws.0).ok())
+        .filter_map(|(_, draws, ..)| f.ids.get(draws.0).ok())
         .map(|id| id.0)
         .collect();
     let rules = rules::rules(world);
@@ -338,12 +352,13 @@ pub(crate) fn carry_out_frame(world: &mut World, frame: &mut SystemState<ClientF
         time,
         mut creatures,
         ids,
+        mut rows,
         mut trace_lines,
     }) = frame.get_mut(world)
     else {
         return;
     };
-    for (draws, mut performer, mut player, mut transitions, mut walker, gate) in &mut creatures {
+    for (entity, draws, mut performer, mut player, mut transitions, mut walker, gate) in &mut creatures {
         let Ok(&ObjectId(object)) = ids.get(draws.0) else {
             continue;
         };
@@ -368,7 +383,9 @@ pub(crate) fn carry_out_frame(world: &mut World, frame: &mut SystemState<ClientF
         {
             trace_lines.push(format!("{now:.2} s: object {object} waits for a creature in its way"));
             let pause = performer.pause;
-            transitions.play(&mut player, PAUSE_ROW, pause, BLEND).repeat();
+            if let Some(mut recorded) = rows.of_mut(entity) {
+                transitions.play(&mut recorded, &mut player, PAUSE_ROW, pause, BLEND).repeat();
+            }
         }
     }
 }
@@ -381,6 +398,7 @@ pub(crate) struct ClientFrame<'w, 's> {
         'w,
         's,
         (
+            Entity,
             &'static Draws,
             &'static mut Performer,
             &'static mut AnimationPlayer,
@@ -390,6 +408,7 @@ pub(crate) struct ClientFrame<'w, 's> {
         ),
     >,
     ids: Query<'w, 's, &'static ObjectId>,
+    rows: crate::creature::clipset::RowsMut<'w, 's>,
     trace_lines: ResMut<'w, ScriptTrace>,
 }
 
@@ -435,11 +454,12 @@ pub(crate) fn carry_out(world: &mut World, frame: &mut SystemState<StepFrame>) {
             return;
         };
         let blow_target = blow.and_then(|target| {
-            let found = f.creatures.get(f.objects.entity(target)?).ok()?;
+            let drawing = f.objects.entity(target)?;
+            let found = f.creatures.get(drawing).ok()?;
             Some(TargetFigure {
                 object: target,
                 look: found.8.map(|tree| tree.appearance),
-                playing: found.4.row(),
+                playing: f.rows.of(drawing)?.current(),
             })
         });
         let turn = pass_entity.and_then(|e| f.creatures.get(e).ok()).and_then(
@@ -462,7 +482,7 @@ pub(crate) fn carry_out(world: &mut World, frame: &mut SystemState<StepFrame>) {
         let ground = world.get_resource::<crate::movement::ground::Ground>().cloned();
         let mut at = at;
         let mut placed = false;
-        with_body(world, entity, |world, performer, player, transitions, walker| {
+        with_body(world, entity, |world, performer, player, transitions, rows, walker| {
             with_rest(world, entity, has_rest, |world, rest| {
                 with_clips(world, |world, clips| {
                     let ClipsHeld {
@@ -492,6 +512,7 @@ pub(crate) fn carry_out(world: &mut World, frame: &mut SystemState<StepFrame>) {
                             performer,
                             player,
                             transitions,
+                            rows,
                             at: &mut at,
                             placed: &mut placed,
                             walker,
@@ -549,6 +570,7 @@ pub(crate) fn carry_out(world: &mut World, frame: &mut SystemState<StepFrame>) {
     let Ok(StepFrame {
         install,
         mut creatures,
+        mut rows,
         mut projectile_sounds,
         objects,
         ..
@@ -570,9 +592,10 @@ pub(crate) fn carry_out(world: &mut World, frame: &mut SystemState<StepFrame>) {
             if let Some((entity, _, performer, mut player, mut transitions, at, walker, _, tree, ..)) =
                 objects.entity(object).and_then(|e| creatures.get_mut(e).ok())
                 && let Some((node, length)) = performer.clips.get(&row).copied()
+                && let Some(mut recorded) = rows.of_mut(entity)
             {
                 let fade = std::time::Duration::from_secs_f32(blend.seconds(length));
-                let played = transitions.play(&mut player, row, node, fade);
+                let played = transitions.play(&mut recorded, &mut player, row, node, fade);
                 if looping {
                     played.repeat();
                 }
@@ -646,6 +669,7 @@ pub(crate) struct StepFrame<'w, 's> {
             Option<&'static crate::world::level::ClipRest>,
         ),
     >,
+    rows: crate::creature::clipset::RowsMut<'w, 's>,
     projectile_sounds: MessageWriter<'w, crate::audio::creature_sound::ProjectileSound>,
     making: super::abilities::ProjectileMaking<'w, 's>,
     objects: super::ObjectDrawings<'w, 's>,
@@ -711,6 +735,8 @@ struct CommandBody<'a> {
     performer: &'a mut Performer,
     player: &'a mut AnimationPlayer,
     transitions: &'a mut ClipSet,
+    /// The rows its plays record (core's `PlayingRows`, held out of its object with the clip set).
+    rows: &'a mut PlayingRows,
     /// The creature's drawing's place, written only where the step places it (a jump, a snap to the ground), which `placed`
     /// says.
     at: &'a mut Transform,
@@ -754,6 +780,7 @@ macro_rules! carrier_host {
             performer: Some(&mut *$body.performer),
             player: Some(&mut *$body.player),
             transitions: Some(&mut *$body.transitions),
+            rows: Some(&mut *$body.rows),
         };
         let mut host = super::abilities::Host {
             ground: $body.ground,
@@ -820,7 +847,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
     }
 
     fn playing_row(&self) -> i32 {
-        self.transitions.row()
+        self.rows.current()
     }
 
     fn stop_left(&self, world: &paragon_core::world::World, object: u32) -> f32 {
@@ -883,21 +910,21 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
 
     fn play_pause(&mut self) {
         let pause = self.performer.pause;
-        self.transitions.play(self.player, PAUSE_ROW, pause, BLEND).repeat();
+        self.transitions.play(self.rows, self.player, PAUSE_ROW, pause, BLEND).repeat();
     }
 
     fn enter_idle(&mut self) {
         // `EnterIdle` 0x00A6ABF0: the pause over the movement tree (0x00A6AC81).
         if let Some(pause) = self
             .transitions
-            .enter_idle(self.player, self.performer.pause, MOVE_BLEND)
+            .enter_idle(self.rows, self.player, self.performer.pause, MOVE_BLEND)
         {
             pause.repeat();
         }
     }
 
     fn begin_move(&mut self) {
-        self.performer.begin_move(self.walker, self.player, self.transitions);
+        self.performer.begin_move(self.walker, self.player, self.transitions, self.rows);
     }
 
     fn set_weapon_state(&mut self, world: &mut paragon_core::world::World, object: u32, mode: i32, now: f32) {
@@ -905,7 +932,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
     }
 
     fn let_clip_run_out(&mut self, row: Option<i32>) {
-        let row = row.unwrap_or_else(|| self.transitions.row()); // 0x006956B8
+        let row = row.unwrap_or_else(|| self.rows.current()); // 0x006956B8
         super::performer::stepping::let_clip_run_out(
             &*self.performer,
             &mut *self.transitions,
@@ -917,12 +944,20 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
 
     fn play_looping(&mut self, row: i32) {
         if let Some(&(node, _)) = self.performer.clips.get(&row) {
-            self.transitions.play(self.player, row, node, BLEND).repeat();
+            self.transitions.play(self.rows, self.player, row, node, BLEND).repeat();
         }
     }
 
     fn play_row(&mut self, row: i32, blend: paragon_core::game::commands::animation::Blend, looping: bool) {
-        super::performer::stepping::play_row(self.performer, self.transitions, self.player, row, blend, looping);
+        super::performer::stepping::play_row(
+            self.performer,
+            self.transitions,
+            self.rows,
+            self.player,
+            row,
+            blend,
+            looping,
+        );
     }
 
     fn clip_placed(&mut self, row: i32, seconds: f32, placement: paragon_core::game::sync::Placement) {
@@ -1012,6 +1047,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
             self.performer,
             self.player,
             self.transitions,
+            self.rows,
             object,
             command,
             now,
@@ -1036,6 +1072,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
             performer: &mut *self.performer,
             player: &mut *self.player,
             transitions: &mut *self.transitions,
+            rows: &mut *self.rows,
             walker: &mut *self.walker,
         }
         .stand_blended(super::attack::PAUSE_ROW);

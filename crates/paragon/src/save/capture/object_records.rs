@@ -12,23 +12,15 @@ use paragon_core::world::state::script_variables::Locals;
 
 /// Each live creature's looping animation as a save writes it (SavegameObjectLoopingAnimation, `CCObject::SaveToStruct`
 /// 0x00697EE0, 0x00697FB2 to 0x00697FF2: its animation base's next row, +0x140), by object, as core's
-/// [`KeptRows::saved`](paragon_core::animation::playing::KeptRows::saved) has it: its drawn body's next row
-/// ([`ClipSet::next_animation`](crate::creature::clipset::ClipSet::next_animation)), else the row kept while it has
-/// no drawing ([`LoopingRows`](crate::scripting::performer::play_rows::LoopingRows)), else the pause. Laid over the
-/// records the capture makes, which [`creature_of`] makes from the script world alone; a record of a creature no longer
-/// in the world (an area of the save tree, one the save it came from keeps) holds its own.
+/// [`KeptRows::saved`](paragon_core::animation::playing::KeptRows::saved) has it: its drawn body's next row (the rows
+/// on its object, core's `World::playing_rows`), else the row kept while it has no drawing
+/// ([`LoopingRows`](crate::scripting::performer::play_rows::LoopingRows)), else the pause. Laid over the records the
+/// capture makes, which [`creature_of`] makes from the script world alone; a record of a creature no longer in the
+/// world (an area of the save tree, one the save it came from keeps) holds its own.
 pub(crate) struct LoopingNow(std::collections::HashMap<u32, i32>);
 
 impl LoopingNow {
     pub(crate) fn of(world: &bevy::ecs::world::World) -> Self {
-        let drawn: std::collections::HashMap<u32, i32> = world
-            .try_query::<(&crate::scripting::Draws, &crate::creature::clipset::ClipSet)>()
-            .map(|mut q| {
-                q.iter(world)
-                    .filter_map(|(o, set)| Some((o.id(world)?, set.next_animation())))
-                    .collect::<std::collections::HashMap<_, _>>()
-            })
-            .unwrap_or_default();
         let none = paragon_core::animation::playing::KeptRows::default();
         let kept = world
             .get_resource::<crate::scripting::performer::play_rows::LoopingRows>()
@@ -42,7 +34,12 @@ impl LoopingNow {
                 .ids()
                 .into_iter()
                 .filter(|&id| script.creature(id).is_some())
-                .map(|id| (id, kept.saved(id, drawn.get(&id).copied())))
+                .map(|id| {
+                    let drawn = script
+                        .playing_rows(id)
+                        .map(paragon_core::animation::playing::PlayingRows::next);
+                    (id, kept.saved(id, drawn))
+                })
                 .collect(),
         )
     }
@@ -551,10 +548,11 @@ mod tests {
         rows.keep(kept, SITTING);
         ecs.insert_resource(crate::scripting::performer::play_rows::LoopingRows(rows));
         let mut set = crate::creature::clipset::ClipSet::new();
+        let mut recorded = paragon_core::animation::playing::PlayingRows::default();
         let mut player = bevy::animation::AnimationPlayer::default();
         let node = bevy::animation::graph::AnimationNodeIndex::new(1);
-        set.load_saved(&mut player, SITTING, node, std::time::Duration::ZERO);
-        crate::scripting::objects::spawn_drawing(&mut ecs, drawn, set);
+        set.load_saved(&mut recorded, &mut player, SITTING, node, std::time::Duration::ZERO);
+        crate::scripting::objects::spawn_drawing(&mut ecs, drawn, (set, recorded));
         let record = |id| SavedCreature {
             id,
             looping_animation: Some(SAVED_BEFORE),

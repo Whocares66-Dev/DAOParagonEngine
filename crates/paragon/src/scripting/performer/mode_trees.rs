@@ -24,7 +24,7 @@ pub(super) fn tree_has(install: &daolib_sys::Index, tree: &str, row: i32) -> boo
 /// `due_blend_tree_changes`). The set's effect is
 /// `TreeSet::apply`, which also says when the removed tree was the playing clip's: that clip is played again (kind 2's tail,
 /// `CCCreature::Play` at speed 1.0, blend -2.0), the same row if it loops, else the pause, by a [`PlayRow`] (the playing row is
-/// `GetPlayingAnimation` 0x006956B0, AnimBase +0x13C, read at the head of kind 2: [`ClipSet::row`]).
+/// `GetPlayingAnimation` 0x006956B0, AnimBase +0x13C, read at the head of kind 2: the body's `PlayingRows`).
 ///
 /// A mode's change through the queue is a PlayAnimation command of the creature's own (`queue_blend_tree`, 0x0073D150), whose
 /// tree order is carried out as it starts or ends (`paragon_core::game::performing::animation_tree_order`); a direct one, and an
@@ -97,7 +97,9 @@ pub(in crate::scripting) fn apply_mode_trees(world: &mut World, trees: &mut Syst
             continue;
         };
         // The playing animation (AnimBase +0x13C, `GetPlayingAnimation` 0x006956B0) the trees' order replays.
-        let playing = set.map(ClipSet::row);
+        let playing = set
+            .and_then(|_| t.bodies.of(entity))
+            .map(paragon_core::animation::playing::PlayingRows::current);
         for (order, wield) in orders {
             // The join of every kind at 0x006B5CCF; an empty name has skipped it (0x006B5B6F).
             let restart_look_at = matches!(&order, TreeOrder::Apply { name, .. }
@@ -152,6 +154,8 @@ pub(in crate::scripting) struct ModeTrees<'w, 's> {
     >,
     /// The ids of the objects the creatures draw.
     ids: Query<'w, 's, &'static ObjectId>,
+    /// The bodies' recorded rows ([`crate::creature::clipset::Rows`]).
+    bodies: crate::creature::clipset::Rows<'w, 's>,
     figures: Query<
         'w,
         's,
@@ -196,6 +200,7 @@ pub(in crate::scripting) fn appear_clips(
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut clip_assets: crate::audio::creature_sound::NamedClips,
     mut creatures: Query<(
+        Entity,
         &Draws,
         &mut Performer,
         &mut AnimationPlayer,
@@ -205,12 +210,13 @@ pub(in crate::scripting) fn appear_clips(
         &crate::world::level::ClipTree,
     )>,
     ids: Query<&ObjectId>,
+    mut bodies: crate::creature::clipset::RowsMut,
 ) {
     if state.appear_clips.is_empty() {
         return;
     }
     let asked = std::mem::take(&mut state.appear_clips);
-    for (draws, mut performer, mut player, mut transitions, graph, rest, tree) in &mut creatures {
+    for (entity, draws, mut performer, mut player, mut transitions, graph, rest, tree) in &mut creatures {
         let Ok(&ObjectId(object)) = ids.get(draws.0) else {
             continue;
         };
@@ -226,8 +232,9 @@ pub(in crate::scripting) fn appear_clips(
             tree,
             &mut performer,
             row,
-        ) {
-            transitions.play(&mut player, row, node, Duration::ZERO);
+        ) && let Some(mut recorded) = bodies.of_mut(entity)
+        {
+            transitions.play(&mut recorded, &mut player, row, node, Duration::ZERO);
             debug!("object {object} appears: row {row} ({length:.2} s)");
         }
     }

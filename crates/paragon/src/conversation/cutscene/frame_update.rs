@@ -618,6 +618,7 @@ pub(crate) fn settle(
         )>,
     )>,
     ids: Query<&paragon_core::world::state::object_table::ObjectId>,
+    mut bodies: crate::creature::clipset::RowsMut,
 ) {
     let mut shown: HashMap<u32, (paragon_core::conversation::scene_objects::ReleaseShown, Option<i32>)> =
         HashMap::default();
@@ -639,9 +640,11 @@ pub(crate) fn settle(
             walker.next = 0;
             walker.speed = 0.0;
         }
-        if let (Some(mut player), Some(mut transitions), Some(mut performer)) = (player, transitions, performer) {
+        if let (Some(mut player), Some(mut transitions), Some(mut performer), Some(mut recorded)) =
+            (player, transitions, performer, bodies.of_mut(entity))
+        {
             player.stop_all();
-            let now = transitions.row();
+            let now = recorded.current();
             let rows = release.map_or(vec![paragon_core::game::performing::PAUSE_ROW], |(s, before)| {
                 release_rows(s, before, now)
             });
@@ -663,7 +666,7 @@ pub(crate) fn settle(
                 .or((row == paragon_core::game::performing::PAUSE_ROW).then_some(performer.pause));
                 if let Some(node) = node {
                     transitions
-                        .play(&mut player, row, node, std::time::Duration::ZERO)
+                        .play(&mut recorded, &mut player, row, node, std::time::Duration::ZERO)
                         .repeat();
                 }
             }

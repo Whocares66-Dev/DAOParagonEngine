@@ -21,6 +21,7 @@ use crate::creature::clipset::{ClipSet, Next, PAUSE_ROW};
 use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 use paragon_core::ai::move_update::{MoveCx, Walk, walk};
+use paragon_core::animation::playing::PlayingRows;
 use paragon_core::game::approach::Approach;
 use paragon_core::game::carrier::{Blend, CarrierHost};
 use paragon_core::game::cast::cast_command_seconds;
@@ -102,6 +103,8 @@ pub(super) struct Caster<'a> {
     pub(super) performer: Option<&'a mut Performer>,
     pub(super) player: Option<&'a mut AnimationPlayer>,
     pub(super) transitions: Option<&'a mut ClipSet>,
+    /// The rows its plays record (core's `PlayingRows`, on its object), with its clip set.
+    pub(super) rows: Option<&'a mut PlayingRows>,
 }
 
 impl Caster<'_> {
@@ -175,12 +178,13 @@ impl Caster<'_> {
         if paragon_core::game::performing::stance_already(drawn, was, overlay) {
             return None;
         }
-        if let (Some(performer), Some(player), Some(transitions)) = (
+        if let (Some(performer), Some(player), Some(transitions), Some(rows)) = (
             self.performer.as_deref_mut(),
             self.player.as_deref_mut(),
             self.transitions.as_deref_mut(),
+            self.rows.as_deref_mut(),
         ) {
-            return play_stance(world, performer, player, transitions, object, drawn, combat_state, now);
+            return play_stance(world, performer, player, transitions, rows, object, drawn, combat_state, now);
         }
         if let Some(o) = world.creature_mut(object) {
             o.combat
@@ -198,8 +202,12 @@ impl Caster<'_> {
 
     /// `play` at another blend: a TransitionTo's (`TRANSITION_BLEND`).
     fn play_with(&mut self, row: i32, node: AnimationNodeIndex, repeat: bool, blend: Duration) {
-        if let (Some(player), Some(transitions)) = (self.player.as_deref_mut(), self.transitions.as_deref_mut()) {
-            let active = transitions.play(player, row, node, blend);
+        if let (Some(player), Some(transitions), Some(rows)) = (
+            self.player.as_deref_mut(),
+            self.transitions.as_deref_mut(),
+            self.rows.as_deref_mut(),
+        ) {
+            let active = transitions.play(rows, player, row, node, blend);
             if repeat {
                 active.repeat();
             }
@@ -366,11 +374,14 @@ impl<X> CarrierHost for Host<'_, '_, X> {
                 }
                 if started.first
                     && let Some((walk, rate)) = body.performer.as_ref().and_then(|p| p.cycle(started.running))
-                    && let (Some(player), Some(transitions)) =
-                        (body.player.as_deref_mut(), body.transitions.as_deref_mut())
+                    && let (Some(player), Some(transitions), Some(rows)) = (
+                        body.player.as_deref_mut(),
+                        body.transitions.as_deref_mut(),
+                        body.rows.as_deref_mut(),
+                    )
                 {
                     transitions
-                        .play_movement(player, walk, MOVE_BLEND)
+                        .play_movement(rows, player, walk, MOVE_BLEND)
                         .repeat()
                         .set_speed(rate);
                 }
@@ -435,12 +446,13 @@ impl UseHost for Host<'_, '_, ()> {
 
     fn play_at_speed(&mut self, row: i32, speed: f32) {
         let body = &mut self.body;
-        if let (Some((node, _)), Some(player), Some(transitions)) = (
+        if let (Some((node, _)), Some(player), Some(transitions), Some(rows)) = (
             body.clip(row),
             body.player.as_deref_mut(),
             body.transitions.as_deref_mut(),
+            body.rows.as_deref_mut(),
         ) {
-            transitions.play(player, row, node, BLEND).set_speed(speed);
+            transitions.play(rows, player, row, node, BLEND).set_speed(speed);
         }
     }
 
@@ -1056,6 +1068,7 @@ mod cast_end_tests {
             performer: None,
             player: None,
             transitions: None,
+            rows: None,
         };
         let mut host = Host {
             ground: None,

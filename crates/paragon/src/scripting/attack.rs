@@ -109,11 +109,13 @@ impl Host<'_, '_, Shown<'_>> {
             body.performer.as_deref_mut(),
             body.player.as_deref_mut(),
             body.transitions.as_deref_mut(),
+            body.rows.as_deref_mut(),
         ) {
-            (Some(performer), Some(player), Some(transitions)) => Body {
+            (Some(performer), Some(player), Some(transitions), Some(rows)) => Body {
                 performer,
                 player,
                 transitions,
+                rows,
                 walker: &mut *body.walker,
             },
             _ => unreachable!("an attacker has a performer"),
@@ -131,11 +133,12 @@ impl AttackHost for Host<'_, '_, Shown<'_>> {
             performer,
             player,
             transitions,
+            rows,
             ..
         } = self.attacker();
         if let Some(&(node, _)) = performer.clips.get(&row) {
             let fade = fade.map_or(BLEND, Duration::from_secs_f32);
-            transitions.play(player, row, node, fade).set_speed(speed);
+            transitions.play(rows, player, row, node, fade).set_speed(speed);
         }
     }
 
@@ -144,9 +147,10 @@ impl AttackHost for Host<'_, '_, Shown<'_>> {
             performer,
             player,
             transitions,
+            rows,
             ..
         } = self.attacker();
-        transitions.play(player, PAUSE_ROW, performer.pause, BLEND).repeat();
+        transitions.play(rows, player, PAUSE_ROW, performer.pause, BLEND).repeat();
     }
 
     fn built_dual_wield(&self) -> bool {
@@ -193,6 +197,8 @@ pub(super) struct Body<'a> {
     pub(super) performer: &'a mut Performer,
     pub(super) player: &'a mut AnimationPlayer,
     pub(super) transitions: &'a mut ClipSet,
+    /// The rows its plays record (core's `PlayingRows`, on its object).
+    pub(super) rows: &'a mut paragon_core::animation::playing::PlayingRows,
     pub(super) walker: &'a mut crate::world::level::Walker,
 }
 
@@ -212,7 +218,7 @@ impl Body<'_> {
         } else {
             BLEND
         };
-        self.transitions.play(self.player, row, node, blend).repeat();
+        self.transitions.play(self.rows, self.player, row, node, blend).repeat();
     }
 }
 

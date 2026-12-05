@@ -6,6 +6,7 @@ use crate::scripting::performer::{BLEND, Performer};
 use crate::scripting::{Draws, creature_clock, rules};
 use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
+use paragon_core::animation::playing::PlayingRows;
 use paragon_core::game::commands::CommandData;
 
 /// A clip's events that move the weapons: 3 EquipR, 4 EquipL, 5 UnequipR, 6 UnequipL, each its time
@@ -37,6 +38,7 @@ pub(in crate::scripting) fn sheathing(
     performer: &mut Performer,
     player: &mut AnimationPlayer,
     transitions: &mut ClipSet,
+    rows: &mut PlayingRows,
     object: u32,
     command: &CommandData,
     now: f32,
@@ -57,7 +59,8 @@ pub(in crate::scripting) fn sheathing(
     if paragon_core::game::performing::stance_already(drawn, was, overlay) {
         return None; // RET 0x007A298A
     }
-    let step = play_stance(world, performer, player, transitions, object, drawn, combat_state, now); // CALL 0x007A2883
+    // CALL 0x007A2883
+    let step = play_stance(world, performer, player, transitions, rows, object, drawn, combat_state, now);
     step
 }
 
@@ -68,6 +71,7 @@ pub(in crate::scripting) fn play_stance(
     performer: &mut Performer,
     player: &mut AnimationPlayer,
     transitions: &mut ClipSet,
+    rows: &mut PlayingRows,
     object: u32,
     drawn: bool,
     combat_state: paragon_core::game::combat::combat_data::CombatState,
@@ -78,12 +82,16 @@ pub(in crate::scripting) fn play_stance(
         performer.clips.contains_key(&row)
     });
     // CCCreature::Play (0x006AA7E0) calls 0x006A7F30 for rows 100 and 110 (1) and 101 and 111 (0).
-    let play = |performer: &mut Performer, player: &mut AnimationPlayer, transitions: &mut ClipSet, row: i32| {
+    let play = |performer: &mut Performer,
+                player: &mut AnimationPlayer,
+                transitions: &mut ClipSet,
+                rows: &mut PlayingRows,
+                row: i32| {
         if paragon_core::game::performing::combat_trees_asked_by(row).is_some() {
             performer.stance_wanted = drawn;
         }
         let (node, seconds) = performer.clips.get(&row).copied()?;
-        transitions.play(player, row, node, BLEND);
+        transitions.play(rows, player, row, node, BLEND);
         // The step's own sub-action 37 has its flag 3 set (0x007A26E0, `CDataArrays::SetFlag(3, 1)` on the row's and the unarmed row's):
         // its duration is `L - L * 20 / 100` in integer milliseconds (0x007A44AE..0x007A44C7, 0x00694FE0), the clip's last fifth left
         // to the animation's own end. Vanilla's quick draw (1.133 s clip) ends its command 0.93 s in, Eluvian 2026-11-04.
@@ -91,7 +99,7 @@ pub(in crate::scripting) fn play_stance(
     };
     match step {
         paragon_core::game::performing::StanceStep::Clip(row) => {
-            let (seconds, _) = play(performer, player, transitions, row)?;
+            let (seconds, _) = play(performer, player, transitions, rows, row)?;
             // The hands follow the clip's events (`move_weapons`): each raises its own byte, and the figure hangs by them.
             performer.drawing = Some((now, row, 0));
             Some(seconds)
@@ -103,7 +111,7 @@ pub(in crate::scripting) fn play_stance(
                     .set_weapons_drawn(drawn, paragon_core::game::combat::combat_data::DrawnHand::Both);
             }
             match unarmed {
-                Some(row) => play(performer, player, transitions, row).map(|(seconds, _)| seconds),
+                Some(row) => play(performer, player, transitions, rows, row).map(|(seconds, _)| seconds),
                 None => {
                     // 0x007A296D: `SetCombatTrees(!drawn)`.
                     performer.stance_wanted = drawn;

@@ -5,7 +5,9 @@
 //! the one now ends. A command waits on the first, the idle twitch tests it for the pause, a clip's end compares its
 //! own row with it, and the end plays the third.
 //!
-//! What this holds: [`PlayingRows`], one per body, written by every play and read by everyone.
+//! What this holds: [`PlayingRows`], one per body, a component of the entity of the object the body draws, written by
+//! every play and read by everyone: the rules read it off the object ([`World::playing`]) as the exe reads the base the
+//! object holds, and the body's clip set records each play in it.
 //!
 //! What happens, in order, at each play of a row (`AnimBase::SetCurrentAnimation` 0x00A5FCC0):
 //! 1. A looping row becomes its own next row (`IsAnimationLooping` 0x00A5E940, then the store).
@@ -19,6 +21,7 @@
 //! creature/clipset.rs); the rows are the game's.
 
 use crate::game::performing::{row_loops, row_transition};
+use crate::world::World;
 use crate::world::game::Data;
 
 /// Row 0 of the Animations table: the movement tree, which a body plays while its movement controller runs the walk
@@ -30,8 +33,9 @@ pub const MOVEMENT_TREE: i32 = 0;
 /// 0x00A60B50), and the row a body at rest plays.
 pub const PAUSE: i32 = 1;
 
-/// The rows a body is playing, has played and will play next.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The rows a body is playing, has played and will play next: on the entity of the object whose body plays them, there
+/// while the object has a body (the host puts it there with the body and takes it with it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::component::Component)]
 pub struct PlayingRows {
     /// The row playing now (+0x13C, `CCObject::GetPlayingAnimation` 0x006956B0).
     current: i32,
@@ -101,6 +105,19 @@ impl PlayingRows {
     pub fn load_saved(&mut self, row: i32, data: Option<&dyn Data>) {
         self.set_next(row);
         self.play(row, data);
+    }
+}
+
+impl World {
+    /// The rows of the body of the object of id `id`, none where the object has no body.
+    pub fn playing_rows(&self, id: u32) -> Option<&PlayingRows> {
+        self.ecs().get::<PlayingRows>(self.entity_of(id)?)
+    }
+
+    /// The object's playing animation row (`CCObject::GetPlayingAnimation` 0x006956B0, the recorded +0x13C at
+    /// 0x006956B8), if it has a body.
+    pub fn playing(&self, id: u32) -> Option<i32> {
+        self.playing_rows(id).map(PlayingRows::current)
     }
 }
 
@@ -243,6 +260,35 @@ mod tests {
         assert_eq!(kept.take(SITTING), Some(LOOP));
         assert_eq!(kept.saved(SITTING, None), PAUSE, "taken up by a drawing");
         assert!(kept.is_empty());
+    }
+
+    /// A creature's playing animation (`CCObject::GetPlayingAnimation` 0x006956B0) shall be the current row its body
+    /// recorded last, read off the creature's object; a creature with no body shall have none.
+    #[test]
+    fn get_playing_animation_0x006956b0_is_the_bodys_last_play_and_none_without_a_body() {
+        let mut w = World::default();
+        let area = w.module();
+        let drawn = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "drawn",
+            "",
+            area,
+            crate::math::Vec3::ZERO,
+        );
+        let undrawn = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "undrawn",
+            "",
+            area,
+            crate::math::Vec3::ZERO,
+        );
+        let mut rows = PlayingRows::default();
+        rows.play(GESTURE, Some(&ROWS));
+        let entity = w.entity_of(drawn).expect("the creature's entity");
+        w.ecs_mut().entity_mut(entity).insert(rows);
+        assert_eq!(w.playing(drawn), Some(GESTURE));
+        assert_eq!(w.playing_rows(drawn), Some(&rows));
+        assert_eq!(w.playing(undrawn), None);
     }
 
     /// A looping row asked for again is still recorded: the previous row becomes that same row.

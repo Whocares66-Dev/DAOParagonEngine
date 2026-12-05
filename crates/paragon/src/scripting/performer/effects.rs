@@ -9,6 +9,7 @@ use crate::scripting::{Draws, ScriptTrace, creature_clock, rules};
 use crate::vector::ToCore;
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
+use paragon_core::animation::playing::PlayingRows;
 use std::time::Duration;
 
 /// The pose of the effect a creature stands under (sub-action 51 of ExecuteEffect, `0x007AAC10`: lib-agent-2, cbt-kd).
@@ -246,11 +247,13 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                     let Ok(mut p) = poses.get_mut(world) else {
                         return;
                     };
-                    let Ok((_, _, mut performer, _, transitions, ..)) = p.creatures.get_mut(entity) else {
+                    let Ok((_, _, mut performer, ..)) = p.creatures.get_mut(entity) else {
+                        continue 'creatures;
+                    };
+                    let Some(playing) = p.rows.of(entity).map(PlayingRows::current) else {
                         continue 'creatures;
                     };
                     if performer.borrowed.as_deref() == Some(name.as_str()) {
-                        let playing = transitions.row();
                         let from_lent = performer.borrowed_clips.contains_key(&playing);
                         performer.borrowed = None;
                         performer.borrowed_clips.clear();
@@ -330,7 +333,10 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                 let Ok((_, _, _, mut player, mut transitions, ..)) = p.creatures.get_mut(entity) else {
                     continue 'creatures;
                 };
-                let play = transitions.play(&mut player, row, node, fade);
+                let Some(mut recorded) = p.rows.of_mut(entity) else {
+                    continue 'creatures;
+                };
+                let play = transitions.play(&mut recorded, &mut player, row, node, fade);
                 if looping(row) {
                     play.repeat();
                 }
@@ -404,12 +410,15 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
             let Ok(mut p) = poses.get_mut(world) else {
                 return;
             };
-            let Ok((_, _, performer, _, transitions, ..)) = p.creatures.get_mut(entity) else {
+            let Ok((_, _, performer, ..)) = p.creatures.get_mut(entity) else {
+                continue 'creatures;
+            };
+            let Some(playing_row) = p.rows.of(entity).map(PlayingRows::current) else {
                 continue 'creatures;
             };
             (
                 performer.pose.as_ref().map(|p| (p.kind, p.row, p.step_end, p.ending)),
-                transitions.row(),
+                playing_row,
             )
         };
         match (top, shown) {
@@ -421,6 +430,9 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                 let Ok((_, _, mut performer, mut player, mut transitions, walker, graph, rest, tree, at)) =
                     p.creatures.get_mut(entity)
                 else {
+                    continue 'creatures;
+                };
+                let Some(mut recorded) = p.rows.of_mut(entity) else {
                     continue 'creatures;
                 };
                 let next = transition(row);
@@ -440,7 +452,7 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                 };
                 if let Some((node, length)) = made {
                     let repeat = looping(next);
-                    let play = transitions.play(&mut player, next, node, TRANSITION_BLEND);
+                    let play = transitions.play(&mut recorded, &mut player, next, node, TRANSITION_BLEND);
                     if repeat {
                         play.repeat();
                     }
@@ -670,7 +682,10 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                         else {
                             continue 'creatures;
                         };
-                        let play = transitions.play(&mut player, animation, node, blend);
+                        let Some(mut recorded) = p.rows.of_mut(entity) else {
+                            continue 'creatures;
+                        };
+                        let play = transitions.play(&mut recorded, &mut player, animation, node, blend);
                         if repeat {
                             play.repeat();
                         }
@@ -776,6 +791,9 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                     else {
                         continue 'creatures;
                     };
+                    let Some(mut recorded) = p.rows.of_mut(entity) else {
+                        continue 'creatures;
+                    };
                     let lengths = paragon_core::game::performing::death_chain_lengths(&data, end, |r| {
                         load_row(
                             &install,
@@ -791,7 +809,7 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                     });
                     let step_seconds = clip_step_seconds(&install, &data, tree, &performer, killer, end, &lengths);
                     let blend = if once.fades { TRANSITION_BLEND } else { Duration::ZERO };
-                    transitions.play(&mut player, end, node, blend);
+                    transitions.play(&mut recorded, &mut player, end, node, blend);
                     p.commands.queue(start_motion(
                         entity,
                         &install,
@@ -819,12 +837,15 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                     let Ok((_, _, mut performer, mut player, mut transitions, ..)) = p.creatures.get_mut(entity) else {
                         continue 'creatures;
                     };
+                    let Some(mut recorded) = p.rows.of_mut(entity) else {
+                        continue 'creatures;
+                    };
                     let fade = performer
                         .clips
                         .get(&PAUSE_ROW)
                         .map_or(BLEND, |&(_, length)| Duration::from_secs_f32((length * 0.2).max(0.05)));
                     let pause = performer.pause;
-                    transitions.play(&mut player, PAUSE_ROW, pause, fade).repeat();
+                    transitions.play(&mut recorded, &mut player, PAUSE_ROW, pause, fade).repeat();
                     performer.pose = None;
                 }
             }
@@ -836,9 +857,12 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                     let Ok((_, _, mut performer, mut player, mut transitions, ..)) = p.creatures.get_mut(entity) else {
                         continue 'creatures;
                     };
+                    let Some(mut recorded) = p.rows.of_mut(entity) else {
+                        continue 'creatures;
+                    };
                     let pause = performer.pause;
                     transitions
-                        .play(&mut player, PAUSE_ROW, pause, TRANSITION_BLEND)
+                        .play(&mut recorded, &mut player, PAUSE_ROW, pause, TRANSITION_BLEND)
                         .repeat();
                     performer.pose = None;
                 }
@@ -952,6 +976,8 @@ pub(in crate::scripting) struct Poses<'w, 's> {
     >,
     /// The ids of the objects the creatures draw.
     ids: Query<'w, 's, &'static paragon_core::world::state::object_table::ObjectId>,
+    /// The bodies' recorded rows ([`crate::creature::clipset::RowsMut`]).
+    rows: crate::creature::clipset::RowsMut<'w, 's>,
     bodies: Query<'w, 's, &'static crate::world::level::ClipTree, With<Performer>>,
     objects: crate::scripting::ObjectDrawings<'w, 's>,
     figures: Query<

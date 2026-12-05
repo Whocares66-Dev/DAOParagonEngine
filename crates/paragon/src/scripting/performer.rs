@@ -207,6 +207,7 @@ impl Performer {
         walker: &mut crate::world::level::Walker,
         player: &mut AnimationPlayer,
         transitions: &mut ClipSet,
+        rows: &mut paragon_core::animation::playing::PlayingRows,
     ) {
         if walker.motion != paragon_core::ai::movement::Motion::Moving {
             return;
@@ -216,7 +217,7 @@ impl Performer {
             && walker.anim.held().is_none()
         {
             transitions
-                .play_movement(player, cycle, MOVE_BLEND)
+                .play_movement(rows, player, cycle, MOVE_BLEND)
                 .repeat()
                 .set_speed(rate);
         }

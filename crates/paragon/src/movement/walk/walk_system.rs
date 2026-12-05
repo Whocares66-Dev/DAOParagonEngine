@@ -16,7 +16,7 @@ use crate::movement::walk::start_stop::{
     MoveClips, clear_transition, enter_start, enter_stop, hands_back_to_pause, move_nodes, next_animation_clip,
     played_seconds, stop_row_of, transition_clip,
 };
-use crate::scripting::objects::named;
+use crate::scripting::objects::{Draws, named};
 use crate::scripting::rules;
 use crate::vector::ToCore;
 use crate::vector::ToGlam;
@@ -30,6 +30,7 @@ use paragon_core::ai::movement::frame_update::MovementAnimation;
 use paragon_core::ai::movement::movement_controller::{MovementController, StandingTurn};
 use paragon_core::ai::movement::transition::{Held, Kind, TurnClip, enter_turn_in_place, turn_row};
 use paragon_core::ai::movement::{Motion, MoveFlags, MoveInput, MoveShare, controller_ms, move_rate};
+use paragon_core::animation::playing::PlayingRows;
 
 /// The movement controller of a creature with an animation graph.
 type Controller = MovementController<AnimationNodeIndex>;
@@ -48,6 +49,8 @@ struct WalkerAnimation<'a, 'r, 'w, 's> {
     motions: &'a mut ClipMotions,
     player: Option<&'r mut AnimationPlayer>,
     transitions: Option<&'r mut ClipSet>,
+    /// The rows its plays record (core's `PlayingRows`, held out of its object with the clip set).
+    rows: Option<&'r mut PlayingRows>,
     /// The creature's root motion record as the update began, with the plays and resets the update queued.
     root: &'a mut RecordView,
     clips: MoveClips,
@@ -123,6 +126,7 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
             motions,
             player,
             transitions,
+            rows,
             root,
             ..
         } = self;
@@ -137,7 +141,7 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
             &mut |row| transition_clip(motions, *install, *performer, *tree, row),
             *performer,
             player.as_deref_mut(),
-            transitions.as_deref_mut(),
+            transitions.as_deref_mut().zip(rows.as_deref_mut()),
         )
     }
 
@@ -158,7 +162,7 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
             stop.map(|s| (s, remaining)),
             self.performer,
             self.player.as_deref_mut(),
-            self.transitions.as_deref_mut(),
+            self.transitions.as_deref_mut().zip(self.rows.as_deref_mut()),
         )
     }
 
@@ -167,9 +171,12 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
         let row = turn_row(degrees, turn.left)?;
         let combat_tree = self.combat_tree();
         let clip = transition_clip(self.motions, self.install, self.performer, self.tree, row);
-        let (Some((node, gad, _)), Some(player), Some(transitions)) =
-            (clip, self.player.as_deref_mut(), self.transitions.as_deref_mut())
-        else {
+        let (Some((node, gad, _)), Some(player), Some(transitions), Some(rows)) = (
+            clip,
+            self.player.as_deref_mut(),
+            self.transitions.as_deref_mut(),
+            self.rows.as_deref_mut(),
+        ) else {
             return None;
         };
         // The rate and yaw scale core's `enter_turn_in_place` gives of the clip's gob track.
@@ -192,9 +199,9 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
                 rate,
             },
         );
-        let next = next_animation_clip(transitions, self.performer);
+        let next = next_animation_clip(rows, self.performer);
         transitions
-            .play_transition(player, node, crate::scripting::performer::MOVE_BLEND, next)
+            .play_transition(rows, player, node, crate::scripting::performer::MOVE_BLEND, next)
             .set_speed(rate);
         Some(Held {
             kind: Kind::Turn,
@@ -216,15 +223,16 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
 
     fn resume_loops(&mut self, anim: &mut MovementAnimController<AnimationNodeIndex>, running: bool) {
         // Its run takes up where a clip's MvmtSetOffset said (`StartLeafClips` 0x00A69AD0).
-        if let (Some(p), Some(player), Some(transitions)) = (
+        if let (Some(p), Some(player), Some(transitions), Some(rows)) = (
             self.performer,
             self.player.as_deref_mut(),
             self.transitions.as_deref_mut(),
+            self.rows.as_deref_mut(),
         ) && let Some((cycle, rate)) = p.cycle(running)
         {
             let phase = anim.restart_loops_phase();
             transitions
-                .play_movement(player, cycle, crate::scripting::performer::MOVE_BLEND)
+                .play_movement(rows, player, cycle, crate::scripting::performer::MOVE_BLEND)
                 .repeat()
                 .set_speed(rate)
                 .set_seek_time(phase);
@@ -234,12 +242,13 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
     fn enter_idle(&mut self, over: &AnimationNodeIndex) {
         // `EnterIdle` (0x00A6ABF0): the pause over the movement tree (+0x13C 0, 0x00A6AC81), unless something else has taken
         // the creature's clip meanwhile.
-        if let (Some(p), Some(player), Some(transitions)) = (
+        if let (Some(p), Some(player), Some(transitions), Some(rows)) = (
             self.performer,
             self.player.as_deref_mut(),
             self.transitions.as_deref_mut(),
+            self.rows.as_deref_mut(),
         ) && transitions.main() == Some(*over)
-            && let Some(pause) = transitions.enter_idle(player, p.pause, crate::scripting::performer::MOVE_BLEND)
+            && let Some(pause) = transitions.enter_idle(rows, player, p.pause, crate::scripting::performer::MOVE_BLEND)
         {
             pause.repeat();
         }
@@ -249,13 +258,14 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
         // The controller's mode 1 (`EndTransition` 0x00A6BF70, `0xA6BCC0`: a stop with no clip is a crossfade to the idle,
         // the Motion tree to 0 and the base idle back to 1) is the controller's own, whoever moved the creature: a
         // follower's follow has no command whose arrival would play the pause.
-        if let (Some(pause), Some(player), Some(clips)) = (
+        if let (Some(pause), Some(player), Some(clips), Some(rows)) = (
             self.performer.map(|p| p.pause).or(self.clips.pause),
             self.player.as_deref_mut(),
             self.transitions.as_deref_mut(),
+            self.rows.as_deref_mut(),
         ) && hands_back_to_pause(clips.main(), pause, &move_nodes(&self.clips, ended.copied()))
             // `EnterIdle` (0x00A6ABF0): the pause over the movement tree (+0x13C 0, 0x00A6AC81).
-            && let Some(pause) = clips.enter_idle(player, pause, crate::scripting::performer::MOVE_BLEND)
+            && let Some(pause) = clips.enter_idle(rows, player, pause, crate::scripting::performer::MOVE_BLEND)
         {
             pause.repeat();
         }
@@ -266,6 +276,7 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
             return;
         };
         let mut transitions = self.transitions.as_deref_mut();
+        let mut rows = self.rows.as_deref_mut();
         let clips = self.clips;
         let (strafe, run, combat) = (self.strafe, self.run, self.combat);
         let cycle = if run { clips.run } else { clips.walk };
@@ -415,11 +426,14 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
             // over Anim_CbtStrFSpeed (+0x28, 0x00A6AA7F), its two speeds the one combat speed (+0x38) and so no span.
             let strafe_pair = (set.speed, set.clip_speed);
             let strafe_rate = move_rate(anim_speed, strafe_pair, strafe_pair);
-            if strafing && let Some(clip_set) = transitions.as_deref_mut() {
+            if strafing
+                && let Some(clip_set) = transitions.as_deref_mut()
+                && let Some(rows) = rows.as_deref_mut()
+            {
                 // The first leaf is the main clip: the others weigh against it (`ClipSet`'s shares).
                 if clip_set.main() != Some(set.nodes[0]) {
                     clip_set
-                        .play_movement(player, set.nodes[0], crate::scripting::performer::MOVE_BLEND)
+                        .play_movement(rows, player, set.nodes[0], crate::scripting::performer::MOVE_BLEND)
                         .repeat();
                 }
             }
@@ -440,9 +454,10 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
                         if i == 0
                             && clip_set.main() == Some(node)
                             && let Some(cycle) = cycle
+                            && let Some(rows) = rows.as_deref_mut()
                         {
                             clip_set
-                                .play_movement(player, cycle, crate::scripting::performer::MOVE_BLEND)
+                                .play_movement(rows, player, cycle, crate::scripting::performer::MOVE_BLEND)
                                 .repeat()
                                 .set_speed(rate);
                         } else {
@@ -531,6 +546,11 @@ pub(super) fn walk(world: &mut World, walkers: &mut SystemState<DrawnWalkers>) {
         .map(|(entity, _, object)| (entity, named(world, object)))
         .collect();
     let entities: Vec<Entity> = order.iter().map(|&(entity, _)| entity).collect();
+    // Each body's rows are on the object its drawing draws (`clipset::rows_holder`), held out with its clip set.
+    let holders: Vec<Entity> = entities
+        .iter()
+        .map(|&entity| crate::creature::clipset::rows_holder(entity, world.get::<Draws>(entity)))
+        .collect();
     let frame = WalkFrame {
         dt: frame_dt,
         grid: &grid,
@@ -543,19 +563,25 @@ pub(super) fn walk(world: &mut World, walkers: &mut SystemState<DrawnWalkers>) {
         rules::bodies_scope(world, &entities, |world, walkers: &mut [Option<Walker>]| {
             rules::bodies_scope(world, &entities, |world, players: &mut [Option<AnimationPlayer>]| {
                 rules::bodies_scope(world, &entities, |world, sets: &mut [Option<ClipSet>]| {
-                    let bodies = walkers.iter_mut().zip(players.iter_mut()).zip(sets.iter_mut());
-                    for (&(entity, object), ((walker, player), set)) in order.iter().zip(bodies) {
-                        if let Some(walker) = walker.as_mut() {
-                            let body = WalkerBody {
-                                entity,
-                                object,
-                                walker,
-                                player: player.as_mut(),
-                                transitions: set.as_mut(),
-                            };
-                            walk_one(world, &mut queue, &mut motions, &frame, &mut positions, body);
+                    rules::bodies_scope(world, &holders, |world, rows: &mut [Option<PlayingRows>]| {
+                        let bodies = walkers
+                            .iter_mut()
+                            .zip(players.iter_mut())
+                            .zip(sets.iter_mut().zip(rows.iter_mut()));
+                        for (&(entity, object), ((walker, player), (set, rows))) in order.iter().zip(bodies) {
+                            if let Some(walker) = walker.as_mut() {
+                                let body = WalkerBody {
+                                    entity,
+                                    object,
+                                    walker,
+                                    player: player.as_mut(),
+                                    transitions: set.as_mut(),
+                                    rows: rows.as_mut(),
+                                };
+                                walk_one(world, &mut queue, &mut motions, &frame, &mut positions, body);
+                            }
                         }
-                    }
+                    });
                 });
             });
         });
@@ -580,6 +606,7 @@ struct WalkerBody<'b> {
     walker: &'b mut Walker,
     player: Option<&'b mut AnimationPlayer>,
     transitions: Option<&'b mut ClipSet>,
+    rows: Option<&'b mut PlayingRows>,
 }
 
 /// One walker's frame of [`walk`]: its controller updated with the rules' world read, then its facing and place taken
@@ -598,6 +625,7 @@ fn walk_one(
         walker,
         player,
         transitions,
+        rows,
     } = body;
     let Some(mut at) = world.get::<Transform>(entity).copied() else {
         return;
@@ -671,6 +699,7 @@ fn walk_one(
             motions,
             player,
             transitions,
+            rows,
             root: &mut root,
             clips: MoveClips {
                 walk: *walk,

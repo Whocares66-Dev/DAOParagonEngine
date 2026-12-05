@@ -121,6 +121,7 @@ pub(in crate::scripting) fn own_clip_seconds(
 pub(in crate::scripting) fn play_row(
     performer: &mut Performer,
     transitions: &mut ClipSet,
+    rows: &mut paragon_core::animation::playing::PlayingRows,
     player: &mut AnimationPlayer,
     row: i32,
     blend: paragon_core::game::commands::animation::Blend,
@@ -132,7 +133,7 @@ pub(in crate::scripting) fn play_row(
     if let Some(on) = paragon_core::game::performing::combat_trees_asked_by(row) {
         performer.stance_wanted = on;
     }
-    let active = transitions.play(player, row, node, Duration::from_secs_f32(blend.seconds(seconds)));
+    let active = transitions.play(rows, player, row, node, Duration::from_secs_f32(blend.seconds(seconds)));
     if looping {
         active.repeat();
     }

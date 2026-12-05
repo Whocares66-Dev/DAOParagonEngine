@@ -410,6 +410,9 @@ impl Drawing<'_, '_, '_, '_> {
             crate::creature::ambient::Draw((u64::from(placed.at.x.to_bits()) << 32) ^ u64::from(placed.at.y.to_bits()));
         let mut player = AnimationPlayer::default();
         let mut transitions = crate::creature::clipset::ClipSet::of_install(&self.loader.shared);
+        // A body's first rows (`AnimBase::AnimBase` 0x00A60B50), the pause's play recorded in them; the set brings them
+        // to the creature's object (`ClipSet`'s hooks).
+        let mut rows = paragon_core::animation::playing::PlayingRows::default();
         // A pause the trees lack has no clip to seek in.
         let start = pause_length.map_or(0.0, |length| {
             let phase = draw.pause_phase();
@@ -417,6 +420,7 @@ impl Drawing<'_, '_, '_, '_> {
         });
         transitions
             .play(
+                &mut rows,
                 &mut player,
                 crate::creature::clipset::PAUSE_ROW,
                 pause_node,
@@ -508,7 +512,7 @@ impl Drawing<'_, '_, '_, '_> {
         });
         self.commands.entity(entity).insert((
             player,
-            transitions,
+            (transitions, rows),
             AnimationGraphHandle(self.graphs.add(graph)),
             ClipRest(built.rest.clone(), built.animation_scale),
             EyeBind(built.bind.clone()),

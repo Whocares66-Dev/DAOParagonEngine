@@ -114,7 +114,7 @@ use crate::scripting::commands::Functions;
 use crate::scripting::events::Dispatched;
 use crate::world::World;
 
-/// What the creatures' updates ask of the host: its level's rooms and sight, and its animation. It only answers
+/// What the creatures' updates ask of the host: its level's rooms and sight. It only answers
 /// questions and acts on nothing: what the host does is its [`HostPart`]s, which the walk hands back rather than calls.
 /// Each answer is of the game as it stands at the question: a door a script of the frame's drain or an earlier object's
 /// update opened is open to every later sight test of the frame (the room walk 0x00687EC0 reads the door's state at its
@@ -133,10 +133,6 @@ pub trait CreatureHost {
     /// Whether the first creature sees the second: the room walk (0x00687EC0) and the eye-to-eye ray (0x0067C530).
     fn sees(&self, _world: &World, _a: u32, _b: u32) -> bool {
         true
-    }
-    /// The creature's playing animation row (`CCObject::GetPlayingAnimation` 0x006956B0), if it has a body.
-    fn playing(&self, _id: u32) -> Option<i32> {
-        None
     }
 }
 
@@ -763,7 +759,8 @@ fn statue_block_with(
     // V8c: the effects (0x007A1800, from 0x006BE6F2) and the pending effect (0x006BE6FF-0x006BE76F).
     crate::game::effects::age::age_effects(&mut f.game, id);
     if let Some(data) = f.game.tables {
-        crate::game::effects::animation::pending_effect(f.game.world, id, data, host.playing(id));
+        let playing = f.game.world.playing(id);
+        crate::game::effects::animation::pending_effect(f.game.world, id, data, playing);
     }
     // V8d: a hidden corpse (0x006BE771).
     crate::game::combat::decay::decay_corpse_hidden(&mut f.game, id, crate::ai::ai_slice::secs_of_ms(ms));

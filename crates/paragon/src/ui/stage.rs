@@ -388,16 +388,20 @@ fn twitch_figure(
     tree: Res<SharedTree>,
     mut stage: ResMut<Stage>,
     mut state: rules::StateMut,
-    mut figures: Query<(&Performer, &mut AnimationPlayer, &mut ClipSet), With<Paperdoll>>,
+    mut figures: Query<(Entity, &Performer, &mut AnimationPlayer, &mut ClipSet), With<Paperdoll>>,
+    mut bodies: crate::creature::clipset::RowsMut,
 ) {
     let dt = time.delta_secs();
     let mut figure = figures.single_mut().ok();
     if let Some(left) = stage.twitching {
         if left - dt <= 0.0 {
             stage.twitching = None;
-            if let Some((performer, player, transitions)) = figure.as_mut() {
+            if let Some((entity, performer, player, transitions)) = figure.as_mut()
+                && let Some(mut recorded) = bodies.of_mut(*entity)
+            {
                 transitions
                     .play(
+                        &mut recorded,
                         player,
                         crate::creature::clipset::PAUSE_ROW,
                         performer.pause,
@@ -415,15 +419,16 @@ fn twitch_figure(
     let Some(row) = stage.twitch(dt, || state.random.crt_rand()) else {
         return;
     };
-    if let Some((performer, player, transitions)) = figure.as_mut()
+    if let Some((entity, performer, player, transitions)) = figure.as_mut()
         && let Some(&(node, seconds)) = performer.clips.get(&row)
+        && let Some(mut recorded) = bodies.of_mut(*entity)
     {
         // Played with the blend code -2.0 (0x00AFF63C, loaded at 0x007B4C16): a fade over a fifth of the clip.
         let step_ms = i32::try_from(Duration::from_secs_f32(seconds).as_millis()).unwrap_or(i32::MAX);
         let fade_ms =
             paragon_core::game::performing::blend_length(step_ms, paragon_core::game::performing::BLEND_CODE_FIFTH);
         let fade = Duration::from_millis(u64::try_from(fade_ms).unwrap_or(0));
-        transitions.play(player, row, node, fade); // 0x007B4C35
+        transitions.play(&mut recorded, player, row, node, fade); // 0x007B4C35
         stage.twitching = Some((seconds - 0.2).max(0.1));
     }
 }

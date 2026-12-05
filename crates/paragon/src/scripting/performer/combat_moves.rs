@@ -53,6 +53,7 @@ pub(in crate::scripting) fn additive_animations(
             'static,
             'static,
             (
+                Entity,
                 &'static Draws,
                 &'static mut Performer,
                 &'static mut AnimationPlayer,
@@ -60,6 +61,7 @@ pub(in crate::scripting) fn additive_animations(
             ),
         >,
         Query<'static, 'static, &'static ObjectId>,
+        crate::creature::clipset::Rows<'static, 'static>,
     )>,
 ) {
     if !rules::has_rules(world) {
@@ -68,10 +70,10 @@ pub(in crate::scripting) fn additive_animations(
     let install = world
         .get_resource::<crate::world::level::Install>()
         .map(|i| i.0.clone());
-    let Ok(ids) = creatures.get_mut(world).map(|(creatures, objects)| {
+    let Ok(ids) = creatures.get_mut(world).map(|(creatures, objects, _)| {
         creatures
             .iter()
-            .filter_map(|(draws, ..)| objects.get(draws.0).ok().map(|id| id.0))
+            .filter_map(|(_, draws, ..)| objects.get(draws.0).ok().map(|id| id.0))
             .collect::<Vec<u32>>()
     }) else {
         return;
@@ -91,18 +93,23 @@ pub(in crate::scripting) fn additive_animations(
     };
     // The animation table's states decide a request; with no install there is no table to read them from.
     let data = install.as_deref().map(|install| InstallData::new(install, None));
-    let Ok((mut creatures, objects)) = creatures.get_mut(world) else {
+    let Ok((mut creatures, objects, bodies)) = creatures.get_mut(world) else {
         return;
     };
-    for (draws, mut performer, mut player, mut set) in &mut creatures {
+    for (entity, draws, mut performer, mut player, mut set) in &mut creatures {
         let Ok(&ObjectId(object)) = objects.get(draws.0) else {
             continue;
         };
+        // GetPlayingAnimation 0x006956B0, the recorded +0x13C.
+        let playing = bodies
+            .of(entity)
+            .map(paragon_core::animation::playing::PlayingRows::current);
         for (_, row, force) in asked.iter().filter(|(o, ..)| *o == object) {
             let Some(data) = data.as_ref() else { continue };
             // PLAYOVERLAYANIMATION (0x00659300) declines while the playing animation's State is 1 (0x00659387).
-            // GetPlayingAnimation 0x006956B0, the recorded +0x13C.
-            if !paragon_core::game::performing::script_command_play_overlay_animation(data, set.row()) {
+            if !playing.is_some_and(|playing| {
+                paragon_core::game::performing::script_command_play_overlay_animation(data, playing)
+            }) {
                 continue;
             }
             if let Some(&(node, length)) = performer.clips.get(row) {

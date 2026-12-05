@@ -623,7 +623,9 @@ pub(crate) fn update_look_at(world: &mut World, frame: &mut SystemState<LookFram
                 // The current animation's row (the recorded +0x13C, 0x006956B8), which ResumeLookAt reads (0x006A0040); a creature with
                 // no performer has no animation object (`GetAnimation`, slot 0x60, null at 0x006A0050).
                 let animated = f.performers.get(entity).ok();
-                let playing = animated.map(|(_, clips)| clips.row());
+                let playing = animated
+                    .and_then(|_| f.rows.of(entity))
+                    .map(paragon_core::animation::playing::PlayingRows::current);
                 let heard = Heard {
                     object,
                     line,
@@ -744,6 +746,7 @@ pub(crate) struct LookFrame<'w, 's> {
     resets: Query<'w, 's, &'static ActorReset>,
     commands: Commands<'w, 's>,
     performers: Query<'w, 's, (&'static crate::scripting::performer::Performer, &'static ClipSet)>,
+    rows: crate::creature::clipset::Rows<'w, 's>,
     controlled: Query<'w, 's, Option<&'static Draws>, With<crate::movement::follow::Controlled>>,
     places: Query<'w, 's, &'static Transform, Without<LookAt>>,
 }

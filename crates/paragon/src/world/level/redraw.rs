@@ -201,15 +201,19 @@ pub(super) fn keep_through_redress(
         .map_or_else(crate::creature::clipset::ClipSet::new, |i| {
             crate::creature::clipset::ClipSet::of_install(&i.0)
         });
+    // The new figure's body begins its rows (`AnimBase::AnimBase` 0x00A60B50), which the set brings to the creature's
+    // object.
+    let mut rows = paragon_core::animation::playing::PlayingRows::default();
     transitions
         .play(
+            &mut rows,
             &mut player,
             crate::creature::clipset::PAUSE_ROW,
             pause,
             std::time::Duration::ZERO,
         )
         .repeat();
-    e.insert((player, transitions));
+    e.insert((player, transitions, rows));
 }
 
 /// The hero redrawn where it stands when its looks change: its appearance (a shape taken) or what

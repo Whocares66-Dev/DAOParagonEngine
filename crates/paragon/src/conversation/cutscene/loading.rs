@@ -299,6 +299,7 @@ pub(super) fn prepare(
         Has<crate::creature::figure::CutPrepared>,
         Option<&crate::world::level::ClipTree>,
     )>,
+    bodies: crate::creature::clipset::Rows,
 ) {
     let Some(playing) = cutscenes.playing.as_mut() else {
         return;
@@ -515,7 +516,7 @@ pub(super) fn prepare(
         }
         player.stop_all();
         if let Some(mut transitions) = transitions {
-            acted.row_before = Some(transitions.row());
+            acted.row_before = bodies.of(entity).map(paragon_core::animation::playing::PlayingRows::current);
             *transitions = transitions.cleared();
         }
         debug!(

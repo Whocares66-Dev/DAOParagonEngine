@@ -312,9 +312,12 @@ mod tests {
     /// Plays `node` through the creature's clip set, the one before faded out over `blend`.
     fn play(app: &mut App, creature: Entity, node: AnimationNodeIndex, blend: Duration) {
         let mut set = app.world().get::<ClipSet>(creature).unwrap().clone();
+        let mut rows = crate::creature::clipset::rows_in(app.world(), creature)
+            .copied()
+            .unwrap_or_default();
         let mut player = app.world_mut().get_mut::<AnimationPlayer>(creature).unwrap();
-        set.play(&mut player, 3, node, blend);
-        app.world_mut().entity_mut(creature).insert(set);
+        set.play(&mut rows, &mut player, 3, node, blend);
+        app.world_mut().entity_mut(creature).insert((set, rows));
     }
 
     fn weight(app: &App, creature: Entity, node: AnimationNodeIndex) -> f32 {
