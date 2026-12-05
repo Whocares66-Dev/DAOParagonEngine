@@ -66,13 +66,13 @@ impl World {
     /// The enter of `mode`, `old` the mode just left (`SwitchMode` at 0x00641E8B, after the mode is stored): the
     /// tutorials' switch (`SetEnabled` from explore's enter 0x0070E89C and from the leaves of explore 0x00711480 and the
     /// GUI mode 0x007188C0) and the input layers of both modes, then for a mode, `GameMode::Enter` and the mode's own.
-    /// No mode (-1) has no object and enters nothing (0x00641E50).
+    /// No mode (-1) has no object and enters nothing (0x00641E50, [`GameMode::has_enter`]).
     pub(super) fn enter_game_mode(&mut self, mode: GameMode, old: GameMode, host: &mut dyn FrameHost) {
         self.interface
             .tutorials
             .mode_changed_by(old, mode, self.interface.loading_kind);
         self.switch_input_mode(old, mode);
-        if mode == GameMode::Invalid {
+        if !mode.has_enter() {
             return;
         }
         self.enter_any_mode(mode);
@@ -92,11 +92,11 @@ impl World {
     }
 
     /// `GameMode::Enter` (0x00694AE0), which every mode's enter runs: the level-of-detail band pass asked at once
-    /// (0x00694B99), the mode's idle cursor seeded (0x00694BD6 to 0x00694C08: `Interface::mode_entries`), and the save
-    /// proxy's saving flag set or cleared where the mode has an opinion (its bytes +0x68 and +0x69).
+    /// (0x00694B99) and the save proxy's saving flag set or cleared where the mode has an opinion (its bytes +0x68 and
+    /// +0x69). Its third act, the mode's idle cursor seeded (0x00694BD6 to 0x00694C08), is the host's, which holds the
+    /// cursor and seeds it as the switch is published ([`crate::input::cursor::Idle::enter`]).
     fn enter_any_mode(&mut self, mode: GameMode) {
         self.band_pass_due = true;
-        self.interface.mode_entries = self.interface.mode_entries.wrapping_add(1);
         if let Some(on) = crate::game_modes::screens::mode_saving(mode) {
             self.interface.saving_flag = on;
         }
@@ -106,13 +106,14 @@ impl World {
     /// ([`FrameHost::enter_dialogue`], `PlayStartLine` at 0x0068FE81), which finishes the mode where it does not play
     /// and, at the first line it shows, begins the conversation (`BeginConversation` 0x006913E0, which is what makes the
     /// hostiles inactive: [`crate::conversation::dialogue_mode`]);
-    /// the party's area slots let go (`RemoveMembersAreaEntries` 0x006300B0 at 0x0068FECB) and the area's type 2
-    /// effects' visuals stopped (`ClearType2EffectVisualsInArea` 0x007F2FF0 at 0x0068FED0); then the pause found kept
-    /// and the game unpaused (`SetPaused(0, 0)` at the enter's end), so a conversation runs unpaused.
+    /// the party's area slots let go (`RemoveMembersAreaEntries` 0x006300B0 at 0x0068FECB: the host's, on the switch
+    /// published, [`GameMode::releases_party_area_slots`]) and the area's type 2 effects' visuals stopped
+    /// (`ClearType2EffectVisualsInArea` 0x007F2FF0 at 0x0068FED0); then the pause found kept and the game unpaused
+    /// (`SetPaused(0, 0)` at the enter's end), so a conversation runs unpaused.
     fn dialogue_mode_enter(&mut self, host: &mut dyn FrameHost) {
         self.modes.dialog.finished = false;
         host.enter_dialogue(self);
-        self.release_area_entries_and_type2_visuals(host);
+        self.clear_current_area_type2_visuals(host);
         self.modes.dialog.was_paused = self.paused();
         self.set_paused(false);
     }
@@ -135,11 +136,12 @@ impl World {
 
     /// `GameModeCutscene::Enter` (0x00692980): the mode's finished byte and subtitle cleared, the world's clocks stopped
     /// with the animation let run (`SetWorldClocksStopped(1)` at 0x00692B17, [`Self::set_held`]), the party's area slots
-    /// let go (0x00692BFA) and the area's type 2 effects' visuals stopped (0x00692BFF).
+    /// let go (0x00692BFA: the host's, on the switch published, [`GameMode::releases_party_area_slots`]) and the area's
+    /// type 2 effects' visuals stopped (0x00692BFF).
     fn cutscene_mode_enter(&mut self, host: &mut dyn FrameHost) {
         self.cutscene_mode.enter();
         self.set_held(true);
-        self.release_area_entries_and_type2_visuals(host);
+        self.clear_current_area_type2_visuals(host);
     }
 
     /// `GameModeCutscene::Leave` (0x00692450): the subtitle cleared, the player torn down and its end script run by the
@@ -151,11 +153,9 @@ impl World {
         self.set_held(false);
     }
 
-    /// The dialogue's and the cut's enters alike: `RemoveMembersAreaEntries` (0x006300B0), which the host makes on the
-    /// party's slots ([`Self::take_area_entries_released`]), then `ClearType2EffectVisualsInArea` (0x007F2FF0) on the
-    /// current area, a placeable's slot 0x94 answered from the host's tables ([`FrameHost::data`]).
-    fn release_area_entries_and_type2_visuals(&mut self, host: &dyn FrameHost) {
-        self.area_entries_released = true;
+    /// The dialogue's and the cut's enters alike, after the party's area slots are let go: `ClearType2EffectVisualsInArea`
+    /// (0x007F2FF0) on the current area, a placeable's slot 0x94 answered from the host's tables ([`FrameHost::data`]).
+    fn clear_current_area_type2_visuals(&mut self, host: &dyn FrameHost) {
         if let Some(area) = crate::game::party::selection::current_area(self) {
             self.clear_type2_effect_visuals_in_area(area, host.data());
         }

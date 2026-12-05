@@ -304,11 +304,6 @@ pub struct World {
     /// (`_g_lodManager_bandPassTimer`, 0x00C33B44) to -1 in `CCObject::SetActive(1)` (0x00698DD5), `CCParty::Add`
     /// (0x00637786), `AddNonPartyFollower` (0x00634378) and `GameMode::Enter` (0x00694B99). The host's pass clears it.
     pub band_pass_due: bool,
-    /// The party's members' area slots are to be let go (`CCParty::RemoveMembersAreaEntries` 0x006300B0): set at every enter of
-    /// the dialogue mode (`GameModeDialog::Enter` 0x0068FE40) and of the cutscene mode (`GameModeCutscene::Enter` 0x00692980,
-    /// the CALL at 0x00692BFA), a cut that follows a cut included. The host, which keeps the slots
-    /// ([`crate::game::move_marker::AreaSlots`]), takes it ([`Self::take_area_entries_released`]).
-    pub(crate) area_entries_released: bool,
     /// The module's shared character stage while it is switched to (`CCModule` +0x388 non-null and its byte +0x45C set, by
     /// 0x00707040, for character creation and the party picker): its area. `CCModule::CurrentArea` (0x005FE470) answers it first.
     pub stage_area: Option<u32>,
@@ -585,7 +580,6 @@ impl Default for World {
             released_walkers: Vec::new(),
             modes: Default::default(),
             band_pass_due: false,
-            area_entries_released: false,
             stage_area: None,
             moving: Default::default(),
             movement_off: Default::default(),
@@ -808,26 +802,39 @@ mod tests {
     }
 
     /// `GameModeLoading::Enter` (0x006C5950) runs `GameMode::Enter` (0x00694AE0, the CALL at 0x006C595A): entering the loading
-    /// mode asks the band pass and seeds the mode's idle cursor, and a forced re-entry does both again and clears the
-    /// interruptible byte (+0x148, 0x006C5966) and the LOD gate (+0x14B, 0x006C5953) again.
+    /// mode asks the band pass and is a switch to a mode the host seeds the mode's idle cursor on, and a forced re-entry
+    /// does both again and clears the interruptible byte (+0x148, 0x006C5966) and the LOD gate (+0x14B, 0x006C5953) again.
     #[test]
     fn game_mode_loading_enter_0x006c5950_runs_the_base_enter_each_time() {
+        /// The switches into the loading mode since the last ask, as the module's event 60 tells them (0x00641F72).
+        fn loading_entered(w: &mut World) -> usize {
+            let mut entered = 0;
+            while let Some((_, q)) = w.next_given_to() {
+                let into = q.event.data.ints().first().copied();
+                if q.event.kind == crate::game_modes::game_mode_controller::GAMEMODE_CHANGE
+                    && into == Some(GameMode::Loading as i32)
+                {
+                    entered += 1;
+                }
+            }
+            entered
+        }
         let mut w = World {
             band_pass_due: false,
             ..World::default()
         };
-        let entries = w.interface.mode_entries;
+        loading_entered(&mut w);
         w.switch_mode_at_once(GameMode::Loading, true);
         assert_eq!(w.game_mode_controller.mode(), GameMode::Loading);
         assert!(w.band_pass_due, "the base enter asks the band pass");
-        assert_eq!(w.interface.mode_entries, entries.wrapping_add(1));
+        assert_eq!(loading_entered(&mut w), 1, "a switch into a mode: the host seeds its idle cursor");
 
         w.band_pass_due = false;
         w.interface.loading.interruptible = true;
         w.set_loading_lod();
         w.switch_mode_at_once(GameMode::Loading, true);
         assert!(w.band_pass_due, "a forced re-entry enters again");
-        assert_eq!(w.interface.mode_entries, entries.wrapping_add(2));
+        assert_eq!(loading_entered(&mut w), 1, "a forced re-entry is a switch again");
         assert!(!w.interface.loading.interruptible);
         assert!(!w.interface.loading_lod);
     }

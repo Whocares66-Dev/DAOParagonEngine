@@ -44,7 +44,7 @@ pub mod interface_queues;
 mod tests;
 pub mod tutorials;
 
-pub use game_mode::{GameMode, ModeSlots, MovieMode};
+pub use game_mode::{ExploreOrCombat, GameMode, ModeSlots, MovieMode};
 use quickbar::Quickbar;
 use sound::SoundRequest;
 use std::collections::{HashMap, HashSet};
@@ -264,11 +264,6 @@ pub struct Interface {
     /// [`crate::input::pick::update_highlighted_object`] (0x0070D6E0) moves to the cursor object; an object since gone stays
     /// named here until another is highlighted.
     pub highlighted_object: Option<u32>,
-    /// The camera rig's behaviours are to be cleared (`CameraRig::ClearBehaviours` 0x006C4410): due from the start
-    /// (`GameModeController::Initialize` 0x00641870 clears the rig) and after every switch into a mode (the call at
-    /// 0x00641E7E, before the new mode's enter). The host, which holds the rig, takes it and clears
-    /// ([`crate::camera::CameraRig::clear_behaviours`]).
-    pub rig_cleared: bool,
     /// The movies a script queued (PlayMovie), in order, which the host plays and takes.
     pub movies: Vec<String>,
     /// `SetTrainingMode`'s mode, 0 for off.
@@ -276,10 +271,6 @@ pub struct Interface {
     /// The save proxy's saving flag (`SaveLoadProxy` +0x58): what the last mode entered that says so set (`screens::mode_saving`,
     /// `GameMode::Enter` 0x00694AE0). True at first, in the explore mode. [`crate::save::ask::saving_enabled`] answers from it.
     pub saving_flag: bool,
-    /// How many modes have been entered (`GameMode::Enter` 0x00694AE0, once for each enter the switch makes, the same mode
-    /// forced again included). Each enter seeds the mode's idle cursor (its +0x74 idle time and +0x78, +0x7C pointer at
-    /// 0x00694BE0 and 0x00694C02), which the host's [`crate::input::cursor::Idle`] reseeds by when this changes.
-    pub mode_entries: u32,
     /// The options' `CompletedTraining` (ClientOptions +0x1C8): bit n - 1 set once session n has been begun and left. Kept in
     /// the options, not the save; the host may load and keep it.
     pub completed_training: u32,
@@ -684,11 +675,9 @@ impl Default for Interface {
         Self {
             marked_target: None,
             highlighted_object: None,
-            rig_cleared: true,
             movies: Vec::new(),
             training_mode: 0,
             saving_flag: true,
-            mode_entries: 0,
             completed_training: 0,
             party_picker: 0,
             gui_shown: HashSet::new(),

@@ -300,8 +300,11 @@ pub(super) fn update_camera(
 /// cleared ahead of the new mode's enter (`ClearBehaviours` 0x006C4410 at 0x00641E7E), and the enter of explore or combat
 /// retargets the camera (`GameModeExplore::RetargetCamera` 0x0070BDF0): `SetTarget` of the controlled creature is the
 /// follow's messages, and `SyncZoomToScene` (0x0076FD70) puts the rig's zoom, which the clear zeroed, on the setting.
+/// Made for each switch into a mode published since the last frame's camera work (`GameMode::has_enter`, crate::modes),
+/// the game's start among them (`GameModeController::Initialize` 0x00641870 clears the rig), under the mode published.
 pub(super) fn switch_mode(
-    mut world: ResMut<crate::scripting::ScriptWorld>,
+    mut switches: MessageReader<StateTransitionEvent<paragon_core::gui::GameMode>>,
+    mode: Res<State<paragon_core::gui::GameMode>>,
     mut game: ResMut<GameCamera>,
     cutoff: Res<super::cutoff::Cutoff>,
     walkers: Query<
@@ -312,13 +315,17 @@ pub(super) fn switch_mode(
         ),
     >,
 ) {
-    if !world.0.interface.rig_cleared {
+    // Every message read, so none is seen again next frame.
+    let entered = switches
+        .read()
+        .filter(|switch| switch.entered.is_some_and(paragon_core::gui::GameMode::has_enter))
+        .count();
+    if entered == 0 {
         return;
     }
-    world.0.interface.rig_cleared = false;
     let game = &mut *game;
     game.rig.clear_behaviours();
-    if world.0.game_mode_controller.mode().is_explore_or_combat() {
+    if mode.get().is_explore_or_combat() {
         let target = walkers.single().ok().map(|at| at.translation.core());
         game.controller
             .sync_zoom_to_scene(&mut game.rig, cutoff.rooms(), target);
@@ -395,6 +402,7 @@ mod tests {
             .add_message::<CameraTarget>()
             .add_message::<CameraReset>()
             .add_message::<CameraZoomedIn>()
+            .add_plugins(crate::modes::ModesPlugin)
             .add_systems(Update, (switch_mode, update_camera).chain());
         app.world_mut().resource_mut::<Time<Virtual>>().pause();
         app
@@ -447,5 +455,46 @@ mod tests {
             game.rig.zoom()
         );
         assert!(!game.rig.shake.running(), "the shake stood still under the pause");
+    }
+
+    /// When a switch into a mode is published, the camera shall clear the rig's behaviours in that frame, a forced re-entry
+    /// of the mode and the game's start included; a frame with no switch, or a switch to no mode, shall never clear them.
+    /// [SwitchMode 0x00641D30: ClearBehaviours 0x006C4410 at 0x00641E7E, past the null test at 0x00641E50;
+    /// GameModeController::Initialize 0x00641870]
+    #[test]
+    fn a_switch_into_a_mode_clears_the_rigs_behaviours_in_its_frame() {
+        use paragon_core::camera::camera_rig::{ORBIT, POSITION_KEY};
+        let mut world = crate::scripting::ScriptWorld::default();
+        world.0.game_mode_controller.set_mode_for_test(GameMode::Dialog);
+        let mut app = App::new();
+        app.insert_resource(world)
+            .init_resource::<GameCamera>()
+            .init_resource::<super::super::cutoff::Cutoff>()
+            .add_plugins(crate::modes::ModesPlugin)
+            .add_systems(Update, switch_mode);
+        let orbit = |app: &mut App| {
+            app.world_mut()
+                .resource_mut::<GameCamera>()
+                .rig
+                .add_behaviour(ORBIT, POSITION_KEY);
+        };
+        let has_orbit = |app: &App| app.world().resource::<GameCamera>().rig.has_orbit();
+        orbit(&mut app);
+        app.update();
+        assert!(!has_orbit(&app), "the game's start");
+        orbit(&mut app);
+        app.update();
+        assert!(has_orbit(&app), "no switch");
+        for (case, mode, cleared) in [
+            ("a switch into a mode", GameMode::Cutscene, true),
+            ("a forced re-entry", GameMode::Cutscene, true),
+            ("a switch to no mode", GameMode::Invalid, false),
+        ] {
+            orbit(&mut app);
+            crate::modes::enter_for_test(app.world_mut(), mode);
+            app.update();
+            assert_eq!(!has_orbit(&app), cleared, "{case}");
+            app.world_mut().resource_mut::<GameCamera>().rig.clear_behaviours();
+        }
     }
 }

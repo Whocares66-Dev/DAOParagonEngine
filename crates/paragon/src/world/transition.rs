@@ -30,7 +30,7 @@ impl Plugin for TransitionPlugin {
             .init_resource::<crate::world::area::KeptAreas>()
             .add_systems(
                 Last,
-                update_loading_mode.run_if(in_state(crate::modes::Mode(paragon_core::gui::GameMode::Loading))),
+                update_loading_mode.run_if(in_state(paragon_core::gui::GameMode::Loading)),
             )
             .add_systems(
                 Update,

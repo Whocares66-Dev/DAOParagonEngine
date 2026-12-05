@@ -3,9 +3,15 @@
 //!
 //! A script sees and asks for the mode as an int (GetGameMode 529, SetGameMode 530, `EVENT_TYPE_GAMEMODE_CHANGE`'s ints);
 //! those edges convert with `as i32` and [`GameMode::try_from`]. Everything else holds the variant.
+//!
+//! The mode is also Bevy's state (`States`): the controller's switch, which stays core's rule and owns the current mode,
+//! is published as `State<GameMode>` at the switch's point of the frame
+//! ([`crate::game_modes::game_mode_controller::publish_switch`]), for presentation to read, with [`ExploreOrCombat`] the
+//! state computed from it.
 
-/// A game mode, `#[repr(i32)]` with script.ldf's numbers.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+/// A game mode, `#[repr(i32)]` with script.ldf's numbers. As Bevy's state it is the controller's published view, written
+/// only by [`crate::game_modes::game_mode_controller::publish_switch`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, bevy_state::state::States)]
 #[repr(i32)]
 pub enum GameMode {
     /// `GM_INVALID`: no mode; GetGameMode's answer with no current mode object, and the mode left before any switch.
@@ -185,6 +191,38 @@ impl GameMode {
     /// A conversation or a script's cutscene: the modes the conversation's scene is up in, which most screens wait out.
     pub fn is_dialog_or_cutscene(self) -> bool {
         matches!(self, Self::Dialog | Self::Cutscene)
+    }
+
+    /// Whether a switch to this mode enters one: every mode but no mode (-1), which has no mode object, so a switch to it
+    /// neither clears the camera rig's behaviours nor runs an enter (`SwitchMode` 0x00641D30: the null test at 0x00641E50,
+    /// before `ClearBehaviours` 0x006C4410 at 0x00641E7E and the Enter at 0x00641E8B). Every enter runs `GameMode::Enter`
+    /// (0x00694AE0), which seeds the mode's idle cursor (0x00694BD6 to 0x00694C08). The rig and the cursor are the host's,
+    /// which clears and seeds them on each such switch as it is published.
+    pub const fn has_enter(self) -> bool {
+        !matches!(self, Self::Invalid)
+    }
+
+    /// Whether this mode's enter lets the party's members' area slots go: the dialogue mode's and the cutscene mode's,
+    /// at each enter, a cut following a cut too (`CCParty::RemoveMembersAreaEntries` 0x006300B0 at `GameModeDialog::Enter`
+    /// 0x0068FECB and `GameModeCutscene::Enter` 0x00692BFA). The slots are the host's
+    /// ([`crate::game::move_marker::AreaSlots::remove_members_area_entries`]), let go as such a switch is published.
+    pub fn releases_party_area_slots(self) -> bool {
+        self.is_dialog_or_cutscene()
+    }
+}
+
+/// Explore or combat ([`GameMode::is_explore_or_combat`]) as a state computed from the published mode: combat's enter is
+/// explore's (`GameModeExplore::Enter` 0x0070E820, which `GameModeCombat` runs), and leaving explore for combat is
+/// explore's leave, so a switch between the two runs this state's `OnExit` and `OnEnter` (`ALLOW_SAME_STATE_TRANSITIONS`,
+/// Bevy's default).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct ExploreOrCombat;
+
+impl bevy_state::state::ComputedStates for ExploreOrCombat {
+    type SourceStates = GameMode;
+
+    fn compute(mode: GameMode) -> Option<Self> {
+        mode.is_explore_or_combat().then_some(ExploreOrCombat)
     }
 }
 

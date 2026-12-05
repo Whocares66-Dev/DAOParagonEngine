@@ -173,12 +173,11 @@ pub fn update_cursor_shape(mode: crate::gui::GameMode) -> ModeCursor {
 /// GameMode), seeded by every enter (`GameMode::Enter` 0x00694AE0: +0x74 the 3.0 at 0x00B0EB34, 0x00694BE0; +0x78 and
 /// +0x7C the pointer, `Input::AxisPair` of input 0x2B, 0x00694C02 and 0x00694C08): idle for the 3 s already and the
 /// pointer where it is, so a still pointer is hidden on the mode's first frame (the still path, 0x0069490E, over 3.0).
+/// The host seeds it ([`Self::enter`]) on each switch into a mode as it is published (`GameMode::has_enter`).
 #[derive(Default)]
 pub struct Idle {
     at: Option<(i32, i32)>,
     still: f32,
-    /// The enter it was seeded by (`Interface::mode_entries` then).
-    entered: Option<u32>,
 }
 
 /// The seconds a still pointer is shown for (the float 3.0 at 0x00B0EB34): `UpdateIdleCursor` (0x00694880) hides it once
@@ -187,23 +186,12 @@ pub struct Idle {
 pub const IDLE_HIDE_TIME: f32 = 3.0;
 
 impl Idle {
-    /// The state `GameMode::Enter` (0x00694AE0) leaves, `at` the pointer then, `entered` the enter's count
-    /// (`Interface::mode_entries`).
-    pub fn enter(&mut self, entered: u32, at: (i32, i32)) {
+    /// The state `GameMode::Enter` (0x00694AE0) leaves, `at` the pointer then.
+    pub fn enter(&mut self, at: (i32, i32)) {
         *self = Self {
             at: Some(at),
             still: IDLE_HIDE_TIME,
-            entered: Some(entered),
         };
-    }
-
-    /// The mode's state for this frame: seeded again where a mode has been entered since it last was (`entered`,
-    /// `Interface::mode_entries`), the pointer `at` then, as each enter does; then this frame's step.
-    pub fn update(&mut self, entered: u32, at: (i32, i32), dt: f32) -> Option<&'static str> {
-        if self.entered != Some(entered) {
-            self.enter(entered, at);
-        }
-        self.step(at, dt)
     }
 
     pub fn step(&mut self, at: (i32, i32), dt: f32) -> Option<&'static str> {
@@ -617,8 +605,17 @@ mod tests {
         assert_eq!(idle.step((6, 5), 0.1), Some("standard"));
         assert_eq!(idle.step((6, 5), 0.1), None);
         // A mode entered with the pointer still hides it on its first frame (0x0069490E).
-        idle.enter(1, (6, 5));
+        idle.enter((6, 5));
         assert_eq!(idle.step((6, 5), 1.0), Some("hidden_cursor"));
+    }
+
+    /// The host's frame of the idle cursor: seeded where a mode has been entered since the last frame (`entered`, the
+    /// switch published), the pointer `at` then, then this frame's step.
+    fn frame(idle: &mut Idle, entered: bool, at: (i32, i32), dt: f32) -> Option<&'static str> {
+        if entered {
+            idle.enter(at);
+        }
+        idle.step(at, dt)
     }
 
     /// `GameMode::Enter` (0x00694AE0) seeds the idle time with `IDLE_HIDE_TIME` (0x00694BE0) and the pointer's place
@@ -626,8 +623,8 @@ mod tests {
     #[test]
     fn game_mode_enter_0x00694ae0_hides_a_still_pointer_on_the_first_frame() {
         let mut idle = Idle::default();
-        assert_eq!(idle.update(1, (7, 3), 0.01), Some("hidden_cursor"));
-        assert_eq!(idle.update(1, (7, 3), 0.01), Some("hidden_cursor"));
+        assert_eq!(frame(&mut idle, true, (7, 3), 0.01), Some("hidden_cursor"));
+        assert_eq!(frame(&mut idle, false, (7, 3), 0.01), Some("hidden_cursor"));
     }
 
     /// After the seed, a moved pointer shows "standard" and the idle time starts again from 0 (`UpdateIdleCursor`
@@ -635,26 +632,26 @@ mod tests {
     #[test]
     fn game_mode_enter_0x00694ae0_a_moved_pointer_restarts_the_idle_time() {
         let mut idle = Idle::default();
-        assert_eq!(idle.update(1, (7, 3), 0.1), Some("hidden_cursor"));
-        assert_eq!(idle.update(1, (8, 3), 0.1), Some(STANDARD));
+        assert_eq!(frame(&mut idle, true, (7, 3), 0.1), Some("hidden_cursor"));
+        assert_eq!(frame(&mut idle, false, (8, 3), 0.1), Some(STANDARD));
         // Still for the hide time exactly is not over it (the compare at 0x00694920 hides above it only).
-        assert_eq!(idle.update(1, (8, 3), IDLE_HIDE_TIME), None);
-        assert_eq!(idle.update(1, (8, 3), 0.5), Some("hidden_cursor"));
+        assert_eq!(frame(&mut idle, false, (8, 3), IDLE_HIDE_TIME), None);
+        assert_eq!(frame(&mut idle, false, (8, 3), 0.5), Some("hidden_cursor"));
     }
 
-    /// Each enter seeds again (0x00694BE0), the same mode entered again included: a new enter's count reseeds the idle
-    /// time and the pointer's place, and the same count keeps the state.
+    /// Each enter seeds again (0x00694BE0), the same mode entered again included: a new enter reseeds the idle time and
+    /// the pointer's place, and a frame with no enter keeps the state.
     #[test]
     fn game_mode_enter_0x00694ae0_each_enter_reseeds_the_idle_cursor() {
         let mut idle = Idle::default();
-        assert_eq!(idle.update(1, (7, 3), 0.1), Some("hidden_cursor"));
-        assert_eq!(idle.update(1, (8, 3), 0.1), Some(STANDARD));
+        assert_eq!(frame(&mut idle, true, (7, 3), 0.1), Some("hidden_cursor"));
+        assert_eq!(frame(&mut idle, false, (8, 3), 0.1), Some(STANDARD));
         // Not reseeded: still for 0.1 s only.
-        assert_eq!(idle.update(1, (8, 3), 0.1), None);
+        assert_eq!(frame(&mut idle, false, (8, 3), 0.1), None);
         // A new enter with the pointer where it is: hidden at once, and not "standard" for the place it had.
-        assert_eq!(idle.update(2, (8, 3), 0.1), Some("hidden_cursor"));
+        assert_eq!(frame(&mut idle, true, (8, 3), 0.1), Some("hidden_cursor"));
         // A new enter with the pointer elsewhere seeds that place: still there, hidden.
-        assert_eq!(idle.update(3, (1, 1), 0.1), Some("hidden_cursor"));
+        assert_eq!(frame(&mut idle, true, (1, 1), 0.1), Some("hidden_cursor"));
     }
 
     /// `GameModeDialog::UpdateCursorShape` (0x0068CD50), a conversation's, a cutscene's and a movie's cursor, is the idle
@@ -663,11 +660,11 @@ mod tests {
     #[test]
     fn update_cursor_shape_0x0068cd50_is_the_idle_cursor() {
         let mut idle = Idle::default();
-        assert_eq!(idle.update(1, (2, 2), 0.1), Some("hidden_cursor"));
-        assert_eq!(idle.update(1, (3, 2), 0.1), Some(STANDARD));
-        assert_eq!(idle.update(1, (3, 2), 1.0), None);
-        assert_eq!(idle.update(1, (3, 2), 2.5), Some("hidden_cursor"));
-        assert_eq!(idle.update(1, (3, 3), 0.1), Some(STANDARD));
+        assert_eq!(frame(&mut idle, true, (2, 2), 0.1), Some("hidden_cursor"));
+        assert_eq!(frame(&mut idle, false, (3, 2), 0.1), Some(STANDARD));
+        assert_eq!(frame(&mut idle, false, (3, 2), 1.0), None);
+        assert_eq!(frame(&mut idle, false, (3, 2), 2.5), Some("hidden_cursor"));
+        assert_eq!(frame(&mut idle, false, (3, 3), 0.1), Some(STANDARD));
     }
 
     /// `GameMode::UpdateIdleCursor` 0x00694880: a pointer moved in either coordinate alone (0x006948C7, 0x006948D0) sets
@@ -737,11 +734,11 @@ mod tests {
     #[test]
     fn update_cursor_shape_0x0068cd50_passes_dt_unchanged() {
         let mut idle = Idle::default();
-        idle.update(1, (0, 0), 0.0);
-        assert_eq!(idle.update(1, (1, 0), 0.25), Some(STANDARD));
-        assert_eq!(idle.update(1, (1, 0), 1.0), None);
-        assert_eq!(idle.update(1, (1, 0), 2.0), None);
-        assert_eq!(idle.update(1, (1, 0), 0.5), Some("hidden_cursor"));
+        frame(&mut idle, true, (0, 0), 0.0);
+        assert_eq!(frame(&mut idle, false, (1, 0), 0.25), Some(STANDARD));
+        assert_eq!(frame(&mut idle, false, (1, 0), 1.0), None);
+        assert_eq!(frame(&mut idle, false, (1, 0), 2.0), None);
+        assert_eq!(frame(&mut idle, false, (1, 0), 0.5), Some("hidden_cursor"));
     }
 
     /// `GameMode::UpdateCursorShape` (0x00694800) is the cursor of every mode that does not override it: the dead, GUI,

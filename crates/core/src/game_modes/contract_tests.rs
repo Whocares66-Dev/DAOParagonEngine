@@ -149,22 +149,39 @@ pub(super) fn mode_changes(events: &[(i32, Vec<i32>)]) -> Vec<(i32, i32)> {
         .collect()
 }
 
+/// The modes the controller's switches entered since the last ask, in order: each switch tells the module with event 60
+/// (0x00641F72), and is the transition the host publishes as the game mode's state
+/// ([`crate::game_modes::game_mode_controller::publish_switch`]), which the host's rig, idle cursor and area slots follow.
+/// The due events are taken off the queue.
+fn modes_switched_to(w: &mut World) -> Vec<GameMode> {
+    mode_changes(&due_events(w))
+        .into_iter()
+        .map(|(entered, _)| GameMode::try_from(entered).expect("event 60's mode entered is a mode"))
+        .collect()
+}
+
 /// Whether a switch since the last ask cleared the camera rig's behaviours (`SwitchMode` 0x00641D30: `ClearBehaviours`
-/// 0x006C4410 at 0x00641E7E), the answer taken.
+/// 0x006C4410 at 0x00641E7E): a switch into a mode ([`GameMode::has_enter`]), as the host clears its rig on the switch
+/// published. The answer taken.
 pub(super) fn rig_cleared(w: &mut World) -> bool {
-    std::mem::take(&mut w.interface.rig_cleared)
+    modes_switched_to(w).into_iter().any(GameMode::has_enter)
 }
 
 /// How many modes have been entered since the last ask, each enter seeding the mode's idle cursor (`GameMode::Enter`
-/// 0x00694AE0: 0x00694BD6 to 0x00694C08), the count taken.
+/// 0x00694AE0: 0x00694BD6 to 0x00694C08), as the host seeds its cursor on each switch into a mode published
+/// ([`GameMode::has_enter`]). The count taken.
 pub(super) fn modes_entered(w: &mut World) -> u32 {
-    std::mem::take(&mut w.interface.mode_entries)
+    let entered = modes_switched_to(w).into_iter().filter(|m| m.has_enter()).count();
+    u32::try_from(entered).expect("a test's few switches")
 }
 
 /// Whether a mode entered since the last ask let the party's area slots go (`CCParty::RemoveMembersAreaEntries`
-/// 0x006300B0), the answer taken.
+/// 0x006300B0), as the host lets them go on the switch published ([`GameMode::releases_party_area_slots`]). The answer
+/// taken.
 pub(super) fn area_slots_released(w: &mut World) -> bool {
-    w.take_area_entries_released()
+    modes_switched_to(w)
+        .into_iter()
+        .any(GameMode::releases_party_area_slots)
 }
 
 /// No script by any name: a drain over it runs none and still takes each due event off the queue.

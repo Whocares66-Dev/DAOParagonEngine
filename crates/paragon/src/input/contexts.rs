@@ -47,7 +47,7 @@ pub(crate) fn add_mode_hooks(app: &mut App) {
         StateTransition,
         mode_changed
             .in_set(bevy::state::state::StateTransitionSystems::EnterSchedules)
-            .after(EnterSchedules::<crate::modes::Mode>::default()),
+            .after(EnterSchedules::<GameMode>::default()),
     );
 }
 
@@ -64,16 +64,16 @@ pub struct ModeContext {
 /// camera's pull-in (`SetCollisionMode(0, true)` 0x006C2890); a load of kind 3 entered from a dialogue or a cutscene
 /// re-targets the camera (0x006C59BB). Run in `StateTransition`, after the mode's enter hooks.
 pub fn mode_changed(
-    mut switches: MessageReader<StateTransitionEvent<crate::modes::Mode>>,
+    mut switches: MessageReader<StateTransitionEvent<GameMode>>,
     world: Res<ScriptWorld>,
     mut camera: MessageWriter<crate::camera::CameraTarget>,
     mut clip: ResMut<crate::camera::projection::SceneClip>,
 ) {
     for switch in switches.read() {
-        let Some(crate::modes::Mode(mode)) = switch.entered else {
+        let Some(mode) = switch.entered else {
             continue;
         };
-        let previous = switch.exited.map(|left| left.0);
+        let previous = switch.exited;
         if let Some((near, far)) = paragon_core::gui::mode_effects::fly_cam_clip_change(previous, mode) {
             *clip = crate::camera::projection::SceneClip { near, far };
         }

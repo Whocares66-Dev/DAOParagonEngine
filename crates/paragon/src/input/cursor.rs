@@ -249,7 +249,19 @@ fn choose(
     install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,
     mut resets: MessageReader<ResetCursor>,
+    mut switches: MessageReader<StateTransitionEvent<paragon_core::gui::GameMode>>,
 ) {
+    // Each mode entered seeds its idle cursor (`GameMode::Enter` 0x00694AE0: 0x00694BD6 to 0x00694C08), the pointer where
+    // it is then (`Input::AxisPair(CursorPosition)`, 0x00694C02): for each switch into a mode published since the last
+    // frame (`GameMode::has_enter`, crate::modes). Every message is read, so none is seen again.
+    let entered = switches
+        .read()
+        .filter(|switch| switch.entered.is_some_and(paragon_core::gui::GameMode::has_enter))
+        .count();
+    if entered > 0 {
+        let at = inputs.axis_pair(paragon_core::input::tables::NumberedInput::CursorPosition);
+        idle.enter(at);
+    }
     // `CanPerformPlaceableAction` (0x006A8860) rewrites the hovered placeable's label texts as the pointer asks, which nothing
     // else watches: it is not a change of the world.
     let w = &mut world.bypass_change_detection().0;
@@ -309,9 +321,9 @@ fn choose(
     } else if shape == ModeCursor::Idle {
         // 0x0068CD50: the idle cursor, set directly.
         // The point is `Input::AxisPair(CursorPosition)` (0x00892670, input 0x2B at 0x006948B0), through the groups' gate.
-        // Each mode entered seeded its own (`GameMode::Enter` 0x00694AE0).
+        // Each mode entered seeded its own (`GameMode::Enter` 0x00694AE0, above).
         let at = inputs.axis_pair(paragon_core::input::tables::NumberedInput::CursorPosition);
-        idle.update(w.interface.mode_entries, at, time.delta_secs())
+        idle.step(at, time.delta_secs())
             .map(|name| Request::Name(name.to_owned()))
     } else {
         // `GameMode::UpdateCursorShape` (0x00694800), the other modes': the empty name.

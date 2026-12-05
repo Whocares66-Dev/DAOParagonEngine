@@ -42,8 +42,8 @@ use paragon_core::gui::panels::party::PickerView;
 /// ([`crate::ui::gui::pop_full_screens`]), the game's unpause being the leave's own in core; then the picker's enter
 /// (0x0076CF40), which pauses nothing: game mode 12 with the cover scene up. The module's PARTYPICKER_INIT is run and the
 /// screen put up over the party as it stands by [`open_step`].
-pub(crate) fn open(tree: Res<SharedTree>, left: Option<Res<PreviousState<crate::modes::Mode>>>) {
-    if left.is_some_and(|left| left.get().0 == GameMode::Gui) {
+pub(crate) fn open(tree: Res<SharedTree>, left: Option<Res<PreviousState<GameMode>>>) {
+    if left.is_some_and(|left| *left.get() == GameMode::Gui) {
         tree.0.lock().unwrap().pop_full_screens();
     }
     // `GameModePartyPicker::Enter` (0x0076CF40): the cover scene 0x22 shown (`ShowScene`, slot 0x34, CALL at 0x0076D156) and the

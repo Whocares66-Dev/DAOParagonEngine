@@ -92,7 +92,7 @@ pub struct GuiPlugin(pub Vec<String>);
 pub(crate) fn add_mode_hooks(app: &mut App) {
     app.add_systems(OnEnter(crate::modes::ExploreOrCombat), explore_select_default)
         .add_systems(
-            OnEnter(crate::modes::Mode(paragon_core::gui::GameMode::PartyPicker)),
+            OnEnter(paragon_core::gui::GameMode::PartyPicker),
             crate::ui::party::open,
         );
 }
@@ -193,7 +193,7 @@ impl Plugin for GuiPlugin {
                     (crate::ui::fademap::refresh, crate::ui::army::sync).chain(),
                     (
                         crate::ui::party::open_step
-                            .run_if(in_state(crate::modes::Mode(paragon_core::gui::GameMode::PartyPicker))),
+                            .run_if(in_state(paragon_core::gui::GameMode::PartyPicker)),
                         crate::ui::party::keys,
                         crate::ui::party::hold,
                         crate::ui::party::close_step,

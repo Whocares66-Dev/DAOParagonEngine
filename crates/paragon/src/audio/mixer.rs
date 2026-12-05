@@ -1003,7 +1003,7 @@ fn add_mode_hooks(app: &mut App) {
         StateTransition,
         picker_categories
             .in_set(bevy::state::state::StateTransitionSystems::EnterSchedules)
-            .after(EnterSchedules::<crate::modes::Mode>::default()),
+            .after(EnterSchedules::<GameMode>::default()),
     );
 }
 
@@ -1050,13 +1050,12 @@ fn track_mode(
 /// `GameModePartyPicker::Enter` and `Leave` (0x0076CF40, 0x0076BEC0) on the categories, for each switch as it is published
 /// (crate::modes): the picker's enter holds them and its leave lets them go
 /// (`paragon_core::audio::categories::party_picker_categories`).
-fn picker_categories(mut switches: MessageReader<StateTransitionEvent<crate::modes::Mode>>, mut mixer: ResMut<Mixer>) {
+fn picker_categories(mut switches: MessageReader<StateTransitionEvent<GameMode>>, mut mixer: ResMut<Mixer>) {
     for switch in switches.read() {
         let (Some(left), Some(entered)) = (switch.exited, switch.entered) else {
             continue;
         };
-        if let Some((categories, paused)) = paragon_core::audio::categories::party_picker_categories(left.0, entered.0)
-        {
+        if let Some((categories, paused)) = paragon_core::audio::categories::party_picker_categories(left, entered) {
             for category in categories {
                 mixer.set_category_paused(category, paused);
             }

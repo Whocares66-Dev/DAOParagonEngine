@@ -102,11 +102,21 @@ pub(crate) struct MoveMarkers(paragon_core::game::move_marker::AreaSlots);
 /// Each creature's area slot brought up to date, as its update does; and the party's members' slots let go as dialogue mode
 /// or a script's cutscene begins (`GameModeDialog::Enter` 0x0068FE40 and `GameModeCutscene::Enter` 0x00692980, step 8:
 /// `CCParty::RemoveMembersAreaEntries` 0x006300B0, `CCCreature::ReleaseAreaSlot` 0x006A0D40 of each member of the active party,
-/// +0x234; core's `World::take_area_entries_released`, at every enter, a cut following a cut too), the update then
-/// reserving again for whoever still has a move target.
-pub(crate) fn update_move_markers(mut world: ResMut<ScriptWorld>, mut markers: ResMut<MoveMarkers>) {
-    // The take is the host's own bookkeeping, not a change of the world's (`redraw_changed` and `redraw_worn` wait on one).
-    if world.bypass_change_detection().0.take_area_entries_released() {
+/// +0x234; at every enter, a cut following a cut too: each switch published since the last frame into a mode whose enter
+/// does it, `GameMode::releases_party_area_slots`, crate::modes), the update then reserving again for whoever still has a
+/// move target.
+pub(crate) fn update_move_markers(
+    mut switches: MessageReader<StateTransitionEvent<paragon_core::gui::GameMode>>,
+    world: Res<ScriptWorld>,
+    mut markers: ResMut<MoveMarkers>,
+) {
+    use paragon_core::gui::GameMode;
+    // Every message read, so none is seen again next frame.
+    let scenes = switches
+        .read()
+        .filter(|switch| switch.entered.is_some_and(GameMode::releases_party_area_slots))
+        .count();
+    if scenes > 0 {
         markers.0.remove_members_area_entries(&world.0);
     }
     for id in world.0.ids() {
@@ -1252,6 +1262,54 @@ mod tests {
     use super::*;
     use crate::vector::ToCore;
     use daolib_sys::EffectItem;
+
+    /// When a switch into the dialogue or the cutscene mode is published, the party's members' area slots shall be let go
+    /// in that frame, a cut following a cut included, and the same update reserve anew for a member still ordered to move;
+    /// a frame with no switch, or a switch into another mode, shall keep them. [CCParty::RemoveMembersAreaEntries
+    /// 0x006300B0 at GameModeDialog::Enter 0x0068FECB and GameModeCutscene::Enter 0x00692BFA; UpdatePartyAreaSlot 0x006AE780]
+    #[test]
+    fn a_scenes_switch_lets_the_partys_area_slots_go_in_its_frame() {
+        use paragon_core::game::commands::{CommandData, FLAG_PLAYER, Location, MOVE_TO_LOCATION};
+        use paragon_core::gui::GameMode;
+        let mut world = paragon_core::world::World::default();
+        let hero = world.hero();
+        let mut order = CommandData {
+            kind: MOVE_TO_LOCATION,
+            location: Some(Location {
+                position: paragon_core::math::Vec3::new(1.0, 2.0, 0.0),
+                ..Location::default()
+            }),
+            ..CommandData::default()
+        };
+        order.set_flag(FLAG_PLAYER, true);
+        world.get_mut(hero).expect("the hero").commands.push_back(order);
+        let mut app = App::new();
+        app.insert_resource(ScriptWorld(world))
+            .init_resource::<MoveMarkers>()
+            .add_plugins(crate::modes::ModesPlugin)
+            .add_systems(Update, update_move_markers);
+        let serial = |app: &App| {
+            let markers = app.world().resource::<MoveMarkers>();
+            let mut held = markers.0.held();
+            held.find_map(|(id, slot)| (id == hero).then_some(slot.serial))
+        };
+        app.update();
+        for (case, switch, released) in [
+            ("no switch", None, false),
+            ("into combat", Some(GameMode::Combat), false),
+            ("a conversation", Some(GameMode::Dialog), true),
+            ("a cut", Some(GameMode::Cutscene), true),
+            ("a cut following a cut", Some(GameMode::Cutscene), true),
+        ] {
+            let before = serial(&app).expect("the hero's marker");
+            if let Some(mode) = switch {
+                crate::modes::enter_for_test(app.world_mut(), mode);
+            }
+            app.update();
+            let after = serial(&app).expect("reserved anew");
+            assert_eq!(after != before, released, "{case}");
+        }
+    }
 
     fn item(parent: Option<usize>, hook: Option<u8>) -> EffectItem {
         EffectItem {

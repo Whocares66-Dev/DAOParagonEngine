@@ -60,6 +60,27 @@ pub struct Switch {
     pub left: GameMode,
 }
 
+/// The controller's switch published as Bevy's state (`SwitchMode` 0x00641D30, the frame's head at 0x00641F9A): `NextState`
+/// set to the mode entered and the `StateTransition` schedule run now, so `State<GameMode>` is the mode entered and the
+/// mode's leave and enter hooks have run at the switch's point, before the frame's client pass, the commands they queue
+/// applied by the end of it. A switch to the mode it left runs its leave and enter too (`NextState::set`, never
+/// `set_if_different`: the take has already dropped an unforced request for the current mode). Nothing where `world` has
+/// no state for the mode.
+///
+/// The published state is a view, not a second owner: the controller owns the current mode, because `bevy_state` writes
+/// `State` before any `OnExit` runs while the exe's leave runs under the old mode, the mode finally entered is chosen only
+/// after the leave (the switch's second take), and scripts run inside the take, the leave, the enter and event 60. What
+/// the switch does to the host's own state follows the published transition: the camera rig cleared and the idle cursor
+/// seeded for a mode entered ([`GameMode::has_enter`]), the party's area slots let go for a scene
+/// ([`GameMode::releases_party_area_slots`]).
+pub fn publish_switch(world: &mut bevy_ecs::world::World, switch: Switch) {
+    let Some(mut next) = world.get_resource_mut::<bevy_state::state::NextState<GameMode>>() else {
+        return;
+    };
+    next.set(switch.entered);
+    world.run_schedule(bevy_state::state::StateTransition);
+}
+
 /// What the second take of a switch gave (`TakeRequest` 0x00640C60 called again at 0x00641DE9).
 enum SecondTake {
     /// A request from the stack that replaces the first, its data accepted: its mode.
@@ -367,13 +388,6 @@ impl World {
         });
     }
 
-    /// Whether a dialogue or cutscene mode has been entered since the last call (`CCParty::RemoveMembersAreaEntries`
-    /// 0x006300B0 at `GameModeDialog::Enter` 0x0068FE40 and `GameModeCutscene::Enter` 0x00692980): the host then lets the
-    /// party's members' area slots go ([`crate::game::move_marker::AreaSlots::remove_members_area_entries`]).
-    pub fn take_area_entries_released(&mut self) -> bool {
-        std::mem::take(&mut self.area_entries_released)
-    }
-
     /// The walkers the dialogue mode's leave let go, for the host to set each one's wait to run out
     /// ([`crate::ai::in_way::Blocked::release`]).
     pub fn take_released_walkers(&mut self) -> Vec<u32> {
@@ -602,8 +616,9 @@ impl World {
     /// 1. the mode left recorded (+0x88, 0x00641DA4) and the old mode's leave ([`Self::leave_game_mode`], 0x00641DB0);
     /// 2. for a base request, a request the leave queued replaces it ([`Self::second_take`], 0x00641DE9), else the base
     ///    request as the leave left it, and the base force word zeroed (0x00641EB7);
-    /// 3. the mode stored (+0x78, 0x00641E2C), the rig's behaviours cleared (`ClearBehaviours` 0x006C4410 at 0x00641E7E)
-    ///    and the new mode's enter ([`Self::enter_game_mode`], 0x00641E8B); no mode (-1) has no enter;
+    /// 3. the mode stored (+0x78, 0x00641E2C), the rig's behaviours cleared (`ClearBehaviours` 0x006C4410 at 0x00641E7E:
+    ///    the host's rig, cleared as the switch is published, [`publish_switch`]) and the new mode's enter
+    ///    ([`Self::enter_game_mode`], 0x00641E8B); no mode (-1) has neither ([`GameMode::has_enter`]);
     /// 4. the queue cleared for the front end and a load not a save (`ClearRequests` 0x00641EAB), the cuts asked and not
     ///    yet read with it;
     /// 5. the interface told (`OnGameModeChanged` 0x0060BC60 at 0x00641ED4);
@@ -652,9 +667,6 @@ impl World {
             None => {}
         }
         self.game_mode_controller.current = mode;
-        if mode != GameMode::Invalid {
-            self.interface.rig_cleared = true;
-        }
         self.enter_game_mode(mode, old, host);
         let save = crate::gui::mode_effects::LoadKind::Save as i32;
         if mode == GameMode::Pregame || (mode == GameMode::Loading && self.interface.loading_kind != save) {
