@@ -368,9 +368,11 @@ impl World {
     /// against `GetControlledCreature`'s, 0x0068B115), alive (a creature that `IsDead`, slot 0x1D0 at 0x0068B0DC, sends
     /// none), makes the area hear EXIT from it, due now (0x0068B187), unless the area has EXIT switched off
     /// (`IsEventTypeEnabled(9)` at 0x0068B11B), and the area stops being current either way (`SetCurrent(false)` 0x006880E0
-    /// at 0x0068B190). Any other object tells the area nothing. Whether EXIT was queued.
+    /// at 0x0068B190). Any other object tells the area nothing, and an id the object array no longer answers for returns
+    /// before any of it (the first test, `GetGameObject` at the function's head). Whether EXIT was queued.
     pub(crate) fn area_hears_exit(&mut self, object: u32, area: u32) -> bool {
-        if object != selection::controlled(self)
+        if self.get(object).is_none()
+            || object != selection::controlled(self)
             || self.creature_dead(object)
             || !self.get(area).is_some_and(|a| a.kind == ObjectType::Area)
         {

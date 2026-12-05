@@ -249,8 +249,8 @@ fn a_new_party_controls_no_one() {
     assert_eq!(is_controlled(&mut w, &[hero]), [0]);
 }
 
-/// When a creature leaves an area, the area shall immediately queue EXIT for it only if it is the controlled creature.
-/// [CCArea::RemoveObject 0x0068B050, 0x0068B0FE, 0x0068B115, CCPlayer::GetControlledCreature 0x0069D2E0]
+/// When a creature leaves an area, the area shall immediately queue EXIT for it only if it is the controlled creature
+/// and its object is still there. [CCArea::RemoveObject 0x0068B050, 0x0068B0FE, 0x0068B115, CCPlayer::GetControlledCreature 0x0069D2E0]
 #[test]
 fn an_area_hears_the_controlled_creature_leave() {
     let (mut w, hero, a, _) = three();
@@ -262,6 +262,7 @@ fn an_area_hears_the_controlled_creature_leave() {
     assert!(set_selection(&mut w, s, false));
     assert!(w.destroy(s).is_some());
     assert!(!w.area_hears_exit(hero, area), "the controlled id names no object");
+    assert!(!w.area_hears_exit(s, area), "the controlled id itself, its object gone");
 }
 
 /// When control passes to a creature standing in another area, the party shall immediately make that area the current
