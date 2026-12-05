@@ -644,6 +644,9 @@ impl AreaOfEffectApplied {
 /// object 0 put back to none) and applied again with them makes a new area of effect that sends no ENTER. Then the
 /// effect's id kept (+0x49C) and its object 0 the area of effect. One made already is only attached again, in the
 /// area of effect's own update (`Functions::attach_loaded`: only a load leaves one without an owner, 0x007A0360).
+/// "Made already" is the effect still holding an id, whether or not an object of that id is still there: the exe keeps
+/// the id in its own word (+0x78, saved as the effect's second resource) beside object 0 and sets the two together, here
+/// and in the remove handler, so object 0 stands for both.
 ///
 /// The area is the holder itself where it is an area (slot 8), else the area of a holder that is a `CCObject` (slot
 /// 0x18, then its slot 0xA0); none for any other holder (the module) or an object in no area. `StartEffectVisual`
@@ -672,9 +675,10 @@ pub(crate) fn apply_area_of_effect(
     } else {
         (None, Vec3::ZERO, 0.0)
     };
-    if let Some(&made) = e.script.objects().first()
-        && world.get(made).is_some_and(|o| o.aoe.is_some())
-    {
+    // The test is the effect's own word alone (+0x78 not -1, `CMP EAX, -1` on `effect->aoeObjectId`): an effect whose
+    // area of effect is gone (destroyed by a script, or left with its area) still holds its id, since only the remove
+    // handler puts it back to -1, and makes no second one.
+    if e.script.objects().first().is_some_and(|&made| made != OBJECT_INVALID) {
         if area.is_some() {
             visuals::make_named(world, holder, e); // CALL 0x0079FC10 at 0x007A0348
         }

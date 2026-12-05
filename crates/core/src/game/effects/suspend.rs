@@ -108,22 +108,44 @@ pub(crate) fn apply_all_effects(game: &mut Game<'_>, holder: u32, notify: Notify
 
 /// The resume's callback (`EffectsManager::ApplyEffect` 0x007A0E30 on an effect the list holds): an effect already
 /// invalid (+0x48, 0x007A0E58) is left as it is; any other is applied as it was ([`Applying::Again`]), and what the apply
-/// made of it written back where it is listed. The answer is never a drop (1 is a null effect's).
-pub(super) fn apply_listed_effect(game: &mut Game<'_>, holder: u32, id: i32, at: usize, notify: Notify) {
+/// made of it written back where it is listed.
+///
+/// The answer is the apply's own, which the walk (`ForEachMatchingEffect` 0x0079F5D0) drops the effect on where it is 1.
+/// The one handler that answers 1 for a listed effect on a holder that is there is the visual effect's
+/// (`ApplyVisualEffect` 0x007A00A0, the `return 1` at 0x007A00E4, which the marker's `ApplyInteractiveMarker` 0x007A01A0
+/// answers in turn): an instant effect whose visual is not made, on a holder now drawn past the last level that shows
+/// one (`ShouldStartEffectVisual` 0x007C4A60). Every other refusal of an
+/// effect applied again is a 3 (an invalid effect at 0x007A0E58, a type 0) or cannot come with the events off, as every
+/// caller has them (the death's and the scripted types' refusals are their APPLY_EFFECT's, an area of effect's in no
+/// area answers 3 quiet), so only that one drops.
+pub(super) fn apply_listed_effect(
+    game: &mut Game<'_>,
+    holder: u32,
+    id: i32,
+    at: usize,
+    notify: Notify,
+) -> super::manager::Walked {
+    use super::manager::Walked;
     let Some(mut e) = super::manager::place_of(game.world, holder, id, at)
         .and_then(|p| game.world.get(holder).map(|o| o.effects.list[p].clone()))
     else {
-        return;
+        return Walked::Keep;
     };
     if e.invalid {
-        return;
+        return Walked::Keep;
     }
-    super::life::apply_effect(game, holder, &mut e, notify, Applying::Again);
+    let applied = super::life::apply_effect(game, holder, &mut e, notify, Applying::Again);
+    let visual_refused = applied == super::life::Applied::Refused
+        && matches!(
+            super::life::EngineType::of(e.kind),
+            Some(super::life::EngineType::Visual | super::life::EngineType::Marker)
+        );
     if let Some(p) = super::manager::place_of(game.world, holder, id, at)
         && let Some(o) = game.world.get_mut(holder)
     {
         o.effects.list[p] = e;
     }
+    if visual_refused { Walked::Drop } else { Walked::Keep }
 }
 
 /// An object's resume (`CCObject::ResumeEffects` 0x006978F0): its effects applied again with the events off

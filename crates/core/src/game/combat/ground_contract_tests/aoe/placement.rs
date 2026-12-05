@@ -384,6 +384,25 @@ fn an_effect_makes_its_area_effect_once() {
     }
 }
 
+/// While an area-of-effect effect still names the area effect it made, the engine shall make no other when the effect is
+/// applied again, also where that area effect has since been destroyed; only the effect's removal lets it make one
+/// anew. [ApplyAreaOfEffect 0x007A0230: the test of the effect's +0x78 against -1; RemoveAreaOfEffect 0x007A0520]
+#[test]
+fn an_effect_whose_area_effect_is_gone_makes_no_second_one_until_it_is_removed() {
+    let (mut w, area) = scan_world();
+    let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    let mut e = aoe_effect(SPHERE_ROW);
+    assert_eq!(apply(&mut w, c, &mut e), AreaOfEffectApplied::Made);
+    let made = e.script.objects()[0];
+    w.destroy(made);
+    assert_eq!(areas_of_effect(&w), 0);
+    assert_eq!(apply(&mut w, c, &mut e), AreaOfEffectApplied::MadeAlready);
+    assert_eq!((areas_of_effect(&w), e.script.objects()[0]), (0, made));
+    crate::game::combat::aoe::remove_area_of_effect(&mut w, &mut e);
+    assert_eq!(apply(&mut w, c, &mut e), AreaOfEffectApplied::Made);
+    assert_eq!(areas_of_effect(&w), 1);
+}
+
 /// When an area effect is placed, the area effect shall immediately list each active living creature inside, queuing it
 /// ENTER (8) only when the holder's scripts are told. [ApplyAreaOfEffect 0x007A0230: 0x007A0435..0x007A047D;
 /// SetLocation 0x007E60D0; ScanCreatures 0x007E5950; RaiseEnterOrExitEvent 0x00698850]

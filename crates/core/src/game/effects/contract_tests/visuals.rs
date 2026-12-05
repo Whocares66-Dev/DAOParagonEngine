@@ -906,6 +906,39 @@ fn a_visual_effects_first_update_fits_its_duration_to_its_visual() {
     assert_eq!(elapsed(&w), None, "ended once its visual's clips are over");
 }
 
+/// When a holder's effects are applied again, the effects manager shall take off the holder's list an instant visual
+/// effect whose visual is not made while the holder is drawn above model level 2, and keep a lasting one, its visual
+/// made again. [ApplyVisualEffect 0x007A00A0: the answer 1 at 0x007A00E4; ShouldStartEffectVisual 0x007C4A60;
+/// ApplyAllEffects 0x007A1650; ForEachMatchingEffect 0x0079F5D0: the drop on 1]
+#[test]
+fn an_instant_visual_applied_again_on_a_holder_drawn_far_off_is_dropped() {
+    const LASTING_ID: i32 = ID + 1;
+    let (mut w, c) = standing(Stands::Near, "");
+    add(&mut w, c, naming(VFX, INSTANT, ROW));
+    add(
+        &mut w,
+        c,
+        EffectData {
+            id: LASTING_ID,
+            ..naming(VFX, PERMANENT, ROW)
+        },
+    );
+    stop_all_effect_visuals(&mut w, c);
+    w.model_levels.insert(c, INSTANT_VISUAL_LAST_LEVEL + 1);
+    rule(&mut w, None, |f| {
+        crate::game::effects::suspend::apply_all_effects(&mut f.game, c, Notify::Quiet)
+    });
+    let listed: Vec<(i32, bool)> = w
+        .get(c)
+        .unwrap()
+        .effects
+        .list
+        .iter()
+        .map(|e| (e.id, e.visual.is_made()))
+        .collect();
+    assert_eq!(listed, [(LASTING_ID, true)]);
+}
+
 /// When a visual effect's visual is made again, by its effects applied again or by a load, the effects manager shall
 /// fit its duration again at its holder's next update. [ApplyVisualEffect 0x007A00A0: 0x007A0104; AgeEffect
 /// 0x007A0B10: 0x007A0B6C; WriteToSave 0x00A65490]

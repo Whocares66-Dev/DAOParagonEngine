@@ -296,11 +296,13 @@ fn apply_engine_type(
 }
 
 /// A visual effect's step: its visual made ([`visuals::make`], `EffectsManager::ApplyVisualEffect` 0x007A00A0). An
-/// effect whose visual is refused for the holder's level of detail is refused with it, when it is handed over;
-/// applied again with the holder's other effects it stands whatever the answer.
+/// effect whose visual is refused for the holder's level of detail is refused with it (the answer 1 at 0x007A00E4),
+/// handed over or applied again with the holder's other effects: the first lists it invalid (`AddEffect` 0x007A1920),
+/// the second takes it off the list (the walk's drop, [`super::suspend::apply_listed_effect`]). One that has its
+/// visual, or is left under a death, stands.
 fn apply_visual(world: &mut World, holder: u32, e: &mut EffectData, applying: Applying) -> Applied {
     match visuals::make(world, holder, e) {
-        VisualApplied::Refused if applying == Applying::HandedOver => Applied::Refused,
+        VisualApplied::Refused => Applied::Refused,
         // An effect handed over with its visual made already (a copy of one that is on a holder) is shown on this
         // holder too; the exe leaves it with the first holder's visual.
         VisualApplied::Kept if applying == Applying::HandedOver => {

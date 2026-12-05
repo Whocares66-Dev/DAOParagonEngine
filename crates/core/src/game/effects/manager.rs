@@ -207,8 +207,7 @@ fn run_callback(game: &mut Game<'_>, holder: u32, id: i32, at: usize, callback: 
         Callback::Age => super::age::age_one(game, holder, id, at), // PUSH 0x7A0B10 in `Update` 0x007A1500
         Callback::Apply => {
             // The callback `ApplyAllEffects` pushes for the walk.
-            super::suspend::apply_listed_effect(game, holder, id, at, notify); // PUSH 0x7A0E30 at 0x007A1699
-            Walked::Keep
+            super::suspend::apply_listed_effect(game, holder, id, at, notify) // PUSH 0x7A0E30 at 0x007A1699
         }
         Callback::RemoveKeep => {
             // 0x007A0C50: the removal alone, not the invalid mark; a scripted type's REMOVE_EFFECT is raised still.
