@@ -3,15 +3,16 @@
 //! the host side, which gives them the install's tables and scripts and runs the events a spending raises on the module.
 
 use super::chargen::chargen_event_on;
-use super::{ScriptCache, ScriptWorld, with_functions};
+use super::{ScriptCache, with_world_functions};
 use paragon_core::gui::levelup::{Points, Spending, Step};
+use paragon_core::world::World;
 
 /// One use of an item ordered, as the quickbar's click does: the item's own ability (or `ability` where given) on `target` (the
 /// user itself where none), as a `CommandUseAbility` carrying the item, put in place of what `caster` was doing. The command is
 /// carried out by the use-ability system on the next frames: COMMAND_PENDING, the cast, the impact, the stack spent
 /// (`ability_core`'s `RemoveItem`) and the cooldown set. Err says why it was refused at once; Ok is the ability ordered.
 pub fn use_item(
-    world: &mut ScriptWorld,
+    world: &mut World,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
@@ -21,7 +22,7 @@ pub fn use_item(
     ability: Option<i32>,
     point: Option<paragon_core::math::Vec3>,
 ) -> Result<i32, String> {
-    crate::scripting::with_functions(world, install, cache, talks, |f| {
+    with_world_functions(world, install, cache, talks, |f| {
         paragon_core::game::combat::ability::use_item(&mut f.game, caster, item, target, ability, point)
     })
 }
@@ -39,13 +40,13 @@ pub struct LevelUpReport {
 
 /// A creature's points to spend (attribute, skill, talent and spell, specialization), for a caller that wants to show them.
 pub fn level_up_points(
-    world: &mut ScriptWorld,
+    world: &mut World,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     creature: u32,
 ) -> Points {
-    with_functions(world, install, cache, talks, |f| {
+    with_world_functions(world, install, cache, talks, |f| {
         paragon_core::gui::levelup::points(f, creature)
     })
 }
@@ -56,14 +57,14 @@ pub fn level_up_points(
 /// raises are run at once on the module with the creature as object 0 (CHARGEN_START in level-up mode, an ASSIGN_ATTRIBUTES
 /// for each attribute, an ASSIGN_ABILITIES for each ability and specialization, CHARGEN_END), and `sys_chargen` applies them.
 pub fn level_up(
-    world: &mut ScriptWorld,
+    world: &mut World,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     creature: u32,
     spend: &Spending,
 ) -> Result<LevelUpReport, String> {
-    let (planned, before) = with_functions(world, install, cache, talks, |f| {
+    let (planned, before) = with_world_functions(world, install, cache, talks, |f| {
         (
             paragon_core::gui::levelup::plan(f, creature, spend),
             paragon_core::gui::levelup::points(f, creature),
@@ -81,7 +82,7 @@ pub fn level_up(
         run(*kind, ints.clone()).map_err(|e| format!("{e} (after some of the events were applied)"))?;
     }
     run(paragon_core::gui::levelup::CHARGEN_END, vec![1, 1])?;
-    let (after, attributes) = with_functions(world, install, cache, talks, |f| {
+    let (after, attributes) = with_world_functions(world, install, cache, talks, |f| {
         let attributes = paragon_core::gui::levelup::ATTRIBUTES
             .map(|a| {
                 (

@@ -325,19 +325,29 @@ fn seed_achievements(world: &mut World, install: &daolib_sys::Index) {
 /// item's or a cutscene actor's, `SetEquippedItemsEffectsActive` 0x006A00D0 and `SetEffectsActive` 0x006A0F10), done with the install's
 /// tables (`SEffectsHolder::ApplyAllEffects` 0x007A17D0, `RemoveAllEffects` 0x007A1710). No script runs: the events are off.
 /// The game's diagnostics noted since the last frame, written as warnings ([`paragon_core::world::World::take_notes`]).
-fn log_notes(mut world: ResMut<ScriptWorld>) {
-    for line in world.bypass_change_detection().0.take_notes() {
+/// Exclusive: the take is core's world's (`World::take_notes`); the app's own bookkeeping, so the world is not marked changed.
+fn log_notes(world: &mut bevy::ecs::world::World) {
+    if !rules::has_rules(world) {
+        return;
+    }
+    for line in rules::with_rules_unmarked(world, |rules| rules.take_notes()) {
         warn!("game: {line}");
     }
 }
 
-fn apply_requested_effects(mut world: ResMut<ScriptWorld>, install: Option<Res<crate::world::level::Install>>) {
-    if world.0.effects_requests.is_empty() {
+/// Exclusive: the effects are applied over the whole world.
+fn apply_requested_effects(world: &mut bevy::ecs::world::World) {
+    if !rules::has_rules(world) || rules::rules(world).effects_requests.is_empty() {
         return;
     }
     // No install, no tables: the asks wait.
-    let Some(install) = install else { return };
-    install_data::with_install_data(&mut world.0, &install.0, |f| {
+    let Some(install) = world
+        .get_resource::<crate::world::level::Install>()
+        .map(|i| i.0.clone())
+    else {
+        return;
+    };
+    install_data::with_install_data(rules::rules_mut(world), &install, |f| {
         paragon_core::game::effects::suspend::apply_requested_effects(&mut f.game)
     });
 }
@@ -452,41 +462,30 @@ impl paragon_core::scripting::delivery::ScriptHost for InstallHost {
 }
 
 /// Installs the script world's machine where it has none, and again once the talk tables exist: before any system of
-/// the frame calls into core.
-fn ensure_script_host(
-    install: Option<Res<crate::world::level::Install>>,
-    mut world: ResMut<ScriptWorld>,
-    cache: Res<ScriptCache>,
-    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
-    mut with_talks: Local<bool>,
-) {
-    let Some(install) = install else { return };
-    if world.0.has_script_host() && *with_talks == talks.is_some() {
+/// the frame calls into core. Exclusive: the machine is set on core's world (`World::set_script_host`).
+fn ensure_script_host(world: &mut bevy::ecs::world::World, mut with_talks: Local<bool>) {
+    let Some(install) = world.get_resource::<crate::world::level::Install>() else {
+        return;
+    };
+    let (Some(cache), true) = (world.get_resource::<ScriptCache>(), rules::has_rules(world)) else {
+        return;
+    };
+    let talks = world.get_resource::<crate::conversation::dialogue::talks::Talks>();
+    if rules::rules(world).has_script_host() && *with_talks == talks.is_some() {
         return;
     }
     *with_talks = talks.is_some();
-    world.0.set_script_host(Arc::new(InstallHost {
+    let host = Arc::new(InstallHost {
         install: install.0.clone(),
-        talks: talks.as_deref().cloned(),
+        talks: talks.cloned(),
         cache: cache.clone(),
-    }));
+    });
+    rules::rules_mut(world).set_script_host(host);
 }
 
-/// Runs a script at once for `caller` (`OBJECT_SELF`), as the engine's RunScript does for a
-/// conversation's condition or action (0x00A31E70): the int it returns, if it returns one.
-pub fn run_now(
-    world: &mut ScriptWorld,
-    install: &daolib_sys::Index,
-    cache: &mut ScriptCache,
-    talks: Option<&crate::conversation::dialogue::talks::Talks>,
-    name: &str,
-    caller: u32,
-) -> Result<Option<i32>, String> {
-    run_now_in(&mut world.0, install, cache, talks, name, caller)
-}
-
-/// [`run_now`] over a bare world (a conversation's conditions and actions, through the core's rules: `Conversation::RunAction`'s
-/// call at 0x007EEE37 and `RunLineConditionScript`'s at 0x007F04FA).
+/// Runs a script at once for `caller` (`OBJECT_SELF`), as the engine's RunScript does for a conversation's condition or
+/// action (0x00A31E70; through the core's rules: `Conversation::RunAction`'s call at 0x007EEE37 and
+/// `RunLineConditionScript`'s at 0x007F04FA): the int it returns, if it returns one.
 pub(crate) fn run_now_in(
     world: &mut World,
     install: &daolib_sys::Index,
@@ -531,7 +530,7 @@ pub(crate) fn run_now_in(
 /// creation screen's events (CScriptEvent run on the module, DAOLib dev/CHARGEN.md): the log the
 /// scripts wrote. Events they queue in turn are left for the dispatcher.
 pub fn event_now(
-    world: &mut ScriptWorld,
+    world: &mut World,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
@@ -539,7 +538,7 @@ pub fn event_now(
     event: paragon_core::scripting::events::EventData,
 ) -> Result<Vec<String>, String> {
     // `RunEventScript` 0x00698960 (DeliverNow, 0x0064AD80).
-    event_now_with(&mut world.0, install, cache, talks, target, event, None)
+    event_now_with(world, install, cache, talks, target, event, None)
 }
 
 /// [`event_now`] for an event with its own script (the wstring at the event's +0x2C, which the engine runs in place of the
@@ -584,7 +583,7 @@ pub fn event_now_with(
 /// before this returns. What the scripts print is logged. The remote control's orders are its only caller.
 #[cfg(feature = "remote")]
 pub(crate) fn queue_player_order(
-    world: &mut ScriptWorld,
+    world: &mut World,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
@@ -597,7 +596,7 @@ pub(crate) fn queue_player_order(
     };
     let data = InstallData::new(install, talks);
     let (queued, log) =
-        paragon_core::game::combat::modal::queue_player_command_now(&mut world.0, &mut scripts, &data, object, command);
+        paragon_core::game::combat::modal::queue_player_command_now(world, &mut scripts, &data, object, command);
     for line in log {
         info!("script: {line}");
     }
@@ -605,7 +604,8 @@ pub(crate) fn queue_player_order(
 }
 
 /// The script functions over the world with the install's scripts and data, for one call; what
-/// the scripts print, logged.
+/// the scripts print, logged. Over [`ScriptWorld`] for the callers not yet through the seam (scripting/rules.rs's
+/// `with_game` and `with_scripts`, plan-b2c step 5); gone at the switch.
 pub(crate) fn with_functions<T>(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
@@ -646,8 +646,8 @@ pub(crate) fn with_world_functions<T>(
 /// pass 0x0064B010 not run: dev/CUTSCENES.md, "What 0x005D5540 does and what a cut holds"), so a command's waits, its clip
 /// ends, the approach's timeout and the stall counter stand, and go on after the cut from where they stood. Every Performer
 /// timer is on this one clock; the animation players play on the frame's.
-pub(crate) fn creature_clock(world: &ScriptWorld) -> f32 {
-    world.0.now as f32
+pub(crate) fn creature_clock(state: &paragon_core::world::WorldState) -> f32 {
+    state.now as f32
 }
 
 pub struct ScriptPlugin;
@@ -842,14 +842,10 @@ impl Plugin for ScriptPlugin {
 /// test after `UpdateSound`: the timer frozen by `SetWorldClocksStopped` 0x005D5540, which the game's pause and a cutscene's
 /// hold both reach), and a value of 0 or more is the game clock's speed (the world timer's +0x54; the animation manager takes
 /// the value as its scale, [`step_animation`]). Only a deathblow's slow motion moves it from 1.0 (core's `time_scale`).
-fn game_time_scale(
-    mut world: ResMut<ScriptWorld>,
-    mut time: ResMut<Time<Virtual>>,
-    frame: Res<Time<crate::frame::Frame>>,
-) {
+fn game_time_scale(mut state: rules::StateMut, mut time: ResMut<Time<Virtual>>, frame: Res<Time<crate::frame::Frame>>) {
     // Every frame, the scale's fade nearly always at rest: its step is waited on by no system's change detection
     // (`redraw_changed` and `redraw_worn` wait on the world's), so the world is not marked changed for it.
-    let ui = &mut world.bypass_change_detection().0.interface;
+    let ui = &mut state.bypass_change_detection().interface;
     let stopped = ui.animation_pause.clocks_are_stopped();
     crate::frame::advance_time_scale(&mut ui.time_scale, stopped, &mut time, frame.delta_secs());
 }
@@ -858,11 +854,11 @@ fn game_time_scale(
 /// clock is updated): the frame clock's new step, scaled by the fade's value of the frame, none while the manager's byte is
 /// set (core's `Interface::animation_pause`).
 fn step_animation(
-    world: Res<ScriptWorld>,
+    state: rules::State,
     frame: Res<Time<crate::frame::Frame>>,
     mut clock: ResMut<Time<crate::frame::Animation>>,
 ) {
-    let ui = &world.0.interface;
+    let ui = &state.interface;
     crate::frame::step_animation_clock(
         &mut clock,
         frame.delta_secs(),
@@ -877,7 +873,7 @@ fn step_animation(
 #[cfg(feature = "gui")]
 fn tutorial_option(
     tree: Option<Res<crate::ui::gui::SharedTree>>,
-    world: Res<ScriptWorld>,
+    state: rules::State,
     mut orders: ResMut<HostOrders>,
     mut loaded: Local<bool>,
 ) {
@@ -898,7 +894,7 @@ fn tutorial_option(
             orders.add_completed_training(stored.unwrap_or(0));
         }
         // The world's word as the next head leaves it: what it holds joined with what is ordered and not yet taken.
-        let completed = world.0.interface.completed_training | orders.completed_training_waiting();
+        let completed = state.interface.completed_training | orders.completed_training_waiting();
         if stored != Some(completed) && (stored.is_some() || completed != 0) {
             t.options.set(SEEN, &completed.to_string());
             crate::ui::options::commit(&mut t.options);
@@ -977,25 +973,26 @@ fn load_script(install: &daolib_sys::Index, name: &str) -> Result<paragon_core::
 
 /// The party leaves its area: the controlled creature's EXIT to the area it is in, delivered at once, before the area is
 /// written (`paragon_core::scripting::events::controlled_exits_area`: 0x0068B050, reached from the area-list swap's first step and from a
-/// transition within the list's arrival alike).
-pub(crate) fn exit_area(
-    install: Res<crate::world::level::Install>,
-    mut world: ResMut<ScriptWorld>,
-    cache: Res<ScriptCache>,
-    mut trace: ResMut<ScriptTrace>,
-    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
-) {
-    let mut scripts = InstallScripts {
-        install: &install.0,
-        cache: &cache.0,
+/// transition within the list's arrival alike). Exclusive: the event runs on the whole world.
+pub(crate) fn exit_area(world: &mut bevy::ecs::world::World) {
+    let Some(done) = rules::with_scripts(world, |rules, install, cache, talks| {
+        let mut scripts = InstallScripts {
+            install,
+            cache: &cache.0,
+        };
+        let data = InstallData::new(install, talks);
+        paragon_core::scripting::events::controlled_exits_area(rules, &mut scripts, Some(&data))
+    }) else {
+        return;
     };
-    let data = InstallData::new(&install.0, talks.as_deref());
-    let done = paragon_core::scripting::events::controlled_exits_area(&mut world.0, &mut scripts, Some(&data));
     for line in done.log {
         info!("script: {line}");
     }
+    let now = rules::rules(world).now;
+    let Some(mut trace) = world.get_resource_mut::<ScriptTrace>() else {
+        return;
+    };
     for (name, target, kind, result) in done.ran {
-        let now = world.0.now;
         match result {
             Ok(()) => trace.push(format!("{now:.2} s: event {kind} to {target}: {name}")),
             Err(e) => {
@@ -1086,34 +1083,30 @@ mod module_file_tests {
 
 #[cfg(test)]
 mod clock_tests {
-    use super::{ScriptWorld, creature_clock};
+    use super::creature_clock;
 
     /// A creature's command timers run on the world's clock, which stands while a script's cutscene holds the world (the
     /// creature's Update dt is world time, DAOLib dev/TURN_BASED.md; a cut holds the world timer and every Update, dev/CUTSCENES.md):
     /// a wait due 2 s after it began, 1 s before a 5 s cut, is still 1 s off after it, not done at once.
     #[test]
     fn a_commands_wait_stands_through_a_cutscene() {
-        let mut world = ScriptWorld(paragon_core::world::World::default());
-        world.0.tick(10.0);
+        let mut world = paragon_core::world::World::default();
+        world.tick(10.0);
         let until = creature_clock(&world) + 2.0;
-        world.0.tick(11.0);
-        world.0.load_cutscene("cut".to_owned(), Vec::new());
-        world
-            .0
-            .update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
-        world.0.tick(13.0);
-        world.0.tick(16.0);
+        world.tick(11.0);
+        world.load_cutscene("cut".to_owned(), Vec::new());
+        world.update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
+        world.tick(13.0);
+        world.tick(16.0);
         assert_eq!(creature_clock(&world), 11.0, "the clock stands in the cut");
-        world.0.mark_cutscene_finished();
-        world
-            .0
-            .update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
-        world.0.tick(16.5);
+        world.mark_cutscene_finished();
+        world.update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
+        world.tick(16.5);
         assert!(
             creature_clock(&world) < until,
             "half a second after the cut, the wait goes on"
         );
-        world.0.tick(17.0);
+        world.tick(17.0);
         assert!(creature_clock(&world) >= until, "and ends 1 s after it");
     }
 }

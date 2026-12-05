@@ -2,10 +2,11 @@
 //! event run at once on the module, the hero object 0; and `PARAGON_NEW_GAME`'s new game, the hero made so and its intro
 //! played.
 
-use super::{ScriptCache, ScriptWorld, event_now};
+use super::{ScriptCache, event_now, rules};
 use bevy::prelude::*;
 use paragon_core::game_modes::chargen::gui_char_gen_base::CharGenEnd;
 use paragon_core::game_modes::chargen::gui_char_gen_base::CharGenEndStep;
+use paragon_core::world::World;
 
 #[allow(unused_imports)] // the interface (feature `ruffle`) names the choices through this path
 use paragon_core::game_modes::chargen::{CHOICES, Chargen};
@@ -14,7 +15,7 @@ use paragon_core::game_modes::chargen::{CHOICES, Chargen};
 // and the events they make; these run them on the script world.
 
 pub fn make_character(
-    world: &mut ScriptWorld,
+    world: &mut World,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
@@ -32,7 +33,7 @@ pub fn make_character(
 /// One of the creation screen's events run at once on the module: the engine raises each as the screen's message arrives,
 /// and sys_chargen applies it to the hero, from which the paperdoll is made again (DAOLib dev/CHARGEN.md).
 pub fn chargen_event(
-    world: &mut ScriptWorld,
+    world: &mut World,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
@@ -40,14 +41,14 @@ pub fn chargen_event(
     ints: Vec<i32>,
     strings: Vec<String>,
 ) -> Result<Vec<String>, String> {
-    let hero = world.0.hero();
+    let hero = world.hero();
     chargen_event_on(world, install, cache, talks, hero, kind, ints, strings)
 }
 
 /// The same for the creature the screen works on: the hero in creation, the creature levelling up in the level-up screen
 /// (the engine's events carry the message's creature as object 0).
 pub fn chargen_event_on(
-    world: &mut ScriptWorld,
+    world: &mut World,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
@@ -56,7 +57,7 @@ pub fn chargen_event_on(
     ints: Vec<i32>,
     strings: Vec<String>,
 ) -> Result<Vec<String>, String> {
-    let module = world.0.module();
+    let module = world.module();
     let mut e = paragon_core::scripting::events::EventData::new(kind);
     e.creator = module;
     e.target = module;
@@ -69,14 +70,14 @@ pub fn chargen_event_on(
 /// The rest of a character's making, after its choices of gender, race, class and background (which the screen has run as
 /// they were made, or `make_character` does first): the voice, the attributes, the abilities, the name and the end.
 pub fn finish_character(
-    world: &mut ScriptWorld,
+    world: &mut World,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     c: &Chargen,
 ) -> Result<Vec<String>, String> {
-    let module = world.0.module();
-    let hero = world.0.hero();
+    let module = world.module();
+    let hero = world.hero();
     let steps = c.finishing().into_iter().map(|(kind, ints, strings)| {
         let mut e = paragon_core::scripting::events::EventData::new(kind);
         e.creator = module;
@@ -104,7 +105,7 @@ pub fn finish_character(
 /// Creation's end (`CharGenEnd` in mode 0, 0x007FCA90, [`char_gen_end`]), and with its CHARGEN_END the hero joined to the
 /// party. `host` as [`char_gen_end`]'s.
 pub fn end_character(
-    world: &mut ScriptWorld,
+    world: &mut World,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
@@ -112,16 +113,16 @@ pub fn end_character(
     paperdoll: bool,
     host: impl FnMut(&CharGenEndStep),
 ) -> Result<Vec<String>, String> {
-    let after_event = |world: &mut ScriptWorld| {
+    let after_event = |world: &mut World| {
         // The hero's join to the empty active party, its leader and selection. The exe makes it as the hero is made
         // (`RestoreState` 0x006A8AC0's SetFollowerState(hero, 1) after `CreateHero` 0x0069D910's template load), not at
         // creation's end: `CreateHeroFromChargen` 0x0069DF10, whose 0x0069E015 this was taken from, is an import's alone (its
         // one caller `ImportHeroFromSave`, 0x006D19E4). Where creation's figure was dressed (stage.rs) the join is made already.
-        paragon_core::game::party::membership::join_new_game(&mut world.0);
+        paragon_core::game::party::membership::join_new_game(world);
         // The party's hero set (`CCParty::SetHero` 0x00630240): its first name, and the dog's by the hero's background.
         let data = super::install_data::InstallData::new(install, talks);
-        let hero = world.0.hero();
-        paragon_core::game::party::names::set_hero(&mut world.0, &data, hero);
+        let hero = world.hero();
+        paragon_core::game::party::names::set_hero(world, &data, hero);
     };
     char_gen_end(world, install, cache, talks, message, paperdoll, after_event, host)
 }
@@ -138,13 +139,13 @@ pub fn end_character(
 /// service's) and the story so far (`RecordStorySoFarLevelUp` 0x00646740). An event whose script fails
 /// is the error answered, after the steps that follow it (the exe has no such stop; `after_event` alone is skipped).
 pub fn char_gen_end(
-    world: &mut ScriptWorld,
+    world: &mut World,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     message: &CharGenEnd,
     paperdoll: bool,
-    after_event: impl FnOnce(&mut ScriptWorld),
+    after_event: impl FnOnce(&mut World),
     mut host: impl FnMut(&CharGenEndStep),
 ) -> Result<Vec<String>, String> {
     // The exe tests its save-game object (app +0x14C, 0x007FCC29) only before the story's record, the portrait and the
@@ -152,7 +153,7 @@ pub fn char_gen_end(
     // object, so it is passed as present.
     let save_game = true;
     let steps = paragon_core::game_modes::chargen::gui_char_gen_base::handle_message_char_gen_end_message(
-        &world.0, message, save_game, paperdoll,
+        world, message, save_game, paperdoll,
     );
     let mut after_event = Some(after_event);
     let mut log = Vec::new();
@@ -177,7 +178,7 @@ pub fn char_gen_end(
                     cache: &cache.0,
                 };
                 let data = super::install_data::InstallData::new(install, talks);
-                log.extend(paragon_core::scripting::events::dispatch(&mut world.0, &mut scripts, Some(&data)).log);
+                log.extend(paragon_core::scripting::events::dispatch(world, &mut scripts, Some(&data)).log);
             }
             other => host(&other),
         }
@@ -190,16 +191,13 @@ pub fn char_gen_end(
 
 /// PARAGON_NEW_GAME="race,gender,class,background[,name]": the hero made as character creation
 /// makes one (make_character), a second in, its origin's area then asked for by the scripts.
-pub(super) fn new_game(
-    time: Res<Time>,
-    mut done: Local<bool>,
-    install: Res<crate::world::level::Install>,
-    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
-    mut world: ResMut<ScriptWorld>,
-    mut cache: ResMut<ScriptCache>,
-    mut cutscenes: ResMut<crate::conversation::cutscene::Cutscenes>,
-) {
-    if *done || time.elapsed_secs() < 1.0 {
+/// Exclusive: the character is made by the scripts over the whole world.
+pub(super) fn new_game(world: &mut bevy::ecs::world::World, mut done: Local<bool>) {
+    if *done
+        || world
+            .get_resource::<Time>()
+            .is_none_or(|time| time.elapsed_secs() < 1.0)
+    {
         return;
     }
     *done = true;
@@ -219,15 +217,21 @@ pub(super) fn new_game(
         name: parts.get(4).map_or(String::new(), |n| (*n).to_owned()),
         exit: None,
     };
-    match make_character(&mut world, &install.0, &mut cache, talks.as_deref(), &c) {
-        Ok(_) => info!(
+    match rules::with_scripts(world, |rules, install, cache, talks| {
+        make_character(rules, install, cache, talks, &c)
+    }) {
+        Some(Ok(_)) => info!(
             "new game: race {}, class {}, background {} made",
             c.race, c.class, c.background
         ),
-        Err(e) => warn!("new game: {e}"),
+        Some(Err(e)) => warn!("new game: {e}"),
+        None => {}
     }
     // Creation is over, and the intro cutscene sp_module_start loaded plays before it (the game's own ends as the
     // screen opens, gui_stage::end_intro): ended here, or it plays on through the origin's first conversation (#141).
+    let Some(mut cutscenes) = world.get_resource_mut::<crate::conversation::cutscene::Cutscenes>() else {
+        return;
+    };
     if let Some(playing) = cutscenes.playing.as_mut()
         && !playing.is_line_cut()
         && !playing.player.is_over()
@@ -241,29 +245,27 @@ pub(super) fn new_game(
 /// member to send it to: the active party is walked in its order, each member tested when its turn comes (core's
 /// `auto_level_up_next`) and sent `AutoLevelUpMessage`, whose handler (core's `handle_message_auto_level_up_message`,
 /// 0x007FCF60) delivers CHARGEN_AUTOLEVEL on the module for the creature at once, before the next member is tested.
-pub fn auto_level_party(
-    mut world: ResMut<ScriptWorld>,
-    install: Res<crate::world::level::Install>,
-    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
-    mut cache: ResMut<ScriptCache>,
-) {
-    if world.0.interface.auto_level_requests.is_empty() {
+/// Exclusive: each member's event runs on the whole world before the next is tested.
+pub fn auto_level_party(world: &mut bevy::ecs::world::World) {
+    if !rules::has_rules(world) || rules::rules(world).interface.auto_level_requests.is_empty() {
         return;
     }
-    world.0.interface.auto_level_requests.clear();
-    let count = paragon_core::game::party::membership::members(&world.0).len();
-    let mut at = 0;
-    while let Some((next, creature)) = paragon_core::gui::explore_targeting::auto_level_up_next(&world.0, at, count) {
-        at = next;
-        let module = world.0.module();
-        let event = paragon_core::game_modes::chargen::gui_char_gen_base::handle_message_auto_level_up_message(
-            module, creature,
-        );
-        match event_now(&mut world, &install.0, &mut cache, talks.as_deref(), module, event) {
-            Ok(_) => info!("auto level-up on entering explore: {creature}"),
-            Err(e) => warn!("auto level-up of {creature}: {e}"),
+    rules::with_scripts(world, |world, install, cache, talks| {
+        world.interface.auto_level_requests.clear();
+        let count = paragon_core::game::party::membership::members(world).len();
+        let mut at = 0;
+        while let Some((next, creature)) = paragon_core::gui::explore_targeting::auto_level_up_next(world, at, count) {
+            at = next;
+            let module = world.module();
+            let event = paragon_core::game_modes::chargen::gui_char_gen_base::handle_message_auto_level_up_message(
+                module, creature,
+            );
+            match event_now(world, install, cache, talks, module, event) {
+                Ok(_) => info!("auto level-up on entering explore: {creature}"),
+                Err(e) => warn!("auto level-up of {creature}: {e}"),
+            }
         }
-    }
+    });
 }
 
 #[cfg(test)]
@@ -281,20 +283,18 @@ mod chargen_tests {
     }
 
     /// The hero a creation makes, its world kept.
-    fn made(c: &Chargen) -> Option<(ScriptWorld, std::sync::Arc<daolib_sys::Index>)> {
+    fn made(c: &Chargen) -> Option<(World, std::sync::Arc<daolib_sys::Index>)> {
         let game = game()?;
         let install = crate::test_support::install()?;
-        let mut world = ScriptWorld(world_of_campaign(&game, &install));
+        let mut world = world_of_campaign(&game, &install);
         let mut cache = ScriptCache::default();
         // The script world's machine, as the frame installs it before any system calls into core (ensure_script_host):
         // the party's pack gives an item's ability through it, its type abi_base's.
-        world
-            .0
-            .set_script_host(std::sync::Arc::new(crate::scripting::InstallHost {
-                install: install.clone(),
-                talks: None,
-                cache: cache.clone(),
-            }));
+        world.set_script_host(std::sync::Arc::new(crate::scripting::InstallHost {
+            install: install.clone(),
+            talks: None,
+            cache: cache.clone(),
+        }));
         make_character(&mut world, &install, &mut cache, None, c).expect("made");
         // What the end of creation queued for the module (MODULE_CHARGEN_DONE, whose Campaign_ChargenDone asks for the
         // origin's area), delivered as the frame's dispatcher does.
@@ -303,13 +303,13 @@ mod chargen_tests {
             cache: &cache.0,
         };
         let data = InstallData::new(&install, None);
-        paragon_core::scripting::events::dispatch(&mut world.0, &mut scripts, Some(&data));
+        paragon_core::scripting::events::dispatch(&mut world, &mut scripts, Some(&data));
         Some((world, install))
     }
 
-    fn base(world: &ScriptWorld, property: i32) -> f32 {
-        world.0.property(
-            world.0.hero(),
+    fn base(world: &World, property: i32) -> f32 {
+        world.property(
+            world.hero(),
             property,
             paragon_core::world::properties::PropertyValue::Base,
         )
@@ -339,8 +339,8 @@ mod chargen_tests {
         appearance: i32,
     }
 
-    fn hero_of(world: &ScriptWorld) -> Hero {
-        let w = &world.0;
+    fn hero_of(world: &World) -> Hero {
+        let w = world;
         let hero = w.hero();
         let o = w.get(hero).unwrap();
         // Made ammunition (+0x5D0) is not the template's: listed with no resref, so the comparisons leave it out (it carries
@@ -609,7 +609,7 @@ mod chargen_tests {
                 "{}",
                 at("name")
             );
-            assert_eq!(h.party, [world.0.hero()], "{}", at("party"));
+            assert_eq!(h.party, [world.hero()], "{}", at("party"));
             assert_eq!(h.appearance, o.appearance, "{}", at("appearance"));
         }
     }
