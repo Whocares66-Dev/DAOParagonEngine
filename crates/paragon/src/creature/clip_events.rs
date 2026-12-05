@@ -65,12 +65,22 @@ impl Plugin for ClipEventsPlugin {
 }
 
 /// Every mark of a clip's `.evt` file put into the Bevy clip, each writing a [`ClipEventCrossed`] with the clip's
-/// file as its playhead crosses it.
+/// file as its playhead crosses it, while the clip has weight: a clip of no weight raises no mark (core's
+/// [`marks_raised`](paragon_core::animation::clip_set::marks_raised), by the weight the clip set plays it at, which
+/// Bevy hands the mark). A mark at the time a clip starts from is raised with the first step in the exe
+/// (`FindEventIndex` 0x00815EE0 counts only the marks before the start, so the first sweep begins at it) and here
+/// (Bevy's window starts at the last seek time, inclusive).
+///
+/// Left: a clip played by its share of the movement tree is weighed by its place in that tree, not by its own node's
+/// tween, so its marks are raised whatever its share.
 pub fn add_events(file: &str, events: &[daolib_sys::ClipEvent], clip: &mut AnimationClip) {
     let raising: Arc<str> = Arc::from(file);
     for e in events {
         let (id, text, raising) = (e.id, e.text.clone(), raising.clone());
-        clip.add_event_fn(e.time as f32, move |commands, entity, _time, _weight| {
+        clip.add_event_fn(e.time as f32, move |commands, entity, _time, weight| {
+            if !paragon_core::animation::clip_set::marks_raised(weight) {
+                return;
+            }
             commands.write_message(ClipEventCrossed {
                 entity,
                 id,

@@ -267,6 +267,32 @@ fn curve_weight(p: &[(f32, f32); 4], time: f32, dt: f32) -> f32 {
 /// is the whole of the blend, as the exe's is (a lone node's weight divides out of its own total).
 pub const MIN_WEIGHT: f32 = 1e-5;
 
+/// The weight the body plays a normal clip at while its entry's own weight is not above 0: far under [`MIN_WEIGHT`] and
+/// under any weight a tween holds (the least is the 1e-6 a BlendStart leaves, `clip_end::BLEND_START_WEIGHT`), so the
+/// body can tell an entry of no weight from one of little, and still more than 0, which Bevy's blend needs of a clip
+/// that is the whole of it.
+pub const SILENT_WEIGHT: f32 = 1e-12;
+
+/// The weight the body plays a normal clip at for its entry's weight: the weight, not under [`MIN_WEIGHT`], or
+/// [`SILENT_WEIGHT`] for an entry whose weight is not above 0 (a weight that is not a number among them, as the exe's
+/// compare takes it).
+pub fn normal_weight(weight: f32) -> f32 {
+    if weight > 0.0 {
+        weight.max(MIN_WEIGHT)
+    } else {
+        SILENT_WEIGHT
+    }
+}
+
+/// Whether a clip's marks are raised as its playhead crosses them, by the weight the body plays it at
+/// ([`normal_weight`], [`Sampling::layer_weight`]): only while its entry's weight is above 0
+/// (`ModelAnimationTree::Entry::FireEvents` 0x00811D10 hands `SweepEvents` 0x00815990 `tween.currentWeight > 0.0f`, and
+/// the sweep walks the marks of an entry of no weight without raising them). The clip's end is not a mark: its Done is
+/// raised whatever the weight (the sweep's tail).
+pub fn marks_raised(played: f32) -> bool {
+    played > SILENT_WEIGHT
+}
+
 /// The weight of a clip played with the main one: its `share` against the main clip's (`main_share`, where the main clip is
 /// among the shares) to total what the main clip's tween (`main_weight`) has. With the main clip not among them, the share
 /// is the weight.
@@ -349,7 +375,25 @@ mod tests {
     const QUARTER_SHAPED: f32 = 0.15625;
     /// Fixture: the tolerance of a float compare.
     const EPSILON: f32 = 1e-6;
+
     use super::*;
+
+    /// While a playing clip's entry has no weight, the animation shall raise none of the marks its playhead crosses; with
+    /// any weight above 0, the 1e-6 a BlendStart leaves a clip at included, it shall raise them, whichever of the three
+    /// lists the clip is played in. [ModelAnimationTree::Entry::FireEvents 0x00811D10; ModelAnimation::SweepEvents
+    /// 0x00815990]
+    #[test]
+    fn a_clips_marks_are_raised_only_while_its_entry_has_weight() {
+        let trace = crate::animation::clip_end::BLEND_START_WEIGHT;
+        assert!(!marks_raised(normal_weight(0.0)));
+        assert!(!marks_raised(normal_weight(f32::NAN)));
+        assert!(marks_raised(normal_weight(trace)));
+        assert!(marks_raised(normal_weight(1.0)));
+        for list in [Sampling::Override, Sampling::Additive] {
+            assert!(!marks_raised(list.layer_weight(0.0)), "{list:?}");
+            assert!(marks_raised(list.layer_weight(trace)), "{list:?}");
+        }
+    }
 
     /// A blend is a straight line both ways over its time, and a weight reached is held.
     #[test]

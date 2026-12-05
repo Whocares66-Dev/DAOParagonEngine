@@ -27,7 +27,7 @@ use bevy::app::{AnimationSystems, PostUpdate};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::animation::clip_end::{AnimationDone, EndedClip, clip_done};
-use paragon_core::animation::clip_set::{MIN_WEIGHT, Sampling, share_weight};
+use paragon_core::animation::clip_set::{Sampling, normal_weight, share_weight};
 use paragon_core::animation::playing::PlayingRows;
 
 /// The blend the animation set's Done plays the next clip at: the blend code 3.0, a third of a second
@@ -515,7 +515,8 @@ fn advance_weights(set: &mut ClipSet, player: &mut AnimationPlayer, kinds: &Clip
             active.set_weight(match kinds.of(node) {
                 // An additive clip of no weight is in no list (0x008149D0): no `MIN_WEIGHT` floor adds a trace of it.
                 Sampling::Override | Sampling::Additive => kinds.layer_weight(node, weight),
-                Sampling::Normal => weight.max(MIN_WEIGHT),
+                // A normal clip of no weight is played at a weight its marks are not raised at (0x00811D10).
+                Sampling::Normal => normal_weight(weight),
             });
         }
     }
@@ -999,7 +1000,7 @@ mod tests {
         );
         assert!((wa - 0.75).abs() < 1e-5 && (wb - 0.25).abs() < 1e-5, "{wa} {wb}");
         advance_weights(&mut set, &mut player, &ClipKinds::default(), 1.0);
-        assert!(player.animation(a).unwrap().weight() <= MIN_WEIGHT);
+        assert!(player.animation(a).unwrap().weight() <= paragon_core::animation::clip_set::MIN_WEIGHT);
         assert_eq!(set.releasing, [a]);
     }
 
