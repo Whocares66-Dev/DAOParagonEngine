@@ -183,8 +183,9 @@ impl Functions<'_> {
         // empty name gives a movie mode that finds its queue empty and finishes at its first update (0x006DC200). The
         // host plays the queue (paragon's video.rs) and ends the mode as it empties (`World::finish_movie`). Not modelled:
         // the mode's no-movies byte (+0x99, ClientOptions+0x6C4 read by the constructor 0x006DC62D), under which nothing is
-        // queued nor asked; the exe names that offset in no other code (a search for +0x6C4 finds the constructor alone), so no
-        // ini key is known to fill it.
+        // queued nor asked, no ducking event played and the playing byte not set (`PlayMovie` 0x006DC680's one test). It
+        // is DragonAge.ini's [DebugOptions] DisableMovies, registered false; Paragon keeps DebugOptions at their
+        // registered values, so the byte is clear.
         // StackPopResource at 0x0065ECFB: a top cell that is no resource (an int, a string, the empty stack) fails the
         // command with -639 (`JNZ` at 0x0065ED02) before the movie is queued or the mode asked for.
         let name = m.stack_pop_resource()?.to_string(); // StackPopResource at 0x0065ECFB

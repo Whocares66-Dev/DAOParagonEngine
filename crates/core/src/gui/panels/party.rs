@@ -364,10 +364,11 @@ fn starts_no_case(tag: &str, start: &str) -> bool {
 
 impl StageMarks {
     /// The filing of `GatherStageMarks` (0x0076CC90): each mark in the stage's order, to the first list its tag's start
-    /// names; a mark of none is left out.
-    ///
-    /// Left: the stature lists' sort (`std::_Sort` 0x0076AD50 by its `Pred`, at 0x0076CE91, 0x0076CED3 and 0x0076CF15). The
-    /// lists keep the stage's order here.
+    /// names; a mark of none is left out. Then the three stature lists, short, medium and tall, are each put in the order
+    /// of their marks' tags (`std::_Sort` 0x0076AD50 by its `Pred`, the tags' own `<`, at 0x0076CE91, 0x0076CED3 and
+    /// 0x0076CF15), so the figures take the marks by tag whatever order the stage's file lists them in; the named list
+    /// keeps the stage's order. Two marks of one tag keep the stage's order (the sort of a list this short is an
+    /// insertion sort). The shipped stage (char_stage.are) has named marks only.
     pub fn gather(marks: impl IntoIterator<Item = StageMark>) -> Self {
         let mut lists = Self::default();
         for mark in marks {
@@ -383,6 +384,10 @@ impl StageMarks {
                 continue;
             };
             list.push(mark);
+        }
+        for list in [&mut lists.short, &mut lists.med, &mut lists.tall] {
+            // The tags are wide strings in the exe: their order is their UTF-16 units'.
+            list.sort_by(|a, b| a.tag.encode_utf16().cmp(b.tag.encode_utf16()));
         }
         lists
     }
@@ -2052,6 +2057,24 @@ mod tests {
             xs(&marks.named.iter().map(|m| (m.place, m.facing)).collect::<Vec<_>>()),
             [4.0]
         );
+    }
+
+    /// When the stage's marks are gathered, the picker shall put each stature list's marks in the order of their tags,
+    /// so the figures stand on them by tag whatever order the stage lists them in, and shall leave the named marks in
+    /// the stage's order. [GameModePartyPicker::GatherStageMarks 0x0076CC90: the sorts at 0x0076CE91, 0x0076CED3,
+    /// 0x0076CF15]
+    #[test]
+    fn the_stature_marks_are_taken_by_tag_and_the_named_marks_in_the_stages_order() {
+        let marks = StageMarks::gather([
+            mark("char_med_3", 3.0),
+            mark("char_med_1", 1.0),
+            mark("char_med_2", 2.0),
+            mark("char_zevran", 9.0),
+            mark("char_alistair", 8.0),
+        ]);
+        let xs_of = |list: &[StageMark]| xs(&list.iter().map(|m| (m.place, m.facing)).collect::<Vec<_>>());
+        assert_eq!(xs_of(&marks.med), [1.0, 2.0, 3.0]);
+        assert_eq!(xs_of(&marks.named), [9.0, 8.0]);
     }
 
     /// The two together, as the stage runs them: `char_player` is the hero's mark (its tag past `char_`), and the followers

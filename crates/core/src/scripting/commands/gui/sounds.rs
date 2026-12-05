@@ -81,7 +81,10 @@ impl Functions<'_> {
     /// 0x0067C230 and `SetActive` 0x007C2190): the tag and the int popped; each sound object of the tag in the
     /// controlled creature's area (the area's own list, whose objects its load makes: `world::area::add_sound`) given
     /// Active, any non-zero as 1, and played or stopped where that changes it; the same value again restarts nothing.
-    /// Sound objects of other areas are not touched.
+    /// Sound objects of other areas are not touched. The playing flag goes with Active here because the audio host makes
+    /// an object's event with the object; in the exe `Play` (0x007C20F0) and `Stop` (0x007C1FF0) change the flag only
+    /// where the object has an event instance (`audio::sound_object::SoundObjectState::set_active`), so an object whose
+    /// event could not be made keeps its flag, which the host's hand-back gives this object at its next tick.
     pub(crate) fn activate_sound_by_tag(&mut self, m: &mut Machine) -> Result<(), String> {
         let tag = m.pop_string()?;
         let active = m.pop_int()? != 0;

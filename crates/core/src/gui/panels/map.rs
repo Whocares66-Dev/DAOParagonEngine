@@ -286,6 +286,40 @@ pub fn clamp_to_map_radius(p: (f32, f32), c: (f32, f32), scale: f32, radius: f32
     )
 }
 
+/// The map screen's movie and the object its label call is made on (scene 0xF's movie; the wide string
+/// "Map.ShowAllLabels" the handler builds).
+const MAP_MOVIE: &str = "map";
+const MAP_OBJECT: &str = "Map";
+const SHOW_ALL_LABELS: &str = "ShowAllLabels";
+
+/// `GameModeGUI::HandleMessage_ShowAllGuiLabelsMessage` (0x007182E0): the call the GUI mode makes on the map screen
+/// (`InvokeOnScene(0xF, "Map.ShowAllLabels", text)`) when the highlight key is pressed (`ShowAllGuiLabelsMessage 1`) and
+/// let go (`0`): every label of the map shown while the key is held. The argument is the message's int as text. The
+/// call reaches the map's movie only while it is loaded, as every call does.
+pub fn show_all_labels(show: bool) -> crate::gui::views::Invoke {
+    crate::gui::views::Invoke {
+        argument: Some(i32::from(show).to_string()),
+        ..crate::gui::views::Invoke::new(MAP_MOVIE, MAP_OBJECT, SHOW_ALL_LABELS)
+    }
+}
+
+#[cfg(test)]
+mod show_all_labels_tests {
+    /// While the GUI mode has the map screen up, when the highlight key is pressed the engine shall call the map's
+    /// `Map.ShowAllLabels` with "1", and with "0" when the key is let go. [GameModeGUI::HandleMessage_ShowAllGuiLabelsMessage
+    /// 0x007182E0; the key's two messages, Input::RegisterActions]
+    #[test]
+    fn the_held_highlight_key_shows_every_label_of_the_map() {
+        let call = |show| {
+            let c = super::show_all_labels(show);
+            (c.movie, c.object, c.method, c.argument)
+        };
+        let on = ("map".to_owned(), "Map".to_owned(), "ShowAllLabels".to_owned(), Some("1".to_owned()));
+        assert_eq!(call(true), on);
+        assert_eq!(call(false).3, Some("0".to_owned()));
+    }
+}
+
 /// What the radius is widened by before the rim clamps (the double 5.0 at 0x00B02CD0, `FADD` at 0x0060BE9D).
 const MAP_RIM_SLACK: f64 = 5.0;
 

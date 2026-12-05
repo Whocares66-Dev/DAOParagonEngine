@@ -110,10 +110,10 @@ impl Functions<'_> {
         // Creation (mode 0) is skipped in a run started with the command line's runcutscene (EclipseGame +0x251, `CMP` at
         // 0x0066B19D), which also sets the byte tested before it (0x0066B18B): DebugOptions' SkipCharGen (ClientOptions
         // +0x5F4, the options at +0x57C and the attribute at their +0x78, registered 0 by 0x006F8A80 at 0x006F8EB9), set to
-        // 1 by the options' load under +0x251 (0x005E66C5). Left: that byte as DragonAge.ini's [DebugOptions] may give
-        // it (`DebugOptions::LoadFromDragonAgeIni` 0x006F9F60, whose code is not at hand; Paragon keeps DebugOptions at
-        // their registered values), and the first test, EclipseGame +0x250 (0x0066B173), the `capturemovie` start's,
-        // which Paragon has not.
+        // 1 by the options' load under +0x251 (0x005E66C5). The whole test is `mode != 0 || (+0x250 == 0 && !SkipCharGen
+        // && +0x251 == 0)`. Left: that byte as DragonAge.ini's [DebugOptions] SkipCharGen gives it (registered false;
+        // Paragon keeps DebugOptions at their registered values), and the first test, EclipseGame +0x250 (0x0066B173),
+        // the `capturemovie` start's, which Paragon has not.
         if mode == 0 && self.game.tables().run_cutscene_launch() {
             return Ok(());
         }

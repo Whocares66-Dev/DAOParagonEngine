@@ -16,7 +16,7 @@ impl Functions<'_> {
     pub(crate) fn get_local_resource(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let name = m.pop_string()?;
-        // The table is the module's (+0x260, type byte 4), an area's (+0x394, type 3) or a CCObject's (+0x2E0, its slot
+        // The table is an area's (+0x260, type byte 4), the module's (+0x394, type 3) or a CCObject's (+0x2E0, its slot
         // 0x18 non-null); the party, a world map and a pin have none (the `JZ` at 0x00657A69), nor has an id
         // `GetGameObjectById` (0x00657A28) does not find: the empty resource is pushed (0x00657AC8). A name not in the
         // table answers "" too (`ForScript_GetLocalResource` 0x00703370).
@@ -53,7 +53,7 @@ impl Functions<'_> {
     pub(crate) fn get_local_location(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let name = m.pop_string()?;
-        // The table is the module's (+0x260, type byte 4), an area's (+0x394, type 3) or a CCObject's (+0x2E0, its slot
+        // The table is an area's (+0x260, type byte 4), the module's (+0x394, type 3) or a CCObject's (+0x2E0, its slot
         // 0x18 non-null); the party, a world map and a pin have none (slot 0x18 null, the `JZ` at 0x00656CA5), nor
         // has an id `GetGameObjectById` (0x00656C68) does not find: the null location is pushed then
         // (StackPushEngineStructure(1, 0) at 0x00656CED, `CopyGameDefinedStructure` 0x00674AF0 copying none).
@@ -92,7 +92,7 @@ impl Functions<'_> {
     pub(crate) fn get_local_player(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let name = m.pop_string()?;
-        // The table is the module's (+0x260, type byte 4), an area's (+0x394, type 3) or a CCObject's (+0x2E0,
+        // The table is an area's (+0x260, type byte 4), the module's (+0x394, type 3) or a CCObject's (+0x2E0,
         // its slot 0x18 non-null); with none (the party, a world map, a pin: the `JZ` at 0x00656FD5) or no
         // object found (0x00656FA1), the handle -1 is pushed as it is (0x00656FE6; type 5 is copied as given
         // by `CopyGameDefinedStructure` 0x00674AF0). A name not in the table answers 0 (0x007030BA).
@@ -135,7 +135,7 @@ impl Functions<'_> {
     }
 }
 
-/// `ScriptCommand::GETLOCALLOCATION` (0x00656BC0): the object's own variable table (the module's +0x260, an area's +0x394, a
+/// `ScriptCommand::GETLOCALLOCATION` (0x00656BC0): the object's own variable table (an area's +0x260, the module's +0x394, a
 /// CCObject's +0x2E0) asked for a location by name (`ForScript_GetLocalLocation` 0x00702FE0); no table, the null location.
 #[cfg(test)]
 mod get_local_location_tests {
@@ -592,7 +592,7 @@ mod get_local_location_tests {
     }
 }
 
-/// `ScriptCommand::GETLOCALPLAYER` (0x00656EF0): the object's own variable table (the module's +0x260, an area's +0x394, a
+/// `ScriptCommand::GETLOCALPLAYER` (0x00656EF0): the object's own variable table (an area's +0x260, the module's +0x394, a
 /// CCObject's +0x2E0) asked for a player by name (`ForScript_GetLocalPlayer` 0x007030A0); no table, or no object, the
 /// handle -1.
 #[cfg(test)]
@@ -762,7 +762,7 @@ mod get_local_player_tests {
 }
 
 /// `ScriptCommand::SETLOCALPLAYER` (0x00657070): the object, the name and a player (an engine structure of type 5) popped,
-/// then the player written in the object's own variable table (the module's +0x260, an area's +0x394, a CCObject's +0x2E0)
+/// then the player written in the object's own variable table (an area's +0x260, the module's +0x394, a CCObject's +0x2E0)
 /// by `ForScript_SetLocalPlayer` (0x00703F50) with create 0: a declared name alone.
 #[cfg(test)]
 mod set_local_player_tests {

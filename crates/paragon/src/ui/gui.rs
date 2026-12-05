@@ -147,6 +147,7 @@ impl Plugin for GuiPlugin {
                     crate::ui::requirements::ask_item_property_conditions,
                     crate::ui::map::map_view,
                     crate::ui::map::script_open,
+                    crate::ui::map::label_keys,
                     crate::ui::map::travel,
                     crate::ui::options_menu::alt_enter,
                     crate::ui::options_menu::apply,

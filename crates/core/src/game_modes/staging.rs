@@ -30,22 +30,23 @@ pub const SKIP_LOCKOUT: f32 = 1.0;
 /// handed to `Vector3::Scale3` 0x008D8B00, 0x0068D62E).
 pub const SHOT_DISTANCE: f32 = 0.9;
 /// The share of the speaker's facing (no partner) or of a placeable's way to the partner the close-up stands at (the double
-/// at 0x00B0E1F8, `FLD` at 0x0068D525 and 0x0068D662): each float times it on the x87 stack, rounded to a float.
-pub const SHOT_SCALE: f64 = 0.9;
+/// at 0x00B0E1F8, which holds the float 0.9 widened, `FLD` at 0x0068D525 and 0x0068D662): each float times it on the x87
+/// stack, rounded to a float.
+pub const SHOT_SCALE: f64 = 0.9_f32 as f64;
 /// The close-up is swung about z from the line to the partner by a turn of this cosine (0x0068D4B0: the double at
-/// 0x00B0E1E8, `FLD` at 0x0068D6CA; 15 degrees').
-pub const SHOT_SWING_COS: f64 = 0.965_925_8;
-/// The swing's sine (the double at 0x00B0E1E0, `FLD` at 0x0068D6D8).
-pub const SHOT_SWING_SIN: f64 = 0.258_819_04;
+/// 0x00B0E1E8, a float widened, `FLD` at 0x0068D6CA; 15 degrees').
+pub const SHOT_SWING_COS: f64 = 0.965_925_8_f32 as f64;
+/// The swing's sine (the double at 0x00B0E1E0, a float widened, `FLD` at 0x0068D6D8).
+pub const SHOT_SWING_SIN: f64 = 0.258_819_04_f32 as f64;
 /// The look target is nudged from the eyes by this much of the swung offset (`s_nudgeScale` 0x00C34DB0, set once from the
 /// float at 0x00B0E1D8, 0x0068D7A3; 1 - cos 2 degrees) and by [`SHOT_NUDGE_SIN`] of it turned a quarter: the way back
 /// from the camera turned 2 degrees.
 pub const SHOT_NUDGE_SCALE: f32 = 0.000_609_159_47;
-/// The nudge's sine (the double at 0x00B0E1D0, `FLD` at 0x0068D7D5; sin 2 degrees).
-pub const SHOT_NUDGE_SIN: f64 = 0.034_899_496;
-/// The camera looks this far below the eyes, metres (0x0068D4B0: the double at 0x00B0E1F0 taken off the look target's z,
-/// `FSUB` at 0x0068D6AE).
-pub const SHOT_DROP: f64 = 0.06;
+/// The nudge's sine (the double at 0x00B0E1D0, a float widened, `FLD` at 0x0068D7D5; sin 2 degrees).
+pub const SHOT_NUDGE_SIN: f64 = 0.034_899_496_f32 as f64;
+/// The camera looks this far below the eyes, metres (0x0068D4B0: the double at 0x00B0E1F0, the float 0.06 widened, taken
+/// off the look target's z, `FSUB` at 0x0068D6AE).
+pub const SHOT_DROP: f64 = 0.06_f32 as f64;
 /// The close-up's vertical field of view over the aspect, degrees (0x0068D4B0: the double 40 at 0x00AF70C8 over the
 /// renderer's aspect, `FDIVR` at 0x0068D750; 22.5 at 16:9).
 pub const SHOT_FOV: f32 = 40.0;

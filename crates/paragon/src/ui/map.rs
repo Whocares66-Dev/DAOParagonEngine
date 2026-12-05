@@ -634,6 +634,24 @@ pub fn message(
     taken
 }
 
+/// The highlight key held on the map screen shows every label (`GameModeGUI::HandleMessage_ShowAllGuiLabelsMessage`
+/// 0x007182E0, core's `show_all_labels`): the GUI mode's handler, so only that mode answers the key's messages; the call
+/// is dropped where the map's movie is not loaded.
+pub fn label_keys(
+    mut messages: MessageReader<crate::input::KeyMessage>,
+    tree: Res<SharedTree>,
+    world: Res<ScriptWorld>,
+) {
+    for m in messages.read() {
+        if let crate::input::KeyMessage::ShowAllGuiLabels(show) = *m
+            && world.0.game_mode_controller.mode() == paragon_core::gui::GameMode::Gui
+        {
+            let call = paragon_core::gui::panels::map::show_all_labels(show);
+            tree.0.lock().unwrap().invokes.push(call);
+        }
+    }
+}
+
 /// A script's open of the world map (`OpenPrimaryWorldMap`, command 757) shows the screen, as `CloseWorldMap` (387) hides it.
 /// An open asked while the screen cannot come up (out of the game, another screen closing, a load's mode) waits until it can,
 /// rather than being taken as done (#158).
