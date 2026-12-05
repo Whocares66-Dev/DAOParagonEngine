@@ -1103,16 +1103,21 @@ fn room_visibility(install: &Index, layout: &daolib_sys::LevelLayout) -> RoomLis
 }
 
 /// Each placeable's shapes in the scene, a door's switched by its state. All again where the scene
-/// is new (an area entered).
+/// is new (an area entered). Read over the rules (the hero's area, the placeables); the scene is written through its own
+/// lock.
 pub(crate) fn placeable_shapes(
+    world: &World,
     install: Res<crate::world::level::Install>,
-    world: Res<crate::scripting::ScriptWorld>,
     ground: Option<Res<Ground>>,
     only: Option<Res<PlaceablesOnly>>,
     mut added: Local<HashMap<u32, (u32, Shapes)>>,
     mut models: Local<HashMap<(i32, String), Option<Arc<(Vec<u8>, Vec<u8>)>>>>,
     mut doors: Local<HashMap<i32, bool>>,
 ) {
+    if !crate::scripting::rules::has_rules(world) {
+        return;
+    }
+    let w = crate::scripting::rules::rules(world);
     // The level's scene, else the placeables' alone where the level has none (`sight`).
     let (ground, new) = match (&ground, &only) {
         (Some(g), _) => (&**g, g.is_added() || g.is_changed()),
@@ -1122,12 +1127,12 @@ pub(crate) fn placeable_shapes(
     if new {
         added.clear();
     }
-    let hero_area = world.0.get(world.0.hero()).map(|h| h.area);
+    let hero_area = w.get(w.hero()).map(|h| h.area);
     // A placeable destroyed takes its shapes with it (#296: the Alienage's gate, removed when dead; a bricked wall
     // DestroyObject takes): its prop out of the scene once the object is gone. INFERRED (#169): the deleting destructor
     // (0x007515B0) and the area's remove (0x00697060) are not read for the physics object's release; that a destroyed
     // object blocks nothing is taken as given.
-    let gone: Vec<u32> = added.keys().copied().filter(|&id| world.0.get(id).is_none()).collect();
+    let gone: Vec<u32> = added.keys().copied().filter(|&id| w.get(id).is_none()).collect();
     for id in gone {
         if let Some((prop, ..)) = added.remove(&id)
             && prop != u32::MAX
@@ -1136,8 +1141,8 @@ pub(crate) fn placeable_shapes(
             c.set_prop_enabled(prop, false);
         }
     }
-    for id in world.0.ids() {
-        let Some(o) = world.0.get(id) else { continue };
+    for id in w.ids() {
+        let Some(o) = w.get(id) else { continue };
         if o.kind != paragon_core::world::state::object::ObjectType::Placeable
             || o.appearance <= 0
             || Some(o.area) != hero_area

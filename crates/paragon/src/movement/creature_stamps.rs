@@ -3,8 +3,9 @@
 //! the area shown, each with its movement controller (the [`Walker`]), and keeps what the sync costs for the remote.
 
 use crate::scripting::install_data::InstallData;
-use crate::scripting::{ScriptObject, ScriptWorld};
+use crate::scripting::{ScriptObject, rules};
 use crate::world::level::hero::Walker;
+use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
 use paragon_core::ai::movement::creature_stamps::StampSync;
 
@@ -21,39 +22,46 @@ pub fn cost() -> serde_json::Value {
 
 /// Sets each drawn creature's stamp on the walk grid of the area shown to what its life leaves it: core's
 /// [`StampSync::sync`] over the creatures drawn, each with its movement controller where it has one. The controllers are
-/// handed over without marking them changed: the stop it takes is the host's own bookkeeping.
+/// handed over without marking them changed: the stop it takes is the host's own bookkeeping. Exclusive: the stamps are a
+/// rule over the whole world, the walkers held out of it for the call ([`rules::bodies_scope`]).
 pub fn sync(
-    mut world: ResMut<ScriptWorld>,
-    shown: Option<Res<crate::world::level::ShownArea>>,
-    install: Res<crate::world::level::Install>,
-    mut creatures: Query<(&ScriptObject, Option<&mut Walker>)>,
+    world: &mut World,
+    creatures: &mut SystemState<Query<(Entity, &ScriptObject)>>,
     mut stamps: Local<StampSync>,
 ) {
-    let area = shown
-        .and_then(|s| s.0)
-        .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
-    if world.0.walk_grid(area).is_none() {
+    if !rules::has_rules(world) {
         return;
     }
+    let Some(install) = world.get_resource::<crate::world::level::Install>().map(|i| i.0.clone()) else {
+        return;
+    };
+    let area = world
+        .get_resource::<crate::world::level::ShownArea>()
+        .and_then(|s| s.0)
+        .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
+    if rules::rules(world).walk_grid(area).is_none() {
+        return;
+    }
+    let Ok(creatures) = creatures.get(world) else {
+        return;
+    };
     let started = std::time::Instant::now();
-    let data = InstallData::new(&install.0, None);
-    let mut drawn: Vec<_> = creatures
-        .iter_mut()
-        .map(|(object, walker)| (object.0, walker))
-        .collect();
+    let data = InstallData::new(&install, None);
+    let (ids, drawn): (Vec<u32>, Vec<Entity>) = creatures.iter().map(|(entity, object)| (object.0, entity)).unzip();
     // A creature's stamp moves no revision (`walk::keep_current`'s copy is of the level's and the placeables' ground, which
     // IsFree reads; it ignores the creatures').
-    let placed_now = stamps.sync(
-        &mut world.bypass_change_detection().0,
-        area,
-        &data,
-        drawn.iter_mut().map(|(id, walker)| {
-            (
-                *id,
-                walker.as_mut().map(|w| &mut w.bypass_change_detection().controller),
+    let placed_now = rules::bodies_scope::<Walker, _>(world, &drawn, |world, walkers| {
+        rules::with_rules_unmarked(world, |rules| {
+            stamps.sync(
+                rules,
+                area,
+                &data,
+                ids.iter()
+                    .zip(walkers.iter_mut())
+                    .map(|(&id, walker)| (id, walker.as_mut().map(|w| &mut w.controller))),
             )
-        }),
-    );
+        })
+    });
     if let Ok(mut c) = COST.lock() {
         let ns = started.elapsed().as_nanos() as u64;
         c[0] += 1;
