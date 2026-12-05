@@ -39,6 +39,7 @@
 //! - [`level`]: a level's layout (`.arl`), its rooms' definitions (`.rml`) and its rooms' lights (`_ll.mmh`, `_lc.mmh`).
 //! - [`walk_grid`]: the walk grid, a level's (in its `.arl`) and a placeable's patches (`.pwk`): cells, heights, sounds,
 //!   light subsets, the coarse levels and the static collision as written.
+//! - [`wind`]: a level's wind (`.wnd`): what the trees and the cloth are blown with.
 
 pub mod addins;
 pub mod anb;
@@ -67,4 +68,5 @@ pub mod talk_tables;
 pub mod template;
 pub mod tlk;
 pub mod walk_grid;
+pub mod wind;
 pub mod xml;

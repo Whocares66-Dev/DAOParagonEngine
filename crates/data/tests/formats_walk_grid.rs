@@ -39,9 +39,9 @@ fn bits(floats: &[f32]) -> Vec<u32> {
     floats.iter().map(|f| f.to_bits()).collect()
 }
 
-/// The layouts with a grid: 212 of the 213 the game takes (DAOLib #156).
-const GRIDS_AT_LEAST: usize = 200;
-/// The patch files of core's archive: 522 (DAOLib #176).
+/// The layouts with a grid: 212 of the 213 the game takes (DAOLib #156), of the 158 in the core's folders all but one.
+const GRIDS_AT_LEAST: usize = 150;
+/// The patch files of core's archive: 524 by name, 522 read by DAOLib (#176).
 const PATCH_FILES_AT_LEAST: usize = 500;
 
 fn same_grid(theirs: &daolib_sys::Grid, ours: &Grid) -> Result<(), String> {

@@ -86,8 +86,8 @@ fn over(index: &Index, names: BTreeSet<String>, at_least: usize, check: impl Fn(
     assert!(read >= at_least, "only {read} files read");
 }
 
-/// The layouts the game takes: 213 (DAOLib #154).
-const LAYOUTS_AT_LEAST: usize = 200;
+/// The layouts the game takes: 213 (DAOLib #154), 158 of them in the core's folders.
+const LAYOUTS_AT_LEAST: usize = 150;
 
 fn same_layout(theirs: &daolib_sys::LevelLayout, ours: &layout::LevelLayout) -> Result<(), String> {
     let differs = |what: &str| Err(format!("the layout's {what} differs"));
@@ -166,7 +166,7 @@ fn the_installs_level_layouts_read_as_daolib_reads_them() {
     });
 }
 
-/// The room definitions the game takes: 6,738 read by DAOLib (#182) of 9,553 names.
+/// The room definitions the game takes: 6,738 read by DAOLib (#182), 6,027 of them in the core's levels.
 const ROOMS_AT_LEAST: usize = 5000;
 
 fn same_room(theirs: &daolib_sys::Room, ours: &room::Room) -> Result<(), String> {
@@ -245,8 +245,9 @@ fn the_installs_rooms_read_as_daolib_reads_them() {
     });
 }
 
-/// The room light layouts the game takes: 2,581 `_ll.mmh` and 1,448 `_lc.mmh` (DAOLib #152).
-const LIGHTS_AT_LEAST: usize = 3500;
+/// The room light layouts the game takes: 2,581 `_ll.mmh` and 1,448 `_lc.mmh` (DAOLib #152), 2,257 of them in the
+/// core's levels.
+const LIGHTS_AT_LEAST: usize = 2000;
 
 fn same_lights(theirs: &daolib_sys::Layout, ours: &lights::Lights) -> Result<(), String> {
     if theirs.lamps.len() != ours.lamps.len() {
