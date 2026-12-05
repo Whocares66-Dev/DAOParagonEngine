@@ -31,8 +31,9 @@ impl World {
         area: u32,
         position: Vec3,
     ) -> u32 {
-        let objects = &self.objects;
-        let Some(id) = self.ids.take(wanted, |i| objects.contains_key(&i)) else {
+        let state = &mut **self;
+        let objects = &state.objects;
+        let Some(id) = state.ids.take(wanted, |i| objects.contains_key(&i)) else {
             return OBJECT_INVALID;
         };
         let list = if kind == ObjectType::Area {
@@ -42,6 +43,7 @@ impl World {
         } else {
             String::new()
         };
+        let properties = crate::world::properties::set::CreatureProperties::new(self.property_definitions.clone());
         self.objects.insert(
             id,
             Object {
@@ -84,7 +86,7 @@ impl World {
                 timer: Default::default(),
                 disabled_events: Default::default(),
                 current_event: None,
-                properties: crate::world::properties::set::CreatureProperties::new(self.property_definitions.clone()),
+                properties,
                 destroy_pending: false,
                 posed: Default::default(),
                 creature: (kind == ObjectType::Creature).then(Default::default),
@@ -195,7 +197,8 @@ impl World {
         self.slice.rekey(old, new);
         self.tag_index.rekey(old, new);
         self.rekey_in_area(old, new);
-        for slot in [&mut self.hero, &mut self.module, &mut self.party] {
+        let state = &mut **self;
+        for slot in [&mut state.hero, &mut state.module, &mut state.party] {
             if *slot == old {
                 *slot = new;
             }

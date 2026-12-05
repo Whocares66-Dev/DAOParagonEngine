@@ -217,7 +217,8 @@ fn the_frames_clock_advances_before_the_switch() {
 #[test]
 fn the_module_is_updated_only_where_the_mode_allows() {
     let mut w = world();
-    w.party_state.selection.put(&[w.hero()]);
+    let hero = w.hero();
+    w.party_state.selection.put(&[hero]);
     w.plot_actions.load_table([(1, 1)]);
     // Only a shown action counts down (UpdateCooldowns 0x006FC7B0 walks the shown list, 0x006FC7F2).
     w.plot_actions.set_state(1, 1);

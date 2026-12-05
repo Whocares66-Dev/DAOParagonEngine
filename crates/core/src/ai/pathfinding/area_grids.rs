@@ -103,7 +103,8 @@ impl World {
     /// goal's candidates).
     pub(crate) fn walk_grid_and_random(&mut self, object: u32) -> (Option<&mut WalkGrid>, &mut crate::random::Randoms) {
         let area = self.get(object).map(|o| o.area);
-        (area.and_then(|a| self.walk_grids.get_mut(a)), &mut self.random)
+        let state = &mut **self;
+        (area.and_then(|a| state.walk_grids.get_mut(a)), &mut state.random)
     }
 
     /// The count of stamps the grids' copies follow ([`AreaGrids::revision`]).

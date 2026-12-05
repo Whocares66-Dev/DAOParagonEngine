@@ -109,7 +109,7 @@ pub fn perform_ability(
                     .and_then(|c| c.number())
                     .map(|n| n as f32)
             };
-            let w = &mut world.0;
+            let w: &mut paragon_core::world::WorldState = &mut world.0;
             w.input
                 .aim
                 .begin_targeting(&mut w.interface, &cell, ability, caster, item, target_type);

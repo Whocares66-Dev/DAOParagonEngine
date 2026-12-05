@@ -130,7 +130,8 @@ const ACTION_COOLDOWN: f32 = 10.0;
 fn the_modes_update_runs_after_the_objects_updates() {
     let mut w = World::default();
     let c = creature(&mut w, 0);
-    w.party_state.selection.put(&[w.hero()]);
+    let hero = w.hero();
+    w.party_state.selection.put(&[hero]);
     w.plot_actions.load_table([(ACTION, 1)]);
     w.plot_actions.set_state(ACTION, 1);
     w.plot_actions.set_set(1);

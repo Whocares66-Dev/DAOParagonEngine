@@ -41,14 +41,14 @@ impl World {
             ui.loading_world_map_asked,
             ui.saving_flag,
         );
-        let gone = std::mem::replace(self, made);
+        let mut gone = std::mem::replace(self, made);
         // The frame clock is the application's (`EclipseGame` +0xB4): a made world with none goes on with the one it had.
         self.keep_frame_clock(&gone);
         self.random = gone.random;
         // The frame effects are the application's, kept across a module; the module's areas, and their lists, are not.
-        self.frame_effects = gone.frame_effects;
+        self.frame_effects = std::mem::take(&mut gone.frame_effects);
         self.frame_effects.drop_area_lists();
-        let records = gone.interface;
+        let records = std::mem::take(&mut gone.interface);
         self.interface.achievements = records.achievements;
         self.interface.achievement_names = records.achievement_names;
         self.interface.achievement_counts = records.achievement_counts;

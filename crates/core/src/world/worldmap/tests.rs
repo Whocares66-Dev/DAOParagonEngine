@@ -90,8 +90,8 @@ fn a_merged_childs_trails_carry_routes_on_the_parent() {
     let wow = w.by_tag("wm_wow", 0).expect("map");
     w.set_world_map_primary(wow);
     w.game_mode_controller.set_mode_for_test(GameMode::Gui);
-    w.world_map
-        .set_player_location(wow, w.by_tag("gwb_pin", 0).expect("pin"));
+    let pin = w.by_tag("gwb_pin", 0).expect("pin");
+    w.world_map.set_player_location(wow, pin);
     assert!(w.world_map_travel("gwb", REDCLIFFE));
     w.world_map_start_travelling("", "", None);
     assert_eq!(w.world_map.primary().unwrap().1.route_after_encounter(), [(7.0, 7.0)]);
@@ -267,7 +267,8 @@ fn an_encounter_on_a_short_route_may_take_every_point() {
         let m = w.by_tag("m", 0).expect("map");
         w.set_world_map_primary(m);
         w.game_mode_controller.set_mode_for_test(GameMode::Gui);
-        w.world_map.set_player_location(m, w.by_tag("a", 0).expect("pin"));
+        let pin = w.by_tag("a", 0).expect("pin");
+        w.world_map.set_player_location(m, pin);
         for _ in 0..8 {
             assert!(w.world_map_travel("a", 1));
             w.world_map_start_travelling("x", "y", None);

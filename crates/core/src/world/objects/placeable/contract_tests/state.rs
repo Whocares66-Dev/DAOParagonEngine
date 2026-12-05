@@ -343,10 +343,7 @@ fn a_dead_placeable_of_a_removed_type_applied_at_once_is_destroyed_at_once() {
         row("dead, removed type, not at once", 5, 0, false, false),
     ];
     for case in cases {
-        let mut w = World {
-            now: 7.0,
-            ..Default::default()
-        };
+        let mut w = World::default().with(|s| s.now = 7.0);
         let p = standing(&mut w, case.appearance, 0);
         if let Some(h) = object(&mut w, p).placeable.as_mut() {
             h.durability.health = case.health;
@@ -361,10 +358,7 @@ fn a_dead_placeable_of_a_removed_type_applied_at_once_is_destroyed_at_once() {
 /// 0x0074FBC0, 0x0074FBC7]
 #[test]
 fn a_conversations_release_snaps_a_placeable_to_the_state_it_holds() {
-    let mut w = World {
-        now: 7.0,
-        ..Default::default()
-    };
+    let mut w = World::default().with(|s| s.now = 7.0);
     let p = standing(&mut w, 1, 2);
     let doomed = standing(&mut w, 5, 1);
     if let Some(h) = object(&mut w, doomed).placeable.as_mut() {
@@ -495,10 +489,7 @@ fn a_dead_placeable_of_a_removed_type_is_destroyed_as_its_model_arrives() {
     #[rustfmt::skip]
     let cases = [("dead at 0, removed type", 5, 0, Some(12.0)), ("dead below 0", 5, -3, Some(12.0)), ("alive", 5, 5, None), ("dead, kept type", 1, 0, None)];
     for (case, appearance, health, due) in cases {
-        let mut w = World {
-            now: 12.0,
-            ..Default::default()
-        };
+        let mut w = World::default().with(|s| s.now = 12.0);
         let p = standing(&mut w, appearance, 0);
         if let Some(h) = object(&mut w, p).placeable.as_mut() {
             h.durability.health = health;
@@ -550,10 +541,7 @@ fn an_animations_end_clears_the_transition_and_removes_a_dead_placeable_3_s_on()
     }
     // #296: the Alienage's gate (404, removed when dead) bashed to death goes from its animation's end, not its state's set.
     let gate = removed_when_dead(404);
-    let mut w = World {
-        now: ENDED_AT,
-        ..Default::default()
-    };
+    let mut w = World::default().with(|s| s.now = ENDED_AT);
     let p = standing(&mut w, 404, 0);
     if let Some(h) = object(&mut w, p).placeable.as_mut() {
         h.durability.health = 0;

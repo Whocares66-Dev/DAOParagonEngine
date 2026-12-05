@@ -1543,10 +1543,7 @@ mod tests {
     /// reads `us` microseconds and whose world clock reads an hour: whether the run ended without an error, and the
     /// stack it leaves.
     fn low_res_timer(us: i64) -> (bool, Vec<Value>) {
-        let mut world = crate::world::World {
-            now: 3600.0,
-            ..Default::default()
-        };
+        let mut world = crate::world::World::default().with(|s| s.now = 3600.0);
         world.slice.set_clock(move || us);
         let script = Arc::new(crate::scripting::machine::Script::assemble(
             "test",

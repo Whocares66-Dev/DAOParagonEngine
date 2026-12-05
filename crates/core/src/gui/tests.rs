@@ -3237,10 +3237,10 @@ fn atmosphere_colours_clear_abilities_completion() {
     call(&mut w, c, SET_GAME_COMPLETION_PERCENTAGE, &[F(-3.0)]);
     assert_eq!(w.interface.completion, 0.0);
     // SetAutoLevelUp (0x00719B17): a creature with party data alone (the hero here).
-    w.interface.quickbars.insert(w.hero(), Default::default());
+    let hero = w.hero();
+    w.interface.quickbars.insert(hero, Default::default());
     call(&mut w, c, SET_AUTO_LEVEL_UP, &[O(c), I(1)]);
     assert_eq!(call(&mut w, c, GET_AUTO_LEVEL_UP, &[O(c)]), [I(0)]);
-    let hero = w.hero();
     call(&mut w, c, SET_AUTO_LEVEL_UP, &[O(hero), I(1)]);
     assert_eq!(call(&mut w, c, GET_AUTO_LEVEL_UP, &[O(hero)]), [I(1)]);
     // CharGen_ClearAbilityList: kind 0 empties the talents' list.

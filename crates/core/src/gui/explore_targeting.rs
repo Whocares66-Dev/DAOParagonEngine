@@ -931,9 +931,9 @@ mod tests {
         ] {
             w.game_mode_controller.set_mode_for_test(mode);
             w.interface.target_request = None;
+            let current = w.game_mode_controller.mode();
             assert_eq!(
-                w.interface
-                    .request_target(w.game_mode_controller.mode(), 1, 4, 0.0, 1001, 2, String::new()),
+                w.interface.request_target(current, 1, 4, 0.0, 1001, 2, String::new()),
                 taken,
                 "{mode:?}"
             );

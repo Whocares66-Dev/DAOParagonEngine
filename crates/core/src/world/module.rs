@@ -132,9 +132,10 @@ impl World {
     /// An object registered under its tag as it stands (`CCModule::AddObjectToTagIndex`, 0x00600270's second half): taken
     /// out where it was and put in ahead of every other of its tag. The party is never registered.
     pub fn register(&mut self, id: u32) {
-        self.tag_index.remove(id);
-        if let Some(o) = self.objects.get(&id).filter(|o| o.kind != ObjectType::Party) {
-            self.tag_index.insert(&o.tag, id);
+        let state = &mut **self;
+        state.tag_index.remove(id);
+        if let Some(o) = state.objects.get(&id).filter(|o| o.kind != ObjectType::Party) {
+            state.tag_index.insert(&o.tag, id);
         }
     }
 

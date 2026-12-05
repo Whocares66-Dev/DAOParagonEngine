@@ -228,8 +228,9 @@ impl World {
     /// Each area's x list carried to its objects' places as they stand, once a frame (the exe carries one object at each
     /// of its moves), so that an object later moved onto another's x is compared from where it was here.
     pub fn carry_areas_by_x(&mut self) {
-        let objects = &self.objects;
-        for a in self.areas.values_mut() {
+        let state = &mut **self;
+        let objects = &state.objects;
+        for a in state.areas.values_mut() {
             carry_by_x(&mut a.by_x, &|id| objects.get(&id).map(|o| o.position.x));
         }
     }
@@ -262,8 +263,10 @@ impl World {
         if area == OBJECT_INVALID || kind == ObjectType::Projectile {
             return;
         }
-        let objects = &self.objects;
-        self.areas
+        let state = &mut **self;
+        let objects = &state.objects;
+        state
+            .areas
             .entry(area)
             .or_default()
             .join(object, kind, x, &|id| objects.get(&id).map(|o| o.position.x));

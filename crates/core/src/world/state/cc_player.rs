@@ -34,7 +34,8 @@ impl World {
             Vec3::ZERO,
         );
         // A new creature has no tactics (the constructor leaves +0xC00 null); its join to the pool gives it them.
-        if let Some(h) = self.objects.get_mut(&self.hero) {
+        let hero = self.hero;
+        if let Some(h) = self.objects.get_mut(&hero) {
             if let Some(c) = h.creature_data_mut() {
                 c.profile.char_type = 1;
             }
@@ -351,10 +352,7 @@ mod tests {
         const PLAYED: f64 = 100.0;
         /// Fixture: the save's world day and time of day.
         const DAY_AND_TIME: (i32, i32) = (450_280, 5_610_030);
-        let mut w = crate::world::World {
-            now: LOADED_AT,
-            ..crate::world::World::default()
-        };
+        let mut w = crate::world::World::default().with(|s| s.now = LOADED_AT);
         w.set_clocks(DAY_AND_TIME.0, DAY_AND_TIME.1, PLAYED);
         assert_eq!(w.play_time().floor(), PLAYED);
         w.now = LATER;

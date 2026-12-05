@@ -27,10 +27,7 @@ mod clock_tests {
     /// `CommandPool::New` (0x007468C0): a command gets the counter, and the counter goes up by one (0x007468D6 to 0x007468E1).
     #[test]
     fn command_pool_new_0x007468c0_gives_the_counter_and_raises_it() {
-        let mut w = World {
-            next_command: 40,
-            ..World::default()
-        };
+        let mut w = World::default().with(|s| s.next_command = 40);
         assert_eq!([w.next_command_id(), w.next_command_id()], [40, 41]);
         assert_eq!(w.next_command, 42);
     }
@@ -46,10 +43,7 @@ mod clock_tests {
     /// `CommandPool::New` (0x007468C0): the counter is a word, so giving 65535 leaves it at 0 (the 16-bit store at 0x007468DD).
     #[test]
     fn command_pool_new_0x007468c0_wraps_the_word_past_65535_to_0() {
-        let mut w = World {
-            next_command: u16::MAX,
-            ..World::default()
-        };
+        let mut w = World::default().with(|s| s.next_command = u16::MAX);
         assert_eq!(w.next_command_id(), u64::from(u16::MAX));
         assert_eq!(w.next_command, 0);
     }
@@ -58,10 +52,7 @@ mod clock_tests {
     /// stays 1, so after a wrap 1 is given twice, and never 0.
     #[test]
     fn command_pool_new_0x007468c0_gives_1_twice_after_a_wrap() {
-        let mut w = World {
-            next_command: u16::MAX,
-            ..World::default()
-        };
+        let mut w = World::default().with(|s| s.next_command = u16::MAX);
         let given: Vec<u64> = (0..4).map(|_| w.next_command_id()).collect();
         assert_eq!(given, [u64::from(u16::MAX), 1, 1, 2]);
         assert!(!given.contains(&0));

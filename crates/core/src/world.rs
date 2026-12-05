@@ -48,8 +48,17 @@ pub mod worldmap;
 /// script.ldf's `EVENT_TYPE_TRAINING_UNPAUSE` (0x42D), the event a training step waits for to let the player unpause.
 pub const TRAINING_UNPAUSE: i32 = 1069;
 
-#[derive(Debug)]
-pub struct World {
+/// The game's world as the rules see it: a view of the Bevy world that holds the game (#532, the objects' plan, step B2).
+/// It is the Bevy world itself, made transparent so that a host holding the Bevy world reaches the same rules by a cast
+/// ([`World::from_ecs_mut`]), never by a copy. What the world keeps besides its entities is one resource, [`WorldState`],
+/// which `World` dereferences to, so the rules read `world.now` and `world.areas` as before.
+#[repr(transparent)]
+pub struct World(bevy_ecs::world::World);
+
+/// What the world keeps besides its entities, one resource of the Bevy world under [`World`] (reached through `World`'s
+/// `Deref` and `DerefMut`). The concerns of its fields leave it one by one as their areas become the ECS's own (#532).
+#[derive(Debug, bevy_ecs::resource::Resource)]
+pub struct WorldState {
     /// Kept in id order, so a pass over every object needs no sort ([`World::ids`], and a pass reads the map itself).
     pub(crate) objects: std::collections::BTreeMap<u32, Object>,
     /// The world database's id pools (`WorldDatabase`, DAOLib dev/SAVES.md): every object's id comes from them.
@@ -68,8 +77,8 @@ pub struct World {
     /// less +0x88, the total a load brings): a load puts the play time to the seconds played the save kept.
     pub play_zero: f64,
     /// The frame clock's total seconds (`EclipseGame` +0xB4, `ITimer::GetTotalSeconds` 0x004CB250), as the host last gave it
-    /// ([`Self::set_frame_clock`]): never paused and never capped (`ITimer::Update` 0x004CB160). None where the host keeps
-    /// no frame clock (a test, a tool), whose own clock, the one [`Self::advance_clock`] follows, stands for it.
+    /// ([`World::set_frame_clock`]): never paused and never capped (`ITimer::Update` 0x004CB160). None where the host keeps
+    /// no frame clock (a test, a tool), whose own clock, the one [`World::advance_clock`] follows, stands for it.
     frame_clock: Option<f64>,
     /// The player's area-map settings: `CCPlayer` +0x64 MapZoom (a float) and +0x74 LegendVisible (a bool), which the map's
     /// movie reads and sets (`Player.MapZoom`, `Player.LegendVisible`, Map.as) and a save keeps with the player (16295,
@@ -104,15 +113,15 @@ pub struct World {
     /// 0x00692B17, which pauses the world timer (app+0xD4) and sets app+0x100, then unpauses the animation manager and
     /// the renderer again (0x00692B29, 0x00692B5B); its leave (0x00692450) calls 0x005D5540(0) at 0x006925F5,
     /// unconditionally, after the end script (DAOLib dev/CUTSCENES.md, "What 0x005D5540 does and what a cut holds" and
-    /// "The leave"; FRAME_EFFECTS.md). While held: `now` and the world timer stand ([`Self::tick`]), the delayed events
-    /// wait ([`Self::next_due_to`]) and no creature is updated ([`Self::update_held`]). A conversation (mode 4), a line's
+    /// "The leave"; FRAME_EFFECTS.md). While held: `now` and the world timer stand ([`World::tick`]), the delayed events
+    /// wait ([`World::next_due_to`]) and no creature is updated ([`World::update_held`]). A conversation (mode 4), a line's
     /// cut included, holds nothing (DAOLib dev/CUTSCENES.md, a line's cut in dialogue mode).
     held: bool,
     /// The game paused (`CClientExoApp::SetPaused` 0x005D6740, which calls SetWorldClocksStopped 0x005D5540 as the cut's
-    /// enter does): no creature is updated, so no command begins ([`Self::update_held`]). The host sets it from its clock
-    /// ([`Self::set_paused`]), and the frame drains no event (`events::frame_drains`).
+    /// enter does): no creature is updated, so no command begins ([`World::update_held`]). The host sets it from its clock
+    /// ([`World::set_paused`]), and the frame drains no event (`events::frame_drains`).
     paused: bool,
-    /// How far `now` is behind the host's clock: the seconds the world's clocks have been stopped so far ([`Self::tick`]).
+    /// How far `now` is behind the host's clock: the seconds the world's clocks have been stopped so far ([`World::tick`]).
     held_for: f64,
     /// The next command sequence number to give (`CommandPool::New` 0x007468C0; the handler's word +0x48).
     next_command: u16,
@@ -488,10 +497,10 @@ pub struct World {
     pub(crate) game_load: Option<crate::save::game_load::GameLoad>,
 }
 
-impl Default for World {
-    /// A world with its module and nothing else.
+impl Default for WorldState {
+    /// The state of a world before anything is made in it: no module, no hero, no party ([`World::install`] makes them).
     fn default() -> Self {
-        let mut world = Self {
+        Self {
             objects: std::collections::BTreeMap::new(),
             // The first pool begins at 1 (`WorldDatabase::CreateIdPools` 0x004D59A0). The compiler's constants 0 and 1 are the
             // bytecode's alone: the VM's CONST of an object translates them (`RunScriptChunk` 0x00A301B0, case 4), so no id is
@@ -632,7 +641,60 @@ impl Default for World {
             model_levels: HashMap::new(),
             save_marks: crate::save::marks::SaveMarks::default(),
             game_load: None,
-        };
+        }
+    }
+}
+
+impl Default for World {
+    /// A world with its module and nothing else, in a Bevy world of its own (a test's, a tool's, a module made before it
+    /// stands in for the one played: [`World::unload_module`]).
+    fn default() -> Self {
+        let mut ecs = bevy_ecs::world::World::new();
+        Self::install(&mut ecs);
+        Self(ecs)
+    }
+}
+
+impl std::ops::Deref for World {
+    type Target = WorldState;
+
+    fn deref(&self) -> &WorldState {
+        self.0.resource::<WorldState>()
+    }
+}
+
+impl std::ops::DerefMut for World {
+    fn deref_mut(&mut self) -> &mut WorldState {
+        self.0.resource_mut::<WorldState>().into_inner()
+    }
+}
+
+impl std::fmt::Debug for World {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("World").field(&**self).finish()
+    }
+}
+
+impl World {
+    /// The rules' world in `ecs`, which [`World::install`] has made one.
+    pub fn from_ecs(ecs: &bevy_ecs::world::World) -> &World {
+        debug_assert!(ecs.contains_resource::<WorldState>(), "a Bevy world the rules' world was installed in");
+        // SAFETY: `World` is `#[repr(transparent)]` over `bevy_ecs::world::World`, its only field, so the two have one
+        // layout and a reference to one is a valid reference to the other, with the same lifetime and the same borrow.
+        unsafe { &*std::ptr::from_ref(ecs).cast::<World>() }
+    }
+
+    /// [`World::from_ecs`], to change it.
+    pub fn from_ecs_mut(ecs: &mut bevy_ecs::world::World) -> &mut World {
+        debug_assert!(ecs.contains_resource::<WorldState>(), "a Bevy world the rules' world was installed in");
+        // SAFETY: as in `from_ecs`: one layout, so the exclusive borrow of the Bevy world is the exclusive borrow of this.
+        unsafe { &mut *std::ptr::from_mut(ecs).cast::<World>() }
+    }
+
+    /// Makes the rules' world in `ecs`: its state, then its module, the party and the hero, as a new world has them.
+    pub fn install(ecs: &mut bevy_ecs::world::World) -> &mut World {
+        ecs.insert_resource(WorldState::default());
+        let world = Self::from_ecs_mut(ecs);
         world.module = world.add(ObjectType::Module, "", "", OBJECT_INVALID, Vec3::ZERO);
         // The hero (the player's creature, tag "player") and the party, which exist from the
         // start; the hero is placed where the player is.
@@ -642,12 +704,28 @@ impl Default for World {
         // empty party, which makes it the leader and the selection (`CCParty::Add` 0x006376A3). A save's load starts again
         // from an empty party (`membership::empty_for_load`).
         let hero = world.hero;
-        crate::game::party::membership::set_follower_state(&mut world, hero, crate::game::party::membership::ACTIVE);
+        crate::game::party::membership::set_follower_state(world, hero, crate::game::party::membership::ACTIVE);
         world
     }
-}
 
-impl World {
+    /// The Bevy world the rules' world is.
+    pub fn ecs(&self) -> &bevy_ecs::world::World {
+        &self.0
+    }
+
+    /// [`World::ecs`], to change it.
+    pub fn ecs_mut(&mut self) -> &mut bevy_ecs::world::World {
+        &mut self.0
+    }
+
+    /// This world with its state changed by `set`: what a struct literal over a default world was when the state was the
+    /// world's own fields (`World { now: 5.0, ..World::default() }` is `World::default().with(|s| s.now = 5.0)`).
+    pub fn with(mut self, set: impl FnOnce(&mut WorldState)) -> World {
+        let state: &mut WorldState = &mut self;
+        set(state);
+        self
+    }
+
     /// The diagnostics noted since the last call, in order, for the host's log.
     pub fn take_notes(&mut self) -> Vec<String> {
         std::mem::take(&mut self.notes)
@@ -706,10 +784,7 @@ mod tests {
     /// 0x005DD449) none.
     #[test]
     fn return_to_start_menu_0x005dd310_keeps_the_modules_name_for_credits_alone() {
-        let mut w = World {
-            module_name: "My Campaign".into(),
-            ..World::default()
-        };
+        let mut w = World::default().with(|s| s.module_name = "My Campaign".into());
         w.return_to_start_menu(true);
         assert_eq!(w.interface.pregame_credits_module.as_deref(), Some("My Campaign"));
         w.return_to_start_menu(false);
@@ -815,10 +890,7 @@ mod tests {
             }
             entered
         }
-        let mut w = World {
-            band_pass_due: false,
-            ..World::default()
-        };
+        let mut w = World::default().with(|s| s.band_pass_due = false);
         loading_entered(&mut w);
         w.switch_mode_at_once(GameMode::Loading, true);
         assert_eq!(w.game_mode_controller.mode(), GameMode::Loading);
@@ -839,10 +911,7 @@ mod tests {
     /// mode already current included.
     #[test]
     fn game_mode_enter_0x00694ae0_asks_the_band_pass_on_every_enter() {
-        let mut w = World {
-            band_pass_due: false,
-            ..World::default()
-        };
+        let mut w = World::default().with(|s| s.band_pass_due = false);
         w.switch_mode_at_once(GameMode::Combat, true);
         assert!(w.band_pass_due);
         w.band_pass_due = false;
@@ -868,10 +937,7 @@ mod explore_enter_tests {
     /// `GameMode::Enter` (0x00694AE0, called first at 0x0070E849) asks for the band pass.
     #[test]
     fn game_mode_explore_enter_0x0070e820_runs_game_mode_enter_which_asks_the_band_pass() {
-        let mut w = World {
-            band_pass_due: false,
-            ..Default::default()
-        };
+        let mut w = World::default().with(|s| s.band_pass_due = false);
         w.switch_mode_at_once(GameMode::Combat, false);
         assert!(w.band_pass_due);
     }

@@ -68,9 +68,8 @@ impl World {
     /// GUI mode 0x007188C0) and the input layers of both modes, then for a mode, `GameMode::Enter` and the mode's own.
     /// No mode (-1) has no object and enters nothing (0x00641E50, [`GameMode::has_enter`]).
     pub(super) fn enter_game_mode(&mut self, mode: GameMode, old: GameMode, host: &mut dyn FrameHost) {
-        self.interface
-            .tutorials
-            .mode_changed_by(old, mode, self.interface.loading_kind);
+        let loading_kind = self.interface.loading_kind;
+        self.interface.tutorials.mode_changed_by(old, mode, loading_kind);
         self.switch_input_mode(old, mode);
         if !mode.has_enter() {
             return;

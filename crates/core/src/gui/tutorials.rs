@@ -207,11 +207,8 @@ impl World {
 /// for its script, inside the call (`CCObject::DeliverEventScript` 0x006985F0 with L"genev_tutorial", the last call of
 /// 0x00693290), paused or not ([`World::deliver_now`]).
 pub fn queue_training_event(world: &mut World, kind: i32) {
-    let Some(mode) = world
-        .interface
-        .tutorials
-        .send_event(world.interface.training_mode, kind, None)
-    else {
+    let training_mode = world.interface.training_mode;
+    let Some(mode) = world.interface.tutorials.send_event(training_mode, kind, None) else {
         return;
     };
     let controlled = crate::game::party::selection::controlled(world);
@@ -610,10 +607,8 @@ mod tests {
         world.enter_gui_mode(false);
         world.gui_main_menu_on_show();
         // A tutorial added under the menu: kept, not shown, no pause outside explore or combat.
-        world
-            .interface
-            .tutorials
-            .add_tutorial(page(1, "a"), world.game_mode_controller.mode());
+        let current = world.game_mode_controller.mode();
+        world.interface.tutorials.add_tutorial(page(1, "a"), current);
         assert!(!world.interface.tutorials.enabled);
         assert!(!world.interface.tutorials.paused);
         assert_eq!(world.interface.tutorials.entries.len(), 1);
