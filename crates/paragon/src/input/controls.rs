@@ -194,7 +194,9 @@ pub fn update_cursor(world: &mut World, frame: &mut SystemState<CursorFrame>) {
         };
         let w = rules::rules(world);
         // `AxisPair(CursorPosition)` (input 0x2B, 0x0071308F): -1 on both with the cursor held or out of the client area.
-        let point = f.inputs.axis_pair(paragon_core::input::tables::NumberedInput::CursorPosition);
+        let point = f
+            .inputs
+            .axis_pair(paragon_core::input::tables::NumberedInput::CursorPosition);
         let aiming = w.input.aim.is_in_targeting_mode();
         let dt = f.time.delta_secs();
         if !f.countdown.explore_update(dt, aiming, point) {
@@ -975,7 +977,9 @@ pub(crate) fn drag_box(
         // (`UpdateDragSelect` 0x00712450 reads it for the start, the test and the corners). It is read whether or not the
         // pointer is in the window: the exe has no test of it (0x00712677, corners always from AxisPair), so a drag goes on
         // past the window's edge.
-        let (x, y) = f.inputs.axis_pair(paragon_core::input::tables::NumberedInput::CursorPosition);
+        let (x, y) = f
+            .inputs
+            .axis_pair(paragon_core::input::tables::NumberedInput::CursorPosition);
         let cursor = [x, y];
         // The interface takes a press in the frame's Update, after this system (#253): the hold that press began is not the
         // game's input, so the mode never sees `DragSelect` down for it (the exe's GUI context), and a drag begun under it
@@ -986,7 +990,8 @@ pub(crate) fn drag_box(
         // The drag is held while `DragSelect` (input 48, 0x30) or `InclusiveDragSelect` (49, 0x31) is down (0x00712450, to
         // 0x007124D9).
         let mut held = f.inputs.is_down(paragon_core::input::tables::NumberedInput::DragSelect)
-            || f.inputs.is_down(paragon_core::input::tables::NumberedInput::InclusiveDragSelect);
+            || f.inputs
+                .is_down(paragon_core::input::tables::NumberedInput::InclusiveDragSelect);
         if !held {
             drag.interface_hold = false;
         }
@@ -996,7 +1001,9 @@ pub(crate) fn drag_box(
         // begins a hold.
         held &= drag.select.has_start() || (!f.gui.0 && !aimed);
         // `InclusiveDragSelect` (input 49, `IsDown` at 0x0071220F), the numbered input and not the Shift key itself.
-        let inclusive = f.inputs.is_down(paragon_core::input::tables::NumberedInput::InclusiveDragSelect);
+        let inclusive = f
+            .inputs
+            .is_down(paragon_core::input::tables::NumberedInput::InclusiveDragSelect);
         let camera = f.cameras.iter().find(|(c, _)| c.is_active);
         // The creature's origin projected to the window's whole physical pixel, as the exe's test takes it (0x007123B4, all
         // ints); none behind the camera.

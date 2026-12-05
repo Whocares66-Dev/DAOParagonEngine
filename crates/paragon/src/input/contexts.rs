@@ -241,7 +241,12 @@ mod tests {
         let mut app = App::new();
         rules::rules_into(app.world_mut(), paragon_core::world::World::default());
         app.init_resource::<ModeContext>().add_systems(Update, training);
-        let pushed = |app: &App| rules::rules(app.world()).input.modes.is_pushed(Group::TrainingTutorialMode);
+        let pushed = |app: &App| {
+            rules::rules(app.world())
+                .input
+                .modes
+                .is_pushed(Group::TrainingTutorialMode)
+        };
         app.update();
         assert!(!pushed(&app));
         rules::rules_mut(app.world_mut()).interface.training_mode = SESSION;

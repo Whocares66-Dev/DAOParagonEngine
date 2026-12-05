@@ -219,9 +219,10 @@ mod tests {
         }
         let mut app = App::new();
         rules_into(app.world_mut(), made);
-        app.init_resource::<Walked>().add_systems(Update, |rules: Rules, mut walked: ResMut<Walked>| {
-            walked.0 = rules.objects().map(|o| o.id).collect();
-        });
+        app.init_resource::<Walked>()
+            .add_systems(Update, |rules: Rules, mut walked: ResMut<Walked>| {
+                walked.0 = rules.objects().map(|o| o.id).collect();
+            });
         app.update();
         let walked = &app.world().resource::<Walked>().0;
         assert!(walked.is_sorted(), "{walked:?}");

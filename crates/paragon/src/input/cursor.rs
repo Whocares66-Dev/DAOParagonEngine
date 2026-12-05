@@ -286,7 +286,9 @@ fn choose(world: &mut World, frame: &mut SystemState<ChooseFrame>) {
             .filter(|switch| switch.entered.is_some_and(paragon_core::gui::GameMode::has_enter))
             .count();
         // The point is `Input::AxisPair(CursorPosition)` (0x00892670, input 0x2B at 0x006948B0), through the groups' gate.
-        let at = f.inputs.axis_pair(paragon_core::input::tables::NumberedInput::CursorPosition);
+        let at = f
+            .inputs
+            .axis_pair(paragon_core::input::tables::NumberedInput::CursorPosition);
         if entered > 0 {
             f.idle.enter(at);
         }

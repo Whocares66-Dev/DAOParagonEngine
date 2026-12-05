@@ -141,12 +141,19 @@ fn every_frame_schedule_of_the_game_initializes() {
             crate::world::room_anim::RoomAnimationPlugin,
         ))
         .add_plugins(crate::modes::ModesPlugin);
-    app.world_mut()
-        .resource_scope(|world, mut schedules: Mut<bevy::ecs::schedule::Schedules>| {
-            for (label, schedule) in schedules.iter_mut() {
-                if let Err(error) = schedule.initialize(world) {
-                    panic!("the schedule {label:?} does not build: {error}");
-                }
+    // Each schedule taken out alone (`schedule_scope`), so that a system's initialization that adds a schedule of its own
+    // finds the schedules' resource in place.
+    let labels: Vec<_> = app
+        .world()
+        .resource::<bevy::ecs::schedule::Schedules>()
+        .iter()
+        .map(|(_, schedule)| schedule.label())
+        .collect();
+    for label in labels {
+        app.world_mut().schedule_scope(label, |world, schedule| {
+            if let Err(error) = schedule.initialize(world) {
+                panic!("the schedule {label:?} does not build: {error}");
             }
         });
+    }
 }
