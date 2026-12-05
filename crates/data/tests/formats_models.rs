@@ -4,11 +4,12 @@
 //! indices and a channel's keys are compared by a hash of their bits. Skipped where there is no install
 //! (PARAGON_GAME names another). The counts are printed (`-- --nocapture`).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 
 use daolib_sys::Index;
-use paragon_formats::{clip, gad, mao, mesh, model};
+use paragon_data::tables::Tables;
+use paragon_formats::{anb, clip, gad, mao, mesh, model};
 
 fn install() -> Option<Index> {
     let game = std::env::var("PARAGON_GAME")
@@ -721,4 +722,94 @@ fn the_installs_root_motions_read_as_daolib_reads_them() {
         t.compared += ours.translation.len() + ours.rotation.len();
     }
     t.finish("root motions", ROOT_MOTIONS_AT_LEAST);
+}
+
+/// The creature trees the install reads, at the least (DAOLib's reading: 1,112 the game takes).
+const TREES_AT_LEAST: usize = 1_000;
+/// The animation tables' worksheet in m2da_base, whose AnimName names a tree's node.
+const ANIMATIONS: i32 = 0;
+/// The first bytes of a GFF file: a creature's tree; a room's is XML.
+const GFF: &[u8] = b"GFF ";
+
+/// Every blend tree the install reads shall be read alike by both readers. A creature's: read by both or by neither;
+/// each node's name finding the same clip (the first node of the name, in any case; none for a node without a clip);
+/// and for each node's name an animation row names, the same flags. A room's: the same nodes, each found by its name
+/// with the same clip, speed and NoLoop. A name no node has shall find none in either.
+#[test]
+fn the_installs_blend_trees_read_as_daolib_reads_them() {
+    let Some(index) = install() else { return };
+    let mut rows: HashMap<String, i32> = HashMap::new();
+    for id in index.worksheet_rows(ANIMATIONS).expect("the animation tables") {
+        if let Ok(paragon_data::tables::Cell::Text(name)) = index.worksheet_cell(ANIMATIONS, id, "AnimName") {
+            rows.entry(name.to_ascii_lowercase()).or_insert(id);
+        }
+    }
+    let any_row = *rows.values().min().expect("an animation row");
+    let mut t = Tally::default();
+    let mut rooms = 0usize;
+    for name in names(&index, "anb") {
+        let Ok(bytes) = index.read(&name) else {
+            t.unread += 1;
+            continue;
+        };
+        t.files += 1;
+        if !bytes.starts_with(GFF) {
+            rooms += 1;
+            let (theirs, ours) = match (daolib_sys::RoomAnimTree::parse(&bytes), anb::read_room(&bytes)) {
+                (Ok(theirs), Ok(ours)) => (theirs, ours),
+                (Err(_), Err(_)) => {
+                    t.refused_both += 1;
+                    continue;
+                }
+                (theirs, ours) => {
+                    t.fault(
+                        &name,
+                        format!("DAOLib read: {}, ours: {:?}", theirs.is_ok(), ours.err()),
+                    );
+                    continue;
+                }
+            };
+            for node in ours.nodes.iter().map(|n| n.name.as_str()).chain(["no such node"]) {
+                let mine = ours.find(node).map(|n| (n.file.clone(), n.speed.to_bits(), n.no_loop));
+                let their = theirs.find(node).map(|n| (n.clip, n.speed.to_bits(), n.no_loop));
+                if mine != their {
+                    t.fault(&name, format!("room node {node}: DAOLib {their:?}, ours {mine:?}"));
+                }
+                t.compared += 1;
+            }
+            continue;
+        }
+        let ours = anb::read(&bytes);
+        let their_read = index.anim_clip_flags_in_tree(&name, any_row).is_some();
+        let ours = match ours {
+            Ok(ours) if their_read => ours,
+            Err(_) if !their_read => {
+                t.refused_both += 1;
+                continue;
+            }
+            ours => {
+                t.fault(&name, format!("DAOLib read: {their_read}, ours: {:?}", ours.err()));
+                continue;
+            }
+        };
+        let mut seen = BTreeSet::new();
+        for node in ours.nodes.iter().map(|n| n.name.as_str()).chain(["no such node"]) {
+            if !seen.insert(node.to_ascii_lowercase()) {
+                continue;
+            }
+            let found = ours.find(node);
+            let mine = found.filter(|n| !n.file.is_empty()).map(|n| n.file.clone());
+            if index.tree_node_clip(&name, node) != mine {
+                t.fault(&name, format!("node {node}'s clip: ours {mine:?}"));
+            }
+            if let (Some(found), Some(&row)) = (found, rows.get(&node.to_ascii_lowercase()))
+                && index.anim_clip_flags_in_tree(&name, row) != Some(Some(found.flags))
+            {
+                t.fault(&name, format!("node {node}'s flags: ours {}", found.flags));
+            }
+            t.compared += 1;
+        }
+    }
+    println!("{rooms} of the blend trees are rooms'");
+    t.finish("blend trees", TREES_AT_LEAST);
 }

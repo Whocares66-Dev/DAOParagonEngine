@@ -35,8 +35,10 @@
 //! - [`mao`]: a material object (`.mao`, XML): its definition, textures and parameters, as the engine files them.
 //! - [`clip`]: an animation clip (`.ani`): its channels and their keys, the rotations decoded; and its events (`.evt`).
 //! - [`gad`]: a clip's root motion (`.gad`): its travel's and turn's keys.
+//! - [`anb`]: a blend tree (`.anb`): a creature's (GFF4), its named nodes and their clips; a room's (XML).
 
 pub mod addins;
+pub mod anb;
 pub mod bytes;
 pub mod clip;
 pub mod conversation;

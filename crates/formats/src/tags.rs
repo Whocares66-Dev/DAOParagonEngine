@@ -1,5 +1,5 @@
 //! The toolset's XML files read a tag at a time, as DAOLib reads them (`src/dao/core/XmlTags.h` at daa5266): the
-//! material objects ([`crate::mao`]) and the rooms' animation trees. They are tools' output, flat
+//! material objects ([`crate::mao`]) and the rooms' animation trees ([`crate::anb`]). They are tools' output, flat
 //! and regular, so this reads tags and their quoted attributes rather than XML in general: XML's five named entities
 //! in a value and no other, no CDATA, a comment skipped whole even where it holds tags, `<?...?>` and `<!...>` left
 //! out. And a number read as the C++ library's `from_chars` reads one, which DAOLib reads the files' numbers with.
@@ -67,6 +67,35 @@ pub(crate) fn tags(text: &str) -> Vec<&str> {
         from = open + 1 + close + 1;
     }
     out
+}
+
+/// The value of `name="..."` in a tag's text, as DAOLib's `xml::Attribute` finds it: the first place the name stands
+/// whole after white space, then `=` with white space allowed about it, then a value in either quote; its entities
+/// replaced. None where there is none. The name is matched as written.
+pub(crate) fn attribute(tag: &str, name: &str) -> Option<String> {
+    let b = tag.as_bytes();
+    let skip = |mut p: usize| {
+        while p < b.len() && space(b[p]) {
+            p += 1;
+        }
+        p
+    };
+    let mut at = 0;
+    while let Some(found) = tag.get(at..).and_then(|rest| rest.find(name)) {
+        at += found;
+        let starts = at > 0 && space(b[at - 1]);
+        let mut p = skip(at + name.len());
+        if starts && b.get(p) == Some(&b'=') {
+            p = skip(p + 1);
+            if let Some(&quote) = b.get(p).filter(|&&q| q == b'"' || q == b'\'')
+                && let Some(end) = tag[p + 1..].find(quote as char)
+            {
+                return Some(unescape(&tag[p + 1..p + 1 + end]));
+            }
+        }
+        at += name.len().max(1);
+    }
+    None
 }
 
 /// The longest start of `text` that `from_chars` reads as a float (general format): an optional `-`; then `inf`,
@@ -154,6 +183,18 @@ mod tests {
         assert_eq!(tags(text), vec!["A x='1'", "B/", "/A"]);
         assert_eq!(element_of("B/"), "B");
         assert_eq!(element_of("Texture\tName='a'"), "Texture");
+    }
+
+    /// An attribute shall be found by its whole name after white space, either quote and white space about `=`
+    /// allowed, and its five named entities replaced; a name inside another's shall not count.
+    #[test]
+    fn an_attribute_is_found_by_its_whole_name() {
+        let tag = "AnimationNode Name = 'a&amp;b' Animation=\"x.ani\"";
+        assert_eq!(attribute(tag, "Name").as_deref(), Some("a&b"));
+        assert_eq!(attribute(tag, "Animation").as_deref(), Some("x.ani"));
+        assert_eq!(attribute("AnimationNode Speed=1", "Speed"), None);
+        assert_eq!(attribute("A NoName='x'", "Name"), None);
+        assert_eq!(unescape("&lt;&gt;&quot;&apos;&nbsp;"), "<>\"'&nbsp;");
     }
 
     /// A number shall be read from the text's start as from_chars reads it: the longest number there, an exponent
