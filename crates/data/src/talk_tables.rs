@@ -44,11 +44,19 @@ impl Talks {
     }
 
     /// The hero's gender as the tables' order follows it: when it changes the tables are read again in the other
-    /// order (core's `TalkTables(index, female)`). The engine reorders the list in place each time the gender is
-    /// set, as a campaign loads, by SetPartyLeader and by SetCreatureGender on the hero (DAOLib
-    /// `TalkTables.cpp` has the addresses), so setting the same gender again reverses the list once more; here the
-    /// order is the one a single setting gives (inferred: the repeated settings, which matter only where two tables
-    /// hold one id with different text). The error of a reading that failed comes back; there are then no tables.
+    /// order (core's `TalkTables(index, female)`, the load order with one setting applied).
+    ///
+    /// `CTlkTable::SetGender` (0x004E5CF0) walks its list once and moves each table of the gender set to the front
+    /// (`RemoveAt(index)`, `InsertAt(entry, 0)`), on every call: as a campaign loads (0x006C7B7C), by SetPartyLeader
+    /// (0x006361D5) and by the hero's appearance taking a gender (0x006A6915, 0x006A692B). The tables of that gender
+    /// so end up ahead of the others in the reverse of the order they had, and a second setting of the same gender
+    /// reverses them again; the other gender's tables keep the order the settings before left them.
+    ///
+    /// Left: the order after more than one setting. Here a setting of the gender already held changes nothing, and a
+    /// change reads the tables in the order one setting gives from the load order. The two differ only where two
+    /// tables of one gender hold the same id with different text. Keeping the engine's order needs the tables built
+    /// reordered in place, which core's `Strings` (built whole for a gender) does not offer: a need of DAOLib's.
+    /// The error of a reading that failed comes back; there are then no tables.
     pub fn set_female(&self, female: bool) -> Option<daolib_sys::Error> {
         let mut state = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.female == female {
