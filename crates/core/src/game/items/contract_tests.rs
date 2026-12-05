@@ -874,7 +874,7 @@ impl<T: Data> Bench<T> {
         o.resref = "filler".into();
         self.data(filler).owner = creature;
         let pack = self.w.pack_of(creature);
-        self.w.get_mut(pack).unwrap().inventory.push(filler);
+        self.w.holdings_mut(pack).unwrap().inventory.push(filler);
     }
 
     /// The hero in a training mode whose step waits for the tutorial event `kind` (and the one slot `slot`).
@@ -924,12 +924,12 @@ impl<T: Data> Bench<T> {
 
     /// What `o` holds in its one list, in order.
     pub(crate) fn held(&self, o: u32) -> Vec<u32> {
-        self.w.get(o).unwrap().inventory.clone()
+        self.w.holdings(o).unwrap().inventory.clone()
     }
 
     /// The money `o` holds (a creature's or a store's purse; 0 where it has none).
     pub(crate) fn money(&self, o: u32) -> i32 {
-        self.w.get(o).unwrap().purse.money
+        self.w.holdings(o).unwrap().purse.money
     }
 
     /// Whether the item is gone: destroyed, or its destruction pending.
@@ -944,12 +944,17 @@ impl<T: Data> Bench<T> {
 
     /// What a creature wears in a live slot (the active set's).
     pub(crate) fn slot(&self, creature: u32, slot: i32) -> Option<u32> {
-        self.w.get(creature).unwrap().equipped.get(&slot).copied()
+        self.w.holdings(creature).unwrap().equipped.get(&slot).copied()
     }
 
     /// What a creature has stored in a slot of a set that is not the active one.
     pub(crate) fn stowed(&self, creature: u32, set: i32, slot: i32) -> Option<u32> {
-        self.w.get(creature).unwrap().weapon_sets.get(&(set, slot)).copied()
+        self.w
+            .holdings(creature)
+            .unwrap()
+            .weapon_sets
+            .get(&(set, slot))
+            .copied()
     }
 
     /// Whether the item is in the creature's backpack.
@@ -1026,7 +1031,7 @@ pub(crate) fn scene(template: StoreTemplate) -> Scene {
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let hero = world.add(ObjectType::Creature, "hero", "hero", area, Vec3::ZERO);
     let store = world.add(ObjectType::Store, "store", "store", area, Vec3::ZERO);
-    world.get_mut(hero).unwrap().purse.money = 1000;
+    world.holdings_mut(hero).unwrap().purse.money = 1000;
     let mut b = Bench::over(world, area, StoreTables);
     b.with(|f| {
         crate::game::store::load::load(

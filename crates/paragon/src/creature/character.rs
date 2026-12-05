@@ -72,7 +72,7 @@ pub struct WeaponPart {
 /// and heraldry, where the template alone would lose what a save or a scaling gave it and ammunition the engine made has no
 /// template.
 pub fn worn_items(world: &paragon_core::world::World, creature: u32) -> Vec<LookItem> {
-    let Some(o) = world.get(creature) else {
+    let Some(o) = world.holdings(creature) else {
         return Vec::new();
     };
     o.equipped
@@ -687,7 +687,7 @@ mod tests {
                 heraldry,
                 ..ItemTemplate::default()
             }));
-            world.get_mut(creature).unwrap().equipped.insert(slot, item);
+            world.holdings_mut(creature).unwrap().equipped.insert(slot, item);
         }
         let worn = worn_items(&world, creature);
         assert_eq!(
@@ -739,7 +739,7 @@ mod tests {
             });
             data.no_template = no_template;
             world.get_mut(item).unwrap().item = Some(data);
-            world.get_mut(creature).unwrap().equipped.insert(slot, item);
+            world.holdings_mut(creature).unwrap().equipped.insert(slot, item);
         }
         let worn = worn_items(&world, creature);
         assert_eq!(

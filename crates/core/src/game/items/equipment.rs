@@ -407,7 +407,7 @@ pub(super) fn equipment_on_item_removed(
 
 /// The weapon set an equipped item is in.
 pub(super) fn set_of(world: &World, creature: u32, item: u32) -> Option<i32> {
-    let o = world.get(creature)?;
+    let o = world.holdings(creature)?;
     if o.equipped.values().any(|i| *i == item) {
         return Some(active_set(world, creature));
     }
@@ -768,7 +768,7 @@ pub(crate) fn can_equip_item_in_slot(game: &mut Game<'_>, creature: u32, item: u
     }
     let irremovable = |slot: i32| {
         game.world
-            .get(creature)
+            .holdings(creature)
             .and_then(|o| o.equipped.get(&slot))
             .and_then(|&i| inventory::item(game.world, i))
             .is_some_and(|i| i.irremovable)
@@ -1035,7 +1035,7 @@ fn equip_move(game: &mut Game<'_>, creature: u32, item: u32, slot: i32, set: i32
         displace(game, occupant);
     }
     let in_active = set == active;
-    let o = game.world.get_mut(creature)?;
+    let o = game.world.holdings_mut(creature)?;
     if in_active {
         o.equipped.insert(slot, item);
     } else {
@@ -1127,11 +1127,11 @@ pub(crate) fn unequip(game: &mut Game<'_>, creature: u32, item: u32) -> bool {
         let owner = inventory::item(game.world, item).map_or(OBJECT_INVALID, |i| i.owner);
         let slot = game
             .world
-            .get(owner)
+            .holdings(owner)
             .and_then(|o| o.equipped.iter().find(|(_, i)| **i == item).map(|(s, _)| *s))
             .or_else(|| {
                 game.world
-                    .get(owner)
+                    .holdings(owner)
                     .and_then(|o| o.weapon_sets.iter().find(|(_, i)| **i == item).map(|((_, s), _)| *s))
             })
             .unwrap_or(SLOT_INVALID);
@@ -1200,11 +1200,11 @@ fn switch_sets(game: &mut Game<'_>, creature: u32, next: i32) {
         return;
     }
     for slot in WEAPON_SLOTS {
-        let Some(item) = game.world.get_mut(creature).and_then(|o| o.equipped.remove(&slot)) else {
+        let Some(item) = game.world.holdings_mut(creature).and_then(|o| o.equipped.remove(&slot)) else {
             continue;
         };
         remove_stats(game, creature, item);
-        if let Some(o) = game.world.get_mut(creature) {
+        if let Some(o) = game.world.holdings_mut(creature) {
             o.weapon_sets.insert((now, slot), item);
         }
         equip_event(game, EVENT_UNEQUIP, creature, item, slot);
@@ -1212,7 +1212,7 @@ fn switch_sets(game: &mut Game<'_>, creature: u32, next: i32) {
     for slot in WEAPON_SLOTS {
         let Some(item) = game
             .world
-            .get(creature)
+            .holdings(creature)
             .and_then(|o| o.weapon_sets.get(&(next, slot)).copied())
         else {
             continue;
@@ -1235,7 +1235,11 @@ fn switch_sets(game: &mut Game<'_>, creature: u32, next: i32) {
 /// +0x5D0) is none (DAOLib dev/script_commands/inventory.md).
 pub(crate) fn item_in_equip_slot(world: &World, creature: u32, slot: i32, set: i32) -> u32 {
     let bite = (slot == SLOT_MAIN)
-        .then(|| world.get(creature).and_then(|o| o.equipped.get(&SLOT_BITE).copied()))
+        .then(|| {
+            world
+                .holdings(creature)
+                .and_then(|o| o.equipped.get(&SLOT_BITE).copied())
+        })
         .flatten();
     bite.or_else(|| in_slot(world, creature, slot, set))
         .filter(|i| world.get(*i).is_some() && !is_made(world, *i))

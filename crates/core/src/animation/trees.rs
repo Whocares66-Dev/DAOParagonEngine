@@ -575,7 +575,7 @@ pub fn built_trees(
 
 /// The creature's main hand item (slot 0 of its active set) as bitm_base names its wield trees; none for an empty hand.
 fn main_hand_wield(world: &World, data: &dyn Data, creature: u32) -> Option<WieldModel> {
-    let item = *world.get(creature)?.equipped.get(&0)?;
+    let item = *world.holdings(creature)?.equipped.get(&0)?;
     let base = world.get(item)?.item.as_ref()?.base_item;
     Some(WieldModel::of(data, base))
 }

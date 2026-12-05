@@ -45,7 +45,7 @@ impl Functions<'_> {
         };
         if self.game.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature) {
             let pack = self.game.world.pack_of(o);
-            if let Some(p) = self.game.world.get_mut(pack) {
+            if let Some(p) = self.game.world.holdings_mut(pack) {
                 p.purse.max_slots = size.clamp(1, MAX_INVENTORY);
             }
         }
@@ -445,7 +445,7 @@ impl Functions<'_> {
             return Ok(());
         }
         let active = active_set(self.game.world, follower);
-        let worn: Vec<(u32, i32, i32)> = self.game.world.get(follower).map_or(Vec::new(), |o| {
+        let worn: Vec<(u32, i32, i32)> = self.game.world.holdings(follower).map_or(Vec::new(), |o| {
             o.equipped
                 .iter()
                 .map(|(&s, &i)| (i, s, active))
@@ -571,7 +571,7 @@ mod tests {
         data.owner = c;
         w.get_mut(item).unwrap().item = Some(data);
         let pack = w.pack_of(c);
-        w.get_mut(pack).unwrap().inventory.push(item);
+        w.holdings_mut(pack).unwrap().inventory.push(item);
         assert_eq!(call(&mut w, c, COUNT_ITEMS_BY_TAG, &[O(c), S("Foo".into())]), [I(1)]);
         assert_eq!(call(&mut w, c, COUNT_ITEMS_BY_TAG, &[O(c), S("foo".into())]), [I(0)]);
     }
@@ -588,7 +588,7 @@ mod tests {
         data.plot = plot;
         w.get_mut(item).unwrap().item = Some(data);
         let pack = w.pack_of(holder);
-        w.get_mut(pack).unwrap().inventory.push(item);
+        w.holdings_mut(pack).unwrap().inventory.push(item);
         item
     }
 
@@ -602,7 +602,7 @@ mod tests {
         });
         data.owner = c;
         w.get_mut(item).unwrap().item = Some(data);
-        w.get_mut(c).unwrap().equipped.insert(slot, item);
+        w.holdings_mut(c).unwrap().equipped.insert(slot, item);
         item
     }
 

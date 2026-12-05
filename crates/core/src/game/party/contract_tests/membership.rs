@@ -123,7 +123,7 @@ fn a_creature_joining_the_pool_gets_a_record_tactics_and_the_partys_inventory() 
         w.party_state.item_abilities.insert(hero, vec![instance]);
         let a = follower(&mut w, "a", AVAILABLE);
         let c = stranger(&mut w, "c");
-        w.get_mut(c).unwrap().purse.money = 50;
+        w.holdings_mut(c).unwrap().purse.money = 50;
         assert!(!w.interface.quickbars.contains_key(&c));
         match number {
             Some(n) => set_state(&mut w, c, n),
@@ -141,7 +141,7 @@ fn a_creature_joining_the_pool_gets_a_record_tactics_and_the_partys_inventory() 
         );
         assert_eq!(w.pack_of(c), party, "{case}: the party's inventory");
         assert_eq!(w.money(party), 60, "{case}: its money the party's");
-        assert_eq!(w.get(c).unwrap().purse.money, 0, "{case}");
+        assert_eq!(w.holdings(c).unwrap().purse.money, 0, "{case}");
         assert!(w.interface.quickbars.contains_key(&c), "{case}: party data");
         let held = w.party_state.item_abilities.get(&c).cloned().unwrap_or_default();
         assert!(
@@ -369,7 +369,7 @@ fn leaving_takes_a_creature_out_of_the_pool_with_its_record_tactics_and_party_da
         let party = w.party();
         let a = follower(&mut w, "a", AVAILABLE);
         let f = stranger(&mut w, "f");
-        w.get_mut(f).unwrap().purse.money = 50;
+        w.holdings_mut(f).unwrap().purse.money = 50;
         set_state(&mut w, f, before);
         let c = follower(&mut w, "c", AVAILABLE);
         PartyTactics::restore(&mut w, f, &used_tactics());
@@ -396,7 +396,7 @@ fn leaving_takes_a_creature_out_of_the_pool_with_its_record_tactics_and_party_da
         assert!(!w.party_state.item_abilities.contains_key(&f), "{case}");
         assert!(w.get(f).unwrap().abilities.holds(5), "{case}");
         assert_eq!((w.pack_of(f), w.money(f), w.money(party)), (f, 0, 50), "{case}");
-        assert!(w.get(f).unwrap().inventory.is_empty(), "{case}");
+        assert!(w.holdings(f).unwrap().inventory.is_empty(), "{case}");
         set_state(&mut w, f, ACTIVE);
         assert_eq!(
             tactics_of(&w, f),

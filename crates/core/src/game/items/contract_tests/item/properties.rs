@@ -1083,7 +1083,7 @@ fn hand_item(b: &mut Bench, base: i32, props: &[(i32, i32)]) -> (u32, u32) {
     let hero = b.w.hero();
     let item = with_properties(b, base, props);
     b.data(item).owner = hero;
-    b.w.get_mut(hero).unwrap().equipped.insert(MAIN, item);
+    b.w.holdings_mut(hero).unwrap().equipped.insert(MAIN, item);
     (hero, item)
 }
 

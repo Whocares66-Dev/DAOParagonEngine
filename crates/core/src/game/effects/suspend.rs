@@ -190,7 +190,7 @@ pub fn set_effects_active(world: &mut World, creature: u32, run: bool) {
         HolderEffects::Remove
     };
     world.effects_requests.push((creature, what));
-    let items: Vec<u32> = world.get(creature).map_or_else(Vec::new, |o| {
+    let items: Vec<u32> = world.holdings(creature).map_or_else(Vec::new, |o| {
         (0..EFFECTS_ACTIVE_SLOTS)
             .filter_map(|slot| o.equipped.get(&slot).copied())
             .collect()
@@ -204,7 +204,7 @@ pub fn set_effects_active(world: &mut World, creature: u32, run: bool) {
 /// (`ItemLocation::GetItemCount`, the item at each index, slot 0x24), which is the active set's slots, in slot order.
 fn equipped_items(world: &World, creature: u32) -> Vec<u32> {
     world
-        .get(creature)
+        .holdings(creature)
         .map_or_else(Vec::new, |o| o.equipped.values().copied().collect())
 }
 

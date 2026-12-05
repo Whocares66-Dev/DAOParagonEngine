@@ -32,7 +32,7 @@ pub fn restore_state(world: &mut World, id: u32) {
             .copied()
             .filter(|&i| !world.get(i).and_then(|o| o.item.as_ref()).is_some_and(|d| d.plot))
             .collect();
-        if let Some(c) = world.get(id) {
+        if let Some(c) = world.holdings(id) {
             items.extend(c.equipped.values().chain(c.weapon_sets.values()).copied());
         }
         for item in items {

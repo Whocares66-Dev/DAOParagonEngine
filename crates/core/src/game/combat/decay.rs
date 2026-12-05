@@ -1137,7 +1137,7 @@ mod tests {
         let hold = |w: &mut World, bag: u32| {
             let area = w.place(bag).unwrap().area;
             let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
-            w.get_mut(bag).unwrap().inventory.push(item);
+            w.holdings_mut(bag).unwrap().inventory.push(item);
         };
 
         let c = corpse(&mut w, 0);
@@ -1427,7 +1427,7 @@ mod tests {
         let bag = bagged(&mut w, recorded);
         let area = w.place(recorded).unwrap().area;
         let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
-        w.get_mut(bag).unwrap().inventory.push(item);
+        w.holdings_mut(bag).unwrap().inventory.push(item);
         let mut f = crate::scripting::delivery::functions(&mut w);
         crate::game::combat::decay::init_body_bag_from_creature(&mut f.game, bag, passed);
         assert_eq!(
@@ -1556,8 +1556,8 @@ mod tests {
         let bag = bagged(&mut w, c);
         let area = w.place(c).unwrap().area;
         let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
+        w.holdings_mut(bag).unwrap().inventory.push(item);
         let b = w.get_mut(bag).unwrap();
-        b.inventory.push(item);
         if let Some(h) = b.placeable.as_mut() {
             h.container.cannot_add_items = true;
         }
@@ -1566,8 +1566,8 @@ mod tests {
         }
         let mut f = crate::scripting::delivery::functions(&mut w);
         crate::game::combat::decay::init_body_bag_from_creature(&mut f.game, bag, c);
+        assert_eq!(w.holdings(bag).unwrap().inventory, vec![item]);
         let b = w.get(bag).unwrap();
-        assert_eq!(b.inventory, vec![item]);
         assert_eq!(
             b.placeable
                 .as_ref()

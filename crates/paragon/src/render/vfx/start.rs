@@ -492,14 +492,15 @@ pub(crate) fn plan_effects(
     let mut items: HashMap<u32, u32> = HashMap::new();
     let mut wielded_now: Vec<u32> = Vec::new();
     for (entity, draws) in &objects {
-        let (Some(wielded), Some(creature)) = (
+        let (Some(wielded), Some(creature), Some(worn)) = (
             physics.weapons.of(entity),
             world.get::<paragon_core::world::state::object::Object>(draws.0),
+            world.get::<paragon_core::game::items::list_item_location::Holdings>(draws.0),
         ) else {
             continue;
         };
-        for &item in creature.equipped.values() {
-            let ItemModelObject::Weapon(slot) = get_model_object(item, Some(&creature.equipped), WearerModel::Wields)
+        for &item in worn.equipped.values() {
+            let ItemModelObject::Weapon(slot) = get_model_object(item, Some(&worn.equipped), WearerModel::Wields)
             else {
                 continue;
             };

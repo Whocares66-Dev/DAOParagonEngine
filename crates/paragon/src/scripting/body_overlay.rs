@@ -127,9 +127,9 @@ pub(super) fn overlay(world: &mut World, bodies: &mut SystemState<OverlayBodies>
         }
         let w = rules::rules(world);
         let Some(o) = w.get(id) else { continue };
-        let chest = o
-            .equipped
-            .get(&CHEST)
+        let chest = w
+            .holdings(id)
+            .and_then(|h| h.equipped.get(&CHEST))
             .and_then(|i| w.get(*i))
             .and_then(|i| i.item.as_ref())
             .map(|item| {

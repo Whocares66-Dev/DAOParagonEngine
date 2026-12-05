@@ -250,7 +250,7 @@ pub fn set_modal_ability(game: &mut Game<'_>, creature: u32, ability: i32, on: b
 /// held item's base item (+0x464) gives its bitm_base column 0x074DC804 where the row has one; the tree plays when
 /// either hand reads 1. Only two items whose values are both other than 1 forbid it.
 fn held_items_allow_tree(world: &World, tables: &dyn Data, creature: u32) -> bool {
-    let Some(o) = world.get(creature) else {
+    let Some(o) = world.holdings(creature) else {
         return true;
     };
     let hand = |slot: &i32| {

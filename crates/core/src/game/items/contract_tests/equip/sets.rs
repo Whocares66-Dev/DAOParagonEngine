@@ -260,7 +260,7 @@ fn a_switch_puts_an_item_the_creature_cannot_equip_into_the_backpack() {
         .ints
         .insert((BITM_BASE, "equippableslots".into(), super::LONGSWORD), 0);
     b.switch_to(c, SET_1);
-    let o = b.w.get(c).unwrap();
+    let o = b.w.holdings(c).unwrap();
     assert!(o.equipped.is_empty() && o.weapon_sets.is_empty());
     assert!(b.in_pack(c, sword));
     assert_eq!(b.call(c, GET_ACTIVE_WEAPON_SET, &[O(c)]), [I(SET_1)]);
@@ -680,7 +680,7 @@ fn a_template_wears_each_entry_its_slot_takes_and_packs_the_rest() {
         b.with(|f| {
             crate::game::items::inventory::load_equip_item_list(&mut f.game, c, &list, r.load == Load::Replacing)
         });
-        let mut slots: Vec<i32> = b.w.get(c).unwrap().equipped.keys().copied().collect();
+        let mut slots: Vec<i32> = b.w.holdings(c).unwrap().equipped.keys().copied().collect();
         slots.sort_unstable();
         assert_eq!(slots, r.worn, "{}", r.case);
         let resrefs: Vec<String> =
@@ -722,7 +722,7 @@ fn a_template_entry_goes_to_its_set_and_carries_its_fields() {
         backpack: vec![],
     };
     b.with(|f| crate::game::items::inventory::load_equip_item_list(&mut f.game, c, &list, false));
-    let o = b.w.get(c).unwrap();
+    let o = b.w.holdings(c).unwrap();
     assert!(
         o.weapon_sets.contains_key(&(SET_1, MAIN)) && !o.equipped.contains_key(&MAIN),
         "set 1 is not the active set"
@@ -905,16 +905,16 @@ fn the_first_item_of_a_tag_is_found_in_the_backpack_then_the_live_slots_then_eac
     };
     let [worn, set0, set1] = [tagged(&mut b), tagged(&mut b), tagged(&mut b)];
     {
-        let o = b.w.get_mut(c).unwrap();
+        let o = b.w.holdings_mut(c).unwrap();
         o.equipped.insert(5, worn);
         o.weapon_sets.insert((SET_1, MAIN), set1);
         o.weapon_sets.insert((SET_0, OFF_HAND), set0);
     }
     let first = |b: &mut Bench| b.call(c, GET_ITEM_POSSESSED_BY, &[O(c), S(Arc::from("x"))]);
     assert_eq!(first(&mut b), [O(worn)], "the live slots first");
-    b.w.get_mut(c).unwrap().equipped.clear();
+    b.w.holdings_mut(c).unwrap().equipped.clear();
     assert_eq!(first(&mut b), [O(set0)], "then set 0's storage");
-    b.w.get_mut(c).unwrap().weapon_sets.remove(&(SET_0, OFF_HAND));
+    b.w.holdings_mut(c).unwrap().weapon_sets.remove(&(SET_0, OFF_HAND));
     assert_eq!(first(&mut b), [O(set1)], "then set 1's");
     let packed = b.create("sword", c, 1);
     b.w.get_mut(packed).unwrap().tag = "x".into();

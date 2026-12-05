@@ -871,14 +871,14 @@ pub(crate) fn loose_item(w: &mut World, base: i32) -> u32 {
 /// An item of `base` put at the end of `holder`'s inventory.
 pub(crate) fn held_item(w: &mut World, holder: u32, base: i32) -> u32 {
     let id = loose_item(w, base);
-    object(w, holder).inventory.push(id);
+    w.holdings_mut(holder).unwrap().inventory.push(id);
     id
 }
 
 /// An item tagged `tag` put in `holder`'s inventory.
 pub(crate) fn tagged_item(w: &mut World, holder: u32, tag: &str) {
     let item = w.add(ObjectType::Item, tag, "item", w.module(), Vec3::ZERO);
-    object(w, holder).inventory.push(item);
+    w.holdings_mut(holder).unwrap().inventory.push(item);
 }
 
 /// placeable_types' TurnRate of every row (`ReadFields` 0x00750370 reads it by hash 0x5F75A070).

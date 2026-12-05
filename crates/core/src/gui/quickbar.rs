@@ -1328,7 +1328,7 @@ mod tests {
         data.owner = r.w.pack_of(r.hero);
         r.w.get_mut(item).unwrap().item = Some(data);
         let pack = r.w.pack_of(r.hero);
-        r.w.get_mut(pack).unwrap().inventory.push(item);
+        r.w.holdings_mut(pack).unwrap().inventory.push(item);
         r.set(5, POTION, "Potion", "");
         assert_eq!(r.slot(5).map(|s| s.template.as_str()), Some("gen_im_potion"));
     }
@@ -1511,7 +1511,7 @@ mod tests {
             data.owner = self.w.pack_of(self.hero);
             self.w.get_mut(item).unwrap().item = Some(data);
             let pack = self.w.pack_of(self.hero);
-            self.w.get_mut(pack).unwrap().inventory.push(item);
+            self.w.holdings_mut(pack).unwrap().inventory.push(item);
             item
         }
 
@@ -2180,7 +2180,7 @@ mod tests {
             });
             data.owner = hero;
             w.get_mut(i).unwrap().item = Some(data);
-            w.get_mut(hero).unwrap().equipped.insert(slot, i);
+            w.holdings_mut(hero).unwrap().equipped.insert(slot, i);
         }
         {
             let mut f = crate::scripting::delivery::functions(&mut w);

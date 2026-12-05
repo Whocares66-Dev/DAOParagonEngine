@@ -44,14 +44,14 @@ impl World {
     /// The recipes the party's `Inventory` has learnt (`CCParty+0x20C`, its list +0x38), in the order learnt: the list a
     /// craft asks and the crafting screen shows. None without a party.
     pub fn party_recipes(&self) -> &[i32] {
-        self.get(self.party()).map_or(&[], |p| &p.recipes)
+        self.holdings(self.party()).map_or(&[], |p| &p.recipes)
     }
 
     /// The party's list, for a test to set.
     #[cfg(test)]
     pub(crate) fn party_recipes_mut(&mut self) -> &mut Vec<i32> {
         let party = self.party();
-        &mut self.get_mut(party).expect("a party").recipes
+        &mut self.holdings_mut(party).expect("a party").recipes
     }
 }
 
@@ -59,7 +59,7 @@ impl World {
 /// or the party object's) unless the list holds it (`IndexOf` == -1, then `push_back`). The list's change notice (its
 /// slot +0x24) is the interface's, which reads the list again.
 pub(crate) fn learn_recipe(world: &mut World, holder: u32, recipe: i32) {
-    if let Some(list) = world.get_mut(holder).map(|o| &mut o.recipes)
+    if let Some(list) = world.holdings_mut(holder).map(|o| &mut o.recipes)
         && !list.contains(&recipe)
     {
         list.push(recipe);

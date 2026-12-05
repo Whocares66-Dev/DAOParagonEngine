@@ -344,7 +344,7 @@ pub(super) fn refresh_tree(
             .collect();
         paragon_core::gui::panels::upgrade::UpgradeView { backpack, inactive }
     });
-    tree.money = w.get(w.party()).map(|p| p.purse.money).unwrap_or(0);
+    tree.money = w.holdings(w.party()).map(|p| p.purse.money).unwrap_or(0);
     if fake_loot() {
         tree.money = 50_425;
     }
@@ -416,7 +416,8 @@ pub(super) fn refresh_tree(
             bases.insert(p, (a.base, a.modifier));
         }
         let equipment = if screen_up {
-            o.equipped
+            w.holdings(id)?
+                .equipped
                 .iter()
                 .filter_map(|(slot, item)| Some((*slot, item_view(w, &install.0, &talks, &mut item_names, *item)?)))
                 .collect()

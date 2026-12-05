@@ -208,21 +208,22 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
     let o = world.get(id)?;
     let place = world.place(id)?;
     let appearance = world.model_state(id)?.appearance;
+    let held = world.holdings(id)?;
     // `CCCreature::SaveToStruct` (0x006B2470): a creature's record alone.
     let c = o.creature_data()?;
     let set = c.gear.active_weapon_set;
-    let mut equipment: Vec<SavedItem> = o
+    let mut equipment: Vec<SavedItem> = held
         .equipped
         .iter()
         .filter_map(|(slot, item)| item_of(world, *item, [*slot as f32, set as f32, 0.0]))
         .collect();
     equipment.extend(
-        o.weapon_sets
+        held.weapon_sets
             .iter()
             .filter_map(|((s, slot), item)| item_of(world, *item, [*slot as f32, *s as f32, 0.0])),
     );
     let pooled = paragon_core::game::party::membership::pool(world).contains(&id) || id == world.hero();
-    let (plot, plain): (Vec<u32>, Vec<u32>) = o
+    let (plot, plain): (Vec<u32>, Vec<u32>) = held
         .inventory
         .iter()
         .partition(|id| world.get(**id).and_then(|o| o.item.as_ref()).is_some_and(|i| i.plot));
@@ -370,7 +371,7 @@ pub(super) fn placeable_of(world: &World, id: u32, o: &Object, place: &Place, li
         health: h.durability.health as f32,
         max_health: h.durability.max_health as f32,
         event_script: world.script_state(id).map(|s| s.script.clone()).unwrap_or_default(),
-        items: items_of(world, &o.inventory),
+        items: items_of(world, world.holdings(id).map_or(&[][..], |h| &h.inventory[..])),
         max_items: Some(world.max_slots(id)), // CALL 0x007CA82B
         treasure_group: h.container.treasure_category,
         rank: h.container.treasure_rank,
@@ -432,7 +433,7 @@ pub(super) fn store_of(world: &World, id: u32, o: &Object, place: &Place) -> Sav
         max_buy_price: d.max_buy_price,
         will_not_buy: rows(&d.will_not_buy),
         will_only_buy: rows(&d.will_only_buy),
-        items: items_of(world, &o.inventory),
+        items: items_of(world, world.holdings(id).map_or(&[][..], |h| &h.inventory[..])),
         // The repository's own save (+0x444's slot 0x10 at 0x007EB6DF, `ListItemLocation::SaveItemList` 0x007CA810) writes
         // its MaxItems (16226, 0x007CA840) after the list: a store's -1 unless a script set it.
         max_items: Some(world.max_slots(id)),
@@ -790,7 +791,7 @@ mod tests {
             let mut data = ItemData::of(&ItemTemplate::default());
             data.made = made;
             world.get_mut(id).unwrap().item = Some(data);
-            world.get_mut(c).unwrap().equipped.insert(slot, id);
+            world.holdings_mut(c).unwrap().equipped.insert(slot, id);
         };
         item(true, 2);
         item(false, 0);
@@ -814,8 +815,14 @@ mod tests {
         };
         let worn = item();
         let stowed = item();
-        let o = world.get_mut(c).unwrap();
-        o.creature_data_mut().unwrap().gear.active_weapon_set = active;
+        world
+            .get_mut(c)
+            .unwrap()
+            .creature_data_mut()
+            .unwrap()
+            .gear
+            .active_weapon_set = active;
+        let o = world.holdings_mut(c).unwrap();
         o.equipped.insert(slot, worn);
         o.weapon_sets.insert((1 - active, stowed_slot), stowed);
         let saved = creature_of(&world, c, false, &|_, _| None).expect("creature");
@@ -885,7 +892,7 @@ mod tests {
                 id
             })
             .collect();
-        world.get_mut(c).unwrap().inventory = ids.clone();
+        world.holdings_mut(c).unwrap().inventory = ids.clone();
         let saved = items_of(&world, &ids);
         let xs: Vec<f32> = saved.iter().map(|i| i.position[0]).collect();
         let indices: Vec<f32> = (0..ids.len()).map(|i| i as f32).collect();
@@ -1325,12 +1332,12 @@ mod tests {
     fn save_to_struct_0x006b2470_writes_the_backpack_only_outside_the_pool() {
         let saved = written(|w, c| {
             let i = plain_item(w);
-            w.get_mut(c).unwrap().inventory = vec![i];
+            w.holdings_mut(c).unwrap().inventory = vec![i];
         });
         assert_eq!(saved.backpack.len(), 1);
         let (mut world, ids) = party_world(&[("sten", 1)]);
         let i = plain_item(&mut world);
-        world.get_mut(ids[0]).unwrap().inventory = vec![i];
+        world.holdings_mut(ids[0]).unwrap().inventory = vec![i];
         let member = creature_of(&world, ids[0], false, &|_, _| None).expect("sten");
         assert!(member.backpack.is_empty());
     }

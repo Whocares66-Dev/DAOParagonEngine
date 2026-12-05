@@ -3,12 +3,13 @@
 //!
 //! Each object is an entity of the Bevy world under [`World`]: its [`ObjectId`], its [`Kind`], its [`Object`], and the
 //! groups that have left `Object` as components of their own: the [`Effects`] it holds, where it is ([`Place`]), its
-//! [`Activity`], its commands ([`Orders`]), its script state ([`ScriptState`]) and its model's ([`ModelState`]). The id
-//! is the exe's (the pools of [`WorldIds`](crate::world::area_index::WorldIds)), the one a script, a save or a test
-//! sees; the entity is never seen outside. [`Objects`] finds an entity by its id, kept by the id's own hooks, in
-//! ascending id order, the order every pass over the objects takes.
+//! [`Activity`], its commands ([`Orders`]), its script state ([`ScriptState`]), its model's ([`ModelState`]) and what it
+//! holds and wears ([`Holdings`]). The id is the exe's (the pools of [`WorldIds`](crate::world::area_index::WorldIds)),
+//! the one a script, a save or a test sees; the entity is never seen outside. [`Objects`] finds an entity by its id,
+//! kept by the id's own hooks, in ascending id order, the order every pass over the objects takes.
 
 use crate::game::commands::queue::Orders;
+use crate::game::items::list_item_location::Holdings;
 use crate::math::Vec3;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
@@ -143,10 +144,6 @@ impl World {
                 properties,
                 creature: (kind == ObjectType::Creature).then(Default::default),
                 item: None,
-                equipped: Default::default(),
-                weapon_sets: Default::default(),
-                inventory: Vec::new(),
-                recipes: Vec::new(),
                 projectile: None,
                 store: (kind == ObjectType::Store).then(Default::default),
                 aoe: (kind == ObjectType::AreaOfEffect).then(Default::default),
@@ -161,11 +158,6 @@ impl World {
                 map_marker: Default::default(),
                 name: Default::default(),
                 dialog: Default::default(),
-                purse: if kind == ObjectType::Store {
-                    crate::world::state::object::Purse::store()
-                } else {
-                    Default::default()
-                },
             },
             Effects::default(),
             Place::new(area, position),
@@ -173,6 +165,7 @@ impl World {
             crate::game::commands::queue::Orders::default(),
             ScriptState::default(),
             ModelState::default(),
+            Holdings::made(kind),
         ));
         if kind.is_object() {
             self.visible_order.push(id);
@@ -321,9 +314,9 @@ impl World {
     }
 
     /// The objects of `made` moved into this world under their ids (each one's kind, object, effects, place, activity,
-    /// orders, script state and model state), in place of this world's, which are despawned with their entities;
-    /// `made`'s id pools with them. The Bevy world itself is kept: a host's own entities and resources stay, and what
-    /// it kept on an old object's entity goes with that entity.
+    /// orders, script state, model state and holdings), in place of this world's, which are despawned with their
+    /// entities; `made`'s id pools with them. The Bevy world itself is kept: a host's own entities and resources stay,
+    /// and what it kept on an old object's entity goes with that entity.
     pub(crate) fn replace_objects(&mut self, made: &mut World) {
         let gone: Vec<Entity> = self.0.resource::<Objects>().by_id.values().copied().collect();
         for entity in gone {
@@ -333,10 +326,10 @@ impl World {
             let Some(entity) = made.entity_of(id) else {
                 continue;
             };
-            if let Some((kind, object, effects, place, activity, orders, script_state, model_state)) = made
+            if let Some((kind, object, effects, place, activity, orders, script_state, model_state, holdings)) = made
                 .0
                 .entity_mut(entity)
-                .take::<(Kind, Object, Effects, Place, Activity, Orders, ScriptState, ModelState)>()
+                .take::<(Kind, Object, Effects, Place, Activity, Orders, ScriptState, ModelState, Holdings)>()
             {
                 self.0.spawn((
                     ObjectId(id),
@@ -348,6 +341,7 @@ impl World {
                     orders,
                     script_state,
                     model_state,
+                    holdings,
                 ));
             }
         }
@@ -455,6 +449,8 @@ impl World {
         // Out of the module's tag index and its area's lists (`~CCObject` 0x0069A140: 0x00600270, `RemoveFromArea`).
         self.unregister(id);
         self.forget_in_area(id);
+        // What it holds, taken before its entity goes, for its items to go with it below.
+        let holdings = self.holdings_mut(id).map(std::mem::take).unwrap_or_default();
         let o = self.despawn_object(id)?;
         self.destroyed.push(id);
         // ~CCObject (0x0069A140) ends every bark the object owns or takes part in, its voice's fade cut (`Clear(id, 0, 1)`).
@@ -506,11 +502,11 @@ impl World {
             .iter()
             .flat_map(|i| i.runes.iter().copied())
             .filter(|&r| r != crate::scripting::value::OBJECT_INVALID);
-        let held: Vec<u32> = o
+        let held: Vec<u32> = holdings
             .equipped
             .values()
-            .chain(o.weapon_sets.values())
-            .chain(&o.inventory)
+            .chain(holdings.weapon_sets.values())
+            .chain(&holdings.inventory)
             .copied()
             .chain(runes)
             .collect();
@@ -679,12 +675,12 @@ mod tests {
         let packed = cc_item(&mut w, "packed", c);
         let worn = cc_item(&mut w, "worn", c);
         let kept = cc_item(&mut w, "kept", c);
-        let o = w.get_mut(c).unwrap();
+        let o = w.holdings_mut(c).unwrap();
         o.inventory = vec![packed, kept];
         o.equipped.insert(crate::game::items::SLOT_MAIN, worn);
         w.destroy(packed);
         w.destroy(worn);
-        let o = w.get(c).unwrap();
+        let o = w.holdings(c).unwrap();
         assert_eq!(o.inventory, [kept]);
         assert!(!o.equipped.values().any(|&i| i == worn));
     }

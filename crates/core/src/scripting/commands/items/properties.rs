@@ -92,7 +92,7 @@ impl Functions<'_> {
         // GetItemEquipSlot 0x00665410 (the wearer's Equipment, active slots then every weapon set; 255 when not worn).
         } else if command == GET_ITEM_EQUIP_SLOT {
             let o = inventory::item(self.game.world, item).map(|i| i.owner);
-            o.and_then(|o| self.game.world.get(o))
+            o.and_then(|o| self.game.world.holdings(o))
                 .and_then(|o| o.equipped.iter().find(|(_, i)| **i == item).map(|(s, _)| *s))
                 .unwrap_or(SLOT_INVALID)
         } else {

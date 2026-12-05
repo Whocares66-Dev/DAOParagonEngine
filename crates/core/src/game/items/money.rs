@@ -35,13 +35,13 @@ impl World {
     /// A creature's or the party's money in copper (the Inventory's purse, +0x28 -> +0x90): the party's for a pool
     /// member.
     pub fn money(&self, who: u32) -> i32 {
-        self.get(self.pack_of(who)).map(|p| p.purse.money).unwrap_or(0)
+        self.holdings(self.pack_of(who)).map(|p| p.purse.money).unwrap_or(0)
     }
 
     /// The purse set as given (no clamp).
     pub fn set_money(&mut self, who: u32, coppers: i32) {
         let purse = self.pack_of(who);
-        if let Some(p) = self.get_mut(purse) {
+        if let Some(p) = self.holdings_mut(purse) {
             p.purse.money = coppers;
             // The attribute's change byte (+0x5C), set by every write, equal value or not.
             self.party_state.money_changed.insert(purse);

@@ -202,7 +202,7 @@ fn loaded_from_list(entries: &[TemplateItem]) -> Vec<ItemData> {
     let mut b = Bench::over(w, module, stock_of(entries));
     b.with(|f| crate::game::items::give_placeable_items(&mut f.game, chest, "box"));
     let w = &b.w;
-    w.get(chest)
+    w.holdings(chest)
         .unwrap()
         .inventory
         .iter()

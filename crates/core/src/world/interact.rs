@@ -424,14 +424,14 @@ mod tests {
         assert!(!creature_can_glow(&w, Some(&bag_tables()), c), "no bag");
         let bag = w.add(ObjectType::Placeable, "bag", "bag", w.module(), Vec3::ZERO);
         let item = w.add(ObjectType::Item, "i", "i", w.module(), Vec3::ZERO);
-        w.get_mut(bag).unwrap().inventory.push(item);
+        w.holdings_mut(bag).unwrap().inventory.push(item);
         crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
             .corpse
             .body_bag = Some(bag);
         assert!(creature_can_glow(&w, Some(&bag_tables()), c), "a bag holding an item");
         // The state tables give the bag's action: with none, the bag offers no use and the corpse does not glow.
         assert!(!creature_can_glow(&w, None, c), "no state controller");
-        w.get_mut(bag).unwrap().inventory.clear();
+        w.holdings_mut(bag).unwrap().inventory.clear();
         assert!(!creature_can_glow(&w, Some(&bag_tables()), c), "an empty bag");
     }
 
@@ -521,7 +521,7 @@ mod tests {
         );
         let bag = w.add(ObjectType::Placeable, "bag", "bag", w.module(), Vec3::ZERO);
         let item = w.add(ObjectType::Item, "i", "i", w.module(), Vec3::ZERO);
-        w.get_mut(bag).unwrap().inventory.push(item);
+        w.holdings_mut(bag).unwrap().inventory.push(item);
         crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
             .corpse
             .body_bag = Some(bag);
@@ -535,7 +535,7 @@ mod tests {
             None,
             "no state controller: no action"
         );
-        w.get_mut(bag).unwrap().inventory.clear();
+        w.holdings_mut(bag).unwrap().inventory.clear();
         assert_eq!(
             update_hover_object(&w, Some(&bag_tables()), None, None, Some(c), false),
             None,
@@ -1084,7 +1084,7 @@ mod tests {
         let mut world = World::default();
         let (c, bag) = creature_with_bag(&mut world, 1);
         world.set_dead_for_test(c, false);
-        assert!(world.get(bag).unwrap().inventory.is_empty());
+        assert!(world.holdings(bag).unwrap().inventory.is_empty());
         assert!(set_mouse_over(&world, c, bag));
         world.set_dead_for_test(c, true);
         assert!(set_mouse_over(&world, c, bag));

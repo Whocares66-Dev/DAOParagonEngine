@@ -435,7 +435,7 @@ mod tests {
         let mut w = World::default();
         let c = stranger(&mut w);
         let boots = equip_item(&mut w, false);
-        w.get_mut(c).unwrap().equipped.insert(6, boots);
+        w.holdings_mut(c).unwrap().equipped.insert(6, boots);
         assert_eq!(in_equip_slot(&mut w, c, 6, -1), [O(boots)]);
     }
 
@@ -446,11 +446,11 @@ mod tests {
         let mut w = World::default();
         let c = stranger(&mut w);
         let (worn, stowed) = (equip_item(&mut w, false), equip_item(&mut w, false));
-        w.get_mut(c)
+        w.holdings_mut(c)
             .unwrap()
             .equipped
             .insert(crate::game::items::SLOT_MAIN, worn);
-        w.get_mut(c)
+        w.holdings_mut(c)
             .unwrap()
             .weapon_sets
             .insert((1, crate::game::items::SLOT_MAIN), stowed);
@@ -473,11 +473,11 @@ mod tests {
         let mut w = World::default();
         let c = stranger(&mut w);
         let (worn, stowed) = (equip_item(&mut w, false), equip_item(&mut w, false));
-        w.get_mut(c)
+        w.holdings_mut(c)
             .unwrap()
             .equipped
             .insert(crate::game::items::SLOT_OFFHAND, worn);
-        w.get_mut(c)
+        w.holdings_mut(c)
             .unwrap()
             .weapon_sets
             .insert((1, crate::game::items::SLOT_OFFHAND), stowed);
@@ -499,7 +499,7 @@ mod tests {
             equip_item(&mut w, false),
             equip_item(&mut w, false),
         );
-        let o = w.get_mut(c).unwrap();
+        let o = w.holdings_mut(c).unwrap();
         o.equipped.insert(crate::game::items::SLOT_BITE, bite);
         o.equipped.insert(crate::game::items::SLOT_MAIN, sword);
         o.weapon_sets.insert((1, crate::game::items::SLOT_MAIN), stowed);
@@ -513,11 +513,11 @@ mod tests {
         let mut w = World::default();
         let c = stranger(&mut w);
         let (sword, stowed) = (equip_item(&mut w, false), equip_item(&mut w, false));
-        w.get_mut(c)
+        w.holdings_mut(c)
             .unwrap()
             .equipped
             .insert(crate::game::items::SLOT_MAIN, sword);
-        w.get_mut(c)
+        w.holdings_mut(c)
             .unwrap()
             .weapon_sets
             .insert((1, crate::game::items::SLOT_MAIN), stowed);
@@ -531,11 +531,11 @@ mod tests {
         let mut w = World::default();
         let c = stranger(&mut w);
         let (bite, shield) = (equip_item(&mut w, false), equip_item(&mut w, false));
-        w.get_mut(c)
+        w.holdings_mut(c)
             .unwrap()
             .equipped
             .insert(crate::game::items::SLOT_BITE, bite);
-        w.get_mut(c)
+        w.holdings_mut(c)
             .unwrap()
             .equipped
             .insert(crate::game::items::SLOT_OFFHAND, shield);
@@ -575,7 +575,7 @@ mod tests {
             equip_item(&mut w, true),
             equip_item(&mut w, false),
         );
-        let o = w.get_mut(c).unwrap();
+        let o = w.holdings_mut(c).unwrap();
         o.equipped.insert(crate::game::items::SLOT_RANGEDAMMO, ammo);
         o.equipped.insert(crate::game::items::SLOT_BITE, bite);
         o.equipped.insert(crate::game::items::SLOT_MAIN, sword);

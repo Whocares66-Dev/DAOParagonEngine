@@ -12,7 +12,7 @@ fn three_hand_items() -> (World, u32, [u32; 3]) {
     let area = area_of(&w, creature);
     let off = w.add(ObjectType::Item, "o", "o", area, Vec3::ZERO);
     let ammo = w.add(ObjectType::Item, "a", "a", area, Vec3::ZERO);
-    let equipped = &mut w.get_mut(creature).unwrap().equipped;
+    let equipped = &mut w.holdings_mut(creature).unwrap().equipped;
     equipped.insert(crate::game::items::SLOT_OFFHAND, off);
     equipped.insert(crate::game::items::SLOT_RANGEDAMMO, ammo);
     let items = [main, off, ammo];
@@ -33,7 +33,7 @@ fn a_weapon_model_rebuild_suspends_the_hand_items_and_resumes_an_active_creature
         let (mut w, creature, items) = three_hand_items();
         let area = area_of(&w, creature);
         let worn = w.add(ObjectType::Item, "c", "c", area, Vec3::ZERO);
-        w.get_mut(creature).unwrap().equipped.insert(5, worn);
+        w.holdings_mut(creature).unwrap().equipped.insert(5, worn);
         rule(&mut w, None, |f| {
             crate::game::effects::hand_items::apply_ghost_vfx_to_item(&mut f.game, worn);
             crate::game::effects::hand_items::apply_ghost_vfx_to_item(&mut f.game, creature);
@@ -97,7 +97,7 @@ fn a_model_built_for_a_changed_appearance_resumes_the_creatures_and_items_effect
         let area = area_of(&w, creature);
         // Worn outside the hand slots, so only the build's own resume reaches it.
         let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
-        w.get_mut(creature).unwrap().equipped.insert(5, item);
+        w.holdings_mut(creature).unwrap().equipped.insert(5, item);
         w.effects_mut(creature).unwrap().push(unmade(creature));
         w.effects_mut(item).unwrap().push(unmade(item));
         w.game_mode_controller.set_mode_for_test(mode);

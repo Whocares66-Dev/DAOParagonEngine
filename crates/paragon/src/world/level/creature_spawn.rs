@@ -268,7 +268,7 @@ pub fn creature_look(install: &Index, world: &paragon_core::world::World, id: u3
     look.or_else(|| {
         let o = world.get(id)?;
         let worn = o.creature_data().is_some_and(|c| c.cut_worn.is_some());
-        (!o.equipped.is_empty() || worn)
+        (world.holdings(id).is_some_and(|h| !h.equipped.is_empty()) || worn)
             .then(|| {
                 let mut look = crate::creature::character::template_look(
                     install,

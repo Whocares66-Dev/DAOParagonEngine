@@ -118,10 +118,10 @@ fn place_in(world: &mut World, to: u32, item: u32) -> bool {
     // (`Inventory` slot 3 0x00740430, inventory.md), so a backpack item arriving goes before the plot items that are
     // in the one list here, and a restore does not leave them first.
     let at = (world.is_inventory(holder) && in_backpack(world, item)).then(|| {
-        let held = &world.get(holder).map_or(&[][..], |o| &o.inventory[..]);
+        let held = &world.holdings(holder).map_or(&[][..], |o| &o.inventory[..]);
         held.iter().position(|&i| !in_backpack(world, i)).unwrap_or(held.len())
     });
-    let Some(o) = world.get_mut(holder) else {
+    let Some(o) = world.holdings_mut(holder) else {
         return false;
     };
     let added = !o.inventory.contains(&item);
@@ -149,7 +149,7 @@ pub(crate) fn detach(game: &mut Game<'_>, item: u32) -> (u32, Option<i32>, Optio
     let owner = crate::game::items::inventory::item(game.world, item).map_or(OBJECT_INVALID, |i| i.owner);
     let set = equipment::set_of(game.world, owner, item);
     let mut slot = None;
-    if let Some(o) = game.world.get_mut(owner) {
+    if let Some(o) = game.world.holdings_mut(owner) {
         slot = o.equipped.iter().find(|(_, i)| **i == item).map(|(s, _)| *s);
         if let Some(s) = slot {
             o.equipped.remove(&s);
@@ -252,7 +252,7 @@ pub(crate) fn load_items_from_template(game: &mut Game<'_>, creature: u32, templ
         game.note(format!("LoadItemsFromTemplate: no template {template}"));
         return;
     };
-    let held: Vec<u32> = game.world.get(creature).map_or_else(Vec::new, |o| {
+    let held: Vec<u32> = game.world.holdings(creature).map_or_else(Vec::new, |o| {
         o.equipped.values().chain(o.weapon_sets.values()).copied().collect()
     });
     for item in held {
@@ -413,7 +413,7 @@ pub(crate) fn items_from_template(game: &mut Game<'_>, resref: &str, count: i32)
 /// The items an object holds: equipped (each weapon set's) and in its backpack, by
 /// `GET_ITEMS_OPTION_*`.
 pub(crate) fn held(world: &World, o: u32, option: i32) -> Vec<u32> {
-    let Some(object) = world.get(o) else {
+    let Some(object) = world.holdings(o) else {
         return Vec::new();
     };
     let mut items = Vec::new();
@@ -632,7 +632,7 @@ pub(crate) fn set_material(game: &mut Game<'_>, item: u32, material: i32) {
         // `SlotItemLocation::GetSlotOfItem` (0x007F4EE0): the slot the wearer holds the item in.
         let slot = game
             .world
-            .get(owner)
+            .holdings(owner)
             .and_then(|o| o.equipped.iter().find(|(_, i)| **i == item))
             .map_or(crate::animation::character::NO_SLOT.into(), |(slot, _)| *slot);
         let appearance_slot = character::slot_of_inventory_slot(slot);
@@ -927,7 +927,7 @@ fn move_item_to(game: &mut Game<'_>, item: u32, to: u32) -> bool {
     let pack = game.world.pack_of(to);
     let held_at = game
         .world
-        .get(pack)
+        .holdings(pack)
         .and_then(|o| o.inventory.iter().position(|&i| i == item));
     let own_place = held_at.is_some() && {
         let list = ListItemLocation::of(stacking::records(game.world, game.tables()), to, item);
@@ -969,7 +969,7 @@ fn put_back(world: &mut World, pack: u32, item: u32, at: usize, stack: i32, grou
     if !crate::game::items::inventory::item(world, item).is_some_and(|i| i.stack == stack) {
         return;
     }
-    let Some(o) = world.get_mut(pack) else { return };
+    let Some(o) = world.holdings_mut(pack) else { return };
     let Some(now) = o.inventory.iter().position(|&i| i == item) else {
         return;
     };
@@ -1065,7 +1065,7 @@ fn place_in_list(world: &mut World, tables: &dyn Data, to: u32, item: u32) {
     place_in(world, to, item);
     if !held {
         let holder = world.pack_of(to);
-        if let Some(o) = world.get_mut(holder) {
+        if let Some(o) = world.holdings_mut(holder) {
             place.insert_item(&mut o.inventory, item);
         }
     }

@@ -297,7 +297,7 @@ fn active_set(s: &Stage, c: u32) -> i32 {
 }
 
 fn main_hand(s: &Stage, c: u32) -> Option<u32> {
-    s.w.get(c).unwrap().equipped.get(&SLOT_MAIN).copied()
+    s.w.holdings(c).unwrap().equipped.get(&SLOT_MAIN).copied()
 }
 
 /// `AddCommand(c, CommandSwitchWeaponSet(set))`.
@@ -856,14 +856,14 @@ fn a_use_fails_on_a_target_gone_dead_or_unseen() {
     }
     fn a_dead_door_with_loot(w: &mut World, door: u32, user: u32) -> u32 {
         let item = w.add(ObjectType::Item, "loot", "loot", w.module(), Vec3::ZERO);
-        w.get_mut(door).unwrap().inventory.push(item);
+        w.holdings_mut(door).unwrap().inventory.push(item);
         a_dead_door(w, door, user)
     }
     fn a_corpse_holding_items(w: &mut World, _: u32, _: u32) -> u32 {
         let corpse = w.add(ObjectType::Creature, "corpse", "corpse", w.module(), Vec3::ZERO);
         w.set_dead_for_test(corpse, true);
         let held = w.add(ObjectType::Item, "held", "held", w.module(), Vec3::ZERO);
-        w.get_mut(corpse).unwrap().inventory.push(held);
+        w.holdings_mut(corpse).unwrap().inventory.push(held);
         corpse
     }
     fn the_user(_: &mut World, _: u32, user: u32) -> u32 {
@@ -1274,7 +1274,7 @@ fn attack_ended(bow: bool, tables: bool, ended: Ended) -> (usize, bool) {
             stack: 1,
             ..Default::default()
         }));
-        w.get_mut(attacker).unwrap().equipped.insert(SLOT_MAIN, item);
+        w.holdings_mut(attacker).unwrap().equipped.insert(SLOT_MAIN, item);
     }
     w.add_command(
         attacker,

@@ -236,7 +236,7 @@ impl Functions<'_> {
     /// (`World::apply_walk_patch`'s waiting placeable).
     pub fn set_placeable_current_health(&mut self, o: u32, health: i32) {
         let Some(p) = self.game.world.get(o) else { return };
-        if p.kind == ObjectType::Placeable && health < 1 && is_inventory_empty(p) {
+        if p.kind == ObjectType::Placeable && health < 1 && self.game.world.holdings(o).is_none_or(is_inventory_empty) {
             shimmer::set_object_interactive(&mut self.game, o, false); // CCObject::SetObjectInteractive(0) 0x0069BA70
         }
         self.lift_walk_patch_at_death(o, health); // CALL 0x0074DBA0 at 0x0074E91D
@@ -273,7 +273,7 @@ impl Functions<'_> {
     /// not flown (`crate::game::effects::projectiles::fly_projectiles`), until a launch pops the queue. Left to their own ports: the
     /// placeable's animation event that calls this (the host raises only a placeable's sound events) and its launch.
     pub fn placeable_on_anim_event_projectile_load(&mut self, o: u32) -> Option<u32> {
-        let p = self.game.world.get(o)?;
+        let p = self.game.world.holdings(o)?;
         let (item, kind) = p.inventory.iter().find_map(|&item| {
             let base = inventory::item(self.game.world, item)?.base_item;
             let row = bitm_base::projectile(self.game.tables(), base);
@@ -308,7 +308,7 @@ impl Functions<'_> {
 }
 
 /// `CCPlaceable::IsInventoryEmpty` (0x006A4500): its item location holds no item.
-pub fn is_inventory_empty(p: &crate::world::state::object::Object) -> bool {
+pub fn is_inventory_empty(p: &crate::game::items::list_item_location::Holdings) -> bool {
     p.inventory.is_empty()
 }
 
@@ -319,7 +319,9 @@ pub fn placeable_should_show_interactive_effect(world: &World, data: Option<&dyn
     let Some(p) = world.get(o).filter(|p| p.kind == ObjectType::Placeable) else {
         return false;
     };
-    interact::interactive(p) && !is_inventory_empty(p) && matches!(placeable_action(world, data, o, 0), 3 | 0xB)
+    interact::interactive(p)
+        && world.holdings(o).is_some_and(|h| !is_inventory_empty(h))
+        && matches!(placeable_action(world, data, o, 0), 3 | 0xB)
 }
 
 /// Part of `CCPlaceable::SetFacingAngle`: `CCPlaceable::SetFacingAngle` (0x0074BB10): the angle a placeable is to turn to (the engine's, degrees), turning begun; `placeable_turn`

@@ -33,7 +33,7 @@ pub fn gui_item_upgrade_on_show(world: &crate::world::World) -> Vec<(u32, u32)> 
     }
     let mut lists = Vec::new();
     for owner in crate::game::party::membership::pool(world) {
-        let Some(o) = world.get(owner) else { continue };
+        let Some(o) = world.holdings(owner) else { continue };
         lists.extend(o.weapon_sets.values().map(|&item| (item, owner))); // CALL 0x00798190, then the loop at 0x00730380
     }
     lists
@@ -272,7 +272,7 @@ mod tests {
             crate::scripting::value::OBJECT_INVALID,
             Vec3::ZERO,
         );
-        w.get_mut(owner).unwrap().weapon_sets.insert((set, slot), item);
+        w.holdings_mut(owner).unwrap().weapon_sets.insert((set, slot), item);
         item
     }
 
@@ -283,7 +283,7 @@ mod tests {
         let a = follower(&mut w, "alistair", ACTIVE);
         let sword = stored(&mut w, a, 1, SLOT_MAIN);
         assert_eq!(gui_item_upgrade_on_show(&w), [(sword, a)]);
-        w.get_mut(a).unwrap().weapon_sets.clear();
+        w.holdings_mut(a).unwrap().weapon_sets.clear();
         assert_eq!(gui_item_upgrade_on_show(&w), []);
     }
 
@@ -356,7 +356,7 @@ mod tests {
             crate::scripting::value::OBJECT_INVALID,
             Vec3::ZERO,
         );
-        w.get_mut(a).unwrap().equipped.insert(SLOT_MAIN, held);
+        w.holdings_mut(a).unwrap().equipped.insert(SLOT_MAIN, held);
         let spare = stored(&mut w, a, 1, SLOT_MAIN);
         assert_eq!(gui_item_upgrade_on_show(&w), [(spare, a)]);
     }

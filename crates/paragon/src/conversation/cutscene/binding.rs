@@ -1247,7 +1247,7 @@ mod tests {
             0,
             Vec3::ZERO.core(),
         );
-        world.get_mut(creature).unwrap().equipped.insert(3, item);
+        world.holdings_mut(creature).unwrap().equipped.insert(3, item);
         set_visible(&mut world, &visible_actors(None), 0, &mut acted, false);
         use paragon_core::world::state::effects_holder::HolderEffects::Remove;
         assert_eq!(world.effects_requests, [(creature, Remove), (item, Remove)]);

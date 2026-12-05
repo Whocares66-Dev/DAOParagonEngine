@@ -94,7 +94,7 @@ fn a_drawn_bow_or_staff_shifts_the_sight_to_the_right() {
                     stack: 1,
                     ..Default::default()
                 }));
-                w.get_mut(c).unwrap().weapon_sets.insert((1, SLOT_MAIN), bow);
+                w.holdings_mut(c).unwrap().weapon_sets.insert((1, SLOT_MAIN), bow);
                 c
             }
         };
@@ -209,7 +209,7 @@ fn an_attacks_sight_at_a_creature_runs_head_to_head_under_0x24() {
         stack: 1,
         ..Default::default()
     }));
-    w.get_mut(a).unwrap().equipped.insert(SLOT_MAIN, bow);
+    w.holdings_mut(a).unwrap().equipped.insert(SLOT_MAIN, bow);
     let start = |w: &mut World| {
         let mut f = crate::scripting::delivery::functions(w);
         f.game.tables = Some(&BOWS);

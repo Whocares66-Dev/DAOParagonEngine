@@ -138,7 +138,7 @@ fn a_ranged_weapon_is_a_humanoids_main_hand_bow_or_staff() {
         let (mut w, area) = world();
         let c = armed(&mut w, area, appearance, item);
         if let Held::Off = held {
-            let o = w.get_mut(c).unwrap();
+            let o = w.holdings_mut(c).unwrap();
             let bow = o.equipped.remove(&crate::game::items::SLOT_MAIN).unwrap();
             o.equipped.insert(crate::game::items::SLOT_OFFHAND, bow);
         }

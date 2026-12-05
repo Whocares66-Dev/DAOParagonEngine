@@ -92,7 +92,9 @@ pub(super) fn store(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     })?;
     let script = rules::rules(world);
     let o = script.get(store).ok_or_else(|| bad("no such store"))?;
-    let stock: Vec<Value> = o
+    let stock: Vec<Value> = script
+        .holdings(store)
+        .ok_or_else(|| bad("no such store"))?
         .inventory
         .iter()
         .filter_map(|i| {

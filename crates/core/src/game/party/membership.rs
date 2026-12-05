@@ -547,13 +547,13 @@ pub(crate) fn join_party_group(world: &mut World, o: u32) {
 /// included, and its object is left as it was.
 fn join_inventory(game: &mut Game<'_>, o: u32) {
     let party = game.world.party();
-    let (items, money) = match game.world.get_mut(o) {
+    let (items, money) = match game.world.holdings_mut(o) {
         Some(c) => (std::mem::take(&mut c.inventory), std::mem::take(&mut c.purse.money)),
         None => return,
     };
     // The move of every other take, under 0x2 (the creature is in the pool already: its own list is walked, each
     // item still held by it); a refused item is left in that list.
-    if let Some(c) = game.world.get_mut(o) {
+    if let Some(c) = game.world.holdings_mut(o) {
         c.inventory = items.clone();
     }
     inventory::with_flags(game, crate::game::items::NO_EVENTS, |game| {
@@ -562,7 +562,7 @@ fn join_inventory(game: &mut Game<'_>, o: u32) {
         }
     });
     // The old Inventory deleted (0x006A8CCF): what it still lists is listed nowhere after.
-    if let Some(c) = game.world.get_mut(o) {
+    if let Some(c) = game.world.holdings_mut(o) {
         c.inventory.clear();
     }
     game.world.purse_add(party, money);

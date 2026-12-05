@@ -308,7 +308,7 @@ fn armed() -> (World, u32, u32) {
     let creature = w.hero();
     let area = w.place(creature).unwrap().area;
     let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
-    w.get_mut(creature).unwrap().equipped.insert(0, item);
+    w.holdings_mut(creature).unwrap().equipped.insert(0, item);
     (w, creature, item)
 }
 

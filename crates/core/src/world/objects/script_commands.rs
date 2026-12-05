@@ -1570,8 +1570,10 @@ mod clear_type2_effect_visuals_in_area_tests {
     fn chest(w: &mut World, area: u32, action: i32, items: usize) -> u32 {
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         w.model_state_mut(p).unwrap().appearance = action;
-        let o = w.get_mut(p).unwrap();
-        o.inventory.extend((0..items).map(|i| 1000 + i as u32));
+        w.holdings_mut(p)
+            .unwrap()
+            .inventory
+            .extend((0..items).map(|i| 1000 + i as u32));
         p
     }
 

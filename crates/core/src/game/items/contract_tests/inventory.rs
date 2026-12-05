@@ -65,7 +65,7 @@ pub(crate) fn raised(g: &Bench, kind: i32) -> Vec<(u32, u32, u32, i32)> {
 
 /// What `o` holds in its one list, in order.
 pub(crate) fn held(g: &Bench, o: u32) -> Vec<u32> {
-    g.w.get(o).unwrap().inventory.clone()
+    g.w.holdings(o).unwrap().inventory.clone()
 }
 
 /// An item of `resref` that no one holds, its stack `stack`.

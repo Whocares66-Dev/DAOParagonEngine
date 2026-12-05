@@ -1485,7 +1485,7 @@ mod tests {
             stack: 1,
             ..Default::default()
         }));
-        w.get_mut(creature).unwrap().equipped.insert(0, item);
+        w.holdings_mut(creature).unwrap().equipped.insert(0, item);
     }
 
     /// A PlayAnimation's step over [`EVADE_TABLES`] on a creature with no model (`IsAnimationLooping` the table's Type bit), no

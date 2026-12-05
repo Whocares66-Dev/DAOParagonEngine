@@ -187,7 +187,7 @@ pub fn capture_of_kind(
             .collect(),
         backpack: items_of(world, &backpack),
         plot_items: items_of(world, &plot_items),
-        money: world.get(party_id).map_or(0, |p| p.purse.money),
+        money: world.holdings(party_id).map_or(0, |p| p.purse.money),
         max_items: Some(world.max_slots(hero)), // CALL 0x007CA82B
         recipes: world.party_recipes().to_vec(),
         selected: written.selected,

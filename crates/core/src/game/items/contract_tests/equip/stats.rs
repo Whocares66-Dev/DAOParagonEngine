@@ -560,13 +560,13 @@ fn a_scale_reaches_only_the_listed_slots_of_the_active_set() {
     let mut items = Vec::new();
     for slot in 0..16 {
         let boots = b.create("scaling_boots", c, 1);
-        b.w.get_mut(c).unwrap().inventory.retain(|&i| i != boots);
-        b.w.get_mut(c).unwrap().equipped.insert(slot, boots);
+        b.w.holdings_mut(c).unwrap().inventory.retain(|&i| i != boots);
+        b.w.holdings_mut(c).unwrap().equipped.insert(slot, boots);
         items.push((slot, boots));
     }
     let stowed = b.create("scaling_boots", c, 1);
-    b.w.get_mut(c).unwrap().inventory.retain(|&i| i != stowed);
-    b.w.get_mut(c).unwrap().weapon_sets.insert((SET_1, MAIN), stowed);
+    b.w.holdings_mut(c).unwrap().inventory.retain(|&i| i != stowed);
+    b.w.holdings_mut(c).unwrap().weapon_sets.insert((SET_1, MAIN), stowed);
     scale(&mut b, c, 2);
     for (slot, item) in items {
         let want = if SCALED_SLOTS.contains(&slot) {

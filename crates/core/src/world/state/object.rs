@@ -102,8 +102,9 @@ impl ObjectType {
 /// where it is ([`Place`](crate::world::state::object::place::Place)), its activity
 /// ([`Activity`](crate::world::state::activity::Activity)), its commands
 /// ([`Orders`](crate::game::commands::queue::Orders)), its script state
-/// ([`ScriptState`](crate::world::state::script_variables::ScriptState)) and its model's state
-/// ([`ModelState`](crate::world::state::object::model_state::ModelState)).
+/// ([`ScriptState`](crate::world::state::script_variables::ScriptState)), its model's state
+/// ([`ModelState`](crate::world::state::object::model_state::ModelState)) and what it holds and wears
+/// ([`Holdings`](crate::game::items::list_item_location::Holdings)).
 #[derive(Clone, Debug, bevy_ecs::component::Component)]
 pub struct Object {
     pub id: u32,
@@ -134,19 +135,6 @@ pub struct Object {
     pub creature: Option<crate::game::combat::CreatureData>,
     /// An item's own values (items.rs); none for any other object.
     pub item: Option<crate::game::items::ItemData>,
-    /// A creature's equipped items by slot (`INVENTORY_SLOT_*`): its active weapon set's.
-    pub equipped: std::collections::BTreeMap<i32, u32>,
-    /// The weapons of its weapon sets not active, by (set, slot).
-    pub weapon_sets: std::collections::BTreeMap<(i32, i32), u32>,
-    /// What it holds and has not equipped: a creature's backpack, a placeable's or a store's
-    /// contents, in the order they came. A member of the party pool has none of its own: its backpack is
-    /// the party object's (`World::pack_of`); read and write it through `World::backpack` and
-    /// `Functions::put_in`.
-    pub inventory: Vec<u32>,
-    /// The recipes its `Inventory` has learnt (+0x38), in the order learnt, none twice: a creature's own, the party
-    /// object's the party's (`CCParty+0x20C`, the one crafting uses: [`crate::world::World::party_recipes`]). An object
-    /// with no `Inventory` has none.
-    pub recipes: Vec<i32>,
     /// A projectile's own values (effects.rs); none for any other object.
     pub projectile: Option<crate::game::effects::projectiles::Projectile>,
     /// A store's own values (store.rs); none for any other object.
@@ -173,8 +161,6 @@ pub struct Object {
     pub map_marker: MapMarker,
     /// Its name (`CCObject` +0xD4, a `LocString`): what its template's LocName, SetLocName or SetName gave it.
     pub name: TlkString,
-    /// Its purse and its backpack's size, where its items are kept in an `Inventory` or an `ItemRepository`.
-    pub purse: Purse,
     /// Its own conversation.
     pub dialog: Dialog,
 }
@@ -458,7 +444,6 @@ impl Object {
             ("interaction", R(view(&self.interaction))),
             ("map_marker", R(view(&self.map_marker))),
             ("name", record::Value::Tlk(self.name.clone())),
-            ("purse", R(view(&self.purse))),
             ("dialog", R(view(&self.dialog))),
         ]
         .into_iter()
@@ -531,7 +516,6 @@ impl Object {
             "interaction" => record::set(&mut self.interaction, rest, value),
             "map_marker" => record::set(&mut self.map_marker, rest, value),
             "name" => self.name.set(rest, value),
-            "purse" => record::set(&mut self.purse, rest, value),
             "dialog" => record::set(&mut self.dialog, rest, value),
             // A creature's records: nothing for an object that is not one, as `GetCreatureById` answers for it.
             "creature" => self.creature_data_mut().is_some_and(|c| c.set_field(rest, value)),
@@ -558,7 +542,6 @@ impl Object {
             "interaction" => record::get(&self.interaction, rest),
             "map_marker" => record::get(&self.map_marker, rest),
             "name" => self.name.get(rest),
-            "purse" => record::get(&self.purse, rest),
             "dialog" => record::get(&self.dialog, rest),
             "creature" => self.creature_data()?.field(rest),
             "placeable" => self.placeable.as_ref()?.field(rest),

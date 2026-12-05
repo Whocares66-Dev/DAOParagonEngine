@@ -570,12 +570,13 @@ fn melee_swing(
     // GetSwingResults reads the creature's weapon style as it is now (GetWeaponStyle 0x006A3C30), not the one its figure
     // was built with: a creature that switched weapon sets swings as the set it holds. A bare model, with nothing
     // equipped in the world, is taken in the style it was built in.
+    let armed = f.game.world.holdings(object).is_some_and(|h| !h.equipped.is_empty());
     let style = f
         .game
         .world
         .get(object)
         .map_or(crate::game::combat::combat_data::WeaponStyle::None, |o| {
-            if !o.equipped.is_empty() {
+            if armed {
                 o.creature_data()
                     .map_or(crate::game::combat::combat_data::WeaponStyle::None, |c| {
                         c.combat.weapon_style()
@@ -1601,7 +1602,7 @@ mod tests {
                     stack: 1,
                     ..Default::default()
                 }));
-            world.get_mut(attacker).unwrap().equipped.insert(slot, id);
+            world.holdings_mut(attacker).unwrap().equipped.insert(slot, id);
             id
         };
         item(BOW, crate::game::items::SLOT_MAIN);

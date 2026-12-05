@@ -101,14 +101,17 @@ pub(super) fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
                 continue;
             }
             // A field of the object's records by its path (`allegiance.group`), of the records of where it is
-            // (`placement.manual`), of its model's (`scene.always_visible`) or of its activity's (`ai_level.level`),
-            // stored as it is; any other name is none of the object's.
+            // (`placement.manual`), of its model's (`scene.always_visible`), of its holdings' (`purse.money`) or of its
+            // activity's (`ai_level.level`), stored as it is; any other name is none of the object's.
             let Some(v) = value.as_i64() else { continue };
             let v = paragon_core::world::state::record::Value::Int(v as i32);
             if o.set_field(name, v.clone())
                 || script.place_mut(id).is_some_and(|at| at.set_field(name, v.clone()))
                 || script.model_state_mut(id).is_some_and(|m| m.set_field(name, v.clone()))
             {
+                continue;
+            }
+            if script.holdings_mut(id).is_some_and(|h| h.set_field(name, v.clone())) {
                 continue;
             }
             if let Some(a) = script.activity_mut(id) {
@@ -161,6 +164,9 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
     ) else {
         return Value::Null;
     };
+    let Some(held) = script.holdings(id) else {
+        return Value::Null;
+    };
     // Each property the creature holds its own copy of: [id, value kind, value] for its base, current and modifier.
     use paragon_core::world::properties::PropertyValue;
     let values = [
@@ -178,7 +184,8 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
     abilities.sort_unstable();
     // A creature's own fields; an object of another class has none, and answers null for each.
     let creature = o.creature_data();
-    // Its records, those of where it is, its model's and its activity's, each by its name, as their declarations give
+    // Its records, those of where it is, its model's, its activity's and its holdings', each by its name, as their
+    // declarations give
     // them.
     let records: Vec<_> = o
         .records()
@@ -186,6 +193,7 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
         .chain(place.records())
         .chain(model.records())
         .chain(script.activity(id).map(|a| a.records()).unwrap_or_default())
+        .chain(held.records())
         .collect();
     json!({
         "id": id,
@@ -253,19 +261,19 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
             .collect::<Vec<_>>(),
         // Items (paragon-core's items.rs): equipped by slot, the backpack, each by id and
         // template; an item's own holder and stack.
-        "equipped": o
+        "equipped": held
             .equipped
             .iter()
             .map(|(slot, i)| (slot.to_string(), json!({ "id": i, "template": script.get(*i).map(|i| &i.resref) })))
             .collect::<serde_json::Map<_, _>>(),
-        "weaponSets": o.weapon_sets.iter().map(|((set, slot), i)| json!([set, slot, i])).collect::<Vec<_>>(),
+        "weaponSets": held.weapon_sets.iter().map(|((set, slot), i)| json!([set, slot, i])).collect::<Vec<_>>(),
         // A member of the party pool's backpack is the party's (`World::pack_of`), its purse too.
         "inventory": script
             .backpack(o.id)
             .iter()
             .map(|i| json!({ "id": i, "template": script.get(*i).map(|i| &i.resref) }))
             .collect::<Vec<_>>(),
-        "money": script.get(script.pack_of(o.id)).map_or(0, |p| p.purse.money),
+        "money": script.holdings(script.pack_of(o.id)).map_or(0, |p| p.purse.money),
         // The corpse decay (paragon-core's decay.rs): ms since death, whether the step ran, the fade alpha.
         "decay": json!({ "deadMs": creature.map(|c| c.decay.dead_ms), "stepped": creature.map(|c| c.decay.stepped), "fade": creature.and_then(|c| c.decay.fade), "destroyAt": paragon_core::world::destroy::due_at(script, o.id), "totalMs": script.decay.total_ms, "limit": paragon_core::game::combat::decay::get_corpse_limit(script.interface.graphics_detail_level) }),
         "maxInventory": script.max_slots(o.id),

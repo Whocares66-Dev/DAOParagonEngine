@@ -303,7 +303,7 @@ fn a_load_makes_the_ammunition_as_an_add_does() {
     let c = b.stranger();
     let bow = b.loose("bow");
     b.data(bow).owner = c;
-    b.w.get_mut(c).unwrap().equipped.insert(MAIN, bow);
+    b.w.holdings_mut(c).unwrap().equipped.insert(MAIN, bow);
     b.with(|f| crate::game::items::make_ammo(&mut f.game, c));
     let ammo = b.slot(c, AMMO).expect("arrows made for the restored bow");
     assert_eq!((b.is_made(ammo), b.data(ammo).base_item), (true, ARROWS));
@@ -587,7 +587,7 @@ fn a_launcher_leaving_leaves_real_ammunition_and_an_item_with_no_ammo_leaves_non
     // The bow's hand is given to a sword as it stands, the made arrows left in their slot.
     b.data(sword).owner = c;
     b.data(bow).owner = OBJECT_INVALID;
-    b.w.get_mut(c).unwrap().equipped.insert(MAIN, sword);
+    b.w.holdings_mut(c).unwrap().equipped.insert(MAIN, sword);
     b.with(|f| crate::game::items::inventory::take_item(&mut f.game, sword));
     assert_eq!(b.slot(c, AMMO), Some(made));
 }
@@ -832,7 +832,7 @@ fn a_script_removal_leaves_made_ammunition() {
     let arrows = b.create("arrows", chest, 1);
     b.data(arrows).made = true;
     b.call(chest, REMOVE_ITEM, &[O(arrows)]);
-    assert_eq!(b.w.get(chest).unwrap().inventory, [arrows]);
+    assert_eq!(b.w.holdings(chest).unwrap().inventory, [arrows]);
     assert!(!b.gone(arrows));
 }
 

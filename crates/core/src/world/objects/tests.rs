@@ -522,7 +522,7 @@ fn creature_destructor_0x006bafe0_destroys_the_items_it_holds() {
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     let item = world.add(ObjectType::Item, "i", "i", c, Vec3::ZERO);
-    world.get_mut(c).unwrap().inventory.push(item);
+    world.holdings_mut(c).unwrap().inventory.push(item);
     world.destroy(c);
     assert!(world.get(item).is_none());
 }

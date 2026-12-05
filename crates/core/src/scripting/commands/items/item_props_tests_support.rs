@@ -57,7 +57,7 @@ pub(crate) mod tests {
         data.props.powers = props.iter().map(|p| p.1).collect();
         data.props.property_effects = (0..props.len() as i32).map(|n| 100 + n).collect();
         w.get_mut(item).unwrap().item = Some(data);
-        w.get_mut(hero).unwrap().equipped.insert(0, item);
+        w.holdings_mut(hero).unwrap().equipped.insert(0, item);
         for n in 0..props.len() as i32 {
             w.effects_mut(hero).unwrap().push(EffectData {
                 id: 100 + n,
@@ -85,7 +85,7 @@ pub(crate) mod tests {
     /// An item the hero holds but does not wear, with the properties (ids with powers).
     pub(crate) fn unworn(w: &mut World, props: &[(i32, i32)]) -> (u32, u32) {
         let (hero, item) = worn(w, props);
-        w.get_mut(hero).unwrap().equipped.clear();
+        w.holdings_mut(hero).unwrap().equipped.clear();
         w.effects_mut(hero).unwrap().clear();
         (hero, item)
     }

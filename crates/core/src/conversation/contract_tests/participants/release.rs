@@ -114,7 +114,7 @@ fn a_release_drops_the_cuts_worn_set() {
     let (mut w, c) = world_with(ObjectType::Creature, "c", Vec3::ZERO);
     let helmet = w.add(ObjectType::Item, "h", "h", w.module(), Vec3::ZERO);
     let bow = w.add(ObjectType::Item, "b", "b", w.module(), Vec3::ZERO);
-    let o = w.get_mut(c).unwrap();
+    let o = w.holdings_mut(c).unwrap();
     o.equipped.insert(5, helmet);
     o.weapon_sets.insert((1, 0), bow);
     let release = Released {
@@ -139,12 +139,17 @@ fn a_release_drops_the_cuts_worn_set() {
         if worn.is_none() {
             assert_eq!(o.records(), before, "{case}: nothing changes");
         }
+        let held = w.holdings(c).unwrap();
         assert_eq!(
-            o.equipped.values().copied().collect::<Vec<_>>(),
+            held.equipped.values().copied().collect::<Vec<_>>(),
             [helmet],
             "{case}: worn again"
         );
-        assert_eq!(o.weapon_sets.get(&(1, 0)), Some(&bow), "{case}: the other set's stays");
+        assert_eq!(
+            held.weapon_sets.get(&(1, 0)),
+            Some(&bow),
+            "{case}: the other set's stays"
+        );
     }
 }
 

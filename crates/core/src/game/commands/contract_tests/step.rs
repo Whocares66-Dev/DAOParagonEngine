@@ -362,7 +362,7 @@ fn a_start_that_adds_no_sub_action_ends_with_success_at_the_next_step() {
     let equip = s.cmd(c, COMMAND_EQUIP_ITEM, &[O(item), I(0), I(-1)]).remove(0);
     s.give(c, &equip);
     s.frames(2);
-    assert!(s.w.get(c).unwrap().equipped.is_empty(), "nothing equipped");
+    assert!(s.w.holdings(c).unwrap().equipped.is_empty(), "nothing equipped");
     assert_eq!(s.w.place(item).unwrap().area, s.w.module(), "the item where it was");
     // A placeable's or a trigger's finished wait ends at its next step as a creature's does (CCPlaceable::Update
     // 0x0074DA40, CCTrigger::Update 0x00798DB0).

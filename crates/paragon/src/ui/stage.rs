@@ -198,10 +198,10 @@ pub(crate) fn dress_as_default_player(world: &mut paragon_core::world::World, in
         paragon_core::world::creature::restore_state::restore_state(f.game.world, hero);
     });
     crate::scripting::lay_template_looks(world, install, hero, "default_player");
-    if let Some((h, m)) = world.get(hero).zip(world.model_state(hero)) {
+    if let (Some(m), Some(held)) = (world.model_state(hero), world.holdings(hero)) {
         info!(
             "character creation: the hero as default_player has it: appearance {}, {:?}",
-            m.appearance, h.equipped
+            m.appearance, held.equipped
         );
     }
 }

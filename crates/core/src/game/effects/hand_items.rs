@@ -35,7 +35,7 @@ const HAND_SLOTS: [i32; 3] = [0, 1, 2];
 
 /// The items in a creature's hand slots (the active weapon set's), in the order `ForEachHandSlotItem` visits them.
 fn hand_items(world: &World, creature: u32) -> Vec<u32> {
-    let Some(o) = world.get(creature) else {
+    let Some(o) = world.holdings(creature) else {
         return Vec::new();
     };
     HAND_SLOTS.iter().filter_map(|s| o.equipped.get(s).copied()).collect()
@@ -127,7 +127,7 @@ pub(crate) fn build_model_effects(game: &mut Game<'_>, creature: u32) {
     super::suspend::apply_all_effects(game, creature, Notify::Quiet);
     let items: Vec<u32> = game
         .world
-        .get(creature)
+        .holdings(creature)
         .map_or_else(Vec::new, |o| o.equipped.values().copied().collect());
     for item in items {
         super::suspend::apply_all_effects(game, item, Notify::Quiet);

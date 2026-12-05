@@ -353,9 +353,10 @@ mod chargen_tests {
         };
         let mut abilities: Vec<i32> = o.abilities.iter().copied().collect();
         abilities.sort_unstable();
-        let mut equipped: Vec<(i32, String)> = o.equipped.iter().map(|(s, i)| (*s, resref(*i))).collect();
+        let held = w.holdings(hero).unwrap();
+        let mut equipped: Vec<(i32, String)> = held.equipped.iter().map(|(s, i)| (*s, resref(*i))).collect();
         equipped.sort();
-        let other_set = o.weapon_sets.iter().map(|(k, i)| (*k, resref(*i))).collect();
+        let other_set = held.weapon_sets.iter().map(|(k, i)| (*k, resref(*i))).collect();
         let backpack = w
             .backpack(hero)
             .iter()

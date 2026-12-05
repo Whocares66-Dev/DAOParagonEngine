@@ -256,7 +256,7 @@ pub(super) fn wield(w: &mut World, c: u32, slot: i32, base: i32) {
 /// An item of base `base` in `slot` of `c`, as a template's equipment leaves it, no handler called.
 pub(super) fn in_hand(w: &mut World, c: u32, slot: i32, base: i32) {
     let i = item(w, "i", base);
-    w.get_mut(c).unwrap().equipped.insert(slot, i);
+    w.holdings_mut(c).unwrap().equipped.insert(slot, i);
 }
 
 /// `c`'s modal list as a save's load leaves it, without the list's writer; an object of another class has no list.
@@ -762,7 +762,7 @@ pub(super) fn carried_item(w: &mut World, c: u32, base: i32) -> u32 {
 
 /// `i` put straight in `slot` of `o`'s active set, past the equip, as a template's equipment leaves it.
 pub(super) fn in_slot(w: &mut World, o: u32, slot: i32, i: u32) {
-    w.get_mut(o).unwrap().equipped.insert(slot, i);
+    w.holdings_mut(o).unwrap().equipped.insert(slot, i);
 }
 
 /// The equip of `i` into `slot` of `c`'s active set (`CCCreature::Equip` 0x006BC7F0), with `rows`.
@@ -1046,13 +1046,13 @@ pub(super) fn with_ability(w: &mut World, item: u32, ability: i32) {
 /// An item tagged `tag` of `ability`, a stack of one, put at the end of `holder`'s backpack.
 pub(super) fn ability_item(w: &mut World, holder: u32, tag: &str, ability: i32) -> u32 {
     let i = owned_item(w, holder, 1, ability, tag, None);
-    w.get_mut(holder).unwrap().inventory.push(i);
+    w.holdings_mut(holder).unwrap().inventory.push(i);
     i
 }
 
 /// `item` taken out of `holder`'s backpack and put in its main hand, as an equip leaves it.
 pub(super) fn worn_instead(w: &mut World, holder: u32, item: u32) {
-    w.get_mut(holder).unwrap().inventory.retain(|&i| i != item);
+    w.holdings_mut(holder).unwrap().inventory.retain(|&i| i != item);
     in_slot(w, holder, crate::game::items::SLOT_MAIN, item);
 }
 
@@ -1125,7 +1125,7 @@ pub(super) fn conjure_effect(w: &World, c: u32, id: i32) -> Option<(i32, i32, i3
 
 /// `item` put in `c`'s backpack, as a template's inventory leaves it.
 pub(super) fn in_backpack(w: &mut World, c: u32, item: u32) {
-    w.get_mut(c).unwrap().inventory.push(item);
+    w.holdings_mut(c).unwrap().inventory.push(item);
 }
 
 /// `o` placed at `at`, as an area's load or a move leaves it.
@@ -1502,7 +1502,7 @@ pub(super) fn poultice_scene(stack: i32) -> (World, u32, u32) {
     data.owner = hero;
     data.droppable = true;
     w.get_mut(item).unwrap().item = Some(data);
-    w.get_mut(hero).unwrap().inventory.push(item);
+    w.holdings_mut(hero).unwrap().inventory.push(item);
     listed(&mut w, hero, AbilityType::Talent, POULTICE);
     (w, hero, item)
 }

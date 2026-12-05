@@ -945,7 +945,7 @@ mod tests {
             }],
             ..Default::default()
         });
-        assert_eq!(world.get(id).unwrap().inventory.len(), 1);
+        assert_eq!(world.holdings(id).unwrap().inventory.len(), 1);
         assert_eq!(state_of(&world, id, "interaction.interactive"), Some(0));
     }
 
@@ -1060,7 +1060,7 @@ mod tests {
             items: vec![item(500), item(501)],
             ..Default::default()
         });
-        assert_eq!(world.get(id).unwrap().inventory, vec![500, 501]);
+        assert_eq!(world.holdings(id).unwrap().inventory, vec![500, 501]);
     }
 
     /// 0x0074FE50: a record loaded sets the first-entry flag (+0x6D0) to 1, so the placeable's entry into its area sends no

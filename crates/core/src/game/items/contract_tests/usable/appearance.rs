@@ -423,7 +423,7 @@ fn a_new_material_of_an_item_with_no_appearance_slot_leaves_the_appearance() {
     let (c, _) = built(&mut g);
     let worn = g.loose("sword");
     g.data(worn).owner = c;
-    g.w.get_mut(c).unwrap().equipped.insert(NO_APPEARANCE_SLOT, worn);
+    g.w.holdings_mut(c).unwrap().equipped.insert(NO_APPEARANCE_SLOT, worn);
     crate::test_support::creature_data_mut(g.w.get_mut(c).unwrap())
         .combat
         .set_keeps_weapons_drawn(true);

@@ -372,7 +372,7 @@ fn a_craft_counts_the_backpacks_items_of_the_exact_tag() {
         data.plot = plot;
         data.owner = party;
         b.w.get_mut(i).unwrap().item = Some(data);
-        b.w.get_mut(party).unwrap().inventory.push(i);
+        b.w.holdings_mut(party).unwrap().inventory.push(i);
     }
     let counted = b.with_tables(None, |f| {
         (

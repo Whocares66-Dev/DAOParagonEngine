@@ -742,7 +742,7 @@ mod screen_tests {
         });
         data.owner = party;
         w.get_mut(i).unwrap().item = Some(data);
-        w.get_mut(party).unwrap().inventory.push(i);
+        w.holdings_mut(party).unwrap().inventory.push(i);
     }
 
     /// 0x00727738: without the party's `Inventory` nothing is built.
@@ -909,7 +909,7 @@ mod screen_tests {
         handle_message_count_ingredients_message(&crate::scripting::delivery::functions(&mut world), &mut r);
         assert!(r[0].have_all());
         let party = world.party();
-        world.get_mut(party).unwrap().inventory.clear();
+        world.holdings_mut(party).unwrap().inventory.clear();
         handle_message_count_ingredients_message(&crate::scripting::delivery::functions(&mut world), &mut r);
         assert_eq!(haves(&r), vec![vec![0]]);
         assert!(!r[0].have_all());

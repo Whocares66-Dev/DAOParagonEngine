@@ -59,7 +59,7 @@ fn an_equip_puts_the_item_in_the_slot_and_set_asked() {
         let sword = b.loose("sword");
         b.heard();
         assert!(b.equip(c, sword, r.slot, r.set), "{}", r.case);
-        let o = b.w.get(c).unwrap();
+        let o = b.w.holdings(c).unwrap();
         match r.ends {
             Ends::Live => {
                 assert_eq!(
@@ -92,7 +92,7 @@ fn an_item_stored_in_a_stowed_set_gives_its_wearer_nothing() {
     let sword = b.loose("sword");
     assert!(b.equip(c, sword, MAIN, SET_1));
     assert!(b.data(sword).applied.is_empty());
-    assert_eq!(b.w.get(c).unwrap().equipped.len(), 0);
+    assert_eq!(b.w.holdings(c).unwrap().equipped.len(), 0);
     b.heard();
     b.with(|f| crate::game::items::inventory::take_item(&mut f.game, sword));
     assert!(b.told().is_empty(), "no UNEQUIP either");
@@ -126,7 +126,7 @@ fn an_armour_asked_into_a_stowed_set_ends_in_no_slot() {
         let asked = if r.same_pair { worn } else { b.loose("boots") };
         b.heard();
         assert!(b.equip(c, asked, BOOTS, SET_1), "{}", r.case);
-        let o = b.w.get(c).unwrap();
+        let o = b.w.holdings(c).unwrap();
         assert!(
             o.weapon_sets.is_empty(),
             "{}: no slot of a stowed set takes boots",
@@ -211,7 +211,7 @@ fn an_item_choosing_its_slot_takes_the_first_it_fits_that_it_may_have() {
                 let great = b.loose("greatsword");
                 b.data(great).owner = c;
                 b.data(great).irremovable = true;
-                b.w.get_mut(c).unwrap().equipped.insert(MAIN, great);
+                b.w.holdings_mut(c).unwrap().equipped.insert(MAIN, great);
             }
             OneHanderMain => {
                 let sword = b.loose("sword");
@@ -221,7 +221,7 @@ fn an_item_choosing_its_slot_takes_the_first_it_fits_that_it_may_have() {
             StowedMain => {
                 let stowed = b.loose("sword");
                 b.data(stowed).irremovable = true;
-                b.w.get_mut(c).unwrap().weapon_sets.insert((SET_1, MAIN), stowed);
+                b.w.holdings_mut(c).unwrap().weapon_sets.insert((SET_1, MAIN), stowed);
             }
         }
         let item = b.item_of(r.base);
@@ -259,7 +259,7 @@ fn an_item_choosing_its_slot_goes_to_the_active_set_whatever_set_is_asked() {
     let sword = b.loose("sword");
     assert!(b.equip(c, sword, CHOOSE, SET_1));
     assert_eq!(b.slot(c, MAIN), Some(sword));
-    assert!(b.w.get(c).unwrap().weapon_sets.is_empty());
+    assert!(b.w.holdings(c).unwrap().weapon_sets.is_empty());
 }
 
 /// When an item chooses its slot, the equipment shall immediately find the last of its twenty slots (19) and none past it.
@@ -292,7 +292,7 @@ fn an_equipment_has_the_slots_0_to_19_and_no_more() {
 fn a_new_creatures_equipment_is_empty_with_set_0_active() {
     let mut b = Bench::new();
     let c = b.stranger();
-    let o = b.w.get(c).unwrap();
+    let o = b.w.holdings(c).unwrap();
     assert!(o.equipped.is_empty() && o.weapon_sets.is_empty());
     let sword = b.loose("sword");
     assert!(b.equip(c, sword, MAIN, ACTIVE));
@@ -359,7 +359,7 @@ fn a_slot_that_refuses_leaves_the_item_where_it_was() {
             OBJECT_INVALID,
             "{name}: the item stays where it was"
         );
-        let o = b.w.get(c).unwrap();
+        let o = b.w.holdings(c).unwrap();
         assert!(o.equipped.values().all(|&i| i != item), "{name}");
         if let Some((held_slot, held)) = occupant {
             assert_eq!(o.equipped.get(&held_slot), Some(&held), "{name}: the occupant stays");
@@ -482,7 +482,7 @@ fn equip_item_answers_whether_the_item_went_to_its_slot() {
             assert_eq!(b.slot(c, BOOTS), Some(boots), "{}", r.case);
         } else {
             assert!(
-                b.w.get(c).unwrap().equipped.is_empty() && b.in_pack(c, boots),
+                b.w.holdings(c).unwrap().equipped.is_empty() && b.in_pack(c, boots),
                 "{}",
                 r.case
             );
@@ -526,7 +526,7 @@ fn unequip_item_answers_0_for_an_object_that_is_no_creature_or_no_item() {
         "the second object is no item"
     );
     assert_eq!(b.slot(c, BOOTS), Some(boots));
-    assert!(b.w.get(chest).unwrap().inventory.is_empty());
+    assert!(b.w.holdings(chest).unwrap().inventory.is_empty());
 }
 
 /// Where UnequipItem finds the item.
@@ -565,7 +565,7 @@ fn unequip_item_moves_the_item_wherever_it_is_into_the_backpack() {
         assert_eq!(b.call(c, UNEQUIP_ITEM, &[O(c), O(item)]), [I(1)], "{name}");
         assert!(b.in_pack(c, item), "{name}");
         assert!(
-            b.slot(c, MAIN).is_none() && !b.w.get(chest).unwrap().inventory.contains(&item),
+            b.slot(c, MAIN).is_none() && !b.w.holdings(chest).unwrap().inventory.contains(&item),
             "{name}"
         );
     }

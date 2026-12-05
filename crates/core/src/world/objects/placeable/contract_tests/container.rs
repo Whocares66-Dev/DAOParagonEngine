@@ -17,10 +17,10 @@ use crate::world::objects::placeables::{
 #[test]
 fn a_placeable_is_empty_exactly_when_it_holds_no_item() {
     let (mut w, p) = made();
-    assert!(is_inventory_empty(seen(&w, p)));
+    assert!(is_inventory_empty(w.holdings(p).unwrap()));
     for n in 1..=3 {
         held_item(&mut w, p, 1);
-        assert!(!is_inventory_empty(seen(&w, p)), "{n} items");
+        assert!(!is_inventory_empty(w.holdings(p).unwrap()), "{n} items");
     }
 }
 
@@ -39,7 +39,7 @@ fn an_item_added_is_held_told_and_makes_the_placeable_interactive() {
             crate::game::items::inventory::add_item(&mut no_rules(&mut w).game, item, p),
             "before {before:?}"
         );
-        assert!(seen(&w, p).inventory.contains(&item));
+        assert!(w.holdings(p).unwrap().inventory.contains(&item));
         let mut added = 0;
         while let Some((to, q)) = w.next_due_to() {
             added += usize::from(
@@ -128,7 +128,8 @@ fn the_interactive_marker_shows_for_an_interactive_holder_offering_unlock_or_0xb
     for case in cases {
         let (mut w, p) = made_of(case.offers[0] * 100 + case.offers[1]);
         object(&mut w, p).interaction.interactive = case.interactive != 0;
-        object(&mut w, p)
+        w.holdings_mut(p)
+            .unwrap()
             .inventory
             .extend((0..case.items).map(|i| 1000 + i as u32));
         words(&mut w, p).load(case.state);
@@ -148,7 +149,7 @@ fn the_interactive_marker_shows_for_an_interactive_holder_offering_unlock_or_0xb
     let area = w.place(p).unwrap().area;
     let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     w.model_state_mut(c).unwrap().appearance = 300;
-    object(&mut w, c).inventory.push(1);
+    w.holdings_mut(c).unwrap().inventory.push(1);
     assert!(
         !placeable_should_show_interactive_effect(&w, Some(&Offers), c),
         "not a placeable"

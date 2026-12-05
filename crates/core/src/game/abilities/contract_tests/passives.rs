@@ -104,7 +104,7 @@ fn take_p(w: &mut World, c: u32, ability: i32) {
 fn hands(w: &mut World, c: u32, main: i32, off: i32) {
     for (slot, base) in [(SLOT_MAIN, main), (SLOT_OFFHAND, off)] {
         if base == 0 {
-            w.get_mut(c).unwrap().equipped.remove(&slot);
+            w.holdings_mut(c).unwrap().equipped.remove(&slot);
         } else {
             let i = item(w, "i", base);
             in_slot(w, c, slot, i);
@@ -473,7 +473,7 @@ fn the_hands_give_the_weapon_style() {
     let cr = creature(&mut w, area);
     let (sword, bow) = (item(&mut w, "s", MELEE), item(&mut w, "b", BOW));
     in_slot(&mut w, cr, SLOT_MAIN, sword);
-    w.get_mut(cr).unwrap().weapon_sets.insert((1, SLOT_MAIN), bow);
+    w.holdings_mut(cr).unwrap().weapon_sets.insert((1, SLOT_MAIN), bow);
     assert_eq!(
         style_of_hands(&mut w, cr),
         OneWeapon,

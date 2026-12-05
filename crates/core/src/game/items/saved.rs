@@ -248,7 +248,7 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
         }
         Holding::Slot { slot, set } => {
             let active = active_set(game.world, owner);
-            let Some(c) = game.world.get_mut(owner) else {
+            let Some(c) = game.world.holdings_mut(owner) else {
                 return Some(id);
             };
             if set == active || !WEAPON_SLOTS.contains(&slot) {
@@ -336,11 +336,11 @@ pub fn inventory_load(game: &mut Game<'_>, party: u32, saved: &SavedInventory<'_
     for item in saved.backpack.iter().chain(saved.plot_items) {
         restore_item(game, party, item, Holding::Pack);
     }
-    if let Some(p) = game.world.get_mut(party) {
+    if let Some(p) = game.world.holdings_mut(party) {
         p.purse.money = saved.money;
     }
     if let Some(recipes) = saved.recipes {
-        if let Some(p) = game.world.get_mut(party) {
+        if let Some(p) = game.world.holdings_mut(party) {
             p.recipes.clear();
         }
         for &recipe in recipes {

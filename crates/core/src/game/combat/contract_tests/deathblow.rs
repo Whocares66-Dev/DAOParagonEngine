@@ -308,7 +308,7 @@ fn choose(busy: Busy, kind: i32, playing: Option<i32>, no_target: bool, main_ite
             base_item: 3,
             ..crate::game::items::ItemTemplate::default()
         }));
-        w.get_mut(a)
+        w.holdings_mut(a)
             .unwrap()
             .equipped
             .insert(crate::game::items::SLOT_MAIN, sword);

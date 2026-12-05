@@ -199,7 +199,7 @@ fn the_weapon_is_the_bite_slots_item_else_the_hand_of_the_swings_side() {
         let (c, d, sword, robe) = blow_scene(&mut g);
         let bite_item = given_on_hit(&mut g, c, "sword", DAGGER_POWER);
         if bite {
-            g.w.get_mut(c).unwrap().equipped.insert(SLOT_BITE, bite_item);
+            g.w.holdings_mut(c).unwrap().equipped.insert(SLOT_BITE, bite_item);
         }
         let dagger_item = given_on_hit(&mut g, c, "sword", DAGGER_POWER);
         if dagger {
@@ -235,7 +235,7 @@ fn the_struck_creatures_chest_raises_its_own_on_hit_events() {
         let mut g = usable_game();
         let (c, d, _, robe) = blow_scene(&mut g);
         if !worn {
-            g.w.get_mut(d).unwrap().equipped.remove(&CHEST);
+            g.w.holdings_mut(d).unwrap().equipped.remove(&CHEST);
         }
         let events = struck(&mut g, c, d, &one_blow(HIT, d, MAIN_SWING), false);
         let chest: Vec<&(u32, EventData)> = events.iter().filter(|(to, _)| *to == robe).collect();
@@ -298,7 +298,7 @@ fn a_landed_shot_raises_the_ammunitions_on_hit_events_only() {
         let (c, d, _, _) = blow_scene(&mut g);
         let ammo = given_on_hit(&mut g, c, "sword", SWORD_POWER);
         if ammunition {
-            g.w.get_mut(c).unwrap().equipped.insert(SLOT_RANGEDAMMO, ammo);
+            g.w.holdings_mut(c).unwrap().equipped.insert(SLOT_RANGEDAMMO, ammo);
         }
         g.w.take_due_events_for_test();
         let events: Vec<(u32, i32, u32, u32, Vec<u32>, Vec<i32>)> =

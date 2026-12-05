@@ -171,7 +171,7 @@ pub fn fill_body_bag(game: &mut Game<'_>, bag: u32) {
     for set in 0..super::SETS {
         equipment::destroy_made_ammo(game, creature, set);
     }
-    let Some(c) = game.world.get(creature) else { return };
+    let Some(c) = game.world.holdings(creature) else { return };
     let droppable = |game: &Game<'_>, i: &u32| inventory::item(game.world, *i).is_some_and(|i| i.droppable);
     // A pool member's backpack and purse are the party's (the exe reads the creature's +0xBF0 location here). The
     // Inventory's iterator (`ItemIteratorHandle` 0x007641D0, CALL 0x006B9696; `Inventory::CreateIterator` 0x00740530) is a
@@ -216,11 +216,11 @@ pub fn lootable_body_bag(world: &World, tables: &dyn Data, creature: u32) -> Opt
         return None;
     }
     let bag = body_bag::body_bag(world, creature);
-    let b = world.get(bag).filter(|b| b.kind == ObjectType::Placeable)?;
+    world.get(bag).filter(|b| b.kind == ObjectType::Placeable)?;
     if placeable::placeable_action(world, Some(tables), bag, 0) == 0 {
         return None;
     }
-    (body_bag::has_loot(world, c) || !b.inventory.is_empty()).then_some(bag)
+    (body_bag::has_loot(world, c) || !world.holdings(bag)?.inventory.is_empty()).then_some(bag)
 }
 
 /// `CCCreature::HandleEmptiedBodyBag` (0x006A93F0), on the creature of an emptied body bag: its innate type-2 effects
@@ -246,7 +246,7 @@ pub(crate) fn emptied(game: &mut Game<'_>, container: u32) {
     let Some(o) = game.world.get(container).filter(|o| o.kind == ObjectType::Placeable) else {
         return;
     };
-    if !o.inventory.is_empty() {
+    if game.world.holdings(container).is_some_and(|h| !h.inventory.is_empty()) {
         return;
     }
     // After the +0x618 block, whatever +0x618 is, an empty inventory has its innate type-2 effects removed (0x0074E81E:

@@ -1254,12 +1254,12 @@ mod tests {
         let p = placeable(&mut w);
         let area = w.place(p).unwrap().area;
         let item = w.add(ObjectType::Item, "gem", "", area, Vec3::ZERO);
-        w.get_mut(p).unwrap().inventory.push(item);
+        w.holdings_mut(p).unwrap().inventory.push(item);
         w.take_due_for_test();
         for _ in 0..2 {
             frame(&mut w, 16.0);
         }
-        assert_eq!(w.get(p).unwrap().inventory, [item]);
+        assert_eq!(w.holdings(p).unwrap().inventory, [item]);
         assert!(w.get(item).is_some(), "the item is still there");
         let sent: Vec<_> = w
             .take_due_for_test()

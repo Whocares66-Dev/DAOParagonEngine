@@ -316,8 +316,8 @@ pub(crate) fn item_properties(world: &World, item: u32) -> Vec<(i32, i32)> {
 /// The creature wearing an item (in a slot of its active set), if any.
 pub(crate) fn wearer(world: &World, item: u32) -> Option<u32> {
     let owner = inventory::item(world, item)?.owner;
-    let o = world.get(owner)?;
-    (o.kind == ObjectType::Creature && o.equipped.values().any(|i| *i == item)).then_some(owner)
+    let worn = world.holdings(owner)?.equipped.values().any(|i| *i == item);
+    (world.get(owner)?.kind == ObjectType::Creature && worn).then_some(owner)
 }
 
 /// The runes attached to an item (+0x4BC), the empty slots left out.
@@ -354,7 +354,7 @@ pub fn landed_blow(
         }
         let held = |world: &World, c: u32, slot: i32| {
             world
-                .get(c)
+                .holdings(c)
                 .and_then(|o| o.equipped.get(&slot).copied())
                 .filter(|i| inventory::item(world, *i).is_some())
         };

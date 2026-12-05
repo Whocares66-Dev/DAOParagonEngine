@@ -191,7 +191,7 @@ fn an_item_loaded_from_a_save_enters_its_owner_quietly() {
             Owner::Party => b.w.pack_of(party),
             Owner::Chest => chest,
         };
-        assert!(b.w.get(held).unwrap().inventory.contains(&loaded), "{owner:?}");
+        assert!(b.w.holdings(held).unwrap().inventory.contains(&loaded), "{owner:?}");
         assert!(queued_added(&b).is_empty(), "{owner:?}");
         if let Owner::Chest = owner {
             assert!(b.with(|f| crate::game::items::inventory::add_item(&mut f.game, later, chest)));
@@ -278,7 +278,7 @@ fn the_partys_inventory_is_loaded_backpack_first_then_plot_items() {
             ..SavedInventory::default()
         };
         b.with(|f| crate::game::items::saved::inventory_load(&mut f.game, party, &list));
-        let held = b.w.get(b.w.pack_of(party)).unwrap().inventory.clone();
+        let held = b.w.holdings(b.w.pack_of(party)).unwrap().inventory.clone();
         let tags: Vec<String> = held.iter().map(|&i| b.w.get(i).unwrap().tag.to_string()).collect();
         assert_eq!(tags, pack, "{case}");
     }

@@ -386,7 +386,7 @@ fn a_creature_joining_the_pool_moves_its_pack_and_money_into_the_partys() {
     assert_eq!(held(&g, party), [mine, spare, plot]);
     assert_eq!(g.w.get(spare).unwrap().item.as_ref().unwrap().owner, party);
     assert_eq!(g.w.money(party), 7540);
-    assert_eq!(g.w.get(follower).unwrap().purse.money, 0);
+    assert_eq!(g.w.holdings(follower).unwrap().purse.money, 0);
     assert_eq!(g.call(hero, GET_CREATURE_MONEY, &[O(follower)]), [I(7540)]);
 }
 
@@ -435,7 +435,7 @@ fn a_followers_stored_equipment_goes_back_to_its_slot_and_is_then_forgotten() {
     let sword = b.loose("sword");
     assert!(b.equip(c, sword, MAIN, ACTIVE));
     b.call(c, STORE_FOLLOWER_INVENTORY, &[O(c), O(chest)]);
-    assert!(b.w.get(chest).unwrap().inventory.contains(&sword));
+    assert!(b.w.holdings(chest).unwrap().inventory.contains(&sword));
     assert_eq!(b.w.party_state.stored_items.get(&sword).map(|s| s.owner), Some(c));
     b.call(c, RESTORE_FOLLOWER_INVENTORY, &[O(c), O(chest)]);
     assert_eq!(b.slot(c, MAIN), Some(sword));

@@ -157,13 +157,13 @@ mod destroy_object_tests {
         let mut data = ItemData::of(&ItemTemplate::default());
         data.owner = chest;
         w.get_mut(item).unwrap().item = Some(data);
-        w.get_mut(chest).unwrap().inventory.push(item);
+        w.holdings_mut(chest).unwrap().inventory.push(item);
         (chest, item)
     }
 
     /// Whether the chest still holds the item, by both ends: the chest's list and the item's owner.
     fn held(w: &World, chest: u32, item: u32) -> bool {
-        let listed = w.get(chest).unwrap().inventory.contains(&item);
+        let listed = w.holdings(chest).unwrap().inventory.contains(&item);
         let owned = w.get(item).unwrap().item.as_ref().unwrap().owner == chest;
         assert_eq!(listed, owned);
         listed
@@ -215,10 +215,10 @@ mod destroy_object_tests {
         assert!(w.get(item).is_some(), "still there until its event");
         w.destroy_due();
         assert!(w.get(item).is_none());
-        assert!(!w.get(chest).unwrap().inventory.contains(&item));
+        assert!(!w.holdings(chest).unwrap().inventory.contains(&item));
         let x = w.get(kept).expect("not destroyable: kept");
         assert_eq!(x.item.as_ref().unwrap().owner, OBJECT_INVALID);
-        assert!(!w.get(kept_chest).unwrap().inventory.contains(&kept));
+        assert!(!w.holdings(kept_chest).unwrap().inventory.contains(&kept));
     }
 
     /// `CCItem::ForScript_DestroyObject` 0x00752C90 with 0: a worn item is taken off its wearer at once (the holder's
@@ -231,12 +231,12 @@ mod destroy_object_tests {
         let mut data = ItemData::of(&ItemTemplate::default());
         data.owner = c;
         w.get_mut(item).unwrap().item = Some(data);
-        w.get_mut(c)
+        w.holdings_mut(c)
             .unwrap()
             .equipped
             .insert(crate::game::items::SLOT_MAIN, item);
         destroy_object(&mut w, item, 0);
-        assert!(w.get(c).unwrap().equipped.is_empty(), "00752ca7: off its wearer");
+        assert!(w.holdings(c).unwrap().equipped.is_empty(), "00752ca7: off its wearer");
         let x = w.get(item).expect("not destroyed before its event");
         assert_eq!(x.item.as_ref().unwrap().owner, OBJECT_INVALID);
         assert!(w.activity(item).unwrap().destroy_pending);
@@ -273,7 +273,7 @@ mod destroy_object_tests {
         // event 0xB stands behind it in the queue.
         while w.next_due().is_some() {}
         assert!(w.get(item).is_none(), "its event 0xB came in the same drain");
-        assert!(!w.get(chest).unwrap().inventory.contains(&item));
+        assert!(!w.holdings(chest).unwrap().inventory.contains(&item));
     }
 
     /// 0x00659A26: `GetObjectById` answers null for an area, the module and the party: no flag, no event.

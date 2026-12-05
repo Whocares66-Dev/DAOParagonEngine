@@ -191,8 +191,8 @@ fn a_cutscene_actors_effects_follow_its_hide_and_show_then_its_items() {
     let area = area_of(&w, c);
     let spare = w.add(ObjectType::Item, "s", "s", area, Vec3::ZERO);
     let beyond = w.add(ObjectType::Item, "t", "t", area, Vec3::ZERO);
-    w.get_mut(c).unwrap().weapon_sets.insert((1, 0), spare);
-    w.get_mut(c).unwrap().equipped.insert(0x14, beyond);
+    w.holdings_mut(c).unwrap().weapon_sets.insert((1, 0), spare);
+    w.holdings_mut(c).unwrap().equipped.insert(0x14, beyond);
     hold_visual(&mut w, c, 4);
     hold_visual(&mut w, spare, 3);
     hold_visual(&mut w, beyond, 5);
@@ -239,7 +239,7 @@ fn a_creatures_equipped_items_effects_follow_its_moves_between_areas() {
     let (c, a, b) = wearing_two(&mut w);
     let area = area_of(&w, c);
     let spare = w.add(ObjectType::Item, "s", "s", area, Vec3::ZERO);
-    w.get_mut(c).unwrap().weapon_sets.insert((1, 0), spare);
+    w.holdings_mut(c).unwrap().weapon_sets.insert((1, 0), spare);
     hold_visual(&mut w, spare, 3);
     hold_visual(&mut w, c, 4);
     rule(&mut w, None, |f| {
@@ -796,7 +796,7 @@ fn wearing_two(world: &mut World) -> (u32, u32, u32) {
     let area = area_of(world, c);
     let a = world.add(ObjectType::Item, "a", "a", area, Vec3::ZERO);
     let b = world.add(ObjectType::Item, "b", "b", area, Vec3::ZERO);
-    world.get_mut(c).unwrap().equipped.extend([(4, b), (1, a)]);
+    world.holdings_mut(c).unwrap().equipped.extend([(4, b), (1, a)]);
     hold_visual(world, a, 1);
     hold_visual(world, b, 2);
     world.visuals.forget_shown();

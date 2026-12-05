@@ -47,10 +47,10 @@ fn the_interface_equips_nothing_for_no_item_and_plays_no_click_for_a_refusal() {
             "{name}"
         );
     }
-    assert!(b.w.get(c).unwrap().equipped.is_empty());
+    assert!(b.w.holdings(c).unwrap().equipped.is_empty());
     let refused = b.with(|f| crate::game::items::equip_item_gui(&mut f.game, c, sword, CHEST));
     assert_eq!((refused.done, refused.sound_row), (false, None), "a refused equip");
-    assert!(b.w.get(c).unwrap().equipped.is_empty());
+    assert!(b.w.holdings(c).unwrap().equipped.is_empty());
 }
 
 /// A case of the click tables: the base item's Type and SoundVariation, the equip's row, and the unequip's.

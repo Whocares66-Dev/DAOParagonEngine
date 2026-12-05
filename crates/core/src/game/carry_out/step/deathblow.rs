@@ -67,7 +67,7 @@ pub(super) fn begin_deathblow<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn Command
     let target = command.objects.first().copied().unwrap_or(OBJECT_INVALID);
     let script_type = command.ints.first().copied().unwrap_or(0);
     let figures = host.deathblow_figures(target);
-    let bare_model = cx.game.world.get(attacker).is_some_and(|o| o.equipped.is_empty());
+    let bare_model = cx.game.world.holdings(attacker).is_some_and(|o| o.equipped.is_empty());
     let started = deathblow::deathblow_start(
         cx.game,
         attacker,

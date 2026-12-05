@@ -386,10 +386,10 @@ fn load_items_from_template_puts_the_templates_items_on_the_creature_given() {
         let (c, caller) = (b.stranger(), b.stranger());
         let args = [O(c), S(Arc::from("mage")), I(replace)];
         assert!(b.call(caller, LOAD_ITEMS_FROM_TEMPLATE, &args).is_empty(), "{case}");
-        let slots: Vec<i32> = b.w.get(c).unwrap().equipped.keys().copied().collect();
+        let slots: Vec<i32> = b.w.holdings(c).unwrap().equipped.keys().copied().collect();
         assert_eq!((slots, b.w.backpack(c).len()), (worn.to_vec(), backpack), "{case}");
         assert!(
-            b.w.get(caller).unwrap().equipped.is_empty(),
+            b.w.holdings(caller).unwrap().equipped.is_empty(),
             "{case}: the caller wears nothing"
         );
     }
@@ -406,15 +406,15 @@ fn load_items_from_template_replaces_what_the_creature_wears() {
     let load = |b: &mut Bench, replace| b.call(c, LOAD_ITEMS_FROM_TEMPLATE, &[O(c), S(Arc::from("mage")), I(replace)]);
     load(&mut b, 0);
     assert!(b.w.get(old).is_none(), "the sword worn is destroyed");
-    let robe = b.w.get(c).unwrap().equipped[&CHEST];
+    let robe = b.w.holdings(c).unwrap().equipped[&CHEST];
     assert_eq!(b.w.get(robe).unwrap().resref, "robe");
     assert!(!b.data(robe).droppable);
     assert!(b.w.backpack(c).is_empty());
     assert!((crate::game::items::contract_tests::armour(&b.w, c) - LEATHER_BOOTS_ARMOUR).abs() < 1e-6);
     load(&mut b, 1);
     assert!(b.w.get(robe).is_none(), "the robe worn is destroyed");
-    assert_eq!((b.w.get(c).unwrap().equipped.len(), b.w.backpack(c).len()), (2, 1));
-    let held: Vec<u32> = b.w.get(c).unwrap().equipped.values().copied().collect();
+    assert_eq!((b.w.holdings(c).unwrap().equipped.len(), b.w.backpack(c).len()), (2, 1));
+    let held: Vec<u32> = b.w.holdings(c).unwrap().equipped.values().copied().collect();
     assert!((crate::game::items::contract_tests::armour(&b.w, c) - LEATHER_BOOTS_ARMOUR).abs() < 1e-6);
     b.w.destroy(c);
     assert!(held.iter().all(|i| b.w.get(*i).is_none()));
@@ -435,12 +435,12 @@ fn load_items_from_template_given_no_creature_gives_nothing() {
     }
     assert_eq!(
         (
-            b.w.get(chest).unwrap().inventory.clone(),
-            b.w.get(chest).unwrap().equipped.len()
+            b.w.holdings(chest).unwrap().inventory.clone(),
+            b.w.holdings(chest).unwrap().equipped.len()
         ),
         (vec![kept], 0)
     );
-    assert!(b.w.get(c).unwrap().equipped.is_empty() && b.w.backpack(c).is_empty());
+    assert!(b.w.holdings(c).unwrap().equipped.is_empty() && b.w.backpack(c).is_empty());
 }
 
 /// How a case of the items a creature's template cannot have it use differs: the robe is damaged, or is armour asking 14 of
@@ -530,7 +530,7 @@ fn a_template_item_its_creature_cannot_use_is_carried_and_not_worn() {
             .properties
             .store(REQUIRED_PROPERTY, crate::world::properties::BASE, HERO_VALUE);
         b.call(c, LOAD_ITEMS_FROM_TEMPLATE, &[O(c), S(Arc::from("mage")), I(1)]);
-        let slots: Vec<i32> = b.w.get(c).unwrap().equipped.keys().copied().collect();
+        let slots: Vec<i32> = b.w.holdings(c).unwrap().equipped.keys().copied().collect();
         assert_eq!(slots, worn, "{case}");
         let carried = b.w.backpack(c).iter().any(|i| b.w.get(*i).unwrap().resref == "robe");
         assert_eq!(carried, !worn.contains(&CHEST), "{case}");
@@ -545,7 +545,7 @@ fn a_placeable_loaded_from_its_template_holds_the_templates_items() {
     let mut b = bench();
     let chest = placeable(&mut b, "chest");
     b.with(|f| crate::game::items::give_placeable_items(&mut f.game, chest, "chest.utp"));
-    let held = b.w.get(chest).unwrap().inventory.clone();
+    let held = b.w.holdings(chest).unwrap().inventory.clone();
     assert_eq!(held.len(), 2, "the entry whose item is not there is skipped");
     let first = b.w.get(held[0]).unwrap();
     let i = first.item.as_ref().unwrap();
@@ -709,7 +709,7 @@ fn a_store_stocks_its_templates_entries_as_an_item_list_does() {
         )
     });
     let w = &b.w;
-    let held = w.get(store).unwrap().inventory.clone();
+    let held = w.holdings(store).unwrap().inventory.clone();
     assert_eq!(held.len(), 1);
     let i = w.get(held[0]).unwrap().item.as_ref().unwrap();
     let got = Held {

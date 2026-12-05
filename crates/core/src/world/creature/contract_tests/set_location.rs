@@ -67,7 +67,7 @@ fn a_creature_set_into_an_area_has_its_effects_applied_again() {
     for (case, by, elsewhere, shown) in cases {
         let (mut w, c, here, there) = controlled_in_area();
         let item = w.add(ObjectType::Item, "i", "i", here, Vec3::ZERO);
-        w.get_mut(c).unwrap().equipped.insert(SLOT, item);
+        w.holdings_mut(c).unwrap().equipped.insert(SLOT, item);
         w.effects_mut(c).unwrap().push(stopped_visual(c, 1));
         w.effects_mut(item).unwrap().push(stopped_visual(item, 2));
         let area = if elsewhere { there } else { here };
@@ -112,7 +112,7 @@ fn a_creature_set_into_no_area_switches_its_items_effects_off_and_on() {
             p.w.put_in_area(c, OBJECT_INVALID);
         }
         let item = p.w.add(ObjectType::Item, "i", "i", OBJECT_INVALID, Vec3::ZERO);
-        p.w.get_mut(c).unwrap().equipped.insert(SLOT, item);
+        p.w.holdings_mut(c).unwrap().equipped.insert(SLOT, item);
         p.w.effects_mut(item).unwrap().push(EffectData {
             // Its visual made: `ApplyVisualEffect` 0x007A00A0 wrote the row into engine int 2.
             engine: DataArrays::from(Lists {

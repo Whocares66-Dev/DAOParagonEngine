@@ -220,7 +220,7 @@ impl Scene {
         let item = self.give(corpse, resref, 1);
         self.b
             .with(|f| crate::game::items::inventory::detach(&mut f.game, item));
-        let c = self.b.w.get_mut(corpse).unwrap();
+        let c = self.b.w.holdings_mut(corpse).unwrap();
         match set {
             Some(set) => c.weapon_sets.insert((set, slot), item),
             None => c.equipped.insert(slot, item),
@@ -311,7 +311,7 @@ fn a_refused_move_fails_a_take_all_and_the_rest_go_on() {
                 .0
             })
             .collect();
-        s.b.w.get_mut(chest).unwrap().inventory = list.clone();
+        s.b.w.holdings_mut(chest).unwrap().inventory = list.clone();
         let (loot, _) =
             s.b.with_printed(|f| crate::game::items::loot::acquire_all_items(&mut f.game, hero, chest));
         let want: Vec<u32> = moves.iter().map(|i| list[*i]).collect();
@@ -391,7 +391,7 @@ fn a_member_takes_into_the_partys_backpack_against_its_size() {
     assert_eq!(s.b.held(chest), [sword]);
     let party = s.b.w.party();
     let size = BACKPACK_MAX as i32 + 1;
-    s.b.w.get_mut(party).unwrap().purse.max_slots = size;
+    s.b.w.holdings_mut(party).unwrap().purse.max_slots = size;
     assert_eq!(
         s.b.with_printed(|f| crate::game::items::loot::acquire_all_items(&mut f.game, hero, chest))
             .0
@@ -664,7 +664,7 @@ fn a_fill_moves_every_droppable_item_into_the_bag() {
     );
     assert_eq!(s.b.stack(copper), 40);
     assert_eq!(s.b.held(corpse), [kept]);
-    let body = s.b.w.get(corpse).unwrap();
+    let body = s.b.w.holdings(corpse).unwrap();
     assert!(body.equipped.is_empty());
     assert_eq!(body.weapon_sets.values().copied().collect::<Vec<_>>(), [kept_on]);
     s.b.with_printed(|f| fill_body_bag(&mut f.game, corpse));
@@ -674,7 +674,7 @@ fn a_fill_moves_every_droppable_item_into_the_bag() {
     let (corpse, bag) = s.corpse_and_bag();
     let vial = s.give(corpse, "vial", 1);
     let sword = s.give(corpse, "sword", 1);
-    s.b.w.get_mut(corpse).unwrap().inventory = vec![vial, sword];
+    s.b.w.holdings_mut(corpse).unwrap().inventory = vec![vial, sword];
     s.b.w.set_max_slots(bag, 1);
     s.b.with_printed(|f| fill_body_bag(&mut f.game, bag));
     assert_eq!(
@@ -1287,7 +1287,7 @@ fn a_recipe_item_is_learnt_into_its_inventorys_list() {
         let list = if member {
             s.b.w.party_recipes().to_vec()
         } else {
-            s.b.w.get(hero).unwrap().recipes.clone()
+            s.b.w.holdings(hero).unwrap().recipes.clone()
         };
         assert_eq!(list, after, "{case}");
         assert_eq!(

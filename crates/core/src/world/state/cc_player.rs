@@ -297,7 +297,7 @@ mod tests {
         w.create_party();
         let party = w.party();
         assert_eq!(w.money(party), 0);
-        assert!(w.get(party).unwrap().inventory.is_empty());
+        assert!(w.holdings(party).unwrap().inventory.is_empty());
         assert!(w.party_recipes().is_empty());
     }
 

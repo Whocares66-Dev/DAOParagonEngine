@@ -404,7 +404,7 @@ fn an_item_leaving_the_pack_passes_its_source_on_or_takes_the_ability() {
     let (mut w, hero, active, idle) = item_party();
     let (a, b) = (item(&mut w, "pot", POULTICE), item(&mut w, "pot", POULTICE));
     on_item_added(&mut w, a);
-    w.get_mut(w.party()).unwrap().inventory.push(b);
+    w.holdings_mut(w.party()).unwrap().inventory.push(b);
     remove_item_ability_from_members(&mut w, a, POULTICE, "pot");
     assert_eq!(
         [hero, active, idle].map(|o| source(&w, o, POULTICE, "pot")),
@@ -420,7 +420,7 @@ fn an_item_leaving_the_pack_passes_its_source_on_or_takes_the_ability() {
         on_item_added(&mut w, pot);
         on_item_added(&mut w, elixir);
         if other_tag_left {
-            w.get_mut(w.party()).unwrap().inventory.push(elixir);
+            w.holdings_mut(w.party()).unwrap().inventory.push(elixir);
         }
         for o in [hero, active, idle] {
             queue_use(&mut w, o, POULTICE);

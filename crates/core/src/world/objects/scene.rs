@@ -542,7 +542,7 @@ mod tests {
         let here = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
         let item = w.add(ObjectType::Item, "i", "", here, Vec3::ZERO);
-        w.get_mut(c).unwrap().equipped.insert(3, item);
+        w.holdings_mut(c).unwrap().equipped.insert(3, item);
         set_visible(&mut w, c, false, 0.0, 0.0);
         assert_eq!(w.effects_requests, [(item, HolderEffects::Remove)]);
         w.effects_requests.clear();
@@ -571,7 +571,7 @@ mod tests {
     fn set_visible_0x006aa890_changes_nothing_when_the_visible_byte_is_as_asked() {
         let (mut w, c) = creature_in_explore();
         let item = w.add(ObjectType::Item, "i", "", w.place(c).unwrap().area, Vec3::ZERO);
-        w.get_mut(c).unwrap().equipped.insert(3, item);
+        w.holdings_mut(c).unwrap().equipped.insert(3, item);
         assert!(controller_drawn(&w, c), "fixture: a creature starts shown");
         set_visible(&mut w, c, true, 0.0, 0.0);
         assert!(w.visible_changed.is_empty() && w.effects_requests.is_empty());

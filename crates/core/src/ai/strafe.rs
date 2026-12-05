@@ -594,7 +594,7 @@ mod tests {
             stack: 1,
             ..Default::default()
         }));
-        w.get_mut(hero)
+        w.holdings_mut(hero)
             .unwrap()
             .equipped
             .insert(crate::game::items::SLOT_MAIN, bow);

@@ -353,7 +353,7 @@ fn chest_of_swords(b: &mut Bench) -> (u32, Chest) {
     let items = [(); 3].map(|()| {
         let item = b.loose("sword");
         b.data(item).owner = chest;
-        b.w.get_mut(chest).unwrap().inventory.push(item);
+        b.w.holdings_mut(chest).unwrap().inventory.push(item);
         item
     });
     (chest, items)
@@ -455,7 +455,7 @@ fn an_attribute_changed_on_a_listed_item_takes_it_out_and_adds_it_again() {
         let queued = b.w.pending_events().len();
         change.apply(&mut b, chest, items);
         let want: Vec<u32> = order.iter().map(|&n| items[n]).collect();
-        assert_eq!(b.w.get(chest).unwrap().inventory, want, "{case}");
+        assert_eq!(b.w.holdings(chest).unwrap().inventory, want, "{case}");
         assert!(
             items.iter().all(|&i| b.data(i).owner == chest),
             "{case}: the same holder"
@@ -637,14 +637,14 @@ fn a_stack_size_of_zero_or_less_takes_the_item_out_and_queues_its_destruction() 
         let loose = b.loose("arrows");
         let held = b.loose("arrows");
         b.data(held).owner = c;
-        b.w.get_mut(c).unwrap().inventory.push(held);
+        b.w.holdings_mut(c).unwrap().inventory.push(held);
         for item in [loose, held] {
             b.call(c, SET_ITEM_STACK_SIZE, &[O(item), I(asked)]);
             let o = b.w.get(item).expect("still there until its event");
             assert!(b.w.activity(item).unwrap().destroy_pending, "asked {asked}");
             assert_eq!(o.item.as_ref().unwrap().owner, OBJECT_INVALID, "asked {asked}");
         }
-        assert!(!b.w.get(c).unwrap().inventory.contains(&held));
+        assert!(!b.w.holdings(c).unwrap().inventory.contains(&held));
         b.w.destroy_due();
         assert!(b.w.get(loose).is_none() && b.w.get(held).is_none(), "asked {asked}");
     }
@@ -659,10 +659,10 @@ fn an_item_that_cannot_be_destroyed_leaves_its_holder_and_is_kept() {
     let c = b.stranger();
     let held = b.loose("arrows");
     b.data(held).owner = c;
-    b.w.get_mut(c).unwrap().inventory.push(held);
+    b.w.holdings_mut(c).unwrap().inventory.push(held);
     b.w.get_mut(held).unwrap().removal.destroyable = false;
     b.call(c, SET_ITEM_STACK_SIZE, &[O(held), I(0)]);
-    assert!(!b.w.get(c).unwrap().inventory.contains(&held));
+    assert!(!b.w.holdings(c).unwrap().inventory.contains(&held));
     b.w.destroy_due();
     assert!(b.w.get(held).is_some());
 }
@@ -702,11 +702,11 @@ fn using_one_of_a_stack_lowers_it_and_the_last_one_leaves_its_holder() {
         match left {
             Some(n) => {
                 assert_eq!(b.data(item).clone(), ItemData { stack: n, ..before }, "{case}");
-                assert!(b.w.get(c).unwrap().inventory.contains(&item), "{case}");
+                assert!(b.w.holdings(c).unwrap().inventory.contains(&item), "{case}");
             }
             None => {
                 assert!(
-                    !b.w.get(c).unwrap().inventory.contains(&item),
+                    !b.w.holdings(c).unwrap().inventory.contains(&item),
                     "{case}: out of its holder"
                 );
                 let o = b.w.get(item).expect("not destroyed before its event");
@@ -746,7 +746,7 @@ fn a_destroy_event_destroys_an_unheld_item_and_leaves_one_that_cannot_be_destroy
     b.w.destroy_due();
     let holder = b.w.pack_of(hero);
     assert!(b.w.get(unheld).is_none(), "the unheld item is destroyed");
-    assert!(b.w.get(holder).unwrap().inventory.contains(&kept), "still held");
+    assert!(b.w.holdings(holder).unwrap().inventory.contains(&kept), "still held");
     assert_eq!(b.data(kept).owner, holder);
     let removed =
         b.w.take_due_for_test()
@@ -793,7 +793,7 @@ fn heraldry_set_by_a_script_is_written_to_the_holders_appearance_slot_of_the_ite
         let item = b.item_of(HERALDRY_BASE);
         b.data(item).owner = c;
         assert!(
-            !b.w.get(c).unwrap().equipped.values().any(|&i| i == item),
+            !b.w.holdings(c).unwrap().equipped.values().any(|&i| i == item),
             "{case}: held, not worn"
         );
         assert!(

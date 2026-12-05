@@ -308,7 +308,7 @@ pub(crate) fn armed(w: &mut World, area: u32, appearance: i32, base_item: Option
             stack: 1,
             ..Default::default()
         }));
-        w.get_mut(c).unwrap().equipped.insert(0, item);
+        w.holdings_mut(c).unwrap().equipped.insert(0, item);
     }
     c
 }

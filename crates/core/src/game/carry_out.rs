@@ -343,7 +343,10 @@ pub fn use_check(world: &World, target: u32, user: u32, sees: bool) -> Result<bo
         return Err(USE_INVALID_DATA);
     };
     let placeable = t.kind == crate::world::state::object::ObjectType::Placeable;
-    if world.is_dead(target) && !(placeable && !placeables::is_inventory_empty(t)) {
+    let holds = world
+        .holdings(target)
+        .is_some_and(|h| !placeables::is_inventory_empty(h));
+    if world.is_dead(target) && !(placeable && holds) {
         return Err(USE_INVALID_DATA);
     }
     if !sees {

@@ -292,7 +292,7 @@ pub(super) fn in_modes(w: &mut World, c: u32, modes: &[i32]) {
 pub(super) fn droppable(w: &mut World, holder: u32, worn: bool) -> u32 {
     let item = crate::game::combat::tests::item(w, holder, true);
     if worn {
-        let o = w.get_mut(holder).unwrap();
+        let o = w.holdings_mut(holder).unwrap();
         o.inventory.retain(|&i| i != item);
         o.equipped.insert(crate::game::items::SLOT_MAIN, item);
     }
@@ -353,7 +353,7 @@ pub(super) fn carried(w: &mut World, holder: u32, plot: bool) -> u32 {
     data.droppable = false;
     data.owner = holder;
     let pack = w.pack_of(holder);
-    w.get_mut(pack).unwrap().inventory.push(item);
+    w.holdings_mut(pack).unwrap().inventory.push(item);
     item
 }
 
@@ -407,7 +407,7 @@ pub(super) fn humanoid(w: &mut World, area: u32) -> u32 {
 pub(super) fn in_hand(w: &mut World, c: u32) -> u32 {
     let area = w.place(c).unwrap().area;
     let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
-    w.get_mut(c).unwrap().equipped.insert(0, item);
+    w.holdings_mut(c).unwrap().equipped.insert(0, item);
     item
 }
 

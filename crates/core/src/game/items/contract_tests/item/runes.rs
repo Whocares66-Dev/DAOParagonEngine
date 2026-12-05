@@ -74,7 +74,7 @@ fn a_material_set_by_a_script_is_held_whoever_holds_the_item() {
         };
         if place != OBJECT_INVALID {
             b.data(item).owner = place;
-            b.w.get_mut(place).unwrap().inventory.push(item);
+            b.w.holdings_mut(place).unwrap().inventory.push(item);
         }
         assert!(b.call(c, SET_ITEM_MATERIAL_TYPE, &[O(item), I(material)]).is_empty());
         assert_eq!(

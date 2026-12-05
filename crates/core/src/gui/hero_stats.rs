@@ -373,8 +373,9 @@ pub fn write_hero_stats_xml(
     let active = crate::game::items::active_set(world, hero);
     let mut equipped = Element::new("EquippedItems");
     equipped.set_attribute("ActiveSet", active);
-    let worn = h.equipped.iter().map(|(&slot, &item)| (slot, item, false));
-    let stored = h.weapon_sets.iter().map(|(&(_, slot), &item)| (slot, item, true));
+    let held = world.holdings(hero)?;
+    let worn = held.equipped.iter().map(|(&slot, &item)| (slot, item, false));
+    let stored = held.weapon_sets.iter().map(|(&(_, slot), &item)| (slot, item, true));
     for (slot, item, stored) in worn.chain(stored) {
         let Some(o) = world.get(item) else { continue };
         let mut e = Element::new("Slot");
@@ -807,11 +808,13 @@ mod tests {
         let set0 = item(&mut w, "set0", 1, &[]);
         let set1 = item(&mut w, "set1", 1, &[]);
         {
-            let h = w.get_mut(hero).unwrap();
+            let h = w.holdings_mut(hero).unwrap();
             h.weapon_sets.insert((1, SLOT_MAIN), set1);
             h.weapon_sets.insert((0, SLOT_OFFHAND), set0);
             h.equipped.insert(5, worn);
-            crate::test_support::creature_data_mut(h).gear.active_weapon_set = 1;
+            crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
+                .gear
+                .active_weapon_set = 1;
         }
         let root = player(&mut w, &Fixture::default());
         let equipped = root.child("EquippedItems").unwrap();
@@ -833,12 +836,14 @@ mod tests {
             let armour = item(&mut w, "armour", 1, &[]);
             let bow = item(&mut w, "bow", 1, &[]);
             {
-                let h = w.get_mut(hero).unwrap();
+                let h = w.holdings_mut(hero).unwrap();
                 h.equipped.insert(SLOT_MAIN, sword);
                 h.equipped.insert(SLOT_RANGEDAMMO, arrows);
                 h.equipped.insert(3, armour);
                 h.weapon_sets.insert((1 - active, SLOT_OFFHAND), bow);
-                crate::test_support::creature_data_mut(h).gear.active_weapon_set = active;
+                crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
+                    .gear
+                    .active_weapon_set = active;
             }
             let root = player(&mut w, &Fixture::default());
             let equipped = root.child("EquippedItems").unwrap();
@@ -882,7 +887,7 @@ mod tests {
         let sword = item(&mut w, "gen_im_wep_mel_lsw", 1, &[]);
         let arrows = item(&mut w, "gen_im_wep_rng_amm", 20, &[]);
         {
-            let h = w.get_mut(hero).unwrap();
+            let h = w.holdings_mut(hero).unwrap();
             h.equipped.insert(SLOT_MAIN, sword);
             h.equipped.insert(SLOT_RANGEDAMMO, arrows);
         }
@@ -915,7 +920,7 @@ mod tests {
         w.get_mut(sword).unwrap().item.as_mut().unwrap().runes = vec![rune];
         let plain = item(&mut w, "plain", 1, &[]);
         {
-            let h = w.get_mut(hero).unwrap();
+            let h = w.holdings_mut(hero).unwrap();
             h.equipped.insert(SLOT_MAIN, sword);
             h.equipped.insert(4, plain);
         }

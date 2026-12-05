@@ -381,7 +381,7 @@ fn a_worn_item_taken_leaves_its_slot() {
         c
     );
     assert_eq!(g.slot(c, MAIN), None);
-    assert!(!g.w.get(c).unwrap().inventory.contains(&sword));
+    assert!(!g.w.holdings(c).unwrap().inventory.contains(&sword));
     assert_eq!(g.w.get(sword).unwrap().item.as_ref().unwrap().owner, OBJECT_INVALID);
 }
 
@@ -598,7 +598,7 @@ fn remove_items_by_tag_asks_the_equipment_only_for_what_the_backpack_lacks() {
     let packed = g.create("sword", c, 1);
     g.call(c, REMOVE_ITEMS_BY_TAG, &[O(c), s("sword"), I(2)]);
     assert!(
-        !g.w.get(c).unwrap().inventory.contains(&packed) && !g.gone(packed),
+        !g.w.holdings(c).unwrap().inventory.contains(&packed) && !g.gone(packed),
         "the short backpack's item is taken out and destroyed by no one"
     );
     let worn_destroyed = [main, off].iter().filter(|&&i| g.gone(i)).count();

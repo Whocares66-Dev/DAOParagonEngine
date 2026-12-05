@@ -6,6 +6,7 @@ use crate::world::level::Install;
 use crate::world::level::creature_spawn::{ClipTree, DrawnAs};
 use crate::world::level::hero::{Player, Walker, spawn_character};
 use bevy::prelude::*;
+use paragon_core::game::items::list_item_location::Holdings;
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object::model_state::ModelState;
 
@@ -50,15 +51,16 @@ pub struct DrawnHands(Vec<(i32, u32)>);
 pub struct Redress(pub(super) daolib_sys::Look);
 
 /// A creature other than the hero whose cut changed what it wears, drawn again in place where that changes its looks
-/// (Actor::Bind's IsDifferentFrom 0x00747EF0, then SetAppearance; a bareheaded creature in a cut that takes
-/// helmets off stays as it is). The hero's is `redraw_hero`. Its looks are core's read of the creature's equipment over the
-/// rules' world ([`crate::creature::character::worn_items`]); its writes are commands. A frame in which no object and
-/// no object's model state changed is skipped.
+/// (Actor::Bind's IsDifferentFrom 0x00747EF0, then SetAppearance; a bareheaded creature in a cut that takes helmets off
+/// stays as it is). The hero's is `redraw_hero`. Its looks are core's read of the creature's equipment over the rules'
+/// world ([`crate::creature::character::worn_items`]); its writes are commands. A frame in which no object changed,
+/// neither its own fields (a cut's worn set) nor its model state (an appearance) nor what it holds and wears (an equip,
+/// a weapon switch), is skipped.
 pub fn redraw_worn(
     mut commands: Commands,
     install: Res<Install>,
     world: &World,
-    changed: Query<(), Or<(Changed<Object>, Changed<ModelState>)>>,
+    changed: Query<(), Or<(Changed<Object>, Changed<ModelState>, Changed<Holdings>)>>,
     creatures: Query<(Entity, &Draws, Option<&DrawnWorn>, Option<&DrawnHands>), (With<DrawnAs>, Without<Player>)>,
 ) {
     use crate::creature::character::{template_look, worn_items};
@@ -68,9 +70,10 @@ pub fn redraw_worn(
     }
     let world = rules::rules(world);
     for (entity, object, drawn, hands) in &creatures {
-        let (Some(o), Some(model)) = (
+        let (Some(o), Some(model), Some(worn)) = (
             world.ecs().get::<Object>(object.0),
             world.ecs().get::<ModelState>(object.0),
+            world.ecs().get::<Holdings>(object.0),
         ) else {
             continue;
         };
@@ -78,7 +81,7 @@ pub fn redraw_worn(
         let held = DrawnHands(
             [0, 1]
                 .into_iter()
-                .filter_map(|slot| o.equipped.get(&slot).map(|&item| (slot, item)))
+                .filter_map(|slot| worn.equipped.get(&slot).map(|&item| (slot, item)))
                 .collect(),
         );
         // The first look at a creature takes the hands it was drawn with; a change after that is a weapon switch or an equip.
@@ -369,6 +372,59 @@ mod redraw_changed_tests {
         assert!(
             app.world().get_entity(entity).is_err(),
             "let go in the frame its appearance changed"
+        );
+    }
+}
+
+#[cfg(test)]
+mod redraw_worn_tests {
+    use super::{DrawnHands, redraw_worn};
+    use crate::scripting::rules;
+    use crate::world::level::creature_spawn::DrawnAs;
+    use bevy::prelude::*;
+    use paragon_core::game::items::SLOT_MAIN;
+    use paragon_core::world::state::object::ObjectType;
+
+    /// The appearance the creature is drawn as.
+    const DRAWN: i32 = 1;
+
+    /// The weapon hands a drawn creature's figure was last seen with, none before its first frame.
+    fn hands(app: &App, entity: Entity) -> Option<Vec<(i32, u32)>> {
+        app.world().get::<DrawnHands>(entity).map(|h| h.0.clone())
+    }
+
+    /// When a creature is given another item in its weapon hands in a frame in which none of its object's own fields
+    /// changed (an equip writes only what it holds and wears), the redraw of what it wears shall see in that frame that
+    /// its hands hold other items than its figure was drawn with.
+    #[test]
+    fn an_equip_alone_is_seen_by_the_redraw_of_what_a_creature_wears_in_its_frame() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let mut app = App::new();
+        app.insert_resource(crate::world::level::Install(install));
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        app.add_systems(Update, redraw_worn);
+        let (creature, sword) = {
+            let w = rules::rules_mut(app.world_mut());
+            let here = w.place(w.hero()).unwrap().area;
+            let creature = w.add(ObjectType::Creature, "armed", "", here, Default::default());
+            let sword = w.add(ObjectType::Item, "sword", "", here, Default::default());
+            (creature, sword)
+        };
+        let entity = crate::scripting::objects::spawn_drawing(app.world_mut(), creature, DrawnAs(DRAWN));
+        app.update();
+        assert_eq!(hands(&app, entity), Some(vec![]), "drawn empty-handed");
+        rules::rules_mut(app.world_mut())
+            .holdings_mut(creature)
+            .unwrap()
+            .equipped
+            .insert(SLOT_MAIN, sword);
+        app.update();
+        assert_eq!(
+            hands(&app, entity),
+            Some(vec![(SLOT_MAIN, sword)]),
+            "the equip seen in its frame"
         );
     }
 }

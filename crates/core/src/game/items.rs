@@ -406,7 +406,7 @@ pub(crate) fn remove_before_destroy(world: &mut World, item: u32) {
 /// An item destroyed leaves whoever held it: out of its slot or inventory, what its stats added
 /// to the wearer's modifiers taken off (World::destroy, which has no scripts to tell).
 pub(crate) fn release(world: &mut World, id: u32, tag: &str, item: &ItemData) {
-    let Some(owner) = world.get_mut(item.owner) else {
+    let Some(owner) = world.holdings_mut(item.owner) else {
         return;
     };
     owner.equipped.retain(|_, i| *i != id);
@@ -464,7 +464,7 @@ fn resolve_set(world: &World, creature: u32, set: i32) -> i32 {
 /// `ItemLocation::GetItemAt` at 0x00797C2F), any other set's are that set's own storage (+0x48, `SlotItemLocation::ItemIn` at
 /// 0x00797C5E), which has the three weapon slots alone (`EquipmentSet` 0x0080D390), so any other slot of it holds nothing.
 fn in_slot(world: &World, creature: u32, slot: i32, set: i32) -> Option<u32> {
-    let o = world.get(creature)?;
+    let o = world.holdings(creature)?;
     if set == active_set(world, creature) || !(0..SETS).contains(&set) {
         o.equipped.get(&slot).copied()
     } else {

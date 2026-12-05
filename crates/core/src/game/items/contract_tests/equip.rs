@@ -210,8 +210,10 @@ struct TwoSets {
 fn two_sets(b: &mut Bench, active: i32) -> TwoSets {
     let c = b.stranger();
     let [sword, armour, axe] = [b.loose("sword"), b.loose("sword"), b.loose("sword")];
-    let o = b.w.get_mut(c).unwrap();
-    crate::test_support::creature_data_mut(o).gear.active_weapon_set = active;
+    crate::test_support::creature_data_mut(b.w.get_mut(c).unwrap())
+        .gear
+        .active_weapon_set = active;
+    let o = b.w.holdings_mut(c).unwrap();
     o.equipped.insert(MAIN, sword);
     o.equipped.insert(CHEST, armour);
     o.weapon_sets.insert((1 - active, MAIN), axe);

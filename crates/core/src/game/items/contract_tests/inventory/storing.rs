@@ -87,7 +87,7 @@ fn store_follower_inventory_moves_every_sets_equipment_and_notes_each() {
             .is_empty()
     );
     assert_eq!(sorted(held(&f.g, f.chest)), sorted(vec![f.worn, f.stored]));
-    let o = f.g.w.get(f.c).unwrap();
+    let o = f.g.w.holdings(f.c).unwrap();
     assert!(o.equipped.is_empty() && o.weapon_sets.is_empty());
     let live = note(&f.g, f.worn).unwrap();
     assert_eq!((live.owner, live.slot), (f.c, MAIN as u32));
@@ -202,7 +202,7 @@ fn restore_follower_inventory_puts_each_noted_item_back_in_its_slot_and_set() {
         f.g.call(f.c, RESTORE_FOLLOWER_INVENTORY, &[O(f.c), O(f.chest)])
             .is_empty()
     );
-    let o = f.g.w.get(f.c).unwrap();
+    let o = f.g.w.holdings(f.c).unwrap();
     assert_eq!(o.equipped.get(&MAIN), Some(&f.worn));
     assert_eq!(o.weapon_sets.get(&(STORED_SET, OFF_HAND)), Some(&f.stored));
     assert_eq!(sorted(held(&f.g, f.chest)), sorted(vec![added, theirs]));
@@ -243,6 +243,6 @@ fn restore_follower_inventory_given_the_wrong_objects_restores_nothing() {
         assert!(f.g.call(f.c, RESTORE_FOLLOWER_INVENTORY, &[O(a), O(b)]).is_empty());
     }
     assert!(held(&f.g, f.chest).contains(&f.worn));
-    assert!(f.g.w.get(f.c).unwrap().equipped.is_empty());
+    assert!(f.g.w.holdings(f.c).unwrap().equipped.is_empty());
     assert!(note(&f.g, f.worn).is_some());
 }

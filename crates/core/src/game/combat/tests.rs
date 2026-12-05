@@ -1411,7 +1411,7 @@ pub(crate) fn item(world: &mut World, holder: u32, droppable: bool) -> u32 {
         reservations: Vec::new(),
         property_vfx: Default::default(),
     });
-    world.get_mut(holder).unwrap().inventory.push(id);
+    world.holdings_mut(holder).unwrap().inventory.push(id);
     id
 }
 
@@ -1439,11 +1439,11 @@ fn body_bag_spawned_for_the_dead_with_loot() {
         (b.kind, b.resref.as_str(), b_place.position),
         (ObjectType::Placeable, BODY_BAG, Vec3::new(3.0, 4.0, 5.0))
     );
-    assert!(b.inventory.is_empty());
+    assert!(w.holdings(bag).unwrap().inventory.is_empty());
     // The bag is plot (its slot 0x164, `ForScript_SetPlot` 0x00699FD0, at 0x006A9343): IsPlot answers TRUE.
     assert_eq!(call(&mut w, c, IS_PLOT, &[O(bag)]), [I(1)]);
     assert_eq!(w.get(loot).unwrap().item.as_ref().unwrap().owner, c);
-    assert_eq!(w.get(c).unwrap().inventory, [kept, loot]);
+    assert_eq!(w.holdings(c).unwrap().inventory, [kept, loot]);
     // Spawned again, the same bag; forced, a living creature gets one too.
     call(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
     assert_eq!(call(&mut w, c, GET_CREATURE_BODY_BAG, &[O(c)]), [O(bag)]);
@@ -1821,7 +1821,7 @@ fn an_item_with_its_droppable_byte_set_is_loot_in_the_backpack_or_worn() {
     let i = item(&mut w, c, true);
     assert!(super::body_bag::has_loot(&w, w.get(c).unwrap()));
     // The same item worn, not in the backpack.
-    let o = w.get_mut(c).unwrap();
+    let o = w.holdings_mut(c).unwrap();
     o.inventory.retain(|&x| x != i);
     o.equipped.insert(0, i);
     assert!(super::body_bag::has_loot(&w, w.get(c).unwrap()));
@@ -1835,7 +1835,7 @@ fn an_item_with_its_droppable_byte_clear_is_no_loot() {
     let c = creature(&mut w);
     let carried = item(&mut w, c, false);
     let worn = item(&mut w, c, false);
-    let o = w.get_mut(c).unwrap();
+    let o = w.holdings_mut(c).unwrap();
     o.inventory.retain(|&x| x != worn);
     o.equipped.insert(0, worn);
     assert_eq!(w.money(c), 0);
@@ -1876,14 +1876,14 @@ fn has_lootable_items_0x006a90d0_a_pool_members_purse_and_backpack_are_the_party
     let hero = w.hero();
     let party = w.party();
     assert!(crate::game::party::membership::in_pool(&w, hero));
-    assert!(w.get(hero).unwrap().inventory.is_empty());
+    assert!(w.holdings(hero).unwrap().inventory.is_empty());
     assert!(!super::body_bag::has_loot(&w, w.get(hero).unwrap()));
     let shared = item(&mut w, party, true);
     assert!(super::body_bag::has_loot(&w, w.get(hero).unwrap()));
-    w.get_mut(party).unwrap().inventory.retain(|&x| x != shared);
+    w.holdings_mut(party).unwrap().inventory.retain(|&x| x != shared);
     assert!(!super::body_bag::has_loot(&w, w.get(hero).unwrap()));
     w.set_money(hero, 3);
-    assert_eq!(Some(w.get(party).unwrap().purse.money), Some(3));
+    assert_eq!(Some(w.holdings(party).unwrap().purse.money), Some(3));
     assert!(super::body_bag::has_loot(&w, w.get(hero).unwrap()));
 }
 
@@ -1980,7 +1980,7 @@ fn a_creature_holding_weapons_gets_the_default_strength_modifier_for_either_hand
     let c = creature(&mut w);
     let main = item(&mut w, c, false);
     let off = item(&mut w, c, false);
-    let o = w.get_mut(c).unwrap();
+    let o = w.holdings_mut(c).unwrap();
     o.inventory.retain(|&x| x != main && x != off);
     o.equipped.insert(crate::game::items::SLOT_MAIN, main);
     o.equipped.insert(crate::game::items::SLOT_OFFHAND, off);
@@ -4528,7 +4528,11 @@ fn active_and_hand(w: &World, c: u32) -> (i32, Option<u32>) {
     let o = w.get(c).unwrap();
     (
         crate::test_support::creature_data(o).gear.active_weapon_set,
-        o.equipped.get(&crate::game::items::SLOT_MAIN).copied(),
+        w.holdings(c)
+            .unwrap()
+            .equipped
+            .get(&crate::game::items::SLOT_MAIN)
+            .copied(),
     )
 }
 
@@ -4552,7 +4556,10 @@ fn switch_weapon_set_0x0065ccc0_switches_a_creature_to_the_set_asked() {
     call_with_sword_slots(&mut w, c, SWITCH_WEAPON_SET, &[O(c), I(1)]);
     assert_eq!(active_and_hand(&w, c), (1, Some(second)));
     assert_eq!(
-        w.get(c).unwrap().weapon_sets.get(&(0, crate::game::items::SLOT_MAIN)),
+        w.holdings(c)
+            .unwrap()
+            .weapon_sets
+            .get(&(0, crate::game::items::SLOT_MAIN)),
         Some(&first)
     );
     call_with_sword_slots(&mut w, c, SWITCH_WEAPON_SET, &[O(c), I(0)]);
@@ -4577,7 +4584,10 @@ fn switch_weapon_set_0x0065ccc0_a_set_out_of_range_changes_nothing() {
         call_with_sword_slots(&mut w, c, SWITCH_WEAPON_SET, &[O(c), I(set)]);
         assert_eq!(active_and_hand(&w, c), (0, Some(first)), "set {set}");
         assert_eq!(
-            w.get(c).unwrap().weapon_sets.get(&(1, crate::game::items::SLOT_MAIN)),
+            w.holdings(c)
+                .unwrap()
+                .weapon_sets
+                .get(&(1, crate::game::items::SLOT_MAIN)),
             Some(&second),
             "set {set}"
         );

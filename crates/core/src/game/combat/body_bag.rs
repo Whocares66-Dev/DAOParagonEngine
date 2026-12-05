@@ -51,8 +51,8 @@ pub(crate) fn has_loot(world: &World, o: &crate::world::state::object::Object) -
         || world
             .backpack(o.id)
             .iter()
-            .chain(o.equipped.values())
-            .chain(o.weapon_sets.values())
+            .chain(world.holdings(o.id).into_iter().flat_map(|h| h.equipped.values()))
+            .chain(world.holdings(o.id).into_iter().flat_map(|h| h.weapon_sets.values()))
             .any(|&i| world.get(i).and_then(|i| i.item.as_ref()).is_some_and(|i| i.droppable))
 }
 

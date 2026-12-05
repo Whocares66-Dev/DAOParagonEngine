@@ -252,7 +252,7 @@ pub(crate) fn add_item_visual_effect(game: &mut Game<'_>, item: u32, vfx: i32) {
     // run for the active set alone, so an item stored in another weapon set has -1 and its effect is pending.
     let equipped = game
         .world
-        .get(owner)
+        .holdings(owner)
         .is_some_and(|o| o.equipped.values().any(|&x| x == item));
     if equipped {
         super::life::hold_effect(game, item, e);

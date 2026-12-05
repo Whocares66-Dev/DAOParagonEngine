@@ -456,7 +456,7 @@ mod tests {
         crate::game::effects::property_vfx::apply_passive_property_vfx(&mut f.game, item, item, 0, 12);
         crate::game::effects::property_vfx::apply_property_vfx(&mut f.game, item, item, 1, 10, 3);
         assert_eq!(shown(f.game.world, item), [12, 10]);
-        f.game.world.get_mut(hero).unwrap().equipped.clear();
+        f.game.world.holdings_mut(hero).unwrap().equipped.clear();
         remove(&mut f, item, 12);
         remove(&mut f, item, 10);
         assert_eq!(

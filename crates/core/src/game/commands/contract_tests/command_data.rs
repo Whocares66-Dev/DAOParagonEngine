@@ -1740,7 +1740,7 @@ fn a_script_command_with_a_wrong_or_missing_argument_fails_the_script() {
         assert!(!ran, "{case}");
         assert!(stack.is_empty(), "{case}: nothing pushed: {stack:?}");
     }
-    assert!(f.w.get(c).unwrap().equipped.is_empty(), "nothing equipped");
+    assert!(f.w.holdings(c).unwrap().equipped.is_empty(), "nothing equipped");
 }
 
 /// Script data whose locals are declared first, as the shipped game's are not: each set writes a declared name only.
