@@ -67,9 +67,11 @@ pub(crate) const GET_SAFE_LOCATION_RADIUS: f32 = 20.0;
 
 /// How far a safe SetPosition searches for a safe spot (0xAE7308).
 pub(crate) const SAFE_POSITION_REACH: f32 = 5.0;
-/// The squared move a creature's body is put back on the ground after: the double at 0x00AF70B0, which
-/// `CCCreature::OnPositionChanged` (0x006B5F51) compares `DistanceSquared` (0x0045B080) with.
-pub(crate) const SNAP_MOVE_SQUARED: f64 = 0.05;
+/// The squared move a creature's body is put back on the ground after: the double at 0x00AF70B0, which holds the float
+/// 0.05 widened (its bytes 0x3FA99999A0000000, 0.05000000074505806) and which `CCCreature::OnPositionChanged`
+/// (0x006B5F51, `FCOMP qword`) compares `DistanceSquared` (0x0045B080) with: a squared move of exactly the float 0.05 is
+/// not above it.
+pub(crate) const SNAP_MOVE_SQUARED: f64 = 0.05_f32 as f64;
 
 /// A placeable's or trap's int field by its getter's number (and setter's, 0 for none), its path
 /// in the object's records ([`crate::world::state::object::Object::field`]) and its default.

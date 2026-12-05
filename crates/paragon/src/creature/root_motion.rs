@@ -309,6 +309,8 @@ fn apply(
         let Some(pose) = record.update(controller_ms(dt)) else {
             continue;
         };
+        // The root motion's own place (+0), which `MoveTo` (0x006BBB70) measures a walker's step from.
+        let origin = record.origin();
         // A creature whose sync-align has a rate is moved by it, not by the clip (`ApplyRootMotion` 0x006A3150 takes the sync pose for
         // the goal when the record's rate is not 0, 0x006A32AE-0x006A32DA; [`apply_sync`]): the clip's time and lerp above run on,
         // and a reverse steps toward the pose they give.
@@ -351,10 +353,12 @@ fn apply(
                     walker.orientation = orientation;
                 }
                 let here = transform.translation;
-                // One placed dead (CREATURE_SPAWN_DEAD 1) never had a capsule (`has_controller`: local int 11, 0x006B1F5F):
-                // MoveTo (0x006BBB70) goes to UpdateController (0x006B6880), whose no-capsule branch places nothing unless
-                // +0x7B0 is set (INFERRED: that it is not, for a corpse), so its die clip's translation does not move it. The
-                // game keeps Niall's body where the area places it, z 0 and all.
+                // One placed dead (CREATURE_SPAWN_DEAD 1) never had a capsule (`has_controller`: local int 11, 0x006B1F5F), and
+                // the game keeps such a body where the area places it (Niall's, z 0 and all): its die clip's translation is
+                // dropped here. In the exe its step goes through `MoveTo` (0x006BBB70) to `UpdateController` (0x006B6880),
+                // whose last branch tests the appearance (+0x7B0 at 0x006B6B1D, which every creature has) and then moves the
+                // creature only where `CCArea::WalkLine` to the clip's place answers 1; the skip is inferred (#169) to be that line's
+                // refusal for a placed body: it is not yet compared in play.
                 if world.get(object.0).is_some_and(|o| {
                     o.locals
                         .ints
@@ -365,14 +369,43 @@ fn apply(
                 }) {
                     continue;
                 }
-                let z = g.map_or(here.z, |g| g.walk_height(here.to_array(), [here.x, here.y]));
-                let placed = plain_placement(place.core(), z).glam();
-                positions.insert(object.0, placed.core());
-                placed
+                // With its manual placement set (+0x420) `ApplyRootMotion` places it by `SetPosition` itself (0x006A34CA), at
+                // the ground under it.
+                let manual = world.get(object.0).is_some_and(|o| o.placement.manual);
+                // Any other corpse has no capsule: `UpdateController`'s last branch, the walk line with its personal space
+                // and height, then the ground at the place (`SnapToGround(float*)` 0x006A5DE0) by `SetPosition`. A body
+                // the line is blocked for stays where it is.
+                let walk = paragon_core::ai::movement::no_capsule_walk(world, tables, object.0).filter(|_| !manual);
+                match (g, walk) {
+                    (Some(g), Some(walk)) => {
+                        if place == here || !g.walk_line(here, place, walk.radius, walk.height) {
+                            continue;
+                        }
+                        let z = g.walk_height(here.to_array(), [place.x, place.y]);
+                        let placed = Vec3::new(place.x, place.y, z);
+                        positions.insert(object.0, placed.core());
+                        placed
+                    }
+                    _ => {
+                        let z = g.map_or(here.z, |g| g.walk_height(here.to_array(), [here.x, here.y]));
+                        let placed = plain_placement(place.core(), z).glam();
+                        positions.insert(object.0, placed.core());
+                        placed
+                    }
+                }
             }
             // Whatever the clip (0x006A34BD: with +0x420 clear the target, z the ground cache's +0x1C0, goes through the
             // controller's MoveTo, vtable +0x11C): a start's, a stop's or a turn's too, not only a victim's.
             (Some(ground), Some(mut walker)) => {
+                // `CCCreature::MoveTo` (0x006BBB70): a creature walking a path is advanced along it by the growth of the
+                // step's chord from the clip's origin, not carried to the clip's place; one whose place the clip's already
+                // is is not moved at all (`paragon_core::ai::movement::move_to`).
+                let facing = walker.orientation;
+                let Some(target) = walker.move_to(origin, transform.translation.core(), place.core(), facing) else {
+                    walker.orientation = orientation;
+                    transform.rotation = crate::vector::yaw_rotation(orientation);
+                    continue;
+                };
                 let stepped = crate::movement::walk::walk_system::controller_move(
                     ground,
                     script.bypass_change_detection(),
@@ -380,7 +413,7 @@ fn apply(
                     object.0,
                     &positions,
                     transform.translation,
-                    place.truncate(),
+                    target.glam().truncate(),
                     &mut walker,
                     dt,
                 );

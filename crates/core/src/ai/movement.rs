@@ -15,6 +15,7 @@ pub mod controller;
 pub mod frame_step;
 pub mod frame_update;
 pub mod motion;
+pub mod move_to;
 pub mod movement_controller;
 pub mod path_search;
 pub mod root_motion;
@@ -1287,6 +1288,39 @@ pub fn plain_placed(world: &World, tables: &dyn Data, creature: u32) -> bool {
     !placement::has_controller(world, tables, creature)
 }
 
+/// What `CCCreature::UpdateController` (0x006B6880) moves a creature that has no physics controller by: its appearance's
+/// radius (`CAppearance` +0x60, the personal space, read at 0x006B6B1D's branch) and its height (`GetHeight(0)`), the two
+/// `CCArea::WalkLine` is asked with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NoCapsuleWalk {
+    pub radius: f32,
+    pub height: f32,
+}
+
+/// `UpdateController` (0x006B6880)'s last branch, for a creature with no physics controller (a ghost, one playing dead, one
+/// whose script turned its physics off, a corpse after its DEATH: [`placement::controller_stands`]) that is in an area:
+/// it is moved only where `WalkLine(position, target, radius, GetHeight(0), 0)` answers 1, then put on the ground there
+/// (`SnapToGround(float*)` 0x006A5DE0) by `SetPosition` unforced: no capsule, so no wall slide and no other creature
+/// stops it. None for a creature that has its controller, or is in no area. The test at 0x006B6B1D is of the creature's
+/// appearance (+0x7B0), which every creature has.
+///
+/// Left: `SnapToGround(float*)`'s far-ground guard (a ground more than the creature's height from the one cached under
+/// it is taken only where a ray from the creature reaches it, else the cached ground's height stays): the host gives the
+/// ground under the target as its walk does.
+pub fn no_capsule_walk(world: &World, tables: &dyn Data, creature: u32) -> Option<NoCapsuleWalk> {
+    let o = world.get(creature)?;
+    if o.kind != ObjectType::Creature
+        || placement::controller_stands(world, tables, creature)
+        || world.area(creature).is_none()
+    {
+        return None;
+    }
+    Some(NoCapsuleWalk {
+        radius: crate::game::combat::attack::reach::per_space_of(tables, o.appearance),
+        height: crate::world::objects::get_height(world, tables, creature, true),
+    })
+}
+
 /// How far from a step's target another creature can be and still be met by the controller's sweep (its fall is
 /// straight down): the most a frame's slide adds (20 m/s for a frame of a tenth of a second), two of the widest capsules
 /// (a bronto's 0.9 m) and the skin, with room to spare.
@@ -1308,7 +1342,9 @@ pub const OBSTACLE_REACH: f32 = 6.0;
 /// with its flag set: the creature then blocks no other controller until the animation ends). The rule itself, that each
 /// controller whose flag is not EXCLUDE is an obstacle of every other's sweep and no other test (no group, no team), is
 /// `Controller::move` 0x10005FC0's in nxcharacter.dll (DAOLib dev/PATHFINDING.md), read. The creatures farther than
-/// [`OBSTACLE_REACH`] from the step's target are left out: the sweep cannot reach them.
+/// [`OBSTACLE_REACH`] from the step's target are left out: the sweep cannot reach them. Only a creature that has a
+/// controller is one of them ([`placement::controller_stands`]): a ghost, a creature playing dead, one whose script
+/// turned its physics off, an inactive one and a corpse after its DEATH have none.
 pub fn obstacles(
     world: &World,
     tables: &dyn Data,
@@ -1332,6 +1368,11 @@ pub fn obstacles(
             // The controller's flag as last applied (ApplyControllerInteraction 0x0069EB60), not the creature's state now: an
             // EXCLUDEd controller (a count with a low byte of 0, or hidden when applied) is met by no sweep.
             if o.kind != ObjectType::Creature || o.area != area || !controller_included(o) {
+                return None;
+            }
+            // A creature with no physics controller has no capsule for a sweep to meet, whatever its count
+            // (`CreatePhysicsController` 0x006B1ED0 builds none, `SetGhost` 0x006BBFC0 and DEATH destroy it).
+            if !placement::controller_stands(world, tables, id) {
                 return None;
             }
             let feet = positions.get(&id).copied().unwrap_or(o.position);
@@ -2444,9 +2485,9 @@ mod controller_tests {
             .len()
         };
         crate::test_support::set_health(&mut w, other, 10.0);
-        // The world's own hero is shown and has a controller too (nothing reads health: only the visible byte and the count).
+        // The world's own hero is not active here, so it has no controller: the other creature alone is met.
         let before = blocking(&mut w);
-        assert_eq!(before, 2);
+        assert_eq!(before, 1);
         assert!(!w.get(other).unwrap().placement.manual);
         disable_controller_collision(&mut w, other);
         assert_eq!(
@@ -2636,6 +2677,56 @@ mod controller_tests {
         assert!(!meets_other(&mut w));
         crate::world::objects::scene::set_visible(&mut w, other, true, 0.0, 0.0);
         assert!(meets_other(&mut w));
+    }
+
+    /// While a creature has no physics controller (a ghost, an inactive creature, a corpse whose DEATH was raised), another
+    /// creature's move shall not meet it; a creature that is still dying shall be met until its DEATH.
+    /// [CCCreature::CreatePhysicsController 0x006B1ED0: 0x006B1F11, 0x006B1F29, 0x006B1FBE; SetGhost 0x006BBFC0;
+    /// sub-action 51 0x007AAC10's DestroyPhysicsController after DEATH]
+    #[test]
+    fn a_creature_with_no_physics_controller_is_no_obstacle() {
+        let (mut w, area) = world();
+        let walker = creature(&mut w, area, 0, Vec3::ZERO);
+        let other = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+        crate::test_support::set_health(&mut w, other, 10.0);
+        let meets_other = |w: &mut crate::world::World| {
+            let f = crate::scripting::delivery::functions(w);
+            let at = f.game.world.get(other).unwrap().position;
+            obstacles(
+                f.game.world,
+                f.game.tables(),
+                walker,
+                &HashMap::new(),
+                Vec2::new(1.0, 0.0),
+            )
+            .iter()
+            .any(|(feet, _)| *feet == at)
+        };
+        assert!(meets_other(&mut w));
+        // A ghost.
+        crate::test_support::creature_data_mut(w.get_mut(other).unwrap())
+            .controller
+            .ghost = 1;
+        assert!(!meets_other(&mut w));
+        crate::test_support::creature_data_mut(w.get_mut(other).unwrap())
+            .controller
+            .ghost = 0;
+        // An inactive creature.
+        w.get_mut(other).unwrap().active = false;
+        assert!(!meets_other(&mut w));
+        w.get_mut(other).unwrap().active = true;
+        assert!(meets_other(&mut w));
+        // Dying, its DEATH not yet raised: the controller it had still stands.
+        crate::test_support::set_health(&mut w, other, 0.0);
+        w.dying.push(crate::world::state::death_effect::Dying {
+            creature: other,
+            killer: walker,
+            due: None,
+        });
+        assert!(meets_other(&mut w));
+        // Its DEATH raised (the entry gone): a corpse, with no controller.
+        w.dying.clear();
+        assert!(!meets_other(&mut w));
     }
 
     /// A shown creature (with its controller flag as applied, as each test below reads it).

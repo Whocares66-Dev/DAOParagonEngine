@@ -339,6 +339,12 @@ impl<C> RootMotion<C> {
         self.clip.is_some() || self.no_clip
     }
 
+    /// The root motion's place (+0): the origin its clip's translation is taken from, which `CCCreature::MoveTo`
+    /// (0x006BBB70) measures a step's chord from ([`crate::ai::movement::move_to::chord_growth`]). A reset leaves it.
+    pub fn origin(&self) -> Vec3 {
+        self.place
+    }
+
     /// `EndShared`'s `animation +0xE8..+0xEA = 0` (0x00746AE8 region): the flags +0x68..+0x6A off, so the place and the yaw stop
     /// easing to the target and a lunge's update stops; the clip held, its time and the place reached stay
     /// (the app's movement/command_end.rs runs it at a command's end).

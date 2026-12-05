@@ -662,6 +662,14 @@ pub(crate) fn set_position(world: &mut World, tables: &dyn Data, object: u32, p:
 /// and the area's slot 8, 0x006B1F94 and 0x006B1FB1: [`crate::world::World::area`]), and not a ghost (+0xC90, the JNZ at
 /// 0x006B1FC5 after `DestroyPhysicsController`: the `ghost` state SetCreatureIsGhost leaves).
 pub fn has_controller(world: &World, tables: &dyn Data, object: u32) -> bool {
+    if world.creature_dead(object) && decay::behaviour(world, tables, object) != 2 {
+        return false;
+    }
+    has_controller_but_for_death(world, object)
+}
+
+/// [`has_controller`]'s tests other than the corpse's: active, not playing dead, local int 11 clear, in an area, no ghost.
+fn has_controller_but_for_death(world: &World, object: u32) -> bool {
     let Some(o) = world.get(object) else {
         return false;
     };
@@ -672,10 +680,19 @@ pub fn has_controller(world: &World, tables: &dyn Data, object: u32) -> bool {
     if o.locals.ints.get(crate::gui::PHYSICS_DISABLED).copied().unwrap_or(0) != 0 {
         return false;
     }
-    if world.creature_dead(object) && decay::behaviour(world, tables, object) != 2 {
-        return false;
-    }
     world.area(object).is_some() && o.creature_data().is_some_and(|c| !c.controller.is_ghost())
+}
+
+/// Whether the creature's physics controller stands now, for another creature's sweep to meet and its own move to step:
+/// [`has_controller`]'s answer, but a creature that is dying keeps the controller it had until its DEATH takes it
+/// (`DestroyPhysicsController` after the event is raised, sub-action 51 0x007AAC10: `finish_death`), where the creation's
+/// test (0x006B1F29) would already refuse one made anew. Its death clip's event 0x23 takes it out of the others' sweeps
+/// before that by its interaction count (`DisableControllerCollision` 0x006A0DF0).
+pub fn controller_stands(world: &World, tables: &dyn Data, object: u32) -> bool {
+    if world.dying.iter().any(|d| d.creature == object) {
+        return has_controller_but_for_death(world, object);
+    }
+    has_controller(world, tables, object)
 }
 
 /// NearestFree's direction for the snap of a moving creature (0x006B1790 at 0x006B1896): minus the normalised movement
@@ -747,7 +764,9 @@ fn snap_to_ground(world: &World, tables: &dyn Data, object: u32, at: Vec3, force
 /// 0x006B1914; [`snap_placement`] places through no SetPosition, so it is never set here); then the new place is
 /// more than [`crate::world::objects::script_commands::SNAP_MOVE_SQUARED`] squared from the controller's (its position less the +0x784 lift, 0x006B5F36: the
 /// creature's place before the move, as each OnPositionChanged leaves the controller), or `force` (the call's flag,
-/// 0x006B5F61). The squared distance is `DistanceSquared` (0x0045B080): x, y and z summed as a float; a NaN goes to the flag.
+/// 0x006B5F61). The exe measures from the capsule's feet, not from the place the creature left: core keeps one place for
+/// both, so a run of moves each under the threshold, which in the exe add up at the capsule left behind until one snaps,
+/// never snaps here (the host's walker keeps a capsule apart only after a step that found no ground). The squared distance is `DistanceSquared` (0x0045B080): x, y and z summed as a float; a NaN goes to the flag.
 pub(crate) fn on_position_changed(
     world: &World,
     tables: &dyn Data,
