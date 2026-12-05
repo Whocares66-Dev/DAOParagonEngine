@@ -121,6 +121,13 @@ pub(crate) fn rules_components(world: &World) -> Vec<bevy::ecs::component::Compo
     world.component_id::<ScriptWorld>().into_iter().collect()
 }
 
+/// When the rules' state was last marked changed: for a test that the app's own bookkeeping (a clock's step, a drain)
+/// marks nothing a reader of the world's changes would wake on.
+#[cfg(test)]
+pub(crate) fn state_last_changed(world: &World) -> bevy::ecs::change_detection::Tick {
+    world.resource_ref::<ScriptWorld>().last_changed()
+}
+
 /// Core's world, read: for a system that takes `&World` and calls core's rules over it.
 pub(crate) fn rules(world: &World) -> &paragon_core::world::World {
     &world.resource::<ScriptWorld>().0
