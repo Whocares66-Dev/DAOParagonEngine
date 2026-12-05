@@ -335,21 +335,6 @@ impl Scene<'_> {
     }
 }
 
-/// The first bone of a name under a creature, in any case.
-pub(crate) fn bone_under(
-    creature: Entity,
-    name: &str,
-    children: &Query<&Children>,
-    bones: &Query<(&Name, &GlobalTransform)>,
-) -> Option<Vec3> {
-    children.iter_descendants(creature).find_map(|e| {
-        let (n, at) = bones.get(e).ok()?;
-        n.as_str()
-            .eq_ignore_ascii_case(name)
-            .then(|| crate::audio::mixer::to_game(at.translation()))
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

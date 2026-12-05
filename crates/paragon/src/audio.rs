@@ -376,9 +376,17 @@ impl Plugin for SoundPlugin {
             .add_systems(
                 PostUpdate,
                 (
-                    paper_creature.pipe(speak).in_set(SpeakSet),
+                    // The speakers' places are read once the frame's transforms are propagated: a speaker drawn, moved or
+                    // put in its place this frame is heard where it stands (crate::transforms), not at the origin or a
+                    // frame behind; the mixer's drive, after it, hears the voices placed.
+                    paper_creature
+                        .pipe(speak)
+                        .in_set(SpeakSet)
+                        .after(TransformSystems::Propagate),
                     hush_orphans,
-                    follow_speakers.before(crate::audio::mixer::DriveSet),
+                    follow_speakers
+                        .before(crate::audio::mixer::DriveSet)
+                        .after(TransformSystems::Propagate),
                     reap_mixer_voices.after(crate::audio::mixer::DriveSet),
                 ),
             );

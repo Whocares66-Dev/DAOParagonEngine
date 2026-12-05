@@ -39,7 +39,7 @@
 use crate::boundary::relay;
 use crate::render::material::{character::DaoCharacter, character::DaoCharacterParams};
 use crate::scripting::{ScriptObject, rules};
-use crate::ui::stage::head_transform;
+use crate::transforms::head_transform;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{Install, figures::Paperdoll};
 use bevy::camera::RenderTarget;
@@ -1012,7 +1012,7 @@ fn shoot(
     names: &Query<&Name>,
     transforms: &TransformHelper,
 ) -> Option<Shot> {
-    let scene = transforms.compute_global_transform(scene).ok()?;
+    let scene = crate::transforms::world_transform(transforms, scene)?;
     let head = head_transform(sitter, children, names, transforms);
     Some(place_camera(&scene, head, pose, rig))
 }

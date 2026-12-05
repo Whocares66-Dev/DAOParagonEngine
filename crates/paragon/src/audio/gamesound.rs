@@ -522,7 +522,9 @@ fn script_requests(
                                 .objects
                                 .entity(creature)
                                 .and_then(|e| r.creatures.get(e).ok())
-                                .map(|(entity, _, at)| (entity, *at));
+                                .and_then(|(entity, _)| {
+                                    Some((entity, crate::transforms::world_transform(&r.transforms, entity)?))
+                                });
                             // The creature's model's voice (0x006B579D, `IsVoicePlaying` 0x00A5C9E0): none tested where it has no
                             // model in the scene. A forced line replaces the slot's voice, as a new one always does.
                             let voice_playing = found.is_some_and(|(entity, _)| {
@@ -564,7 +566,12 @@ fn script_requests(
                         // creature's place. The party picker's clone is where the camera is (its stage is a place apart from the
                         // creature's).
                         #[cfg(feature = "gui")]
-                        let at = r.stage.iter().find(|(c, _)| c.0 == creature).map_or(at, |(_, g)| *g);
+                        let at = r
+                            .stage
+                            .iter()
+                            .find(|(c, _)| c.0 == creature)
+                            .and_then(|(_, clone)| crate::transforms::world_transform(&r.transforms, clone))
+                            .unwrap_or(at);
                         let creature_voice = crate::audio::VoiceSlot::Bark(entity);
                         // `PlaySoundSetVoice` (0x0069FE50), forced (entry 18's included): the creature's voice stopped with its
                         // face's fade cut where its model has one (`HasVoice` 0x00A5C9D0, which the slot's stop answers: nothing of
@@ -689,7 +696,9 @@ struct Written {
 }
 
 /// What the scripts' sound requests read of the app: the messages, the install's voices, the listener, the emitters, the
-/// interface's sounds, the creatures drawn and the voices sounding.
+/// interface's sounds, the creatures drawn and the voices sounding. A creature's place is where it stands this frame, its
+/// transforms brought up to date (`transforms`, [`crate::transforms::world_transform`]): the requests are played in
+/// `Update`, before the frame's propagation, and a creature a script made this frame is drawn but not yet propagated.
 #[derive(bevy::ecs::system::SystemParam)]
 struct RequestReads<'w, 's> {
     steps: MessageReader<'w, 's, ProjectStep>,
@@ -697,18 +706,11 @@ struct RequestReads<'w, 's> {
     voices: Res<'w, crate::audio::Voices>,
     listener: Res<'w, crate::audio::mixer::Listener>,
     emitters: Option<Res<'w, crate::audio::creature_sound::Voices>>,
-    creatures: Query<
-        'w,
-        's,
-        (
-            Entity,
-            &'static crate::scripting::ScriptObject,
-            &'static GlobalTransform,
-        ),
-    >,
+    creatures: Query<'w, 's, (Entity, &'static crate::scripting::ScriptObject), With<GlobalTransform>>,
+    transforms: bevy::transform::helper::TransformHelper<'w, 's>,
     objects: crate::scripting::Objects<'w, 's>,
     #[cfg(feature = "gui")]
-    stage: Query<'w, 's, (&'static crate::ui::picker_stage::PickerClone, &'static GlobalTransform)>,
+    stage: Query<'w, 's, (&'static crate::ui::picker_stage::PickerClone, Entity)>,
     barking: Query<'w, 's, &'static crate::audio::Speaking>,
     interface: Res<'w, InterfaceSounds>,
 }

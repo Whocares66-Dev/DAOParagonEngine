@@ -1024,7 +1024,11 @@ impl Plugin for MixerPlugin {
                     drive.in_set(DriveSet),
                     reverb_buses,
                 )
-                    .chain(),
+                    .chain()
+                    // The listener takes the camera's and the controlled creature's places once the frame's transforms
+                    // are propagated: where this frame is drawn from, not a frame behind, nor the origin for a creature
+                    // drawn this frame (crate::transforms). Nothing before the propagation reads what the mixer does.
+                    .after(TransformSystems::Propagate),
             );
     }
 }

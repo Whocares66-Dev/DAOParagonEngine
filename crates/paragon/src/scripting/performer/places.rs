@@ -17,11 +17,19 @@ use bevy::prelude::*;
 ///
 /// Exclusive: the places are written into core's world (the app writing rules data, plan-b2c's class b'). The bodies and
 /// their models' nodes are read first, the world written, then a placed creature's drawing moved where the script put it.
-pub(in crate::scripting) fn places_to_world(world: &mut World, places: &mut SystemState<Places>) {
+///
+/// The crust nodes, Prop01 and the root node are read as the graphics last updated them (`GetWorldTranslation` 0x0055DDF0,
+/// last frame's propagation); the head as `CCCreature::GetHeight` (0x006A1A30) reads it, brought up to date first
+/// (`heads`, [`crate::transforms::world_transform`]): this runs in `Update`, before the frame's propagation.
+pub(in crate::scripting) fn places_to_world(
+    world: &mut World,
+    places: &mut SystemState<Places>,
+    heads: &mut SystemState<bevy::transform::helper::TransformHelper<'static, 'static>>,
+) {
     if !rules::has_rules(world) {
         return;
     }
-    let (bodies, mut nodes) = {
+    let (bodies, mut nodes, to_level) = {
         let Ok(Places {
             creatures,
             parents,
@@ -66,7 +74,7 @@ pub(in crate::scripting) fn places_to_world(world: &mut World, places: &mut Syst
                 }
                 let at = to_level.transform_point3(global.translation());
                 match name {
-                    NamedNode::Head => _ = places.head.get_or_insert(at),
+                    NamedNode::Head => _ = places.head_node.get_or_insert(node),
                     NamedNode::Prop01 => {
                         let (_, turn, _) = (to_level * global.affine()).to_scale_rotation_translation();
                         places.prop01.get_or_insert((at, turn));
@@ -89,8 +97,19 @@ pub(in crate::scripting) fn places_to_world(world: &mut World, places: &mut Syst
                 )
             })
             .collect();
-        (bodies, nodes)
+        (bodies, nodes, to_level)
     };
+    // Each head's place in the level, its transforms brought up to date (`GetHeight` 0x006A1A30 calls
+    // `EnsureTransformsUpdated` before `GetWorldTranslation`): a model drawn or a creature moved this frame gives its head
+    // where it stands, not at the origin or a frame behind its body.
+    if let Ok(transforms) = heads.get(world) {
+        for places in nodes.values_mut() {
+            places.head = places
+                .head_node
+                .and_then(|node| crate::transforms::world_transform(&transforms, node))
+                .map(|global| to_level.transform_point3(global.translation()));
+        }
+    }
     // The creatures a script placed, each moved where the script put it: its drawing's place and turn, and its walker's
     // orientation vector.
     let mut moves = Vec::new();
@@ -126,6 +145,7 @@ pub(in crate::scripting) fn places_to_world(world: &mut World, places: &mut Syst
             head,
             prop01,
             root,
+            ..
         } = nodes.remove(&entity).unwrap_or_default();
         // What the model's pose hands the rules, for every object it poses (a placeable's crust hooks too: a projectile aims
         // at them, `GetTargetHookNode` 0x007E6F00, and a strike lands on hook 1, `CCPlaceable::GetStrikePoint` 0x0074D580).
@@ -233,6 +253,8 @@ pub(in crate::scripting) fn place_early(
 struct ModelPlaces {
     /// Each crust node: its id, its world place and its world rotation.
     crust: Vec<(i32, Vec3, Quat)>,
+    /// The node `head`, and its place, brought up to date once the nodes are read.
+    head_node: Option<Entity>,
     head: Option<Vec3>,
     /// The node Prop01: its world place and rotation, where a plain ranged attack's arrow is held and leaves from.
     prop01: Option<(Vec3, Quat)>,
@@ -374,5 +396,47 @@ mod acting_places {
             w.get(id).unwrap().posed.crust_nodes,
             vec![(3, Vec3::new(5.0, 7.0, 9.0).core())]
         );
+    }
+
+    /// `CCCreature::GetHeight` (0x006A1A30) brings the head node up to date before it reads it (`EnsureTransformsUpdated`,
+    /// then `GetWorldTranslation`), so a creature whose model is drawn this frame, its nodes not yet propagated, gives the
+    /// script world its head's height over its model, not the height of the origin under it.
+    #[test]
+    fn the_head_of_a_model_drawn_this_frame_gives_its_height() {
+        // Fixture: the head node's height over the model's place, metres.
+        const HEIGHT: f32 = 1.7;
+        let mut app = App::new();
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        app.add_message::<crate::render::vfx::PlaceTeleport>()
+            .add_systems(Update, places_to_world);
+        let id = {
+            let w = rules::rules_mut(app.world_mut());
+            let area = w.add(
+                ObjectType::Area,
+                "area",
+                "area",
+                w.module(),
+                paragon_core::math::Vec3::ZERO,
+            );
+            w.add(ObjectType::Creature, "c", "c", area, paragon_core::math::Vec3::ZERO)
+        };
+        let creature = app
+            .world_mut()
+            .spawn((ScriptObject(id), Transform::from_xyz(1.0, 2.0, 3.0)))
+            .id();
+        let head = app
+            .world_mut()
+            .spawn((
+                ChildOf(creature),
+                Name::new("head"),
+                NamedNode::Head,
+                Transform::from_xyz(0.0, 0.0, HEIGHT),
+            ))
+            .id();
+        // Nothing has propagated: the head's GlobalTransform is still at the origin.
+        assert_eq!(app.world().get::<GlobalTransform>(head).unwrap().translation(), Vec3::ZERO);
+        app.update();
+        let height = rules::rules(app.world()).get(id).unwrap().posed.head;
+        assert!(height.is_some_and(|h| (h - HEIGHT).abs() < 1e-5), "{height:?}");
     }
 }

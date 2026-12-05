@@ -563,7 +563,9 @@ fn game_at(g: &GlobalTransform) -> Vec3 {
 /// distance to the listener): the one-shot it answers is played at the creature's place.
 ///
 /// Each creature's materials and whether its movement sounds play are read from the rules' world first
-/// ([`vegetation_rules`]); the rustle's draws are the world's random's.
+/// ([`vegetation_rules`]); the rustle's draws are the world's random's. Its place is where it stands this frame, its
+/// transforms brought up to date ([`crate::transforms::world_transform`]): this runs in `Update`, before the frame's
+/// propagation, and a rustle a frame late draws from the shared stream after the next frame's draws.
 fn gait_and_vegetation(
     In(read): In<HashMap<Entity, (Materials, bool)>>,
     time: Res<Time>,
@@ -572,18 +574,14 @@ fn gait_and_vegetation(
     listener: Res<Listener>,
     mut mixer: ResMut<Mixer>,
     mut voices: ResMut<Voices>,
-    creatures: Query<(
-        Entity,
-        &GlobalTransform,
-        &ScriptObject,
-        Option<&crate::world::level::hero::Walker>,
-    )>,
+    creatures: Query<(Entity, &ScriptObject, Option<&crate::world::level::hero::Walker>), With<GlobalTransform>>,
+    transforms: bevy::transform::helper::TransformHelper,
 ) {
     let _phase = daolib_sys::profile::phase("sys creature_sound::gait_and_vegetation");
     let dt = time.delta_secs();
     // `UpdateMovementSoundState` (0x006AD8F0), every creature's every update, a listener placed or not: by the mover's state
     // byte (+0xB20), the controller's, 0 for a creature with none.
-    for (entity, _, _, walker) in &creatures {
+    for (entity, _, walker) in &creatures {
         let state = walker.map_or(0, |w| w.sound_state());
         let v = voices.0.entry(entity).or_default();
         v.gait = paragon_core::game::creature_update::movement_sound_gait(state, v.gait, dt);
@@ -594,8 +592,11 @@ fn gait_and_vegetation(
     let data = InstallData::new(&install.0, None);
     // The layout's sound bytes, of the world's grid of the area shown.
     let grid = crate::movement::walk::current();
-    for (entity, g, _, _) in &creatures {
-        let at = game_at(g);
+    for (entity, _, _) in &creatures {
+        let Some(g) = crate::transforms::world_transform(&transforms, entity) else {
+            continue;
+        };
+        let at = game_at(&g);
         let v = voices.0.entry(entity).or_default();
         let veg = sound_tables::vegetation_of(surface_byte(grid.as_deref(), at)); // 0x006A5510
         let rustle = v
@@ -651,7 +652,10 @@ fn vegetation_rules(world: &World, creatures: Query<(Entity, &ScriptObject)>) ->
 /// (`SoundEmitter::FlushTransformToInstances` 0x005B7710, from `SoundManager::Update` 0x005BD880).
 ///
 /// Each creature's area, whether it is the hero and its height are read from the rules' world first
-/// ([`emitter_rules`]); the countdowns' draws are the world's random's.
+/// ([`emitter_rules`]); the countdowns' draws are the world's random's. The body's emitter is at the creature's place
+/// as it stands this frame (+0x120, the object's own), its transforms brought up to date
+/// ([`crate::transforms::world_transform`]: this runs in `Update`, before the frame's propagation); the main hand's model
+/// is read as the graphics last placed it (`GetPlace` 0x0054F6F0).
 fn update_sound_emitters(
     In(read): In<HashMap<Entity, EmitterRules>>,
     time: Res<Time>,
@@ -659,7 +663,8 @@ fn update_sound_emitters(
     shown: Res<crate::world::level::AreaToShow>,
     mut mixer: ResMut<Mixer>,
     mut voices: ResMut<Voices>,
-    creatures: Query<(Entity, &GlobalTransform, &ScriptObject)>,
+    creatures: Query<(Entity, &ScriptObject), With<GlobalTransform>>,
+    transforms: bevy::transform::helper::TransformHelper,
     weapons: crate::creature::figure::Figured<&crate::world::level::creature_spawn::Weapons>,
     models: Query<&GlobalTransform>,
 ) {
@@ -667,7 +672,10 @@ fn update_sound_emitters(
     let _phase = daolib_sys::profile::phase("sys creature_sound::update_sound_emitters");
     let elapsed = time.delta_secs();
     voices.0.retain(|e, _| creatures.contains(*e));
-    for (entity, g, _) in &creatures {
+    for (entity, _) in &creatures {
+        let Some(g) = crate::transforms::world_transform(&transforms, entity) else {
+            continue;
+        };
         let Some(&EmitterRules {
             has_area,
             controlled,
@@ -676,7 +684,7 @@ fn update_sound_emitters(
         else {
             continue;
         };
-        let body = body_emitter_at(game_at(g).core(), Some(height)).glam();
+        let body = body_emitter_at(game_at(&g).core(), Some(height)).glam();
         // `AnimBaseWield::GetWeapon(3)` (0x006AA690): the model in the main hand's slot, where the figure wields.
         let main_hand = weapons
             .of(entity)
@@ -1575,7 +1583,9 @@ mod tests {
 
     /// The world, mixer and area `update_sound_emitters` runs over: an area holding a creature of apr_base row 1 at (10, 20, 0),
     /// the hero (the controlled creature) itself where `controlled` and elsewhere where not, and the area shown with its own
-    /// preset `hall` and a reverb region of preset `cave` over the creature's place (outline (5, 15) to (15, 25)).
+    /// preset `hall` and a reverb region of preset `cave` over the creature's place (outline (5, 15) to (15, 25)). The
+    /// creature's drawing has its transform and no propagation, as in the frame it is drawn: `UpdateSoundEmitters` reads the
+    /// creature's place as it stands (crate::transforms), not its `GlobalTransform`, still at the origin.
     fn emitter_app(install: Arc<Index>, controlled: bool) -> (App, Entity) {
         use paragon_core::math::Vec3 as CoreVec3;
         use paragon_core::world::state::object::ObjectType;
@@ -1596,7 +1606,7 @@ mod tests {
             .world_mut()
             .spawn((
                 ScriptObject(creature),
-                GlobalTransform::from_translation(crate::coords::to_bevy(Vec3::new(10.0, 20.0, 0.0))),
+                Transform::from_translation(crate::coords::to_bevy(Vec3::new(10.0, 20.0, 0.0))),
             ))
             .id();
         // The reverb region as a whole save gives it (class 3, its points less its place at (10, 20)).
@@ -1781,9 +1791,7 @@ mod tests {
         step(&mut app);
         app.world_mut()
             .entity_mut(entity)
-            .insert(GlobalTransform::from_translation(crate::coords::to_bevy(Vec3::new(
-                30.0, 40.0, 0.0,
-            ))));
+            .insert(Transform::from_translation(crate::coords::to_bevy(Vec3::new(30.0, 40.0, 0.0))));
         step(&mut app);
         let (at_body, at_weapon) = app.world().resource::<Voices>().0[&entity].places.expect("placed");
         assert!(

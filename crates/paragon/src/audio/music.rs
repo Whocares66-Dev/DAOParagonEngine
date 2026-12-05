@@ -198,12 +198,15 @@ fn commands(mut reader: MessageReader<MusicCommand>, mut music: ResMut<Music>, m
 
 /// The controlled creature's crossing of the music regions; a change of the controlled creature leaves the old one's and
 /// enters the new one's (`CCParty::SetSelection` 0x006368F0). Its place is the world's, whether the follow has marked the
-/// new creature yet or not.
+/// new creature yet or not; else its drawing's where it stands this frame, its transforms brought up to date
+/// ([`crate::transforms::world_transform`]: this runs in `Update`, before the frame's propagation, where a creature drawn
+/// this frame would stand at the origin and leave its region).
 fn regions(
     mut music: ResMut<Music>,
     listener: Res<Listener>,
     world: Rules,
-    player: Query<&GlobalTransform, With<crate::movement::follow::Controlled>>,
+    player: Query<Entity, With<crate::movement::follow::Controlled>>,
+    transforms: bevy::transform::helper::TransformHelper,
     mut seen: Local<u64>,
 ) {
     let w = &world;
@@ -218,6 +221,8 @@ fn regions(
     let at = if switched { world_place() } else { None }.unwrap_or_else(|| {
         player
             .single()
+            .ok()
+            .and_then(|p| crate::transforms::world_transform(&transforms, p))
             .map_or(listener.at, |p| crate::audio::mixer::to_game(p.translation()))
             .core()
     });

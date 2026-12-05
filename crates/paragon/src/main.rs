@@ -20,6 +20,7 @@ mod modes;
 mod movement;
 mod render;
 mod save;
+mod transforms;
 mod ui;
 mod vector;
 mod world;

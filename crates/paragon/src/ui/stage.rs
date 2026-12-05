@@ -449,25 +449,6 @@ fn tell_tree(
     tree.paperdoll.tint = pose.tint;
 }
 
-/// `CCCreature::HeadTransform` (0x006A1EF0): the world place of the figure's node named `head`, in Bevy's space, none
-/// where the figure has no such node yet. The exe brings the node's transforms up to date before it reads the place
-/// (`EnsureTransformsUpdated`, then `GetWorldTranslation`), so a creature made or posed that frame gives its head where it
-/// stands; Bevy's own form of that is [`TransformHelper`], the place made from the local transforms of the node and its
-/// ancestors. Its callers run before the frame's propagation, where a figure drawn this frame still has every node's
-/// `GlobalTransform` at the origin (#520: the head's camera at the floor): the creation stage's camera (`camera`) and
-/// the portraits' studio (`PlaceCamera` 0x007F3130, portrait.rs).
-pub(crate) fn head_transform(
-    figure: Entity,
-    children: &Query<&Children>,
-    names: &Query<&Name>,
-    transforms: &TransformHelper,
-) -> Option<Vec3> {
-    let head = children
-        .iter_descendants(figure)
-        .find(|&node| names.get(node).is_ok_and(|n| n.as_str().eq_ignore_ascii_case("head")))?;
-    Some(transforms.compute_global_transform(head).ok()?.translation())
-}
-
 /// The camera over the stage: `UpdateCamera`'s targets when due, then the paperdoll's blend, given to the rig and the rig's
 /// place to the game camera. Its seconds are the frame's, as the twitch's ([`twitch_figure`]): the world's pause in character
 /// creation does not stop the blend.
@@ -494,7 +475,7 @@ fn camera(
         // The head in the game's frame.
         let head = figures
             .iter()
-            .find_map(|figure| head_transform(figure, &children, &names, &transforms))
+            .find_map(|figure| crate::transforms::head_transform(figure, &children, &names, &transforms))
             .map(|head| crate::coords::to_game(head).core());
         // The exe calls `UpdateCamera` again as the creature is made (the command that makes it, 0x007C0BF0); here it stays
         // due until the head's preset has a figure to take the head of.
@@ -514,59 +495,5 @@ fn camera(
     if *driver == crate::camera::CameraDriver::Creation {
         let (place, forward) = stage.camera.view();
         game.show_looking(place, forward, stage.camera.rig.fov);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use bevy::ecs::system::SystemState;
-    use std::f32::consts::FRAC_PI_2;
-
-    /// Fixture: the head node's height over the figure's place, metres, as two nodes give it (the morph's face is at
-    /// 1.5 to 1.8 m).
-    const NECK: f32 = 1.5;
-    const HEAD_OVER_NECK: f32 = 0.2;
-
-    /// `CCCreature::HeadTransform` (0x006A1EF0) brings the head node's transforms up to date before it reads its world
-    /// place, so the head of a figure drawn this frame, its nodes' `GlobalTransform`s not yet propagated, is at the
-    /// figure's mark raised by the head's height in the game's frame, not at the origin.
-    #[test]
-    fn the_head_of_a_figure_drawn_this_frame_is_where_it_stands() {
-        let mut world = World::new();
-        // The level's root, turned as every level's is: the game's z up under Bevy's y up.
-        let root = world
-            .spawn(Transform::from_rotation(Quat::from_rotation_x(-FRAC_PI_2)))
-            .id();
-        let figure = world.spawn((Transform::from_translation(MARK), ChildOf(root))).id();
-        let neck = world
-            .spawn((Name::new("neck"), Transform::from_xyz(0.0, 0.0, NECK), ChildOf(figure)))
-            .id();
-        let head = world
-            .spawn((
-                Name::new("Head"),
-                Transform::from_xyz(0.0, 0.0, HEAD_OVER_NECK),
-                ChildOf(neck),
-            ))
-            .id();
-        // Nothing has propagated: the head's GlobalTransform is still at the origin.
-        assert_eq!(world.get::<GlobalTransform>(head).unwrap().translation(), Vec3::ZERO);
-        let mut state: SystemState<(Query<&Children>, Query<&Name>, TransformHelper)> = SystemState::new(&mut world);
-        let (children, names, transforms) = state.get(&world).unwrap();
-        let place = crate::coords::to_game(head_transform(figure, &children, &names, &transforms).unwrap());
-        let expected = MARK + Vec3::new(0.0, 0.0, NECK + HEAD_OVER_NECK);
-        assert!(place.distance(expected) < 1e-4, "{place:?} against {expected}");
-    }
-
-    /// `CCCreature::HeadTransform` (0x006A1EF0) answers false where the model has no node named `head`: a figure whose
-    /// nodes are not drawn yet gives no head, and the head's camera stays due.
-    #[test]
-    fn a_figure_with_no_head_node_gives_no_head() {
-        let mut world = World::new();
-        let figure = world.spawn(Transform::from_translation(MARK)).id();
-        world.spawn((Name::new("neck"), Transform::default(), ChildOf(figure)));
-        let mut state: SystemState<(Query<&Children>, Query<&Name>, TransformHelper)> = SystemState::new(&mut world);
-        let (children, names, transforms) = state.get(&world).unwrap();
-        assert!(head_transform(figure, &children, &names, &transforms).is_none());
     }
 }

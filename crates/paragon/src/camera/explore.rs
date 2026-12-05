@@ -10,7 +10,7 @@
 
 use super::orbit::hold_cursor;
 use super::tactical::ground_under;
-use super::{CameraReset, CameraTarget, CameraZoomedIn, GameCamera, bone_under};
+use super::{CameraReset, CameraTarget, CameraZoomedIn, GameCamera};
 use crate::input::KeyMessage;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::rules;
@@ -58,7 +58,10 @@ pub(super) struct Followed<'w, 's> {
         ),
     >,
     children: Query<'w, 's, &'static Children>,
-    bones: Query<'w, 's, (&'static Name, &'static GlobalTransform)>,
+    names: Query<'w, 's, &'static Name>,
+    /// The head's place brought up to date, as `GetHeight` reads it ([`crate::transforms::head_transform`]): the camera
+    /// runs before the frame's propagation.
+    transforms: bevy::transform::helper::TransformHelper<'w, 's>,
     install: Option<Res<'w, crate::world::level::Install>>,
     heights: Local<'s, HashMap<(i32, i32), f32>>,
 }
@@ -208,7 +211,8 @@ pub(super) fn update_camera(
         let head = if appearance.is_some() {
             None
         } else {
-            bone_under(walker, "head", &followed.children, &followed.bones).map(|head| head.z - at.translation.z)
+            crate::transforms::head_transform(walker, &followed.children, &followed.names, &followed.transforms)
+                .map(|head| crate::coords::to_game(head).z - at.translation.z)
         };
         let facing = at.rotation.to_euler(EulerRot::ZYX).0;
         Target {

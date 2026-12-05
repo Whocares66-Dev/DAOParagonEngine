@@ -14,6 +14,7 @@
 //! placed on it (0x007E6F70).
 
 use crate::scripting::{Objects, rules};
+use crate::transforms::node_named;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{Install, LevelRoot, ShownArea, drawing::DrawModel};
 use bevy::platform::collections::{HashMap, HashSet};
@@ -120,13 +121,6 @@ fn launched(install: &daolib_sys::Index, row: i32) -> crate::render::vfx::ModelE
     crate::render::vfx::ModelEffect(model)
 }
 
-/// The first node of an object's drawing with that name.
-fn node_named(entity: Entity, name: &str, children: &Query<&Children>, names: &Query<&Name>) -> Option<Entity> {
-    children
-        .iter_descendants(entity)
-        .find(|e| names.get(*e).is_ok_and(|n| n.as_str().eq_ignore_ascii_case(name)))
-}
-
 /// Each creature's projectile's frame, as its world object stands: made in the hand, moved in flight, and at its arrival
 /// (the messages of the frame) put into what it ends on and left to `Landed`.
 fn draw_arrows(
@@ -135,7 +129,10 @@ fn draw_arrows(
     rules: rules::Rules,
     install: Res<Install>,
     objects: Objects,
-    mut drawn: Query<(Entity, &mut Drawn, &mut Transform)>,
+    mut drawn: Query<(Entity, &mut Drawn)>,
+    // The arrows' transforms written, and the target's hook brought up to date (the helper reads every `Transform`): one
+    // at a time.
+    mut places: ParamSet<(Query<&mut Transform, With<Drawn>>, bevy::transform::helper::TransformHelper)>,
     (children, names, hooks, globals, roots): (
         Query<&Children>,
         Query<&Name>,
@@ -155,8 +152,8 @@ fn draw_arrows(
         for ev in events {
             let found = drawn
                 .iter()
-                .find(|(_, d, _)| d.shooter == ev.shooter && d.key == ev.key)
-                .map(|(e, _, _)| e)
+                .find(|(_, d)| d.shooter == ev.shooter && d.key == ev.key)
+                .map(|(e, _)| e)
                 .or_else(|| made.get(&(ev.shooter, ev.key)).copied());
             let model = || {
                 install
@@ -173,7 +170,7 @@ fn draw_arrows(
             match ev.phase {
                 ArrowPhase::Held { at, crust } => {
                     if let Some(entity) = found {
-                        if let Ok((_, mut d, _)) = drawn.get_mut(entity) {
+                        if let Ok((_, mut d)) = drawn.get_mut(entity) {
                             // Its crust effect placed on it at scale 1 (0x007E7062), once its model's nodes are drawn.
                             if !d.crust_placed {
                                 d.crust_placed = true;
@@ -231,7 +228,7 @@ fn draw_arrows(
                     let entity = match found {
                         Some(entity) => {
                             // Detached from the hand at the launch, flying from where it was held (0x007E817A).
-                            if let Ok((_, mut d, mut t)) = drawn.get_mut(entity) {
+                            if let Ok((_, mut d)) = drawn.get_mut(entity) {
                                 if !d.flying {
                                     d.flying = true;
                                     commands.entity(entity).insert((
@@ -240,7 +237,9 @@ fn draw_arrows(
                                         launched(&install.0, ev.row),
                                     ));
                                 }
-                                *t = place;
+                                if let Ok(mut t) = places.p0().get_mut(entity) {
+                                    *t = place;
+                                }
                             } else {
                                 commands.entity(entity).insert((ChildOf(root), place));
                             }
@@ -274,7 +273,7 @@ fn draw_arrows(
                     let ArrowPhase::Arrived { target, kept, hook, .. } = ev.phase else {
                         continue;
                     };
-                    if let Ok((_, mut d, _)) = drawn.get_mut(entity) {
+                    if let Ok((_, mut d)) = drawn.get_mut(entity) {
                         d.landed = true;
                     }
                     commands
@@ -282,7 +281,10 @@ fn draw_arrows(
                         .insert(crate::render::vfx::Landed::of_row(&install.0, ev.row));
                     // Stuck in the object it ends on: a child of its model at its hook (+0x4A8, picked at its load by
                     // `projectile_manager::start_hook`); a model without that hook gives hook 1, CrustHook1 (0x007E6F4A); none,
-                    // and it is not attached: 0x007E7A12.
+                    // and it is not attached: 0x007E7A12. The hook's world place and turn are brought up to date before they are
+                    // read (`StickInTarget` 0x007E79D0 calls `UpdateAndGetWorldRotation` 0x0055DB10, and the attachment's update
+                    // `EnsureTransformsUpdated` on the node it hangs from): a target drawn or moved this frame gives its hook
+                    // where it stands ([`crate::transforms::world_transform`]).
                     let Some(hook) = target
                         .and_then(|t| objects.entity(t))
                         .and_then(|e| {
@@ -293,12 +295,14 @@ fn draw_arrows(
                             };
                             of(hook).or_else(|| of(1))
                         })
-                        .and_then(|h| globals.get(h).ok().map(|g| (h, to_level * g.affine())))
+                        .and_then(|h| {
+                            crate::transforms::world_transform(&places.p1(), h).map(|g| (h, to_level * g.affine()))
+                        })
                     else {
                         continue;
                     };
                     let (hook, hook_at) = hook;
-                    if let Ok((_, mut d, _)) = drawn.get_mut(entity) {
+                    if let Ok((_, mut d)) = drawn.get_mut(entity) {
                         d.stuck_in = target;
                     }
                     // Its place and turn in the hook (`paragon_core::game::effects::projectiles::stick_in_target`, 0x007E79D0). The model's spawnhook and
