@@ -85,6 +85,19 @@ fn main() {
     run(Command::new("cmake").arg("--build").arg(&build));
     run(Command::new("cmake").arg("--install").arg(&build));
 
+    // Cargo names a path package's build-script folder and fingerprint by its path relative to the workspace's root, so
+    // every checkout of Paragon building into one target directory shares this script's run, and a run is fresh while
+    // the paths its last output named are no newer than that output. When another checkout ran it last, those paths and
+    // the link search below are that checkout's: with its sources unchanged, the run stayed fresh and this checkout
+    // linked the other's install. This stamp names the checkout, as a path relative to the package, which cargo looks
+    // for in the checkout it is building: missing there when another checkout ran last, so the script runs again. Dated
+    // at the epoch, it never makes a run stale itself.
+    let stamp = format!("checkout-{:08x}", fnv(FNV_OFFSET, root.as_os_str().as_encoded_bytes()));
+    std::fs::File::create(install.join(&stamp))
+        .and_then(|file| file.set_modified(std::time::SystemTime::UNIX_EPOCH))
+        .expect("stamp the checkout this run linked");
+    println!("cargo:rerun-if-changed=../../build/native-install/{stamp}");
+
     // The shared folders first: a build folder's own lib/ may still hold a core or PhysX it built before.
     for dir in core.iter().chain([&physx]) {
         println!("cargo:rustc-link-search=native={}", dir.join("lib").display());
@@ -121,6 +134,16 @@ fn main() {
     println!("cargo:rerun-if-env-changed=DAOLIB_DIR");
 }
 
+/// FNV-1a's 32-bit offset basis, the hash's start.
+const FNV_OFFSET: u32 = 0x811c_9dc5;
+/// FNV-1a's 32-bit prime, each byte's multiplier.
+const FNV_PRIME: u32 = 0x0100_0193;
+
+/// FNV-1a over `bytes`, from `h`: a folder's or a stamp's name, not a security hash.
+fn fnv(h: u32, bytes: &[u8]) -> u32 {
+    bytes.iter().fold(h, |h, &b| (h ^ u32::from(b)).wrapping_mul(FNV_PRIME))
+}
+
 /// An exclusive lock on `path`, held until the file is dropped. The operating system lets go of it when the process
 /// ends, so a build killed mid-way leaves nothing for the next one to wait on.
 fn os_lock(path: &Path) -> std::fs::File {
@@ -154,14 +177,9 @@ fn prebuilt(root: &Path, part: &str, configure: &[String], daolib: &Path, source
     let manifest = std::fs::read(native.join("vcpkg.json")).expect("native/vcpkg.json");
     let manifest_configuration =
         std::fs::read(native.join("vcpkg-configuration.json")).expect("native/vcpkg-configuration.json");
-    let fnv = |h: u32, bytes: &[u8]| {
-        bytes
-            .iter()
-            .fold(h, |h, &b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193))
-    };
     let key = [line.as_bytes(), &manifest, &manifest_configuration, &recipe, source]
         .iter()
-        .fold(0x811c_9dc5, |h, b| fnv(h, b));
+        .fold(FNV_OFFSET, |h, b| fnv(h, b));
     let dir = root
         .parent()
         .unwrap()
