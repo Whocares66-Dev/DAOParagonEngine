@@ -43,7 +43,7 @@
 //! The decoders' step is worked out as the exe works it, in doubles and then rounded (`2.0 / (sqrt(2.0) * max)`), and
 //! their three parts squared and summed in the exe's order, where DAOLib works in floats in an order of its own: the
 //! two may differ in a float's last place. The largest part is the square root of what is left, exactly, as DAOLib
-//! takes it: the exe multiplies by the processor's approximate reciprocal square root (`rsqrtss`), whose bits are the
+//! takes it: the exe multiplies by the processor's reciprocal square root estimate (`rsqrtss`), whose bits are the
 //! processor's own and not reproducible.
 
 use crate::bytes::ReadError;

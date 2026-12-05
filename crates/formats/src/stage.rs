@@ -87,8 +87,8 @@ pub struct Camera {
 }
 
 impl Stage {
-    /// The stage of a `.stg` file's bytes. An error for bytes that are no GFF4, for a GFF4 the exe would not read one
-    /// from (another version than `V4.0`; its type is not asked), and for one with no top struct.
+    /// The stage of a `.stg` file's bytes. An error for bytes that are no GFF4, for a GFF4 the exe would refuse
+    /// to read one from (another version than `V4.0`; its type is not asked), and for one with no top struct.
     pub fn parse(bytes: &[u8]) -> Result<Self, ReadError> {
         let file = gff4::File::parse(bytes)?;
         if file.version() != gff4::Version::V40 {

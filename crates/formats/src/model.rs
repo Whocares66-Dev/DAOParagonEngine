@@ -167,7 +167,7 @@ pub struct ClothAttachment {
 
 /// A cloth node's cloth (`nclt`): a banner's or a flag's, simulated by PhysX 2.x in the game. Its parameters are
 /// `NxClothDesc`'s, each an MMHCloth field of the node (a real 0 where absent); its mesh at rest is a chunk of its own.
-/// The cooked stream the game simulates from is not read.
+/// The cooked stream the game simulates from is skipped here.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Cloth {
     /// MMHMaterialObject: `"Banners"`.

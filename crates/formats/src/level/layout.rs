@@ -40,7 +40,7 @@
 //!
 //! Every layout of the install has the rooms, the sun, the atmosphere and the clouds; the atmosphere's later fields
 //! (fog on water, the moon) are missing from 7, the chunks from all but the 80 terrain levels. One (orz703d) has an older
-//! fog of its own (EnvFog*), not read. An effect's parameter value is a generic field, a float in every file: the
+//! fog of its own (EnvFog*), which this reader skips. An effect's parameter value is a generic field, a float in every file: the
 //! census of the parity pass (#561) found no `Vector4` value, which `LoadFBEffectFromGFF` (0x00457DF0) would also take.
 //!
 //! # Reading
