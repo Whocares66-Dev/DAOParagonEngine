@@ -2,10 +2,26 @@
 //! raises of its own, EVENT_TYPE_TRAP_TRIGGERED (16) by a use and EVENT_TYPE_PLACEABLE_COLLISION (77) by a creature
 //! walking into its trigger boxes.
 //!
-//! Not here: the physics sender of event 16's other raise ([`raise_trap_triggered_event`], from
-//! `CPhysicsTriggerReport::OnTrigger` 0x007E96B0: the creature controller's trigger shape (mask 0x10) entering a
-//! placeable's box (mask 0x04)). Its masks' meaning is not clear, so nothing calls the raise yet; the sender would sit
-//! beside [`PlaceableCollisions`] as a second enter test with the roles turned.
+//! The physics report (`CPhysicsTriggerReport::OnTrigger` 0x007E96B0, called by `PhysicsTriggerReport::onTrigger`
+//! 0x00838EB0 with the trigger shape's groups mask, the other shape's and the status: enter 1, stay 2, leave 4,
+//! `FromNxTriggerFlags`) has two halves, and the shapes the exe makes reach only one:
+//! - **The placeable's twin as the trigger, a controller the other** (masks 0x04 and 0x10, on enter): event 77,
+//!   [`PlaceableCollisions`].
+//! - **A controller as the trigger, a placeable's shape the other** (masks 0x10 and 0x04): on enter event 16
+//!   ([`raise_trap_triggered_event`], its vector the other actor's velocity, `TriggerEventObjImp` +0x20: zero for a
+//!   placeable), on stay a still door's put-back of the creature (`doorMoving` +0x6B0 clear, `OnPositionChanged` with
+//!   its flag). Nothing reports it. A controller's capsule is a trigger shape itself (`SetTrigger(1)` 0x008385F0, the
+//!   shape's `setFlag(NX_TRIGGER_ENABLE)`, at `CreatePhysicsController` 0x006B1ED0), in shape group 4, and the scene
+//!   lets group 4 meet only groups 3 and 8 (`PhysicsScene`'s constructor 0x0082DA80: every pair off, then (1, 5),
+//!   (6, 5), (3, 4), (8, 4)). A placeable's own shapes are in the group its `.phy` gives (`MMHCollisionGroup`, 0 in a
+//!   crate's, a door's and a tripwire's), so a controller never meets them; group 3 is the twins'
+//!   (`PhysicsActor::CreateTriggerShapes` 0x00820120) and the creatures' selection capsules' (mask 0x20000, neither
+//!   half's); what the exe puts in group 8 was not found. For a controller and a twin, both triggers, PhysX 2.8.1
+//!   reports the pair once, the twin the trigger: a probe of the SDK with the exe's groups, flags and a kinematic
+//!   capsule moved by `moveGlobalPosition` gave (group 3, group 4) on enter, stay and leave, whichever was made first
+//!   and whether the twin's actor was static or kinematic, and nothing at all for a capsule placed by
+//!   `setGlobalPosition`. So this half is unreached in the game, and nothing here calls the raise: a trap's event 16
+//!   comes from the use ([`trap_on_use`]) and from scripts.
 
 use std::collections::HashSet;
 
