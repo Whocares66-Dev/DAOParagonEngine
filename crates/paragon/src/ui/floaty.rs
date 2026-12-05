@@ -5,8 +5,8 @@
 use crate::conversation::dialogue::talks::Talks;
 use crate::render::glow::ObjectGlow;
 use crate::render::render_path::PathCamera;
-use crate::scripting::ScriptWorld;
 use crate::scripting::install_data::InstallData;
+use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{Install, LevelRoot};
@@ -66,8 +66,8 @@ pub(crate) fn deliver(batch: Batch, gui: &mut paragon_gui::player::Gui) {
     }
 }
 
-/// The layer (`GUI::GUIFloatyLayer`), kept between frames.
-#[derive(Resource, Default, Deref, DerefMut)]
+/// The layer (`GUI::GUIFloatyLayer`), kept between frames by its one system, [`update`].
+#[derive(Default, Deref, DerefMut)]
 pub(crate) struct Layer(FloatyLayer);
 
 /// The point the arrow's line starts from (0x006960C0): the explore controller's pivot (`GetFocus` + `GetPivotOffset`), or
@@ -267,8 +267,7 @@ pub(crate) struct FloatyPlugin;
 
 impl Plugin for FloatyPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Layer>()
-            .insert_resource(crate::ui::FloatyLayerPlayed)
+        app.insert_resource(crate::ui::FloatyLayerPlayed)
             // The markers read what the explore update set (`UpdateSelectedTargetMarker` 0x00712700 at 0x007130B5, before
             // `UpdateInteractionMarkers` 0x0070D340 at 0x007130EC).
             // The floaty layer's update is the interface's (`FloatyLayer::Update` 0x0063E5B0, in `UpdateGUI`).
@@ -276,7 +275,8 @@ impl Plugin for FloatyPlugin {
             // batched.
             .add_systems(
                 Update,
-                update
+                take_requests
+                    .pipe(update)
                     .run_if(crate::modes::mode_is(paragon_core::gui::GameMode::floaty_layer_updates))
                     .in_set(FloatyUpdate)
                     .in_set(crate::frame::InterfaceUpdateSet)
@@ -292,12 +292,25 @@ struct Names {
     heights: std::cell::RefCell<HashMap<(i32, bool), Option<f32>>>,
 }
 
-/// The frame's floaties: the scripts' requests, the markers, the barks, then the layer's pass and its lists to the tree for
-/// the movie (gui.rs `drive`).
+/// The scripts' floaty requests taken for [`update`] in a frame it has a camera to make them in (else they wait). Drained
+/// every frame, nearly always empty: the take is the interface's own bookkeeping, not a change of the rules' state
+/// (`redraw_changed` and `redraw_worn` wait on one).
+fn take_requests(
+    mut state: rules::StateMut,
+    cameras: Query<&Camera, With<PathCamera>>,
+) -> Option<Vec<paragon_core::gui::FloatyRequest>> {
+    let camera = cameras.iter().find(|c| c.is_active)?;
+    camera.physical_viewport_size()?;
+    Some(std::mem::take(&mut state.bypass_change_detection().interface.floaties))
+}
+
+/// The frame's floaties: the scripts' requests ([`take_requests`]), the markers, the barks, then the layer's pass and its
+/// lists to the tree for the movie (gui.rs `drive`). The rules are read, not written: the layer is this system's own.
 fn update(
+    In(requests): In<Option<Vec<paragon_core::gui::FloatyRequest>>>,
     time: Res<Time>,
-    mut layer: ResMut<Layer>,
-    mut world: ResMut<ScriptWorld>,
+    mut layer: Local<Layer>,
+    world: &World,
     tree: Res<SharedTree>,
     install: Res<Install>,
     talks: Res<Talks>,
@@ -325,15 +338,16 @@ fn update(
         };
         (t.floaty_ready, t.floaty_stage, options, t.screen_open("floatylayer"))
     };
+    // Taken where the camera below is found: none, and the requests wait.
+    let Some(requests) = requests else {
+        return;
+    };
     let Some((camera, eye)) = cameras.iter().find(|(c, _)| c.is_active) else {
         return;
     };
     let Some(size) = camera.physical_viewport_size() else {
         return;
     };
-    // Drained every frame, nearly always empty: the take is the interface's own bookkeeping, not a change of the world's
-    // (`redraw_changed` and `redraw_worn` wait on one).
-    let requests = std::mem::take(&mut world.bypass_change_detection().0.interface.floaties);
     let size = size.as_vec2();
     // Without a window the viewport is the back buffer.
     let back_buffer = windows.single().map_or(size, |w| {
@@ -370,7 +384,7 @@ fn update(
             .map(|(_, focus)| focus + Vec3::Z * game_camera.controller.pivot_height(&game_camera.rig)), // 0x006961E0
     };
     let names = &mut *names;
-    let w = &world.0;
+    let w = rules::rules(world);
     let controlled = paragon_core::game::party::selection::controlled(w);
     let members = paragon_core::game::party::membership::members(w);
     let area = w.get(controlled).or_else(|| w.get(w.hero())).map(|o| o.area);
