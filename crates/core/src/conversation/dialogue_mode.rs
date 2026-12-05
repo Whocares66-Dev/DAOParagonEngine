@@ -590,6 +590,14 @@ impl DialogueMode {
     /// cut (+0x2C9); a line's cut playing (`seek`) is asked for its next skip marker, and one found is all the Skip does
     /// (0x0068DCB1); with none, the replies are offered where the timer has not (`OfferReplies` at 0x0068DCFD), and a first
     /// reply that is a continue is queued (`TakeReply(0)` 0x0068DD89); with none to take the fade is put back (0x0068DDA3).
+    ///
+    /// The exe takes that continue inside the message's handler (`return TakeReply(0)`), where here it is queued and
+    /// the update takes it. The host sends a Skip and runs the update in one system, the take first in the update
+    /// ([`DialogueMode::update`]'s first step), so the continue is taken in the same frame and before anything else of
+    /// the mode runs. What is not reproduced: a reply selected and a Skip in one frame. The exe takes the continue at
+    /// once and then the selected index among the next line's replies at its update (`TakeReply(queuedReply)`,
+    /// 0x0068DDF7); here the selection stays queued and the continue is not taken. Taking it at once wants the bark
+    /// manager [`DialogueMode::take_reply`] is given, which a Skip from a line's cut does not reach.
     pub fn skip(&mut self, talk: &mut Talk<'_>, seek: Option<&mut dyn FnMut() -> bool>) -> SkipDialog {
         if self.conversation.is_none() || self.screen.lockout.locked() {
             return SkipDialog::Ignored;

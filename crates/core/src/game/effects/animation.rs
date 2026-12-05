@@ -239,6 +239,13 @@ pub(super) fn execute_effect(game: &mut Game<'_>, target: u32, e: &EffectData) {
 /// ANIMATION.md, #132). Where the host gives no clip lengths the clip is 0. An effect applied again, on the list
 /// already, is lengthened again: the manager adds the clip to the duration (+0x2C, 0x007A1203) and leaves the elapsed
 /// time, so its end moves by the clip.
+///
+/// The exe's branch asks any holder that has an animation base (`holder->GetAnimation()`), a placeable too; a creature
+/// alone is taken here because no effect that reaches the branch is given to another kind. The engine's own types
+/// (1 to 11 with a handler: the death effect, whose row has a clip and priority 999, among them) return through their
+/// handlers before it (`if (type - 1 <= 10 && applyHandlers[type])`, the dispatch ahead of the sync test), so a
+/// placeable's death effect never comes here, and the table's other rows with a clip and a priority above 0 are
+/// creatures' effects (the 2026-12-04 census of effects.gda).
 pub(super) fn animate_effect(world: &mut World, tables: Option<&dyn Data>, target: u32, e: &mut EffectData) -> bool {
     let Some(o) = world.get(target) else {
         return true;
