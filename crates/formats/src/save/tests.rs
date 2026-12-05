@@ -524,7 +524,7 @@ fn the_partys_flags_and_defaults_are_the_loaders() {
 /// An approval's description shall be listed only where its field is present and not unset.
 #[test]
 fn an_approvals_description_needs_a_set_field() {
-    let approval = |id, desc| {
+    let approval = |id: i32, desc: Option<V>| {
         let mut fields = vec![(l::APPROVAL_ID, V::S32(id)), (l::APPROVAL_LEVEL, V::S32(id * 10))];
         fields.extend(desc.map(|d| (l::APPROVAL_DESC, d)));
         n(b"APRV", fields)

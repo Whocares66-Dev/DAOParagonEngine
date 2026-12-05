@@ -28,8 +28,6 @@
 //! - [`talk_tables`]: the game's list of talk tables: a name's tables loaded, the gender's reorder, an id's text.
 //! - [`save`]: a saved game (`.das`) read whole into plain records, and its metadata (`.das.met`).
 
-
-
 pub mod bytes;
 pub mod conversation;
 pub mod erf;
@@ -42,7 +40,6 @@ pub mod gff4;
 pub mod m2da;
 pub mod plot;
 pub mod resources;
-
 
 pub mod save;
 pub mod talk_tables;
