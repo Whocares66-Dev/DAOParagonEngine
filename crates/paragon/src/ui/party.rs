@@ -37,19 +37,13 @@ use paragon_core::gui::GameMode;
 use paragon_core::gui::panels::party::PickerView;
 
 /// The picker's enter, run where the controller's update has taken the request ShowPartyPickerMessage filed (0x007183A0: only
-/// `SetGameMode(12, 0, 0)`, CALL 0x007183B1; `World::tick`, CALL 0x00641F9A): the mode is 12 and was not last frame. From
-/// GameModeGUI the switch was that mode's leave first (0x007188C0): every full-screen screen popped
+/// `SetGameMode(12, 0, 0)`, CALL 0x007183B1; the frame's head, CALL 0x00641F9A): `OnEnter` of mode 12, at the switch
+/// (crate::modes). From GameModeGUI the switch was that mode's leave first (0x007188C0): every full-screen screen popped
 /// ([`crate::ui::gui::pop_full_screens`]), the game's unpause being the leave's own in core; then the picker's enter
 /// (0x0076CF40), which pauses nothing: game mode 12 with the cover scene up. The module's PARTYPICKER_INIT is run and the
 /// screen put up over the party as it stands by [`open_step`].
-pub(crate) fn open(tree: Res<SharedTree>, world: Res<ScriptWorld>, mut last: Local<GameMode>) {
-    let mode = world.0.game_mode_controller.mode();
-    let entered = mode == GameMode::PartyPicker && *last != mode;
-    *last = mode;
-    if !entered {
-        return;
-    }
-    if world.0.game_mode_controller.previous_mode() == GameMode::Gui {
+pub(crate) fn open(tree: Res<SharedTree>, left: Option<Res<PreviousState<crate::modes::Mode>>>) {
+    if left.is_some_and(|left| left.get().0 == GameMode::Gui) {
         tree.0.lock().unwrap().pop_full_screens();
     }
     // `GameModePartyPicker::Enter` (0x0076CF40): the cover scene 0x22 shown (`ShowScene`, slot 0x34, CALL at 0x0076D156) and the
@@ -61,7 +55,7 @@ pub(crate) fn open(tree: Res<SharedTree>, world: Res<ScriptWorld>, mut last: Loc
 
 /// The update's opening step (`GameModePartyPicker::Update` 0x0076C720, [`paragon_core::gui::mode_effects::PartyPickerPhase::update`]):
 /// once the cover is ready or 2 s have passed, the module's PARTYPICKER_INIT is run, the entries are built, scene 0x1B is shown
-/// and the cover 0x22 hidden.
+/// and the cover 0x22 hidden. Run in mode 12 alone (its run condition, gui.rs).
 pub(crate) fn open_step(
     tree: Res<SharedTree>,
     mut world: ResMut<ScriptWorld>,
@@ -71,7 +65,7 @@ pub(crate) fn open_step(
     time: Res<Time<Real>>,
 ) {
     let mut t = tree.0.lock().unwrap();
-    if world.0.game_mode_controller.mode() != GameMode::PartyPicker || !t.picker_phase.opening {
+    if !t.picker_phase.opening {
         return;
     }
     let ready = t.fade_complete;
@@ -399,7 +393,8 @@ mod scene_tests {
         app.init_resource::<SharedTree>()
             .init_resource::<crate::scripting::ScriptWorld>()
             .init_resource::<Time<Virtual>>()
-            .add_systems(Update, open);
+            .add_plugins(crate::modes::ModesPlugin);
+        crate::ui::gui::add_mode_hooks(&mut app);
         let opened = |app: &App| {
             app.world()
                 .resource::<SharedTree>()
@@ -424,10 +419,34 @@ mod scene_tests {
         app.world_mut()
             .resource_mut::<crate::scripting::ScriptWorld>()
             .0
-            .tick(1.0);
+            .advance_clock(1.0);
+        crate::modes::update_for_test(app.world_mut());
         app.update();
         let world = &app.world().resource::<crate::scripting::ScriptWorld>().0;
         assert_eq!(world.game_mode_controller.mode(), GameMode::PartyPicker);
         assert!(opened(&app), "the enter ran after the take");
+    }
+
+    /// The picker's enter from the GUI mode shall follow that mode's leave, which pops every full-screen screen
+    /// (`GameModeGUI::Leave` 0x007188C0, then `GameModePartyPicker::Enter` 0x0076CF40, inside one switch); from explore no
+    /// screen is popped.
+    #[test]
+    fn the_pickers_enter_from_the_gui_mode_pops_the_screens() {
+        for (from, popped) in [(GameMode::Gui, true), (GameMode::Explore, false)] {
+            let mut world = crate::scripting::ScriptWorld::default();
+            world.0.game_mode_controller.set_mode_for_test(from);
+            let mut app = App::new();
+            app.init_resource::<SharedTree>()
+                .insert_resource(world)
+                .add_plugins(crate::modes::ModesPlugin);
+            crate::ui::gui::add_mode_hooks(&mut app);
+            app.update();
+            let tree = app.world().resource::<SharedTree>().clone();
+            tree.0.lock().unwrap().full_screens.show_only(Screen::Inventory);
+            crate::modes::enter_for_test(app.world_mut(), GameMode::PartyPicker);
+            let t = tree.0.lock().unwrap();
+            assert_eq!(!t.up(Screen::Inventory), popped, "from {from:?}");
+            assert!(t.picker_phase.opening, "from {from:?}: the enter ran");
+        }
     }
 }

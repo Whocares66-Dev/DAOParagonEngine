@@ -8,7 +8,8 @@
 //! - **The effects'** ([`effect_groups`]): a disabled controlled creature's two groups (0x0069F200), on the party's ask.
 //! - **The cursor's** ([`cursor`]), each frame after the mode's update: what the pick found handed to core's
 //!   `update_cursor_input_context` (0x00710120 in explore and combat, 0x00694730 in the others).
-//! - **What follows a mode change outside the gate** ([`mode_changed`]): the scene camera's clip planes and its resets.
+//! - **What follows a mode change outside the gate** ([`mode_changed`]): the scene camera's clip planes and its resets, at
+//!   the switch (crate::modes).
 
 use crate::input::controls::{DragBox, Orbit, UnderCursor};
 use crate::scripting::ScriptWorld;
@@ -39,43 +40,54 @@ pub fn interface(commands: Res<ContextCommands>, mut world: ResMut<ScriptWorld>)
     }
 }
 
-/// The mode the camera's switches last followed, and the training session the tutorial's group last followed.
+/// What follows a switch outside the gate ([`mode_changed`]), in `StateTransition` after the mode's enter hooks
+/// (crate::modes).
+pub(crate) fn add_mode_hooks(app: &mut App) {
+    app.add_systems(
+        StateTransition,
+        mode_changed
+            .in_set(bevy::state::state::StateTransitionSystems::EnterSchedules)
+            .after(EnterSchedules::<crate::modes::Mode>::default()),
+    );
+}
+
+/// The training session the tutorial's group last followed.
 #[derive(Resource, Debug, Default)]
 pub struct ModeContext {
-    mode: Option<GameMode>,
     training: i32,
 }
 
-/// What a mode change does outside the gate (the gate's own share is the switch's, in core): the fly camera's Enter
-/// (0x0076D4A0) and Leave (0x0076D560) set the scene camera's clip planes; leaving a movie or a cutscene resets the
-/// explore camera (`RequestCameraReset` 0x006DBE46); the loading mode's, character creation's and the dialogue mode's
-/// enters clear the camera's pull-in (`SetCollisionMode(0, true)` 0x006C2890); a load of kind 3 entered from a
-/// dialogue or a cutscene re-targets the camera (0x006C59BB).
+/// What a mode change does outside the gate (the gate's own share is the switch's, in core), for each switch as it is
+/// published (crate::modes; the game's start is a switch from no mode): the fly camera's Enter (0x0076D4A0) and Leave
+/// (0x0076D560) set the scene camera's clip planes; leaving a movie or a cutscene resets the explore camera
+/// (`RequestCameraReset` 0x006DBE46); the loading mode's, character creation's and the dialogue mode's enters clear the
+/// camera's pull-in (`SetCollisionMode(0, true)` 0x006C2890); a load of kind 3 entered from a dialogue or a cutscene
+/// re-targets the camera (0x006C59BB). Run in `StateTransition`, after the mode's enter hooks.
 pub fn mode_changed(
+    mut switches: MessageReader<StateTransitionEvent<crate::modes::Mode>>,
     world: Res<ScriptWorld>,
-    mut context: ResMut<ModeContext>,
     mut camera: MessageWriter<crate::camera::CameraTarget>,
     mut clip: ResMut<crate::camera::projection::SceneClip>,
 ) {
-    let w = &world.0;
-    let mode = w.game_mode_controller.mode();
-    if context.mode == Some(mode) {
-        return;
-    }
-    let previous = context.mode.replace(mode);
-    if let Some((near, far)) = paragon_core::gui::mode_effects::fly_cam_clip_change(previous, mode) {
-        *clip = crate::camera::projection::SceneClip { near, far };
-    }
-    if previous.is_some_and(paragon_core::gui::mode_effects::leave_resets_camera) {
-        camera.write(crate::camera::CameraTarget::Entered);
-    }
-    if enter_clears_pull_in(mode) {
-        camera.write(crate::camera::CameraTarget::ClearPullIn);
-    }
-    if mode == GameMode::Loading {
-        let (left, kind) = (previous.unwrap_or(GameMode::Explore), w.interface.loading_kind);
-        if loading_enter_retargets_camera(left, kind) {
+    for switch in switches.read() {
+        let Some(crate::modes::Mode(mode)) = switch.entered else {
+            continue;
+        };
+        let previous = switch.exited.map(|left| left.0);
+        if let Some((near, far)) = paragon_core::gui::mode_effects::fly_cam_clip_change(previous, mode) {
+            *clip = crate::camera::projection::SceneClip { near, far };
+        }
+        if previous.is_some_and(paragon_core::gui::mode_effects::leave_resets_camera) {
             camera.write(crate::camera::CameraTarget::Entered);
+        }
+        if enter_clears_pull_in(mode) {
+            camera.write(crate::camera::CameraTarget::ClearPullIn);
+        }
+        if mode == GameMode::Loading {
+            let (left, kind) = (previous.unwrap_or(GameMode::Explore), world.0.interface.loading_kind);
+            if loading_enter_retargets_camera(left, kind) {
+                camera.write(crate::camera::CameraTarget::Entered);
+            }
         }
     }
 }
@@ -150,6 +162,48 @@ pub fn cursor(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::camera::CameraTarget;
+    use crate::camera::projection::SceneClip;
+    use paragon_core::gui::mode_effects::fly_cam_clip;
+
+    /// The camera's messages the switches sent.
+    #[derive(Resource, Default)]
+    struct Targets(Vec<CameraTarget>);
+
+    /// What a switch does outside the gate shall follow each switch as it is published, by the mode left and the mode
+    /// entered: the fly camera's Enter (0x0076D4A0) and Leave (0x0076D560) set the clip planes, the dialogue's enter clears
+    /// the pull-in (0x0068FEDB), and a cutscene's leave resets the explore camera (`RequestCameraReset` 0x006949C0), a
+    /// forced re-entry of the cutscene's mode too (`SwitchMode` 0x00641D30 leaves it at 0x00641DB0).
+    #[test]
+    fn a_switch_moves_the_camera_as_the_mode_left_and_the_mode_entered_ask() {
+        let mut app = App::new();
+        app.insert_resource(ScriptWorld(paragon_core::world::World::default()))
+            .init_resource::<SceneClip>()
+            .add_message::<CameraTarget>()
+            .init_resource::<Targets>()
+            .add_plugins(crate::modes::ModesPlugin)
+            .add_systems(Update, |mut sent: MessageReader<CameraTarget>, mut t: ResMut<Targets>| {
+                t.0.extend(sent.read().copied())
+            });
+        add_mode_hooks(&mut app);
+        app.update();
+        let mut switch = |mode: GameMode| -> (SceneClip, Vec<CameraTarget>) {
+            crate::modes::enter_for_test(app.world_mut(), mode);
+            app.update();
+            let clip = *app.world().resource::<SceneClip>();
+            (clip, std::mem::take(&mut app.world_mut().resource_mut::<Targets>().0))
+        };
+        let (near, far) = fly_cam_clip(true);
+        assert_eq!(switch(GameMode::FlyCam), (SceneClip { near, far }, vec![]));
+        let (near, far) = fly_cam_clip(false);
+        assert_eq!(
+            switch(GameMode::Dialog),
+            (SceneClip { near, far }, vec![CameraTarget::ClearPullIn])
+        );
+        assert!(switch(GameMode::Cutscene).1.is_empty());
+        assert_eq!(switch(GameMode::Cutscene).1, [CameraTarget::Entered], "a forced re-entry leaves it");
+        assert_eq!(switch(GameMode::Explore).1, [CameraTarget::Entered]);
+    }
 
     /// Fixture: a training session's number.
     const SESSION: i32 = 3;

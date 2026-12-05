@@ -996,8 +996,20 @@ pub fn spatial_gains(listener: &Listener, s: &Spatial) -> (f32, f32, f32) {
 
 pub struct MixerPlugin;
 
+/// The picker's enter and leave on the categories ([`picker_categories`]), in `StateTransition` after the mode's enter
+/// hooks, as the switch is published (crate::modes).
+fn add_mode_hooks(app: &mut App) {
+    app.add_systems(
+        StateTransition,
+        picker_categories
+            .in_set(bevy::state::state::StateTransitionSystems::EnterSchedules)
+            .after(EnterSchedules::<crate::modes::Mode>::default()),
+    );
+}
+
 impl Plugin for MixerPlugin {
     fn build(&self, app: &mut App) {
+        add_mode_hooks(app);
         app.add_device_audio::<Clip>()
             .init_resource::<Listener>()
             .insert_resource(Volumes::from_options(&crate::ui::options::load()))
@@ -1016,26 +1028,39 @@ impl Plugin for MixerPlugin {
     }
 }
 
-/// The manager's mode (+0x5C) for the frame: what `SoundManager::Update` 0x005BD880 is given. The two callers of
-/// `SetCategoryPaused` outside the sound events are taken from the same two facts: `CClientExoApp::SetPaused` (0x005D6740) as
-/// the game's pause flag changes, with the mode it is then in (its duck too: `paragon_core::audio::ducking::Ducking::set_paused`),
-/// and `GameModePartyPicker::Enter` and `Leave` (0x0076CF40, 0x0076BEC0) as the mode switches to and from the picker
-/// (`paragon_core::audio`).
+/// The manager's mode (+0x5C) for the frame: what `SoundManager::Update` 0x005BD880 is given. One of the two callers of
+/// `SetCategoryPaused` outside the sound events is taken from the frame's facts too: `CClientExoApp::SetPaused` (0x005D6740) as
+/// the game's pause flag changes, with the mode it is then in (its duck too: `paragon_core::audio::ducking::Ducking::set_paused`).
+/// The other is the switch's ([`picker_categories`]).
 fn track_mode(
     world: Option<Res<crate::scripting::ScriptWorld>>,
     mut mixer: ResMut<Mixer>,
     ducking: Option<ResMut<crate::audio::ducking::Ducking>>,
 ) {
     let Some(world) = world else { return };
-    let (from, to) = (mixer.mode, world.0.game_mode_controller.mode());
-    mixer.mode = to;
-    let orders = [
-        paragon_core::audio::categories::party_picker_categories(from, to),
-        ducking.and_then(|mut d| d.0.set_paused(world.0.paused(), to)),
-    ];
-    for (categories, paused) in orders.into_iter().flatten() {
+    let mode = world.0.game_mode_controller.mode();
+    mixer.mode = mode;
+    if let Some((categories, paused)) = ducking.and_then(|mut d| d.0.set_paused(world.0.paused(), mode)) {
         for category in categories {
             mixer.set_category_paused(category, paused);
+        }
+    }
+}
+
+/// `GameModePartyPicker::Enter` and `Leave` (0x0076CF40, 0x0076BEC0) on the categories, for each switch as it is published
+/// (crate::modes): the picker's enter holds them and its leave lets them go
+/// (`paragon_core::audio::categories::party_picker_categories`).
+fn picker_categories(mut switches: MessageReader<StateTransitionEvent<crate::modes::Mode>>, mut mixer: ResMut<Mixer>) {
+    for switch in switches.read() {
+        let (Some(left), Some(entered)) = (switch.exited, switch.entered) else {
+            continue;
+        };
+        if let Some((categories, paused)) =
+            paragon_core::audio::categories::party_picker_categories(left.0, entered.0)
+        {
+            for category in categories {
+                mixer.set_category_paused(category, paused);
+            }
         }
     }
 }
@@ -1441,6 +1466,33 @@ mod tests {
         );
         spec.category = category.into();
         m.play(spec)
+    }
+
+    /// `GameModePartyPicker::Enter` (0x0076CF40) shall hold `ambient` and `vfxamb_combat` (0x0076CFD5, 0x0076D00B) as the switch
+    /// enters the picker, and its `Leave` (0x0076BEC0) let them go (0x0076C0B8, 0x0076C0F0) as the switch leaves it, at the
+    /// switch; a switch between other modes shall touch neither.
+    #[test]
+    fn the_pickers_enter_and_leave_hold_and_release_its_categories_at_the_switch() {
+        let mut m = test_mixer();
+        let ambient = test_voice(&mut m, "ambient");
+        let combat = test_voice(&mut m, "vfxamb_combat");
+        let mut app = App::new();
+        app.insert_resource(crate::scripting::ScriptWorld(paragon_core::world::World::default()))
+            .insert_resource(m)
+            .add_plugins(crate::modes::ModesPlugin);
+        add_mode_hooks(&mut app);
+        app.update();
+        let held = |app: &App| {
+            let m = app.world().resource::<Mixer>();
+            (m.is_held(ambient), m.is_held(combat))
+        };
+        assert_eq!(held(&app), (false, false));
+        crate::modes::enter_for_test(app.world_mut(), GameMode::Gui);
+        assert_eq!(held(&app), (false, false), "another mode's switch");
+        crate::modes::enter_for_test(app.world_mut(), GameMode::PartyPicker);
+        assert_eq!(held(&app), (true, true), "the picker's enter");
+        crate::modes::enter_for_test(app.world_mut(), GameMode::Explore);
+        assert_eq!(held(&app), (false, false), "the picker's leave");
     }
 
     /// `ForScript_PlaySound` 0x005BC7F0 sets the block's volume (0x005BC8AC) and pitch offset (0x005BC8BF) on its new

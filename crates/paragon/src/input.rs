@@ -44,6 +44,7 @@ pub struct InputPlugin;
 
 impl Plugin for InputPlugin {
     fn build(&self, app: &mut App) {
+        contexts::add_mode_hooks(app);
         app.init_resource::<contexts::ModeContext>()
             .init_resource::<contexts::ContextCommands>()
             .init_resource::<bindings::Registered>()
@@ -81,7 +82,6 @@ impl Plugin for InputPlugin {
                 PreUpdate,
                 (
                     contexts::interface,
-                    contexts::mode_changed,
                     contexts::training,
                     contexts::effect_groups,
                     contexts::cursor,
