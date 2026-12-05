@@ -42,8 +42,6 @@ pub struct CharacterParts {
     /// 5 helmet), which names the one mesh of the model it tints (`paragon_core::animation::character::tinted_node`). A
     /// whole body has none: its body tint is its `mesh1` node's (`head_tints`).
     pub tints: Vec<(String, String, Option<usize>)>,
-    /// What could not be resolved, for the log.
-    pub notes: Vec<String>,
     /// The model names its holder draws nothing for at a level of detail (`AnimBase` +0x168, four lists by level,
     /// each 0x10 apart): [`LodUndrawn::add_lod_model_name`] fills them, [`lod_file`] asks them.
     pub lod_undrawn: LodUndrawn,
@@ -327,10 +325,10 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
         head_tints: resolved.tints.clone(),
         ..CharacterParts::default()
     };
-    let model = |name: &str, parts: &mut CharacterParts| {
+    let model = |name: &str| {
         let found = model_file(install, name);
         if found.is_none() && !name.is_empty() {
-            parts.notes.push(format!("no model {name}"));
+            bevy::log::info!("no model {name}");
         }
         found
     };
@@ -340,7 +338,7 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
         // Its body tint (BodyTint's row of body_tints) is its `mesh1` node's, given by the head's setup (core's
         // `setup_head_parts`, 0x006BFCD0; the giant spiders of the storage caves are tinted yellow-green by T3_GSP_B01
         // where their texture alone is brown): no item's block is its (the list handed to ApplyMaterialOverrides is empty).
-        parts.skeleton = model(&resolved.model, &mut parts);
+        parts.skeleton = model(&resolved.model);
     }
     // The tint file an item's material or tint override names, from the merged tables an add-in's rows are in.
     let tint_of = |material: i32, tint_override: i32| -> Option<String> {
@@ -369,20 +367,20 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
     }
     if resolved.parts {
         let mut body = resolved.body.iter();
-        parts.skeleton = body.next().and_then(|chest| model(chest, &mut parts));
+        parts.skeleton = body.next().and_then(|chest| model(chest));
         for name in body.chain([&resolved.helmet]) {
-            if let Some(found) = model(name, &mut parts) {
+            if let Some(found) = model(name) {
                 parts.pieces.push(found);
             }
         }
     }
     // The neck, under the head, for both kinds: a body of parts (P) and a whole body with a head of parts (H, the
     // darkspawn: DAOLib #216, 0x006C0DE0); a creature of one model has none.
-    if let Some(found) = model(&resolved.neck, &mut parts) {
+    if let Some(found) = model(&resolved.neck) {
         parts.pieces.push(found);
     }
     for weapon in &resolved.weapons {
-        if let Some(found) = model(&weapon.model, &mut parts) {
+        if let Some(found) = model(&weapon.model) {
             parts.weapons.push(WeaponPart {
                 model: found,
                 sheathed: weapon.sheathed.to_ascii_lowercase(),
@@ -397,7 +395,7 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
         }
     }
     if parts.skeleton.is_none() && resolved.parts {
-        parts.notes.push("no chest part".into());
+        bevy::log::info!("no chest part");
     }
     // A head of parts for a hybrid (h) and a humanoid of parts (p) alone; a creature of one model (s, w) is that model
     // and nothing over it (core's `build_appearance_model_takes_head`, 0x006C0DE0).
@@ -415,7 +413,7 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
             resolved.beard,
         ];
         for (slot, (name, keep)) in resolved.head_models.iter().zip(kept).enumerate() {
-            if keep && let Some(found) = model(name, &mut parts) {
+            if keep && let Some(found) = model(name) {
                 parts.lod_undrawn.head_part(slot, &found);
                 parts.pieces.push(found);
             }
@@ -638,7 +636,7 @@ fn head_morph(install: &Index, resolved: &Resolved, parts: &mut CharacterParts) 
                 morph.parts = slots.into_iter().map(|(_, part)| part).collect();
                 parts.head = Some(morph);
             }
-            Err(e) => parts.notes.push(format!("{}: {e}", resolved.head_morph)),
+            Err(e) => bevy::log::info!("{}: {e}", resolved.head_morph),
         }
     }
 }
