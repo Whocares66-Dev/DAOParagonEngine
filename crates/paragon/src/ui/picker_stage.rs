@@ -27,7 +27,7 @@
 //! The pan: `HandleMessage_PanCameraLeftMessage` (0x00765990) and `PanCameraRightMessage` (0x007659E0) are core's
 //! (`panels::party`), on the picker's rig; `camera` places that rig and runs its blends.
 
-use crate::scripting::{ScriptObject, ScriptWorld};
+use crate::scripting::{ScriptObject, rules};
 use crate::ui::gui::SharedTree;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{Install, LevelRoot};
@@ -75,13 +75,13 @@ fn activate(
     sets: Query<&crate::world::level::stage_set::StageSet>,
     install: Res<Install>,
     mut stage: ResMut<PickerStage>,
-    mut world: ResMut<ScriptWorld>,
+    mut state: rules::StateMut,
 ) {
     let up = tree.0.lock().unwrap().picker.is_some();
     if up == stage.previous.is_some() {
         return;
     }
-    let effects = &mut world.0.frame_effects;
+    let effects = &mut state.frame_effects;
     if up {
         // The set is made a frame after the opening asks for it: the stage is made current once it is there.
         let Ok(set) = sets.single() else { return };
@@ -101,7 +101,15 @@ impl Plugin for PickerStagePlugin {
         app.init_resource::<PickerStage>()
             .add_systems(
                 Update,
-                (clones, activate, reveal, animate, poses, crust, lighting)
+                (
+                    clone_looks.pipe(clones),
+                    activate,
+                    reveal,
+                    clone_states.pipe(animate),
+                    pose_states.pipe(poses),
+                    crust,
+                    lighting,
+                )
                     .chain()
                     .in_set(crate::frame::InterfaceUpdateSet),
             )
@@ -201,24 +209,137 @@ pub(crate) fn build_entries(
     })
 }
 
+/// A clone [`clone_looks`] made ready from its source for [`clones`] to make: its object, its tag, the mark's place and
+/// orientation vector, its yaw, its looks and its paperdoll effects.
+struct CloneLook {
+    id: u32,
+    tag: String,
+    at: Vec3,
+    forward: Vec3,
+    yaw: f32,
+    file: String,
+    look: Option<daolib_sys::Look>,
+    effects: Vec<i64>,
+}
+
+/// What [`clone_looks`] read for [`clones`]: whether the picker is up, and the clones to make (with the hero entries'
+/// creatures) where it is up, none made yet and the level's root there.
+struct CloneFrame {
+    up: bool,
+    made: Option<(Vec<u32>, Vec<CloneLook>)>,
+}
+
+/// The clones' looks, read over the rules where the picker opened and they are not yet made: the entries the opening built,
+/// sorted onto the stage's marks, and each source's looks. [`clones`] makes them.
+fn clone_looks(
+    tree: Res<SharedTree>,
+    world: &World,
+    install: Res<Install>,
+    stage: Res<PickerStage>,
+    root: Query<Entity, With<LevelRoot>>,
+    sources: Query<&ScriptObject, (Without<PickerClone>, With<Children>)>,
+    objects: crate::scripting::Objects,
+) -> CloneFrame {
+    let up = tree.0.lock().unwrap().picker.is_some();
+    if !up || stage.made || root.single().is_err() {
+        return CloneFrame { up, made: None };
+    }
+    let world = rules::rules(world);
+    // The entries the opening built (`BuildEntries` 0x0076C170, core's `build_entries`): one for each creature of the pool but
+    // a summoned one, the leader's marked the hero's (+0x10); the camera (0x007672C0) is placed from that entry's clone.
+    let built = {
+        let t = tree.0.lock().unwrap();
+        t.picker.as_ref().unwrap().entries.clone()
+    };
+    let heroes: Vec<u32> = built.iter().filter(|e| e.hero).map(|e| e.creature).collect();
+    // Each entry's key, tag and stature, and the stage's marks (its waypoints: tag, place, the loaded quaternion's y axis), for
+    // core's `sort_and_place_entries` (0x0076AE90) over the lists `StageMarks::gather` (0x0076CC90) files.
+    use paragon_core::gui::panels::party::{
+        StageEntry, StageMark, StageMarks, create_stage_clone, sort_and_place_entries,
+    };
+    let mut entries: Vec<StageEntry> = built
+        .iter()
+        .map(|entry| StageEntry {
+            creature: entry.creature,
+            key: entry.key,
+            tag: world
+                .get(entry.creature)
+                .filter(|o| o.kind == paragon_core::world::state::object::ObjectType::Creature)
+                .map_or_else(String::new, |o| o.tag.clone()),
+            stature: i64::from(entry.stature),
+        })
+        .collect();
+    let area = crate::world::area::Area::read(&install.0, "char_stage").ok();
+    let marks = StageMarks::gather(area.iter().flat_map(|a| a.waypoints.iter()).map(|m| StageMark {
+        tag: m.tag.clone(),
+        place: m.at.core(),
+        facing: m.turn.core().y_axis(),
+    }));
+    let placed = sort_and_place_entries(&mut entries, &marks);
+    let mut looks = Vec::new();
+    for (entry, (at, forward)) in entries.iter().zip(placed) {
+        let id = entry.creature;
+        let Some(object) = world.get(id) else { continue };
+        let tag = object.tag.to_ascii_lowercase();
+        // The entry's clone takes the mark's place and its orientation vector as it is (`SetPosition` and
+        // `CCObject::SetOrientation` at 0x0076B3A0); the model turns by its yaw alone (0x00A5CBE0) and the camera (0x007672C0)
+        // reads the hero's vector.
+        let (at, forward) = (at.glam(), forward.glam());
+        let yaw = f32::atan2(-forward.x, forward.y);
+        // The source's looks (the hero's own head for the hero: the load runs with the source's player byte, 0x007663DA)
+        // and its visual effects where it has a model (0x007664B7).
+        let (file, mut look) = crate::ui::portrait::sitter_look(&install.0, world, id, None);
+        let held: Option<Vec<i64>> = objects.entity(id).is_some_and(|e| sources.contains(e)).then(|| {
+            paragon_core::game::effects::held_pictures(world, id)
+                .into_iter()
+                .map(|(_, row)| row)
+                .collect()
+        });
+        let worn = look
+            .as_mut()
+            .map(|l| std::mem::take(&mut l.equipment))
+            .unwrap_or_default();
+        let made = create_stage_clone(
+            worn,
+            |item: &daolib_sys::LookItem| item.slot,
+            held.as_deref(),
+            |row| install.0.effect_row(row).is_ok_and(|r| r.show_in_paper_doll),
+            look.as_ref().map_or(object.appearance, |l| l.appearance),
+        );
+        if let Some(look) = look.as_mut() {
+            look.equipment = made.wears;
+        }
+        looks.push(CloneLook {
+            id,
+            tag,
+            at,
+            forward,
+            yaw,
+            file,
+            look,
+            effects: made.effects,
+        });
+    }
+    CloneFrame {
+        up,
+        made: Some((heroes, looks)),
+    }
+}
+
 /// The clones made when the picker opens (one for each entry `BuildEntries` 0x0076C170 made: the pool's creatures but a
 /// summoned one, with a row of the table or not) and destroyed when it closes (Leave, 0x0076BEC0). Each is `GameModePartyPicker::CreateStageClone`'s (0x007662A0, core's
 /// `create_stage_clone`): a figure of its own drawn from the source's looks without its helmet (a posed
 /// [`crate::world::level::Sitter`]: its level 0 alone, its look-at enabled), wearing the source's paperdoll effects where
-/// the source is drawn (`sources`).
+/// the source is drawn ([`clone_looks`] reads them over the rules).
 fn clones(
-    tree: Res<SharedTree>,
-    world: Res<ScriptWorld>,
+    In(frame): In<CloneFrame>,
     install: Res<Install>,
     mut stage: ResMut<PickerStage>,
     root: Query<Entity, With<LevelRoot>>,
-    sources: Query<&ScriptObject, (Without<PickerClone>, With<Children>)>,
-    objects: crate::scripting::Objects,
     existing: Query<Entity, With<PickerClone>>,
     mut commands: Commands,
 ) {
-    let up = tree.0.lock().unwrap().picker.is_some();
-    if !up {
+    if !frame.up {
         if stage.made {
             for e in &existing {
                 commands.entity(e).despawn();
@@ -248,74 +369,24 @@ fn clones(
         let layout = area.map_or_else(|| "oth999d".to_owned(), |a| a.layout);
         commands.run_system_cached_with(crate::world::level::stage_set::spawn_stage_set, (root, layout, OFFSET));
     }
-    // The entries the opening built (`BuildEntries` 0x0076C170, core's `build_entries`): one for each creature of the pool but
-    // a summoned one, the leader's marked the hero's (+0x10); the camera (0x007672C0) is placed from that entry's clone.
-    let built = {
-        let t = tree.0.lock().unwrap();
-        t.picker.as_ref().unwrap().entries.clone()
+    let Some((heroes, looks)) = frame.made else {
+        return;
     };
-    let heroes: Vec<u32> = built.iter().filter(|e| e.hero).map(|e| e.creature).collect();
-    // Each entry's key, tag and stature, and the stage's marks (its waypoints: tag, place, the loaded quaternion's y axis), for
-    // core's `sort_and_place_entries` (0x0076AE90) over the lists `StageMarks::gather` (0x0076CC90) files.
-    use paragon_core::gui::panels::party::{
-        StageEntry, StageMark, StageMarks, create_stage_clone, sort_and_place_entries,
-    };
-    let mut entries: Vec<StageEntry> = built
-        .iter()
-        .map(|entry| StageEntry {
-            creature: entry.creature,
-            key: entry.key,
-            tag: world
-                .0
-                .get(entry.creature)
-                .filter(|o| o.kind == paragon_core::world::state::object::ObjectType::Creature)
-                .map_or_else(String::new, |o| o.tag.clone()),
-            stature: i64::from(entry.stature),
-        })
-        .collect();
     stage.made = true;
-    let area = crate::world::area::Area::read(&install.0, "char_stage").ok();
-    let marks = StageMarks::gather(area.iter().flat_map(|a| a.waypoints.iter()).map(|m| StageMark {
-        tag: m.tag.clone(),
-        place: m.at.core(),
-        facing: m.turn.core().y_axis(),
-    }));
-    let placed = sort_and_place_entries(&mut entries, &marks);
-    for (entry, (at, forward)) in entries.iter().zip(placed) {
-        let id = entry.creature;
-        let Some(object) = world.0.get(id) else { continue };
-        let tag = object.tag.to_ascii_lowercase();
-        // The entry's clone takes the mark's place and its orientation vector as it is (`SetPosition` and
-        // `CCObject::SetOrientation` at 0x0076B3A0); the model turns by its yaw alone (0x00A5CBE0) and the camera (0x007672C0)
-        // reads the hero's vector.
-        let (at, forward) = (at.glam(), forward.glam());
-        let yaw = f32::atan2(-forward.x, forward.y);
+    for clone in looks {
+        let CloneLook {
+            id,
+            tag,
+            at,
+            forward,
+            yaw,
+            file,
+            look,
+            effects,
+        } = clone;
         // The first hero entry's (0x00767385), in the sorted order.
         if stage.hero.is_none() && heroes.contains(&id) {
             stage.hero = Some((at, forward));
-        }
-        // The source's looks (the hero's own head for the hero: the load runs with the source's player byte, 0x007663DA)
-        // and its visual effects where it has a model (0x007664B7).
-        let (file, mut look) = crate::ui::portrait::sitter_look(&install.0, &world.0, id, None);
-        let held: Option<Vec<i64>> = objects.entity(id).is_some_and(|e| sources.contains(e)).then(|| {
-            paragon_core::game::effects::held_pictures(&world.0, id)
-                .into_iter()
-                .map(|(_, row)| row)
-                .collect()
-        });
-        let worn = look
-            .as_mut()
-            .map(|l| std::mem::take(&mut l.equipment))
-            .unwrap_or_default();
-        let made = create_stage_clone(
-            worn,
-            |item: &daolib_sys::LookItem| item.slot,
-            held.as_deref(),
-            |row| install.0.effect_row(row).is_ok_and(|r| r.show_in_paper_doll),
-            look.as_ref().map_or(object.appearance, |l| l.appearance),
-        );
-        if let Some(look) = look.as_mut() {
-            look.equipment = made.wears;
         }
         commands.spawn((
             Name::new(format!("party picker clone {tag}")),
@@ -334,7 +405,7 @@ fn clones(
                 drawn: false,
                 posed: true,
             },
-            crate::render::vfx::PaperEffects(made.effects),
+            crate::render::vfx::PaperEffects(effects),
             ChildOf(root),
         ));
         info!(
@@ -528,12 +599,63 @@ impl PickerPose {
     }
 }
 
-/// The clones' clips and the opening poses (`SetOpeningPoses` 0x00766AB0, core's `set_opening_poses`): the clips of the row's
-/// `pp_<name>.anb` and the creature's own pause, the row core picks played at once (blend -1.0).
-fn animate(
-    install: Res<Install>,
-    world: Res<ScriptWorld>,
+/// What [`animate`] reads of the rules for a clone not yet posed: its object's tag, the tag its table row is found by
+/// (none where the object is no creature, `GetCreatureById` at 0x00767989), and its state on the stage (core's
+/// `picker_state`).
+struct CloneState {
+    tag: String,
+    creature_tag: Option<String>,
+    state: i32,
+}
+
+/// What [`clone_states`] read for [`animate`]: the entries the opening built, the module's picker table, and each clone not
+/// yet posed whose object is there, by its figure.
+struct CloneStates {
+    entries: Vec<paragon_core::gui::panels::party::PickerStageEntry>,
+    table: String,
+    of: std::collections::HashMap<Entity, CloneState>,
+}
+
+/// The rules [`animate`] reads, for each clone not yet posed: none while no picker is up.
+fn clone_states(
+    world: &World,
     tree: Res<SharedTree>,
+    figures: Query<(Entity, &PickerClone), (With<Revealed>, Without<PickerPose>)>,
+) -> Option<CloneStates> {
+    let (chosen, locked, entries) = {
+        let t = tree.0.lock().unwrap();
+        let picker = t.picker.as_ref()?;
+        (picker.chosen.clone(), picker.locked.clone(), picker.entries.clone())
+    };
+    let world = rules::rules(world);
+    let of = figures
+        .iter()
+        .filter_map(|(figure, PickerClone(id))| {
+            let object = world.get(*id)?;
+            let creature = object.kind == paragon_core::world::state::object::ObjectType::Creature;
+            Some((
+                figure,
+                CloneState {
+                    tag: object.tag.clone(),
+                    creature_tag: creature.then(|| object.tag.clone()),
+                    state: paragon_core::game_modes::screens::picker_state(world, &chosen, &locked, *id),
+                },
+            ))
+        })
+        .collect();
+    Some(CloneStates {
+        entries,
+        table: world.interface.party_picker_table.clone(),
+        of,
+    })
+}
+
+/// The clones' clips and the opening poses (`SetOpeningPoses` 0x00766AB0, core's `set_opening_poses`): the clips of the row's
+/// `pp_<name>.anb` and the creature's own pause, the row core picks played at once (blend -1.0). The rules are read by
+/// [`clone_states`].
+fn animate(
+    In(read): In<Option<CloneStates>>,
+    install: Res<Install>,
     figures: Query<
         (
             Entity,
@@ -547,13 +669,11 @@ fn animate(
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut commands: Commands,
 ) {
-    let (chosen, locked, entries) = {
-        let t = tree.0.lock().unwrap();
-        let Some(picker) = t.picker.as_ref() else { return };
-        (picker.chosen.clone(), picker.locked.clone(), picker.entries.clone())
+    let Some(CloneStates { entries, table, of }) = read else {
+        return;
     };
     for (figure, PickerClone(id), look, rest) in &figures {
-        let Some(object) = world.0.get(*id) else { continue };
+        let Some(object) = of.get(&figure) else { continue };
         // The entry's blend tree (`ApplyAnimationTree` at 0x0076C3FB) and effect row, as `BuildEntries` read them.
         let mut row = entries
             .iter()
@@ -565,9 +685,8 @@ fn animate(
             });
         // The poses' animations and sounds: `ReadEntryRows` (0x00767830), the creature's tag as it is (none where the id is
         // no creature, `GetCreatureById` at 0x00767989) in the module's table.
-        let tag =
-            (object.kind == paragon_core::world::state::object::ObjectType::Creature).then_some(object.tag.as_str());
-        if let Some(read) = entry_row(&install.0, &world.0.interface.party_picker_table, tag) {
+        let tag = object.creature_tag.as_deref();
+        if let Some(read) = entry_row(&install.0, &table, tag) {
             row.add_animation = read.add_animation;
             row.remove_animation = read.remove_animation;
             row.add_sound = read.add_sound;
@@ -608,7 +727,7 @@ fn animate(
             continue;
         }
         let (graph, nodes) = AnimationGraph::from_clips(handles);
-        let state = paragon_core::game_modes::screens::picker_state(&world.0, &chosen, &locked, *id);
+        let state = object.state;
         let crust_events = nodes
             .iter()
             .copied()
@@ -660,31 +779,53 @@ fn animate(
 /// probability 1.0, which the world's sound requests carry to the host. No sound for a refusal (FUN_00768AE0 plays none).
 const SOUND_GAP: f64 = 0.1;
 
-/// The poses and their changes: an entry that becomes chosen plays its AddAnimation (673) at blend -2.0 and goes on to
-/// its TransitionTo (674) as the clip is done (the Done handler, blend 3.0), with AddSound (SS_YES); one that is let go the
-/// RemoveAnimation (675, then 676) and RemoveSound (SS_CUSS).
-fn poses(
-    time: Res<Time<Real>>,
-    install: Res<Install>,
+/// The posed clones' states on the stage (core's `picker_state`), read over the rules for [`poses`]: none while the picker
+/// is closing or not up.
+fn pose_states(
+    world: &World,
     tree: Res<SharedTree>,
-    mut world: ResMut<ScriptWorld>,
-    mut figures: Query<(&mut PickerPose, &mut AnimationPlayer)>,
-    mut last_sound: Local<f64>,
-) {
+    figures: Query<(Entity, &PickerPose)>,
+) -> Option<std::collections::HashMap<Entity, i32>> {
     let (chosen, locked) = {
         let t = tree.0.lock().unwrap();
         // A closing picker's update only waits (`GameModePartyPicker::Update` 0x0076C720, core's `runs`): the stage's area is
         // not updated (`CCArea::Update` at 0x0076CC60), so the clones stand in the pose they had.
         if !t.picker_phase.runs() {
-            return;
+            return None;
         }
-        let Some(picker) = t.picker.as_ref() else { return };
+        let picker = t.picker.as_ref()?;
         (picker.chosen.clone(), picker.locked.clone())
+    };
+    let world = rules::rules(world);
+    Some(
+        figures
+            .iter()
+            .map(|(figure, pose)| {
+                let state = paragon_core::game_modes::screens::picker_state(world, &chosen, &locked, pose.id);
+                (figure, state)
+            })
+            .collect(),
+    )
+}
+
+/// The poses and their changes: an entry that becomes chosen plays its AddAnimation (673) at blend -2.0 and goes on to
+/// its TransitionTo (674) as the clip is done (the Done handler, blend 3.0), with AddSound (SS_YES); one that is let go the
+/// RemoveAnimation (675, then 676) and RemoveSound (SS_CUSS). The states are [`pose_states`]'s.
+fn poses(
+    In(states): In<Option<std::collections::HashMap<Entity, i32>>>,
+    time: Res<Time<Real>>,
+    install: Res<Install>,
+    mut rules_state: rules::StateMut,
+    mut figures: Query<(Entity, &mut PickerPose, &mut AnimationPlayer)>,
+    mut last_sound: Local<f64>,
+) {
+    let Some(states) = states else {
+        return;
     };
     let dt = time.delta_secs();
     let now = time.elapsed_secs_f64();
-    for (mut pose, mut player) in &mut figures {
-        let state = paragon_core::game_modes::screens::picker_state(&world.0, &chosen, &locked, pose.id);
+    for (figure, mut pose, mut player) in &mut figures {
+        let Some(&state) = states.get(&figure) else { continue };
         let before = pose.state;
         pose.state = state;
         let picked = |s: i32| matches!(s, 1 | 7);
@@ -709,8 +850,7 @@ fn poses(
             && now - *last_sound > SOUND_GAP
         {
             *last_sound = now;
-            world
-                .0
+            rules_state
                 .interface
                 .sounds
                 .push(paragon_core::gui::sound::SoundRequest::SoundSet {
@@ -759,7 +899,7 @@ fn crust_event_times(install: &daolib_sys::Index, file: &str) -> Vec<f32> {
 fn crust(
     mut commands: Commands,
     tree: Res<SharedTree>,
-    world: Res<ScriptWorld>,
+    rules: rules::Rules,
     install: Res<Install>,
     definitions: Res<crate::world::level::MaterialDefinitions>,
     look: Res<crate::render::render_path::AreaLook>,
@@ -793,7 +933,7 @@ fn crust(
         );
         let mut placed = None;
         if step.place {
-            let appearance = world.0.get(pose.id).map_or(0, |o| o.appearance);
+            let appearance = rules.get(pose.id).map_or(0, |o| o.appearance);
             let size = if appearance > 0 {
                 library.space_of(&install.0, appearance)
             } else {
@@ -939,7 +1079,7 @@ fn look(
     time: Res<Time<Real>>,
     stage: Res<PickerStage>,
     tree: Res<SharedTree>,
-    mut world: ResMut<ScriptWorld>,
+    mut state: rules::StateMut,
     clones: Query<(), With<PickerClone>>,
     roots: Query<&GlobalTransform, With<LevelRoot>>,
     children: Query<&Children>,
@@ -964,7 +1104,7 @@ fn look(
     let to_level = root.affine().inverse();
     let slots = paragon_core::gui::panels::party::stage_clone_look_slots(Some(target.core()));
     let dt = time.delta_secs();
-    let random = &mut world.bypass_change_detection().0.random;
+    let random = &mut state.bypass_change_detection().random;
     for (of, mut look) in &mut figures {
         if !clones.contains(of.0) {
             continue;
