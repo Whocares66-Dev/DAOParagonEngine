@@ -294,6 +294,18 @@ pub fn world_timer(world: &mut World, clock_us: i64) {
     world.timer_offset_ms -= (clock_us / TIMER_US_PER_MS) as f64;
 }
 
+impl crate::world::WorldState {
+    /// Whether the world is held: a script's cutscene plays (`held`).
+    pub fn world_held(&self) -> bool {
+        self.held
+    }
+
+    /// Whether the game is paused.
+    pub fn paused(&self) -> bool {
+        self.paused
+    }
+}
+
 impl World {
     /// The world's clock moved to the host's (`elapsed`, its seconds): `now` follows it, less the time the world's clocks
     /// have been stopped. While they are stopped ([`Self::world_clocks_stopped`], the one state `SetWorldClocksStopped`
@@ -395,11 +407,6 @@ impl World {
         }
     }
 
-    /// Whether the world is held: a script's cutscene plays (`held`).
-    pub fn world_held(&self) -> bool {
-        self.held
-    }
-
     /// The app's byte +0x100 ([`Self::set_world_clocks_stopped`]): the world's clocks are stopped, by a pause or a
     /// cutscene's hold.
     pub fn world_clocks_stopped(&self) -> bool {
@@ -415,11 +422,6 @@ impl World {
     /// [`World::update_ms`] in seconds.
     pub fn update_secs(&self, id: u32, frame_secs: f32) -> f32 {
         self.slice.update_secs(id, frame_secs)
-    }
-
-    /// Whether the game is paused.
-    pub fn paused(&self) -> bool {
-        self.paused
     }
 
     /// The game is paused or not (the host's clock; `CClientExoApp::SetPaused` 0x005D6740): a paused world updates no

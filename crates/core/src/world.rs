@@ -323,7 +323,7 @@ pub struct WorldState {
     /// (0x00A63322); `Conversation::BindLookAt` clears it (0x007F25BD, [`crate::conversation::participants::bind_effects`])
     /// and `Conversation::ReleaseLookAt` sets it again after its placing (0x007F2A9D, `scene_objects::release_look_at`). While
     /// it is clear `MovementController::IsMoving` (0x00A630E0) answers false whatever the state. Read through
-    /// [`World::movement_enabled`].
+    /// [`WorldState::movement_enabled`].
     pub movement_off: std::collections::HashSet<u32>,
     /// Each moving creature's movement direction in x and y (the controller's +0x80, `creature+0xAB0`, which `SnapToGround`
     /// 0x006B1790 negates for NearestFree's direction); the host keeps it with [`crate::world::WorldState::moving`].

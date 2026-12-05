@@ -4,7 +4,7 @@
 //! still loading (+0x2C), which the world's objects stand for.
 //!
 //! Its update (`CProjectileManager::Update` 0x00679D20, the last step of `ClientAIMaster::Update` 0x0064A2D0, given the world
-//! timer's frame when positive and never while paused, [`crate::world::World::projectile_update_secs`]) runs each
+//! timer's frame when positive and never while paused, [`crate::world::WorldState::projectile_update_secs`]) runs each
 //! projectile's own ([`update_projectiles`]); a projectile's object goes at its arrival, its stay and fade being its
 //! drawing's.
 
@@ -18,7 +18,7 @@ pub struct StuckRemoval {
 
 /// `CProjectileManager::Update` (0x00679D20): each projectile's update (its slot 0x1C4, `CProjectile::Update` 0x007E9630,
 /// [`crate::game::effects::projectiles::update_projectile`]), in the order of their ids, over the host's level. The host
-/// runs it in each frame [`crate::world::World::projectile_update_secs`] gives time to, before the world's events are taken.
+/// runs it in each frame [`crate::world::WorldState::projectile_update_secs`] gives time to, before the world's events are taken.
 use crate::game::Game;
 use crate::game::effects::projectiles;
 

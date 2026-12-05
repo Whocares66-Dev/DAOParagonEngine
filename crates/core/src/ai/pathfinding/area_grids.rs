@@ -75,6 +75,13 @@ impl AreaGrids {
     }
 }
 
+impl crate::world::WorldState {
+    /// The count of stamps the grids' copies follow ([`AreaGrids::revision`]).
+    pub fn walk_grid_revision(&self) -> u64 {
+        self.walk_grids.revision()
+    }
+}
+
 impl World {
     /// The walk grid of `area`, none where the map holds no grid for it.
     pub fn walk_grid(&self, area: u32) -> Option<&WalkGrid> {
@@ -105,11 +112,6 @@ impl World {
         let area = self.get(object).map(|o| o.area);
         let state = &mut **self;
         (area.and_then(|a| state.walk_grids.get_mut(a)), &mut state.random)
-    }
-
-    /// The count of stamps the grids' copies follow ([`AreaGrids::revision`]).
-    pub fn walk_grid_revision(&self) -> u64 {
-        self.walk_grids.revision()
     }
 
     /// `area`'s layout read: its grid in place of the area left's, with the install's placeable `types`

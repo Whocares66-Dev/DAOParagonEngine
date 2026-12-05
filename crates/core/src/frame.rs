@@ -208,7 +208,7 @@ pub const FRAME: [Declared; 8] = [
         step: Step::ClientParts,
         gate: Gate::Mode,
     },
-    // The projectiles' own gate (`World::projectile_update_secs`); the host's part also takes the uses that failed in
+    // The projectiles' own gate (`WorldState::projectile_update_secs`); the host's part also takes the uses that failed in
     // the frame before (0x007421C1), which no gate holds.
     Declared {
         step: Step::Projectiles,

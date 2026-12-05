@@ -212,7 +212,7 @@ pub fn in_camp(world: &World) -> bool {
 /// The party's leader (`GetPartyLeader`, the attribute +0x1E8 as it stands, 0x0066AC20): the first member to join the
 /// empty active party (0x006376A3), or whom `SetPartyLeader` named since. A switch of control leaves it (0x006368F0 only
 /// compares it).
-pub fn leader(world: &World) -> u32 {
+pub fn leader(world: &crate::world::WorldState) -> u32 {
     world.party_state.leader
 }
 

@@ -3,14 +3,16 @@
 use crate::gui::GameMode;
 use crate::world::World;
 
-impl World {
+impl crate::world::WorldState {
     /// Whether the creature is frozen by a conversation: `CCCreature::Update` returns at its head for it
     /// (`GameModeDialog::IsParticipant`, 0x006BE500-0x006BE51C), before its `ObjectTimer` is read, so its clocks stand
     /// until the first update after, which is given all the time since. The one question every timer gate asks.
     pub fn is_frozen(&self, id: u32) -> bool {
         self.frozen.contains(&id)
     }
+}
 
+impl World {
     /// `CClientExoApp::IsObjectInDialogOrCutscene` (0x005D5600), which the band pass and `SetVisible` ask before they show or
     /// hide an object: in dialogue mode `GameModeDialog::IsParticipant` (0x0068CC30, [`Self::is_participant`]), in a cutscene
     /// `GameModeCutscene::HasActor` (`CutscenePlayer::IsObjectBound`, the objects in `scene_bound`), in any other mode false.
@@ -29,8 +31,9 @@ impl World {
     /// With none open, whether the dialogue's own cutscene player (+0x208) has the object bound (`CutscenePlayer::IsObjectBound`
     /// 0x007D05B0, at 0x0068CC56: `scene_bound`, which the host keeps empty while a conversation is open). The list is empty
     /// with no conversation, so of the two sets only the one the exe asks holds anything, and the answer is their union.
-    /// `CCCreature::Update`'s ask (0x006BE500) in the pass is [`Self::is_frozen`], the list without the two flags: the pass
-    /// updates no creature inside the leave or the deletion, both made within one switch. The update a release calls there
+    /// `CCCreature::Update`'s ask (0x006BE500) in the pass is
+    /// [`WorldState::is_frozen`](crate::world::WorldState::is_frozen), the list without the two flags: the pass updates no
+    /// creature inside the leave or the deletion, both made within one switch. The update a release calls there
     /// itself (`SendAmbientContinue` 0x007F26F0 at 0x007F27B3) asks this, flags included
     /// ([`crate::world_update::update_out_of_turn`](crate::frame::update_out_of_turn)).
     pub fn is_participant(&self, o: u32) -> bool {

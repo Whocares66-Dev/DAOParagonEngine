@@ -257,6 +257,17 @@ impl World {
     }
 }
 
+impl crate::world::WorldState {
+    /// Whether the world's update runs this frame: the current mode runs the world (its slot +0x48, asked once a frame by
+    /// `GameModeController::Update` at 0x00641FA8 for both `ClientAIMaster::Update` 0x0064A2D0 and
+    /// `AIMaster::UpdateObjects` 0x0064B010), the game is not paused (`CClientExoApp::SetPaused` 0x005D6740 stops the world
+    /// clocks) and no cutscene holds them (`SetWorldClocksStopped` 0x005D5540 from the cutscene mode's enter). The one
+    /// gate every part of the world's update asks.
+    pub fn world_runs(&self) -> bool {
+        self.game_mode_controller.runs_world() && !self.world_held() && !self.paused()
+    }
+}
+
 impl World {
     /// A mode asked for (`GameModeController::SetGameMode` 0x006414A0 with no data): the request filed
     /// ([`GameModeController::set_game_mode`]) and, for a base mode that turns saving off, the save proxy's flag
@@ -325,15 +336,6 @@ impl World {
         self.game_mode_controller
             .current
             .take_request(self.mode_finished(), self.mode_interruptible(), stack_waiting)
-    }
-
-    /// Whether the world's update runs this frame: the current mode runs the world (its slot +0x48, asked once a frame by
-    /// `GameModeController::Update` at 0x00641FA8 for both `ClientAIMaster::Update` 0x0064A2D0 and
-    /// `AIMaster::UpdateObjects` 0x0064B010), the game is not paused (`CClientExoApp::SetPaused` 0x005D6740 stops the world
-    /// clocks) and no cutscene holds them (`SetWorldClocksStopped` 0x005D5540 from the cutscene mode's enter). The one
-    /// gate every part of the world's update asks.
-    pub fn world_runs(&self) -> bool {
-        self.game_mode_controller.runs_world() && !self.world_held() && !self.paused()
     }
 }
 

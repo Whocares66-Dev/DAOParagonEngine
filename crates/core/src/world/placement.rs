@@ -700,7 +700,7 @@ pub fn controller_stands(world: &World, tables: &dyn Data, object: u32) -> bool 
 /// direction (`Vector3::Normalized(creature+0xAB0)` 0x00451A30 at 0x006B1850, scaled by the double at 0x00AF0E48, the
 /// controller's move direction, `World::move_direction`, flat here), a zero one being the normalizer's (1, 0, 0). None for a
 /// creature that is not moving (`MovementController::IsMoving` 0x00A630E0, called at 0x006B183B): GetSafeLocation. The
-/// controller's off byte is asked as it stands now ([`World::movement_enabled`](crate::world::World::movement_enabled): a bind or a release changes it
+/// controller's off byte is asked as it stands now ([`WorldState::movement_enabled`](crate::world::WorldState::movement_enabled): a bind or a release changes it
 /// between two updates of the walker), the rest as the walker last answered ([`crate::world::WorldState::moving`](crate::world::WorldState::moving)).
 fn toward(world: &World, object: u32) -> Option<Vec2> {
     if !world.movement_enabled(object) || !world.moving.contains(&object) {

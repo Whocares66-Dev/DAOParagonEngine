@@ -134,7 +134,7 @@ pub fn selection(world: &World) -> Vec<u32> {
 /// The creature the player controls (`GetMainControlled`, `CCPlayer` +0x5C; `ControlledCreatureId` 0x00606F10 reads the
 /// same): the selection's first as its observer last saw it, kept when the selection empties (`CCPlayer::SetControlled`
 /// returns at once for none, 0x0069D554); OBJECT_INVALID before anyone was selected. It is the follow's leader.
-pub fn controlled(world: &World) -> u32 {
+pub fn controlled(world: &crate::world::WorldState) -> u32 {
     world.party_state.selection.controlled
 }
 

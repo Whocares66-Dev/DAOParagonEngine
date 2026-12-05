@@ -218,7 +218,7 @@ pub fn check_targeting(f: &mut crate::scripting::commands::Functions<'_>) {
     f.game.world.input.aim.put_back(aim, ended);
 }
 
-impl crate::world::World {
+impl crate::world::WorldState {
     /// A script's `RequestTarget` (`Interface::request_target`, 0x00664840) begun as the aim (`BeginScriptTargeting`
     /// 0x0070BB70).
     pub fn begin_requested_targeting(&mut self) {

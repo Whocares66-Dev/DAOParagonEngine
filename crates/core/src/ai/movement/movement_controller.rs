@@ -713,7 +713,7 @@ impl<N> MovementController<N> {
 
     /// `MovementController::IsMoving` (0x00A630E0): false at once for a controller that is off (the byte +0x75 clear,
     /// 0x00A630E4: `enabled` false, a creature a conversation or a cutscene has bound,
-    /// [`crate::world::World::movement_enabled`]). Else the state not 0 (the byte +0x76 `SetState` 0x00A63800 keeps, 0x00A6382D), or,
+    /// [`crate::world::WorldState::movement_enabled`]). Else the state not 0 (the byte +0x76 `SetState` 0x00A63800 keeps, 0x00A6382D), or,
     /// with an anim controller (+0x70) and the byte +0x74 set (`drawn`, `CCCreature::SetVisible`), the anim controller
     /// still active ([`MovementAnimController::is_active`], its +0x70, 0x00A630F9): a creature gone idle whose movement tree has not yet
     /// faded. The two bytes ORed hold 0 or 1 alone (`SETNZ` at 0x00A6382D; 1 at 0x00A69CAA, 0 at 0x00A69E1F and
