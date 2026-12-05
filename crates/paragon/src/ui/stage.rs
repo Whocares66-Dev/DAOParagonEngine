@@ -35,7 +35,7 @@
 //! degrees to face the screen's right).
 
 use crate::creature::clipset::ClipSet;
-use crate::scripting::ScriptWorld;
+use crate::scripting::rules;
 use crate::scripting::performer::Performer;
 use crate::ui::gui::SharedTree;
 use crate::vector::{ToCore, ToGlam};
@@ -68,8 +68,8 @@ pub struct Stage {
 /// Made as the exe's `GUIPaperdoll` is (0x007BFE10), its first twitch's wait drawn from the world's C runtime `rand`.
 impl FromWorld for Stage {
     fn from_world(world: &mut World) -> Self {
-        let mut script = world.resource_mut::<ScriptWorld>();
-        let doll = paragon_core::gui::paperdoll::Paperdoll::new(|| script.0.random.crt_rand());
+        let script = rules::rules_mut(world);
+        let doll = paragon_core::gui::paperdoll::Paperdoll::new(|| script.random.crt_rand());
         Self {
             doll,
             was_open: false,
@@ -123,7 +123,7 @@ impl Plugin for StagePlugin {
             .add_systems(
                 Update,
                 (
-                    switch_stage,
+                    switch_stage.pipe(set_stage_area),
                     end_intro,
                     open_creation,
                     keep_figure,
@@ -153,20 +153,25 @@ fn open(tree: &SharedTree) -> bool {
 }
 
 /// The module's shared character stage is switched to while creation or the party picker is up (`0x00707040` sets its byte +0x45C, and
-/// leaving clears it), which `CCModule::CurrentArea` (0x005FE470) answers before the controlled creature's area.
-fn switch_stage(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>) {
+/// leaving clears it), which `CCModule::CurrentArea` (0x005FE470) answers before the controlled creature's area. The stage
+/// area is found over the rules; [`set_stage_area`] keeps it.
+fn switch_stage(tree: Res<SharedTree>, world: &World) -> Option<u32> {
     let up = {
         let tree = tree.0.lock().unwrap();
         tree.front_end == 1 || tree.picker.is_some()
     };
-    let area = up.then(|| world.0.by_tag("char_stage", 0)).flatten().filter(|&a| {
+    let world = rules::rules(world);
+    up.then(|| world.by_tag("char_stage", 0)).flatten().filter(|&a| {
         world
-            .0
             .get(a)
             .is_some_and(|o| o.kind == paragon_core::world::state::object::ObjectType::Area)
-    });
-    if world.0.stage_area != area {
-        world.0.stage_area = area;
+    })
+}
+
+/// The module's stage area as [`switch_stage`] found it, written where it changed.
+fn set_stage_area(In(area): In<Option<u32>>, mut state: rules::StateMut) {
+    if state.stage_area != area {
+        state.stage_area = area;
     }
 }
 
@@ -202,53 +207,66 @@ pub(crate) fn dress_as_default_player(world: &mut paragon_core::world::World, in
 
 /// Creation's opening, the rules' part: the paperdoll made anew and placed, the hero dressed as default_player, and
 /// CHARGEN_START raised. Run on the frame the screen opens, before [`keep_figure`] draws the figure from the hero.
-fn open_creation(
-    tree: Res<SharedTree>,
-    mut world: ResMut<ScriptWorld>,
-    install: Res<crate::world::level::Install>,
-    mut cache: ResMut<crate::scripting::ScriptCache>,
-    talks: Res<crate::conversation::dialogue::talks::Talks>,
-    shown: Res<AreaToShow>,
-    mut stage: ResMut<Stage>,
-) {
-    let open = open(&tree);
-    if open && !stage.was_open {
-        // Creation opens: its paperdoll made anew (`GUICharGen::OnShow` 0x007354D0), then `Setup` (0x007BB890): the camera
-        // placed at once, the figure at its mark as the waypoint has it (the shown area's waypoint `char_chargen`, or
-        // that waypoint's place and turn as the area's file has them, `MARK` and `MARK_TURN`, while no area is shown).
-        let mark = shown
-            .0
-            .as_ref()
-            .and_then(|a| a.waypoints.iter().find(|w| w.tag.eq_ignore_ascii_case("char_chargen")))
-            .map(|w| waypoint(w.at, w.turn))
-            .or_else(|| Some(waypoint(MARK, MARK_TURN)));
-        stage.construct(|| world.0.random.crt_rand());
-        stage.opened(mark);
-        // The creature the screen is given is default_player's: a human man in the common clothes, which the game shows
-        // from the first page (the template's race, gender, appearance and equipment).
-        let hero = world.0.hero();
-        dress_as_default_player(&mut world.0, &install.0, hero);
-        // CHARGEN_START, as the screen raises it on opening; each choice after is run as it is made (gui.rs), the
-        // scripts changing the hero the paperdoll is made from.
-        if let Err(e) = crate::scripting::chargen::chargen_event(
-            &mut world,
-            &install.0,
-            &mut cache,
-            Some(&talks),
-            paragon_core::game_modes::chargen::CHARGEN_START,
-            vec![0],
-            Vec::new(),
-        ) {
-            warn!("character creation: {e}");
-        }
+/// Exclusive: the opening runs the rules whole, the stage scoped out of the world for it.
+fn open_creation(world: &mut World) {
+    if !rules::has_rules(world)
+        || !world.contains_resource::<crate::conversation::dialogue::talks::Talks>()
+        || !world.contains_resource::<AreaToShow>()
+    {
+        return;
     }
-    stage.was_open = open;
+    let (Some(tree), Some(install)) = (
+        world.get_resource::<SharedTree>().cloned(),
+        world.get_resource::<crate::world::level::Install>().map(|i| i.0.clone()),
+    ) else {
+        return;
+    };
+    let open = open(&tree);
+    world.try_resource_scope(|world, mut stage: Mut<Stage>| {
+        if open && !stage.was_open {
+            // Creation opens: its paperdoll made anew (`GUICharGen::OnShow` 0x007354D0), then `Setup` (0x007BB890): the
+            // camera placed at once, the figure at its mark as the waypoint has it (the shown area's waypoint
+            // `char_chargen`, or that waypoint's place and turn as the area's file has them, `MARK` and `MARK_TURN`, while
+            // no area is shown).
+            let mark = world
+                .resource::<AreaToShow>()
+                .0
+                .as_ref()
+                .and_then(|a| a.waypoints.iter().find(|w| w.tag.eq_ignore_ascii_case("char_chargen")))
+                .map(|w| waypoint(w.at, w.turn))
+                .or_else(|| Some(waypoint(MARK, MARK_TURN)));
+            let script = rules::rules_mut(world);
+            stage.construct(|| script.random.crt_rand());
+            stage.opened(mark);
+            // The creature the screen is given is default_player's: a human man in the common clothes, which the game
+            // shows from the first page (the template's race, gender, appearance and equipment).
+            let hero = script.hero();
+            dress_as_default_player(script, &install, hero);
+            // CHARGEN_START, as the screen raises it on opening; each choice after is run as it is made (gui.rs), the
+            // scripts changing the hero the paperdoll is made from.
+            let started = rules::with_scripts(world, |rules, install, cache, talks| {
+                crate::scripting::chargen::chargen_event(
+                    rules,
+                    install,
+                    cache,
+                    talks,
+                    paragon_core::game_modes::chargen::CHARGEN_START,
+                    vec![0],
+                    Vec::new(),
+                )
+            });
+            if let Some(Err(e)) = started {
+                warn!("character creation: {e}");
+            }
+        }
+        stage.was_open = open;
+    });
 }
 
 /// The figure as the hero's looks stand while creation is up ([`open_creation`] has said so this frame): made when they first
 /// are, made again when they change; gone when the screen is.
 fn keep_figure(
-    world: Res<ScriptWorld>,
+    world: &World,
     install: Res<crate::world::level::Install>,
     stage: Res<Stage>,
     figures: Query<(Entity, &Paperdoll)>,
@@ -260,7 +278,8 @@ fn keep_figure(
         }
         return;
     }
-    let look = crate::creature::character::hero_look(&world.0);
+    let world = rules::rules(world);
+    let look = crate::creature::character::hero_look(world);
     if figures.iter().next().is_some_and(|(_, f)| f.look == look) {
         return;
     }
@@ -277,7 +296,7 @@ fn keep_figure(
     };
     info!("character creation: the paperdoll made (appearance {appearance}, gender {gender})");
     // The hero's visual effects the table marks for the paperdoll, worn by the figure (CopyEquipmentToPaperCreature 0x007B8950).
-    let held: Vec<i64> = paragon_core::game::effects::held_pictures(&world.0, world.0.hero())
+    let held: Vec<i64> = paragon_core::game::effects::held_pictures(world, world.hero())
         .into_iter()
         .map(|(_, row)| row)
         .collect();
@@ -365,7 +384,7 @@ fn twitch_figure(
     time: Res<Time<Real>>,
     tree: Res<SharedTree>,
     mut stage: ResMut<Stage>,
-    mut world: ResMut<ScriptWorld>,
+    mut state: rules::StateMut,
     mut figures: Query<(&Performer, &mut AnimationPlayer, &mut ClipSet), With<Paperdoll>>,
 ) {
     let dt = time.delta_secs();
@@ -390,7 +409,7 @@ fn twitch_figure(
     if !paragon_core::gui::paperdoll::update_runs(&tree.0.lock().unwrap()) {
         return;
     }
-    let Some(row) = stage.twitch(dt, || world.0.random.crt_rand()) else {
+    let Some(row) = stage.twitch(dt, || state.random.crt_rand()) else {
         return;
     };
     if let Some((performer, player, transitions)) = figure.as_mut()
