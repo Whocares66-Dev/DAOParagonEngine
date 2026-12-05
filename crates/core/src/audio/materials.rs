@@ -46,6 +46,10 @@ pub const EVENT_CAST: u32 = 7;
 /// An attack hand's result where the hand made no attack (`SetAttackResult`'s record, 0).
 const NO_ATTACK: i32 = 0;
 
+/// The material a cast's hit is keyed by where its target is no creature (`XOR EBX, EBX` at 0x006A5B16 of
+/// `MakeAbilityCastSoundKey`): sound_item_materials' row 0.
+const NO_BODY_MATERIAL: i32 = 0;
+
 /// The surface under a creature, a row of the movement sounds' tables: the low half of the ground's sound byte (the
 /// creature's +0xB6C).
 pub fn surface_of(sound_byte: u8) -> i32 {
@@ -278,16 +282,20 @@ pub fn steps_take_new_instances(m: &Materials) -> bool {
     m.footstep.eq_ignore_ascii_case(SPIDER_FOOTSTEP_TYPE)
 }
 
-/// A foley's event (clip event 17): the armour's row under the event's text.
+/// A foley's event (clip event 17, `CCCreature::BuildMovementSoundKey` 0x0069E7F0 into `LookupSoundEventPaths` case 2):
+/// the armour's row (+0x930) of sound_movement_foley (table 0x97) under the column the event's text names, the text cut
+/// of spaces and tabs only (`ECString::Trim` 0x004C3310 with 0x00ADEE0C) before it is lowercased into the column's hash
+/// ([`Data`]'s columns ignore case). A text of nothing but spaces and tabs, the empty one among them, makes the exe's
+/// trim throw: none, and nothing plays.
 pub fn foley(data: &dyn Data, m: &Materials, text: &str) -> Option<String> {
-    cell_text(data, "sound_movement_foley", m.armour, text.trim())
+    cell_text(data, "sound_movement_foley", m.armour, trim(text, &SPACE_AND_TAB)?)
 }
 
 /// A body fall's two events (clip event 18): the ground's row under the creature's size, and under its armour's label.
 pub fn bodyfall(data: &dyn Data, m: &Materials, surface: i32) -> [Option<String>; 2] {
     [
         cell_text(data, "sound_bodyfall_creat_size", surface, &m.size),
-        material_label(data, m.armour).and_then(|l| cell_text(data, "sound_bodyfall_foley", surface, &l)),
+        material_column(data, m.armour).and_then(|l| cell_text(data, "sound_bodyfall_foley", surface, &l)),
     ]
 }
 
@@ -317,13 +325,59 @@ pub fn placeable_sound(data: &dyn Data, appearance: i32, text: &str) -> Option<S
     cell_text(data, "placeable_types", appearance, trim(text, &SPACE_AND_TAB)?)
 }
 
-/// The event of an attack's impact ([`EVENT_IMPACT`]) or a cast's hit ([`EVENT_CAST`] with `|PlayHit` in its text): the
-/// hand's weapon's material against what its target is made of (AUDIO.md 8.6). The outer none is no sound asked for at
-/// all: a cast event without `|PlayHit`, or an impact whose hand made no attack, missed, or struck no target; the inner
-/// none an event the tables do not have.
+/// The column a material names in the hit tables, as `SoundManager::GetMaterialLabelHash` (0x005B6F60) makes it: the
+/// material's Label in sound_item_materials (table 0x99, column 0xB49CA166), "Unknown" (the string at 0x00AFEBC8) where
+/// the row has none or an empty one (the length's test at 0x005B6FBD, its only test: "INVALID" stays itself here, unlike
+/// [`impact_armour_label`]'s), then cut of spaces and tabs and lowercased into the column's hash ([`Data`]'s columns
+/// ignore case). A label of nothing but spaces and tabs makes the exe's trim throw: none, and nothing plays.
+fn material_column(data: &dyn Data, material: i32) -> Option<String> {
+    let held = data
+        .m2da_string(BY_FILE, "Label", material, "sound_item_materials")
+        .unwrap_or_default();
+    let label = if held.is_empty() {
+        UNKNOWN_LABEL
+    } else {
+        held.as_str()
+    };
+    trim(label, &SPACE_AND_TAB).map(str::to_owned)
+}
+
+/// A hit key's event (`SoundManager::LookupSoundEventPaths` 0x005B8C60, case 4): the cell of `table` at `row` under the
+/// column `material` names ([`material_column`]), as the table holds it (`AppendTableCellPath` 0x005B8BB0); none where
+/// the table has no such cell, and an empty event plays nothing.
+fn hit_cell(data: &dyn Data, table: &str, row: i32, material: i32) -> Option<String> {
+    let column = material_column(data, material)?;
+    data.m2da_string(BY_FILE, &column, row, table)
+        .filter(|event| !event.is_empty())
+}
+
+/// What a creature is made of for a blow's sound: its body's sound material (+0x930), the armour
+/// [`set_sound_materials`] keeps (the default armour of its appearance, its chest's material or variation over it,
+/// Flesh for a value the tables have no row for). An object that is no creature has none.
+fn body_sound_material(data: &dyn Data, o: &Object) -> Option<i32> {
+    set_sound_materials(data, o).map(|m| m.armour)
+}
+
+/// The event of an attack's impact ([`EVENT_IMPACT`], `CCCreature::BuildAttackImpactSoundKey` 0x006A04A0) or a cast's
+/// hit ([`EVENT_CAST`], `CCCreature::MakeAbilityCastSoundKey` 0x006A5B00), which `PlayAnimationEventSound` (0x006B6290)
+/// looks up as a hit key ([`hit_cell`]). The outer none is no sound asked for at all, the inner none an event the tables
+/// do not have.
 ///
-/// A creature or a placeable target gives its own impact ([`play_impact_sound`]); with no such target a cast's hit is
-/// the weapon's against material 0's label, an impact's nothing.
+/// An impact asks nothing where its hand's record made no attack, missed, or struck no target (the record's result 0, 3
+/// or 8, 0x006A04D2 to 0x006A04E8). Its target is the object the record names (`AttackRecord::GetTarget` 0x006A0480):
+/// - a creature (slot +0x10): sound_weapon_hits (table 0x9A) at the hand's weapon's row, under the column of the
+///   target's body sound material (`MOV EBX, [EAX+0x930]` at 0x006A0517), which an unarmoured creature has too (its
+///   appearance's default armour: Flesh, Fur, Scale), where a projectile's impact asks the chest slot alone
+///   ([`play_impact_sound`], `CCCreature::PlayImpactSound` 0x006A0220);
+/// - a placeable (slot +0x24): placeable_types (table 0x5D) at its appearance's row (the word +0x4F0, 0x006A0559),
+///   under the column of the hand's weapon's material;
+/// - anything else, or no object: a key naming table 0, which has no cell.
+///
+/// A cast's event asks nothing without `|PlayHit` in its text (`EventStringHasPlayHit` 0x0069E720), and nothing where
+/// the cast record's target (+4) is the caster itself (0x006A5B2C). Otherwise it is sound_weapon_hits at the hand's
+/// weapon's row under the column of the target's body sound material where the target is a creature
+/// (`GetCreatureById` at 0x006A5B37), of material 0 where it is anything else or nothing; the hand's attack record plays
+/// no part.
 pub fn hit(
     data: &dyn Data,
     world: &World,
@@ -333,22 +387,29 @@ pub fn hit(
     text: &str,
     left: bool,
 ) -> Option<Option<String>> {
-    if event == EVENT_CAST && !text.contains("|PlayHit") {
+    // The records are the creature's (+0xC60): an attacker of another class asks for no sound.
+    let records = attacker.creature_data()?;
+    let weapon = m.hand(left);
+    if event == EVENT_CAST {
+        if !text.contains("|PlayHit") || records.cast.target == attacker.id {
+            return None;
+        }
+        let struck = world
+            .get(records.cast.target)
+            .filter(|t| t.kind == ObjectType::Creature)
+            .and_then(|t| body_sound_material(data, t))
+            .unwrap_or(NO_BODY_MATERIAL);
+        return Some(hit_cell(data, "sound_weapon_hits", weapon, struck));
+    }
+    let record = records.attack.hands[usize::from(left)];
+    if matches!(record.result, NO_ATTACK | RESULT_MISS | RESULT_NO_TARGET) {
         return None;
     }
-    // The attack record is the creature's (+0xC60): an attacker of another class asks for no sound.
-    let record = attacker.creature_data()?.attack.hands[usize::from(left)];
-    if event == EVENT_IMPACT && matches!(record.result, NO_ATTACK | RESULT_MISS | RESULT_NO_TARGET) {
-        return None;
-    }
-    let material = m.hand(left);
     Some(match world.get(record.target) {
-        Some(t) if matches!(t.kind, ObjectType::Creature | ObjectType::Placeable) => {
-            play_impact_sound(data, t, material)
+        Some(t) if t.kind == ObjectType::Creature => {
+            body_sound_material(data, t).and_then(|struck| hit_cell(data, "sound_weapon_hits", weapon, struck))
         }
-        _ if event == EVENT_CAST => {
-            material_label(data, 0).and_then(|l| cell_text(data, "sound_weapon_hits", material, &l))
-        }
+        Some(t) if t.kind == ObjectType::Placeable => hit_cell(data, "placeable_types", t.appearance, weapon),
         _ => None,
     })
 }
@@ -992,6 +1053,7 @@ mod tests {
         assert_eq!(footstep(&t, &m, 5, "").as_deref(), Some("fs/large/stone"));
         assert_eq!(footstep(&t, &m, 5, SCUFF_MARK).as_deref(), Some("fs/scuff/stone"));
         assert_eq!(foley(&t, &m, " Run ").as_deref(), Some("foley/chain/run"));
+        assert_eq!(foley(&t, &m, "\nRun"), None, "only spaces and tabs are cut");
         assert_eq!(
             bodyfall(&t, &m, 5),
             [Some("fall/unknown/stone".into()), Some("fall/chain/stone".into())]
@@ -1126,99 +1188,84 @@ mod tests {
         );
     }
 
-    /// `AttackRecord::GetTarget` (0x006A0480, 0x006A048B-0x006A0498): the impact's target is the object whose id the hand's
-    /// record holds, so of two creatures it is the one the record names that decides the sound.
-    #[test]
-    fn the_impacts_target_is_the_object_by_the_records_id() {
-        let t = tables();
-        let mut world = World::default();
-        let chain = creature_in(&mut world, None, CHAIN_MATERIAL, 0xFF);
-        let bare = creature_in(&mut world, None, 0, 0xFF);
-        let mut attacker = creature(Some(SWORD), 0, 0xFF);
-        let m = materials(&t, &attacker);
-        let mut struck = |target: u32| {
-            crate::test_support::creature_data_mut(&mut attacker).attack.hands[0].target = target;
-            crate::test_support::creature_data_mut(&mut attacker).attack.hands[0].result = 1;
-            hit(&t, &world, &attacker, &m, EVENT_IMPACT, "", false)
-        };
-        assert_eq!(struck(chain), Some(Some("hits/sword/chain".into())));
-        assert_eq!(struck(bare), Some(Some("hits/sword/unknown".into())));
+    /// Fixture: the default armour of the fixture's appearance, a beast's hide.
+    const FUR: i32 = 17;
+
+    /// The hit tables: a sword (material 1) against chain, fur and material 0, and against a crate.
+    fn hit_tables() -> Cells {
+        tables()
+            .text("sound_item_materials", FUR, "Label", "Fur")
+            .text("sound_item_materials", 1, "Label", "Sword")
+            .text("sound_weapon_hits", 1, "Fur", "hits/sword/fur")
+            .text("sound_weapon_hits", 1, "INVALID", "hits/sword/nothing")
+            .text("placeable_types", 40, "Sword", "crate/hit")
     }
 
-    /// 0x006A0498 into `CClientExoApp::GetObjectById` (0x005D5BE0): an id naming no object, the reset record's
-    /// OBJECT_INVALID or one the world never held, is no target; an impact on it asks for a sound it has none for.
+    /// A melee blow that lands shall sound as the weapon against what the struck creature's body is made of, its
+    /// appearance's own hide where it wears no armour, and as the struck placeable's own sound for the weapon; a hand
+    /// that made no attack, missed or had no target shall ask for no sound (`BuildAttackImpactSoundKey` 0x006A04A0).
     #[test]
-    fn a_record_whose_id_names_no_object_has_no_target() {
-        let t = tables();
+    fn a_blows_impact_sounds_by_the_struck_creatures_body_or_the_struck_placeable() {
+        let t = hit_tables();
         let mut world = World::default();
-        let victim = creature_in(&mut world, None, CHAIN_MATERIAL, 0xFF);
-        let mut attacker = creature(Some(SWORD), 0, 0xFF);
-        let m = materials(&t, &attacker);
-        for target in [
-            crate::game::combat::attack::attack_record::Hand::RESET.target,
-            victim + 100,
-        ] {
-            crate::test_support::creature_data_mut(&mut attacker).attack.hands[0] =
-                crate::game::combat::attack::attack_record::Hand {
-                    result: 1,
-                    target,
-                    effect: -1,
-                };
-            assert_eq!(
-                hit(&t, &world, &attacker, &m, EVENT_IMPACT, "", false),
-                Some(None),
-                "{target}"
-            );
-        }
-    }
-
-    /// An impact sounds only for a hand that struck; a cast's event only with `|PlayHit`; the target decides the table.
-    #[test]
-    fn a_hit_is_the_weapon_against_what_its_target_is_made_of() {
-        let t = tables().text("sound_item_materials", 1, "Label", "Sword").text(
-            "placeable_types",
-            40,
-            "Sword",
-            "crate/hit",
-        );
-        let mut world = World::default();
-        let victim = creature_in(&mut world, None, CHAIN_MATERIAL, 0xFF);
+        let armoured = creature_in(&mut world, None, CHAIN_MATERIAL, 0xFF);
+        let beast = creature_in(&mut world, None, 0, 0xFF);
         let crate_ = world.add(ObjectType::Placeable, "crate", "", 0, Vec3::ZERO);
         world.get_mut(crate_).expect("the crate").appearance = 40;
         let mut attacker = creature(Some(SWORD), 0, 0xFF);
         let m = materials(&t, &attacker);
-        let mut struck = |target: u32, result: i32, event: u32, text: &str| {
-            crate::test_support::creature_data_mut(&mut attacker).attack.hands[0].target = target;
-            crate::test_support::creature_data_mut(&mut attacker).attack.hands[0].result = result;
-            hit(&t, &world, &attacker, &m, event, text, false)
+        let mut struck = |target: u32, result: i32| {
+            let hand = &mut crate::test_support::creature_data_mut(&mut attacker).attack.hands[0];
+            (hand.target, hand.result) = (target, result);
+            hit(&t, &world, &attacker, &m, EVENT_IMPACT, "", false)
         };
         const HIT: i32 = 1;
+        assert_eq!(struck(armoured, HIT), Some(Some("hits/sword/chain".into())));
         assert_eq!(
-            struck(victim, HIT, EVENT_IMPACT, ""),
-            Some(Some("hits/sword/chain".into()))
+            struck(beast, HIT),
+            Some(Some("hits/sword/fur".into())),
+            "no armour worn: the appearance's default armour, not the unknown material"
         );
-        assert_eq!(struck(crate_, HIT, EVENT_IMPACT, ""), Some(Some("crate/hit".into())));
+        assert_eq!(struck(armoured, RESULT_BLOCKED), Some(Some("hits/sword/chain".into())));
+        assert_eq!(struck(crate_, HIT), Some(Some("crate/hit".into())));
         assert_eq!(
-            struck(victim, RESULT_BLOCKED, EVENT_IMPACT, "").flatten().as_deref(),
-            Some("hits/sword/chain")
+            struck(crate::scripting::value::OBJECT_INVALID, HIT),
+            Some(None),
+            "a blow on no object has no event"
         );
         for silent in [NO_ATTACK, RESULT_MISS, RESULT_NO_TARGET] {
-            assert_eq!(struck(victim, silent, EVENT_IMPACT, ""), None);
+            assert_eq!(struck(armoured, silent), None);
         }
+    }
+
+    /// A cast's hit shall sound only where its clip event says `|PlayHit`, as the caster's weapon against the body of the
+    /// creature its cast record names, against material 0 where that names no creature, and not at all where the caster
+    /// cast on itself; whom its hand last attacked shall play no part (`MakeAbilityCastSoundKey` 0x006A5B00).
+    #[test]
+    fn a_casts_hit_sounds_by_the_cast_records_target_and_never_for_a_cast_on_oneself() {
+        let t = hit_tables();
+        let mut world = World::default();
+        let armoured = creature_in(&mut world, None, CHAIN_MATERIAL, 0xFF);
+        let beast = creature_in(&mut world, None, 0, 0xFF);
+        let caster = creature_in(&mut world, Some(SWORD), 0, 0xFF);
+        // The caster's hand last struck the armoured one.
+        let struck_before = world.get_mut(caster).expect("the caster");
+        let hand = &mut crate::test_support::creature_data_mut(struck_before).attack.hands[0];
+        (hand.target, hand.result) = (armoured, 1);
+        let mut cast_at = |target: u32, text: &str| {
+            crate::test_support::creature_data_mut(world.get_mut(caster).expect("the caster"))
+                .cast
+                .target = target;
+            let caster = world.get(caster).expect("the caster");
+            hit(&t, &world, caster, &materials(&t, caster), EVENT_CAST, text, false)
+        };
+        assert_eq!(cast_at(beast, "x|PlayHit"), Some(Some("hits/sword/fur".into())));
+        assert_eq!(cast_at(beast, "x"), None, "no |PlayHit");
+        assert_eq!(cast_at(caster, "x|PlayHit"), None, "a cast on oneself");
         assert_eq!(
-            struck(crate::scripting::value::OBJECT_INVALID, HIT, EVENT_IMPACT, ""),
-            Some(None),
-            "an impact on no object has no event"
-        );
-        assert_eq!(
-            struck(victim, RESULT_MISS, EVENT_CAST, "x"),
-            None,
-            "a cast event without |PlayHit"
-        );
-        assert_eq!(
-            struck(victim, RESULT_MISS, EVENT_CAST, "x|PlayHit"),
-            Some(Some("hits/sword/chain".into())),
-            "a cast's hit does not ask the hand's result"
+            cast_at(crate::scripting::value::OBJECT_INVALID, "x|PlayHit"),
+            Some(Some("hits/sword/nothing".into())),
+            "no creature: material 0's label names the column"
         );
     }
 

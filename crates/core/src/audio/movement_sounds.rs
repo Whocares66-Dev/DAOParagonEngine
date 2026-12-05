@@ -5,11 +5,11 @@ use crate::audio::clip_sounds::keep_clip_event_handle;
 // --- The creature's movement sounds (the animation-event handler 0x006B6290, SetSoundMaterials 0x006A0910) ---------------
 
 /// A foot's steps are more than this many milliseconds apart by `GetTickCount` (the creature's animation-event handler
-/// 0x006B6290, event 0xD: `last < now - 0x230` for each of the two timestamps +0x940, +0x944, set only when the sound
-/// played). It is a literal of the exe: `sound_settings` rows 3 (560) and 4 (260) say the same and are never read ("NOT
-/// IMPLEMENTED YET", Settings::Load 0x005B5F20 reads rows 0, 1, 9, 14, 15, 17 and 20 only).
+/// 0x006B6290, event 0xE, the foot down: `last < now - 0x230` for each of the two timestamps +0x940, +0x944, set only when the
+/// sound played). It is a literal of the exe: `sound_settings` rows 3 (560) and 4 (260) say the same and are never read
+/// ("NOT IMPLEMENTED YET", Settings::Load 0x005B5F20 reads rows 0, 1, 9, 14, 15, 17 and 20 only).
 pub const STEP_GAP_MS: u32 = 0x230;
-/// The foley's (event 0x10, timestamp +0x964: `last < now - 0x104`; the slot toggle +0x968 flips with the stamp).
+/// The foley's (event 0x11 (17), timestamp +0x964: `last < now - 0x104`; the slot toggle +0x968 flips with the stamp).
 pub const FOLEY_GAP_MS: u32 = 0x104;
 
 /// The handler's gate (0x006B6290): a sound is let through when its last was before `now - gap`, in `GetTickCount`'s
