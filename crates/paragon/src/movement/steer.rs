@@ -180,7 +180,7 @@ pub(crate) fn drive_leader(
         }
     }
     if direction == paragon_core::math::Vec3::ZERO {
-        if PlayerSteering::ends_drive(direction, walker.driven) {
+        if PlayerSteering::update_ends_drive(direction, walker.driven, world.0.world_clocks_stopped()) {
             stop_drive(&mut walker);
         }
     } else {

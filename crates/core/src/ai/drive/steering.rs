@@ -181,10 +181,16 @@ impl PlayerSteering {
     /// by `Drive` 0x007A8E77), so keys let go do not stop it. The test is the state each frame, not the frame the keys went
     /// up: a frame the steering did not run (a conversation's, a pause) is made up when it does. `StopIfNoInput` (0x00763C90,
     /// from `GameModeExplore::OnPausedChanged` 0x0070B950 when the game goes on) makes the same test of the direction the
-    /// last update kept.
-    /// INFERRED (#169): the test of `g_clientExoApp` +0x100 beside it (0x00764186, the stop only where it is 0) is not read: that
-    /// field is taken as 0.
+    /// last update kept, and that alone.
     pub fn ends_drive(direction: Vec3, driven: bool) -> bool {
         direction == Vec3::ZERO && driven
+    }
+
+    /// `PlayerSteering::Update`'s stop whole (0x00764150): [`Self::ends_drive`], and only while the world's clocks run
+    /// (`CMP byte [g_clientExoApp+0x100], 0` at 0x00764197, the byte `SetWorldClocksStopped` 0x005D5540 keeps: a pause's and
+    /// a script cutscene's): keys let go while the clocks are stopped do not stop the drive, which `StopIfNoInput` ends
+    /// when the game goes on.
+    pub fn update_ends_drive(direction: Vec3, driven: bool, clocks_stopped: bool) -> bool {
+        !clocks_stopped && Self::ends_drive(direction, driven)
     }
 }

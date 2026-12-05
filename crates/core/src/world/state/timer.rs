@@ -380,6 +380,12 @@ impl World {
         self.held
     }
 
+    /// The app's byte +0x100 ([`Self::set_world_clocks_stopped`]): the world's clocks are stopped, by a pause or a
+    /// cutscene's hold.
+    pub fn world_clocks_stopped(&self) -> bool {
+        self.interface.animation_pause.clocks_are_stopped()
+    }
+
     /// The milliseconds the creature's update is given this frame: the time since its last update (`ObjectTimer` +8, read at
     /// 0x006BE58D), which is the frame's when the slice has not been run. 0 for a creature the pass skipped.
     pub fn update_ms(&self, id: u32, frame_ms: f32) -> f32 {

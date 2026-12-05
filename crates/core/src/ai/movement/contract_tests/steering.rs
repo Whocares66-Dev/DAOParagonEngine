@@ -518,3 +518,18 @@ fn a_zero_direction_kept_this_update_ends_a_driven_creatures_drive() {
     s.keep_direction(eased, length);
     assert!((s.direction.to_angle() + 18.0).abs() < ANGLE_TOLERANCE && s.length == 1.0);
 }
+
+/// While the world's clocks are stopped, the steering's update shall not stop a driven creature whose keys were let go;
+/// while they run it shall. [PlayerSteering::Update 0x00764150: 0x00764197, 0x007641A2; SetWorldClocksStopped
+/// 0x005D5540]
+#[test]
+fn keys_let_go_while_the_clocks_are_stopped_do_not_stop_the_drive() {
+    const DRIVEN: bool = true;
+    assert!(PlayerSteering::update_ends_drive(Vec3::ZERO, DRIVEN, false));
+    assert!(!PlayerSteering::update_ends_drive(Vec3::ZERO, DRIVEN, true));
+    assert!(!PlayerSteering::update_ends_drive(Vec3::Y, DRIVEN, false), "keys held");
+    assert!(
+        !PlayerSteering::update_ends_drive(Vec3::ZERO, !DRIVEN, false),
+        "not driven"
+    );
+}
