@@ -41,7 +41,7 @@
 //! again is unread; frame_draw.rs).
 
 use crate::render::frame_draw::{Input, SEMANTICS};
-use crate::scripting::ScriptWorld;
+use crate::scripting::rules;
 use bevy::prelude::*;
 use bevy::render::RenderApp;
 use bevy::render::extract_component::{ExtractComponent, ExtractComponentPlugin};
@@ -458,10 +458,10 @@ fn frame_buffer_effects_startup(
     install: Res<crate::world::level::Install>,
     mut images: ResMut<Assets<Image>>,
     mut curves: ResMut<ColourCurves>,
-    mut world: ResMut<ScriptWorld>,
+    mut state: rules::StateMut,
 ) {
     let options = crate::ui::options::load();
-    let effects = &mut world.0.frame_effects;
+    let effects = &mut state.frame_effects;
     effects.apply_changed_options(
         options.number("VideoOptions.EnableFrameBufferEffects") != 0.0,
         (options.number("VideoOptions.GraphicsDetailLevel") as i32).clamp(0, 3),
@@ -483,12 +483,12 @@ fn show_level_alone(
     shown: Res<crate::world::level::AreaToShow>,
     grade: Res<crate::render::grade::AreaGradeSetting>,
     install: Res<crate::world::level::Install>,
-    mut world: ResMut<ScriptWorld>,
+    mut state: rules::StateMut,
 ) {
     if !layout.is_changed() || shown.0.is_some() {
         return;
     }
-    let effects = &mut world.0.frame_effects;
+    let effects = &mut state.frame_effects;
     load_area(effects, &level.0, &layout.0, grade.0.as_ref(), &install.0);
     effects.select_for_focus(&level.0);
     effects.set_scene_active(&level.0);
@@ -497,12 +497,12 @@ fn show_level_alone(
 /// The curve core puts in force, loaded once it changes (`SetAreaColorCurve` 0x00458990: the area's curve loaded at once,
 /// Load's flags 1, 0x004589B7, from the file core's `texture_manager_load_file` gives); the default where it names none.
 fn follow_curve(
-    world: Res<ScriptWorld>,
+    state: rules::State,
     install: Option<Res<crate::world::level::Install>>,
     mut curves: ResMut<ColourCurves>,
     mut images: ResMut<Assets<Image>>,
 ) {
-    let named = world.0.frame_effects.curve();
+    let named = state.frame_effects.curve();
     if named == curves.area.as_ref().map(|(n, _)| n.as_str()) {
         return;
     }
@@ -517,8 +517,8 @@ fn follow_curve(
 /// (`g_graphics+0x3C` to 0x00C1E8B8) is the real frame time [`tick`] passes. Paragon also keeps the camera's near
 /// plane, which turns the depth buffer's depth into a distance (dof.rs). Written without marking the script world changed,
 /// as [`tick`] is.
-fn cache_frame_parameters(cameras: Query<&Projection, With<GameFrameEffects>>, mut world: ResMut<ScriptWorld>) {
-    let effects = &mut world.bypass_change_detection().0.frame_effects;
+fn cache_frame_parameters(cameras: Query<&Projection, With<GameFrameEffects>>, mut state: rules::StateMut) {
+    let effects = &mut state.bypass_change_detection().frame_effects;
     for projection in &cameras {
         if let Projection::Perspective(p) = projection {
             effects.cache_camera(p.near, p.far);
@@ -530,8 +530,8 @@ fn cache_frame_parameters(cameras: Query<&Projection, With<GameFrameEffects>>, m
 /// read each frame by the frame's plan (frame_draw.rs `extract_plan`) and by no system through change detection, so the
 /// write leaves the script world unchanged: what waits on a change of the rules' state (world/level/redraw.rs) skips a
 /// frame in which none was made.
-fn tick(real: Res<Time<Real>>, mut world: ResMut<ScriptWorld>) {
-    let world = &mut world.bypass_change_detection().0;
+fn tick(real: Res<Time<Real>>, mut state: rules::StateMut) {
+    let world = state.bypass_change_detection();
     let paused = world.paused();
     world.frame_effects.begin_frame(real.delta_secs(), paused);
 }
@@ -547,8 +547,8 @@ mod tests {
     #[test]
     fn stepping_the_frame_effects_clocks_leaves_the_script_world_unchanged() {
         let mut app = App::new();
-        app.init_resource::<ScriptWorld>()
-            .init_resource::<Time<Real>>()
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        app.init_resource::<Time<Real>>()
             .add_systems(Update, (cache_frame_parameters, tick));
         let far = 750.0;
         app.world_mut().spawn((
@@ -556,12 +556,15 @@ mod tests {
             Projection::Perspective(PerspectiveProjection { far, ..default() }),
         ));
         app.update();
-        let before = app.world().resource_ref::<ScriptWorld>().last_changed();
+        let before = rules::state_last_changed(app.world());
         app.update();
-        let world = app.world().resource_ref::<ScriptWorld>();
-        assert_eq!(world.last_changed(), before, "the clocks' step marks nothing changed");
         assert_eq!(
-            world.0.frame_effects.focal_plane(),
+            rules::state_last_changed(app.world()),
+            before,
+            "the clocks' step marks nothing changed"
+        );
+        assert_eq!(
+            rules::rules(app.world()).frame_effects.focal_plane(),
             far,
             "the camera's far plane was cached"
         );
@@ -1842,8 +1845,8 @@ mod tests {
         let mut real = Time::<Real>::default();
         real.update_with_duration(std::time::Duration::ZERO);
         real.update_with_duration(std::time::Duration::from_secs_f32(step));
-        app.insert_resource(ScriptWorld(world))
-            .insert_resource(real)
+        rules::rules_into(app.world_mut(), world);
+        app.insert_resource(real)
             .init_resource::<Time<Virtual>>()
             .add_systems(Update, (cache_frame_parameters, tick));
         app
@@ -1863,7 +1866,7 @@ mod tests {
     }
 
     fn effects(app: &App) -> &FrameEffects {
-        &app.world().resource::<ScriptWorld>().0.frame_effects
+        &rules::rules(app.world()).frame_effects
     }
 
     /// The `scene_focalplane` an effect is given now.
