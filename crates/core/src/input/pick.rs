@@ -22,21 +22,23 @@ pub enum Met {
     /// Kind 2: Items, Creatures, Placeables or the selection group (0x1, 0x2, 0x4, 0x20000) on a shape with an owner.
     Object(u32),
     /// Anything else the mask meets, an object's group with no owner among them: the classifier writes no kind, and
-    /// the record keeps the one already in the buffer. INFERRED (#169): taken as kind 0, neither.
-    Other,
+    /// the record keeps the one already in the buffer. INFERRED (#169): taken as kind 0, neither. With it the record's
+    /// object id (+0x14), which `World::Raycast` writes whatever the kind (`result.objectId = hit.objectId`): the shape's
+    /// owner, none for a shape with none.
+    Other(Option<u32>),
 }
 
 /// The classifier (0x00648B70): an object by its groups when the shape has an owner, else the ground, else neither.
 pub fn classify(bits0: u32, owner: Option<u32>, at: [f32; 3]) -> Met {
     if bits0 & OBJECT_GROUPS != 0 {
-        owner.map_or(Met::Other, Met::Object)
+        owner.map_or(Met::Other(None), Met::Object)
     } else if bits0 & GROUND_GROUPS != 0 {
         Met::Ground {
             walkable: bits0 & NONWALKABLE == 0,
             at,
         }
     } else {
-        Met::Other
+        Met::Other(owner)
     }
 }
 
@@ -137,8 +139,8 @@ pub enum Picked {
 ///
 /// `last` is the id the pick keeps between picks (+0x6E8, -1 for none): the object taken (0x0070EDC1, 0x0070ED4B), none
 /// when the pick ends with nothing (0x0070ED77, 0x0070EDA5, 0x0070EDF2), and as it was when the ground is the answer
-/// (0x0070EDD1 to 0x0070EDEE write nothing). INFERRED (#169): a hit of neither kind, whose record's id the exe keeps
-/// (0x0070EDBE), is taken as leaving none.
+/// (0x0070EDD1 to 0x0070EDEE write nothing). A hit of neither kind leaves its record's id there (`MOV ECX, [ESI+0x14]`
+/// at 0x0070EDBE, stored at 0x0070EDC1): the shape's owner, or none.
 ///
 /// Left: the returns with the pointer over the interface (0x0070EAC1), with no area (0x0070EB0A) and with no party
 /// (0x0070EBAD), which leave +0x6E8 as it was, are the caller's not to ask; an object's id naming no object (0x0070EBE2,
@@ -171,8 +173,8 @@ pub fn pick(
                     }
                 }
             }
-            Met::Other => {
-                *last = None;
+            Met::Other(owner) => {
+                *last = owner;
                 return Picked::Nothing;
             }
             Met::Object(id) => match verdict(id) {
@@ -528,12 +530,25 @@ mod tests {
         assert_eq!(walk(&wall_then_exit, true, true, None).0, Picked::Object(TAKEN));
     }
 
+    /// When the cursor's ray ends on a shape of neither kind, the pick shall keep that shape's owner as the object last
+    /// picked, none for a shape with no owner, and answer nothing. [PickUnderCursor 0x0070EAA0: 0x0070EDBE,
+    /// 0x0070EDC1; World::Raycast 0x006497A0 writes the record's id whatever its kind]
+    #[test]
+    fn a_hit_of_neither_kind_leaves_its_shapes_owner_as_the_object_last_picked() {
+        /// A group the classifier gives no kind (0x200), on a shape with an owner and on one with none.
+        const NO_KIND: u32 = 0x200;
+        let owned = Hit::of(0.0, NO_KIND, Some(TAKEN), [0.0; 3]);
+        assert_eq!(kept(&[owned, body(TAKEN)]), (Picked::Nothing, Some(TAKEN)));
+        let unowned = Hit::of(0.0, NO_KIND, None, [0.0; 3]);
+        assert_eq!(kept(&[unowned]), (Picked::Nothing, None));
+    }
+
     /// 0x0070EBC6 to 0x0070EDBE: a hit of neither kind ends the walk with a record that is no object and no ground,
     /// ground taken before it included.
     #[test]
     fn pick_under_cursor_0x0070eaa0_a_hit_of_neither_kind_ends_with_nothing() {
         let other = Hit::of(0.0, 0, None, [0.0; 3]);
-        assert_eq!(other.met, Met::Other);
+        assert_eq!(other.met, Met::Other(None));
         assert_eq!(seen(&[other, ground(true)]), Picked::Nothing);
         assert_eq!(seen(&[ground(false), other, body(TAKEN)]), Picked::Nothing);
     }
@@ -767,7 +782,7 @@ mod tests {
     fn classify_hit_0x00648b70_an_object_group_with_no_owner_is_neither_not_the_ground() {
         let at = [0.0; 3];
         for groups in [0x1, 0x2, 0x4, SELECTION, 0x4 | 0x20, 0x1 | 0x8] {
-            assert_eq!(classify(groups, None, at), Met::Other, "groups {groups:#x}");
+            assert_eq!(classify(groups, None, at), Met::Other(None), "groups {groups:#x}");
         }
     }
 
@@ -795,8 +810,8 @@ mod tests {
     fn classify_hit_0x00648b70_any_other_group_is_neither() {
         let at = [0.0; 3];
         for groups in [0, 0x10, 0x200, 0x1000, 0x8000_0000] {
-            assert_eq!(classify(groups, None, at), Met::Other, "groups {groups:#x}");
-            assert_eq!(classify(groups, Some(7), at), Met::Other, "groups {groups:#x}");
+            assert_eq!(classify(groups, None, at), Met::Other(None), "groups {groups:#x}");
+            assert_eq!(classify(groups, Some(7), at), Met::Other(Some(7)), "groups {groups:#x}");
         }
     }
 
@@ -806,9 +821,9 @@ mod tests {
         let at = [0.0; 3];
         let extra = NONWALKABLE | 0x1000 | 0x8200_0000;
         assert_eq!(classify(0x4 | extra, Some(7), at), Met::Object(7));
-        assert_eq!(classify(0x4 | extra, None, at), Met::Other);
+        assert_eq!(classify(0x4 | extra, None, at), Met::Other(None));
         assert!(matches!(classify(0x20 | extra, None, at), Met::Ground { .. }));
-        assert_eq!(classify(extra, Some(7), at), Met::Other);
+        assert_eq!(classify(extra, Some(7), at), Met::Other(Some(7)));
         // Walkability is Raycast's (0x0064992B), not the kind's: the ground stays the ground either way.
         assert_eq!(classify(0x20, None, at), Met::Ground { walkable: true, at });
         assert_eq!(

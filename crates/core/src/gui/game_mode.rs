@@ -167,6 +167,15 @@ impl GameMode {
         !matches!(self, Self::Invalid | Self::Gui | Self::Loading | Self::PartyPicker)
     }
 
+    /// Whether the mode's camera update sets the controlled creature's resting look from the camera
+    /// (`GameModeExplore::UpdateCamera` 0x0070B6C0 calls the mode's slot +0x78 at 0x0070B707): explore's slot is
+    /// `UpdateLookAtOffset` (0x0070B7D0, the dword at 0x00B163EC of its vftable 0x00B16374); combat's own is a bare `RET`
+    /// (0x005BDCF0, the dword at 0x00B1D914 of its vftable 0x00B1D89C), so in a fight the offset stays the (0, 0) explore's
+    /// leave set (`GameModeExplore::Leave` 0x00711480) and the head does not follow the camera. No other mode has the call.
+    pub fn updates_look_at_offset(self) -> bool {
+        self == Self::Explore
+    }
+
     /// Explore or combat: the modes the game itself runs in (perception, the party's follow, the aim, the cursor, the
     /// game's own keys); not a conversation, a cutscene, a movie, a screen or the start menu.
     pub fn is_explore_or_combat(self) -> bool {
@@ -226,6 +235,18 @@ impl MovieMode {
 #[cfg(test)]
 mod tests {
     use super::GameMode;
+
+    /// While the game is in combat mode, the camera's update shall not set the controlled creature's resting look; in
+    /// explore mode it shall, and in no other mode. [UpdateCamera 0x0070B6C0: 0x0070B707; the vftables' slots
+    /// 0x00B163EC and 0x00B1D914]
+    #[test]
+    fn the_resting_look_follows_the_camera_in_explore_and_not_in_combat() {
+        for n in -1..=12 {
+            let mode = GameMode::try_from(n).unwrap();
+            assert_eq!(mode.updates_look_at_offset(), mode == GameMode::Explore, "{mode:?}");
+        }
+        assert!(!GameMode::Combat.updates_look_at_offset());
+    }
 
     /// The explore camera controller's update (its vtable +0x1C, 0x0070B6E7) is called by `GameModeExplore::UpdateCamera`
     /// (0x0070B6C0), which combat inherits. Every other mode has `GameMode::UpdateCamera` (0x006942C0), which updates the rig

@@ -202,8 +202,8 @@ pub fn is_cursor_party_member(w: &crate::world::World, id: u32) -> bool {
 /// - no object: `CursorOverStaticGeometry` over walkable ground, else `CursorOverNull` (0x0071082F);
 /// - a creature (type 6): the controlled one, then a living party member (`IsInParty` 0x00631830), `CursorOverPortrait` over
 ///   the interface else `CursorOverPartyMember`; any other dead one (slot 0x1D0) `CursorOverUsableObject`; a hostile one
-///   (its (+0x4E8)+0xC byte, read as its hostility to the controlled creature) `CursorOverHostileNPC`, else
-///   `CursorOverFriendlyNPC`;
+///   (its cached IsHostile attribute, +0x4E8, read at 0x007105C0 and 0x00710621: the byte the group's change and the
+///   hostility refresh write, not a hostility worked out now) `CursorOverHostileNPC`, else `CursorOverFriendlyNPC`;
 /// - a placeable (type 10): `CursorOverUsableObject` with its interactive byte (+0x42C, which the object's constructor
 ///   makes 1 at 0x006999AF until a template or a script changes it), else `CursorOverNull`; any other object `CursorOverNull`.
 ///
@@ -238,7 +238,6 @@ pub fn explore_update_input_context(w: &crate::world::World, c: &ExploreCursor) 
             None if c.walkable_ground => Group::CursorOverStaticGeometry,
             None => Group::CursorOverNull,
             Some((id, o)) if o.kind == crate::world::state::object::ObjectType::Creature => {
-                let controlled = crate::game::party::selection::controlled(w);
                 let party_group = if c.over_gui {
                     Group::CursorOverPortrait
                 } else {
@@ -248,7 +247,7 @@ pub fn explore_update_input_context(w: &crate::world::World, c: &ExploreCursor) 
                     party_group
                 } else if w.creature_dead(id) {
                     Group::CursorOverUsableObject
-                } else if crate::game::combat::hostile_to(w, controlled, id) {
+                } else if crate::gui::explore_actions::is_hostile(w, id) {
                     Group::CursorOverHostileNPC
                 } else {
                     Group::CursorOverFriendlyNPC
@@ -306,6 +305,9 @@ mod tests {
         let foe_side = &mut w.get_mut(foe).unwrap().allegiance;
         foe_side.group = 1;
         foe_side.reaction_override = Some(1);
+        crate::test_support::creature_data_mut(w.get_mut(foe).unwrap())
+            .hostility
+            .is_hostile = true;
         let corpse = w.add(Creature, "corpse", "corpse", area, at);
         for living in [hero, member, friend, foe] {
             crate::test_support::set_health(&mut w, living, 10.0);
@@ -562,6 +564,29 @@ mod tests {
         let c = cast();
         assert_eq!(group(&c.w, over(c.foe)), Group::CursorOverHostileNPC);
         assert_eq!(group(&c.w, over(c.friend)), Group::CursorOverFriendlyNPC);
+    }
+
+    /// While a creature's cached IsHostile attribute is clear, the explore mode's input context shall take it as a
+    /// friendly creature even where its group has turned hostile since; with the attribute set, as a hostile one.
+    /// [UpdateInputContext 0x00710120: the reads of +0x4E8 at 0x007105C0 and 0x00710621]
+    #[test]
+    fn the_cursors_context_reads_the_creatures_cached_hostile_attribute() {
+        let mut c = cast();
+        let controlled = crate::game::party::selection::controlled(&c.w);
+        let cached = |w: &mut crate::world::World, id: u32, hostile: bool| {
+            crate::test_support::creature_data_mut(w.get_mut(id).unwrap())
+                .hostility
+                .is_hostile = hostile;
+        };
+        cached(&mut c.w, c.foe, false);
+        assert!(
+            crate::game::combat::hostile_to(&c.w, controlled, c.foe),
+            "hostile as worked out now"
+        );
+        assert_eq!(group(&c.w, over(c.foe)), Group::CursorOverFriendlyNPC);
+        cached(&mut c.w, c.friend, true);
+        assert!(!crate::game::combat::hostile_to(&c.w, controlled, c.friend));
+        assert_eq!(group(&c.w, over(c.friend)), Group::CursorOverHostileNPC);
     }
 
     /// 0x0071070B-0x007107A1: a placeable is usable with its interactive byte (1 from the constructor), else nothing.

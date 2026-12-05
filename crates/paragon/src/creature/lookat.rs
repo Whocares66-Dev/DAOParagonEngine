@@ -99,7 +99,8 @@ impl Plugin for LookAtPlugin {
     }
 }
 
-/// The controlled creature's look, from the explore mode after the world pass: each frame the resting offset from the camera
+/// The controlled creature's look, from the explore mode after the world pass: each frame in explore (not in combat, whose
+/// slot is empty) the resting offset from the camera
 /// (`GameModeExplore::UpdateLookAtOffset` 0x0070B7D0, from `UpdateCamera` 0x0070B6C0: [`controlled_look_offset`]), every other
 /// creature's at 0 (`CCParty::SetSelection` 0x00636A74 and `Leave` 0x00711598 reset the one that loses it), and slot 2's two
 /// writers: the cursor's hover (`UpdateCursorShape` 0x0070F600, [`CursorHover`]) and `SelectTarget`'s selected target
@@ -135,7 +136,10 @@ pub(crate) fn controlled_look(
         let free_look = inputs
             .as_deref()
             .is_some_and(|i| i.is_down(paragon_core::input::tables::NumberedInput::FreeLookMode));
-        offset = controlled_look_offset(view, facing.core(), free_look, camera.is_tactical_view());
+        // Combat's `UpdateLookAtOffset` does nothing (core's `GameMode::updates_look_at_offset`): the offset stays (0, 0).
+        if world.0.game_mode_controller.mode().updates_look_at_offset() {
+            offset = controlled_look_offset(view, facing.core(), free_look, camera.is_tactical_view());
+        }
         let globals = figures
             .iter()
             .find(|(of, _)| of.0 == lead_entity)
