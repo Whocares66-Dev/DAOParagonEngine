@@ -295,18 +295,20 @@ pub fn world_timer(world: &mut World, clock_us: i64) {
 }
 
 impl World {
-    /// The world's clock moved to the host's (`elapsed`, its seconds): `now` follows it, less the time the world has been
-    /// held. While held `now` (and so the world timer, the day clock, the effects' ends and the events' due times) stands,
-    /// as the world timer's +0x58 hold freezes its time (0x00A35DE0, read through 0x00A35AF0); the frame goes on, and
-    /// with it the play time, which GetPlayTime reads off the frame's clock (`g_eclipseGame`+0xB4, DAOLib
-    /// dev/script_commands/item_prop.md, GetPlayTime), not the world timer. Let go, `now` goes on from where it stood.
+    /// The world's clock moved to the host's (`elapsed`, its seconds): `now` follows it, less the time the world's clocks
+    /// have been stopped. While they are stopped ([`Self::world_clocks_stopped`], the one state `SetWorldClocksStopped`
+    /// 0x005D5540 sets: the game's pause, a cut's hold, or the stop asked directly) `now` (and so the day clock, the
+    /// effects' ends and the events' due times) stands, as `WorldTimer::Freeze` (0x00A35DE0) freezes the timer (read
+    /// through 0x00A35AF0), whatever the host's clock does; the frame goes on, and with it the play time, which GetPlayTime
+    /// reads off the frame's clock (`g_eclipseGame`+0xB4, DAOLib dev/script_commands/item_prop.md, GetPlayTime), not the
+    /// world timer. Started again (`Unfreeze` 0x00A35E20), `now` goes on from where it stood.
     ///
     /// The exe advances the clock at the head of `CClientExoApp::FrameUpdate` (0x005D7560, `EC::WorldTimer::Advance`
     /// 0x00A35A10) and then runs the controller's update (0x00641F90), whose switch comes first: the app's frame makes the
     /// two calls itself, this one then [`Self::update_game_mode`] with the host that holds the modes' parts.
     pub fn advance_clock(&mut self, elapsed: f64) {
         self.step += 1;
-        if self.held {
+        if self.world_clocks_stopped() {
             let behind = elapsed - self.now;
             self.play_zero -= behind - self.held_for;
             self.held_for = behind;

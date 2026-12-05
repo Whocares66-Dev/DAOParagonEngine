@@ -107,7 +107,7 @@ pub struct World {
     /// enter does): no creature is updated, so no command begins ([`Self::update_held`]). The host sets it from its clock
     /// ([`Self::set_paused`]), and the frame drains no event (`events::frame_drains`).
     paused: bool,
-    /// How far `now` is behind the host's clock: the seconds the world has been held so far ([`Self::tick`]).
+    /// How far `now` is behind the host's clock: the seconds the world's clocks have been stopped so far ([`Self::tick`]).
     held_for: f64,
     /// The next command sequence number to give (`CommandPool::New` 0x007468C0; the handler's word +0x48).
     next_command: u16,

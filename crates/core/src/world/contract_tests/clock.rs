@@ -375,6 +375,23 @@ fn a_cuts_leave_starts_the_clocks_under_a_pause_taken_in_it() {
     assert!(animation_paused(&w), "the unpause is no change of the clocks");
 }
 
+/// If the game is paused and unpaused while a cut holds the clocks, then the unpause shall start the clocks and the world
+/// timer run on though the cut still holds the world: the pause and the hold are one state, which the unpause clears.
+/// [`CClientExoApp::SetPaused` 0x005D6740 hands every change to `SetWorldClocksStopped` 0x005D5540 (0x005D67D7), which
+/// tests only the app's +0x100 and thaws the timer (`Unfreeze` 0x00A35E20); the world timer's `Advance` 0x00A35A10]
+#[test]
+fn an_unpause_in_a_held_cut_starts_the_clocks() {
+    let mut w = started(Start::Loaded(450_300, 1_000_000));
+    hold(&mut w, true);
+    assert!(pause(&mut w, true));
+    frame(&mut w, SET_AT + 10.0);
+    assert_eq!(clock(&w), (450_300, 1_000_000), "held and paused: the timer stands");
+    assert!(pause(&mut w, false));
+    assert!(world_held(&w), "the cut still holds the world");
+    frame(&mut w, SET_AT + 13.0);
+    assert_eq!(clock(&w), (450_300, 1_003_000), "unpaused in the cut: three seconds on");
+}
+
 #[derive(Debug)]
 struct Played {
     name: &'static str,
