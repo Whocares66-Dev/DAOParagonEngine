@@ -139,6 +139,29 @@ fn the_host_is_told_each_destroyed_object_in_order() {
     assert_eq!(destroyed_told(&mut w), [b]);
 }
 
+/// When an object's destroy event is delivered, the object table, the module's tag index, its area's x list and the AI
+/// master's update list shall have let it go before the delivery returns. [`CCObject::EventHandler` 0x00698A50 at event
+/// 0xB (the destructor, slot 0, at 0x00698B65); `~CCObject` 0x0069A140: the tag index (0x00600270), `RemoveFromArea`,
+/// `CGameObjectArray::RemoveObject` at 0x0069A3C7; `~CCPlaceable` 0x00751160's `AIMaster::ClearAILevel` 0x0064B240]
+#[test]
+fn a_destroyed_object_is_gone_from_every_list_when_its_event_returns() {
+    let (mut w, area) = world();
+    due(&mut w);
+    let p = object(&mut w, area, ObjectType::Placeable, "doomed", Vec3::ZERO);
+    let held = |w: &World| {
+        [
+            exists(w, p),
+            w.by_tag("doomed", 0) == Some(p),
+            by_x(w, area, &[p]) == [p],
+            on_update_list(w, crate::world::objects::placeables::INITIAL_AI_LEVEL as usize, p),
+        ]
+    };
+    assert_eq!(held(&w), [true; 4], "listed everywhere once made");
+    destroy_object(&mut w, p, 0);
+    due(&mut w);
+    assert_eq!(held(&w), [false; 4]);
+}
+
 /// When an object is destroyed, the object shall immediately be gone from the object table, every object attached to it lose its owner, one attached to another keep its, and it leave its owner's list.
 /// [`~CCObject` 0x0069A140: `CGameObjectArray::RemoveObject` at 0x0069A3C7, the owner links 0x0069A330-0x0069A36B,
 /// `VectorRemoveValue` at 0x0069A31E]

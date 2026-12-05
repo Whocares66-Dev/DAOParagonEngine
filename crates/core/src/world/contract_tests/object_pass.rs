@@ -95,6 +95,42 @@ fn a_level_past_its_budget_serves_its_objects_round_robin() {
     }
 }
 
+/// Ids given out of the order the objects join their level's list: a later object takes a lower id than the one before it.
+const JOIN_IDS: [u32; 3] = [100, 300, 200];
+
+/// When the level pass runs, the AI master shall update a level's objects in the order they joined its update list, from
+/// the one after its cursor round to the cursor, whatever their ids. [`LevelList::AddUnique` 0x0064B2B0 (`push_back`);
+/// `LevelList::NextObject` 0x0064AC10 (the cursor stepped before it reads, wrapping at the end);
+/// `AIMaster::UpdateObjects` 0x0064B010 (the level ends where `NextObject` gives its first object again)]
+#[test]
+fn a_levels_objects_are_updated_in_the_order_they_joined_not_by_id() {
+    let mut w = bare_world();
+    let clock = slice_clock(&mut w);
+    let [first, second, third] = JOIN_IDS.map(|id| listed_as(&mut w, id, 0));
+    assert_eq!([first, second, third], JOIN_IDS, "each given the id asked");
+    let ran: Vec<u32> = level_pass(&mut w, &clock, FRAME_MS, false, 0)
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(ran, [second, third, first]);
+}
+
+/// The bound each object's `Random` is drawn below.
+const DRAW_BOUND: i32 = 1_000;
+
+/// When the objects of a level each draw from `Random` in their updates, the AI master shall have them take the one
+/// stream's values in the order it updates them. [`AIMaster::UpdateObjects` 0x0064B010: each object's update (slot
+/// +0x15C at 0x0064B160) in turn; `Random` 0x0064EAB0 draws from the process's one `RandomGenerator` (`Next` 0x004E7050)]
+#[test]
+fn a_frames_draws_are_taken_in_the_order_the_pass_updates() {
+    let mut w = bare_world();
+    slice_clock(&mut w);
+    let a = listed(&mut w, 0);
+    let b = listed(&mut w, 0);
+    let ahead = draws_ahead(&w, DRAW_BOUND, 2);
+    assert_eq!(level_pass_drawing(&mut w, DRAW_BOUND), [(b, ahead[0]), (a, ahead[1])]);
+}
+
 /// When an object is made active again, the AI master shall tell its first update after it the time since it was made
 /// active, not the time spent inactive. [`CCObject::SetActive` 0x00698CD0 steps the timer at 0x00698E17; `ObjectTimer::Update`
 /// 0x006FA1D0]

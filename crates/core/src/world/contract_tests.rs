@@ -559,6 +559,41 @@ pub(super) fn listed(w: &mut World, level: i32) -> u32 {
     c
 }
 
+/// A creature given the id `id` (`WorldDatabase::AddObjectWithId` 0x004D6610) in the hero's area (none: the module), on
+/// the update list of `level`.
+pub(super) fn listed_as(w: &mut World, id: u32, level: i32) -> u32 {
+    let area = w.get(w.hero()).expect("the hero").area;
+    let c = w.add_as(Some(id), ObjectType::Creature, "c", "", area, Vec3::ZERO);
+    crate::ai::ai_level::store_ai_level(w, c, level);
+    c
+}
+
+/// Whether `o` is on the AI master's update list of `level` (`AIMaster::levelLists`).
+pub(super) fn on_update_list(w: &World, level: usize, o: u32) -> bool {
+    w.slice.list(level).contains(&o)
+}
+
+/// One frame's level pass in which each object updated but the hero draws `Random(bound)` (0x0064EAB0) from the world's
+/// stream: the objects and their draws, in order.
+pub(super) fn level_pass_drawing(w: &mut World, bound: i32) -> Vec<(u32, i32)> {
+    let mut drawn = Vec::new();
+    crate::ai::ai_slice::run_pass(w, FRAME_MS_UNCOUNTED, false, &mut |w, id| {
+        if id != w.hero() {
+            drawn.push((id, w.random_below(bound)));
+        }
+    });
+    drawn
+}
+
+/// The next `n` values `Random(bound)` would answer from the world's stream, the stream itself left where it stands.
+pub(super) fn draws_ahead(w: &World, bound: i32, n: usize) -> Vec<i32> {
+    let mut stream = w.random;
+    (0..n).map(|_| stream.below(bound)).collect()
+}
+
+/// A frame's milliseconds where a set-up does not count them.
+const FRAME_MS_UNCOUNTED: f32 = 16.0;
+
 /// One frame's level pass of `ms` milliseconds of world time (`AIMaster::UpdateObjects` 0x0064B010), each object's update
 /// costing `cost_us` of real time: the objects updated but the hero, in order, each with the milliseconds it was told.
 pub(super) fn level_pass(

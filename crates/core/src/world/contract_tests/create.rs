@@ -161,3 +161,17 @@ fn the_create_object_command_pushes_the_creature_made_at_the_location() {
     assert_eq!(position_of(&w, dog), Vec3::new(1.0, 2.0, 0.0));
     assert!((facing_of(&w, dog) - 90.0).abs() < 1e-3);
 }
+
+/// When CreateObject makes an object, the object table, the module's tag index and the area's lists shall hold it
+/// immediately, before the call returns: IsObjectValid answers 1, its tag finds it and its area's x list has it.
+/// [`CCArea::CreateObjectFromTemplate` 0x006861F0: the object's constructor takes its id, `SetLocation(this)` at its end
+/// puts it in the area (`CCArea::AddObject` 0x0068BF90); `CCModule::AddObjectToTagIndex` (0x00600270's second half)]
+#[test]
+fn a_made_object_is_found_by_id_and_tag_before_the_call_returns() {
+    let (mut w, here) = creating_world();
+    let made = create(&mut w, Some(&Templates), Made::of(PLACEABLE_BIT, "lever"), spot(here));
+    assert!(is_valid(&mut w, made));
+    assert_eq!(w.by_tag("the_lever", 0), Some(made));
+    let area = area_of(&w, made);
+    assert_eq!(by_x(&w, area, &[made]), [made]);
+}
