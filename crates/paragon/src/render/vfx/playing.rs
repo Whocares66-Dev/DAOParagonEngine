@@ -26,27 +26,21 @@ use std::sync::Arc;
 /// `Update` 0x008151F0 steps by), so a whole fade from 0 to 1 takes a third of a second.
 const BLEND_RATE: f32 = 3.0;
 
-/// The longest step the engine takes (0x008107F0: min(now - last, 0.1 s)).
-pub(crate) const MOST_STEP: f32 = 0.1;
-
 /// An object's frame delta (core's `scene_object::frame_delta`, `Object::GetFrameDelta` 0x005502D0) from the animation
-/// manager's two (`AnimationManager::Update` 0x0080E280, `GetFrameDelta` 0x00810340): the real delta clamped to the most,
-/// then scaled; the game clock's is 0 while the manager is paused (`paused`, its byte +0x94: core's
-/// `Interface::animation_pause`, which the world clocks' changes set), the real one's goes on. The object's own speed
-/// (+0x2E8) is the one its constructor gives, which nothing changes.
-pub(crate) fn object_delta(game: &Time<Virtual>, paused: bool, real: &Time<Real>, real_clock: bool) -> f32 {
+/// manager's two (`AnimationManager::Update` 0x0080E280, `GetFrameDelta` 0x00810340), as the frame's `FrameStep` left them
+/// on the animation clock: the game step, 0 while the manager is paused (its byte +0x94: core's
+/// `Interface::animation_pause`, which the world clocks' changes set), or for an object with the real clock's flag 0x2000
+/// (`real_clock`) the pause-independent step, which goes on. The object's own speed (+0x2E8) is the one its constructor
+/// gives, which nothing changes.
+pub(crate) fn object_delta(animation: &Time<crate::frame::Animation>, real_clock: bool) -> f32 {
     use paragon_core::rendering::scene_object::{ANIMATION_SPEED, PAUSE_ANIMATE, frame_delta};
-    let real_delta = real.delta_secs().min(MOST_STEP) * game.relative_speed();
-    let game_delta = if paused { 0.0 } else { real_delta };
     let flags = if real_clock { PAUSE_ANIMATE } else { 0 };
-    frame_delta(flags, game_delta, real_delta, ANIMATION_SPEED)
-}
-
-/// The animation manager's pause byte (+0x94) as the world holds it (core's `Interface::animation_pause`), which
-/// `AnimationManager::Update` (0x0080E280) tests in the frame it is set; not paused where there is no world (an app of the
-/// effects alone).
-pub(crate) fn animation_paused(world: Option<&crate::scripting::ScriptWorld>) -> bool {
-    world.is_some_and(|w| w.0.interface.animation_pause.paused())
+    frame_delta(
+        flags,
+        animation.delta_secs(),
+        animation.context().pause_independent_secs(),
+        ANIMATION_SPEED,
+    )
 }
 
 /// An effect playing: its asset, its phase and the time in it, the object it is on, its nodes.
@@ -381,9 +375,7 @@ fn arm_bursts(emitters: &mut [EmitterSim], asset: &EffectAsset, name: &str) {
 /// game is paused unless the row animates when paused (PauseAnimate).
 pub(crate) fn advance_effects(
     mut commands: Commands,
-    time: Res<Time<Virtual>>,
-    real: Res<Time<Real>>,
-    world: Option<Res<crate::scripting::ScriptWorld>>,
+    animation: Res<Time<crate::frame::Animation>>,
     mut effects: Query<(Entity, &mut VisualEffect)>,
     mut transforms: Query<&mut Transform>,
     drawn: Query<&MeshMaterial3d<DaoVfxMesh>>,
@@ -399,7 +391,7 @@ pub(crate) fn advance_effects(
         // 0x005502D0) or a model given the flag (the paperdoll's copies, 0x007B8BD2), else the game's.
         let real_clock = effect.asset.row.pause_animate
             || effect.object_flags & paragon_core::rendering::scene_object::PAUSE_ANIMATE != 0;
-        let step = object_delta(&time, animation_paused(world.as_deref()), &real, real_clock);
+        let step = object_delta(&animation, real_clock);
         effect.step = step;
         match effect.life.phase() {
             Phase::Done => {
@@ -846,8 +838,7 @@ mod tests {
     fn a_clips_material_colour_colours_its_vfx_mesh() {
         let rest = [0.25, 0.5, 0.75, 1.0];
         let mut ecs = World::new();
-        ecs.insert_resource(Time::<Virtual>::default());
-        ecs.insert_resource(Time::<Real>::default());
+        ecs.insert_resource(Time::<crate::frame::Animation>::default());
         let mut materials = Assets::<DaoVfxMesh>::default();
         let shared = materials.add(vfx_mesh_material(rest));
         ecs.insert_resource(materials);
@@ -915,8 +906,7 @@ mod tests {
             ..Default::default()
         }];
         let mut ecs = World::new();
-        ecs.insert_resource(Time::<Virtual>::default());
-        ecs.insert_resource(Time::<Real>::default());
+        ecs.insert_resource(Time::<crate::frame::Animation>::default());
         ecs.init_resource::<Assets<DaoVfxMesh>>();
         let owner = ecs.spawn(Transform::IDENTITY).id();
         let level_root = ecs.spawn_empty().id();
@@ -944,12 +934,46 @@ mod tests {
         (ecs, entity)
     }
 
+    /// An effect's and a trail's step shall be the animation manager's game step of the frame, the frame clock's step capped
+    /// at 0.1 s and scaled by the frame's time scale, and none while the manager is paused; a PauseAnimate row's shall be
+    /// the manager's pause-independent step, which runs on under the pause. [`Object::GetFrameDelta` 0x005502D0 (flag
+    /// 0x2000); `AnimationManager::GetFrameDelta` 0x00810340; `AnimationManager::Update` 0x0080E280]
+    #[test]
+    fn an_effects_step_is_the_animation_managers_and_a_pause_animate_rows_runs_on_under_the_pause() {
+        /// Fixture: a frame's step on the frame clock, and a stall longer than the cap.
+        const FRAME: f32 = 0.05;
+        const STALL: f32 = 0.5;
+        /// Fixture: a deathblow's slow motion.
+        const HALF: f32 = 0.5;
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-7;
+        let mut clock = Time::<crate::frame::Animation>::default();
+        crate::frame::step_animation_clock(&mut clock, FRAME, HALF, false);
+        assert!(near(object_delta(&clock, false), FRAME * HALF), "the game step, scaled");
+        assert!(near(object_delta(&clock, true), FRAME * HALF), "PauseAnimate: the same step running");
+        crate::frame::step_animation_clock(&mut clock, STALL, HALF, true);
+        assert_eq!(object_delta(&clock, false), 0.0, "paused: no game step");
+        assert!(
+            near(object_delta(&clock, true), paragon_core::app::time_scale::ANIMATION_STEP_MAX * HALF),
+            "PauseAnimate under the pause: the capped step, scaled"
+        );
+    }
+
+    /// The animation manager's update for a frame of `seconds` at speed 1, the game running (`AnimationManager::Update`
+    /// 0x0080E280, its step capped at 0.1 s).
+    fn animation_frame(ecs: &mut World, seconds: f32) {
+        crate::frame::step_animation_clock(
+            &mut ecs.resource_mut::<Time<crate::frame::Animation>>(),
+            seconds,
+            1.0,
+            false,
+        );
+    }
+
     /// `count` frames of `seconds` each through [`advance_effects`].
     fn run(ecs: &mut World, seconds: f32, count: usize) {
         use bevy::ecs::system::RunSystemOnce;
         for _ in 0..count {
-            ecs.resource_mut::<Time<Real>>()
-                .advance_by(std::time::Duration::from_secs_f32(seconds));
+            animation_frame(ecs, seconds);
             ecs.run_system_once(advance_effects).expect("the update");
         }
     }
@@ -1237,8 +1261,7 @@ mod tests {
     /// `weight` on a placed owner.
     fn world_playing(phases: [Option<PhaseClip>; 4], phase: Phase, weight: f32) -> (World, Entity) {
         let mut world = World::new();
-        world.insert_resource(Time::<Virtual>::default());
-        world.insert_resource(Time::<Real>::default());
+        world.insert_resource(Time::<crate::frame::Animation>::default());
         world.init_resource::<Assets<DaoVfxMesh>>();
         let owner = world.spawn(Transform::default()).id();
         let mut effect = playing(phases, phase, false);
@@ -1434,9 +1457,7 @@ mod tests {
 
     /// The clocks moved on by [`STEP`], kept for every frame after.
     fn step_clocks(world: &mut World) {
-        world
-            .resource_mut::<Time<Real>>()
-            .advance_by(std::time::Duration::from_secs_f32(STEP));
+        animation_frame(world, STEP);
     }
 
     /// An effect at 0.7 s and weight 0.5 in its impact, moved on to its duration (SetPhase 0x007EAB50 through AdvancePhase

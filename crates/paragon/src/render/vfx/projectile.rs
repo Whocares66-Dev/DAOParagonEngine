@@ -2,7 +2,7 @@
 //! is deleted (`CProjectile`'s states 3 and 4, 0x007E6C60, 0x007E6B40, 0x007E6CB0), and the crust hook a projectile is held at.
 
 use crate::creature::model_parts::CrustHook;
-use crate::render::vfx::playing::{MOST_STEP, VisualEffect, stop};
+use crate::render::vfx::playing::{VisualEffect, stop};
 use bevy::math::Affine3A;
 use bevy::prelude::*;
 use paragon_core::rendering::visual_effect::phases::Phase;
@@ -53,6 +53,9 @@ const PROJECTILES: i32 = 1006;
 /// The fade a projectile's removal ends with (AlphaFade's 0.75 s, 0x00B23A50).
 const ALPHA_FADE: f32 = 0.75;
 
+/// The longest frame the world timer steps (`EC::WorldTimer::Update` 0x00A358F0), which the projectiles' update is given.
+const WORLD_STEP_MAX: f32 = crate::frame::WORLD_FRAME_MAX_SECONDS as f32;
+
 /// Each arrived projectile's stay, removal and fade; deleted at the end, its effect with it.
 pub(crate) fn land_projectiles(
     mut commands: Commands,
@@ -60,7 +63,7 @@ pub(crate) fn land_projectiles(
     mut landed: Query<(Entity, &mut Landed)>,
     mut effects: Query<(Entity, &mut VisualEffect)>,
 ) {
-    let step = time.delta_secs().min(MOST_STEP);
+    let step = time.delta_secs().min(WORLD_STEP_MAX);
     for (owner, mut l) in &mut landed {
         l.t += step;
         match l.ceasing {
@@ -135,7 +138,7 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
     use std::time::Duration;
 
-    /// A frame's step that adds up exactly in binary, under [`MOST_STEP`].
+    /// A frame's step that adds up exactly in binary, under [`WORLD_STEP_MAX`].
     const STEP: f32 = 1.0 / 16.0;
 
     /// `count` frames of `seconds` of the world's clock through [`land_projectiles`]; a paused world's frame is 0.
