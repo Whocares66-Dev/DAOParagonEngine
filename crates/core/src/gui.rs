@@ -300,8 +300,9 @@ pub struct Interface {
     /// Party members flagged able to level up, and each one's auto level-up setting.
     pub can_level_up: HashSet<u32>,
     pub auto_level_up: HashMap<u32, i32>,
-    /// The members `GameModeExplore::Enter` (0x0070E820) found to auto level up (`AutoLevelUpParty` 0x0070D760), for the host to send
-    /// the level-up event 56 to.
+    /// The members `GameModeExplore::Enter` (0x0070E820) found to auto level up (`AutoLevelUpParty` 0x0070D760): where there
+    /// is one, the host walks the party and sends the level-up event 56, each member tested at its turn
+    /// ([`explore_targeting::auto_level_up_next`]).
     pub auto_level_requests: Vec<u32>,
     /// A script's request for a target (`RequestTarget`), for the host to begin the aim from: [`explore_targeting::ScriptTarget`].
     pub target_request: Option<explore_targeting::ScriptTarget>,

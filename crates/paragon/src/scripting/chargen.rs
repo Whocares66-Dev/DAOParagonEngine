@@ -237,9 +237,10 @@ pub(super) fn new_game(
     }
 }
 
-/// The party's auto level-up on entering explore (`GameModeExplore::AutoLevelUpParty` 0x0070D760, core `auto_level_up_party`):
-/// each member it found is sent `AutoLevelUpMessage`, whose handler (core's `handle_message_auto_level_up_message`,
-/// 0x007FCF60) delivers CHARGEN_AUTOLEVEL on the module for the creature at once.
+/// The party's auto level-up on entering explore (`GameModeExplore::AutoLevelUpParty` 0x0070D760), where the enter found a
+/// member to send it to: the active party is walked in its order, each member tested when its turn comes (core's
+/// `auto_level_up_next`) and sent `AutoLevelUpMessage`, whose handler (core's `handle_message_auto_level_up_message`,
+/// 0x007FCF60) delivers CHARGEN_AUTOLEVEL on the module for the creature at once, before the next member is tested.
 pub fn auto_level_party(
     mut world: ResMut<ScriptWorld>,
     install: Res<crate::world::level::Install>,
@@ -249,7 +250,11 @@ pub fn auto_level_party(
     if world.0.interface.auto_level_requests.is_empty() {
         return;
     }
-    for creature in std::mem::take(&mut world.0.interface.auto_level_requests) {
+    world.0.interface.auto_level_requests.clear();
+    let count = paragon_core::game::party::membership::members(&world.0).len();
+    let mut at = 0;
+    while let Some((next, creature)) = paragon_core::gui::explore_targeting::auto_level_up_next(&world.0, at, count) {
+        at = next;
         let module = world.0.module();
         let event = paragon_core::game_modes::chargen::gui_char_gen_base::handle_message_auto_level_up_message(
             module, creature,

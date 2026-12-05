@@ -600,24 +600,43 @@ pub(super) fn refresh_tree(
             slots[n as usize] = slot;
         }
     }
-    // How much of its cooldown each ability has left (0 ready, (0,1] cooling): the timer's fraction left (the entry's +0x34).
-    let cooling = |ability: i32| -> f32 {
-        let left = w.get(selected_id).map_or(0.0, |o| {
+    // How much of its cooldown an ability instance has left: its own timer's fraction left as the timer holds it (the
+    // entry's +0x34, which the instance's `CooldownPercentage` is bound to, AbilityInstance.cpp:99). The timer is the one of
+    // the instance's ability and item tag (`AddAbility` binds `FindOrCreate(ability, tag)`; `CooldownManager::Find`
+    // 0x0071C250 matches the ability exactly and the tag without case), so two instances of one ability from items of
+    // different tags each show their own; an instance with no timer shows 0.
+    let cooling = |ability: i32, tag: &str| -> f32 {
+        w.get(selected_id).map_or(0.0, |o| {
             o.abilities
                 .cooldowns()
                 .entries()
                 .iter()
-                .filter(|c| c.ability() == ability && c.left() > 0.0)
-                .map(|c| c.fraction())
-                .fold(0.0, f32::max)
-        });
-        if left <= 0.0 { 0.0 } else { left.clamp(0.001, 1.0) }
+                .find(|c| c.ability() == ability && c.tag().eq_ignore_ascii_case(tag))
+                .map_or(0.0, |c| c.fraction())
+        })
+    };
+    // The instance's PendingActivation (+0x168) as the party's GUI pass last set it
+    // (`paragon_core::gui::quickbar::refresh_queued_abilities`, 0x0071E1D0).
+    let pending = |ability: i32, tag: &str| -> bool {
+        w.interface
+            .quickbars
+            .get(&selected_id)
+            .is_some_and(|bar| bar.pending(ability, tag))
     };
     tree.slots = slots
         .into_iter()
         .enumerate()
         .map(|(n, mut slot)| {
-            slot.cooling = cooling(slot.ability);
+            // The slot's record's tag: with its ability, the key of the instance the slot shows (`FindInstance`).
+            let tag = w
+                .interface
+                .quickbars
+                .get(&selected_id)
+                .and_then(|bar| bar.slots.get(&(bar.current, n as i32)))
+                .map(|record| record.tag.clone())
+                .unwrap_or_default();
+            slot.cooling = cooling(slot.ability, &tag);
+            slot.pending = slot.ability != 0 && pending(slot.ability, &tag);
             // The slot's ability instance's IsError and Error, as the quickbar's step last published them
             // (`PublishQuickslotReasons` 0x0071D2B0 through `SetInstanceError` 0x0062AFD0: IsError is Error other than -1).
             let error = w
@@ -662,7 +681,8 @@ pub(super) fn refresh_tree(
                 slot.ref_template = w.get(source).map(|o| o.resref.clone()).unwrap_or_default();
                 slot.source = Some(view);
             }
-            slot.cooling = cooling(ability);
+            slot.cooling = cooling(ability, tag);
+            slot.pending = pending(ability, tag);
             let error = w
                 .interface
                 .quickbars

@@ -110,7 +110,9 @@ impl Tree {
             ["AbilityTemplate", "Cost"] => column("Cost"),
             ["AbilityTemplate", "CostUpkeep"] => column("CostUpkeep"),
             ["AbilityTemplate", "Cooldown"] => column("Cooldown"),
-            ["IsWarning"] | ["PendingActivation"] => Some("0".into()),
+            // IsWarning (+0x98) is written by nothing in the exe: the constructor's 0.
+            ["IsWarning"] => Some("0".into()),
+            ["PendingActivation"] => Some(u8::from(s.pending).to_string()),
             ["Status"] => Some(s.status.to_string()),
             ["Error"] => Some((s.error as u32).to_string()),
             ["IsError"] => Some(u8::from(s.unusable).to_string()),

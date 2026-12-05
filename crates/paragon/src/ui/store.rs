@@ -75,7 +75,9 @@ pub(crate) fn message(
             let (Some(&who), Some(&item)) = (n.first(), n.get(1)) else {
                 return true;
             };
-            let count = n.get(2).copied().unwrap_or(1) as i32;
+            // The message's count is 0 where the movie sends none (`BuyItemMessage` and `SellItemMessage` construct it 0,
+            // include/BuyItemMessage.h:10): the handlers (0x007ED340, 0x007EC740) pass it on as it is.
+            let count = n.get(2).copied().unwrap_or(0) as i32;
             let (who, item) = (who as u32, item as u32);
             let done = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
                 if name == "Store.BuyItem" {

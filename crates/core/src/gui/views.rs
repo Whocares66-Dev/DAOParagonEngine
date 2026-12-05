@@ -137,6 +137,9 @@ pub struct Slot {
     /// The ability instance's Status (`SetAbilityGuiAttribute` 0x00719A40): 1 for a sustained ability switched on, which
     /// the slot's ActiveHighlight shows.
     pub status: i32,
+    /// The ability instance's PendingActivation (+0x168): a use of it is queued or under way and it could be used now
+    /// (`crate::gui::quickbar::refresh_queued_abilities`), which the slot's pending highlight shows.
+    pub pending: bool,
     /// The item an item slot is used from (`SourceItem`, the AbilityInstance's +0xB8; -1 where none) and its template
     /// (`RefTemplate`, item +0x1CC), as 0x0062D760 fills them (DAOLib dev/GUI.md gui4a).
     pub source: Option<ItemView>,

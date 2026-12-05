@@ -168,6 +168,42 @@ fn entering_explore_auto_levels_the_party_and_entering_combat_does_not() {
     assert_eq!(w.interface.auto_level_requests, [hero], "explore");
 }
 
+/// While the party's auto level-up walks its members, each member shall be tested when its turn comes, after the member
+/// before it was sent its level-up: one that gained the level-up meanwhile is sent, one that lost it is passed over.
+/// [GameModeExplore::AutoLevelUpParty 0x0070D760: the test inside its loop; GUICharGenBase::HandleMessage 0x007FCF60
+/// delivers the event at once]
+#[test]
+fn the_auto_level_up_tests_each_member_when_its_turn_comes() {
+    use crate::game::party::membership;
+    use crate::gui::explore_targeting::auto_level_up_next;
+    let mut w = world();
+    let hero = w.hero();
+    let area = w.get(hero).unwrap().area;
+    let other = w.add(
+        crate::world::state::object::ObjectType::Creature,
+        "m",
+        "m",
+        area,
+        crate::math::Vec3::ZERO,
+    );
+    membership::set_follower_state(&mut w, hero, membership::ACTIVE);
+    membership::set_follower_state(&mut w, other, membership::ACTIVE);
+    let order = membership::members(&w);
+    assert_eq!(order.len(), 2, "fixture: a party of two");
+    let (first, second) = (order[0], order[1]);
+    for o in [first, second] {
+        w.interface.auto_level_up.insert(o, 1);
+    }
+    w.interface.can_level_up.insert(first);
+    assert_eq!(auto_level_up_next(&w, 0, 2), Some((1, first)));
+    // The first member's level-up script gave the second its level-up: it is sent at its turn.
+    w.interface.can_level_up.insert(second);
+    assert_eq!(auto_level_up_next(&w, 1, 2), Some((2, second)));
+    // And took it away again: a walk from the same place passes it over.
+    w.interface.can_level_up.remove(&second);
+    assert_eq!(auto_level_up_next(&w, 1, 2), None);
+}
+
 /// Fixture: a training session's number (the tutorial control's +0x88).
 const SESSION: i32 = 3;
 

@@ -24,6 +24,13 @@ pub struct Quickbar {
     /// instance `FindInstance` gives for slot n's ability and tag (`RebuildMovieQuickSlots` 0x0062E680). An instance no
     /// publish has reached is the constructor's (0x0075A230): `IsError` 0, `Error` -1, as [`Self::error`] answers.
     pub errors: HashMap<(i32, String), i32>,
+    /// The ability instances whose `PendingActivation` (AbilityInstance +0x168) is set, by the instance's ability and item
+    /// tag as [`Self::errors`] is keyed: what [`refresh_queued_abilities`] last left (`RefreshReadyFlags` 0x0062E7D0). An
+    /// instance no pass has reached is the constructor's, not pending.
+    pub pending: Vec<(i32, String)>,
+    /// The uses the last pass found queued or under way (the party data's own list, copied from the pass's at
+    /// 0x0062E7D0's end): each use-ability command's ability (its int 0) and item (its object 1).
+    pub last_queued: Vec<(i32, u32)>,
     /// The party data's dirty byte (+0x2C): set by the constructor (0x0062E4D0), a load (`LoadQuickbars` 0x0062C554),
     /// `SetQuickslotBar` (0x00719B07) and `SetQuickslot` (0x0071F47C); [`rebuild_movie_quick_slots`] clears it.
     pub dirty: bool,
@@ -37,6 +44,8 @@ impl Default for Quickbar {
             current: 0,
             locked: false,
             errors: HashMap::new(),
+            pending: Vec::new(),
+            last_queued: Vec::new(),
             dirty: true,
         }
     }
@@ -55,6 +64,12 @@ impl Quickbar {
     /// The `Error` the instance of `ability` used from the item of `tag` shows: the last published, else -1 (none).
     pub fn error(&self, ability: i32, tag: &str) -> i32 {
         self.errors.get(&(ability, tag.to_owned())).copied().unwrap_or(-1)
+    }
+
+    /// Whether the instance of `ability` used from the item of `tag` shows `PendingActivation`: as the party's pass last
+    /// left it ([`refresh_queued_abilities`]), not pending where no pass set it.
+    pub fn pending(&self, ability: i32, tag: &str) -> bool {
+        self.pending.iter().any(|(a, t)| *a == ability && t == tag)
     }
 
     /// The current bar's slots in the bar's order (a `std::map` by slot number, walked from its first by the refresh
@@ -270,12 +285,11 @@ pub fn update_quickbars_in_client_update(f: &mut Functions<'_>, seconds: f32) {
 /// The other calls of the pass keep nothing here: the stats' attribute mirror (`RefreshCreatureAttributes` 0x0071E300, CALL
 /// 0x0062FE15) is worked out where it is read (perception.rs), the command strings (`RefreshCommandDisplayStrings`
 /// 0x006AE550, CALL 0x0062FF67) by the tree's refresh, and the observers of the inventory's attributes (0x0062FE4C,
-/// 0x0062FE73, 0x0062FEA6) are the tree's own polling.
-/// Not ported: `RefreshQueuedAbilities` (0x0071E1D0, CALL 0x0062FF80, for stats with their party data), which sets an
-/// ability instance's `PendingActivation` (+0x168) for each use-ability command (type 0x19) the member has queued or under
-/// way, where the instance is off cooldown with no Status, IsError or IsWarning, and clears it for the uses gone since the
-/// last pass (`AbilityChains::RefreshReadyFlags` 0x0062E7D0, `CollectEntriesNotIn` 0x0062E2C0). Neither is ported and the
-/// instances' IsWarning (+0x98) is not kept, so the tree answers `PendingActivation` 0 (tree.rs).
+/// 0x0062FE73, 0x0062FEA6) are the tree's own polling. Last for each member, the uses it has queued mark their abilities
+/// pending ([`refresh_queued_abilities`], CALL 0x0062FF80).
+/// The pass does not rebuild a bar: only `UpdateQuickbarUsable` is called here (CCParty.cpp:862). The rebuild is the
+/// creature's own update's ([`update_quickbars_in_client_update`]), the selected character's set
+/// ([`set_selected_char`]) and the SetQuickslot message's.
 pub fn update_quickbars(f: &mut Functions<'_>) {
     let members = if crate::game::party::membership::in_camp(f.game.world) {
         crate::game::party::membership::pool(f.game.world)
@@ -286,8 +300,6 @@ pub fn update_quickbars(f: &mut Functions<'_>) {
     let mut money_told = false;
     for o in members {
         if f.game.world.get(o).is_some() {
-            // The creature's own update runs the rebuild each frame (`RefreshIsInParty` 0x006BD4D0, 0x006BD6BE).
-            rebuild_movie_quick_slots(f, o);
             update_quickbar_usable(f, o); // CALL 0x0062FE23
             // The pool member's state, whatever the creature's own update does (CALL 0x0062FE2A): the GUI mode, whose world
             // stands still, takes a member's changed effects here.
@@ -297,8 +309,91 @@ pub fn update_quickbars(f: &mut Functions<'_>) {
                 money_told = true;
                 crate::game::party::member_gui_stats::announce_money(f.game.world, o);
             }
+            refresh_queued_abilities(f, o); // CALL 0x0062FF80
         }
     }
+}
+
+/// `CCCreatureStats::RefreshQueuedAbilities` (0x0071E1D0, the last call of `CCParty::UpdateMemberGuiStats` for each member,
+/// 0x0062FF80) with `CreatureAbilities::RefreshReadyFlags` (0x0062E7D0): nothing for stats without their party data
+/// (+0x1B4 null). The uses are gathered: each use-ability command (type 0x19) in the creature's queue, then the command
+/// under way where it is one, by its ability (the command's int 0) and its item (its object 1). For each, the ability
+/// instance `FindInstance` gives for the ability and the item's tag (no tag where the id names no item, `QueuedItemTag`)
+/// has its `PendingActivation` (+0x168) set to whether its cooldown's time left is exactly 0 (no timer counts as 0), its
+/// Status is 0 and its IsError (+0x78) is 0; IsWarning (+0x98), the fourth term, is written by nothing in the
+/// exe and stays the constructor's 0. Then each use of the last pass's list that is not in this one
+/// (`AbilityChains::CollectEntriesNotIn` 0x0062E2C0, compared by ability and item id) has its instance's flag cleared,
+/// and this pass's list is kept for the next. So a use still queued whose ability is cooling, switched on or refused
+/// shows no pending mark, and an ability whose use ended or was removed loses its mark at the next pass.
+///
+/// The instance is keyed as [`Quickbar::errors`] keys it: the ability, and the tag of the item instance found (empty
+/// for one of the creature's own abilities).
+pub fn refresh_queued_abilities(f: &mut Functions<'_>, o: u32) {
+    if !has_party_data(f.game.world, o) {
+        return;
+    }
+    let data = f.game.tables();
+    let world: &World = f.game.world;
+    let Some(creature) = world.get(o) else {
+        return;
+    };
+    let use_of = |c: &crate::game::commands::CommandData| {
+        (c.kind == crate::game::commands::USE_ABILITY).then(|| {
+            (
+                c.ints.first().copied().unwrap_or(0),
+                c.objects.get(1).copied().unwrap_or(OBJECT_INVALID),
+            )
+        })
+    };
+    let list: Vec<(i32, u32)> = creature
+        .commands
+        .iter()
+        .filter_map(use_of)
+        .chain(creature.current.as_ref().and_then(use_of))
+        .collect();
+    // `FindInstance(ability, QueuedItemTag(item))`: the instance's key, none where the creature has no such instance.
+    let instance = |ability: i32, item: u32| -> Option<(i32, String)> {
+        let asked = world
+            .get(item)
+            .filter(|i| i.kind == ObjectType::Item)
+            .map_or("", |i| i.tag.as_str());
+        crate::game::combat::ability::find_instance_for(world, data, o, ability, asked)?;
+        let tag = crate::game::party::item_abilities::instance_of(world, o, ability, asked)
+            .map(|i| i.tag.clone())
+            .unwrap_or_default();
+        Some((ability, tag))
+    };
+    let Some(bar) = world.interface.quickbars.get(&o) else {
+        return;
+    };
+    let status = |ability: i32| world.creature(o).map_or(0, |c| c.ability_status(ability));
+    let set: Vec<((i32, String), bool)> = list
+        .iter()
+        .filter_map(|&(ability, item)| {
+            let key = instance(ability, item)?;
+            let ready = creature.abilities.cooldowns().remaining(key.0, &key.1) == 0.0
+                && status(key.0) == 0
+                && bar.error(key.0, &key.1) == -1;
+            Some((key, ready))
+        })
+        .collect();
+    let gone: Vec<(i32, String)> = bar
+        .last_queued
+        .iter()
+        .filter(|last| !list.contains(*last))
+        .filter_map(|&(ability, item)| instance(ability, item))
+        .collect();
+    let Some(bar) = f.game.world.interface.quickbars.get_mut(&o) else {
+        return;
+    };
+    for (key, ready) in set {
+        bar.pending.retain(|k| *k != key);
+        if ready {
+            bar.pending.push(key);
+        }
+    }
+    bar.pending.retain(|k| !gone.contains(k));
+    bar.last_queued = list;
 }
 
 /// `CCCreatureStats::RefreshQuickslotUsable(all)` (0x0071D1B0): each record of the current bar (`Some(at)`: only the one
@@ -2435,6 +2530,48 @@ mod tests {
         assert!(!w.interface.quickbar_cursor.contains_key(&member));
         update_quickbars(&mut crate::scripting::delivery::functions(&mut w));
         assert_eq!(w.interface.quickbar_cursor.get(&hero), Some(&2));
+    }
+
+    /// While a party member has a use of an ability queued or under way, and that ability's cooldown has no time left, it
+    /// is not switched on and the quickbar holds no reason against it, the party's interface pass shall mark the ability
+    /// pending; while its cooldown runs it shall not; and when the use has left the queue the next pass shall clear the
+    /// mark. [CCParty::UpdateMemberGuiStats 0x0062FD60: 0x0062FF80; RefreshQueuedAbilities 0x0071E1D0; RefreshReadyFlags
+    /// 0x0062E7D0; CollectEntriesNotIn 0x0062E2C0]
+    #[test]
+    fn a_queued_use_marks_its_ability_pending_until_it_leaves_the_queue() {
+        let (mut w, hero, _, _) = gui_party();
+        w.interface.quickbars.insert(hero, Quickbar::default());
+        w.get_mut(hero)
+            .unwrap()
+            .abilities
+            .give(crate::game::abilities::held::AbilityType::Skill, SKILL);
+        let pass = |w: &mut World| {
+            let mut f = crate::scripting::delivery::functions(w);
+            f.game.tables = Some(&ROWS);
+            update_quickbars(&mut f);
+        };
+        let pending = |w: &World| w.interface.quickbars[&hero].pending(SKILL, "");
+        let a_use = || CommandData {
+            kind: USE_ABILITY,
+            ints: vec![SKILL],
+            ..Default::default()
+        };
+        pass(&mut w);
+        assert!(!pending(&w), "no use queued");
+        w.get_mut(hero).unwrap().commands.push_back(a_use());
+        pass(&mut w);
+        assert!(pending(&w), "a use waiting in the queue");
+        let under_way = w.get_mut(hero).unwrap().commands.pop_front();
+        w.get_mut(hero).unwrap().current = under_way;
+        pass(&mut w);
+        assert!(pending(&w), "the use under way");
+        w.get_mut(hero).unwrap().current = None;
+        pass(&mut w);
+        assert!(!pending(&w), "the use gone: cleared at the next pass");
+        w.get_mut(hero).unwrap().commands.push_back(a_use());
+        assert!(w.get_mut(hero).unwrap().abilities.cooldowns_mut().set(SKILL, "", 5.0));
+        pass(&mut w);
+        assert!(!pending(&w), "queued, but its cooldown has time left");
     }
 
     /// `CCParty::UpdateMemberGuiStats` (CALL 0x0062FE2A): each member's pool state is refreshed (`RefreshPoolMemberState`
