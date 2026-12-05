@@ -381,14 +381,27 @@ pub(crate) mod tests {
             self.put(slot, &value.to_le_bytes());
         }
 
-        /// A string's units appended to the data and the slot pointed at them.
-        pub(crate) fn string(&mut self, at: At, label: u32, text: &str) {
+        /// Floats laid one after another from a field's slot: a float, a vector or a quaternion.
+        pub(crate) fn floats(&mut self, at: At, label: u32, values: &[f32]) {
+            let slot = self.slot(at, label);
+            let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+            self.put(slot, &bytes);
+        }
+
+        /// A string's units appended to the data; its data offset, for a slot or a list of strings.
+        pub(crate) fn text(&mut self, text: &str) -> u32 {
             let offset = self.data.len() as u32;
             let units: Vec<u16> = text.encode_utf16().collect();
             self.data.extend_from_slice(&(units.len() as u32).to_le_bytes());
             for unit in units {
                 self.data.extend_from_slice(&unit.to_le_bytes());
             }
+            offset
+        }
+
+        /// A string's units appended to the data and the slot pointed at them.
+        pub(crate) fn string(&mut self, at: At, label: u32, text: &str) {
+            let offset = self.text(text);
             self.u32(at, label, offset);
         }
 

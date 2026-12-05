@@ -41,6 +41,10 @@
 //!   light subsets, the coarse levels and the static collision as written.
 //! - [`wind`]: a level's wind (`.wnd`): what the trees and the cloth are blown with.
 //! - [`area`]: an area (`.are`): its own fields and variables, and every object placed in it with its kind's fields.
+//! - [`cutscene`]: a cutscene (`.cut`), and one a conversation's line holds: its clock, end script, area, stage and
+//!   actors, each with its actions on the cutscene's clock and the curves that move them, as the exe's constructors
+//!   keep them.
+//! - [`stage`]: a stage (`.stg`): the places a cutscene's actors are put at and the cameras it cuts to.
 
 pub mod addins;
 pub mod anb;
@@ -48,6 +52,7 @@ pub mod area;
 pub mod bytes;
 pub mod clip;
 pub mod conversation;
+pub mod cutscene;
 pub mod erf;
 pub mod fev;
 pub mod fsb;
@@ -66,6 +71,7 @@ pub mod resources;
 
 pub mod save;
 mod tags;
+pub mod stage;
 pub mod talk_tables;
 pub mod template;
 pub mod tlk;
