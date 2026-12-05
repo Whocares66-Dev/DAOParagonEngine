@@ -456,15 +456,12 @@ pub struct World {
     /// Visual effects the engine places on an object itself, with no effect behind them (`VfxManager::Get` 0x0079E820 then
     /// `VfxManager::Place` 0x0079EDC0 on the object), played once. The host takes them.
     pub vfx_places: Vec<crate::game::effects::engine_adds::VfxPlace>,
-    /// Sound sets `ForScript_SetSoundSet` (0x006BD0E0) has assigned and now loads (0x005BA220 at 0x006BD182): the creature and
-    /// the set's name. The host's audio takes them, reads the project's `Disable2DAProbabilities` and raises the creature's
-    /// flag (+0x969, 0x006BD1EB) at once, before any bark.
-    pub sound_set_loads: Vec<(u32, String)>,
-    /// Sound sets whose project a creature lets go (`SoundManager::UnloadProject` 0x005B8630): the set
-    /// `ForScript_SetSoundSet` replaces (0x006BD14D) and a destroyed creature's (`~CCCreature`, 0x006BB3E4). Each with
-    /// the number of `sound_set_loads` asked before it, which keeps the calls' order
-    /// ([`crate::audio::sound_set::project_steps`]). The host's audio takes them with the loads.
-    pub sound_set_unloads: Vec<(usize, String)>,
+    /// The creatures' calls on the sound manager's projects, in the order made: the sets `ForScript_SetSoundSet` (0x006BD0E0)
+    /// assigns and loads (0x005BA220 at 0x006BD182), and those a creature lets go (`SoundManager::UnloadProject` 0x005B8630:
+    /// the set `ForScript_SetSoundSet` replaces, 0x006BD14D, and a destroyed creature's, `~CCCreature` 0x006BB3E4). The
+    /// order decides whether a project's count reaches its last holder. The host's audio takes them, and for a load reads
+    /// the project's `Disable2DAProbabilities` and raises the creature's flag (+0x969, 0x006BD1EB) at once, before any bark.
+    pub sound_set_steps: Vec<crate::audio::sound_set::ProjectStep>,
     /// Temporary camera shake effects applied (`ApplyCameraShake` 0x0079F300 through `CCObject::ApplyCameraShake` 0x00695FE0):
     /// the host starts the shake ([`crate::camera::CameraShake::apply_camera_shake`]).
     pub camera_shakes: Vec<crate::game::effects::CameraShakeApplied>,
@@ -626,8 +623,7 @@ impl Default for World {
             #[cfg(test)]
             raised_now: Vec::new(),
             vfx_places: Vec::new(),
-            sound_set_loads: Vec::new(),
-            sound_set_unloads: Vec::new(),
+            sound_set_steps: Vec::new(),
             camera_shakes: Vec::new(),
             appear_clips: Vec::new(),
             visuals: crate::game::effects::visuals::Orders::default(),

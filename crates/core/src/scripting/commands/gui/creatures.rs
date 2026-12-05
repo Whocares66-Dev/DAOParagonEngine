@@ -230,11 +230,11 @@ mod tests {
     use crate::scripting::value::Value::Int as I;
 
     /// Runs `SetSoundSet` (182) with `cells` pushed in order (the last is the top: the creature), then pushes `after`: the
-    /// result and the stack left. The loads asked before are cleared first, so `sound_set_loads` holds this call's alone.
+    /// result and the stack left. The steps asked before are cleared first, so `sound_set_steps` holds this call's alone.
     fn set_sound_set(w: &mut crate::world::World, cells: &[Value], after: &[Value]) -> (Result<(), ()>, Vec<Value>) {
         use crate::scripting::commands::names::SET_SOUND_SET;
         use crate::scripting::machine::{Machine, Op, Script};
-        w.sound_set_loads.clear();
+        w.sound_set_steps.clear();
         let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
             command: SET_SOUND_SET,
@@ -270,7 +270,7 @@ mod tests {
         let (result, _) = set_sound_set(&mut w, &[string("ss_new"), I(3)], &[]);
         assert!(result.is_err());
         assert_eq!(sound_sets(&w, hero), before);
-        assert!(w.sound_set_loads.is_empty());
+        assert!(crate::audio::sound_set::loads_asked(&w).is_empty());
     }
 
     /// `SetSoundSet` (0x00664350): a second cell that is no string fails the command (-639, `JNZ` at 0x006643CD not taken):
@@ -283,7 +283,7 @@ mod tests {
         let (result, _) = set_sound_set(&mut w, &[I(4), Value::Object(hero)], &[]);
         assert!(result.is_err());
         assert_eq!(sound_sets(&w, hero), before);
-        assert!(w.sound_set_loads.is_empty());
+        assert!(crate::audio::sound_set::loads_asked(&w).is_empty());
     }
 
     /// `SetSoundSet` (0x00664350): an object that is no creature (`GetCreatureById` 0x005D58C0 null, `JZ` at 0x006643F5)
@@ -301,7 +301,7 @@ mod tests {
         let (result, _) = set_sound_set(&mut w, &[string("ss_new"), Value::Object(chest)], &[]);
         assert!(result.is_ok());
         assert_eq!(sound_sets(&w, chest), (String::new(), String::new()));
-        assert!(w.sound_set_loads.is_empty());
+        assert!(crate::audio::sound_set::loads_asked(&w).is_empty());
     }
 
     /// `SetSoundSet` (0x00664350): a creature is given the name as its set and, with the flag 1 (`PUSH 0x1` at 0x006643F7),
@@ -313,7 +313,7 @@ mod tests {
         let (result, _) = set_sound_set(&mut w, &[string("ss_new"), Value::Object(hero)], &[]);
         assert!(result.is_ok());
         assert_eq!(sound_sets(&w, hero), ("ss_new".to_owned(), "ss_new".to_owned()));
-        assert_eq!(w.sound_set_loads, [(hero, "ss_new".to_owned())]);
+        assert_eq!(crate::audio::sound_set::loads_asked(&w), [(hero, "ss_new".to_owned())]);
     }
 
     /// `SetSoundSet` (0x00664350) over `ForScript_SetSoundSet` (0x006BD0E0): a name equal to the creature's set (exact, at
@@ -328,11 +328,11 @@ mod tests {
         let (same, _) = set_sound_set(&mut w, &[string("ss_a"), Value::Object(hero)], &[]);
         assert!(same.is_ok());
         assert_eq!(sound_sets(&w, hero), ("ss_a".to_owned(), "ss_b".to_owned()));
-        assert!(w.sound_set_loads.is_empty());
+        assert!(crate::audio::sound_set::loads_asked(&w).is_empty());
         let (other_case, _) = set_sound_set(&mut w, &[string("SS_A"), Value::Object(hero)], &[]);
         assert!(other_case.is_ok());
         assert_eq!(sound_sets(&w, hero), ("SS_A".to_owned(), "SS_A".to_owned()));
-        assert_eq!(w.sound_set_loads, [(hero, "SS_A".to_owned())]);
+        assert_eq!(crate::audio::sound_set::loads_asked(&w), [(hero, "SS_A".to_owned())]);
     }
 
     /// `SetSoundSet` (0x00664350) over `ForScript_SetSoundSet` (0x006BD0E0): an empty name is stored as the set and the
@@ -347,7 +347,7 @@ mod tests {
         let (result, _) = set_sound_set(&mut w, &[string(""), Value::Object(hero)], &[]);
         assert!(result.is_ok());
         assert_eq!(sound_sets(&w, hero), (String::new(), String::new()));
-        assert!(w.sound_set_loads.is_empty());
+        assert!(crate::audio::sound_set::loads_asked(&w).is_empty());
     }
 
     /// `SetSoundSet` (0x00664350) answers 0 (`XOR EAX,EAX` at 0x00664412) and pushes nothing: the script goes on.

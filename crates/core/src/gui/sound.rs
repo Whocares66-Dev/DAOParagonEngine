@@ -3,8 +3,8 @@
 use crate::math::Vec3;
 
 /// A sound function's request for the host's audio (DAOLib dev/script_commands/sounds.md),
-/// queued in `Interface::sounds` in the order made; the host takes them.
-#[derive(Clone, Debug, PartialEq)]
+/// queued in `Interface::sounds` in the order made; the host takes them and reads them as messages.
+#[derive(Clone, Debug, PartialEq, bevy_ecs::message::Message)]
 pub enum SoundRequest {
     /// `PlayGUISound(row, column)` (`GUI::GUIManager::PlayGUISound`, called with the row and "Click" by `CCParty::SetSelection`
     /// 0x006368F0, row 0x2B (the push at 0x006368F0's click branch), when its selection took a creature and its click argument is 1): a row of

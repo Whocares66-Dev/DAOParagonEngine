@@ -14,7 +14,7 @@ use crate::vector::ToGlam;
 use bevy::prelude::*;
 use paragon_core::audio::event::Repeat;
 use paragon_core::audio::event::{MODE_CUSTOM_ROLLOFF, MODE_HEAD_RELATIVE, fade_out_seconds};
-use paragon_core::audio::sound_set::disables_2da_probabilities;
+use paragon_core::audio::sound_set::{ProjectStep, disables_2da_probabilities};
 use paragon_core::gui::sound::SoundRequest;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -47,15 +47,42 @@ impl Plugin for GameSoundPlugin {
             crate::audio::occlusion::OcclusionPlugin,
         ))
         .init_resource::<CutsceneVoices>()
+        .add_message::<ProjectStep>()
+        .add_message::<SoundRequest>()
         .add_systems(
             Update,
             // What the scripts asked of the sound in the world pass and what the movies asked in the interface's update,
-            // each in the frame it was asked, as the exe's calls play at once.
-            ((script_requests, cutscene_sounds, interface_sounds), start_music)
+            // each in the frame it was asked, as the exe's calls play at once: the world's lists relayed just before
+            // their reader (crate::boundary), which runs every frame.
+            (
+                (
+                    (
+                        crate::boundary::relay(project_steps),
+                        crate::boundary::relay(sounds_asked),
+                        script_requests,
+                    )
+                        .chain(),
+                    cutscene_sounds,
+                    interface_sounds,
+                ),
+                start_music,
+            )
                 .chain()
                 .after(crate::frame::InterfaceUpdateSet),
         );
     }
+}
+
+/// The creatures' calls on the sound projects since the last frame, in the order made (`World::sound_set_steps`), taken for
+/// [`script_requests`].
+fn project_steps(world: &mut paragon_core::world::World) -> Vec<ProjectStep> {
+    std::mem::take(&mut world.sound_set_steps)
+}
+
+/// The sound functions' requests since the last frame, in the order made (`Interface::sounds`), taken for
+/// [`script_requests`].
+fn sounds_asked(world: &mut paragon_core::world::World) -> Vec<SoundRequest> {
+    std::mem::take(&mut world.interface.sounds)
 }
 
 /// What a movie asks of the sound.
@@ -375,36 +402,31 @@ fn script_requests(
     mut ambience: ResMut<crate::audio::ambience::Ambience>,
     mut bags: Local<paragon_core::audio::sound_set::SoundSetBags>,
     interface: Res<InterfaceSounds>,
+    (mut steps, mut requests): (MessageReader<ProjectStep>, MessageReader<SoundRequest>),
 ) {
     let _phase = daolib_sys::profile::phase("sys gamesound::script_requests");
     // The sets `SetSoundSet` (0x006BD0E0) assigned: each project's `Disable2DAProbabilities` raises the creature's flag
     // (+0x969) at the assignment (0x006BD1EB), never lowered, before any of this frame's barks. The manager holds each
     // project once per load (0x005BA220) and lets it go, its shuffle bags with it, at its last unload (0x005B8630): the
-    // set a creature left or was destroyed with, in the order the calls were made. The drain is the host's own
-    // bookkeeping, not a change of the world's (`redraw_changed` and `redraw_worn` wait on one).
-    let queued = &mut world.bypass_change_detection().0;
-    let steps = paragon_core::audio::sound_set::project_steps(
-        std::mem::take(&mut queued.sound_set_loads),
-        std::mem::take(&mut queued.sound_set_unloads),
-    );
-    for step in steps {
+    // set a creature left or was destroyed with, in the order the calls were made.
+    for step in steps.read() {
         match step {
-            paragon_core::audio::sound_set::ProjectStep::Unload(set) => {
+            ProjectStep::Unload(set) => {
                 bags.unload_project(&set.trim().to_ascii_lowercase());
             }
-            paragon_core::audio::sound_set::ProjectStep::Load(creature, set) => {
+            ProjectStep::Load(creature, set) => {
                 let lower = set.to_ascii_lowercase();
                 bags.load_project(lower.trim(), mixer.bank.project(&lower).is_some());
                 if load_sound_set(&mixer.bank, &lower) {
-                    paragon_core::world::creature::set_sound_set::set_ignores_2da_probabilities(&mut world.0, creature); // 0x006BD1ED
+                    paragon_core::world::creature::set_sound_set::set_ignores_2da_probabilities(
+                        &mut world.0,
+                        *creature,
+                    ); // 0x006BD1ED
                 }
             }
         }
     }
-    if world.0.interface.sounds.is_empty() {
-        return;
-    }
-    for request in std::mem::take(&mut world.0.interface.sounds) {
+    for request in requests.read().cloned() {
         match request {
             // `PlayGUISound` (the party's selection's Click, 0x006368F0): the interface sounds play it (`interface_sounds`).
             SoundRequest::Gui { row, column } => interface.push(row, column),
@@ -640,5 +662,62 @@ mod tests {
         let sounds = InterfaceSounds::default();
         sounds.event(" 43 Click ");
         assert_eq!(queued(&sounds), vec![InterfaceSound::Event(" 43 Click ".to_owned())]);
+    }
+
+    /// While the game is paused (`Time<Virtual>` paused: no fixed step runs, so Bevy keeps every message written until the
+    /// pause ends), a sound a rule asked for in a frame (the party's selection's click, `PlayGUISound(0x2B, "Click")` of
+    /// `CCParty::SetSelection` 0x006368F0) shall be played in that frame, and not again in the frames the pause goes on.
+    #[test]
+    fn a_sound_asked_while_paused_is_played_once_in_the_frame_asked() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let mut app = App::new();
+        app.add_plugins(bevy::time::TimePlugin)
+            .init_resource::<ScriptWorld>()
+            .insert_resource(Mixer::new(Arc::new(SoundBank::new(std::path::Path::new("")))))
+            .insert_resource(crate::world::level::Install(install))
+            .insert_resource(crate::audio::Voices(Arc::new(crate::audio::Silent)))
+            .init_resource::<crate::audio::mixer::Listener>()
+            .init_resource::<crate::audio::ambience::Ambience>()
+            .init_resource::<InterfaceSounds>()
+            .add_message::<MusicCommand>()
+            .add_message::<Speak>()
+            .add_message::<crate::audio::Hush>()
+            .add_message::<crate::audio::CancelFadeOut>()
+            .add_message::<ProjectStep>()
+            .add_message::<SoundRequest>()
+            .add_systems(
+                Update,
+                (
+                    crate::boundary::relay(project_steps),
+                    crate::boundary::relay(sounds_asked),
+                    script_requests,
+                )
+                    .chain(),
+            );
+        app.world_mut().resource_mut::<Time<Virtual>>().pause();
+        let click = SoundRequest::Gui {
+            row: 0x2B,
+            column: "Click",
+        };
+        app.world_mut()
+            .resource_mut::<ScriptWorld>()
+            .0
+            .interface
+            .sounds
+            .push(click);
+        let sounds = app.world().resource::<InterfaceSounds>().clone();
+        let played = vec![InterfaceSound::Play(0x2B, "Click".to_owned())];
+        app.update();
+        assert_eq!(queued(&sounds), played, "played in the frame asked");
+        app.update();
+        app.update();
+        assert_eq!(
+            app.world().resource::<Messages<SoundRequest>>().len(),
+            1,
+            "the pause keeps the message"
+        );
+        assert_eq!(queued(&sounds), played, "not played again");
     }
 }

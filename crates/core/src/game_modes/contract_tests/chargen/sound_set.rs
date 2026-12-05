@@ -40,7 +40,7 @@ fn a_picked_voice_is_given_to_the_paper_creature_not_as_its_default() {
         let mut w = world();
         let hero = w.hero();
         set_sound_set(&mut w, hero, before, true);
-        w.sound_set_loads.clear();
+        w.sound_set_steps.clear();
         assert!(
             handle_message_set_sound_set(&mut w, true, Some(hero), name),
             "{case}: handled"
@@ -55,7 +55,7 @@ fn a_picked_voice_is_given_to_the_paper_creature_not_as_its_default() {
         } else {
             vec![]
         };
-        assert_eq!(w.sound_set_loads, loaded, "{case}");
+        assert_eq!(crate::audio::sound_set::loads_asked(&w), loaded, "{case}");
     }
 }
 
@@ -117,6 +117,9 @@ fn a_voice_off_the_creation_screen_or_without_its_creature_is_unhandled() {
             "{case}: the audition"
         );
         assert_eq!(sound_set(&w, hero), "", "{case}");
-        assert!(w.sound_set_loads.is_empty() && w.interface.sounds.is_empty(), "{case}");
+        assert!(
+            crate::audio::sound_set::loads_asked(&w).is_empty() && w.interface.sounds.is_empty(),
+            "{case}"
+        );
     }
 }

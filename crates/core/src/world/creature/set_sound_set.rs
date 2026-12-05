@@ -9,8 +9,8 @@
 /// nothing when the name is the creature's set already (0x004C0DE0 at 0x006BD12D, exact and case-sensitive); else
 /// the name stored as given (+0x96C, 0x006BD155) and, with `default`, as the default too (+0x988, 0x006BD16B). Both
 /// stores come before the project load (0x005BA220 at 0x006BD182), so a failed load leaves them; the load is handed to the
-/// host's audio (`World::sound_set_loads`), which raises `Disable2DAProbabilities` (0x006BD1EB) then, not at a bark. The set
-/// replaced is unloaded before it (0x005B8630 at 0x006BD14D, `World::sound_set_unloads`). Its callers: SetSoundSet
+/// host's audio (`World::sound_set_steps`), which raises `Disable2DAProbabilities` (0x006BD1EB) then, not at a bark. The set
+/// replaced is unloaded before it (0x005B8630 at 0x006BD14D, the step before the load). Its callers: SetSoundSet
 /// (182, `ScriptCommand::SETSOUNDSET` 0x00664350) with `default`; the template load (`load_sound_set`); the save load
 /// (0x006BE980: SavegameDefaultSoundSet 16952 into +0x988, then SavegamePlayerSoundSet 16951 through this call without
 /// `default`); the GUI's SetSoundSetMessage (0x0060B9C0, directly) without it; the creature's message handler
@@ -30,13 +30,16 @@ pub fn set_sound_set(world: &mut crate::world::World, creature: u32, name: &str,
     // The set it had (+0x980 not 0, 0x006BD13C) lets its project go first (`SoundManager::UnloadProject` 0x005B8630, CALL
     // 0x006BD14D, before the stores): the host's audio, ahead of the load below.
     if !replaced.is_empty() {
-        let old = replaced;
-        world.sound_set_unloads.push((world.sound_set_loads.len(), old));
+        world
+            .sound_set_steps
+            .push(crate::audio::sound_set::ProjectStep::Unload(replaced));
     }
     // An empty name loads nothing (0x006BD173); else the project's load and its `Disable2DAProbabilities` test, the host's
     // audio, at the assignment.
     if !name.is_empty() {
-        world.sound_set_loads.push((creature, name.to_owned())); // CALL 0x006BD182
+        world
+            .sound_set_steps
+            .push(crate::audio::sound_set::ProjectStep::Load(creature, name.to_owned())); // CALL 0x006BD182
     }
 }
 

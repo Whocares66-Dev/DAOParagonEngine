@@ -13,9 +13,9 @@
 //! Projects come in by `LoadProject` 0x005BA220 (`SyncProjects` 0x005BB040, a conversation's start) and go by `UnloadProject`
 //! 0x005B8630 (`SyncProjects`, a creature's destruction, a conversation's end), taking their bags with them: a project is
 //! held once for each load of its name ([`SoundSetBags::load_project`]) and goes at the unload of its last
-//! ([`SoundSetBags::unload_project`]). The creatures' loads and unloads reach the host in the exe's order by
-//! [`project_steps`]. A set whose project is not held (its load failed) gets no bag, so an entry of several lines
-//! plays none of them and draws nothing.
+//! ([`SoundSetBags::unload_project`]). The creatures' loads and unloads reach the host in the order the exe made the
+//! calls, one list of [`ProjectStep`]s (`World::sound_set_steps`). A set whose project is not held (its load failed) gets
+//! no bag, so an entry of several lines plays none of them and draws nothing.
 
 use std::collections::HashMap;
 
@@ -129,8 +129,11 @@ impl SoundSetBags {
     }
 }
 
-/// One call the creatures make on the sound manager's projects, for the host's audio to carry out.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// One call the creatures make on the sound manager's projects, for the host's audio to carry out, in the order the calls
+/// were made (`World::sound_set_steps`): `ForScript_SetSoundSet` unloads the set it replaces (0x006BD14D) before it loads
+/// the new one (0x006BD182), and a creature's destructor unloads (0x006BB3E4) between the steps asked before and after it.
+/// The host reads them as messages.
+#[derive(Clone, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
 pub enum ProjectStep {
     /// `UnloadProject` (0x005B8630) of the set a creature leaves: [`SoundSetBags::unload_project`].
     Unload(String),
@@ -139,21 +142,17 @@ pub enum ProjectStep {
     Load(u32, String),
 }
 
-/// The creatures' loads (`World::sound_set_loads`) and unloads (`World::sound_set_unloads`, each with the number of
-/// loads asked before it) as one list in the order the exe made the calls: `ForScript_SetSoundSet` unloads the set it
-/// replaces (0x006BD14D) before it loads the new one (0x006BD182), and a creature's destructor unloads (0x006BB3E4)
-/// between the loads asked before and after it. The order decides whether a project's count reaches its last holder.
-pub fn project_steps(loads: Vec<(u32, String)>, unloads: Vec<(usize, String)>) -> Vec<ProjectStep> {
-    let mut steps = Vec::with_capacity(loads.len() + unloads.len());
-    let mut unloads = unloads.into_iter().peekable();
-    for (asked, (creature, set)) in loads.into_iter().enumerate() {
-        while let Some((_, name)) = unloads.next_if(|(before, _)| *before <= asked) {
-            steps.push(ProjectStep::Unload(name));
-        }
-        steps.push(ProjectStep::Load(creature, set));
-    }
-    steps.extend(unloads.map(|(_, name)| ProjectStep::Unload(name)));
-    steps
+/// The loads among the steps asked so far, as (creature, set), for a test that reads them alone.
+#[cfg(test)]
+pub(crate) fn loads_asked(world: &crate::world::World) -> Vec<(u32, String)> {
+    world
+        .sound_set_steps
+        .iter()
+        .filter_map(|step| match step {
+            ProjectStep::Load(creature, set) => Some((*creature, set.clone())),
+            ProjectStep::Unload(_) => None,
+        })
+        .collect()
 }
 
 /// What the tables say of the entry being played, read by the host.
@@ -789,31 +788,6 @@ mod tests {
         assert!(!bags.unload_project("ss_a"));
     }
 
-    /// The calls' order (0x006BD14D before 0x006BD182; 0x006BB3E4 where the destructor ran): an unload comes before
-    /// the load asked after it and after the loads asked before it, unloads asked together keeping their own order.
-    #[test]
-    fn unload_project_0x005b8630_project_steps_keep_the_calls_order() {
-        let loads = vec![(1, "a".to_owned()), (2, "b".to_owned())];
-        let unloads = vec![
-            (0, "x".to_owned()),
-            (1, "a".to_owned()),
-            (1, "y".to_owned()),
-            (2, "b".to_owned()),
-        ];
-        assert_eq!(
-            project_steps(loads, unloads),
-            [
-                ProjectStep::Unload("x".to_owned()),
-                ProjectStep::Load(1, "a".to_owned()),
-                ProjectStep::Unload("a".to_owned()),
-                ProjectStep::Unload("y".to_owned()),
-                ProjectStep::Load(2, "b".to_owned()),
-                ProjectStep::Unload("b".to_owned()),
-            ]
-        );
-        assert!(project_steps(Vec::new(), Vec::new()).is_empty());
-    }
-
     /// 0x006BD14D then 0x006BD182, replayed on the manager: two creatures share a set; the one that changes its set
     /// leaves the project held by the other, bag and all, and the other's unload lets it go.
     #[test]
@@ -833,18 +807,24 @@ mod tests {
         };
         replay(
             &mut bags,
-            project_steps(vec![(1, "ss_a".to_owned()), (2, "ss_a".to_owned())], Vec::new()),
+            vec![
+                ProjectStep::Load(1, "ss_a".to_owned()),
+                ProjectStep::Load(2, "ss_a".to_owned()),
+            ],
         );
         bags.add_sound_set_entries("ss_a", 1, &[4]);
         // Creature 1 takes "ss_b": "ss_a" unloaded, then "ss_b" loaded.
         replay(
             &mut bags,
-            project_steps(vec![(1, "ss_b".to_owned())], vec![(0, "ss_a".to_owned())]),
+            vec![
+                ProjectStep::Unload("ss_a".to_owned()),
+                ProjectStep::Load(1, "ss_b".to_owned()),
+            ],
         );
         assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_a", 1), Some(4));
         bags.add_sound_set_entries("ss_a", 1, &[4, 5]);
         // Creature 2 is destroyed.
-        replay(&mut bags, project_steps(Vec::new(), vec![(0, "ss_a".to_owned())]));
+        replay(&mut bags, vec![ProjectStep::Unload("ss_a".to_owned())]);
         assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_a", 1), None);
         assert!(!bags.unload_project("ss_a"));
         assert!(bags.unload_project("ss_b"));

@@ -355,7 +355,8 @@ impl World {
         if let Some(set) = o.creature_data().map(|c| &c.voice.sound_set)
             && !set.is_empty()
         {
-            self.sound_set_unloads.push((self.sound_set_loads.len(), set.clone()));
+            self.sound_set_steps
+                .push(crate::audio::sound_set::ProjectStep::Unload(set.clone()));
         }
         self.visible_order.retain(|&v| v != id);
         // ~CCObject (0x0069A140): each object attached to it (the +0x108 list, an area of effect an effect of another made)

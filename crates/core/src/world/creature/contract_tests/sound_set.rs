@@ -3,7 +3,7 @@
 //! `HandleMessage_SetSoundSetMessage`, `BuildModel`).
 
 use super::*;
-use crate::audio::sound_set::{ProjectStep, project_steps};
+use crate::audio::sound_set::{ProjectStep, loads_asked};
 use crate::world::creature::set_sound_set::{
     handle_message_set_sound_set_message, ignores_2da_probabilities, rebuild_sound_set, set_ignores_2da_probabilities,
     set_sound_set, sound_set,
@@ -21,10 +21,7 @@ fn default_set(w: &World, c: u32) -> Option<String> {
 
 /// The projects asked of the host's audio so far, in order.
 fn steps(w: &mut World) -> Vec<ProjectStep> {
-    project_steps(
-        std::mem::take(&mut w.sound_set_loads),
-        std::mem::take(&mut w.sound_set_unloads),
-    )
+    std::mem::take(&mut w.sound_set_steps)
 }
 
 /// When SetSoundSet gives a name unlike the creature's set (case-sensitive), the creature shall immediately store it as
@@ -120,6 +117,34 @@ fn a_destroyed_creature_unloads_its_set() {
     assert_eq!(steps(&mut w), [ProjectStep::Unload("ss_a".to_owned())]);
 }
 
+/// While the creatures change their sets and are destroyed, the host's audio shall be asked for their projects' unloads
+/// and loads in the order the calls were made: a destroyed creature's unload between the steps of the set changes made
+/// before and after it, a change's unload before its load. [ForScript_SetSoundSet 0x006BD0E0: 0x006BD14D, 0x006BD182;
+/// ~CCCreature 0x006BAFE0: 0x006BB3E4; SoundManager::UnloadProject 0x005B8630]
+#[test]
+fn the_projects_are_asked_in_the_order_of_the_calls() {
+    use ProjectStep::{Load, Unload};
+    let (mut w, area) = world();
+    let first = creature(&mut w, area, 0, Vec3::ZERO);
+    let doomed = creature(&mut w, area, 0, Vec3::ZERO);
+    let second = creature(&mut w, area, 0, Vec3::ZERO);
+    set_sound_set(&mut w, doomed, "ss_x", false);
+    set_sound_set(&mut w, second, "ss_y", false);
+    steps(&mut w);
+    set_sound_set(&mut w, first, "ss_a", false);
+    w.destroy(doomed);
+    set_sound_set(&mut w, second, "ss_b", false);
+    assert_eq!(
+        steps(&mut w),
+        [
+            Load(first, "ss_a".to_owned()),
+            Unload("ss_x".to_owned()),
+            Unload("ss_y".to_owned()),
+            Load(second, "ss_b".to_owned()),
+        ]
+    );
+}
+
 /// After the host raises a creature's Disable2DAProbabilities flag, the creature shall never lower it at a later
 /// SetSoundSet, with `default`, without, or empty. [ForScript_SetSoundSet 0x006BD0E0: 0x006BD1EB, 0x006BD1ED]
 #[test]
@@ -158,7 +183,7 @@ fn the_set_sound_set_message_sets_the_set_and_the_default() {
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         set_sound_set(&mut w, c, "ss_own", true);
         set_sound_set(&mut w, c, "ss_now", false);
-        w.sound_set_loads.clear();
+        w.sound_set_steps.clear();
         assert!(
             handle_message_set_sound_set_message(&mut w, c, row.name),
             "{}: handled",
@@ -167,7 +192,7 @@ fn the_set_sound_set_message_sets_the_set_and_the_default() {
         assert_eq!(sound_set(&w, c), row.name, "{}", row.case);
         assert_eq!(default_set(&w, c).as_deref(), Some(row.name), "{}", row.case);
         let loads: Vec<(u32, String)> = row.loads.iter().map(|n| (c, (*n).to_owned())).collect();
-        assert_eq!(w.sound_set_loads, loads, "{}", row.case);
+        assert_eq!(loads_asked(&w), loads, "{}", row.case);
     }
 }
 
@@ -185,7 +210,7 @@ fn the_set_sound_set_message_to_no_creature_is_not_handled() {
     }
     set_sound_set(&mut w, p, "ss_a", true);
     assert_eq!((w.get(c).unwrap().records(), w.get(p).unwrap().records()), before);
-    assert!(w.sound_set_loads.is_empty() && w.sound_set_unloads.is_empty());
+    assert!(w.sound_set_steps.is_empty());
 }
 
 /// When the model is rebuilt after its appearance changed, the creature shall immediately take its default sound set
