@@ -2,7 +2,9 @@
 //! are from and what takes effect).
 
 use crate::audio::mixer::Volumes;
+use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
+use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
 use paragon_core::gui::panels::options::{DisplayChange, DisplayMode, ListedMode, full_screen_mode};
 use paragon_data::tables::Tables;
@@ -67,20 +69,88 @@ pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
     info!("gui: options closed, {changed} changed values put back");
 }
 
+/// What [`apply`] reads and changes of the app.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct ApplyFrame<'w, 's> {
+    tree: Res<'w, SharedTree>,
+    volumes: ResMut<'w, Volumes>,
+    gamma: ResMut<'w, crate::render::display_gamma::GammaOption>,
+    definitions: Res<'w, crate::world::level::MaterialDefinitions>,
+    shadows: ResMut<'w, crate::render::shadow::Quality>,
+    lights: Option<ResMut<'w, crate::world::level::lights::LevelLights>>,
+    windows: Query<'w, 's, &'static mut Window, With<bevy::window::PrimaryWindow>>,
+    monitors: Query<'w, 's, &'static bevy::window::Monitor, With<bevy::window::PrimaryMonitor>>,
+    started: Local<'s, bool>,
+}
+
+/// What the options tell the rules ([`apply`]): the difficulty, an OK's OPTIONS_CHANGED, the gore and the loot's shimmer,
+/// the creatures' show distance, and the options as last kept for the frame effects.
+struct OptionsTold {
+    difficulty: i32,
+    options_changed: bool,
+    show_gore: bool,
+    loot_shimmer: bool,
+    creature_show_distance: f32,
+    saved: paragon_core::gui::panels::options::Options,
+}
+
 /// Reads the options at the start and hands what Paragon acts on to the game: the difficulty, the sound volumes. (The key
-/// list is [`key_remap`]'s.)
-pub fn apply(
-    tree: Res<SharedTree>,
-    mut world: ResMut<crate::scripting::ScriptWorld>,
-    mut volumes: ResMut<Volumes>,
-    mut gamma: ResMut<crate::render::display_gamma::GammaOption>,
-    definitions: Res<crate::world::level::MaterialDefinitions>,
-    mut shadows: ResMut<crate::render::shadow::Quality>,
-    lights: Option<ResMut<crate::world::level::lights::LevelLights>>,
-    mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>,
-    monitors: Query<&bevy::window::Monitor, With<bevy::window::PrimaryMonitor>>,
-    mut started: Local<bool>,
-) {
+/// list is [`key_remap`]'s.) Exclusive: an OK's OPTIONS_CHANGED is queued on the module through the rules' world; the app's
+/// side is changed first, then the rules told, each where it changed.
+pub fn apply(world: &mut World, frame: &mut SystemState<ApplyFrame>) {
+    if !rules::has_rules(world) {
+        return;
+    }
+    let Ok(frame) = frame.get_mut(world) else {
+        return;
+    };
+    let told = apply_options(frame);
+    let state: &paragon_core::world::WorldState = rules::rules(world);
+    if state.interface.game_difficulty != told.difficulty {
+        rules::rules_mut(world).interface.game_difficulty = told.difficulty;
+    }
+    // An OK (or Alt+Enter) tells the module: `HandleMessage_CommitOptionsMessage` (0x005E6B60) queues it
+    // OPTIONS_CHANGED after the save and the apply, where there is a module (the campaign's module script sets the
+    // party's difficulty again on it). The commit holds the ask, since it has no world; the difficulty above is the
+    // live one the script will read.
+    if told.options_changed {
+        paragon_core::gui::panels::options::raise_options_changed(rules::rules_mut(world));
+    }
+    // ShowGore (ClientOptions +0x88): off draws no blood and answers GetCreatureGoreLevel 0.0 (creature/gore.rs).
+    if rules::rules(world).interface.show_gore != told.show_gore {
+        rules::rules_mut(world).interface.show_gore = told.show_gore;
+    }
+    // LootShimmer (ClientOptions +0x1D8+0xC): off, a type 2 effect starts no visual (0x007A01CD).
+    if rules::rules(world).interface.loot_shimmer != told.loot_shimmer {
+        rules::rules_mut(world).interface.loot_shimmer = told.loot_shimmer;
+    }
+    // `g_creatureShowDistance`, written by `SetGraphicsDetailLevel` (0x00459042) for the level it applied (a new world, a
+    // load, takes it again).
+    if rules::rules(world).interface.creature_show_distance != told.creature_show_distance {
+        rules::rules_mut(world).interface.creature_show_distance = told.creature_show_distance;
+    }
+    // The frame effects' switch, from a changed `EnableFrameBufferEffects` (`ApplyChangedOptions` 0x005E1A10 to 0x005E1A23),
+    // and their level, from a changed `GraphicsDetailLevel` (0x005E1B77, `SetGraphicsDetailLevel`'s store at 0x00458ED3;
+    // render/frame.rs).
+    rules::with_rules_unmarked(world, |w| {
+        crate::render::frame::apply_changed_options(&mut w.frame_effects, &told.saved);
+    });
+}
+
+/// [`apply`]'s side of the app: the options read, the volumes, the gamma, the display, the shadows, the lights and the
+/// materials' detail; what the rules are told is answered.
+fn apply_options(frame: ApplyFrame) -> OptionsTold {
+    let ApplyFrame {
+        tree,
+        mut volumes,
+        mut gamma,
+        definitions,
+        mut shadows,
+        lights,
+        mut windows,
+        monitors,
+        mut started,
+    } = frame;
     let mut t = tree.0.lock().unwrap();
     if !t.options.loaded() {
         t.options = crate::ui::options::load();
@@ -88,26 +158,9 @@ pub fn apply(
     let window = t.resolution;
     t.options.set_window(window);
     let difficulty = t.options.difficulty();
-    if world.0.interface.game_difficulty != difficulty {
-        world.0.interface.game_difficulty = difficulty;
-    }
-    // An OK (or Alt+Enter) tells the module: `HandleMessage_CommitOptionsMessage` (0x005E6B60) queues it
-    // OPTIONS_CHANGED after the save and the apply, where there is a module (the campaign's module script sets the
-    // party's difficulty again on it). The commit holds the ask, since it has no world; the difficulty above is the
-    // live one the script will read.
-    if t.options.take_options_changed() {
-        paragon_core::gui::panels::options::raise_options_changed(&mut world.0);
-    }
-    // ShowGore (ClientOptions +0x88): off draws no blood and answers GetCreatureGoreLevel 0.0 (creature/gore.rs).
+    let options_changed = t.options.take_options_changed();
     let show_gore = t.options.get(&["GameOptions", "ShowGore"]).as_deref() != Some("0");
-    if world.0.interface.show_gore != show_gore {
-        world.0.interface.show_gore = show_gore;
-    }
-    // LootShimmer (ClientOptions +0x1D8+0xC): off, a type 2 effect starts no visual (0x007A01CD).
     let loot_shimmer = t.options.get(&["GameOptions", "LootShimmer"]).as_deref() != Some("0");
-    if world.0.interface.loot_shimmer != loot_shimmer {
-        world.0.interface.loot_shimmer = loot_shimmer;
-    }
     let want = Volumes::from_options(&t.options);
     if *volumes != want {
         *volumes = want;
@@ -168,14 +221,7 @@ pub fn apply(
     }
     // `g_creatureShowDistance`, written by `SetGraphicsDetailLevel` (0x00459042) for the level it applied (a new world, a
     // load, takes it again).
-    let show = paragon_core::world::objects::scene::creature_show_distance(shadows.0.detail());
-    if world.0.interface.creature_show_distance != show {
-        world.0.interface.creature_show_distance = show;
-    }
-    // The frame effects' switch, from a changed `EnableFrameBufferEffects` (`ApplyChangedOptions` 0x005E1A10 to 0x005E1A23),
-    // and their level, from a changed `GraphicsDetailLevel` (0x005E1B77, `SetGraphicsDetailLevel`'s store at 0x00458ED3;
-    // render/frame.rs).
-    crate::render::frame::apply_changed_options(&mut world.bypass_change_detection().0.frame_effects, &saved);
+    let creature_show_distance = paragon_core::world::objects::scene::creature_show_distance(shadows.0.detail());
     let detail = crate::render::shadow::detail_of(&saved);
     // The light lists' limits, set again by the level (`SetGraphicsDetailLevel` 0x00458EB0 calls the graphics' slot +0x14
     // at 0x00458FF4, `ApplyLightQuality` 0x00528450 -> `ApplySceneLightQuality` 0x005272F0 -> `ApplyQuality` 0x00462210).
@@ -189,6 +235,14 @@ pub fn apply(
     if definitions.0.detail() != detail {
         definitions.0.set_detail(detail);
         info!("graphics detail {detail}: techniques chosen again");
+    }
+    OptionsTold {
+        difficulty,
+        options_changed,
+        show_gore,
+        loot_shimmer,
+        creature_show_distance,
+        saved,
     }
 }
 
