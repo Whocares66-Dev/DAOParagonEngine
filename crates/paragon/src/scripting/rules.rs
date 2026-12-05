@@ -238,6 +238,25 @@ where
     Some(answer)
 }
 
+/// [`body_scope`] for a component with no default: `placeholder` stands in its place for the call (a creature's
+/// performer, held while the steering's drive changes its weapons).
+pub(crate) fn body_scope_as<C, T>(
+    world: &mut World,
+    entity: Entity,
+    placeholder: C,
+    call: impl FnOnce(&mut World, &mut C) -> T,
+) -> Option<T>
+where
+    C: Component<Mutability = Mutable>,
+{
+    let mut held = std::mem::replace(world.get_mut::<C>(entity)?.bypass_change_detection(), placeholder);
+    let answer = call(world, &mut held);
+    if let Some(mut slot) = world.get_mut::<C>(entity) {
+        *slot = held;
+    }
+    Some(answer)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
