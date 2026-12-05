@@ -77,16 +77,15 @@ pub(crate) fn on_close(screen: Screen) -> Option<Hook> {
 
 /// The scene hooks, run as a screen comes up or goes: the closes first (the engine closes the full-screen screens up before it
 /// shows the next), then the shows. A screen is up as the base or pushed over it ([`paragon_core::gui::tree::Tree::up`]).
-pub(crate) fn hooks(
-    tree: Res<SharedTree>,
-    mut world: ResMut<crate::scripting::ScriptWorld>,
-    install: Res<crate::world::level::Install>,
-    mut cache: ResMut<crate::scripting::ScriptCache>,
-    talks: Res<crate::conversation::dialogue::talks::Talks>,
-    mut job: ResMut<crate::ui::saves::SaveJob>,
-    mut chargen: ResMut<crate::ui::gui::chargen_messages::CharGenState>,
-    mut was: Local<[bool; SCREENS.len()]>,
-) {
+/// Exclusive: a hook runs the rules whole (a scene's show runs its scripts), with the save job and creation's state
+/// scoped out of the world for it.
+pub(crate) fn hooks(world: &mut World, mut was: Local<[bool; SCREENS.len()]>) {
+    if !world.contains_resource::<crate::conversation::dialogue::talks::Talks>() {
+        return;
+    }
+    let Some(tree) = world.get_resource::<SharedTree>().cloned() else {
+        return;
+    };
     let now: Vec<bool> = {
         let t = tree.0.lock().unwrap();
         SCREENS.iter().map(|s| t.up(*s)).collect()
@@ -103,18 +102,25 @@ pub(crate) fn hooks(
     if closed.is_empty() && shown.is_empty() {
         return;
     }
-    let mut cx = Cx {
-        tree: &tree,
-        world: &mut world.0,
-        install: &install.0,
-        cache: &mut cache,
-        talks: &talks,
-        job: &mut job,
-        chargen: &mut chargen,
-    };
-    for hook in closed.into_iter().chain(shown) {
-        hook(&mut cx);
-    }
+    world.try_resource_scope(|world, mut job: Mut<crate::ui::saves::SaveJob>| {
+        world.try_resource_scope(|world, mut chargen: Mut<crate::ui::gui::chargen_messages::CharGenState>| {
+            crate::scripting::rules::with_scripts(world, |rules, install, cache, talks| {
+                let Some(talks) = talks else { return };
+                let mut cx = Cx {
+                    tree: &tree,
+                    world: rules,
+                    install,
+                    cache,
+                    talks,
+                    job: &mut job,
+                    chargen: &mut chargen,
+                };
+                for hook in closed.into_iter().chain(shown) {
+                    hook(&mut cx);
+                }
+            });
+        });
+    });
 }
 
 #[cfg(test)]

@@ -7,9 +7,8 @@
 
 use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::install_data::InstallData;
-use crate::scripting::{ScriptCache, ScriptWorld};
+use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
-use crate::world::level::Install;
 use bevy::prelude::*;
 use daolib_sys::Index;
 use paragon_core::gui::tree::Tree;
@@ -45,14 +44,15 @@ pub fn answer(tree: &Tree, install: &Index, talks: &Talks, item: u32, creature: 
 
 /// Part of `CCCreature::MeetsItemPropertyCondition`: `MeetsItemPropertyCondition` (0x006ACF60) asked ahead for each member, the screens' outsider, and each item a screen shows that has a restriction: the
 /// creature's +0xC70 cleared, the row's `ConditionScript` run on it at once with event 70 (object 0 the item, object 1 the creature,
-/// int 0 the property), and only exactly 1 passes. What was asked is kept until no screen is up.
-pub(crate) fn ask_item_property_conditions(
-    tree: Res<SharedTree>,
-    mut world: ResMut<ScriptWorld>,
-    install: Res<Install>,
-    mut cache: ResMut<ScriptCache>,
-    talks: Res<Talks>,
-) {
+/// int 0 the property), and only exactly 1 passes. What was asked is kept until no screen is up. Exclusive: the scripts run
+/// on the rules' world.
+pub(crate) fn ask_item_property_conditions(world: &mut World) {
+    if !world.contains_resource::<Talks>() {
+        return;
+    }
+    let Some(tree) = world.get_resource::<SharedTree>().cloned() else {
+        return;
+    };
     let wanted: Vec<(u32, u32, i32)> = {
         let mut t = tree.0.lock().unwrap();
         if !t.any_screen() && t.container.is_none() {
@@ -87,9 +87,11 @@ pub(crate) fn ask_item_property_conditions(
         wanted
     };
     for (creature, item, property) in wanted {
-        let ok = crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
+        let Some(ok) = rules::with_game(world, |f| {
             paragon_core::game::items::can_use::meets_item_property_condition(&mut f.game, creature, item, property)
-        });
+        }) else {
+            return;
+        };
         tree.0
             .lock()
             .unwrap()
