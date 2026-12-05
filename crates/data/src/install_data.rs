@@ -28,6 +28,22 @@ pub struct InstallData<'a> {
     /// Each table's row IDs in order, as asked for (`GetM2DARowIdFromRowIndex` walks a table
     /// index by index).
     rows: RefCell<HashMap<(i32, String), Option<Rc<[i32]>>>>,
+    /// m2da_base's worksheets, each row's ID and its worksheet's name as a key ([`Self::name_key`]), by ID; read when
+    /// first asked for ([`Self::sheets`]).
+    sheets: RefCell<Option<Rc<[(i32, String)]>>>,
+}
+
+/// The m2da_base IDs whose worksheet is one file of its own name, not a prefix (`GdaStore::Load` 0x004E0BF0:
+/// `id - 0x2711 <= 0x3E6`).
+const ONE_FILE_SHEETS: std::ops::RangeInclusive<i32> = 10001..=10999;
+
+/// The table a script names when its table number is -1 (`GdaStore::FindTableByName` 0x004E0590).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Named {
+    /// A worksheet of m2da_base by its ID: the merged table, as its number would give it.
+    Worksheet(i32),
+    /// A table file, alone.
+    File(String),
 }
 
 impl<'a> InstallData<'a> {
@@ -36,47 +52,119 @@ impl<'a> InstallData<'a> {
             install,
             talks,
             rows: RefCell::default(),
+            sheets: RefCell::default(),
         }
     }
 
-    /// The table file GetM2DA* name when their table number is -1 (DAOLib dev/script_commands/actionsys.md: the
-    /// by-name fallback is used only for -1; any other number goes to the m2da_base table and the name is ignored).
-    fn file_of(file: &str) -> String {
-        let name = file.to_ascii_lowercase();
-        if name.ends_with(".gda") {
-            name
+    /// A table's name as `GdaStore::FindTableByName` (0x004E0590) keys it: trimmed of spaces and tabs, in lower case
+    /// (`Trim(L" \t").ToLowerAscii()`, then its CRC). The store keys a worksheet by its name so (`BuildTable`
+    /// 0x004E0690) and a table file by its name less its last four characters, the extension
+    /// (`LoadEnvironmentTables` 0x004E0EA0).
+    fn name_key(name: &str) -> String {
+        name.trim_matches([' ', '\t']).to_ascii_lowercase()
+    }
+
+    /// The table file of a name's key: the key is a file's stem, so a name given with its extension is no file's.
+    fn file_of(key: &str) -> String {
+        format!("{key}.gda")
+    }
+
+    /// The table GetM2DA* name when their table number is -1 (any other number goes to the m2da_base table and the
+    /// name is ignored, DAOLib dev/script_commands/actionsys.md). `GdaStore::FindTableByName` (0x004E0590) looks the
+    /// name's key up twice:
+    /// - among m2da_base's worksheets (`nameMap`, filled by `BuildTable` for each row whose table was built): the
+    ///   merged table, the same one the row's ID gives. Of two rows with one worksheet name the later built stands
+    ///   (`nameMap.entries[key] = table`), the rows going by ID;
+    /// - else among the table files kept one by one (`LoadEnvironmentTables` 0x004E0EA0): every GDA the resource
+    ///   manager lists from the sources whose name does not hold "ENV:" (`ResMan::ListNames` 0x004C56B0 passes a
+    ///   source over where it finds the filter in its name, the `JGE` at 0x004C5742), each by its stem. The treasure
+    ///   scripts read their item tables so (`TS_DarkspawnCreNormal`).
+    ///
+    /// Left: a table file that only an `ENV:` source holds is found here and not by the exe.
+    fn named(&self, name: &str) -> Named {
+        let key = Self::name_key(name);
+        // Of two rows with one name the later built stands.
+        let worksheet = self
+            .sheets()
+            .iter()
+            .rev()
+            .find(|(_, sheet)| *sheet == key)
+            .map(|(id, _)| *id);
+        worksheet.map_or_else(|| Named::File(Self::file_of(&key)), Named::Worksheet)
+    }
+
+    /// m2da_base's rows that name a worksheet, by ID: the table `GdaStore::Load` (0x004E0BF0) builds first, merged from
+    /// the files of the prefix `M2DA_`, of one ID the first file's row (`M2DA::MergePart` 0x004ECA10), and walks to
+    /// build a table for each row whose `Worksheet` is not empty.
+    fn sheets(&self) -> Rc<[(i32, String)]> {
+        self.sheets
+            .borrow_mut()
+            .get_or_insert_with(|| {
+                let mut rows: Vec<(i32, String)> = Vec::new();
+                for file in self.install.prefix_files("m2da_").unwrap_or_default() {
+                    for id in self.install.table_rows(&file).unwrap_or_default() {
+                        if rows.iter().any(|(held, _)| *held == id) {
+                            continue;
+                        }
+                        let sheet = self
+                            .install
+                            .table_cell(&file, id, "Worksheet")
+                            .ok()
+                            .and_then(|c| c.text().map(Self::name_key))
+                            .unwrap_or_default();
+                        rows.push((id, sheet));
+                    }
+                }
+                rows.retain(|(_, sheet)| !sheet.is_empty());
+                rows.sort_by_key(|(id, _)| *id);
+                Rc::from(rows)
+            })
+            .clone()
+    }
+
+    /// The files a worksheet's table is built of, in the order they are merged (`GdaStore::Load` 0x004E0BF0): for an
+    /// ID of [`ONE_FILE_SHEETS`] the one file of the worksheet's name, else every table file whose name starts with it.
+    fn parts(&self, worksheet: i32) -> Vec<String> {
+        let sheets = self.sheets();
+        let Some((_, name)) = sheets.iter().find(|(id, _)| *id == worksheet) else {
+            return Vec::new();
+        };
+        if ONE_FILE_SHEETS.contains(&worksheet) {
+            vec![Self::file_of(name)]
         } else {
-            format!("{name}.gda")
+            self.install.prefix_files(name).unwrap_or_default()
         }
     }
 
-    /// A cell of a table by its m2da_base number, or, for -1, of the table file named.
+    /// A cell of a table by its m2da_base number, or, for -1, of the table named ([`Self::named`]).
     fn cell(&self, table: i32, column: &str, row: i32, file: &str) -> Option<daolib_sys::Cell> {
-        if table == -1 {
-            return self.install.table_cell(&Self::file_of(file), row, column).ok();
+        if table != -1 {
+            return self.install.worksheet_cell(table, row, column).ok();
         }
-        self.install.worksheet_cell(table, row, column).ok()
+        match self.named(file) {
+            Named::Worksheet(id) => self.install.worksheet_cell(id, row, column).ok(),
+            Named::File(file) => self.install.table_cell(&file, row, column).ok(),
+        }
     }
 
-    /// A table's row IDs, by its m2da_base number or, for -1, the file named; kept.
+    /// A table's row IDs, by its m2da_base number or, for -1, the table named ([`Self::named`]); kept.
     fn rows_of(&self, table: i32, file: &str) -> Option<Rc<[i32]>> {
+        let named = (table == -1).then(|| self.named(file));
         let key = (
             table,
-            if table == -1 {
-                Self::file_of(file)
-            } else {
-                String::new()
+            match &named {
+                Some(Named::File(file)) => file.clone(),
+                Some(Named::Worksheet(id)) => format!("#{id}"),
+                None => String::new(),
             },
         );
         self.rows
             .borrow_mut()
             .entry(key)
-            .or_insert_with(|| {
-                if table == -1 {
-                    self.install.table_rows(&Self::file_of(file)).ok().map(Rc::from)
-                } else {
-                    self.install.worksheet_rows(table).ok().map(Rc::from)
-                }
+            .or_insert_with(|| match named {
+                Some(Named::File(file)) => self.install.table_rows(&file).ok().map(Rc::from),
+                Some(Named::Worksheet(id)) => self.install.worksheet_rows(id).ok().map(Rc::from),
+                None => self.install.worksheet_rows(table).ok().map(Rc::from),
             })
             .clone()
     }
@@ -299,6 +387,38 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         self.cell(table, column, row, file)?.number().map(|n| n as f32)
     }
 
+    /// How a number cell is kept, for the scripts' reads at another type (core's `tables::by_script`): in a merged
+    /// table a float or not (core's cell holds a float apart from every other number, the ints and the one-byte bools
+    /// together); in a table file named by a script, by its column's type there, a float, a 32-bit int, or
+    /// neither, which is not said. A cell that is not there, or is text, is no float.
+    fn m2da_cell_is_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<bool> {
+        let hash = daolib_sys::gda_column_hash(column);
+        let worksheet = match table {
+            -1 => match self.named(file) {
+                Named::Worksheet(id) => id,
+                Named::File(file) => {
+                    let (_, kind) = self
+                        .install
+                        .worksheet_column_types(&file)
+                        .ok()?
+                        .into_iter()
+                        .find(|(column, _)| *column == hash)?;
+                    return match kind {
+                        Some(daolib_sys::GFF4_F32) => Some(true),
+                        Some(daolib_sys::GFF4_S32) => Some(false),
+                        _ => None,
+                    };
+                }
+            },
+            id => id,
+        };
+        Some(self.install.worksheet_cell_is_float(worksheet, row, hash))
+    }
+
+    fn m2da_cell_is_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<bool> {
+        Some(self.install.worksheet_cell_is_float(table, row, column_hash as u32))
+    }
+
     /// Whether the row's model loads: `AnimBase::LoadModel` (0x00A5CEB0, the CALL in `CProjectile::LoadModel` before its branch
     /// at 0x007E746D) reads the ModelName's .mmh, as [`Self::projectile_box`] does first.
     fn projectile_model_loads(&self, projectile: i32) -> Option<bool> {
@@ -368,8 +488,19 @@ impl paragon_core::world::game::Data for InstallData<'_> {
             .map(str::to_owned)
     }
 
+    /// A merged table's column count is its first merged part's (`M2DA::MergePart` 0x004ECA10 takes the part's count
+    /// only while its own is 0, and merges a part only where its ID column, hash 0x66FBC936, is its first), so the
+    /// columns a later part adds are not counted.
     fn m2da_columns(&self, table: i32) -> Option<i32> {
-        i32::try_from(self.install.worksheet_columns(table).ok()?.len()).ok()
+        let id_column = daolib_sys::gda_column_hash("ID");
+        self.parts(table).iter().find_map(|file| {
+            let columns = self.install.worksheet_column_types(file).ok()?;
+            if columns.first().is_some_and(|(hash, _)| *hash == id_column) {
+                i32::try_from(columns.len()).ok()
+            } else {
+                None
+            }
+        })
     }
 
     // -- Objects' templates (paragon-core's CreateObject; added for runtime-created objects).
@@ -650,14 +781,14 @@ fn module_overrides_column(install: &daolib_sys::Index, column: u32) -> Option<V
 mod tests {
     use super::InstallData;
 
-    /// GetM2DA*'s table number -1 names a table file (DAOLib dev/script_commands/actionsys.md): the treasure
-    /// scripts read their item tables so (`TS_DarkspawnCreNormal`), lower case with the extension.
+    /// When a script names a table (table number -1), the engine shall look it up by the name trimmed of spaces and
+    /// tabs, without regard to case, and a table file by that as its stem: so a name given with its extension names
+    /// no file. [GdaStore::FindTableByName 0x004E0590; LoadEnvironmentTables 0x004E0EA0]
     #[test]
-    fn a_table_named_by_a_script_is_its_gda_file() {
-        assert_eq!(
-            InstallData::file_of("TS_DarkspawnCreNormal"),
-            "ts_darkspawncrenormal.gda"
-        );
-        assert_eq!(InstallData::file_of("ts_x.GDA"), "ts_x.gda");
+    fn a_table_named_by_a_script_is_found_by_its_trimmed_name_without_case() {
+        let file = |name: &str| InstallData::file_of(&InstallData::name_key(name));
+        assert_eq!(file("TS_DarkspawnCreNormal"), "ts_darkspawncrenormal.gda");
+        assert_eq!(file(" \tTS_DarkspawnCreNormal "), "ts_darkspawncrenormal.gda");
+        assert_ne!(file("ts_x.GDA"), "ts_x.gda");
     }
 }

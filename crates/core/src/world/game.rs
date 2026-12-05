@@ -318,6 +318,16 @@ pub trait Data {
     fn m2da_string_hashed(&self, _table: i32, _column_hash: i32, _row: i32) -> Option<String> {
         None
     }
+    /// Whether a table's cell is a number kept as a float in its row, for the scripts' reads, which take a cell's bytes
+    /// at the type of the getter asked ([`crate::tables::by_script`]): none where the host cannot say how a cell is
+    /// kept.
+    fn m2da_cell_is_float(&self, _table: i32, _column: &str, _row: i32, _file: &str) -> Option<bool> {
+        None
+    }
+    /// [`Data::m2da_cell_is_float`], the column by its hashed name.
+    fn m2da_cell_is_float_hashed(&self, _table: i32, _column_hash: i32, _row: i32) -> Option<bool> {
+        None
+    }
     /// How many columns a table has, its ID column too (`GetM2DAColumns`).
     fn m2da_columns(&self, _table: i32) -> Option<i32> {
         None
