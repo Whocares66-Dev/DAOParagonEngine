@@ -311,19 +311,21 @@ impl Store {
         }
         let mut base = Merged::new(BASE_PREFIX);
         base.add_matching_parts(listing, &mut open);
-        let worksheet = base.find_column(WORKSHEET);
-        let id = base.find_column(gda::ID);
+        let worksheet_column = base.find_column(WORKSHEET);
+        let id_column = base.find_column(gda::ID);
         store.slots = vec![None; base.row_count()];
         for slot in 0..base.row_count() {
             // `GetRowWorksheet` (0x004DF530) and `GetRowId` (0x004DF4F0): the base's own getters by indices, a column
             // the first part lacks asked as the exe's -1.
-            let Some(sheet) = base.string_at(slot, worksheet) else {
+            let Some(sheet) = base.string_at(slot, worksheet_column) else {
                 continue;
             };
             if sheet.is_empty() {
                 continue;
             }
-            let Some(id) = base.int_at(slot, id) else { continue };
+            let Some(id) = base.int_at(slot, id_column) else {
+                continue;
+            };
             let table = if SINGLE_FILE_IDS.contains(&id) {
                 Self::build(&sheet, &[format!("{sheet}{EXTENSION}")], &mut open)
             } else {
@@ -405,7 +407,7 @@ mod tests {
     }
 
     /// An opener over named tables, any case, as the resource manager finds a name.
-    fn opener(tables: &[(&str, Arc<Table>)]) -> impl FnMut(&str) -> Option<Arc<Table>> + '_ {
+    fn opener<'a>(tables: &'a [(&'a str, Arc<Table>)]) -> impl FnMut(&str) -> Option<Arc<Table>> + 'a {
         move |name: &str| {
             tables
                 .iter()
