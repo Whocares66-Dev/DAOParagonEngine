@@ -1,5 +1,5 @@
-//! Core's record walkers answered from the install's files: a template's fields by name over DAOLib's GFF3 reader, an
-//! area's instance by name over DAOLib's typed view of it, a save's struct by number over its GFF4 reader, and a save's
+//! Core's record walkers answered from the install's files: a template's fields by name over paragon-formats' GFF3
+//! reader, an area's instance by name over DAOLib's typed view of it, a save's struct by number over its GFF4 reader, and a save's
 //! struct written through its GFF4 editor ([`paragon_core::world::state::record::Source`] and [`Sink`]). Each reads or sets
 //! what the file has at a label and knows nothing of what the field is for; a record's declaration or a class's handle says
 //! which label a field is and at what width. A save's placeable structs are kept with their records for the load
@@ -7,13 +7,14 @@
 //! ([`write_placeables`]); a save's creatures are given the fields their typed records lack ([`keep_creature_fields`],
 //! [`keep_party_fields`]), and those fields written again over the typed writer's ([`write_looping_animations`]).
 
-use daolib_sys::{Gff3, Gff4Editor, Gff4Node};
+use daolib_sys::{Gff4Editor, Gff4Node};
 use paragon_core::scripting::value::OBJECT_INVALID;
 use paragon_core::world::state::object::TlkString;
 use paragon_core::world::state::record::{Label, Sink, Source, Value, Width};
+use paragon_formats::gff3;
 
-/// A template's fields by name (`.utp`, `.utc`, ...), as `CResGFF::ReadField*` reads them.
-pub struct TemplateFields<'a>(pub &'a Gff3);
+/// A template's fields by name (`.utp`, `.utc`, ...), as `CResGFF::ReadField*` reads them: its top struct.
+pub struct TemplateFields<'a>(pub gff3::Struct<'a>);
 
 impl Source for TemplateFields<'_> {
     fn get(&self, label: Label, width: Width) -> Option<Value> {
@@ -22,13 +23,23 @@ impl Source for TemplateFields<'_> {
         };
         match width {
             Width::Text => self.0.text(name).map(Value::Text),
-            Width::Tlk => self.0.strref(name).map(|strref| {
-                Value::Tlk(TlkString {
-                    strref: (strref != OBJECT_INVALID).then_some(strref as i32),
-                    text: None,
-                })
-            }),
-            Width::F32 => self.0.float(name).map(|v| Value::Float(v as f32)),
+            // A LocString's string id; the field is not taken where it names none.
+            Width::Tlk => self
+                .0
+                .loc(name)
+                .map(|l| l.strref)
+                .filter(|strref| *strref != gff3::NO_STRREF)
+                .map(|strref| {
+                    Value::Tlk(TlkString {
+                        strref: (strref != OBJECT_INVALID).then_some(strref as i32),
+                        text: None,
+                    })
+                }),
+            Width::F32 => self
+                .0
+                .f32(name)
+                .or_else(|| self.0.f64(name).map(|v| v as f32))
+                .map(Value::Float),
             Width::Vec3 | Width::Quat => None,
             _ => self.0.int(name).map(|v| Value::Int(width.narrow(v))),
         }

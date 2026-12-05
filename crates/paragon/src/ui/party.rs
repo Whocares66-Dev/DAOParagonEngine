@@ -31,6 +31,7 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use paragon_core::gui::full_screen::Screen;
 use paragon_data::tables::Tables;
+use paragon_formats::template::Template;
 
 use paragon_core::game_modes::screens::PARTYPICKER_INIT;
 use paragon_core::gui::GameMode;
@@ -185,8 +186,7 @@ pub(crate) fn pointer(
                 .0
                 .read(&format!("{}.utc", obj.resref))
                 .ok()
-                .and_then(|b| daolib_sys::Creature::parse(&b).ok())
-                .and_then(|g| talks.text_of(|strings| g.name_text(strings)))
+                .and_then(|b| talks.text_of(Template::parse(&b).ok()?.creature().loc_name()))
                 .unwrap_or_else(|| obj.tag.clone())
         });
         let tint = match picker.names.get(&o) {

@@ -419,9 +419,14 @@ mod tests {
                 let appearance = install
                     .read(&format!("{}.utc", c.template))
                     .ok()
-                    .and_then(|b| daolib_sys::Creature::parse(&b).ok())
-                    .and_then(|f| f.int(daolib_sys::CreatureInt::AppearanceType))
-                    .map_or(0, |a| a as i32);
+                    .and_then(|b| {
+                        paragon_formats::template::Template::parse(&b)
+                            .ok()?
+                            .creature()
+                            .appearance_data()?
+                            .appearance_type()
+                    })
+                    .unwrap_or(0);
                 grid.place_creature(
                     1_000_000 + id as u32,
                     paragon_core::ai::pathfinding::CreatureStamp {

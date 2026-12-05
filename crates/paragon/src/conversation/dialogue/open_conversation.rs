@@ -8,16 +8,16 @@ use crate::scripting::ScriptWorld;
 use crate::vector::ToCore;
 use crate::vector::ToGlam;
 use bevy::prelude::*;
-use daolib_sys::{Conversation, ConversationLine};
 use paragon_core::conversation as rules;
 use paragon_core::conversation::dialogue_mode::{DialogueMode, Reply, SkipDialog};
 use paragon_core::conversation::participants::{Participants, Released};
+use paragon_formats::conversation::{Conversation, Line};
 
 /// The dialogue mode: core's, and the install's reading of the active conversation's file.
 #[derive(Resource, Default)]
 pub struct Dialogue {
     pub(crate) mode: DialogueMode,
-    /// The active conversation's file as the install parsed it, by name: its lines' cuts, stages and pictures.
+    /// The active conversation's file as paragon-formats read it, by name: its lines' cuts, stages and pictures.
     source: Option<(String, Conversation)>,
     /// The owner's tag, as the remote control's view names the speaker of an owner's line.
     owner_tag: String,
@@ -48,7 +48,7 @@ impl Dialogue {
         }
     }
 
-    fn source_line(&self, line: u32) -> Option<&ConversationLine> {
+    fn source_line(&self, line: u32) -> Option<&Line> {
         self.source
             .as_ref()
             .and_then(|(_, c)| c.lines.get(line as usize))
@@ -94,7 +94,7 @@ impl Dialogue {
         self.mode
             .shown_line()
             .and_then(|l| self.source_line(l))
-            .map(|l| l.slideshow.clone())
+            .and_then(|l| l.slide_show_texture.clone())
             .unwrap_or_default()
     }
 
@@ -204,7 +204,7 @@ impl Dialogue {
     }
 
     /// The NPC line shown: the conversation's file, the line's index, the line as the install read it, and the owner.
-    pub fn current_line(&self) -> Option<(String, u32, ConversationLine, u32)> {
+    pub fn current_line(&self) -> Option<(String, u32, Line, u32)> {
         let line = self.mode.shown_line()?;
         let file = self.mode.file()?.name.clone();
         let l = self.source_line(line)?.clone();

@@ -1,9 +1,19 @@
 //! A conversation's file read from the install into core's plain file (`paragon_core::conversation::file`): opened as
-//! `Conversation::Open` (0x007EF310) opens it, parsed by DAOLib's `ConversationFile`, and each line's fields copied over.
+//! `Conversation::Open` (0x007EF310) opens it, parsed by paragon-formats' conversation reader, and each line's fields
+//! copied over, a field the file lacks as the exe's `ConversationFile` getters take it (`paragon_formats::conversation`
+//! names each).
 
-use daolib_sys::{Conversation, ConversationLine, PlotCheck};
 use paragon_core::conversation::file::{Check, ConversationFile, FileLine};
+use paragon_formats::conversation::{Conversation, Kind, Line, PlotCheck};
+use paragon_formats::gff4::NULL;
 use std::sync::Arc;
+
+/// The ConversationLineAnimation the game's files write for a line that plays none.
+const NO_ANIMATION: u32 = u32::MAX;
+
+/// The value a plot check's test takes where the check lacks it: `LineCondPlotTest` (0x007EF7D0),
+/// `GetLineActionPlotTest` (0x007EFA90) and `EndPlotTest` (0x007EF210) read it with the default 1.
+const TEST_DEFAULT: u8 = 1;
 
 /// The conversation `name` from the install: none where it does not open (no name, no resource, no conversation header)
 /// or does not parse, with the reason for the caller's log.
@@ -22,39 +32,53 @@ pub fn file_of(name: &str, c: &Conversation) -> ConversationFile {
         name: name.strip_suffix(".dlg").unwrap_or(name).to_owned(),
         lines: c.lines.iter().map(|l| l.as_ref().map(line_of)).collect(),
         starts: c.starts.clone(),
-        voice_bank: c.voice_bank.clone(),
-        end: check_of(&c.end),
+        voice_bank: c.voice_bank.clone().unwrap_or_default(),
+        end: check_of(c.end.as_ref()),
     }
 }
 
-fn line_of(l: &ConversationLine) -> FileLine {
+/// A byte the exe tests against 0, 0 where the line lacks it.
+fn set(byte: Option<u8>) -> bool {
+    byte.unwrap_or(0) != 0
+}
+
+fn line_of(l: &Line) -> FileLine {
+    let animation = l.animation.unwrap_or(0);
     FileLine {
-        player: l.player,
-        text: l.text,
-        speaker: l.speaker.clone(),
-        listener: l.listener.clone(),
-        icon: l.icon,
-        condition: check_of(&l.condition),
-        action: check_of(&l.action),
+        player: l.kind == Kind::Player,
+        text: l.text.as_ref().map_or(NULL, |t| t.strref),
+        speaker: l.speaker.clone().unwrap_or_default(),
+        listener: l.listener.clone().unwrap_or_default(),
+        icon: l.icon.unwrap_or(0),
+        condition: check_of(l.condition.as_ref()),
+        action: check_of(l.action.as_ref()),
         children: l.children.clone(),
-        fast_path: l.fast_path,
-        skip: l.skip,
-        ambient: l.ambient,
-        no_vo_in_game: l.no_vo_in_game,
-        revert_animation: l.revert_animation,
-        visibility: l.visibility,
-        animation: l.animation,
-        switches: l.switches.clone(),
-        cutscene: l.cutscene,
+        fast_path: set(l.fast_path),
+        skip: set(l.skip),
+        ambient: set(l.ambient),
+        no_vo_in_game: set(l.no_vo_in_game),
+        revert_animation: set(l.revert_animation),
+        visibility: l.visibility.unwrap_or(0),
+        animation: (animation != NO_ANIMATION).then_some(animation),
+        // A value of 0 leaves the object as it is (`ApplyLineActiveSwitches` 0x007F0620).
+        switches: l
+            .switches
+            .iter()
+            .filter(|s| s.value.unwrap_or(0) != 0)
+            .map(|s| (s.tag.clone().unwrap_or_default(), s.value.unwrap_or(0)))
+            .collect(),
+        cutscene: l.cut.is_some(),
     }
 }
 
-fn check_of(c: &PlotCheck) -> Check {
+/// A check, or a check the file lacks, as the exe reads its every field with its default.
+fn check_of(c: Option<&PlotCheck>) -> Check {
+    let c = c.cloned().unwrap_or_default();
     Check {
-        plot: c.plot.clone(),
-        flag: c.flag,
-        test: c.test,
-        script: c.script.clone(),
-        parameter: c.parameter,
+        plot: c.plot.unwrap_or_default(),
+        flag: c.flag.unwrap_or(0),
+        test: c.test.unwrap_or(TEST_DEFAULT),
+        script: c.script.unwrap_or_default(),
+        parameter: c.parameter.unwrap_or(0),
     }
 }

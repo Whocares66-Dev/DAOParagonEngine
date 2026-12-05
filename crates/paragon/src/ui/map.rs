@@ -27,6 +27,7 @@ use daolib_sys::Gff4;
 use paragon_core::gui::full_screen::Screen;
 use paragon_core::gui::panels::fog::{Grid, compose};
 use paragon_data::tables::Tables;
+use paragon_formats::template::Template;
 use paragon_gui::atlas::decode_dds;
 use paragon_gui::gfx::Image;
 use std::collections::HashMap;
@@ -452,11 +453,11 @@ pub(crate) fn object_name(
             let bytes = install.read(&file).ok();
             let name = match o.kind {
                 paragon_core::world::state::object::ObjectType::Creature => bytes
-                    .and_then(|b| daolib_sys::Creature::parse(&b).ok())
-                    .and_then(|g| talks.text_of(|strings| g.name_text(strings))),
+                    .as_deref()
+                    .and_then(|b| talks.text_of(Template::parse(b).ok()?.creature().loc_name())),
                 _ => bytes
-                    .and_then(|b| daolib_sys::Placeable::parse(&b).ok())
-                    .and_then(|g| talks.text_of(|strings| g.loc_text(daolib_sys::PlaceableLoc::LocName, strings))),
+                    .as_deref()
+                    .and_then(|b| talks.text_of(Template::parse(b).ok()?.placeable().loc_name())),
             };
             name.unwrap_or_else(|| o.tag.clone())
         })

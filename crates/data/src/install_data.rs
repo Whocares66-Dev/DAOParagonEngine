@@ -15,8 +15,8 @@
 
 use crate::tables::{Cell, Tables};
 use crate::talk_tables::Talks;
-use daolib_sys::{ItemInt, ItemText};
 use paragon_core::math::Vec3;
+use paragon_formats::template::{InventoryEntry, Template};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -448,8 +448,9 @@ impl paragon_core::world::game::Data for InstallData<'_> {
     }
 
     fn creature_name(&self, resref: &str) -> Option<String> {
-        let file = daolib_sys::Creature::parse(&self.install.read(&format!("{resref}.utc")).ok()?).ok()?;
-        self.talks?.text_of(|strings| file.name_text(strings))
+        let bytes = self.install.read(&format!("{resref}.utc")).ok()?;
+        let file = Template::parse(&bytes).ok()?;
+        self.talks?.text_of(file.creature().loc_name())
     }
 
     fn string(&self, id: i32) -> Option<String> {
@@ -514,21 +515,20 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         paragon_core::conversation::file::open(name, |file| self.install.read(file).ok()).is_some()
     }
 
-    /// A template's fields by name, over the file as DAOLib's GFF3 reader reads it ([`crate::fields::TemplateFields`]).
+    /// A template's fields by name, over the file as paragon-formats' GFF3 reader reads it
+    /// ([`crate::fields::TemplateFields`]).
     fn with_template_fields(
         &self,
         resref: &str,
         read: &mut dyn FnMut(&dyn paragon_core::world::state::record::Source),
     ) -> bool {
-        let Some(file) = self
-            .install
-            .read(resref)
-            .ok()
-            .and_then(|b| daolib_sys::Gff3::parse(&b).ok())
-        else {
+        let Ok(bytes) = self.install.read(resref) else {
             return false;
         };
-        read(&crate::fields::TemplateFields(&file));
+        let Ok(file) = paragon_formats::gff3::File::parse(&bytes) else {
+            return false;
+        };
+        read(&crate::fields::TemplateFields(file.root()));
         true
     }
 
@@ -540,24 +540,19 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         let t = crate::templates::template_script(self.install, resref)?;
         let bytes = self.install.read(resref).ok()?;
         let creature = resref.ends_with(".utc");
-        // Each kind by core's typed view.
+        let file = Template::parse(&bytes).ok()?;
+        // Each kind by paragon-formats' typed view.
         let (tag, appearance) = if creature {
-            let file = daolib_sys::Creature::parse(&bytes).ok()?;
-            (
-                file.text(daolib_sys::CreatureText::Tag),
-                file.int(daolib_sys::CreatureInt::AppearanceType),
-            )
+            let c = file.creature();
+            (c.tag(), c.appearance_data().and_then(|l| l.appearance_type()))
         } else if resref.ends_with(".utp") {
-            let file = daolib_sys::Placeable::parse(&bytes).ok()?;
-            (
-                file.text(daolib_sys::PlaceableText::Tag),
-                file.int(daolib_sys::PlaceableInt::Appearance),
-            )
+            let p = file.placeable();
+            (p.tag(), p.appearance().map(|v| v as i32))
         } else {
             // CreateObject's factory makes creatures and placeables only (0x006861F0).
             return None;
         };
-        let appearance = appearance.map_or(0, |v| v as i32);
+        let appearance = appearance.unwrap_or(0);
         let mut state = t.state;
         // A placeable's BaseType, kept at its template's load in the byte +0x638 (`GetPlaceableBaseType` 0x0065EFC0).
         if !creature && let Some(base) = crate::placeable_types::base_type(self.install, appearance) {
@@ -591,12 +586,9 @@ impl paragon_core::world::game::Data for InstallData<'_> {
     /// and VarTable (its name, a LocString, is not among them).
     fn item_template(&self, resref: &str) -> Option<paragon_core::game::items::ItemTemplate> {
         let name = format!("{resref}.uti");
-        let file = self
-            .install
-            .read(&name)
-            .and_then(|b| daolib_sys::Item::parse(&b))
-            .ok()?;
-        let int = |field| file.int(field).map(|v| v as i32);
+        let bytes = self.install.read(&name).ok()?;
+        let file = Template::parse(&bytes).ok()?;
+        let item = file.item();
         // `CCItem::ReadFields` (0x007572D0) reads the on-hit property's id with the default 200000 (`PUSH 0x30d40` at
         // 0x00757626) and its power with the default 0 (`PUSH 0x0` at 0x0075763D), by the labels at 0x00B1C840 and
         // 0x00B1C834, strings its code does not hold. The template is given those two defaults, for which the load adds
@@ -604,35 +596,36 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         let on_hit = (paragon_core::game::items::NO_ON_HIT_PROPERTY, 0);
         // Each entry's PropertyID and PropertyPower read with the default -1 (`PUSH -0x1` at 0x0075775E and 0x00757776 in
         // `CCItem::ReadFields` 0x007572D0): an entry without either is passed over by the load (0x007577A0).
-        let properties: Vec<(i32, i32)> = file
-            .properties()
-            .into_iter()
-            .map(|(id, power)| (id.map_or(-1, |v| v as i32), power.map_or(-1, |p| p as i32)))
+        let properties: Vec<(i32, i32)> = item
+            .properties_list()
+            .iter()
+            .map(|p| (p.property_id().unwrap_or(-1), p.property_power().unwrap_or(-1)))
             .collect();
-        let base_item = int(ItemInt::BaseItem).unwrap_or(0);
-        let material = int(ItemInt::Material).unwrap_or(0);
+        let base_item = item.base_item().unwrap_or(0);
+        let material = item.material().unwrap_or(0);
+        let byte = |v: Option<u8>| i32::from(v.unwrap_or(0));
         Some(paragon_core::game::items::ItemTemplate {
             base_item,
-            variation: int(ItemInt::ModelVariation).unwrap_or(0),
+            variation: byte(item.model_variation()),
             material,
-            material_progress: int(ItemInt::MaterialProgress).unwrap_or(0),
+            material_progress: item.material_progress().unwrap_or(0),
             // No item template of the install has a StackSize: one.
             stack: 1,
-            tag: file.text(ItemText::Tag).unwrap_or_default(),
-            cost: int(ItemInt::Cost).unwrap_or(0),
-            plot: int(ItemInt::Plot).unwrap_or(0) != 0,
-            unique: int(ItemInt::Unique).unwrap_or(0) != 0,
-            damaged: int(ItemInt::Damaged).unwrap_or(0) != 0,
-            heraldry: int(ItemInt::Heraldry).unwrap_or(0),
-            ability: int(ItemInt::AbilityID).unwrap_or(-1),
-            script: file.text(ItemText::Script).unwrap_or_default(),
+            tag: item.tag().unwrap_or_default(),
+            cost: item.cost().unwrap_or(0),
+            plot: byte(item.plot()) != 0,
+            unique: byte(item.unique()) != 0,
+            damaged: byte(item.damaged()) != 0,
+            heraldry: byte(item.heraldry()),
+            ability: item.ability_id().unwrap_or(-1),
+            script: item.script().unwrap_or_default(),
             locals: crate::templates::template_script(self.install, &name)
                 .map(|t| t.locals)
                 .unwrap_or_default(),
             properties,
             on_hit,
-            crafting_recipe: int(ItemInt::CraftingRecipeID).unwrap_or(0),
-            sub_group: int(ItemInt::InvSubgroup).unwrap_or(0),
+            crafting_recipe: item.crafting_recipe_id().unwrap_or(0),
+            sub_group: item.inv_subgroup().unwrap_or(0),
         })
     }
 
@@ -640,47 +633,50 @@ impl paragon_core::world::game::Data for InstallData<'_> {
     /// SetNumber; the ItemList's in the backpack. An entry's `.uti` is its TemplateResRef, else
     /// its InventoryRes.
     fn creature_items(&self, resref: &str) -> Option<paragon_core::game::items::TemplateItems> {
-        let file = self
-            .install
-            .read(&format!("{resref}.utc"))
-            .and_then(|b| daolib_sys::Creature::parse(&b))
-            .ok()?;
+        let bytes = self.install.read(&format!("{resref}.utc")).ok()?;
+        let file = Template::parse(&bytes).ok()?;
+        let creature = file.creature();
         Some(paragon_core::game::items::TemplateItems {
-            equipped: template_item_list(file.equipped()),
-            backpack: template_item_list(file.carried()),
+            equipped: template_item_list(&creature.equip_item_list(), true),
+            backpack: template_item_list(&creature.item_list(), false),
         })
     }
 
     /// A placeable's `.utp` items: its ItemList, read as a creature's is (the exe's one list loader,
     /// 0x00761ec0, serves both).
     fn placeable_items(&self, resref: &str) -> Vec<paragon_core::game::items::TemplateItem> {
-        self.install
-            .read(&format!("{resref}.utp"))
-            .and_then(|b| daolib_sys::Placeable::parse(&b))
-            .map(|file| template_item_list(file.items()))
+        let Ok(bytes) = self.install.read(&format!("{resref}.utp")) else {
+            return Vec::new();
+        };
+        Template::parse(&bytes)
+            .map(|file| template_item_list(&file.placeable().item_list(), false))
             .unwrap_or_default()
     }
 }
 
-/// A creature's or placeable's list of items (`ItemList`, `Equip_ItemList`; the entry reader `CCItem::LoadFromListEntry`
-/// 0x00753800: TemplateResRef, else InventoryRes, then its StackSize, Droppable and Stealable 0x00753710), through the typed view: each entry's `.uti`
-/// its TemplateResRef (no creature or placeable template of the install has an InventoryRes); its slot its GFF3 struct
-/// ID, its set its SetNumber, its StackSize, Droppable and Stealable (a placeable's entry has the schema's TemplateResRef
-/// and StackSize only, and none of the install's has the others: crates/daolib-sys/tests/templates.rs).
-fn template_item_list(entries: Vec<daolib_sys::ItemEntry>) -> Vec<paragon_core::game::items::TemplateItem> {
+/// A creature's or placeable's list of items (`ItemList`, `Equip_ItemList`; the entry reader
+/// `CCItem::LoadFromListEntry` 0x00753800: TemplateResRef, else InventoryRes, then its StackSize, Droppable and
+/// Stealable 0x00753710), through the typed view: each entry's `.uti` its TemplateResRef, else its InventoryRes (no
+/// creature or placeable template of the install has an InventoryRes); its slot its GFF3 struct ID, its StackSize,
+/// Droppable and Stealable, and an equipped item's set its SetNumber (`LoadEquipItemList` 0x006BCC30; -1 for a carried
+/// one).
+fn template_item_list(
+    entries: &[InventoryEntry<'_>],
+    equipped: bool,
+) -> Vec<paragon_core::game::items::TemplateItem> {
     entries
-        .into_iter()
+        .iter()
         .filter_map(|e| {
-            let resref = e.template.filter(|r| !r.is_empty())?;
+            let resref = e.resource().filter(|r| !r.is_empty())?;
             Some(paragon_core::game::items::TemplateItem {
                 resref: resref.to_ascii_lowercase(),
-                stack: e.stack_size.map(|v| v as i32),
-                slot: e.id as i32,
-                set: e.set_number.map_or(-1, |v| v as i32),
+                stack: e.stack_size(),
+                slot: e.id() as i32,
+                set: e.set_number().filter(|_| equipped).unwrap_or(-1),
                 // An entry without the field leaves the item as its template made it (`CCItem::ReadEntryFields`
                 // 0x00753710 reads each with the item's own as the default).
-                droppable: e.droppable.map(|v| v as u8 != 0),
-                stealable: e.stealable.map(|v| v as u8 != 0),
+                droppable: e.droppable().map(|v| v != 0),
+                stealable: e.stealable().map(|v| v != 0),
                 // The schema's entry has no Infinite.
                 infinite: None,
             })

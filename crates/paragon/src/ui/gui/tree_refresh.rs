@@ -6,13 +6,13 @@ use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use crate::world::level::Install;
 use bevy::prelude::*;
-use daolib_sys::{Creature, Placeable, PlaceableLoc, Store};
 use paragon_core::gui::full_screen::Screen;
 use paragon_core::gui::panels::item_list::NewlyAcquiredShown;
 use paragon_core::gui::system::handle_message_show_container_gui_message;
 use paragon_core::gui::tree::{Member, Slot, effect_icons};
 use paragon_data::item_views::{ItemCache, gone_item_view, item_view};
 use paragon_data::tables::Tables;
+use paragon_formats::template::Template;
 
 /// A creature's name: the scripts' (SetName), else its template's (.utc LocName, a string reference), as GetName gives it
 /// (a follower hired by script, Ostagar's recruits, has no name of its own), else its tag; the templates' kept by resref.
@@ -30,11 +30,8 @@ fn creature_name(
             names
                 .entry(o.resref.to_ascii_lowercase())
                 .or_insert_with(|| {
-                    let g = install
-                        .read(&format!("{}.utc", o.resref))
-                        .ok()
-                        .and_then(|b| Creature::parse(&b).ok())?;
-                    talks.text_of(|strings| g.name_text(strings))
+                    let bytes = install.read(&format!("{}.utc", o.resref)).ok()?;
+                    talks.text_of(Template::parse(&bytes).ok()?.creature().loc_name())
                 })
                 .clone()
         })
@@ -224,10 +221,7 @@ pub(super) fn refresh_tree(
                         Some(item_names.placed_name(
                             &o.resref,
                             "utp",
-                            |b| {
-                                let g = Placeable::parse(b).ok()?;
-                                talks.text_of(|strings| g.loc_text(PlaceableLoc::LocName, strings))
-                            },
+                            |b| talks.text_of(Template::parse(b).ok()?.placeable().loc_name()),
                             &install.0,
                         ))
                     })
@@ -308,10 +302,7 @@ pub(super) fn refresh_tree(
                     Some(item_names.placed_name(
                         &o.resref,
                         "utm",
-                        |b| {
-                            let g = Store::parse(b).ok()?;
-                            talks.text_of(|strings| g.name_text(strings))
-                        },
+                        |b| talks.text_of(Template::parse(b).ok()?.store().loc_name()),
                         &install.0,
                     ))
                 })

@@ -163,8 +163,6 @@ mod tests {
     use super::*;
     #[cfg(feature = "gui")]
     use crate::conversation::dialogue::talks::Talks;
-    #[cfg(feature = "gui")]
-    use daolib_sys::ConversationLine;
 
     /// #355: a reply's text as AddResponse (0x00690810) gives it, against the install's tables: a Persuade reply (icon 3,
     /// toolset_dlgicons) prefixed "(Persuade) ", an empty one "(Continue.)" after a line with no voice in game, else
@@ -176,25 +174,16 @@ mod tests {
             return;
         };
         let talks = Talks::new(index);
-        // "What do you know of this place?", Leliana's reply in den211.
-        let asked = ConversationLine {
-            player: true,
-            text: 34700,
-            icon: 3,
-            ..Default::default()
-        };
-        let (text, icon) = talks.reply(asked.text, asked.icon, false);
+        // "What do you know of this place?", Leliana's reply in den211: its text's strref and its icon.
+        let (asked_text, asked_icon) = (34700, 3);
+        let (text, icon) = talks.reply(asked_text, asked_icon, false);
         assert_eq!(icon, 3);
         assert!(text.starts_with("(Persuade) "), "{text}");
         assert!(text.len() > "(Persuade) ".len(), "{text}");
-        let empty = ConversationLine {
-            player: true,
-            text: u32::MAX,
-            icon: 5,
-            ..Default::default()
-        };
-        assert_eq!(talks.reply(empty.text, empty.icon, true), ("(Continue.)".to_owned(), 0));
-        assert_eq!(talks.reply(empty.text, empty.icon, false), (String::new(), 0));
+        // A reply with no text, and an icon of its own.
+        let (empty_text, empty_icon) = (u32::MAX, 5);
+        assert_eq!(talks.reply(empty_text, empty_icon, true), ("(Continue.)".to_owned(), 0));
+        assert_eq!(talks.reply(empty_text, empty_icon, false), (String::new(), 0));
     }
 
     /// #6 (`BeginConversation` 0x006913E0): the controlled creature's entry step is `MovementController::SetState(0)`, which leaves the

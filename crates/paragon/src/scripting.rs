@@ -93,9 +93,9 @@ pub fn lay_template_looks(world: &mut World, install: &daolib_sys::Index, creatu
         return;
     };
     let resolved = daolib_sys::Resolved::resolve(install, &bytes).ok();
-    let race = daolib_sys::Creature::parse(&bytes)
+    let race = paragon_formats::template::Template::parse(&bytes)
         .ok()
-        .and_then(|g| g.int(daolib_sys::CreatureInt::Race));
+        .and_then(|g| g.creature().race());
     let Some(c) = world.get_mut(creature) else {
         return;
     };
@@ -109,7 +109,7 @@ pub fn lay_template_looks(world: &mut World, install: &daolib_sys::Index, creatu
         c.identity.gender = r.gender;
     }
     if let Some(race) = race {
-        c.identity.race = race as i32;
+        c.identity.race = race;
     }
 }
 
@@ -236,16 +236,17 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
 /// order, each its Area_Name and its Area_ID where it has them (`CSAreaList::ReadAreas` 0x006FBFF0 reads the two at
 /// 0x006FC130 and 0x006FC0F8; `transition::read_areas` makes the entries). None for a list with no file.
 fn area_list_elements(install: &daolib_sys::Index, list: &str) -> Option<Vec<(Option<String>, Option<u32>)>> {
-    let file = install
-        .read(&format!("{list}.lst"))
-        .ok()
-        .and_then(|bytes| daolib_sys::Gff3::parse(&bytes).ok())?;
+    let bytes = install.read(&format!("{list}.lst")).ok()?;
+    let root = paragon_formats::gff3::File::parse(&bytes).ok()?.root();
+    // Every element the list counts, one that names no struct of the file as one of neither field.
     Some(
-        (0..file.count("Area_List"))
+        (0..root.list_len("Area_List"))
             .map(|i| {
-                let area = file.text(&format!("Area_List[{i}]/Area_Name"));
-                let id = file
-                    .int(&format!("Area_List[{i}]/Area_ID"))
+                let element = root.list_item("Area_List", i);
+                let area = element.as_ref().and_then(|e| e.text("Area_Name"));
+                let id = element
+                    .as_ref()
+                    .and_then(|e| e.int("Area_ID"))
                     .and_then(|id| u32::try_from(id).ok());
                 (area, id)
             })

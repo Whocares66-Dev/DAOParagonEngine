@@ -2,7 +2,7 @@
 //! `cargo run -p paragon-data --example event -- bhm100cr_templar 3` (a template, the event's
 //! type). The creature is made from its .utc (its EventScript, VarTable and appearance), the
 //! scripts and tables are the install's.
-use daolib_sys::{Creature, CreatureInt, CreatureText, Index, Ncs, TemplateVar};
+use daolib_sys::{Index, Ncs};
 use paragon_core::scripting::decode::Fields;
 use paragon_core::scripting::decode::op_of;
 use paragon_core::scripting::events::EventData;
@@ -15,6 +15,7 @@ use paragon_core::world::World;
 use paragon_core::world::game::Data;
 use paragon_core::world::state::object::ObjectType;
 use paragon_data::tables::Tables as _;
+use paragon_formats::template::{Template, Variable};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -83,7 +84,10 @@ fn main() {
     let kind: i32 = args.get(2).and_then(|k| k.parse().ok()).unwrap_or(3);
     let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
     let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).unwrap();
-    let utc = Creature::parse(&index.read(&format!("{template}.utc")).unwrap()).unwrap();
+    let bytes = index.read(&format!("{template}.utc")).unwrap();
+    let file = Template::parse(&bytes).unwrap();
+    let utc = file.creature();
+    let look = utc.appearance_data();
     let mut world = World::default();
     let area = world.add(
         ObjectType::Area,
@@ -101,35 +105,37 @@ fn main() {
     );
     {
         let o = world.get_mut(creature).unwrap();
-        o.script = utc.text(CreatureText::EventScript).unwrap_or_default();
-        o.appearance = utc.int(CreatureInt::AppearanceType).unwrap_or(0) as i32;
-        for (key, field) in [
-            ("allegiance.group", CreatureInt::GroupId),
-            ("allegiance.team", CreatureInt::TeamId),
-            ("creature.profile.rank", CreatureInt::Rank),
-            ("protection.plot", CreatureInt::Plot),
-            ("creature.identity.gender", CreatureInt::Gender),
-            ("creature.identity.race", CreatureInt::Race),
-            ("creature.profile.package", CreatureInt::Package),
-            ("creature.profile.package_ai", CreatureInt::PackageAI),
-            ("creature.profile.combatant", CreatureInt::Combatant),
-            ("protection.immortal", CreatureInt::Immortal),
+        o.script = utc.event_script().unwrap_or_default();
+        o.appearance = look.as_ref().and_then(|l| l.appearance_type()).unwrap_or(0);
+        let byte = |v: Option<u8>| v.map(i32::from);
+        for (key, value) in [
+            ("allegiance.group", utc.group_id().map(|v| v as i32)),
+            ("allegiance.team", utc.team_id()),
+            ("creature.profile.rank", utc.rank()),
+            ("protection.plot", byte(utc.plot())),
+            ("creature.identity.gender", byte(look.as_ref().and_then(|l| l.gender()))),
+            ("creature.identity.race", utc.race()),
+            ("creature.profile.package", utc.package()),
+            ("creature.profile.package_ai", utc.package_ai()),
+            ("creature.profile.combatant", utc.combatant()),
+            ("protection.immortal", byte(utc.immortal())),
         ] {
-            if let Some(v) = utc.int(field) {
-                o.set_field(key, paragon_core::world::state::record::Value::Int(v as i32));
+            if let Some(v) = value {
+                o.set_field(key, paragon_core::world::state::record::Value::Int(v));
             }
         }
-        for (name, value) in utc.vars() {
+        for (name, value) in utc.var_table().iter().filter_map(|e| Some((e.name()?, e.value()?))) {
             match value {
-                TemplateVar::Int(v) => _ = o.locals.ints.declare(name, v),
-                TemplateVar::Float(v) => _ = o.locals.floats.declare(name, v),
-                TemplateVar::String(v) | TemplateVar::Resource(v) => _ = o.locals.strings.declare(name, v),
-                TemplateVar::Object => {
+                Variable::Int(v) => _ = o.locals.ints.declare(name, v),
+                Variable::Float(v) => _ = o.locals.floats.declare(name, v),
+                Variable::String(v) | Variable::Resource(v) => _ = o.locals.strings.declare(name, v),
+                Variable::Object => {
                     _ = o
                         .locals
                         .objects
                         .declare(name, paragon_core::scripting::value::OBJECT_INVALID)
                 }
+                Variable::Other(_) => {}
             }
         }
     }

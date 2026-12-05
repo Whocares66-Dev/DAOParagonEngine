@@ -6,7 +6,7 @@
 
 use crate::tables::Tables;
 use crate::talk_tables::Talks;
-use daolib_sys::{Item, ItemLoc, ItemText};
+use paragon_formats::template::Template;
 
 /// What an item template (`.uti`) gives the views: its name, icon and description.
 #[derive(Clone, Default)]
@@ -66,22 +66,17 @@ fn icon_stem(icon: &str) -> &str {
 impl ItemCache {
     fn template(&mut self, install: &daolib_sys::Index, talks: &Talks, resref: &str) -> &TemplateTexts {
         self.templates.entry(resref.to_owned()).or_insert_with(|| {
-            let file = install
-                .read(&format!("{resref}.uti"))
-                .ok()
-                .and_then(|b| Item::parse(&b).ok());
+            let bytes = install.read(&format!("{resref}.uti")).ok();
+            let file = bytes.as_deref().and_then(|b| Template::parse(b).ok());
+            let item = file.as_ref().map(Template::item);
             TemplateTexts {
-                name: file
+                name: item.as_ref().and_then(|g| talks.text_of(g.localized_name())),
+                icon: item
                     .as_ref()
-                    .and_then(|g| talks.text_of(|strings| g.loc_text(ItemLoc::LocalizedName, strings))),
-                icon: file
-                    .as_ref()
-                    .and_then(|g| g.text(ItemText::Icon))
+                    .and_then(|g| g.icon())
                     .map(|i| icon_stem(&i).to_owned())
                     .unwrap_or_default(),
-                description: file
-                    .as_ref()
-                    .and_then(|g| talks.text_of(|strings| g.loc_text(ItemLoc::Description, strings))),
+                description: item.as_ref().and_then(|g| talks.text_of(g.description())),
             }
         })
     }

@@ -10,6 +10,7 @@ use crate::vector::ToGlam;
 use bevy::prelude::*;
 use daolib_sys::Cutscene;
 use paragon_core::conversation::participants::{admit, erase, release_effects};
+use paragon_formats::conversation::Cut;
 
 /// A conversation line's cut: started as its line is shown, let go as the conversation goes on to
 /// another line or ends; the replies held until its timer (`GameModeDialog::Update` 0x0068DDD0 offers them once the cut is
@@ -51,19 +52,27 @@ pub(super) fn follow_dialogue(
     let staged = dialogue.stages_line();
     if let Some((ref file, at, ref line, owner)) = current
         && staged
-        && line.cutscene
-        && !line.skip
+        && line.cut.is_some()
+        && line.skip.unwrap_or(0) == 0
         && cutscenes.playing.is_none()
         && started.as_ref() != key.as_ref()
     {
         *started = key.clone();
-        let cut = if line.cutscene_in_line {
+        let speaker_tag = line.speaker.as_deref().unwrap_or_default();
+        // `GetLineCutResRef` (0x007EFD80): the .cut a CUTR names; "" for a cut of another kind.
+        let cut_name = match &line.cut {
+            Some(Cut::Named(Some(name))) => name.as_str(),
+            _ => "",
+        };
+        let stage_name = line.stage_name.as_deref().unwrap_or_default();
+        let at_speaker = line.stage_at_current_location.unwrap_or(0) != 0;
+        let cut = if matches!(line.cut, Some(Cut::InLine)) {
             install
                 .0
                 .read(&format!("{file}.dlg"))
                 .and_then(|b| Cutscene::of_line(&b, at))
         } else {
-            let stem = line.cutscene_name.strip_suffix(".cut").unwrap_or(&line.cutscene_name);
+            let stem = cut_name.strip_suffix(".cut").unwrap_or(cut_name);
             read_cut(&install.0, stem)
         };
         match cut {
@@ -72,19 +81,15 @@ pub(super) fn follow_dialogue(
                 // The party leader (+0x1E8): the stage's nearest entry is measured from it, and a stage at the speaker's place faces it
                 // (SetStageByTag 0x007D2AA0).
                 let hero = place(paragon_core::game::party::membership::leader(&world.0)).unwrap_or(Vec3::ZERO);
-                let speaker = place(paragon_core::conversation::tags::speaker_of(
-                    &world.0,
-                    owner,
-                    &line.speaker,
-                ));
+                let speaker = place(paragon_core::conversation::tags::speaker_of(&world.0, owner, speaker_tag));
                 // `GameModeDialog::ShowLine`'s CALL to `SetStageByTag` (0x0068E584).
-                let set_stage = set_stage_by_tag(line, shown.0.as_ref(), hero, speaker);
+                let set_stage = set_stage_by_tag(stage_name, at_speaker, shown.0.as_ref(), hero, speaker);
                 // The player's constructor leaves the identity where the stage was not set (0x007E27A7).
                 let stage = set_stage.unwrap_or((Vec3::ZERO, Quat::IDENTITY));
-                let name = if line.cutscene_name.is_empty() {
+                let name = if cut_name.is_empty() {
                     format!("{file} line {at}")
                 } else {
-                    line.cutscene_name.clone()
+                    cut_name.to_owned()
                 };
                 info!(
                     "line cut {name} for {file} line {at}: {:.1} s, {} actors, stage {:?}",
@@ -92,10 +97,10 @@ pub(super) fn follow_dialogue(
                     cut.actors.len(),
                     stage.0
                 );
-                let mut playing = Playing::of_line(name, cut, stage, key, line.stage_at_speaker);
+                let mut playing = Playing::of_line(name, cut, stage, key, at_speaker);
                 playing.incoming = dialogue.camera_offset();
                 playing.offset = playing.incoming;
-                playing.no_voice = line.no_vo_in_game;
+                playing.no_voice = line.no_vo_in_game.unwrap_or(0) != 0;
                 dialogue.cut_line_shown(file, at, playing.line_length());
                 if !playing.has_voice_action() {
                     dialogue.cut_is_silent(file, at, time.elapsed_secs());
@@ -116,8 +121,8 @@ pub(super) fn follow_dialogue(
                 // and is staged at the current location (0x007F0B5C) lets go of every participant but the line's speaker and
                 // the conversation's player (its +0x30, set by the start line, read at 0x007F0C15; not the leader of now), before
                 // its own are bound; a cut that won't load releases no one.
-                let speaker = paragon_core::conversation::tags::speaker_of(&world.0, owner, &line.speaker);
-                let released = dialogue.make_line_cutscene(line.stage_at_speaker, speaker); // CALL 0x007F0C29
+                let speaker = paragon_core::conversation::tags::speaker_of(&world.0, owner, speaker_tag);
+                let released = dialogue.make_line_cutscene(at_speaker, speaker); // CALL 0x007F0C29
                 if !released.is_empty() {
                     let mut scripts = crate::conversation::dialogue::rules_host::Installed {
                         install: &install.0,
@@ -182,7 +187,8 @@ pub(super) fn follow_dialogue(
         && cutscenes.playing.is_none()
         && let Some((_, _, line, owner)) = &current
     {
-        let speaker = paragon_core::conversation::tags::speaker_of(&world.0, *owner, &line.speaker);
+        let speaker =
+            paragon_core::conversation::tags::speaker_of(&world.0, *owner, line.speaker.as_deref().unwrap_or_default());
         let partner = paragon_core::game_modes::staging::partner_is(
             paragon_core::game::party::selection::controlled(&world.0),
             *owner,

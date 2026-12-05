@@ -4,7 +4,7 @@ use crate::conversation::cutscene::JUMP_TO_PLACE;
 use crate::vector::ToCore;
 use crate::vector::ToGlam;
 use bevy::prelude::*;
-use daolib_sys::{ConversationLine, Cutscene, CutsceneAction};
+use daolib_sys::{Cutscene, CutsceneAction};
 use paragon_core::conversation::cutscene::step;
 
 /// The tag of the stage camera a JumpToCamera goes to (its first run, 0x007DF35F to 0x007DF45D;
@@ -173,11 +173,14 @@ impl StageView<'_> {
 /// at the origin (room -3) there too; the stage is the party camp's (`cam100ar_camp_plains`' StageList), and the line is
 /// reached only while the camp's flag is set, which the hero's leaving the camp clears (`paragon_core::scripting::events::controlled_exits_area`).
 ///
+/// `stage_name` is the line's ConversationStageName and `at_speaker` its ConversationStageAtCurrentLocation.
+///
 /// `CutscenePlayer::SetStageByTag` (0x007D2AA0): `None` is its false, after which the cut's stage resource (.stg) is not bound
 /// (the find of the type 3 resource, 0x007D2C16, and the store to +0xC0 are on the success path alone, 0x007D2BBC) and the cut's places and
 /// cameras have no file to resolve against.
 pub(super) fn set_stage_by_tag(
-    line: &ConversationLine,
+    stage_name: &str,
+    at_speaker: bool,
     area: Option<&crate::world::area::Area>,
     hero: Vec3,
     speaker: Option<Vec3>,
@@ -196,14 +199,14 @@ pub(super) fn set_stage_by_tag(
         })
         .unwrap_or_default();
     let stage = paragon_core::game_modes::staging::set_stage_by_tag(
-        &line.stage,
-        line.stage_at_speaker,
+        stage_name,
+        at_speaker,
         &entries,
         hero.core(),
         speaker.map(|s| s.core()),
     );
-    if stage.is_none() && !line.stage.is_empty() && !line.stage_at_speaker {
-        warn!("line cut: no stage {} in the area", line.stage);
+    if stage.is_none() && !stage_name.is_empty() && !at_speaker {
+        warn!("line cut: no stage {stage_name} in the area");
     }
     stage.map(|(at, turn)| (at.glam(), Quat::from_xyzw(turn.x, turn.y, turn.z, turn.w)))
 }
@@ -417,17 +420,14 @@ mod tests {
     /// (0x007D2AED), a missing speaker with StageAtCurrentLocation (0x007D2B43) and an area with no entry of the name (0x007D2B90).
     #[test]
     fn set_stage_by_tag_fails_for_an_empty_tag_a_missing_speaker_and_an_unknown_stage() {
-        let mut line = ConversationLine::default();
-        assert!(set_stage_by_tag(&line, None, Vec3::ZERO, Some(Vec3::X)).is_none());
-        line.stage = "st".into();
+        assert!(set_stage_by_tag("", false, None, Vec3::ZERO, Some(Vec3::X)).is_none());
         assert!(
-            set_stage_by_tag(&line, None, Vec3::ZERO, Some(Vec3::X)).is_none(),
+            set_stage_by_tag("st", false, None, Vec3::ZERO, Some(Vec3::X)).is_none(),
             "no area"
         );
-        line.stage_at_speaker = true;
-        assert!(set_stage_by_tag(&line, None, Vec3::ZERO, None).is_none());
+        assert!(set_stage_by_tag("st", true, None, Vec3::ZERO, None).is_none());
         let (at, _) =
-            set_stage_by_tag(&line, None, Vec3::new(0.0, 5.0, 0.0), Some(Vec3::X)).expect("the speaker's place");
+            set_stage_by_tag("st", true, None, Vec3::new(0.0, 5.0, 0.0), Some(Vec3::X)).expect("the speaker's place");
         assert_eq!(at, Vec3::X);
     }
 
@@ -435,13 +435,8 @@ mod tests {
     /// reads it back (0x007D2B2F): a StageAtCurrentLocation stage stands at that speaker and faces from it to the hero.
     #[test]
     fn set_stage_speaker_places_the_stage_at_the_speaker_facing_the_hero() {
-        let line = ConversationLine {
-            stage: "st".into(),
-            stage_at_speaker: true,
-            ..default()
-        };
         let speaker = Vec3::new(1.0, 0.0, 0.0);
-        let (at, turn) = set_stage_by_tag(&line, None, Vec3::ZERO, Some(speaker)).expect("the speaker's stage");
+        let (at, turn) = set_stage_by_tag("st", true, None, Vec3::ZERO, Some(speaker)).expect("the speaker's stage");
         assert_eq!(at, speaker);
         // The stage's forward (+Y) points from the speaker to the hero, here along -X.
         let forward = turn * Vec3::Y;
@@ -452,15 +447,11 @@ mod tests {
     /// speaker set, and nothing of an earlier one is kept.
     #[test]
     fn set_stage_speaker_uses_the_last_speaker_set() {
-        let line = ConversationLine {
-            stage: "st".into(),
-            stage_at_speaker: true,
-            ..default()
-        };
         let hero = Vec3::new(0.0, 10.0, 0.0);
-        let first = set_stage_by_tag(&line, None, hero, Some(Vec3::new(3.0, 0.0, 0.0))).expect("the first speaker");
+        let first =
+            set_stage_by_tag("st", true, None, hero, Some(Vec3::new(3.0, 0.0, 0.0))).expect("the first speaker");
         assert_eq!(first.0, Vec3::new(3.0, 0.0, 0.0));
-        let (at, turn) = set_stage_by_tag(&line, None, hero, Some(Vec3::ZERO)).expect("the second speaker");
+        let (at, turn) = set_stage_by_tag("st", true, None, hero, Some(Vec3::ZERO)).expect("the second speaker");
         assert_eq!(at, Vec3::ZERO);
         // Facing straight from the second speaker to the hero (+Y): the identity, nothing of the first speaker's heading.
         // By component, not `angle_between`, whose arccosine near a dot of 1 is coarser than this bound.

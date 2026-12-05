@@ -8,7 +8,8 @@
 //! HeadMorph), filtered here by what the helmet leaves.
 
 use crate::scripting::install_data::InstallData;
-use daolib_sys::{CreatureInt, CreatureText, Index, Look, LookItem, Morph, Resolved};
+use daolib_sys::{Index, Look, LookItem, Morph, Resolved};
+use paragon_formats::template::Template;
 use paragon_core::animation::character::{
     apply_heraldry, build_appearance_model_takes_head, build_appearance_model_takes_player_morph, get_model_kind,
     hero_preset, load_slot_tints,
@@ -195,8 +196,9 @@ fn set_slot_from_item(install: &Index, look: &Look) -> Look {
         .into_iter()
         .filter(|item| !item.template.is_empty())
         .filter_map(|item| {
-            let file = daolib_sys::Gff3::parse(&install.read(&format!("{}.uti", item.template)).ok()?).ok()?;
-            Some((file.int("BodyTint")? as i32, file.int("BodyTintMask")? as i32))
+            let bytes = install.read(&format!("{}.uti", item.template)).ok()?;
+            let item = Template::parse(&bytes).ok()?.item();
+            Some((item.body_tint()?, item.body_tint_mask()?))
         });
     let (body_tint, body_tint_mask) =
         paragon_core::animation::character::body_tint_with_items((look.body_tint, look.body_tint_mask), tints);
@@ -262,31 +264,35 @@ pub fn hero_look(world: &paragon_core::world::World) -> Option<Look> {
 /// rows by the part list's struct ids), with `equipment` in place of its own: a party member drawn in what the
 /// script world has it wearing (a saved game's, issue #20), not what its template starts it in.
 pub fn template_look(install: &Index, utc: &str, equipment: Vec<LookItem>) -> Option<Look> {
-    let file = daolib_sys::Creature::parse(&install.read(&format!("{utc}.utc")).ok()?).ok()?;
-    let whole = |field: CreatureInt| file.int(field).unwrap_or(0) as i32;
+    let bytes = install.read(&format!("{utc}.utc")).ok()?;
+    let file = Template::parse(&bytes).ok()?;
+    let creature = file.creature();
+    let look = creature.appearance_data();
+    let whole = |v: Option<i32>| v.unwrap_or(0);
+    let byte = |v: Option<u8>| i32::from(v.unwrap_or(0));
     let mut head_rows = [0xFFu8; 6];
-    for (part, variation) in file.parts() {
-        if let Some(row) = head_rows.get_mut(part as usize) {
-            *row = variation.unwrap_or(0) as u8;
+    for part in look.iter().flat_map(|l| l.part_list()) {
+        if let Some(row) = head_rows.get_mut(part.id() as usize) {
+            *row = part.part_variation().unwrap_or(0);
         }
     }
     Some(Look {
-        appearance: whole(CreatureInt::AppearanceType),
-        gender: whole(CreatureInt::Gender),
-        head_morph: file.text(CreatureText::HeadMorph).unwrap_or_default(),
-        hair_color: whole(CreatureInt::HairColor),
-        skin_tint: whole(CreatureInt::SkinTint),
-        eyes_color: whole(CreatureInt::EyesColor),
-        body_tint: whole(CreatureInt::BodyTint),
-        body_tint_mask: whole(CreatureInt::BodyTintMask),
-        tattoo_tint: whole(CreatureInt::TattooTint),
-        tattoo: whole(CreatureInt::Tattoo),
+        appearance: whole(look.as_ref().and_then(|l| l.appearance_type())),
+        gender: byte(look.as_ref().and_then(|l| l.gender())),
+        head_morph: look.as_ref().and_then(|l| l.head_morph()).unwrap_or_default(),
+        hair_color: whole(look.as_ref().and_then(|l| l.hair_color())),
+        skin_tint: whole(look.as_ref().and_then(|l| l.skin_tint())),
+        eyes_color: whole(look.as_ref().and_then(|l| l.eyes_color())),
+        body_tint: whole(look.as_ref().and_then(|l| l.body_tint())),
+        body_tint_mask: whole(look.as_ref().and_then(|l| l.body_tint_mask())),
+        tattoo_tint: whole(look.as_ref().and_then(|l| l.tattoo_tint())),
+        tattoo: byte(look.as_ref().and_then(|l| l.tattoo())),
         head_rows,
         equipment: {
-            let started: std::collections::BTreeMap<i32, LookItem> = file
-                .equipped()
-                .into_iter()
-                .filter_map(|e| Some((e.id as i32, LookItem::of_template(e.id as i32, e.template?))))
+            let started: std::collections::BTreeMap<i32, LookItem> = creature
+                .equip_item_list()
+                .iter()
+                .filter_map(|e| Some((e.id() as i32, LookItem::of_template(e.id() as i32, e.resource()?))))
                 .collect();
             // What it wears now, and nothing else: the appearance is rebuilt from the equipment alone
             // (RebuildAppearanceFromEquipment 0x006C1BF0, each slot SetSlotFromItem 0x00748DA0), so a slot the creature has

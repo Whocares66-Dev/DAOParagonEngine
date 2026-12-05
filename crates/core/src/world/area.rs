@@ -38,7 +38,7 @@ pub const INSTANCE_VARS_CHANGED: bool = true;
 /// `core::area::Variables`, all 297 areas surveyed 2026-10-17).
 ///
 /// Left: the other types the switch reads. An object (4, declared as -1 at 0x00704520) is declared for a template
-/// (`daolib_sys::TemplateVar::Object`), and no `.are` VarTable holds one (the same survey). A location (5), an event (8),
+/// (`paragon_formats::template::Variable::Object`), and no `.are` VarTable holds one (the same survey). A location (5), an event (8),
 /// a command (9), an effect (10) and an item property (11) read a `Value` struct: no template of the install has a
 /// struct under a VarTable entry (DAOLib's dev/gff3_schema_ut{c,i,p,m,t}.csv list `VarTable[]` with Name, Type and Value
 /// alone, where a struct's fields are listed under its own path), and no area has one. A player (6, a DWORD) is in no

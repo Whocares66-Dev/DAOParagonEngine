@@ -94,11 +94,10 @@ impl Wielded {
 /// The base item of the item in a slot of a creature's equipment (its `.uti`'s BaseItem).
 fn base_item_of(install: &Index, equipment: &[daolib_sys::LookItem], slot: i32) -> Option<i32> {
     let item = equipment.iter().find(|i| i.slot == slot)?;
-    let file = install
+    let bytes = install
         .read(&format!("{}.uti", item.template.to_ascii_lowercase()))
-        .and_then(|b| daolib_sys::Item::parse(&b))
         .ok()?;
-    file.int(daolib_sys::ItemInt::BaseItem).map(|v| v as i32)
+    paragon_formats::template::Template::parse(&bytes).ok()?.item().base_item()
 }
 
 /// The weapon set record a creature's equipment makes (`CCCombatData::ChooseWeaponSetRecord` 0x007C3500, from
@@ -173,24 +172,25 @@ fn built_arrangements(
 }
 
 /// A creature template's equipment in its active weapon set (its Equip_ItemList: each entry's slot
-/// its struct ID, its set its SetNumber, -1 for all): the slot and the item's `.uti`.
+/// its struct ID, its set its SetNumber, -1 for all): the slot and the item's `.uti` (its TemplateResRef, else its
+/// InventoryRes, as `CCItem::LoadFromListEntry` 0x00753800 takes it).
 fn template_equipment(install: &Index, utc: &str) -> Vec<daolib_sys::LookItem> {
-    let Some(file) = install
-        .read(&format!("{utc}.utc"))
-        .and_then(|b| daolib_sys::Creature::parse(&b))
-        .ok()
-    else {
+    let Ok(bytes) = install.read(&format!("{utc}.utc")) else {
         return Vec::new();
     };
-    file.equipped()
-        .into_iter()
+    let Ok(file) = paragon_formats::template::Template::parse(&bytes) else {
+        return Vec::new();
+    };
+    file.creature()
+        .equip_item_list()
+        .iter()
         .filter_map(|e| {
-            let set = e.set_number.map_or(-1, |v| v as i32);
+            let set = e.set_number().unwrap_or(-1);
             if set > 0 {
                 return None;
             }
-            let item = e.template.filter(|r| !r.is_empty())?;
-            Some(daolib_sys::LookItem::of_template(e.id as i32, item))
+            let item = e.resource().filter(|r| !r.is_empty())?;
+            Some(daolib_sys::LookItem::of_template(e.id() as i32, item))
         })
         .collect()
 }

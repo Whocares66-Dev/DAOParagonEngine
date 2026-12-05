@@ -9,6 +9,7 @@
 use daolib_sys::{Index, Strings};
 use paragon_formats::talk_tables::{self, TalkTables};
 use paragon_formats::tlk;
+use paragon_formats::gff3::{LocString, NO_STRREF};
 use std::sync::{Arc, Mutex};
 
 /// The game's talk tables (`CTlkTable`, DAOLib #106, `dev/FILES.md` "Talk tables"), read through the install: the
@@ -158,10 +159,21 @@ impl Talks {
         tables.get_string(id)
     }
 
-    /// A template's localised text as the game shows it (core's `install::TextOf`, which `read` asks of the tables
-    /// given): none where the template has no such field or the text is empty.
-    pub fn text_of(&self, read: impl FnOnce(&Strings) -> Option<String>) -> Option<String> {
-        let strings = self.strings()?;
-        read(&strings).filter(|t| !t.is_empty())
+    /// A template's localised string as the game shows it: the LocString field's reader (`ReadFieldCExoLocString`
+    /// 0x00A37300) keeps its string id and its first own string alone, and the text's getter (`LocString::GetText`
+    /// 0x004D1EB0) looks the id up in the tables (0x004E4990) only where the field has no string of its own. The own
+    /// string's bytes are each the character of its value, as the C runtime widens them in its default locale
+    /// (0x004C42B0; inferred, as DAOLib's `install::TextOf` reads it); an id of none with no string of its own is "".
+    pub fn loc_text(&self, loc: &LocString<'_>) -> String {
+        match loc.strings.first() {
+            Some((_, own)) => own.iter().copied().map(char::from).collect(),
+            None if loc.strref != NO_STRREF => self.string(loc.strref).unwrap_or_default(),
+            None => String::new(),
+        }
+    }
+
+    /// [`Self::loc_text`] of a template's field, none where the template has no such field or the text is empty.
+    pub fn text_of(&self, loc: Option<LocString<'_>>) -> Option<String> {
+        loc.map(|l| self.loc_text(&l)).filter(|t| !t.is_empty())
     }
 }

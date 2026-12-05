@@ -6,8 +6,9 @@
 //! appearance and model are read here.
 
 use bevy::prelude::*;
-use daolib_sys::{Creature, CreatureText, Index, Placeable, PlaceableInt};
+use daolib_sys::Index;
 use paragon_data::tables::Tables;
+use paragon_formats::template::Template;
 
 /// Something an area places: its template (or a waypoint's tag), where, and turned how, in the
 /// game's space.
@@ -239,9 +240,12 @@ fn placed_over_template(install: &Index, o: &daolib_sys::AreaObject, extension: 
     let mut placed = Placed::from(o);
     if o.tag.is_empty() && !o.template.is_empty() {
         let template = install.read(&format!("{}.{extension}", o.template)).ok();
-        let tag = template.and_then(|bytes| match extension {
-            "utc" => Creature::parse(&bytes).ok()?.text(CreatureText::Tag),
-            _ => Placeable::parse(&bytes).ok()?.text(daolib_sys::PlaceableText::Tag),
+        let tag = template.and_then(|bytes| {
+            let file = Template::parse(&bytes).ok()?;
+            match extension {
+                "utc" => file.creature().tag(),
+                _ => file.placeable().tag(),
+            }
         });
         if let Some(tag) = tag.filter(|t| !t.is_empty()) {
             placed.tag = tag;
@@ -331,12 +335,8 @@ impl Area {
 
 /// A placeable's Appearance, its template's row of placeable_types.gda (m2da 93), which names its state controller.
 pub fn placeable_appearance(install: &Index, template: &str) -> Option<i32> {
-    install
-        .read(&format!("{template}.utp"))
-        .and_then(|b| Placeable::parse(&b))
-        .ok()?
-        .int(PlaceableInt::Appearance)
-        .map(|a| a as i32)
+    let bytes = install.read(&format!("{template}.utp")).ok()?;
+    Template::parse(&bytes).ok()?.placeable().appearance().map(|a| a as i32)
 }
 
 /// A placeable's model: its template's Appearance, a row of placeable_types.gda, its ModelName.

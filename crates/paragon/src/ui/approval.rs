@@ -34,10 +34,10 @@ use crate::ui::gui::SharedTree;
 use crate::world::level::Install;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use daolib_sys::Creature;
 use paragon_core::gui::interface_queues;
 use paragon_core::gui::{AlertRequest, ApprovalNotice, ItemsReceived, LevelUpNotice, QuestBanner, QuestNotice};
 use paragon_core::world::codex::CodexUpdate;
+use paragon_formats::template::Template;
 
 use paragon_core::gui::panels::approval::*;
 
@@ -155,12 +155,8 @@ pub fn refresh(
             .as_ref()
             .cloned()
             .or_else(|| {
-                let g = install
-                    .0
-                    .read(&format!("{}.utc", o.resref))
-                    .ok()
-                    .and_then(|b| Creature::parse(&b).ok())?;
-                talks.text_of(|strings| g.name_text(strings))
+                let bytes = install.0.read(&format!("{}.utc", o.resref)).ok()?;
+                talks.text_of(Template::parse(&bytes).ok()?.creature().loc_name())
             })
             .unwrap_or_else(|| o.tag.clone())
     };
