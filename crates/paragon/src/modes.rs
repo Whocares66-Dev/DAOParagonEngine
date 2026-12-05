@@ -242,4 +242,139 @@ mod tests {
         update_for_test(app.world_mut());
         assert_eq!(app.world().resource::<Hooks>().0.len(), 4, "once: the force is used up");
     }
+
+    /// The pairs of systems of a transition schedule that touch the same data, one writing it, with no order between them.
+    fn conflicts(world: &mut World, label: impl bevy::ecs::schedule::ScheduleLabel) -> Vec<(String, String)> {
+        world
+            .try_schedule_scope(label, |world, schedule| {
+                if let Err(error) = schedule.initialize(world) {
+                    panic!("the schedule does not build: {error}");
+                }
+                let names: bevy::platform::collections::HashMap<_, String> = schedule
+                    .systems()
+                    .map(|systems| systems.map(|(key, system)| (key, system.name().to_string())).collect())
+                    .unwrap_or_default();
+                schedule
+                    .graph()
+                    .conflicting_systems()
+                    .0
+                    .iter()
+                    .map(|(a, b, _)| {
+                        (
+                            names.get(a).cloned().unwrap_or_default(),
+                            names.get(b).cloned().unwrap_or_default(),
+                        )
+                    })
+                    .collect()
+            })
+            .expect("the hooks' schedule is registered")
+    }
+
+    /// The hooks of one enter or leave run in no order among themselves, where the exe's enter runs its acts in one
+    /// (`GameModeExplore::Enter` 0x0070E820: the default character 0x0070E959, the glow's key 0x0070E9E1, the pending target
+    /// +0xBC), so no two hooks of one transition shall touch the same state with one of them writing it: each transition
+    /// schedule the real plugins fill shall build with no such pair.
+    #[test]
+    fn the_hooks_of_one_transition_write_disjoint_state() {
+        let mut app = App::new();
+        app.init_resource::<ScriptWorld>()
+            .add_plugins((ModesPlugin, crate::input::InputPlugin, crate::render::glow::GlowPlugin));
+        #[cfg(feature = "gui")]
+        {
+            crate::ui::gui::add_mode_hooks(&mut app);
+            let pairs = conflicts(app.world_mut(), OnEnter(Mode(GameMode::PartyPicker)));
+            assert!(pairs.is_empty(), "the picker's enter: {pairs:?}");
+        }
+        let pairs = conflicts(app.world_mut(), OnEnter(ExploreOrCombat));
+        assert!(pairs.is_empty(), "explore's enter: {pairs:?}");
+        let pairs = conflicts(app.world_mut(), OnExit(ExploreOrCombat));
+        assert!(pairs.is_empty(), "explore's leave: {pairs:?}");
+    }
+
+    /// A frame's host for the agreement test: it refuses conversations while `refuse` is set, and a conversation's leave
+    /// files `during_leave`'s request (an end action asking for a mode).
+    #[derive(Default)]
+    struct Host {
+        refuse: bool,
+        during_leave: Option<GameMode>,
+    }
+
+    impl paragon_core::game_modes::game_mode_controller::FrameHost for Host {
+        fn accept_conversation(
+            &mut self,
+            _world: &mut paragon_core::world::World,
+            _request: paragon_core::gui::ConversationRequest,
+        ) -> bool {
+            !self.refuse
+        }
+
+        fn delete_conversation(&mut self, world: &mut paragon_core::world::World) {
+            if let Some(mode) = self.during_leave.take() {
+                world.set_game_mode(mode, false);
+            }
+        }
+    }
+
+    /// A frame as the frame's head runs it: `ask` files what the frame's requests are, the controller's update with `host`,
+    /// its switch published, then the app's frame. Asserts the published mode is core's, and the mode left core's too where
+    /// there was a switch; answers the mode.
+    fn frame(app: &mut App, host: &mut Host, ask: impl FnOnce(&mut paragon_core::world::World)) -> GameMode {
+        ask(&mut app.world_mut().resource_mut::<ScriptWorld>().0);
+        let switch = app.world_mut().resource_mut::<ScriptWorld>().0.update_game_mode(host);
+        if let Some(switch) = switch {
+            publish_switch(app.world_mut(), switch);
+        }
+        app.update();
+        let controller = &app.world().resource::<ScriptWorld>().0.game_mode_controller;
+        let (mode, left) = (controller.mode(), controller.previous_mode());
+        assert_eq!(app.world().resource::<State<Mode>>().get().0, mode, "the published mode");
+        if switch.is_some() {
+            assert_eq!(app.world().resource::<PreviousState<Mode>>().get().0, left, "the mode left");
+        }
+        mode
+    }
+
+    /// After a run of frames with requests of every kind (queued, base, forced, refused, merged by a leave's request), the
+    /// published mode shall equal core's mode at the end of every frame, and the mode left core's after each switch:
+    /// `SwitchMode` (0x00641D30) is the one place the mode changes, storing the mode left (+0x88, 0x00641DA4) and the mode
+    /// entered (+0x78, 0x00641E2C).
+    #[test]
+    fn the_published_mode_agrees_with_cores_after_every_kind_of_request() {
+        use GameMode::{Dialog, Explore, Gui};
+        let mut app = App::new();
+        app.init_resource::<ScriptWorld>().add_plugins(ModesPlugin);
+        app.update();
+        let mut host = Host::default();
+        let talk = |w: &mut paragon_core::world::World| {
+            let owner = w.hero();
+            w.ask_conversation(paragon_core::gui::ConversationRequest {
+                owner,
+                other: paragon_core::scripting::value::OBJECT_INVALID,
+                tag: "talker".to_owned(),
+                file: "talk".to_owned(),
+                forced: false,
+            });
+        };
+        assert_eq!(frame(&mut app, &mut host, |_| {}), Explore, "nothing asked");
+        assert_eq!(frame(&mut app, &mut host, |w| w.ask_gui_mode()), Gui, "queued");
+        assert_eq!(frame(&mut app, &mut host, |w| assert!(w.finish_gui_mode())), Explore, "the base");
+        assert_eq!(frame(&mut app, &mut host, |w| w.set_game_mode(Explore, true)), Explore, "forced");
+        host.refuse = true;
+        let refused = |w: &mut paragon_core::world::World| {
+            talk(w);
+            w.set_game_mode(Gui, false);
+        };
+        assert_eq!(frame(&mut app, &mut host, refused), Gui, "refused, the next taken");
+        assert_eq!(frame(&mut app, &mut host, |w| assert!(w.finish_gui_mode())), Explore);
+        host.refuse = false;
+        assert_eq!(frame(&mut app, &mut host, talk), Dialog, "accepted");
+        assert_eq!(frame(&mut app, &mut host, |_| {}), Dialog, "not finished");
+        host.during_leave = Some(Gui);
+        assert_eq!(
+            frame(&mut app, &mut host, |w| assert!(w.mark_dialogue_finished())),
+            Gui,
+            "the leave's request merged into the switch"
+        );
+        assert_eq!(frame(&mut app, &mut host, |w| assert!(w.finish_gui_mode())), Explore);
+    }
 }
