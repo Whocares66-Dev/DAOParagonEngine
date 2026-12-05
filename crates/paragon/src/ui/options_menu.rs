@@ -90,6 +90,13 @@ pub fn apply(
     if world.0.interface.game_difficulty != difficulty {
         world.0.interface.game_difficulty = difficulty;
     }
+    // An OK (or Alt+Enter) tells the module: `HandleMessage_CommitOptionsMessage` (0x005E6B60) queues it
+    // OPTIONS_CHANGED after the save and the apply, where there is a module (the campaign's module script sets the
+    // party's difficulty again on it). The commit holds the ask, since it has no world; the difficulty above is the
+    // live one the script will read.
+    if t.options.take_options_changed() {
+        paragon_core::gui::panels::options::raise_options_changed(&mut world.0);
+    }
     // ShowGore (ClientOptions +0x88): off draws no blood and answers GetCreatureGoreLevel 0.0 (creature/gore.rs).
     let show_gore = t.options.get(&["GameOptions", "ShowGore"]).as_deref() != Some("0");
     if world.0.interface.show_gore != show_gore {

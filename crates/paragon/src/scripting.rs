@@ -336,32 +336,50 @@ fn apply_requested_effects(mut world: ResMut<ScriptWorld>, install: Option<Res<c
 }
 
 /// The client options the scripts read into the script world: the graphics detail (`GetGraphicsDetailLevel`, 0x00654CE0),
-/// AutoPauseCombat (+0xB8), ShowSpecialMoveFloaties (+0xF8) and PlotAssist (+0xA8) of `ClientOptions` (0x00C32938): the
-/// player's DragonAge.ini with Paragon's kept changes over it (options.rs), read once; set again whenever the world is a new
-/// one (a load).
-fn client_options(mut world: ResMut<ScriptWorld>, mut read: Local<Option<(i32, bool, bool, i32)>>) {
-    let (level, auto_pause, floaties, plot_assist) = *read.get_or_insert_with(|| {
-        let o = crate::ui::options::load();
-        (
-            o.number("VideoOptions.GraphicsDetailLevel") as i32,
-            o.number("GameOptions.AutoPauseCombat") != 0.0,
-            o.number("GameOptions.ShowSpecialMoveFloaties") != 0.0,
-            o.number("GameOptions.PlotAssist") as i32,
-        )
+/// AutoPauseCombat (+0xB8), ShowSpecialMoveFloaties (+0xF8) and PlotAssist (+0xA8) of `ClientOptions` (0x00C32938), each
+/// read by its getter at the call, so as the Options screen has them now and not as an OK last kept them (core's
+/// `Options::script_read`): followed each frame from the interface's options, which hold the screen's changes; before
+/// those are loaded, the player's DragonAge.ini with Paragon's kept changes over it (options.rs), read once.
+#[cfg(feature = "gui")]
+fn client_options(
+    tree: Option<Res<crate::ui::gui::SharedTree>>,
+    mut world: ResMut<ScriptWorld>,
+    mut start: Local<Option<paragon_core::gui::panels::options::ScriptRead>>,
+) {
+    let live = tree.and_then(|tree| {
+        let t = tree.0.lock().unwrap();
+        t.options.loaded().then(|| t.options.script_read())
     });
+    let read = live.unwrap_or_else(|| *start.get_or_insert_with(|| crate::ui::options::load().script_read()));
+    set_client_options(&mut world, read);
+}
+
+/// [`client_options`] without the interface: no screen changes an option, so the files' values, read once.
+#[cfg(not(feature = "gui"))]
+fn client_options(
+    mut world: ResMut<ScriptWorld>,
+    mut start: Local<Option<paragon_core::gui::panels::options::ScriptRead>>,
+) {
+    let read = *start.get_or_insert_with(|| crate::ui::options::load().script_read());
+    set_client_options(&mut world, read);
+}
+
+/// The options a script reads, put into the script world where they differ (a new world after a load has its own start
+/// values, and the world is marked changed only for a change).
+fn set_client_options(world: &mut ResMut<ScriptWorld>, read: paragon_core::gui::panels::options::ScriptRead) {
     let i = &world.0.interface;
-    if (
-        i.graphics_detail_level,
-        i.auto_pause_combat,
-        i.show_special_move_floaties,
-        i.plot_assist,
-    ) != (level, auto_pause, floaties, plot_assist)
-    {
+    let now = paragon_core::gui::panels::options::ScriptRead {
+        graphics_detail_level: i.graphics_detail_level,
+        auto_pause_combat: i.auto_pause_combat,
+        show_special_move_floaties: i.show_special_move_floaties,
+        plot_assist: i.plot_assist,
+    };
+    if now != read {
         let i = &mut world.0.interface;
-        i.graphics_detail_level = level;
-        i.auto_pause_combat = auto_pause;
-        i.show_special_move_floaties = floaties;
-        i.plot_assist = plot_assist;
+        i.graphics_detail_level = read.graphics_detail_level;
+        i.auto_pause_combat = read.auto_pause_combat;
+        i.show_special_move_floaties = read.show_special_move_floaties;
+        i.plot_assist = read.plot_assist;
     }
 }
 

@@ -1,6 +1,8 @@
 //! The game's options (issue #19): the values, their start values, the lists the screen offers and what the movie reads and sets.
 //! Moved from the app's ui/options.rs (#392), which reads and writes the files; its head says where the values come from.
 
+use crate::scripting::events::{EventData, Queued};
+use crate::world::World;
 use std::collections::BTreeMap;
 
 /// The values of every option as `Section.Key`.
@@ -28,7 +30,10 @@ const SUBTITLES_LEVEL: &str = "GameOptions.SubtitlesLevel";
 const SUBTITLES_FOR_ANOTHER_VOICE: &str = "1";
 
 /// The options the game keeps, with the values it starts with, by tab group (the movie's: Game 0, Online 1, Controls 2,
-/// Audio 3, Video 4). Stand-ins where the file lacks a key: the engine's own defaults are in `CClientOptions` and not read.
+/// Audio 3, Video 4): what an option holds where the file lacks its key, and what Restore Defaults gives its tab. The
+/// values are the ones `CClientOptions::CClientOptions` (0x005E7DD0) registers each option with, but the Online tab's,
+/// which Paragon starts off on purpose (the constructor starts most of them on: Paragon has no online service to send
+/// to), and `RevealPlotHelp`, which the constructor does not register.
 pub const DEFAULTS: &[(i32, &str, &str)] = &[
     (0, "GameOptions.DifficultyLevel", "1"),
     (0, "GameOptions.PlotAssist", "1"),
@@ -63,9 +68,11 @@ pub const DEFAULTS: &[(i32, &str, &str)] = &[
     (4, "VideoOptions.ResolutionWidth", "1024"),
     (4, "VideoOptions.ResolutionHeight", "768"),
     (4, "VideoOptions.FullScreen", "1"),
-    (4, "VideoOptions.UseVSync", "1"),
+    // The constructor's false (`RegisterOption(.., useVSync, false, "UseVSync")`).
+    (4, "VideoOptions.UseVSync", "0"),
     (4, "VideoOptions.Gamma", "0.5"),
-    (4, "VideoOptions.TexturePack", "2"),
+    // The constructor's 1 (stored at 0x005EBA5D).
+    (4, "VideoOptions.TexturePack", "1"),
     // The constructor's 3 (`CClientOptions::CClientOptions` 0x005E7DD0 stores it into +0x4F0 at 0x005EBE00; #438).
     (4, "VideoOptions.GraphicsDetailLevel", "3"),
     (4, "VideoOptions.AntialiasingLevel", "0"),
@@ -110,28 +117,14 @@ pub const ANTIALIAS_INDEX: &str = "AntialiasIndex";
 
 /// The options Paragon does not act on, with their label's and their tooltip's string in the talk table (the movie's
 /// `Localization.Strings.LOC_*`, whose ids the movie asks `GetTlkString` for): the screen shows the game's value and the
-/// option does nothing, and says so: a `*` after the label and a line in the tooltip ([`annotate`]). What Paragon does act on
-/// is the difficulty, the subtitles, the damage numbers, the sound's switches and volumes, and the display's mode and size.
+/// option does nothing, and says so: a `*` after the label and a line in the tooltip ([`annotate`]). They are the stereo
+/// switch (the mixer has no speaker mode) and the Online tab's. Every other option the screen shows is read somewhere:
+/// the game tab's by the scripts' getters and the rules (the plot assist, the gore, the tutorials, the pause at a fight's
+/// start, the autosave, the loot's shimmer, the floaties), the controls' by the camera and the clicks, and the video
+/// tab's by the window and the renderer (the vsync and the gamma, the texture quality, the graphics detail, the frame
+/// effects, the multisampling).
 pub const NOT_USED: &[(&str, u32, u32)] = &[
-    ("GameOptions.PlotAssist", 325579, 394667),
-    ("GameOptions.ShowGore", 325577, 394668),
-    ("GameOptions.ShowTutorials", 325578, 394675),
-    ("GameOptions.AutoPauseCombat", 325581, 394669),
-    ("GameOptions.AutoSave", 325582, 394670),
-    ("GameOptions.LootShimmer", 400704, 400705),
-    ("GameOptions.ShowSpecialMoveFloaties", 393717, 394674),
-    ("ControlOptions.MouseSensitivity", 325589, 394676),
-    ("ControlOptions.MouseZoomSensitivity", 325590, 394677),
-    ("ControlOptions.InvertXAxis", 325591, 394678),
-    ("ControlOptions.InvertYAxis", 325592, 394679),
-    ("ControlOptions.SwapMouseButtons", 393718, 394680),
     ("AudioOptions.UseStereoSound", 400511, 400512),
-    ("VideoOptions.UseVSync", 325602, 394690),
-    ("VideoOptions.Gamma", 325606, 394689),
-    ("VideoOptions.TexturePack", 376831, 394692),
-    ("VideoOptions.GraphicsDetailLevel", 376830, 394691),
-    ("VideoOptions.EnableFrameBufferEffects", 325611, 395035),
-    ("AntialiasIndex", 325616, 395034),
     ("OnlineOptions.EnableOnlineTelemetry", 376834, 395675),
     ("OnlineOptions.AutoDownloadOldEntitlements", 376837, 395680),
     ("OnlineOptions.AutoScreenshots", 377347, 395681),
@@ -170,6 +163,48 @@ pub struct Options {
     use_vsync: bool,
     /// The display change an OK asked for and the app has not yet applied ([`Options::take_display_change`]).
     display_change: Option<DisplayChange>,
+    /// An OK was given and the module has not yet been told ([`Options::take_options_changed`]).
+    options_changed: bool,
+}
+
+/// script.ldf's `EVENT_TYPE_OPTIONS_CHANGED`: `HandleMessage_CommitOptionsMessage` builds it with 0x60 (the store into
+/// the event's type at 0x005E6BFE).
+pub const OPTIONS_CHANGED: i32 = 96;
+
+/// The module is told of an OK on the Options screen (`CClientOptions::HandleMessage_CommitOptionsMessage` 0x005E6B60,
+/// after the save and `ApplyChangedOptions`): with a module (`GetModule` 0x005D4FC0, tested at 0x005E6BA2), an
+/// OPTIONS_CHANGED event of the module's own making is queued to the module with no delay
+/// (`AddEventDeltaTime(0, 0, module, module, 10, event)`, the call at 0x005E6C08), to be heard at the next drain: the
+/// module's script takes the options the player kept from it (the campaign's sets the party's difficulty again). With no
+/// module (the start menu's Options) nothing is queued.
+pub fn raise_options_changed(world: &mut World) {
+    let module = world.module();
+    if world.get(module).is_none() {
+        return;
+    }
+    let mut event = EventData::new(OPTIONS_CHANGED);
+    event.creator = module;
+    event.target = module;
+    let at = world.world_ms();
+    world.queue_delayed(Queued {
+        at,
+        event,
+        script: None,
+    });
+}
+
+/// The client options a script's getter or a rule reads at its call, each the engine's one options object's attribute
+/// (`g_ClientOptions` 0x00C32938) as it is at that moment ([`Options::script_read`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScriptRead {
+    /// `GetGraphicsDetailLevel` (0x00654CE0) and the corpse limit (`GetCorpseLimit` 0x007C4BD0): GraphicsDetailLevel.
+    pub graphics_detail_level: i32,
+    /// `GetAutoPauseCombatStatus` (0x0065E520): AutoPauseCombat (+0xB8, `ADD ECX, 0xB8` at 0x0065E526).
+    pub auto_pause_combat: bool,
+    /// `GetShowSpecialMoveFloaties` (0x00666340): ShowSpecialMoveFloaties (+0xF8).
+    pub show_special_move_floaties: bool,
+    /// `GetGamePlotAssist` (0x00666B10): PlotAssist (+0xA8).
+    pub plot_assist: i32,
 }
 
 /// The options whose change `ApplyChangedOptions` (0x005E1370) answers with `SetDisplayMode`, in the order it compares
@@ -382,6 +417,7 @@ impl Options {
             window: (0, 0),
             use_vsync: false,
             display_change: None,
+            options_changed: false,
         };
         // `LoadFromDragonAgeIni` sets the global from the option read (0x005E66A1).
         options.use_vsync = options.use_vsync_option();
@@ -427,8 +463,31 @@ impl Options {
         if let Some(change) = self.changed_display() {
             self.display_change = Some(change);
         }
+        // The module's OPTIONS_CHANGED event (0x005E6B9A to 0x005E6C08), which needs the world: held for the app
+        // ([`Self::take_options_changed`], [`raise_options_changed`]).
+        self.options_changed = true;
         self.kept = self.values.clone();
         text
+    }
+
+    /// Whether an OK was given since this was last asked: the app then tells the module ([`raise_options_changed`]).
+    pub fn take_options_changed(&mut self) -> bool {
+        std::mem::take(&mut self.options_changed)
+    }
+
+    /// What a script's getter or a rule reads of the options at its call: the live values, not the kept ones. The four
+    /// getters read the options object's attributes themselves (`g_ClientOptions`, [`ScriptRead`]), and
+    /// `HandleMessage_SetClientOptionMessage` (0x005DE180) sets the attribute as the screen's control is moved
+    /// (`SetFromText`, before any OK), so a script sees a change at once; a close without OK puts the kept value back
+    /// into the same attribute ([`Self::revert`]), and the script then sees that. (The renderer's options are another
+    /// matter: `ApplyChangedOptions` hands them over at OK, [`Self::saved`].)
+    pub fn script_read(&self) -> ScriptRead {
+        ScriptRead {
+            graphics_detail_level: self.number("VideoOptions.GraphicsDetailLevel") as i32,
+            auto_pause_combat: self.number("GameOptions.AutoPauseCombat") != 0.0,
+            show_special_move_floaties: self.number("GameOptions.ShowSpecialMoveFloaties") != 0.0,
+            plot_assist: self.number("GameOptions.PlotAssist") as i32,
+        }
     }
 
     /// The display's part of `CClientOptions::ApplyChangedOptions` (0x005E1370), each option's text compared with the one
@@ -1754,5 +1813,84 @@ mod options_reset_tests {
         o.set("VideoOptions.GraphicsDetailLevel", "0");
         o.commit_options_message();
         assert_eq!(o.saved().number("VideoOptions.GraphicsDetailLevel"), 0.0);
+    }
+}
+
+#[cfg(test)]
+// Contracts of the options as the scripts and the module meet them.
+mod options_script_tests {
+    use super::*;
+
+    /// When the Options screen sets an option, a script's read of it shall give the new value at once, before any OK,
+    /// while the options kept for the renderer still hold the old one; and when the screen closes without OK, the
+    /// script's read shall give the kept value again. [GetAutoPauseCombatStatus 0x0065E520, GetGamePlotAssist
+    /// 0x00666B10, GetShowSpecialMoveFloaties 0x00666340, GetGraphicsDetailLevel 0x00654CE0: each reads g_ClientOptions;
+    /// HandleMessage_SetClientOptionMessage 0x005DE180; RevertAll 0x005E5F60]
+    #[test]
+    fn a_script_reads_an_option_as_the_screen_last_set_it() {
+        let mut o = Options::from_texts(
+            Some("[GameOptions]\nAutoPauseCombat=0\nPlotAssist=1\n[VideoOptions]\nGraphicsDetailLevel=3\n"),
+            None,
+        );
+        o.backup();
+        let kept = o.script_read();
+        assert!(!kept.auto_pause_combat);
+        o.set("GameOptions.AutoPauseCombat", "1");
+        o.set("GameOptions.PlotAssist", "2");
+        o.set("GameOptions.ShowSpecialMoveFloaties", "0");
+        o.set("VideoOptions.GraphicsDetailLevel", "1");
+        assert_eq!(
+            o.script_read(),
+            ScriptRead {
+                graphics_detail_level: 1,
+                auto_pause_combat: true,
+                show_special_move_floaties: false,
+                plot_assist: 2,
+            },
+            "seen before OK"
+        );
+        assert_eq!(o.saved().script_read(), kept, "the options kept for the renderer wait for OK");
+        o.revert();
+        assert_eq!(o.script_read(), kept, "a close without OK puts the kept values back");
+    }
+
+    /// When the player gives OK on the Options screen while a module is loaded, the engine shall queue one
+    /// OPTIONS_CHANGED event (96) to the module, the module its creator, to be heard at the next drain; a value set
+    /// without OK shall queue none. [HandleMessage_CommitOptionsMessage 0x005E6B60: the type 0x60 at 0x005E6BFE,
+    /// AddEventDeltaTime at 0x005E6C08]
+    #[test]
+    fn an_ok_on_the_options_screen_tells_the_module() {
+        let mut w = World::default();
+        let module = w.module();
+        let mut o = Options::from_texts(None, None);
+        let heard = |w: &World| -> Vec<(u32, i32, u32)> {
+            w.pending_events()
+                .into_iter()
+                .filter(|(_, q)| q.event.kind == OPTIONS_CHANGED)
+                .map(|(to, q)| (to, q.event.kind, q.event.creator))
+                .collect()
+        };
+        o.set("GameOptions.DifficultyLevel", "2");
+        if o.take_options_changed() {
+            raise_options_changed(&mut w);
+        }
+        assert!(heard(&w).is_empty(), "a value set is no OK");
+        o.commit_options_message();
+        if o.take_options_changed() {
+            raise_options_changed(&mut w);
+        }
+        assert_eq!(heard(&w), [(module, OPTIONS_CHANGED, module)]);
+        assert!(!o.take_options_changed(), "one OK, one event");
+    }
+
+    /// Where DragonAge.ini lacks an option's key, the option shall hold the value the engine's options object is made
+    /// with: no vsync, the medium texture pack, graphics detail 3. [CClientOptions::CClientOptions 0x005E7DD0: UseVSync
+    /// registered false, TexturePack's 1 stored at 0x005EBA5D, GraphicsDetailLevel's 3 at 0x005EBE00]
+    #[test]
+    fn an_option_the_file_lacks_holds_the_constructors_value() {
+        let o = Options::from_texts(None, None);
+        assert!(!o.vsync());
+        assert_eq!(o.texture_quality(), 1);
+        assert_eq!(o.script_read().graphics_detail_level, 3);
     }
 }
