@@ -69,7 +69,11 @@ pub fn take_movie_writes(tree: &mut Tree, actions: &mut PlotActions) -> bool {
         taken = true;
     }
     for (n, id) in actions.shown.iter().enumerate() {
-        if tree.written.remove(&format!("ArmyControl.Armies.{n}.Updated")).is_some() {
+        if tree
+            .written
+            .remove(&format!("ArmyControl.Armies.{n}.Updated"))
+            .is_some()
+        {
             actions.updated.remove(id);
             taken = true;
         }

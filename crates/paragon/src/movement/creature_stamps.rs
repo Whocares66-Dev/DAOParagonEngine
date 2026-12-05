@@ -47,9 +47,12 @@ pub fn sync(
         &mut world.bypass_change_detection().0,
         area,
         &data,
-        drawn
-            .iter_mut()
-            .map(|(id, walker)| (*id, walker.as_mut().map(|w| &mut w.bypass_change_detection().controller))),
+        drawn.iter_mut().map(|(id, walker)| {
+            (
+                *id,
+                walker.as_mut().map(|w| &mut w.bypass_change_detection().controller),
+            )
+        }),
     );
     if let Ok(mut c) = COST.lock() {
         let ns = started.elapsed().as_nanos() as u64;

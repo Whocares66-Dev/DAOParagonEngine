@@ -36,7 +36,10 @@ impl ObjectId {
             return;
         };
         let replaced = world.resource_mut::<Objects>().by_id.insert(id, context.entity);
-        debug_assert!(replaced.is_none_or(|e| e == context.entity), "object {id} listed for two entities");
+        debug_assert!(
+            replaced.is_none_or(|e| e == context.entity),
+            "object {id} listed for two entities"
+        );
     }
 
     fn unlisted(mut world: DeferredWorld, context: HookContext) {
@@ -320,7 +323,10 @@ impl World {
     /// Every object, in ascending id order (as [`World::ids`]).
     pub fn objects(&self) -> impl Iterator<Item = &Object> + '_ {
         let ecs = &self.0;
-        ecs.resource::<Objects>().by_id.values().filter_map(move |&e| ecs.get::<Object>(e))
+        ecs.resource::<Objects>()
+            .by_id
+            .values()
+            .filter_map(move |&e| ecs.get::<Object>(e))
     }
 
     /// The entity of the object of id `id`: what a host that keeps its own components on an object's entity reaches it by.
@@ -358,7 +364,7 @@ impl World {
 
     /// The object of id `id` taken out of the table and its entity despawned, with none of a destruction's steps: what is
     /// made and never placed leaves no trace but its spent id, which its pool's cursor keeps.
-    pub(crate) fn remove_object(&mut self, id: u32) -> Option<Object> {
+    pub(crate) fn despawn_object(&mut self, id: u32) -> Option<Object> {
         let entity = self.entity_of(id)?;
         let o = self.0.entity_mut(entity).take::<Object>();
         // The despawn discards the id, whose hook takes the entity off `Objects`.
@@ -458,7 +464,7 @@ impl World {
         // Out of the module's tag index and its area's lists (`~CCObject` 0x0069A140: 0x00600270, `RemoveFromArea`).
         self.unregister(id);
         self.forget_in_area(id);
-        let o = self.remove_object(id)?;
+        let o = self.despawn_object(id)?;
         self.destroyed.push(id);
         // ~CCObject (0x0069A140) ends every bark the object owns or takes part in, its voice's fade cut (`Clear(id, 0, 1)`).
         let clear = crate::conversation::ambient::BarkClear::of(id, true);

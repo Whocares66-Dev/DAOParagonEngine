@@ -738,7 +738,12 @@ fn alive_in_its_area() -> (World, u32, u32) {
 
 /// One sync over the creatures `drawn`, none with a movement controller; how many stamps it placed.
 fn sync_drawn(sync: &mut StampSync, w: &mut World, area: u32, data: &dyn Data, drawn: &[u32]) -> u64 {
-    sync.sync(w, area, data, drawn.iter().map(|&id| (id, None::<&mut MovementController>)))
+    sync.sync(
+        w,
+        area,
+        data,
+        drawn.iter().map(|&id| (id, None::<&mut MovementController>)),
+    )
 }
 
 /// The stamp `area`'s grid holds for `c`.
@@ -769,7 +774,12 @@ fn open_item_w3_the_sync_stamps_a_drawn_living_active_creature_and_lifts_the_oth
     for case in cases {
         let (mut w, c, area) = alive_in_its_area();
         let mut sync = StampSync::default();
-        assert_eq!(sync_drawn(&mut sync, &mut w, area, &Decay(DECAYS), &[c]), 1, "{}", case.name);
+        assert_eq!(
+            sync_drawn(&mut sync, &mut w, area, &Decay(DECAYS), &[c]),
+            1,
+            "{}",
+            case.name
+        );
         assert_eq!(
             stamp_of(&w, area, c).map(|s| (s.position, s.soft)),
             Some((Vec2::new(5.0, 5.0), false)),
@@ -799,7 +809,11 @@ fn open_item_w3_the_sync_places_again_at_a_stop_asked_and_takes_the_ask() {
         ..Default::default()
     };
     sync.sync(&mut w, area, &Decay(DECAYS), [(c, Some(&mut walking))]);
-    assert_eq!(stamp_of(&w, area, c).map(|s| s.soft), Some(true), "first placed while walking: soft");
+    assert_eq!(
+        stamp_of(&w, area, c).map(|s| s.soft),
+        Some(true),
+        "first placed while walking: soft"
+    );
     let mut stood = MovementController::<()>::default();
     assert_eq!(sync.sync(&mut w, area, &Decay(DECAYS), [(c, Some(&mut stood))]), 0);
     assert_eq!(
@@ -809,7 +823,11 @@ fn open_item_w3_the_sync_places_again_at_a_stop_asked_and_takes_the_ask() {
     );
     stood.obstacle_due = true;
     assert_eq!(sync.sync(&mut w, area, &Decay(DECAYS), [(c, Some(&mut stood))]), 1);
-    assert_eq!(stamp_of(&w, area, c).map(|s| s.soft), Some(false), "the stop's stamp: hard");
+    assert_eq!(
+        stamp_of(&w, area, c).map(|s| s.soft),
+        Some(false),
+        "the stop's stamp: hard"
+    );
     assert!(!stood.obstacle_due, "the ask is taken");
 }
 

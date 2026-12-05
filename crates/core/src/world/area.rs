@@ -779,7 +779,7 @@ pub fn add_store(
     let id = world.add_as(None, ObjectType::Store, tag, template, area_object, at);
     let Some(tt) = template_locals else {
         // Never in the area and nothing made of it yet: it leaves no trace but its spent id, which the pool's cursor keeps.
-        world.remove_object(id);
+        world.despawn_object(id);
         return None;
     };
     let o = world.get_mut(id)?;

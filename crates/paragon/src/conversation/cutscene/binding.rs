@@ -1068,7 +1068,11 @@ mod tests {
                 ..Default::default()
             };
             set_visible(&mut world, actors, 0, &mut acted, false);
-            (std::mem::take(&mut world.effects_requests), creature, acted.out_of_scene)
+            (
+                std::mem::take(&mut world.effects_requests),
+                creature,
+                acted.out_of_scene,
+            )
         };
         let (requests, _, out) = hide(&[actor(PARENT, None), actor(CRUST, Some(PARENT as i32))]);
         assert!(

@@ -673,7 +673,10 @@ impl std::fmt::Debug for World {
 impl World {
     /// The rules' world in `ecs`, which [`World::install`] has made one.
     pub fn from_ecs(ecs: &bevy_ecs::world::World) -> &World {
-        debug_assert!(ecs.contains_resource::<WorldState>(), "a Bevy world the rules' world was installed in");
+        debug_assert!(
+            ecs.contains_resource::<WorldState>(),
+            "a Bevy world the rules' world was installed in"
+        );
         // SAFETY: `World` is `#[repr(transparent)]` over `bevy_ecs::world::World`, its only field, so the two have one
         // layout and a reference to one is a valid reference to the other, with the same lifetime and the same borrow.
         unsafe { &*std::ptr::from_ref(ecs).cast::<World>() }
@@ -681,7 +684,10 @@ impl World {
 
     /// [`World::from_ecs`], to change it.
     pub fn from_ecs_mut(ecs: &mut bevy_ecs::world::World) -> &mut World {
-        debug_assert!(ecs.contains_resource::<WorldState>(), "a Bevy world the rules' world was installed in");
+        debug_assert!(
+            ecs.contains_resource::<WorldState>(),
+            "a Bevy world the rules' world was installed in"
+        );
         // SAFETY: as in `from_ecs`: one layout, so the exclusive borrow of the Bevy world is the exclusive borrow of this.
         unsafe { &mut *std::ptr::from_mut(ecs).cast::<World>() }
     }
@@ -892,7 +898,11 @@ mod tests {
         w.switch_mode_at_once(GameMode::Loading, true);
         assert_eq!(w.game_mode_controller.mode(), GameMode::Loading);
         assert!(w.band_pass_due, "the base enter asks the band pass");
-        assert_eq!(loading_entered(&mut w), 1, "a switch into a mode: the host seeds its idle cursor");
+        assert_eq!(
+            loading_entered(&mut w),
+            1,
+            "a switch into a mode: the host seeds its idle cursor"
+        );
 
         w.band_pass_due = false;
         w.interface.loading.interruptible = true;

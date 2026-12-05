@@ -338,7 +338,10 @@ const SAVED_OUT_OF_ORDER: [u32; 4] = [900, 300, 700, 500];
 #[test]
 fn every_pass_over_the_objects_visits_them_in_ascending_id() {
     let mut w = bare_world();
-    let made: Vec<u32> = SAVED_OUT_OF_ORDER.iter().map(|&id| waypoint(&mut w, Some(id))).collect();
+    let made: Vec<u32> = SAVED_OUT_OF_ORDER
+        .iter()
+        .map(|&id| waypoint(&mut w, Some(id)))
+        .collect();
     assert_eq!(made, SAVED_OUT_OF_ORDER, "fixture: each made under the id asked");
     let mut ascending = w.ids();
     ascending.sort_unstable();
@@ -363,8 +366,16 @@ fn an_object_put_under_its_saved_id_is_found_by_it_alone() {
     assert_eq!(w.module(), SAVED_MODULE_ID);
     assert!(w.get(made).is_none(), "the id it was made under finds nothing");
     assert_eq!(w.get(SAVED_MODULE_ID).map(|o| o.id), Some(SAVED_MODULE_ID));
-    assert_eq!(w.ids().last(), Some(&SAVED_MODULE_ID), "the highest id, last in the order");
-    assert_ne!(waypoint(&mut w, Some(SAVED_MODULE_ID)), SAVED_MODULE_ID, "the saved id is held");
+    assert_eq!(
+        w.ids().last(),
+        Some(&SAVED_MODULE_ID),
+        "the highest id, last in the order"
+    );
+    assert_ne!(
+        waypoint(&mut w, Some(SAVED_MODULE_ID)),
+        SAVED_MODULE_ID,
+        "the saved id is held"
+    );
 }
 
 /// When the app looks an id up as "an object", the object table shall answer a placed object and never an area, the

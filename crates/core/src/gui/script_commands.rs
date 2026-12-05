@@ -257,6 +257,8 @@ impl Functions<'_> {
     /// The input mode `TrainingTutorialMode` that the exe pushes with a session begun (0x00692FBE) and pops when it ends (0x006930A2)
     /// is the host's input groups (`input/contexts.rs`), which reads `Interface::training_mode`.
     pub(crate) fn set_training_mode(&mut self, requested: i32) -> Result<(), String> {
+        // GetGameMode (CALL 0x005D5E70 at 0x006930BE), read before the interface is borrowed: nothing below changes it.
+        let game_mode = self.game.world.game_mode_controller.mode();
         let ui = &mut self.game.world.interface;
         let mut mode = requested;
         if mode != 0 {
@@ -285,7 +287,6 @@ impl Functions<'_> {
             // The ending clears every GUI highlight (0x0069307B, 0x0060EAE0), then works by the game mode (0x006930BE).
             ui.training_mode = 0; // 0x00693064
             ui.gui_highlights = [None; GUI_HIGHLIGHTS];
-            let game_mode = self.game.world.game_mode_controller.mode(); // GetGameMode, CALL 0x005D5E70 at 0x006930BE
             match game_mode {
                 GameMode::Explore | GameMode::Combat => {
                     self.game.world.set_paused(false); // `SetPaused(0, 0)`, 0x00693140

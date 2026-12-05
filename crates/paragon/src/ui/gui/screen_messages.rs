@@ -791,10 +791,7 @@ pub(super) fn screen_keys(
         return;
     }
     let mut out = messages.0.lock().unwrap();
-    let playing = *mode.get().is_explore_or_combat()
-        && !tree.popup
-        && !tree.any_screen()
-        && tree.container.is_none();
+    let playing = mode.get().is_explore_or_combat() && !tree.popup && !tree.any_screen() && tree.container.is_none();
     let mut escape = false;
     let mut menu = false;
     for m in keys.read() {

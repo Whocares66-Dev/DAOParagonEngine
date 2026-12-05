@@ -132,18 +132,6 @@ pub fn shown_grid_in(world: &World) -> Option<&WalkGrid> {
     shown_grid(&script.0, world.get_resource::<crate::world::level::ShownArea>())
 }
 
-/// The walk grid of the area shown, to write.
-pub fn shown_grid_mut<'w>(
-    world: &'w mut paragon_core::world::World,
-    shown: Option<&crate::world::level::ShownArea>,
-) -> Option<&'w mut WalkGrid> {
-    world.walk_grid_mut(
-        shown
-            .and_then(|s| s.0)
-            .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID),
-    )
-}
-
 /// The walk grid of the area shown, for the script host and the readers of the layout's static cells (a `Data` is made in
 /// many places): the world's as it was when a placeable's, a trap's or an area effect's stamp last changed it.
 static CURRENT: RwLock<Option<(u64, Arc<WalkGrid>)>> = RwLock::new(None);

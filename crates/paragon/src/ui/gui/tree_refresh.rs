@@ -106,8 +106,11 @@ pub(super) fn refresh_tree(
     mut cache: Local<std::collections::HashMap<i32, Slot>>,
     mut area_names: Local<(String, String)>,
     portraits: Res<crate::ui::portrait::PortraitNames>,
-    dialogue: Res<crate::conversation::dialogue::open_conversation::Dialogue>,
-    held: Res<crate::conversation::dialogue::open_conversation::RepliesHeld>,
+    // One parameter for the conversation's two (a system takes at most 16).
+    (dialogue, held): (
+        Res<crate::conversation::dialogue::open_conversation::Dialogue>,
+        Res<crate::conversation::dialogue::open_conversation::RepliesHeld>,
+    ),
     cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
     mut item_names: Local<ItemCache>,
     mut last_container: Local<Option<u32>>,

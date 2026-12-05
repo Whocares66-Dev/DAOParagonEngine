@@ -232,14 +232,17 @@ fn regions(
 }
 
 /// `MusicController::Update` (0x005BB630) with the frame's mode, then the theme's events kept to their `music_state`.
-fn update(time: Res<Time>, mode: Res<State<paragon_core::gui::GameMode>>, mut music: ResMut<Music>, mut mixer: ResMut<Mixer>) {
+fn update(
+    time: Res<Time>,
+    mode: Res<State<paragon_core::gui::GameMode>>,
+    mut music: ResMut<Music>,
+    mut mixer: ResMut<Mixer>,
+) {
     let _phase = daolib_sys::profile::phase("sys music::update");
     let music = &mut *music;
     music.events.clock += time.delta_secs();
     let mut player = ThemePlayer::new(&mut music.events, &mut mixer);
-    music
-        .controller
-        .update(*mode.get(), time.delta_secs(), &mut player);
+    music.controller.update(*mode.get(), time.delta_secs(), &mut player);
     player.follow_all();
     music.sounding = music.controller.sounding_track(&player).map(str::to_owned);
 }

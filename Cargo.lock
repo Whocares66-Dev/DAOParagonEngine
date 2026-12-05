@@ -5218,6 +5218,10 @@ dependencies = [
 [[package]]
 name = "paragon-core"
 version = "0.1.0"
+dependencies = [
+ "bevy_ecs",
+ "bevy_state",
+]
 
 [[package]]
 name = "paragon-data"

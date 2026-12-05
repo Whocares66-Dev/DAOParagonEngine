@@ -672,7 +672,7 @@ mod tests {
     #[test]
     fn update_idle_cursor_0x00694880_a_move_in_either_axis_shows_standard_and_restarts() {
         let mut idle = Idle::default();
-        idle.enter(1, (4, 4));
+        idle.enter((4, 4));
         assert_eq!(idle.step((5, 4), 10.0), Some(STANDARD));
         assert_eq!(idle.step((5, 5), 10.0), Some(STANDARD));
         // The idle time restarted from 0: a still pointer is not hidden until it is over the hide time again.
@@ -705,7 +705,7 @@ mod tests {
     #[test]
     fn update_idle_cursor_0x00694880_keeps_hiding_every_still_frame() {
         let mut idle = Idle::default();
-        idle.enter(1, (9, 9));
+        idle.enter((9, 9));
         // The enter seeds the idle time with exactly the hide time (0x00694BE0): one frame takes it over.
         assert_eq!(idle.step((9, 9), 0.1), Some("hidden_cursor"));
         for _ in 0..5 {

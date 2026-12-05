@@ -1124,7 +1124,7 @@ impl Volumes {
 /// left where it was.
 fn place_listener(
     cutscenes: Option<Res<crate::conversation::cutscene::Cutscenes>>,
-    mode: Res<State<paragon_core::gui::GameMode>>,
+    mode: Res<bevy::state::state::State<paragon_core::gui::GameMode>>,
     mixer: Res<Mixer>,
     mut listener: ResMut<Listener>,
     cameras: Query<&GlobalTransform, With<Camera3d>>,

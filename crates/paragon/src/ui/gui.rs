@@ -204,8 +204,7 @@ impl Plugin for GuiPlugin {
                     script_screen_asks.before(refresh_tree),
                     (crate::ui::fademap::refresh, crate::ui::army::sync).chain(),
                     (
-                        crate::ui::party::open_step
-                            .run_if(in_state(paragon_core::gui::GameMode::PartyPicker)),
+                        crate::ui::party::open_step.run_if(in_state(paragon_core::gui::GameMode::PartyPicker)),
                         crate::ui::party::keys,
                         crate::ui::party::hold,
                         crate::ui::party::close_step,

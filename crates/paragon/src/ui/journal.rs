@@ -69,7 +69,10 @@ pub fn journal_view(
         return;
     }
     // What the movie wrote of the groups (core's `take_group_writes`): the world is marked changed only where it wrote.
-    if take_group_writes(&mut tree.0.lock().unwrap(), &mut world.bypass_change_detection().0.journal) {
+    if take_group_writes(
+        &mut tree.0.lock().unwrap(),
+        &mut world.bypass_change_detection().0.journal,
+    ) {
         world.set_changed();
     }
     if time.elapsed_secs() < *next {
