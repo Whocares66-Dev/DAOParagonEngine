@@ -33,7 +33,7 @@ fn names(index: &Index, extension: &str) -> BTreeSet<String> {
 }
 
 /// The plot files the install's index lists and reads, at the least: its readable archives hold 1,199, the enciphered
-/// add-ins' copies are listed and not read.
+/// add-ins' copies are listed and refused.
 const READABLE_AT_LEAST: usize = 800;
 
 /// The first number the game's plots give a defined flag (DAOLib's survey of them, `dev/PLOTS.md`): the numbers between
@@ -41,7 +41,7 @@ const READABLE_AT_LEAST: usize = 800;
 const FIRST_DEFINED_USED: i32 = 256;
 
 /// Every plot file the install reads shall parse as a plot file and hold a plot; each `plt_` plot shall have a GUID of
-/// 32 hex digits and a script, and each of its flags a number stored (0 to 127) or defined (256 and up) that finds it;
+/// 32 hex digits (a script it may lack: `plt_orz100pt_entguard` has none), and each of its flags a number stored (0 to 127) or defined (256 and up) that finds it;
 /// and some plot shall have defined flags.
 #[test]
 fn the_installs_plots_read() {
@@ -77,9 +77,6 @@ fn the_installs_plots_read() {
             let guid = p.guid.as_deref().unwrap_or_default();
             if guid.len() != 32 || !guid.chars().all(|c| c.is_ascii_hexdigit()) {
                 wrong.push(format!("{name}: GUID {guid:?}"));
-            }
-            if p.script.as_deref().unwrap_or_default().is_empty() {
-                wrong.push(format!("{name}: no script"));
             }
             for f in &p.flags {
                 let id = f.id.unwrap_or(0);

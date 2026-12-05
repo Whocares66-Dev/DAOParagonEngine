@@ -165,7 +165,7 @@ pub fn seconds(sample: &fsb::Sample) -> f32 {
     sample.frames as f32 / sample.rate.max(1) as f32
 }
 
-/// A file's bytes that do not read as the format says, as an I/O error.
+/// A file's bytes that fail the format's reader, as an I/O error.
 fn invalid(e: ReadError) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, e)
 }
