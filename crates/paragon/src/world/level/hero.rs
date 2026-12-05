@@ -3,6 +3,7 @@
 use crate::creature::anim::ClipKinds;
 use crate::render::material::DefaultTextures;
 use crate::render::render_path::{AreaLight, AreaLook};
+use crate::scripting::rules;
 use crate::vector::ToCore;
 use crate::vector::ToGlam;
 use crate::world::level::creature_spawn::{ClipRest, ClipTree, EyeBind, spawn_creature};
@@ -11,6 +12,7 @@ use crate::world::level::lights::{LevelLights, ObjectLighting};
 use crate::world::level::loader::{Cache, Loader};
 use crate::world::level::redraw::{HeroDrawnFrom, Redraw};
 use crate::world::level::{Install, LevelRoot, MaterialDefinitions, ShownArea, StartAt};
+use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -122,41 +124,18 @@ fn walker_clips(
 /// armour, hm_arm_hvya_0, unless said), at PARAGON_START ("x,y" in the level) or the walkable cell
 /// nearest the grid's middle, with PARAGON_WALK's clip as its walk cycle (mov.walkf.ani, the
 /// humanoid walk, unless said; the ogre's own are in enciphered add-in archives).
-pub fn spawn_character(
-    mut commands: Commands,
-    install: Res<Install>,
-    definitions: Res<MaterialDefinitions>,
-    defaults: Res<DefaultTextures>,
-    area: Res<AreaLight>,
-    look: Res<AreaLook>,
-    shown: Option<Res<ShownArea>>,
-    ground: Option<Res<crate::movement::ground::Ground>>,
-    roots: Query<Entity, With<LevelRoot>>,
-    mut assets: DrawAssets,
-    level_lights: Option<Res<LevelLights>>,
-    (mut bindposes, mut clips, mut graphs): (
-        ResMut<Assets<SkinnedMeshInverseBindposes>>,
-        crate::audio::creature_sound::NamedClips,
-        ResMut<Assets<AnimationGraph>>,
-    ),
-    script_world: Option<Res<crate::scripting::ScriptWorld>>,
-    // Where it starts, and the hero's entity where it is drawn again (`redraw_hero`).
-    (start_at, redraw): (Option<Res<StartAt>>, Option<Res<Redraw>>),
-    mut drawn: Query<(
-        &Transform,
-        Option<&mut crate::scripting::performer::Performer>,
-        Option<&mut Walker>,
-    )>,
-) {
-    let grid = script_world
-        .as_ref()
-        .and_then(|w| crate::movement::walk::shown_grid(&w.0, shown.as_deref()));
-    let (Some(grid), Ok(root)) = (grid, roots.single()) else {
+pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
+    // What the rules give the drawing, read first: the walk grid of the area shown and the start on it, the hero, its looks
+    // and its model's level.
+    let Some(w) = rules::has_rules(world).then(|| rules::rules(world)) else {
         return;
     };
-    let redraw = redraw.map(|r| r.0);
+    let Some(grid) = crate::movement::walk::shown_grid(w, world.get_resource::<ShownArea>()) else {
+        return;
+    };
     let _phase = daolib_sys::profile::phase("spawn_character (self)");
-    let turn = start_at.as_ref().and_then(|s| s.1);
+    let start_at = world.get_resource::<StartAt>();
+    let turn = start_at.and_then(|s| s.1);
     let start = start_at.and_then(|s| s.0).or_else(|| {
         std::env::var("PARAGON_START")
             .ok()
@@ -176,9 +155,37 @@ pub fn spawn_character(
     let Some(start) = start else { return };
     let (row, column) = grid.cell_of(start.core());
     let mut at = start.extend(grid.height(row, column));
-    if let Some(ground) = &ground {
+    if let Some(ground) = world.get_resource::<crate::movement::ground::Ground>() {
         at.z = ground.height(at.to_array());
     }
+    let hero = w.hero();
+    let current_look = crate::creature::character::hero_look(w);
+    // `BuildModel` ends with `SetupMovementPath` (0x006BE2C7): a figure drawn again gives its controller the model's level.
+    let model_lod =
+        paragon_core::rendering::model_node::lod_of_band(paragon_core::rendering::lod_band::band(w, hero)) as i32;
+    let Ok(HeroDraw {
+        mut commands,
+        install,
+        definitions,
+        defaults,
+        area,
+        look,
+        roots,
+        mut assets,
+        level_lights,
+        mut bindposes,
+        mut clips,
+        mut graphs,
+        redraw,
+        mut drawn,
+    }) = params.get_mut(world)
+    else {
+        return;
+    };
+    let Ok(root) = roots.single() else {
+        return;
+    };
+    let redraw = redraw.map(|r| r.0);
     // Drawn again where it stands.
     if let Some(Ok((placed, ..))) = redraw.map(|e| drawn.get(e)) {
         at = placed.translation;
@@ -186,9 +193,6 @@ pub fn spawn_character(
     // PARAGON_CHARACTER's model or template, else the hero as character creation made it, else a
     // stand-in.
     let chosen = std::env::var("PARAGON_CHARACTER").ok();
-    let current_look = script_world
-        .as_ref()
-        .and_then(|w| crate::creature::character::hero_look(&w.0));
     let hero_look = chosen.is_none().then(|| current_look.clone()).flatten();
     let file = chosen.unwrap_or_else(|| {
         if hero_look.is_some() {
@@ -247,11 +251,7 @@ pub fn spawn_character(
     };
     // The creature walked is the scripts' hero (GetHero, the party, the player conversations speak
     // to), its place theirs.
-    if let Some(world) = &script_world {
-        commands
-            .entity(walker)
-            .insert(crate::scripting::ScriptObject(world.0.hero()));
-    }
+    commands.entity(walker).insert(crate::scripting::ScriptObject(hero));
     let lighting = match &level_lights {
         Some(lights) => lights.for_figure(at + Vec3::Z, area.ambient, fills_from),
         None => ObjectLighting {
@@ -797,12 +797,7 @@ pub fn spawn_character(
         Some((_, performer, Some(mut kept))) => {
             kept.refigure(state);
             // `BuildModel` ends with `SetupMovementPath` (0x006BE2C7): the controller takes the model's level now.
-            kept.model_lod = script_world.as_ref().map(|w| {
-                paragon_core::rendering::model_node::lod_of_band(paragon_core::rendering::lod_band::band(
-                    &w.0,
-                    w.0.hero(),
-                )) as i32
-            });
+            kept.model_lod = Some(model_lod);
             // A new appearance row stops the movement controller hard (`SetAppearanceType` 0x00A63D10 → `HardStop`
             // 0x00A63AF0): a shape taken ends the walk; a new figure of the same row walks on.
             if shape_changed && performer.is_some() {
@@ -818,6 +813,36 @@ pub fn spawn_character(
         built.models.len(),
         built.drawn
     );
+    params.apply(world);
+}
+
+/// What the hero's drawing reads and makes: the install's files and the level's light, the asset stores, where it stands
+/// when drawn again and what it is doing then.
+#[derive(SystemParam)]
+pub struct HeroDraw<'w, 's> {
+    commands: Commands<'w, 's>,
+    install: Res<'w, Install>,
+    definitions: Res<'w, MaterialDefinitions>,
+    defaults: Res<'w, DefaultTextures>,
+    area: Res<'w, AreaLight>,
+    look: Res<'w, AreaLook>,
+    roots: Query<'w, 's, Entity, With<LevelRoot>>,
+    assets: DrawAssets<'w>,
+    level_lights: Option<Res<'w, LevelLights>>,
+    bindposes: ResMut<'w, Assets<SkinnedMeshInverseBindposes>>,
+    clips: crate::audio::creature_sound::NamedClips<'w>,
+    graphs: ResMut<'w, Assets<AnimationGraph>>,
+    /// The hero's entity where it is drawn again (`redraw_hero`).
+    redraw: Option<Res<'w, Redraw>>,
+    drawn: Query<
+        'w,
+        's,
+        (
+            &'static Transform,
+            Option<&'static mut crate::scripting::performer::Performer>,
+            Option<&'static mut Walker>,
+        ),
+    >,
 }
 
 #[cfg(test)]
