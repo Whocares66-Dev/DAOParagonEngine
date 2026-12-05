@@ -79,6 +79,32 @@ pub fn publish_switch(world: &mut World, switch: Switch) {
     world.run_schedule(StateTransition);
 }
 
+/// For tests: `mode` made current in core with no leave, no enter and no event (`set_mode_for_test`), and published as a
+/// switch to it, so the app's hooks for the mode run.
+#[cfg(test)]
+pub fn enter_for_test(world: &mut World, mode: GameMode) {
+    let left = {
+        let mut script = world.resource_mut::<ScriptWorld>();
+        let left = script.0.game_mode_controller.mode();
+        script.0.game_mode_controller.set_mode_for_test(mode);
+        left
+    };
+    publish_switch(world, Switch { entered: mode, left });
+}
+
+/// For tests: the controller's update with no host (`World::update_game_mode`), and the switch it made published as the
+/// frame's head publishes it.
+#[cfg(test)]
+pub fn update_for_test(world: &mut World) {
+    let switch = world
+        .resource_mut::<ScriptWorld>()
+        .0
+        .update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
+    if let Some(switch) = switch {
+        publish_switch(world, switch);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -169,5 +195,44 @@ mod tests {
         let seen = app.world().resource::<Seen>();
         assert_eq!((seen.enters, seen.transitions), (1, 2), "a frame with no switch runs no transition");
         assert_eq!(seen.client[2], (GameMode::PartyPicker, GameMode::PartyPicker, 1));
+    }
+
+    /// What the hooks of a switch ran, in order.
+    #[derive(Resource, Default)]
+    struct Hooks(Vec<&'static str>);
+
+    /// When a forced request for the current mode is taken, the switch shall run that mode's leave hooks, then its enter
+    /// hooks, once each, at the switch: the exe leaves and enters again (`TakeRequest` takes a forced request for the
+    /// current mode, 0x00640D3E; `SwitchMode` 0x00641D30 calls the Leave at 0x00641DB0 and the Enter at 0x00641E8B), where a
+    /// mode compared with the last frame's sees no change.
+    #[test]
+    fn a_forced_request_for_the_current_mode_runs_its_leave_and_enter_hooks_once() {
+        let mut app = App::new();
+        app.init_resource::<ScriptWorld>()
+            .add_plugins(ModesPlugin)
+            .init_resource::<Hooks>()
+            .add_systems(OnExit(ExploreOrCombat), |mut h: ResMut<Hooks>| h.0.push("leave explore or combat"))
+            .add_systems(OnExit(Mode(GameMode::Explore)), |mut h: ResMut<Hooks>| h.0.push("leave explore"))
+            .add_systems(OnEnter(Mode(GameMode::Explore)), |mut h: ResMut<Hooks>| h.0.push("enter explore"))
+            .add_systems(OnEnter(ExploreOrCombat), |mut h: ResMut<Hooks>| h.0.push("enter explore or combat"));
+        app.update();
+        app.world_mut().resource_mut::<Hooks>().0.clear();
+        app.world_mut()
+            .resource_mut::<ScriptWorld>()
+            .0
+            .set_game_mode(GameMode::Explore, true);
+        update_for_test(app.world_mut());
+        assert_eq!(
+            app.world().resource::<Hooks>().0,
+            [
+                "leave explore or combat",
+                "leave explore",
+                "enter explore",
+                "enter explore or combat"
+            ]
+        );
+        app.update();
+        update_for_test(app.world_mut());
+        assert_eq!(app.world().resource::<Hooks>().0.len(), 4, "once: the force is used up");
     }
 }

@@ -55,7 +55,7 @@ impl Plugin for InputPlugin {
             .add_systems(
                 Update,
                 (
-                    target_cycle::track_pending_target,
+                    target_cycle::track_pending_target.run_if(in_state(crate::modes::ExploreOrCombat)),
                     target_cycle::cycle,
                     target_cycle::perform_actions,
                 )
@@ -93,9 +93,15 @@ impl Plugin for InputPlugin {
                 PreUpdate,
                 (bindings::register, bindings::read).chain().in_set(InputSet::Read),
             )
+            // `GameModeExplore::Enter` (0x0070E820, combat's too) forgets the pending target.
+            .add_systems(
+                OnEnter(crate::modes::ExploreOrCombat),
+                target_cycle::forget_pending_target,
+            )
             .add_systems(
                 Update,
                 game_mode_explore::update
+                    .run_if(in_state(crate::modes::ExploreOrCombat))
                     .in_set(crate::frame::ModeUpdateSet)
                     .before(crate::movement::steer::drive_leader),
             )
@@ -112,7 +118,8 @@ mod game_mode_explore {
     /// filter's time (core's `update_explore_input`, by the mode's seconds, which the game's pause does not stop); after the
     /// interaction markers and before the drag select and the steering, `CClientExoApp::SetPaused(1, 0)` (the call at
     /// 0x00713135, byPlayer 0) every frame one of the pausing inputs is down (`paragon_core::input::target_mode_down`). It
-    /// only pauses (a held key does not toggle) and the world's training-mode refusal is of an unpause.
+    /// only pauses (a held key does not toggle) and the world's training-mode refusal is of an unpause. Run in explore or
+    /// combat alone (its run condition, crate::modes).
     pub(super) fn update(
         clock: Res<Time<crate::frame::Frame>>,
         inputs: Res<Inputs>,
@@ -121,9 +128,6 @@ mod game_mode_explore {
         mut cache: ResMut<crate::scripting::ScriptCache>,
         talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
     ) {
-        if !world.0.game_mode_controller.mode().is_explore_or_combat() {
-            return;
-        }
         if let Some(install) = install.as_ref() {
             crate::scripting::with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
                 paragon_core::input::explore::update_explore_input(f, clock.delta_secs())

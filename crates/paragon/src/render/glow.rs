@@ -44,7 +44,6 @@ use crate::input::controls::UnderCursor;
 use crate::render::render_path::{PathMaterials, Vanilla};
 use crate::scripting::{ScriptObject, ScriptWorld};
 use bevy::prelude::*;
-use paragon_core::gui::GameMode;
 
 /// The glow's two globals: the key's byte (0x00C3525C) and the object under the cursor (0x00C36048).
 #[derive(Resource, Default)]
@@ -77,32 +76,28 @@ pub struct GlowPlugin;
 impl Plugin for GlowPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ObjectGlow>()
-            .add_systems(Update, (highlight_key, hover, draw).chain());
+            .add_systems(Update, (highlight_key, hover, draw).chain())
+            .add_systems(OnEnter(crate::modes::ExploreOrCombat), enter_explore)
+            .add_systems(OnExit(crate::modes::ExploreOrCombat), leave_explore);
     }
+}
+
+/// `GameModeExplore::Enter` (0x0070E820, combat's enter too): `Input::IsDown` (0x0070E9E1) of input 0x2C,
+/// `ObjectGlowEnabled`, runs the `EnableObjectGlowMessage` handler (0x0070D6A0) when the key is already held on entering.
+fn enter_explore(mut glow: ResMut<ObjectGlow>, inputs: Res<crate::input::Inputs>) {
+    if inputs.is_down(paragon_core::input::tables::NumberedInput::ObjectGlowEnabled) {
+        glow.key = true;
+    }
+}
+
+/// `GameModeExplore::Leave` (0x00711480, combat's leave too): every glow put out ([`ObjectGlow::leave_explore`]).
+fn leave_explore(mut glow: ResMut<ObjectGlow>) {
+    glow.leave_explore();
 }
 
 /// `HighlightObjects`' press and release: `EnableObjectGlowMessage` and `DisableObjectGlowMessage` (0x0070D6A0,
 /// 0x0070D6C0), let through by the explore and combat modes.
-fn highlight_key(
-    mut messages: MessageReader<crate::input::KeyMessage>,
-    mut glow: ResMut<ObjectGlow>,
-    world: Res<ScriptWorld>,
-    inputs: Res<crate::input::Inputs>,
-    mut mode: Local<GameMode>,
-) {
-    let now = world.0.game_mode_controller.mode();
-    let left = std::mem::replace(&mut *mode, now);
-    if left != now && left.is_explore_or_combat() {
-        glow.leave_explore();
-    }
-    // `GameModeExplore::Enter` (0x0070E820): `Input::IsDown` (0x0070E9E1) of input 0x2C, `ObjectGlowEnabled`, runs the
-    // `EnableObjectGlowMessage` handler (0x0070D6A0) when the key is already held on entering.
-    if left != now
-        && now.is_explore_or_combat()
-        && inputs.is_down(paragon_core::input::tables::NumberedInput::ObjectGlowEnabled)
-    {
-        glow.key = true;
-    }
+fn highlight_key(mut messages: MessageReader<crate::input::KeyMessage>, mut glow: ResMut<ObjectGlow>) {
     for m in messages.read() {
         if let crate::input::KeyMessage::ObjectGlow(on) = *m {
             glow.key = on;
@@ -316,9 +311,11 @@ fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use paragon_core::gui::GameMode;
     use paragon_core::input::tables::NumberedInput;
 
-    /// The key's system alone, the world in `mode`, with `ObjectGlowEnabled` (input 0x2C) held or not.
+    /// The key's systems alone (the messages', and the explore mode's enter and leave), the world in `mode`, with
+    /// `ObjectGlowEnabled` (input 0x2C) held or not.
     fn app(mode: GameMode, held: bool) -> App {
         let mut world = paragon_core::world::World::default();
         world.game_mode_controller.set_mode_for_test(mode);
@@ -331,17 +328,17 @@ mod tests {
             .insert_resource(inputs)
             .init_resource::<ObjectGlow>()
             .add_message::<crate::input::KeyMessage>()
-            .add_systems(Update, highlight_key);
+            .add_plugins(crate::modes::ModesPlugin)
+            .add_systems(Update, highlight_key)
+            .add_systems(OnEnter(crate::modes::ExploreOrCombat), enter_explore)
+            .add_systems(OnExit(crate::modes::ExploreOrCombat), leave_explore);
         app.update();
         app
     }
 
+    /// `mode` entered as the switch publishes it (crate::modes), then a frame.
     fn enter(app: &mut App, mode: GameMode) -> bool {
-        app.world_mut()
-            .resource_mut::<ScriptWorld>()
-            .0
-            .game_mode_controller
-            .set_mode_for_test(mode);
+        crate::modes::enter_for_test(app.world_mut(), mode);
         app.update();
         app.world().resource::<ObjectGlow>().key
     }

@@ -45,22 +45,15 @@ pub struct SelectedTarget(pub Option<u32>);
 #[derive(Resource, Default, Debug, PartialEq, Eq)]
 pub struct PendingTarget(pub Option<u32>);
 
-/// The mode's update and enter writes of [`PendingTarget`].
-pub fn track_pending_target(
-    world: Res<ScriptWorld>,
-    mut pending: ResMut<PendingTarget>,
-    mut mode: Local<paragon_core::gui::GameMode>,
-) {
+/// `GameModeExplore::Enter` (0x0070E820, combat's enter too): `MOV [ESI+0xBC], -1`, the [`PendingTarget`] forgotten. Run at
+/// the enter of explore or combat (crate::modes).
+pub fn forget_pending_target(mut pending: ResMut<PendingTarget>) {
+    pending.0 = None;
+}
+
+/// The mode's update's write of [`PendingTarget`], in explore or combat (its run condition, input.rs).
+pub fn track_pending_target(world: Res<ScriptWorld>, mut pending: ResMut<PendingTarget>) {
     let w = &world.0;
-    let now = w.game_mode_controller.mode();
-    let left = std::mem::replace(&mut *mode, now);
-    if left != now && now.is_explore_or_combat() {
-        // `GameModeExplore::Enter` 0x0070E820: `MOV [ESI+0xBC], -1`.
-        pending.0 = None;
-    }
-    if !now.is_explore_or_combat() {
-        return;
-    }
     // `GameModeExplore::Update` (0x00712F90): `AttackTargetById(controlled) != -1` is stored (0x007130E4).
     let controlled = paragon_core::game::party::selection::controlled(w); // 0x007130C0 and 0x007130D7
     let attack = paragon_core::gui::explore_target_marker::attack_target(w, controlled); // 0x007130C8, 0x007130DF
@@ -328,34 +321,26 @@ mod tests {
     /// enter too (it runs the explore mode's).
     #[test]
     fn game_mode_explore_enter_0x0070e820_forgets_the_pending_target() {
-        let mut app = App::new();
-        app.insert_resource(ScriptWorld(paragon_core::world::World::default()))
-            .insert_resource(PendingTarget(Some(5)))
-            .add_systems(Update, track_pending_target);
-        app.world_mut()
-            .resource_mut::<ScriptWorld>()
-            .0
+        let mut world = paragon_core::world::World::default();
+        world
             .game_mode_controller
             .set_mode_for_test(paragon_core::gui::GameMode::Dialog);
+        let mut app = App::new();
+        app.insert_resource(ScriptWorld(world))
+            .insert_resource(PendingTarget(Some(5)))
+            .add_plugins(crate::modes::ModesPlugin)
+            .add_systems(OnEnter(crate::modes::ExploreOrCombat), forget_pending_target);
         app.update();
         assert_eq!(
             app.world().resource::<PendingTarget>().0,
             Some(5),
             "not in explore: kept"
         );
-        app.world_mut()
-            .resource_mut::<ScriptWorld>()
-            .0
-            .game_mode_controller
-            .set_mode_for_test(paragon_core::gui::GameMode::Explore);
+        crate::modes::enter_for_test(app.world_mut(), paragon_core::gui::GameMode::Explore);
         app.update();
         assert_eq!(app.world().resource::<PendingTarget>().0, None);
         app.world_mut().resource_mut::<PendingTarget>().0 = Some(5);
-        app.world_mut()
-            .resource_mut::<ScriptWorld>()
-            .0
-            .game_mode_controller
-            .set_mode_for_test(paragon_core::gui::GameMode::Combat);
+        crate::modes::enter_for_test(app.world_mut(), paragon_core::gui::GameMode::Combat);
         app.update();
         assert_eq!(app.world().resource::<PendingTarget>().0, None);
     }

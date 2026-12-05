@@ -88,8 +88,14 @@ pub(crate) struct SharedTree(pub(crate) Arc<Mutex<Tree>>);
 
 pub struct GuiPlugin(pub Vec<String>);
 
+/// The interface's hooks on the game mode's enters and leaves (crate::modes), run at the switch in its frame.
+pub(crate) fn add_mode_hooks(app: &mut App) {
+    app.add_systems(OnEnter(crate::modes::ExploreOrCombat), explore_select_default);
+}
+
 impl Plugin for GuiPlugin {
     fn build(&self, app: &mut App) {
+        add_mode_hooks(app);
         // The movies in the manager's set's order, by their scenes' layers: drawn and hit in that order.
         let mut names = self.0.clone();
         pointer::in_layer_order(&mut names);
@@ -197,7 +203,6 @@ impl Plugin for GuiPlugin {
                     scene_events.after(refresh_tree),
                     (book_scene, book_blur).chain(),
                     screen_pause,
-                    explore_select_default,
                     saving_scene,
                     quit_asked,
                     front_end,

@@ -173,13 +173,10 @@ pub(super) fn screen_pause(
 
 /// `GameModeExplore::Enter` (0x0070E820, the combat mode's enter too) has the GUI system select its default character
 /// (0x0070E959, [`paragon_core::gui::tree::Tree::select_default_character`]): a follower the screens' arrows
-/// left selected goes back to the controlled creature. Not in the GUI mode, so no summon's redirect (0x0060C8FF).
-pub(super) fn explore_select_default(tree: Res<SharedTree>, world: Res<ScriptWorld>, mut mode: Local<GameMode>) {
-    let now = world.0.game_mode_controller.mode();
-    let left = std::mem::replace(&mut *mode, now);
-    if left != now && now.is_explore_or_combat() {
-        tree.0.lock().unwrap().select_default_character(None);
-    }
+/// left selected goes back to the controlled creature. Not in the GUI mode, so no summon's redirect (0x0060C8FF). Run at
+/// the enter of explore or combat (crate::modes).
+pub(super) fn explore_select_default(tree: Res<SharedTree>) {
+    tree.0.lock().unwrap().select_default_character(None);
 }
 
 /// The front end's steps the engine takes outside the movies: the module's load New Game asked for (MODULE_LOAD and
@@ -294,25 +291,18 @@ mod tests {
         world.game_mode_controller.set_mode_for_test(GameMode::Gui);
         app.insert_resource(ScriptWorld(world))
             .init_resource::<SharedTree>()
-            .add_systems(Update, explore_select_default);
+            .add_plugins(crate::modes::ModesPlugin);
+        crate::ui::gui::add_mode_hooks(&mut app);
         app.update();
         let tree = app.world().resource::<SharedTree>().clone();
         tree.0.lock().unwrap().set_selected_char(Some(2));
         app.update();
         assert_eq!(tree.0.lock().unwrap().selected_char, Some(2), "still in the GUI mode");
-        app.world_mut()
-            .resource_mut::<ScriptWorld>()
-            .0
-            .game_mode_controller
-            .set_mode_for_test(GameMode::Explore);
+        crate::modes::enter_for_test(app.world_mut(), GameMode::Explore);
         app.update();
         assert_eq!(tree.0.lock().unwrap().selected_char, None);
         tree.0.lock().unwrap().set_selected_char(Some(2));
-        app.world_mut()
-            .resource_mut::<ScriptWorld>()
-            .0
-            .game_mode_controller
-            .set_mode_for_test(GameMode::Combat);
+        crate::modes::enter_for_test(app.world_mut(), GameMode::Combat);
         app.update();
         assert_eq!(tree.0.lock().unwrap().selected_char, None);
     }
