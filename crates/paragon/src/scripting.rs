@@ -815,6 +815,12 @@ impl Plugin for ScriptPlugin {
                     tutorial_option,
                 ),
             )
+            // A destroyed object's entity goes at the end of the frame of its destroy, before a transition's or a load's
+            // routine makes the next area's.
+            .add_systems(
+                Last,
+                objects::despawn_destroyed.before(crate::world::transition::update_loading_mode),
+            )
             // The overlay's weight stepped with the animation's update (`UpdateWeights` 0x00814340), before the clip set
             // weighs its clips.
             .add_systems(

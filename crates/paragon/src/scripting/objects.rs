@@ -1,10 +1,12 @@
 //! Each object's entity: [`ScriptObject`] names the object of the script world an entity draws, and its hooks keep
-//! [`ObjectEntities`], the one index from an object's id to its entity, which every lookup by id reads ([`Objects`]).
+//! [`ObjectEntities`], the one index from an object's id to its entity, which every lookup by id reads ([`Objects`]);
+//! [`despawn_destroyed`] lets the entity of an object the world destroyed go.
 //!
 //! An object has one entity: an area's level and the hero's walked entity are despawned before the next area's are made
 //! (world/transition.rs `change_area`, save/savegame/loading.rs), a creature drawn again is despawned before it is drawn
 //! (`redraw_changed`, `draw_made`'s body bag), and the hero redrawn keeps its entity (`redraw_hero`).
 
+use super::ScriptWorld;
 use bevy::ecs::lifecycle::HookContext;
 use bevy::ecs::system::SystemParam;
 use bevy::ecs::world::DeferredWorld;
@@ -81,9 +83,37 @@ impl Objects<'_> {
     }
 }
 
+/// The entity of each object the world destroyed since the last frame (`World::destroyed`, in the order destroyed) is
+/// despawned, at the end of the frame of the destroy: every system of the frame has seen it (the visual effects' stops,
+/// `start_effects`, find the destroyed owner's entity), and none of a later frame does. Until now nothing took the list,
+/// and the entity stayed, hidden by `show_active` because the object was missing (`scene::drawn`).
+///
+/// The hero's walked entity ([`crate::world::level::hero::Player`]) is not despawned: a hero destroyed is made again at once
+/// (`ResetForCharGen` 0x0069E120, `CreateHeroFromChargen` 0x0069DF10: the old deleted and a new one made), and the walked
+/// entity draws the new one (`redraw_hero` inserts its [`ScriptObject`] again).
+pub(crate) fn despawn_destroyed(
+    mut commands: Commands,
+    mut world: ResMut<ScriptWorld>,
+    objects: Objects,
+    walked: Query<(), With<crate::world::level::hero::Player>>,
+) {
+    if world.0.destroyed.is_empty() {
+        return;
+    }
+    for id in std::mem::take(&mut world.0.destroyed) {
+        if let Some(entity) = objects.entity(id)
+            && !walked.contains(entity)
+        {
+            commands.entity(entity).despawn();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use paragon_core::math::Vec3;
+    use paragon_core::world::state::object::ObjectType;
 
     fn index(app: &App) -> &ObjectEntities {
         app.world().resource::<ObjectEntities>()
@@ -115,5 +145,42 @@ mod tests {
         assert_eq!(index(&app).get(4), Some(walked));
         app.world_mut().entity_mut(walked).remove::<ScriptObject>();
         assert_eq!(index(&app).get(4), None);
+    }
+
+    /// When an object is destroyed in a frame, its entity shall be gone at that frame's end, and every other object's
+    /// entity kept; the hero's walked entity shall be kept when the hero is destroyed, for the hero made again.
+    #[test]
+    fn a_destroyed_objects_entity_is_gone_in_the_frame_of_the_destroy() {
+        let mut app = App::new();
+        app.init_resource::<ScriptWorld>()
+            .init_resource::<ObjectEntities>()
+            .add_systems(Last, despawn_destroyed);
+        let (first, second, kept, hero) = {
+            let mut script = app.world_mut().resource_mut::<ScriptWorld>();
+            let w = &mut script.0;
+            let area = w.module();
+            let first = w.add(ObjectType::Placeable, "first", "", area, Vec3::ZERO);
+            let second = w.add(ObjectType::Placeable, "second", "", area, Vec3::ZERO);
+            let kept = w.add(ObjectType::Placeable, "kept", "", area, Vec3::ZERO);
+            (first, second, kept, w.hero())
+        };
+        let spawn = |app: &mut App, id: u32| app.world_mut().spawn(ScriptObject(id)).id();
+        let (first_e, second_e, kept_e) = (spawn(&mut app, first), spawn(&mut app, second), spawn(&mut app, kept));
+        let hero_e = app
+            .world_mut()
+            .spawn((ScriptObject(hero), crate::world::level::hero::Player))
+            .id();
+        app.add_systems(Update, move |mut world: ResMut<ScriptWorld>| {
+            for id in [second, first, hero] {
+                world.0.destroy(id);
+            }
+        });
+        app.update();
+        assert!(app.world().get_entity(first_e).is_err());
+        assert!(app.world().get_entity(second_e).is_err());
+        assert!(app.world().get_entity(kept_e).is_ok());
+        assert!(app.world().get_entity(hero_e).is_ok());
+        assert_eq!(index(&app).get(kept), Some(kept_e));
+        assert!(app.world().resource::<ScriptWorld>().0.destroyed.is_empty());
     }
 }

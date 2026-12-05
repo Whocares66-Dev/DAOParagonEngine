@@ -51,7 +51,7 @@ impl Plugin for TransitionPlugin {
 /// (`World::loading_routine`) carried out where it needs the install and the scene: an area transition's ([`change_area`]),
 /// a saved game's load (`savegame::loading::load_routine`), the end of the area's load steps (core's
 /// `World::update_loading_mode`). A save's worker is saving.rs's.
-fn update_loading_mode(world: &mut World) {
+pub(crate) fn update_loading_mode(world: &mut World) {
     use paragon_core::game_modes::game_mode_loading::LoadRoutine;
     let routine = world.resource::<ScriptWorld>().0.loading_routine();
     match routine {
