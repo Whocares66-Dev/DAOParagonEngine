@@ -27,10 +27,11 @@ use crate::creature::figure::HasFigure;
 use crate::creature::model_lod::ModelLods;
 use crate::movement::transition::{MvmtLock, SetOffset, SetTransition};
 use crate::scripting::performer::Performer;
-use crate::scripting::{ScriptObject, ScriptTrace, ScriptWorld};
+use crate::scripting::rules;
+use crate::scripting::{ScriptObject, ScriptTrace};
 use crate::world::level::Install;
-use bevy::ecs::system::SystemParam;
-use bevy::platform::collections::HashMap;
+use bevy::ecs::system::{SystemParam, SystemState};
+use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use paragon_core::animation::clip_events::{ClipEvent, ClipEventBody, ClipEventKind, hand_out_clip_events};
 use std::sync::Arc;
@@ -95,51 +96,113 @@ pub fn add_events(file: &str, events: &[daolib_sys::ClipEvent], clip: &mut Anima
 /// entity is in the script world, and core hands them out (`ClientAIMaster::Update` 0x0064A2D0,
 /// [`hand_out_clip_events`]). An entity that is no object of the script world has no game to tell, and a cutscene's
 /// actor tells the game nothing (0x007CE560).
+///
+/// Exclusive, in the client pass: core's hand-out runs over the whole world, so the body answers it from what was read of
+/// the creatures before the call and makes its writes after it, in the order they were asked ([`EventBody`]). The one
+/// answer core waits on, whether a figure has a head part's node, is read before the call for every creature with a
+/// decapitation waiting.
 pub(crate) fn hand_out(
-    mut crossed: MessageReader<ClipEventCrossed>,
-    world: Option<ResMut<ScriptWorld>>,
-    install: Option<Res<Install>>,
-    objects: Query<(Entity, &ScriptObject, Has<Acting>)>,
-    mut bodies: Bodies,
-    mut trace: Option<ResMut<ScriptTrace>>,
+    world: &mut World,
+    frame: &mut SystemState<HandOutFrame>,
+    bodies: &mut SystemState<Bodies>,
+    mut decapitating: Local<HashSet<u32>>,
 ) {
-    let Some(mut world) = world else {
-        crossed.clear();
-        return;
+    let has_rules = rules::has_rules(world);
+    let waiting = has_rules && rules::rules(world).clip_events.waiting() > 0;
+    let (raised, entities, install, heads) = {
+        let mut f = frame.get_mut(world);
+        if !has_rules {
+            f.crossed.clear();
+            return;
+        }
+        let objects = &f.objects;
+        let raised: Vec<ClipEvent> = f
+            .crossed
+            .read()
+            .filter_map(|mark| {
+                let Ok((_, object, false)) = objects.get(mark.entity) else {
+                    return None;
+                };
+                Some(ClipEvent {
+                    owner: object.0,
+                    kind: ClipEventKind::of(mark.id),
+                    clip: mark.clip.clone(),
+                    text: mark.text.clone(),
+                })
+            })
+            .collect();
+        if raised.is_empty() && !waiting {
+            return;
+        }
+        decapitating.extend(raised.iter().filter(|e| e.kind == ClipEventKind::Decapitate).map(|e| e.owner));
+        let entities: HashMap<u32, Entity> = f.objects.iter().map(|(entity, object, _)| (object.0, entity)).collect();
+        // The names of the nodes of each figure a decapitation waiting may walk (`UpdateHeadPartVisibility` 0x006A6B90's
+        // lookup), by its object.
+        let heads: HashMap<u32, Vec<String>> = decapitating
+            .iter()
+            .filter_map(|&owner| {
+                let figure = f.figures.get(*entities.get(&owner)?).ok()?.entity();
+                let names = f
+                    .children
+                    .iter_descendants(figure)
+                    .filter_map(|n| f.names.get(n).ok().map(|n| n.as_str().to_owned()))
+                    .collect();
+                Some((owner, names))
+            })
+            .collect();
+        (raised, entities, f.install.as_deref().map(|i| i.0.clone()), heads)
     };
-    for mark in crossed.read() {
-        let Ok((_, object, false)) = objects.get(mark.entity) else {
-            continue;
-        };
-        world.0.clip_events.raise(ClipEvent {
-            owner: object.0,
-            kind: ClipEventKind::of(mark.id),
-            clip: mark.clip.clone(),
-            text: mark.text.clone(),
-        });
+    if !raised.is_empty() {
+        let w = rules::rules_mut(world);
+        for event in raised {
+            w.clip_events.raise(event);
+        }
     }
-    if world.0.clip_events.waiting() == 0 {
+    if rules::rules(world).clip_events.waiting() == 0 {
         return;
     }
-    let entities: HashMap<u32, Entity> = objects.iter().map(|(entity, object, _)| (object.0, entity)).collect();
+    // Core's hand-out hears every waiting event unless the world's clocks are stopped (it returns first then).
+    let handed_out = !rules::rules(world).client_update_held();
     let mut body = EventBody {
-        entities: &entities,
-        install: install.as_deref().map(|i| &*i.0),
-        of: &mut bodies,
-        trace: trace.as_deref_mut(),
+        heads: &heads,
+        asked: Vec::new(),
     };
     match install.as_deref() {
-        Some(install) => crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
+        Some(install) => crate::scripting::install_data::with_install_data(rules::rules_mut(world), install, |f| {
             hand_out_clip_events(f, &mut body);
         }),
         None => {
-            world.0.with_installed_tables(|f| hand_out_clip_events(f, &mut body));
+            rules::rules_mut(world).with_installed_tables(|f| hand_out_clip_events(f, &mut body));
         }
+    }
+    if handed_out {
+        decapitating.clear();
+    }
+    let asked = body.asked;
+    let mut of = bodies.get_mut(world);
+    let mut writes = BodyWrites {
+        entities: &entities,
+        install: install.as_deref(),
+        of: &mut of,
+    };
+    for asked in asked {
+        writes.make(asked);
     }
 }
 
-/// The creatures' bodies as the hand-out reaches them: their figures' nodes, their performers, and the messages the
-/// walk's readers take.
+/// What the hand-out reads of the app: the marks crossed, the creatures' entities, and their figures' nodes.
+#[derive(SystemParam)]
+pub(crate) struct HandOutFrame<'w, 's> {
+    crossed: MessageReader<'w, 's, ClipEventCrossed>,
+    install: Option<Res<'w, Install>>,
+    objects: Query<'w, 's, (Entity, &'static ScriptObject, Has<Acting>)>,
+    figures: Query<'w, 's, &'static HasFigure>,
+    children: Query<'w, 's, &'static Children>,
+    names: Query<'w, 's, &'static Name>,
+}
+
+/// The creatures' bodies as the hand-out's writes reach them: their figures' nodes, their performers, the messages the
+/// walk's readers take, and the script trace.
 #[derive(SystemParam)]
 pub(crate) struct Bodies<'w, 's> {
     figures: Query<'w, 's, &'static HasFigure>,
@@ -152,15 +215,79 @@ pub(crate) struct Bodies<'w, 's> {
     transitions: MessageWriter<'w, SetTransition>,
     locks: MessageWriter<'w, MvmtLock>,
     offsets: MessageWriter<'w, SetOffset>,
+    trace: Option<ResMut<'w, ScriptTrace>>,
 }
 
-/// What core's hand-out asks of the creatures' bodies, answered from the frame's entities.
-struct EventBody<'a, 'w, 's> {
+/// One thing core's hand-out asked of a creature's body, made after the hand-out in the order asked: core reads none of
+/// it back but whether a head part's node is there, which [`EventBody`] answers from the figures as read before the call.
+enum Asked {
+    ShowNode { object: u32, node: String, shown: bool },
+    HeadNode { object: u32, node: String, hidden: bool },
+    Evade { attacker: u32, target: u32 },
+    Movement(ClipEvent),
+    BlendStart { object: u32, clip: String },
+    Say(String),
+}
+
+/// What core's hand-out asks of the creatures' bodies, kept to be made after it ([`BodyWrites`]).
+struct EventBody<'a> {
+    /// The names of the nodes of each figure a decapitation waiting may walk, by its object.
+    heads: &'a HashMap<u32, Vec<String>>,
+    asked: Vec<Asked>,
+}
+
+impl ClipEventBody for EventBody<'_> {
+    fn show_node(&mut self, object: u32, node: &str, shown: bool) {
+        self.asked.push(Asked::ShowNode {
+            object,
+            node: node.to_owned(),
+            shown,
+        });
+    }
+
+    /// Whether the figure has a node of that name, in any letter case, as it was read before the hand-out, which makes and
+    /// renames no node.
+    fn set_head_node(&mut self, object: u32, node: &str, hidden: bool) -> bool {
+        let found = self
+            .heads
+            .get(&object)
+            .is_some_and(|names| names.iter().any(|n| n.eq_ignore_ascii_case(node)));
+        if found {
+            self.asked.push(Asked::HeadNode {
+                object,
+                node: node.to_owned(),
+                hidden,
+            });
+        }
+        found
+    }
+
+    fn evade(&mut self, attacker: u32, target: u32) {
+        self.asked.push(Asked::Evade { attacker, target });
+    }
+
+    fn movement_animation_hears(&mut self, event: &ClipEvent) {
+        self.asked.push(Asked::Movement(event.clone()));
+    }
+
+    fn blend_start(&mut self, object: u32, clip: &str) {
+        self.asked.push(Asked::BlendStart {
+            object,
+            clip: clip.to_owned(),
+        });
+    }
+
+    fn say(&mut self, line: String) {
+        self.asked.push(Asked::Say(line));
+    }
+}
+
+/// The hand-out's asks made on the frame's entities.
+struct BodyWrites<'a, 'w, 's> {
     /// The entity each object of the script world is.
     entities: &'a HashMap<u32, Entity>,
     install: Option<&'a daolib_sys::Index>,
     of: &'a mut Bodies<'w, 's>,
-    trace: Option<&'a mut ScriptTrace>,
 }
 
 /// The figure of an object's entity, with its levels of detail where it has them.
@@ -174,7 +301,18 @@ fn figure_of<'q>(
     Some((figure, lods.get(figure).ok()))
 }
 
-impl ClipEventBody for EventBody<'_, '_, '_> {
+impl BodyWrites<'_, '_, '_> {
+    fn make(&mut self, asked: Asked) {
+        match asked {
+            Asked::ShowNode { object, node, shown } => self.show_node(object, &node, shown),
+            Asked::HeadNode { object, node, hidden } => self.set_head_node(object, &node, hidden),
+            Asked::Evade { attacker, target } => self.evade(attacker, target),
+            Asked::Movement(event) => self.movement_animation_hears(&event),
+            Asked::BlendStart { object, clip } => self.blend_start(object, &clip),
+            Asked::Say(line) => self.say(line),
+        }
+    }
+
     /// The node of the creature's figure of that name, in any letter case, is hidden or shown
     /// (`CCCreature::OnHideShowNodeEvent` 0x006A05C0: the renderable flag 0x400 set or cleared). The flag is its own
     /// bit, apart from the level of detail's: a node shown again is still not drawn if its level of detail is not the
@@ -208,7 +346,7 @@ impl ClipEventBody for EventBody<'_, '_, '_> {
         };
     }
 
-    fn set_head_node(&mut self, object: u32, node: &str, hidden: bool) -> bool {
+    fn set_head_node(&mut self, object: u32, node: &str, hidden: bool) {
         let Bodies {
             figures,
             lods,
@@ -218,9 +356,9 @@ impl ClipEventBody for EventBody<'_, '_, '_> {
             ..
         } = &mut *self.of;
         let Some((figure, lods)) = figure_of(self.entities, figures, lods, object) else {
-            return false;
+            return;
         };
-        set_head_node(figure, lods, children, names, visibility, node, hidden)
+        set_head_node(figure, lods, children, names, visibility, node, hidden);
     }
 
     /// The attacker's performer is asked for the evade, which scripting's `evade` system carries out this frame with
@@ -290,7 +428,7 @@ impl ClipEventBody for EventBody<'_, '_, '_> {
 
     fn say(&mut self, line: String) {
         debug!("{line}");
-        if let Some(trace) = self.trace.as_deref_mut() {
+        if let Some(trace) = self.of.trace.as_deref_mut() {
             trace.push(line);
         }
     }
@@ -350,16 +488,16 @@ fn set_head_node(
 /// `SetupHeadParts` calls `UpdateHeadPartVisibility` (0x006A6B90) after `ApplyModelScale` for the model kinds s, w, h and
 /// p (the CALL at 0x006C0424).
 fn hide_heads_of_the_decapitated(
-    world: Option<Res<ScriptWorld>>,
+    rules: Option<rules::Rules>,
     fresh: Query<(&ScriptObject, &HasFigure), Added<HasFigure>>,
     figures: Query<&ModelLods>,
     children: Query<&Children>,
     names: Query<&Name>,
     mut visibility: Query<&mut Visibility>,
 ) {
-    let Some(world) = world else { return };
+    let Some(rules) = rules else { return };
     for (object, figure) in &fresh {
-        if world.0.creature(object.0).is_some_and(|o| o.decapitated) {
+        if rules.creature(object.0).is_some_and(|o| o.decapitated) {
             let figure = figure.entity();
             update_head_part_visibility(
                 figure,
@@ -402,7 +540,8 @@ mod tests {
             "fixture: on the client pass's list"
         );
         let mut app = App::new();
-        app.insert_resource(ScriptWorld(world)).add_plugins(ClipEventsPlugin);
+        rules::rules_into(app.world_mut(), world);
+        app.add_plugins(ClipEventsPlugin);
         let creature = app.world_mut().spawn(ScriptObject(id)).id();
         let figure = app
             .world_mut()
@@ -507,7 +646,7 @@ mod tests {
         app.world_mut().entity_mut(creature).insert(Acting);
         cross(&mut app, creature, HIDE_NODE, "hood");
         assert_eq!(app.world().get::<Visibility>(node), Some(&Visibility::Inherited));
-        assert_eq!(app.world().resource::<ScriptWorld>().0.clip_events.waiting(), 0);
+        assert_eq!(rules::rules(app.world()).clip_events.waiting(), 0);
     }
 
     /// `CAppearance::UpdateHeadPartVisibility` 0x006A6B90: headless (0x006A6CA5), every head part's nodes but the neck's are hidden

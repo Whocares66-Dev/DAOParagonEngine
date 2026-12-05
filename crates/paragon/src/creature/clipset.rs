@@ -22,8 +22,10 @@
 use std::time::Duration;
 
 use crate::creature::anim::ClipKinds;
+use crate::scripting::rules;
 use bevy::animation::{ActiveAnimation, AnimationPlayer, RepeatAnimation, graph::AnimationNodeIndex};
 use bevy::app::{AnimationSystems, PostUpdate};
+use bevy::ecs::system::SystemState;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::animation::clip_end::{AnimationDone, EndedClip, clip_done};
@@ -564,24 +566,20 @@ fn apply_overrides(set: &mut ClipSet, player: &mut AnimationPlayer, kinds: &Clip
     }
 }
 
-/// The main clip's end raised once (core's [`clip_done`](paragon_core::animation::clip_end::clip_done)) for a script
-/// object: a deactivation pending is carried out there, nothing handed on, and a clip still current has its root
-/// motion's end time and flags cleared after. A movement clip is the movement tree's, whose current animation is 0
-/// ([`MOVEMENT_ANIMATION`]) where the clip's own id is its name's row: never the current one, so its end does nothing.
-fn raise_done(
+/// The main clip's end as core's Done hears it ([`clip_done`](paragon_core::animation::clip_end::clip_done)): the clip
+/// and the row played, none where nothing is handed on. A movement clip is the movement tree's, whose current animation
+/// is 0 ([`MOVEMENT_ANIMATION`]) where the clip's own id is its name's row: never the current one, so its end does
+/// nothing.
+fn ended_clip(
     set: &ClipSet,
     player: &AnimationPlayer,
     kinds: &ClipKinds,
-    world: &mut paragon_core::world::World,
-    object: u32,
     install: Option<&daolib_sys::Index>,
-) -> AnimationDone {
-    let Some(main) = set.main else {
-        return AnimationDone::Handled;
-    };
+) -> Option<(EndedClip, i32)> {
+    let main = set.main?;
     let playing = set.rows.current();
     if playing == MOVEMENT_ANIMATION {
-        return AnimationDone::Handled; // not the current animation, 0x00696CB2
+        return None; // not the current animation, 0x00696CB2
     }
     let looping = player
         .animation(main)
@@ -599,53 +597,91 @@ fn raise_done(
         looping,
         sampling: kinds.of(main),
     };
-    clip_done(world, object, clip, playing)
+    Some((clip, playing))
 }
 
 /// Fades advanced and the Done rule applied, before the players advance their clips. The kinds of a creature's clips are its
 /// performer's (the graph it plays); a player with none plays every clip as the normal tree's.
-pub fn advance(
-    mut sets: Query<(
-        &mut ClipSet,
-        &mut AnimationPlayer,
-        Option<&crate::scripting::performer::Performer>,
-        Option<&crate::scripting::ScriptObject>,
-    )>,
-    mut world: Option<ResMut<crate::scripting::ScriptWorld>>,
-    install: Option<Res<crate::world::level::Install>>,
-    time: Res<Time>,
-) {
+///
+/// Exclusive: the main clip's end raises its Done once (0x00696C50) for a script object, which core carries out over the
+/// whole world (a deactivation pending: nothing is handed on then; a clip still current has its root motion's end time and
+/// flags cleared after). A set whose Done is raised this frame has the rest of its frame after core's Done, in the sets'
+/// order.
+pub fn advance(world: &mut World, frame: &mut SystemState<Advancing>) {
+    let has_rules = rules::has_rules(world);
+    let install = world
+        .get_resource::<crate::world::level::Install>()
+        .map(|i| i.0.clone());
     let plain = ClipKinds::default();
-    let install = install.as_ref().map(|i| &*i.0);
-    for (mut set, mut player, performer, object) in &mut sets {
-        let kinds = performer.map_or(&plain, |p| &p.kinds);
-        // The main clip's end raises its Done once (0x00696C50).
-        if !set.done_raised
-            && set.done(&player)
-            && let (Some(object), Some(world)) = (object, world.as_mut())
-        {
-            set.done_raised = true;
-            let done = raise_done(&set, &player, kinds, &mut world.0, object.0, install);
-            if done == AnimationDone::Deactivated {
-                // Deactivated in place of the next play (0x00696CC7): nothing is handed on.
-                set.next.clear();
+    let (dt, raised) = {
+        let mut f = frame.get_mut(world);
+        let dt = f.time.delta_secs();
+        let mut raised = Vec::new();
+        for (entity, mut set, mut player, performer, object) in &mut f.sets {
+            let kinds = performer.map_or(&plain, |p| &p.kinds);
+            // The main clip's end raises its Done once (0x00696C50).
+            if !set.done_raised
+                && set.done(&player)
+                && let (Some(object), true) = (object, has_rules)
+            {
+                set.done_raised = true;
+                raised.push((entity, object.0, ended_clip(&set, &player, kinds, install.as_deref())));
+                continue;
             }
+            advance_set(&mut set, &mut player, kinds, dt);
         }
-        // The Done rule (0x00696C50): the main clip finished, its next played at 3.0.
-        if !set.next.is_empty() && set.done(&player) {
-            let mut queue = std::mem::take(&mut set.next);
-            let next = queue.remove(0);
-            let active = set.play(&mut player, next.row, next.node, DONE_BLEND);
-            if next.repeat {
-                active.repeat();
-            }
-            set.next = queue;
+        (dt, raised)
+    };
+    for (entity, object, ended) in raised {
+        let w = rules::rules_mut(world);
+        let done = match ended {
+            Some((clip, playing)) => clip_done(w, object, clip, playing),
+            None => AnimationDone::Handled,
+        };
+        let mut f = frame.get_mut(world);
+        let Ok((_, mut set, mut player, performer, _)) = f.sets.get_mut(entity) else {
+            continue;
+        };
+        if done == AnimationDone::Deactivated {
+            // Deactivated in place of the next play (0x00696CC7): nothing is handed on.
+            set.next.clear();
         }
-        advance_weights(&mut set, &mut player, kinds, time.delta_secs());
-        // The shares and the overrides are asked for every frame.
-        set.shares.clear();
-        set.overrides.clear();
+        advance_set(&mut set, &mut player, performer.map_or(&plain, |p| &p.kinds), dt);
     }
+}
+
+/// The clip sets' frame: the sets, their players, their creatures' performers and objects, and the frame's time.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct Advancing<'w, 's> {
+    time: Res<'w, Time>,
+    sets: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static mut ClipSet,
+            &'static mut AnimationPlayer,
+            Option<&'static crate::scripting::performer::Performer>,
+            Option<&'static crate::scripting::ScriptObject>,
+        ),
+    >,
+}
+
+/// A set's frame after its Done: the Done rule (0x00696C50: the main clip finished, its next played at 3.0), the fades
+/// advanced, and the shares and the overrides cleared, as they are asked for every frame.
+fn advance_set(set: &mut ClipSet, player: &mut AnimationPlayer, kinds: &ClipKinds, dt: f32) {
+    if !set.next.is_empty() && set.done(player) {
+        let mut queue = std::mem::take(&mut set.next);
+        let next = queue.remove(0);
+        let active = set.play(player, next.row, next.node, DONE_BLEND);
+        if next.repeat {
+            active.repeat();
+        }
+        set.next = queue;
+    }
+    advance_weights(set, player, kinds, dt);
+    set.shares.clear();
+    set.overrides.clear();
 }
 
 /// The clips whose weight has gone to nothing are stopped (they leave the player); their tweens stay, at 0.
@@ -1498,9 +1534,9 @@ mod tests {
             1.0,
         )
         .of_row(HELD_ROW);
-        let mut script = crate::scripting::ScriptWorld::default();
-        let module = script.0.module();
-        let object = script.0.add(
+        let mut script = paragon_core::world::World::default();
+        let module = script.module();
+        let object = script.add(
             paragon_core::world::state::object::ObjectType::Creature,
             "c",
             "c",
@@ -1508,13 +1544,12 @@ mod tests {
             paragon_core::math::Vec3::ZERO,
         );
         script
-            .0
             .get_mut(object)
             .unwrap()
             .creature_data_mut()
             .unwrap()
             .root_motion = motion;
-        world.insert_resource(script);
+        rules::rules_into(world, script);
         let mut player = AnimationPlayer::default();
         player.start(node);
         Some(
@@ -1531,9 +1566,7 @@ mod tests {
     /// Whether the creature's record holds a clip.
     fn clip_held(world: &World, creature: Entity) -> bool {
         let object = world.get::<crate::scripting::ScriptObject>(creature).unwrap().0;
-        let script = world.resource::<crate::scripting::ScriptWorld>();
-        script
-            .0
+        rules::rules(world)
             .get(object)
             .unwrap()
             .creature_data()
@@ -1615,7 +1648,6 @@ mod tests {
     /// for the decision on Done's: core's `clip_end` has the exe raise Done with the clip's marks (#532), a frame earlier.
     #[test]
     fn a_one_shots_done_reaches_the_world_after_the_next_frames_world_pass() {
-        use crate::scripting::ScriptWorld;
         use bevy::animation::AnimationPlugin;
         use bevy::time::TimeUpdateStrategy;
         let mut app = App::new();
@@ -1623,17 +1655,17 @@ mod tests {
             .insert_resource(TimeUpdateStrategy::ManualDuration(STEP))
             .init_resource::<DoneFrames>();
         // A creature whose deactivation waits on its clip's end (`OnAnimEventAnimationDone` 0x00696C50 carries it out).
-        let mut script = ScriptWorld::default();
-        let module = script.0.module();
-        let object = script.0.add(
+        let mut script = paragon_core::world::World::default();
+        let module = script.module();
+        let object = script.add(
             paragon_core::world::state::object::ObjectType::Creature,
             "c",
             "c",
             module,
             paragon_core::math::Vec3::ZERO,
         );
-        script.0.get_mut(object).unwrap().deactivating = true;
-        app.insert_resource(script);
+        script.get_mut(object).unwrap().deactivating = true;
+        rules::rules_into(app.world_mut(), script);
         let mut clip = AnimationClip::default();
         clip.set_duration(ONE_SHOT_LENGTH);
         let clip = app.world_mut().resource_mut::<Assets<AnimationClip>>().add(clip);
@@ -1654,22 +1686,26 @@ mod tests {
         app.add_systems(First, |mut frames: ResMut<DoneFrames>| frames.now += 1)
             .add_systems(
                 Update,
-                move |world: Res<ScriptWorld>, mut frames: ResMut<DoneFrames>| {
-                    if frames.heard.is_none() && done(&world.0) {
+                move |world: &mut World| {
+                    let heard = done(rules::rules(world));
+                    let mut frames = world.resource_mut::<DoneFrames>();
+                    if frames.heard.is_none() && heard {
                         frames.heard = Some(frames.now);
                     }
                 },
             )
             .add_systems(
                 Last,
-                move |world: Res<ScriptWorld>, players: Query<&AnimationPlayer>, mut frames: ResMut<DoneFrames>| {
-                    let finished = players
-                        .get(creature)
-                        .is_ok_and(|p| p.animation(node).is_some_and(|a| a.is_finished()));
+                move |world: &mut World| {
+                    let finished = world
+                        .get::<AnimationPlayer>(creature)
+                        .is_some_and(|p| p.animation(node).is_some_and(|a| a.is_finished()));
+                    let applied = done(rules::rules(world));
+                    let mut frames = world.resource_mut::<DoneFrames>();
                     if frames.ended.is_none() && finished {
                         frames.ended = Some(frames.now);
                     }
-                    if frames.applied.is_none() && done(&world.0) {
+                    if frames.applied.is_none() && applied {
                         frames.applied = Some(frames.now);
                     }
                 },

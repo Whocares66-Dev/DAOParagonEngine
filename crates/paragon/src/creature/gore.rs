@@ -30,7 +30,8 @@
 //! linear, taken here, so a depth under 1/8 mixes the first and last slices); that the model's flag-4 second list, which this does
 //! not model, holds meshes of the same figure.
 
-use crate::scripting::{ScriptObject, ScriptWorld};
+use crate::scripting::ScriptObject;
+use crate::scripting::rules::Rules;
 use bevy::mesh::MeshTag;
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
@@ -49,7 +50,7 @@ pub struct GoreTag;
 /// drawn, a level of detail changed), which the game gives the creature's level at its build (`ReapplyGoreThreshold`).
 pub fn drive_gore(
     mut commands: Commands,
-    world: Res<ScriptWorld>,
+    rules: Rules,
     creatures: Query<(Entity, &ScriptObject)>,
     fresh: Query<Entity, Added<crate::render::render_path::PathMaterials>>,
     parents: Query<&ChildOf>,
@@ -57,7 +58,7 @@ pub fn drive_gore(
     paths: Query<&crate::render::render_path::PathMaterials>,
     mut last: Local<HashMap<Entity, f32>>,
 ) {
-    let show = world.0.interface.show_gore;
+    let show = rules.interface.show_gore;
     let mut dirty: HashSet<Entity> = HashSet::default();
     for entity in &fresh {
         if let Some(owner) = std::iter::successors(Some(entity), |e| parents.get(*e).ok().map(ChildOf::parent))
@@ -68,8 +69,7 @@ pub fn drive_gore(
     }
     last.retain(|e, _| creatures.contains(*e));
     for (entity, object) in &creatures {
-        let Some(o) = world
-            .0
+        let Some(o) = rules
             .get(object.0)
             .filter(|o| o.kind == paragon_core::world::state::object::ObjectType::Creature)
         else {

@@ -31,7 +31,9 @@ use crate::creature::clipset::ClipSet;
 use crate::movement::ground::Ground;
 use crate::scripting::install_data::InstallData;
 use crate::vector::ToCore;
+use crate::scripting::rules;
 use crate::world::level::{Install, creature_spawn::DrawnAs, hero::Walker};
+use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::animation::tilt as tilt_rules;
@@ -137,98 +139,148 @@ fn target(
     )
 }
 
+/// Each body's tilt, in the client pass. Exclusive: the creature's height is read from the rules' world (core's
+/// `get_height`) where its target is found, inside the tilt's own step, so each body is held across its step
+/// ([`rules::body_scope`]); what the step reads of its creature is read before.
 fn tilt(
-    time: Res<Time>,
-    install: Option<Res<Install>>,
-    ground: Option<Res<Ground>>,
-    world: Option<Res<crate::scripting::ScriptWorld>>,
+    world: &mut World,
+    frame: &mut SystemState<Tilting>,
     mut known: Local<HashMap<i32, Params>>,
     mut states: Local<HashMap<i32, i32>>,
-    mut bodies: Query<(&mut Transform, &mut Body, &ChildOf)>,
-    creatures: Query<
-        (
-            &Transform,
-            &DrawnAs,
-            Option<&Walker>,
-            Option<&ClipSet>,
-            Option<&crate::creature::update_gate::UpdateGate>,
-            Option<&crate::scripting::ScriptObject>,
-        ),
-        Without<Body>,
-    >,
 ) {
-    let (Some(install), Some(ground), Some(world)) = (install, ground, world) else {
+    if !rules::has_rules(world) || !world.contains_resource::<Install>() || !world.contains_resource::<Ground>() {
         return;
-    };
-    let mode = world.0.game_mode_controller.mode();
-    let data = InstallData::new(&install.0, None);
+    }
+    let mode = rules::rules(world).game_mode_controller.mode();
+    let install = world.resource::<Install>().0.clone();
+    let data = InstallData::new(&install, None);
     let mut state_of = |row: i32| {
         *states
             .entry(row)
             .or_insert_with(|| paragon_core::animation::rows::get_anim_state(&data, row))
     };
-    let frame_dt = time.delta_secs();
-    for (mut at, mut body, parent) in &mut bodies {
-        let Ok((place, drawn, walker, clips, gate, object)) = creatures.get(parent.parent()) else {
-            continue;
-        };
-        // The marks the creature's setters make (0x006AA884, 0x006B60F1, 0x006A019C), taken as they are seen: a play of an
-        // animation, a new place, a new facing. They are set as they happen, whether or not the update is a full one.
-        let yaw = place.rotation.to_euler(EulerRot::ZXY).0;
-        if body.seen_at.is_some_and(|was| was != place.translation) || (body.seen_at.is_some() && body.seen_yaw != yaw)
-        {
-            body.tilt.mark_placement_dirty(false);
-        }
-        (body.seen_at, body.seen_yaw) = (Some(place.translation), yaw);
-        if let Some(clips) = clips
-            && clips.plays() != body.seen_plays
-        {
-            body.seen_plays = clips.plays();
-            // The animation left is the previous row; before a first play `GetPlayingAnimation` (0x006956B0, CALL 0x006AA7E6)
-            // answers 0, the movement tree's id, whose State the exe reads like any row's (CALL 0x006AA7EC).
-            let old = state_of(clips.previous_row());
-            body.tilt.mark_placement_on_state_change(old, state_of(clips.row()));
-        }
-        // `UpdateBodyTilt` is slot 0x160's, behind `ThrottleUpdate` (0x006A5200; creature/update_gate.rs).
-        let Some(dt) = crate::creature::update_gate::UpdateGate::dt(gate, frame_dt) else {
-            continue;
-        };
-        // GetAnimState of the current row (0x005CA710).
-        let lying = clips.is_some_and(|c| state_of(c.row()) == paragon_core::animation::rows::STATE_LYING);
-        let p = *known
-            .entry(drawn.0)
-            .or_insert_with(|| params(&install.0, &data, drawn.0));
-        // By the mover's state (+0xB20, 0x006A7AED), 0 for a creature with no controller.
-        let rate = rate(
-            walker.map_or(tilt_rules::STATE_STANDING, |w| w.sound_state()),
-            object
-                .and_then(|o| world.0.creature(o.0))
-                .is_some_and(|c| c.root_motion.is_root_motion_clip_held()),
-        );
-        // The area is the ground's: a creature is only here with a level up.
-        let moved = body.tilt.update(mode, true, rate, dt, || {
-            let (limits, precision) = limits_of(&p, lying);
-            // Limits of 0 hold any angle to 0 (0x006A78F4), so the ground is not probed for them; any other limit, a
-            // negative one too, is the exe's clamp's to answer.
-            if limits == (0.0, 0.0) {
-                (0.0, 0.0)
-            } else {
-                let height = height(&world.0, &data, object.map(|o| o.0), drawn.0);
-                // The walker's orientation where it has one (its controller's), else its transform's.
-                let orientation =
-                    walker.map_or_else(|| crate::vector::orientation_of(place.rotation), |w| w.orientation);
-                target(
-                    &ground,
-                    Params { height, ..p },
-                    place.translation,
-                    orientation,
-                    limits,
-                    precision,
-                )
+    let bodies: Vec<(Entity, Carrier)> = {
+        let f = frame.get(world);
+        let frame_dt = f.time.delta_secs();
+        f.bodies
+            .iter()
+            .filter_map(|(body, parent)| {
+                let (place, drawn, walker, clips, gate, object) = f.creatures.get(parent.parent()).ok()?;
+                Some((
+                    body,
+                    Carrier {
+                        place: *place,
+                        drawn: drawn.0,
+                        walker: walker.map(|w| (w.sound_state(), w.orientation)),
+                        clips: clips.map(|c| (c.plays(), c.previous_row(), c.row())),
+                        dt: crate::creature::update_gate::UpdateGate::dt(gate, frame_dt),
+                        object: object.map(|o| o.0),
+                    },
+                ))
+            })
+            .collect()
+    };
+    for (entity, carrier) in bodies {
+        let Carrier {
+            place,
+            drawn,
+            walker,
+            clips,
+            dt,
+            object,
+        } = carrier;
+        let moved = rules::body_scope::<Body, _>(world, entity, |world, body| {
+            // The marks the creature's setters make (0x006AA884, 0x006B60F1, 0x006A019C), taken as they are seen: a play of an
+            // animation, a new place, a new facing. They are set as they happen, whether or not the update is a full one.
+            let yaw = place.rotation.to_euler(EulerRot::ZXY).0;
+            if body.seen_at.is_some_and(|was| was != place.translation) || (body.seen_at.is_some() && body.seen_yaw != yaw)
+            {
+                body.tilt.mark_placement_dirty(false);
             }
-        });
-        if let Some((pitch, roll)) = moved {
+            (body.seen_at, body.seen_yaw) = (Some(place.translation), yaw);
+            if let Some((plays, previous_row, row)) = clips
+                && plays != body.seen_plays
+            {
+                body.seen_plays = plays;
+                // The animation left is the previous row; before a first play `GetPlayingAnimation` (0x006956B0, CALL 0x006AA7E6)
+                // answers 0, the movement tree's id, whose State the exe reads like any row's (CALL 0x006AA7EC).
+                let old = state_of(previous_row);
+                body.tilt.mark_placement_on_state_change(old, state_of(row));
+            }
+            // `UpdateBodyTilt` is slot 0x160's, behind `ThrottleUpdate` (0x006A5200; creature/update_gate.rs).
+            let dt = dt?;
+            // GetAnimState of the current row (0x005CA710).
+            let lying = clips.is_some_and(|(_, _, row)| state_of(row) == paragon_core::animation::rows::STATE_LYING);
+            let p = *known.entry(drawn).or_insert_with(|| params(&install, &data, drawn));
+            let w = rules::rules(world);
+            // By the mover's state (+0xB20, 0x006A7AED), 0 for a creature with no controller.
+            let rate = rate(
+                walker.map_or(tilt_rules::STATE_STANDING, |(state, _)| state),
+                object
+                    .and_then(|o| w.creature(o))
+                    .is_some_and(|c| c.root_motion.is_root_motion_clip_held()),
+            );
+            let ground = world.resource::<Ground>();
+            // The area is the ground's: a creature is only here with a level up.
+            body.tilt.update(mode, true, rate, dt, || {
+                let (limits, precision) = limits_of(&p, lying);
+                // Limits of 0 hold any angle to 0 (0x006A78F4), so the ground is not probed for them; any other limit, a
+                // negative one too, is the exe's clamp's to answer.
+                if limits == (0.0, 0.0) {
+                    (0.0, 0.0)
+                } else {
+                    let height = height(w, &data, object, drawn);
+                    // The walker's orientation where it has one (its controller's), else its transform's.
+                    let orientation =
+                        walker.map_or_else(|| crate::vector::orientation_of(place.rotation), |(_, o)| o);
+                    target(
+                        ground,
+                        Params { height, ..p },
+                        place.translation,
+                        orientation,
+                        limits,
+                        precision,
+                    )
+                }
+            })
+        })
+        .flatten();
+        if let Some((pitch, roll)) = moved
+            && let Some(mut at) = world.get_mut::<Transform>(entity)
+        {
             at.rotation = Quat::from_rotation_x(pitch.to_radians()) * Quat::from_rotation_y(roll.to_radians());
         }
     }
+}
+
+/// What the tilt reads of the app: each body with its creature, and the frame's time.
+#[derive(SystemParam)]
+struct Tilting<'w, 's> {
+    time: Res<'w, Time>,
+    bodies: Query<'w, 's, (Entity, &'static ChildOf), (With<Body>, With<Transform>)>,
+    creatures: Query<
+        'w,
+        's,
+        (
+            &'static Transform,
+            &'static DrawnAs,
+            Option<&'static Walker>,
+            Option<&'static ClipSet>,
+            Option<&'static crate::creature::update_gate::UpdateGate>,
+            Option<&'static crate::scripting::ScriptObject>,
+        ),
+        Without<Body>,
+    >,
+}
+
+/// A body's creature as the tilt reads it: its place, its appearance row, its walker's state and orientation vector, its
+/// clips' play count and rows (previous, current), the time its update runs with this frame (none where it is throttled),
+/// its object.
+struct Carrier {
+    place: Transform,
+    drawn: i32,
+    walker: Option<(u8, paragon_core::math::Vec3)>,
+    clips: Option<(u32, i32, i32)>,
+    dt: Option<f32>,
+    object: Option<u32>,
 }

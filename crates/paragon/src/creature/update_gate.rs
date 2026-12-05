@@ -35,8 +35,9 @@
 
 use crate::creature::figure::HasFigure;
 use crate::creature::model_lod::ModelLods;
-use crate::scripting::{ScriptObject, ScriptWorld};
+use crate::scripting::{ScriptObject, rules};
 use crate::world::level::creature_spawn::DrawnAs;
+use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
 use paragon_core::ai::ai_slice::get_microseconds;
 use paragon_core::game::creature_throttle::{UpdateThrottle, byte_0xcfc_set};
@@ -74,8 +75,12 @@ pub struct ClientAiMaster {
 
 /// The client app's world timer made at its start (`EC::WorldTimer::WorldTimer` 0x00A35F30): the new-game date less the
 /// machine's `Clock::Microseconds` then, so the main menu's world time, and the gap a load from it gives, are vanilla's.
-fn start_world_timer(mut world: ResMut<ScriptWorld>) {
-    paragon_core::world::state::timer::world_timer(&mut world.0, microseconds()); // CALL 0x00A35FA3 (SetDateTime in the constructor)
+/// Exclusive: the date is set over the rules' world (core's `world_timer`).
+fn start_world_timer(world: &mut World) {
+    if !rules::has_rules(world) {
+        return;
+    }
+    paragon_core::world::state::timer::world_timer(rules::rules_mut(world), microseconds()); // CALL 0x00A35FA3 (SetDateTime in the constructor)
 }
 
 /// `Clock::Microseconds` as `EngineServices::GetMicroseconds` (0x004BFF40) reads it: `QueryPerformanceCounter`
@@ -126,81 +131,144 @@ impl UpdateGate {
     }
 }
 
-pub(crate) fn gate(
-    mut commands: Commands,
-    mut client: ResMut<ClientAiMaster>,
-    mut world: ResMut<ScriptWorld>,
-    mut creatures: Query<(
-        Entity,
-        &ScriptObject,
-        Option<&mut UpdateGate>,
-        Option<&HasFigure>,
-        Option<&DrawnAs>,
-        Option<&crate::render::vfx::rings::Ring>,
-    )>,
-    figures: Query<&ModelLods>,
-    views: Query<&ViewVisibility>,
-    children: Query<&Children>,
-    ground: Option<Res<crate::movement::ground::Ground>>,
-    rooms: Option<Res<crate::world::rooms::RoomVisibility>>,
-    install: Option<Res<crate::world::level::Install>>,
-) {
+/// Exclusive, in the client pass: each creature's update past its throttle (core's `client_update`) runs over the whole
+/// world, between the gate's reads and writes of the creature. What the gate reads of the drawing is read first, for every
+/// creature; each creature's gate is then written and its update run, in the creatures' order; the frame's lists last.
+pub(crate) fn gate(world: &mut World, frame: &mut SystemState<GateFrame>) {
+    if !rules::has_rules(world) {
+        return;
+    }
+    let install = world
+        .get_resource::<crate::world::level::Install>()
+        .map(|i| i.0.clone());
     let data = install
-        .as_ref()
-        .map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
-    let held = world.0.world_held();
-    // `ClientAIMaster::Update`'s timer, its milliseconds as seconds (FMUL by 0.001 at 0x0064A2F1).
-    let dt = paragon_core::ai::ai_slice::secs_of_ms(client.timer.update(world.0.world_timer()) as f32); // CALL 0x0064A2D9, CALL 0x006FA201, FMUL 0x0064A2F1
+        .as_deref()
+        .map(|i| crate::scripting::install_data::InstallData::new(i, None));
+    let w = rules::rules_mut(world);
+    let held = w.world_held();
+    let world_timer = w.world_timer();
     // A cut's suspension or release turned these on (`CCCreature::SetShownInRoom` 0x006A0EA0 stores the wake-up value).
-    let turned_on = std::mem::take(&mut world.0.shown_on);
+    let turned_on = std::mem::take(&mut w.shown_on);
     // `CCCreature::SetVisible` (0x006AA890) stores the throttle's accumulator on every change of the visible byte.
-    let visible_changed = std::mem::take(&mut world.0.visible_changed);
-    let party: HashSet<u32> = members(&world.0).into_iter().collect();
+    let visible_changed = std::mem::take(&mut w.visible_changed);
+    let party: HashSet<u32> = members(w).into_iter().collect();
+    let (dt, creatures) = {
+        let mut f = frame.get_mut(world);
+        // `ClientAIMaster::Update`'s timer, its milliseconds as seconds (FMUL by 0.001 at 0x0064A2F1).
+        let dt = paragon_core::ai::ai_slice::secs_of_ms(f.client.timer.update(world_timer) as f32); // CALL 0x0064A2D9, CALL 0x006FA201, FMUL 0x0064A2F1
+        let creatures: Vec<Seen> = f
+            .creatures
+            .iter()
+            .map(|(entity, object, gate, figure, drawn, ring)| {
+                let lods = figure.and_then(|fig| f.figures.get(fig.entity()).ok());
+                let drawn_view = |e: Entity| f.views.get(e).is_ok_and(|v| v.get());
+                let flag_0x20 = lods.is_some_and(|l| l.mesh_entities().any(drawn_view));
+                let ring_flag = ring.is_some_and(|r| {
+                    let effect = r.effect();
+                    drawn_view(effect) || f.children.iter_descendants(effect).any(drawn_view)
+                });
+                Seen {
+                    entity,
+                    object: object.0,
+                    gated: gate,
+                    flagged: byte_0xcfc_set(lods.is_some(), flag_0x20, drawn.map_or(0, |d| d.0), ring_flag),
+                    lod: lods.map_or(-1, ModelLods::level),
+                }
+            })
+            .collect();
+        (dt, creatures)
+    };
     let mut flags = Vec::new();
     let mut pass = Vec::new();
-    for (entity, object, gate, figure, drawn, ring) in &mut creatures {
-        if !world.0.get(object.0).is_some_and(|o| o.kind == ObjectType::Creature) {
+    let mut fresh = Vec::new();
+    for seen in creatures {
+        let object = seen.object;
+        if !rules::rules(world).get(object).is_some_and(|o| o.kind == ObjectType::Creature) {
             continue;
         }
-        let lods = figure.and_then(|f| figures.get(f.entity()).ok());
-        let drawn_view = |e: Entity| views.get(e).is_ok_and(|v| v.get());
-        let flag_0x20 = lods.is_some_and(|l| l.mesh_entities().any(drawn_view));
-        let ring_flag = ring.is_some_and(|r| {
-            let effect = r.effect();
-            drawn_view(effect) || children.iter_descendants(effect).any(drawn_view)
-        });
-        let is_flagged = byte_0xcfc_set(lods.is_some(), flag_0x20, drawn.map_or(0, |d| d.0), ring_flag);
-        if is_flagged {
-            flags.push(object.0);
+        if seen.flagged {
+            flags.push(object);
         }
-        let Some(mut gate) = gate else {
-            commands.entity(entity).insert(UpdateGate::default());
+        if !seen.gated {
+            fresh.push(seen.entity);
+            continue;
+        }
+        let listed = paragon_core::world::objects::scene::client_listed(rules::rules(world), object);
+        let Some(mut gate) = world.get_mut::<UpdateGate>(seen.entity) else {
             continue;
         };
-        if turned_on.contains(&object.0) {
+        if turned_on.contains(&object) {
             gate.wake();
         }
-        for &(_, shown) in visible_changed.iter().filter(|(id, _)| *id == object.0) {
+        for &(_, shown) in visible_changed.iter().filter(|(id, _)| *id == object) {
             gate.set_visible(shown); // the store, 0x006AA8BC
         }
-        let listed = paragon_core::world::objects::scene::client_listed(&world.0, object.0);
-        let lod = lods.map_or(-1, ModelLods::level);
         let was_listed = gate.listed;
-        gate.dt = gate
-            .throttle
-            .frame_dt(dt, held, listed, was_listed, is_flagged, party.contains(&object.0), lod);
+        gate.dt = gate.throttle.frame_dt(
+            dt,
+            held,
+            listed,
+            was_listed,
+            seen.flagged,
+            party.contains(&object),
+            seen.lod,
+        );
         gate.listed = listed;
-        pass.push((object.0, gate.dt));
+        let runs = gate.dt;
+        pass.push((object, runs));
         // The update that runs (slot 0x160 past the throttle): core's rest of it, from the room the host finds it in.
-        if gate.dt.is_some() && !held {
-            let room = ground.as_deref().and_then(|g| g.room_of(&world.0, object.0));
-            let darkness = rooms.as_deref().map_or(Some(0.0), |r| r.darkness_of_room(room));
+        if runs.is_some() && !held {
+            let room = world
+                .get_resource::<crate::movement::ground::Ground>()
+                .and_then(|g| g.room_of(rules::rules(world), object));
+            let darkness = world
+                .get_resource::<crate::world::rooms::RoomVisibility>()
+                .map_or(Some(0.0), |r| r.darkness_of_room(room));
             let data = data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data);
-            if paragon_core::game::creature_update::client_update(&mut world.0, data, object.0, darkness) {
+            if paragon_core::game::creature_update::client_update(rules::rules_mut(world), data, object, darkness)
+                && let Some(mut gate) = world.get_mut::<UpdateGate>(seen.entity)
+            {
                 gate.wake();
             }
         }
     }
-    world.0.slice.set_flagged(flags);
-    world.0.slice.set_client_pass(pass);
+    for entity in fresh {
+        if let Ok(mut creature) = world.get_entity_mut(entity) {
+            creature.insert(UpdateGate::default());
+        }
+    }
+    let w = rules::rules_mut(world);
+    w.slice.set_flagged(flags);
+    w.slice.set_client_pass(pass);
+}
+
+/// What the gate reads of the app: its own timer, and each creature's gate and drawing.
+#[derive(SystemParam)]
+pub(crate) struct GateFrame<'w, 's> {
+    client: ResMut<'w, ClientAiMaster>,
+    creatures: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static ScriptObject,
+            Has<UpdateGate>,
+            Option<&'static HasFigure>,
+            Option<&'static DrawnAs>,
+            Option<&'static crate::render::vfx::rings::Ring>,
+        ),
+    >,
+    figures: Query<'w, 's, &'static ModelLods>,
+    views: Query<'w, 's, &'static ViewVisibility>,
+    children: Query<'w, 's, &'static Children>,
+}
+
+/// A creature as the gate read its drawing: whether it has a gate yet, its byte +0xCFC (`byte_0xcfc_set`), the level of
+/// detail drawn.
+struct Seen {
+    entity: Entity,
+    object: u32,
+    gated: bool,
+    flagged: bool,
+    lod: i32,
 }
