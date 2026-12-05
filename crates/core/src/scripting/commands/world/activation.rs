@@ -34,7 +34,11 @@ impl Functions<'_> {
             object.deactivating,
         );
         // GetTopEffectAnimationPriority, called at 0x00661977.
-        let priority = crate::game::effects::animation::top_animation_effect(object) // 0x00661977
+        let priority = self
+            .game
+            .world
+            .effects(o)
+            .and_then(crate::game::effects::animation::top_animation_effect) // 0x00661977
             .map_or(0, crate::game::effects::animation::animation_priority); // 0x00661977
         let animated = animation != 0 && priority <= 0; // 0x006619C3/0x006619CB, 0x00661AA0/0x00661AA8
         // `CCCreature::AnimationLength` (0x00694E50, called at 0x00661A0F and 0x00661B9E): the clip's whole
@@ -140,7 +144,7 @@ mod tests {
         const MARKER: i32 = crate::game::effects::shimmer::TYPE_INTERACTIVE_MARKER;
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        w.get_mut(c).unwrap().effects = vec![crate::game::effects::EffectData {
+        *w.effects_mut(c).unwrap() = vec![crate::game::effects::EffectData {
             id: 1,
             kind: MARKER,
             duration_type: crate::game::effects::DURATION_INNATE,
@@ -158,7 +162,7 @@ mod tests {
         assert!(o.deactivating, "the animation plays");
         assert_eq!(i32::from(o.interaction.interactive), 0);
         assert!(
-            o.effects.iter().all(|e| e.kind != MARKER || e.invalid),
+            w.effects(c).unwrap().iter().all(|e| e.kind != MARKER || e.invalid),
             "the marker ended"
         );
     }

@@ -975,13 +975,13 @@ fn an_emptied_body_bags_creature_loses_its_innate_type_2_effects() {
         duration_type: DURATION_INNATE,
         ..Default::default()
     };
-    s.b.w.get_mut(corpse).unwrap().effects = vec![
+    *s.b.w.effects_mut(corpse).unwrap() = vec![
         innate(1, TYPE_INTERACTIVE_MARKER),
         innate(2, TYPE_INTERACTIVE_MARKER + 1),
     ]
     .into();
     s.b.with_printed(|f| crate::game::items::loot::emptied(&mut f.game, bag));
-    let effects = &s.b.w.get(corpse).unwrap().effects;
+    let effects = s.b.w.effects(corpse).unwrap();
     let left: Vec<i32> = effects.iter().filter(|e| !e.invalid).map(|e| e.id).collect();
     assert_eq!(left, [2]);
 }

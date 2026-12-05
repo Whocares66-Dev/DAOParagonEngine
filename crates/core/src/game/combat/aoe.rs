@@ -1051,9 +1051,8 @@ fn attach_loaded(world: &mut World, aoe: u32) {
         return;
     }
     let holder = world.ids().into_iter().find(|&id| {
-        world.get(id).is_some_and(|h| {
-            h.effects
-                .valid()
+        world.effects(id).is_some_and(|h| {
+            h.valid()
                 .any(|e| e.kind == crate::game::effects::TYPE_AOE && e.script.objects().first() == Some(&aoe))
         })
     });

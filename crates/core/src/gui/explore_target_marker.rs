@@ -212,7 +212,7 @@ mod tests {
         attack(&mut w, a, y);
         update_selected_target_marker(&mut w, None);
         assert!(!marked(&w, x), "fixture: they differ");
-        w.get_mut(a).unwrap().effects.push(crate::game::effects::EffectData {
+        w.effects_mut(a).unwrap().push(crate::game::effects::EffectData {
             flags: MARKER_FILTER,
             ..crate::game::effects::EffectData::default()
         });

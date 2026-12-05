@@ -98,8 +98,8 @@ fn a_model_built_for_a_changed_appearance_resumes_the_creatures_and_items_effect
         // Worn outside the hand slots, so only the build's own resume reaches it.
         let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
         w.get_mut(creature).unwrap().equipped.insert(5, item);
-        w.get_mut(creature).unwrap().effects.push(unmade(creature));
-        w.get_mut(item).unwrap().effects.push(unmade(item));
+        w.effects_mut(creature).unwrap().push(unmade(creature));
+        w.effects_mut(item).unwrap().push(unmade(item));
         w.game_mode_controller.set_mode_for_test(mode);
         rule(&mut w, None, |f| {
             crate::game::items::equipment::build_model(&mut f.game, creature, changed)

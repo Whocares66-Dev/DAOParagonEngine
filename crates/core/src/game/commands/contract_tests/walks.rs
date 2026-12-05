@@ -803,7 +803,7 @@ fn off(s: &Stage, c: u32, way: Vec3) -> f32 {
 
 /// A creature with the effect flag that forbids it to turn.
 fn forbid_turning(w: &mut World, c: u32) {
-    w.get_mut(c).unwrap().effects.push(EffectData {
+    w.effects_mut(c).unwrap().push(EffectData {
         flags: FLAG_TURN_DISABLED,
         ..EffectData::default()
     });
@@ -2302,13 +2302,12 @@ fn a_jump_to_a_location_that_lands_ends_its_owners_sync_effects() {
         priority: 981,
         ..EffectData::default()
     };
-    w.get_mut(c).unwrap().effects = vec![held(1, 1), held(2, 2)].into();
+    *w.effects_mut(c).unwrap() = vec![held(1, 1), held(2, 2)].into();
     step_with_tables(&mut w, &mut Bare::default(), c, 0.0, Some(&SYNC_ROWS));
     assert_eq!(ended(&mut w, c), [(JUMP_TO_LOCATION, SUCCESSFUL)]);
     let kept: Vec<i32> = w
-        .get(c)
+        .effects(c)
         .unwrap()
-        .effects
         .iter()
         .filter(|e| !e.invalid)
         .map(|e| e.id)
@@ -3094,7 +3093,7 @@ fn in_another_area() -> Vec<(i32, i32)> {
 /// The use's walk whose later run has movement disabled.
 fn movement_disabled_later() -> Vec<(i32, i32)> {
     let (mut w, c, _, mut host, mut grid, now) = use_walking();
-    w.get_mut(c).unwrap().effects.push(EffectData {
+    w.effects_mut(c).unwrap().push(EffectData {
         flags: crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED,
         ..EffectData::default()
     });
@@ -3326,7 +3325,7 @@ fn a_melee_approach_that_sets_off_tells_the_body_its_weapon_state_once() {
     }
     // The first run with movement disabled goes on to its walk.
     let (mut w, c, _) = use_fixture(ObjectType::Creature, Vec3::new(3.0, 0.0, 0.0), |t| use_of(t, 0.0));
-    w.get_mut(c).unwrap().effects.push(EffectData {
+    w.effects_mut(c).unwrap().push(EffectData {
         flags: crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED,
         ..EffectData::default()
     });

@@ -168,7 +168,7 @@ fn a_loaded_ownerless_area_effect_is_attached_by_the_effect_naming_it() {
             },
         );
         if named {
-            w.get_mut(c).unwrap().effects.push(EffectData {
+            w.effects_mut(c).unwrap().push(EffectData {
                 kind: crate::game::effects::TYPE_AOE,
                 script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
                     objects: vec![aoe],

@@ -626,10 +626,8 @@ fn make_area_object(world: &mut paragon_core::world::World, area: &crate::world:
         world.restore_rooms_ever_seen(id, area.saved_rooms_seen.clone());
     }
     // What the save tree kept of the area object itself: its variables and effects, over the file's.
-    if let Some((vars, effects)) = &area.saved_state
-        && let Some(a) = world.get_mut(id)
-    {
-        crate::save::savegame::area_overlay::apply_area_state(a, vars, effects);
+    if let Some((vars, effects)) = &area.saved_state {
+        crate::save::savegame::area_overlay::apply_area_state(world, id, vars, effects);
     }
     id
 }

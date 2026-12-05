@@ -124,8 +124,8 @@ pub(crate) fn for_each_matching_effect(
 ) {
     let ids: Vec<i32> = game
         .world
-        .get(holder)
-        .map_or_else(Vec::new, |o| o.effects.list.iter().map(|e| e.id).collect());
+        .effects(holder)
+        .map_or_else(Vec::new, |o| o.list.iter().map(|e| e.id).collect());
     let mut dropped = false;
     // The ids this walk took off the list: an id can be listed twice (an effect ended and waiting for the holder's
     // update, and a copy of it applied since: a copy keeps the id), and the exe's copy of the list holds each entry
@@ -135,9 +135,8 @@ pub(crate) fn for_each_matching_effect(
         let before = ids[..n].iter().filter(|&&x| x == id).count();
         let nth = before.saturating_sub(dropped_ids.iter().filter(|&&x| x == id).count());
         let place = |world: &World| {
-            world.get(holder).and_then(|o| {
-                o.effects
-                    .list
+            world.effects(holder).and_then(|o| {
+                o.list
                     .iter()
                     .enumerate()
                     .filter(|(_, e)| e.id == id)
@@ -150,8 +149,8 @@ pub(crate) fn for_each_matching_effect(
         let Some(at) = place(game.world) else { continue };
         if !game
             .world
-            .get(holder)
-            .is_some_and(|o| filter.matches_all(&o.effects.list[at]))
+            .effects(holder)
+            .is_some_and(|o| filter.matches_all(&o.list[at]))
         {
             continue;
         }
@@ -162,13 +161,13 @@ pub(crate) fn for_each_matching_effect(
         dropped = true;
         dropped_ids.push(id);
         if let Some(p) = place(game.world)
-            && let Some(o) = game.world.get_mut(holder)
+            && let Some(listed) = game.world.effects_mut(holder)
         {
             // An effect dropped with a picture still made has it stopped; a started instant one its age drops has none
             // held (its picture is the host's to play once).
-            let aged_instant = callback == Callback::Age && !o.effects.list[p].invalid;
-            let pictured = o.effects.list[p].visual.is_made() && !aged_instant;
-            super::animation::remove_effect(o, p); // CALL 0x0079F67C (`EffectList::RemoveEffect`)
+            let aged_instant = callback == Callback::Age && !listed.list[p].invalid;
+            let pictured = listed.list[p].visual.is_made() && !aged_instant;
+            super::animation::remove_effect(listed, p); // CALL 0x0079F67C (`EffectList::RemoveEffect`)
             if pictured {
                 super::visuals::stop_picture(game.world, holder, id); // the walk's removal stops its picture (RemoveEffect, CALL 0x007A0C5F)
             }
@@ -183,8 +182,8 @@ pub(crate) fn for_each_matching_effect(
 fn run_callback(game: &mut Game<'_>, holder: u32, id: i32, at: usize, callback: Callback, notify: Notify) -> Walked {
     let Some(invalid) = game
         .world
-        .get(holder)
-        .and_then(|o| o.effects.list.get(at))
+        .effects(holder)
+        .and_then(|o| o.list.get(at))
         .filter(|e| e.id == id)
         .map(|e| e.invalid)
     else {
@@ -225,9 +224,9 @@ fn run_callback(game: &mut Game<'_>, holder: u32, id: i32, at: usize, callback: 
 /// left the list meanwhile), else the first entry of the id. An id can be listed twice: an effect ended and waiting for the
 /// holder's update, and a copy of it applied since.
 pub(super) fn place_of(world: &World, holder: u32, id: i32, at: usize) -> Option<usize> {
-    let o = world.get(holder)?;
-    if o.effects.list.get(at).is_some_and(|e| e.id == id) {
+    let listed = world.effects(holder)?;
+    if listed.list.get(at).is_some_and(|e| e.id == id) {
         return Some(at);
     }
-    o.effects.list.iter().position(|e| e.id == id)
+    listed.list.iter().position(|e| e.id == id)
 }

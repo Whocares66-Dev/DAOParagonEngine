@@ -263,14 +263,14 @@ impl Functions<'_> {
         // apply 0x007A1920 ends in its add 0x00A64900), so an equipped item's effect and a stored one are listed
         // alike.
         let item = m.pop_object()?;
-        let ids = self
-            .game
-            .world
+        let world = &*self.game.world;
+        let ids = world
             .get(item)
             .filter(|o| o.item.is_some())
-            .map(|o| {
+            .and(world.effects(item))
+            .map(|listed| {
                 // The handler walks the record itself and asks the type alone (0x00673BE0): no validity.
-                o.effects
+                listed
                     .with_invalid()
                     .iter()
                     .filter(|e| e.kind == crate::game::effects::TYPE_VISUAL_EFFECT)

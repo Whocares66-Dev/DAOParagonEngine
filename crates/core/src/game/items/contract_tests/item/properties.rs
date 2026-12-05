@@ -91,9 +91,8 @@ fn with_properties(b: &mut Bench, base: i32, props: &[(i32, i32)]) -> u32 {
 
 /// The abilities (the properties) of the holder's effects that have not ended.
 fn shown(b: &Bench, holder: u32) -> Vec<i32> {
-    b.w.get(holder)
+    b.w.effects(holder)
         .unwrap()
-        .effects
         .iter()
         .filter(|e| !e.invalid)
         .map(|e| e.ability)
@@ -102,7 +101,7 @@ fn shown(b: &Bench, holder: u32) -> Vec<i32> {
 
 /// The ids of the effects on the hero made by the item and kept while it is worn (duration type 4).
 fn made_by(b: &Bench, wearer: u32, item: u32) -> Vec<i32> {
-    let effects = &b.w.get(wearer).unwrap().effects;
+    let effects = b.w.effects(wearer).unwrap();
     effects
         .iter()
         .filter(|e| e.creator == item && e.duration_type == DURATION_EQUIPPED && !e.invalid)
@@ -113,9 +112,8 @@ fn made_by(b: &Bench, wearer: u32, item: u32) -> Vec<i32> {
 /// The effect on the wearer whose id the item keeps at an index.
 fn kept_effect(b: &mut Bench, wearer: u32, item: u32, at: usize) -> EffectData {
     let id = b.data(item).props.property_effects[at];
-    b.w.get(wearer)
+    b.w.effects(wearer)
         .unwrap()
-        .effects
         .iter()
         .find(|e| e.id == id)
         .cloned()
@@ -129,7 +127,7 @@ fn current(b: &mut Bench, item: u32) -> (i32, i32) {
 
 /// The creator's passive effects of the robe: (duration, ints, floats) of each modify-property effect on the creature that has not ended.
 fn willpower_effects(b: &Bench, c: u32) -> Vec<(i32, Vec<i32>, Vec<f32>)> {
-    let effects = &b.w.get(c).unwrap().effects;
+    let effects = b.w.effects(c).unwrap();
     effects
         .iter()
         .filter(|e| e.kind == MODIFY_PROPERTY && !e.invalid)
@@ -195,7 +193,7 @@ fn a_worn_items_passive_property_is_an_effect_on_the_wearer_until_it_is_taken_of
         kept[0] > 0 && kept[1] == -1 && kept[2] == -1,
         "the passive row's id kept, the on-hit row's not"
     );
-    assert_eq!(b.w.get(c).unwrap().effects[0].id, kept[0]);
+    assert_eq!(b.w.effects(c).unwrap()[0].id, kept[0]);
     assert_eq!(b.call(c, UNEQUIP_ITEM, &[O(c), O(robe)]), [I(1)]);
     assert!(willpower_effects(&b, c).is_empty());
     assert_eq!(power_of(&mut b, c, robe, 1002), [I(2)]);
@@ -441,7 +439,7 @@ fn a_passive_propertys_visual_is_on_the_item_made_by_the_item() {
     let hero = b.w.hero();
     let item = with_properties(&mut b, LONGSWORD, &[(FULL_ROW, 2)]);
     assert!(b.equip(hero, item, MAIN, ACTIVE));
-    let effects = b.w.get(item).unwrap().effects.clone();
+    let effects = b.w.effects(item).unwrap().clone();
     assert_eq!(effects.len(), 1);
     let e = &effects[0];
     assert_eq!(
@@ -463,8 +461,8 @@ fn a_runes_visual_is_on_the_rune_and_its_effects_are_the_outer_items() {
     b.data(rune).props.property_effects = vec![-1, -1];
     b.data(item).runes = vec![rune];
     assert!(b.equip(hero, item, MAIN, ACTIVE));
-    assert!(b.w.get(item).unwrap().effects.is_empty());
-    let on_rune = b.w.get(rune).unwrap().effects.clone();
+    assert!(b.w.effects(item).unwrap().is_empty());
+    let on_rune = b.w.effects(rune).unwrap().clone();
     assert_eq!(on_rune.len(), 1);
     assert_eq!((on_rune[0].ability, on_rune[0].creator), (FULL_ROW, item));
     assert_eq!(b.data(rune).property_vfx.effects, [on_rune[0].id, -1]);
@@ -512,10 +510,10 @@ fn an_on_hit_property_applies_only_its_visual_and_another_type_nothing() {
     {
         let mut b = property_bench();
         let (hero, item) = hand_item(&mut b, LONGSWORD, &[(row, power)]);
-        let before = b.w.get(hero).unwrap().effects.len();
+        let before = b.w.effects(hero).unwrap().len();
         b.with(|f| crate::game::items::item_props::apply_item_properties(&mut f.game, hero, item));
         assert!(made_by(&b, hero, item).is_empty(), "{case}");
-        assert_eq!(b.w.get(hero).unwrap().effects.len(), before, "{case}");
+        assert_eq!(b.w.effects(hero).unwrap().len(), before, "{case}");
         assert_eq!(b.data(item).props.property_effects, [STALE], "{case}");
         assert_eq!(shown(&b, item), want, "{case}");
         assert_eq!(current(&mut b, item), shown_current, "{case}");
@@ -612,13 +610,12 @@ fn which_on_hit_property_is_shown() {
 fn an_on_hit_visual_is_a_visual_effect_on_the_item_and_the_old_one_is_taken_off() {
     let mut b = property_bench();
     let hero = b.w.hero();
-    let before = b.w.get(hero).unwrap().effects.len();
+    let before = b.w.effects(hero).unwrap().len();
     let item = with_properties(&mut b, LONGSWORD, &[(ON_HIT, 3), (STRONGER_ON_HIT, 4)]);
     assert!(b.equip(hero, item, MAIN, ACTIVE));
     let valid: Vec<EffectData> =
-        b.w.get(item)
+        b.w.effects(item)
             .unwrap()
-            .effects
             .iter()
             .filter(|e| !e.invalid)
             .cloned()
@@ -630,7 +627,7 @@ fn an_on_hit_visual_is_a_visual_effect_on_the_item_and_the_old_one_is_taken_off(
         (TYPE_VISUAL_EFFECT, DURATION_EQUIPPED, vec![STRONGER_VFX])
     );
     assert_eq!((e.ability, e.creator), (STRONGER_ON_HIT, item));
-    assert_eq!(b.w.get(hero).unwrap().effects.len(), before);
+    assert_eq!(b.w.effects(hero).unwrap().len(), before);
 }
 
 /// When an item with a rune that has an on-hit property is worn, the outer item shall show the visual, the id kept at the index of the rune's own
@@ -645,7 +642,7 @@ fn a_runes_on_hit_visual_is_shown_on_the_outer_item_and_kept_in_the_runes_list()
     b.data(item).runes = vec![rune];
     assert!(b.equip(hero, item, MAIN, ACTIVE));
     assert_eq!(shown(&b, item), [ON_HIT]);
-    let outer = b.w.get(item).unwrap().effects[0].id;
+    let outer = b.w.effects(item).unwrap()[0].id;
     assert_eq!(b.data(rune).property_vfx.effects[1], outer);
     assert_eq!(current(&mut b, item), (ON_HIT, 3));
     assert_eq!(
@@ -671,12 +668,12 @@ fn removing_a_property_takes_its_effect_off_the_wearer_by_id() {
         duration_type: DURATION_EQUIPPED,
         ..Default::default()
     };
-    b.w.get_mut(hero).unwrap().effects.push(foreign);
+    b.w.effects_mut(hero).unwrap().push(foreign);
     assert_eq!(made_by(&b, hero, item).len(), 1);
     b.call(hero, REMOVE_ITEM_PROPERTY, &[O(item), I(PASSIVE_EFFECT)]);
     assert!(made_by(&b, hero, item).is_empty());
     assert!(
-        b.w.get(hero).unwrap().effects.iter().any(|e| e.id == 901),
+        b.w.effects(hero).unwrap().iter().any(|e| e.id == 901),
         "the wearer's other effects stay"
     );
 }
@@ -898,7 +895,7 @@ fn a_visual_effect_added_by_a_script_is_permanent_and_started_only_on_a_worn_ite
             b.call(c, ADD_ITEM_VISUAL_EFFECT, &[O(item), I(row)]).is_empty(),
             "{case}"
         );
-        let effects = b.w.get(item).unwrap().effects.clone();
+        let effects = b.w.effects(item).unwrap().clone();
         assert_eq!(effects.len(), 1, "{case}");
         let e = &effects[0];
         assert_eq!(
@@ -910,7 +907,7 @@ fn a_visual_effect_added_by_a_script_is_permanent_and_started_only_on_a_worn_ite
             assert_eq!((e.script.objects().to_vec(), e.invalid), (vec![item], false), "{case}");
             assert_eq!(b.w.visuals.shown(), [(item, e.id, row)], "{case}");
             assert!(
-                b.w.get(c).unwrap().effects.iter().all(|e| e.kind != TYPE_VISUAL_EFFECT),
+                b.w.effects(c).unwrap().iter().all(|e| e.kind != TYPE_VISUAL_EFFECT),
                 "{case}: none on the wearer"
             );
         } else {
@@ -932,7 +929,7 @@ fn a_visual_effect_added_to_what_is_no_item_is_made_nowhere() {
     for o in [c, ABSENT_ID] {
         b.call(c, ADD_ITEM_VISUAL_EFFECT, &[O(o), I(77)]);
     }
-    assert!(b.w.get(c).unwrap().effects.is_empty() && b.w.visuals.shown().is_empty());
+    assert!(b.w.effects(c).unwrap().is_empty() && b.w.visuals.shown().is_empty());
 }
 
 /// When an item with stored visual effects is put on, the item shall immediately start them again, and keep them when it is taken
@@ -944,30 +941,30 @@ fn an_items_stored_visual_effects_are_replayed_on_equip_and_removed_by_id() {
     let c = b.stranger();
     let boots = b.create("boots", c, 1);
     b.call(c, ADD_ITEM_VISUAL_EFFECT, &[O(boots), I(77)]);
-    let first = b.w.get(boots).unwrap().effects[0].id;
-    assert!(b.w.get(boots).unwrap().effects[0].script.objects().is_empty() && b.w.visuals.shown().is_empty());
+    let first = b.w.effects(boots).unwrap()[0].id;
+    assert!(b.w.effects(boots).unwrap()[0].script.objects().is_empty() && b.w.visuals.shown().is_empty());
     assert!(b.equip(c, boots, BOOTS_SLOT, ACTIVE));
-    assert_eq!(b.w.get(boots).unwrap().effects.len(), 1);
+    assert_eq!(b.w.effects(boots).unwrap().len(), 1);
     assert_eq!(
-        b.w.get(boots).unwrap().effects[0].script.objects(),
+        b.w.effects(boots).unwrap()[0].script.objects(),
         [boots],
         "the item the effect's holder"
     );
     assert_eq!(b.w.visuals.shown(), [(boots, first, 77)]);
     b.w.visuals.forget_shown();
     assert!(b.unequip(c, boots));
-    assert_eq!(b.w.get(boots).unwrap().effects.len(), 1, "kept on its record");
-    assert_eq!(b.w.get(boots).unwrap().effects[0].id, first);
+    assert_eq!(b.w.effects(boots).unwrap().len(), 1, "kept on its record");
+    assert_eq!(b.w.effects(boots).unwrap()[0].id, first);
     assert!(b.equip(c, boots, BOOTS_SLOT, ACTIVE));
     assert_eq!(b.w.visuals.shown(), [(boots, first, 77)], "played again");
     b.call(c, ADD_ITEM_VISUAL_EFFECT, &[O(boots), I(78)]);
-    let second = b.w.get(boots).unwrap().effects[1].id;
+    let second = b.w.effects(boots).unwrap()[1].id;
     b.call(c, REMOVE_ITEM_VISUAL_EFFECT, &[O(boots), I(78)]);
-    assert_eq!(b.w.get(boots).unwrap().effects.len(), 2, "not removed by its row");
+    assert_eq!(b.w.effects(boots).unwrap().len(), 2, "not removed by its row");
     b.call(c, REMOVE_ITEM_VISUAL_EFFECT, &[O(boots), I(second)]);
-    assert_eq!(b.w.get(boots).unwrap().effects.len(), 1);
+    assert_eq!(b.w.effects(boots).unwrap().len(), 1);
     b.call(c, REMOVE_ALL_ITEM_VISUAL_EFFECTS, &[O(boots)]);
-    assert!(b.w.get(boots).unwrap().effects.is_empty());
+    assert!(b.w.effects(boots).unwrap().is_empty());
 }
 
 /// When a script lists an item's visual effects, the item script commands shall immediately answer the ids its own record holds,
@@ -984,15 +981,15 @@ fn an_items_visual_effects_are_listed_by_id_from_its_own_record_worn_or_stored()
     };
     assert!(listed(&mut b).is_empty());
     b.call(c, ADD_ITEM_VISUAL_EFFECT, &[O(boots), I(77)]);
-    let stored = b.w.get(boots).unwrap().effects[0].id;
+    let stored = b.w.effects(boots).unwrap()[0].id;
     assert_eq!(listed(&mut b), [I(stored)], "by the id it was given, not the row");
     assert!(b.equip(c, boots, BOOTS_SLOT, ACTIVE));
     assert_eq!(listed(&mut b), [I(stored)]);
     b.call(c, ADD_ITEM_VISUAL_EFFECT, &[O(boots), I(78)]);
-    let worn = b.w.get(boots).unwrap().effects[1].id;
-    let mut on_wearer = b.w.get(boots).unwrap().effects[0].clone();
+    let worn = b.w.effects(boots).unwrap()[1].id;
+    let mut on_wearer = b.w.effects(boots).unwrap()[0].clone();
     on_wearer.id = stored + 1000;
-    b.w.get_mut(c).unwrap().effects.push(on_wearer);
+    b.w.effects_mut(c).unwrap().push(on_wearer);
     assert_eq!(
         listed(&mut b),
         [I(stored), I(worn)],
@@ -1154,7 +1151,7 @@ fn an_item_with_no_on_hit_property_shows_its_first_runes_that_has_one() {
     b.data(item).runes = vec![ABSENT_ID, first, second];
     assert!(b.with(|f| crate::game::effects::property_vfx::apply_last_on_hit_property_vfx(&mut f.game, item, item)));
     assert_eq!(shown(&b, item), [11], "the visual is on the outer item");
-    let id = b.w.get(item).unwrap().effects[0].id;
+    let id = b.w.effects(item).unwrap()[0].id;
     assert_eq!(
         b.data(inner).property_vfx.effects[0],
         id,
@@ -1205,7 +1202,7 @@ fn a_ghosts_hand_item_wears_the_ghost_visual_beside_what_it_holds() {
     b.with(|f| crate::game::effects::hand_items::apply_ghost_vfx_to_item(&mut f.game, item));
     b.w.visuals.forget_shown();
     b.with(|f| crate::game::effects::hand_items::apply_ghost_vfx_to_item(&mut f.game, item));
-    let effects = b.w.get(item).unwrap().effects.clone();
+    let effects = b.w.effects(item).unwrap().clone();
     assert_eq!(effects.len(), 2, "beside what the item holds");
     for e in &effects {
         assert_eq!(
@@ -1215,5 +1212,5 @@ fn a_ghosts_hand_item_wears_the_ghost_visual_beside_what_it_holds() {
         assert_eq!((e.ability, e.creator), (GHOST_ABILITY, item));
     }
     assert_eq!(b.w.visuals.shown(), [(item, effects[1].id, GHOST_VFX)]);
-    assert!(b.w.get(hero).unwrap().effects.is_empty());
+    assert!(b.w.effects(hero).unwrap().is_empty());
 }

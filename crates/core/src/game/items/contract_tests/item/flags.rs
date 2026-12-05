@@ -205,14 +205,11 @@ fn a_getter_pops_the_object_and_pushes_the_answer_over_what_lies_under_it() {
     let [O(arrows)] = arrows[..] else { panic!("{arrows:?}") };
     let d = b.data(sword);
     (d.value, d.irremovable, d.heraldry, d.runes) = (VALUE, true, HERALDRY, vec![arrows]);
-    b.w.get_mut(sword)
-        .unwrap()
-        .effects
-        .push(crate::game::effects::EffectData {
-            id: EFFECT_ID,
-            kind: VISUAL_EFFECT,
-            ..Default::default()
-        });
+    b.w.effects_mut(sword).unwrap().push(crate::game::effects::EffectData {
+        id: EFFECT_ID,
+        kind: VISUAL_EFFECT,
+        ..Default::default()
+    });
     let before = (b.data(sword).clone(), b.data(arrows).clone());
     for Reads {
         case,
@@ -336,7 +333,7 @@ fn an_item_command_short_of_its_int_fails_and_touches_nothing() {
         assert!(ran.is_err(), "{case}");
         assert!(!stack.iter().any(|v| matches!(v, F(_))), "{case}: no float pushed");
         assert_eq!(b.data(boots).clone(), before, "{case}");
-        assert!(b.w.get(boots).unwrap().effects.is_empty(), "{case}");
+        assert!(b.w.effects(boots).unwrap().is_empty(), "{case}");
         assert!(b.w.visuals.shown().is_empty(), "{case}");
         assert_eq!(
             crate::test_support::creature_data(b.w.get(c).unwrap())
@@ -497,7 +494,7 @@ fn an_attribute_set_on_a_worn_or_unheld_item_changes_the_item_alone() {
         let loose = b.loose("sword");
         let worn = b.create("sword", c, 1);
         assert!(b.equip(c, worn, MAIN, ACTIVE));
-        let effects = b.w.get(c).unwrap().effects.len();
+        let effects = b.w.effects(c).unwrap().len();
         let queued = b.w.pending_events().len();
         for item in [loose, worn] {
             let before = b.data(item).clone();
@@ -510,7 +507,7 @@ fn an_attribute_set_on_a_worn_or_unheld_item_changes_the_item_alone() {
         assert_eq!(b.slot(c, MAIN), Some(worn), "{case}");
         assert!(!b.in_pack(c, worn), "{case}");
         assert_eq!(
-            (b.w.get(c).unwrap().effects.len(), b.w.pending_events().len()),
+            (b.w.effects(c).unwrap().len(), b.w.pending_events().len()),
             (effects, queued),
             "{case}"
         );
@@ -922,14 +919,11 @@ fn get_item_visual_effects_ids_lists_the_records_visual_effects_in_order() {
     let boots = b.create("boots", c, 1);
     let plain = b.create("boots", c, 1);
     let put = |b: &mut Bench, item: u32, id: i32, kind: i32| {
-        b.w.get_mut(item)
-            .unwrap()
-            .effects
-            .push(crate::game::effects::EffectData {
-                id,
-                kind,
-                ..Default::default()
-            });
+        b.w.effects_mut(item).unwrap().push(crate::game::effects::EffectData {
+            id,
+            kind,
+            ..Default::default()
+        });
     };
     for (id, kind) in [
         (30, VISUAL_EFFECT),
@@ -941,12 +935,12 @@ fn get_item_visual_effects_ids_lists_the_records_visual_effects_in_order() {
         put(&mut b, boots, id, kind);
     }
     put(&mut b, plain, 4, OTHER_EFFECT);
-    let record = b.w.get(boots).unwrap().effects.clone();
+    let record = b.w.effects(boots).unwrap().clone();
     let ids = |b: &mut Bench, item| b.call(c, GET_ITEM_VISUAL_EFFECTS_IDS, &[O(item)]);
     let want = Value::array(INT_ARRAY, vec![I(30), I(10), I(20)]);
     assert_eq!(ids(&mut b, boots), std::slice::from_ref(&want));
     assert_eq!(ids(&mut b, boots), [want], "a second call answers the same");
-    assert_eq!(b.w.get(boots).unwrap().effects, record);
+    assert_eq!(b.w.effects(boots).unwrap(), &record);
     assert_eq!(ids(&mut b, plain), [Value::array(INT_ARRAY, vec![])]);
 }
 

@@ -26,7 +26,7 @@
 //! 0x00695F20; the pending-effect block of `CCCreature::Update` 0x006BE4B0; `CSSubActionHandler::ExecuteEffect`
 //! 0x007AAC10; `CCObject::ReplayEffectAnimation` 0x006964D0.
 
-use super::{DURATION_DEATH, DURATION_INSTANT, DURATION_TEMPORARY, EffectData, LAST_NATIVE};
+use super::{DURATION_DEATH, DURATION_INSTANT, DURATION_TEMPORARY, EffectData, EffectList, LAST_NATIVE};
 use crate::game::Game;
 use crate::game::commands::EXECUTE_EFFECT;
 use crate::game::data_arrays::Lists;
@@ -73,13 +73,13 @@ pub fn animation_priority(e: &EffectData) -> i32 {
 /// (`HasTopDeathEffect` 0x0079F4C0, `CCCreature::Update` 0x006BE70A).
 /// (`EffectsHolder::GetTopEffectAnimation` 0x0079F240 and `GetTopEffectAnimationPriority` 0x0079F270 read its +0x34 and
 /// `GetAnimationPriority`; the holder's slot 17 gives the list.)
-pub fn top_animation_effect(o: &crate::world::state::object::Object) -> Option<&EffectData> {
-    top_animation_index(o).map(|at| &o.effects.list[at])
+pub fn top_animation_effect(effects: &EffectList) -> Option<&EffectData> {
+    top_animation_index(effects).map(|at| &effects.list[at])
 }
 
-fn top_animation_index(o: &crate::world::state::object::Object) -> Option<usize> {
+fn top_animation_index(effects: &EffectList) -> Option<usize> {
     let mut top: Option<(usize, i32)> = None;
-    for (at, e) in o.effects.list.iter().enumerate() {
+    for (at, e) in effects.list.iter().enumerate() {
         let p = animation_priority(e);
         if p > 0 && !e.top_skipped && top.is_none_or(|(_, q)| p >= q) {
             top = Some((at, p));
@@ -91,11 +91,11 @@ fn top_animation_index(o: &crate::world::state::object::Object) -> Option<usize>
 /// `EffectList::RemoveEffect` (0x00A64840): the effect at `index` taken off the list; when it was the top, the top is found
 /// again by `FindTopAnimationEffect` (0x00A64640), which passes over no invalid effect, so the ones the listing skipped count
 /// again.
-pub(crate) fn remove_effect(o: &mut crate::world::state::object::Object, index: usize) -> EffectData {
-    let was_top = top_animation_index(o) == Some(index);
-    let removed = o.effects.list.remove(index);
+pub(crate) fn remove_effect(effects: &mut EffectList, index: usize) -> EffectData {
+    let was_top = top_animation_index(effects) == Some(index);
+    let removed = effects.list.remove(index);
     if was_top {
-        o.effects.list.iter_mut().for_each(|e| e.top_skipped = false);
+        effects.list.iter_mut().for_each(|e| e.top_skipped = false);
     }
     removed
 }
@@ -131,7 +131,7 @@ fn queue_execute_effect(world: &mut World, target: u32, e: &EffectData) {
 /// [`top_animation_effect`]), valid or not, queued as an ExecuteEffect
 /// (`QueueExecuteEffect` 0x00695F20); none, nothing. Unlike the creature's update, it does not look for one queued already.
 pub(super) fn queue_top_execute_effect(world: &mut World, object: u32) {
-    let Some(top) = world.get(object).and_then(top_animation_effect).cloned() else {
+    let Some(top) = world.effects(object).and_then(top_animation_effect).cloned() else {
         return;
     };
     queue_execute_effect(world, object, &top);
@@ -146,7 +146,12 @@ pub fn update_execute_effect(world: &mut World, creature: u32) -> bool {
         return false;
     };
     // 0x006BE706 the top there, 0x006BE70A `CMP [EBX+0x48], 0; JNZ` valid, then 0x006BE714 `0x0073C650(0x20)`.
-    let Some(top) = top_animation_effect(o).filter(|t| !t.invalid).cloned() else {
+    let Some(top) = world
+        .effects(creature)
+        .and_then(top_animation_effect)
+        .filter(|t| !t.invalid)
+        .cloned()
+    else {
         return false;
     };
     if has_execute_effect(o) {
@@ -186,8 +191,7 @@ pub(crate) fn replay_effect_animation(
     creature: u32,
     play_pause: bool,
 ) -> Option<i32> {
-    let o = world.get(creature)?;
-    let mut row = top_animation_effect(o).map_or(0, |e| e.animation);
+    let mut row = top_animation_effect(world.effects(creature)?).map_or(0, |e| e.animation);
     if row == 0 {
         return play_pause.then_some(crate::game::performing::PAUSE_ROW);
     }
@@ -221,9 +225,11 @@ pub(super) fn execute_effect(game: &mut Game<'_>, target: u32, e: &EffectData) {
         return;
     }
     // Every `CCObject` has the effects list (made in `CCObject::CCObject`, 0x00699A13), so a placeable queues the command too.
-    let Some(o) = game.world.get(target) else { return };
+    let (Some(o), Some(effects)) = (game.world.get(target), game.world.effects(target)) else {
+        return;
+    };
     let outranks = e.duration_type == DURATION_INSTANT
-        && top_animation_effect(o).is_some_and(|top| priority >= animation_priority(top));
+        && top_animation_effect(effects).is_some_and(|top| priority >= animation_priority(top));
     if has_execute_effect(o) && !outranks {
         return;
     }
@@ -262,7 +268,11 @@ pub(super) fn animate_effect(world: &mut World, tables: Option<&dyn Data>, targe
     if !instant && !lengthened {
         return true;
     }
-    if instant && super::queries::has_effect_of_type(&o.effects, e.kind) {
+    if instant
+        && world
+            .effects(target)
+            .is_some_and(|effects| super::queries::has_effect_of_type(effects, e.kind))
+    {
         return false;
     }
     let gender = crate::world::creature::appearance::gender(o);
@@ -301,8 +311,7 @@ pub fn top_effect(world: &World, object: u32) -> Option<(i32, i32, i32, u32, u32
 /// The effect [`top_effect`] describes.
 fn top_shown(world: &World, object: u32) -> Option<&EffectData> {
     world
-        .get(object)?
-        .effects
+        .effects(object)?
         .list
         .iter()
         .filter(|e| !e.invalid && !DEATH_EFFECTS.contains(&e.kind))
@@ -365,7 +374,9 @@ pub fn pose_end_row(data: &dyn Data, row: i32) -> i32 {
 /// Whether sub-action 51 still has an effect to show (0x004621C0's top, compared at 0x007AACB7): any effect with an
 /// animation priority above 0, an invalid one too (0x007AAC10 tests no validity), the deaths too, which `die` draws rather than the pose (a feign death holds its 32).
 pub fn shows_an_effect(world: &World, object: u32) -> bool {
-    world.get(object).is_some_and(|o| top_animation_effect(o).is_some())
+    world
+        .effects(object)
+        .is_some_and(|effects| top_animation_effect(effects).is_some())
 }
 
 /// The sub-action 51 of a creature's ExecuteEffect as a save keeps it (`SubAction::Write` 0x00743C70), made of the effect
@@ -378,7 +389,7 @@ pub fn shows_an_effect(world: &World, object: u32) -> bool {
 /// INFERRED: the partner (0x007AAF55, the object at index 2: a sync effect's) always none. None for a
 /// creature with no effect to show.
 pub fn execute_effect_subaction(world: &World, object: u32) -> Option<crate::game::commands::Subaction> {
-    let shown = top_animation_effect(world.get(object)?)?;
+    let shown = top_animation_effect(world.effects(object)?)?;
     // A save's none (the engine's invalid id), not the script world's.
     let none = u32::MAX;
     let raised = shown.duration_type == DURATION_DEATH && shown.engine.get(super::death::DEATH_RAISED_MARK) == 1;
@@ -449,8 +460,10 @@ pub fn death_hold(world: &mut World, object: u32, data: &dyn Data, playing: Opti
     // 0x006BE729 `CALL SEffectsHolder::HasTopDeathEffect(0)`, 0x006BE730 `JZ`; 0x006BE73C slot 0x120 (the health),
     // 0x006BE740 `JLE`; 0x006BE749 `CMP EAX, 0x1; JZ` (the playing animation the pause); 0x006BE758
     // `CALL CCObject::IsAnimationLooping`, 0x006BE75F `JZ`; 0x006BE769 `PUSH 0x1; PUSH 0x0; CALL [EAX+0x124]`.
-    let Some(o) = world.get(object) else { return false };
-    if !super::death::has_top_death_effect(o, false) || world.health_of(object) <= 0 {
+    let Some(effects) = world.effects(object) else {
+        return false;
+    };
+    if !super::death::has_top_death_effect(effects, false) || world.health_of(object) <= 0 {
         return false;
     }
     let Some(row) = playing.filter(|&r| r != crate::game::performing::PAUSE_ROW) else {

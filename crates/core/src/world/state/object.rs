@@ -103,7 +103,7 @@ impl ObjectType {
 ///
 /// One component of the object's entity, beside its [`ObjectId`](crate::world::state::object_table::ObjectId) and
 /// [`Kind`](crate::world::state::object_table::Kind): its groups leave it as components of their own as their areas
-/// become the ECS's (#532).
+/// become the ECS's (#532), as the effects it holds have ([`Effects`](crate::world::state::effects_holder::Effects)).
 #[derive(Clone, Debug, bevy_ecs::component::Component)]
 pub struct Object {
     pub id: u32,
@@ -216,8 +216,6 @@ pub struct Object {
     /// before the script runs (0x00698669) and puts back what it was after (0x00698828), so a script run on another object
     /// reads that object's own, none outside a delivery. Set by [`crate::vm::events::run_event`](crate::scripting::events::run_event).
     pub current_event: Option<crate::scripting::events::EventData>,
-    /// The effects on it (their ids the game's, effects.rs).
-    pub effects: crate::game::effects::EffectList,
     /// Its update timer (`CCObject` +0x2B8; an area's own): the world time of its last update and the step that update
     /// took, which is the time its effects count ([`crate::world::World::update_object_timer`]).
     pub timer: crate::world::state::timer::ObjectTimer,

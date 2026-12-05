@@ -34,8 +34,9 @@ pub fn effects_flags(world: &World, data: Option<&dyn Data>, object: u32) -> i32
     world
         .get(object)
         .filter(|o| !matches!(o.kind, ObjectType::Area | ObjectType::Module))
-        .map_or(0, |o| {
-            o.effects
+        .and(world.effects(object))
+        .map_or(0, |effects| {
+            effects
                 .valid()
                 .fold(default_effect_flags(world, data, object), |f, e| f | e.flags)
         })
@@ -83,9 +84,8 @@ pub fn saved_effects(effects: &EffectList) -> impl Iterator<Item = &EffectData> 
 /// The effects on an object a script's filter takes (GetEffects and its kin: a type of 0, an ability of 0 or below and
 /// an invalid creator each take any), the invalid ones too.
 pub(crate) fn effects_on(world: &World, object: u32, kind: i32, ability: i32, creator: u32) -> Vec<EffectData> {
-    world.get(object).map_or(Vec::new(), |o| {
-        o.effects
-            .with_invalid()
+    world.effects(object).map_or(Vec::new(), |o| {
+        o.with_invalid()
             .iter()
             .filter(|e| kind == 0 || e.kind == kind)
             .filter(|e| ability <= 0 || e.ability == ability)

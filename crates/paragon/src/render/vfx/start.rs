@@ -586,7 +586,8 @@ pub(crate) fn plan_effects(
             }
             // An effect applied at a location is drawn at its place, turned by its orientation's yaw (`ApplyEffectAtLocation`
             // 0x0065C9AF: vector 0 the place, vector 1 the orientation).
-            let place = located.then(|| o.effects.valid_of(id)).flatten().and_then(|e| {
+            let listed = w.effects(object);
+            let place = located.then(|| listed?.valid_of(id)).flatten().and_then(|e| {
                 e.script
                     .vectors()
                     .first()
@@ -654,7 +655,7 @@ pub(crate) fn plan_effects(
         .into_iter()
         .map(|(object, id, row, place)| {
             let look = id
-                .and_then(|id| w.get(object).and_then(|o| o.effects.valid_of(id)))
+                .and_then(|id| w.effects(object).and_then(|o| o.valid_of(id)))
                 .map_or_else(VisualLook::default, VisualLook::of);
             (object, id, row, place, look)
         })
@@ -1606,7 +1607,7 @@ mod tests {
         let mut stopped = shown.clone();
         stopped.id = STOPPED_ID;
         stopped.visual = paragon_core::game::effects::Visual::None;
-        world.get_mut(c).unwrap().effects = vec![shown, stopped].into();
+        *world.effects_mut(c).unwrap() = vec![shown, stopped].into();
         assert_eq!(
             paragon_core::game::effects::held_pictures(&world, c),
             [(1, i64::from(ROW))]

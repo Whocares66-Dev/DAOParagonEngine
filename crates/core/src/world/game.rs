@@ -1287,9 +1287,8 @@ mod tests {
 
     fn death_effects(world: &crate::world::World, o: u32) -> usize {
         world
-            .get(o)
+            .effects(o)
             .unwrap()
-            .effects
             .iter()
             .filter(|e| e.duration_type == crate::game::effects::DURATION_DEATH && !e.invalid)
             .count()

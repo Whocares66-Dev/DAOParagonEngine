@@ -698,7 +698,7 @@ impl Data for Chest {
 /// `RemoveInnateType2Effects` 0x0069B830 ends them).
 pub(crate) fn markers(w: &World, o: u32) -> usize {
     use crate::game::effects::{DURATION_INNATE, shimmer::TYPE_INTERACTIVE_MARKER};
-    let listed = &seen(w, o).effects;
+    let listed = w.effects(o).unwrap();
     listed
         .iter()
         .filter(|e| e.kind == TYPE_INTERACTIVE_MARKER && e.duration_type == DURATION_INNATE && !e.invalid)
@@ -713,7 +713,7 @@ pub(crate) fn stale_marker(w: &mut World, o: u32) {
         duration_type: crate::game::effects::DURATION_INNATE,
         ..Default::default()
     };
-    object(w, o).effects = vec![marker].into();
+    *w.effects_mut(o).unwrap() = vec![marker].into();
 }
 
 /// The patches of the cover's requirements, by appearance, for state 0 alone: 1 a row of 9 one-metre cells along x,

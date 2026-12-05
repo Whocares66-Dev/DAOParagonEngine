@@ -64,7 +64,7 @@ mod combat_tests {
         call(&mut w, hero, SET_MAX_HEALTH, &[Object(quiet), Int(0)]);
         assert_eq!(w.health_of(quiet), 0);
         assert!(
-            w.get(quiet).unwrap().effects.is_empty(),
+            w.effects(quiet).unwrap().is_empty(),
             "no OnHealthChanged: no death effect"
         );
         let killed = creature(&mut w, area, 0, KILLED_AT);
@@ -82,7 +82,7 @@ mod combat_tests {
         );
         assert_eq!(w.health_of(killed), 0);
         assert!(
-            !w.get(killed).unwrap().effects.is_empty(),
+            !w.effects(killed).unwrap().is_empty(),
             "SetCreatureProperty notifies: the death effect"
         );
     }

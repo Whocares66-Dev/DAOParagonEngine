@@ -325,8 +325,10 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         if !c.event_script.is_empty() {
             o.script = c.event_script.clone();
         }
-        o.effects = c.effects.iter().map(effect_of).collect();
-        paragon_core::game::effects::visuals::make_loaded(o);
+    }
+    if let Some(listed) = f.game.world.effects_mut(id) {
+        *listed = c.effects.iter().map(effect_of).collect();
+        paragon_core::game::effects::visuals::make_loaded(listed);
     }
     // SavegameFollowerSubState (0x3F98) through `ForScript_SetFollowerSubState`: kept only where the creature's restored state
     // gave it a follower-map entry.
@@ -512,8 +514,8 @@ pub struct PlaceableLists<'a>(pub &'a SavedPlaceable);
 
 impl paragon_core::world::state::object::saved::LoadLists for PlaceableLists<'_> {
     fn effects(&mut self, game: &mut paragon_core::game::Game<'_>, id: u32) {
-        if let Some(o) = game.world.get_mut(id) {
-            o.effects = self.0.effects.iter().map(effect_of).collect();
+        if let Some(listed) = game.world.effects_mut(id) {
+            *listed = self.0.effects.iter().map(effect_of).collect();
         }
     }
 
@@ -1234,7 +1236,7 @@ mod tests {
         let o = world.get(id).unwrap();
         assert!(!o.interaction.interactive);
         assert!(
-            !o.effects.valid().any(|e| e.kind == MARKER_TYPE),
+            !world.effects(id).unwrap().valid().any(|e| e.kind == MARKER_TYPE),
             "the marker is taken away"
         );
     }

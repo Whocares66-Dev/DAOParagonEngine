@@ -70,7 +70,7 @@ fn a_suspension_stops_the_visuals_and_keeps_every_effect() {
     let c = drawn(&mut w, "keeper");
     let mut crust = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, FIRST_ID);
     crust.script.set_ints(vec![VISUAL]);
-    w.get_mut(c).unwrap().effects = vec![crust, held(TYPE_DEATH, DURATION_DEATH, 0, c, SECOND_ID)].into();
+    *w.effects_mut(c).unwrap() = vec![crust, held(TYPE_DEATH, DURATION_DEATH, 0, c, SECOND_ID)].into();
     w.effects_requests.push((c, HolderEffects::Remove));
     assert!(requested(&mut w, None).is_empty(), "under a death: no event");
     assert!(
@@ -95,7 +95,7 @@ fn a_resume_makes_the_listed_visuals_in_order_with_no_event() {
         e.script.set_ints(vec![row]);
         e
     };
-    w.get_mut(c).unwrap().effects = vec![
+    *w.effects_mut(c).unwrap() = vec![
         unmade(3, 30),
         held(TYPE_ALPHA, DURATION_PERMANENT, 0, c, 2),
         stale.clone(),
@@ -164,7 +164,7 @@ fn a_shown_objects_unmade_visuals_are_made_once() {
         ..EffectData::default()
     };
     vfx.script.set_ints(vec![VISUAL]);
-    w.get_mut(c).unwrap().effects.push(vfx);
+    w.effects_mut(c).unwrap().push(vfx);
     set_visible(&mut w, c, false, 0.0, 0.0);
     set_visible(&mut w, c, true, 0.0, 0.0);
     assert_eq!(
@@ -388,14 +388,14 @@ fn a_deactivated_holders_visuals_are_stopped() {
     let one_invalid: Setup = |w, c| {
         hold_started_visual(w, c, SCRIPTED_TYPE, 1);
         hold_started_visual(w, c, SCRIPTED_TYPE, 2);
-        w.get_mut(c).unwrap().effects.with_invalid_mut()[0].invalid = true;
+        w.effects_mut(c).unwrap().with_invalid_mut()[0].invalid = true;
     };
     let none_made: Setup = |w, c| {
         let mut slow = held(TYPE_MOVEMENT_RATE, DURATION_PERMANENT, 0, c, 1);
         slow.engine.set_ints(vec![0, 0, VISUAL]);
         let mut unmade = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, c, 2);
         unmade.script.set_ints(vec![VISUAL]);
-        w.get_mut(c).unwrap().effects = vec![slow, unmade].into();
+        *w.effects_mut(c).unwrap() = vec![slow, unmade].into();
     };
     struct Case {
         name: &'static str,
@@ -642,7 +642,7 @@ fn a_kept_removal_stops_the_visuals_of_the_types_that_show_one() {
     for Case { case, kind, stopped } in cases {
         let mut w = World::default();
         let c = drawn(&mut w, "");
-        w.get_mut(c).unwrap().effects.push(listed_with_visual(kind, c, 1));
+        w.effects_mut(c).unwrap().push(listed_with_visual(kind, c, 1));
         rule(&mut w, None, |f| {
             crate::game::effects::suspend::remove_all_effects_keep(&mut f.game, c)
         });
@@ -663,7 +663,7 @@ fn applying_again_quietly_makes_the_visuals_again_with_no_event() {
     let d = drawn(&mut w, "keeper");
     hold_scripted(&mut w, c, 10);
     hold_scripted(&mut w, d, 0);
-    w.get_mut(d).unwrap().effects[0].engine.set_int(2, -5);
+    w.effects_mut(d).unwrap()[0].engine.set_int(2, -5);
     w.visuals.forget_shown();
     let mut log = rule(&mut w, None, |f| {
         crate::game::effects::suspend::apply_all_effects(&mut f.game, c, Notify::Quiet)
@@ -753,7 +753,7 @@ fn a_loaded_effect_raises_no_event_when_its_holders_placement_applies_it() {
         ..EffectData::default()
     };
     loaded.engine.set_ints(vec![0, 0, VISUAL]);
-    w.get_mut(c).unwrap().effects.push(loaded);
+    w.effects_mut(c).unwrap().push(loaded);
     request_resume_effects(&mut w, c);
     assert!(requested(&mut w, None).is_empty(), "no APPLY_EFFECT");
     assert_eq!(w.visuals.shown(), [(c, 7, VISUAL)], "applied all the same");

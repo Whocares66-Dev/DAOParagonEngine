@@ -923,13 +923,10 @@ mod tests {
     #[test]
     fn select_hostile_under_cursor_0x00712de0_skips_a_member_barred_from_orders() {
         let (mut w, hero, second, foe, _) = two_selected_and_two_foes();
-        w.get_mut(second)
-            .unwrap()
-            .effects
-            .push(crate::game::effects::EffectData {
-                flags: crate::game::effects::FLAG_DISABLE_INPUT,
-                ..crate::game::effects::EffectData::default()
-            });
+        w.effects_mut(second).unwrap().push(crate::game::effects::EffectData {
+            flags: crate::game::effects::FLAG_DISABLE_INPUT,
+            ..crate::game::effects::EffectData::default()
+        });
         select_hostile(&mut w, foe);
         assert_eq!(
             crate::test_support::creature_data(w.get(hero).unwrap())
@@ -2128,7 +2125,7 @@ mod explore_mode_tests {
             CURSOR_ATTACK
         );
         let hero = w.hero();
-        w.get_mut(hero).unwrap().effects = vec![EffectData {
+        *w.effects_mut(hero).unwrap() = vec![EffectData {
             id: 1,
             kind: 1014,
             duration_type: 3,
@@ -2342,7 +2339,7 @@ mod explore_mode_tests {
         let hero = w.hero();
         w.party_state.selection.put(&[hero]);
         assert_eq!(creature_cursor_name(&w, None, target, KIND_ATTACK), CURSOR_ATTACK);
-        w.get_mut(hero).unwrap().effects = vec![EffectData {
+        *w.effects_mut(hero).unwrap() = vec![EffectData {
             id: 1,
             kind: 1014,
             duration_type: 3,
@@ -2352,7 +2349,7 @@ mod explore_mode_tests {
         }]
         .into();
         assert_eq!(creature_cursor_name(&w, None, target, KIND_ATTACK), CURSOR_STANDARD);
-        w.get_mut(hero).unwrap().effects.clear();
+        w.effects_mut(hero).unwrap().clear();
         w.party_state.selection.put(&[]);
         assert_eq!(
             creature_cursor_name(&w, None, target, KIND_ATTACK),
@@ -2929,13 +2926,10 @@ mod explore_mode_tests {
 
     /// Bars `member`'s orders: an effect with `FLAG_DISABLE_INPUT` (0x80, the filter `PUSH 0x80` at 0x007128D5).
     fn bar_orders(w: &mut crate::world::World, member: u32) {
-        w.get_mut(member)
-            .unwrap()
-            .effects
-            .push(crate::game::effects::EffectData {
-                flags: crate::game::effects::FLAG_DISABLE_INPUT,
-                ..crate::game::effects::EffectData::default()
-            });
+        w.effects_mut(member).unwrap().push(crate::game::effects::EffectData {
+            flags: crate::game::effects::FLAG_DISABLE_INPUT,
+            ..crate::game::effects::EffectData::default()
+        });
     }
 
     fn kinds_queued(w: &crate::world::World, c: u32) -> Vec<i32> {

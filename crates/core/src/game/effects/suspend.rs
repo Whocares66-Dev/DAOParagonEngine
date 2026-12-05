@@ -127,7 +127,7 @@ pub(super) fn apply_listed_effect(
 ) -> super::manager::Walked {
     use super::manager::Walked;
     let Some(mut e) = super::manager::place_of(game.world, holder, id, at)
-        .and_then(|p| game.world.get(holder).map(|o| o.effects.list[p].clone()))
+        .and_then(|p| game.world.effects(holder).map(|o| o.list[p].clone()))
     else {
         return Walked::Keep;
     };
@@ -141,9 +141,9 @@ pub(super) fn apply_listed_effect(
             Some(super::life::EngineType::Visual | super::life::EngineType::Marker)
         );
     if let Some(p) = super::manager::place_of(game.world, holder, id, at)
-        && let Some(o) = game.world.get_mut(holder)
+        && let Some(listed) = game.world.effects_mut(holder)
     {
-        o.effects.list[p] = e;
+        listed.list[p] = e;
     }
     if visual_refused { Walked::Drop } else { Walked::Keep }
 }

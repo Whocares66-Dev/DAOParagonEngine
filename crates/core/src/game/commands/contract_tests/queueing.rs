@@ -1392,7 +1392,7 @@ fn players_order(w: &mut World, c: u32) {
 
 /// Effects on `c` whose flags disable movement.
 fn disable_movement(w: &mut World, c: u32) {
-    w.get_mut(c).unwrap().effects.push(crate::game::effects::EffectData {
+    w.effects_mut(c).unwrap().push(crate::game::effects::EffectData {
         flags: crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED,
         ..crate::game::effects::EffectData::default()
     });
@@ -1425,7 +1425,7 @@ fn hold_position_holds_movement_disabled_or_a_party_members_own_command() {
             "an effect without the movement flag, out of the party",
             |w, c| {
                 set_follower_state(w, c, AVAILABLE);
-                w.get_mut(c).unwrap().effects.push(crate::game::effects::EffectData {
+                w.effects_mut(c).unwrap().push(crate::game::effects::EffectData {
                     flags: crate::game::effects::FLAG_DISABLE_COMBAT,
                     ..crate::game::effects::EffectData::default()
                 });

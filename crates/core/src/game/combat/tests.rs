@@ -170,7 +170,7 @@ fn remove_innate_type_2_effects_leaves_an_invalid_one() {
         duration_type: crate::game::effects::DURATION_INNATE,
         ..Default::default()
     };
-    w.get_mut(c).unwrap().effects = vec![
+    *w.effects_mut(c).unwrap() = vec![
         innate(1, crate::game::effects::shimmer::TYPE_INTERACTIVE_MARKER, false),
         innate(2, crate::game::effects::shimmer::TYPE_INTERACTIVE_MARKER, true),
         innate(3, crate::game::effects::shimmer::TYPE_INTERACTIVE_MARKER + 1, false),
@@ -179,9 +179,8 @@ fn remove_innate_type_2_effects_leaves_an_invalid_one() {
     crate::game::effects::shimmer::remove_markers(&mut crate::scripting::delivery::functions(&mut w).game, c);
     // The ended one is listed invalid until the holder's update, beside the one that was invalid before.
     let valid: Vec<i32> = w
-        .get(c)
+        .effects(c)
         .unwrap()
-        .effects
         .iter()
         .filter(|e| !e.invalid)
         .map(|e| e.id)
@@ -202,7 +201,7 @@ fn remove_death_effects_takes_only_the_death_duration() {
         duration_type,
         ..Default::default()
     };
-    w.get_mut(c).unwrap().effects = vec![
+    *w.effects_mut(c).unwrap() = vec![
         lasting(1, DURATION_DEATH),
         lasting(2, DURATION_TEMPORARY),
         lasting(3, DURATION_INNATE),
@@ -212,9 +211,8 @@ fn remove_death_effects_takes_only_the_death_duration() {
     .into();
     crate::world::creature::life::remove_death_effects(&mut crate::scripting::delivery::functions(&mut w).game, c);
     let left: Vec<i32> = w
-        .get(c)
+        .effects(c)
         .unwrap()
-        .effects
         .iter()
         .filter(|e| !e.invalid)
         .map(|e| e.id)
@@ -445,21 +443,21 @@ fn appearance_gender_race_gore_and_death_effect() {
         duration_type: 6,
         ..Default::default()
     };
-    w.get_mut(c).unwrap().effects.push(death.clone());
-    w.get_mut(p).unwrap().effects.push(death);
+    w.effects_mut(c).unwrap().push(death.clone());
+    w.effects_mut(p).unwrap().push(death);
     assert_eq!(call(&mut w, c, HAS_DEATH_EFFECT, &[O(c), I(0)]), [I(1)]);
     assert_eq!(call(&mut w, c, HAS_DEATH_EFFECT, &[O(p), I(0)]), [I(0)]);
     // A first int above 0 also needs the top effect's flag 3 (`HasTopDeathEffect(requireFlag3)` 0x0079F4A0, 0x00668B89).
     assert_eq!(call(&mut w, c, HAS_DEATH_EFFECT, &[O(c), I(1)]), [I(0)]);
-    w.get_mut(c).unwrap().effects[0]
+    w.effects_mut(c).unwrap()[0]
         .engine
         .set(crate::game::effects::death::DEATH_RAISED_MARK, 1);
     assert_eq!(call(&mut w, c, HAS_DEATH_EFFECT, &[O(c), I(1)]), [I(1)]);
-    w.get_mut(c).unwrap().effects[0].invalid = true;
+    w.effects_mut(c).unwrap()[0].invalid = true;
     assert_eq!(call(&mut w, c, HAS_DEATH_EFFECT, &[O(c), I(1)]), [I(0)]);
     // Revived (health from 0 to above 0, as the scripts' resurrection sets it): the death effect
     // goes (0x006BC4B0's revive branch, the holder's slot 0x54), so it is no longer dying.
-    w.get_mut(c).unwrap().effects[0].invalid = false;
+    w.effects_mut(c).unwrap()[0].invalid = false;
     w.set_dead_for_test(c, true);
     assert_eq!(call(&mut w, c, HAS_DEATH_EFFECT, &[O(c), I(1)]), [I(1)]);
     // SetCreatureProperty (0x00669890) notifies the health change; SetMaxHealth's own SetCurrent (0x0079C8D0) does not, so it is not the revive.
@@ -476,7 +474,7 @@ fn appearance_gender_race_gore_and_death_effect() {
     );
     assert!(!w.creature_dead(c));
     assert_eq!(call(&mut w, c, HAS_DEATH_EFFECT, &[O(c), I(1)]), [I(0)]);
-    assert!(w.get(c).unwrap().effects.iter().all(|e| e.invalid));
+    assert!(w.effects(c).unwrap().iter().all(|e| e.invalid));
 }
 
 #[test]
@@ -780,15 +778,15 @@ fn set_health_0x006ab5b0_raises_no_health_change_so_zero_is_no_death() {
     crate::world::creature::life::set_health(&mut w, c, 20);
     crate::world::creature::life::set_health(&mut w, c, 0);
     assert_eq!(w.health_of(c), 0);
-    assert!(w.get(c).unwrap().effects.is_empty(), "no death effect");
+    assert!(w.effects(c).unwrap().is_empty(), "no death effect");
     let death = crate::game::effects::EffectData {
         duration_type: 6,
         ..Default::default()
     };
-    w.get_mut(c).unwrap().effects.push(death);
+    w.effects_mut(c).unwrap().push(death);
     crate::world::creature::life::set_health(&mut w, c, 30);
     assert_eq!(w.health_of(c), 30);
-    assert_eq!(w.get(c).unwrap().effects.len(), 1, "no revive: the death effect stays");
+    assert_eq!(w.effects(c).unwrap().len(), 1, "no revive: the death effect stays");
 }
 
 /// `ScriptCommand::SETMAXHEALTH` (0x0065A330) on a placeable is `CCPlaceable::SetMaxHealth` (0x00750F70): one store of the
@@ -3115,9 +3113,8 @@ fn set_creature_max_mana_or_stamina_0x0066ce90_is_one_property_for_both_commands
 
 /// The death-duration effects `o` holds.
 fn death_effects(w: &World, o: u32) -> usize {
-    w.get(o)
+    w.effects(o)
         .unwrap()
-        .effects
         .iter()
         .filter(|e| e.duration_type == crate::game::effects::DURATION_DEATH && !e.invalid)
         .count()
@@ -3897,7 +3894,7 @@ fn lay_dead(w: &mut World, c: u32) {
 
 /// A SimulateDeath effect held by `c`.
 fn simulating_death(w: &mut World, c: u32) {
-    w.get_mut(c).unwrap().effects.push(crate::game::effects::EffectData {
+    w.effects_mut(c).unwrap().push(crate::game::effects::EffectData {
         id: 900,
         kind: crate::game::effects::death::TYPE_SIMULATE_DEATH,
         ..Default::default()
@@ -4179,7 +4176,7 @@ fn on_health_changed_0x006bc4b0_removes_the_innate_type_2_effects_at_a_revive() 
         creator: c,
         ..EffectData::default()
     };
-    w.get_mut(c).unwrap().effects = vec![
+    *w.effects_mut(c).unwrap() = vec![
         effect(1, 2, DURATION_INNATE),
         effect(2, 2, DURATION_TEMPORARY),
         effect(3, 4, DURATION_INNATE),
@@ -4187,9 +4184,8 @@ fn on_health_changed_0x006bc4b0_removes_the_innate_type_2_effects_at_a_revive() 
     .into();
     write_health(&mut w, c, 20.0, false);
     let ids: Vec<i32> = w
-        .get(c)
+        .effects(c)
         .unwrap()
-        .effects
         .iter()
         .filter(|e| !e.invalid)
         .map(|e| e.id)
@@ -5052,7 +5048,7 @@ fn set_object_property_0x0066be50_clear_creature_properties_leaves_a_placeable()
 
 /// The valid innate effects of type 2 on an object: the interactive marker.
 fn interactive_markers(w: &World, o: u32) -> usize {
-    let listed = &w.get(o).unwrap().effects;
+    let listed = w.effects(o).unwrap();
     listed
         .iter()
         .filter(|e| {
@@ -5100,7 +5096,7 @@ fn for_script_spawn_body_bag_0x006a91e0_makes_the_bag_interactive_through_set_ob
     };
     assert_eq!(i32::from(w.get(bag).unwrap().interaction.interactive), 1);
     assert_eq!(interactive_markers(&w, bag), 0, "an empty bag shows none");
-    w.get_mut(bag).unwrap().effects = vec![crate::game::effects::EffectData {
+    *w.effects_mut(bag).unwrap() = vec![crate::game::effects::EffectData {
         id: 9001,
         kind: crate::game::effects::shimmer::TYPE_INTERACTIVE_MARKER,
         duration_type: crate::game::effects::DURATION_INNATE,

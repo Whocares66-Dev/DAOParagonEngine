@@ -396,12 +396,16 @@ pub fn restore_aoe(
     id
 }
 
-/// What the save tree kept of the area object, put on the object made for it: its variables over the
-/// file's, and its effects.
-pub fn apply_area_state(a: &mut paragon_core::world::state::object::Object, vars: &[Var], effects: &[SavedEffect]) {
-    set_vars(&mut a.locals, vars);
-    a.effects = effects.iter().map(effect_of).collect();
-    paragon_core::game::effects::visuals::make_loaded(a);
+/// What the save tree kept of the area object `area`, put on the object made for it: its variables over the file's, and
+/// its effects. Nothing for an area the world does not hold.
+pub fn apply_area_state(world: &mut paragon_core::world::World, area: u32, vars: &[Var], effects: &[SavedEffect]) {
+    if let Some(a) = world.get_mut(area) {
+        set_vars(&mut a.locals, vars);
+    }
+    if let Some(listed) = world.effects_mut(area) {
+        *listed = effects.iter().map(effect_of).collect();
+        paragon_core::game::effects::visuals::make_loaded(listed);
+    }
 }
 
 #[cfg(test)]
@@ -1339,7 +1343,7 @@ mod tests {
         let mut world = World::default();
         let module = world.module();
         let area = world.add(ObjectType::Area, "area", "area", module, paragon_core::math::Vec3::ZERO);
-        apply_area_state(world.get_mut(area).unwrap(), &[], &saved);
+        apply_area_state(&mut world, area, &[], &saved);
         (world, area)
     }
 
@@ -1349,9 +1353,8 @@ mod tests {
     fn effect_list_read_from_save_lists_every_saved_effect_in_order() {
         let (world, area) = read_effect_list(&[3, 1, 2], &[1, 1, 1]);
         let ids: Vec<i32> = world
-            .get(area)
+            .effects(area)
             .unwrap()
-            .effects
             .with_invalid()
             .iter()
             .map(|e| e.id)
@@ -1364,7 +1367,7 @@ mod tests {
     #[test]
     fn effect_list_read_from_save_fills_each_effect_from_its_saved_struct() {
         let (world, area) = read_effect_list(&[41], &[981]);
-        let e = &world.get(area).unwrap().effects.with_invalid()[0];
+        let e = &world.effects(area).unwrap().with_invalid()[0];
         assert_eq!(
             (e.id, e.kind, e.duration_type),
             (41, 1014, paragon_core::game::effects::DURATION_TEMPORARY)
@@ -1380,8 +1383,8 @@ mod tests {
     #[test]
     fn effect_list_read_from_save_lists_the_effects_valid_and_unapplied() {
         let (world, area) = read_effect_list(&[41], &[981]);
-        let o = world.get(area).unwrap();
-        let e = &o.effects.with_invalid()[0];
+        let o = world.effects(area).unwrap();
+        let e = &o.with_invalid()[0];
         assert!(!e.invalid && !e.top_skipped);
         assert_eq!(
             e.engine.flags(),
@@ -1399,13 +1402,13 @@ mod tests {
     #[test]
     fn effect_list_read_from_save_leaves_the_latest_highest_priority_on_top() {
         let (world, area) = read_effect_list(&[1, 2, 3, 4], &[5, 9, 9, 3]);
-        let o = world.get(area).unwrap();
+        let o = world.effects(area).unwrap();
         assert_eq!(
             paragon_core::game::effects::animation::top_animation_effect(o).map(|e| e.id),
             Some(3)
         );
         let (world, area) = read_effect_list(&[1, 2], &[0, 0]);
-        let o = world.get(area).unwrap();
+        let o = world.effects(area).unwrap();
         assert_eq!(
             paragon_core::game::effects::animation::top_animation_effect(o).map(|e| e.id),
             None,
@@ -1417,6 +1420,6 @@ mod tests {
     #[test]
     fn effect_list_read_from_save_an_empty_list_gives_no_effects() {
         let (world, area) = read_effect_list(&[], &[]);
-        assert!(world.get(area).unwrap().effects.with_invalid().is_empty());
+        assert!(world.effects(area).unwrap().with_invalid().is_empty());
     }
 }

@@ -143,7 +143,7 @@ fn item_of(world: &World, id: u32, position: [f32; 3]) -> Option<SavedItem> {
         vars: script_variable_table_write_to_save(&o.locals), // CALL 0x006980E8
         // The item's effect record (+0x158): the base writer 0x00697EE0 writes SavegameEffectList (16623) from the
         // holder's slot 2 as a creature's (DAOLib dev/SAVE_WRITER.md; #318).
-        effects: effects_of(&o.effects),
+        effects: effects_of(world.effects(id)?),
         // ItemPropertyVFXID (1018), one per property, and the property shown (16233, 16234): the writer 0x00754020 writes
         // them for every item.
         property_vfx: paragon_core::game::items::saved::saved_property_vfx(
@@ -323,7 +323,7 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         // A plot item of a creature (a key it carries) is in its plot list, as the party's are.
         plot_items: if pooled { Vec::new() } else { items_of(world, &plot) },
         money: 0,
-        effects: effects_of(&o.effects),
+        effects: effects_of(world.effects(id)?),
         vars: script_variable_table_write_to_save(&o.locals), // CALL 0x006980E8
         morph: if hero {
             crate::creature::character::hero_morph_bytes()
@@ -394,7 +394,7 @@ pub(super) fn placeable_of(world: &World, id: u32, o: &Object, live: Live<'_>) -
         // The object's +0x3CC, written wherever the struct has the field (`HasField` tested at 0x0074D7B3, SetFloat 0x3F86 at
         // 0x0074D7C3).
         interaction_radius: Some(o.interaction_radius),
-        effects: effects_of(&o.effects),
+        effects: world.effects(id).map(effects_of).unwrap_or_default(),
         vars: script_variable_table_write_to_save(&o.locals), // CALL 0x006980E8
         commands,
         current_command,

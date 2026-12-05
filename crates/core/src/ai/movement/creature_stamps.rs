@@ -90,7 +90,9 @@ impl StampSync {
             let stopped = walker.as_mut().is_some_and(|w| std::mem::take(&mut w.obstacle_due));
             // A creature playing dead (a held SimulateDeath) has its stamp lifted by the death hook (`SEffectsHolder_OnDeath`
             // 0x006B3620, `LiftObstacle`); INFERRED (#169): that a later move of it places none, as a dead creature's.
-            let playing_dead = crate::game::effects::death::has_simulate_death(o);
+            let playing_dead = world
+                .effects(id)
+                .is_some_and(crate::game::effects::death::has_simulate_death);
             let lying = dead || playing_dead;
             // The stamp `PlaceObstacle` (0x006A3BC0) would place now: its place, its ghost flag, soft while it walks or runs.
             let stands = CreatureStamp {

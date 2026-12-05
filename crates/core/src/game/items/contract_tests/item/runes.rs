@@ -340,9 +340,8 @@ fn an_item_is_not_refused_as_its_own_rune() {
 
 /// The creators of the modify-property effects a creature holds that have not ended.
 fn modify_creators(b: &Bench, c: u32) -> Vec<u32> {
-    b.w.get(c)
+    b.w.effects(c)
         .unwrap()
-        .effects
         .iter()
         .filter(|e| e.kind == MODIFY_PROPERTY && !e.invalid)
         .map(|e| e.creator)

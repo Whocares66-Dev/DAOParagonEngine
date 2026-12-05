@@ -140,7 +140,7 @@ fn record_json(v: &paragon_core::world::state::record::Value) -> Value {
 
 pub(super) fn object_json(world: &World, id: u32) -> Value {
     let script = rules::rules(world);
-    let Some(o) = script.get(id) else {
+    let (Some(o), Some(listed)) = (script.get(id), script.effects(id)) else {
         return Value::Null;
     };
     // Each property the creature holds its own copy of: [id, value kind, value] for its base, current and modifier.
@@ -190,9 +190,9 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
         // The command queue (kind, id) behind the current one, and whether the current one is finished.
         "queue": o.commands.iter().map(|c| json!([c.kind, c.id])).collect::<Vec<_>>(),
         "finished": script.finished(id),
-        "effects": o.effects.with_invalid().len(),
+        "effects": listed.with_invalid().len(),
         // Each effect's type and source ability, for looking at what the AI's conditions see.
-        "effect_kinds": o.effects.valid().map(|e| json!([e.kind, e.ability])).collect::<Vec<_>>(),
+        "effect_kinds": listed.valid().map(|e| json!([e.kind, e.ability])).collect::<Vec<_>>(),
         // Ability cooldowns running: [ability, item tag, seconds left].
         "cooldowns": o
             .abilities
@@ -211,8 +211,7 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
             .collect::<serde_json::Map<_, _>>(),
         // The same with each effect's duration type, length and seconds left (none while it has no end), for
         // comparing an effect's time with the game's (Eluvian's `creature` effects).
-        "effect_list": o
-            .effects
+        "effect_list": listed
             .valid()
             .map(|e| json!({
                 "kind": e.kind,
@@ -333,9 +332,10 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
     for o in &creatures {
         let Some(c) = o.creature_data() else { continue };
         let key = &keys[&o.id];
-        let effects: Vec<Value> = o
-            .effects
-            .valid()
+        let effects: Vec<Value> = script
+            .effects(o.id)
+            .into_iter()
+            .flat_map(|listed| listed.valid())
             .map(|e| {
                 json!({
                     "type": daolib_sys::effect_type_name(e.kind).map_or_else(|| json!(e.kind), |n| json!(n)),

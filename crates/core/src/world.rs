@@ -645,10 +645,12 @@ impl std::ops::DerefMut for World {
 }
 
 impl std::fmt::Debug for World {
-    /// The objects in id order, then the state and the clock.
+    /// The objects in id order with the effects each holds, then the state and the clock.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let effects: Vec<_> = self.ids().into_iter().map(|id| (id, self.effects(id))).collect();
         f.debug_struct("World")
             .field("objects", &self.objects().collect::<Vec<_>>())
+            .field("effects", &effects)
             .field("state", &**self)
             .field("clock", self.clock())
             .finish()

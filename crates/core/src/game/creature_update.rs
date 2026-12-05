@@ -117,11 +117,11 @@ pub fn refresh_pool_member_state(world: &mut World, data: Option<&dyn crate::wor
     if let Some(bar) = world.interface.quickbars.get_mut(&id) {
         bar.locked = flags >> FLAG_QUICKBAR_LOCK_SHIFT & 1 != 0;
     }
-    let Some(o) = world.get_mut(id) else { return };
+    let Some(effects) = world.effects(id) else { return };
     // The summon link is collected by its type alone (`CollectEffectsMatchingPattern` 0x00A64A80 with `TypeIs`): no validity asked.
-    let summoned = crate::game::effects::holder::is_summoned_creature(o.effects.with_invalid(), id);
-    let summoned_id = crate::game::effects::holder::summoned_creature_id(o.effects.with_invalid(), id);
-    let Some(c) = o.creature_data_mut() else { return };
+    let summoned = crate::game::effects::holder::is_summoned_creature(effects.with_invalid(), id);
+    let summoned_id = crate::game::effects::holder::summoned_creature_id(effects.with_invalid(), id);
+    let Some(c) = world.creature_mut(id) else { return };
     c.gear.can_change_equipment = flags >> FLAG_EQUIPMENT_LOCK_SHIFT & 1 == 0;
     c.summon_link.is_summoned = summoned;
     c.summon_link.summoned_creature = Some(summoned_id.map_or(-1, |id| id as i32) as u32);
@@ -706,7 +706,7 @@ mod tests {
             .gear
             .can_change_equipment = false;
         w.interface.quickbars.get_mut(&hero).unwrap().locked = true;
-        w.get_mut(hero).unwrap().effects.push(link(1, vec![other, hero]));
+        w.effects_mut(hero).unwrap().push(link(1, vec![other, hero]));
         refresh_pool_member_state(&mut w, None, hero);
         assert_eq!(attribute(&w, hero, "creature.gear.can_change_equipment"), Some(0));
         assert!(w.interface.quickbars[&hero].locked);
@@ -753,13 +753,12 @@ mod tests {
     fn refresh_pool_member_state_0x006bbcb0_locks_the_quickbar_by_flag_8() {
         let (mut w, hero, _) = pool_world();
         let lock = 1 << FLAG_QUICKBAR_LOCK_SHIFT;
-        w.get_mut(hero)
+        w.effects_mut(hero)
             .unwrap()
-            .effects
             .push(effect_of(1, crate::game::effects::TYPE_VISUAL_EFFECT, lock, vec![]));
         refresh_pool_member_state(&mut w, None, hero);
         assert!(w.interface.quickbars[&hero].locked);
-        w.get_mut(hero).unwrap().effects.clear();
+        w.effects_mut(hero).unwrap().clear();
         mark_effects_dirty(&mut w, hero);
         refresh_pool_member_state(&mut w, None, hero);
         assert!(!w.interface.quickbars[&hero].locked);
@@ -771,15 +770,13 @@ mod tests {
     fn refresh_pool_member_state_0x006bbcb0_can_change_equipment_is_not_flag_9() {
         let (mut w, hero, _) = pool_world();
         let kind = crate::game::effects::TYPE_VISUAL_EFFECT;
-        w.get_mut(hero)
+        w.effects_mut(hero)
             .unwrap()
-            .effects
             .push(effect_of(1, kind, 1 << FLAG_QUICKBAR_LOCK_SHIFT, vec![]));
         refresh_pool_member_state(&mut w, None, hero);
         assert_eq!(attribute(&w, hero, "creature.gear.can_change_equipment"), Some(1));
-        w.get_mut(hero)
+        w.effects_mut(hero)
             .unwrap()
-            .effects
             .push(effect_of(2, kind, 1 << FLAG_EQUIPMENT_LOCK_SHIFT, vec![]));
         mark_effects_dirty(&mut w, hero);
         refresh_pool_member_state(&mut w, None, hero);
@@ -813,7 +810,7 @@ mod tests {
     #[test]
     fn refresh_pool_member_state_0x006bbcb0_a_lone_link_to_another_is_summoned() {
         let (mut w, hero, other) = pool_world();
-        w.get_mut(hero).unwrap().effects.push(link(1, vec![other, hero]));
+        w.effects_mut(hero).unwrap().push(link(1, vec![other, hero]));
         refresh_pool_member_state(&mut w, None, hero);
         assert_eq!(attribute(&w, hero, "creature.summon_link.is_summoned"), Some(1));
         assert_eq!(attribute(&w, hero, "creature.summon_link.summoned_creature"), Some(-1));
@@ -823,7 +820,7 @@ mod tests {
     #[test]
     fn refresh_pool_member_state_0x006bbcb0_a_lone_link_to_itself_names_its_summon() {
         let (mut w, hero, other) = pool_world();
-        w.get_mut(hero).unwrap().effects.push(link(1, vec![hero, other]));
+        w.effects_mut(hero).unwrap().push(link(1, vec![hero, other]));
         refresh_pool_member_state(&mut w, None, hero);
         assert_eq!(attribute(&w, hero, "creature.summon_link.is_summoned"), Some(0));
         assert_eq!(
@@ -839,8 +836,8 @@ mod tests {
         refresh_pool_member_state(&mut w, None, hero);
         assert_eq!(attribute(&w, hero, "creature.summon_link.is_summoned"), Some(0));
         assert_eq!(attribute(&w, hero, "creature.summon_link.summoned_creature"), Some(-1));
-        w.get_mut(hero).unwrap().effects.push(link(1, vec![hero, other]));
-        w.get_mut(hero).unwrap().effects.push(link(2, vec![hero, other]));
+        w.effects_mut(hero).unwrap().push(link(1, vec![hero, other]));
+        w.effects_mut(hero).unwrap().push(link(2, vec![hero, other]));
         mark_effects_dirty(&mut w, hero);
         refresh_pool_member_state(&mut w, None, hero);
         assert_eq!(attribute(&w, hero, "creature.summon_link.is_summoned"), Some(0));
@@ -852,14 +849,12 @@ mod tests {
     fn refresh_pool_member_state_0x006bbcb0_counts_only_summon_links() {
         let (mut w, hero, other) = pool_world();
         let kind = crate::game::effects::TYPE_VISUAL_EFFECT;
-        w.get_mut(hero)
+        w.effects_mut(hero)
             .unwrap()
-            .effects
             .push(effect_of(1, kind, 0, vec![other, hero]));
-        w.get_mut(hero).unwrap().effects.push(link(2, vec![hero, other]));
-        w.get_mut(hero)
+        w.effects_mut(hero).unwrap().push(link(2, vec![hero, other]));
+        w.effects_mut(hero)
             .unwrap()
-            .effects
             .push(effect_of(3, kind, 0, vec![hero, hero]));
         refresh_pool_member_state(&mut w, None, hero);
         assert_eq!(attribute(&w, hero, "creature.summon_link.is_summoned"), Some(0));
@@ -1366,7 +1361,7 @@ mod tests {
 
     /// The creature's effects: one valid effect with these flags.
     fn with_flags(w: &mut World, id: u32, flags: i32) {
-        w.get_mut(id).unwrap().effects = vec![EffectData {
+        *w.effects_mut(id).unwrap() = vec![EffectData {
             flags,
             ..EffectData::default()
         }]
@@ -1438,7 +1433,7 @@ mod tests {
         with_flags(&mut w, c, FLAG_MOVEMENT_DISABLED);
         let data = default_flags(FLAG_DISABLE_INPUT);
         assert_eq!(groups(&w, Some(&data), c, &mut InputModes::default()), (true, true));
-        w.get_mut(c).unwrap().effects[0].invalid = true;
+        w.effects_mut(c).unwrap()[0].invalid = true;
         assert_eq!(groups(&w, None, c, &mut InputModes::default()), (false, false));
     }
 

@@ -120,7 +120,11 @@ pub fn deathblow_choice(
     {
         return choice(0, 0, victim, "the target's current command is static".into());
     }
-    if death::has_top_death_effect(o, false) {
+    if game
+        .world
+        .effects(t)
+        .is_some_and(|e| death::has_top_death_effect(e, false))
+    {
         return choice(0, 0, None, "the target is under a death effect".into());
     }
     // `GetAnimState` (0x005CA710) of the target's playing animation: a state of 1 sends the choice to the plain death (0x00745F8F).

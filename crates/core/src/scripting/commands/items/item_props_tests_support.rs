@@ -57,10 +57,9 @@ pub(crate) mod tests {
         data.props.powers = props.iter().map(|p| p.1).collect();
         data.props.property_effects = (0..props.len() as i32).map(|n| 100 + n).collect();
         w.get_mut(item).unwrap().item = Some(data);
-        let o = w.get_mut(hero).unwrap();
-        o.equipped.insert(0, item);
+        w.get_mut(hero).unwrap().equipped.insert(0, item);
         for n in 0..props.len() as i32 {
-            o.effects.push(EffectData {
+            w.effects_mut(hero).unwrap().push(EffectData {
                 id: 100 + n,
                 kind: 1012,
                 creator: item,
@@ -79,24 +78,22 @@ pub(crate) mod tests {
     /// The properties whose visuals are on the item: its valid effects (an ended one stays listed, invalid, until the item's
     /// update).
     pub(crate) fn shown(w: &World, item: u32) -> Vec<i32> {
-        let listed = &w.get(item).unwrap().effects;
+        let listed = w.effects(item).unwrap();
         listed.iter().filter(|e| !e.invalid).map(|e| e.ability).collect()
     }
 
     /// An item the hero holds but does not wear, with the properties (ids with powers).
     pub(crate) fn unworn(w: &mut World, props: &[(i32, i32)]) -> (u32, u32) {
         let (hero, item) = worn(w, props);
-        let o = w.get_mut(hero).unwrap();
-        o.equipped.clear();
-        o.effects.clear();
+        w.get_mut(hero).unwrap().equipped.clear();
+        w.effects_mut(hero).unwrap().clear();
         (hero, item)
     }
 
     /// The effects on the hero made by the item and kept while it is worn (duration type 4).
     pub(crate) fn made_by(w: &World, hero: u32, item: u32) -> Vec<i32> {
-        w.get(hero)
+        w.effects(hero)
             .unwrap()
-            .effects
             .iter()
             .filter(|e| e.creator == item && e.duration_type == DURATION_EQUIPPED)
             .map(|e| e.id)

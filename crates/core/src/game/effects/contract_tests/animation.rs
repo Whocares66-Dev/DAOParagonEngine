@@ -64,13 +64,13 @@ fn ranked(id: i32, animation: i32, priority: i32) -> EffectData {
 fn listing(effects: Vec<EffectData>) -> (World, u32) {
     let mut w = World::default();
     let c = w.add(ObjectType::Creature, "c", "", 0, Vec3::ZERO);
-    w.get_mut(c).unwrap().effects = effects.into();
+    *w.effects_mut(c).unwrap() = effects.into();
     (w, c)
 }
 
 /// The id of the effect that owns the creature's animation.
 fn top_id(w: &World, c: u32) -> Option<i32> {
-    top_animation_effect(object_of(w, c)).map(|e| e.id)
+    top_animation_effect(w.effects(c).unwrap()).map(|e| e.id)
 }
 
 /// A creature in an area of its own world, with no command.
@@ -114,7 +114,7 @@ fn shown_of_duration(duration_type: i32) -> EffectData {
 
 /// The creature's update queuing an execute-effect command for `e`, its only effect: the command it got.
 fn queued_for(w: &mut World, c: u32, e: EffectData) -> CommandData {
-    w.get_mut(c).unwrap().effects.push(e);
+    w.effects_mut(c).unwrap().push(e);
     assert!(update_execute_effect(w, c));
     commands_of(w, c)[0].clone()
 }
@@ -277,7 +277,7 @@ fn an_effect_listed_invalid_is_not_the_top_until_the_top_is_dropped() {
         Some(LISTED),
         "the later equal, listed invalid, is passed over"
     );
-    w.get_mut(c).unwrap().effects[0].invalid = true;
+    w.effects_mut(c).unwrap()[0].invalid = true;
     assert_eq!(
         top_id(&w, c),
         Some(LISTED),
@@ -499,7 +499,7 @@ fn a_temporary_animated_effect_is_lengthened_by_a_clip_that_plays_once() {
         elapsed_ms: 300,
         ..held(KNOCKDOWN, DURATION_TEMPORARY, 0, c, 1)
     };
-    w.get_mut(c).unwrap().effects = vec![knock].into();
+    *w.effects_mut(c).unwrap() = vec![knock].into();
     w.clock_mut().now = 4.0;
     rule(&mut w, Some(&clips), |f| {
         crate::game::effects::suspend::apply_all_effects(&mut f.game, c, Notify::Quiet)
@@ -599,7 +599,7 @@ fn an_effect_whose_animation_ranks_queues_execute_effect_where_none_is() {
         let mut w = World::default();
         let c = drawn(&mut w, "");
         if under_a_top {
-            w.get_mut(c).unwrap().effects = vec![animated(DURATION_PERMANENT, 2000)].into();
+            *w.effects_mut(c).unwrap() = vec![animated(DURATION_PERMANENT, 2000)].into();
         }
         queue_effect_animation(&mut w, c, &e);
         assert_eq!(execute_effects(&w, c), 1, "{case}");
@@ -685,10 +685,10 @@ fn with_an_execute_effect_there_only_an_instant_at_or_above_the_top_queues_anoth
         for queued in [false, true] {
             let mut w = World::default();
             let c = drawn(&mut w, "");
-            let o = w.get_mut(c).unwrap();
             if let Some(priority) = top {
-                o.effects = vec![animated(DURATION_PERMANENT, priority)].into();
+                *w.effects_mut(c).unwrap() = vec![animated(DURATION_PERMANENT, priority)].into();
             }
+            let o = w.get_mut(c).unwrap();
             if queued {
                 o.commands.push_back(execute_effect_command());
             } else {
@@ -901,24 +901,25 @@ fn a_creatures_update_queues_execute_effect_for_a_valid_top_with_none() {
     for Case { case, before, queues } in cases {
         let mut w = world_with_commands();
         let c = w.add(ObjectType::Creature, "c", "", 0, Vec3::ZERO);
-        let o = w.get_mut(c).unwrap();
         let top = ranked(1, 250, 997);
         match before {
             Before::NoEffect => {}
-            Before::ValidTop => o.effects.push(top),
-            Before::UnrankedOnly => o.effects.push(ranked(1, 0, 997)),
-            Before::InvalidTop => o.effects.push(EffectData { invalid: true, ..top }),
+            Before::ValidTop => w.effects_mut(c).unwrap().push(top),
+            Before::UnrankedOnly => w.effects_mut(c).unwrap().push(ranked(1, 0, 997)),
+            Before::InvalidTop => w.effects_mut(c).unwrap().push(EffectData { invalid: true, ..top }),
             Before::ExecuteEffectUnderWay => {
-                o.effects.push(top);
-                o.current = Some(command(EXECUTE_EFFECT));
+                w.effects_mut(c).unwrap().push(top);
+                w.get_mut(c).unwrap().current = Some(command(EXECUTE_EFFECT));
             }
             Before::ExecuteEffectQueuedBehind => {
-                o.effects.push(top);
+                w.effects_mut(c).unwrap().push(top);
+                let o = w.get_mut(c).unwrap();
                 o.current = Some(command(WAIT));
                 o.commands = [WAIT, WAIT, EXECUTE_EFFECT].into_iter().map(command).collect();
             }
             Before::WaitsOnly => {
-                o.effects.push(top);
+                w.effects_mut(c).unwrap().push(top);
+                let o = w.get_mut(c).unwrap();
                 o.current = Some(command(WAIT));
                 o.commands.push_back(command(WAIT));
             }
@@ -961,7 +962,7 @@ fn a_32_under_way_is_begun_once() {
     let hero = w.hero();
     w.put_in_area(hero, area);
     let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
-    w.get_mut(c).unwrap().effects.push(ranked(1, 250, 997));
+    w.effects_mut(c).unwrap().push(ranked(1, 250, 997));
     assert!(
         start_execute_effect(&mut w, c, &ANIM_ROWS, None),
         "begun at the first update"
@@ -993,7 +994,7 @@ fn the_execute_effect_ends_in_success_once_no_effect_is_left_to_show() {
             ..command(EXECUTE_EFFECT)
         },
     );
-    w.get_mut(c).unwrap().effects.push(EffectData {
+    w.effects_mut(c).unwrap().push(EffectData {
         kind: STUN,
         ..ranked(1, 271, 1)
     });
@@ -1004,10 +1005,10 @@ fn the_execute_effect_ends_in_success_once_no_effect_is_left_to_show() {
     start_execute_effect(&mut w, c, &ANIM_ROWS, None);
     assert!(executing_effect(&w, c), "back at the next update");
     while w.next_given_to().is_some() {}
-    w.get_mut(c).unwrap().effects.clear();
-    w.get_mut(c).unwrap().effects.push(ranked(2, 250, 997));
+    w.effects_mut(c).unwrap().clear();
+    w.effects_mut(c).unwrap().push(ranked(2, 250, 997));
     assert!(shows_an_effect(&w, c), "a feign death holds the 32");
-    w.get_mut(c).unwrap().effects.clear();
+    w.effects_mut(c).unwrap().clear();
     assert!(!shows_an_effect(&w, c), "nothing left to show");
     end_execute_effect(&mut w, c);
     assert!(
@@ -1069,7 +1070,7 @@ fn a_living_creature_under_a_death_top_is_put_to_death_at_its_update() {
         if death_top {
             e.duration_type = DURATION_DEATH;
         }
-        w.get_mut(c).unwrap().effects.push(e);
+        w.effects_mut(c).unwrap().push(e);
         assert_eq!(death_hold(&mut w, c, &ANIM_ROWS, Some(playing)), put_to_death, "{case}");
         assert_eq!(w.creature_dead(c), put_to_death, "{case}");
     }
@@ -1111,7 +1112,7 @@ fn a_pose_starts_at_its_states_loop_for_a_creature_already_in_the_state() {
     {
         let mut w = World::default();
         let c = drawn(&mut w, "c");
-        w.get_mut(c).unwrap().effects.push(EffectData {
+        w.effects_mut(c).unwrap().push(EffectData {
             kind: OVERWHELMING,
             animation: 2019,
             priority: 10,
@@ -1220,7 +1221,7 @@ fn a_saved_execute_effect_holds_the_sub_action_of_the_shown_effect() {
         creator: c,
         ..ranked(1, 250, 997)
     };
-    w.get_mut(c).unwrap().effects.push(shown);
+    w.effects_mut(c).unwrap().push(shown);
     let sub = execute_effect_subaction(&w, c).expect("a feign death shows");
     assert_eq!(sub.kind, SUBACTION_EXECUTE_EFFECT);
     assert_eq!(sub.data.ints(), [FEIGN_DEATH, 0, 0, 0, 0, CONE_USE]);
@@ -1234,7 +1235,7 @@ fn a_saved_execute_effect_holds_the_sub_action_of_the_shown_effect() {
         duration_type: DURATION_DEATH,
         ..ranked(1, 999, 0)
     };
-    w.get_mut(c).unwrap().effects.push(death);
+    w.effects_mut(c).unwrap().push(death);
     assert_eq!(
         execute_effect_subaction(&w, c)
             .unwrap()
@@ -1246,7 +1247,7 @@ fn a_saved_execute_effect_holds_the_sub_action_of_the_shown_effect() {
         [false; 4],
         "a death not raised yet"
     );
-    let e = &mut w.get_mut(c).unwrap().effects[0];
+    let e = &mut w.effects_mut(c).unwrap()[0];
     e.engine.set(crate::game::effects::death::DEATH_RAISED_MARK, 1);
     let raised = execute_effect_subaction(&w, c)
         .unwrap()
@@ -1260,7 +1261,7 @@ fn a_saved_execute_effect_holds_the_sub_action_of_the_shown_effect() {
     // (`Commands::ExecuteEffectStart` 0x00742B70, `SetInteger(0, 0)` at 0x00742BE4).
     let mut w = World::default();
     let c = idle(&mut w);
-    w.get_mut(c).unwrap().effects.push(ranked(1, 250, 997));
+    w.effects_mut(c).unwrap().push(ranked(1, 250, 997));
     w.add_command(
         c,
         CommandData {
@@ -1435,7 +1436,7 @@ fn resumed(animated_top: bool, invalid: bool, queued: bool) -> (World, u32) {
         knock.priority = 981;
     }
     knock.invalid = invalid;
-    w.get_mut(c).unwrap().effects = vec![knock].into();
+    *w.effects_mut(c).unwrap() = vec![knock].into();
     if queued {
         w.get_mut(c).unwrap().commands.push_back(execute_effect_command());
     }
@@ -1854,8 +1855,8 @@ fn hand_over(held: Held, apart: f32, to_victim: bool) -> HandedOver {
         ),
         Held::VictimHalf => (vec![], vec![victims_half.clone()]),
     };
-    w.get_mut(ogre).unwrap().effects = ogre_holds.into();
-    w.get_mut(victim).unwrap().effects = victim_holds.into();
+    *w.effects_mut(ogre).unwrap() = ogre_holds.into();
+    *w.effects_mut(victim).unwrap() = victim_holds.into();
     let (holder, handed, other, others) = if to_victim {
         (victim, victims_half, ogre, ATTACKERS)
     } else {
@@ -1880,12 +1881,12 @@ fn applied_again_outranking_itself() -> (World, u32, u32, Vec<String>) {
     let mut w = World::default();
     let spider = drawn(&mut w, "keeper");
     let prey = drawn(&mut w, "keeper");
-    w.get_mut(spider).unwrap().effects.push(EffectData {
+    w.effects_mut(spider).unwrap().push(EffectData {
         priority: 10,
         animation: 2019,
         ..held(TYPE_OVERWHELMING, DURATION_PERMANENT, OVERWHELM, spider, 2)
     });
-    w.get_mut(prey).unwrap().effects.push(EffectData {
+    w.effects_mut(prey).unwrap().push(EffectData {
         priority: 10,
         animation: 2055,
         ..held(TYPE_OVERWHELMED, DURATION_PERMANENT, OVERWHELM, spider, 1)
@@ -1937,13 +1938,13 @@ fn a_sync_half_outranked_or_too_far_is_refused() {
     ];
     for (case, handed) in never {
         let id = handed.id;
-        w.get_mut(victim).unwrap().effects = Vec::new().into();
+        *w.effects_mut(victim).unwrap() = Vec::new().into();
         events_told(&mut w, |f| {
             crate::game::effects::life::hold_effect(&mut f.game, victim, handed)
         });
         assert!(holds(&w, victim, id), "never too far: {case}");
     }
-    w.get_mut(victim).unwrap().effects = Vec::new().into();
+    *w.effects_mut(victim).unwrap() = Vec::new().into();
     rule(&mut w, None, |f| {
         crate::game::effects::life::hold_effect(&mut f.game, victim, half(5, TYPE_GRABBED, ogre, GRAB, victim))
     });
@@ -1968,14 +1969,14 @@ fn a_sync_half_outranked_or_too_far_is_refused() {
         effect_on(&w, prey).iter().all(|e| e.kind != TYPE_OVERWHELMED),
         "outranked by the knockdown"
     );
-    w.get_mut(prey).unwrap().effects.clear();
+    w.effects_mut(prey).unwrap().clear();
     apply_sync(&mut w, spider, spider, TYPE_OVERWHELMING, prey, DURATION_TEMPORARY);
     apply_sync(&mut w, spider, prey, TYPE_OVERWHELMED, prey, DURATION_PERMANENT);
     assert!(
         effect_on(&w, prey).iter().any(|e| e.kind == TYPE_OVERWHELMED),
         "within reach: it stands"
     );
-    w.get_mut(prey).unwrap().effects.clear();
+    w.effects_mut(prey).unwrap().clear();
     w.get_mut(prey).unwrap().position = Vec3::new(0.0, 3.2, 0.0);
     apply_sync(&mut w, spider, prey, TYPE_OVERWHELMED, prey, DURATION_PERMANENT);
     assert!(effect_on(&w, prey).is_empty(), "too far");
@@ -2144,20 +2145,20 @@ fn a_standing_sync_half_takes_its_holders_body_at_once() {
             animation,
             ..half(SHOWN_ID, KNOCKDOWN, ogre, 0, OBJECT_INVALID)
         };
-        let o = w.get_mut(victim).unwrap();
         match way {
             Way::Clear => {}
-            Way::Shows(priority) => o.effects.push(shown(priority, 148)),
-            Way::ShowsADeath => o.effects.push(EffectData {
+            Way::Shows(priority) => w.effects_mut(victim).unwrap().push(shown(priority, 148)),
+            Way::ShowsADeath => w.effects_mut(victim).unwrap().push(EffectData {
                 duration_type: DURATION_DEATH,
                 ..shown(0, 148)
             }),
-            Way::ListsOneThatDoesNotRank => o.effects.push(shown(995, 0)),
+            Way::ListsOneThatDoesNotRank => w.effects_mut(victim).unwrap().push(shown(995, 0)),
             Way::CarriesOut(kind) => {
+                let o = w.get_mut(victim).unwrap();
                 o.current = Some(command(kind));
                 o.commands.push_back(command(DEATHBLOW));
             }
-            Way::DeathblowQueued => o.commands.push_back(command(DEATHBLOW)),
+            Way::DeathblowQueued => w.get_mut(victim).unwrap().commands.push_back(command(DEATHBLOW)),
             Way::Missing => holder = GONE,
         }
         let mut e = half(VICTIMS, TYPE_GRABBED, ogre, ability, victim);
@@ -2504,7 +2505,7 @@ fn holder_of_a_started_effect(w: &mut World, kind: i32) -> u32 {
         }),
         ..half(VICTIMS, kind, holder, 0, holder)
     };
-    w.get_mut(holder).unwrap().effects.push(e);
+    w.effects_mut(holder).unwrap().push(e);
     holder
 }
 
@@ -2594,7 +2595,7 @@ fn the_execute_effect_takes_over_what_the_start_took() {
         let holder = holder_of_a_started_effect(&mut w, TYPE_GRABBED);
         let ogre = pair_creature(&mut w, Vec3::ZERO);
         w.get_mut(ogre).unwrap().appearance = TREE_APPEARANCE;
-        let e = &mut w.get_mut(holder).unwrap().effects.list[0];
+        let e = &mut w.effects_mut(holder).unwrap().list[0];
         e.creator = ogre;
         e.engine.set_flags(vec![1, 1, 1]);
         taken_over_by_its_command(&mut w, holder, TYPE_GRABBED, looping);
@@ -2662,7 +2663,7 @@ fn a_holder_moved_elsewhere_loses_its_sync_effects() {
     for Case { case, effects, kept } in cases {
         let mut w = World::default();
         let c = pair_creature(&mut w, Vec3::ZERO);
-        w.get_mut(c).unwrap().effects = effects.into();
+        *w.effects_mut(c).unwrap() = effects.into();
         rule(&mut w, Some(&PAIR_ROWS), |f| {
             crate::game::effects::sync_pair::remove_sync_effects(&mut f.game, c)
         });

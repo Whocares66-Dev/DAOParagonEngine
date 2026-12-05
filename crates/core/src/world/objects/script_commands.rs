@@ -807,8 +807,8 @@ mod tests {
         assert_eq!(w.visuals.played_once().len(), 1);
         assert_eq!(w.visuals.played_once()[0].0, c);
         crate::game::effects::age::expire_effects(&mut crate::scripting::delivery::functions(&mut w));
-        assert!(w.get(c).unwrap().effects.is_empty());
-        assert!(w.get(other).unwrap().effects.is_empty());
+        assert!(w.effects(c).unwrap().is_empty());
+        assert!(w.effects(other).unwrap().is_empty());
     }
 
     /// commands.gda as the test's own: the jump's row hard-clears in both columns, every other row has none.
@@ -1013,7 +1013,7 @@ mod tests {
         use crate::scripting::commands::names::SET_OBJECT_ACTIVE;
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        w.get_mut(c).unwrap().effects = effects.into();
+        *w.effects_mut(c).unwrap() = effects.into();
         crate::test_support::call(
             &mut w,
             c,
@@ -1585,7 +1585,7 @@ mod clear_type2_effect_visuals_in_area_tests {
     }
 
     fn stopped(w: &World, o: u32) -> Vec<bool> {
-        w.get(o).unwrap().effects.iter().map(|e| !e.visual.is_made()).collect()
+        w.effects(o).unwrap().iter().map(|e| !e.visual.is_made()).collect()
     }
 
     /// 0x007F309D answering true, then `StopEffectVisualsMatching` (CALL at 0x007F30E3) with `RemoveVisualEffectKeep`
@@ -1594,9 +1594,9 @@ mod clear_type2_effect_visuals_in_area_tests {
     fn clear_type2_effect_visuals_in_area_0x007f2ff0_stops_a_lootable_corpses_type_2_visual() {
         let (mut w, area) = world();
         let c = corpse(&mut w, area);
-        w.get_mut(c).unwrap().effects = vec![shimmer(1)].into();
+        *w.effects_mut(c).unwrap() = vec![shimmer(1)].into();
         enter(&mut w, GameMode::Dialog);
-        let effects = &w.get(c).unwrap().effects;
+        let effects = w.effects(c).unwrap();
         assert_eq!(effects.len(), 1);
         assert!(!effects[0].visual.is_made() && !effects[0].invalid);
         assert_eq!(w.visuals.stops(), [(c, 1, false)]);
@@ -1609,7 +1609,7 @@ mod clear_type2_effect_visuals_in_area_tests {
         let live = creature(&mut w, area, 2, Vec3::ZERO);
         w.set_dead_for_test(live, false);
         w.set_money(live, 5);
-        w.get_mut(live).unwrap().effects = vec![shimmer(1)].into();
+        *w.effects_mut(live).unwrap() = vec![shimmer(1)].into();
         enter(&mut w, GameMode::Dialog);
         assert_eq!(stopped(&w, live), [false]);
         assert!(w.visuals.stops().is_empty());
@@ -1623,10 +1623,10 @@ mod clear_type2_effect_visuals_in_area_tests {
         for action in [3, 0xB] {
             let (mut w, area) = world();
             let p = chest(&mut w, area, action, 1);
-            w.get_mut(p).unwrap().effects = vec![shimmer(1)].into();
+            *w.effects_mut(p).unwrap() = vec![shimmer(1)].into();
             enter(&mut w, GameMode::Dialog);
             assert!(w.effects_requests.is_empty(), "action {action}");
-            let e = &w.get(p).unwrap().effects[0];
+            let e = &w.effects(p).unwrap()[0];
             assert!(!e.visual.is_made() && !e.invalid, "action {action}");
             assert_eq!(w.visuals.stops(), [(p, 1, false)], "action {action}");
         }
@@ -1642,7 +1642,7 @@ mod clear_type2_effect_visuals_in_area_tests {
         w.get_mut(inert).unwrap().interaction.interactive = false;
         let door = chest(&mut w, area, 1, 1);
         for p in [empty, inert, door] {
-            w.get_mut(p).unwrap().effects = vec![shimmer(1)].into();
+            *w.effects_mut(p).unwrap() = vec![shimmer(1)].into();
         }
         enter(&mut w, GameMode::Dialog);
         for p in [empty, inert, door] {
@@ -1657,7 +1657,7 @@ mod clear_type2_effect_visuals_in_area_tests {
     fn clear_type2_effect_visuals_in_area_0x007f2ff0_spares_an_object_of_another_class() {
         let (mut w, area) = world();
         let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
-        w.get_mut(item).unwrap().effects = vec![shimmer(1)].into();
+        *w.effects_mut(item).unwrap() = vec![shimmer(1)].into();
         enter(&mut w, GameMode::Dialog);
         assert_eq!(stopped(&w, item), [false]);
         assert!(w.visuals.stops().is_empty());
@@ -1671,7 +1671,7 @@ mod clear_type2_effect_visuals_in_area_tests {
         let c = corpse(&mut w, area);
         let p = chest(&mut w, area, 3, 1);
         for o in [c, p] {
-            w.get_mut(o).unwrap().effects = vec![effect(1, TYPE_VISUAL_EFFECT, true), shimmer(2)].into();
+            *w.effects_mut(o).unwrap() = vec![effect(1, TYPE_VISUAL_EFFECT, true), shimmer(2)].into();
         }
         enter(&mut w, GameMode::Dialog);
         assert_eq!(stopped(&w, c), [false, true]);
@@ -1688,7 +1688,7 @@ mod clear_type2_effect_visuals_in_area_tests {
         for o in [c, p] {
             let mut stale = shimmer(1);
             stale.invalid = true;
-            w.get_mut(o).unwrap().effects = vec![stale, shimmer(2)].into();
+            *w.effects_mut(o).unwrap() = vec![stale, shimmer(2)].into();
         }
         enter(&mut w, GameMode::Dialog);
         assert_eq!(stopped(&w, c), [false, true]);
@@ -1704,7 +1704,7 @@ mod clear_type2_effect_visuals_in_area_tests {
         let c = corpse(&mut w, area);
         let p = chest(&mut w, area, 3, 1);
         for o in [c, p] {
-            w.get_mut(o).unwrap().effects = vec![effect(1, 2, false)].into();
+            *w.effects_mut(o).unwrap() = vec![effect(1, 2, false)].into();
         }
         enter(&mut w, GameMode::Dialog);
         // Neither has a visual, before or after.
@@ -1723,7 +1723,7 @@ mod clear_type2_effect_visuals_in_area_tests {
         let far_chest = chest(&mut w, elsewhere, 3, 1);
         let near = corpse(&mut w, area);
         for o in [far_corpse, far_chest, near] {
-            w.get_mut(o).unwrap().effects = vec![shimmer(1)].into();
+            *w.effects_mut(o).unwrap() = vec![shimmer(1)].into();
         }
         enter(&mut w, GameMode::Dialog);
         assert_eq!(stopped(&w, far_corpse), [false]);
@@ -1740,7 +1740,7 @@ mod clear_type2_effect_visuals_in_area_tests {
             let c = corpse(&mut w, area);
             let p = chest(&mut w, area, 3, 1);
             for o in [c, p] {
-                w.get_mut(o).unwrap().effects = vec![shimmer(1)].into();
+                *w.effects_mut(o).unwrap() = vec![shimmer(1)].into();
             }
             enter(&mut w, GameMode::Explore);
             assert_eq!(stopped(&w, c), [false], "explore's enter stops none");
@@ -2128,9 +2128,8 @@ mod set_health_tests {
     }
 
     fn death_effects(w: &World, o: u32) -> usize {
-        w.get(o)
+        w.effects(o)
             .unwrap()
-            .effects
             .iter()
             .filter(|e| e.duration_type == DURATION_DEATH)
             .count()

@@ -51,7 +51,8 @@ use super::sync_pair;
 use super::totals::{self, Change};
 use super::visuals::{self, VisualApplied};
 use super::{
-    DURATION_DEATH, DURATION_EQUIPPED, DURATION_INNATE, DURATION_TEMPORARY, EffectData, TABLE_EFFECTS, TYPE_UPKEEP,
+    DURATION_DEATH, DURATION_EQUIPPED, DURATION_INNATE, DURATION_TEMPORARY, EffectData, EffectList, TABLE_EFFECTS,
+    TYPE_UPKEEP,
 };
 use crate::game::Game;
 use crate::scripting::events::EventData;
@@ -197,18 +198,20 @@ pub(crate) fn apply_effect_on_object(game: &mut Game<'_>, target: u32, e: Effect
 /// already or a second death, then listed whatever became of it (`EffectsManager::AddEffect` 0x007A1920; the list's
 /// add `EffectList::AddEffect` 0x00A64900, then the holder's slot 0x34).
 pub(crate) fn hold_effect(game: &mut Game<'_>, holder: u32, mut e: EffectData) {
-    let Some(o) = game.world.get(holder) else { return };
+    let Some(listed) = game.world.effects(holder) else {
+        return;
+    };
     // Whatever the apply answers, the effect is listed: a refused one invalid, as the apply leaves it.
-    if e.invalid || is_second_death(o, &e) {
+    if e.invalid || is_second_death(listed, &e) {
         e.invalid = true;
     } else {
         apply_effect(game, holder, &mut e, Notify::Told, Applying::HandedOver);
     }
-    let Some(o) = game.world.get_mut(holder) else {
+    let Some(listed) = game.world.effects_mut(holder) else {
         return;
     };
     e.top_skipped = e.invalid; // an effect listed invalid does not become the list's top (0x00A6492B)
-    o.effects.list.push(e);
+    listed.list.push(e);
     crate::game::creature_update::mark_effects_dirty(game.world, holder);
 }
 
@@ -371,7 +374,7 @@ fn apply_scripted_type(game: &mut Game<'_>, holder: u32, e: &mut EffectData, not
     if e.invalid || !animated {
         return Applied::Refused;
     }
-    if e.kind == TYPE_SIMULATE_DEATH && game.world.get(holder).is_some_and(|o| !holds_death_state(o)) {
+    if e.kind == TYPE_SIMULATE_DEATH && game.world.effects(holder).is_some_and(|o| !holds_death_state(o)) {
         super::death::on_death(game.world, holder); // the holder's slot 0x78, 0x007A1226
     }
     super::animation::execute_effect(game, holder, e); // the holder's slot 0x1C, 0x007A129E
@@ -440,8 +443,8 @@ pub(crate) fn remove_matching_effects(
 pub(super) fn end_effect(game: &mut Game<'_>, holder: u32, id: i32, notify: Notify) -> Walked {
     let Some(at) = game
         .world
-        .get(holder)
-        .and_then(|o| o.effects.list.iter().position(|e| e.id == id && !e.invalid))
+        .effects(holder)
+        .and_then(|listed| listed.list.iter().position(|e| e.id == id && !e.invalid))
     else {
         return Walked::Keep;
     };
@@ -464,7 +467,7 @@ pub(super) fn end_listed_effect(game: &mut Game<'_>, holder: u32, id: i32, at: u
     let Some(at) = place_of(game.world, holder, id, at) else {
         return Walked::Keep;
     };
-    let Some(e) = game.world.get_mut(holder).map(|o| &mut o.effects.list[at]) else {
+    let Some(e) = game.world.effects_mut(holder).and_then(|listed| listed.list.get_mut(at)) else {
         return Walked::Keep;
     };
     // Nothing is done to an effect already invalid (0x007A0A9E).
@@ -543,7 +546,7 @@ fn remove_scripted_type(game: &mut Game<'_>, holder: u32, id: i32, at: usize, mu
     if let Some(listed) = listed_mut(game.world, holder, id, at) {
         listed.engine.set_flags(e.engine.flags().to_vec());
     }
-    if e.kind == TYPE_SIMULATE_DEATH && game.world.get(holder).is_some_and(|o| !holds_death_state(o)) {
+    if e.kind == TYPE_SIMULATE_DEATH && game.world.effects(holder).is_some_and(|o| !holds_death_state(o)) {
         super::death::on_revive(game.world, holder);
     }
     if e.kind == TYPE_UPKEEP {
@@ -572,13 +575,13 @@ pub(super) fn raise_remove_effect(game: &mut Game<'_>, holder: u32, e: &EffectDa
 /// 0x34): what the holder's update does for every invalid effect, and a removal does at once on a holder that is
 /// being emptied.
 pub(crate) fn drop_ended_effect(world: &mut World, holder: u32, id: i32) {
-    let Some(o) = world.get_mut(holder) else {
+    let Some(listed) = world.effects_mut(holder) else {
         return;
     };
-    let Some(at) = o.effects.list.iter().position(|x| x.id == id && x.invalid) else {
+    let Some(at) = listed.list.iter().position(|x| x.id == id && x.invalid) else {
         return;
     };
-    super::animation::remove_effect(o, at);
+    super::animation::remove_effect(listed, at);
     crate::game::creature_update::mark_effects_dirty(world, holder);
 }
 
@@ -626,8 +629,8 @@ pub(crate) fn current_effect(world: &World, caller: u32) -> Option<&EffectData> 
 /// Whether an effect handed to a holder is a second death: a death-duration effect for a holder that lists a valid
 /// one (`AddEffect` 0x007A1920, the collection at 0x007A1960). The duration type asked is the one the effect comes
 /// with, before the death's own step makes every death effect one.
-fn is_second_death(holder: &Object, e: &EffectData) -> bool {
-    e.duration_type == DURATION_DEATH && holder.effects.valid().any(|x| x.duration_type == DURATION_DEATH)
+fn is_second_death(holder: &EffectList, e: &EffectData) -> bool {
+    e.duration_type == DURATION_DEATH && holder.valid().any(|x| x.duration_type == DURATION_DEATH)
 }
 
 /// A temporary camera shake applied (`EffectsManager::ApplyCameraShake` 0x0079F300 through `CCObject::ApplyCameraShake`
@@ -659,8 +662,8 @@ fn apply_camera_shake(world: &mut World, holder: u32, e: &EffectData) -> Applied
 /// simulated death (`SEffectsHolder::HasTopDeathEffect` 0x0079F4A0 and `EffectsHolder::HasSimulateDeath`, asked at
 /// 0x007A1210 by the apply and at 0x007A0992 by the removal). A simulated death calls the holder's death hook, and
 /// its removal the revival, only without one.
-fn holds_death_state(o: &Object) -> bool {
-    has_top_death_effect(o, false) || o.effects.valid().any(|x| x.kind == TYPE_SIMULATE_DEATH)
+fn holds_death_state(effects: &EffectList) -> bool {
+    has_top_death_effect(effects, false) || effects.valid().any(|x| x.kind == TYPE_SIMULATE_DEATH)
 }
 
 /// Ends a holder's effect of an id unless it is equipped, innate or the death's (`SEffectsHolder::RemoveEffectById`
@@ -672,11 +675,11 @@ pub(crate) fn remove_effect_by_id(game: &mut Game<'_>, holder: u32, id: i32) {
 /// The effect a walk or an end is at, as the holder lists it now ([`place_of`]).
 fn listed(world: &World, holder: u32, id: i32, at: usize) -> Option<&EffectData> {
     let place = place_of(world, holder, id, at)?;
-    world.get(holder)?.effects.list.get(place)
+    world.effects(holder)?.list.get(place)
 }
 
 /// [`listed`], to write what a removal changes of the effect.
 fn listed_mut(world: &mut World, holder: u32, id: i32, at: usize) -> Option<&mut EffectData> {
     let place = place_of(world, holder, id, at)?;
-    world.get_mut(holder)?.effects.list.get_mut(place)
+    world.effects_mut(holder)?.list.get_mut(place)
 }

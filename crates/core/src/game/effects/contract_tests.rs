@@ -232,7 +232,7 @@ fn drawn(world: &mut World, script: &str) -> u32 {
 /// A creature in its area holding the given effects, in this order.
 fn holding(effects: Vec<EffectData>) -> (World, u32) {
     let (mut w, c) = holder("");
-    w.get_mut(c).unwrap().effects = effects.into();
+    *w.effects_mut(c).unwrap() = effects.into();
     (w, c)
 }
 
@@ -262,7 +262,7 @@ fn hold_started_visual(world: &mut World, holder: u32, kind: i32, id: i32) {
     let mut e = held(kind, DURATION_PERMANENT, 0, holder, id);
     e.engine.set_ints(vec![0, 0, START_ROW]);
     e.visual = Visual::Made;
-    world.get_mut(holder).unwrap().effects.push(e);
+    world.effects_mut(holder).unwrap().push(e);
 }
 
 /// An item in a drawn creature's area holding visual effects (type 4, permanent) of the ids given.
@@ -284,8 +284,7 @@ fn item_holding_visuals(world: &mut World, ids: &[i32]) -> u32 {
 fn alphas(valid: &[bool]) -> (World, u32) {
     let mut w = World::default();
     let c = w.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
-    let o = w.get_mut(c).unwrap();
-    o.effects = valid
+    *w.effects_mut(c).unwrap() = valid
         .iter()
         .zip(1..)
         .map(|(&valid, id)| {
@@ -297,6 +296,7 @@ fn alphas(valid: &[bool]) -> (World, u32) {
         })
         .collect::<Vec<_>>()
         .into();
+    let o = w.get_mut(c).unwrap();
     o.fade_scale = 0.5;
     crate::test_support::creature_data_mut(o).timers.effects_dirty = false;
     (w, c)
@@ -550,7 +550,7 @@ fn object_of(w: &World, o: u32) -> &crate::world::state::object::Object {
 
 /// The holder's effect list, valid and invalid.
 fn list_of(w: &World, o: u32) -> &super::EffectList {
-    &object_of(w, o).effects
+    w.effects(o).unwrap()
 }
 
 /// The object's area.
@@ -606,18 +606,18 @@ fn state_of(w: &World, o: u32) -> Vec<(&'static str, crate::world::state::record
 
 /// The holder's list as it stands: each effect's type and whether it is invalid.
 fn listed(w: &World, o: u32) -> Vec<(i32, bool)> {
-    w.get(o).unwrap().effects.iter().map(|e| (e.kind, e.invalid)).collect()
+    w.effects(o).unwrap().iter().map(|e| (e.kind, e.invalid)).collect()
 }
 
 /// The ids a holder lists, valid or not.
 fn listed_ids(w: &World, o: u32) -> Vec<i32> {
-    w.get(o).unwrap().effects.iter().map(|e| e.id).collect()
+    w.effects(o).unwrap().iter().map(|e| e.id).collect()
 }
 
 /// The effects a script sees on an object: those not invalid (`CollectMatchingEffects` 0x00A64950, includeInvalid 0). An
 /// ended one stays listed, invalid, until its holder's next update (`EndEffect` 0x007A0A90 answers 3).
 fn effect_on(world: &World, o: u32) -> Vec<EffectData> {
-    let listed = &world.get(o).unwrap().effects;
+    let listed = world.effects(o).unwrap();
     listed.iter().filter(|e| !e.invalid).cloned().collect()
 }
 
@@ -657,14 +657,13 @@ fn animation_queued(w: &World, o: u32) -> bool {
 
 /// The type of the effect that owns the holder's animation: the list's top (`EffectList` +0x10).
 fn top(w: &World, o: u32) -> Option<i32> {
-    top_animation_effect(w.get(o).unwrap()).map(|e| e.kind)
+    top_animation_effect(w.effects(o).unwrap()).map(|e| e.kind)
 }
 
 /// The holder's list: each effect's id and whether it is still valid.
 fn ids_valid(w: &World, o: u32) -> Vec<(i32, bool)> {
-    w.get(o)
+    w.effects(o)
         .unwrap()
-        .effects
         .with_invalid()
         .iter()
         .map(|e| (e.id, !e.invalid))
@@ -673,9 +672,8 @@ fn ids_valid(w: &World, o: u32) -> Vec<(i32, bool)> {
 
 /// The holder's effect of the id, valid or not.
 fn find(w: &World, c: u32, id: i32) -> Option<EffectData> {
-    w.get(c)
+    w.effects(c)
         .unwrap()
-        .effects
         .with_invalid()
         .iter()
         .find(|e| e.id == id)
@@ -689,9 +687,8 @@ fn added(w: &World, c: u32) -> EffectData {
 
 /// The valid death-duration effects listed on `c`.
 fn deaths(w: &World, c: u32) -> usize {
-    w.get(c)
+    w.effects(c)
         .unwrap()
-        .effects
         .iter()
         .filter(|e| e.duration_type == DURATION_DEATH && !e.invalid)
         .count()

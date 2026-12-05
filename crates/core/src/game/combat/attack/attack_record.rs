@@ -108,10 +108,10 @@ mod combat_tests {
             );
         };
         apply(&mut w, item);
-        assert!(w.get(item).unwrap().effects.is_empty());
+        assert!(w.effects(item).unwrap().is_empty());
         apply(&mut w, c);
         assert!(
-            w.get(c).unwrap().effects.iter().any(|e| e.kind == 1000),
+            w.effects(c).unwrap().iter().any(|e| e.kind == 1000),
             "a creature takes it"
         );
     }

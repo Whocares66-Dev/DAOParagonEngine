@@ -98,7 +98,7 @@ impl Aged {
     /// The holder's effect `id`, which the walk found at `at`, as it is listed now; none once it is gone.
     fn read(world: &World, holder: u32, id: i32, at: usize) -> Option<Aged> {
         let place = place_of(world, holder, id, at)?;
-        let e = &world.get(holder)?.effects.with_invalid()[place];
+        let e = &world.effects(holder)?.with_invalid()[place];
         Some(Aged {
             invalid: e.invalid,
             started: e.started,
@@ -152,8 +152,8 @@ fn start(data: Option<&dyn Data>, world: &mut World, holder: u32, id: i32, at: u
         return false;
     };
     world
-        .get_mut(holder)
-        .is_some_and(|o| super::visuals::start(data, &mut o.effects.with_invalid_mut()[place]))
+        .effects_mut(holder)
+        .is_some_and(|o| super::visuals::start(data, &mut o.with_invalid_mut()[place]))
 }
 
 /// Whether a temporary effect has time left after a step.
@@ -170,11 +170,13 @@ fn add_holders_step(world: &mut World, holder: u32, id: i32, at: usize) -> Time 
     let Some(place) = place_of(world, holder, id, at) else {
         return Time::Left;
     };
-    let Some(o) = world.get_mut(holder) else {
+    let Some(step_ms) = world.get(holder).map(|o| o.timer.step_ms()) else {
         return Time::Left;
     };
-    let step_ms = o.timer.step_ms();
-    let effect = &mut o.effects.with_invalid_mut()[place];
+    let Some(effects) = world.effects_mut(holder) else {
+        return Time::Left;
+    };
+    let effect = &mut effects.with_invalid_mut()[place];
     effect.add_elapsed(step_ms);
     if effect.elapsed_ms >= effect.duration_ms {
         Time::UsedUp

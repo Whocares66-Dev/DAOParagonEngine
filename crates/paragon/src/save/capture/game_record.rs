@@ -1567,12 +1567,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        world
-            .get_mut(id)
-            .unwrap()
-            .effects
-            .with_invalid_mut()
-            .push(visual.clone());
+        world.effects_mut(id).unwrap().with_invalid_mut().push(visual.clone());
         let tree = savegame::SaveTree::default();
         let first = capture(&world, None, &tree, &Default::default(), &|_, _| None).expect("capture");
         let saved = first.areas.iter().find(|a| a.tag == "tst100ar").unwrap().stores[0].items[0].clone();
@@ -1608,13 +1603,10 @@ mod tests {
             Some(&paragon_core::game::store::StoreTemplate::default()),
             &saved,
         );
-        let item = again.get(saved.items[0].id).expect("the item under its id");
-        assert_eq!(item.effects.with_invalid().len(), 1);
+        let item = again.effects(saved.items[0].id).expect("the item under its id");
+        assert_eq!(item.with_invalid().len(), 1);
         assert_eq!(
-            (
-                item.effects.with_invalid()[0].id,
-                item.effects.with_invalid()[0].script.ints().to_vec()
-            ),
+            (item.with_invalid()[0].id, item.with_invalid()[0].script.ints().to_vec()),
             (900, vec![77])
         );
         assert!(again.visuals.is_empty());

@@ -108,14 +108,14 @@ fn the_effects_by_creator_are_the_creators_valid_ones_in_its_area() {
     let far = w.add(ObjectType::Creature, "f", "", elsewhere, Vec3::ZERO);
     let mut gone = held(PLAIN, DURATION_PERMANENT, 0, c, 9);
     gone.invalid = true;
-    w.get_mut(c).unwrap().effects = vec![
+    *w.effects_mut(c).unwrap() = vec![
         held(PLAIN, DURATION_PERMANENT, 0, c, 1),
         held(PLAIN, DURATION_PERMANENT, 7, c, 2),
         held(PLAIN, DURATION_PERMANENT, -1, c, 3),
         gone,
     ]
     .into();
-    w.get_mut(far).unwrap().effects = vec![held(PLAIN, DURATION_PERMANENT, 0, c, 4)].into();
+    *w.effects_mut(far).unwrap() = vec![held(PLAIN, DURATION_PERMANENT, 0, c, 4)].into();
     struct Case {
         case: &'static str,
         ability: i32,
@@ -181,9 +181,8 @@ fn the_effect_flags_are_the_class_default_ored_with_every_valid_effects() {
     {
         let (mut w, area) = world();
         let o = w.add(class, "o", "o", area, Vec3::ZERO);
-        let object = w.get_mut(o).unwrap();
-        object.appearance = FLAGS_APPEARANCE;
-        object.effects = effects
+        w.get_mut(o).unwrap().appearance = FLAGS_APPEARANCE;
+        *w.effects_mut(o).unwrap() = effects
             .iter()
             .zip(1..)
             .map(|(&(flags, invalid), id)| EffectData {
@@ -250,7 +249,7 @@ fn the_common_effect_flags_are_the_and_of_the_selections() {
         flags,
         ..held(1014, DURATION_PERMANENT, 0, c, id)
     };
-    w.get_mut(a).unwrap().effects = vec![stun(FLAG_DISABLE_COMBAT | FLAG_DISABLE_SPELLS, a, 1)].into();
+    *w.effects_mut(a).unwrap() = vec![stun(FLAG_DISABLE_COMBAT | FLAG_DISABLE_SPELLS, a, 1)].into();
     struct Case {
         case: &'static str,
         selected: Vec<u32>,
@@ -272,7 +271,7 @@ fn the_common_effect_flags_are_the_and_of_the_selections() {
     } in cases
     {
         let b_effects: Vec<EffectData> = b_flags.map(|f| vec![stun(f, b, 2)]).unwrap_or_default();
-        w.get_mut(b).unwrap().effects = b_effects.into();
+        *w.effects_mut(b).unwrap() = b_effects.into();
         w.party_state.selection.put(&selected);
         assert_eq!(common_effect_flags(&w, None), answer, "{case}");
     }

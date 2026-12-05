@@ -45,7 +45,7 @@ pub fn on_created(game: &mut Game<'_>, creature: u32) {
     on_model_loaded(game, creature, MODEL_LOADED); // LoadAppearance 0x006C1E00 at 0x006C20CD
     if game
         .world
-        .get(creature)
+        .effects(creature)
         .is_some_and(|o| death::has_top_death_effect(o, false))
     {
         shimmer::add_marker(game, creature); // CALL 0x0069B900 at 0x006C212D

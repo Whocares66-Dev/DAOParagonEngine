@@ -7,7 +7,7 @@ use crate::game::effects::{GHOST_ABILITY, STEALTH_ABILITY};
 
 /// The abilities of the effects an item carries.
 fn effect_abilities(g: &Bench, item: u32) -> Vec<i32> {
-    g.w.get(item).unwrap().effects.iter().map(|e| e.ability).collect()
+    g.w.effects(item).unwrap().iter().map(|e| e.ability).collect()
 }
 
 /// An item and the slot it is put in, and whether a ghost gives it the ghost effect.
@@ -120,9 +120,8 @@ fn a_hand_items_effect_is_added_after_the_models_rebuild_and_starts_once() {
     let sword = g.loose("sword");
     assert!(g.equip_item(c, sword, MAIN, -1));
     let ghosts: Vec<i32> =
-        g.w.get(sword)
+        g.w.effects(sword)
             .unwrap()
-            .effects
             .iter()
             .filter(|e| e.ability == GHOST_ABILITY)
             .map(|e| e.id)

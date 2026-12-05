@@ -1499,7 +1499,7 @@ mod tests {
         crate::test_support::set_health(&mut w, c, 10.0);
         w.set_money(c, 10);
         for on in [1, 0] {
-            w.get_mut(c).unwrap().effects = vec![crate::game::effects::EffectData {
+            *w.effects_mut(c).unwrap() = vec![crate::game::effects::EffectData {
                 id: 1,
                 kind: crate::game::effects::shimmer::TYPE_INTERACTIVE_MARKER,
                 duration_type: crate::game::effects::DURATION_INNATE,
@@ -1507,7 +1507,7 @@ mod tests {
             }]
             .into();
             call(&mut w, c, SET_OBJECT_INTERACTIVE, &[O(c), I(on)]);
-            assert!(w.get(c).unwrap().effects.iter().all(|e| e.invalid), "{on}");
+            assert!(w.effects(c).unwrap().iter().all(|e| e.invalid), "{on}");
         }
     }
 
@@ -1520,9 +1520,8 @@ mod tests {
         crate::test_support::set_health(&mut w, c, 0.0);
         w.set_money(c, 10);
         let sparkles = |w: &World| {
-            w.get(c)
+            w.effects(c)
                 .unwrap()
-                .effects
                 .iter()
                 .filter(|e| {
                     e.kind == crate::game::effects::shimmer::TYPE_INTERACTIVE_MARKER

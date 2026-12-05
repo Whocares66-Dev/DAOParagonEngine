@@ -256,8 +256,8 @@ pub(crate) fn add_item_visual_effect(game: &mut Game<'_>, item: u32, vfx: i32) {
         .is_some_and(|o| o.equipped.values().any(|&x| x == item));
     if equipped {
         super::life::hold_effect(game, item, e);
-    } else if let Some(o) = game.world.get_mut(item) {
-        o.effects.list.push(e);
+    } else if let Some(listed) = game.world.effects_mut(item) {
+        listed.list.push(e);
     }
 }
 

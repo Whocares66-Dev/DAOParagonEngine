@@ -243,9 +243,8 @@ fn simulated(w: &World, c: u32) -> Vec<EffectData> {
 
 /// A SimulateDeath listed on `c` as a load lists it, with id `id`.
 fn simulating(w: &mut World, c: u32, id: i32) {
-    w.get_mut(c)
+    w.effects_mut(c)
         .unwrap()
-        .effects
         .push(held(TYPE_SIMULATE_DEATH, DURATION_PERMANENT, 0, c, id));
 }
 
@@ -496,14 +495,13 @@ fn kept_death(w: &mut World, c: u32) {
         script,
         ..EffectData::default()
     };
-    w.get_mut(c).unwrap().effects.push(death);
+    w.effects_mut(c).unwrap().push(death);
 }
 
 /// A death effect listed invalid.
 fn invalid_death(w: &mut World, c: u32) {
-    w.get_mut(c)
+    w.effects_mut(c)
         .unwrap()
-        .effects
         .push(invalid(held(TYPE_DEATH, DURATION_DEATH, 0, c, 1)));
 }
 
@@ -1046,9 +1044,10 @@ fn a_deaths_first_tick_plays_its_row_by_loop_flag_sync_and_appearance() {
     {
         let mut w = World::default();
         let c = drawn(&mut w, "");
-        let o = w.get_mut(c).unwrap();
-        o.appearance = appearance;
-        o.effects.push(first_tick_death(animation, sync, flag, flags));
+        w.get_mut(c).unwrap().appearance = appearance;
+        w.effects_mut(c)
+            .unwrap()
+            .push(first_tick_death(animation, sync, flag, flags));
         assert_eq!(death_step(&mut w, &STEP_ROWS, c, current), answer, "{case}");
     }
     let mut w = World::default();
@@ -1085,10 +1084,7 @@ fn first_tick_death(animation: i32, sync: bool, flag0: bool, flags: i32) -> Effe
 fn a_held_first_tick_clears_the_flag_for_the_next() {
     let mut w = World::default();
     let c = drawn(&mut w, "");
-    w.get_mut(c)
-        .unwrap()
-        .effects
-        .push(first_tick_death(250, false, true, 0));
+    w.effects_mut(c).unwrap().push(first_tick_death(250, false, true, 0));
     assert_eq!(death_step(&mut w, &STEP_ROWS, c, 3), Some((250, DeathPlay::Held)));
     assert_eq!(
         death_step(&mut w, &STEP_ROWS, c, 1),
@@ -1124,7 +1120,7 @@ fn dying_cleared() -> (World, u32) {
 /// An unseen creature whose top effect is a permanent one of priority 5, shown by its ExecuteEffect.
 fn other_top() -> (World, u32) {
     let (mut w, c) = spawned(0);
-    w.get_mut(c).unwrap().effects.push(EffectData {
+    w.effects_mut(c).unwrap().push(EffectData {
         kind: crate::game::effects::LAST_NATIVE + 1,
         duration_type: DURATION_PERMANENT,
         priority: 5,
@@ -1144,7 +1140,7 @@ fn other_top() -> (World, u32) {
 
 /// The dying creature's death effect made invalid after it was listed.
 fn invalid_top_of((mut w, c): (World, u32)) -> (World, u32) {
-    let effects = &mut w.get_mut(c).unwrap().effects;
+    let effects = w.effects_mut(c).unwrap();
     effects
         .iter_mut()
         .find(|e| e.duration_type == DURATION_DEATH)
@@ -1372,7 +1368,7 @@ fn a_revive_removes_the_innate_interactive_markers() {
     for Case { case, simulate, ids } in CASES {
         let mut w = World::default();
         let c = drawn(&mut w, "");
-        w.get_mut(c).unwrap().effects = vec![
+        *w.effects_mut(c).unwrap() = vec![
             held(2, DURATION_INNATE, 0, c, 1),
             held(2, DURATION_TEMPORARY, 0, c, 2),
             held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 3),
@@ -1455,7 +1451,7 @@ fn a_standing_death_stops_the_innate_visuals() {
         let c = drawn(&mut w, "keeper");
         let e = before(c);
         let kept = (e.id, e.invalid);
-        w.get_mut(c).unwrap().effects = vec![e].into();
+        *w.effects_mut(c).unwrap() = vec![e].into();
         give_death(&mut w, c, vec![3, 1]);
         let faded: &[(u32, i32, bool)] = if stops { &[(c, 1, false)] } else { &[] };
         assert_eq!(w.visuals.stops(), faded, "{case}: stopped with its fade");
@@ -1526,7 +1522,7 @@ fn a_deaths_removal_makes_the_innate_visuals_again() {
             let c = drawn(&mut w, "");
             let death = held(TYPE_DEATH, DURATION_DEATH, 0, c, DEATH_ID);
             // The death first: a quiet removal walks the list in order, so the effect beside it is still valid.
-            w.get_mut(c).unwrap().effects = vec![death, beside(c)].into();
+            *w.effects_mut(c).unwrap() = vec![death, beside(c)].into();
             remove(&mut w, c);
             let expected = if made { vec![(c, 1, CRUST)] } else { Vec::new() };
             assert_eq!(w.visuals.shown(), expected, "{removal}, {case}");
@@ -1542,7 +1538,7 @@ fn a_quiet_removal_of_a_death_runs_no_event() {
     let mut w = World::default();
     let c = drawn(&mut w, "keeper");
     let crust = unmade_visual(TYPE_VISUAL_EFFECT, DURATION_INNATE, c, 1);
-    w.get_mut(c).unwrap().effects = vec![held(TYPE_DEATH, DURATION_DEATH, 0, c, 4), crust].into();
+    *w.effects_mut(c).unwrap() = vec![held(TYPE_DEATH, DURATION_DEATH, 0, c, 4), crust].into();
     let log = rule(&mut w, None, |f| {
         crate::game::effects::suspend::remove_all_effects_and_drop_quiet(&mut f.game, c)
     })
@@ -1591,7 +1587,7 @@ fn has_death_effect_answers_for_a_valid_death_on_top() {
     {
         let mut w = World::default();
         let c = drawn(&mut w, "");
-        w.get_mut(c).unwrap().effects = effects().into();
+        *w.effects_mut(c).unwrap() = effects().into();
         assert_eq!(has_death_effect(&mut w, c, flag), answer, "{case}");
     }
 }
@@ -1676,7 +1672,7 @@ fn a_spawn_playing_dead_holds_one_marked_simulated_death() {
         let (mut w, c) = spawned(2);
         if let Some(marks) = marks {
             simulating(&mut w, c, 700);
-            w.get_mut(c).unwrap().effects[0].engine.set_flags(marks.to_vec());
+            w.effects_mut(c).unwrap()[0].engine.set_flags(marks.to_vec());
         }
         assert!(spawn_dead(&mut w, c), "{case}");
         let held = simulated(&w, c);
@@ -1717,7 +1713,7 @@ fn a_spawn_read_as_minus_1_ends_its_deaths_and_simulated_deaths() {
         duration_type,
     } in effects
     {
-        w.get_mut(c).unwrap().effects.push(held(kind, duration_type, 0, c, id));
+        w.effects_mut(c).unwrap().push(held(kind, duration_type, 0, c, id));
     }
     assert!(spawn_dead(&mut w, c));
     let valid: Vec<_> = effect_on(&w, c).iter().map(|e| e.id).collect();

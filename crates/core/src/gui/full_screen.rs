@@ -658,9 +658,9 @@ pub fn finish_full_screen_gui_for_mode(world: &mut World, character_folder: bool
 /// a summon: its summoner (0x0060C906, `GetSummonEffectObject`, the link collected by its type alone).
 fn default_character_redirect(world: &World) -> Option<u32> {
     let controlled = crate::game::party::selection::controlled(world);
-    world.get(controlled).and_then(|o| {
+    world.effects(controlled).and_then(|o| {
         crate::game::effects::holder::summon_redirect(
-            o.effects.with_invalid(),
+            o.with_invalid(),
             controlled,
             crate::game::party::membership::in_pool(world, controlled),
             true,

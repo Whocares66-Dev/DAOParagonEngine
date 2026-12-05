@@ -313,7 +313,7 @@ pub(super) fn of_appearance(w: &mut World, c: u32, row: i32) {
 
 /// An effect held by `c`, as its apply or a save's load leaves it.
 pub(super) fn give_effect(w: &mut World, c: u32, effect: crate::game::effects::EffectData) {
-    w.get_mut(c).unwrap().effects.push(effect);
+    w.effects_mut(c).unwrap().push(effect);
 }
 
 /// An item's ability `ability` the party's pack holds for `c` under `tag` from `item` (the interface's item instance,
@@ -746,9 +746,8 @@ pub(super) fn dead(w: &World, c: u32) -> bool {
 /// How many death-duration effects `c` holds.
 pub(super) fn death_effects(w: &World, c: u32) -> usize {
     let death = crate::game::effects::DURATION_DEATH;
-    w.get(c)
+    w.effects(c)
         .unwrap()
-        .effects
         .iter()
         .filter(|e| e.duration_type == death)
         .count()
@@ -1117,9 +1116,8 @@ pub(super) fn attack_target(w: &World, c: u32) -> Option<u32> {
 
 /// `c`'s effect `id` as the conjure's add leaves it: (kind, ability, duration in ms, held, the row shown).
 pub(super) fn conjure_effect(w: &World, c: u32, id: i32) -> Option<(i32, i32, i32, bool, Option<i32>)> {
-    w.get(c)
+    w.effects(c)
         .unwrap()
-        .effects
         .iter()
         .find(|e| e.id == id)
         .map(|e| (e.kind, e.ability, e.duration_ms, e.held(), e.shown_row()))
@@ -1215,13 +1213,13 @@ pub(super) fn ability_core_keeping_object_0() -> Scripts {
 
 /// Whether `c` lists its effect `id`, valid.
 pub(super) fn effect_listed(w: &World, c: u32, id: i32) -> bool {
-    w.get(c).unwrap().effects.iter().any(|e| e.id == id && !e.invalid)
+    w.effects(c).unwrap().iter().any(|e| e.id == id && !e.invalid)
 }
 
 /// `c`'s effect `id` with its engine int 2 `engine_row` and script int 0 `script_int0`, as the visual's start writes
 /// the first and a script the second.
 pub(super) fn with_effect_ints(w: &mut World, c: u32, id: i32, engine_row: i32, script_int0: i32) {
-    for e in w.get_mut(c).unwrap().effects.iter_mut().filter(|e| e.id == id) {
+    for e in w.effects_mut(c).unwrap().iter_mut().filter(|e| e.id == id) {
         e.engine.set_int(2, engine_row);
         if e.script.ints().is_empty() {
             e.script.push_int(0);

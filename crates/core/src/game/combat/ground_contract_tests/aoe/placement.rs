@@ -141,7 +141,7 @@ fn a_holder_in_no_area_makes_no_area_effect() {
     let module = w.module();
     let c = w.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
     apply_on(&mut w, c, c, SPHERE_ROW, crate::game::effects::DURATION_TEMPORARY, 30.0);
-    let held = &w.get(c).unwrap().effects;
+    let held = w.effects(c).unwrap();
     assert!(held.len() == 1 && held[0].invalid, "no area: listed invalid");
     let (mut w, area) = scan_world();
     let plate = w.add(ObjectType::Placeable, "pad", "pad", area, Vec3::ZERO);
@@ -156,7 +156,7 @@ fn a_holder_in_no_area_makes_no_area_effect() {
         crate::game::effects::DURATION_TEMPORARY,
         30.0,
     );
-    let held = &w.get(plate).unwrap().effects;
+    let held = w.effects(plate).unwrap();
     assert!(held.len() == 1 && !held[0].invalid, "made: valid");
     assert_eq!(areas_of_effect(&w), 1);
 }
@@ -322,7 +322,7 @@ fn an_area_effect_holds_its_effects_creator_ability_id_and_script() {
         crate::game::effects::DURATION_TEMPORARY,
         30.0,
     );
-    let made = w.get(plate).unwrap().effects[0].script.objects()[0];
+    let made = w.effects(plate).unwrap()[0].script.objects()[0];
     assert_eq!(w.get(made).unwrap().script, "plate");
 }
 

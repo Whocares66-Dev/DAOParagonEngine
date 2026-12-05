@@ -194,9 +194,8 @@ fn a_stat_that_takes_the_wearers_health_to_0_kills_it() {
     let boots = b.create("boots", c, 1);
     assert!(b.equip(c, boots, BOOTS, ACTIVE));
     let deaths =
-        b.w.get(c)
+        b.w.effects(c)
             .unwrap()
-            .effects
             .iter()
             .filter(|e| e.duration_type == crate::game::effects::DURATION_DEATH)
             .count();
@@ -258,8 +257,8 @@ fn an_item_taken_off_takes_the_effects_it_created_and_nothing_else() {
     let shield = b.loose("shield");
     b.data(shield).material = LEATHER;
     let created = |b: &Bench, item: u32| {
-        let o = b.w.get(c).unwrap();
-        o.effects.iter().filter(|e| e.creator == item && !e.invalid).count()
+        let listed = b.w.effects(c).unwrap();
+        listed.iter().filter(|e| e.creator == item && !e.invalid).count()
     };
     assert!(b.equip(c, robe, super::CHOOSE, ACTIVE));
     let robed = modifier(&b, c, DEFENCE).unwrap();

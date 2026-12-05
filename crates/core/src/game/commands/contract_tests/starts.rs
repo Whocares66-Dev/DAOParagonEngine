@@ -1114,9 +1114,8 @@ fn deathblow(s: &mut Stage, attacker: u32, target: u32) {
 }
 
 fn killed_by(s: &Stage, target: u32, attacker: u32) -> bool {
-    s.w.get(target)
+    s.w.effects(target)
         .unwrap()
-        .effects
         .iter()
         .any(|e| e.kind == EFFECT_DEATH && e.creator == attacker)
 }

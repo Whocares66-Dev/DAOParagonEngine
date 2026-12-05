@@ -601,11 +601,13 @@ impl World {
         // host's clips and has no state here, and nothing pauses it under a paralysis (the 32's sub-action 51, which
         // pauses, is added for a creature alone: 0x00742B70).
         if done.kind == crate::game::commands::EXECUTE_EFFECT
-            && self.get(object).is_some_and(|o| {
-                o.kind == crate::world::state::object::ObjectType::Creature
-                    && animation::top_animation_effect(o)
-                        .is_some_and(|top| top.kind == crate::game::effects::animation::TYPE_PARALYZE)
-            })
+            && self
+                .get(object)
+                .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
+            && self
+                .effects(object)
+                .and_then(animation::top_animation_effect)
+                .is_some_and(|top| top.kind == crate::game::effects::animation::TYPE_PARALYZE)
         {
             setters::set_animation_paused(self, object, false);
         }
@@ -916,9 +918,8 @@ mod commands_tests {
                 &[Int(1), effect, Object(c), Float(0.0), Object(hero), Int(0)],
             );
             let e = w
-                .get(c)
+                .effects(c)
                 .unwrap()
-                .effects
                 .iter()
                 .rev()
                 .find(|e| e.kind == 2)

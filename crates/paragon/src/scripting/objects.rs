@@ -217,6 +217,7 @@ mod tests {
     use super::*;
     use crate::scripting::rules;
     use paragon_core::math::Vec3;
+    use paragon_core::world::state::effects_holder::Effects;
     use paragon_core::world::state::object::ObjectType;
 
     /// An app with the rules' world installed, the despawn's observer and the end of the frame's let-go, as the script
@@ -334,5 +335,43 @@ mod tests {
         app.update();
         app.update();
         assert_eq!(app.world().resource::<Found>().0, [Some(drawing), None]);
+    }
+
+    /// What a reader of the drawings read of their objects' effects in each frame: the ids listed, a drawing at a time.
+    #[derive(Resource, Default)]
+    struct EffectsRead(Vec<Vec<i32>>);
+
+    /// When the rules list an effect on an object in a frame, a system after them in that frame shall read it through
+    /// the object's drawing (its `Draws`, to the effects on the object's entity), with no lookup by the object's id.
+    #[test]
+    fn a_drawing_reads_its_objects_effects_in_the_frame_they_are_listed() {
+        /// Fixture: the id of the effect listed.
+        const LISTED: i32 = 7;
+        let mut app = app();
+        app.init_resource::<EffectsRead>();
+        let lit = placeable(&mut app, "lit");
+        spawn_drawing(app.world_mut(), lit, ());
+        let list_once = move |world: &mut World, mut done: Local<bool>| {
+            if !*done {
+                *done = true;
+                let listed = paragon_core::game::effects::EffectData {
+                    id: LISTED,
+                    ..Default::default()
+                };
+                if let Some(effects) = rules::rules_mut(world).effects_mut(lit) {
+                    effects.with_invalid_mut().push(listed);
+                }
+            }
+        };
+        let read = |drawings: Query<&Draws>, effects: Query<&Effects>, mut seen: ResMut<EffectsRead>| {
+            for draws in &drawings {
+                if let Ok(listed) = effects.get(draws.0) {
+                    seen.0.push(listed.with_invalid().iter().map(|e| e.id).collect());
+                }
+            }
+        };
+        app.add_systems(Update, (list_once, read).chain());
+        app.update();
+        assert_eq!(app.world().resource::<EffectsRead>().0, [vec![LISTED]]);
     }
 }

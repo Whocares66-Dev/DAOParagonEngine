@@ -654,8 +654,8 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                             let placed_play = if repeat {
                                 None
                             } else {
-                                w.get(object)
-                                    .and_then(|o| o.effects.valid().find(|e| e.kind == kind))
+                                w.effects(object)
+                                    .and_then(|o| o.valid().find(|e| e.kind == kind))
                                     .and_then(|e| {
                                         paragon_core::game::sync::play_effect_one_shot_placed(w, &data, object, e)
                                     })

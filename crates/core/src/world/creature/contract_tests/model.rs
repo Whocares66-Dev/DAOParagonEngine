@@ -12,9 +12,8 @@ fn model_callback(w: &mut World, c: u32, mode: i32) {
 
 /// The innate interactive effects (type 2) `c` holds, valid.
 fn interactive_effects(w: &World, c: u32) -> usize {
-    w.get(c)
+    w.effects(c)
         .unwrap()
-        .effects
         .iter()
         .filter(|e| e.kind == 2 && e.duration_type == crate::game::effects::DURATION_INNATE && !e.invalid)
         .count()

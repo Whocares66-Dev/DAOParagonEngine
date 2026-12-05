@@ -169,8 +169,8 @@ pub(super) fn effect(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
     }
     let script = rules::rules_mut(world);
     if let Some(id) = param(&params, "remove").and_then(Value::as_i64) {
-        if let Some(o) = script.get_mut(object) {
-            o.effects.with_invalid_mut().retain(|e| e.id != id as i32);
+        if let Some(listed) = script.effects_mut(object) {
+            listed.with_invalid_mut().retain(|e| e.id != id as i32);
         }
         return Ok(json!({ "object": object, "removed": id }));
     }
@@ -179,7 +179,7 @@ pub(super) fn effect(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
         .ok_or_else(|| bad("effect wants a type (or remove)"))? as i32;
     let install = world.resource::<crate::world::level::Install>().0.clone();
     let script = rules::rules_mut(world);
-    let id = 900_000 + script.get(object).map_or(0, |o| o.effects.with_invalid().len() as i32);
+    let id = 900_000 + script.effects(object).map_or(0, |o| o.with_invalid().len() as i32);
     // Its row's flags and animation as the effect's constructor copies them (effects.gda), so what it disables is disabled.
     let (flags, animation) = {
         use paragon_core::world::game::Data;
@@ -190,30 +190,28 @@ pub(super) fn effect(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
     let script = rules::rules_mut(world);
     let row = param(&params, "row").and_then(Value::as_i64).map(|r| r as i32);
     let seconds = param(&params, "seconds").and_then(Value::as_f64).map(|s| s as f32);
-    if let Some(o) = script.get_mut(object) {
-        o.effects
-            .with_invalid_mut()
-            .push(paragon_core::game::effects::EffectData {
-                id,
-                kind,
-                flags,
-                animation,
-                // With `row`, a visual effect of that row: permanent, or for `seconds`.
-                script: paragon_core::game::data_arrays::DataArrays::from(paragon_core::game::data_arrays::Lists {
-                    ints: row.map(|r| vec![r]).unwrap_or_default(),
-                    vectors: at
-                        .map(|a| vec![paragon_core::math::Vec3::from_array(a)])
-                        .unwrap_or_default(),
-                    ..Default::default()
-                }),
-                duration_type: if seconds.is_some() {
-                    paragon_core::game::effects::DURATION_TEMPORARY
-                } else {
-                    0
-                },
-                duration_ms: seconds.map_or(0, |s| (s * paragon_core::ai::ai_slice::MS_PER_SECOND) as i32),
-                ..paragon_core::game::effects::EffectData::default()
-            });
+    if let Some(listed) = script.effects_mut(object) {
+        listed.with_invalid_mut().push(paragon_core::game::effects::EffectData {
+            id,
+            kind,
+            flags,
+            animation,
+            // With `row`, a visual effect of that row: permanent, or for `seconds`.
+            script: paragon_core::game::data_arrays::DataArrays::from(paragon_core::game::data_arrays::Lists {
+                ints: row.map(|r| vec![r]).unwrap_or_default(),
+                vectors: at
+                    .map(|a| vec![paragon_core::math::Vec3::from_array(a)])
+                    .unwrap_or_default(),
+                ..Default::default()
+            }),
+            duration_type: if seconds.is_some() {
+                paragon_core::game::effects::DURATION_TEMPORARY
+            } else {
+                0
+            },
+            duration_ms: seconds.map_or(0, |s| (s * paragon_core::ai::ai_slice::MS_PER_SECOND) as i32),
+            ..paragon_core::game::effects::EffectData::default()
+        });
     }
     Ok(json!({ "object": object, "effect": id }))
 }

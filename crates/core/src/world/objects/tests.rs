@@ -1639,7 +1639,7 @@ fn a_visual_effects_location_and_the_traps() {
             },
         ],
     );
-    let e = world.get(me).unwrap().effects[0].clone();
+    let e = world.effects(me).unwrap()[0].clone();
     let handle = Value::Engine(Engine::new(EFFECT, EngineData::Effect(e.clone())));
     let at = run(
         &mut world,
@@ -2016,7 +2016,7 @@ fn a_vfx_instant_event_plays_its_row_once_and_keeps_nothing() {
     assert_eq!((*target, e.script.ints(), e.creator), (c, &[1514][..], c));
     // Listed as every effect is (0x007A1920), it is gone at the holder's next age (0x007A0B10).
     crate::game::effects::age::expire_effects(&mut crate::scripting::delivery::functions(&mut world));
-    assert!(world.get(c).unwrap().effects.is_empty());
+    assert!(world.effects(c).unwrap().is_empty());
 }
 
 /// A data double whose install holds the conversations named, and no other.

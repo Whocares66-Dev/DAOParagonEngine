@@ -523,9 +523,8 @@ fn the_deaths_apply_handler_runs_apply_effect() {
 fn the_deaths_remove_handler_runs_remove_effect() {
     let mut w = World::default();
     let c = drawn(&mut w, "keeper");
-    w.get_mut(c)
+    w.effects_mut(c)
         .unwrap()
-        .effects
         .push(held(TYPE_DEATH, DURATION_DEATH, 0, c, 1));
     let log = rule(&mut w, None, |f| {
         crate::game::effects::life::remove_effect(&mut f.game, c, 1)
@@ -675,7 +674,7 @@ fn every_effect_handed_is_listed_valid_only_if_its_apply_holds_it() {
         match state {
             Active => {}
             Inactive => w.get_mut(c).unwrap().active = false,
-            Dead => w.get_mut(c).unwrap().effects = vec![fx(9, BARE, DURATION_DEATH)].into(),
+            Dead => *w.effects_mut(c).unwrap() = vec![fx(9, BARE, DURATION_DEATH)].into(),
         }
         let kind = handed.kind;
         let queued_before = animation_queued(&w, c);
@@ -724,7 +723,7 @@ fn an_effect_handed_marks_the_holders_effects_changed_refused_or_not() {
     {
         let (mut w, c) = holder(script);
         if dead {
-            w.get_mut(c).unwrap().effects = vec![fx(9, BARE, DURATION_DEATH)].into();
+            *w.effects_mut(c).unwrap() = vec![fx(9, BARE, DURATION_DEATH)].into();
         }
         crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
             .timers
@@ -839,7 +838,7 @@ fn refusals() -> [Refusal; 5] {
                 ability: 3,
                 ..fx(1, BARE, DURATION_PERMANENT)
             };
-            w.get_mut(c).unwrap().effects.push(e);
+            w.effects_mut(c).unwrap().push(e);
         }),
     ]
 }
@@ -858,7 +857,7 @@ fn an_invalid_effect_is_passed_over_by_the_queries() {
     }
     // The same effect valid is given: GetHasEffects asked of any ability (-1), and not of another.
     let (mut w, c) = holder("keeper");
-    w.get_mut(c).unwrap().effects.push(EffectData {
+    w.effects_mut(c).unwrap().push(EffectData {
         flags: 4,
         ability: 3,
         ..fx(1, BARE, DURATION_PERMANENT)
@@ -1175,7 +1174,7 @@ fn a_type_1_effect_is_held_and_removed_with_nothing_done() {
         crate::game::effects::life::hold_effect(&mut f.game, c, held(TYPE_ONE, DURATION_PERMANENT, 0, c, 1))
     });
     let o = object_of(&w, c);
-    assert!(!o.effects[0].invalid, "listed valid");
+    assert!(!w.effects(c).unwrap()[0].invalid, "listed valid");
     assert!(o.current.is_none() && o.commands.is_empty(), "no command");
     assert!(w.visuals.shown().is_empty(), "no visual");
     rule(&mut w, None, |f| {
@@ -1290,7 +1289,7 @@ fn an_effect_with_flag_3_takes_its_holder_off_the_follow_list_at_its_removal() {
             creature(&mut w, area, 0, Vec3::ZERO),
         );
         apply_kind(&mut w, None, c, TYPE_DAMAGE, DURATION_PERMANENT, 0.0);
-        w.get_mut(c).unwrap().effects[0].engine.set_flags(vec![0, 0, 0, 1]);
+        w.effects_mut(c).unwrap()[0].engine.set_flags(vec![0, 0, 0, 1]);
         w.interface.camera_followed = before(c, a, b);
         remove(&mut w, c);
         assert_eq!(w.interface.camera_followed, after(c, a, b), "{case}");
@@ -1350,19 +1349,19 @@ fn upeffect_values_give_the_creature_the_sum_of_their_cost() {
     };
     let mut w = World::default();
     let rejecter = drawn(&mut w, "rejecter");
-    w.get_mut(rejecter).unwrap().effects.push(with_cost(rejecter, 2, -30.0));
+    w.effects_mut(rejecter).unwrap().push(with_cost(rejecter, 2, -30.0));
     rule(&mut w, None, |f| {
         crate::game::effects::life::hold_effect(&mut f.game, rejecter, with_cost(rejecter, 1, -20.0))
     });
     let o = object_of(&w, rejecter);
-    assert!(o.effects.iter().find(|e| e.id == 1).unwrap().invalid);
+    assert!(w.effects(rejecter).unwrap().iter().find(|e| e.id == 1).unwrap().invalid);
     assert_eq!(
         crate::test_support::creature_data(o).ability_upkeep_cost,
         -50.0,
         "one its script refused is counted"
     );
     let quiet = drawn(&mut w, "keeper");
-    w.get_mut(quiet).unwrap().effects.push(with_cost(quiet, 3, -20.0));
+    w.effects_mut(quiet).unwrap().push(with_cost(quiet, 3, -20.0));
     rule(&mut w, None, |f| {
         crate::game::effects::suspend::apply_all_effects(&mut f.game, quiet, Notify::Quiet)
     });
@@ -1370,7 +1369,7 @@ fn upeffect_values_give_the_creature_the_sum_of_their_cost() {
 
     // A sync upkeep effect refused under a stronger top effect never reaches the sum (0x007A1103).
     let c = drawn(&mut w, "keeper");
-    w.get_mut(c).unwrap().effects.push(EffectData {
+    w.effects_mut(c).unwrap().push(EffectData {
         priority: 50,
         animation: 1,
         ..held(1014, DURATION_PERMANENT, 0, c, 1)
@@ -1388,7 +1387,7 @@ fn upeffect_values_give_the_creature_the_sum_of_their_cost() {
     .1;
     assert!(log.iter().all(|l| l != APPLY_EFFECT), "{log:?}");
     let o = object_of(&w, c);
-    assert!(o.effects.iter().find(|e| e.id == 2).unwrap().invalid);
+    assert!(w.effects(c).unwrap().iter().find(|e| e.id == 2).unwrap().invalid);
     assert_eq!(
         crate::test_support::creature_data(o).ability_upkeep_cost,
         7.0,
@@ -1527,7 +1526,7 @@ fn alpha_effects_multiply_the_holders_fade() {
         } else {
             creature(&mut w, area, 0, Vec3::ZERO)
         };
-        w.get_mut(o).unwrap().effects = held_effects.into();
+        *w.effects_mut(o).unwrap() = held_effects.into();
         rule(&mut w, None, |f| {
             crate::game::effects::life::hold_effect(&mut f.game, o, handed)
         });
@@ -1631,7 +1630,7 @@ fn a_temporary_effect_ends_at_the_update_that_reaches_its_duration() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         update(&mut w, None, c);
-        w.get_mut(c).unwrap().effects = vec![EffectData {
+        *w.effects_mut(c).unwrap() = vec![EffectData {
             duration_ms,
             elapsed_ms,
             creator: c,
@@ -1712,7 +1711,7 @@ fn an_effect_counts_its_holders_own_time() {
     // The holder's first update only sets its timer.
     let (mut w, area) = world();
     let c = creature(&mut w, area, 0, Vec3::ZERO);
-    w.get_mut(c).unwrap().effects = vec![fx(1, TYPE_DAMAGE, DURATION_TEMPORARY)].into();
+    *w.effects_mut(c).unwrap() = vec![fx(1, TYPE_DAMAGE, DURATION_TEMPORARY)].into();
     w.clock_mut().now = 60.0;
     update(&mut w, None, c);
     assert_eq!(list_of(&w, c).with_invalid()[0].elapsed_ms, 0, "the first update");
@@ -1722,7 +1721,7 @@ fn an_effect_counts_its_holders_own_time() {
     let c = drawn(&mut w, "");
     w.set_dead_for_test(c, false);
     frame(&mut w, None);
-    w.get_mut(c).unwrap().effects.push(fx(1, BARE, DURATION_TEMPORARY));
+    w.effects_mut(c).unwrap().push(fx(1, BARE, DURATION_TEMPORARY));
     w.clock_mut().now = 2.0;
     w.frozen.insert(c);
     frame(&mut w, None);
@@ -1734,7 +1733,7 @@ fn an_effect_counts_its_holders_own_time() {
         duration_ms: 3000,
         ..fx(2, BARE, DURATION_TEMPORARY)
     };
-    w.get_mut(c).unwrap().effects.push(long);
+    w.effects_mut(c).unwrap().push(long);
     w.set_active(c, false);
     w.clock_mut().now = 7.0;
     w.set_active(c, true);
@@ -1897,7 +1896,7 @@ fn a_removal_by_id_ends_the_valid_effect_of_that_id() {
     } in cases
     {
         let (mut w, c) = holder("keeper");
-        w.get_mut(c).unwrap().effects = held_effects.into();
+        *w.effects_mut(c).unwrap() = held_effects.into();
         let log = rule(&mut w, None, |f| {
             crate::game::effects::life::remove_effect_by_id(&mut f.game, c, ASKED)
         })
@@ -1939,14 +1938,13 @@ fn a_removal_by_id_ends_each_copy_of_the_id_on_its_own() {
                 ..fx(ID, TYPE_VISUAL_EFFECT, duration_type)
             })
             .collect();
-        w.get_mut(c).unwrap().effects = copies.into();
+        *w.effects_mut(c).unwrap() = copies.into();
         rule(&mut w, None, |f| {
             crate::game::effects::life::remove_effect_by_id(&mut f.game, c, ID)
         });
         let got: Vec<(bool, bool)> = w
-            .get(c)
+            .effects(c)
             .unwrap()
-            .effects
             .with_invalid()
             .iter()
             .map(|e| (!e.invalid, e.visual.is_made()))
@@ -1966,7 +1964,7 @@ fn a_kept_removal_stops_the_visual_of_each_copy() {
         visual: crate::game::effects::Visual::Made,
         ..fx(ID, TYPE_VISUAL_EFFECT, DURATION_TEMPORARY)
     };
-    w.get_mut(c).unwrap().effects = vec![copy.clone(), copy].into();
+    *w.effects_mut(c).unwrap() = vec![copy.clone(), copy].into();
     rule(&mut w, None, |f| {
         crate::game::effects::manager::for_each_matching_effect(
             &mut f.game,
@@ -1977,9 +1975,8 @@ fn a_kept_removal_stops_the_visual_of_each_copy() {
         )
     });
     let got: Vec<(bool, bool)> = w
-        .get(c)
+        .effects(c)
         .unwrap()
-        .effects
         .with_invalid()
         .iter()
         .map(|e| (!e.invalid, e.visual.is_made()))
@@ -2039,7 +2036,7 @@ fn a_filtered_removal_ends_each_valid_effect_every_test_passes() {
     {
         let (mut w, c) = holder("");
         let list: Vec<EffectData> = held_effects.iter().map(|&(id, kind, dt)| fx(id, kind, dt)).collect();
-        w.get_mut(c).unwrap().effects = list.into();
+        *w.effects_mut(c).unwrap() = list.into();
         rule(&mut w, None, |f| {
             crate::game::effects::life::remove_matching_effects(&mut f.game, c, filter(), include_protected)
         });
@@ -2138,7 +2135,7 @@ fn the_walk_tests_each_effect_when_it_reaches_it() {
         }),
         ..fx(1, TYPE_VISUAL_EFFECT, DURATION_INNATE)
     };
-    w.get_mut(c).unwrap().effects = vec![death, crust].into();
+    *w.effects_mut(c).unwrap() = vec![death, crust].into();
     let stopped = |e: &EffectData| e.kind == TYPE_DEATH || !e.visual.is_made();
     let filter = EffectFilter::default().require(Test::When(&stopped));
     rule(&mut w, None, |f| {
@@ -2172,7 +2169,7 @@ fn a_quiet_drop_empties_the_holder() {
     ];
     for Case { case, validity, fade } in cases {
         let (mut w, c) = alphas(validity);
-        for (e, dt) in w.get_mut(c).unwrap().effects.iter_mut().zip(protected) {
+        for (e, dt) in w.effects_mut(c).unwrap().iter_mut().zip(protected) {
             e.duration_type = dt;
         }
         rule(&mut w, None, |f| {
@@ -2320,6 +2317,6 @@ fn timed_holder(world: &mut World) -> u32 {
     frame(world, None);
     let mut timed = held(1014, DURATION_TEMPORARY, 7, c, 1);
     timed.duration_ms = 4000;
-    world.get_mut(c).unwrap().effects = vec![timed].into();
+    *world.effects_mut(c).unwrap() = vec![timed].into();
     c
 }

@@ -178,7 +178,7 @@ fn set_combat(w: &mut World, o: u32, state: CombatState) {
 
 /// Gives `o` an effect with these flags (`GetEffectsFlags` 0x00A64740 ORs them in).
 fn disable(w: &mut World, o: u32, flags: i32) {
-    w.get_mut(o).unwrap().effects.push(EffectData {
+    w.effects_mut(o).unwrap().push(EffectData {
         flags,
         ..EffectData::default()
     });

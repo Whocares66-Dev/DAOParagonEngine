@@ -955,7 +955,7 @@ mod animation_tests {
         crate::test_support::creature_data_mut(w.get_mut(killer).unwrap())
             .combat
             .set_weapon_set(crate::game::combat::combat_data::WeaponSet::of_id(killer_record));
-        w.get_mut(victim).unwrap().effects = vec![EffectData {
+        *w.effects_mut(victim).unwrap() = vec![EffectData {
             kind: 7,
             creator: killer,
             ..EffectData::default()
@@ -1032,14 +1032,14 @@ mod animation_tests {
         crate::test_support::creature_data_mut(w.get_mut(killer).unwrap())
             .combat
             .set_weapon_set(crate::game::combat::combat_data::WeaponSet::of_id(1));
-        for e in w.get_mut(victim).unwrap().effects.iter_mut() {
+        for e in w.effects_mut(victim).unwrap().iter_mut() {
             e.invalid = true;
         }
         assert_eq!(
             crate::game::effects::death::killer_rows(&w, victim),
             Some((0x150, 0x16C))
         );
-        w.get_mut(victim).unwrap().effects.clear();
+        w.effects_mut(victim).unwrap().clear();
         assert_eq!(crate::game::effects::death::killer_rows(&w, victim), Some((0x150, 0)));
         let door = w.add(ObjectType::Placeable, "d", "d", area, Vec3::ZERO);
         assert_eq!(crate::game::effects::death::killer_rows(&w, door), None);
@@ -1178,7 +1178,7 @@ mod animation_tests {
         crate::test_support::creature_data_mut(w.get_mut(other).unwrap())
             .combat
             .set_weapon_set(crate::game::combat::combat_data::WeaponSet::of_id(2));
-        let effects = &mut w.get_mut(victim).unwrap().effects;
+        let effects = w.effects_mut(victim).unwrap();
         effects.insert(
             0,
             EffectData {
@@ -1210,7 +1210,7 @@ mod animation_tests {
         let (mut w, area) = world();
         let (victim, killer) = victim_and_killer(&mut w, area, 0, 2);
         let door = w.add(ObjectType::Placeable, "d", "d", area, Vec3::ZERO);
-        let effects = &mut w.get_mut(victim).unwrap().effects;
+        let effects = w.effects_mut(victim).unwrap();
         effects.insert(
             0,
             EffectData {
@@ -1221,7 +1221,7 @@ mod animation_tests {
         );
         assert_eq!(crate::game::effects::death::killer_rows(&w, victim), Some((0x150, 0)));
         // Only effects of other types: none is a death effect.
-        w.get_mut(victim).unwrap().effects = vec![EffectData {
+        *w.effects_mut(victim).unwrap() = vec![EffectData {
             kind: 8,
             creator: killer,
             ..EffectData::default()
@@ -1718,9 +1718,8 @@ mod animation_tests {
         }
 
         fn listed(w: &World, victim: u32) -> EffectData {
-            w.get(victim)
+            w.effects(victim)
                 .unwrap()
-                .effects
                 .iter()
                 .find(|e| e.kind == SCRIPTED_TYPE)
                 .cloned()

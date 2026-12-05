@@ -183,10 +183,10 @@ fn an_area_effects_effect_removed_asks_its_destroy() {
         }
         apply_on(&mut w, plate, plate, SPHERE_ROW, DURATION_TEMPORARY, 30.0);
         let aoe = the_aoe(&w).expect("an area effect made");
-        let id = w.get(plate).unwrap().effects[0].id;
+        let id = w.effects(plate).unwrap()[0].id;
         match ending {
             Ending::Handler => {
-                let mut e = w.get(plate).unwrap().effects[0].clone();
+                let mut e = w.effects(plate).unwrap()[0].clone();
                 crate::game::combat::aoe::remove_area_of_effect(
                     crate::scripting::delivery::functions(&mut w).game.world,
                     &mut e,
@@ -211,8 +211,8 @@ fn an_area_effects_effect_removed_asks_its_destroy() {
                 w.destroy(plate);
             }
         }
-        if let Some(p) = w.get(plate).filter(|_| !matches!(ending, Ending::Handler)) {
-            assert!(p.effects.iter().all(|e| e.invalid), "{ending:?}: off its holder");
+        if let Some(p) = w.effects(plate).filter(|_| !matches!(ending, Ending::Handler)) {
+            assert!(p.iter().all(|e| e.invalid), "{ending:?}: off its holder");
         }
         assert_eq!(
             w.get(aoe).map(|o| o.aoe.as_ref().unwrap().effect),
@@ -272,7 +272,7 @@ fn a_kept_effect_applied_again_makes_a_new_area_effect() {
         &mut crate::scripting::delivery::functions(&mut w).game,
         plate,
     );
-    let mut kept = w.get(plate).unwrap().effects[0].clone();
+    let mut kept = w.effects(plate).unwrap()[0].clone();
     assert_eq!(kept.script.objects(), [OBJECT_INVALID]);
     frame(&mut w, 16);
     assert!(w.get(first).is_none());
@@ -350,7 +350,7 @@ fn the_destroy_event_removes_a_standing_effect_before_the_area_effect() {
         }
         apply_on(&mut w, plate, plate, SPHERE_ROW, DURATION_TEMPORARY, 30.0);
         let aoe = the_aoe(&w).unwrap();
-        let held = w.get(plate).unwrap().effects[0].id;
+        let held = w.effects(plate).unwrap()[0].id;
         let o = w.get_mut(aoe).unwrap();
         let a = o.aoe.as_mut().unwrap();
         match case {
@@ -365,7 +365,7 @@ fn the_destroy_event_removes_a_standing_effect_before_the_area_effect() {
         }
         crate::world::destroy::queue(&mut w, aoe, 0);
         frame(&mut w, 16);
-        let valid_now = w.get(plate).unwrap().effects.iter().any(|e| !e.invalid);
+        let valid_now = w.effects(plate).unwrap().iter().any(|e| !e.invalid);
         assert_eq!(valid_now, valid, "{case:?}: the owner's effect after the event");
         frame(&mut w, 16);
         let pending = w.get(aoe).map(|o| o.destroy_pending);
@@ -446,7 +446,7 @@ fn the_removal_runs_exit_for_each_listed_creature_inside() {
     w.clock_mut().now = 31.0;
     assert!(expire(&mut w).is_empty());
     assert!(
-        w.get(plate).unwrap().effects.is_empty() && w.get(aoe).is_some(),
+        w.effects(plate).unwrap().is_empty() && w.get(aoe).is_some(),
         "the effect first"
     );
     assert_eq!(frame(&mut w, 16), printed(EXIT, plate, c, 0, aoe, WhileUnlisted));
@@ -499,7 +499,7 @@ fn a_script_destroying_an_area_effect_ends_its_effect_then_it() {
         (a.shape, a.radius, a.creator, a.owner, a.ability, a.stationary),
         (b'S', 3.0, OBJECT_INVALID, area, ABILITY, true)
     );
-    assert_eq!(w.get(area).unwrap().effects[0].script.objects(), [aoe]);
+    assert_eq!(w.effects(area).unwrap()[0].script.objects(), [aoe]);
     let listed_now = |w: &World| [inside, outside, dead, asleep].map(|c| listed(w, c, aoe));
     assert_eq!(
         listed_now(&w),
@@ -519,6 +519,6 @@ fn a_script_destroying_an_area_effect_ends_its_effect_then_it() {
         frame(&mut w, 16),
         printed(EXIT, OBJECT_INVALID, inside, ABILITY, aoe, WhileUnlisted)
     );
-    assert!(w.get(aoe).is_none() && w.get(area).unwrap().effects.iter().all(|e| e.invalid));
+    assert!(w.get(aoe).is_none() && w.effects(area).unwrap().iter().all(|e| e.invalid));
     assert_eq!(listed_now(&w), [false; 4]);
 }

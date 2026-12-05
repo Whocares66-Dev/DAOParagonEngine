@@ -319,14 +319,10 @@ mod tests {
 
     /// A creature whose effects disable its movement (`GetEffectsFlags` bit 2, tested at 0x007A52FA).
     fn disabled(world: &mut World, c: u32) {
-        world
-            .get_mut(c)
-            .unwrap()
-            .effects
-            .push(crate::game::effects::EffectData {
-                flags: crate::game::combat::attack::turn_toward::FLAG_TURN_DISABLED,
-                ..crate::game::effects::EffectData::default()
-            });
+        world.effects_mut(c).unwrap().push(crate::game::effects::EffectData {
+            flags: crate::game::combat::attack::turn_toward::FLAG_TURN_DISABLED,
+            ..crate::game::effects::EffectData::default()
+        });
     }
 
     /// 0x007A5230..0x007A529C: the angle is the level part of the way's bearing (`Normalized` of (x, y, 0)) less the

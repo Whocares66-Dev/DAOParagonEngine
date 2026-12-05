@@ -68,7 +68,7 @@ mod tests {
 
     /// The ids of the wearer's valid effects (an ended one stays listed, invalid, until the wearer's update).
     fn on_hero(w: &World, hero: u32) -> Vec<i32> {
-        let listed = &w.get(hero).unwrap().effects;
+        let listed = w.effects(hero).unwrap();
         listed.iter().filter(|e| !e.invalid).map(|e| e.id).collect()
     }
 
@@ -285,7 +285,7 @@ mod tests {
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&data);
         add(&mut f, item, 14, 5);
-        assert!(f.game.world.get(hero).unwrap().effects.is_empty());
+        assert!(f.game.world.effects(hero).unwrap().is_empty());
         assert_eq!(
             crate::game::items::inventory::item(f.game.world, item)
                 .unwrap()
@@ -322,9 +322,8 @@ mod tests {
         let e = f
             .game
             .world
-            .get(hero)
+            .effects(hero)
             .unwrap()
-            .effects
             .iter()
             .find(|e| e.id == made[2])
             .unwrap();
@@ -547,7 +546,7 @@ mod tests {
     fn for_script_add_item_property_0x006ac9a0_applies_only_the_new_last_entry() {
         let mut w = World::default();
         let (hero, item) = worn(&mut w, &[(14, 2)]);
-        w.get_mut(hero).unwrap().effects.clear();
+        w.effects_mut(hero).unwrap().clear();
         let data = Tables;
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&data);
@@ -557,7 +556,7 @@ mod tests {
             12,
             1
         ));
-        assert!(f.game.world.get(hero).unwrap().effects.is_empty());
+        assert!(f.game.world.effects(hero).unwrap().is_empty());
         assert_eq!(shown(f.game.world, item), [12]);
         assert!(crate::game::effects::property_vfx::property_vfx_id(f.game.world, item, 1) > 0);
         assert_eq!(
@@ -584,7 +583,7 @@ mod tests {
             14,
             3
         ));
-        let effects = &f.game.world.get(hero).unwrap().effects;
+        let effects = f.game.world.effects(hero).unwrap();
         assert_eq!(effects.len(), 1);
         assert_eq!(effects[0].creator, item);
         assert_eq!(effects[0].duration_type, DURATION_EQUIPPED);

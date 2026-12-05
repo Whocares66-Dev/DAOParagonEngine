@@ -218,8 +218,9 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
     o.item = Some(data);
     o.script = t.script;
     o.locals = locals;
-    o.effects = saved.effects.clone().into();
-    visuals::make_loaded(o);
+    let effects = game.world.effects_mut(id)?;
+    *effects = saved.effects.clone().into();
+    visuals::make_loaded(effects);
     // The save's MaterialType goes through SetItemMaterialType (0x00758340), which sizes the slots, then its runes.
     runes::fit_runes(game, id);
     // `SetMaterialType` ends by counting the Cost again (`RecalculateCost` 0x00755430, called at 0x007566DC), after the

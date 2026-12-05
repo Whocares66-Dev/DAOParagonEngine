@@ -660,7 +660,7 @@ fn a_hand_items_stealth_waits_for_the_client_update() {
     join_party(&mut w, hero);
     let trace = Trace::run(
         &mut w,
-        |w| vec![w.get(item).unwrap().effects.len()],
+        |w| vec![w.effects(item).unwrap().len()],
         |w| _ = call(w, hero, SET_STEALTH_ENABLED, &[O(hero), I(1)]),
         2,
         |w| _ = crate::game::creature_update::client_update(w, None, hero, None),

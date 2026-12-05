@@ -337,7 +337,7 @@ fn a_creature_held_from_moving_fails_its_drive_at_once() {
     let mut w = World::default();
     let c = controlled_driver(&mut w);
     steered(&mut w, c, steer(0.0, true));
-    w.get_mut(c).unwrap().effects.push(crate::game::effects::EffectData {
+    w.effects_mut(c).unwrap().push(crate::game::effects::EffectData {
         flags: crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED,
         ..Default::default()
     });

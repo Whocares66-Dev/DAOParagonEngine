@@ -828,9 +828,8 @@ mod tests {
         }
 
         fn held(w: &World, o: u32) -> Vec<EffectData> {
-            w.get(o)
+            w.effects(o)
                 .unwrap()
-                .effects
                 .iter()
                 .filter(|e| e.kind == KIND)
                 .cloned()
@@ -915,12 +914,9 @@ mod tests {
         #[test]
         fn applyeffectonparty_0x00672200_a_null_effect_applies_nothing() {
             let (mut w, hero, a, _) = party();
-            let before = (w.get(hero).unwrap().effects.len(), w.get(a).unwrap().effects.len());
+            let before = (w.effects(hero).unwrap().len(), w.effects(a).unwrap().len());
             apply(&mut w, hero, null_effect(), hero, 0);
-            assert_eq!(
-                (w.get(hero).unwrap().effects.len(), w.get(a).unwrap().effects.len()),
-                before
-            );
+            assert_eq!((w.effects(hero).unwrap().len(), w.effects(a).unwrap().len()), before);
         }
 
         /// GetObjectById (0x0067236E) is the only test on a member: one in another area than the caller's and the
@@ -1357,14 +1353,8 @@ mod tests {
 
         /// The type-4 effects listed on `o`.
         fn visuals(w: &World, o: u32) -> Vec<EffectData> {
-            w.get(o)
-                .map(|o| {
-                    o.effects
-                        .iter()
-                        .filter(|e| e.kind == TYPE_VISUAL_EFFECT)
-                        .cloned()
-                        .collect()
-                })
+            w.effects(o)
+                .map(|o| o.iter().filter(|e| e.kind == TYPE_VISUAL_EFFECT).cloned().collect())
                 .unwrap_or_default()
         }
 
@@ -1507,7 +1497,7 @@ mod tests {
             let dead = w.add(ObjectType::Creature, "d", "d", area, Vec3::ZERO);
             set_health(&mut w, dead, 0.0);
             let dying = w.add(ObjectType::Creature, "y", "y", area, Vec3::ZERO);
-            w.get_mut(dying).unwrap().effects.push(EffectData {
+            w.effects_mut(dying).unwrap().push(EffectData {
                 kind: 1000,
                 duration_type: DURATION_DEATH,
                 ..EffectData::default()

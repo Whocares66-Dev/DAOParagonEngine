@@ -370,8 +370,8 @@ pub fn clip_placement(
 /// can align it ([`crate::animation::sync_align`]).
 pub fn sync_effect_shown(world: &mut World, data: &dyn Data, holder: u32, kind: i32) {
     let Some(e) = world
-        .get(holder)
-        .and_then(|o| o.effects.valid().find(|e| e.kind == kind))
+        .effects(holder)
+        .and_then(|o| o.valid().find(|e| e.kind == kind))
         .cloned()
     else {
         return;
@@ -386,8 +386,8 @@ pub fn sync_effect_shown(world: &mut World, data: &dyn Data, holder: u32, kind: 
 /// creator's dwarf offset ([`creator_dwarf_offset`], 0x007A6E12 and 0x007A6E1F).
 pub fn sync_effect_record(world: &mut World, data: &dyn Data, holder: u32, kind: i32) {
     let Some(e) = world
-        .get(holder)
-        .and_then(|o| o.effects.valid().find(|e| e.kind == kind))
+        .effects(holder)
+        .and_then(|o| o.valid().find(|e| e.kind == kind))
         .cloned()
     else {
         return;
@@ -789,12 +789,12 @@ mod tests {
         let ogre = creature(&mut w, Vec3::ZERO, 0.0);
         let hero = creature(&mut w, Vec3::new(1.0, 0.0, 0.0), 0.0);
         let grabbed = effect(TYPE_GRABBED, ogre, ABILITY, hero);
-        w.get_mut(hero).unwrap().effects.push(grabbed);
+        w.effects_mut(hero).unwrap().push(grabbed);
         sync_effect_shown(&mut w, &every_row, hero, TYPE_GRABBED);
         assert_eq!(w.sync_align(hero).unwrap().bound, Some(ogre));
         // An effect of an ability with no row is no sync effect.
         let plain = effect(TYPE_GRABBING, ogre, 0, hero);
-        w.get_mut(ogre).unwrap().effects.push(plain);
+        w.effects_mut(ogre).unwrap().push(plain);
         sync_effect_shown(&mut w, &ROWS, ogre, TYPE_GRABBING);
         assert!(w.sync_align(ogre).is_none());
     }
@@ -899,17 +899,17 @@ mod tests {
         let dwarf = creature(&mut w, Vec3::new(2.0, 0.0, 0.0), 0.0);
         w.get_mut(dwarf).unwrap().appearance = crate::game::combat::deathblow::DWARF_APPEARANCE;
         // The maker of a grab on a human: back to 1.0, no table value.
-        w.get_mut(ogre).unwrap().effects = vec![effect(TYPE_GRABBING, ogre, 1, human)].into();
+        *w.effects_mut(ogre).unwrap() = vec![effect(TYPE_GRABBING, ogre, 1, human)].into();
         w.sync_align_mut(ogre).set_dwarf_offset(HELD);
         sync_effect_record(&mut w, &dwarf_rows, ogre, TYPE_GRABBING);
         assert_eq!(offset(&w, ogre), Some(1.0));
         // On a dwarf: the table's offset.
-        w.get_mut(ogre).unwrap().effects = vec![effect(TYPE_GRABBING, ogre, 1, dwarf)].into();
+        *w.effects_mut(ogre).unwrap() = vec![effect(TYPE_GRABBING, ogre, 1, dwarf)].into();
         w.sync_align_mut(ogre).set_dwarf_offset(HELD);
         sync_effect_record(&mut w, &dwarf_rows, ogre, TYPE_GRABBING);
         assert_eq!(offset(&w, ogre), Some(TABLE_OFFSET));
         // The victim did not make its effect: its offset is left, its partner a dwarf or not.
-        w.get_mut(human).unwrap().effects = vec![effect(TYPE_GRABBED, dwarf, 1, human)].into();
+        *w.effects_mut(human).unwrap() = vec![effect(TYPE_GRABBED, dwarf, 1, human)].into();
         w.sync_align_mut(human).set_dwarf_offset(HELD);
         sync_effect_record(&mut w, &dwarf_rows, human, TYPE_GRABBED);
         assert_eq!(offset(&w, human), Some(HELD));
@@ -928,7 +928,7 @@ mod tests {
         death.animation = DEATH_ROW;
         // Int 0 above 0 (a deathblow's) and script int 1 set: a sync death, its engine int 3 clear.
         death.script.set_ints(vec![1, 1]);
-        w.get_mut(victim).unwrap().effects.push(death);
+        w.effects_mut(victim).unwrap().push(death);
         assert_eq!(
             crate::game::effects::death::death_shown(&w, victim),
             Some((DEATH_ROW, true))
@@ -1163,7 +1163,7 @@ mod tests {
         let mut e = effect(1014, actor, 1, OBJECT_INVALID);
         e.engine.set_floats(vec![degrees(EIGHTH), 0.0, SPOT]);
         e.engine.set_ints(vec![0, FACE_FLOAT0]);
-        w.get_mut(actor).unwrap().effects.push(e);
+        w.effects_mut(actor).unwrap().push(e);
         assert_eq!(
             play_clip_once(&w, &ROWS, actor, OBJECT_INVALID, false, false).placement,
             None
@@ -1254,7 +1254,7 @@ mod tests {
             Vec3::new(1.0, 0.0, 0.0),
         );
         w.get_mut(thing).unwrap().appearance = crate::game::combat::deathblow::DWARF_APPEARANCE;
-        w.get_mut(ogre).unwrap().effects = vec![effect(TYPE_GRABBING, ogre, 1, thing)].into();
+        *w.effects_mut(ogre).unwrap() = vec![effect(TYPE_GRABBING, ogre, 1, thing)].into();
         w.sync_align_mut(ogre).set_dwarf_offset(HELD);
         sync_effect_record(&mut w, &dwarf_rows, ogre, TYPE_GRABBING);
         assert_eq!(
@@ -1315,7 +1315,7 @@ mod tests {
         let mut w = World::default();
         let ogre = creature(&mut w, Vec3::ZERO, 0.0);
         let human = creature(&mut w, Vec3::new(1.0, 0.0, 0.0), 0.0);
-        w.get_mut(ogre).unwrap().effects = vec![effect(TYPE_GRABBING, ogre, 1, human)].into();
+        *w.effects_mut(ogre).unwrap() = vec![effect(TYPE_GRABBING, ogre, 1, human)].into();
         sync_effect_record(&mut w, &ROWS, ogre, TYPE_GRABBING);
         assert!(w.sync_align(ogre).and_then(|s| s.record()).is_none());
     }

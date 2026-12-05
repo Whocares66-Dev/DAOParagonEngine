@@ -580,21 +580,15 @@ mod game_modes_tests {
         let prop = w.add(ObjectType::Creature, "dead", "dead", area, Vec3::ZERO);
         w.set_dead_for_test(prop, true);
         w.set_money(prop, 5);
-        w.get_mut(live).unwrap().effects.push(effect(false));
-        w.get_mut(prop).unwrap().effects.extend([effect(false), effect(true)]);
+        w.effects_mut(live).unwrap().push(effect(false));
+        w.effects_mut(prop).unwrap().extend([effect(false), effect(true)]);
         w.switch_mode_at_once(GameMode::Explore, true);
         w.switch_mode_at_once(GameMode::Dialog, true);
         assert!(
-            w.get(live).unwrap().effects[0].visual.is_made(),
+            w.effects(live).unwrap()[0].visual.is_made(),
             "a live creature keeps its visual"
         );
-        let stopped: Vec<bool> = w
-            .get(prop)
-            .unwrap()
-            .effects
-            .iter()
-            .map(|e| !e.visual.is_made())
-            .collect();
+        let stopped: Vec<bool> = w.effects(prop).unwrap().iter().map(|e| !e.visual.is_made()).collect();
         assert_eq!(stopped, [true, false], "only the valid effect's visual stops");
     }
 
@@ -607,7 +601,7 @@ mod game_modes_tests {
         let prop = w.add(ObjectType::Creature, "dead", "dead", area, Vec3::ZERO);
         w.set_dead_for_test(prop, true);
         w.set_money(prop, 5);
-        w.get_mut(prop).unwrap().effects.push(EffectData {
+        w.effects_mut(prop).unwrap().push(EffectData {
             kind: 2,
             engine: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
                 ints: vec![0, 0, 77],
@@ -617,9 +611,9 @@ mod game_modes_tests {
             ..EffectData::default()
         });
         w.switch_mode_at_once(GameMode::Explore, true);
-        assert!(w.get(prop).unwrap().effects[0].visual.is_made());
+        assert!(w.effects(prop).unwrap()[0].visual.is_made());
         w.switch_mode_at_once(GameMode::Cutscene, true);
-        assert!(!w.get(prop).unwrap().effects[0].visual.is_made());
+        assert!(!w.effects(prop).unwrap()[0].visual.is_made());
     }
 
     /// `MovementController::DirectionToTarget` 0x00A63770, at 0x00A637E2 (`Vector3::Normalized`): a creature on its aim point,

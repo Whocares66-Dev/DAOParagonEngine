@@ -104,7 +104,7 @@ fn a_swing_lunges_to_its_ring_place_when_off_it_and_facing_it() {
                     .clear_flags();
                 w.get_mut(a).unwrap().set_facing(way.to_angle() + degrees);
             }
-            Case::Flags(flags) => w.get_mut(a).unwrap().effects.push(EffectData {
+            Case::Flags(flags) => w.effects_mut(a).unwrap().push(EffectData {
                 flags,
                 ..EffectData::default()
             }),

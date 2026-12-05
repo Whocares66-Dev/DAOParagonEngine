@@ -187,9 +187,8 @@ fn unapply_item_properties_in(game: &mut Game<'_>, wearer: u32, item: u32, outer
     if let Some(i) = inventory::item_mut(game.world, item) {
         i.props.property_effects.iter_mut().for_each(|e| *e = -1);
     }
-    let ids: Vec<i32> = game.world.get(wearer).map_or(Vec::new(), |o| {
-        o.effects
-            .valid()
+    let ids: Vec<i32> = game.world.effects(wearer).map_or(Vec::new(), |o| {
+        o.valid()
             .filter(|e| e.creator == outer && e.duration_type == DURATION_EQUIPPED)
             .map(|e| e.id)
             .collect()

@@ -674,7 +674,8 @@ fn has_controller_but_for_death(world: &World, object: u32) -> bool {
     let Some(o) = world.get(object) else {
         return false;
     };
-    if o.kind != ObjectType::Creature || !o.is_active() || death::has_simulate_death(o) {
+    if o.kind != ObjectType::Creature || !o.is_active() || world.effects(object).is_some_and(death::has_simulate_death)
+    {
         return false;
     }
     // The script local the gate reads is local int 11, PHYSICS_DISABLED (`GetLocalInt` with key {0, 0xB} at 0x006B1F5F, called at 0x006B1F67).
@@ -1063,9 +1064,8 @@ mod tests {
         let mut world = crate::world::World::default();
         let (_, other) = other_in_an_area(&mut world);
         world
-            .get_mut(other)
+            .effects_mut(other)
             .unwrap()
-            .effects
             .push(crate::game::effects::EffectData {
                 kind: crate::game::effects::death::TYPE_SIMULATE_DEATH,
                 invalid: true,
@@ -1076,7 +1076,7 @@ mod tests {
             &crate::game::NoTables,
             other
         ));
-        world.get_mut(other).unwrap().effects[0].invalid = false;
+        world.effects_mut(other).unwrap()[0].invalid = false;
         assert!(!crate::world::placement::has_controller(
             &world,
             &crate::game::NoTables,

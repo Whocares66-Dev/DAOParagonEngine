@@ -34,8 +34,8 @@ pub fn has_poison_effect(world: &crate::world::World, creature: u32) -> bool {
 
 fn holds_effect_of_type(world: &crate::world::World, creature: u32, kind: i32) -> bool {
     world
-        .get(creature)
-        .is_some_and(|o| o.effects.valid().any(|e| e.kind == kind))
+        .effects(creature)
+        .is_some_and(|o| o.valid().any(|e| e.kind == kind))
 }
 
 /// `CCCreature::CanBleed` (0x006A3A30): apr_base's `BCanBleed` of the appearance (hash 0x423AD260, 1 where the cell is not read);

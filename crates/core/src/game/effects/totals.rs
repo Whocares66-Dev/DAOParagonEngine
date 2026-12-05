@@ -77,22 +77,25 @@ pub(super) enum Change {
 /// a holder that is gone. See the module's head for the order.
 pub(super) fn recompute(world: &mut World, holder: u32, changed: &EffectData, change: Change) {
     let Some(total) = Total::of(changed.kind) else { return };
-    let Some(object) = world.get_mut(holder) else { return };
+    let Some(listed) = world.effects(holder) else { return };
     let applied = change == Change::Applied;
-    let others = || object.effects.with_invalid().iter().filter(|e| e.id != changed.id);
+    let others = || listed.with_invalid().iter().filter(|e| e.id != changed.id);
     match total {
         Total::MovementRate => {
             let own = if applied { multiplier(changed) } else { 1.0 };
             // The rate effects' multipliers first, then the debuffs', as the exe's two calls go (the type 9 pushed for the call at 0x007A0648, the type 11 for the one at 0x007A0662).
             let rates = product(others(), TYPE_MOVEMENT_RATE, own);
             let rate = product(others(), TYPE_MOVEMENT_RATE_DEBUFF, rates);
-            if let Some(c) = object.creature_data_mut() {
+            if let Some(c) = world.creature_mut(holder) {
                 c.speed_multiplier = Some(rate);
             }
         }
         Total::Fade => {
             let own = if applied { multiplier(changed) } else { 1.0 };
-            object.fade_scale = product(others(), TYPE_ALPHA, own);
+            let fade = product(others(), TYPE_ALPHA, own);
+            if let Some(object) = world.get_mut(holder) {
+                object.fade_scale = fade;
+            }
         }
         Total::UpkeepCost => {
             // Unlike the products, the sum asks no validity (the exe's loops at 0x007A1120 and 0x007A09B2 test the type
@@ -106,7 +109,7 @@ pub(super) fn recompute(world: &mut World, holder: u32, changed: &EffectData, ch
                 .filter(|e| e.kind == TYPE_UPKEEP)
                 .map(upkeep_cost)
                 .fold(own, |sum, cost| cost + sum);
-            if let Some(c) = object.creature_data_mut() {
+            if let Some(c) = world.creature_mut(holder) {
                 c.ability_upkeep_cost = sum;
             }
         }

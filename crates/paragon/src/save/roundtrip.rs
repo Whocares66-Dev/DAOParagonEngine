@@ -113,8 +113,8 @@ fn put_area(world: &mut World, saved: &SavedArea, install: &daolib_sys::Index) -
         .unwrap_or_default();
     if let Some(a) = world.get_mut(area) {
         a.locals = declared.clone();
-        savegame::area_overlay::apply_area_state(a, &saved.vars, &saved.effects);
     }
+    savegame::area_overlay::apply_area_state(world, area, &saved.vars, &saved.effects);
     world.declared_vars.insert(area, declared);
     world
         .interface

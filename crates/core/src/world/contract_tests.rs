@@ -1260,8 +1260,8 @@ pub(super) fn queued_command(w: &mut World, o: u32, kind: i32, is_static: bool) 
 
 /// `o`'s effects, as (type, creator, duration type, its script ints, duration ms, elapsed ms), the invalidated left out.
 pub(super) fn effects_of(w: &World, o: u32) -> Vec<(i32, u32, i32, Vec<i32>, i32, i32)> {
-    let x = w.get(o).expect("the object");
-    x.effects
+    w.effects(o)
+        .expect("the object")
         .iter()
         .filter(|e| !e.invalid)
         .map(|e| {
@@ -1279,9 +1279,8 @@ pub(super) fn effects_of(w: &World, o: u32) -> Vec<(i32, u32, i32, Vec<i32>, i32
 
 /// `o`'s effect ids, the invalidated left out.
 pub(super) fn effect_ids(w: &World, o: u32) -> Vec<i32> {
-    w.get(o)
+    w.effects(o)
         .expect("the object")
-        .effects
         .iter()
         .filter(|e| !e.invalid)
         .map(|e| e.id)
@@ -1290,7 +1289,7 @@ pub(super) fn effect_ids(w: &World, o: u32) -> Vec<i32> {
 
 /// An effect `o` holds as an apply leaves it.
 pub(super) fn holding_effect(w: &mut World, o: u32, effect: crate::game::effects::EffectData) {
-    w.get_mut(o).expect("the object").effects.push(effect);
+    w.effects_mut(o).expect("the object").push(effect);
 }
 
 /// An effect whose animation (priority 998, a paralysis's) is the top one (`GetTopEffectAnimationPriority` 0x0079F270).
@@ -3180,9 +3179,8 @@ pub(super) fn waiting_for(w: &World, to: u32) -> Vec<i32> {
 
 /// `area` holding a timed effect that ends at its next step.
 pub(super) fn due_effect(w: &mut World, area: u32) {
-    w.get_mut(area)
+    w.effects_mut(area)
         .expect("the area")
-        .effects
         .push(crate::game::effects::EffectData {
             id: 7,
             duration_type: crate::game::effects::DURATION_TEMPORARY,
@@ -3192,7 +3190,7 @@ pub(super) fn due_effect(w: &mut World, area: u32) {
 
 /// Whether `area` still holds an effect.
 pub(super) fn holds_effect(w: &World, area: u32) -> bool {
-    !w.get(area).expect("the area").effects.is_empty()
+    !w.effects(area).expect("the area").is_empty()
 }
 
 /// One step of the area list (`CCModule::UpdateAreaList` 0x005FE200 -> `CSAreaList::UpdateStep` 0x006FA700): whether an
@@ -3370,16 +3368,19 @@ pub(super) fn decapitated(w: &mut World, id: u32) {
 /// destroys due run (`UpdateCorpseDecay` 0x006BC670, `DecayCorpse` 0x006B98E0).
 pub(super) fn decayed(w: &mut World, c: u32) {
     w.set_dead_for_test(c, true);
-    let o = w.get_mut(c).expect("the creature");
-    crate::test_support::creature_data_mut(o).decay.dead_ms = 59_000.0;
-    o.effects.push(crate::game::effects::EffectData {
-        duration_type: crate::game::effects::DURATION_DEATH,
-        engine: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
-            flags: vec![0, 0, 0, 1],
-            ..crate::game::data_arrays::Lists::default()
-        }),
-        ..Default::default()
-    });
+    crate::test_support::creature_data_mut(w.get_mut(c).expect("the creature"))
+        .decay
+        .dead_ms = 59_000.0;
+    w.effects_mut(c)
+        .expect("the creature")
+        .push(crate::game::effects::EffectData {
+            duration_type: crate::game::effects::DURATION_DEATH,
+            engine: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
+                flags: vec![0, 0, 0, 1],
+                ..crate::game::data_arrays::Lists::default()
+            }),
+            ..Default::default()
+        });
     w.clock_mut().now += 2.0;
     crate::game::combat::decay::decay_corpses(&mut functions(w), 2.0);
     w.destroy_due();

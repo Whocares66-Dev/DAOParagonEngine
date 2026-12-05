@@ -305,7 +305,7 @@ fn a_copy_takes_the_sources_plot_flag() {
 fn a_copy_takes_only_the_sources_valid_effects() {
     let mut g = Bench::new();
     let source = g.loose("sword");
-    g.w.get_mut(source).unwrap().effects = [(1, false), (2, true), (3, false)]
+    *g.w.effects_mut(source).unwrap() = [(1, false), (2, true), (3, false)]
         .map(|(id, invalid)| EffectData {
             id,
             invalid,
@@ -316,7 +316,7 @@ fn a_copy_takes_only_the_sources_valid_effects() {
     let copy = g
         .with(|f| crate::game::items::inventory::copy_from(&mut f.game, source))
         .unwrap();
-    let ids: Vec<i32> = g.w.get(copy).unwrap().effects.iter().map(|e| e.id).collect();
+    let ids: Vec<i32> = g.w.effects(copy).unwrap().iter().map(|e| e.id).collect();
     assert_eq!(ids, [1, 3]);
 }
 

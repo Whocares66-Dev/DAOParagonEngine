@@ -77,7 +77,7 @@ fn standing(how: Stands, script: &str) -> (World, u32) {
             invalid: how == Stands::DeathEnded,
             ..EffectData::default()
         };
-        w.get_mut(c).unwrap().effects = vec![death].into();
+        *w.effects_mut(c).unwrap() = vec![death].into();
     }
     (w, c)
 }
@@ -602,7 +602,7 @@ fn the_pictures_of_a_placed_holder_are_its_shown_visuals() {
             },
         )
         .collect();
-    w.get_mut(c).unwrap().effects = effects.into();
+    *w.effects_mut(c).unwrap() = effects.into();
     let pictures = held_pictures(&w, c);
     for (id, (name, _, _, row, _, _, _, shows)) in (1..).zip(cases) {
         assert_eq!(pictures.contains(&(id, i64::from(row))), shows, "{name}");
@@ -747,9 +747,9 @@ fn a_loaded_holder_makes_the_visuals_its_effects_name() {
     for Case { name, how, e, row } in cases {
         let (mut w, c) = standing(how, "");
         let saved = e.clone();
-        let o = w.get_mut(c).unwrap();
-        o.effects.with_invalid_mut().push(e);
-        make_loaded(o);
+        let listed = w.effects_mut(c).unwrap();
+        listed.with_invalid_mut().push(e);
+        make_loaded(listed);
         let pictures: Vec<(i32, i64)> = row.map(|row| (ID, i64::from(row))).into_iter().collect();
         assert_eq!(held_pictures(&w, c), pictures, "{name}");
         let loaded = EffectData {
@@ -929,9 +929,8 @@ fn an_instant_visual_applied_again_on_a_holder_drawn_far_off_is_dropped() {
         crate::game::effects::suspend::apply_all_effects(&mut f.game, c, Notify::Quiet)
     });
     let listed: Vec<(i32, bool)> = w
-        .get(c)
+        .effects(c)
         .unwrap()
-        .effects
         .list
         .iter()
         .map(|e| (e.id, e.visual.is_made()))
@@ -964,9 +963,9 @@ fn a_visual_made_again_is_fitted_again_at_the_next_update() {
     let (mut w, c) = standing(Stands::Near, "");
     let mut e = naming(VFX, TEMPORARY, ROW);
     e.engine.set_ints(vec![0, 0, ROW]);
-    let o = w.get_mut(c).unwrap();
-    o.effects.with_invalid_mut().push(e);
-    make_loaded(o);
+    let listed = w.effects_mut(c).unwrap();
+    listed.with_invalid_mut().push(e);
+    make_loaded(listed);
     update(&mut w, Some(&files), c);
     assert_eq!(added(&w, c).duration_ms, FADED_MS, "a load's");
 
@@ -1028,7 +1027,7 @@ fn a_removed_effect_without_a_visual_stops_nothing() {
     let c = drawn(&mut w, "keeper");
     let mut e = held(SCRIPTED_TYPE, DURATION_PERMANENT, 0, c, ID);
     e.engine.set_ints(vec![0, 0, 0]);
-    w.get_mut(c).unwrap().effects.push(e);
+    w.effects_mut(c).unwrap().push(e);
     let log = rule(&mut w, None, |f| {
         crate::game::effects::life::remove_effect(&mut f.game, c, ID)
     })
@@ -1126,7 +1125,7 @@ fn a_conversations_start_hides_the_markers_of_its_area() {
         let corpse = creature(&mut w, area, 0, Vec3::ZERO);
         w.set_dead_for_test(corpse, true);
         w.set_money(corpse, 5);
-        w.get_mut(corpse).unwrap().effects = effects.into();
+        *w.effects_mut(corpse).unwrap() = effects.into();
         w.clear_type2_effect_visuals_in_area(area, None);
         let effects = list_of(&w, corpse).with_invalid();
         let now: Vec<bool> = effects.iter().map(|e| !e.visual.is_made()).collect();
@@ -1237,7 +1236,7 @@ fn the_covering_visual_is_the_highest_priority_made_one() {
     let data = priority_rows(&[(ROW, 900), (5, 500)]);
     let c = drawn(&mut w, "");
     hold_visual(&mut w, c, 1);
-    w.get_mut(c).unwrap().effects.push(top_candidate(2, 5));
+    w.effects_mut(c).unwrap().push(top_candidate(2, 5));
     assert_eq!(covering_visual(&data, &w, c, None, false), Some(1), "before the stop");
     stop(&mut w, c, 1);
     let going = listed_effect(&w, c, 1);
@@ -1297,7 +1296,7 @@ fn apply_effect_visual_effect_lists_a_visual_effect_on_any_object() {
                 duration_type: DURATION_DEATH,
                 ..EffectData::default()
             };
-            w.get_mut(target).unwrap().effects.push(death);
+            w.effects_mut(target).unwrap().push(death);
         }
         let args = [
             Value::Object(c),
@@ -1358,7 +1357,7 @@ fn top_candidate(id: i32, row: i32) -> EffectData {
 /// A creature listing these effects, in this order.
 fn listing(world: &mut World, effects: Vec<EffectData>) -> u32 {
     let c = drawn(world, "");
-    world.get_mut(c).unwrap().effects = effects.into();
+    *world.effects_mut(c).unwrap() = effects.into();
     c
 }
 

@@ -25,6 +25,7 @@ use bevy::ecs::component::Mutable;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::world::WorldState;
+use paragon_core::world::state::effects_holder::Effects;
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object_table::Objects;
 
@@ -121,14 +122,15 @@ pub(crate) fn has_rules(world: &World) -> bool {
 }
 
 /// The components through which a system has access to the rules' world, for the frame's order check
-/// (`frame::unordered_world_writers`): the state, the clock, the object table and the objects; none before the rules'
-/// world is registered.
+/// (`frame::unordered_world_writers`): the state, the clock, the object table, the objects and the components that have
+/// left them (the effects); none before the rules' world is registered.
 pub(crate) fn rules_components(world: &World) -> Vec<bevy::ecs::component::ComponentId> {
     [
         world.component_id::<WorldState>(),
         world.component_id::<paragon_core::world::state::timer::WorldClock>(),
         world.component_id::<Objects>(),
         world.component_id::<Object>(),
+        world.component_id::<Effects>(),
     ]
     .into_iter()
     .flatten()

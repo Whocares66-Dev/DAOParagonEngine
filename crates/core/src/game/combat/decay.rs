@@ -313,7 +313,7 @@ fn decay_by(game: &mut Game<'_>, id: u32, ms: i32) {
     // whose DEATH has not been raised, counts no time.
     if !game
         .world
-        .get(id)
+        .effects(id)
         .is_some_and(|o| crate::game::effects::death::has_top_death_effect(o, true))
     {
         return;
@@ -389,7 +389,7 @@ mod tests {
         w.get_mut(c).unwrap().appearance = appearance;
         w.set_dead_for_test(c, true);
         // Its death effect, DEATH raised (flag 3): what `HasTopDeathEffect(true)` asks before any decay (0x006BC691).
-        w.get_mut(c).unwrap().effects.push(crate::game::effects::EffectData {
+        w.effects_mut(c).unwrap().push(crate::game::effects::EffectData {
             duration_type: crate::game::effects::DURATION_DEATH,
             engine: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
                 flags: vec![0, 0, 0, 1],
@@ -1109,9 +1109,8 @@ mod tests {
 
     /// The bag's valid innate type 2 effects (`AddInteractiveEffect`'s matchers, 0x0069B955..0x0069B9B1), by creator.
     fn shimmers(w: &World, bag: u32) -> Vec<u32> {
-        w.get(bag)
+        w.effects(bag)
             .unwrap()
-            .effects
             .iter()
             .filter(|e| e.kind == 2 && e.duration_type == crate::game::effects::DURATION_INNATE && !e.invalid)
             .map(|e| e.creator)
@@ -1153,7 +1152,7 @@ mod tests {
         let c = corpse(&mut w, 0);
         let held = bagged(&mut w, c);
         hold(&mut w, held);
-        w.get_mut(held).unwrap().effects.push(crate::game::effects::EffectData {
+        w.effects_mut(held).unwrap().push(crate::game::effects::EffectData {
             id: 900,
             kind: 2,
             duration_type: crate::game::effects::DURATION_INNATE,
@@ -1197,7 +1196,7 @@ mod tests {
     fn update_corpse_decay_counts_nothing_before_death_is_raised() {
         let mut w = World::default();
         let c = corpse(&mut w, 0);
-        w.get_mut(c).unwrap().effects[0].engine.set_flag(3, 0);
+        w.effects_mut(c).unwrap()[0].engine.set_flag(3, 0);
         update_corpse_decay(&mut w, c, 1.0);
         assert_eq!(dead_ms(&w, c), 0.0);
         assert!(w.decay.pending.is_empty());
@@ -1638,7 +1637,7 @@ mod corpse_tests {
     fn corpse(w: &mut World, area: u32, effects: Vec<EffectData>) -> u32 {
         let c = creature(w, area, 0, Vec3::ZERO);
         set_health(w, c, 0.0);
-        w.get_mut(c).unwrap().effects = effects.into();
+        *w.effects_mut(c).unwrap() = effects.into();
         c
     }
 
@@ -1665,7 +1664,7 @@ mod corpse_tests {
         let c = corpse(&mut w, area, vec![death_effect(false, false)]);
         run(&mut w, 1.0, 70);
         assert_eq!(crate::test_support::creature_data(w.get(c).unwrap()).decay.dead_ms, 0.0);
-        w.get_mut(c).unwrap().effects[0].engine.set_flag(3, 1);
+        w.effects_mut(c).unwrap()[0].engine.set_flag(3, 1);
         run(&mut w, 1.0, 70);
         assert!(w.get(c).is_none(), "decayed once its DEATH was raised");
     }

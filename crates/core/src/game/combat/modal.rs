@@ -273,9 +273,8 @@ pub fn cancel_auto_modals(game: &mut Game<'_>, creature: u32) {
 
 /// The ability of the shapechange effect `0x0071DEE0` finds on the creature: 0 for none.
 fn shapechange_ability(world: &World, creature: u32) -> i32 {
-    world.get(creature).map_or(0, |o| {
-        o.effects
-            .valid()
+    world.effects(creature).map_or(0, |o| {
+        o.valid()
             .filter(|e| {
                 e.ability != 0
                     && !matches!(

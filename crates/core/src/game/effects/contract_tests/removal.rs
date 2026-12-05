@@ -137,7 +137,7 @@ fn removing_all_effects_with_injuries_ignored_spares_an_injury() {
     } in cases
     {
         let (mut w, c) = holder("");
-        w.get_mut(c).unwrap().effects = vec![held(kind, DURATION_PERMANENT, ability, c, FIRST_ID)].into();
+        *w.effects_mut(c).unwrap() = vec![held(kind, DURATION_PERMANENT, ability, c, FIRST_ID)].into();
         remove_all(&mut w, None, c, ignore_injuries, false);
         assert_eq!(valid_ids(&w, c) == [FIRST_ID], spared, "{case}");
     }
@@ -194,7 +194,7 @@ fn removing_all_effects_for_a_death_spares_a_type_that_ignores_death() {
     } in cases
     {
         let (mut w, c) = holder("");
-        w.get_mut(c).unwrap().effects = vec![held(kind, DURATION_PERMANENT, ability, c, FIRST_ID)].into();
+        *w.effects_mut(c).unwrap() = vec![held(kind, DURATION_PERMANENT, ability, c, FIRST_ID)].into();
         let data: Option<&dyn Data> = if tables { Some(&IGNORE_DEATH) } else { None };
         remove_all(&mut w, data, c, false, death);
         assert_eq!(valid_ids(&w, c) == [FIRST_ID], spared, "{case}");
@@ -206,7 +206,7 @@ fn removing_all_effects_for_a_death_spares_a_type_that_ignores_death() {
 #[test]
 fn removing_all_effects_with_both_flags_ends_what_neither_spares() {
     let (mut w, c) = holder("");
-    w.get_mut(c).unwrap().effects = vec![
+    *w.effects_mut(c).unwrap() = vec![
         held(PLAIN, DURATION_PERMANENT, INJURY, c, 1),
         held(1014, DURATION_PERMANENT, 7, c, 2),
         held(PLAIN, DURATION_PERMANENT, 7, c, 3),
@@ -252,7 +252,7 @@ fn removing_by_parameters_takes_an_ability_of_0_or_below_as_any() {
     ];
     for Case { case, ability, left } in cases {
         let (mut w, c) = holder("");
-        w.get_mut(c).unwrap().effects = removal_set(c).into();
+        *w.effects_mut(c).unwrap() = removal_set(c).into();
         let args = [
             Value::Object(c),
             Value::Int(0),
@@ -284,8 +284,8 @@ fn removing_by_creator_ends_the_creators_effects_in_its_area() {
         let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
         let far = w.add(ObjectType::Creature, "f", "", elsewhere, Vec3::ZERO);
-        w.get_mut(c).unwrap().effects = removal_set(c).into();
-        w.get_mut(far).unwrap().effects = removal_set(c).into();
+        *w.effects_mut(c).unwrap() = removal_set(c).into();
+        *w.effects_mut(far).unwrap() = removal_set(c).into();
         cmd(
             &mut w,
             None,
@@ -316,7 +316,7 @@ fn removing_by_creator_stops_the_visuals_holder_by_holder_in_x_order() {
         let mut e = held(SCRIPTED_TYPE, DURATION_PERMANENT, 0, c, id);
         e.engine.set_ints(vec![0, 0, START_ROW]);
         e.visual = Visual::Made;
-        w.get_mut(holder).unwrap().effects.push(e);
+        w.effects_mut(holder).unwrap().push(e);
     }
     cmd(
         &mut w,
@@ -403,7 +403,7 @@ fn an_ending_effects_remove_effect_sees_the_instant_effects_after_it_and_none_be
         if after {
             effects.push(held(TYPE_DAMAGE, DURATION_INSTANT, 0, keeper, 3));
         }
-        w.get_mut(keeper).unwrap().effects = effects.into();
+        *w.effects_mut(keeper).unwrap() = effects.into();
         let log = frame(&mut w, None);
         assert_eq!(log[0], REMOVE_EFFECT_EVENT, "{case}");
         // The keeper's handler prints GetHasEffects(OBJECT_SELF) last.
@@ -456,9 +456,8 @@ fn removing_an_items_visual_effect_ends_that_one_and_stops_its_visual() {
     for duration in [DURATION_EQUIPPED, DURATION_INNATE, DURATION_DEATH] {
         let mut w = World::default();
         let item = item_holding_visuals(&mut w, &[]);
-        w.get_mut(item)
+        w.effects_mut(item)
             .unwrap()
-            .effects
             .push(held(TYPE_VISUAL_EFFECT, duration, 0, item, FIRST_ID));
         cmd(
             &mut w,
@@ -501,9 +500,8 @@ fn removing_all_of_an_items_visual_effects_ends_each_and_stops_its_visual() {
         )
     });
     for (id, duration) in [(4, DURATION_EQUIPPED), (5, DURATION_INNATE), (6, DURATION_DEATH)] {
-        w.get_mut(item)
+        w.effects_mut(item)
             .unwrap()
-            .effects
             .push(held(TYPE_VISUAL_EFFECT, duration, 0, item, id));
     }
     w.visuals.forget_stops();

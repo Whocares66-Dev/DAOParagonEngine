@@ -462,14 +462,11 @@ mod tests {
         };
         wield(&mut s, killer, WeaponSet::TwoHanded);
         wield(&mut s, victim, WeaponSet::None);
-        s.w.get_mut(victim)
-            .unwrap()
-            .effects
-            .push(crate::game::effects::EffectData {
-                kind: crate::game::effects::record::TYPE_DEATH,
-                creator: killer,
-                ..Default::default()
-            });
+        s.w.effects_mut(victim).unwrap().push(crate::game::effects::EffectData {
+            kind: crate::game::effects::record::TYPE_DEATH,
+            creator: killer,
+            ..Default::default()
+        });
         s.raise(killer, DEATHBLOW_ATTACK, "");
         s.raise(victim, DEATHBLOW_DIE_MERGE, "");
         // The victim holds no weapons with a deathblow of its own, and nothing killed the killer.

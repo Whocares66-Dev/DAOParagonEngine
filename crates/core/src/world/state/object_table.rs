@@ -1,10 +1,10 @@
 //! `WorldDatabase` with its `IdPool`s and `CGameObjectArray`: an object made, found by its id, given another id,
 //! destroyed.
 //!
-//! Each object is an entity of the Bevy world under [`World`]: its [`ObjectId`], its [`Kind`] and its [`Object`]. The id
-//! is the exe's (the pools of [`WorldIds`](crate::world::area_index::WorldIds)), the one a script, a save or a test sees;
-//! the entity is never seen outside. [`Objects`] finds an entity by its id, kept by the id's own hooks, in ascending id
-//! order, the order every pass over the objects takes.
+//! Each object is an entity of the Bevy world under [`World`]: its [`ObjectId`], its [`Kind`], its [`Object`] and the
+//! [`Effects`] it holds. The id is the exe's (the pools of [`WorldIds`](crate::world::area_index::WorldIds)), the one a
+//! script, a save or a test sees; the entity is never seen outside. [`Objects`] finds an entity by its id, kept by the
+//! id's own hooks, in ascending id order, the order every pass over the objects takes.
 
 use crate::math::Vec3;
 use crate::rendering::model_lod_level::LOD_CLASS_CONSTRUCTED;
@@ -12,6 +12,7 @@ use crate::rendering::model_lod_level::NO_MODEL_LEVEL;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::effect_pictures::VfxRemoval;
+use crate::world::state::effects_holder::Effects;
 use crate::world::state::object::Object;
 use crate::world::state::object::ObjectType;
 use crate::world::state::script_variables::Locals;
@@ -161,7 +162,6 @@ impl World {
                 loaded: Default::default(),
                 interaction_radius: 0.0,
                 abilities: Default::default(),
-                effects: Default::default(),
                 timer: Default::default(),
                 disabled_events: Default::default(),
                 current_event: None,
@@ -196,6 +196,7 @@ impl World {
                     Default::default()
                 },
             },
+            Effects::default(),
         ));
         if kind.is_object() {
             self.visible_order.push(id);
@@ -343,9 +344,9 @@ impl World {
         self.0.get_mut::<Object>(entity).map(Mut::into_inner)
     }
 
-    /// The objects of `made` moved into this world under their ids (each one's kind and object), in place of this world's,
-    /// which are despawned with their entities; `made`'s id pools with them. The Bevy world itself is kept: a host's own
-    /// entities and resources stay, and what it kept on an old object's entity goes with that entity.
+    /// The objects of `made` moved into this world under their ids (each one's kind, object and effects), in place of
+    /// this world's, which are despawned with their entities; `made`'s id pools with them. The Bevy world itself is
+    /// kept: a host's own entities and resources stay, and what it kept on an old object's entity goes with that entity.
     pub(crate) fn replace_objects(&mut self, made: &mut World) {
         let gone: Vec<Entity> = self.0.resource::<Objects>().by_id.values().copied().collect();
         for entity in gone {
@@ -355,8 +356,8 @@ impl World {
             let Some(entity) = made.entity_of(id) else {
                 continue;
             };
-            if let Some((kind, object)) = made.0.entity_mut(entity).take::<(Kind, Object)>() {
-                self.0.spawn((ObjectId(id), kind, object));
+            if let Some((kind, object, effects)) = made.0.entity_mut(entity).take::<(Kind, Object, Effects)>() {
+                self.0.spawn((ObjectId(id), kind, object, effects));
             }
         }
         self.0.resource_mut::<Objects>().ids = made.0.resource::<Objects>().ids;
@@ -446,9 +447,8 @@ impl World {
         // REMOVE_EFFECT is raised, but a native type's remove handler runs. The area of effect an EFFECT_TYPE_AOE effect
         // made (0x007A0520) is asked to be destroyed. The other native handlers (visuals, movement rate, alpha) leave
         // nothing in this world once their holder is gone.
-        let areas: Vec<u32> = self.get(id).map_or_else(Vec::new, |o| {
-            o.effects
-                .valid()
+        let areas: Vec<u32> = self.effects(id).map_or_else(Vec::new, |o| {
+            o.valid()
                 .filter(|e| e.kind == crate::game::effects::TYPE_AOE)
                 .filter_map(|e| e.script.objects().first().copied())
                 .collect()

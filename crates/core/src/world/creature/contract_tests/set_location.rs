@@ -68,8 +68,8 @@ fn a_creature_set_into_an_area_has_its_effects_applied_again() {
         let (mut w, c, here, there) = controlled_in_area();
         let item = w.add(ObjectType::Item, "i", "i", here, Vec3::ZERO);
         w.get_mut(c).unwrap().equipped.insert(SLOT, item);
-        w.get_mut(c).unwrap().effects.push(stopped_visual(c, 1));
-        w.get_mut(item).unwrap().effects.push(stopped_visual(item, 2));
+        w.effects_mut(c).unwrap().push(stopped_visual(c, 1));
+        w.effects_mut(item).unwrap().push(stopped_visual(item, 2));
         let area = if elsewhere { there } else { here };
         match by {
             By::Script => crate::game::commands::script_commands::set_location(
@@ -87,7 +87,7 @@ fn a_creature_set_into_an_area_has_its_effects_applied_again() {
             &[]
         };
         assert_eq!(w.visuals.shown(), want, "{case}: the creature's, then the item's");
-        assert_eq!(w.get(item).unwrap().effects[0].visual.is_made(), shown, "{case}");
+        assert_eq!(w.effects(item).unwrap()[0].visual.is_made(), shown, "{case}");
         if let By::Class = by {
             assert_eq!(w.located, [c], "{case}: its ring placed again");
         }
@@ -109,7 +109,7 @@ fn a_creature_set_into_no_area_switches_its_items_effects_off_and_on() {
         }
         let item = p.w.add(ObjectType::Item, "i", "i", OBJECT_INVALID, Vec3::ZERO);
         p.w.get_mut(c).unwrap().equipped.insert(SLOT, item);
-        p.w.get_mut(item).unwrap().effects.push(EffectData {
+        p.w.effects_mut(item).unwrap().push(EffectData {
             // Its visual made: `ApplyVisualEffect` 0x007A00A0 wrote the row into engine int 2.
             engine: DataArrays::from(Lists {
                 ints: vec![0, 0, VISUAL_ROW],
@@ -120,7 +120,7 @@ fn a_creature_set_into_no_area_switches_its_items_effects_off_and_on() {
         });
         class_set_location(&mut p.w, c, OBJECT_INVALID, Vec3::ZERO, SET_LOCATION_MODE_MOVE);
         assert_eq!(p.w.visuals.stops(), [(item, 1, true)], "{case}: switched off, at once");
-        let effects = &p.w.get(item).unwrap().effects;
+        let effects = p.w.effects(item).unwrap();
         assert_eq!(effects.len(), 1, "{case}: kept");
         assert!(effects[0].visual.is_made(), "{case}: switched on again");
     }

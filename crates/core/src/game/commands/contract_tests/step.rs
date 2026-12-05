@@ -2045,7 +2045,7 @@ fn an_effect_end_under_a_top_paralysis_resumes_the_animation() {
         for status in RESULTS {
             let (mut w, _, c) = owner();
             for effect in effects.clone() {
-                w.get_mut(c).unwrap().effects.push(effect);
+                w.effects_mut(c).unwrap().push(effect);
             }
             w.command_ended(c, &of(EXECUTE_EFFECT), status, false);
             let expected: &[(u32, bool)] = if resumed { &[(c, true)] } else { &[] };

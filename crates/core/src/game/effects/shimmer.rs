@@ -93,9 +93,8 @@ pub(crate) fn remove_markers(game: &mut Game<'_>, object: u32) {
 /// The ids of the valid, innate marker effects an object holds: what the exe's matchers `TypeIs` 2, `DurationTypeIs` 5
 /// and `InvalidWordIs` 0 pass (0x0069B830, 0x0069B900).
 fn innate_markers(world: &World, object: u32) -> Vec<i32> {
-    world.get(object).map_or_else(Vec::new, |o| {
-        o.effects
-            .valid()
+    world.effects(object).map_or_else(Vec::new, |o| {
+        o.valid()
             .filter(|e| e.kind == TYPE_INTERACTIVE_MARKER && e.duration_type == DURATION_INNATE)
             .map(|e| e.id)
             .collect()
@@ -129,11 +128,9 @@ pub(super) fn apply_marker(world: &mut World, holder: u32, marker: &mut EffectDa
 /// hidden while nothing may glitter ([`glitter_is_off`]), made again otherwise. Only for a valid marker of that id: an
 /// ended one is left as it is.
 pub(super) fn show_or_hide(world: &mut World, holder: u32, id: i32) {
-    let holds_the_marker = world.get(holder).is_some_and(|o| {
-        o.effects
-            .valid()
-            .any(|e| e.id == id && e.kind == TYPE_INTERACTIVE_MARKER)
-    });
+    let holds_the_marker = world
+        .effects(holder)
+        .is_some_and(|o| o.valid().any(|e| e.id == id && e.kind == TYPE_INTERACTIVE_MARKER));
     if !holds_the_marker {
         return;
     }
@@ -174,9 +171,8 @@ pub(crate) fn hide(world: &mut World, holder: u32) {
 /// (pushed at 0x007F30CE) and the `InvalidWordIs` 0 that the stop adds (pushed at 0x007A0820), with no test of the
 /// duration type.
 fn valid_markers(world: &World, holder: u32) -> Vec<i32> {
-    world.get(holder).map_or_else(Vec::new, |o| {
-        o.effects
-            .valid()
+    world.effects(holder).map_or_else(Vec::new, |o| {
+        o.valid()
             .filter(|e| e.kind == TYPE_INTERACTIVE_MARKER)
             .map(|e| e.id)
             .collect()

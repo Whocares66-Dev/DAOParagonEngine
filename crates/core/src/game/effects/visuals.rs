@@ -50,12 +50,12 @@
 use super::death::has_top_death_effect;
 use super::life::EngineType;
 use super::manager::{EffectFilter, Test};
-use super::{DURATION_INNATE, DURATION_INSTANT, EffectData, TYPE_VISUAL_EFFECT};
+use super::{DURATION_INNATE, DURATION_INSTANT, EffectData, EffectList, TYPE_VISUAL_EFFECT};
 use crate::game::data_arrays::{Flag, Float, Int, Vector};
 use crate::math::Vec3;
 use crate::rendering::visual_effect::phases::ClipLengths;
 use crate::world::World;
-use crate::world::state::object::{Object, ObjectType};
+use crate::world::state::object::ObjectType;
 
 /// The visual of an effect: the exe's handle (+0x74), which is -1 or names a visual the visual effects manager plays.
 /// Neither a script nor a save sees it: a copy of an effect keeps it (`CGameEffect_copy` 0x00A65130), a save does not
@@ -213,7 +213,7 @@ struct HolderNow {
 impl HolderNow {
     fn of(world: &World, holder: u32) -> HolderNow {
         HolderNow {
-            dead: world.get(holder).is_some_and(|o| has_top_death_effect(o, false)),
+            dead: world.effects(holder).is_some_and(|o| has_top_death_effect(o, false)),
             model_level: world.get_model_lod_level(holder),
         }
     }
@@ -319,8 +319,8 @@ pub(super) fn show_kept(world: &mut World, holder: u32, e: &EffectData) {
 pub(super) fn make_listed(world: &mut World, holder: u32, id: i32, effect_type: i32) {
     let onto = HolderNow::of(world, holder);
     let listed = world
-        .get_mut(holder)
-        .and_then(|o| o.effects.valid_mut().find(|e| e.id == id && e.kind == effect_type));
+        .effects_mut(holder)
+        .and_then(|o| o.valid_mut().find(|e| e.id == id && e.kind == effect_type));
     let Some(e) = listed else {
         return;
     };
@@ -367,9 +367,11 @@ pub(crate) fn make_named(world: &mut World, holder: u32, e: &mut EffectData) -> 
 /// (`StartHeldVisualCallback` 0x0079F3B0) and, where its visual is made, the host told (`VfxManager::StartHeldEffect`
 /// 0x0079D810 on the effect's handle). Nothing else changes and nothing is removed.
 pub fn start_held_visual_effect(world: &mut World, holder: u32, id: i32) {
-    let Some(o) = world.get_mut(holder) else { return };
+    let Some(listed) = world.effects_mut(holder) else {
+        return;
+    };
     let mut begun = Orders::default();
-    for e in o.effects.list.iter_mut().filter(|e| e.id == id) {
+    for e in listed.list.iter_mut().filter(|e| e.id == id) {
         if e.visual_row_named() != 0 && e.held() {
             e.engine.set(HELD, 0);
             if e.visual.is_made() {
@@ -436,8 +438,8 @@ fn fit_duration(data: Option<&dyn crate::world::game::Data>, e: &mut EffectData)
 pub(crate) fn stop(world: &mut World, holder: u32, id: i32) {
     // The holder's effect of the id whose visual is made: an ended twin of the id still listed has none.
     let Some(e) = world
-        .get_mut(holder)
-        .and_then(|o| o.effects.list.iter_mut().find(|e| e.id == id && e.visual.is_made()))
+        .effects_mut(holder)
+        .and_then(|o| o.list.iter_mut().find(|e| e.id == id && e.visual.is_made()))
     else {
         return;
     };
@@ -453,7 +455,7 @@ pub(super) fn stop_listed(world: &mut World, holder: u32, id: i32, at: usize) {
     let Some(place) = super::manager::place_of(world, holder, id, at) else {
         return;
     };
-    let Some(e) = world.get_mut(holder).map(|o| &mut o.effects.list[place]) else {
+    let Some(e) = world.effects_mut(holder).and_then(|listed| listed.list.get_mut(place)) else {
         return;
     };
     if !e.visual.is_made() {
@@ -476,8 +478,8 @@ pub(super) fn stop_picture(world: &mut World, holder: u32, id: i32) {
 /// invalid with `RemoveVisualEffectKeep` 0x007A0210). The holder's effects applied again, as its activation does
 /// (`CCObject::ResumeEffects` 0x006978F0), make them again.
 pub(crate) fn stop_all_effect_visuals(world: &mut World, holder: u32) {
-    let Some(o) = world.get(holder) else { return };
-    let ids: Vec<i32> = o.effects.valid().map(|e| e.id).collect();
+    let Some(listed) = world.effects(holder) else { return };
+    let ids: Vec<i32> = listed.valid().map(|e| e.id).collect();
     for id in ids {
         stop(world, holder, id);
     }
@@ -500,7 +502,7 @@ pub fn covering_visual(
     effect: Option<&EffectData>,
     applying: bool,
 ) -> Option<i32> {
-    let effects = &world.get(holder)?.effects.list;
+    let effects = &world.effects(holder)?.list;
     let rowless = |e: &EffectData| e.visual_row_named() == 0;
     let mut filter = EffectFilter::default()
         .exclude(Test::When(&rowless))
@@ -525,9 +527,8 @@ pub fn covering_visual(
 /// is wielded: for each lasting effect that shows a visual ([`EffectData::shown_row`]), its id and the row. An
 /// instant effect's visual is played once from its apply and is not among them.
 pub fn held_pictures(world: &World, object: u32) -> Vec<(i32, i64)> {
-    world.get(object).map_or_else(Vec::new, |o| {
-        o.effects
-            .list
+    world.effects(object).map_or_else(Vec::new, |o| {
+        o.list
             .iter()
             .filter(|e| e.duration_type != DURATION_INSTANT)
             .filter_map(|e| e.shown_row().map(|row| (e.id, i64::from(row))))
@@ -568,13 +569,9 @@ pub fn draws_its_visuals(world: &World, object: u32, graphics_placed: bool) -> b
 /// before the save; the visual of an effect that was never applied (one stored on an item that is not worn), which
 /// its apply makes. A loaded effect is not started (the started byte is not saved), so its holder's first update
 /// after the load fits its duration to its visual again, as the exe's does ([`start`]).
-pub fn make_loaded(holder: &mut Object) {
-    let dead = has_top_death_effect(holder, false);
-    for e in holder
-        .effects
-        .valid_mut()
-        .filter(|e| e.duration_type != DURATION_INSTANT)
-    {
+pub fn make_loaded(effects: &mut EffectList) {
+    let dead = has_top_death_effect(effects, false);
+    for e in effects.valid_mut().filter(|e| e.duration_type != DURATION_INSTANT) {
         let is_marker = EngineType::of(e.kind) == Some(EngineType::Marker);
         let left_under_death = e.kind == TYPE_VISUAL_EFFECT && e.duration_type == DURATION_INNATE && dead;
         if e.visual_row_named() > 0 && !is_marker && !left_under_death {

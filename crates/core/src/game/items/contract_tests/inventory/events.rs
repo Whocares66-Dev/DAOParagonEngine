@@ -293,13 +293,13 @@ fn a_placeable_emptied_by_a_removal_loses_its_innate_type_2_effects() {
         duration_type: DURATION_INNATE,
         ..Default::default()
     };
-    g.w.get_mut(chest).unwrap().effects = vec![
+    *g.w.effects_mut(chest).unwrap() = vec![
         innate(1, TYPE_INTERACTIVE_MARKER),
         innate(2, TYPE_INTERACTIVE_MARKER + 1),
     ]
     .into();
     let ids = |g: &Bench| -> Vec<i32> {
-        let listed = &g.w.get(chest).unwrap().effects;
+        let listed = g.w.effects(chest).unwrap();
         listed.iter().filter(|e| !e.invalid).map(|e| e.id).collect()
     };
     g.with(|f| crate::game::items::inventory::take_item(&mut f.game, first));

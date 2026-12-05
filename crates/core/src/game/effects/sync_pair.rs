@@ -135,7 +135,7 @@ fn refusal(world: &World, data: &dyn Data, holder: u32, e: &EffectData) -> Optio
     if !is_sync(data, e) {
         return None;
     }
-    let top = world.get(holder).and_then(top_animation_effect);
+    let top = world.effects(holder).and_then(top_animation_effect);
     if top.is_some_and(|top| animation_priority(top) >= animation_priority(e)) {
         return Some(Refusal::Outranked);
     }
@@ -234,8 +234,10 @@ pub(super) fn start(world: &mut World, tables: Option<&dyn Data>, holder: u32, e
 /// equal one passes, where the refusal of step 2 counts it), not for an effect that is not sync, and not while the
 /// holder carries out a deathblow (the holder's slot 0x68, the tail jump at 0x0079F1D0).
 fn may_start(world: &World, data: &dyn Data, holder: u32, e: &EffectData) -> bool {
-    let Some(o) = world.get(holder) else { return false };
-    if top_animation_effect(o).is_some_and(|top| animation_priority(top) > animation_priority(e)) {
+    let Some(listed) = world.effects(holder) else {
+        return false;
+    };
+    if top_animation_effect(listed).is_some_and(|top| animation_priority(top) > animation_priority(e)) {
         return false;
     }
     is_sync(data, e) && !is_deathblowing(world, holder)
@@ -314,10 +316,13 @@ fn take_holder(world: &mut World, data: &dyn Data, holder: u32, e: &mut EffectDa
 ///
 /// A looping animation leaves the clip and the controller to the removal.
 pub fn taken_over_by_its_command(world: &mut World, holder: u32, kind: i32, looping: bool) {
-    let Some(o) = world.get_mut(holder).filter(|o| o.kind == ObjectType::Creature) else {
+    if !world.get(holder).is_some_and(|o| o.kind == ObjectType::Creature) {
         return;
-    };
-    let Some(e) = o.effects.list.iter_mut().find(|e| e.kind == kind && !e.invalid) else {
+    }
+    let Some(e) = world
+        .effects_mut(holder)
+        .and_then(|listed| listed.list.iter_mut().find(|e| e.kind == kind && !e.invalid))
+    else {
         return;
     };
     if e.took(Taken::Tree) {

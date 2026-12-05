@@ -146,7 +146,7 @@ fn an_equip_outside_the_weapon_slots_files_lod_class_1_and_a_weapon_does_not() {
 /// A visual effect on `c` whose picture is made (its row in engine int 2, `ApplyVisualEffect` 0x007A00A0): what
 /// `StopAllEffectVisuals` (0x007A0750) stops and an apply makes again.
 fn shown_visual(w: &mut World, c: u32, row: i32) {
-    w.get_mut(c).unwrap().effects.push(EffectData {
+    w.effects_mut(c).unwrap().push(EffectData {
         id: VISUAL_EFFECT_ID,
         kind: TYPE_VISUAL_EFFECT,
         creator: c,
@@ -211,7 +211,7 @@ fn a_change_of_appearance_stops_the_creatures_effect_visuals() {
         mode.enter(&mut g);
         g.call(c, SET_APPEARANCE_TYPE, &[O(c), I(6), I(0)]);
         assert_eq!(g.w.visuals.stops(), [(c, VISUAL_EFFECT_ID, false)], "{case}");
-        let effect = &g.w.get(c).unwrap().effects[0];
+        let effect = &g.w.effects(c).unwrap()[0];
         assert!(!effect.invalid, "{case}: still valid");
     }
 }
@@ -229,7 +229,7 @@ fn the_rebuild_after_a_change_makes_the_visuals_again_except_while_loading() {
         g.w.visuals.forget_stops();
         mode.enter(&mut g);
         g.call(c, SET_APPEARANCE_TYPE, &[O(c), I(6), I(0)]);
-        assert_eq!(g.w.get(c).unwrap().effects[0].visual.is_made(), made, "{case}");
+        assert_eq!(g.w.effects(c).unwrap()[0].visual.is_made(), made, "{case}");
         assert_eq!(
             g.w.visuals.shown().contains(&(c, VISUAL_EFFECT_ID, VISUAL_ROW)),
             made,

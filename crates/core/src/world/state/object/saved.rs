@@ -102,8 +102,8 @@ pub fn load_from_struct(game: &mut Game<'_>, id: u32, s: &dyn Source, lists: &mu
         o.set_loaded_active(active);
     }
     // The effects' visuals, made once the effects and the activity are back.
-    if let Some(o) = world.get_mut(id) {
-        crate::game::effects::visuals::make_loaded(o);
+    if let Some(effects) = world.effects_mut(id) {
+        crate::game::effects::visuals::make_loaded(effects);
     }
     // Immortal stored as `!= 0`, the byte alone (no property write).
     if let Some(immortal) = Protection::IMMORTAL.read_save(s) {

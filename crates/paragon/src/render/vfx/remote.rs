@@ -206,7 +206,7 @@ pub(crate) fn remote_choices(
     let w = rules::rules(world);
     let data = crate::scripting::install_data::InstallData::new(&install.0, None);
     let choose = |(holder, id): (u32, i32), applying: bool| {
-        let effect = w.get(holder).and_then(|o| o.effects.valid_of(id));
+        let effect = w.effects(holder).and_then(|o| o.valid_of(id));
         if applying && effect.is_none() {
             return None;
         }

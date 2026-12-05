@@ -24,7 +24,7 @@ const FLAGGED: i32 = 4;
 
 /// An effect whose flags are `flags`, held by `o`.
 fn hold_flags(w: &mut World, o: u32, flags: i32) {
-    w.get_mut(o).unwrap().effects.push(EffectData {
+    w.effects_mut(o).unwrap().push(EffectData {
         flags,
         ..EffectData::default()
     });

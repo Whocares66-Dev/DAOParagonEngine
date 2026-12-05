@@ -473,7 +473,7 @@ fn start(w: &mut World, a: u32, t: u32, kind: i32, hand: (i32, i32)) -> Deathblo
 
 /// The death effects `t` holds.
 fn deaths(w: &World, t: u32) -> Vec<crate::game::effects::EffectData> {
-    let effects = &w.get(t).unwrap().effects;
+    let effects = w.effects(t).unwrap();
     effects
         .iter()
         .filter(|e| e.duration_type == crate::game::effects::DURATION_DEATH)

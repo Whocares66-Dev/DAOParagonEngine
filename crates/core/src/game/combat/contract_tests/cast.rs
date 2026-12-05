@@ -455,20 +455,17 @@ fn an_effect_shown_fills_the_cast_records_ability_and_target() {
         );
     }
     // An effect with one object: the shown top effect's partner is none (GetObject(1) 0x00A5A2D9), written as target.
-    w.get_mut(caster)
-        .unwrap()
-        .effects
-        .push(crate::game::effects::EffectData {
-            kind: 1043,
-            ability: OVERWHELM,
-            animation: 10,
-            priority: 10,
-            script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
-                objects: vec![caster],
-                ..crate::game::data_arrays::Lists::default()
-            }),
-            ..crate::game::effects::EffectData::default()
-        });
+    w.effects_mut(caster).unwrap().push(crate::game::effects::EffectData {
+        kind: 1043,
+        ability: OVERWHELM,
+        animation: 10,
+        priority: 10,
+        script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
+            objects: vec![caster],
+            ..crate::game::data_arrays::Lists::default()
+        }),
+        ..crate::game::effects::EffectData::default()
+    });
     let (_, _, ability, partner, _) = crate::game::effects::animation::top_effect(&w, caster).unwrap();
     effect_shown(&mut w, caster, ability, partner);
     let record = crate::test_support::creature_data(w.get(caster).unwrap()).cast;

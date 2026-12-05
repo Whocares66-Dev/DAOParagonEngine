@@ -468,7 +468,7 @@ pub(super) fn refresh_tree(
             weapon_set: c.gear.active_weapon_set,
             abilities: o.abilities.clone(),
             tactics: paragon_core::ai::tactics::party_tactics::PartyTactics::of(w, id).cloned(),
-            effects: effect_icons(o.effects.valid(), |kind| {
+            effects: effect_icons(w.effects(id)?.valid(), |kind| {
                 paragon_core::game::effects::queries::considers_hostile(Some(&data), kind)
             }),
             quickbar_locked: w.interface.quickbars.get(&id).is_some_and(|b| b.locked),

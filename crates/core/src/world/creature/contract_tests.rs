@@ -255,7 +255,7 @@ pub(super) fn arm(w: &mut World, c: u32, record: i32, main: bool, off: bool, tem
 
 /// `effect` held by `c`, as an effect's apply or a save's load leaves it.
 pub(super) fn give_effect(w: &mut World, c: u32, effect: crate::game::effects::EffectData) {
-    w.get_mut(c).unwrap().effects.push(effect);
+    w.effects_mut(c).unwrap().push(effect);
 }
 
 /// A command of `kind` queued at the back of `c`'s list, not static.
@@ -448,9 +448,8 @@ pub(super) fn perceives(w: &mut World, a: u32, b: u32) -> bool {
 
 /// The death effects a creature holds.
 pub(super) fn death_effects(w: &World, c: u32) -> usize {
-    w.get(c).map_or(0, |o| {
-        o.effects
-            .valid()
+    w.effects(c).map_or(0, |o| {
+        o.valid()
             .filter(|e| e.duration_type == crate::game::effects::DURATION_DEATH)
             .count()
     })

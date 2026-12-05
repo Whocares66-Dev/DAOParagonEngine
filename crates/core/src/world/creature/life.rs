@@ -200,7 +200,7 @@ fn revive(game: &mut Game<'_>, o: u32, flag: bool) {
 /// wait for it to end.
 fn simulates_death(world: &World, o: u32) -> bool {
     world
-        .get(o)
+        .effects(o)
         .is_some_and(crate::game::effects::death::has_simulate_death)
 }
 
@@ -227,10 +227,9 @@ pub(crate) fn mana_changed(world: &mut World, tables: &dyn Data, o: u32, p: i32,
 pub(crate) fn remove_death_effects(game: &mut Game<'_>, o: u32) {
     let ids: Vec<i32> = game
         .world
-        .get(o)
+        .effects(o)
         .map(|x| {
-            x.effects
-                .valid()
+            x.valid()
                 .filter(|e| e.duration_type == crate::game::effects::DURATION_DEATH)
                 .map(|e| e.id)
                 .collect()
@@ -256,10 +255,11 @@ pub(crate) fn set_health(world: &mut World, o: u32, value: i32) {
 /// dies as any notified write kills: its perception forgotten and the death hook run, a second death effect refused as
 /// its holder has one. An immortal creature's health is held at 1 and it lives.
 pub fn die_if_saved_dead(game: &mut Game<'_>, o: u32) {
-    let dead_on_top = game
-        .world
-        .get(o)
-        .is_some_and(|x| x.kind == ObjectType::Creature && crate::game::effects::death::has_top_death_effect(x, false));
+    let dead_on_top = game.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature)
+        && game
+            .world
+            .effects(o)
+            .is_some_and(|x| crate::game::effects::death::has_top_death_effect(x, false));
     if dead_on_top && properties::health_of(game.world, o) > 0 {
         set_property(game, o, HEALTH, CURRENT, 0.0);
     }

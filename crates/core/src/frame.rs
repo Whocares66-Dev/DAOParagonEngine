@@ -1164,7 +1164,7 @@ mod tests {
         w.slice.set_clock(|| 0);
         let p = placeable(&mut w);
         let ends = w.clock().now + 10.0;
-        w.get_mut(p).unwrap().effects.push(crate::game::effects::EffectData {
+        w.effects_mut(p).unwrap().push(crate::game::effects::EffectData {
             id: 1,
             kind: SCRIPTED_EFFECT,
             duration_type: crate::game::effects::DURATION_TEMPORARY,
@@ -1172,11 +1172,11 @@ mod tests {
             ..Default::default()
         });
         frame(&mut w, 16.0);
-        assert_eq!(w.get(p).unwrap().effects.len(), 1, "its time is not up");
+        assert_eq!(w.effects(p).unwrap().len(), 1, "its time is not up");
         w.clock_mut().now = ends + 1.0;
-        assert_eq!(w.get(p).unwrap().effects.len(), 1, "not before its turn");
+        assert_eq!(w.effects(p).unwrap().len(), 1, "not before its turn");
         frame(&mut w, 16.0);
-        assert!(w.get(p).unwrap().effects.is_empty(), "ended at its turn");
+        assert!(w.effects(p).unwrap().is_empty(), "ended at its turn");
     }
 
     /// `CCPlaceable::Update` (0x0074DA40) updates the effects holder (0x0074DA72) before it steps the commands (0x0074DA78):
@@ -1212,7 +1212,7 @@ mod tests {
         w.slice.set_clock(|| 0);
         let p = placeable(&mut w);
         w.get_mut(p).unwrap().script = "chest_events".into();
-        w.get_mut(p).unwrap().effects.push(crate::game::effects::EffectData {
+        w.effects_mut(p).unwrap().push(crate::game::effects::EffectData {
             id: 1,
             kind: SCRIPTED_EFFECT,
             duration_type: crate::game::effects::DURATION_TEMPORARY,
@@ -1237,7 +1237,7 @@ mod tests {
             "the REMOVE_EFFECT ran with the command still current: {:?}",
             f.game.printed()
         );
-        assert!(w.get(p).unwrap().effects.is_empty(), "the effect ended");
+        assert!(w.effects(p).unwrap().is_empty(), "the effect ended");
         assert!(w.get(p).unwrap().current.is_none(), "then the command did");
     }
 
@@ -1305,7 +1305,7 @@ mod tests {
         let plain = item(&mut w, None);
         let ends = w.clock().now + 10.0;
         for i in [levelled, plain] {
-            w.get_mut(i).unwrap().effects.push(crate::game::effects::EffectData {
+            w.effects_mut(i).unwrap().push(crate::game::effects::EffectData {
                 id: 1,
                 kind: SCRIPTED_EFFECT,
                 duration_type: crate::game::effects::DURATION_TEMPORARY,
@@ -1314,11 +1314,11 @@ mod tests {
             });
         }
         frame(&mut w, 16.0);
-        assert_eq!(w.get(levelled).unwrap().effects.len(), 1, "its time is not up");
+        assert_eq!(w.effects(levelled).unwrap().len(), 1, "its time is not up");
         w.clock_mut().now = ends + 1.0;
         frame(&mut w, 16.0);
-        assert!(w.get(levelled).unwrap().effects.is_empty(), "ended at its turn");
-        assert_eq!(w.get(plain).unwrap().effects.len(), 1, "never updated");
+        assert!(w.effects(levelled).unwrap().is_empty(), "ended at its turn");
+        assert_eq!(w.effects(plain).unwrap().len(), 1, "never updated");
     }
 
     /// An item with a command a past step finished, at the given level.
@@ -1357,24 +1357,17 @@ mod tests {
         let mut w = World::default();
         w.slice.set_clock(|| 0);
         let plain = finished_item(&mut w, None);
-        w.get_mut(plain)
-            .unwrap()
-            .effects
-            .push(crate::game::effects::EffectData {
-                id: 1,
-                kind: SCRIPTED_EFFECT,
-                duration_type: crate::game::effects::DURATION_TEMPORARY,
-                ..Default::default()
-            });
+        w.effects_mut(plain).unwrap().push(crate::game::effects::EffectData {
+            id: 1,
+            kind: SCRIPTED_EFFECT,
+            duration_type: crate::game::effects::DURATION_TEMPORARY,
+            ..Default::default()
+        });
         for ms in [16.0, 40.0, 16.0] {
             w.clock_mut().now += 1.0;
             frame(&mut w, ms);
         }
-        assert_eq!(
-            w.get(plain).unwrap().effects.len(),
-            1,
-            "its effects holder is not updated"
-        );
+        assert_eq!(w.effects(plain).unwrap().len(), 1, "its effects holder is not updated");
         assert!(w.finished(plain), "its commands are not stepped");
         assert!(
             (0..5).all(|l| !w.slice.list(l).contains(&plain)),
@@ -1419,7 +1412,7 @@ mod tests {
         w.slice.set_clock(|| 0);
         let i = finished_item(&mut w, Some(0));
         w.get_mut(i).unwrap().script = "gem_events".into();
-        w.get_mut(i).unwrap().effects.push(crate::game::effects::EffectData {
+        w.effects_mut(i).unwrap().push(crate::game::effects::EffectData {
             id: 1,
             kind: SCRIPTED_EFFECT,
             duration_type: crate::game::effects::DURATION_TEMPORARY,
@@ -1434,7 +1427,7 @@ mod tests {
             "the REMOVE_EFFECT ran with the command still current: {:?}",
             f.game.printed()
         );
-        assert!(w.get(i).unwrap().effects.is_empty(), "the effect ended");
+        assert!(w.effects(i).unwrap().is_empty(), "the effect ended");
         assert!(w.get(i).unwrap().current.is_none(), "then the command did");
     }
 
@@ -1488,9 +1481,8 @@ mod tests {
         let area = w.get(w.hero()).unwrap().area;
         let with_instant = |w: &mut World, kind: ObjectType| {
             let id = w.add(kind, "o", "", area, Vec3::ZERO);
-            let o = w.get_mut(id).unwrap();
-            o.active = true;
-            o.effects.push(crate::game::effects::EffectData {
+            w.get_mut(id).unwrap().active = true;
+            w.effects_mut(id).unwrap().push(crate::game::effects::EffectData {
                 duration_type: crate::game::effects::DURATION_INSTANT,
                 ..Default::default()
             });
@@ -1502,8 +1494,8 @@ mod tests {
             let mut f = crate::scripting::delivery::functions(&mut w);
             update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
         }
-        assert!(w.get(placeable).unwrap().effects.is_empty(), "the placeable's aged");
-        assert_eq!(w.get(trigger).unwrap().effects.len(), 1, "the trigger's did not");
+        assert!(w.effects(placeable).unwrap().is_empty(), "the placeable's aged");
+        assert_eq!(w.effects(trigger).unwrap().len(), 1, "the trigger's did not");
     }
 
     /// A turn that changes another creature's level moves it at once (`AIMaster::SetAILevel` 0x0064B400: `LevelList::Remove`
@@ -1561,7 +1553,7 @@ mod tests {
                 heartbeat_pending: false,
             });
             // An instant effect: its holder's next age drops it (`EffectsManager::Update` 0x007A1500).
-            o.effects.push(crate::game::effects::EffectData {
+            w.effects_mut(id).unwrap().push(crate::game::effects::EffectData {
                 duration_type: crate::game::effects::DURATION_INSTANT,
                 ..Default::default()
             });
@@ -1575,9 +1567,9 @@ mod tests {
             let mut f = crate::scripting::delivery::functions(&mut w);
             update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
         }
-        assert!(w.get(lasting).unwrap().effects.is_empty(), "aged at its turn");
+        assert!(w.effects(lasting).unwrap().is_empty(), "aged at its turn");
         assert!(
-            !w.get(spent).unwrap().effects.is_empty(),
+            !w.effects(spent).unwrap().is_empty(),
             "the one that destroyed itself returned before its effects were aged"
         );
         // Its destroy comes due in the next drain with its owner gone (neither an area nor an object), so the handler goes

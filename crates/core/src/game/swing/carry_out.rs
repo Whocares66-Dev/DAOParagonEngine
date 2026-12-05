@@ -1024,9 +1024,8 @@ mod tests {
             let (attacker, target, order) = attacking(&mut world, 0);
             at_blow(&mut world, attacker, order, kind, None);
             world
-                .get_mut(attacker)
+                .effects_mut(attacker)
                 .unwrap()
-                .effects
                 .push(crate::game::effects::EffectData {
                     flags: crate::game::combat::attack::swing::FLAG_SWING_DISABLED,
                     ..Default::default()
@@ -1437,9 +1436,8 @@ mod tests {
             Some(swinging(target, 1)),
         );
         world
-            .get_mut(attacker)
+            .effects_mut(attacker)
             .unwrap()
-            .effects
             .push(crate::game::effects::EffectData {
                 flags: crate::game::combat::attack::swing::FLAG_SWING_DISABLED,
                 ..Default::default()
