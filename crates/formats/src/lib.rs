@@ -29,6 +29,8 @@
 //! - [`save`]: a saved game (`.das`) read whole into plain records, and its metadata (`.das.met`).
 //! - [`xml`]: an XML document as the exe's TinyXML reads one: elements, attributes and texts.
 //! - [`addins`]: the settings' `AddIns.xml`, each item as the add-in manager reads it.
+//! - [`mesh`]: a model's mesh (`.msh`): its chunks with their vertex declarations, a vertex element's values decoded,
+//!   the indices.
 
 pub mod addins;
 pub mod bytes;
@@ -41,6 +43,7 @@ pub mod gff3;
 pub mod gff4;
 
 pub mod m2da;
+pub mod mesh;
 pub mod plot;
 pub mod resources;
 
