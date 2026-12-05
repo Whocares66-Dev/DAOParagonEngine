@@ -6,7 +6,7 @@
 
 use crate::conversation::cutscene::Cutscenes;
 use crate::conversation::cutscene::loading::{CutsceneEnd, take_asked};
-use crate::conversation::dialogue::open_conversation::Dialogue;
+use crate::conversation::dialogue::open_conversation::{Dialogue, OpenAt};
 use crate::conversation::dialogue::rules_host::{InstallFiles, Installed};
 use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::ScriptCache;

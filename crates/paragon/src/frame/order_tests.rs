@@ -49,7 +49,10 @@ fn an_exclusive_user_of_the_world_and_another_user_with_no_order_between_them_ar
     assert_eq!(unordered_world_writers(with_reader.world_mut(), Update).len(), 1);
 
     let mut with_bystander = app();
-    with_bystander.add_systems(Update, (an_exclusive_user, a_bystander, a_reader.after(an_exclusive_user)));
+    with_bystander.add_systems(
+        Update,
+        (an_exclusive_user, a_bystander, a_reader.after(an_exclusive_user)),
+    );
     assert!(unordered_world_writers(with_bystander.world_mut(), Update).is_empty());
 }
 

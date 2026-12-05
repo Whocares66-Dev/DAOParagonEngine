@@ -193,7 +193,7 @@ fn drive_movies(
     // `HasViewportChanged` 0x00523A80: the screen's rectangle or the fullscreen flag differs from the last frame's.
     // The screen's rectangle is the back buffer's, the window's (`GUIManager::GetScreenRect` 0x00522BB0).
     let screen_rect = [0, 0, size.0 as i32, size.1 as i32];
-    let viewport_changed = raw
+    let viewport_changed = keep
         .viewport
         .get_or_insert_with(|| ViewportCache::gui_system(screen_rect))
         .changed(screen_rect, window.mode != bevy::window::WindowMode::Windowed);
@@ -450,602 +450,605 @@ fn drive_movies(
     // From here to the end of the movies' step the world is theirs to answer with.
     let lending = Lending::new(&lend, world, &mut keep.spare);
     let stepped = 'step: {
-    for (i, movie) in movies.0.iter_mut().enumerate() {
-        // A scene closed is told so first, as `GUISystem::CloseScreen` tells it (`StopMovie` 0x00511940 → 0x00518CD0,
-        // `_root.FinishSceneFromGame`): the movie's `SceneManager.EndMovie` runs its scene's `FinishScene_<label>`, where it
-        // pops its input contexts, then its class's `FinishScene` (a level-up sends its end there, the world map
-        // `WorldMapClosed`). A scene shown again since (the skills' movie as the spells' scene comes up over it, a screen
-        // shown alone again) finds its record finished and starts it again (`GuiMovie::Rewind` 0x00518E00: a record not
-        // shown has `StartSceneFromGame` called); one that stays closed is dropped below.
-        if closed.contains(&movie.name.as_str()) && movie.started && !movie.finished {
-            stop_movie(movie, at);
-            if tree.0.lock().unwrap().screen_open(&movie.name) {
-                movie.started = false;
-                movie.finished = false;
-            }
-        }
-        // Which movies are drawn is `IGraphicsInternal::DisplayMovies` (0x00528640): nothing while the screenshot's hide-the-interface
-        // flag (+0x154, set only by `RequestScreenshot` 0x00527F90) or `s_suppressMovies` (0x00C31646, never written) is set, and a
-        // movie only with its view's slot 0x24 true and slot 0xBC(1) true or the entry's flag set. Covered here: each movie's
-        // shown-or-hidden state (`open` and `hid` below, the engine's HideMovie/CloseScreen) and the HUD hide key (`interface_hidden`).
-        // No counterpart: the screenshot's hide flag (Paragon's screenshot keeps the interface, render/screenshot.rs), and the
-        // reference set and slots 0x24/0xBC, which are Scaleform view state that a Ruffle player has no separate copy of.
-        // A scene the engine hides is frozen, not closed (`GUISystem::HideScreen` 0x00523CB0, `HideMovie` 0x00511990): the
-        // pointer moved off it to (-999, -999) so every rollover lets go (0x00518860, 0x005188FD), one zero-time frame
-        // for the roll-outs to land, then it is neither drawn nor stepped, its contexts staying pushed, and not started
-        // again when shown. A screen the engine closes is gone (`CloseScreen` 0x00523FF0): its movie told
-        // `_root.FinishSceneFromGame` if nothing has told it yet, then its player dropped, and made again when it is
-        // opened.
-        let open = tree.0.lock().unwrap().screen_open(&movie.name);
-        // `CloseHud` closed the HUD's seven: their movies are dropped, made again when the HUD is shown.
-        let hud_closed = is_hud_movie(&movie.name) && hud_was_closed;
-        if !open && !hud_closed && hidden_not_closed(&movie.name) && movie.gui.is_some() {
-            if !movie.hid {
-                movie.held = [false; 3];
-                for call in pointer::hide_movie(movie.gui.is_some()) {
-                    match (call, movie.gui.as_mut()) {
-                        (HideCall::Move(to), Some(gui)) => gui.mouse_move(f64::from(to.0), f64::from(to.1)),
-                        // The player's step is in milliseconds.
-                        (HideCall::Step(seconds), Some(gui)) => {
-                            gui.tick(std::time::Duration::from_secs_f32(seconds).as_millis() as f64);
-                        }
-                        (HideCall::Inactive, _) => movie.hid = true,
-                        (HideCall::Move(_) | HideCall::Step(_), None) => {}
-                    }
+        for (i, movie) in movies.0.iter_mut().enumerate() {
+            // A scene closed is told so first, as `GUISystem::CloseScreen` tells it (`StopMovie` 0x00511940 → 0x00518CD0,
+            // `_root.FinishSceneFromGame`): the movie's `SceneManager.EndMovie` runs its scene's `FinishScene_<label>`, where it
+            // pops its input contexts, then its class's `FinishScene` (a level-up sends its end there, the world map
+            // `WorldMapClosed`). A scene shown again since (the skills' movie as the spells' scene comes up over it, a screen
+            // shown alone again) finds its record finished and starts it again (`GuiMovie::Rewind` 0x00518E00: a record not
+            // shown has `StartSceneFromGame` called); one that stays closed is dropped below.
+            if closed.contains(&movie.name.as_str()) && movie.started && !movie.finished {
+                stop_movie(movie, at);
+                if tree.0.lock().unwrap().screen_open(&movie.name) {
+                    movie.started = false;
+                    movie.finished = false;
                 }
             }
-            // A hidden movie is still given its tokens (`DeliverTokens` 0x00519B00 has no test of the record's active byte,
-            // and the observers' tick is the whole game's): its callbacks run while it is frozen.
-            if pointer::runs_in_load(loading_task, pointer::scene_flags(&movie.name))
-                && let Some(gui) = movie.gui.as_mut()
-            {
-                gui.pump_tokens(delta, &mut |path| tree.0.lock().unwrap().walk(path));
-            }
-            shared.0.frames.lock().unwrap()[i] = None;
-            continue;
-        }
-        movie.hid = false;
-        if !open {
-            if movie.gui.is_some() || movie.started {
-                // `CloseScreen` 0x00523FF0: the movie stopped, then removed. The movie here is a scene's, made by
-                // the manager, so both are there; every definition is kept, as a cached scene's is (`CONVERTED`).
-                for call in pointer::close_screen(true, true, || true) {
-                    match call {
-                        // A movie the closing above has told is not told again.
-                        pointer::CloseCall::Stop => {
-                            if movie.started && !movie.finished {
-                                stop_movie(movie, at);
+            // Which movies are drawn is `IGraphicsInternal::DisplayMovies` (0x00528640): nothing while the screenshot's hide-the-interface
+            // flag (+0x154, set only by `RequestScreenshot` 0x00527F90) or `s_suppressMovies` (0x00C31646, never written) is set, and a
+            // movie only with its view's slot 0x24 true and slot 0xBC(1) true or the entry's flag set. Covered here: each movie's
+            // shown-or-hidden state (`open` and `hid` below, the engine's HideMovie/CloseScreen) and the HUD hide key (`interface_hidden`).
+            // No counterpart: the screenshot's hide flag (Paragon's screenshot keeps the interface, render/screenshot.rs), and the
+            // reference set and slots 0x24/0xBC, which are Scaleform view state that a Ruffle player has no separate copy of.
+            // A scene the engine hides is frozen, not closed (`GUISystem::HideScreen` 0x00523CB0, `HideMovie` 0x00511990): the
+            // pointer moved off it to (-999, -999) so every rollover lets go (0x00518860, 0x005188FD), one zero-time frame
+            // for the roll-outs to land, then it is neither drawn nor stepped, its contexts staying pushed, and not started
+            // again when shown. A screen the engine closes is gone (`CloseScreen` 0x00523FF0): its movie told
+            // `_root.FinishSceneFromGame` if nothing has told it yet, then its player dropped, and made again when it is
+            // opened.
+            let open = tree.0.lock().unwrap().screen_open(&movie.name);
+            // `CloseHud` closed the HUD's seven: their movies are dropped, made again when the HUD is shown.
+            let hud_closed = is_hud_movie(&movie.name) && hud_was_closed;
+            if !open && !hud_closed && hidden_not_closed(&movie.name) && movie.gui.is_some() {
+                if !movie.hid {
+                    movie.held = [false; 3];
+                    for call in pointer::hide_movie(movie.gui.is_some()) {
+                        match (call, movie.gui.as_mut()) {
+                            (HideCall::Move(to), Some(gui)) => gui.mouse_move(f64::from(to.0), f64::from(to.1)),
+                            // The player's step is in milliseconds.
+                            (HideCall::Step(seconds), Some(gui)) => {
+                                gui.tick(std::time::Duration::from_secs_f32(seconds).as_millis() as f64);
                             }
-                        }
-                        pointer::CloseCall::Remove { .. } => {
-                            movie.gui = None;
-                            // The manager's lists let the destroyed movie go (`RemoveUnshownMovies` 0x00515320).
-                            keep.pointer.forget(i);
+                            (HideCall::Inactive, _) => movie.hid = true,
+                            (HideCall::Move(_) | HideCall::Step(_), None) => {}
                         }
                     }
                 }
-                movie.finished = false;
-                movie.started = false;
-                movie.elapsed = 0.0;
-                // The new movie has been sent no press: a press of the old one, timed on the old clock, is no first half of
-                // a double click on the new one, and it holds no button.
-                movie.last_press = [None; 3];
-                movie.double = [false; 3];
-                movie.held = [false; 3];
-                movie.art_hidden = false;
-                movie.picture_bound = false;
-                movie.drawn = false;
-                movie.outro_played = false;
-                shared.0.frames.lock().unwrap()[i] = None;
-            }
-            continue;
-        }
-        let failed = movie.gui.is_none() && movie.started;
-        let asked = create_movie_view(movie.gui.is_some(), failed, device.is_some());
-        if asked == MovieView::NoManager {
-            break 'step false;
-        }
-        if asked == MovieView::Made {
-            let Some(device) = device.clone() else { break 'step false };
-            let index = install.0.clone();
-            let file = format!("{}.gfx", movie.name.trim_end_matches(".gfx"));
-            let mut movie_size = view;
-            // A new movie's scale is real speed (`GuiMovie::GuiMovie` 0x0051A040).
-            let time_scale = Arc::new(Mutex::new(paragon_core::gui::system::GUI_MOVIE_TIME_SCALE));
-            let advances: Arc<Mutex<Vec<f32>>> = Arc::default();
-            let result = (|| {
-                let swf = converted(&index, &file)?;
-                // What a movie loads: other movies (the fonts), and pictures by `img://`.
-                let pictures = RefCell::new(atlases(&index).fresh().with_registered(registered.0.clone()));
-                let install = index.clone();
-                let files = Box::new(move |url: &str| {
-                    let rest = url.strip_prefix("img://").or_else(|| url.strip_prefix("imgps://"));
-                    if let Some(name) = rest {
-                        debug!("gui: img://{name}");
-                        // A file's picture (`FILE:<path>`, the bridge having escaped it into a path).
-                        let named;
-                        let name = match name.strip_prefix("file/") {
-                            Some(escaped) => {
-                                named = format!("FILE:{}", unescape(escaped));
-                                named.as_str()
-                            }
-                            None => name,
-                        };
-                        return pictures
-                            .borrow_mut()
-                            .picture(name.trim_end_matches('/'))
-                            .map(|p| p.png());
-                    }
-                    let file = url.rsplit('/').next().unwrap_or("");
-                    // A movie loaded into a movie (the fonts'): its pictures resolved too.
-                    converted(&install, &file.replace(".swf", ".gfx"))
-                        .ok()
-                        .map(|s| s.as_ref().clone())
-                });
-                let hook = Hook {
-                    time_scale: time_scale.clone(),
-                    advanced: 0,
-                    advances: advances.clone(),
-                    install: index.clone(),
-                    talks: talks.clone(),
-                    tree: tree.0.clone(),
-                    calls: calls.0.clone(),
-                    messages: messages.0.clone(),
-                    sounds: sounds.clone(),
-                    contexts: contexts.clone(),
-                    movie: movie.name.clone(),
-                    tags: crate::conversation::dialogue::talks::dialog_tags(&index),
-                    lend: lend.clone(),
-                };
-                // As the engine makes a view (lib-agent-2): the view is the window's, NoScale, centred; the movie is told its
-                // authored size (`_root.OriginalStageWidth`, from its header); the layouts are made against the window.
-                let own = gfx::stage_size(&swf).unwrap_or((1024, 768));
-                movie_size = own;
-                // `gui_movie` (0x0051A040) gives it its own name too (the engine's record name, which a message box's callbacks
-                // name the movie by) and starts its cursor again.
-                let init = gui_movie(&mut tree.0.lock().unwrap(), &movie.name, own);
-                let _device_phase = daolib_sys::profile::phase("gui Gui::on_device");
-                let mut gui = Gui::on_device(
-                    device,
-                    &swf,
-                    &file.replace(".gfx", ".swf"),
-                    view,
-                    files,
-                    Some(Box::new(hook)),
-                    &init,
-                    (shared.0.layers.clone(), i),
-                )?;
-                // The game's two fonts, as its GFxFontMap names them.
-                if let (Ok(text), Ok(title)) = (index.read("nogard_text.ttf"), index.read("nogard.ttf")) {
-                    gui.register_font(&["$BodyFont", "Dragon Text"], &text);
-                    gui.register_font(&["$TitleFont", "Nogard"], &title);
-                }
-                Ok::<_, String>(gui)
-            })();
-            match result {
-                Ok(gui) => {
-                    movie.gui = Some(gui);
-                    movie.time_scale = time_scale;
-                    movie.advances = advances;
-                    movie.size = view;
-                    movie.own = movie_size;
-                }
-                Err(e) => {
-                    error!("gui {}: {e}", movie.name);
-                    movie.started = true;
-                    if movie.name == "worldmap" {
-                        tree.0.lock().unwrap().map_movie = false;
-                    }
-                    continue;
-                }
-            }
-        }
-        let Some(gui) = movie.gui.as_mut() else { continue };
-        movie.elapsed += dt;
-        // The manager's moves for this movie (`SendMouseMoves`), before it is stepped as the update does (0x00516760).
-        if gui.is_ready() {
-            for call in moves.iter() {
-                if let Call::Move { movie: m, to } = call
-                    && *m == i
+                // A hidden movie is still given its tokens (`DeliverTokens` 0x00519B00 has no test of the record's active byte,
+                // and the observers' tick is the whole game's): its callbacks run while it is frozen.
+                if pointer::runs_in_load(loading_task, pointer::scene_flags(&movie.name))
+                    && let Some(gui) = movie.gui.as_mut()
                 {
-                    gui.mouse_move(f64::from(to.0), f64::from(to.1));
+                    gui.pump_tokens(delta, &mut |path| tree.0.lock().unwrap().walk(path));
                 }
-            }
-        }
-        // `MovieRecord::Step` 0x0051ADA0 and `DeliverTokens` 0x00519B00: while the loading task runs only the loading movies
-        // are stepped and given their tokens.
-        let runs = pointer::runs_in_load(loading_task, pointer::scene_flags(&movie.name));
-        if runs {
-            let _span = bevy::log::info_span!("gui tick").entered();
-            // The movie's advance is the dt times its time scale (`MovieRecord::Step`'s `FMUL` of +0x30, 0x0051AE26).
-            let scaled = paragon_core::gui::system::movie_record_step_dt(dt, *movie.time_scale.lock().unwrap());
-            gui.tick(f64::from(scaled) * f64::from(paragon_core::ai::ai_slice::MS_PER_SECOND));
-            // The steps its `AdvanceFrame`s asked for (the view's `Advance`, 0x0051CD11), each by its own time.
-            let advances = std::mem::take(&mut *movie.advances.lock().unwrap());
-            for dt in advances {
-                gui.tick(f64::from(dt) * f64::from(paragon_core::ai::ai_slice::MS_PER_SECOND));
-            }
-        }
-        if !gui.is_ready() {
-            continue;
-        }
-        // The page's paperdoll, given its movie as the engine gives it (0x007BC600 -> 0x0051A5D0): the movie's picture
-        // `paperdoll` is the figure's render target, before the movie's first frame is drawn (gui::paperdoll.rs).
-        if !movie.picture_bound {
-            movie.picture_bound = true;
-            if let Some(target) = paperdoll
-                .as_ref()
-                .filter(|_| PAPERDOLL_ART.iter().any(|(m, _)| *m == movie.name))
-                && let Some(device) = device.as_ref()
-                && !gui.bind_bitmap(crate::ui::paperdoll::PICTURE, target.texture(&device.device))
-            {
-                warn!(
-                    "gui {}: no picture {} for the paperdoll",
-                    movie.name,
-                    crate::ui::paperdoll::PICTURE
-                );
-            }
-        }
-        // The window changed: the view is the new size and the movie is laid out again, as the engine does.
-        if movie.size != view || viewport_changed {
-            gui.resize(view);
-            movie.size = view;
-            resized.push((movie.image.id(), view));
-            gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
-        }
-        if !movie.started {
-            movie.started = true;
-            // PARAGON_GUI_TRACE_MOUSE: each mouse event the movie is sent, and what it lands on, in the log.
-            if std::env::var_os("PARAGON_GUI_TRACE_MOUSE").is_some() {
-                gui.set_variable("_global.daoTrace", ExternalValue::Bool(true));
-            }
-            // As the engine shows a screen: `_root.StartSceneFromGame()` (the movie asks for its platform, sets
-            // `GUISystem.RunningInGame` and begins), then the layouts, against the stage's size.
-            // `GUIScene::OnShow` (0x00A55820) plays the interface sound row 2, "Click" (the book opening), for a scene whose `b`
-            // has bit 2 (the test at 0x00A55883): `pointer::scene_b`, the character record, the journal, the map, the store and
-            // the skills' and spells' `abilities` (b = 10), the saving screen (b = 6) and the achievement popup (b = 2). Closing a screen resets `started`, so it is
-            // every show of the scene, as the exe's.
-            if paragon_core::gui::scenes::gui_scene_on_show(pointer::scene_b(&movie.name)).click {
-                sounds.push(
-                    paragon_core::gui::scenes::SCENE_SHOW_SOUND_ROW,
-                    paragon_core::gui::scenes::SCENE_SHOW_SOUND,
-                );
-            }
-            gui.invoke("_root", "StartSceneFromGame", &[]);
-            gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
-        }
-        // The loading screen's end: the engine plays the movie's Outro (`_root.PlayScene("Outro")`, 0x005119F0) and closes the
-        // scene when the movie names it in `_root.WaitingToBeStopped` (0x0051AE72). Loading alone: LightLoading's `b` has no
-        // outro bit, so its close drops it at once (`GUIScene::Close` 0x00A55910, the load screen's `run`).
-        if movie.name == "load_town" {
-            let outro = tree.0.lock().unwrap().loading_outro;
-            if outro && !movie.outro_played {
-                play_outro_now(gui, &movie.name, &mut movie.outro_played);
-            } else if movie.outro_played
-                && matches!(gui.get_variable("_root.WaitingToBeStopped"), ExternalValue::String(s) if !s.is_empty())
-            {
-                tree.0.lock().unwrap().loading_closed = true;
-            }
-        }
-        // The Saving scene's end likewise: its hide plays the Outro (its scene flags' bit 4, 0x00A55910), and the movie's frame
-        // 31 names the scene to close (saving.rs).
-        if movie.name == "savescreen" {
-            let outro = tree.0.lock().unwrap().saving_outro;
-            if outro && !movie.outro_played {
-                play_outro_now(gui, &movie.name, &mut movie.outro_played);
-            } else if movie.outro_played
-                && matches!(gui.get_variable("_root.WaitingToBeStopped"), ExternalValue::String(s) if !s.is_empty())
-            {
-                tree.0.lock().unwrap().saving_closed = true;
-            }
-        }
-        if !movie.art_hidden
-            && movie.elapsed > 0.5
-            && let Some((_, clip)) = PAPERDOLL_ART.iter().find(|(m, _)| *m == movie.name)
-        {
-            movie.art_hidden = true;
-            gui.set_variable(&format!("{clip}._visible"), ExternalValue::Bool(false));
-        }
-        // The data the movie observes, delivered as the engine delivers it.
-        tree.0.lock().unwrap().resolution = size;
-        // (The tree is locked per lookup: the callbacks the batch runs ask the hook for more.)
-        if runs {
-            gui.pump_tokens(delta, &mut |path| tree.0.lock().unwrap().walk(path));
-        }
-        // A travel's leg: the engine's load step 7 asks the world map's movie whether it is still travelling and animating its
-        // route (GUIWorldMap 0x0072EDC0, WorldMap.as's `GetTravelling` and `GetAnimating`); gui_map.rs's `travel` holds the load.
-        if movie.name == "worldmap" && tree.0.lock().unwrap().map_leg != paragon_core::gui::panels::world_map::Leg::None
-        {
-            let travelling = matches!(gui.invoke("WorldMap", "GetTravelling", &[]), ExternalValue::Bool(true));
-            let animating = matches!(gui.invoke("WorldMap", "GetAnimating", &[]), ExternalValue::Bool(true));
-            tree.0.lock().unwrap().map_motion = Some((travelling, animating));
-        }
-        // The conversation movie is told when a line's voice ends (`Conversation.OnNPCLineFinished`, the engine's call from
-        // the dialogue mode): with subtitles at 0 it shows a voiced line's text, if replies are to come, 5 s after.
-        if movie.name == paragon_core::gui::views::CONVERSATION_MOVIE {
-            let over = tree
-                .0
-                .lock()
-                .unwrap()
-                .conversation
-                .as_ref()
-                .is_some_and(|c| c.voice_over);
-            // Each frame the voice is finished, as the exe calls it (0x0068DDD0 -> 0x0068CC60); the movie's own `m_bDoCallback`
-            // lets the first call do its work (Conversation.as's OnNPCLineFinished).
-            if over
-                && let Some(call) =
-                    paragon_core::gui::views::invoke_conversation_on_npc_line_finished(&[movie.name.as_str()])
-            {
-                gui.invoke(&call.object, &call.method, &[]);
-            }
-        }
-        // The floaty layer's lists, given once a frame as the engine's update gives them (0x0063E5B0, floaty.rs), kept while
-        // the movie cannot take them.
-        if movie.name == "floatylayer" {
-            let batch = {
-                let mut t = tree.0.lock().unwrap();
-                t.floaty_ready = true;
-                std::mem::take(&mut t.floaty)
-            };
-            crate::ui::floaty::deliver(batch, gui);
-        }
-        // The area map's batch of creatures, as the engine pushes it (`SharedMap.Batch*`), then the movie's update.
-        //
-        // map.rs builds each scene's batch when `UpdateSharedMapCreatures` (0x00610D50) would: the minimap's at most 15 times a
-        // second, the full map's when it is shown. Each is sent once its movie has started (the exe's gate: the scene's movie
-        // found, `ScaleformManager::FindMovie`).
-        let (pending, fogged) = if matches!(movie.name.as_str(), "minimap" | "map") && movie.started {
-            let t = tree.0.lock().unwrap();
-            let (built, sent) = if movie.name == "minimap" {
-                (&t.mapview.minimap_batch, &mut keep.map_batch.0)
-            } else {
-                (&t.mapview.map_batch, &mut keep.map_batch.1)
-            };
-            let pending = (built.serial != *sent).then(|| {
-                *sent = built.serial;
-                (built.ids.clone(), built.positions.clone(), built.flags.clone())
-            });
-            (pending, movie.name == "map" && t.mapview.fogged)
-        } else {
-            (None, false)
-        };
-        // The area map's fog: the clip for `mapmask` holds the picture through the explored ground (gui_map.rs, fog.rs), shown
-        // as it is, in the place of the three layers' `alpha` and `erase` blends, which Ruffle does not make of them what the
-        // game's Scaleform does: that clip is drawn normally and the two copies of the picture are hidden. The host's own, set
-        // each frame the map's movie is up (no part of the batch).
-        if fogged {
-            let map = "Map.cm_MapContainer.Map_mc";
-            gui.set_variable(
-                &format!("{map}.MapMask_mc.blendMode"),
-                ExternalValue::String("normal".into()),
-            );
-            for clip in ["MapImage_mc", "MapImageAlpha_mc"] {
-                gui.set_variable(&format!("{map}.{clip}._visible"), ExternalValue::Bool(false));
-            }
-        }
-        if let Some((ids, positions, flags)) = pending {
-            let list = |v: Vec<f64>| ExternalValue::List(v.into_iter().map(ExternalValue::Number).collect());
-            gui.set_variable(
-                "SharedLibrary.SharedMap.BatchCreatureIDs",
-                list(ids.iter().map(|i| f64::from(*i)).collect()),
-            );
-            gui.set_variable(
-                "SharedLibrary.SharedMap.BatchCreaturePositionsOrientations",
-                list(positions.iter().map(|f| f64::from(*f)).collect()),
-            );
-            gui.set_variable(
-                "SharedLibrary.SharedMap.BatchCreatureFlags",
-                list(flags.iter().map(|i| f64::from(*i)).collect()),
-            );
-            if movie.name == "minimap" {
-                gui.invoke("MiniMap.Instance", "UpdateMinimap", &[]);
-            } else {
-                gui.invoke("Map", "UpdateAreaMap", &[]);
-            }
-        }
-        // The engine's calls into this movie (`InvokeCallbackMessage`, the message box's buttons, a screen's show).
-        let calls: Vec<Invoke> = {
-            let mut t = tree.0.lock().unwrap();
-            for row in std::mem::take(&mut t.gui_sounds) {
-                sounds.push(row, "Click");
-            }
-            let (mine, rest) = std::mem::take(&mut t.invokes)
-                .into_iter()
-                .partition(|c| c.movie == movie.name);
-            t.invokes = rest;
-            mine
-        };
-        let stopped = calls.iter().any(Invoke::is_stop_movie);
-        for call in calls {
-            if call.is_stop_movie() {
+                shared.0.frames.lock().unwrap()[i] = None;
                 continue;
             }
-            let args: Vec<_> = call.argument.into_iter().map(ExternalValue::String).collect();
-            gui.invoke(&call.object, &call.method, &args);
-        }
-        if stopped {
-            stop_movie(movie, at);
-        }
-        let Some(gui) = movie.gui.as_mut() else { continue };
-        // The external drag's calls into the movies: Tooltips follows the pointer (`Tooltips.StartDragging(x, y)` after a move
-        // to it, 0x0060F3D0), and the movie the drag began in is told it is over (0x0060F5E0).
-        {
-            let mut t = tree.0.lock().unwrap();
-            let start = movie.name == "tooltips" && std::mem::take(&mut t.drag.tell_tooltips);
-            let stop = t.drag.end.as_deref() == Some(movie.name.as_str());
-            let end_value = t.drag.end_value;
-            let drag_at = t.drag.at;
-            if stop {
-                t.drag.end = None;
+            movie.hid = false;
+            if !open {
+                if movie.gui.is_some() || movie.started {
+                    // `CloseScreen` 0x00523FF0: the movie stopped, then removed. The movie here is a scene's, made by
+                    // the manager, so both are there; every definition is kept, as a cached scene's is (`CONVERTED`).
+                    for call in pointer::close_screen(true, true, || true) {
+                        match call {
+                            // A movie the closing above has told is not told again.
+                            pointer::CloseCall::Stop => {
+                                if movie.started && !movie.finished {
+                                    stop_movie(movie, at);
+                                }
+                            }
+                            pointer::CloseCall::Remove { .. } => {
+                                movie.gui = None;
+                                // The manager's lists let the destroyed movie go (`RemoveUnshownMovies` 0x00515320).
+                                keep.pointer.forget(i);
+                            }
+                        }
+                    }
+                    movie.finished = false;
+                    movie.started = false;
+                    movie.elapsed = 0.0;
+                    // The new movie has been sent no press: a press of the old one, timed on the old clock, is no first half of
+                    // a double click on the new one, and it holds no button.
+                    movie.last_press = [None; 3];
+                    movie.double = [false; 3];
+                    movie.held = [false; 3];
+                    movie.art_hidden = false;
+                    movie.picture_bound = false;
+                    movie.drawn = false;
+                    movie.outro_played = false;
+                    shared.0.frames.lock().unwrap()[i] = None;
+                }
+                continue;
             }
-            drop(t);
-            if start {
-                // The handler's calls on Tooltips, in its order (0x0060F4F6-0x0060F56E), at the pointer.
-                use paragon_core::gui::views::StartDraggingCall;
-                let (x, y) = cursor.unwrap_or((0.0, 0.0));
-                for call in paragon_core::gui::views::handle_message_start_dragging_message(drag_at) {
-                    match call {
-                        StartDraggingCall::Press(button) => {
-                            // As a press is given a movie below: Ruffle's hit areas, then the movies' listeners.
-                            let _ = gui.mouse_button(x, y, button, true);
-                            gui.mouse_event("onMouseDown", button);
+            let failed = movie.gui.is_none() && movie.started;
+            let asked = create_movie_view(movie.gui.is_some(), failed, device.is_some());
+            if asked == MovieView::NoManager {
+                break 'step false;
+            }
+            if asked == MovieView::Made {
+                let Some(device) = device.clone() else {
+                    break 'step false;
+                };
+                let index = install.0.clone();
+                let file = format!("{}.gfx", movie.name.trim_end_matches(".gfx"));
+                let mut movie_size = view;
+                // A new movie's scale is real speed (`GuiMovie::GuiMovie` 0x0051A040).
+                let time_scale = Arc::new(Mutex::new(paragon_core::gui::system::GUI_MOVIE_TIME_SCALE));
+                let advances: Arc<Mutex<Vec<f32>>> = Arc::default();
+                let result = (|| {
+                    let swf = converted(&index, &file)?;
+                    // What a movie loads: other movies (the fonts), and pictures by `img://`.
+                    let pictures = RefCell::new(atlases(&index).fresh().with_registered(registered.0.clone()));
+                    let install = index.clone();
+                    let files = Box::new(move |url: &str| {
+                        let rest = url.strip_prefix("img://").or_else(|| url.strip_prefix("imgps://"));
+                        if let Some(name) = rest {
+                            debug!("gui: img://{name}");
+                            // A file's picture (`FILE:<path>`, the bridge having escaped it into a path).
+                            let named;
+                            let name = match name.strip_prefix("file/") {
+                                Some(escaped) => {
+                                    named = format!("FILE:{}", unescape(escaped));
+                                    named.as_str()
+                                }
+                                None => name,
+                            };
+                            return pictures
+                                .borrow_mut()
+                                .picture(name.trim_end_matches('/'))
+                                .map(|p| p.png());
                         }
-                        StartDraggingCall::Move => gui.mouse_move(x, y),
-                        StartDraggingCall::Step(dt) => gui.tick(f64::from(dt)),
-                        StartDraggingCall::Invoke([a, b]) => {
-                            gui.invoke(
-                                "Tooltips",
-                                "StartDragging",
-                                &[ExternalValue::Number(a), ExternalValue::Number(b)],
-                            );
+                        let file = url.rsplit('/').next().unwrap_or("");
+                        // A movie loaded into a movie (the fonts'): its pictures resolved too.
+                        converted(&install, &file.replace(".swf", ".gfx"))
+                            .ok()
+                            .map(|s| s.as_ref().clone())
+                    });
+                    let hook = Hook {
+                        time_scale: time_scale.clone(),
+                        advanced: 0,
+                        advances: advances.clone(),
+                        install: index.clone(),
+                        talks: talks.clone(),
+                        tree: tree.0.clone(),
+                        calls: calls.0.clone(),
+                        messages: messages.0.clone(),
+                        sounds: sounds.clone(),
+                        contexts: contexts.clone(),
+                        movie: movie.name.clone(),
+                        tags: crate::conversation::dialogue::talks::dialog_tags(&index),
+                        lend: lend.clone(),
+                    };
+                    // As the engine makes a view (lib-agent-2): the view is the window's, NoScale, centred; the movie is told its
+                    // authored size (`_root.OriginalStageWidth`, from its header); the layouts are made against the window.
+                    let own = gfx::stage_size(&swf).unwrap_or((1024, 768));
+                    movie_size = own;
+                    // `gui_movie` (0x0051A040) gives it its own name too (the engine's record name, which a message box's callbacks
+                    // name the movie by) and starts its cursor again.
+                    let init = gui_movie(&mut tree.0.lock().unwrap(), &movie.name, own);
+                    let _device_phase = daolib_sys::profile::phase("gui Gui::on_device");
+                    let mut gui = Gui::on_device(
+                        device,
+                        &swf,
+                        &file.replace(".gfx", ".swf"),
+                        view,
+                        files,
+                        Some(Box::new(hook)),
+                        &init,
+                        (shared.0.layers.clone(), i),
+                    )?;
+                    // The game's two fonts, as its GFxFontMap names them.
+                    if let (Ok(text), Ok(title)) = (index.read("nogard_text.ttf"), index.read("nogard.ttf")) {
+                        gui.register_font(&["$BodyFont", "Dragon Text"], &text);
+                        gui.register_font(&["$TitleFont", "Nogard"], &title);
+                    }
+                    Ok::<_, String>(gui)
+                })();
+                match result {
+                    Ok(gui) => {
+                        movie.gui = Some(gui);
+                        movie.time_scale = time_scale;
+                        movie.advances = advances;
+                        movie.size = view;
+                        movie.own = movie_size;
+                    }
+                    Err(e) => {
+                        error!("gui {}: {e}", movie.name);
+                        movie.started = true;
+                        if movie.name == "worldmap" {
+                            tree.0.lock().unwrap().map_movie = false;
                         }
+                        continue;
                     }
                 }
             }
-            if stop {
-                // With the message's bool, its one argument (0x0060F648-0x0060F669).
-                gui.invoke(
-                    "Behaviour.DragAndDropable",
-                    "StopExternalDrag",
-                    &[ExternalValue::Bool(end_value)],
-                );
+            let Some(gui) = movie.gui.as_mut() else { continue };
+            movie.elapsed += dt;
+            // The manager's moves for this movie (`SendMouseMoves`), before it is stepped as the update does (0x00516760).
+            if gui.is_ready() {
+                for call in moves.iter() {
+                    if let Call::Move { movie: m, to } = call
+                        && *m == i
+                    {
+                        gui.mouse_move(f64::from(to.0), f64::from(to.1));
+                    }
+                }
             }
-        }
-        // The pointer is the movie's whenever the manager's frame step (`SendMouseMoves`, above) gave it a move; a press, a
-        // release or a turn of the wheel is the engine's own event, sent at the point where the movie takes it.
-        let live = cursor;
-        if let Some((x, y)) = live
-            && (!button_events.is_empty() || notches != 0.0)
-        {
-            for (&(id, down), targets) in button_events.iter().zip(&event_targets) {
-                let slot = usize::from(id);
-                // The front, the drag list's other movies (0x0051243C, 0x00512573, 0x0051258A) and the capture other than the
-                // front (0x0051245F, 0x005125AB); a release outside the viewport goes to none (0x005124E4).
-                if !targets.contains(&i) {
+            // `MovieRecord::Step` 0x0051ADA0 and `DeliverTokens` 0x00519B00: while the loading task runs only the loading movies
+            // are stepped and given their tokens.
+            let runs = pointer::runs_in_load(loading_task, pointer::scene_flags(&movie.name));
+            if runs {
+                let _span = bevy::log::info_span!("gui tick").entered();
+                // The movie's advance is the dt times its time scale (`MovieRecord::Step`'s `FMUL` of +0x30, 0x0051AE26).
+                let scaled = paragon_core::gui::system::movie_record_step_dt(dt, *movie.time_scale.lock().unwrap());
+                gui.tick(f64::from(scaled) * f64::from(paragon_core::ai::ai_slice::MS_PER_SECOND));
+                // The steps its `AdvanceFrame`s asked for (the view's `Advance`, 0x0051CD11), each by its own time.
+                let advances = std::mem::take(&mut *movie.advances.lock().unwrap());
+                for dt in advances {
+                    gui.tick(f64::from(dt) * f64::from(paragon_core::ai::ai_slice::MS_PER_SECOND));
+                }
+            }
+            if !gui.is_ready() {
+                continue;
+            }
+            // The page's paperdoll, given its movie as the engine gives it (0x007BC600 -> 0x0051A5D0): the movie's picture
+            // `paperdoll` is the figure's render target, before the movie's first frame is drawn (gui::paperdoll.rs).
+            if !movie.picture_bound {
+                movie.picture_bound = true;
+                if let Some(target) = paperdoll
+                    .as_ref()
+                    .filter(|_| PAPERDOLL_ART.iter().any(|(m, _)| *m == movie.name))
+                    && let Some(device) = device.as_ref()
+                    && !gui.bind_bitmap(crate::ui::paperdoll::PICTURE, target.texture(&device.device))
+                {
+                    warn!(
+                        "gui {}: no picture {} for the paperdoll",
+                        movie.name,
+                        crate::ui::paperdoll::PICTURE
+                    );
+                }
+            }
+            // The window changed: the view is the new size and the movie is laid out again, as the engine does.
+            if movie.size != view || viewport_changed {
+                gui.resize(view);
+                movie.size = view;
+                resized.push((movie.image.id(), view));
+                gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
+            }
+            if !movie.started {
+                movie.started = true;
+                // PARAGON_GUI_TRACE_MOUSE: each mouse event the movie is sent, and what it lands on, in the log.
+                if std::env::var_os("PARAGON_GUI_TRACE_MOUSE").is_some() {
+                    gui.set_variable("_global.daoTrace", ExternalValue::Bool(true));
+                }
+                // As the engine shows a screen: `_root.StartSceneFromGame()` (the movie asks for its platform, sets
+                // `GUISystem.RunningInGame` and begins), then the layouts, against the stage's size.
+                // `GUIScene::OnShow` (0x00A55820) plays the interface sound row 2, "Click" (the book opening), for a scene whose `b`
+                // has bit 2 (the test at 0x00A55883): `pointer::scene_b`, the character record, the journal, the map, the store and
+                // the skills' and spells' `abilities` (b = 10), the saving screen (b = 6) and the achievement popup (b = 2). Closing a screen resets `started`, so it is
+                // every show of the scene, as the exe's.
+                if paragon_core::gui::scenes::gui_scene_on_show(pointer::scene_b(&movie.name)).click {
+                    sounds.push(
+                        paragon_core::gui::scenes::SCENE_SHOW_SOUND_ROW,
+                        paragon_core::gui::scenes::SCENE_SHOW_SOUND,
+                    );
+                }
+                gui.invoke("_root", "StartSceneFromGame", &[]);
+                gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
+            }
+            // The loading screen's end: the engine plays the movie's Outro (`_root.PlayScene("Outro")`, 0x005119F0) and closes the
+            // scene when the movie names it in `_root.WaitingToBeStopped` (0x0051AE72). Loading alone: LightLoading's `b` has no
+            // outro bit, so its close drops it at once (`GUIScene::Close` 0x00A55910, the load screen's `run`).
+            if movie.name == "load_town" {
+                let outro = tree.0.lock().unwrap().loading_outro;
+                if outro && !movie.outro_played {
+                    play_outro_now(gui, &movie.name, &mut movie.outro_played);
+                } else if movie.outro_played
+                    && matches!(gui.get_variable("_root.WaitingToBeStopped"), ExternalValue::String(s) if !s.is_empty())
+                {
+                    tree.0.lock().unwrap().loading_closed = true;
+                }
+            }
+            // The Saving scene's end likewise: its hide plays the Outro (its scene flags' bit 4, 0x00A55910), and the movie's frame
+            // 31 names the scene to close (saving.rs).
+            if movie.name == "savescreen" {
+                let outro = tree.0.lock().unwrap().saving_outro;
+                if outro && !movie.outro_played {
+                    play_outro_now(gui, &movie.name, &mut movie.outro_played);
+                } else if movie.outro_played
+                    && matches!(gui.get_variable("_root.WaitingToBeStopped"), ExternalValue::String(s) if !s.is_empty())
+                {
+                    tree.0.lock().unwrap().saving_closed = true;
+                }
+            }
+            if !movie.art_hidden
+                && movie.elapsed > 0.5
+                && let Some((_, clip)) = PAPERDOLL_ART.iter().find(|(m, _)| *m == movie.name)
+            {
+                movie.art_hidden = true;
+                gui.set_variable(&format!("{clip}._visible"), ExternalValue::Bool(false));
+            }
+            // The data the movie observes, delivered as the engine delivers it.
+            tree.0.lock().unwrap().resolution = size;
+            // (The tree is locked per lookup: the callbacks the batch runs ask the hook for more.)
+            if runs {
+                gui.pump_tokens(delta, &mut |path| tree.0.lock().unwrap().walk(path));
+            }
+            // A travel's leg: the engine's load step 7 asks the world map's movie whether it is still travelling and animating its
+            // route (GUIWorldMap 0x0072EDC0, WorldMap.as's `GetTravelling` and `GetAnimating`); gui_map.rs's `travel` holds the load.
+            if movie.name == "worldmap"
+                && tree.0.lock().unwrap().map_leg != paragon_core::gui::panels::world_map::Leg::None
+            {
+                let travelling = matches!(gui.invoke("WorldMap", "GetTravelling", &[]), ExternalValue::Bool(true));
+                let animating = matches!(gui.invoke("WorldMap", "GetAnimating", &[]), ExternalValue::Bool(true));
+                tree.0.lock().unwrap().map_motion = Some((travelling, animating));
+            }
+            // The conversation movie is told when a line's voice ends (`Conversation.OnNPCLineFinished`, the engine's call from
+            // the dialogue mode): with subtitles at 0 it shows a voiced line's text, if replies are to come, 5 s after.
+            if movie.name == paragon_core::gui::views::CONVERSATION_MOVIE {
+                let over = tree
+                    .0
+                    .lock()
+                    .unwrap()
+                    .conversation
+                    .as_ref()
+                    .is_some_and(|c| c.voice_over);
+                // Each frame the voice is finished, as the exe calls it (0x0068DDD0 -> 0x0068CC60); the movie's own `m_bDoCallback`
+                // lets the first call do its work (Conversation.as's OnNPCLineFinished).
+                if over
+                    && let Some(call) =
+                        paragon_core::gui::views::invoke_conversation_on_npc_line_finished(&[movie.name.as_str()])
+                {
+                    gui.invoke(&call.object, &call.method, &[]);
+                }
+            }
+            // The floaty layer's lists, given once a frame as the engine's update gives them (0x0063E5B0, floaty.rs), kept while
+            // the movie cannot take them.
+            if movie.name == "floatylayer" {
+                let batch = {
+                    let mut t = tree.0.lock().unwrap();
+                    t.floaty_ready = true;
+                    std::mem::take(&mut t.floaty)
+                };
+                crate::ui::floaty::deliver(batch, gui);
+            }
+            // The area map's batch of creatures, as the engine pushes it (`SharedMap.Batch*`), then the movie's update.
+            //
+            // map.rs builds each scene's batch when `UpdateSharedMapCreatures` (0x00610D50) would: the minimap's at most 15 times a
+            // second, the full map's when it is shown. Each is sent once its movie has started (the exe's gate: the scene's movie
+            // found, `ScaleformManager::FindMovie`).
+            let (pending, fogged) = if matches!(movie.name.as_str(), "minimap" | "map") && movie.started {
+                let t = tree.0.lock().unwrap();
+                let (built, sent) = if movie.name == "minimap" {
+                    (&t.mapview.minimap_batch, &mut keep.map_batch.0)
+                } else {
+                    (&t.mapview.map_batch, &mut keep.map_batch.1)
+                };
+                let pending = (built.serial != *sent).then(|| {
+                    *sent = built.serial;
+                    (built.ids.clone(), built.positions.clone(), built.flags.clone())
+                });
+                (pending, movie.name == "map" && t.mapview.fogged)
+            } else {
+                (None, false)
+            };
+            // The area map's fog: the clip for `mapmask` holds the picture through the explored ground (gui_map.rs, fog.rs), shown
+            // as it is, in the place of the three layers' `alpha` and `erase` blends, which Ruffle does not make of them what the
+            // game's Scaleform does: that clip is drawn normally and the two copies of the picture are hidden. The host's own, set
+            // each frame the map's movie is up (no part of the batch).
+            if fogged {
+                let map = "Map.cm_MapContainer.Map_mc";
+                gui.set_variable(
+                    &format!("{map}.MapMask_mc.blendMode"),
+                    ExternalValue::String("normal".into()),
+                );
+                for clip in ["MapImage_mc", "MapImageAlpha_mc"] {
+                    gui.set_variable(&format!("{map}.{clip}._visible"), ExternalValue::Bool(false));
+                }
+            }
+            if let Some((ids, positions, flags)) = pending {
+                let list = |v: Vec<f64>| ExternalValue::List(v.into_iter().map(ExternalValue::Number).collect());
+                gui.set_variable(
+                    "SharedLibrary.SharedMap.BatchCreatureIDs",
+                    list(ids.iter().map(|i| f64::from(*i)).collect()),
+                );
+                gui.set_variable(
+                    "SharedLibrary.SharedMap.BatchCreaturePositionsOrientations",
+                    list(positions.iter().map(|f| f64::from(*f)).collect()),
+                );
+                gui.set_variable(
+                    "SharedLibrary.SharedMap.BatchCreatureFlags",
+                    list(flags.iter().map(|i| f64::from(*i)).collect()),
+                );
+                if movie.name == "minimap" {
+                    gui.invoke("MiniMap.Instance", "UpdateMinimap", &[]);
+                } else {
+                    gui.invoke("Map", "UpdateAreaMap", &[]);
+                }
+            }
+            // The engine's calls into this movie (`InvokeCallbackMessage`, the message box's buttons, a screen's show).
+            let calls: Vec<Invoke> = {
+                let mut t = tree.0.lock().unwrap();
+                for row in std::mem::take(&mut t.gui_sounds) {
+                    sounds.push(row, "Click");
+                }
+                let (mine, rest) = std::mem::take(&mut t.invokes)
+                    .into_iter()
+                    .partition(|c| c.movie == movie.name);
+                t.invokes = rest;
+                mine
+            };
+            let stopped = calls.iter().any(Invoke::is_stop_movie);
+            for call in calls {
+                if call.is_stop_movie() {
                     continue;
                 }
-                gui.mouse_move(x, y);
-                if down {
-                    // The engine's: a second press near the first within 0.4 s is a double click, button + 4.
-                    let double = movie.last_press[slot].is_some_and(|(at, (px, py))| {
-                        movie.elapsed - at < 0.4 && (x - px).abs() < 4.0 && (y - py).abs() < 4.0
-                    });
-                    movie.double[slot] = double;
-                    movie.last_press[slot] = (!double).then_some((movie.elapsed, (x, y)));
-                    // Whether the interface or the world takes the click: the topmost thing of the movie that takes the
-                    // mouse is under it.
-                    let over = gui.over();
-                    debug!(
-                        "gui {}: press {id} at {x:.0},{y:.0}: {}",
-                        movie.name,
-                        if over { "taken" } else { "not taken" }
-                    );
-                    taken.0 |= over;
-                    if let Some(took) = taken.1.get_mut(slot) {
-                        *took |= over;
-                    }
-                    if id == 1 && taken.0 {
-                        talk_asked = tree
-                            .0
-                            .lock()
-                            .unwrap()
-                            .written
-                            .get("GameModeExplore.GUITargetedPlayer")
-                            .and_then(|v| v.trim().parse::<u32>().ok())
-                            .filter(|&c| c != 0 && c != u32::MAX);
-                    }
-                    if id == 0 && taken.0 {
-                        portrait_clicked = tree
-                            .0
-                            .lock()
-                            .unwrap()
-                            .written
-                            .get("GameModeExplore.GUITargetedPlayer")
-                            .and_then(|v| v.trim().parse::<u32>().ok())
-                            .filter(|&c| c != 0 && c != u32::MAX);
-                    }
-                    // Left goes to Ruffle's own hit areas (the movies' `onPress`), the listeners are told by the
-                    // engine's event for every button.
-                    if id == 0 {
-                        gui.mouse_button(x, y, 0, true);
-                    }
-                    gui.mouse_event("onMouseDown", if double { id + 4 } else { id });
-                    movie.held[slot] = true;
-                }
-                if !down {
-                    button_up(gui, &mut movie.held, &mut movie.double, id, x, y);
-                }
+                let args: Vec<_> = call.argument.into_iter().map(ExternalValue::String).collect();
+                gui.invoke(&call.object, &call.method, &args);
             }
-            // The wheel goes to the front screen only, the HUD's movies are not it.
-            if front == Some(i) && notches != 0.0 {
-                gui.mouse_move(x, y);
-                gui.mouse_wheel(f64::from(notches) * 3.0);
+            if stopped {
+                stop_movie(movie, at);
             }
-        }
-        // `SyncButtons` on the capture, brought to the input's buttons (`SendMouseMoves`' last step).
-        for call in moves.iter() {
-            if let Call::Sync { movie: m, down } = call
-                && *m == i
+            let Some(gui) = movie.gui.as_mut() else { continue };
+            // The external drag's calls into the movies: Tooltips follows the pointer (`Tooltips.StartDragging(x, y)` after a move
+            // to it, 0x0060F3D0), and the movie the drag began in is told it is over (0x0060F5E0).
             {
-                let mask = pointer::held_mask(movie.held, movie.double);
-                let (x, y) = cursor.unwrap_or((0.0, 0.0));
-                for call in pointer::sync_buttons(mask, *down) {
-                    match call {
-                        ButtonCall::Down(id) => {
-                            if id == 0 {
-                                gui.mouse_button(x, y, 0, true);
+                let mut t = tree.0.lock().unwrap();
+                let start = movie.name == "tooltips" && std::mem::take(&mut t.drag.tell_tooltips);
+                let stop = t.drag.end.as_deref() == Some(movie.name.as_str());
+                let end_value = t.drag.end_value;
+                let drag_at = t.drag.at;
+                if stop {
+                    t.drag.end = None;
+                }
+                drop(t);
+                if start {
+                    // The handler's calls on Tooltips, in its order (0x0060F4F6-0x0060F56E), at the pointer.
+                    use paragon_core::gui::views::StartDraggingCall;
+                    let (x, y) = cursor.unwrap_or((0.0, 0.0));
+                    for call in paragon_core::gui::views::handle_message_start_dragging_message(drag_at) {
+                        match call {
+                            StartDraggingCall::Press(button) => {
+                                // As a press is given a movie below: Ruffle's hit areas, then the movies' listeners.
+                                let _ = gui.mouse_button(x, y, button, true);
+                                gui.mouse_event("onMouseDown", button);
                             }
-                            gui.mouse_event("onMouseDown", id);
-                            movie.held[usize::from(id)] = true;
+                            StartDraggingCall::Move => gui.mouse_move(x, y),
+                            StartDraggingCall::Step(dt) => gui.tick(f64::from(dt)),
+                            StartDraggingCall::Invoke([a, b]) => {
+                                gui.invoke(
+                                    "Tooltips",
+                                    "StartDragging",
+                                    &[ExternalValue::Number(a), ExternalValue::Number(b)],
+                                );
+                            }
                         }
-                        ButtonCall::Up(id) => button_up(gui, &mut movie.held, &mut movie.double, id, x, y),
+                    }
+                }
+                if stop {
+                    // With the message's bool, its one argument (0x0060F648-0x0060F669).
+                    gui.invoke(
+                        "Behaviour.DragAndDropable",
+                        "StopExternalDrag",
+                        &[ExternalValue::Bool(end_value)],
+                    );
+                }
+            }
+            // The pointer is the movie's whenever the manager's frame step (`SendMouseMoves`, above) gave it a move; a press, a
+            // release or a turn of the wheel is the engine's own event, sent at the point where the movie takes it.
+            let live = cursor;
+            if let Some((x, y)) = live
+                && (!button_events.is_empty() || notches != 0.0)
+            {
+                for (&(id, down), targets) in button_events.iter().zip(&event_targets) {
+                    let slot = usize::from(id);
+                    // The front, the drag list's other movies (0x0051243C, 0x00512573, 0x0051258A) and the capture other than the
+                    // front (0x0051245F, 0x005125AB); a release outside the viewport goes to none (0x005124E4).
+                    if !targets.contains(&i) {
+                        continue;
+                    }
+                    gui.mouse_move(x, y);
+                    if down {
+                        // The engine's: a second press near the first within 0.4 s is a double click, button + 4.
+                        let double = movie.last_press[slot].is_some_and(|(at, (px, py))| {
+                            movie.elapsed - at < 0.4 && (x - px).abs() < 4.0 && (y - py).abs() < 4.0
+                        });
+                        movie.double[slot] = double;
+                        movie.last_press[slot] = (!double).then_some((movie.elapsed, (x, y)));
+                        // Whether the interface or the world takes the click: the topmost thing of the movie that takes the
+                        // mouse is under it.
+                        let over = gui.over();
+                        debug!(
+                            "gui {}: press {id} at {x:.0},{y:.0}: {}",
+                            movie.name,
+                            if over { "taken" } else { "not taken" }
+                        );
+                        taken.0 |= over;
+                        if let Some(took) = taken.1.get_mut(slot) {
+                            *took |= over;
+                        }
+                        if id == 1 && taken.0 {
+                            talk_asked = tree
+                                .0
+                                .lock()
+                                .unwrap()
+                                .written
+                                .get("GameModeExplore.GUITargetedPlayer")
+                                .and_then(|v| v.trim().parse::<u32>().ok())
+                                .filter(|&c| c != 0 && c != u32::MAX);
+                        }
+                        if id == 0 && taken.0 {
+                            portrait_clicked = tree
+                                .0
+                                .lock()
+                                .unwrap()
+                                .written
+                                .get("GameModeExplore.GUITargetedPlayer")
+                                .and_then(|v| v.trim().parse::<u32>().ok())
+                                .filter(|&c| c != 0 && c != u32::MAX);
+                        }
+                        // Left goes to Ruffle's own hit areas (the movies' `onPress`), the listeners are told by the
+                        // engine's event for every button.
+                        if id == 0 {
+                            gui.mouse_button(x, y, 0, true);
+                        }
+                        gui.mouse_event("onMouseDown", if double { id + 4 } else { id });
+                        movie.held[slot] = true;
+                    }
+                    if !down {
+                        button_up(gui, &mut movie.held, &mut movie.double, id, x, y);
+                    }
+                }
+                // The wheel goes to the front screen only, the HUD's movies are not it.
+                if front == Some(i) && notches != 0.0 {
+                    gui.mouse_move(x, y);
+                    gui.mouse_wheel(f64::from(notches) * 3.0);
+                }
+            }
+            // `SyncButtons` on the capture, brought to the input's buttons (`SendMouseMoves`' last step).
+            for call in moves.iter() {
+                if let Call::Sync { movie: m, down } = call
+                    && *m == i
+                {
+                    let mask = pointer::held_mask(movie.held, movie.double);
+                    let (x, y) = cursor.unwrap_or((0.0, 0.0));
+                    for call in pointer::sync_buttons(mask, *down) {
+                        match call {
+                            ButtonCall::Down(id) => {
+                                if id == 0 {
+                                    gui.mouse_button(x, y, 0, true);
+                                }
+                                gui.mouse_event("onMouseDown", id);
+                                movie.held[usize::from(id)] = true;
+                            }
+                            ButtonCall::Up(id) => button_up(gui, &mut movie.held, &mut movie.double, id, x, y),
+                        }
                     }
                 }
             }
-        }
-        for &focused in &focus_events {
-            gui.set_focus(focused);
-        }
-        // The keys and the typed characters go to the movie in front under the pointer (`SendKeysAndText` 0x00514C90).
-        if keys_to == Some(i) {
-            for (message, result) in &ime_messages {
-                gui.ime(*message, layout, result.clone());
+            for &focused in &focus_events {
+                gui.set_focus(focused);
             }
-            for c in keys::typed_characters(&typed, &illegal) {
-                gui.text_input(c);
+            // The keys and the typed characters go to the movie in front under the pointer (`SendKeysAndText` 0x00514C90).
+            if keys_to == Some(i) {
+                for (message, result) in &ime_messages {
+                    gui.ime(*message, layout, result.clone());
+                }
+                for c in keys::typed_characters(&typed, &illegal) {
+                    gui.text_input(c);
+                }
+                for event in keys::key_events(&records) {
+                    gui.key(event);
+                }
             }
-            for event in keys::key_events(&records) {
-                gui.key(event);
+            for line in gui.take_traces() {
+                debug!("gui {} trace: {line}", movie.name);
             }
+            // The movie's picture is kept while it is unchanged: Ruffle walks and draws the whole stage at each call, and nine
+            // movies of the HUD did that every frame (5 ms of a 13 ms update). A movie with a picture of the engine's own
+            // (the paperdoll's figure, drawn by the world) changes without the movie knowing.
+            //
+            // Over the frame (the vanilla path's layers, paragon-gui layers.rs) a movie that blends with nothing under it keeps
+            // its picture in a texture of its own, laid over the scene each frame, and is drawn again only when it changes. One
+            // whose blend modes act on the scene (the death screen's) is replayed over it, so drawn each frame: a command buffer
+            // can be submitted once, and a movie not drawn would be missing from that frame (the conversation's bars and text
+            // alternated with the bare scene, #400).
+            let outside = PAPERDOLL_ART.iter().any(|(m, _)| *m == movie.name);
+            let over = shared.0.layers.is_on();
+            if !movie.drawn || outside || movie.drawn_over != over || gui.needs_render() || (over && gui.replays()) {
+                let _span = bevy::log::info_span!("gui render").entered();
+                gui.render();
+                movie.drawn = true;
+                movie.drawn_over = over;
+            }
+            if over {
+                gui.show_kept();
+            }
+            // Drawn over the frame, the movie has no picture of its own.
+            let own = gui.texture().filter(|_| !shared.0.layers.is_on());
+            shared.0.frames.lock().unwrap()[i] = own.map(|texture| (texture, movie.image.id()));
         }
-        for line in gui.take_traces() {
-            debug!("gui {} trace: {line}", movie.name);
-        }
-        // The movie's picture is kept while it is unchanged: Ruffle walks and draws the whole stage at each call, and nine
-        // movies of the HUD did that every frame (5 ms of a 13 ms update). A movie with a picture of the engine's own
-        // (the paperdoll's figure, drawn by the world) changes without the movie knowing.
-        //
-        // Over the frame (the vanilla path's layers, paragon-gui layers.rs) a movie that blends with nothing under it keeps
-        // its picture in a texture of its own, laid over the scene each frame, and is drawn again only when it changes. One
-        // whose blend modes act on the scene (the death screen's) is replayed over it, so drawn each frame: a command buffer
-        // can be submitted once, and a movie not drawn would be missing from that frame (the conversation's bars and text
-        // alternated with the bare scene, #400).
-        let outside = PAPERDOLL_ART.iter().any(|(m, _)| *m == movie.name);
-        let over = shared.0.layers.is_on();
-        if !movie.drawn || outside || movie.drawn_over != over || gui.needs_render() || (over && gui.replays()) {
-            let _span = bevy::log::info_span!("gui render").entered();
-            gui.render();
-            movie.drawn = true;
-            movie.drawn_over = over;
-        }
-        if over {
-            gui.show_kept();
-        }
-        // Drawn over the frame, the movie has no picture of its own.
-        let own = gui.texture().filter(|_| !shared.0.layers.is_on());
-        shared.0.frames.lock().unwrap()[i] = own.map(|texture| (texture, movie.image.id()));
-    }
-    true
+        true
     };
     drop(lending);
     let Ok(After {

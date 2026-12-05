@@ -170,37 +170,40 @@ pub fn unordered_world_writers(
         if rules.is_empty() {
             return Vec::new();
         }
-        let names: bevy::platform::collections::HashMap<_, String> = schedule
-            .systems()
-            .map(|systems| systems.map(|(key, system)| (key, system.name().to_string())).collect())
-            .unwrap_or_default();
-        let graph = schedule.graph();
-        let reaches = |key| {
-            graph.systems.get(key).is_some_and(|system| match system.access() {
-                bevy::ecs::system::SystemAccess::Exclusive => true,
-                bevy::ecs::system::SystemAccess::Shared(access) => {
-                    rules.iter().any(|&c| access.combined_access().has_read(c))
-                }
-                bevy::ecs::system::SystemAccess::None => false,
+        // Each system's name, and whether it reaches the rules: exclusive, or with access to one of their components.
+        let systems: bevy::platform::collections::HashMap<_, (String, bool)> = schedule
+            .systems_with_access()
+            .map(|systems| {
+                systems
+                    .map(|(key, system)| {
+                        let reaches = match system.access() {
+                            bevy::ecs::system::SystemAccess::Exclusive => true,
+                            bevy::ecs::system::SystemAccess::Shared(access) => {
+                                rules.iter().any(|&c| access.combined_access().has_read(c))
+                            }
+                            bevy::ecs::system::SystemAccess::None => false,
+                        };
+                        (key, (system.name().to_string(), reaches))
+                    })
+                    .collect()
             })
-        };
-        graph
+            .unwrap_or_default();
+        let reaches = |key: &bevy::ecs::schedule::SystemKey| systems.get(key).is_some_and(|(_, reaches)| *reaches);
+        let name =
+            |key: &bevy::ecs::schedule::SystemKey| systems.get(key).map(|(name, _)| name.clone()).unwrap_or_default();
+        schedule
+            .graph()
             .conflicting_systems()
             .0
             .iter()
             .filter(|(a, b, on)| {
                 if on.is_empty() {
-                    reaches(*a) && reaches(*b)
+                    reaches(a) && reaches(b)
                 } else {
                     on.iter().any(|c| rules.contains(c))
                 }
             })
-            .map(|(a, b, _)| {
-                (
-                    names.get(a).cloned().unwrap_or_default(),
-                    names.get(b).cloned().unwrap_or_default(),
-                )
-            })
+            .map(|(a, b, _)| (name(a), name(b)))
             .collect()
     })
 }

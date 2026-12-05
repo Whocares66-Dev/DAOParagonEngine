@@ -835,7 +835,10 @@ mod tests {
         let world = made.move_into(&mut ecs);
         assert_eq!(world.ids(), ids, "the objects made, under their ids");
         assert_eq!(world.by_tag("made_thing", 0), Some(thing));
-        assert!(world.tagged("old_thing").is_empty(), "none of the objects the host's world held");
+        assert!(
+            world.tagged("old_thing").is_empty(),
+            "none of the objects the host's world held"
+        );
         assert_eq!((world.hero(), world.module(), world.now), (hero, module, MADE_AT));
         assert_eq!(world.random, randoms, "the random streams whole");
         assert!(ecs.contains_resource::<HostOwn>(), "the host's resource stays");
