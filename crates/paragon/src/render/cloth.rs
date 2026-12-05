@@ -4,23 +4,31 @@
 //! - **The game**: PhysX 2.x cloth (a cooked mesh, `PhysicsCloth::CreateNxCloth` 0x008308B0) under the node, drawn from
 //!   the simulated vertices every frame with an identity world matrix (the vertices are PhysX's, in world space; only the
 //!   texture coordinates come from the rest mesh, 0x005651F0). Collision is always off (0x00830C30), the file's flags
-//!   set gravity, bending and damping, the attachments (type 1, 0x008304F0) hold the cloth to the physics shapes of the
-//!   object. The wind is the level's: each cloth takes the `.wnd`'s cloth block once, at its first update (the sample
-//!   interval is 10000 s, 0x00AFB900), and runs [`GustTrain`] (`ClothWind::Update`) from then on, handing the cloth
-//!   `direction * strength` as its wind acceleration (0x005865B0, 0x00563CA3).
+//!   set gravity, bending and damping, the attachments (0x008304F0) hold the cloth: to the physics shapes of the
+//!   object (types 1 and 2) or by a vertex of its own (type 3). The wind is the level's: each cloth takes the `.wnd`'s
+//!   cloth block once, at its first update (the sample interval is 10000 s, 0x00AFB900), and runs [`GustTrain`]
+//!   (`ClothWind::Update`) from then on, handing the cloth `direction * strength` as its external acceleration, one
+//!   vector for the whole cloth, which replaces the file's (0x005865B0, 0x00563CA3-0x00563CF2; core's
+//!   `physics::cloth::external_acceleration`).
 //! - **The run gate** (0x00563A3A-0x00563B93): the cloth steps only while its simulation is on (a cut's TogglePhysics
 //!   turns it off and on), its centre is within 100 m of the camera (`d^2 <= 10000.0`, 0x00BF87B0) and its object is
 //!   shown (core's `cloth_runs`); otherwise it is made static and keeps its last pose, and
 //!   steps again when the test passes.
-//! - **Here**: a position-based sheet (stretch along every edge, bending across every shared edge, the top row held)
+//! - **Here**: a position-based sheet (stretch along every edge, bending across every shared edge, held where the
+//!   file's attachments say: core's `physics::cloth::held`)
 //!   stands for PhysX's solver, which Paragon does not step (its scene only answers queries). The mesh is rewritten
 //!   from it each frame in the node's own frame, which is the game's world frame turned back by the node's matrix:
 //!   the same picture as an identity matrix, with the node's place in the scene graph kept. The vertices are written
 //!   over the mesh's own buffer (`render::dynamic_mesh`), as the game fills its cloth's stream each frame.
 //!
-//! Inferred (#169): which vertices the attachments hold (the game attaches to the physics shapes of the object,
-//! 0x008304F0, and PhysX takes the vertices the shapes overlap: here the top row of the sheet in the game's z); the
-//! solver (stiffness per iteration, damping per step); the wind acceleration applied along each vertex normal.
+//! Left: which vertices an attachment to shapes holds (types 1 and 2: PhysX takes the vertices that lie inside the
+//! object's shapes, 0x00830581-0x008306A3). The shapes are the model's `.phy`'s (`daolib_sys::physics_shapes`), each in
+//! its node's frame, and neither the model's name nor its nodes' places are handed to this module, so the top row of
+//! the sheet in the game's z stands for them ([`top_row`]; the banners' one shape is the pole's capsule over their top
+//! edge, DAOLib dev/SCENE.md section 8). A type-3 vertex is held where it rests, the file's local position on the
+//! shape not being passed by the shim.
+//!
+//! Inferred (#169): the solver (stiffness per iteration, damping per step).
 //!
 //! The wind (`GustTrain`, its generator and its channels) and the run gate's test are core's
 //! (`paragon_core::physics::cloth_wind`).
@@ -33,6 +41,7 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 use daolib_sys::Cloth;
+use paragon_core::physics::cloth::{Attachment, external_acceleration, held};
 use paragon_core::physics::cloth_wind::ClothWindBlock;
 use paragon_core::physics::cloth_wind::GustTrain;
 use paragon_core::physics::cloth_wind::{bounding_sphere_centre, cloth_runs, is_near};
@@ -43,7 +52,7 @@ const STEP: f32 = 1.0 / 60.0;
 /// The steps one frame may take.
 const MOST_STEPS: usize = 4;
 
-/// How near the top of the sheet a vertex must be to be held, in metres.
+/// How near the top of the sheet a vertex must be to stand for one inside the object's shapes, in metres.
 const HELD_BAND: f32 = 0.02;
 
 /// The generator of the cloth winds' draws (core's `ClothRandom`), as the app's resource.
@@ -83,7 +92,7 @@ impl Solver {
     }
 }
 
-/// The sheet: particles joined along the mesh's edges, the top row held.
+/// The sheet: particles joined along the mesh's edges, some held.
 #[derive(Debug, Clone)]
 pub struct Sheet {
     pub places: Vec<Vec3>,
@@ -95,10 +104,27 @@ pub struct Sheet {
     indices: Vec<u32>,
 }
 
-/// The vertices to hold: those within [`HELD_BAND`] of the highest in the game's z (inferred, see the module).
+/// What stands for the vertices inside the object's shapes: those within [`HELD_BAND`] of the highest in the game's z
+/// (left, see the module).
 pub fn top_row(rest: &[Vec3]) -> Vec<usize> {
     let top = rest.iter().map(|p| p.z).fold(f32::MIN, f32::max);
     (0..rest.len()).filter(|&i| rest[i].z >= top - HELD_BAND).collect()
+}
+
+/// The vertices a cloth at `rest` is held at (`PhysicsCloth::AttachToShapes` 0x008304F0, core's
+/// `physics::cloth::held`): the ones its attachments name, and for an attachment to the object's shapes the ones
+/// [`top_row`] stands in with. A cloth with no attachment is held nowhere.
+pub fn held_vertices(rest: &[Vec3], attachments: &[Attachment]) -> Vec<usize> {
+    let held = held(attachments, rest.len());
+    let mut vertices = held.vertices;
+    if held.by_shapes {
+        for vertex in top_row(rest) {
+            if !vertices.contains(&vertex) {
+                vertices.push(vertex);
+            }
+        }
+    }
+    vertices
 }
 
 impl Sheet {
@@ -147,11 +173,11 @@ impl Sheet {
         normals.into_iter().map(|n| n.normalize_or(Vec3::Z)).collect()
     }
 
-    /// One step: verlet over gravity, the file's external acceleration and the wind (along each vertex's normal,
-    /// either side), damping per step, then the constraints `iterations` times with the held vertices fixed.
+    /// One step: verlet over gravity and the cloth's external acceleration, which is the wind's vector, the same on
+    /// every vertex, in place of the file's (core's `physics::cloth::external_acceleration`), damping per step, then
+    /// the constraints `iterations` times with the held vertices fixed.
     pub fn step(&mut self, dt: f32, solver: &Solver, wind: Vec3) {
-        let normals = if wind == Vec3::ZERO { Vec::new() } else { self.normals() };
-        let mut accel = solver.external;
+        let mut accel = external_acceleration(solver.external.core(), Some(wind.core())).glam();
         if solver.gravity {
             accel += Vec3::new(0.0, 0.0, -9.81);
         }
@@ -162,9 +188,8 @@ impl Sheet {
                 self.before[i] = at;
                 continue;
             }
-            let a = accel + normals.get(i).map_or(Vec3::ZERO, |n| *n * n.dot(wind));
             let now = self.places[i];
-            self.places[i] = now + (now - self.before[i]) * keep + a * dt * dt;
+            self.places[i] = now + (now - self.before[i]) * keep + accel * dt * dt;
             self.before[i] = now;
         }
         for _ in 0..solver.iterations {
@@ -204,6 +229,8 @@ pub struct ClothNode {
     rest: Vec<Vec3>,
     indices: Vec<u32>,
     solver: Solver,
+    /// The file's attachment list, which says where the sheet is held.
+    attachments: Vec<Attachment>,
     mesh: Handle<Mesh>,
     wind: Option<GustTrain>,
     sheet: Option<Sheet>,
@@ -260,6 +287,14 @@ impl ClothNode {
             rest: cloth.positions.iter().map(|p| Vec3::from_array(*p)).collect(),
             indices: cloth.indices.clone(),
             solver: Solver::of(cloth),
+            attachments: cloth
+                .attachments
+                .iter()
+                .map(|a| Attachment {
+                    kind: a.kind,
+                    vertex: a.vertex,
+                })
+                .collect(),
             mesh,
             wind: None,
             sheet: None,
@@ -328,7 +363,7 @@ fn simulate_cloth(
                 .iter()
                 .map(|p| world_from_node.transform_point3(*p))
                 .collect();
-            let held = top_row(&rest);
+            let held = held_vertices(&rest, &cloth.attachments);
             cloth.sheet = Some(Sheet::new(&rest, &cloth.indices.clone(), &held));
             cloth.wind = wind.0.map(GustTrain::new);
         }
@@ -470,10 +505,37 @@ mod tests {
         }
     }
 
+    /// A cloth shall be held at the vertices its attachments name; attached to its object's shapes it is held along
+    /// its top, which stands for the vertices inside them; with no attachment it is held nowhere. [AttachToShapes
+    /// 0x008304F0]
     #[test]
-    fn the_top_row_is_held() {
+    fn a_cloth_is_held_where_its_attachments_say() {
         let (places, _) = banner();
-        assert_eq!(top_row(&places), vec![0, 1, 2, 3]);
+        let vertex = |v| Attachment {
+            kind: paragon_core::physics::cloth::ATTACH_VERTEX,
+            vertex: Some(v),
+        };
+        let pole = [vertex(0), vertex(4), vertex(8), vertex(12)];
+        assert_eq!(held_vertices(&places, &pole), vec![0, 4, 8, 12]);
+        assert_eq!(held_vertices(&places, &to_object()), vec![0, 1, 2, 3]);
+        assert_eq!(held_vertices(&places, &[]), Vec::<usize>::new());
+    }
+
+    /// The banners' one attachment: to the shapes of their object.
+    fn to_object() -> Vec<Attachment> {
+        vec![Attachment {
+            kind: paragon_core::physics::cloth::ATTACH_TO_OBJECT,
+            vertex: None,
+        }]
+    }
+
+    /// The same, as the install's reader gives it.
+    fn read_to_object() -> Vec<daolib_sys::ClothAttachment> {
+        vec![daolib_sys::ClothAttachment {
+            kind: paragon_core::physics::cloth::ATTACH_TO_OBJECT,
+            vertex: None,
+            two_way: true,
+        }]
     }
 
     #[test]
@@ -489,14 +551,42 @@ mod tests {
         assert!(bottom < -1.1 && bottom > -1.4, "{bottom}");
     }
 
+    /// While the wind blows, the cloth shall be pushed by the wind's vector as a whole, whichever way it faces: a wind
+    /// across a banner swings it out, and a wind along its own plane, edge-on, carries it that way as far.
+    /// [ObjectNodeCloth::Update 0x00563950: the external acceleration set at 0x00563CBA-0x00563CF2]
     #[test]
-    fn a_wind_along_the_normal_swings_it_out() {
+    fn a_wind_pushes_the_whole_cloth_whichever_way_it_faces() {
         let (places, indices) = banner();
-        let mut sheet = Sheet::new(&places, &indices, &top_row(&places));
+        let blown = |wind: Vec3| {
+            let mut sheet = Sheet::new(&places, &indices, &top_row(&places));
+            for _ in 0..30 {
+                sheet.step(STEP, &solver(), wind);
+            }
+            sheet.places[15] - places[15]
+        };
+        // The banner lies in the plane of y and z, so x is across it and y along it.
+        let across = blown(Vec3::new(8.0, 0.0, 0.0));
+        let along = blown(Vec3::new(0.0, 8.0, 0.0));
+        assert!(across.x > 0.05, "{across}");
+        assert!(along.y > 0.05, "{along}");
+    }
+
+    /// While the wind blows, the file's own external acceleration shall not act: the wind's vector is the cloth's
+    /// whole external acceleration. [PhysicsNxClothVariableSet<float>::Apply, parameters 12 to 14]
+    #[test]
+    fn the_files_external_acceleration_gives_way_to_the_wind() {
+        let (places, indices) = banner();
+        let pushed = Solver {
+            external: Vec3::new(8.0, 0.0, 0.0),
+            ..solver()
+        };
+        let mut with_file = Sheet::new(&places, &indices, &top_row(&places));
+        let mut without = Sheet::new(&places, &indices, &top_row(&places));
         for _ in 0..30 {
-            sheet.step(STEP, &solver(), Vec3::new(8.0, 0.0, 0.0));
+            with_file.step(STEP, &pushed, Vec3::ZERO);
+            without.step(STEP, &solver(), Vec3::ZERO);
         }
-        assert!(sheet.places[15].x > 0.05, "{}", sheet.places[15].x);
+        assert_eq!(with_file.places, without.places);
     }
 
     /// An app running the cloth's update over a level root, an eye and nothing else.
@@ -526,7 +616,7 @@ mod tests {
             positions: places.iter().map(|p| p.to_array()).collect(),
             uvs: vec![[0.0, 0.0]; places.len()],
             indices,
-            attachments: Vec::new(),
+            attachments: read_to_object(),
         };
         app.world_mut()
             .spawn((
@@ -560,7 +650,7 @@ mod tests {
             positions: places.iter().map(|p| p.to_array()).collect(),
             uvs: vec![[0.0, 0.0]; places.len()],
             indices,
-            attachments: Vec::new(),
+            attachments: read_to_object(),
         }
     }
 
