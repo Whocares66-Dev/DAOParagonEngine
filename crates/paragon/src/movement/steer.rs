@@ -69,10 +69,11 @@ pub(crate) struct Steering<'w, 's> {
         (
             Entity,
             &'static Transform,
-            Option<&'static crate::scripting::ScriptObject>,
+            Option<&'static crate::scripting::Draws>,
         ),
         (With<Walker>, With<crate::movement::follow::Controlled>),
     >,
+    ids: Query<'w, 's, &'static paragon_core::world::state::object_table::ObjectId>,
     stances: Query<
         'w,
         's,
@@ -118,7 +119,7 @@ pub(crate) fn drive_leader(
         (
             entity,
             at.translation,
-            object.map(|o| o.0),
+            object.and_then(|o| scene.ids.get(o.0).ok()).map(|id| id.0),
             stance,
             scene.dialogue.is_playing(),
         )

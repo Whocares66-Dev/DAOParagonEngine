@@ -624,10 +624,11 @@ pub fn draw_made(
     let mut drawn = std::collections::HashSet::new();
     let mut gone = Vec::new();
     for (entity, o, usable) in &objects {
-        if !usable && corpse_model(o.0).is_some() {
+        let Some(id) = o.id(world) else { continue };
+        if !usable && corpse_model(id).is_some() {
             gone.push(entity);
         } else {
-            drawn.insert(o.0);
+            drawn.insert(id);
         }
     }
     // An object drawn now is not "tried": when it is let go (redraw_changed: a shape taken, and taken back) it is drawn
@@ -819,7 +820,7 @@ pub struct MadeRead<'w, 's> {
         's,
         (
             Entity,
-            &'static crate::scripting::ScriptObject,
+            &'static crate::scripting::Draws,
             Has<crate::world::interact::Usable>,
         ),
     >,

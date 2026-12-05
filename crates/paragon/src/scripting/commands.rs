@@ -5,8 +5,9 @@
 
 use super::attack::Body;
 use super::install_data::InstallData;
+use super::objects::Draws;
 use super::performer::{BLEND, MOVE_BLEND, Performer, combat_moves::play_overlay_animation, weapons::sheathing};
-use super::{ScriptObject, ScriptTrace, creature_clock, rules, with_world_functions};
+use super::{ScriptTrace, creature_clock, rules, with_world_functions};
 use crate::creature::clipset::{ClipSet, PAUSE_ROW};
 use crate::vector::{ToCore, ToGlam};
 use bevy::animation::graph::AnimationNodeIndex;
@@ -19,20 +20,22 @@ use paragon_core::game::carry_out::{self, Carrying, CommandHost, StepCx, step_co
 use paragon_core::game::combat::combat_state;
 use paragon_core::game::commands::CommandData;
 use paragon_core::math::Vec3 as CoreVec3;
+use paragon_core::world::state::object_table::ObjectId;
 
 /// The movement paths the script world cleared (`World::path_clears`: `MovementPath::Clear` 0x00A62F30, which `CCCreature::RemoveFromArea`
 /// 0x006B6E60 runs on a creature's `Movement` at 0x006B6E93): the walker's path and search dropped where it stands, no stop asked
 /// (`Walker::clear_path`). A creature with no walker here (not drawn) has no path to clear.
 pub(super) fn clear_paths(
     mut state: rules::StateMut,
-    mut creatures: Query<(&ScriptObject, &mut crate::world::level::Walker)>,
+    mut creatures: Query<(&Draws, &mut crate::world::level::Walker)>,
+    ids: Query<&ObjectId>,
 ) {
     if state.path_clears.is_empty() {
         return;
     }
     let asked = std::mem::take(&mut state.path_clears);
-    for (object, mut walker) in &mut creatures {
-        if asked.contains(&object.0) {
+    for (draws, mut walker) in &mut creatures {
+        if ids.get(draws.0).is_ok_and(|id| asked.contains(&id.0)) {
             walker.clear_path();
         }
     }
@@ -44,14 +47,15 @@ pub(super) fn clear_paths(
 pub(super) fn hard_stops(
     mut commands: Commands,
     mut state: rules::StateMut,
-    mut creatures: Query<(Entity, &ScriptObject, &mut Performer, &mut crate::world::level::Walker)>,
+    mut creatures: Query<(Entity, &Draws, &mut Performer, &mut crate::world::level::Walker)>,
+    ids: Query<&ObjectId>,
 ) {
     if state.hard_stops.is_empty() {
         return;
     }
     let asked = std::mem::take(&mut state.hard_stops);
-    for (entity, object, _, mut walker) in &mut creatures {
-        if asked.contains(&object.0) {
+    for (entity, draws, _, mut walker) in &mut creatures {
+        if ids.get(draws.0).is_ok_and(|id| asked.contains(&id.0)) {
             super::performer::stops::hard_stop(&mut commands, entity, &mut walker);
         }
     }
@@ -62,14 +66,18 @@ pub(super) fn hard_stops(
 /// here has no movement controller to set up (`Movement` null, 0x006A2A4E).
 pub(super) fn setup_movement_paths(
     mut state: rules::StateMut,
-    mut creatures: Query<(&ScriptObject, &mut crate::world::level::Walker)>,
+    mut creatures: Query<(&Draws, &mut crate::world::level::Walker)>,
+    ids: Query<&ObjectId>,
 ) {
     if state.movement_path_setups.is_empty() {
         return;
     }
     let asked = std::mem::take(&mut state.movement_path_setups);
-    for (object, mut walker) in &mut creatures {
-        if let Some(&(_, level)) = asked.iter().rev().find(|(id, _)| *id == object.0) {
+    for (draws, mut walker) in &mut creatures {
+        let Ok(&ObjectId(object)) = ids.get(draws.0) else {
+            continue;
+        };
+        if let Some(&(_, level)) = asked.iter().rev().find(|(id, _)| *id == object) {
             walker.model_lod = level;
         }
     }
@@ -91,7 +99,7 @@ pub(super) fn stance(world: &mut World) {
         return;
     };
     // The creature's entity where it has no performer is passed by (`with_body` finds no body).
-    let Some(object) = world.get::<ScriptObject>(entity).map(|o| o.0) else {
+    let Some(object) = super::objects::drawn_id(world, entity) else {
         return;
     };
     let clip_tree = world.get::<crate::world::level::ClipTree>(entity).copied();
@@ -266,11 +274,11 @@ pub(crate) fn active_wanted(
     objects: Query<
         (
             Entity,
-            &ScriptObject,
+            Option<&Draws>,
             Has<crate::conversation::cutscene::CutHidden>,
             Has<crate::conversation::line_camera::ShotHidden>,
         ),
-        With<Visibility>,
+        (With<Visibility>, super::objects::Drawing),
     >,
 ) -> Vec<(Entity, Visibility)> {
     if !rules::has_rules(world) {
@@ -280,11 +288,13 @@ pub(crate) fn active_wanted(
     // Every frame: a cut's ChangeVisibility (CutHidden) comes and goes without the world changing.
     objects
         .iter()
-        .map(|(entity, object, cut_hidden, shot_hidden)| {
+        .map(|(entity, draws, cut_hidden, shot_hidden)| {
+            // A drawing of no object (the walked entity before the hero is made) is out of the scene.
+            let object = draws.and_then(|d| d.id(world)).unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
             // Out of the scene (the band pass's show distance, or a deactivation, `SetActive` 0x00698CD0 hiding it as the pass does,
             // once its fade is over: `paragon_core::world::objects::scene::drawn`), or hidden by its room, it is not drawn; its scripts and AI run on.
-            let wanted = if paragon_core::world::objects::scene::drawn(rules, object.0)
-                && paragon_core::world::creature::room_visibility::shown_in_its_room(rules, &rooms, object.0)
+            let wanted = if paragon_core::world::objects::scene::drawn(rules, object)
+                && paragon_core::world::creature::room_visibility::shown_in_its_room(rules, &rooms, object)
                 && !cut_hidden
                 && !shot_hidden
             {
@@ -315,23 +325,32 @@ pub(crate) fn carry_out_frame(world: &mut World, frame: &mut SystemState<ClientF
     let Ok(f) = frame.get_mut(world) else {
         return;
     };
-    let ids: Vec<u32> = f.creatures.iter().map(|(object, ..)| object.0).collect();
+    let drawn: Vec<u32> = f
+        .creatures
+        .iter()
+        .filter_map(|(draws, ..)| f.ids.get(draws.0).ok())
+        .map(|id| id.0)
+        .collect();
     let rules = rules::rules(world);
     let dead: bevy::platform::collections::HashSet<u32> =
-        ids.into_iter().filter(|&id| rules.creature_dead(id)).collect();
+        drawn.into_iter().filter(|&id| rules.creature_dead(id)).collect();
     let Ok(ClientFrame {
         time,
         mut creatures,
+        ids,
         mut trace_lines,
     }) = frame.get_mut(world)
     else {
         return;
     };
-    for (object, mut performer, mut player, mut transitions, mut walker, gate) in &mut creatures {
-        if released.contains(&object.0) {
+    for (draws, mut performer, mut player, mut transitions, mut walker, gate) in &mut creatures {
+        let Ok(&ObjectId(object)) = ids.get(draws.0) else {
+            continue;
+        };
+        if released.contains(&object) {
             performer.carrying.blocked.release();
         }
-        if dead.contains(&object.0) {
+        if dead.contains(&object) {
             continue;
         }
         // The creature's movement tick (`CCCreature::UpdateMovement` 0x006BB890, `Carrying::movement_tick`), counted in the
@@ -347,10 +366,7 @@ pub(crate) fn carry_out_frame(world: &mut World, frame: &mut SystemState<ClientF
                 .carrying
                 .movement_tick(&mut walker.controller, paragon_core::ai::movement::controller_ms(dt))
         {
-            trace_lines.push(format!(
-                "{now:.2} s: object {} waits for a creature in its way",
-                object.0
-            ));
+            trace_lines.push(format!("{now:.2} s: object {object} waits for a creature in its way"));
             let pause = performer.pause;
             transitions.play(&mut player, PAUSE_ROW, pause, BLEND).repeat();
         }
@@ -365,7 +381,7 @@ pub(crate) struct ClientFrame<'w, 's> {
         'w,
         's,
         (
-            &'static ScriptObject,
+            &'static Draws,
             &'static mut Performer,
             &'static mut AnimationPlayer,
             &'static mut ClipSet,
@@ -373,6 +389,7 @@ pub(crate) struct ClientFrame<'w, 's> {
             Option<&'static crate::creature::update_gate::UpdateGate>,
         ),
     >,
+    ids: Query<'w, 's, &'static ObjectId>,
     trace_lines: ResMut<'w, ScriptTrace>,
 }
 
@@ -425,16 +442,16 @@ pub(crate) fn carry_out(world: &mut World, frame: &mut SystemState<StepFrame>) {
                 playing: found.4.row(),
             })
         });
-        let turn = pass_entity.and_then(|e| f.creatures.get(e).ok()).map(
-            |(entity, object, _, _, _, at, _, _, clip_tree, graph, rest)| {
-                (
+        let turn = pass_entity.and_then(|e| f.creatures.get(e).ok()).and_then(
+            |(entity, draws, _, _, _, at, _, _, clip_tree, graph, rest)| {
+                Some((
                     entity,
-                    object.0,
+                    f.ids.get(draws.0).ok()?.0,
                     *at,
                     clip_tree.copied(),
                     graph.cloned(),
                     rest.is_some(),
-                )
+                ))
             },
         );
         (blow_target, turn)
@@ -617,7 +634,7 @@ pub(crate) struct StepFrame<'w, 's> {
         's,
         (
             Entity,
-            &'static ScriptObject,
+            &'static Draws,
             &'static mut Performer,
             &'static mut AnimationPlayer,
             &'static mut ClipSet,
@@ -631,7 +648,8 @@ pub(crate) struct StepFrame<'w, 's> {
     >,
     projectile_sounds: MessageWriter<'w, crate::audio::creature_sound::ProjectileSound>,
     making: super::abilities::ProjectileMaking<'w, 's>,
-    objects: super::Objects<'w, 's>,
+    objects: super::ObjectDrawings<'w, 's>,
+    ids: Query<'w, 's, &'static ObjectId>,
 }
 
 /// The figure's rest pose held apart from the app's world beside its body ([`with_body`]), where it has one: what a clip

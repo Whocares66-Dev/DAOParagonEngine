@@ -19,17 +19,19 @@
 //! camera, the steering, the dialogue's update, the loading mode's routine) follows the system in `Update`
 //! (`crate::frame::ModeUpdateSet`), as the mode's slot +0x20 follows World_Update.
 
-use super::{Objects, ScriptObject, ScriptTrace, log_slice, rules, trace_ran};
+use super::objects::Draws;
+use super::{ObjectDrawings, ScriptTrace, log_slice, rules, trace_ran};
 use crate::scripting::performer::Performer;
 use bevy::ecs::schedule::ScheduleLabel;
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
 use paragon_core::frame::{CreatureHost, FrameRun, HostPart};
 use paragon_core::scripting::events::Dispatched;
+use paragon_core::world::state::object_table::ObjectId;
 
 /// The creature whose turn it is in the world pass, its entity (none for a creature with no body), and its turn: what of its
 /// update runs, which the systems of its schedules take as decided and do not test again. A step that acts on another
-/// creature (an interaction's partner) finds its entity by id ([`Objects`]).
+/// creature (an interaction's partner) finds its entity by id ([`ObjectDrawings`]).
 #[derive(Resource, Default, Debug)]
 pub(crate) struct PassCreature {
     pub id: u32,
@@ -111,12 +113,13 @@ pub(crate) struct Core<'w, 's> {
         's,
         (
             Entity,
-            &'static ScriptObject,
+            &'static Draws,
             &'static crate::creature::clipset::ClipSet,
         ),
         With<Performer>,
     >,
-    objects: Objects<'w, 's>,
+    ids: Query<'w, 's, &'static ObjectId>,
+    objects: ObjectDrawings<'w, 's>,
 }
 
 impl Core<'_, '_> {
@@ -127,8 +130,10 @@ impl Core<'_, '_> {
     fn playing(&self) -> std::collections::HashMap<u32, i32> {
         self.bodies
             .iter()
-            .filter(|(entity, object, _)| self.objects.entity(object.0) == Some(*entity))
-            .map(|(_, object, clips)| (object.0, clips.row()))
+            .filter_map(|(entity, draws, clips)| {
+                let &ObjectId(id) = self.ids.get(draws.0).ok()?;
+                (self.objects.entity(id) == Some(entity)).then(|| (id, clips.row()))
+            })
             .collect()
     }
 }

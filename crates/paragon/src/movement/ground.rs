@@ -1260,9 +1260,10 @@ pub(crate) fn kinematic_shapes(
     ground: Option<Res<Ground>>,
     only: Option<Res<PlaceablesOnly>>,
     placeables: Query<
-        (Entity, &crate::scripting::ScriptObject, &GlobalTransform),
+        (Entity, &crate::scripting::Draws, &GlobalTransform),
         With<crate::world::doors::PlaceableRest>,
     >,
+    ids: Query<&paragon_core::world::state::object_table::ObjectId>,
     children: Query<&Children>,
     nodes: Query<(&Name, &GlobalTransform)>,
     mut props: Local<HashMap<u32, Vec<String>>>,
@@ -1283,7 +1284,9 @@ pub(crate) fn kinematic_shapes(
         Err(_) => return,
     };
     for (entity, object, place) in &placeables {
-        let Some(&prop) = owned.get(&object.0) else { continue };
+        let Some(&prop) = ids.get(object.0).ok().and_then(|id| owned.get(&id.0)) else {
+            continue;
+        };
         let names = props.entry(prop).or_insert_with(|| ground.prop_nodes(prop));
         if names.is_empty() {
             continue;

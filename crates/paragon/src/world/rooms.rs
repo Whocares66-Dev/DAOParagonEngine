@@ -44,7 +44,7 @@
 
 use crate::render::material::{character::DaoCharacter, static_mesh::DaoStatic};
 use crate::render::render_path::{PathMaterials, Vanilla};
-use crate::scripting::{ScriptObject, rules};
+use crate::scripting::{Draws, rules};
 use crate::world::level::{Install, LevelName};
 use bevy::asset::{UntypedAssetId, UntypedHandle};
 use bevy::ecs::system::{SystemParam, SystemState};
@@ -128,7 +128,7 @@ impl DerefMut for RoomVisibility {
 /// party's rooms worked out (core's `World::update_area_rooms`), each room's fade stepped and the objects of rooms never
 /// seen hidden. Exclusive: the area's update is a rule over the rules' world, the level's rooms held out of the world for
 /// it.
-pub(crate) fn update_rooms(world: &mut World, objects: &mut QueryState<&'static ScriptObject>) {
+pub(crate) fn update_rooms(world: &mut World, objects: &mut QueryState<&'static Draws>) {
     if !rules::has_rules(world) || !world.contains_resource::<Time<crate::frame::Frame>>() {
         return;
     }
@@ -138,7 +138,7 @@ pub(crate) fn update_rooms(world: &mut World, objects: &mut QueryState<&'static 
 /// [`update_rooms`]'s body, the level's rooms held.
 fn update_area_rooms(
     world: &mut World,
-    objects: &mut QueryState<&'static ScriptObject>,
+    objects: &mut QueryState<&'static Draws>,
     vis: &mut Mut<RoomVisibility>,
 ) {
     let area = world.get_resource::<crate::world::level::ShownArea>().and_then(|s| s.0);
@@ -207,8 +207,8 @@ fn update_area_rooms(
     let ground = world.resource::<crate::movement::ground::Ground>();
     let w = rules::rules(world);
     let mut hidden = std::collections::HashSet::new();
-    for object in objects.iter(world) {
-        let Some(o) = w.get(object.0).filter(|o| {
+    for drawn in objects.iter(world) {
+        let Some(o) = world.get::<paragon_core::world::state::object::Object>(drawn.0).filter(|o| {
             !matches!(
                 o.kind,
                 paragon_core::world::state::object::ObjectType::Creature
@@ -222,8 +222,8 @@ fn update_area_rooms(
             .as_ref()
             .map(|h| (h.rooms.room_1, h.rooms.room_2))
             .filter(|&(a, b)| a >= 0 && b >= 0 && a != b);
-        if vis.unseen(rooms, || ground.room_of(w, object.0)) {
-            hidden.insert(object.0);
+        if vis.unseen(rooms, || ground.room_of(w, o.id)) {
+            hidden.insert(o.id);
         }
     }
     vis.hidden = hidden;
@@ -246,7 +246,7 @@ struct PlaceableTint<'w, 's> {
 /// Exclusive: each placeable's update is a rule over the rules' world; the alphas it answers are given to the meshes after.
 fn placeable_ai_updates(
     world: &mut World,
-    objects: &mut QueryState<(Entity, &'static ScriptObject)>,
+    objects: &mut QueryState<(Entity, &'static Draws)>,
     tint: &mut SystemState<PlaceableTint>,
 ) {
     if !rules::has_rules(world)
@@ -261,7 +261,10 @@ fn placeable_ai_updates(
     if !rules::rules(world).world_runs() {
         return;
     }
-    let objects: Vec<(Entity, u32)> = objects.iter(world).map(|(entity, object)| (entity, object.0)).collect();
+    let objects: Vec<(Entity, u32)> = objects
+        .iter(world)
+        .filter_map(|(entity, object)| Some((entity, object.id(world)?)))
+        .collect();
     let alphas = world.resource_scope(|world, vis: Mut<RoomVisibility>| {
         let mut alphas = Vec::new();
         for (entity, id) in objects {

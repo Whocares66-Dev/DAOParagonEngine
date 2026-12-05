@@ -85,6 +85,12 @@ impl Rules<'_, '_> {
         self.get(id).filter(|o| o.kind.is_object())
     }
 
+    /// The object a drawing draws, read off the object's entity its [`Draws`](super::objects::Draws) names: what a
+    /// drawing reaches its object by, with no id looked up (its id is the object's `id`).
+    pub(crate) fn drawn(&self, draws: &super::objects::Draws) -> Option<&Object> {
+        self.objects.get(draws.0).ok()
+    }
+
     /// A creature's own fields by its id (core's `World::creature`).
     pub(crate) fn creature(&self, id: u32) -> Option<&paragon_core::game::combat::CreatureData> {
         self.get(id).and_then(Object::creature_data)

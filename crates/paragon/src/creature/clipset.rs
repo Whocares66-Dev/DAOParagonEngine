@@ -31,6 +31,7 @@ use bevy::prelude::*;
 use paragon_core::animation::clip_end::{AnimationDone, EndedClip, clip_done};
 use paragon_core::animation::clip_set::{Sampling, normal_weight, share_weight};
 use paragon_core::animation::playing::PlayingRows;
+use paragon_core::world::state::object_table::ObjectId;
 
 /// The blend the animation set's Done plays the next clip at: the blend code 3.0, a third of a second
 /// (`OnAnimEventAnimationDone` 0x00696C50).
@@ -617,15 +618,15 @@ pub fn advance(world: &mut World, frame: &mut SystemState<Advancing>) {
         let Ok(mut f) = frame.get_mut(world) else { return };
         let dt = f.time.delta_secs();
         let mut raised = Vec::new();
-        for (entity, mut set, mut player, performer, object) in &mut f.sets {
+        for (entity, mut set, mut player, performer, naming) in &mut f.sets {
             let kinds = performer.map_or(&plain, |p| &p.kinds);
             // The main clip's end raises its Done once (0x00696C50).
             if !set.done_raised
                 && set.done(&player)
-                && let (Some(object), true) = (object, has_rules)
+                && let (Some(object), true) = (crate::scripting::objects::named_in(&f.ids, naming), has_rules)
             {
                 set.done_raised = true;
-                raised.push((entity, object.0, ended_clip(&set, &player, kinds, install.as_deref())));
+                raised.push((entity, object, ended_clip(&set, &player, kinds, install.as_deref())));
                 continue;
             }
             advance_set(&mut set, &mut player, kinds, dt);
@@ -650,7 +651,8 @@ pub fn advance(world: &mut World, frame: &mut SystemState<Advancing>) {
     }
 }
 
-/// The clip sets' frame: the sets, their players, their creatures' performers and objects, and the frame's time.
+/// The clip sets' frame: the sets, their players, their creatures' performers and the objects they draw (with each
+/// object's id), and the frame's time.
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct Advancing<'w, 's> {
     time: Res<'w, Time>,
@@ -662,9 +664,10 @@ pub struct Advancing<'w, 's> {
             &'static mut ClipSet,
             &'static mut AnimationPlayer,
             Option<&'static crate::scripting::performer::Performer>,
-            Option<&'static crate::scripting::ScriptObject>,
+            crate::scripting::objects::Naming,
         ),
     >,
+    ids: Query<'w, 's, &'static ObjectId>,
 }
 
 /// A set's frame after its Done: the Done rule (0x00696C50: the main clip finished, its next played at 3.0), the fades
@@ -1556,7 +1559,7 @@ mod tests {
 
     /// Whether the creature's record holds a clip.
     fn clip_held(world: &World, creature: Entity) -> bool {
-        let object = world.get::<crate::scripting::ScriptObject>(creature).unwrap().0;
+        let object = crate::scripting::objects::drawn_id(world, creature).unwrap();
         rules::rules(world)
             .get(object)
             .unwrap()

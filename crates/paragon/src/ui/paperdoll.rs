@@ -199,7 +199,7 @@ struct Copied {
 /// What the view reads of the figures (a system takes sixteen parameters).
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct Figures<'w, 's> {
-    objects: crate::scripting::Objects<'w, 's>,
+    objects: crate::scripting::ObjectDrawings<'w, 's>,
     children: Query<'w, 's, &'static Children>,
     named: Query<'w, 's, (&'static Name, &'static GlobalTransform)>,
     transforms: Query<'w, 's, &'static GlobalTransform>,

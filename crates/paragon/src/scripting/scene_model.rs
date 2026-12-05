@@ -8,7 +8,8 @@
 //! drawn at nothing (`show_active`, commands.rs, reads `in_scene`). Nothing here decides whether it is in the scene: that is
 //! the script world's, read each frame.
 
-use super::{ScriptObject, rules};
+use super::objects::{Drawing, Draws};
+use super::rules;
 use crate::render::material_fade::{CameraFaded, FadeAssets, FadeMode};
 use crate::render::render_path::PathMaterials;
 use crate::world::doors::PlaceableRest;
@@ -58,15 +59,16 @@ pub(super) struct SceneState {
 }
 
 /// [`scene_model`]'s reading of the rules.
-pub(super) fn scene_states(world: &World, objects: Query<(Entity, &ScriptObject)>) -> Vec<SceneState> {
+pub(super) fn scene_states(world: &World, objects: Query<(Entity, Option<&Draws>), Drawing>) -> Vec<SceneState> {
     if !rules::has_rules(world) {
         return Vec::new();
     }
     let w = rules::rules(world);
     objects
         .iter()
-        .map(|(entity, object)| {
-            let o = object.0;
+        .map(|(entity, draws)| {
+            // A drawing of no object (the walked entity before the hero is made) is out of the scene.
+            let o = draws.and_then(|d| d.id(world)).unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
             // A corpse's own fade (death.rs's `fade_corpses`) has its materials, as the camera's near fade lets it.
             let alpha = (w.get(o).is_some() && paragon_core::game::combat::decay::corpse_fade(w, o).is_none())
                 .then(|| paragon_core::world::objects::scene::draw_alpha(w, o));

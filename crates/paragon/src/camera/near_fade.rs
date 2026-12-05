@@ -128,6 +128,7 @@ pub(super) fn fade_near(
     let mode = rules::rules(world).game_mode_controller.mode();
     // Each held object's new fade, written to the world after the pass: an object is stepped once a pass.
     let written = world.resource_scope(|world, mut near: Mut<NearFade>| {
+        let world: &World = world;
         let Ok(f) = pass.get(world) else {
             return Vec::new();
         };
@@ -158,11 +159,13 @@ pub(super) fn fade_near(
             |entity| {
                 f.objects
                     .get(entity)
-                    .map_or(1.0, |o| paragon_core::camera::near_fade::get_object_fade(w, o.0))
+                    .ok()
+                    .and_then(|d| d.id(world))
+                    .map_or(1.0, |o| paragon_core::camera::near_fade::get_object_fade(w, o))
             },
             |entity, alpha| {
-                if let Ok(o) = f.objects.get(entity) {
-                    written.push((o.0, alpha));
+                if let Some(o) = f.objects.get(entity).ok().and_then(|d| d.id(world)) {
+                    written.push((o, alpha));
                 }
             },
         );
@@ -193,7 +196,7 @@ pub(super) struct NearShapes<'w, 's> {
 pub(super) struct NearPass<'w, 's> {
     time: Res<'w, Time<Real>>,
     game: Res<'w, crate::camera::GameCamera>,
-    objects: Query<'w, 's, &'static crate::scripting::ScriptObject>,
+    objects: Query<'w, 's, &'static crate::scripting::Draws>,
     figures: Query<
         'w,
         's,

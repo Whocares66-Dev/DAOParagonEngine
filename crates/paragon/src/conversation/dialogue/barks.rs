@@ -4,7 +4,7 @@
 use crate::audio::{Hush, Speak, VoiceSlot, Voices};
 use crate::conversation::dialogue::rules_host::{talk, talk_parts};
 use crate::conversation::dialogue::talks::{Talks, dialog_tags, voice_of};
-use crate::scripting::{ScriptObject, rules as seam};
+use crate::scripting::rules as seam;
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
 use paragon_core::conversation::ambient::{AmbientDialogs, BarkEvent, BarkSave};
@@ -327,8 +327,8 @@ pub(super) fn bark_place(
     In(near): In<Option<Vec<Entity>>>,
     floaty: Option<Res<crate::ui::FloatyLayerPlayed>>,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::render::render_path::PathCamera>>,
-    speakers: Query<(&ScriptObject, &GlobalTransform)>,
-    objects: crate::scripting::Objects,
+    speakers: Query<&GlobalTransform>,
+    objects: crate::scripting::ObjectDrawings,
     mut barks: Query<(Entity, &Bark, &mut Node, &mut Visibility, &ComputedNode)>,
 ) {
     let Some(near_hero) = near else { return };
@@ -345,7 +345,7 @@ pub(super) fn bark_place(
         let head = objects
             .entity(bark.speaker)
             .and_then(|e| speakers.get(e).ok())
-            .map(|(_, at)| at.translation() + Vec3::Y * 2.1);
+            .map(|at| at.translation() + Vec3::Y * 2.1);
         let shown = near
             .then_some(head)
             .flatten()

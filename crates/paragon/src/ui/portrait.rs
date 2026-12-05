@@ -38,7 +38,7 @@
 
 use crate::boundary::relay;
 use crate::render::material::{character::DaoCharacter, character::DaoCharacterParams};
-use crate::scripting::{ScriptObject, rules};
+use crate::scripting::{Draws, rules};
 use crate::transforms::head_transform;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{Install, figures::Paperdoll};
@@ -473,7 +473,7 @@ fn ask(
     mut renders: MessageReader<PortraitRender>,
     mut studio: ResMut<Studio>,
     mut names: ResMut<PortraitNames>,
-    objects: Query<(Entity, &ScriptObject)>,
+    objects: Query<(Entity, &Draws)>,
     paper: Query<(Entity, &Paperdoll)>,
     models: crate::creature::figure::Figured<&crate::creature::model_lod::ModelLods>,
     children: Query<&Children>,
@@ -490,7 +490,7 @@ fn ask(
     // conversation's end (the picture is of the renderer's own clone, which neither poses).
     let subjects = objects
         .iter()
-        .map(|(e, o)| (e, o.0))
+        .filter_map(|(e, d)| Some((e, rules.drawn(d)?.id)))
         .chain(paper.iter().map(|(e, _)| (e, PAPERDOLL)));
     for (entity, object) in subjects {
         // A figure with no model of its own yet (or none: the paperdoll's) by the count of its meshes.
@@ -664,7 +664,7 @@ fn make(
     install: Res<Install>,
     registered: Res<Registered>,
     mut names: ResMut<PortraitNames>,
-    objects: crate::scripting::Objects,
+    objects: crate::scripting::ObjectDrawings,
     paper: Query<(Entity, &Paperdoll)>,
     figures: Figures,
     compiling: Res<Compiling>,

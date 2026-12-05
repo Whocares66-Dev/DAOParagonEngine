@@ -96,8 +96,8 @@ pub(crate) fn prepare_lights(
     lights: Option<ResMut<LevelLights>>,
     state: Option<rules::State>,
     cutscenes: Option<Res<crate::conversation::cutscene::Cutscenes>>,
-    creatures: Query<(&Transform, &crate::scripting::ScriptObject)>,
-    objects: crate::scripting::Objects,
+    creatures: Query<&Transform>,
+    objects: crate::scripting::ObjectDrawings,
     time: Res<Time>,
 ) {
     let Some(mut lights) = lights else { return };
@@ -106,7 +106,7 @@ pub(crate) fn prepare_lights(
         .as_deref()
         .map(paragon_core::game::party::selection::controlled)
         .and_then(|id| creatures.get(objects.entity(id)?).ok())
-        .map(|(t, _)| t.translation);
+        .map(|t| t.translation);
     let ground = crate::movement::ground::current();
     let camera = cutscenes
         .as_ref()
@@ -166,7 +166,7 @@ fn light_figures(
     figures: Query<
         (
             &Transform,
-            Option<&crate::scripting::ScriptObject>,
+            crate::scripting::objects::Naming,
             Option<&HeldSubset>,
             Option<&HeldRoom>,
         ),
@@ -218,9 +218,10 @@ fn light_figures(
             continue;
         };
         let at = transform.translation;
+        let object = crate::scripting::objects::named(world, object);
         let room = ground.as_ref().and_then(|g| match (held_room, object, script) {
             (Some(held), ..) => Some(held.0),
-            (None, Some(object), Some(script)) => g.room_of(script, object.0),
+            (None, Some(object), Some(script)) => g.room_of(script, object),
             _ => g.room_at(at.to_array()),
         });
         let subset = light_subset_of(held_subset.map(|h| h.0), || {

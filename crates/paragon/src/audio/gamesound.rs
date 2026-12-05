@@ -522,7 +522,7 @@ fn script_requests(
                                 .objects
                                 .entity(creature)
                                 .and_then(|e| r.creatures.get(e).ok())
-                                .and_then(|(entity, _)| {
+                                .and_then(|entity| {
                                     Some((entity, crate::transforms::world_transform(&r.transforms, entity)?))
                                 });
                             // The creature's model's voice (0x006B579D, `IsVoicePlaying` 0x00A5C9E0): none tested where it has no
@@ -706,9 +706,9 @@ struct RequestReads<'w, 's> {
     voices: Res<'w, crate::audio::Voices>,
     listener: Res<'w, crate::audio::mixer::Listener>,
     emitters: Option<Res<'w, crate::audio::creature_sound::Voices>>,
-    creatures: Query<'w, 's, (Entity, &'static crate::scripting::ScriptObject), With<GlobalTransform>>,
+    creatures: Query<'w, 's, Entity, With<GlobalTransform>>,
     transforms: bevy::transform::helper::TransformHelper<'w, 's>,
-    objects: crate::scripting::Objects<'w, 's>,
+    objects: crate::scripting::ObjectDrawings<'w, 's>,
     #[cfg(feature = "gui")]
     stage: Query<'w, 's, (&'static crate::ui::picker_stage::PickerClone, Entity)>,
     barking: Query<'w, 's, &'static crate::audio::Speaking>,

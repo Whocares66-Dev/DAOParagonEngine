@@ -62,11 +62,8 @@ pub(crate) fn dialogue_view(
     mut commands: Commands,
     dialogue: Res<crate::conversation::dialogue::Dialogue>,
     cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
-    objects: Query<
-        (Entity, &crate::scripting::ScriptObject, &Transform),
-        Without<crate::render::render_path::PathCamera>,
-    >,
-    index: crate::scripting::Objects,
+    objects: Query<(Entity, &Transform), Without<crate::render::render_path::PathCamera>>,
+    index: crate::scripting::ObjectDrawings,
     binds: Query<&crate::world::level::EyeBind>,
     driver: Res<crate::camera::CameraDriver>,
     mut game: ResMut<crate::camera::GameCamera>,
@@ -81,7 +78,7 @@ pub(crate) fn dialogue_view(
         objects
             .get(index.entity(id)?)
             .ok()
-            .map(|(e, _, t)| (e, t.translation, t.rotation * Vec3::Y))
+            .map(|(e, t)| (e, t.translation, t.rotation * Vec3::Y))
     };
     let partner_place = |id: u32| place(id).map(|(e, at, _)| (e, at));
     let speaking = (cutscenes.playing.is_none())

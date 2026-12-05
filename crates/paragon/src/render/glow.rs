@@ -42,7 +42,7 @@
 
 use crate::input::controls::UnderCursor;
 use crate::render::render_path::{PathMaterials, Vanilla};
-use crate::scripting::{ScriptObject, rules};
+use crate::scripting::{Draws, rules};
 use bevy::prelude::*;
 
 /// The glow's two globals: the key's byte (0x00C3525C) and the object under the cursor (0x00C36048).
@@ -285,14 +285,14 @@ fn glow_colours(
     drag: Res<crate::input::controls::DragBox>,
     aimed: Res<crate::input::aim::AimArea>,
     install: Res<crate::world::level::Install>,
-    objects: Query<(Entity, &ScriptObject, Option<&Glowing>)>,
+    objects: Query<(Entity, &Draws, Option<&Glowing>)>,
 ) -> Vec<(Entity, Vec3, Option<Vec3>)> {
     let w = rules::rules(world);
     // The box's members (+0x430) and what an aimed ability's area holds (+0x42E, aim.rs).
     objects
         .iter()
         .filter_map(|(entity, object, glowing)| {
-            let colour = colour_of(w, &install.0, &glow, drag.inside(), &aimed.inside, object.0);
+            let colour = colour_of(w, &install.0, &glow, drag.inside(), &aimed.inside, object.id(world)?);
             (colour != Vec3::ZERO || glowing.is_some()).then_some((entity, colour, glowing.map(|g| g.0)))
         })
         .collect()

@@ -4,10 +4,11 @@ use crate::creature::clipset::ClipSet;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::Performer;
 use crate::scripting::performer::clips::{clip_event_ms, load_row, row_file};
-use crate::scripting::{ScriptObject, rules};
+use crate::scripting::{Draws, rules};
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
 use paragon_core::game::performing::{row_loops, row_transition};
+use paragon_core::world::state::object_table::ObjectId;
 use std::time::Duration;
 
 /// A row of the animation tables played on a creature outside its commands, through its slot 44 (0x006AA7E0, then
@@ -46,14 +47,14 @@ pub struct StartRow(pub i32);
 /// Each placed creature's [`StartRow`] asked of [`play_rows`] once its clips are in, the weight at the clip at once.
 pub(in crate::scripting) fn start_rows(
     mut commands: Commands,
-    placed: Query<(Entity, &ScriptObject, &StartRow), With<Performer>>,
+    placed: Query<(Entity, &Draws, &StartRow), With<Performer>>,
+    ids: Query<&ObjectId>,
     mut rows: MessageWriter<PlayRowNow>,
 ) {
-    for (entity, object, row) in &placed {
-        rows.write(PlayRowNow {
-            object: object.0,
-            row: row.0,
-        });
+    for (entity, draws, row) in &placed {
+        if let Ok(&ObjectId(object)) = ids.get(draws.0) {
+            rows.write(PlayRowNow { object, row: row.0 });
+        }
         commands.entity(entity).remove::<StartRow>();
     }
 }
@@ -92,13 +93,17 @@ impl LoopingRows {
 pub(in crate::scripting) fn give_kept_rows(
     mut commands: Commands,
     mut kept: ResMut<LoopingRows>,
-    drawn: Query<(Entity, &ScriptObject), (With<ClipSet>, Without<SavedAnimation>)>,
+    drawn: Query<(Entity, &Draws), (With<ClipSet>, Without<SavedAnimation>)>,
+    ids: Query<&ObjectId>,
 ) {
     if kept.0.is_empty() {
         return;
     }
-    for (entity, object) in &drawn {
-        if let Some(row) = kept.0.take(object.0) {
+    for (entity, draws) in &drawn {
+        let Ok(&ObjectId(object)) = ids.get(draws.0) else {
+            continue;
+        };
+        if let Some(row) = kept.0.take(object) {
             commands.entity(entity).insert(SavedAnimation(row));
         }
     }
@@ -115,13 +120,13 @@ pub(crate) fn keep_drawn_rows(world: &mut bevy::ecs::world::World) {
     }
     let script = rules::rules(world);
     let (hero, travelling) = (script.hero(), paragon_core::game::party::membership::travelling(script));
-    let Some(mut drawn) = world.try_query::<(&ScriptObject, &ClipSet)>() else {
+    let Some(mut drawn) = world.try_query::<(&Draws, &ClipSet)>() else {
         return;
     };
     let rows: Vec<(u32, i32)> = drawn
         .iter(world)
-        .filter(|(o, _)| o.0 != hero && !travelling.contains(&o.0) && script.creature(o.0).is_some())
-        .map(|(o, set)| (o.0, set.next_animation()))
+        .filter_map(|(draws, set)| Some((draws.id(world)?, set.next_animation())))
+        .filter(|&(o, _)| o != hero && !travelling.contains(&o) && script.creature(o).is_some())
         .collect();
     let mut kept = world.get_resource_or_init::<LoopingRows>();
     for (object, row) in rows {
@@ -219,14 +224,14 @@ pub(in crate::scripting) fn statues(
     mut state: rules::StateMut,
     mut commands: Commands,
     mut rows: MessageWriter<PlayRow>,
-    mut creatures: Query<(Entity, &ScriptObject, &ClipSet, &mut AnimationPlayer)>,
-    objects: crate::scripting::Objects,
+    mut creatures: Query<(Entity, &ClipSet, &mut AnimationPlayer)>,
+    objects: crate::scripting::ObjectDrawings,
 ) {
     if state.statues.is_empty() {
         return;
     }
     for (object, statue) in std::mem::take(&mut state.statues) {
-        let Some((entity, _, set, mut player)) = objects.entity(object).and_then(|e| creatures.get_mut(e).ok()) else {
+        let Some((entity, set, mut player)) = objects.entity(object).and_then(|e| creatures.get_mut(e).ok()) else {
             continue;
         };
         if statue {
@@ -327,7 +332,7 @@ pub(in crate::scripting) fn play_rows(world: &mut World, bodies: &mut SystemStat
         let creatures: Vec<(Entity, u32)> = b
             .creatures
             .iter()
-            .map(|(entity, object, ..)| (entity, object.0))
+            .filter_map(|(entity, draws, ..)| Some((entity, b.ids.get(draws.0).ok()?.0)))
             .collect();
         (asked, creatures)
     };
@@ -509,7 +514,7 @@ pub(in crate::scripting) struct PlayBodies<'w, 's> {
         's,
         (
             Entity,
-            &'static ScriptObject,
+            &'static Draws,
             &'static mut Performer,
             &'static mut AnimationPlayer,
             &'static mut ClipSet,
@@ -518,6 +523,8 @@ pub(in crate::scripting) struct PlayBodies<'w, 's> {
             &'static crate::world::level::ClipTree,
         ),
     >,
+    /// The ids of the objects the bodies draw.
+    ids: Query<'w, 's, &'static ObjectId>,
 }
 
 /// The animation requests queued on creatures (`CCObject::Play` of a row whose Type has bit 2) as `CCObject::UpdateMovement`
@@ -546,12 +553,12 @@ pub(in crate::scripting) fn animation_requests(world: &mut World, bodies: &mut S
         };
         b.creatures
             .iter()
-            .map(|(entity, object, .., set)| {
-                (
+            .filter_map(|(entity, draws, .., set)| {
+                Some((
                     entity,
-                    object.0,
+                    b.ids.get(draws.0).ok()?.0,
                     paragon_core::animation::play::get_playing_animation(set.map(ClipSet::row)),
-                )
+                ))
             })
             .collect()
     };
@@ -612,7 +619,7 @@ pub(in crate::scripting) struct RequestBodies<'w, 's> {
         's,
         (
             Entity,
-            &'static ScriptObject,
+            &'static Draws,
             &'static mut Performer,
             &'static mut AnimationPlayer,
             &'static AnimationGraphHandle,
@@ -621,6 +628,8 @@ pub(in crate::scripting) struct RequestBodies<'w, 's> {
             Option<&'static ClipSet>,
         ),
     >,
+    /// The ids of the objects the bodies draw.
+    ids: Query<'w, 's, &'static ObjectId>,
 }
 
 /// The engine's idle twitch (lib-agent-2, animidle 1.2: `CCCreature::UpdateIdleTwitch`, 0x006AB6E0): a creature out of
@@ -646,7 +655,7 @@ pub(in crate::scripting) struct RequestBodies<'w, 's> {
 /// Exclusive, at the creature's turn in the world pass: the countdown and the commands it queues are core's.
 pub(in crate::scripting) fn idle_twitch(
     world: &mut World,
-    bodies: &mut SystemState<Query<'static, 'static, (&'static ScriptObject, &'static Performer, &'static ClipSet)>>,
+    bodies: &mut SystemState<Query<'static, 'static, (&'static Draws, &'static Performer, &'static ClipSet)>>,
 ) {
     let (Some(install), Some(dt), Some((pass_id, pass_entity))) = (
         world
@@ -671,7 +680,9 @@ pub(in crate::scripting) fn idle_twitch(
         // The creature's entity where it is not of this query (no performer) is passed by.
         pass_entity
             .and_then(|e| creatures.get(e).ok())
-            .map(|(object, performer, transitions)| (object.0, transitions.row(), performer.clips.combat_trees()))
+            .and_then(|(draws, performer, transitions)| {
+                Some((draws.id(world)?, transitions.row(), performer.clips.combat_trees()))
+            })
     };
     let frame_ms = paragon_core::ai::ai_slice::ms_of(dt);
     let w = rules::rules_mut(world);

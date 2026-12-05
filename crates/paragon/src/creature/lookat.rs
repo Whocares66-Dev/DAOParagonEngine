@@ -51,7 +51,8 @@
 use crate::conversation::cutscene::{Acting, Cutscenes};
 use crate::conversation::dialogue::open_conversation::Dialogue;
 use crate::creature::clipset::ClipSet;
-use crate::scripting::{ScriptObject, rules};
+use crate::scripting::objects::{Naming, named};
+use crate::scripting::{Draws, rules};
 use crate::vector::{ToCore, ToGlam};
 use bevy::app::AnimationSystems;
 use bevy::ecs::system::{SystemParam, SystemState};
@@ -123,7 +124,8 @@ pub(crate) fn controlled_look(
     under: Option<Res<crate::input::controls::UnderCursor>>,
     over: Option<Res<crate::ui::hud::PointerOverGui>>,
     cutoff: Option<Res<crate::camera::cutoff::Cutoff>>,
-    controlled: Query<(Entity, &ScriptObject, &Transform), With<crate::movement::follow::Controlled>>,
+    controlled: Query<(Entity, Option<&Draws>, &Transform), With<crate::movement::follow::Controlled>>,
+    ids: Query<&paragon_core::world::state::object_table::ObjectId>,
     mut figures: Query<(&crate::creature::figure::FigureOf, &mut LookAt)>,
     mut hover: Local<CursorHover>,
     mut was_active: Local<bool>,
@@ -195,7 +197,10 @@ pub(crate) fn controlled_look(
     }
     *was_active = active;
     let lead_entity = lead.map(|l| l.0);
-    let lead_object = lead.map_or(paragon_core::scripting::value::OBJECT_INVALID, |l| l.1.0);
+    let lead_object = lead
+        .and_then(|l| l.1)
+        .and_then(|d| ids.get(d.0).ok())
+        .map_or(paragon_core::scripting::value::OBJECT_INVALID, |id| id.0);
     for (of, mut look) in &mut figures {
         let mine = Some(of.0) == lead_entity;
         let (yaw, pitch) = if mine { offset } else { (0.0, 0.0) };
@@ -525,7 +530,10 @@ pub(crate) fn update_look_at(world: &mut World, frame: &mut SystemState<LookFram
         let Ok(f) = frame.get(world) else { return };
         let w = rules::rules(world);
         let dt = f.time.delta_secs().min(0.1);
-        let leader = f.controlled.iter().next().map(|o| o.0);
+        let leader = f.controlled.iter().next().map(|d| {
+            d.and_then(|d| d.id(world))
+                .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID)
+        });
         // The creature the glances go to: the controlled one (0x005D5CA0), the hero where none is.
         let player = leader.unwrap_or_else(|| w.hero());
         let talking = f.dialogue.as_ref().is_some_and(|d| d.is_playing());
@@ -548,7 +556,7 @@ pub(crate) fn update_look_at(world: &mut World, frame: &mut SystemState<LookFram
                 // the script world has no posed model here: above its place.
                 let eyes = target.and_then(|t| {
                     let at = f.places.get(t).ok()?;
-                    let object = f.creatures.get(t).ok().and_then(|(o, _)| o.map(|o| o.0));
+                    let object = f.creatures.get(t).ok().and_then(|(n, _)| named(world, n));
                     let Some(o) = object.and_then(|o| w.get(o)) else {
                         return Some(at.translation + Vec3::Z * NO_MODEL_EYES);
                     };
@@ -598,7 +606,7 @@ pub(crate) fn update_look_at(world: &mut World, frame: &mut SystemState<LookFram
             let (Ok((object, acting)), Ok(at)) = (f.creatures.get(entity), f.places.get(entity).copied()) else {
                 continue;
             };
-            let object = object.map(|o| o.0);
+            let object = named(world, object);
             let Ok((_, _, look, lods)) = f.figures.get(figure) else {
                 continue;
             };
@@ -732,11 +740,11 @@ pub(crate) struct LookFrame<'w, 's> {
             Option<&'static crate::creature::model_lod::ModelLods>,
         ),
     >,
-    creatures: Query<'w, 's, (Option<&'static ScriptObject>, Has<Acting>)>,
+    creatures: Query<'w, 's, (Naming, Has<Acting>)>,
     resets: Query<'w, 's, &'static ActorReset>,
     commands: Commands<'w, 's>,
     performers: Query<'w, 's, (&'static crate::scripting::performer::Performer, &'static ClipSet)>,
-    controlled: Query<'w, 's, &'static ScriptObject, With<crate::movement::follow::Controlled>>,
+    controlled: Query<'w, 's, Option<&'static Draws>, With<crate::movement::follow::Controlled>>,
     places: Query<'w, 's, &'static Transform, Without<LookAt>>,
 }
 

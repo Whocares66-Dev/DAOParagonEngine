@@ -11,7 +11,7 @@ use crate::render::vfx::materials::{VfxAssets, VfxMaterial};
 use crate::render::vfx::playing::{
     VfxMeshNode, VisualEffect, end, fitted_duration, kept_life_of, life_of, node_of, spawn_visual, stop,
 };
-use crate::scripting::{ScriptObject, rules};
+use crate::scripting::{Draws, ObjectDrawings, rules};
 use crate::vector::ToGlam;
 use crate::world::level::{Install, LevelRoot, MaterialDefinitions};
 use bevy::asset::RenderAssetUsages;
@@ -83,11 +83,12 @@ pub(crate) struct OwnerParts<'w, 's> {
 }
 
 /// What [`plan_effects`] reads for [`start_effects`] besides the world's own lists: the objects whose graphics are placed this frame
-/// (0x00697830 makes the pictures of the effects an object holds as its graphics are placed), the figures whose weapons
+/// (0x00697830 makes the pictures of the effects an object holds as its graphics are placed: a drawing come to draw its
+/// object), the figures whose weapons
 /// changed, the area shown last frame, and the stops of pictures spawned this frame, which wait a frame for their entity.
 #[derive(SystemParam)]
 pub(crate) struct PictureEvents<'w, 's> {
-    placed: Query<'w, 's, &'static ScriptObject, Added<ScriptObject>>,
+    placed: Query<'w, 's, &'static Draws, Added<Draws>>,
     rewielded: Query<'w, 's, Entity, Changed<crate::world::level::creature_spawn::Weapons>>,
     shown: Res<'w, crate::world::level::ShownArea>,
     shown_area: Local<'s, Option<u32>>,
@@ -438,8 +439,8 @@ pub(crate) struct EffectPlan {
 pub(crate) fn plan_effects(
     In(orders): In<Option<EffectOrders>>,
     world: &World,
-    objects: Query<(Entity, &ScriptObject)>,
-    index: crate::scripting::Objects,
+    objects: Query<(Entity, &Draws)>,
+    index: ObjectDrawings,
     physics: OwnerParts,
     playing: Query<(Entity, &VisualEffect)>,
     mut seen: PictureEvents,
@@ -459,7 +460,7 @@ pub(crate) fn plan_effects(
     // makes the pictures of the effects it holds (0x00697830); nothing walks the held effects each frame, so neither does this.
     // The area shown: the one whose scene draws, its located effects with it.
     let area = seen.shown.0.unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
-    let placed: Vec<u32> = seen.placed.iter().map(|o| o.0).collect();
+    let placed: Vec<u32> = seen.placed.iter().filter_map(|d| d.id(world)).collect();
     let rewielded: Vec<Entity> = seen
         .rewielded
         .iter()
@@ -490,8 +491,11 @@ pub(crate) fn plan_effects(
     // (`EffectObjects::create`).
     let mut items: HashMap<u32, u32> = HashMap::new();
     let mut wielded_now: Vec<u32> = Vec::new();
-    for (entity, object) in &objects {
-        let (Some(wielded), Some(creature)) = (physics.weapons.of(entity), w.get(object.0)) else {
+    for (entity, draws) in &objects {
+        let (Some(wielded), Some(creature)) = (
+            physics.weapons.of(entity),
+            world.get::<paragon_core::world::state::object::Object>(draws.0),
+        ) else {
             continue;
         };
         for &item in creature.equipped.values() {
@@ -501,7 +505,7 @@ pub(crate) fn plan_effects(
             };
             if let Some(w) = wielded.0.iter().find(|w| w.slot == i32::from(slot)) {
                 held.insert(item, w.holder);
-                items.insert(item, object.0);
+                items.insert(item, creature.id);
                 if rewielded.contains(&entity) {
                     wielded_now.push(item);
                 }
@@ -695,7 +699,7 @@ pub(crate) fn start_effects(
     look: Res<AreaLook>,
     mut library: ResMut<EffectLibrary>,
     mut assets: VfxAssets,
-    objects: Query<(Entity, &ScriptObject)>,
+    objects: Query<(), With<Draws>>,
     children: Query<&Children>,
     hooks: Query<&CrustHook>,
     physics: OwnerParts,

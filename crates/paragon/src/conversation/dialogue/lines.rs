@@ -7,7 +7,7 @@ use crate::conversation::dialogue::barks::Barks;
 use crate::conversation::dialogue::open_conversation::{Dialogue, RepliesHeld};
 use crate::conversation::dialogue::rules_host::{talk, talk_parts};
 use crate::conversation::dialogue::talks::voice_of;
-use crate::scripting::{ScriptObject, rules as seam};
+use crate::scripting::rules as seam;
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
 use paragon_core::conversation::dialogue_mode::VoiceNow;
@@ -45,8 +45,8 @@ pub(super) struct ChooseFrame<'w, 's> {
 /// Whether the speaker's face plays the conversation's voice: what the update is told of the line's voice.
 #[derive(SystemParam)]
 pub(super) struct SpeakerFace<'w, 's> {
-    faces: Query<'w, 's, (&'static ScriptObject, &'static crate::creature::face::FacePlay)>,
-    objects: crate::scripting::Objects<'w, 's>,
+    faces: Query<'w, 's, &'static crate::creature::face::FacePlay>,
+    objects: crate::scripting::ObjectDrawings<'w, 's>,
 }
 
 /// The keys' messages through the conversation mode's group (input.rs; `Input::RegisterActions` 0x006E30D0's fixed
@@ -127,7 +127,7 @@ fn choose_with(
     let face_playing = face.get(world).is_ok_and(|f| {
         mode.speaker()
             .and_then(|s| f.faces.get(f.objects.entity(s)?).ok())
-            .is_some_and(|(_, p)| p.plays_conversation_voice())
+            .is_some_and(|p| p.plays_conversation_voice())
     });
     let voice = VoiceNow {
         face_playing,

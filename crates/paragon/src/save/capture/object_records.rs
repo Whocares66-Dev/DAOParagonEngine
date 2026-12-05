@@ -22,10 +22,10 @@ pub(crate) struct LoopingNow(std::collections::HashMap<u32, i32>);
 impl LoopingNow {
     pub(crate) fn of(world: &bevy::ecs::world::World) -> Self {
         let drawn: std::collections::HashMap<u32, i32> = world
-            .try_query::<(&crate::scripting::ScriptObject, &crate::creature::clipset::ClipSet)>()
+            .try_query::<(&crate::scripting::Draws, &crate::creature::clipset::ClipSet)>()
             .map(|mut q| {
                 q.iter(world)
-                    .map(|(o, set)| (o.0, set.next_animation()))
+                    .filter_map(|(o, set)| Some((o.id(world)?, set.next_animation())))
                     .collect::<std::collections::HashMap<_, _>>()
             })
             .unwrap_or_default();

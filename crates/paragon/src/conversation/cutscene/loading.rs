@@ -6,7 +6,7 @@ use crate::conversation::cutscene::sounds::with_sounds;
 use crate::conversation::cutscene::{ANIMATION, Clip, Cutscenes, Figure, Playing, kind_number};
 use crate::creature::anim::Layers;
 use crate::creature::clipset::ClipSet;
-use crate::scripting::{ScriptCache, ScriptObject, rules as seam};
+use crate::scripting::{ScriptCache, rules as seam};
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::ecs::world::CommandQueue;
 use bevy::platform::collections::HashMap;
@@ -73,13 +73,12 @@ pub(crate) fn take_asked(world: &mut paragon_core::world::World, install: &daoli
 pub(crate) struct EnterFrame<'w, 's> {
     commands: Commands<'w, 's>,
     drawings: Drawings<'w, 's>,
-    objects: crate::scripting::Objects<'w, 's>,
+    objects: crate::scripting::ObjectDrawings<'w, 's>,
     controlled: Query<
         'w,
         's,
         (
             Entity,
-            &'static ScriptObject,
             &'static mut crate::scripting::performer::Performer,
             &'static mut crate::world::level::Walker,
         ),
@@ -158,7 +157,7 @@ fn load_with(
         };
         // The release's writes come before the stop's, as they were made.
         f.commands.append(later);
-        if let Some((entity, _, _, mut walker)) = f.objects.entity(hero).and_then(|e| f.controlled.get_mut(e).ok()) {
+        if let Some((entity, _, mut walker)) = f.objects.entity(hero).and_then(|e| f.controlled.get_mut(e).ok()) {
             crate::scripting::performer::stops::hard_stop(&mut f.commands, entity, &mut walker);
         }
         f.drawings.places()
@@ -287,8 +286,8 @@ pub(super) fn prepare(
     world: seam::Rules,
     mut dialogue: ResMut<crate::conversation::dialogue::open_conversation::Dialogue>,
     mut hacks: Local<Option<AniHacks>>,
-    figures: Query<(&ScriptObject, &crate::world::level::ClipTree)>,
-    objects: crate::scripting::Objects,
+    figures: Query<&crate::world::level::ClipTree>,
+    objects: crate::scripting::ObjectDrawings,
     mut actors: Query<(
         Option<&AnimationGraphHandle>,
         Option<&crate::world::level::ClipRest>,
@@ -309,7 +308,7 @@ pub(super) fn prepare(
     if playing.auto_lift.is_none() {
         let leader = paragon_core::game::party::membership::leader(&world);
         let figure = objects.entity(leader).and_then(|e| figures.get(e).ok());
-        playing.auto_lift = Some(figure.map_or(0.0, |(_, t)| {
+        playing.auto_lift = Some(figure.map_or(0.0, |t| {
             crate::world::level::appearance_height(&install.0, t.appearance, t.gender) - DEFAULT_HEIGHT
         }));
     }

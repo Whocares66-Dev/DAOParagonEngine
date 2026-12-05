@@ -1,7 +1,7 @@
 //! What a playing cutscene drives on its actors each frame: gore, cloth, links to other actors, weapons.
 
 use crate::conversation::cutscene::{Cutscenes, SET_GORE};
-use crate::scripting::{Objects, rules as seam};
+use crate::scripting::{ObjectDrawings, rules as seam};
 use crate::vector::ToGlam;
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::platform::collections::HashMap;
@@ -232,20 +232,28 @@ pub(super) fn drive_weapons(
     dialogue: Res<crate::conversation::dialogue::open_conversation::Dialogue>,
     world: seam::Rules,
     mut commands: Commands,
-    objects: Objects,
+    objects: ObjectDrawings,
     weapons: crate::creature::figure::Figured<&crate::world::level::Weapons>,
     mut driven: Local<HashMap<u32, (Entity, (bool, bool))>>,
 ) {
     let mut asks: Vec<(u32, (bool, bool))> = Vec::new();
-    let mut entities: HashMap<u32, Entity> = HashMap::new();
     if let Some(playing) = cutscenes.playing.as_ref() {
         for acted in &playing.actors {
-            if let (Some(entity), Some(object)) = (acted.entity, acted.object) {
+            if let (Some(_), Some(object)) = (acted.entity, acted.object) {
                 asks.push((object, acted.weapons.unwrap_or((false, false))));
-                entities.insert(object, entity);
             }
         }
     }
+    // The entity the cut bound the object to (the last actor bound to it), else its drawing.
+    let bound = |object: u32| {
+        cutscenes
+            .playing
+            .as_ref()?
+            .actors
+            .iter()
+            .rev()
+            .find_map(|acted| acted.entity.filter(|_| acted.object == Some(object)))
+    };
     let wanted = rules::player::wanted_weapons(&asks, &dialogue.bound_objects());
     // Let go: hung by the creature's own drawn state.
     driven.retain(|object, (entity, _)| {
@@ -261,7 +269,7 @@ pub(super) fn drive_weapons(
         false
     });
     for (object, ask) in wanted {
-        let Some(entity) = entities.get(&object).copied().or_else(|| objects.entity(object)) else {
+        let Some(entity) = bound(object).or_else(|| objects.entity(object)) else {
             continue;
         };
         if driven.get(&object).is_some_and(|(_, last)| *last == ask) {

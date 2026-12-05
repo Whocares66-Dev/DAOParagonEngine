@@ -1,8 +1,9 @@
 //! Each object's drawings: an entity that draws one of the rules' objects [`Draws`] the object's entity (a Bevy
 //! relationship, whose target [`Drawings`] Bevy keeps on the object's entity), and names the object by its id in
-//! [`ScriptObject`] for the readers that still look it up so (plan-b2c step R2 turns them to [`Draws`]). [`Objects`]
-//! finds an object's drawing by its id through core's object table; an object's entity despawned marks its drawings
-//! [`Gone`] ([`mark_gone`]), found by the id until [`despawn_gone`] lets them go at the end of the frame.
+//! [`ScriptObject`] for the readers that still look it up so (plan-b2c step R2 turns them to [`Draws`]).
+//! [`ObjectDrawings`] finds an object's drawing by its id through core's object table; an object's entity despawned
+//! marks its drawings [`Gone`] ([`mark_gone`]), found by the id until [`despawn_gone`] lets them go at the end of the
+//! frame.
 //!
 //! A drawing is its own entity, under the level's root (the game's Z-up turn, CLAUDE.md), not the object's: the root is
 //! despawned at an area change and a load (world/transition.rs `change_area`, save/savegame/loading.rs) and takes its
@@ -30,16 +31,65 @@ pub struct ScriptObject(pub u32);
 #[relationship(relationship_target = Drawings)]
 pub struct Draws(pub Entity);
 
+impl Draws {
+    /// The id of the object drawn (core's [`ObjectId`] on the object's entity), read in `world`, the app's, where the
+    /// rules' objects are: what a drawing names its object by to core's rules and to a script.
+    pub fn id(&self, world: &World) -> Option<u32> {
+        world.get::<ObjectId>(self.0).map(|id| id.0)
+    }
+}
+
+/// Every drawing, its object standing or not: an entity that [`Draws`] an object, and the walked entity, which is the
+/// hero's drawing before the scripts have made a hero (a game begun directly in an area: `redraw_hero` makes it the
+/// hero's once there is one) and draws no object then. For a reader that treats a drawing of no object as one out of
+/// the scene, as it treats a drawing whose object it cannot find.
+pub(crate) type Drawing = Or<(With<Draws>, With<crate::world::level::hero::Player>)>;
+
+/// What a drawing's id is read from, its object standing or not ([`named`]): its [`Draws`], its [`Gone`], and whether
+/// it is the walked entity.
+pub(crate) type Naming = (Option<&'static Draws>, Option<&'static Gone>, Has<crate::world::level::hero::Player>);
+
+/// The id a drawing was made to draw, its object standing or not: its object's ([`Draws`]); through the frame its
+/// object's entity was despawned in, the one it had ([`Gone`]); for the walked entity before the scripts made a hero,
+/// the hero's id then (OBJECT_INVALID). None for an entity that draws nothing. For a reader that tells a drawing whose
+/// object is not there from an entity that is no drawing, as the id the drawing was made with told them.
+pub(crate) fn named(world: &World, naming: (Option<&Draws>, Option<&Gone>, bool)) -> Option<u32> {
+    name(naming, |object| world.get::<ObjectId>(object).map(|id| id.0))
+}
+
+/// [`named`] for a system that reads the objects' ids through a query of its own.
+pub(crate) fn named_in(ids: &Query<&ObjectId>, naming: (Option<&Draws>, Option<&Gone>, bool)) -> Option<u32> {
+    name(naming, |object| ids.get(object).ok().map(|id| id.0))
+}
+
+/// [`named`]'s rule, the object's id read off its entity by `id_of`.
+fn name(
+    (draws, gone, walked): (Option<&Draws>, Option<&Gone>, bool),
+    id_of: impl FnOnce(Entity) -> Option<u32>,
+) -> Option<u32> {
+    match (draws, gone) {
+        (Some(draws), _) => id_of(draws.0),
+        (None, Some(gone)) => Some(gone.0),
+        (None, None) => walked.then_some(paragon_core::scripting::value::OBJECT_INVALID),
+    }
+}
+
+/// The id of the object `drawing` draws ([`Draws::id`]), for an exclusive system or a `&World` reader: none for an
+/// entity that draws no object.
+pub(crate) fn drawn_id(world: &World, drawing: Entity) -> Option<u32> {
+    world.get::<Draws>(drawing)?.id(world)
+}
+
 /// The drawings of an object ([`Draws`]'s target, on the object's entity), in the order they came to draw it: the last is
 /// the newest, the one found.
 #[derive(Component, Debug, PartialEq, Eq)]
 #[relationship_target(relationship = Draws)]
 pub struct Drawings(Vec<Entity>);
 
-/// A drawing whose object's entity was despawned this frame (destroyed by the rules, let go with its area, or put back by a
-/// world moved in), by the object's id: found by it ([`Objects::entity`]) until the frame's end, when [`despawn_gone`]
-/// lets it go. The visual effects' stops look a destroyed owner up so in the frame of the destroy (render/vfx/start.rs
-/// `plan_effects`; `RemoveEffectsOfObject` 0x0079EC20, called by `~CCObject` 0x0069A440).
+/// A drawing whose object's entity was despawned this frame (destroyed by the rules, let go with its area, or put back
+/// by a world moved in), by the object's id: found by it ([`ObjectDrawings::entity`]) until the frame's end, when
+/// [`despawn_gone`] lets it go. The visual effects' stops look a destroyed owner up so in the frame of the destroy
+/// (render/vfx/start.rs `plan_effects`; `RemoveEffectsOfObject` 0x0079EC20, called by `~CCObject` 0x0069A440).
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Gone(pub u32);
 
@@ -76,13 +126,13 @@ fn newest(drawings: &Drawings) -> Option<Entity> {
 /// The drawings as a system finds them by an object's id: through core's object table to the object's entity and its
 /// [`Drawings`], or the drawing an object despawned this frame left ([`Gone`]). A world with no rules has no object drawn.
 #[derive(SystemParam)]
-pub struct Objects<'w, 's> {
+pub struct ObjectDrawings<'w, 's> {
     table: Option<Res<'w, Table>>,
     drawings: Query<'w, 's, &'static Drawings>,
     gone: Query<'w, 's, (Entity, &'static Gone)>,
 }
 
-impl Objects<'_, '_> {
+impl ObjectDrawings<'_, '_> {
     /// The entity drawing the object, if one does: its newest drawing, else, through the frame its entity was despawned
     /// in, the drawing it left.
     pub fn entity(&self, id: u32) -> Option<Entity> {
@@ -101,7 +151,7 @@ impl Objects<'_, '_> {
     }
 }
 
-/// [`Objects::entity`] for an exclusive system, over the whole world.
+/// [`ObjectDrawings::entity`] for an exclusive system, over the whole world.
 pub(crate) fn drawing_in(world: &World, id: u32) -> Option<Entity> {
     let drawn = world
         .get_resource::<Table>()
@@ -191,7 +241,7 @@ mod tests {
     /// The drawing a system finds for the object of id `id`.
     fn found(app: &mut App, id: u32) -> Option<Entity> {
         app.world_mut()
-            .run_system_cached_with(|In(id): In<u32>, objects: Objects| objects.entity(id), id)
+            .run_system_cached_with(|In(id): In<u32>, objects: ObjectDrawings| objects.entity(id), id)
             .expect("the lookup runs")
     }
 
@@ -281,7 +331,7 @@ mod tests {
                 rules::rules_mut(world).destroy(owner);
             }
         };
-        let look_up = move |objects: Objects, mut found: ResMut<Found>| found.0.push(objects.entity(owner));
+        let look_up = move |objects: ObjectDrawings, mut found: ResMut<Found>| found.0.push(objects.entity(owner));
         app.add_systems(Update, (destroy_once, look_up).chain());
         app.update();
         app.update();

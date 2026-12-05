@@ -24,13 +24,15 @@
 //! (0x007E3CD6) setting slot 1 to global 0x17 for a race 1000 actor in a cutscene (slot 1's request here is the creature's).
 
 use super::install_data::InstallData;
+use super::objects::Draws;
 use super::performer::{Performer, clips::load_row};
-use super::{ScriptObject, rules};
+use super::rules;
 use crate::creature::clipset::ClipSet;
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
 use paragon_core::animation::body_overlay::weights;
 use paragon_core::animation::body_overlay::{ChestItem, OverlayAsks, Step};
+use paragon_core::world::state::object_table::ObjectId;
 use paragon_data::tables::Tables;
 
 /// anim_base row 99, the overlay.
@@ -77,7 +79,7 @@ pub(super) struct OverlayBodies<'w, 's> {
         's,
         (
             Entity,
-            &'static ScriptObject,
+            &'static Draws,
             &'static mut BodyOverlay,
             &'static mut Performer,
             &'static mut AnimationPlayer,
@@ -87,6 +89,7 @@ pub(super) struct OverlayBodies<'w, 's> {
         ),
         With<ClipSet>,
     >,
+    ids: Query<'w, 's, &'static ObjectId>,
 }
 
 /// Works out each creature's slots, asks when they change, and makes the overlay clip; [`step_weight`] weighs it. Exclusive:
@@ -111,7 +114,7 @@ pub(super) fn overlay(world: &mut World, bodies: &mut SystemState<OverlayBodies>
         Ok(b) => b
             .creatures
             .iter()
-            .map(|(entity, object, ..)| (entity, object.0))
+            .filter_map(|(entity, draws, ..)| Some((entity, b.ids.get(draws.0).ok()?.0)))
             .collect(),
         Err(_) => return,
     };
@@ -147,6 +150,7 @@ pub(super) fn overlay(world: &mut World, bodies: &mut SystemState<OverlayBodies>
         mut graphs,
         mut clip_assets,
         mut creatures,
+        ..
     }) = bodies.get_mut(world)
     else {
         return;

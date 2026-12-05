@@ -11,7 +11,7 @@
 
 use crate::render::material_fade::{CameraFaded, FadeAssets, FadeMode};
 use crate::render::render_path::PathMaterials;
-use crate::scripting::{ScriptObject, rules};
+use crate::scripting::{Draws, rules};
 use crate::vector::{ToCore, ToGlam};
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::platform::collections::HashMap;
@@ -90,8 +90,9 @@ fn placeable_looks(world: &mut World, looks: &mut SystemState<Looks>) {
     };
     // The placeables whose animation ended this frame: `CCPlaceable::OnAnimEventAnimationDone` (0x0074D200) runs for each.
     let mut ended: Vec<u32> = Vec::new();
-    for (entity, object, rest, shown, player) in &mut placeables {
-        let Some(o) = rules.get(object.0) else { continue };
+    for (entity, drawn, rest, shown, player) in &mut placeables {
+        let Some(o) = rules.drawn(drawn) else { continue };
+        let object = o.id;
         let Some(placeable) = o.placeable.as_ref() else {
             continue;
         };
@@ -109,7 +110,7 @@ fn placeable_looks(world: &mut World, looks: &mut SystemState<Looks>) {
                 player.stop(transition);
                 player.play(idle).repeat();
                 shown.transition = None;
-                ended.push(object.0);
+                ended.push(object);
             }
             continue;
         }
@@ -151,12 +152,12 @@ fn placeable_looks(world: &mut World, looks: &mut SystemState<Looks>) {
         // A state with no transition clip has none to end (INFERRED, #169: the exe reaches the done handler through the state's
         // own animation's end events, which this host does not raise), so the change itself is taken as its end.
         if from.is_some() && transition.is_none() {
-            ended.push(object.0);
+            ended.push(object);
         }
         // A state change made before the placeable was first drawn plays no transition here, so its transition byte (+0x6CC) is
         // cleared as the animation's end would (0x0074D200) rather than left to keep the placeable from being picked.
         if first && placeable.transition_playing() {
-            ended.push(object.0);
+            ended.push(object);
         }
         commands.entity(entity).insert((
             player,
@@ -192,7 +193,7 @@ struct Looks<'w, 's> {
         's,
         (
             Entity,
-            &'static ScriptObject,
+            &'static Draws,
             &'static PlaceableRest,
             Option<&'static mut Shown>,
             Option<&'static mut AnimationPlayer>,
@@ -302,7 +303,7 @@ pub(crate) fn show_doors_for_scene(world: &mut World, mut in_scene: Local<bool>)
 /// through slot 0x5C.
 pub(crate) fn placeable_alphas(
     world: &World,
-    placeables: Query<(Entity, &ScriptObject), With<PlaceableRest>>,
+    placeables: Query<(Entity, &Draws), With<PlaceableRest>>,
 ) -> Vec<(Entity, f32)> {
     if !rules::has_rules(world) {
         return Vec::new();
@@ -311,7 +312,9 @@ pub(crate) fn placeable_alphas(
     placeables
         .iter()
         // slot 0x5C CALL at 0x0074E8A9
-        .map(|(entity, object)| (entity, paragon_core::world::objects::scene::draw_alpha(w, object.0)))
+        .filter_map(|(entity, object)| {
+            Some((entity, paragon_core::world::objects::scene::draw_alpha(w, object.id(world)?)))
+        })
         .collect()
 }
 

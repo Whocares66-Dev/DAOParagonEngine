@@ -123,7 +123,7 @@ pub fn with_record(commands: &mut Commands, entity: Entity, write: impl FnOnce(&
 
 /// A write to the root motion record of the creature drawn as `entity`, made now.
 pub fn write_record(world: &mut World, entity: Entity, write: impl FnOnce(&mut Record)) {
-    let Some(id) = world.get::<crate::scripting::ScriptObject>(entity).map(|o| o.0) else {
+    let Some(id) = crate::scripting::objects::drawn_id(world, entity) else {
         return;
     };
     if !rules::has_rules(world) {
@@ -549,11 +549,12 @@ struct Placed<'w, 's> {
             Entity,
             &'static Transform,
             Option<&'static crate::world::level::hero::Walker>,
-            &'static crate::scripting::ScriptObject,
+            &'static crate::scripting::Draws,
             Option<&'static crate::creature::update_gate::UpdateGate>,
         ),
         Without<crate::conversation::cutscene::Acting>,
     >,
+    ids: Query<'w, 's, &'static paragon_core::world::state::object_table::ObjectId>,
 }
 
 /// A creature as the root motion found it this frame.
@@ -576,12 +577,14 @@ impl Placed<'_, '_> {
         let creatures = self
             .creatures
             .iter()
-            .map(|(entity, at, walker, object, gate)| Creature {
-                entity,
-                object: object.0,
-                at: *at,
-                walker: walker.map(|w| w.orientation),
-                dt: crate::creature::update_gate::UpdateGate::dt(gate, frame),
+            .filter_map(|(entity, at, walker, draws, gate)| {
+                Some(Creature {
+                    entity,
+                    object: self.ids.get(draws.0).ok()?.0,
+                    at: *at,
+                    walker: walker.map(|w| w.orientation),
+                    dt: crate::creature::update_gate::UpdateGate::dt(gate, frame),
+                })
             })
             .collect();
         (creatures, self.install.as_deref().map(|i| i.0.clone()))

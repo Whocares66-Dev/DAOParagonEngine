@@ -19,7 +19,7 @@
 //! `pick` list the pick's other inferences). The cursor's shapes are cursor.rs's (#338), the glow glow.rs's (#339).
 
 use crate::camera::projection::Segment;
-use crate::scripting::{ScriptObject, rules};
+use crate::scripting::{Draws, rules};
 use bevy::ecs::system::SystemState;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
@@ -437,13 +437,13 @@ impl Pointer<'_, '_> {
     }
 }
 
-/// The creatures the pick looks at: entity, script object, place, visibility.
+/// The creatures the pick looks at: entity, the object it draws, place, visibility.
 pub type Creatures<'w, 's> = Query<
     'w,
     's,
     (
         Entity,
-        &'static ScriptObject,
+        &'static Draws,
         &'static GlobalTransform,
         &'static Visibility,
     ),
@@ -456,6 +456,7 @@ pub type Creatures<'w, 's> = Query<
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct CreatureShapes<'w, 's> {
     creatures: Creatures<'w, 's>,
+    ids: Query<'w, 's, &'static paragon_core::world::state::object_table::ObjectId>,
     figures: Query<'w, 's, &'static crate::creature::figure::HasFigure>,
     shapes: Query<'w, 's, &'static crate::creature::body_shapes::BodyShapes>,
     globals: Query<'w, 's, &'static GlobalTransform>,
@@ -473,14 +474,15 @@ impl CreatureShapes<'_, '_> {
             self.creatures
                 .iter()
                 .filter(|(_, _, _, v)| **v != Visibility::Hidden)
-                .map(|(entity, o, at, _)| {
+                .filter_map(|(entity, drawn, at, _)| {
+                    let id = self.ids.get(drawn.0).ok()?.0;
                     let bodies = self
                         .figures
                         .get(entity)
                         .ok()
                         .and_then(|f| self.shapes.get(f.entity()).ok())
                         .map_or_else(Vec::new, |s| s.capsules(&self.globals));
-                    (o.0, at.translation(), bodies)
+                    Some((id, at.translation(), bodies))
                 })
                 .collect(),
         )
@@ -623,26 +625,28 @@ fn creature_bodies<'a>(
     body: impl Fn(Entity) -> Vec<(Vec3, Vec3, f32)>,
     faded: impl Fn(Entity) -> bool,
     ray: Ray3d,
-    creatures: impl Iterator<Item = (Entity, &'a ScriptObject, &'a GlobalTransform, &'a Visibility)>,
+    creatures: impl Iterator<Item = (Entity, &'a Draws, &'a GlobalTransform, &'a Visibility)>,
 ) -> Vec<(u32, f32, bool)> {
     creatures
         // The pick passes over an object the camera rig is fading (`IsFadedObject`, 0x0070EAA0, the call at 0x0070EBF4).
         .filter(|(e, _, _, v)| **v != Visibility::Hidden && !faded(*e))
-        .filter_map(|(entity, o, at, _)| {
+        .filter_map(|(entity, drawn, at, _)| {
             let c = w
-                .get(o.0)
+                .ecs()
+                .get::<paragon_core::world::state::object::Object>(drawn.0)
                 .filter(|c| c.kind == paragon_core::world::state::object::ObjectType::Creature && c.active)?;
             let (ps, height) = size(c);
+            let id = c.id;
             let met = |(a, b, r): (Vec3, Vec3, f32)| body_hit(ray, a, b, r);
-            let selection = (!w.creature_dead(o.0))
+            let selection = (!w.creature_dead(id))
                 .then(|| selection_capsule(at.translation(), ps, height))
                 .and_then(met)
-                .map(|t| (o.0, t, true));
+                .map(|t| (id, t, true));
             let bodies = body(entity)
                 .into_iter()
                 .filter_map(met)
                 .min_by(f32::total_cmp)
-                .map(|t| (o.0, t, false));
+                .map(|t| (id, t, false));
             Some(selection.into_iter().chain(bodies))
         })
         .flatten()
@@ -700,16 +704,17 @@ fn cursor_pick_traced(
                 h.point[2]
             )
         }));
-        for (entity, o, at, v) in creatures.iter() {
+        for (entity, drawn, at, v) in creatures.iter() {
             let Some(c) = w
-                .get(o.0)
+                .ecs()
+                .get::<paragon_core::world::state::object::Object>(drawn.0)
                 .filter(|c| c.kind == paragon_core::world::state::object::ObjectType::Creature && c.active)
             else {
                 continue;
             };
             let (ps, height) = body_size(install, c);
             let selection =
-                (!w.creature_dead(o.0)).then(|| ("selection", selection_capsule(at.translation(), ps, height)));
+                (!w.creature_dead(c.id)).then(|| ("selection", selection_capsule(at.translation(), ps, height)));
             let bodies = scene.body_capsules(entity).into_iter().map(|b| ("bone", b));
             for (what, (a, b, r)) in selection.into_iter().chain(bodies) {
                 if let Some(t) = body_hit(ray, a, b, r) {
@@ -949,8 +954,9 @@ pub(crate) struct DragFrame<'w, 's> {
     gui: Res<'w, crate::ui::hud::GuiTaken>,
     pointer: Pointer<'w, 's>,
     cameras: Query<'w, 's, (&'static Camera, &'static GlobalTransform), With<crate::render::render_path::PathCamera>>,
-    creatures: Query<'w, 's, (&'static ScriptObject, &'static GlobalTransform)>,
-    objects: crate::scripting::Objects<'w, 's>,
+    creatures: Query<'w, 's, (&'static Draws, &'static GlobalTransform)>,
+    ids: Query<'w, 's, &'static paragon_core::world::state::object_table::ObjectId>,
+    objects: crate::scripting::ObjectDrawings<'w, 's>,
 }
 
 /// The drag box's outline on the screen.
@@ -1032,7 +1038,10 @@ pub(crate) fn drag_box(
         let projected: std::collections::HashMap<u32, [i32; 2]> = if dragging {
             f.creatures
                 .iter()
-                .filter_map(|(o, _)| project(o.0).map(|p| (o.0, p)))
+                .filter_map(|(drawn, _)| {
+                    let id = f.ids.get(drawn.0).ok()?.0;
+                    project(id).map(|p| (id, p))
+                })
                 .collect()
         } else {
             std::collections::HashMap::new()
@@ -1215,6 +1224,16 @@ mod tests {
         (w, hero, area)
     }
 
+    /// What a drawing of the object of id `id` holds: the object's entity in `w`.
+    fn drawing(w: &World, id: u32) -> Draws {
+        Draws(
+            w.ecs()
+                .resource::<paragon_core::world::state::object_table::Objects>()
+                .entity(id)
+                .expect("the object's entity"),
+        )
+    }
+
     /// Fixture: the entity index of a creature the camera is fading.
     const FADED_CREATURE: u32 = 99;
 
@@ -1230,7 +1249,7 @@ mod tests {
             area,
             Vec3::new(2.0, 0.0, 0.0).core(),
         );
-        let (object, place) = (ScriptObject(friend), GlobalTransform::from(Transform::IDENTITY));
+        let (object, place) = (drawing(&w, friend), GlobalTransform::from(Transform::IDENTITY));
         let size = |_: &paragon_core::world::state::object::Object| (0.4, 1.8);
         let ray = |x: f32| Ray3d::new(Vec3::new(x, 1.0, 10.0), Dir3::NEG_Z);
         let faded = Entity::from_raw_u32(FADED_CREATURE).unwrap();
@@ -1268,7 +1287,7 @@ mod tests {
     fn pick_under_cursor_0x0070eaa0_the_selected_creatures_shapes_are_met() {
         let (w, hero, _) = with_hero();
         let (object, place, visible) = (
-            ScriptObject(hero),
+            drawing(&w, hero),
             GlobalTransform::from(Transform::IDENTITY),
             Visibility::Inherited,
         );
@@ -1345,7 +1364,7 @@ mod tests {
         let (mut w, _, area) = with_hero();
         let friend = w.add(ObjectType::Creature, "friend", "friend", area, Vec3::ZERO.core());
         let (object, place, visible) = (
-            ScriptObject(friend),
+            drawing(&w, friend),
             GlobalTransform::from(Transform::IDENTITY),
             Visibility::Inherited,
         );
@@ -1374,7 +1393,7 @@ mod tests {
         let (mut w, _, area) = with_hero();
         let friend = w.add(ObjectType::Creature, "friend", "friend", area, Vec3::ZERO.core());
         let (object, place, visible) = (
-            ScriptObject(friend),
+            drawing(&w, friend),
             GlobalTransform::from(Transform::IDENTITY),
             Visibility::Inherited,
         );

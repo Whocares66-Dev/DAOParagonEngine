@@ -12,14 +12,17 @@
 //! A decaying corpse's fade (`fade_corpses`) is here too.
 
 use super::install_data::InstallData;
+use super::objects::Draws;
 use super::performer::{BLEND, Performer, TRANSITION_BLEND, clips::load_row};
-use super::{ScriptObject, creature_clock, rules};
+use super::{creature_clock, rules};
 use crate::creature::clipset::{ClipSet, Next, PAUSE_ROW};
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
 use paragon_core::animation::{StepRows, animation_step_length};
 use paragon_core::game::effects::death::DeathPlay;
 use paragon_core::game::performing::{row_loops, row_transition};
+use paragon_core::world::state::object::Object;
+use paragon_core::world::state::object_table::ObjectId;
 
 /// A figure's mesh while its corpse fades (`fade_corpses`): its material made its own, and the pass's own state, which the
 /// fade's end gives back (`MaterialStateOverride::End` 0x004F3200).
@@ -46,18 +49,19 @@ pub(super) fn fade_corpses(
 }
 
 /// [`fade_corpses`]'s reading of the rules: each decaying corpse's opacity, by its drawing.
-pub(super) fn corpse_fades(world: &World, creatures: Query<(Entity, &ScriptObject)>) -> Vec<(Entity, f32)> {
+pub(super) fn corpse_fades(world: &World, creatures: Query<(Entity, &Draws)>) -> Vec<(Entity, f32)> {
     if !rules::has_rules(world) {
         return Vec::new();
     }
     let rules = rules::rules(world);
     creatures
         .iter()
-        .filter_map(|(entity, object)| {
+        .filter_map(|(entity, draws)| {
+            let object = world.get::<Object>(draws.0)?;
             // `ApplyFade` (0x00695080) gives the model the fade (`SetFade`'s alpha: 0 at the end, with its flag clear,
             // 0x006BC670) times the alpha scale of the object's alpha effects (+0x198).
-            let alpha = paragon_core::game::combat::decay::corpse_fade(rules, object.0)
-                .map(|f| f * rules.get(object.0).map_or(1.0, |o| o.fade_scale))?;
+            let alpha =
+                paragon_core::game::combat::decay::corpse_fade(rules, object.id).map(|f| f * object.fade_scale)?;
             Some((entity, alpha))
         })
         .collect()
@@ -125,7 +129,7 @@ pub(crate) struct ControllerOffAt(pub f32);
 /// The death clips' event 0x23 reached: the creature's controller is turned off (0x006A0DF0), and it is placed plainly from then.
 pub(super) fn controller_off(
     world: &mut World,
-    due: &mut SystemState<(Commands, Query<(Entity, &ScriptObject, &ControllerOffAt)>)>,
+    due: &mut SystemState<(Commands, Query<(Entity, &Draws, &ControllerOffAt)>, Query<&ObjectId>)>,
 ) {
     if !rules::has_rules(world) {
         return;
@@ -133,12 +137,12 @@ pub(super) fn controller_off(
     let now = creature_clock(rules::rules(world));
     let mut off = Vec::new();
     {
-        let Ok((mut commands, creatures)) = due.get_mut(world) else {
+        let Ok((mut commands, creatures, ids)) = due.get_mut(world) else {
             return;
         };
-        for (entity, object, at) in &creatures {
+        for (entity, draws, at) in &creatures {
             if now >= at.0 {
-                off.push(object.0);
+                off.extend(ids.get(draws.0).ok().map(|id| id.0));
                 commands.entity(entity).remove::<ControllerOffAt>();
             }
         }
@@ -164,7 +168,8 @@ pub(super) fn controller_off(
 pub(super) fn death_hooks(
     mut commands: Commands,
     mut state: rules::StateMut,
-    mut creatures: Query<(Entity, &ScriptObject, &mut Performer, &mut crate::world::level::Walker)>,
+    mut creatures: Query<(Entity, &Draws, &mut Performer, &mut crate::world::level::Walker)>,
+    ids: Query<&ObjectId>,
     mut figures: Query<(&crate::creature::figure::FigureOf, &mut crate::creature::lookat::LookAt)>,
 ) {
     // Emptied every frame, nearly always empty already: the world is borrowed to write only where there is something.
@@ -175,8 +180,8 @@ pub(super) fn death_hooks(
         return;
     }
     let notices = std::mem::take(&mut state.death_notices);
-    for (entity, object, _, mut walker) in &mut creatures {
-        if !notices.contains(&object.0) {
+    for (entity, draws, _, mut walker) in &mut creatures {
+        if !ids.get(draws.0).is_ok_and(|id| notices.contains(&id.0)) {
             continue;
         }
         super::performer::stops::hard_stop(&mut commands, entity, &mut walker);
@@ -199,7 +204,7 @@ pub(super) struct DeathBodies<'w, 's> {
         's,
         (
             Entity,
-            &'static ScriptObject,
+            &'static Draws,
             &'static mut Performer,
             &'static mut AnimationPlayer,
             &'static mut ClipSet,
@@ -213,6 +218,7 @@ pub(super) struct DeathBodies<'w, 's> {
             )>,
         ),
     >,
+    ids: Query<'w, 's, &'static ObjectId>,
 }
 
 /// Exclusive: each creature's death is decided by the rules over the whole world (core's `death_step`, the sync death's
@@ -237,7 +243,9 @@ pub(super) fn die(world: &mut World, bodies: &mut SystemState<DeathBodies>) {
         Ok(b) => b
             .creatures
             .iter()
-            .map(|(entity, object, _, _, _, _, dying, ..)| (entity, object.0, dying.is_some()))
+            .filter_map(|(entity, draws, _, _, _, _, dying, ..)| {
+                Some((entity, b.ids.get(draws.0).ok()?.0, dying.is_some()))
+            })
             .collect(),
         Err(_) => return,
     };
@@ -363,6 +371,7 @@ pub(super) fn die(world: &mut World, bodies: &mut SystemState<DeathBodies>) {
                         mut clip_assets,
                         mut commands,
                         mut creatures,
+                        ..
                     }) = bodies.get_mut(world)
                     else {
                         continue;

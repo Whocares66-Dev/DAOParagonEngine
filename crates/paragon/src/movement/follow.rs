@@ -18,7 +18,7 @@
 //! the appearance's Game_RunSpeed with its runf cycle (walk.rs, scripting/performer.rs's `runs`).
 
 use crate::input::KeyMessage;
-use crate::scripting::{ScriptObject, rules};
+use crate::scripting::{Draws, rules};
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{hero::Player, hero::Walker};
 use bevy::ecs::system::{SystemParam, SystemState};
@@ -141,7 +141,7 @@ pub(crate) fn mark_controlled(
     mut commands: Commands,
     state: rules::State,
     mut targets: MessageWriter<crate::camera::CameraTarget>,
-    objects: crate::scripting::Objects,
+    objects: crate::scripting::ObjectDrawings,
     walkers: Query<(), With<Walker>>,
     players: Query<Entity, With<Player>>,
     mut marked: Query<(Entity, &Transform, &mut Walker), With<Controlled>>,
@@ -255,12 +255,13 @@ struct FollowScene<'w, 's> {
     walkers: Query<
         'w,
         's,
-        (Entity, &'static ScriptObject, &'static Transform, &'static Walker),
+        (Entity, &'static Draws, &'static Transform, &'static Walker),
         With<GlobalTransform>,
     >,
     /// Each walker's place as it stands at its turn, its transforms brought up to date
     /// ([`crate::transforms::world_transform`]): the world pass runs before the frame's propagation.
     transforms: bevy::transform::helper::TransformHelper<'w, 's>,
+    ids: Query<'w, 's, &'static paragon_core::world::state::object_table::ObjectId>,
     camera: Query<'w, 's, (&'static Camera, &'static GlobalTransform), With<crate::render::render_path::PathCamera>>,
 }
 
@@ -277,6 +278,7 @@ fn follow_party(world: &mut World, scene: &mut SystemState<FollowScene>) {
             pass,
             walkers,
             transforms,
+            ids,
             camera,
         }) = scene.get(world)
         else {
@@ -292,6 +294,7 @@ fn follow_party(world: &mut World, scene: &mut SystemState<FollowScene>) {
             .iter()
             .find(|(c, _)| c.is_active)
             .and_then(|(c, eye)| Some((c, eye, c.physical_viewport_size()?.as_vec2())));
+        let id = |drawn: &Draws| ids.get(drawn.0).ok().map(|id| id.0);
         let on_screen: std::collections::HashSet<u32> = walkers
             .iter()
             .filter(|(entity, ..)| {
@@ -300,13 +303,13 @@ fn follow_party(world: &mut World, scene: &mut SystemState<FollowScene>) {
                     crate::camera::projection::is_object_on_screen(c, eye, size, place.translation(), [0.0; 2])
                 })
             })
-            .map(|(_, object, ..)| object.0)
+            .filter_map(|(_, drawn, ..)| id(drawn))
             .collect();
         // The movement of each creature walking a path of more than one point: its end and the way to
         // its next point.
         let motion: Vec<(u32, paragon_core::game::party::follow::Motion)> = walkers
             .iter()
-            .filter_map(|(_, object, at, walker)| leader_motion(walker, at.translation).map(|m| (object.0, m)))
+            .filter_map(|(_, drawn, at, walker)| Some((id(drawn)?, leader_motion(walker, at.translation)?)))
             .collect();
         (on_screen, motion, time.delta_secs())
     };

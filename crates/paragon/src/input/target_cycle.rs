@@ -31,7 +31,7 @@
 use crate::input::KeyMessage;
 use crate::input::controls::creature_kind;
 use crate::render::render_path::PathCamera;
-use crate::scripting::{ScriptObject, rules};
+use crate::scripting::{Draws, rules};
 use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
 use paragon_core::gui::target_cycle::{Candidate, TargetRule};
@@ -79,7 +79,7 @@ pub fn cycle(
     world: &World,
     mut messages: MessageReader<KeyMessage>,
     cameras: Query<(&Camera, &GlobalTransform), With<PathCamera>>,
-    objects: Query<(&ScriptObject, &GlobalTransform)>,
+    objects: Query<(&Draws, &GlobalTransform)>,
     install: Res<crate::world::level::Install>,
 ) -> Option<Option<u32>> {
     let asks: Vec<(TargetRule, i32)> = messages
@@ -101,12 +101,14 @@ pub fn cycle(
     // `AreaObjectsIterator::CollectCandidates` (0x007C5430): only the controlled creature's area's objects.
     let in_area = paragon_core::gui::target_cycle::AreaObjectsIterator::new(w).collect_candidates(w);
     let mut candidates: Vec<Candidate> = Vec::new();
-    for (object, at) in &objects {
-        let id = object.0;
+    for (drawn, at) in &objects {
+        let Some(o) = world.get::<paragon_core::world::state::object::Object>(drawn.0) else {
+            continue;
+        };
+        let id = o.id;
         if !in_area.contains(&id) || candidates.iter().any(|c| c.id == id) {
             continue;
         }
-        let Some(o) = w.get(id) else { continue };
         // The rules ask the type themselves where they ask it: the hostile's (0x0070EF20) reads no type byte, so whatever
         // has a primary action kind is its candidate.
         let is_creature = o.kind == paragon_core::world::state::object::ObjectType::Creature;

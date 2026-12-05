@@ -1,6 +1,6 @@
 //! The models' places: core's places put into the world, the named nodes marked.
 
-use crate::scripting::{ScriptObject, rules};
+use crate::scripting::{Draws, rules};
 use crate::vector::ToCore;
 use crate::vector::ToGlam;
 use bevy::ecs::system::{SystemParam, SystemState};
@@ -32,6 +32,7 @@ pub(in crate::scripting) fn places_to_world(
     let (bodies, mut nodes, to_level) = {
         let Ok(Places {
             creatures,
+            ids,
             parents,
             hooks,
             named,
@@ -87,14 +88,14 @@ pub(in crate::scripting) fn places_to_world(
         // cut plays it.
         let bodies: Vec<_> = creatures
             .iter()
-            .map(|(entity, object, at, walker, acting)| {
-                (
+            .filter_map(|(entity, draws, at, walker, acting)| {
+                Some((
                     entity,
-                    object.0,
+                    ids.get(draws.0).ok()?.0,
                     *at,
                     walker.map(|w| (w.sound_state(), w.orientation)),
                     acting,
-                )
+                ))
             })
             .collect();
         (bodies, nodes, to_level)
@@ -190,12 +191,14 @@ pub(in crate::scripting) struct Places<'w, 's> {
         's,
         (
             Entity,
-            &'static ScriptObject,
+            &'static Draws,
             &'static mut Transform,
             Option<&'static mut crate::world::level::Walker>,
             Has<crate::conversation::cutscene::Acting>,
         ),
     >,
+    /// The ids of the objects the bodies draw.
+    ids: Query<'w, 's, &'static paragon_core::world::state::object_table::ObjectId>,
     parents: Query<'w, 's, &'static ChildOf>,
     hooks: Query<
         'w,
@@ -220,7 +223,7 @@ pub(in crate::scripting) fn place_early(
     mut teleports: MessageWriter<crate::render::vfx::PlaceTeleport>,
     mut creatures: Query<(
         Entity,
-        &ScriptObject,
+        &Draws,
         &mut Transform,
         Option<&mut crate::world::level::Walker>,
     )>,
@@ -232,13 +235,13 @@ pub(in crate::scripting) fn place_early(
     let mut turn = creatures.iter_many_mut(&pass.entity);
     while let Some(item) = turn.fetch_next() {
         // The creature's entity where it is not of this query (no performer) is passed by.
-        let Ok((entity, object, mut at, walker)) = item else {
+        let Ok((entity, draws, mut at, walker)) = item else {
             continue;
         };
-        if !rules.placed.contains(&object.0) {
+        let Some(o) = rules.drawn(draws) else { continue };
+        if !rules.placed.contains(&o.id) {
             continue;
         }
-        let Some(o) = rules.get(object.0) else { continue };
         teleports.write(crate::render::vfx::PlaceTeleport(entity));
         at.translation = o.position.glam();
         at.rotation = Quat::from_rotation_z(o.facing().to_radians());
@@ -334,11 +337,12 @@ mod acting_places {
             (a, b)
         };
         let moved = Transform::from_xyz(9.0, 9.0, 0.0);
-        let drawn = app
-            .world_mut()
-            .spawn((ScriptObject(acting), moved, crate::conversation::cutscene::Acting))
-            .id();
-        app.world_mut().spawn((ScriptObject(walking), moved));
+        let drawn = crate::scripting::objects::spawn_drawing(
+            app.world_mut(),
+            acting,
+            (moved, crate::conversation::cutscene::Acting),
+        );
+        crate::scripting::objects::spawn_drawing(app.world_mut(), walking, moved);
         app.update();
         let place = |app: &App, o: u32| rules::rules(app.world()).get(o).unwrap().position;
         assert_eq!(place(&app, acting), Vec3::new(1.0, 2.0, 3.0).core());
@@ -376,14 +380,14 @@ mod acting_places {
             );
             w.add(ObjectType::Creature, "c", "c", area, paragon_core::math::Vec3::ZERO)
         };
-        let creature = app
-            .world_mut()
-            .spawn((
-                ScriptObject(id),
+        let creature = crate::scripting::objects::spawn_drawing(
+            app.world_mut(),
+            id,
+            (
                 Transform::from_xyz(1.0, 2.0, 3.0),
                 GlobalTransform::from_xyz(1.0, 2.0, 3.0),
-            ))
-            .id();
+            ),
+        );
         app.world_mut().spawn((
             ChildOf(creature),
             crate::creature::model_parts::CrustHook(3),
@@ -420,10 +424,8 @@ mod acting_places {
             );
             w.add(ObjectType::Creature, "c", "c", area, paragon_core::math::Vec3::ZERO)
         };
-        let creature = app
-            .world_mut()
-            .spawn((ScriptObject(id), Transform::from_xyz(1.0, 2.0, 3.0)))
-            .id();
+        let creature =
+            crate::scripting::objects::spawn_drawing(app.world_mut(), id, Transform::from_xyz(1.0, 2.0, 3.0));
         let head = app
             .world_mut()
             .spawn((

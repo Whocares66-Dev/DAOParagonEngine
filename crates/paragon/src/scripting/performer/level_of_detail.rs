@@ -1,6 +1,6 @@
 //! The creatures' level of detail bands and the scene's fades.
 
-use crate::scripting::{ScriptObject, rules};
+use crate::scripting::{Draws, rules};
 use crate::vector::ToCore;
 use crate::vector::ToGlam;
 use bevy::ecs::system::{SystemParam, SystemState};
@@ -55,6 +55,7 @@ pub(in crate::scripting) fn lod_bands(
         lod_origin,
         cameras,
         figures,
+        ids,
         movies,
     }) = scene.get(world)
     else {
@@ -77,7 +78,10 @@ pub(in crate::scripting) fn lod_bands(
     // 2 armour in close shots).
     let shown: HashMap<u32, (Option<(i32, i32)>, Vec3)> = figures
         .iter()
-        .map(|(o, tree, at)| (o.0, (tree.map(|t| (t.appearance, t.gender)), at.translation)))
+        .filter_map(|(draws, tree, at)| {
+            let id = ids.get(draws.0).ok()?.0;
+            Some((id, (tree.map(|t| (t.appearance, t.gender)), at.translation)))
+        })
         .collect();
     let world = rules::rules_mut(world);
     use paragon_core::game::performing::{Candidate, ChunkOrigin, PassContext};
@@ -248,10 +252,12 @@ pub(in crate::scripting) struct LodScene<'w, 's> {
         'w,
         's,
         (
-            &'static ScriptObject,
+            &'static Draws,
             Option<&'static crate::world::level::ClipTree>,
             &'static Transform,
         ),
     >,
+    /// The ids of the objects the figures draw.
+    ids: Query<'w, 's, &'static paragon_core::world::state::object_table::ObjectId>,
     movies: Option<Res<'w, crate::ui::video::Movies>>,
 }

@@ -3,7 +3,7 @@
 use crate::creature::clipset::ClipSet;
 use crate::scripting::performer::combat_moves::play_overlay_animation;
 use crate::scripting::performer::{BLEND, Performer};
-use crate::scripting::{ScriptObject, creature_clock, rules};
+use crate::scripting::{Draws, creature_clock, rules};
 use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
 use paragon_core::game::commands::CommandData;
@@ -168,7 +168,10 @@ pub(crate) fn set_weapon_state(
 /// objects, then the stance a finished overlay ends.
 pub(in crate::scripting) fn move_weapons(
     world: &mut World,
-    creatures: &mut SystemState<Query<'static, 'static, (Entity, &'static ScriptObject, &'static mut Performer)>>,
+    creatures: &mut SystemState<(
+        Query<'static, 'static, (Entity, &'static Draws, &'static mut Performer)>,
+        Query<'static, 'static, &'static paragon_core::world::state::object_table::ObjectId>,
+    )>,
 ) {
     if !rules::has_rules(world) {
         return;
@@ -178,10 +181,13 @@ pub(in crate::scripting) fn move_weapons(
     // its row where the clip is over.
     let mut reached = Vec::new();
     {
-        let Ok(mut creatures) = creatures.get_mut(world) else {
+        let Ok((mut creatures, ids)) = creatures.get_mut(world) else {
             return;
         };
-        for (entity, &ScriptObject(object), mut performer) in &mut creatures {
+        for (entity, draws, mut performer) in &mut creatures {
+            let Ok(&paragon_core::world::state::object_table::ObjectId(object)) = ids.get(draws.0) else {
+                continue;
+            };
             let Some((began, row, mut fired)) = performer.drawing else {
                 continue;
             };
@@ -221,7 +227,7 @@ pub(in crate::scripting) fn move_weapons(
             }
         }
     }
-    let Ok(mut creatures) = creatures.get_mut(world) else {
+    let Ok((mut creatures, _)) = creatures.get_mut(world) else {
         return;
     };
     for entity in ended {
@@ -241,14 +247,19 @@ pub(in crate::scripting) fn hang_weapons(
     mut commands: Commands,
     mut creatures: Query<(
         Entity,
-        &ScriptObject,
+        &Draws,
         &mut Performer,
         Has<crate::conversation::cutscene::Acting>,
     )>,
     weapons: crate::creature::figure::Figured<&crate::world::level::Weapons>,
 ) {
-    for (entity, &ScriptObject(object), mut performer, acting) in &mut creatures {
-        let Some(o) = rules.creature(object) else { continue };
+    for (entity, draws, mut performer, acting) in &mut creatures {
+        let Some(o) = rules
+            .drawn(draws)
+            .and_then(paragon_core::world::state::object::Object::creature_data)
+        else {
+            continue;
+        };
         let drawn = (o.combat.main_hand_drawn(), o.combat.off_hand_drawn());
         if drawn == performer.hung {
             continue;

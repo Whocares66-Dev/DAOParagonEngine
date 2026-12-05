@@ -3,7 +3,7 @@
 use crate::conversation::dialogue::StartConversation;
 use crate::conversation::dialogue::open_conversation::Dialogue;
 use crate::conversation::dialogue::rules_host::talk_parts;
-use crate::scripting::{ScriptObject, rules as seam};
+use crate::scripting::{Draws, rules as seam};
 use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
 use paragon_core::conversation as rules;
@@ -26,11 +26,10 @@ pub(super) fn entry_acts(
     mut rows: MessageWriter<crate::scripting::performer::play_rows::PlayRowNow>,
     mut creatures: Query<(
         Entity,
-        &ScriptObject,
         &mut crate::scripting::performer::Performer,
         &mut crate::world::level::Walker,
     )>,
-    objects: crate::scripting::Objects,
+    objects: crate::scripting::ObjectDrawings,
 ) {
     use paragon_core::game_modes::staging::EntryStep;
     for act in acts.read() {
@@ -42,7 +41,7 @@ pub(super) fn entry_acts(
                 });
             }
             EntryStep::StopControlled | EntryStep::HardStop | EntryStep::Face(_) => {
-                let Some((entity, _, _, mut walker)) =
+                let Some((entity, _, mut walker)) =
                     objects.entity(act.object).and_then(|e| creatures.get_mut(e).ok())
                 else {
                     continue;
@@ -106,27 +105,29 @@ pub(super) fn talk_key(
     keys: Res<ButtonInput<KeyCode>>,
     dialogue: Res<Dialogue>,
     cameras: Query<&GlobalTransform, With<crate::render::render_path::PathCamera>>,
-    creatures: Query<(&ScriptObject, &GlobalTransform), With<Name>>,
+    creatures: Query<(&Draws, &GlobalTransform), With<Name>>,
     world: &World,
 ) -> Option<StartConversation> {
     if !seam::has_rules(world) || dialogue.is_playing() || !keys.just_pressed(KeyCode::KeyT) {
         return None;
     }
+    let drawings = world;
     let world = seam::rules(world);
     let eye = cameras.iter().next().map(GlobalTransform::translation)?;
     let nearest = creatures
         .iter()
-        .filter_map(|(o, at)| {
-            let file = rules::asking::conversation_resref(world, o.0)?;
-            Some((o, at.translation().distance(eye), file))
+        .filter_map(|(draws, at)| {
+            let id = draws.id(drawings)?;
+            let file = rules::asking::conversation_resref(world, id)?;
+            Some((id, at.translation().distance(eye), file))
         })
         .filter(|(_, d, _)| *d < 4.0)
         .min_by(|a, b| a.1.total_cmp(&b.1));
     match nearest {
-        Some((o, _, file)) => {
-            let tag = world.get(o.0).map(|o| o.tag.clone()).unwrap_or_default();
+        Some((id, _, file)) => {
+            let tag = world.get(id).map(|o| o.tag.clone()).unwrap_or_default();
             Some(StartConversation {
-                owner: o.0,
+                owner: id,
                 other: paragon_core::scripting::value::OBJECT_INVALID,
                 tag,
                 file: file.to_owned(),

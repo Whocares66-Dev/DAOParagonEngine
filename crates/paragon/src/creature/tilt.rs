@@ -174,7 +174,7 @@ fn tilt(
                         walker: walker.map(|w| (w.sound_state(), w.orientation)),
                         clips: clips.map(|c| (c.plays(), c.previous_row(), c.row())),
                         dt: crate::creature::update_gate::UpdateGate::dt(gate, frame_dt),
-                        object: object.map(|o| o.0),
+                        object: object.and_then(|d| d.id(world)),
                     },
                 ))
             })
@@ -267,7 +267,7 @@ struct Tilting<'w, 's> {
             Option<&'static Walker>,
             Option<&'static ClipSet>,
             Option<&'static crate::creature::update_gate::UpdateGate>,
-            Option<&'static crate::scripting::ScriptObject>,
+            Option<&'static crate::scripting::Draws>,
         ),
         Without<Body>,
     >,

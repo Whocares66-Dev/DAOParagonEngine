@@ -5,7 +5,7 @@ use super::clips::{TABLE_APPEARANCE_ROWS, load_row, row_file};
 use super::{BLEND, Performer, TRANSITION_BLEND};
 use crate::creature::clipset::ClipSet;
 use crate::scripting::install_data::InstallData;
-use crate::scripting::{ScriptObject, ScriptTrace, creature_clock, rules};
+use crate::scripting::{Draws, ScriptTrace, creature_clock, rules};
 use crate::vector::ToCore;
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
@@ -228,7 +228,7 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
         };
         p.creatures
             .iter()
-            .map(|(entity, object, ..)| (entity, object.0))
+            .filter_map(|(entity, draws, ..)| Some((entity, p.ids.get(draws.0).ok()?.0)))
             .collect()
     };
     let bodied: std::collections::HashSet<u32> = creatures.iter().map(|&(_, object)| object).collect();
@@ -520,7 +520,7 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                     // another pose lends another.
                     let lent = (creator != object)
                         .then(|| {
-                            p.bodies.get(p.objects.entity(creator)?).ok().and_then(|(_, t)| {
+                            p.bodies.get(p.objects.entity(creator)?).ok().and_then(|t| {
                                 data.m2da_string(TABLE_APPEARANCE_ROWS, "OverrideTree", t.appearance, "")
                             })
                         })
@@ -939,7 +939,7 @@ pub(in crate::scripting) struct Poses<'w, 's> {
         's,
         (
             Entity,
-            &'static ScriptObject,
+            &'static Draws,
             &'static mut Performer,
             &'static mut AnimationPlayer,
             &'static mut ClipSet,
@@ -950,8 +950,10 @@ pub(in crate::scripting) struct Poses<'w, 's> {
             &'static Transform,
         ),
     >,
-    bodies: Query<'w, 's, (&'static ScriptObject, &'static crate::world::level::ClipTree), With<Performer>>,
-    objects: crate::scripting::Objects<'w, 's>,
+    /// The ids of the objects the creatures draw.
+    ids: Query<'w, 's, &'static paragon_core::world::state::object_table::ObjectId>,
+    bodies: Query<'w, 's, &'static crate::world::level::ClipTree, With<Performer>>,
+    objects: crate::scripting::ObjectDrawings<'w, 's>,
     figures: Query<
         'w,
         's,

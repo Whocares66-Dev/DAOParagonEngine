@@ -35,7 +35,7 @@
 
 use crate::creature::figure::HasFigure;
 use crate::creature::model_lod::ModelLods;
-use crate::scripting::{ScriptObject, rules};
+use crate::scripting::{Draws, rules};
 use crate::world::level::creature_spawn::DrawnAs;
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
@@ -160,7 +160,8 @@ pub(crate) fn gate(world: &mut World, frame: &mut SystemState<GateFrame>) {
         let creatures: Vec<Seen> = f
             .creatures
             .iter()
-            .map(|(entity, object, gate, figure, drawn, ring)| {
+            .filter_map(|(entity, draws, gate, figure, drawn, ring)| {
+                let object = f.ids.get(draws.0).ok()?.0;
                 let lods = figure.and_then(|fig| f.figures.get(fig.entity()).ok());
                 let drawn_view = |e: Entity| f.views.get(e).is_ok_and(|v| v.get());
                 let flag_0x20 = lods.is_some_and(|l| l.mesh_entities().any(drawn_view));
@@ -168,13 +169,13 @@ pub(crate) fn gate(world: &mut World, frame: &mut SystemState<GateFrame>) {
                     let effect = r.effect();
                     drawn_view(effect) || f.children.iter_descendants(effect).any(drawn_view)
                 });
-                Seen {
+                Some(Seen {
                     entity,
-                    object: object.0,
+                    object,
                     gated: gate,
                     flagged: byte_0xcfc_set(lods.is_some(), flag_0x20, drawn.map_or(0, |d| d.0), ring_flag),
                     lod: lods.map_or(-1, ModelLods::level),
-                }
+                })
             })
             .collect();
         (dt, creatures)
@@ -246,7 +247,7 @@ pub(crate) fn gate(world: &mut World, frame: &mut SystemState<GateFrame>) {
     w.slice.set_client_pass(pass);
 }
 
-/// What the gate reads of the app: its own timer, and each creature's gate and drawing.
+/// What the gate reads of the app: its own timer, and each creature's gate, drawing and the id of the object it draws.
 #[derive(SystemParam)]
 pub(crate) struct GateFrame<'w, 's> {
     client: ResMut<'w, ClientAiMaster>,
@@ -255,13 +256,14 @@ pub(crate) struct GateFrame<'w, 's> {
         's,
         (
             Entity,
-            &'static ScriptObject,
+            &'static Draws,
             Has<UpdateGate>,
             Option<&'static HasFigure>,
             Option<&'static DrawnAs>,
             Option<&'static crate::render::vfx::rings::Ring>,
         ),
     >,
+    ids: Query<'w, 's, &'static paragon_core::world::state::object_table::ObjectId>,
     figures: Query<'w, 's, &'static ModelLods>,
     views: Query<'w, 's, &'static ViewVisibility>,
     children: Query<'w, 's, &'static Children>,

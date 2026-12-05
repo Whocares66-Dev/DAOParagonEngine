@@ -16,7 +16,7 @@ use super::performer::{
     BLEND, MOVE_BLEND, Performer, TRANSITION_BLEND, clips::TABLE_ANIMATIONS, weapons::play_stance,
     weapons::set_weapon_state,
 };
-use super::{ScriptObject, ScriptTrace, rules};
+use super::{ScriptTrace, rules};
 use crate::creature::clipset::{ClipSet, Next, PAUSE_ROW};
 use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
@@ -63,7 +63,7 @@ pub(super) fn tick_approach(world: &mut bevy::ecs::world::World) {
     let Some(entity) = pass.entity else {
         return;
     };
-    let Some(object) = world.get::<ScriptObject>(entity).map(|o| o.0) else {
+    let Some(object) = super::objects::drawn_id(world, entity) else {
         return;
     };
     let update_ms = rules::rules(world).update_ms(object, frame_ms);
@@ -1308,6 +1308,7 @@ mod approach_timer_tests {
     use super::*;
     use bevy::animation::graph::AnimationNodeIndex;
     use paragon_core::game::approach::Approach;
+    use paragon_core::world::state::object::ObjectType;
 
     /// A move to an object's countdown (+0xCEC) runs by the creature's update in its statue block (`TickApproachTimer`
     /// 0x006A2D10), whether its walk searches or walks, and `ApproachTimedOut` (0x007A2210) reads it out only once the
@@ -1321,23 +1322,22 @@ mod approach_timer_tests {
         let mut app = App::new();
         let mut time = Time::<()>::default();
         time.advance_by(UPDATE);
-        crate::scripting::rules::rules_into(app.world_mut(), World::default());
+        let mut made = World::default();
+        let area = made.module();
+        // The walking creature, and a creature whose turn it is not.
+        let walking_id = made.add(ObjectType::Creature, "walking", "", area, CoreVec3::ZERO);
+        let off_turn_id = made.add(ObjectType::Creature, "off_turn", "", area, CoreVec3::ZERO);
+        crate::scripting::rules::rules_into(app.world_mut(), made);
         app.insert_resource(time).add_systems(Update, tick_approach);
         let timer = Some(Approach::new(0.0, Some(TIMEOUT_S)));
         let mut walking = Performer::new(AnimationNodeIndex::new(0), Default::default());
         walking.carrying.approach_timer = timer;
-        /// Fixture: the walking creature's id.
-        const WALKING: u32 = 2;
-        /// Fixture: the id of a creature whose turn it is not.
-        const OFF_TURN: u32 = 3;
-        let walker = app.world_mut().spawn((ScriptObject(WALKING), walking)).id();
-        let off_turn = app
-            .world_mut()
-            .spawn((
-                ScriptObject(OFF_TURN),
-                Performer::new(AnimationNodeIndex::new(0), Default::default()),
-            ))
-            .id();
+        let walker = crate::scripting::objects::spawn_drawing(app.world_mut(), walking_id, walking);
+        let off_turn = crate::scripting::objects::spawn_drawing(
+            app.world_mut(),
+            off_turn_id,
+            Performer::new(AnimationNodeIndex::new(0), Default::default()),
+        );
         app.world_mut()
             .get_mut::<Performer>(off_turn)
             .unwrap()

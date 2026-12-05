@@ -19,7 +19,8 @@ use crate::audio::mixer::{Listener, Mixer, Spatial, VoiceId, VoiceSpec, to_game}
 use crate::audio::soundbank::parts;
 use crate::creature::clipset::ClipSet;
 use crate::scripting::install_data::InstallData;
-use crate::scripting::{ScriptObject, rules};
+use crate::scripting::objects::Drawing;
+use crate::scripting::{Draws, rules};
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::Install;
 use bevy::animation::graph::{AnimationGraph, AnimationNodeType};
@@ -506,7 +507,7 @@ pub struct ModelCentre(Vec3);
 /// can have moved a node far: a placeable's sound is a clip's event).
 fn cache_model_centres(
     mut commands: Commands,
-    roots: Query<(Entity, &GlobalTransform), (With<ScriptObject>, With<AnimationPlayer>, Without<ModelCentre>)>,
+    roots: Query<(Entity, &GlobalTransform), (Drawing, With<AnimationPlayer>, Without<ModelCentre>)>,
     children: Query<&Children>,
     boxes: Query<(&GlobalTransform, &Aabb)>,
 ) {
@@ -574,14 +575,14 @@ fn gait_and_vegetation(
     listener: Res<Listener>,
     mut mixer: ResMut<Mixer>,
     mut voices: ResMut<Voices>,
-    creatures: Query<(Entity, &ScriptObject, Option<&crate::world::level::hero::Walker>), With<GlobalTransform>>,
+    creatures: Query<(Entity, Option<&crate::world::level::hero::Walker>), (Drawing, With<GlobalTransform>)>,
     transforms: bevy::transform::helper::TransformHelper,
 ) {
     let _phase = daolib_sys::profile::phase("sys creature_sound::gait_and_vegetation");
     let dt = time.delta_secs();
     // `UpdateMovementSoundState` (0x006AD8F0), every creature's every update, a listener placed or not: by the mover's state
     // byte (+0xB20), the controller's, 0 for a creature with none.
-    for (entity, _, walker) in &creatures {
+    for (entity, walker) in &creatures {
         let state = walker.map_or(0, |w| w.sound_state());
         let v = voices.0.entry(entity).or_default();
         v.gait = paragon_core::game::creature_update::movement_sound_gait(state, v.gait, dt);
@@ -592,7 +593,7 @@ fn gait_and_vegetation(
     let data = InstallData::new(&install.0, None);
     // The layout's sound bytes, of the world's grid of the area shown.
     let grid = crate::movement::walk::current();
-    for (entity, _, _) in &creatures {
+    for (entity, _) in &creatures {
         let Some(g) = crate::transforms::world_transform(&transforms, entity) else {
             continue;
         };
@@ -619,7 +620,7 @@ fn gait_and_vegetation(
 
 /// What [`gait_and_vegetation`] reads of the rules' world, by each creature's entity, once the listener is placed: the
 /// creature's sound materials (`SetSoundMaterials`) and whether its movement sounds play (`ShouldPlayMovementSound`).
-fn vegetation_rules(world: &World, creatures: Query<(Entity, &ScriptObject)>) -> HashMap<Entity, (Materials, bool)> {
+fn vegetation_rules(world: &World, creatures: Query<(Entity, &Draws)>) -> HashMap<Entity, (Materials, bool)> {
     let (Some(install), true) = (
         world.get_resource::<Install>(),
         world.get_resource::<Listener>().is_some_and(|l| l.placed),
@@ -633,9 +634,10 @@ fn vegetation_rules(world: &World, creatures: Query<(Entity, &ScriptObject)>) ->
     let data = InstallData::new(&install.0, None);
     creatures
         .iter()
-        .filter_map(|(entity, so)| {
-            let m = materials(&data, w, so.0)?;
-            let allowed = movement_sound_allowed(w, so.0, &m);
+        .filter_map(|(entity, draws)| {
+            let id = draws.id(world)?;
+            let m = materials(&data, w, id)?;
+            let allowed = movement_sound_allowed(w, id, &m);
             Some((entity, (m, allowed)))
         })
         .collect()
@@ -663,7 +665,7 @@ fn update_sound_emitters(
     shown: Res<crate::world::level::AreaToShow>,
     mut mixer: ResMut<Mixer>,
     mut voices: ResMut<Voices>,
-    creatures: Query<(Entity, &ScriptObject), With<GlobalTransform>>,
+    creatures: Query<Entity, (Drawing, With<GlobalTransform>)>,
     transforms: bevy::transform::helper::TransformHelper,
     weapons: crate::creature::figure::Figured<&crate::world::level::creature_spawn::Weapons>,
     models: Query<&GlobalTransform>,
@@ -672,7 +674,7 @@ fn update_sound_emitters(
     let _phase = daolib_sys::profile::phase("sys creature_sound::update_sound_emitters");
     let elapsed = time.delta_secs();
     voices.0.retain(|e, _| creatures.contains(*e));
-    for (entity, _) in &creatures {
+    for entity in &creatures {
         let Some(g) = crate::transforms::world_transform(&transforms, entity) else {
             continue;
         };
@@ -736,7 +738,7 @@ struct EmitterRules {
 }
 
 /// [`EmitterRules`] of each creature that is a creature of the rules' world, by its entity.
-fn emitter_rules(world: &World, creatures: Query<(Entity, &ScriptObject)>) -> HashMap<Entity, EmitterRules> {
+fn emitter_rules(world: &World, creatures: Query<(Entity, &Draws)>) -> HashMap<Entity, EmitterRules> {
     let (Some(install), true) = (world.get_resource::<Install>(), rules::has_rules(world)) else {
         return HashMap::default();
     };
@@ -744,16 +746,16 @@ fn emitter_rules(world: &World, creatures: Query<(Entity, &ScriptObject)>) -> Ha
     let data = InstallData::new(&install.0, None);
     creatures
         .iter()
-        .filter_map(|(entity, so)| {
-            let o = w
-                .get(so.0)
+        .filter_map(|(entity, draws)| {
+            let o = world
+                .get::<paragon_core::world::state::object::Object>(draws.0)
                 .filter(|o| o.kind == paragon_core::world::state::object::ObjectType::Creature)?;
             let has_area = w
                 .get(o.area)
                 .is_some_and(|a| a.kind == paragon_core::world::state::object::ObjectType::Area);
-            let controlled = so.0 == w.hero();
+            let controlled = o.id == w.hero();
             // `InitMembers` makes the appearance object with the creature (0x006B4114), so `GetHeight(0)` is always asked.
-            let height = paragon_core::world::objects::get_height(w, &data, so.0, true); // 0x006AA61C
+            let height = paragon_core::world::objects::get_height(w, &data, o.id, true); // 0x006AA61C
             Some((
                 entity,
                 EmitterRules {
@@ -830,6 +832,8 @@ fn release_clip_sounds(
 /// 27), the creature's sound materials and whether its movement sounds play, whether it is the party's controlled one and
 /// stealthed, its appearance, and an impact's or a hit's sound (events 1 and 7, none where the attacker is no object).
 struct ClipRules {
+    /// The creature's id, for the log.
+    object: u32,
     placeable: Option<String>,
     materials: Option<Materials>,
     allowed: bool,
@@ -844,7 +848,7 @@ struct ClipRules {
 fn clip_rules(
     world: &World,
     mut events: MessageReader<ClipSound>,
-    creatures: Query<&ScriptObject>,
+    creatures: Query<&Draws>,
 ) -> Vec<Option<ClipRules>> {
     let (Some(install), true) = (world.get_resource::<Install>(), rules::has_rules(world)) else {
         return events.read().map(|_| None).collect();
@@ -857,29 +861,30 @@ fn clip_rules(
             if ev.weight < 0.01 {
                 return None;
             }
-            let so = creatures.get(ev.entity).ok()?;
+            let id = creatures.get(ev.entity).ok()?.id(world)?;
             let placeable = (ev.id == PLACEABLE_SOUND)
                 .then(|| {
-                    w.get(so.0)
+                    w.get(id)
                         .and_then(|o| sound_tables::placeable_sound(&data, o.appearance, &ev.text))
                 })
                 .flatten();
-            let materials = (ev.id != PLACEABLE_SOUND).then(|| materials(&data, w, so.0)).flatten();
-            let allowed = materials.as_ref().is_some_and(|m| movement_sound_allowed(w, so.0, m));
+            let materials = (ev.id != PLACEABLE_SOUND).then(|| materials(&data, w, id)).flatten();
+            let allowed = materials.as_ref().is_some_and(|m| movement_sound_allowed(w, id, m));
             // `CCCreature::SwingIsMainHand` (0x0069E690), as `PlayAnimationEventSound` (0x006B6290) asks it of the event.
             let left = !paragon_core::game::combat::attack::swing::swing_is_main_hand(&ev.text);
             let hit = match (&materials, ev.id) {
                 (Some(m), 1 | 7) => w
-                    .get(so.0)
+                    .get(id)
                     .and_then(|attacker| sound_tables::hit(&data, w, attacker, m, ev.id, &ev.text, left)),
                 _ => None,
             };
             Some(ClipRules {
+                object: id,
                 placeable,
                 allowed,
-                party_controlled: so.0 == paragon_core::game::party::selection::controlled(w),
-                stealthed: w.creature(so.0).is_some_and(|o| o.concealment.stealth_mode != 0),
-                appearance: w.get(so.0).map_or(0, |o| o.appearance),
+                party_controlled: id == paragon_core::game::party::selection::controlled(w),
+                stealthed: w.creature(id).is_some_and(|o| o.concealment.stealth_mode != 0),
+                appearance: w.get(id).map_or(0, |o| o.appearance),
                 hit,
                 materials,
             })
@@ -897,7 +902,7 @@ fn clip_sounds(
     listener: Res<Listener>,
     mut mixer: ResMut<Mixer>,
     mut voices: ResMut<Voices>,
-    creatures: Query<(&GlobalTransform, &ScriptObject)>,
+    creatures: Query<&GlobalTransform, With<Draws>>,
     names: Query<&Name>,
     centres: Query<&ModelCentre>,
 ) {
@@ -919,7 +924,7 @@ fn clip_sounds(
             names.get(ev.entity).ok(),
             ev.weight
         );
-        let Ok((g, so)) = creatures.get(ev.entity) else {
+        let Ok(g) = creatures.get(ev.entity) else {
             continue;
         };
         let Some(read) = read else {
@@ -936,7 +941,7 @@ fn clip_sounds(
                     // 3-D position set (`Set3DPosition`), so the event's own rolloff applies: `attenuated` follows its 3-D mode.
                     play_event(&mut mixer, &listener, &path, at, true, &[], "placeable")
                 }
-                None => debug!("sound: placeable {} has no {:?}", so.0, ev.text),
+                None => debug!("sound: placeable {} has no {:?}", read.object, ev.text),
             }
             continue;
         }
@@ -1005,7 +1010,7 @@ fn clip_sounds(
                 emitted.borrow_mut().extend(voices.iter().copied());
                 *started.borrow_mut() = voices;
             }
-            None => debug!("sound: {what} of {} has no event (surface {surface}, {:?})", so.0, m),
+            None => debug!("sound: {what} of {} has no event (surface {surface}, {:?})", read.object, m),
         };
         // A sound kept in a slot stops the one before it (always, as `PlayMovementSoundInstance` stops it first), and is attached to the clip that played it
         // (`PlayMovementSoundInstance` 0x006AA940, `KeepClipEventHandle` 0x00A60260; only ids 14 and 17 fill the handle).
@@ -1354,11 +1359,24 @@ mod tests {
     #[test]
     fn a_models_centre_is_kept_and_a_node_moved_later_does_not_shift_it() {
         let mut app = App::new();
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
         app.add_systems(Update, cache_model_centres);
-        let root = app
-            .world_mut()
-            .spawn((ScriptObject(0), AnimationPlayer::default(), GlobalTransform::default()))
-            .id();
+        let placeable = {
+            let w = rules::rules_mut(app.world_mut());
+            let area = w.module();
+            w.add(
+                paragon_core::world::state::object::ObjectType::Placeable,
+                "placeable",
+                "",
+                area,
+                paragon_core::math::Vec3::ZERO,
+            )
+        };
+        let root = crate::scripting::objects::spawn_drawing(
+            app.world_mut(),
+            placeable,
+            (AnimationPlayer::default(), GlobalTransform::default()),
+        );
         let aabb = Aabb::from_min_max(Vec3::new(-1.0, -1.0, -1.0), Vec3::new(1.0, 1.0, 1.0));
         let node = app
             .world_mut()
@@ -1602,13 +1620,11 @@ mod tests {
         o.appearance = 1;
         let mut app = App::new();
         rules::rules_into(app.world_mut(), w);
-        let entity = app
-            .world_mut()
-            .spawn((
-                ScriptObject(creature),
-                Transform::from_translation(crate::coords::to_bevy(Vec3::new(10.0, 20.0, 0.0))),
-            ))
-            .id();
+        let entity = crate::scripting::objects::spawn_drawing(
+            app.world_mut(),
+            creature,
+            Transform::from_translation(crate::coords::to_bevy(Vec3::new(10.0, 20.0, 0.0))),
+        );
         // The reverb region as a whole save gives it (class 3, its points less its place at (10, 20)).
         let saved = daolib_sys::save::SavedArea {
             whole: true,
@@ -1684,7 +1700,7 @@ mod tests {
         };
         let height = install.table_number("apr_base.gda", 1, "Height").expect("a height") as f32;
         let (mut app, entity) = emitter_app(install, false);
-        let id = app.world().get::<ScriptObject>(entity).unwrap().0;
+        let id = crate::scripting::objects::drawn_id(app.world(), entity).unwrap();
         // The cut moved the model; the object stays where it was.
         rules::rules_mut(app.world_mut()).get_mut(id).unwrap().position =
             paragon_core::math::Vec3::new(-50.0, -60.0, 0.0);

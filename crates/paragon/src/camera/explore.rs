@@ -49,7 +49,7 @@ pub(super) struct Followed<'w, 's> {
         (
             Entity,
             &'static Transform,
-            Option<&'static crate::scripting::ScriptObject>,
+            Option<&'static crate::scripting::Draws>,
             Option<&'static crate::world::level::creature_spawn::ClipTree>,
         ),
         (
@@ -197,8 +197,8 @@ pub(super) fn update_camera(
         // Its height (`UpdateTargetHeight` 0x007EEA70): `CCCreature::GetHeight` 0x006A1A30 asked whether it is on the
         // follow list (the controller's +0x30, `SetObjectFollowed` 0x007EED00: core's `camera_followed`). Off it, its
         // appearance's; on it, or with no appearance, its `head` bone's height over its model, 1.75 with none.
-        let o = object.and_then(|o| world.get(o.0));
-        let on_list = object.is_some_and(|o| world.interface.camera_followed.contains(&o.0));
+        let o = object.and_then(|d| world.drawn(d));
+        let on_list = o.is_some_and(|o| world.interface.camera_followed.contains(&o.id));
         let appearance = o
             .filter(|o| o.appearance > 0 && !on_list)
             .zip(followed.install.as_ref())

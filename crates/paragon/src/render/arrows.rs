@@ -13,7 +13,7 @@
 //! are drawn by [`draw_fired`]: the model at the object's place, turned along its flight, and its crust effect (+0x4AC)
 //! placed on it (0x007E6F70).
 
-use crate::scripting::{Objects, rules};
+use crate::scripting::{ObjectDrawings, rules};
 use crate::transforms::node_named;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{Install, LevelRoot, ShownArea, drawing::DrawModel};
@@ -128,7 +128,7 @@ fn draw_arrows(
     mut seen: MessageReader<ArrowSeen>,
     rules: rules::Rules,
     install: Res<Install>,
-    objects: Objects,
+    objects: ObjectDrawings,
     mut drawn: Query<(Entity, &mut Drawn)>,
     // The arrows' transforms written, and the target's hook brought up to date (the helper reads every `Transform`): one
     // at a time.

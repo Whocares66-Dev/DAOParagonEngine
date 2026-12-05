@@ -12,7 +12,7 @@
 use crate::render::dynamic_mesh::VertexWrites;
 use crate::render::render_path::AreaLook;
 use crate::render::vfx::{EffectLibrary, VfxAssets};
-use crate::scripting::{ScriptObject, rules};
+use crate::scripting::{Draws, rules};
 use crate::vector::ToCore;
 use crate::world::level::{Install, LevelRoot, MaterialDefinitions};
 use bevy::asset::RenderAssetUsages;
@@ -93,7 +93,7 @@ pub fn switch_model(
 /// (core's `TrailSetting`, which says what is left).
 fn creatures_trails(
     rules: rules::Rules,
-    creatures: Query<(&ScriptObject, &crate::creature::figure::HasFigure)>,
+    creatures: Query<(&Draws, &crate::creature::figure::HasFigure)>,
     figures: Query<&crate::world::level::creature_spawn::Weapons>,
     children: Query<&Children>,
     mut trails: Query<&mut WeaponTrail>,
@@ -105,10 +105,13 @@ fn creatures_trails(
         let Ok(weapons) = figures.get(figure.entity()) else {
             continue;
         };
-        let Some(setting) = rules.creature(object.0).map(|o| o.weapon_trail) else {
+        let Some((id, setting)) = rules
+            .drawn(object)
+            .and_then(|o| Some((o.id, o.creature_data()?.weapon_trail)))
+        else {
             continue;
         };
-        let Some(on) = settings.entry(object.0).or_default().take(setting) else {
+        let Some(on) = settings.entry(id).or_default().take(setting) else {
             continue;
         };
         for wielded in weapons.0.iter().filter(|w| matches!(w.slot, 3 | 4)) {

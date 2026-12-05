@@ -8,7 +8,7 @@ use crate::render::vfx::asset::EffectLibrary;
 use crate::render::vfx::materials::VfxAssets;
 use crate::render::vfx::playing::{VisualEffect, end, kept_life_of, spawn_visual};
 use crate::render::vfx::start::{LocationAnchor, spawn_effect};
-use crate::scripting::{ScriptObject, rules};
+use crate::scripting::{Draws, rules};
 use crate::world::level::{Install, LevelRoot, MaterialDefinitions};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -68,12 +68,13 @@ pub(crate) fn selection_rings(
     mut assets: VfxAssets,
     mut objects: Query<(
         Entity,
-        &ScriptObject,
+        &Draws,
         Option<&Ring>,
         Option<&mut SelectionRing>,
         Option<&UpdateGate>,
         Option<Ref<HasFigure>>,
     )>,
+    ids: Query<&paragon_core::world::state::object_table::ObjectId>,
     time: Res<Time>,
     roots: Query<Entity, With<LevelRoot>>,
 ) {
@@ -86,8 +87,8 @@ pub(crate) fn selection_rings(
         paused_pass,
         creatures,
     } = seen;
-    for (entity, object, ring, state, gate, figure) in &mut objects {
-        let Some(creature) = creatures.get(&object.0) else {
+    for (entity, draws, ring, state, gate, figure) in &mut objects {
+        let Some(creature) = ids.get(draws.0).ok().and_then(|id| creatures.get(&id.0)) else {
             continue;
         };
         let Some(mut state) = state else {
@@ -170,7 +171,7 @@ pub(crate) struct RingsSeen {
 /// `UpdateSelectionRing` (0x006AAC50) for each creature drawn.
 pub(crate) fn ring_creatures(
     world: &World,
-    objects: Query<&ScriptObject>,
+    objects: Query<&Draws>,
     camera: Option<Res<crate::camera::GameCamera>>,
     inputs: Res<crate::input::Inputs>,
 ) -> RingsSeen {
@@ -194,26 +195,27 @@ pub(crate) fn ring_creatures(
     // The pass of a paused or held world (`UpdateObjectsPaused` 0x0064A100, 0x0064A18A) chooses for every creature.
     let paused_pass = w.paused() || w.world_held();
     let mut creatures = HashMap::new();
-    for object in &objects {
-        let Some(o) = w.get(object.0) else {
+    for draws in &objects {
+        let Some(o) = world.get::<paragon_core::world::state::object::Object>(draws.0) else {
             continue;
         };
+        let id = o.id;
         let Some(c) = o.creature_data() else {
             continue;
         };
         let inputs = selection_ring::RingInputs {
             mode_shows: shown,
-            dead: w.is_dead(object.0),
+            dead: w.is_dead(id),
             active: o.is_active(),
-            party: members.contains(&object.0),
-            selected: selection.contains(&object.0),
+            party: members.contains(&id),
+            selected: selection.contains(&id),
             seen: c.seen_by_party,
             interactive: crate::render::glow::interactive(o),
             // The cached IsHostile byte (+0x4E8, 0x006AAD81): the relation (`GetGroupHostility` 0x0064B9A0, as RestoreState
             // 0x006A8AC0 calls it at 0x006A8BC8 and `OnGroupChanged` 0x006B8250) of the party's group (party+0x1E4) to the
             // creature's, read as 1, and 0 with no party (0x006A8BF1); a reaction override (0x0064B900) is not part of it.
             // A group not given is the constructor's -1 (0x00699670). Core keeps the byte (`cache_hostility`).
-            hostile: paragon_core::gui::explore_actions::is_hostile(w, object.0),
+            hostile: paragon_core::gui::explore_actions::is_hostile(w, id),
             in_combat: c.combat.is_in_combat(),
             // The byte +0xA10 (0x006AAD8A) `SetCursorTargeted` (0x006AAE00) sets from `UpdateSelectedTargetMarker`
             // (0x00712700, core's `update_selected_target_marker`) on the party's common attack target and clears on the one before.
@@ -221,7 +223,7 @@ pub(crate) fn ring_creatures(
             controlled_has_ability,
         };
         creatures.insert(
-            object.0,
+            id,
             RingCreature {
                 inputs,
                 appearance: o.appearance,

@@ -6,7 +6,7 @@ use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::Performer;
 use crate::scripting::performer::clips::{TABLE_ANIMATIONS, clip_event_ms, tree_clip, tree_file};
 use crate::scripting::performer::mode_trees::tree_has;
-use crate::scripting::{ScriptObject, rules};
+use crate::scripting::{Draws, rules};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::game::performing::{row_loops, row_transition};
@@ -19,9 +19,9 @@ pub(in crate::scripting) fn trace_clips(
     time: Res<Time>,
     rules: rules::Rules,
     mut last: Local<HashMap<Entity, AnimationNodeIndex>>,
-    creatures: Query<(Entity, &ScriptObject, &Performer, &ClipSet)>,
+    creatures: Query<(Entity, &Draws, &Performer, &ClipSet)>,
 ) {
-    for (entity, object, performer, transitions) in &creatures {
+    for (entity, draws, performer, transitions) in &creatures {
         let Some(main) = transitions.main() else {
             continue;
         };
@@ -37,17 +37,18 @@ pub(in crate::scripting) fn trace_clips(
                 .find(|(_, (node, _))| *node == main)
                 .map(|(row, (_, length))| (*row, *length))
         };
-        let tag = rules.get(object.0).map_or("", |o| o.tag.as_str());
+        let Some(o) = rules.drawn(draws) else {
+            continue;
+        };
+        let (object, tag) = (o.id, o.tag.as_str());
         match row {
             Some((row, length)) => info!(
-                "anim {:.2} s: object {} {tag} row {row}, {length:.2} s",
-                time.elapsed_secs(),
-                object.0
+                "anim {:.2} s: object {object} {tag} row {row}, {length:.2} s",
+                time.elapsed_secs()
             ),
             None => info!(
-                "anim {:.2} s: object {} {tag} a clip of no row (walk, run or a cut's)",
-                time.elapsed_secs(),
-                object.0
+                "anim {:.2} s: object {object} {tag} a clip of no row (walk, run or a cut's)",
+                time.elapsed_secs()
             ),
         }
     }

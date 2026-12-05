@@ -15,13 +15,13 @@ pub fn redraw_changed(
     mut commands: Commands,
     rules: rules::Rules,
     changed: Query<(), Changed<Object>>,
-    creatures: Query<(Entity, &crate::scripting::ScriptObject, &DrawnAs), Without<Player>>,
+    creatures: Query<(Entity, &Draws, &DrawnAs), Without<Player>>,
 ) {
     if changed.is_empty() {
         return;
     }
     for (entity, object, drawn) in &creatures {
-        if let Some(o) = rules.get(object.0)
+        if let Some(o) = rules.drawn(object)
             && o.appearance > 0
             && o.appearance != drawn.0
         {
@@ -60,7 +60,7 @@ pub fn redraw_worn(
     creatures: Query<
         (
             Entity,
-            &crate::scripting::ScriptObject,
+            &Draws,
             Option<&DrawnWorn>,
             Option<&DrawnHands>,
         ),
@@ -74,7 +74,9 @@ pub fn redraw_worn(
     }
     let world = rules::rules(world);
     for (entity, object, drawn, hands) in &creatures {
-        let Some(o) = world.get(object.0) else { continue };
+        let Some(o) = world.ecs().get::<Object>(object.0) else {
+            continue;
+        };
         let (now, was) = (o.creature_data().and_then(|c| c.cut_worn), drawn.and_then(|d| d.0));
         let held = DrawnHands(
             [0, 1]
@@ -98,7 +100,7 @@ pub fn redraw_worn(
             commands.entity(entity).insert(held);
         }
         // Its template in what it has equipped, whatever way it is drawn; a shape taken (no template's looks) is not touched.
-        let Some(mut look) = template_look(&install.0, &o.resref, worn_items(world, object.0)) else {
+        let Some(mut look) = template_look(&install.0, &o.resref, worn_items(world, o.id)) else {
             continue;
         };
         if o.appearance > 0 && o.appearance != look.appearance {
@@ -156,9 +158,7 @@ pub(super) fn keep_through_redress(
     }
     let mut pause = performer.pause;
     // `BuildModel` ends with `SetupMovementPath` (0x006BE2C7): the controller takes the model's level now.
-    let level = e
-        .get::<crate::scripting::ScriptObject>()
-        .map(|o| o.0)
+    let level = crate::scripting::objects::drawn_id(e.world(), e.id())
         .zip(rules::has_rules(e.world()).then(|| rules::rules(e.world())))
         .map(|(id, w)| {
             paragon_core::rendering::model_node::lod_of_band(paragon_core::rendering::lod_band::band(w, id)) as i32
@@ -222,11 +222,11 @@ pub fn redraw_hero(world: &mut World) {
     let object = world
         .get_resource::<paragon_core::world::state::object_table::Objects>()
         .and_then(|table| table.entity(hero));
-    let mut walked = world.query_filtered::<(Entity, &crate::scripting::ScriptObject, Option<&Draws>), With<Player>>();
+    let mut walked = world.query_filtered::<(Entity, Option<&Draws>), With<Player>>();
     let moved: Vec<Entity> = walked
         .iter(world)
-        .filter(|(_, o, draws)| o.0 != hero || draws.map(|d| d.0) != object)
-        .map(|(e, ..)| e)
+        .filter(|(_, draws)| draws.map(|d| d.0) != object)
+        .map(|(e, _)| e)
         .collect();
     for entity in moved {
         crate::scripting::objects::draw(&mut world.entity_mut(entity), hero);
@@ -311,7 +311,7 @@ mod hero_redraw_tests {
 #[cfg(test)]
 mod redraw_changed_tests {
     use super::redraw_changed;
-    use crate::scripting::{ScriptObject, rules};
+    use crate::scripting::rules;
     use crate::world::level::creature_spawn::DrawnAs;
     use bevy::prelude::*;
     use paragon_core::world::state::object::{Object, ObjectType};
@@ -333,7 +333,7 @@ mod redraw_changed_tests {
             w.get_mut(id).unwrap().appearance = DRAWN;
             id
         };
-        let entity = app.world_mut().spawn((ScriptObject(object), DrawnAs(DRAWN))).id();
+        let entity = crate::scripting::objects::spawn_drawing(app.world_mut(), object, DrawnAs(DRAWN));
         app.update();
         assert!(app.world().get_entity(entity).is_ok(), "drawn as its appearance: kept");
         (app, object, entity)
@@ -371,8 +371,8 @@ mod redraw_changed_tests {
 #[cfg(test)]
 mod hero_made_again_tests {
     use super::redraw_hero;
-    use crate::scripting::objects::{despawn_gone, drawing_in, mark_gone, spawn_drawing};
-    use crate::scripting::{ScriptObject, rules};
+    use crate::scripting::objects::{Draws, despawn_gone, drawing_in, mark_gone, spawn_drawing};
+    use crate::scripting::rules;
     use crate::world::level::Player;
     use bevy::prelude::*;
 
@@ -399,7 +399,12 @@ mod hero_made_again_tests {
         app.update();
         let new = rules::rules(app.world()).hero();
         assert_ne!(new, old, "a new creature is the hero");
-        assert_eq!(app.world().get::<ScriptObject>(walked), Some(&ScriptObject(new)));
+        let new_entity = app
+            .world()
+            .resource::<paragon_core::world::state::object_table::Objects>()
+            .entity(new)
+            .expect("the new hero's entity");
+        assert_eq!(app.world().get::<Draws>(walked), Some(&Draws(new_entity)));
         assert_eq!(drawing_in(app.world(), new), Some(walked));
         assert_eq!(drawing_in(app.world(), old), None);
     }

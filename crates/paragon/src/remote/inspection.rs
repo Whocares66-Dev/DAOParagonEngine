@@ -1,7 +1,7 @@
 //! The remote control's inspection: the creatures, an object in full, the snapshot, the log, the script trace.
 
 use crate::remote::{bad, float3, game, object_of, param};
-use crate::scripting::{ScriptObject, ScriptTrace, rules};
+use crate::scripting::{Draws, ScriptTrace, rules};
 use bevy::prelude::*;
 use bevy::remote::{BrpError, BrpResult};
 use paragon_core::gui::GameMode;
@@ -19,8 +19,11 @@ pub(super) fn script_facing(engine: f32) -> f32 {
 pub(super) fn creatures(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let near = float3(param(&params, "near"));
     let radius = param(&params, "radius").and_then(Value::as_f64).map(|r| r as f32);
-    let mut placed = world.query::<(&ScriptObject, Option<&crate::world::level::hero::Walker>)>();
-    let listed: Vec<(u32, Option<f32>)> = placed.iter(world).map(|(o, w)| (o.0, w.map(|w| w.speed))).collect();
+    let mut placed = world.query::<(&Draws, Option<&crate::world::level::hero::Walker>)>();
+    let listed: Vec<(u32, Option<f32>)> = placed
+        .iter(world)
+        .filter_map(|(o, w)| Some((o.id(world)?, w.map(|w| w.speed))))
+        .collect();
     let script = rules::rules(world);
     let ground = world.get_resource::<crate::movement::ground::Ground>().cloned();
     let rooms = world.resource::<crate::world::rooms::RoomVisibility>();

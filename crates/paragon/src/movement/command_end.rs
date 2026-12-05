@@ -12,7 +12,7 @@
 //! The root motion's flags are cleared by core where the end runs (the record is the creature's,
 //! `CreatureData::root_motion`).
 
-use crate::scripting::{ScriptObject, rules};
+use crate::scripting::{Draws, rules};
 use crate::world::level::hero::Walker;
 use bevy::prelude::*;
 
@@ -29,15 +29,22 @@ pub(crate) fn apply_ends_of(world: &mut paragon_core::world::World, object: u32,
     paragon_core::game::end_shared::end_controller(&mut walker.controller, drop_walk, turn);
 }
 
-pub(crate) fn apply_command_ends(mut state: rules::StateMut, mut creatures: Query<(&ScriptObject, &mut Walker)>) {
+pub(crate) fn apply_command_ends(
+    mut state: rules::StateMut,
+    mut creatures: Query<(&Draws, &mut Walker)>,
+    ids: Query<&paragon_core::world::state::object_table::ObjectId>,
+) {
     if state.command_ends.is_empty() {
         return;
     }
     let ends = std::mem::take(&mut state.command_ends);
-    for (object, mut walker) in &mut creatures {
-        if ends.iter().any(|e| e.object == object.0) {
-            let turn = ends.iter().any(|e| e.object == object.0 && e.turn_end);
-            let drop_walk = ends.iter().any(|e| e.object == object.0 && e.drop_walk);
+    for (drawn, mut walker) in &mut creatures {
+        let Ok(&paragon_core::world::state::object_table::ObjectId(object)) = ids.get(drawn.0) else {
+            continue;
+        };
+        if ends.iter().any(|e| e.object == object) {
+            let turn = ends.iter().any(|e| e.object == object && e.turn_end);
+            let drop_walk = ends.iter().any(|e| e.object == object && e.drop_walk);
             paragon_core::game::end_shared::end_controller(&mut walker.controller, drop_walk, turn);
         }
     }

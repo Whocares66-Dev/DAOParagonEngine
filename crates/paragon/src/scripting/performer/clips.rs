@@ -3,7 +3,7 @@
 use crate::scripting::abilities::cast_events;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::Performer;
-use crate::scripting::{ScriptObject, rules};
+use crate::scripting::{Draws, rules};
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
 use paragon_core::game::commands::{PLAY_ANIMATION, USE_ABILITY};
@@ -40,7 +40,10 @@ pub(in crate::scripting) fn fetch_clips(world: &mut World, figures: &mut SystemS
         return;
     }
     let data = InstallData::new(&install, None);
-    let turn_object = pass_entity.and_then(|e| world.get::<ScriptObject>(e)).map(|o| o.0);
+    // The turn's creature, read off the object its drawing draws.
+    let turn_object = pass_entity
+        .and_then(|e| world.get::<Draws>(e))
+        .and_then(|d| world.get::<paragon_core::world::state::object::Object>(d.0));
     let rules = rules::rules(world);
     // An interaction's creature partner plays its clip of the other side in the actor's step (`InteractWithObject` 0x007A6EA0),
     // whether or not it has a command of its own: this step, the actor's, readies the partner's rows, its entity found by
@@ -48,8 +51,7 @@ pub(in crate::scripting) fn fetch_clips(world: &mut World, figures: &mut SystemS
     let partner = paragon_core::game::commands::interact::partner_rows(rules, pass_id, &data); // CALL 0x007A7206
     // The rows the turn's command asks for: an interaction's clips, or a PlayAnimation's and an ability's first rows, each
     // with the chain after it.
-    let wanted = turn_object.and_then(|id| {
-        let o = rules.get(id)?;
+    let wanted = turn_object.and_then(|o| {
         if o.sub_actions.plays_animation() {
             return None;
         }
@@ -78,7 +80,7 @@ pub(in crate::scripting) fn fetch_clips(world: &mut World, figures: &mut SystemS
     };
     if let Some((partner, owed)) = partner
         && let Some(entity) = objects.entity(partner)
-        && let Ok((_, mut performer, graph, rest, tree)) = creatures.get_mut(entity)
+        && let Ok((mut performer, graph, rest, tree)) = creatures.get_mut(entity)
     {
         for &row in &owed {
             if !performer.clips.contains_key(&row) {
@@ -99,7 +101,7 @@ pub(in crate::scripting) fn fetch_clips(world: &mut World, figures: &mut SystemS
         return;
     };
     // The creature's entity where it is not of this query (no performer) is passed by.
-    let Ok((_, mut performer, graph, rest, tree)) = creatures.get_mut(entity) else {
+    let Ok((mut performer, graph, rest, tree)) = creatures.get_mut(entity) else {
         return;
     };
     match wanted {
@@ -164,14 +166,13 @@ pub(in crate::scripting) struct FetchFigures<'w, 's> {
         'w,
         's,
         (
-            &'static ScriptObject,
             &'static mut Performer,
             &'static AnimationGraphHandle,
             &'static crate::world::level::ClipRest,
             &'static crate::world::level::ClipTree,
         ),
     >,
-    objects: crate::scripting::Objects<'w, 's>,
+    objects: crate::scripting::ObjectDrawings<'w, 's>,
 }
 
 /// The file a row's clip is read from, and whether it is the effect creator's override tree's: the creator's tree is

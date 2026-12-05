@@ -16,6 +16,7 @@ use crate::movement::walk::start_stop::{
     MoveClips, clear_transition, enter_start, enter_stop, hands_back_to_pause, move_nodes, next_animation_clip,
     played_seconds, stop_row_of, transition_clip,
 };
+use crate::scripting::objects::named;
 use crate::scripting::rules;
 use crate::vector::ToCore;
 use crate::vector::ToGlam;
@@ -473,9 +474,8 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
 /// it, and so does a drawing with no walker or no creature.
 pub(super) fn reaches_walker(world: &World, entity: Entity) -> bool {
     world.get::<Walker>(entity).is_some()
-        && world
-            .get::<crate::scripting::ScriptObject>(entity)
-            .is_some_and(|o| paragon_core::ai::movement::on_anim_event(rules::rules(world), o.0))
+        && crate::scripting::objects::drawn_id(world, entity)
+            .is_some_and(|o| paragon_core::ai::movement::on_anim_event(rules::rules(world), o))
 }
 
 /// Each walker's frame of `CCCreature::UpdateMovement` (0x006BB890): its movement controller updated by core
@@ -524,11 +524,11 @@ pub(super) fn walk(world: &mut World, walkers: &mut SystemState<DrawnWalkers>) {
     // Where each drawn creature stands this frame, kept as each walker moves: the obstacles of the walkers after it.
     let mut positions: std::collections::HashMap<u32, paragon_core::math::Vec3> = drawn_walkers
         .iter()
-        .filter_map(|(_, at, object)| object.map(|o| (o.0, at.translation.core())))
+        .filter_map(|(_, at, object)| Some((named(world, object)?, at.translation.core())))
         .collect();
     let order: Vec<(Entity, Option<u32>)> = drawn_walkers
         .iter()
-        .map(|(entity, _, object)| (entity, object.map(|o| o.0)))
+        .map(|(entity, _, object)| (entity, named(world, object)))
         .collect();
     let entities: Vec<Entity> = order.iter().map(|&(entity, _)| entity).collect();
     let frame = WalkFrame {
@@ -829,7 +829,7 @@ pub(super) type DrawnWalkers<'w, 's> = Query<
     (
         Entity,
         &'static Transform,
-        Option<&'static crate::scripting::ScriptObject>,
+        crate::scripting::objects::Naming,
     ),
     (With<Walker>, Without<crate::conversation::cutscene::Acting>),
 >;

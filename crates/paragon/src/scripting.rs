@@ -28,7 +28,7 @@ pub(crate) mod world_pass;
 #[cfg_attr(not(feature = "remote"), allow(dead_code))]
 pub mod spending;
 
-pub use objects::{Objects, ScriptObject};
+pub use objects::{Draws, ObjectDrawings, ScriptObject};
 
 use abilities::abilities_frame;
 use ambient::hero_at_camera;

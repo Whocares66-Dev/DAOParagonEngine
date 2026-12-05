@@ -5,10 +5,11 @@ use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::Performer;
 use crate::scripting::performer::clips::{load_row, tree_file};
 use crate::scripting::performer::play_rows::PlayRow;
-use crate::scripting::{ScriptObject, rules};
+use crate::scripting::{Draws, rules};
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
 use paragon_core::game::performing::row_loops;
+use paragon_core::world::state::object_table::ObjectId;
 use std::time::Duration;
 
 /// Whether a tree of the applied set, named without its `.anb`, has a node for the animation row.
@@ -49,7 +50,7 @@ pub(in crate::scripting) fn apply_mode_trees(world: &mut World, trees: &mut Syst
         };
         t.creatures
             .iter()
-            .map(|(entity, object, ..)| (entity, object.0))
+            .filter_map(|(entity, draws, ..)| Some((entity, t.ids.get(draws.0).ok()?.0)))
             .collect()
     };
     let drawn: std::collections::HashSet<u32> = creatures.iter().map(|&(_, id)| id).collect();
@@ -143,12 +144,14 @@ pub(in crate::scripting) struct ModeTrees<'w, 's> {
         's,
         (
             Entity,
-            &'static ScriptObject,
+            &'static Draws,
             &'static mut Performer,
             Option<&'static crate::world::level::ClipTree>,
             Option<&'static ClipSet>,
         ),
     >,
+    /// The ids of the objects the creatures draw.
+    ids: Query<'w, 's, &'static ObjectId>,
     figures: Query<
         'w,
         's,
@@ -193,7 +196,7 @@ pub(in crate::scripting) fn appear_clips(
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut clip_assets: crate::audio::creature_sound::NamedClips,
     mut creatures: Query<(
-        &ScriptObject,
+        &Draws,
         &mut Performer,
         &mut AnimationPlayer,
         &mut ClipSet,
@@ -201,13 +204,17 @@ pub(in crate::scripting) fn appear_clips(
         &crate::world::level::ClipRest,
         &crate::world::level::ClipTree,
     )>,
+    ids: Query<&ObjectId>,
 ) {
     if state.appear_clips.is_empty() {
         return;
     }
     let asked = std::mem::take(&mut state.appear_clips);
-    for (object, mut performer, mut player, mut transitions, graph, rest, tree) in &mut creatures {
-        let Some(row) = asked.iter().rev().find(|c| c.creature == object.0).map(|c| c.row) else {
+    for (draws, mut performer, mut player, mut transitions, graph, rest, tree) in &mut creatures {
+        let Ok(&ObjectId(object)) = ids.get(draws.0) else {
+            continue;
+        };
+        let Some(row) = asked.iter().rev().find(|c| c.creature == object).map(|c| c.row) else {
             continue;
         };
         if let Some((node, length)) = load_row(
@@ -221,7 +228,7 @@ pub(in crate::scripting) fn appear_clips(
             row,
         ) {
             transitions.play(&mut player, row, node, Duration::ZERO);
-            debug!("object {} appears: row {row} ({length:.2} s)", object.0);
+            debug!("object {object} appears: row {row} ({length:.2} s)");
         }
     }
 }

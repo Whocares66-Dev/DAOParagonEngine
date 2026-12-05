@@ -7,7 +7,7 @@ use crate::conversation::cutscene::sounds::{hear_clips, stop_clip};
 use crate::conversation::cutscene::{CHANGE_VISIBILITY, CutHidden, CutsceneSound, Cutscenes, Released};
 use crate::conversation::dialogue::open_conversation::Dialogue;
 use crate::creature::clipset::ClipSet;
-use crate::scripting::{ScriptCache, ScriptObject, rules as seam};
+use crate::scripting::{Draws, ScriptCache, rules as seam};
 use crate::vector::ToGlam;
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::ecs::world::CommandQueue;
@@ -609,7 +609,7 @@ pub(crate) fn settle(
         Option<&mut ClipSet>,
         Option<&mut crate::scripting::performer::Performer>,
         Option<&mut crate::world::level::Walker>,
-        Option<&ScriptObject>,
+        Option<&Draws>,
         Has<Released>,
         Option<(
             &AnimationGraphHandle,
@@ -617,6 +617,7 @@ pub(crate) fn settle(
             &crate::world::level::ClipTree,
         )>,
     )>,
+    ids: Query<&paragon_core::world::state::object_table::ObjectId>,
 ) {
     let mut shown: HashMap<u32, (paragon_core::conversation::scene_objects::ReleaseShown, Option<i32>)> =
         HashMap::default();
@@ -625,7 +626,10 @@ pub(crate) fn settle(
         shown.insert(object, (s, before));
     }
     for (entity, at, player, transitions, performer, walker, object, cut_let_go, figure) in &mut released {
-        let release = object.and_then(|o| shown.get(&o.0)).copied();
+        let release = object
+            .and_then(|draws| ids.get(draws.0).ok())
+            .and_then(|id| shown.get(&id.0))
+            .copied();
         if !cut_let_go && release.is_none() {
             continue;
         }

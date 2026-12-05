@@ -422,8 +422,8 @@ pub(crate) fn speak(
     volumes: Option<Res<crate::audio::mixer::Volumes>>,
     mut mixer: Option<ResMut<crate::audio::mixer::Mixer>>,
     listener: Option<Res<crate::audio::mixer::Listener>>,
-    speakers: Query<(&crate::scripting::ScriptObject, &GlobalTransform)>,
-    objects: crate::scripting::Objects,
+    speakers: Query<&GlobalTransform>,
+    objects: crate::scripting::ObjectDrawings,
 ) {
     let _phase = daolib_sys::profile::phase("sys audio::speak");
     let dialog = volumes.map_or(1.0, |v| v.dialog);
@@ -514,7 +514,7 @@ pub(crate) fn speak(
             let position = s
                 .speaker
                 .and_then(|o| speakers.get(objects.entity(o)?).ok())
-                .map_or(Vec3::ZERO, |(_, g)| crate::audio::mixer::to_game(g.translation()));
+                .map_or(Vec3::ZERO, |g| crate::audio::mixer::to_game(g.translation()));
             let at =
                 paragon_core::audio::voice_play::play_voice_emitter(position.core(), at_listener, listener.at.core())
                     .glam();
@@ -561,8 +561,8 @@ fn emitter_at(position: Vec3) -> Vec3 {
 /// 1.8 in z into the emitter whenever it changes.
 fn follow_speakers(
     voices: Query<&MixerVoice>,
-    speakers: Query<(&crate::scripting::ScriptObject, &GlobalTransform)>,
-    objects: crate::scripting::Objects,
+    speakers: Query<&GlobalTransform>,
+    objects: crate::scripting::ObjectDrawings,
     mixer: Option<ResMut<crate::audio::mixer::Mixer>>,
 ) {
     let Some(mut mixer) = mixer else { return };
@@ -572,7 +572,7 @@ fn follow_speakers(
             continue;
         }
         let Some(object) = voice.speaker else { continue };
-        let Some((_, g)) = objects.entity(object).and_then(|e| speakers.get(e).ok()) else {
+        let Some(g) = objects.entity(object).and_then(|e| speakers.get(e).ok()) else {
             continue;
         };
         let at = emitter_at(crate::audio::mixer::to_game(g.translation()));

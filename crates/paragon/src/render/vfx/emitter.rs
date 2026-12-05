@@ -16,7 +16,7 @@ use crate::render::vfx::emitter::splats::draw_splats;
 use crate::render::vfx::materials::VfxMaterial;
 use crate::render::vfx::playing::{VisualEffect, node_of};
 use crate::render::vfx::start::BoundShape;
-use crate::scripting::{ScriptObject, rules};
+use crate::scripting::{Draws, rules};
 use crate::vector::ToCore;
 use crate::world::level::LevelRoot;
 use bevy::camera::primitives::{Aabb, Frustum, Sphere};
@@ -285,7 +285,7 @@ fn show(visibility: &mut Query<&mut Visibility>, entity: Entity, shown: bool) {
 pub(crate) fn silent_effects(
     world: &World,
     effects: Query<(Entity, &VisualEffect)>,
-    objects: Query<&ScriptObject>,
+    objects: Query<&Draws>,
 ) -> bevy::ecs::entity::EntityHashSet {
     let w = rules::rules(world);
     effects
@@ -294,7 +294,7 @@ pub(crate) fn silent_effects(
             let holder = effect
                 .key
                 .map(|(holder, _)| holder)
-                .or_else(|| objects.get(effect.owner).ok().map(|o| o.0));
+                .or_else(|| objects.get(effect.owner).ok()?.id(world));
             !paragon_core::world::creature::room_visibility::holder_emits(w, holder)
         })
         .map(|(entity, _)| entity)

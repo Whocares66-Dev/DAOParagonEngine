@@ -36,7 +36,6 @@
 
 use crate::audio::{CancelFadeOut, Hush, RestartVoice, Speak, Speaking, StartVoice, VoiceSlot};
 use crate::creature::figure::{FigureOf, HasFigure};
-use crate::scripting::ScriptObject;
 use crate::vector::ToGlam;
 use bevy::app::AnimationSystems;
 use bevy::audio::{AudioSink, AudioSinkPlayback};
@@ -341,8 +340,8 @@ pub struct FaceTiming {
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct FaceLookup<'w, 's> {
     install: Res<'w, crate::world::level::Install>,
-    speakers: Query<'w, 's, (&'static ScriptObject, &'static HasFigure)>,
-    objects: crate::scripting::Objects<'w, 's>,
+    speakers: Query<'w, 's, &'static HasFigure>,
+    objects: crate::scripting::ObjectDrawings<'w, 's>,
     rigs: Query<'w, 's, (), With<FaceRig>>,
 }
 
@@ -350,7 +349,7 @@ impl FaceLookup<'_, '_> {
     /// The face a voice clip of this speaker gets, as `begin` would start it: none for a speaker with no face rig or a line with
     /// no `.fxe` animation of its exact name (the voice then sounds at once and is the line's length).
     pub fn timing(&self, speaker: u32, clip_name: &str) -> Option<FaceTiming> {
-        let (_, figure) = self.speakers.get(self.objects.entity(speaker)?).ok()?;
+        let figure = self.speakers.get(self.objects.entity(speaker)?).ok()?;
         if !self.rigs.contains(figure.entity()) {
             return None;
         }
@@ -396,8 +395,8 @@ fn begin(
     mut hushes: MessageReader<Hush>,
     mut cancels: MessageReader<CancelFadeOut>,
     mut starts: MessageWriter<StartVoice>,
-    speakers: Query<(Entity, &ScriptObject, &HasFigure)>,
-    objects: crate::scripting::Objects,
+    speakers: Query<(Entity, &HasFigure)>,
+    objects: crate::scripting::ObjectDrawings,
     rigs: Query<(), With<FaceRig>>,
     playing: Query<(Entity, &FacePlay)>,
 ) {
@@ -430,7 +429,7 @@ fn begin(
         let face = objects
             .entity(speaker)
             .and_then(|e| speakers.get(e).ok())
-            .filter(|(_, _, figure)| rigs.contains(figure.entity()))
+            .filter(|(_, figure)| rigs.contains(figure.entity()))
             .and_then(|(entity, ..)| {
                 let set = set_of(&install.0, line)?;
                 let Some(anim) = set.find(line) else {

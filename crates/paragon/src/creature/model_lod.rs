@@ -33,7 +33,7 @@
 //! (0x007CD160, from `Actor::Bind` 0x007E39C6): every level but its CutsceneActorLod unavailable (`Object::force_model_level`). A
 //! world creature's levels are its object's (`Object::unavailable_levels`), which [`show_lod`] reads.
 
-use crate::scripting::{ScriptObject, rules};
+use crate::scripting::{Draws, rules};
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
 use paragon_core::rendering::model_node::{level_bit, lod_of_band_unavailable};
@@ -133,7 +133,7 @@ fn show_lod(world: &mut World, frame: &mut SystemState<LodFrame>, writes: &mut S
         f.figures
             .iter()
             .map(|(figure, of)| {
-                let object = f.objects.get(of.0).ok().map(|o| o.0);
+                let object = f.objects.get(of.0).ok().and_then(|d| d.id(world));
                 // The band's choice with the model's unavailable levels (slot 0x44, 0x00A5D5D0 reading `UnavailableLevels` 0x00A5CB10).
                 let unavailable = object.and_then(|o| w.get(o)).map_or(0, |o| o.unavailable_levels);
                 // A cut's own figure is no object and has no band: it keeps the level its actor's bind forced
@@ -200,7 +200,7 @@ fn show_lod(world: &mut World, frame: &mut SystemState<LodFrame>, writes: &mut S
 #[derive(SystemParam)]
 struct LodFrame<'w, 's> {
     figures: Query<'w, 's, (Entity, &'static crate::creature::figure::FigureOf), With<ModelLods>>,
-    objects: Query<'w, 's, &'static ScriptObject>,
+    objects: Query<'w, 's, &'static Draws>,
     cut_figures: Query<'w, 's, &'static crate::conversation::cutscene::Figure>,
 }
 

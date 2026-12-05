@@ -28,12 +28,13 @@ use crate::creature::model_lod::ModelLods;
 use crate::movement::transition::{MvmtLock, SetOffset, SetTransition};
 use crate::scripting::performer::Performer;
 use crate::scripting::rules;
-use crate::scripting::{ScriptObject, ScriptTrace};
+use crate::scripting::{Draws, ObjectDrawings, ScriptTrace};
 use crate::world::level::Install;
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use paragon_core::animation::clip_events::{ClipEvent, ClipEventBody, ClipEventKind, hand_out_clip_events};
+use paragon_core::world::state::object_table::ObjectId;
 use std::sync::Arc;
 
 /// A playhead of `entity` crossed a mark of a clip: the mark's number in the clip's `.evt` file, the clip's file, and
@@ -109,22 +110,22 @@ pub(crate) fn hand_out(
 ) {
     let has_rules = rules::has_rules(world);
     let waiting = has_rules && rules::rules(world).clip_events.waiting() > 0;
-    let (raised, entities, install, heads) = {
+    let (raised, install, heads) = {
         let Ok(mut f) = frame.get_mut(world) else { return };
         if !has_rules {
             f.crossed.clear();
             return;
         }
-        let objects = &f.objects;
+        let (objects, ids) = (&f.objects, &f.ids);
         let raised: Vec<ClipEvent> = f
             .crossed
             .read()
             .filter_map(|mark| {
-                let Ok((_, object, false)) = objects.get(mark.entity) else {
+                let Ok((draws, false)) = objects.get(mark.entity) else {
                     return None;
                 };
                 Some(ClipEvent {
-                    owner: object.0,
+                    owner: ids.get(draws.0).ok()?.0,
                     kind: ClipEventKind::of(mark.id),
                     clip: mark.clip.clone(),
                     text: mark.text.clone(),
@@ -140,13 +141,12 @@ pub(crate) fn hand_out(
                 .filter(|e| e.kind == ClipEventKind::Decapitate)
                 .map(|e| e.owner),
         );
-        let entities: HashMap<u32, Entity> = f.objects.iter().map(|(entity, object, _)| (object.0, entity)).collect();
         // The names of the nodes of each figure a decapitation waiting may walk (`UpdateHeadPartVisibility` 0x006A6B90's
         // lookup), by its object.
         let heads: HashMap<u32, Vec<String>> = decapitating
             .iter()
             .filter_map(|&owner| {
-                let figure = f.figures.get(*entities.get(&owner)?).ok()?.entity();
+                let figure = f.figures.get(f.drawings.entity(owner)?).ok()?.entity();
                 let names = f
                     .children
                     .iter_descendants(figure)
@@ -155,7 +155,7 @@ pub(crate) fn hand_out(
                 Some((owner, names))
             })
             .collect();
-        (raised, entities, f.install.as_deref().map(|i| i.0.clone()), heads)
+        (raised, f.install.as_deref().map(|i| i.0.clone()), heads)
     };
     if !raised.is_empty() {
         let w = rules::rules_mut(world);
@@ -186,7 +186,6 @@ pub(crate) fn hand_out(
     let asked = body.asked;
     let Ok(mut of) = bodies.get_mut(world) else { return };
     let mut writes = BodyWrites {
-        entities: &entities,
         install: install.as_deref(),
         of: &mut of,
     };
@@ -195,21 +194,25 @@ pub(crate) fn hand_out(
     }
 }
 
-/// What the hand-out reads of the app: the marks crossed, the creatures' entities, and their figures' nodes.
+/// What the hand-out reads of the app: the marks crossed, the objects the creatures' entities draw (and their ids),
+/// each object's drawing, and their figures' nodes.
 #[derive(SystemParam)]
 pub(crate) struct HandOutFrame<'w, 's> {
     crossed: MessageReader<'w, 's, ClipEventCrossed>,
     install: Option<Res<'w, Install>>,
-    objects: Query<'w, 's, (Entity, &'static ScriptObject, Has<Acting>)>,
+    objects: Query<'w, 's, (&'static Draws, Has<Acting>)>,
+    ids: Query<'w, 's, &'static ObjectId>,
+    drawings: ObjectDrawings<'w, 's>,
     figures: Query<'w, 's, &'static HasFigure>,
     children: Query<'w, 's, &'static Children>,
     names: Query<'w, 's, &'static Name>,
 }
 
-/// The creatures' bodies as the hand-out's writes reach them: their figures' nodes, their performers, the messages the
-/// walk's readers take, and the script trace.
+/// The creatures' bodies as the hand-out's writes reach them: each object's drawing, their figures' nodes, their
+/// performers, the messages the walk's readers take, and the script trace.
 #[derive(SystemParam)]
 pub(crate) struct Bodies<'w, 's> {
+    drawings: ObjectDrawings<'w, 's>,
     figures: Query<'w, 's, &'static HasFigure>,
     lods: Query<'w, 's, &'static ModelLods>,
     children: Query<'w, 's, &'static Children>,
@@ -287,22 +290,21 @@ impl ClipEventBody for EventBody<'_> {
     }
 }
 
-/// The hand-out's asks made on the frame's entities.
+/// The hand-out's asks made on the frame's entities, each object's found by its id ([`ObjectDrawings`]: an object the
+/// hand-out destroyed still has its drawing through the frame).
 struct BodyWrites<'a, 'w, 's> {
-    /// The entity each object of the script world is.
-    entities: &'a HashMap<u32, Entity>,
     install: Option<&'a daolib_sys::Index>,
     of: &'a mut Bodies<'w, 's>,
 }
 
 /// The figure of an object's entity, with its levels of detail where it has them.
 fn figure_of<'q>(
-    entities: &HashMap<u32, Entity>,
+    drawings: &ObjectDrawings,
     figures: &Query<&HasFigure>,
     lods: &'q Query<&ModelLods>,
     object: u32,
 ) -> Option<(Entity, Option<&'q ModelLods>)> {
-    let figure = figures.get(*entities.get(&object)?).ok()?.entity();
+    let figure = figures.get(drawings.entity(object)?).ok()?.entity();
     Some((figure, lods.get(figure).ok()))
 }
 
@@ -324,6 +326,7 @@ impl BodyWrites<'_, '_, '_> {
     /// one drawn ([`ModelLods::shows`]).
     fn show_node(&mut self, object: u32, node: &str, shown: bool) {
         let Bodies {
+            drawings,
             figures,
             lods,
             children,
@@ -331,7 +334,7 @@ impl BodyWrites<'_, '_, '_> {
             visibility,
             ..
         } = &mut *self.of;
-        let Some((figure, lods)) = figure_of(self.entities, figures, lods, object) else {
+        let Some((figure, lods)) = figure_of(drawings, figures, lods, object) else {
             return;
         };
         let Some(found) = children
@@ -353,6 +356,7 @@ impl BodyWrites<'_, '_, '_> {
 
     fn set_head_node(&mut self, object: u32, node: &str, hidden: bool) {
         let Bodies {
+            drawings,
             figures,
             lods,
             children,
@@ -360,7 +364,7 @@ impl BodyWrites<'_, '_, '_> {
             visibility,
             ..
         } = &mut *self.of;
-        let Some((figure, lods)) = figure_of(self.entities, figures, lods, object) else {
+        let Some((figure, lods)) = figure_of(drawings, figures, lods, object) else {
             return;
         };
         set_head_node(figure, lods, children, names, visibility, node, hidden);
@@ -369,7 +373,7 @@ impl BodyWrites<'_, '_, '_> {
     /// The attacker's performer is asked for the evade, which scripting's `evade` system carries out this frame with
     /// the target's own clips and attack.
     fn evade(&mut self, attacker: u32, target: u32) {
-        let attacker = self.entities.get(&attacker).copied();
+        let attacker = self.of.drawings.entity(attacker);
         if let Some(mut performer) = attacker.and_then(|e| self.of.performers.get_mut(e).ok()) {
             performer.ask_evade_of(target);
         }
@@ -379,7 +383,7 @@ impl BodyWrites<'_, '_, '_> {
     /// (movement/walk/start_stop.rs `set_locks`, `set_transitions`, `set_offsets`, which run after this): the cases of
     /// `MovementAnimController::OnAnimEvent` 0x00A6BFA0.
     fn movement_animation_hears(&mut self, event: &ClipEvent) {
-        let Some(&entity) = self.entities.get(&event.owner) else {
+        let Some(entity) = self.of.drawings.entity(event.owner) else {
             return;
         };
         match event.kind {
@@ -414,7 +418,7 @@ impl BodyWrites<'_, '_, '_> {
     /// The clip is found by its file among the creature's clips; the set ends its main clip there if that is the one
     /// (`ClipSet::end_at_blend_start`, core's `clip_end::blend_start` of a normal clip: its Done).
     fn blend_start(&mut self, object: u32, clip: &str) {
-        let Some(&entity) = self.entities.get(&object) else {
+        let Some(entity) = self.of.drawings.entity(object) else {
             return;
         };
         let Ok(performer) = self.of.performers.get(entity) else {
@@ -494,15 +498,19 @@ fn set_head_node(
 /// p (the CALL at 0x006C0424).
 fn hide_heads_of_the_decapitated(
     rules: Option<rules::Rules>,
-    fresh: Query<(&ScriptObject, &HasFigure), Added<HasFigure>>,
+    fresh: Query<(&Draws, &HasFigure), Added<HasFigure>>,
     figures: Query<&ModelLods>,
     children: Query<&Children>,
     names: Query<&Name>,
     mut visibility: Query<&mut Visibility>,
 ) {
     let Some(rules) = rules else { return };
-    for (object, figure) in &fresh {
-        if rules.creature(object.0).is_some_and(|o| o.decapitated) {
+    for (draws, figure) in &fresh {
+        if rules
+            .drawn(draws)
+            .and_then(paragon_core::world::state::object::Object::creature_data)
+            .is_some_and(|o| o.decapitated)
+        {
             let figure = figure.entity();
             update_head_part_visibility(
                 figure,

@@ -211,10 +211,11 @@ pub(crate) struct ClickScene<'w, 's> {
         (
             Entity,
             &'static Transform,
-            Option<&'static crate::scripting::ScriptObject>,
+            Option<&'static crate::scripting::Draws>,
         ),
         (With<Walker>, With<crate::movement::follow::Controlled>),
     >,
+    ids: Query<'w, 's, &'static paragon_core::world::state::object_table::ObjectId>,
 }
 
 /// A click on the ground: the controlled creature's move there, else a route walked or drawn. Exclusive: the move is a
@@ -240,7 +241,10 @@ pub(crate) fn click_route(world: &mut World, scene: &mut SystemState<ClickScene>
             .walkers
             .single()
             .ok()
-            .map(|(entity, place, object)| (entity, place.translation, object.map(|o| o.0)));
+            .map(|(entity, place, object)| {
+                let id = object.and_then(|o| scene.ids.get(o.0).ok()).map(|id| id.0);
+                (entity, place.translation, id)
+            });
         (at, walker)
     };
     let (hit, height) = (at.truncate(), Some(at.z));

@@ -27,7 +27,7 @@
 //! The pan: `HandleMessage_PanCameraLeftMessage` (0x00765990) and `PanCameraRightMessage` (0x007659E0) are core's
 //! (`panels::party`), on the picker's rig; `camera` places that rig and runs its blends.
 
-use crate::scripting::{ScriptObject, rules};
+use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{Install, LevelRoot};
@@ -237,8 +237,8 @@ fn clone_looks(
     install: Res<Install>,
     stage: Res<PickerStage>,
     root: Query<Entity, With<LevelRoot>>,
-    sources: Query<&ScriptObject, (Without<PickerClone>, With<Children>)>,
-    objects: crate::scripting::Objects,
+    sources: Query<(), (Without<PickerClone>, With<Children>)>,
+    objects: crate::scripting::ObjectDrawings,
 ) -> CloneFrame {
     let up = tree.0.lock().unwrap().picker.is_some();
     if !up || stage.made || root.single().is_err() {

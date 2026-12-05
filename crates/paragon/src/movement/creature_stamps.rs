@@ -3,7 +3,7 @@
 //! the area shown, each with its movement controller (the [`Walker`]), and keeps what the sync costs for the remote.
 
 use crate::scripting::install_data::InstallData;
-use crate::scripting::{ScriptObject, rules};
+use crate::scripting::{Draws, rules};
 use crate::world::level::hero::Walker;
 use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
@@ -26,7 +26,7 @@ pub fn cost() -> serde_json::Value {
 /// rule over the whole world, the walkers held out of it for the call ([`rules::bodies_scope`]).
 pub fn sync(
     world: &mut World,
-    creatures: &mut SystemState<Query<(Entity, &ScriptObject)>>,
+    creatures: &mut SystemState<Query<(Entity, &Draws)>>,
     mut stamps: Local<StampSync>,
 ) {
     if !rules::has_rules(world) {
@@ -50,7 +50,10 @@ pub fn sync(
     };
     let started = std::time::Instant::now();
     let data = InstallData::new(&install, None);
-    let (ids, drawn): (Vec<u32>, Vec<Entity>) = creatures.iter().map(|(entity, object)| (object.0, entity)).unzip();
+    let (ids, drawn): (Vec<u32>, Vec<Entity>) = creatures
+        .iter()
+        .filter_map(|(entity, object)| Some((object.id(world)?, entity)))
+        .unzip();
     // A creature's stamp moves no revision (`walk::keep_current`'s copy is of the level's and the placeables' ground, which
     // IsFree reads; it ignores the creatures').
     let placed_now = rules::bodies_scope::<Walker, _>(world, &drawn, |world, walkers| {
