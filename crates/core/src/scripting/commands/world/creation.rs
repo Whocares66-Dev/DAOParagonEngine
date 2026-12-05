@@ -18,10 +18,9 @@ impl Functions<'_> {
         // the hero); with one already pending it does nothing, so the first delay wins.
         // An item with no delay first leaves its holder at once, destroyable or not, pending or not
         // (CCItem's slot, 0x00752C90). Not for an area, the module or the party. Plot and
-        // immortal are not consulted. A negative delay is due at once (AddEventDeltaTime 0x0064ACE0 compares
-        // the milliseconds UNSIGNED against 0, objects.md, so a negative one is a huge delay queued by 0x0064A740;
-        // the sum 0x00A35B90 makes of it a time in the past, [C] by the arithmetic: due at once; the exe's
-        // due time is in the past).
+        // immortal are not consulted. A negative delay is due at once, and before the events due now: the raw int goes
+        // to AddEventDeltaTime (0x0064ACE0), which tests it UNSIGNED against 0, so it is queued by AddEventLater
+        // (0x0064A740) at the time `WorldTimer::AddTime` (0x00A35B90) makes of it, that far in the past.
         let o = m.pop_object()?;
         let delay = m.pop_int()?;
         let Some(x) = self.game.world.object(o) else {
@@ -35,7 +34,7 @@ impl Functions<'_> {
         if item {
             inventory::for_script_destroy_object(&mut self.game, o, delay); // slot 0x198, CALL EDX at 0x00659A37
         } else {
-            destroy::queue(self.game.world, o, delay.max(0)); // slot 0x198, CALL EDX at 0x00659A37
+            destroy::queue(self.game.world, o, delay); // slot 0x198, CALL EDX at 0x00659A37
         }
         Ok(())
     }

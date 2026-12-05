@@ -1867,14 +1867,15 @@ fn the_individual_impact_is_due_its_base_delay_and_one_draw_later() {
 }
 
 /// When a script queues the individual impact with a negative delay, the effect commands shall queue the event due
-/// immediately while the time of day stays at or above 0, and not within 1000 s when it does not. [the due time
-/// 0x00A35B90]
+/// immediately, whether the time of day stays at or above 0 or the delay takes it below. [the due time 0x00A35B90;
+/// below 0, CompareTimes 0x00A35BE0 answers -2 for it, so AddEventLater 0x0064A740 pushes it to the front (the CALL at
+/// 0x0064A82E) and EventPending 0x0064A850 finds it due]
 #[test]
-fn a_negative_individual_impact_delay_is_due_at_once_within_the_day() {
+fn a_negative_individual_impact_delay_is_due_at_once() {
     /// Fixture: a delay of twice the spread before now, ms.
     const EARLY: i32 = -2 * 150;
-    // (case, the clock put at the day's start, due at once)
-    for (case, at_start, at_once) in [("in the day", false, true), ("at the day's start", true, false)] {
+    // (case, the clock put at the day's start)
+    for (case, at_start) in [("in the day", false), ("at the day's start", true)] {
         let (mut w, area, me) = impact_caller();
         let l = location(area, Vec3::new(1.0, 2.0, 3.0));
         if at_start {
@@ -1888,10 +1889,7 @@ fn a_negative_individual_impact_delay_is_due_at_once_within_the_day() {
             SET_INDIVIDUAL_IMPACT_AOE_EVENT,
             &[O(me), O(me), I(12), l, I(EARLY)],
         );
-        if at_start {
-            w.now += 1000.0;
-        }
-        assert_eq!(w.next_due().is_some(), at_once, "{case}");
+        assert!(w.next_due().is_some(), "{case}");
     }
 }
 

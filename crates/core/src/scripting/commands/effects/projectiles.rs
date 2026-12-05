@@ -35,10 +35,14 @@ impl Functions<'_> {
         // the time of day, a day carried when the sum is not below a day UNSIGNED, its milliseconds then the sum less
         // a day. So a negative delay whose sum stays at or above 0 is due already and goes on the next pass
         // (AddEventLater, the delay being non-zero). One that takes the time of day below 0 takes the carry and keeps
-        // negative milliseconds: the compare 0x00A35BE0 answers -2 for it, so AddEventLater, which walks the queue
-        // from its end for an entry it answers -1 to, puts it last, and every event queued after goes before it;
-        // EventPending (0x0064A850) delivers it only once it is first, every other event delivered. With events
-        // always waiting in play that never happens: none is queued here.
+        // negative milliseconds: the compare 0x00A35BE0 answers -2 for it, so AddEventLater (0x0064A740), which walks
+        // the queue from its back for an entry it answers -1 to, finds none and puts it at the front (`PushFront`
+        // 0x0064A580, the CALL at 0x0064A82E), where EventPending (0x0064A850: due where the compare is not above 0,
+        // and -2 is not) has it delivered first at the next drain. As one count of milliseconds its time is the
+        // moment that far in the past, before every event waiting, so the queue here puts it first and due too.
+        // Left: an event queued after it while it waits. The exe's compare answers -2 against it for those as well,
+        // so one with nothing earlier behind it goes in front of it and holds it back until due itself; here the
+        // past moment stays first.
         // It is queued as the engine's event 0x1D (`PUSH 0x1d` at 0x0065C71C), not a script event (10): neither the
         // queue (0x0064ACE0, 0x00A35B90) nor ProcessEvent (0x0064A8C0: the object by id, then its handler, slot
         // 0xC8) tests the type, and the handler (0x00698A50 case 0x1D) stores the event and runs the script of its
@@ -51,10 +55,9 @@ impl Functions<'_> {
         let delay = if args > 4 { m.pop_int()? } else { 0 };
         let me = m.caller;
         let delay = delay.wrapping_add(self.random(150));
-        let (_, time_of_day) = self.game.world.world_timer();
         // The day's bound is AddEventDeltaTime's own ([`World::add_event_delta_time`]); a negative delay is due that
         // far in the past and, being non-zero, goes before the events due with it (0x0064AD56).
-        if self.game.world.get(me).is_some() && i64::from(time_of_day) + i64::from(delay) >= 0 {
+        if self.game.world.get(me).is_some() {
             let mut e = EventData::new(1066);
             (e.creator, e.target) = (me, me);
             e.data.set_ints(vec![ability]);
