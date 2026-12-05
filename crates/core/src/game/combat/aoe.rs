@@ -300,10 +300,13 @@ fn queue_region_event(world: &mut World, region: u32, enter: bool, creature: u32
 /// `CCTrigger::SetLocation` 0x0079B6B0 leaves the reverb and volume ones off +0x1C0, DAOLib dev/AUDIO.md) whose
 /// containment (+0x180) holds for its position as a point: an area of effect's in 3D ([`AoeData::contains`]), a
 /// trigger's in x and y by its outline
-/// (0x00799130, an even-odd crossing count: [`crate::world::interact::contains_point`]). No active test on either. In id order: the vector's own is
-/// the order its members were pushed, an area of effect as it joins its area (0x007E63C6, unless already in it) and a
-/// trigger as the area is made (read), which the ids follow so long as they are given in the order of joining. Empty
-/// for a creature with no area, not active (slot 0x6C, 0x00699FA0) or dead (slot 0x1D0).
+/// (0x00799130, an even-odd crossing count: [`crate::world::interact::contains_point`]). No active test on either. In the
+/// order of the area's vector (`GetAreasOfEffectAffecting` 0x0073EFE0 walks +0x1C0 from its first, 0x0073F000), which is
+/// the order its members were pushed: an area of effect as it joins its area (0x007E63C6, unless already in it) and a
+/// trigger as it is placed in it (`CCTrigger::SetLocation` 0x0079B6B0 at 0x0079B716), each with its entry into the
+/// area's objects, so the area's static objects in the order they entered ([`crate::world::area_objects::Area::statics`])
+/// give it: one that left the area and came back is the latest, whatever its id. Empty for a creature with no area, not
+/// active (slot 0x6C, 0x00699FA0) or dead (slot 0x1D0).
 pub fn regions_at(world: &World, creature: u32) -> Vec<u32> {
     regions_among(world, creature, &region_candidates(world))
 }
@@ -353,7 +356,16 @@ fn regions_among(world: &World, creature: u32, candidates: &[u32]) -> Vec<u32> {
             })
         })
         .collect();
-    set.sort_unstable();
+    if set.len() > 1 {
+        // The area's own order; one the area does not list (none is made so) after those it does, by id.
+        let listed = world.area_lists(c.area).map_or(&[][..], |a| a.statics());
+        set.sort_by_key(|id| {
+            listed
+                .iter()
+                .position(|s| s == id)
+                .map_or((1, *id as usize), |at| (0, at))
+        });
+    }
     set
 }
 

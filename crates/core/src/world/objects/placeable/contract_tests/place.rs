@@ -89,16 +89,19 @@ fn a_placeables_first_placing_queues_spawn_once() {
 }
 
 /// Whenever the pick asks a placeable, the placeable shall answer pickable exactly when it is interactive and its rooms'
-/// state is in view. [CCPlaceable::IsPickable 0x00750ED0: 0x00750ED7, 0x00750EDE, 0x00750EE4, 0x00750EE6]
+/// state is in view; before its first update, the placeable's rooms' state shall be in view.
+/// [CCPlaceable::IsPickable 0x00750ED0: 0x00750ED7, 0x00750EDE, 0x00750EE4, 0x00750EE6; InitFields 0x0074EA90: 0x0074EFB2]
 #[test]
 fn a_placeable_is_pickable_interactive_and_in_view() {
     #[rustfmt::skip]
-    let cases = [("in view", 1, Some(InView), true), ("seen before", 1, Some(SeenBefore), false), ("never seen", 1, Some(NeverSeen), false), ("never updated", 1, None, false), ("not interactive, in view", 0, Some(InView), false), ("not interactive, seen before", 0, Some(SeenBefore), false), ("not interactive, never seen", 0, Some(NeverSeen), false)];
+    let cases = [("in view", 1, Some(InView), true), ("seen before", 1, Some(SeenBefore), false), ("never seen", 1, Some(NeverSeen), false), ("never updated", 1, None, true), ("never updated, not interactive", 0, None, false), ("not interactive, in view", 0, Some(InView), false), ("not interactive, seen before", 0, Some(SeenBefore), false), ("not interactive, never seen", 0, Some(NeverSeen), false)];
     for (case, interactive, seen_state, pickable) in cases {
         let (mut w, p) = made_of(1);
         object(&mut w, p).interaction.interactive = interactive != 0;
-        // Never updated: the constructor's never seen.
-        object(&mut w, p).placeable.as_mut().unwrap().rooms.seen = seen_state.unwrap_or(NeverSeen);
+        // Never updated: the state as made, which `InitFields` (0x0074EA90) stores as 1, in view (0x0074EFB2).
+        if let Some(state) = seen_state {
+            object(&mut w, p).placeable.as_mut().unwrap().rooms.seen = state;
+        }
         assert_eq!(is_pickable(seen(&w, p)), pickable, "{case}");
     }
 }

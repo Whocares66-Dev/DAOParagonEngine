@@ -28,8 +28,8 @@ fn told(w: &mut World) -> Vec<(u32, i32)> {
     crossings(w).into_iter().map(|(to, kind, _)| (to, kind)).collect()
 }
 
-/// Whenever a creature's regions are sought, the creature shall answer, each once in id order, its area's area effects
-/// and walked triggers whose shape holds its position. [GetAreasOfEffectAffecting 0x0073EFE0: 0x0073F033, 0x0073F073,
+/// Whenever a creature's regions are sought, the creature shall answer, each once in the order they entered the area,
+/// its area's area effects and walked triggers whose shape holds its position. [GetAreasOfEffectAffecting 0x0073EFE0: 0x0073F033, 0x0073F073,
 /// 0x0073F084; CCTrigger 0x00799130]
 #[test]
 fn a_creatures_regions_are_those_holding_its_position() {
@@ -983,6 +983,32 @@ fn a_creature_put_in_another_area_ends_its_barks_and_path() {
         w.sync_requests,
         [crate::animation::sync_align::SyncRequest::ResetRootMotion(c)]
     );
+}
+
+/// Whenever a creature's regions are sought, the creature shall answer them in the order they entered its area, one
+/// that left the area and came back last, and its regions' diff shall tell them ENTER in that order.
+/// [GetAreasOfEffectAffecting 0x0073EFE0, the walk of the area's +0x1C0 at 0x0073F000; the pushes 0x007E63C6 and
+/// 0x0079B716; UpdateTriggerSet 0x006AE100]
+#[test]
+fn a_creatures_regions_come_in_the_order_they_entered_its_area() {
+    let (mut w, area) = scan_world();
+    let aoe = sphere_at(&mut w, area, 0.0, 1.0);
+    let trigger = square_trigger(&mut w, area);
+    let c = creature_at(&mut w, area, 0.0);
+    assert_eq!(regions_at(&w, c), [aoe, trigger], "as they entered");
+    let elsewhere = w.add(ObjectType::Area, "b", "b", OBJECT_INVALID, Vec3::ZERO);
+    w.put_in_area(aoe, elsewhere);
+    w.put_in_area(aoe, area);
+    assert!(aoe < trigger, "the area effect is the older object");
+    assert_eq!(
+        regions_at(&w, c),
+        [trigger, aoe],
+        "the one that came back is the latest"
+    );
+    told(&mut w);
+    let set = regions_at(&w, c);
+    enter_regions(&mut w, c, set);
+    assert_eq!(told(&mut w), [(trigger, ENTER), (aoe, ENTER)]);
 }
 
 /// When a script asks GetCreaturesInAOE, the area effect shall immediately answer its listed creatures in the order

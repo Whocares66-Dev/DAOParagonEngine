@@ -277,7 +277,8 @@ pub struct Rooms {
     /// The second (+0x6AC): -1 as made (0x0074EF03).
     pub room_2: i32,
     /// Its rooms' state as its last update stored it (+0x6E4, `SetRoomSeenState` 0x0074BDE0), worked out again each update
-    /// and kept nowhere else: never seen before its first.
+    /// and kept nowhere else: in view as made (`InitFields` 0x0074EA90 stores 1 at 0x0074EFB2), so a placeable is
+    /// pickable before its first update, and a first update that finds it in view changes nothing.
     pub seen: crate::world::rooms::RoomSeen,
 }
 
@@ -286,7 +287,7 @@ impl Default for Rooms {
         Self {
             room_1: NO_ROOM,
             room_2: NO_ROOM,
-            seen: crate::world::rooms::RoomSeen::NeverSeen,
+            seen: crate::world::rooms::RoomSeen::InView,
         }
     }
 }
