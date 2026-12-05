@@ -158,11 +158,11 @@ impl World {
     /// 0x1D ([`NAMED_SCRIPT_EVENT`]) is not one of them: it runs a script, so it stays for the drain.
     pub fn stack_uses_due(&mut self) {
         let now = self.world_ms();
-        let (due, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.queue).into_iter().partition(|(_, q, ..)| {
+        let (due, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.queue).into_iter().partition(|(_, q, _, off)| {
             q.event
                 .plain
                 .is_some_and(|id| id != LOCATION_EVENT && id != destroy::DESTROY_EVENT && id != NAMED_SCRIPT_EVENT)
-                && q.at <= now
+                && (off.is_some() || q.at <= now)
         });
         self.queue = kept;
         for (target, q, ..) in due {
@@ -267,12 +267,19 @@ impl World {
     /// kept apart from the data's creator: what a save gave it ([`World::load`]), the running script's object for
     /// `SignalEvent` and `DelayEvent` ([`World::add_event_delta_time_by`]), and the event's creator for the entry points
     /// that name no other ([`World::queue_to`]).
+    ///
+    /// The due time is the node's own pair (+4, +8): for an event kept with milliseconds outside a day
+    /// ([`Self::insert_later`]) that pair's day and the milliseconds that make its count up, negative or a day's and more
+    /// as the exe holds them.
     pub fn write_event_queue(&self) -> Vec<WrittenEvent<'_>> {
         self.queue
             .iter()
-            .map(|(to, q, caller)| {
+            .map(|(to, q, caller, off)| {
                 let id = q.event.plain.unwrap_or(SCRIPT_EVENT);
-                let (day, time) = (q.at.div_euclid(DAY_MS) as i32, q.at.rem_euclid(DAY_MS) as i32);
+                let (day, time) = match off {
+                    Some(day) => (*day, (q.at - i64::from(*day) * DAY_MS) as i32),
+                    None => (q.at.div_euclid(DAY_MS) as i32, q.at.rem_euclid(DAY_MS) as i32),
+                };
                 WrittenEvent {
                     script_template: id == SCRIPT_EVENT, // 0x0079BDF0
                     day,
@@ -413,11 +420,17 @@ impl World {
         // WorldTimer::AddTime (0x00A35B90): the days and the milliseconds added to the world time now, a carry past a day
         // made into the day; as one count of milliseconds the sum is the same moment.
         let at = self.world_ms() + i64::from(days) * DAY_MS + i64::from(ms);
+        // AddTime carries a day where the time of day and the delay's milliseconds, added as an unsigned count, are not
+        // below a day (0x00A35BB1..0x00A35BB9), and takes a day's milliseconds off: a sum below 0 is such a count, so the
+        // pair kept is the day after with milliseconds still below 0, a time CompareTimes (0x00A35BE0, its range test
+        // first) orders against no other.
+        let (day, time_of_day) = self.world_timer();
+        let off = (i64::from(time_of_day) + i64::from(ms) < 0).then(|| day.wrapping_add(days).wrapping_add(1));
         let queued = Queued { at, event, script };
         if ms == 0 {
             self.insert_now(to, queued, caller);
         } else {
-            self.insert_later(to, queued, caller);
+            self.insert_later(to, queued, caller, off);
         }
         true
     }
@@ -432,7 +445,7 @@ impl World {
         if queued.at == self.world_ms() {
             self.insert_now(to, queued, caller);
         } else {
-            self.insert_later(to, queued, caller);
+            self.insert_later(to, queued, caller, None);
         }
     }
 
@@ -442,25 +455,35 @@ impl World {
     /// then the time of day, here the one count of whole milliseconds ([`World::world_ms`]).
     /// The scan is the exe's walk itself, not a search of a sorted queue: one read back from a save keeps the file's order
     /// ([`World::queue_restored`]).
-    fn insert_later(&mut self, to: u32, queued: Queued, caller: u32) {
-        let at = self
-            .queue
-            .iter()
-            .rposition(|(_, q, ..)| q.at < queued.at)
-            .map_or(0, |earlier| earlier + 1);
-        self.queue.insert(at, (to, queued, caller));
+    ///
+    /// `off` is the day of a due time whose milliseconds are outside a day (the queue's last field, world.rs). The
+    /// compare answers -2 with such a time on either side, never the -1 the walk stops at: a new event so timed finds no
+    /// stop and goes to the very front (`PushFront` 0x0064A580, the CALL at 0x0064A82E), and a queued one is passed by,
+    /// so a later event with nothing earlier behind that one goes in front of it too.
+    fn insert_later(&mut self, to: u32, queued: Queued, caller: u32, off: Option<i32>) {
+        let at = if off.is_some() {
+            0
+        } else {
+            self.queue
+                .iter()
+                .rposition(|(_, q, _, other)| other.is_none() && q.at < queued.at)
+                .map_or(0, |earlier| earlier + 1)
+        };
+        self.queue.insert(at, (to, queued, caller, off));
     }
 
     /// `AddEventNow` (0x0064A630; the client master's 0x00649E40): the new event goes after every queued event of its
     /// time (the scan runs from the front and stops at the first strictly later, `CompareTimes` answering +1), so
-    /// events due together come out oldest first, behind any `AddEventLater` event of that time.
+    /// events due together come out oldest first, behind any `AddEventLater` event of that time. A queued event whose
+    /// milliseconds are outside a day is never that stop (the compare answers -2 for it, [`Self::insert_later`]). The new
+    /// event's own are within one: its delay has none, so its time of day is the world timer's.
     fn insert_now(&mut self, to: u32, queued: Queued, caller: u32) {
         let at = self
             .queue
             .iter()
-            .position(|(_, q, ..)| q.at > queued.at)
+            .position(|(_, q, _, off)| off.is_none() && q.at > queued.at)
             .unwrap_or(self.queue.len());
-        self.queue.insert(at, (to, queued, caller));
+        self.queue.insert(at, (to, queued, caller, None));
     }
 
     /// An event read back from a save, appended in file order (`AIMaster::Load` 0x0064AAD0 reads the list 0x40F6 element by
@@ -469,13 +492,14 @@ impl World {
     /// Its caller is the event's creator; [`World::load`] gives the record's own.
     pub fn queue_restored(&mut self, to: u32, queued: Queued) {
         let caller = queued.event.creator;
-        self.push_restored(caller, to, queued);
+        self.push_restored(caller, to, queued, None);
     }
 
     /// [`Self::queue_restored`] with the record's caller (field 0x40F9, which `CAIEvent::ReadBaseFromSave` 0x0079BF60 reads
     /// into the node's +0xC for every id).
-    fn push_restored(&mut self, caller: u32, to: u32, queued: Queued) {
-        self.queue.push((to, queued, caller)); // AIEventList::PushBack, CALL 0x0064ABD9
+    /// `off` is the record's day where its milliseconds are outside a day ([`World::load`]).
+    fn push_restored(&mut self, caller: u32, to: u32, queued: Queued, off: Option<i32>) {
+        self.queue.push((to, queued, caller, off)); // AIEventList::PushBack, CALL 0x0064ABD9
     }
 
     /// `AIMaster::Load` (0x0064AAD0): a save's AI event list (field 0x40F6) read back element by element in file order,
@@ -508,8 +532,16 @@ impl World {
         let mut kept = 0;
         for record in records {
             let at = i64::from(record.day) * DAY_MS + i64::from(record.time);
+            // The pair is read as the file has it (`ReadBaseFromSave` 0x0079BF60): milliseconds outside a day stay so,
+            // and the compare answers -2 for them (0x00A35BE0).
+            let off = (!(0..DAY_MS).contains(&i64::from(record.time))).then_some(record.day);
             if SAVED_PLAIN_EVENTS.contains(&record.id) {
-                kept += usize::from(self.restore_plain_event(record.id, record.caller, record.target, at));
+                if self.restore_plain_event(record.id, record.caller, record.target, at) {
+                    kept += 1;
+                    if let Some(last) = self.queue.last_mut() {
+                        last.3 = off;
+                    }
+                }
                 continue;
             }
             if !SAVED_DATA_EVENTS.contains(&record.id) {
@@ -523,7 +555,7 @@ impl World {
             if record.id == LOCATION_EVENT {
                 queued.event.plain = Some(LOCATION_EVENT); // as `restore_location_event` marks it
             }
-            self.push_restored(record.caller, record.target, queued);
+            self.push_restored(record.caller, record.target, queued, off);
             kept += 1;
         }
         kept
@@ -632,7 +664,8 @@ impl World {
         let front = self
             .queue
             .iter()
-            .position(|(_, q, _)| !self.world_map_holds(q.event.kind))?; // load step 7, 0x006C91F2
-        (self.queue[front].1.at <= self.world_ms()).then_some(front)
+            .position(|(_, q, ..)| !self.world_map_holds(q.event.kind))?; // load step 7, 0x006C91F2
+        // A time whose milliseconds are outside a day compares -2, which is not above 0: due (`SETLE`, 0x0064A894).
+        (self.queue[front].3.is_some() || self.queue[front].1.at <= self.world_ms()).then_some(front)
     }
 }

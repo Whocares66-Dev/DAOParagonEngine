@@ -38,11 +38,10 @@ impl Functions<'_> {
         // negative milliseconds: the compare 0x00A35BE0 answers -2 for it, so AddEventLater (0x0064A740), which walks
         // the queue from its back for an entry it answers -1 to, finds none and puts it at the front (`PushFront`
         // 0x0064A580, the CALL at 0x0064A82E), where EventPending (0x0064A850: due where the compare is not above 0,
-        // and -2 is not) has it delivered first at the next drain. As one count of milliseconds its time is the
-        // moment that far in the past, before every event waiting, so the queue here puts it first and due too.
-        // Left: an event queued after it while it waits. The exe's compare answers -2 against it for those as well,
-        // so one with nothing earlier behind it goes in front of it and holds it back until due itself; here the
-        // past moment stays first.
+        // and -2 is not) has it delivered first at the next drain. The queue keeps such a time apart
+        // (`World::add_event_delta_time_by`): the compare answers -2 against it for the events queued after it as
+        // well, so one with other milliseconds and nothing earlier behind it goes in front of it and holds it back
+        // until due itself.
         // It is queued as the engine's event 0x1D (`PUSH 0x1d` at 0x0065C71C), not a script event (10): neither the
         // queue (0x0064ACE0, 0x00A35B90) nor ProcessEvent (0x0064A8C0: the object by id, then its handler, slot
         // 0xC8) tests the type, and the handler (0x00698A50 case 0x1D) stores the event and runs the script of its

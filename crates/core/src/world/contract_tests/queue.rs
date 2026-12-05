@@ -209,7 +209,9 @@ fn delay_event_files_the_event_its_seconds_later() {
         Delay { name: "a day back is none", seconds: -7_200.0, delay_ms: 0 },
         Delay { name: "minus infinity is none", seconds: f32::NEG_INFINITY, delay_ms: 0 },
         Delay { name: "minus zero is none", seconds: -0.0, delay_ms: 0 },
-        Delay { name: "a NaN is the truncation's indefinite", seconds: f32::NAN, delay_ms: i64::from(i32::MIN) },
+        // The indefinite (-2^31) added to the time of day as an unsigned count is not below a day's: the timer carries a
+        // day and keeps the count less a day's milliseconds, 32 bits wide, so the pair filed reads 2^31 ms on.
+        Delay { name: "a NaN is the truncation's indefinite, carried as an unsigned count", seconds: f32::NAN, delay_ms: -i64::from(i32::MIN) },
     ];
     /// The world timer's reading when the script runs, far enough on that the NaN's delay back stays within it.
     const CLOCK: (i32, i32) = (1_000, 0);
@@ -349,6 +351,51 @@ fn events_due_in_one_millisecond_are_due_together() {
         assert_eq!(delivered, row.delivered, "{}", row.name);
         assert_eq!(waiting_kinds(&w), row.left, "{}", row.name);
     }
+}
+
+/// When an engine caller queues an event whose delay takes the world timer's time of day below 0, the AI master shall
+/// immediately file it the day after with its milliseconds still below 0, a time it orders against no other: the event
+/// goes to the very front and is due at once; an event queued later with other milliseconds, and nothing earlier behind
+/// it, goes in front of it and holds it back until due itself; one with no delay goes behind it. A save's record whose
+/// milliseconds are outside a day is taken so too. [`WorldTimer::AddTime` 0x00A35B90 (the unsigned carry,
+/// 0x00A35BB1..0x00A35BB9), `CompareTimes` 0x00A35BE0 (its range test answers -2), `AddEventLater` 0x0064A740 (stops
+/// at -1 alone, else `PushFront` at 0x0064A82E), `AddEventNow` 0x0064A630 (stops at 1 alone), `EventPending`
+/// 0x0064A850 (`SETLE`)]
+#[test]
+fn an_event_timed_outside_the_day_is_ordered_against_no_other() {
+    /// Fixture: a delay that takes the time of day below 0 from the second the rows queue at, ms.
+    const BELOW: i32 = -5_000;
+    #[rustfmt::skip]
+    let inserts = [
+        Insert { name: "to the very front, past one timed earlier still", steps: &[Put(1.0, 0, BELOW - 1_000, 1), Put(1.0, 0, BELOW, 2)], order: &[2, 1] },
+        Insert { name: "a later delay with nothing earlier behind it goes in front", steps: &[Put(1.0, 0, BELOW, 1), Put(1.0, 0, 3_000, 2)], order: &[2, 1] },
+        Insert { name: "a later delay stops behind an earlier event past it", steps: &[Put(1.0, 0, BELOW, 1), Put(1.0, 0, 0, 2), Put(1.0, 0, 3_000, 3)], order: &[1, 2, 3] },
+        Insert { name: "no delay goes behind it", steps: &[Put(1.0, 0, BELOW, 1), Put(1.0, 0, 0, 2)], order: &[1, 2] },
+    ];
+    for row in inserts {
+        let w = made(row.steps);
+        assert_eq!(waiting_kinds(&w), row.order, "{}", row.name);
+    }
+    #[rustfmt::skip]
+    let drains = [
+        Delivered { name: "due at once", steps: &[Put(1.0, 0, BELOW, 1)], at_s: 1.0, delivered: &[1], left: &[] },
+        Delivered { name: "held back by the later delay in front of it", steps: &[Put(1.0, 0, BELOW, 1), Put(1.0, 0, 3_000, 2)], at_s: 3.5, delivered: &[], left: &[2, 1] },
+        Delivered { name: "both once that one is due", steps: &[Put(1.0, 0, BELOW, 1), Put(1.0, 0, 3_000, 2)], at_s: 4.0, delivered: &[2, 1], left: &[] },
+        Delivered { name: "a save's record a day's milliseconds and more is due though days on", steps: &[Saved(1, (5, DAY + 10))], at_s: 1.0, delivered: &[1], left: &[] },
+        Delivered { name: "a save's record below 0 is due", steps: &[Saved(1, (0, -5))], at_s: 0.0, delivered: &[1], left: &[] },
+    ];
+    for row in drains {
+        let mut w = made(row.steps);
+        frame(&mut w, row.at_s);
+        let delivered: Vec<i32> = due(&mut w).into_iter().map(|(_, kind, _)| kind).collect();
+        assert_eq!(delivered, row.delivered, "{}", row.name);
+        assert_eq!(waiting_kinds(&w), row.left, "{}", row.name);
+    }
+    // The pair a save writes: the day after, the milliseconds the sum less a day's.
+    let w = made(&[Put(1.0, 0, BELOW, 1)]);
+    assert_eq!(written(&w)[0].due, (1, 1_000 + BELOW - DAY));
+    let w = made(&[Saved(1, (5, DAY + 10))]);
+    assert_eq!(written(&w)[0].due, (5, DAY + 10), "a record read so is written as read");
 }
 
 #[derive(Debug)]
