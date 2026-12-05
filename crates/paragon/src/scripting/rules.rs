@@ -49,6 +49,12 @@ impl StateMut<'_> {
     pub(crate) fn bypass_change_detection(&mut self) -> &mut WorldState {
         &mut self.world.bypass_change_detection().0
     }
+
+    /// The state marked changed, as a `ResMut`'s `set_changed` does: after a write made through
+    /// [`Self::bypass_change_detection`] that turned out to change it (a movie's write taken back).
+    pub(crate) fn set_changed(&mut self) {
+        self.world.set_changed();
+    }
 }
 
 impl std::ops::Deref for StateMut<'_> {
