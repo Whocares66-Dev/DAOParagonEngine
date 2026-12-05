@@ -2,9 +2,9 @@
 //! (DAOLib dev/EFFECTS.md, "Which ring, and when it is placed and removed"). The host places the effect; these are the rules
 //! that choose it.
 
-/// The row of a party member (`SR_PTY`) and of the one controlled (`SR_PTYt`), 0x006AAC50.
+/// The row of a party member (`SR_PTY`) and of a selected one (`SR_PTYt`): `(selected != 0) + 0x7535` at 0x006AAD10.
 pub const PARTY: i64 = 30005;
-pub const CONTROLLED: i64 = 30006;
+pub const SELECTED: i64 = 30006;
 /// A creature that is neither in the party nor hostile, while it is in combat ("Neutral Creature").
 pub const NEUTRAL: i64 = 30002;
 /// A hostile creature, and the one under the cursor.
@@ -26,9 +26,12 @@ pub struct RingInputs {
     pub dead: bool,
     /// The holder's slot 0x6C answers yes and the byte +0x421 is clear: `Object::is_active`.
     pub active: bool,
-    /// In the active party (+0x4F8), and the one controlled (`IsControlled` 0x006316D0).
+    /// In the active party (+0x4F8).
     pub party: bool,
-    pub controlled: bool,
+    /// One of the party's selection (`CCParty::IsSelected` 0x006316D0, the call at 0x006AACBA: whether the party's whole
+    /// selection list, +0x184, holds the creature's id): every selected member, not only the one controlled, which is the
+    /// first of them.
+    pub selected: bool,
     /// Seen by the party (+0xB80) and interactive (+0x42C): both are needed for a creature outside the party.
     pub seen: bool,
     pub interactive: bool,
@@ -54,7 +57,7 @@ pub fn update_selection_ring(i: RingInputs) -> Option<i64> {
         return None;
     }
     if i.party {
-        return Some(if i.controlled { CONTROLLED } else { PARTY });
+        return Some(if i.selected { SELECTED } else { PARTY });
     }
     if !(i.seen && i.interactive) {
         return None;

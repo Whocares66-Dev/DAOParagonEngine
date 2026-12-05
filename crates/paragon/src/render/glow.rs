@@ -36,7 +36,8 @@
 //! room's darkness or the fade) kept. Slot 0x19C's `CCObject::CanGlow` is the core's
 //! (`paragon_core::world::interact::can_glow`), a creature's +0x23C its own flag and a placeable's the one its update makes
 //! (`paragon_core::world::objects::placeables::placeable_ai_update`).
-//! INFERRED (#169): the drawn colour's +0x4E8 as hostile to the controlled creature. The aimed ability's area (+0x42E) is
+//! The drawn colour's +0x4E8 is the creature's cached IsHostile attribute (`SetGlow` 0x006A1B80 reads it at 0x006A1BA9), the
+//! byte the rings and the cursor's context read, not a relation asked anew. The aimed ability's area (+0x42E) is
 //! aim.rs's (#340). Not ported: the families with no tint here (trees, water).
 
 use crate::input::controls::UnderCursor;
@@ -171,7 +172,6 @@ fn colour_of(
 ) -> Vec3 {
     use paragon_core::world::interact::{GlowMarks, can_glow, update_glow};
     let Some(o) = w.get(id) else { return Vec3::ZERO };
-    let controlled = paragon_core::game::party::selection::controlled(w);
     let marks = GlowMarks {
         key: glow.key,
         // The mouse-over byte +0x42F: the hovered object, and a hovered creature's body bag (0x0069FFF0).
@@ -198,7 +198,8 @@ fn colour_of(
         paragon_core::world::state::object::ObjectType::Creature => {
             // Slot 0x1A4 is true for a creature. Slot 0x1B8, `set_glow` (0x006A1B80), never gets level 2 from it.
             let level = update_glow(o, creature_can_glow(w, install, id), true, marks);
-            paragon_core::world::interact::set_glow(level, paragon_core::game::combat::hostile_to(w, controlled, id))
+            // The cached attribute (+0x4E8), as `SetGlow` reads it: not the relation to the controlled creature.
+            paragon_core::world::interact::set_glow(level, paragon_core::gui::explore_actions::is_hostile(w, id))
                 .map_or(Vec3::ZERO, Vec3::from_array)
         }
         _ => Vec3::ZERO,

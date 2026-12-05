@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::world::creature::selection_ring::{
-    ABILITY_STEP, CONTROLLED, ENEMY, ENEMY_TARGETED, NEUTRAL, PARTY, RingInputs, explore_mode_shows_rings, set_active,
+    ABILITY_STEP, ENEMY, ENEMY_TARGETED, NEUTRAL, PARTY, RingInputs, SELECTED, explore_mode_shows_rings, set_active,
     set_location, set_selection_vfx, update_selection_ring,
 };
 
@@ -14,7 +14,7 @@ const SEEN: RingInputs = RingInputs {
     dead: false,
     active: true,
     party: false,
-    controlled: false,
+    selected: false,
     seen: true,
     interactive: true,
     hostile: false,
@@ -28,8 +28,10 @@ const HOSTILE: RingInputs = RingInputs { hostile: true, ..SEEN };
 const MEMBER: RingInputs = RingInputs { party: true, ..SEEN };
 
 /// When the creature chooses its selection ring, the creature shall immediately pick none in a mode hiding rings, or
-/// dead or inactive, else its standing's row (party, sight, hostility, combat, cursor, 0x15). [UpdateSelectionRing
-/// 0x006AAC50: 0x006AAC5B-0x006AAC75, 0x006AAD5F; SetCursorTargeted 0x006AAE00: 0x006AAE04]
+/// dead or inactive, else its standing's row (party, sight, hostility, combat, cursor, 0x15); a party member's row shall
+/// be the selected one for every member of the party's selection, the controlled one or not. [UpdateSelectionRing
+/// 0x006AAC50: 0x006AAC5B-0x006AAC75, IsSelected 0x006316D0 at 0x006AACBA, 0x006AAD10, 0x006AAD5F; SetCursorTargeted
+/// 0x006AAE00: 0x006AAE04]
 #[test]
 fn the_ring_row_is_chosen_from_the_creatures_standing() {
     struct Row {
@@ -41,9 +43,9 @@ fn the_ring_row_is_chosen_from_the_creatures_standing() {
     let rows = [
         Row { case: "a member", inputs: MEMBER, ring: Some(PARTY) },
         Row { case: "a member needs no sight", inputs: RingInputs { seen: false, interactive: false, ..MEMBER }, ring: Some(PARTY) },
-        Row { case: "the controlled member", inputs: RingInputs { controlled: true, ..MEMBER }, ring: Some(CONTROLLED) },
+        Row { case: "a selected member", inputs: RingInputs { selected: true, ..MEMBER }, ring: Some(SELECTED) },
         Row { case: "a member under the cursor", inputs: RingInputs { targeted: true, hostile: true, ..MEMBER }, ring: Some(PARTY) },
-        Row { case: "the controlled member under the cursor", inputs: RingInputs { targeted: true, controlled: true, ..MEMBER }, ring: Some(CONTROLLED) },
+        Row { case: "a selected member under the cursor", inputs: RingInputs { targeted: true, selected: true, ..MEMBER }, ring: Some(SELECTED) },
         Row { case: "a hostile", inputs: HOSTILE, ring: Some(ENEMY) },
         Row { case: "a hostile under the cursor", inputs: RingInputs { targeted: true, ..HOSTILE }, ring: Some(ENEMY_TARGETED) },
         Row { case: "a hostile, the controlled has 0x15", inputs: RingInputs { controlled_has_ability: true, ..HOSTILE }, ring: Some(ENEMY + ABILITY_STEP) },
@@ -83,7 +85,7 @@ fn a_ring_row_given_replaces_the_ring_held() {
     let rows = [
         Row { case: "the row held, unforced: nothing", held: Some(PARTY), given: Some(PARTY), force: false, remove: false, place: None, after: Some(PARTY) },
         Row { case: "the row held, forced: placed again", held: Some(PARTY), given: Some(PARTY), force: true, remove: true, place: Some(PARTY), after: Some(PARTY) },
-        Row { case: "another row: replaced", held: Some(PARTY), given: Some(CONTROLLED), force: false, remove: true, place: Some(CONTROLLED), after: Some(CONTROLLED) },
+        Row { case: "another row: replaced", held: Some(PARTY), given: Some(SELECTED), force: false, remove: true, place: Some(SELECTED), after: Some(SELECTED) },
         Row { case: "the first ring", held: None, given: Some(ENEMY), force: false, remove: false, place: Some(ENEMY), after: Some(ENEMY) },
         Row { case: "none given: removed", held: Some(ENEMY), given: None, force: false, remove: true, place: None, after: None },
         Row { case: "the cursor on: the targeted row", held: Some(ENEMY), given: Some(ENEMY_TARGETED), force: false, remove: true, place: Some(ENEMY_TARGETED), after: Some(ENEMY_TARGETED) },

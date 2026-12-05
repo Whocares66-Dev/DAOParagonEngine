@@ -91,6 +91,8 @@ pub(crate) fn selection_rings(
         );
     let members = paragon_core::game::party::membership::members(w);
     let controlled = paragon_core::game::party::selection::controlled(w);
+    // `CCParty::IsSelected` (0x006316D0) at 0x006AACBA: the party's whole selection, not the controlled creature alone.
+    let selection = paragon_core::game::party::selection::selection(w);
     let controlled_has_ability = w
         .get(controlled)
         .is_some_and(|c| c.abilities.holds(selection_ring::ABILITY));
@@ -112,7 +114,7 @@ pub(crate) fn selection_rings(
             dead: w.is_dead(object.0),
             active: o.is_active(),
             party: members.contains(&object.0),
-            controlled: object.0 == controlled,
+            selected: selection.contains(&object.0),
             seen: c.seen_by_party,
             interactive: crate::render::glow::interactive(o),
             // The cached IsHostile byte (+0x4E8, 0x006AAD81): the relation (`GetGroupHostility` 0x0064B9A0, as RestoreState
