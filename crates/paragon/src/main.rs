@@ -8,6 +8,7 @@
 //! PARAGON_SIZE="w,h" sizes the window, to match a picture of the game's).
 
 mod audio;
+mod boundary;
 mod camera;
 mod conversation;
 mod coords;

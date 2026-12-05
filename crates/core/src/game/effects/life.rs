@@ -613,8 +613,8 @@ fn is_second_death(holder: &Object, e: &EffectData) -> bool {
 
 /// A temporary camera shake applied (`EffectsManager::ApplyCameraShake` 0x0079F300 through `CCObject::ApplyCameraShake`
 /// 0x00695FE0): what [`World::camera_shakes`] hands the host, which starts the shake
-/// ([`crate::camera::camera_rig::CameraShake::apply_camera_shake`]).
-#[derive(Clone, Debug)]
+/// ([`crate::camera::camera_rig::CameraShake::apply_camera_shake`]). The host reads it as a message.
+#[derive(Clone, Debug, bevy_ecs::message::Message)]
 pub struct CameraShakeApplied {
     /// The effect's holder.
     pub holder: u32,

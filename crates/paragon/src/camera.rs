@@ -195,13 +195,18 @@ pub struct CameraZoomedIn;
 /// The temporary camera shakes the world's effects applied (`EffectsManager::ApplyCameraShake` 0x0079F300), each started on
 /// the rig as `CCObject::ApplyCameraShake` (0x00695FE0, [`paragon_core::camera::CameraShake::apply_camera_shake`]) starts it.
 /// The shake's step is the rig's update's (`CameraRigShake::Update` 0x006C2440, at the end of `CameraRig::Update`).
-fn apply_camera_shake(mut world: ResMut<crate::scripting::ScriptWorld>, mut game: ResMut<GameCamera>) {
-    if world.0.camera_shakes.is_empty() {
-        return;
-    }
-    for shake in std::mem::take(&mut world.0.camera_shakes) {
+fn apply_camera_shake(
+    mut shakes: MessageReader<paragon_core::game::effects::CameraShakeApplied>,
+    mut game: ResMut<GameCamera>,
+) {
+    for shake in shakes.read() {
         game.rig.shake.apply_camera_shake(&shake.effect);
     }
+}
+
+/// The shakes the world's effects applied since the last frame, taken for [`apply_camera_shake`].
+fn shakes_applied(world: &mut paragon_core::world::World) -> Vec<paragon_core::game::effects::CameraShakeApplied> {
+    std::mem::take(&mut world.camera_shakes)
 }
 
 pub struct GameCameraPlugin;
@@ -217,6 +222,7 @@ impl Plugin for GameCameraPlugin {
             .add_message::<CameraTarget>()
             .add_message::<CameraReset>()
             .add_message::<CameraZoomedIn>()
+            .add_message::<paragon_core::game::effects::CameraShakeApplied>()
             .configure_sets(
                 PostUpdate,
                 (
@@ -232,7 +238,12 @@ impl Plugin for GameCameraPlugin {
             // The effects' shakes are started in the mode's update (`CCObject::ApplyCameraShake` 0x00695FE0), where the
             // player's steering runs too (`GameModeExplore::Update` 0x00712F90).
             .configure_sets(Update, CameraUpdateSet.in_set(crate::frame::ModeUpdateSet))
-            .add_systems(Update, apply_camera_shake.in_set(CameraUpdateSet))
+            .add_systems(
+                Update,
+                (crate::boundary::relay(shakes_applied), apply_camera_shake)
+                    .chain()
+                    .in_set(CameraUpdateSet),
+            )
             .add_systems(
                 Update,
                 crate::movement::steer::drive_leader.in_set(crate::frame::ModeUpdateSet),
@@ -339,12 +350,16 @@ mod tests {
     use crate::vector::ToCore;
     use paragon_core::game::effects::EffectData;
 
-    /// The world and the game's camera, with the system that starts the shakes.
+    /// The world and the game's camera, with the system that starts the shakes after the relay of the world's shakes.
     fn app() -> App {
         let mut app = App::new();
         app.insert_resource(crate::scripting::ScriptWorld(paragon_core::world::World::default()))
             .init_resource::<GameCamera>()
-            .add_systems(Update, apply_camera_shake);
+            .add_message::<paragon_core::game::effects::CameraShakeApplied>()
+            .add_systems(
+                Update,
+                (crate::boundary::relay(shakes_applied), apply_camera_shake).chain(),
+            );
         app
     }
 
