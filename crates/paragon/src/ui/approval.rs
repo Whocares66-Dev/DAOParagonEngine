@@ -29,7 +29,7 @@
 
 use crate::boundary::relay;
 use crate::conversation::dialogue::talks::Talks;
-use crate::scripting::ScriptWorld;
+use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
 use crate::world::level::Install;
 use bevy::ecs::system::SystemParam;
@@ -124,9 +124,10 @@ pub(crate) struct Notices<'w, 's> {
     codex: MessageReader<'w, 's, CodexUpdate>,
 }
 
-/// Each frame: the approval records as the world holds them, and the notices the scripts raised taken into the alerts.
+/// Each frame: the approval records as the world holds them, and the notices the scripts raised taken into the alerts. The
+/// rules are read, not written: the alerts are the tree's.
 pub fn refresh(
-    world: Res<ScriptWorld>,
+    world: &World,
     tree: Res<SharedTree>,
     talks: Res<Talks>,
     install: Res<Install>,
@@ -145,7 +146,7 @@ pub fn refresh(
     let quest_banners: Vec<QuestBanner> = told.banners.read().cloned().collect();
     // UpdateCodexEntry's alerts (paragon-core `update_codex_entry`), in the order raised.
     let codex_updates: Vec<CodexUpdate> = told.codex.read().cloned().collect();
-    let w = &world.0;
+    let w = rules::rules(world);
     // The follower's name (`.ObjectID.Name`): the scripts' (SetName), else its template's (.utc LocName, a string
     // reference), else its tag. Read once a notice comes.
     let name = |id: u32| {
@@ -275,18 +276,18 @@ mod tests {
         const AMOUNT: i32 = 5;
         let mut app = App::new();
         app.add_plugins(bevy::time::TimePlugin)
-            .init_resource::<ScriptWorld>()
             .init_resource::<SharedTree>()
             .init_resource::<Talks>()
             .insert_resource(Install(install))
             .init_resource::<crate::ui::portrait::PortraitNames>()
             .add_systems(Update, refresh);
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
         add_notices(&mut app);
         app.world_mut().resource_mut::<Time<Virtual>>().pause();
         let follower = {
-            let mut world = app.world_mut().resource_mut::<ScriptWorld>();
-            let follower = world.0.hero();
-            world.0.interface.approval_notices.push((follower, AMOUNT));
+            let world = rules::rules_mut(app.world_mut());
+            let follower = world.hero();
+            world.interface.approval_notices.push((follower, AMOUNT));
             follower
         };
         let shown = |app: &App| -> Vec<i32> {

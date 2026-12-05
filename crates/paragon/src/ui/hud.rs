@@ -12,7 +12,8 @@
 //! `.Total` (gui.rs's member view; the total is worked out on every read, CreatureProperties::GetTotal 0x006435C0,
 //! properties.rs), so a health or mana maximum that grows with a level or an item shows at once.
 
-use crate::scripting::ScriptWorld;
+use crate::scripting::rules;
+use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
 use paragon_core::gui::system::bar_value;
 use paragon_data::tables::Tables;
@@ -24,9 +25,9 @@ pub struct Selected(pub Option<u32>);
 /// A selection of a creature gone, or left in another area by a transition, is dropped, so nothing (the quickbar's target
 /// among them) acts on it, as the engine looks its target up afresh (`GetObjectById(g_selectedTarget)`, 0x00711B50). A load
 /// keeps it: the target is written by `GameModeExplore::SelectTarget` 0x0070D030 alone, which nothing on a load calls.
-fn drop_stale_selection(world: Res<ScriptWorld>, mut selected: ResMut<Selected>) {
+fn drop_stale_selection(rules: rules::Rules, mut selected: ResMut<Selected>) {
     let Some(id) = selected.0 else { return };
-    let w = &world.0;
+    let w = &rules;
     let here = w.get(w.hero()).map(|h| h.area);
     if w.get(id).map(|o| o.area) != here || here.is_none() {
         selected.0 = None;
@@ -116,7 +117,7 @@ impl Plugin for HudPlugin {
                     center_on_party,
                     // The quickslot keys' messages are handled as the input is dispatched (0x00412EB0).
                     quickbar_keys.in_set(crate::frame::InputDispatchSet),
-                    update.in_set(crate::frame::InterfaceUpdateSet),
+                    hud_view.pipe(update).in_set(crate::frame::InterfaceUpdateSet),
                 ),
             );
     }
@@ -214,9 +215,8 @@ pub struct QuickSlot {
 pub fn quickbar(
     install: &daolib_sys::Index,
     talks: &crate::conversation::dialogue::talks::Talks,
-    world: &ScriptWorld,
+    w: &paragon_core::world::World,
 ) -> Vec<QuickSlot> {
-    let w = &world.0;
     let controlled = paragon_core::game::party::selection::controlled(w);
     let Some(bar) = w.interface.quickbars.get(&controlled) else {
         return Vec::new();
@@ -279,61 +279,71 @@ pub fn center_on_object(world: &mut paragon_core::world::World, id: u32) -> crat
 /// Quickbar Quickbar.ActivateQuickslot <n>` (`Input::RegisterActions` 0x006E30D0), whose movie function presses the
 /// slot (Quickbar.as `ActivateQuickslot`: the slot's `UseAbility`), which sends `PerformAbilityMessage` as a click on
 /// the slot does: aim.rs `perform_ability`. Let through by the explore and combat modes (`RegisterInputMessages`
-/// 0x006DC900).
+/// 0x006DC900). Exclusive: the ability's use runs the rules whole.
 fn quickbar_keys(
-    mut messages: MessageReader<crate::input::KeyMessage>,
-    install: Res<crate::world::level::Install>,
-    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
-    mut world: ResMut<ScriptWorld>,
-    mut cache: ResMut<crate::scripting::ScriptCache>,
-    inputs: Res<crate::input::Inputs>,
+    world: &mut World,
+    frame: &mut SystemState<(
+        MessageReader<crate::input::KeyMessage>,
+        Res<crate::input::Inputs>,
+    )>,
 ) {
+    if !world.contains_resource::<crate::world::level::Install>() || !rules::has_rules(world) {
+        return;
+    }
+    let Ok((mut messages, inputs)) = frame.get_mut(world) else {
+        return;
+    };
     let Some(n) = messages.read().find_map(|m| match *m {
         crate::input::KeyMessage::ActivateQuickslot(n) => Some(n),
         _ => None,
     }) else {
         return;
     };
+    let force_self = inputs.is_down(paragon_core::input::tables::NumberedInput::ForceSelfTarget);
     // Message n is the bar's slot n - 1 (DAOLib dev/GUI.md's key table).
     let slot = usize::from(n.saturating_sub(1));
-    let Some(talks) = talks else { return };
-    // Key n is ActivateQuickslot<n>, the bar's slot n - 1 (DAOLib dev/GUI.md's key table).
-    let caster = paragon_core::game::party::selection::controlled(&world.0);
-    let selected = world.0.input.explore.selected_target;
-    let Some(s) = quickbar(&install.0, &talks, &world)
-        .into_iter()
-        .find(|s| s.slot == slot as i32)
-    else {
-        return;
-    };
-    crate::input::aim::perform_ability(
-        &mut world.0,
-        &install.0,
-        &mut cache,
-        Some(&talks),
-        s.ability,
-        caster,
-        s.item,
-        inputs.is_down(paragon_core::input::tables::NumberedInput::ForceSelfTarget),
-        selected,
-    );
+    rules::with_scripts(world, |w, install, cache, talks| {
+        let Some(talks) = talks else { return };
+        // Key n is ActivateQuickslot<n>, the bar's slot n - 1 (DAOLib dev/GUI.md's key table).
+        let caster = paragon_core::game::party::selection::controlled(w);
+        let selected = w.input.explore.selected_target;
+        let Some(s) = quickbar(install, talks, w).into_iter().find(|s| s.slot == slot as i32) else {
+            return;
+        };
+        crate::input::aim::perform_ability(
+            w,
+            install,
+            cache,
+            Some(talks),
+            s.ability,
+            caster,
+            s.item,
+            force_self,
+            selected,
+        );
+    });
 }
 
-fn update(
-    world: Res<ScriptWorld>,
+/// What the HUD's texts and bars show, read over the rules by [`hud_view`] for [`update`].
+struct HudView {
+    hero: String,
+    quickbar: Option<String>,
+    target: String,
+    health_fill: f32,
+    mana_fill: f32,
+    target_fill: f32,
+}
+
+/// The HUD's texts and bars as the rules stand: none where the hero is not there.
+fn hud_view(
+    world: &World,
     install: Res<crate::world::level::Install>,
     talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
     selected: Res<Selected>,
-    mut texts: ParamSet<(
-        Query<&mut Text, With<HudText>>,
-        Query<&mut Text, With<QuickbarText>>,
-        Query<&mut Text, With<TargetText>>,
-    )>,
-    mut bars: Query<(&Bar, &mut Node)>,
-) {
-    let w = &world.0;
+) -> Option<HudView> {
+    let w = rules::rules(world);
     let hero_id = w.hero();
-    let Some(hero) = w.get(hero_id) else { return };
+    let hero = w.get(hero_id)?;
     // The health and the mana or stamina properties (the bars of the party movie's `Attributes.<id>`, 0x0071E300).
     let (health, health_fill) = bar_value(w, hero_id, paragon_core::game::combat::HEALTH);
     let (mana, mana_fill) = bar_value(w, hero_id, paragon_core::game::combat::MANA_STAMINA);
@@ -341,40 +351,61 @@ fn update(
     let target = selected.0.and_then(|t| w.get(t).map(|o| (t, o)));
     // The target's health, property 7 as above (0x0071E300).
     let target_fill = target.map(|(t, _)| bar_value(w, t, paragon_core::game::combat::HEALTH));
-    if let Ok(mut text) = texts.p0().single_mut() {
-        let shown = format!("{name}   {health:.0} health   {mana:.0} mana");
-        if text.0 != shown {
-            text.0 = shown;
-        }
-    }
-    if let Some(talks) = talks
-        && let Ok(mut text) = texts.p1().single_mut()
-    {
-        let shown = quickbar(&install.0, &talks, &world)
+    let quickbar = talks.map(|talks| {
+        quickbar(&install.0, &talks, w)
             .iter()
             .filter(|s| s.slot < 10)
             .map(|s| format!("{} {}", (s.slot + 1) % 10, s.name))
             .collect::<Vec<_>>()
-            .join("    ");
-        if text.0 != shown {
-            text.0 = shown;
-        }
+            .join("    ")
+    });
+    let target_text = match target {
+        Some((id, o)) if w.creature_dead(id) => format!("{} (dead)", o.tag),
+        Some((_, o)) => o.tag.clone(),
+        None => String::new(),
+    };
+    Some(HudView {
+        hero: format!("{name}   {health:.0} health   {mana:.0} mana"),
+        quickbar,
+        target: target_text,
+        health_fill,
+        mana_fill,
+        target_fill: target_fill.map_or(0.0, |(_, f)| f),
+    })
+}
+
+/// The HUD's texts and bars as [`hud_view`] read them, each written where it changed.
+fn update(
+    In(view): In<Option<HudView>>,
+    mut texts: ParamSet<(
+        Query<&mut Text, With<HudText>>,
+        Query<&mut Text, With<QuickbarText>>,
+        Query<&mut Text, With<TargetText>>,
+    )>,
+    mut bars: Query<(&Bar, &mut Node)>,
+) {
+    let Some(view) = view else { return };
+    if let Ok(mut text) = texts.p0().single_mut()
+        && text.0 != view.hero
+    {
+        text.0.clone_from(&view.hero);
     }
-    if let Ok(mut text) = texts.p2().single_mut() {
-        let shown = match target {
-            Some((id, o)) if world.0.creature_dead(id) => format!("{} (dead)", o.tag),
-            Some((_, o)) => o.tag.clone(),
-            None => String::new(),
-        };
-        if text.0 != shown {
-            text.0 = shown;
-        }
+    if let Some(shown) = &view.quickbar
+        && let Ok(mut text) = texts.p1().single_mut()
+        && text.0 != *shown
+    {
+        text.0.clone_from(shown);
+    }
+    if let Ok(mut text) = texts.p2().single_mut()
+        && text.0 != view.target
+    {
+        text.0.clone_from(&view.target);
     }
     for (kind, mut node) in &mut bars {
         let f = match kind {
-            Bar::Health => health_fill,
-            Bar::Mana => mana_fill,
-            Bar::Target => target_fill.map_or(0.0, |(_, f)| f),
+            Bar::Health => view.health_fill,
+            Bar::Mana => view.mana_fill,
+            Bar::Target => view.target_fill,
         };
         let width = Val::Percent((f * 100.0).clamp(0.0, 100.0));
         if node.width != width {
@@ -391,8 +422,8 @@ mod selection_tests {
     #[test]
     fn a_selection_of_a_creature_gone_is_dropped() {
         let mut app = App::new();
-        app.init_resource::<ScriptWorld>()
-            .insert_resource(Selected(Some(987_654)))
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        app.insert_resource(Selected(Some(987_654)))
             .add_systems(Update, drop_stale_selection);
         app.update();
         assert_eq!(app.world().resource::<Selected>().0, None);
