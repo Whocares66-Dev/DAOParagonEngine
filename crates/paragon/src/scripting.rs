@@ -36,7 +36,8 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use chargen::new_game;
 use commands::{
-    carry_out, carry_out_frame, clear_paths, hard_stops, setup_movement_paths, show_active, stance, test_move,
+    active_wanted, carry_out, carry_out_frame, clear_paths, hard_stops, setup_movement_paths, show_active, stance,
+    test_move,
 };
 use death::{controller_off, death_hooks, die, fade_corpses};
 use install_data::InstallData;
@@ -781,7 +782,7 @@ impl Plugin for ScriptPlugin {
                 (
                     test_move,
                     new_game,
-                    show_active,
+                    active_wanted.pipe(show_active),
                     // The pause's speed is drawn as the pause becomes the main clip (0x0069B478), the animation's.
                     // A draw's or a sheathing's clip events are handed out at the head of the client pass
                     // (`CCObject::DispatchAnimationEvents` 0x0069A600 to `OnEquipAnimationEvent` 0x006AAC00), before any

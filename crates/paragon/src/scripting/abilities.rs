@@ -16,7 +16,7 @@ use super::performer::{
     BLEND, MOVE_BLEND, Performer, TRANSITION_BLEND, clips::TABLE_ANIMATIONS, weapons::play_stance,
     weapons::set_weapon_state,
 };
-use super::{ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, with_functions};
+use super::{ScriptObject, ScriptTrace, rules};
 use crate::creature::clipset::{ClipSet, Next, PAUSE_ROW};
 use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
@@ -49,23 +49,31 @@ use paragon_core::game::performing::CASTS;
 /// the threat table), so it ticks by the update's own milliseconds every turn the block is reached, whatever the command is doing, and
 /// an approach armed in the turn's command step first ticks in the next turn's. The countdown is the creature's (+0xCEC); here it is
 /// kept by the step that armed it: a walk's on the performer, an attack's or a use's approach with its step on the list.
-pub(super) fn tick_approach(
-    time: Res<Time>,
-    mut world: ResMut<ScriptWorld>,
-    pass: Res<super::world_pass::PassCreature>,
-    mut creatures: Query<(&ScriptObject, Option<&mut Performer>)>,
-) {
-    let mut turn = creatures.iter_many_mut(&pass.entity);
-    while let Some(Ok((object, performer))) = turn.fetch_next() {
-        let update_ms = world
-            .0
-            .update_ms(object.0, time.delta_secs() * paragon_core::ai::ai_slice::MS_PER_SECOND);
-        if let Some(o) = world.bypass_change_detection().0.get_mut(object.0) {
+pub(super) fn tick_approach(world: &mut bevy::ecs::world::World) {
+    if !rules::has_rules(world) {
+        return;
+    }
+    let (Some(time), Some(pass)) = (
+        world.get_resource::<Time>(),
+        world.get_resource::<super::world_pass::PassCreature>(),
+    ) else {
+        return;
+    };
+    let frame_ms = time.delta_secs() * paragon_core::ai::ai_slice::MS_PER_SECOND;
+    let Some(entity) = pass.entity else {
+        return;
+    };
+    let Some(object) = world.get::<ScriptObject>(entity).map(|o| o.0) else {
+        return;
+    };
+    let update_ms = rules::rules(world).update_ms(object, frame_ms);
+    rules::with_rules_unmarked(world, |rules| {
+        if let Some(o) = rules.get_mut(object) {
             o.sub_actions.tick_approach(update_ms);
         }
-        if let Some(mut performer) = performer {
-            performer.carrying.tick_approach(update_ms);
-        }
+    });
+    if let Some(mut performer) = world.get_mut::<Performer>(entity) {
+        performer.carrying.tick_approach(update_ms);
     }
 }
 
@@ -84,15 +92,6 @@ fn own_cast_clip(
             let file = install.anim_clip(tree.appearance, tree.gender, row)?;
             (install.anim_clip(tree.appearance, tree.gender, 1).as_deref() != Some(file.as_str())).then_some(file)
         })
-}
-
-/// What an ability's frame needs besides the caster's own components.
-struct Abilities<'a> {
-    ground: Option<&'a crate::movement::ground::Ground>,
-    world: &'a mut ScriptWorld,
-    install: &'a daolib_sys::Index,
-    cache: &'a mut ScriptCache,
-    talks: Option<&'a crate::conversation::dialogue::talks::Talks>,
 }
 
 /// A carrier's creature's own components for the frame (a caster's, an attacker's): its clips and players where it has
@@ -215,17 +214,6 @@ impl Caster<'_> {
         if let Some(pause) = self.performer.as_ref().map(|p| p.pause) {
             self.play(PAUSE_ROW, pause, true);
         }
-    }
-}
-
-impl Abilities<'_> {
-    fn with<T>(&mut self, call: impl FnOnce(&mut paragon_core::scripting::commands::Functions<'_>) -> T) -> T {
-        with_functions(self.world, self.install, self.cache, self.talks, call)
-    }
-
-    /// The conjure effects of the uses that ended other than in success, taken off (`paragon_core::game::cast::use_ability::take_failed_uses`).
-    fn take_failed_uses(&mut self) {
-        self.with(|f| paragon_core::game::cast::use_ability::take_failed_uses(&mut f.game));
     }
 }
 
@@ -728,32 +716,39 @@ fn animation_seconds_of(
 /// (`CProjectileManager::Update` 0x00679D20: every projectile's flight, impact and arrival, core's), heard and drawn from
 /// what it tells ([`ProjectileFrame`]).
 pub(super) fn abilities_frame(
-    time: Res<Time>,
-    ground: Option<Res<crate::movement::ground::Ground>>,
-    mut world: ResMut<ScriptWorld>,
-    install: Res<crate::world::level::Install>,
-    mut cache: ResMut<ScriptCache>,
-    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
-    mut projectile_sounds: MessageWriter<crate::audio::creature_sound::ProjectileSound>,
-    mut arrows_seen: MessageWriter<crate::render::arrows::ArrowSeen>,
-    shapes: crate::input::controls::CreatureShapes,
+    world: &mut bevy::ecs::world::World,
+    shapes: &mut bevy::ecs::system::SystemState<crate::input::controls::CreatureShapes>,
 ) {
-    let mut abilities = Abilities {
-        ground: ground.as_deref(),
-        world: &mut world,
-        install: &install.0,
-        cache: &mut cache,
-        talks: talks.as_deref(),
-    };
-    abilities.take_failed_uses(); // 0x007421C1
-    // The projectile manager's update is `ClientAIMaster::Update`'s last step and only in a frame with game time (0x0064A4DB):
-    // paused, in a mode that does not run the world, or with no time passed, no projectile flies, lands or is taken away.
-    if abilities.world.0.projectile_update_secs(time.delta_secs()).is_none() {
+    if !rules::has_rules(world) {
         return;
     }
+    let Some(install) = world
+        .get_resource::<crate::world::level::Install>()
+        .map(|i| i.0.clone())
+    else {
+        return;
+    };
+    // The conjure effects of the uses that ended other than in success, taken off
+    // (`paragon_core::game::cast::use_ability::take_failed_uses`).
+    rules::with_game(world, |f| {
+        paragon_core::game::cast::use_ability::take_failed_uses(&mut f.game)
+    }); // 0x007421C1
+    // The projectile manager's update is `ClientAIMaster::Update`'s last step and only in a frame with game time (0x0064A4DB):
+    // paused, in a mode that does not run the world, or with no time passed, no projectile flies, lands or is taken away.
+    let Some(time) = world.get_resource::<Time>() else {
+        return;
+    };
+    if rules::rules(world).projectile_update_secs(time.delta_secs()).is_none() {
+        return;
+    }
+    // The creatures' shapes, read before the rules have the whole world.
+    let Ok(shapes) = shapes.get_mut(world).map(|s| s.held()) else {
+        return;
+    };
     // Every projectile flies as its own object, swept by the level's ray (0x007E9170) and its objects' shapes.
-    let ground = abilities.ground;
-    let index = abilities.install;
+    let ground = world.get_resource::<crate::movement::ground::Ground>().cloned();
+    let ground = ground.as_ref();
+    let index = &*install;
     let mut frame = ProjectileFrame {
         ray: &mut |a, b, m| {
             ground
@@ -771,10 +766,12 @@ pub(super) fn abilities_frame(
         sounds: Vec::new(),
         arrived: Vec::new(),
     };
-    abilities.with(|f| paragon_core::game::combat::projectile_manager::update_projectiles(&mut f.game, &mut frame));
+    rules::with_game(world, |f| {
+        paragon_core::game::combat::projectile_manager::update_projectiles(&mut f.game, &mut frame)
+    });
     let ProjectileFrame { sounds, arrived, .. } = frame;
-    projectile_sounds.write_batch(sounds);
-    arrows_seen.write_batch(arrived);
+    world.write_message_batch(sounds);
+    world.write_message_batch(arrived);
 }
 
 /// What the projectile manager's update asks of the frame and tells it ([`paragon_core::game::effects::projectiles::ProjectileHost`]):
@@ -868,7 +865,7 @@ impl paragon_core::game::effects::projectiles::ProjectileHost for ProjectileFram
     }
 }
 
-/// What a projectile a use launched is put in place with: the caster's hold nodes and the level's root.
+/// What a projectile a use launched is put in place with: the caster's hold nodes and the level's root, read.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct ProjectileMaking<'w, 's> {
     children: Query<'w, 's, &'static Children>,
@@ -879,22 +876,19 @@ pub(crate) struct ProjectileMaking<'w, 's> {
 }
 
 impl ProjectileMaking<'_, '_> {
-    /// The projectile `caster` launched, the world object `projectile`, released from where the caster held it with the
-    /// held model's turn (0x007E80E0 reads the model's world place and turn, the hold node's: `Flying::held_in`), and its
-    /// launch heard. Its flight and its drawing are the world object's (`abilities_frame`, render/arrows.rs).
-    pub(super) fn place(
-        &mut self,
-        world: &mut World,
-        sounds: &mut Vec<crate::audio::creature_sound::ProjectileSound>,
+    /// Where `caster` holds the projectile it launched: its hold node's place in the level and the held model's turn
+    /// (0x007E80E0 reads the model's world place and turn, the hold node's), none where it has no such node. Read before
+    /// the projectile is put there ([`place_projectile`]).
+    pub(super) fn held(
+        &self,
         caster: Entity,
-        projectile: u32,
         launched: &paragon_core::game::cast::use_ability::Launched,
-    ) {
+    ) -> Option<(Vec3, Quat)> {
         let to_level = self
             .roots
             .single()
             .map_or(bevy::math::Affine3A::IDENTITY, |r| r.affine().inverse());
-        let held = crate::render::vfx::hold_point(
+        crate::render::vfx::hold_point(
             caster,
             launched.crust,
             &self.children,
@@ -902,28 +896,40 @@ impl ProjectileMaking<'_, '_> {
             &self.names,
             &self.globals,
             to_level,
-        );
-        let mut from = launched.start;
-        if let Some((hold, turn)) = held
-            && let Some(o) = world.get_mut(projectile)
-        {
-            from = hold.core();
-            o.position = from;
-            if let Some(p) = o.projectile.as_mut() {
-                p.flying = paragon_core::game::combat::projectile::Flying::new(from).held_in(turn.core());
-            }
-        }
-        sounds.push(crate::audio::creature_sound::ProjectileSound {
-            shooter: launched.caster,
-            target: launched.target,
-            row: launched.row,
-            phase: crate::audio::creature_sound::ProjectilePhase::Launched {
-                from: from.glam(),
-                to: launched.to.glam(),
-                seconds: launched.arrives - launched.launched,
-            },
-        });
+        )
     }
+}
+
+/// The projectile a use launched, the world object `projectile`, released from where its caster held it with the held
+/// model's turn (`held`, [`ProjectileMaking::held`]: `Flying::held_in`), and its launch heard. Its flight and its drawing
+/// are the world object's (`abilities_frame`, render/arrows.rs).
+pub(super) fn place_projectile(
+    world: &mut World,
+    sounds: &mut Vec<crate::audio::creature_sound::ProjectileSound>,
+    projectile: u32,
+    launched: &paragon_core::game::cast::use_ability::Launched,
+    held: Option<(Vec3, Quat)>,
+) {
+    let mut from = launched.start;
+    if let Some((hold, turn)) = held
+        && let Some(o) = world.get_mut(projectile)
+    {
+        from = hold.core();
+        o.position = from;
+        if let Some(p) = o.projectile.as_mut() {
+            p.flying = paragon_core::game::combat::projectile::Flying::new(from).held_in(turn.core());
+        }
+    }
+    sounds.push(crate::audio::creature_sound::ProjectileSound {
+        shooter: launched.caster,
+        target: launched.target,
+        row: launched.row,
+        phase: crate::audio::creature_sound::ProjectilePhase::Launched {
+            from: from.glam(),
+            to: launched.to.glam(),
+            seconds: launched.arrives - launched.launched,
+        },
+    });
 }
 
 #[cfg(test)]
@@ -948,7 +954,7 @@ mod step_length_tests {
 
 /// A use whose sub-actions are done ends at the creature's next step, after the events queued meanwhile have run
 /// (`CastPhase::Done`: RunCurrentCommand 0x0073CB60, StepCommands 0x0073D320, the world pass running AIMaster::Update
-/// 0x0064AF00 before the objects). Skipped where there is no install (the frame's `Abilities` borrows an index).
+/// 0x0064AF00 before the objects). Skipped where there is no install (the frame's host borrows an index).
 #[cfg(test)]
 mod cast_end_tests {
     use super::*;
@@ -1038,11 +1044,11 @@ mod cast_end_tests {
     /// `run` over the script functions with a host whose body has no clips, as the command step's host builds it
     /// (commands.rs, `CommandHost::using`).
     fn hosted<T>(
-        world: &mut ScriptWorld,
+        world: &mut World,
         install: &daolib_sys::Index,
         run: impl FnOnce(&mut paragon_core::scripting::commands::Functions<'_>, &mut Host<'_, '_, ()>) -> T,
     ) -> T {
-        let (mut cache, mut trace) = (ScriptCache::default(), ScriptTrace::default());
+        let (mut cache, mut trace) = (crate::scripting::ScriptCache::default(), ScriptTrace::default());
         let at = Transform::default();
         let mut walker = crate::world::level::Walker::default();
         let mut body = Caster {
@@ -1055,7 +1061,7 @@ mod cast_end_tests {
         };
         let mut host = Host {
             ground: None,
-            now: world.0.now as f32,
+            now: world.now as f32,
             ms: 16.0,
             install,
             talks: None,
@@ -1064,20 +1070,20 @@ mod cast_end_tests {
             body: &mut body,
             own: (),
         };
-        with_functions(world, install, &mut cache, None, |f| run(f, &mut host))
+        crate::scripting::with_world_functions(world, install, &mut cache, None, |f| run(f, &mut host))
     }
 
     /// One run of the use's cast step (sub-action 8) where the use is still its owner's command: the state while it is on
     /// the list (its last step done too: finished, waiting for the next step's head), none once a failure ended it or the
     /// command is no longer the use's (its list let go: nothing runs).
-    fn frame(world: &mut ScriptWorld, install: &daolib_sys::Index, object: u32, mut state: Casting) -> Option<Casting> {
-        let current = world.0.get(object).and_then(|o| o.current.as_ref()).map(|c| c.id);
-        if current != Some(state.command) || world.0.finished(object) && matches!(state.phase, CastPhase::Done { .. }) {
+    fn frame(world: &mut World, install: &daolib_sys::Index, object: u32, mut state: Casting) -> Option<Casting> {
+        let current = world.get(object).and_then(|o| o.current.as_ref()).map(|c| c.id);
+        if current != Some(state.command) || world.finished(object) && matches!(state.phase, CastPhase::Done { .. }) {
             return (current == Some(state.command)).then_some(state);
         }
         let (answer, _) = hosted(world, install, |f, host| state.cast_run(&mut f.game, host, object));
         if let Answer::Failed(status) = answer {
-            world.0.complete(object, status);
+            world.complete(object, status);
             return None;
         }
         Some(state)
@@ -1154,16 +1160,16 @@ mod cast_end_tests {
     #[test]
     fn a_use_with_no_cast_anim_is_current_when_its_impact_runs() {
         let Some(install) = install() else { return };
-        let mut world = ScriptWorld(World::default());
-        let (caster, _, state) = casting(&mut world.0);
+        let mut world = World::default();
+        let (caster, _, state) = casting(&mut world);
         // The frame of the cast: the impact queued, the use still current, no COMMAND_COMPLETE yet.
         let state = frame(&mut world, &install, caster, state).expect("the use waits for its next step");
         assert!(matches!(state.phase, CastPhase::Done { keep: None }));
         assert_eq!(
-            world.0.get(caster).unwrap().current.as_ref().map(|c| c.kind),
+            world.get(caster).unwrap().current.as_ref().map(|c| c.kind),
             Some(USE_ABILITY)
         );
-        let events = due(&mut world.0);
+        let events = due(&mut world);
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].0, paragon_core::game::combat::ability::ABILITY_CAST_IMPACT);
         // The impact's script queues ExecuteEffect in front (slot 0x1C, add behaviour 2): the use is cleared under it.
@@ -1172,11 +1178,11 @@ mod cast_end_tests {
             is_static: true,
             ..CommandData::default()
         };
-        paragon_core::game::commands::queue::queue_command_front(&mut world.0, caster, execute, 2);
+        paragon_core::game::commands::queue::queue_command_front(&mut world, caster, execute, 2);
         // The next step's head finds it cleared: nothing to end.
-        world.0.advance_step();
+        world.advance_step();
         assert!(frame(&mut world, &install, caster, state).is_none());
-        let completes: Vec<_> = due(&mut world.0)
+        let completes: Vec<_> = due(&mut world)
             .into_iter()
             .filter(|(kind, _)| *kind == COMMAND_COMPLETE)
             .collect();
@@ -1191,10 +1197,9 @@ mod cast_end_tests {
         /// Fixture: the resistance the cast record holds when the load runs.
         const RESISTANCE: i32 = 3;
         let Some(install) = install() else { return };
-        let mut world = ScriptWorld(World::default());
-        let (caster, _, mut state) = casting(&mut world.0);
+        let mut world = World::default();
+        let (caster, _, mut state) = casting(&mut world);
         world
-            .0
             .get_mut(caster)
             .unwrap()
             .creature_data_mut()
@@ -1208,7 +1213,7 @@ mod cast_end_tests {
             (None, Some(RESISTANCE))
         );
         assert!(
-            world.0.get(caster).unwrap().loaded.look_loaded,
+            world.get(caster).unwrap().loaded.look_loaded,
             "the look-at's loaded set"
         );
     }
@@ -1218,16 +1223,16 @@ mod cast_end_tests {
     #[test]
     fn a_melee_use_out_of_striking_reach_fails_before_its_cast_start() {
         let Some(install) = install() else { return };
-        let mut world = ScriptWorld(World::default());
-        let (caster, target, state) = casting(&mut world.0);
-        keep_event_ints(&mut world.0, caster);
-        world.0.get_mut(target).unwrap().position = Vec3::new(10.0, 0.0, 0.0).core();
+        let mut world = World::default();
+        let (caster, target, state) = casting(&mut world);
+        keep_event_ints(&mut world, caster);
+        world.get_mut(target).unwrap().position = Vec3::new(10.0, 0.0, 0.0).core();
         let mut state = state;
         let (answer, _) = hosted(&mut world, &install, |f, host| state.cast(&mut f.game, host, caster));
         assert_eq!(answer, Answer::Failed(-1));
         // The runner ends the command with the step's answer (`StepCommands` 0x0073D436).
-        world.0.complete(caster, -1);
-        let events = due(&mut world.0);
+        world.complete(caster, -1);
+        let events = due(&mut world);
         assert!(
             events
                 .iter()
@@ -1235,7 +1240,7 @@ mod cast_end_tests {
         );
         // Its COMMAND_COMPLETE ran inside the end (`RunEventScript` at 0x00743EFA): the handler saw the type and status.
         assert_eq!(
-            kept_event_ints(&world.0, caster),
+            kept_event_ints(&world, caster),
             (Some(USE_ABILITY), Some(-1)),
             "the use completed"
         );
@@ -1249,15 +1254,7 @@ mod cast_end_tests {
     #[test]
     fn a_hurlocks_talents_are_timed_by_its_weapon_sets_clips() {
         let Some(install) = install() else { return };
-        let mut world = ScriptWorld(World::default());
-        let mut cache = ScriptCache::default();
-        let abilities = Abilities {
-            ground: None,
-            world: &mut world,
-            install: &install,
-            cache: &mut cache,
-            talks: None,
-        };
+        let world = World::default();
         // A hurlock whose weapon set is WS: its appearance's trees and WS.anb after them (`built_trees`).
         let hurlock = crate::world::level::ClipTree {
             appearance: 16,
@@ -1265,29 +1262,13 @@ mod cast_end_tests {
         };
         let mut with_ws = crate::creature::trees::appearance_set(&install, 16, 1);
         with_ws.apply(paragon_core::animation::trees::APPLY, "WS.anb", None);
-        let bash = own_cast_timing(
-            abilities.install,
-            abilities.talks,
-            &abilities.world.0,
-            1,
-            147,
-            Some(hurlock),
-            Some(&with_ws),
-        )
-        .expect("WS.anb's talent_charge");
+        let bash = own_cast_timing(&install, None, &world, 1, 147, Some(hurlock), Some(&with_ws))
+            .expect("WS.anb's talent_charge");
         assert!((bash.command - 1.253).abs() < 0.01, "{}", bash.command);
         assert_eq!(bash.impacts.len(), 1);
         assert!((bash.impacts[0] - 0.967).abs() < 0.01, "{:?}", bash.impacts);
-        let assault = own_cast_timing(
-            abilities.install,
-            abilities.talks,
-            &abilities.world.0,
-            1,
-            2001,
-            Some(hurlock),
-            Some(&with_ws),
-        )
-        .expect("WS.anb's talent_flurry");
+        let assault = own_cast_timing(&install, None, &world, 1, 2001, Some(hurlock), Some(&with_ws))
+            .expect("WS.anb's talent_flurry");
         assert!((assault.command - 2.746).abs() < 0.01, "{}", assault.command);
         let expected = [0.60, 1.23, 1.80, 2.43];
         assert_eq!(assault.impacts.len(), expected.len(), "{:?}", assault.impacts);
@@ -1297,38 +1278,30 @@ mod cast_end_tests {
         // Without its weapon set (the trees apr_base gives alone) the row is missing: the -1 s node, no clip.
         let bare = crate::creature::trees::appearance_set(&install, 16, 1);
         assert!(
-            own_cast_timing(
-                abilities.install,
-                abilities.talks,
-                &abilities.world.0,
-                1,
-                147,
-                Some(hurlock),
-                Some(&bare)
-            )
-            .is_none_or(|own| own.command < 0.0)
+            own_cast_timing(&install, None, &world, 1, 147, Some(hurlock), Some(&bare))
+                .is_none_or(|own| own.command < 0.0)
         );
     }
 
     #[test]
     fn a_use_nothing_clears_ends_in_success_at_its_next_step() {
         let Some(install) = install() else { return };
-        let mut world = ScriptWorld(World::default());
-        let (caster, _, state) = casting(&mut world.0);
+        let mut world = World::default();
+        let (caster, _, state) = casting(&mut world);
         let state = frame(&mut world, &install, caster, state).expect("the use waits for its next step");
-        assert!(due(&mut world.0).iter().all(|(kind, _)| *kind != COMMAND_COMPLETE));
+        assert!(due(&mut world).iter().all(|(kind, _)| *kind != COMMAND_COMPLETE));
         // Its runner again in the same step (no head between): it still waits, ended by nothing.
         let state = frame(&mut world, &install, caster, state).expect("still waiting");
-        assert!(world.0.finished(caster));
-        assert!(due(&mut world.0).iter().all(|(kind, _)| *kind != COMMAND_COMPLETE));
+        assert!(world.finished(caster));
+        assert!(due(&mut world).iter().all(|(kind, _)| *kind != COMMAND_COMPLETE));
         // The next step's head ends it (`end_finished_command`, at its turn in the world pass), then the runner lets it go.
-        keep_event_ints(&mut world.0, caster);
-        world.0.advance_step();
-        assert!(world.0.get(caster).unwrap().current.is_none());
+        keep_event_ints(&mut world, caster);
+        world.advance_step();
+        assert!(world.get(caster).unwrap().current.is_none());
         assert!(frame(&mut world, &install, caster, state).is_none());
         // Its COMMAND_COMPLETE ran inside the end (`RunEventScript` at 0x00743EFA), and none waits on the queue.
-        assert_eq!(kept_event_ints(&world.0, caster), (Some(USE_ABILITY), Some(SUCCESSFUL)));
-        assert!(due(&mut world.0).iter().all(|(kind, _)| *kind != COMMAND_COMPLETE));
+        assert_eq!(kept_event_ints(&world, caster), (Some(USE_ABILITY), Some(SUCCESSFUL)));
+        assert!(due(&mut world).iter().all(|(kind, _)| *kind != COMMAND_COMPLETE));
     }
 }
 
@@ -1350,9 +1323,8 @@ mod approach_timer_tests {
         let mut app = App::new();
         let mut time = Time::<()>::default();
         time.advance_by(UPDATE);
-        app.insert_resource(time)
-            .insert_resource(ScriptWorld(paragon_core::world::World::default()))
-            .add_systems(Update, tick_approach);
+        crate::scripting::rules::rules_into(app.world_mut(), World::default());
+        app.insert_resource(time).add_systems(Update, tick_approach);
         let timer = Some(Approach::new(0.0, Some(TIMEOUT_S)));
         let mut walking = Performer::new(AnimationNodeIndex::new(0), Default::default());
         walking.carrying.approach_timer = timer;

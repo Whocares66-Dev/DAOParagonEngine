@@ -6,10 +6,12 @@
 use super::attack::Body;
 use super::install_data::InstallData;
 use super::performer::{BLEND, MOVE_BLEND, Performer, combat_moves::play_overlay_animation, weapons::sheathing};
-use super::{ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, creature_clock, with_world_functions};
+use super::{ScriptObject, ScriptTrace, creature_clock, rules, with_world_functions};
 use crate::creature::clipset::{ClipSet, PAUSE_ROW};
 use crate::vector::{ToCore, ToGlam};
 use bevy::animation::graph::AnimationNodeIndex;
+use bevy::ecs::system::{SystemParam, SystemState};
+use bevy::ecs::world::CommandQueue;
 use bevy::prelude::*;
 use paragon_core::ai::movement::movement_controller::MovementController;
 use paragon_core::ai::pathfinding::grid::WalkGrid;
@@ -22,13 +24,13 @@ use paragon_core::math::Vec3 as CoreVec3;
 /// 0x006B6E60 runs on a creature's `Movement` at 0x006B6E93): the walker's path and search dropped where it stands, no stop asked
 /// (`Walker::clear_path`). A creature with no walker here (not drawn) has no path to clear.
 pub(super) fn clear_paths(
-    mut world: ResMut<ScriptWorld>,
+    mut state: rules::StateMut,
     mut creatures: Query<(&ScriptObject, &mut crate::world::level::Walker)>,
 ) {
-    if world.0.path_clears.is_empty() {
+    if state.path_clears.is_empty() {
         return;
     }
-    let asked = std::mem::take(&mut world.0.path_clears);
+    let asked = std::mem::take(&mut state.path_clears);
     for (object, mut walker) in &mut creatures {
         if asked.contains(&object.0) {
             walker.clear_path();
@@ -41,13 +43,13 @@ pub(super) fn clear_paths(
 /// stop clip (`performer::hard_stop`). A creature with no walker here (not drawn) has no controller to stop.
 pub(super) fn hard_stops(
     mut commands: Commands,
-    mut world: ResMut<ScriptWorld>,
+    mut state: rules::StateMut,
     mut creatures: Query<(Entity, &ScriptObject, &mut Performer, &mut crate::world::level::Walker)>,
 ) {
-    if world.0.hard_stops.is_empty() {
+    if state.hard_stops.is_empty() {
         return;
     }
-    let asked = std::mem::take(&mut world.0.hard_stops);
+    let asked = std::mem::take(&mut state.hard_stops);
     for (entity, object, _, mut walker) in &mut creatures {
         if asked.contains(&object.0) {
             super::performer::stops::hard_stop(&mut commands, entity, &mut walker);
@@ -59,13 +61,13 @@ pub(super) fn hard_stops(
 /// `CCCreature::SetLocation` 0x006B6BC0): the walker takes the model level read then (0x006A2AB5). A creature with no walker
 /// here has no movement controller to set up (`Movement` null, 0x006A2A4E).
 pub(super) fn setup_movement_paths(
-    mut world: ResMut<ScriptWorld>,
+    mut state: rules::StateMut,
     mut creatures: Query<(&ScriptObject, &mut crate::world::level::Walker)>,
 ) {
-    if world.0.movement_path_setups.is_empty() {
+    if state.movement_path_setups.is_empty() {
         return;
     }
-    let asked = std::mem::take(&mut world.0.movement_path_setups);
+    let asked = std::mem::take(&mut state.movement_path_setups);
     for (object, mut walker) in &mut creatures {
         if let Some(&(_, level)) = asked.iter().rev().find(|(id, _)| *id == object.0) {
             walker.model_lod = level;
@@ -78,42 +80,44 @@ pub(super) fn setup_movement_paths(
 /// movement, apr_base); out of combat its exploring pause and walk again. An idle creature takes up
 /// the new idle at once; one under way keeps its clip until its command ends. The hero's walk cycle
 /// and pause are walk.rs's (its Walker's), swapped the same way.
-pub(super) fn stance(
-    mut world: ResMut<ScriptWorld>,
-    mut creatures: Query<(
-        &ScriptObject,
-        &mut Performer,
-        &mut crate::world::level::Walker,
-        &mut AnimationPlayer,
-        &mut ClipSet,
-        Option<&crate::world::level::ClipTree>,
-    )>,
-    install: Option<Res<crate::world::level::Install>>,
-    pass: Res<super::world_pass::PassCreature>,
-    mut replays: MessageWriter<super::performer::play_rows::ReplayRow>,
-) {
-    let now = creature_clock(&world);
-    let mut turn = creatures.iter_many_mut(&pass.entity);
-    while let Some(item) = turn.fetch_next() {
-        // The creature's entity where it is not of this query (no performer) is passed by.
-        let Ok((object, mut performer, mut walker, mut player, mut transitions, clip_tree)) = item else {
-            continue;
-        };
+pub(super) fn stance(world: &mut World) {
+    if !rules::has_rules(world) {
+        return;
+    }
+    let Some(entity) = world
+        .get_resource::<super::world_pass::PassCreature>()
+        .and_then(|pass| pass.entity)
+    else {
+        return;
+    };
+    // The creature's entity where it has no performer is passed by (`with_body` finds no body).
+    let Some(object) = world.get::<ScriptObject>(entity).map(|o| o.0) else {
+        return;
+    };
+    let clip_tree = world.get::<crate::world::level::ClipTree>(entity).copied();
+    let install = world
+        .get_resource::<crate::world::level::Install>()
+        .map(|i| i.0.clone());
+    let now = creature_clock(rules::rules(world));
+    let replay = with_body(world, entity, |world, performer, player, transitions, walker| {
         // What changes of the combat state asked of this body (`CCCreature::EnterCombat` 0x006ABA40, `LeaveCombat` 0x006ABBF0,
         // decided and queued inside the script's call by core's `combat_state`), taken at the creature's turn: the take is the
         // host's own bookkeeping, not a change of the world's (`redraw_changed` and `redraw_worn` wait on one).
         let mut asked = Vec::new();
-        world.bypass_change_detection().0.combat_body.retain(|&(c, change)| {
-            if c == object.0 {
-                asked.push(change);
-            }
-            c != object.0
+        rules::with_rules_unmarked(world, |rules| {
+            rules.combat_body.retain(|&(c, change)| {
+                if c == object {
+                    asked.push(change);
+                }
+                c != object
+            })
         });
-        let Some(o) = world.0.creature(object.0) else { continue };
+        let w = rules::rules(world);
+        let o = w.creature(object)?;
         // The dead change no stance: their clips are `die`'s (Die, then Dead), which a pause of the exploring idle, played
         // as combat ended with the death, cut after 36 ms to 80 ms (#139).
-        if world.0.creature_dead(object.0) {
-            continue;
+        if w.creature_dead(object) {
+            return None;
         }
         if !performer.stance_known {
             // The creature's load.
@@ -133,50 +137,48 @@ pub(super) fn stance(
                         .any(|&r| is_animation_active(playing, performer.drawing, r, now))
                     {
                         let draw = row == combat_state::OVERLAY_DRAW;
-                        play_overlay_animation(&world.0, &mut performer, &mut player, object.0, draw, now);
+                        play_overlay_animation(rules::rules(world), performer, player, object, draw, now);
                     }
                 }
                 combat_state::BodyChange::Trees(on) => performer.stance_wanted = on,
             }
         }
         if performer.stance_wanted == performer.in_combat() {
-            continue;
+            return None;
         }
         let fighting = performer.stance_wanted;
-        let Some(to) = (if fighting {
+        let to = if fighting {
             performer.fighting
         } else {
             performer.exploring
-        }) else {
-            continue;
-        };
+        }?;
         // The animation playing (AnimBase +0x13C) and the file its row comes from, before and after the trees' order changes: the
         // exe replays it where the tree it is found in changed (0x006A82DA), whatever the animation is, and not otherwise.
         // The recorded row (`GetPlayingAnimation` 0x006956B8): the movement controller's 0 while it walks, which no tree holds.
         let current = Some(transitions.row()); // SetCombatTrees reads +0x13C at 0x006A80FF
         let file_of = |performer: &Performer, row: i32| {
             install
-                .as_ref()
-                .zip(clip_tree)
-                .and_then(|(i, tree)| super::performer::clips::row_file(&i.0, tree, performer, row))
+                .as_deref()
+                .zip(clip_tree.as_ref())
+                .and_then(|(i, tree)| super::performer::clips::row_file(i, tree, performer, row))
                 .map(|(file, _)| file)
         };
-        let before = current.and_then(|row| file_of(&performer, row));
+        let before = current.and_then(|row| file_of(&*performer, row));
         // `SetCombatTrees` (0x006A7F30): the list's moves with the creature's modes, and the combat flag. An appearance whose
         // ModelTree or CombatModelTree is empty has its trees left alone and nothing replayed (0x006A82DA is not reached).
         let mut trees_touched = false;
-        if let Some((i, tree)) = install.as_ref().zip(clip_tree) {
-            let data = InstallData::new(&i.0, None);
+        if let (Some(i), Some(tree)) = (install.as_deref(), clip_tree.as_ref()) {
+            let data = InstallData::new(i, None);
             let appearance = paragon_core::animation::trees::AppearanceTrees::of(&data, tree.appearance);
             trees_touched = !appearance.model.is_empty() && !appearance.combat_model.is_empty();
-            let modes = paragon_core::animation::trees::mode_trees(&world.0, &data, object.0);
+            let modes = paragon_core::animation::trees::mode_trees(rules::rules(world), &data, object);
             performer.clips.arrange(
                 |t| t.set_combat_trees(fighting, &appearance, &modes),
-                |set, row| super::performer::clips::tree_file(&i.0, tree, set, row),
+                |set, row| super::performer::clips::tree_file(i, tree, set, row),
             );
         }
         performer.clips.set_combat_flag(fighting);
-        let after = current.and_then(|row| file_of(&performer, row));
+        let after = current.and_then(|row| file_of(&*performer, row));
         // The root tree name of the animation playing, before and after (0x006A82DA), for the pause row as for any other: its
         // clip is that of the first tree of the list that has it.
         let replay = current.filter(|_| {
@@ -200,43 +202,53 @@ pub(super) fn stance(
             Some(row) if row == crate::creature::clipset::PAUSE_ROW => {
                 let blend =
                     std::time::Duration::from_secs_f32(1.0 / paragon_core::game::performing::COMBAT_TREES_REPLAY_BLEND);
-                transitions.play(&mut player, PAUSE_ROW, to.pause, blend).repeat();
+                transitions.play(player, PAUSE_ROW, to.pause, blend).repeat();
                 // The replay is `CCCreature::Play(anim, 1.0, 2.5, 1)` (0x006A8301), which lets go of the pair (0x006AA820).
-                paragon_core::animation::sync_align::after_play(&mut world.0, object.0, PAUSE_ROW, true);
+                paragon_core::animation::sync_align::after_play(rules::rules_mut(world), object, PAUSE_ROW, true);
+                None
             }
-            Some(row) => {
-                replays.write(super::performer::play_rows::ReplayRow { object: object.0, row });
-            }
-            None => {}
+            other => other,
         }
+    })
+    .flatten();
+    if let Some(row) = replay {
+        world.write_message(super::performer::play_rows::ReplayRow { object, row });
     }
+}
+
+/// A creature's body held apart from the app's world across a rule over the whole world, at its turn in the world pass
+/// (the seam's component scope, `rules::body_scope`, plan-b2c section 4): its performer, player, clip set and walker,
+/// each taken out in place and put back after `call`. None where the creature has no such body.
+fn with_body<T>(
+    world: &mut World,
+    entity: Entity,
+    call: impl FnOnce(&mut World, &mut Performer, &mut AnimationPlayer, &mut ClipSet, &mut crate::world::level::Walker) -> T,
+) -> Option<T> {
+    // A performer has no default: the one held is replaced by a bare one for the call.
+    let placeholder = Performer::new(AnimationNodeIndex::default(), Default::default());
+    rules::body_scope_or(world, entity, placeholder, |world, performer| {
+        rules::body_scope(world, entity, |world, player: &mut AnimationPlayer| {
+            rules::body_scope(world, entity, |world, transitions: &mut ClipSet| {
+                rules::body_scope(world, entity, |world, walker: &mut crate::world::level::Walker| {
+                    call(world, performer, player, transitions, walker)
+                })
+            })
+        })
+    })
+    .flatten()
+    .flatten()
+    .flatten()
 }
 
 /// What the scripts made active (SetObjectActive) is drawn, the inactive hidden; what they
 /// destroyed (DestroyObject) hidden too (sf-creatures: the entity is kept, only not drawn).
 pub(crate) fn show_active(
-    world: Res<ScriptWorld>,
-    rooms: Res<crate::world::rooms::RoomVisibility>,
-    mut objects: Query<(
-        &ScriptObject,
-        &mut Visibility,
-        Has<crate::conversation::cutscene::CutHidden>,
-        Has<crate::conversation::line_camera::ShotHidden>,
-        Option<&mut crate::creature::update_gate::UpdateGate>,
-    )>,
+    In(wanted): In<Vec<(Entity, Visibility)>>,
+    mut objects: Query<(&mut Visibility, Option<&mut crate::creature::update_gate::UpdateGate>)>,
 ) {
-    // Every frame: a cut's ChangeVisibility (CutHidden) comes and goes without the world changing.
-    for (object, mut visibility, cut_hidden, shot_hidden, gate) in &mut objects {
-        // Out of the scene (the band pass's show distance, or a deactivation, `SetActive` 0x00698CD0 hiding it as the pass does,
-        // once its fade is over: `paragon_core::world::objects::scene::drawn`), or hidden by its room, it is not drawn; its scripts and AI run on.
-        let wanted = if paragon_core::world::objects::scene::drawn(&world.0, object.0)
-            && paragon_core::world::creature::room_visibility::shown_in_its_room(&world.0, &rooms, object.0)
-            && !cut_hidden
-            && !shot_hidden
-        {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
+    for (entity, wanted) in wanted {
+        let Ok((mut visibility, gate)) = objects.get_mut(entity) else {
+            continue;
         };
         if *visibility != wanted {
             // `SetVisible(true)` stores the throttle's wake-up value: the next update runs at once (0x006A5200).
@@ -250,33 +262,78 @@ pub(crate) fn show_active(
     }
 }
 
+/// [`show_active`]'s reading of the rules: each drawn object's visibility as the world and its room have it now.
+pub(crate) fn active_wanted(
+    world: &World,
+    rooms: Res<crate::world::rooms::RoomVisibility>,
+    objects: Query<
+        (
+            Entity,
+            &ScriptObject,
+            Has<crate::conversation::cutscene::CutHidden>,
+            Has<crate::conversation::line_camera::ShotHidden>,
+        ),
+        With<Visibility>,
+    >,
+) -> Vec<(Entity, Visibility)> {
+    if !rules::has_rules(world) {
+        return Vec::new();
+    }
+    let rules = rules::rules(world);
+    // Every frame: a cut's ChangeVisibility (CutHidden) comes and goes without the world changing.
+    objects
+        .iter()
+        .map(|(entity, object, cut_hidden, shot_hidden)| {
+            // Out of the scene (the band pass's show distance, or a deactivation, `SetActive` 0x00698CD0 hiding it as the pass does,
+            // once its fade is over: `paragon_core::world::objects::scene::drawn`), or hidden by its room, it is not drawn; its scripts and AI run on.
+            let wanted = if paragon_core::world::objects::scene::drawn(rules, object.0)
+                && paragon_core::world::creature::room_visibility::shown_in_its_room(rules, &rooms, object.0)
+                && !cut_hidden
+                && !shot_hidden
+            {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
+            (entity, wanted)
+        })
+        .collect()
+}
+
 /// The parts of `carry_out` that are not the creature's update, for every creature each frame before the creatures' updates:
 /// the living's movement tick, the client pass's (`ClientAIMaster::Update` 0x0064A2D0, slot 0x160's `UpdateMovement`
 /// 0x006BB890), which `GameModeController::Update` (0x00641F90) runs before `World_Update`.
-pub(crate) fn carry_out_frame(
-    time: Res<Time>,
-    mut world: ResMut<ScriptWorld>,
-    mut creatures: Query<(
-        &ScriptObject,
-        &mut Performer,
-        &mut AnimationPlayer,
-        &mut ClipSet,
-        &mut crate::world::level::Walker,
-        Option<&crate::creature::update_gate::UpdateGate>,
-    )>,
-    mut trace_lines: ResMut<ScriptTrace>,
-) {
-    let now = creature_clock(&world);
+pub(crate) fn carry_out_frame(world: &mut World, frame: &mut SystemState<ClientFrame>) {
+    if !rules::has_rules(world) {
+        return;
+    }
+    let now = creature_clock(rules::rules(world));
     // The walkers the dialogue mode's leave let go have their wait's timer set to 0 (`GameModeDialog::Leave` 0x006910D0's loop over
     // +0x2F4), before the creature's movement tick below counts it. Taken every frame, nearly always none: the take is the
     // host's own bookkeeping, not a change of the world's (`redraw_changed` and `redraw_worn` wait on one).
-    let released = world.bypass_change_detection().0.take_released_walkers();
+    let released = rules::with_rules_unmarked(world, |rules| rules.take_released_walkers());
+    let held = rules::rules(world).client_update_held();
+    // sf-creatures: the dead do nothing (their death is `die`'s): read of the rules before the bodies are taken.
+    let Ok(f) = frame.get_mut(world) else {
+        return;
+    };
+    let ids: Vec<u32> = f.creatures.iter().map(|(object, ..)| object.0).collect();
+    let rules = rules::rules(world);
+    let dead: bevy::platform::collections::HashSet<u32> =
+        ids.into_iter().filter(|&id| rules.creature_dead(id)).collect();
+    let Ok(ClientFrame {
+        time,
+        mut creatures,
+        mut trace_lines,
+    }) = frame.get_mut(world)
+    else {
+        return;
+    };
     for (object, mut performer, mut player, mut transitions, mut walker, gate) in &mut creatures {
         if released.contains(&object.0) {
             performer.carrying.blocked.release();
         }
-        // sf-creatures: the dead do nothing (their death is `die`'s).
-        if world.0.creature_dead(object.0) {
+        if dead.contains(&object.0) {
             continue;
         }
         // The creature's movement tick (`CCCreature::UpdateMovement` 0x006BB890, `Carrying::movement_tick`), counted in the
@@ -284,7 +341,7 @@ pub(crate) fn carry_out_frame(
         // `ThrottleUpdate` 0x006A5200: all the time since the last passing frame). Slot 0x160 is the client update of every listed
         // object, so a conversation's participant (World.frozen), whom `CCCreature::Update` skips, goes on counting; only a held
         // world, a pause or a mode that does not run the world stops it.
-        let tick_dt = (!world.0.client_update_held())
+        let tick_dt = (!held)
             .then(|| crate::creature::update_gate::UpdateGate::dt(gate, time.delta_secs()))
             .flatten();
         if let Some(dt) = tick_dt
@@ -302,126 +359,188 @@ pub(crate) fn carry_out_frame(
     }
 }
 
+/// What the client pass's movement tick reads and writes of the app ([`carry_out_frame`]).
+#[derive(SystemParam)]
+pub(crate) struct ClientFrame<'w, 's> {
+    time: Res<'w, Time>,
+    creatures: Query<
+        'w,
+        's,
+        (
+            &'static ScriptObject,
+            &'static mut Performer,
+            &'static mut AnimationPlayer,
+            &'static mut ClipSet,
+            &'static mut crate::world::level::Walker,
+            Option<&'static crate::creature::update_gate::UpdateGate>,
+        ),
+    >,
+    trace_lines: ResMut<'w, ScriptTrace>,
+}
+
 /// The current command of the creature whose turn it is in the world pass ([`super::world_pass::PassCreature`]) carried
 /// out: its update's command step (`CCObject::StepCommands` 0x0073D320, `paragon_core::game::carry_out::step_commands`, the last call
 /// of `CCCreature::Update`), after the step's head has ended a finished success (`paragon_core::scripting::events::end_finished_command`, in the
 /// turn). The step's rule is core's; this gives it the creature's components ([`CommandBody`]), an attack's and a use's
 /// questions of the body answered within it. Then the projectiles the uses launched are made, the root motions the attacks
 /// asked for are put on their creatures, and the clips the interactions asked for on their partners.
-pub(crate) fn carry_out(
-    mut commands: Commands,
-    time: Res<Time>,
-    mut world: ResMut<ScriptWorld>,
-    install: Res<crate::world::level::Install>,
-    mut cache: ResMut<ScriptCache>,
-    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
-    mut creatures: Query<(
-        Entity,
-        &ScriptObject,
-        &mut Performer,
-        &mut AnimationPlayer,
-        &mut ClipSet,
-        &mut Transform,
-        &mut crate::world::level::Walker,
-        Option<&crate::creature::update_gate::UpdateGate>,
-        Option<&crate::world::level::ClipTree>,
-        Option<&AnimationGraphHandle>,
-        Option<&crate::world::level::ClipRest>,
-    )>,
-    mut trace_lines: ResMut<ScriptTrace>,
-    ground: Option<Res<crate::movement::ground::Ground>>,
-    mut projectile_sounds: MessageWriter<crate::audio::creature_sound::ProjectileSound>,
-    pass: Res<super::world_pass::PassCreature>,
-    mut graphs: ResMut<Assets<AnimationGraph>>,
-    mut clip_assets: crate::audio::creature_sound::NamedClips,
-    mut making: super::abilities::ProjectileMaking,
-    objects: super::Objects,
-) {
-    let now = creature_clock(&world);
-    let log = super::script_trace();
+pub(crate) fn carry_out(world: &mut World, frame: &mut SystemState<StepFrame>) {
+    if !rules::has_rules(world) || !world.contains_resource::<crate::world::level::Install>() {
+        return;
+    }
+    let (Some(pass), Some(time)) = (
+        world.get_resource::<super::world_pass::PassCreature>(),
+        world.get_resource::<Time>(),
+    ) else {
+        return;
+    };
+    let (pass_id, pass_entity) = (pass.id, pass.entity);
     let frame_ms = time.delta_secs() * paragon_core::ai::ai_slice::MS_PER_SECOND;
+    let now = creature_clock(rules::rules(world));
+    let log = super::script_trace();
     let area = super::route::Area::new();
     let scene = area.scene();
     let mut shots = Vec::new();
     let mut motions = Vec::new();
     let mut launched = Vec::new();
+    // What the step queues of the app's world while the rules have the whole world (a clip's root motion, the controller let
+    // go), applied once the turn's body is put back, with the partners' clips after it, as the system's commands were.
+    let mut queue = CommandQueue::default();
     // A deathblow about to start reads its target's figure (`Commands::DeathblowStart` 0x00745E10: the target's appearance and
     // its playing animation, `GetPlayingAnimation` 0x006956B0), another creature's components: read here, before the turn's
-    // own are borrowed. The command at the queue's head is the one the step starts: no script runs between here and the start.
-    let blow_target = world
-        .0
-        .get(pass.id)
+    // own are held. The command at the queue's head is the one the step starts: no script runs between here and the start.
+    let blow = rules::rules(world)
+        .get(pass_id)
         .and_then(|o| o.commands.front())
         .filter(|c| c.kind == paragon_core::game::commands::DEATHBLOW)
-        .and_then(|c| c.objects.first().copied())
-        .and_then(|target| {
-            let found = creatures.get(objects.entity(target)?).ok()?;
+        .and_then(|c| c.objects.first().copied());
+    // The turn's own drawing, as the body query finds it: none where its entity is not of it (no performer).
+    let (blow_target, turn) = {
+        let Ok(f) = frame.get_mut(world) else {
+            return;
+        };
+        let blow_target = blow.and_then(|target| {
+            let found = f.creatures.get(f.objects.entity(target)?).ok()?;
             Some(TargetFigure {
                 object: target,
                 look: found.8.map(|tree| tree.appearance),
                 playing: found.4.row(),
             })
         });
-    let mut turn = creatures.iter_many_mut(&pass.entity);
-    while let Some(item) = turn.fetch_next() {
-        // The creature's entity where it is not of this query (no performer) is passed by.
-        let Ok((
-            entity,
-            object,
-            mut performer,
-            mut player,
-            mut transitions,
-            mut at,
-            mut walker,
-            _,
-            clip_tree,
-            graph,
-            rest,
-        )) = item
-        else {
-            continue;
-        };
-        let object = object.0;
+        let turn = pass_entity.and_then(|e| f.creatures.get(e).ok()).map(
+            |(entity, object, _, _, _, at, _, _, clip_tree, graph, rest)| {
+                (
+                    entity,
+                    object.0,
+                    *at,
+                    clip_tree.copied(),
+                    graph.cloned(),
+                    rest.is_some(),
+                )
+            },
+        );
+        (blow_target, turn)
+    };
+    if let Some((entity, object, at, clip_tree, graph, has_rest)) = turn {
         // Its milliseconds are those since its last update (ObjectTimer +8, 0x006FA1D0).
-        let update_ms = world.0.update_ms(object, frame_ms);
-        let mut host = CommandBody {
-            performer: &mut performer,
-            player: &mut player,
-            transitions: &mut transitions,
-            at: at.reborrow(),
-            walker: &mut walker,
-            commands: &mut commands,
-            entity,
-            clip_tree,
-            install: &install.0,
-            talks: talks.as_deref(),
-            ground: ground.as_deref(),
-            trace: &mut trace_lines,
-            log,
-            graphs: &mut graphs,
-            clip_assets: &mut clip_assets,
-            figure: graph.zip(rest),
-            blow_target,
-            motions: &mut motions,
-            shots: &mut shots,
-            launched: &mut launched,
-        };
-        with_world_functions(&mut world.0, &install.0, &mut cache, talks.as_deref(), |f| {
-            let mut cx = StepCx {
-                game: &mut f.game,
-                ctx: area.context(&scene),
-                object,
-                now,
-                frame_ms,
-                update_ms,
-            };
-            step_commands(&mut cx, &mut host);
+        let update_ms = rules::rules(world).update_ms(object, frame_ms);
+        let ground = world.get_resource::<crate::movement::ground::Ground>().cloned();
+        let mut at = at;
+        let mut placed = false;
+        with_body(world, entity, |world, performer, player, transitions, walker| {
+            with_rest(world, entity, has_rest, |world, rest| {
+                with_clips(world, |world, clips| {
+                    let ClipsHeld {
+                        graphs,
+                        assets,
+                        names,
+                        cache: made,
+                        trace,
+                    } = clips;
+                    rules::with_scripts(world, |rules, install, cache, talks| {
+                        // A clip not fetched with the creature's is made for its figure's rest and scale.
+                        let mut make = |file: &str, clip: &daolib_sys::Clip| {
+                            let rest = rest.expect("a figure with its rest");
+                            crate::creature::anim::figure_clip_in(
+                                &mut &mut *assets,
+                                &mut &mut *names,
+                                &mut &mut *made,
+                                install,
+                                file,
+                                clip,
+                                &rest.0,
+                                rest.1,
+                                crate::creature::anim::Marks::Raised,
+                            )
+                        };
+                        let mut host = CommandBody {
+                            performer,
+                            player,
+                            transitions,
+                            at: &mut at,
+                            placed: &mut placed,
+                            walker,
+                            commands: &mut queue,
+                            entity,
+                            clip_tree: clip_tree.as_ref(),
+                            install,
+                            talks,
+                            ground: ground.as_ref(),
+                            trace,
+                            log,
+                            graphs,
+                            make_clip: &mut make,
+                            figure: graph.as_ref().filter(|_| rest.is_some()),
+                            blow_target,
+                            motions: &mut motions,
+                            shots: &mut shots,
+                            launched: &mut launched,
+                        };
+                        with_world_functions(rules, install, cache, talks, |f| {
+                            let mut cx = StepCx {
+                                game: &mut f.game,
+                                ctx: area.context(&scene),
+                                object,
+                                now,
+                                frame_ms,
+                                update_ms,
+                            };
+                            step_commands(&mut cx, &mut host);
+                        });
+                    })
+                })
+            })
         });
+        // The drawing, written only where the step placed it (a jump, a snap to the ground).
+        if placed && let Some(mut drawing) = world.get_mut::<Transform>(entity) {
+            *drawing = at;
+        }
     }
-    // The projectiles the uses launched, put at their casters' hold nodes and heard leaving.
-    for (caster, projectile, launched) in launched {
-        making.place(&mut world.0, &mut shots, caster, projectile, &launched);
+    // The projectiles the uses launched, put at their casters' hold nodes and heard leaving: where each caster holds its
+    // projectile read first, then each put in the world.
+    if !launched.is_empty() {
+        let Ok(f) = frame.get_mut(world) else {
+            return;
+        };
+        let held: Vec<_> = launched
+            .iter()
+            .map(|(caster, _, launched)| f.making.held(*caster, launched))
+            .collect();
+        let rules = rules::rules_mut(world);
+        for ((_, projectile, launched), held) in launched.iter().zip(held) {
+            super::abilities::place_projectile(rules, &mut shots, *projectile, launched, held);
+        }
     }
+    let Ok(StepFrame {
+        install,
+        mut creatures,
+        mut projectile_sounds,
+        objects,
+        ..
+    }) = frame.get_mut(world)
+    else {
+        return;
+    };
     // The root motions the attacks asked for: a side turn attack's placement, an interaction partner's clip.
     for ask in motions {
         let object = ask.object();
@@ -443,7 +562,7 @@ pub(crate) fn carry_out(
                     played.repeat();
                 }
                 if let (Some(placement), Some(tree)) = (placement, tree) {
-                    commands.queue(super::performer::effects::start_motion(
+                    queue.push(super::performer::effects::start_motion(
                         entity,
                         &install.0,
                         tree,
@@ -472,7 +591,7 @@ pub(crate) fn carry_out(
                 ..
             } => {
                 if let Some(tree) = tree {
-                    commands.queue(super::performer::effects::start_motion(
+                    queue.push(super::performer::effects::start_motion(
                         entity,
                         &install.0,
                         tree,
@@ -488,19 +607,101 @@ pub(crate) fn carry_out(
         }
     }
     projectile_sounds.write_batch(shots);
+    queue.apply(world);
+}
+
+/// What the command step reads and writes of the app beside the turn's body ([`carry_out`]).
+#[derive(SystemParam)]
+pub(crate) struct StepFrame<'w, 's> {
+    install: Res<'w, crate::world::level::Install>,
+    creatures: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static ScriptObject,
+            &'static mut Performer,
+            &'static mut AnimationPlayer,
+            &'static mut ClipSet,
+            &'static mut Transform,
+            &'static mut crate::world::level::Walker,
+            Option<&'static crate::creature::update_gate::UpdateGate>,
+            Option<&'static crate::world::level::ClipTree>,
+            Option<&'static AnimationGraphHandle>,
+            Option<&'static crate::world::level::ClipRest>,
+        ),
+    >,
+    projectile_sounds: MessageWriter<'w, crate::audio::creature_sound::ProjectileSound>,
+    making: super::abilities::ProjectileMaking<'w, 's>,
+    objects: super::Objects<'w>,
+}
+
+/// The figure's rest pose held apart from the app's world beside its body ([`with_body`]), where it has one: what a clip
+/// fetched within the step is made for.
+fn with_rest<T>(
+    world: &mut World,
+    entity: Entity,
+    has_rest: bool,
+    call: impl FnOnce(&mut World, Option<&crate::world::level::ClipRest>) -> T,
+) -> Option<T> {
+    if !has_rest {
+        return Some(call(world, None));
+    }
+    // A rest pose has no default: an empty one is left in its place for the call.
+    let placeholder = crate::world::level::ClipRest(Default::default(), Vec3::ONE);
+    rules::body_scope_or(world, entity, placeholder, |world, rest| call(world, Some(&*rest)))
+}
+
+/// What a clip made within the step is put in, and the trace its lines go to, held apart from the app's world for the step.
+struct ClipsHeld<'a> {
+    graphs: &'a mut Assets<AnimationGraph>,
+    assets: &'a mut Assets<AnimationClip>,
+    names: &'a mut crate::audio::creature_sound::ClipNames,
+    cache: &'a mut crate::creature::anim::ClipCache,
+    trace: &'a mut ScriptTrace,
+}
+
+/// [`ClipsHeld`] scoped out of the app's world for `call`, and put back after; none where one is missing.
+fn with_clips<T>(world: &mut World, call: impl FnOnce(&mut World, ClipsHeld<'_>) -> T) -> Option<T> {
+    world
+        .try_resource_scope(|world, mut graphs: Mut<Assets<AnimationGraph>>| {
+            world.try_resource_scope(|world, mut assets: Mut<Assets<AnimationClip>>| {
+                world.try_resource_scope(|world, mut names: Mut<crate::audio::creature_sound::ClipNames>| {
+                    world.try_resource_scope(|world, mut cache: Mut<crate::creature::anim::ClipCache>| {
+                        world.try_resource_scope(|world, mut trace: Mut<ScriptTrace>| {
+                            let held = ClipsHeld {
+                                graphs: &mut graphs,
+                                assets: &mut assets,
+                                names: &mut names,
+                                cache: &mut cache,
+                                trace: &mut trace,
+                            };
+                            call(world, held)
+                        })
+                    })
+                })
+            })
+        })
+        .flatten()
+        .flatten()
+        .flatten()
+        .flatten()
 }
 
 /// What a creature's command step asks of its body and the level ([`CommandHost`]): its components for the frame, the
 /// install's files and the physics scene. The rule is core's; this plays the clips, places the root motion and the drawing,
 /// and asks the level's searches and rays.
-struct CommandBody<'a, 'w, 's, 'c> {
+struct CommandBody<'a> {
     performer: &'a mut Performer,
     player: &'a mut AnimationPlayer,
     transitions: &'a mut ClipSet,
-    /// The creature's drawing, written only where the step places it (a jump, a snap to the ground).
-    at: Mut<'a, Transform>,
+    /// The creature's drawing's place, written only where the step places it (a jump, a snap to the ground), which `placed`
+    /// says.
+    at: &'a mut Transform,
+    placed: &'a mut bool,
     walker: &'a mut crate::world::level::Walker,
-    commands: &'a mut Commands<'w, 's>,
+    /// What the step queues of the app's world, applied once the rules let it go.
+    commands: &'a mut CommandQueue,
     entity: Entity,
     clip_tree: Option<&'a crate::world::level::ClipTree>,
     install: &'a daolib_sys::Index,
@@ -510,10 +711,10 @@ struct CommandBody<'a, 'w, 's, 'c> {
     /// PARAGON_SCRIPT_TRACE: the trace's lines logged too.
     log: bool,
     /// What a clip not fetched with the creature's is made with ([`CommandHost::fetch_clips`]): the animation graphs, the
-    /// clip assets, and the figure's own graph and rest pose, where it has them.
+    /// maker of a file's clip for the figure's rest and scale, and the figure's own graph, where it has one and a rest pose.
     graphs: &'a mut Assets<AnimationGraph>,
-    clip_assets: &'a mut crate::audio::creature_sound::NamedClips<'c>,
-    figure: Option<(&'a AnimationGraphHandle, &'a crate::world::level::ClipRest)>,
+    make_clip: &'a mut dyn FnMut(&str, &daolib_sys::Clip) -> Handle<AnimationClip>,
+    figure: Option<&'a AnimationGraphHandle>,
     /// The target of the deathblow at its queue's head, as its figure shows it.
     blow_target: Option<TargetFigure>,
     /// What the step asks of another creature's body, done once the turn's own components are let go: an interaction's
@@ -561,7 +762,7 @@ struct TargetFigure {
     playing: i32,
 }
 
-impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_, '_> {
+impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
     fn parts(&mut self) -> (&mut Carrying, &mut MovementController<AnimationNodeIndex>) {
         (&mut self.performer.carrying, &mut self.walker.controller)
     }
@@ -711,7 +912,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_, '_> {
     fn clip_placed(&mut self, row: i32, seconds: f32, placement: paragon_core::game::sync::Placement) {
         // Only a clip with a gob track moves the creature.
         if let Some(tree) = self.clip_tree {
-            self.commands.queue(super::performer::effects::start_motion(
+            self.commands.push(super::performer::effects::start_motion(
                 self.entity,
                 self.install,
                 tree,
@@ -745,18 +946,17 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_, '_> {
     fn fetch_clips(&mut self, row: i32) {
         /// The most rows of a chain made ready: a clip and what it hands on to, as far as core's `death_chain_lengths` walks.
         const CHAIN_ROWS: usize = 6;
-        let (Some((graph, rest)), Some(tree)) = (self.figure, self.clip_tree) else {
+        let (Some(graph), Some(tree)) = (self.figure, self.clip_tree) else {
             return;
         };
         let data = InstallData::new(self.install, None);
         let mut at = row;
         for _ in 0..CHAIN_ROWS {
-            super::performer::clips::load_row(
+            super::performer::clips::load_row_with(
                 self.install,
                 self.graphs,
-                self.clip_assets,
+                self.make_clip,
                 graph,
-                rest,
                 tree,
                 self.performer,
                 at,
@@ -803,9 +1003,12 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_, '_> {
     }
 
     fn controller_off_at(&mut self, at: f32) {
-        self.commands
-            .entity(self.entity)
-            .insert(super::death::ControllerOffAt(at));
+        let entity = self.entity;
+        self.commands.push(move |world: &mut World| {
+            if let Ok(mut drawing) = world.get_entity_mut(entity) {
+                drawing.insert(super::death::ControllerOffAt(at));
+            }
+        });
     }
 
     fn end_commands(&mut self, world: &mut paragon_core::world::World, object: u32) {
@@ -855,6 +1058,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_, '_> {
     }
 
     fn place(&mut self, position: CoreVec3, facing: Option<CoreVec3>) {
+        *self.placed = true;
         self.at.translation = position.glam();
         if let Some(facing) = facing {
             self.at.rotation = crate::vector::yaw_rotation(facing);
@@ -940,12 +1144,12 @@ use paragon_core::game::performing::is_animation_active;
 pub(crate) fn live_of(
     world: &bevy::ecs::world::World,
 ) -> impl Fn(u32, &CommandData) -> Option<Vec<paragon_core::game::commands::Subaction>> + '_ {
-    let script = world.get_resource::<ScriptWorld>();
+    let script = rules::has_rules(world).then(|| rules::rules(world));
     move |object, command| {
         if command.kind != paragon_core::game::commands::EXECUTE_EFFECT {
             return None;
         }
-        paragon_core::game::effects::animation::executing_effect_subactions(&script?.0, object) // 0x00743C70, the save's write of the sub-action
+        paragon_core::game::effects::animation::executing_effect_subactions(script?, object) // 0x00743C70, the save's write of the sub-action
     }
 }
 
@@ -978,7 +1182,7 @@ mod tests {
         crate::scripting::rules::rules_into(app.world_mut(), made);
         app.insert_resource(crate::world::level::Install(install))
             .init_resource::<Time>()
-            .init_resource::<ScriptCache>()
+            .init_resource::<crate::scripting::ScriptCache>()
             .init_resource::<ScriptTrace>()
             .init_resource::<crate::scripting::objects::ObjectEntities>()
             .init_resource::<Assets<AnimationGraph>>()
