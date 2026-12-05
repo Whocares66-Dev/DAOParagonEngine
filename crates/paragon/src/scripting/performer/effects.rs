@@ -52,7 +52,6 @@ fn pose_clip(
 /// which leaves it with the targets and the end time (`RootMotion::Start` 0x00A65BD0 writes neither); a placed play then
 /// writes the placement's (`ApplyAnimationPlacement` 0x007A3370).
 pub(in crate::scripting) fn start_motion(
-    commands: &mut Commands,
     entity: Entity,
     install: &daolib_sys::Index,
     tree: &crate::world::level::ClipTree,
@@ -62,7 +61,7 @@ pub(in crate::scripting) fn start_motion(
     from: Vec3,
     orientation: paragon_core::math::Vec3,
     placed: Option<paragon_core::game::sync::Placement>,
-) {
+) -> impl FnOnce(&mut World) + Send + 'static {
     let gad = row_file(install, tree, performer, row)
         .and_then(|(file, _)| crate::creature::root_motion::gad(install, &file))
         .filter(|g| g.has_gob_anim());
@@ -71,22 +70,24 @@ pub(in crate::scripting) fn start_motion(
         "object's clip row {row}: gob track {}, root motion from {from:.2}, lerp end {end} ms",
         gad.is_some()
     );
-    crate::creature::root_motion::with_record(commands, entity, move |record| {
-        let held = gad.is_some();
-        record.play(
-            gad.map(crate::creature::root_motion::record_clip),
-            from.core(),
-            orientation,
-            1.0,
-        );
-        // The clip held is the row's (its +0xC), which a stop of the clip by name tests (`AnimBase::StopAnimation` 0x00A606B0).
-        if held {
-            record.name_row(row);
-        }
-        if let Some(p) = placed {
-            record.place_toward(p.position, p.facing, end);
-        }
-    });
+    move |world: &mut World| {
+        crate::creature::root_motion::write_record(world, entity, move |record| {
+            let held = gad.is_some();
+            record.play(
+                gad.map(crate::creature::root_motion::record_clip),
+                from.core(),
+                orientation,
+                1.0,
+            );
+            // The clip held is the row's (its +0xC), which a stop of the clip by name tests (`AnimBase::StopAnimation` 0x00A606B0).
+            if held {
+                record.name_row(row);
+            }
+            if let Some(p) = placed {
+                record.place_toward(p.position, p.facing, end);
+            }
+        })
+    }
 }
 
 /// The length `PlayClipTimed` (0x007A4D50) times an effect's one-shot by: `AnimationStepLength` of its row (0x006957A0),
@@ -369,8 +370,7 @@ pub(in crate::scripting) fn effect_poses(
                     if repeat {
                         play.repeat();
                     }
-                    start_motion(
-                        &mut commands,
+                    commands.queue(start_motion(
                         entity,
                         &install.0,
                         tree,
@@ -380,7 +380,7 @@ pub(in crate::scripting) fn effect_poses(
                         at.translation,
                         walker.orientation,
                         None,
-                    );
+                    ));
                     performer.pose = Some(Pose {
                         kind: shown,
                         row: next,
@@ -541,8 +541,7 @@ pub(in crate::scripting) fn effect_poses(
                     // The apply's clear of the root motion's flags (0x006B9229..0x006B9237) came before this play
                     // (0x006B9251): one not yet carried out is not to reach the new placement.
                     world.0.root_motion_replaced(object.0);
-                    start_motion(
-                        &mut commands,
+                    commands.queue(start_motion(
                         entity,
                         &install.0,
                         tree,
@@ -552,7 +551,7 @@ pub(in crate::scripting) fn effect_poses(
                         at.translation,
                         walker.orientation,
                         placed,
-                    );
+                    ));
                     performer.pose = Some(Pose {
                         kind,
                         row: animation,
@@ -623,8 +622,7 @@ pub(in crate::scripting) fn effect_poses(
                         clip_step_seconds(&install.0, &data, tree, &performer, &world.0, object.0, end, &lengths);
                     let blend = if once.fades { TRANSITION_BLEND } else { Duration::ZERO };
                     transitions.play(&mut player, end, node, blend);
-                    start_motion(
-                        &mut commands,
+                    commands.queue(start_motion(
                         entity,
                         &install.0,
                         tree,
@@ -634,7 +632,7 @@ pub(in crate::scripting) fn effect_poses(
                         at.translation,
                         walker.orientation,
                         once.placement,
-                    );
+                    ));
                     performer.pose = Some(Pose {
                         kind,
                         row: end,

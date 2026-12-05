@@ -377,8 +377,7 @@ pub(super) fn die(
                 if play != DeathPlay::Held
                     && let (Some((_, _, tree)), Some((_, length))) = (figure, clip)
                 {
-                    super::performer::effects::start_motion(
-                        &mut commands,
+                    commands.queue(super::performer::effects::start_motion(
                         entity,
                         &install.0,
                         tree,
@@ -388,7 +387,7 @@ pub(super) fn die(
                         place.translation,
                         walker.orientation,
                         placed,
-                    );
+                    ));
                 }
                 // The clip's event 0x23 (35) turns the controller off when the clip reaches it (`OnAnimationEvent` 0x006C0BF0).
                 if let Some(ms) = controller_off_ms {

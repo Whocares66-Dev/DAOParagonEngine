@@ -443,8 +443,7 @@ pub(crate) fn carry_out(
                     played.repeat();
                 }
                 if let (Some(placement), Some(tree)) = (placement, tree) {
-                    super::performer::effects::start_motion(
-                        &mut commands,
+                    commands.queue(super::performer::effects::start_motion(
                         entity,
                         &install.0,
                         tree,
@@ -454,7 +453,7 @@ pub(crate) fn carry_out(
                         at.translation,
                         walker.orientation,
                         Some(placement),
-                    );
+                    ));
                 }
             }
             continue;
@@ -473,8 +472,7 @@ pub(crate) fn carry_out(
                 ..
             } => {
                 if let Some(tree) = tree {
-                    super::performer::effects::start_motion(
-                        &mut commands,
+                    commands.queue(super::performer::effects::start_motion(
                         entity,
                         &install.0,
                         tree,
@@ -484,7 +482,7 @@ pub(crate) fn carry_out(
                         at.translation,
                         walker.orientation,
                         Some(placement),
-                    );
+                    ));
                 }
             }
         }
@@ -713,8 +711,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_, '_> {
     fn clip_placed(&mut self, row: i32, seconds: f32, placement: paragon_core::game::sync::Placement) {
         // Only a clip with a gob track moves the creature.
         if let Some(tree) = self.clip_tree {
-            super::performer::effects::start_motion(
-                self.commands,
+            self.commands.queue(super::performer::effects::start_motion(
                 self.entity,
                 self.install,
                 tree,
@@ -724,7 +721,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_, '_> {
                 self.at.translation,
                 self.walker.orientation,
                 Some(placement),
-            );
+            ));
         }
     }
 

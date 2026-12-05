@@ -184,6 +184,32 @@ pub(crate) fn load_row(
     performer: &mut Performer,
     row: i32,
 ) -> Option<(AnimationNodeIndex, f32)> {
+    let mut make = |file: &str, clip: &daolib_sys::Clip| {
+        crate::creature::anim::figure_clip(
+            clip_assets,
+            install,
+            file,
+            clip,
+            &rest.0,
+            rest.1,
+            crate::creature::anim::Marks::Raised,
+        )
+    };
+    load_row_with(install, graphs, &mut make, graph, tree, performer, row)
+}
+
+/// [`load_row`] with the clip of a file made by `make` (the clip another creature of the same rest and scale made, else
+/// made now for the area's cache: `crate::creature::anim::figure_clip` over the app's clips, or over clips held apart
+/// from the app's world across a rule, scripting/commands.rs).
+pub(crate) fn load_row_with(
+    install: &daolib_sys::Index,
+    graphs: &mut Assets<AnimationGraph>,
+    make: &mut dyn FnMut(&str, &daolib_sys::Clip) -> Handle<AnimationClip>,
+    graph: &AnimationGraphHandle,
+    tree: &crate::world::level::ClipTree,
+    performer: &mut Performer,
+    row: i32,
+) -> Option<(AnimationNodeIndex, f32)> {
     let Some((file, from)) = row_file(install, tree, performer, row) else {
         return performer.clips.get(&row).copied();
     };
@@ -203,16 +229,7 @@ pub(crate) fn load_row(
     }
     let clip = paragon_data::animation_clips::read_clip(install, &file).ok()?;
     let mut animations = graphs.get_mut(&graph.0)?;
-    // The clip another creature of the same rest and scale made, else made now for the area's cache.
-    let handle = crate::creature::anim::figure_clip(
-        clip_assets,
-        install,
-        &file,
-        &clip,
-        &rest.0,
-        rest.1,
-        crate::creature::anim::Marks::Raised,
-    );
+    let handle = make(&file, &clip);
     let sampling = paragon_core::animation::clip_set::Sampling::of(clip.additive, clip.is_override);
     let parent = performer.layers.map_or(animations.root, |l| l.parent(sampling));
     let node = animations.add_clip(handle, 1.0, parent);
