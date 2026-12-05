@@ -18,8 +18,10 @@ pub const UNIT_SCALE: f64 = 3.051_850_944_757_461_5e-5;
 /// random wave's signed draws multiply by it, then take 1 off.
 pub const SIGNED_UNIT_SCALE: f64 = 6.103_701_889_514_923e-5;
 
-/// `RandomFloat`'s state at launch (`0x00C349AC`, written by nothing else).
-const FLOAT_LAUNCH: u32 = 0x8317_1015;
+/// `RandomFloat`'s state at launch (`0x00C349AC`, written by nothing but `RandomFloat` itself): 0. The address is past
+/// the end of `.data`'s bytes in the file (the section's file size is 0x2E000 from 0x00BF0000, so 0x00C1E000 and up is
+/// zero-filled by the loader), as the other function-local seeds here are.
+const FLOAT_LAUNCH: u32 = 0;
 
 /// The generator behind `Random` (`RandomGenerator`, 0x004E7510 sets these before it seeds): the four words' fixed
 /// initial states.
@@ -335,12 +337,13 @@ mod tests {
 
     use super::*;
 
-    /// The stream is the exe's own: from the launch state `RandomFloat` begins at the same first number on every
-    /// launch, and so the first number is a known one (0x83171015 * 0x343FD + 0x269EC3, bits 16 to 30).
+    /// When the game is launched, RandomFloat's state shall be 0, so a launch's first RandomFloat is the draw 38 (bits 16
+    /// to 30 of 0 * 0x343FD + 0x269EC3) times the scale, and every launch's sequence is the same. [0x00C349AC is
+    /// zero-filled at load; `MOV EAX, [0x00C349AC]; IMUL EAX, EAX, 0x343FD; ADD EAX, 0x269EC3` at 0x0064EB21]
     #[test]
     fn random_float_begins_as_the_exes_launch_does_and_stays_in_range() {
         let mut r = Randoms::default();
-        assert_eq!(r.unit(), (f64::from(0x4766u32) * UNIT_SCALE) as f32);
+        assert_eq!(r.unit(), (38.0 * UNIT_SCALE) as f32);
         for _ in 0..10_000 {
             assert!((0.0..=1.0).contains(&r.unit()));
         }
