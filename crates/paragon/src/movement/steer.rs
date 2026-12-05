@@ -126,7 +126,7 @@ pub(crate) fn drive_leader(
     rules::body_scope(world, entity, |world, walker: &mut Walker| {
         // A conversation takes the creature from the keys: the explore mode's steering does not run, and a drive left going
         // would step on for ever (it has no path to end). INFERRED (#169): stopped as the keys let go (`StopMoving`); what the
-        // exe's conversation start does to a driven mover (its command cancels the drive command, +0xB24 stays) is not read.
+        // exe's conversation start does to a driven mover (its command cancels the drive command, +0xB24 stays) is open on #169.
         if playing {
             if walker.driven {
                 stop_drive(walker);

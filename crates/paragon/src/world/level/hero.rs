@@ -193,7 +193,7 @@ pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
             at = placed.translation;
         }
         // PARAGON_CHARACTER's model or template, else the hero as character creation made it, else a
-        // stand-in.
+        // placeholder model.
         let chosen = std::env::var("PARAGON_CHARACTER").ok();
         let hero_look = chosen.is_none().then(|| current_look.clone()).flatten();
         let file = chosen.unwrap_or_else(|| {
