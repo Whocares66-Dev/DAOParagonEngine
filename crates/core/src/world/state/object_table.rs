@@ -1,5 +1,10 @@
 //! `WorldDatabase` with its `IdPool`s and `CGameObjectArray`: an object made, found by its id, given another id,
 //! destroyed.
+//!
+//! Each object is an entity of the Bevy world under [`World`]: its [`ObjectId`], its [`Kind`] and its [`Object`]. The id
+//! is the exe's (the pools of [`WorldIds`](crate::world::area_index::WorldIds)), the one a script, a save or a test sees;
+//! the entity is never seen outside. [`Objects`] finds an entity by its id, kept by the id's own hooks, in ascending id
+//! order, the order every pass over the objects takes.
 
 use crate::math::Vec3;
 use crate::rendering::model_lod_level::LOD_CLASS_CONSTRUCTED;
@@ -10,7 +15,77 @@ use crate::world::state::effect_pictures::VfxRemoval;
 use crate::world::state::object::Object;
 use crate::world::state::object::ObjectType;
 use crate::world::state::script_variables::Locals;
+use bevy_ecs::change_detection::Mut;
+use bevy_ecs::entity::Entity;
+use bevy_ecs::lifecycle::HookContext;
+use bevy_ecs::world::DeferredWorld;
+use std::collections::BTreeMap;
 use std::collections::VecDeque;
+
+/// An object's id (`CGameObject`'s id, what `CGameObjectArray` finds it by): the component that makes an entity one of
+/// the world's objects. Immutable, so its hooks see every change: an insert lists the entity under the id in [`Objects`],
+/// a discard (a re-insert under another id, a despawn) takes it off.
+#[derive(bevy_ecs::component::Component, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[component(immutable)]
+#[component(on_insert = ObjectId::listed, on_discard = ObjectId::unlisted)]
+pub struct ObjectId(pub u32);
+
+impl ObjectId {
+    fn listed(mut world: DeferredWorld, context: HookContext) {
+        let Some(&ObjectId(id)) = world.get::<ObjectId>(context.entity) else {
+            return;
+        };
+        let replaced = world.resource_mut::<Objects>().by_id.insert(id, context.entity);
+        debug_assert!(replaced.is_none_or(|e| e == context.entity), "object {id} listed for two entities");
+    }
+
+    fn unlisted(mut world: DeferredWorld, context: HookContext) {
+        let Some(&ObjectId(id)) = world.get::<ObjectId>(context.entity) else {
+            return;
+        };
+        let mut objects = world.resource_mut::<Objects>();
+        if objects.by_id.get(&id) == Some(&context.entity) {
+            objects.by_id.remove(&id);
+        }
+    }
+}
+
+/// An object's type as it was made (`CGameObject`'s type byte, what `GetObjectType` answers), beside its [`ObjectId`]: what
+/// a query over one kind of object filters by. The rules read [`Object::kind`], which a test may change on an object made;
+/// this is the kind the object was made as.
+#[derive(bevy_ecs::component::Component, Clone, Copy, Debug, PartialEq, Eq)]
+#[component(immutable)]
+pub struct Kind(pub ObjectType);
+
+/// The world database (`WorldDatabase`, DAOLib dev/SAVES.md): every object's entity by its id, in ascending id order, kept
+/// by [`ObjectId`]'s hooks, and the id pools every object's id comes from.
+#[derive(bevy_ecs::resource::Resource, Debug, Default)]
+pub struct Objects {
+    by_id: BTreeMap<u32, Entity>,
+    /// The first pool begins at 1 (`WorldDatabase::CreateIdPools` 0x004D59A0). The compiler's constants 0 and 1 are the
+    /// bytecode's alone: the VM's CONST of an object translates them (`RunScriptChunk` 0x00A301B0, case 4), so no id is
+    /// kept back for them; OBJECT_INVALID is -1, in no pool.
+    ids: crate::world::area_index::WorldIds,
+}
+
+impl Objects {
+    /// The entity of the object of id `id`.
+    pub fn entity(&self, id: u32) -> Option<Entity> {
+        self.by_id.get(&id).copied()
+    }
+
+    /// Every object's id and entity, in ascending id order: what a pass that keeps the world's order walks a query by
+    /// (`Query::iter_many`), never the query's own order.
+    pub fn iter(&self) -> impl Iterator<Item = (u32, Entity)> + '_ {
+        self.by_id.iter().map(|(&id, &entity)| (id, entity))
+    }
+}
+
+/// The object of id `id` in `ecs`, where the rules' world is installed.
+fn object_in(ecs: &bevy_ecs::world::World, id: u32) -> Option<&Object> {
+    let entity = ecs.resource::<Objects>().entity(id)?;
+    ecs.get::<Object>(entity)
+}
 
 impl World {
     /// Adds an object and returns its id. Ids start at 2: the compiler's `OBJECT_SELF` and
@@ -31,9 +106,8 @@ impl World {
         area: u32,
         position: Vec3,
     ) -> u32 {
-        let state = &mut **self;
-        let objects = &state.objects;
-        let Some(id) = state.ids.take(wanted, |i| objects.contains_key(&i)) else {
+        let Objects { by_id, ids } = self.0.resource_mut::<Objects>().into_inner();
+        let Some(id) = ids.take(wanted, |i| by_id.contains_key(&i)) else {
             return OBJECT_INVALID;
         };
         let list = if kind == ObjectType::Area {
@@ -44,8 +118,10 @@ impl World {
             String::new()
         };
         let properties = crate::world::properties::set::CreatureProperties::new(self.property_definitions.clone());
-        self.objects.insert(
-            id,
+        // Made as `CGameObjectArray::AddObject` lists it: an entity under its id, found by it from now on.
+        self.0.spawn((
+            ObjectId(id),
+            Kind(kind),
             Object {
                 id,
                 kind,
@@ -117,7 +193,7 @@ impl World {
                     Default::default()
                 },
             },
-        );
+        ));
         if kind.is_object() {
             self.visible_order.push(id);
         }
@@ -133,7 +209,7 @@ impl World {
         ) {
             self.slice
                 .move_level(id, -1, crate::world::objects::placeables::INITIAL_AI_LEVEL);
-            if let Some(o) = self.objects.get_mut(&id) {
+            if let Some(o) = self.get_mut(id) {
                 o.ai_level.level = crate::world::objects::placeables::INITIAL_AI_LEVEL;
             }
         }
@@ -185,15 +261,18 @@ impl World {
     /// kept; the world's references to it follow. Meant for a world just made, before anything
     /// holds its old id.
     pub fn rekey(&mut self, old: u32, new: u32) {
-        if old == new || new <= 1 || self.objects.contains_key(&new) {
+        if old == new || new <= 1 || self.entity_of(new).is_some() {
             return;
         }
-        let Some(mut o) = self.objects.remove(&old) else {
+        let Some(entity) = self.entity_of(old) else {
             return;
         };
-        o.id = new;
-        self.objects.insert(new, o);
-        self.ids.reserve(new);
+        if let Some(o) = self.0.get_mut::<Object>(entity) {
+            o.into_inner().id = new;
+        }
+        // The id's hooks take the entity off its old id and list it under the new one.
+        self.0.entity_mut(entity).insert(ObjectId(new));
+        self.0.resource_mut::<Objects>().ids.reserve(new);
         self.slice.rekey(old, new);
         self.tag_index.rekey(old, new);
         self.rekey_in_area(old, new);
@@ -213,37 +292,78 @@ impl World {
 
     /// Puts the first id pool's cursor to the save's, where the game numbered its last object (`IdPool::Load` 0x004D5CD0).
     pub fn number_from(&mut self, id: u32) {
-        self.ids.load(0, id.saturating_sub(1));
+        self.0.resource_mut::<Objects>().ids.load(0, id.saturating_sub(1));
     }
 
     /// The id pools' cursors as a save writes them (`WorldDatabase::WriteToSave` 0x004D5AD0), pools 0 to 2.
     pub fn id_cursors(&self) -> [u32; 3] {
-        self.ids.cursors()
+        self.0.resource::<Objects>().ids.cursors()
     }
 
     /// The save's id pool list (`WorldDatabase::WriteToSave` 0x004D5AD0): three entries, each a pool's number and its
     /// cursor, in the exe's order: pool 1, pool 0, pool 2.
     pub fn world_database_write_to_save(&self) -> [(u32, u32); 3] {
-        self.ids.write_to_save()
+        self.0.resource::<Objects>().ids.write_to_save()
     }
 
     /// A save's id pool put back (`WorldDatabase::ReadFromSave` 0x004D5D00).
     pub fn load_id_pool(&mut self, pool: u32, cursor: u32) {
-        self.ids.load(pool, cursor);
+        self.0.resource_mut::<Objects>().ids.load(pool, cursor);
     }
 
-    /// Every object's id, in ascending order: the objects are kept in an ordered map, so every pass over them takes the
-    /// same order each run.
+    /// Every object's id, in ascending order: [`Objects`] keeps them ordered, so every pass over them takes the same order
+    /// each run, whatever order their entities were made in.
     pub fn ids(&self) -> Vec<u32> {
-        self.objects.keys().copied().collect()
+        self.0.resource::<Objects>().by_id.keys().copied().collect()
+    }
+
+    /// Every object, in ascending id order (as [`World::ids`]).
+    pub fn objects(&self) -> impl Iterator<Item = &Object> + '_ {
+        let ecs = &self.0;
+        ecs.resource::<Objects>().by_id.values().filter_map(move |&e| ecs.get::<Object>(e))
+    }
+
+    /// The entity of the object of id `id`: what a host that keeps its own components on an object's entity reaches it by.
+    pub fn entity_of(&self, id: u32) -> Option<Entity> {
+        self.0.resource::<Objects>().entity(id)
     }
 
     pub fn get(&self, id: u32) -> Option<&Object> {
-        self.objects.get(&id)
+        object_in(&self.0, id)
     }
 
     pub fn get_mut(&mut self, id: u32) -> Option<&mut Object> {
-        self.objects.get_mut(&id)
+        let entity = self.entity_of(id)?;
+        self.0.get_mut::<Object>(entity).map(Mut::into_inner)
+    }
+
+    /// The objects of `made` moved into this world under their ids (each one's kind and object), in place of this world's,
+    /// which are despawned with their entities; `made`'s id pools with them. The Bevy world itself is kept: a host's own
+    /// entities and resources stay, and what it kept on an old object's entity goes with that entity.
+    pub(crate) fn replace_objects(&mut self, made: &mut World) {
+        let gone: Vec<Entity> = self.0.resource::<Objects>().by_id.values().copied().collect();
+        for entity in gone {
+            self.0.despawn(entity);
+        }
+        for id in made.ids() {
+            let Some(entity) = made.entity_of(id) else {
+                continue;
+            };
+            if let Some((kind, object)) = made.0.entity_mut(entity).take::<(Kind, Object)>() {
+                self.0.spawn((ObjectId(id), kind, object));
+            }
+        }
+        self.0.resource_mut::<Objects>().ids = made.0.resource::<Objects>().ids;
+    }
+
+    /// The object of id `id` taken out of the table and its entity despawned, with none of a destruction's steps: what is
+    /// made and never placed leaves no trace but its spent id, which its pool's cursor keeps.
+    pub(crate) fn remove_object(&mut self, id: u32) -> Option<Object> {
+        let entity = self.entity_of(id)?;
+        let o = self.0.entity_mut(entity).take::<Object>();
+        // The despawn discards the id, whose hook takes the entity off `Objects`.
+        self.0.despawn(entity);
+        o
     }
 
     /// An area's objects let go (the party left it; the host wrote them to the save tree first): destroyed with what they
@@ -279,16 +399,15 @@ impl World {
         // A creature destroyed in an area is taken out of it first (`~CCCreature` 0x006BAFE0 calls `RemoveFromArea` 0x006B6E60 where
         // `CCObject::GetArea` 0x00695CD0 finds one): its regions left with EXIT to each (0x006AE100 with an empty
         // set, aoe.rs), its areas of effect removed from the area, its commands cleared.
-        let creature = self.objects.get(&id).is_some_and(|o| o.kind == ObjectType::Creature);
+        let creature = self.get(id).is_some_and(|o| o.kind == ObjectType::Creature);
         // Before that it leaves the party (`CCParty::Remove` and `RemoveFromPartyPool` forced, 0x006BB120 and 0x006BB131).
         if creature {
             crate::game::party::membership::remove_destroyed(self, id);
         }
         let in_area = creature
             && self
-                .objects
-                .get(&id)
-                .is_some_and(|o| self.objects.get(&o.area).is_some_and(|a| a.kind == ObjectType::Area));
+                .get(id)
+                .is_some_and(|o| self.get(o.area).is_some_and(|a| a.kind == ObjectType::Area));
         if in_area {
             self.with_installed_tables(|f| crate::game::commands::script_commands::remove_from_area(&mut f.game, id)); // CALL 0x006BB143
         }
@@ -308,7 +427,7 @@ impl World {
         // So do a placeable's, a trigger's and an area of effect's (`AIMaster::ClearAILevel` called by `CCPlaceable`'s
         // 0x00751160, `CCTrigger`'s 0x0079ADD0 and `CCAreaOfEffectObject`'s 0x007E5770): off list 0, or the list a script
         // moved it to.
-        if self.objects.get(&id).is_some_and(|o| {
+        if self.get(id).is_some_and(|o| {
             matches!(
                 o.kind,
                 ObjectType::Item | ObjectType::Placeable | ObjectType::Trigger | ObjectType::AreaOfEffect
@@ -321,7 +440,7 @@ impl World {
         // REMOVE_EFFECT is raised, but a native type's remove handler runs. The area of effect an EFFECT_TYPE_AOE effect
         // made (0x007A0520) is asked to be destroyed. The other native handlers (visuals, movement rate, alpha) leave
         // nothing in this world once their holder is gone.
-        let areas: Vec<u32> = self.objects.get(&id).map_or_else(Vec::new, |o| {
+        let areas: Vec<u32> = self.get(id).map_or_else(Vec::new, |o| {
             o.effects
                 .valid()
                 .filter(|e| e.kind == crate::game::effects::TYPE_AOE)
@@ -333,13 +452,13 @@ impl World {
         }
         // A placeable's destructor takes it out of its area first (`~CCPlaceable` 0x00751160 -> `CCPlaceable::RemoveFromArea`
         // 0x00750A60): its patch lifted from the grid.
-        if self.objects.get(&id).is_some_and(|o| o.kind == ObjectType::Placeable) {
+        if self.get(id).is_some_and(|o| o.kind == ObjectType::Placeable) {
             self.apply_current_walk_patch(id, crate::world::objects::walk_patch::PatchWrite::Lift);
         }
         // Out of the module's tag index and its area's lists (`~CCObject` 0x0069A140: 0x00600270, `RemoveFromArea`).
         self.unregister(id);
         self.forget_in_area(id);
-        let o = self.objects.remove(&id)?;
+        let o = self.remove_object(id)?;
         self.destroyed.push(id);
         // ~CCObject (0x0069A140) ends every bark the object owns or takes part in, its voice's fade cut (`Clear(id, 0, 1)`).
         let clear = crate::conversation::ambient::BarkClear::of(id, true);
@@ -365,15 +484,20 @@ impl World {
         // ~CCObject (0x0069A140): each object attached to it (the +0x108 list, an area of effect an effect of another made)
         // has its link to its owner (+0x118) set to -1; it is taken off its own owner's list, which is derived from the
         // links here (`carry_attached`) and so needs no step.
-        for x in self.objects.values_mut() {
-            if let Some(a) = x.aoe.as_mut().filter(|a| a.owner == id) {
+        // Each object is changed alone, so the pass takes the entities in any order; one is marked changed only where it is.
+        let mut every = self.0.query::<&mut Object>();
+        for mut x in every.iter_mut(&mut self.0) {
+            if x.aoe.as_ref().is_some_and(|a| a.owner == id)
+                && let Some(a) = x.aoe.as_mut()
+            {
                 a.owner = OBJECT_INVALID;
             }
-        }
-        // An area of effect gone leaves no creature listed in it (the engine's creature drops the id at its next
-        // crossing, GetObjectById answering none).
-        if o.kind == ObjectType::AreaOfEffect {
-            for c in self.objects.values_mut().filter_map(Object::creature_data_mut) {
+            // An area of effect gone leaves no creature listed in it (the engine's creature drops the id at its next
+            // crossing, GetObjectById answering none).
+            if o.kind == ObjectType::AreaOfEffect
+                && x.creature_data().is_some_and(|c| c.regions.contains(&id))
+                && let Some(c) = x.creature_data_mut()
+            {
                 c.regions.retain(|&a| a != id);
             }
         }

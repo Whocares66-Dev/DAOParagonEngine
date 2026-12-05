@@ -35,7 +35,7 @@ impl World {
         );
         // A new creature has no tactics (the constructor leaves +0xC00 null); its join to the pool gives it them.
         let hero = self.hero;
-        if let Some(h) = self.objects.get_mut(&hero) {
+        if let Some(h) = self.get_mut(hero) {
             if let Some(c) = h.creature_data_mut() {
                 c.profile.char_type = 1;
             }

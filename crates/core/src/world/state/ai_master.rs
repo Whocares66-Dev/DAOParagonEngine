@@ -228,7 +228,7 @@ impl World {
     /// whole at its turn instead (`crate::world_update`).
     pub fn update_order(&self) -> Vec<u32> {
         let ran = self.slice.order();
-        let mut out: Vec<u32> = ran.iter().copied().filter(|id| self.objects.contains_key(id)).collect();
+        let mut out: Vec<u32> = ran.iter().copied().filter(|&id| self.get(id).is_some()).collect();
         let seen: HashSet<u32> = out.iter().copied().collect();
         out.extend(self.ids().into_iter().filter(|id| !seen.contains(id)));
         out

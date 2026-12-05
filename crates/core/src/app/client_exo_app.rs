@@ -6,7 +6,8 @@ use crate::world::World;
 impl World {
     /// `CClientExoApp::UnloadModule` (0x005D6A50): the module let go, with everything that is its own. `made` is the world
     /// of the module that comes next (a save's, or a new game's under the start menu), which stands in this one's place:
-    /// a world here is one module's, so the exe's deletions are this world dropped whole. That is the module and its
+    /// a world here is one module's, so the exe's deletions are this world's objects and state let go whole, in place (the
+    /// Bevy world is kept; its objects are despawned and `made`'s moved in under their ids). That is the module and its
     /// objects (the scalar deleting destructor at 0x005D6A78, the id set to -1 at 0x005D6A80); every event waiting
     /// (`AIMaster::ClearEvents` 0x0064AC80 at 0x005D6A8A empties the list at +0x64, so none of the old module's is
     /// delivered in the next); the groups' hostility (`GroupHostility` deleted, +0x1B0 nulled, 0x005D6AB4 to 0x005D6AC4);
@@ -28,7 +29,7 @@ impl World {
     /// GUI's cached scenes (`UncacheAllScenes` 0x005241A0), the ability chains' cache (`AbilityChains::Clear` 0x0062DA80:
     /// each answer here is made from the data) and the animation cache (`AnimationManager::FlushCache` 0x0080E2E0, slot
     /// 0x54 at 0x005D6B1B). The time-in-modes telemetry (`SendTimeInModesTelemetry` 0x00694390): no online service.
-    pub fn unload_module(&mut self, made: World) {
+    pub fn unload_module(&mut self, mut made: World) {
         let controller = self.game_mode_controller.clone();
         let loading_mode = std::mem::take(&mut self.loading_mode);
         let marks = std::mem::take(&mut self.save_marks);
@@ -41,14 +42,15 @@ impl World {
             ui.loading_world_map_asked,
             ui.saving_flag,
         );
-        let mut gone = std::mem::replace(self, made);
+        self.replace_objects(&mut made);
+        let gone = std::mem::replace(&mut **self, std::mem::take(&mut *made));
         // The frame clock is the application's (`EclipseGame` +0xB4): a made world with none goes on with the one it had.
         self.keep_frame_clock(&gone);
         self.random = gone.random;
         // The frame effects are the application's, kept across a module; the module's areas, and their lists, are not.
-        self.frame_effects = std::mem::take(&mut gone.frame_effects);
+        self.frame_effects = gone.frame_effects;
         self.frame_effects.drop_area_lists();
-        let records = std::mem::take(&mut gone.interface);
+        let records = gone.interface;
         self.interface.achievements = records.achievements;
         self.interface.achievement_names = records.achievement_names;
         self.interface.achievement_counts = records.achievement_counts;

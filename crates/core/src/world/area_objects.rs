@@ -228,11 +228,12 @@ impl World {
     /// Each area's x list carried to its objects' places as they stand, once a frame (the exe carries one object at each
     /// of its moves), so that an object later moved onto another's x is compared from where it was here.
     pub fn carry_areas_by_x(&mut self) {
-        let state = &mut **self;
-        let objects = &state.objects;
-        for a in state.areas.values_mut() {
-            carry_by_x(&mut a.by_x, &|id| objects.get(&id).map(|o| o.position.x));
+        // The lists are taken out for the pass, so the objects' places are read where they stand.
+        let mut areas = std::mem::take(&mut self.areas);
+        for a in areas.values_mut() {
+            carry_by_x(&mut a.by_x, &|id| self.get(id).map(|o| o.position.x));
         }
+        self.areas = areas;
     }
 
     /// `object` taken out of the area it is in and put in `area`'s lists and team, with no event and no SPAWN: what the
@@ -247,7 +248,7 @@ impl World {
             return;
         }
         self.leave_lists(object, from);
-        if let Some(o) = self.objects.get_mut(&object) {
+        if let Some(o) = self.get_mut(object) {
             o.area = area;
         }
         self.join_lists(object, area);
@@ -263,13 +264,10 @@ impl World {
         if area == OBJECT_INVALID || kind == ObjectType::Projectile {
             return;
         }
-        let state = &mut **self;
-        let objects = &state.objects;
-        state
-            .areas
-            .entry(area)
-            .or_default()
-            .join(object, kind, x, &|id| objects.get(&id).map(|o| o.position.x));
+        // The area's lists are taken out for the join, so the objects' places are read where they stand.
+        let mut lists = self.areas.remove(&area).unwrap_or_default();
+        lists.join(object, kind, x, &|id| self.get(id).map(|o| o.position.x));
+        self.areas.insert(area, lists);
     }
 
     /// `object` taken off `area`'s lists, its team and, a creature, the creature tree's leaf (`CCCreature::RemoveFromArea`
@@ -317,7 +315,7 @@ impl World {
         if !self.get(area).is_some_and(|a| a.kind == ObjectType::Area) {
             return false;
         }
-        if let Some(o) = self.objects.get_mut(&object) {
+        if let Some(o) = self.get_mut(object) {
             o.area = area;
         }
         self.join_lists(object, area);
@@ -462,7 +460,7 @@ impl World {
     /// reads OBJECT_INVALID from GetEventCreator, and from GetEventTarget the object, which the delivery gives an
     /// untargeted event (`CCObject::DeliverEventScript` 0x006985F0).
     pub fn add_to_area(&mut self, object: u32) {
-        let Some(o) = self.objects.get_mut(&object) else { return };
+        let Some(o) = self.get_mut(object) else { return };
         let Some(lifecycle) = o.lifecycle_mut() else { return };
         let first = !std::mem::replace(&mut lifecycle.spawned, true);
         if first && !o.disabled_events.contains(&crate::scripting::events::SPAWN) {
@@ -486,7 +484,7 @@ impl World {
         position: crate::math::Vec3,
     ) -> u32 {
         let id = self.add_as(wanted, kind, tag, resref, OBJECT_INVALID, position);
-        if let Some(o) = self.objects.get_mut(&id) {
+        if let Some(o) = self.get_mut(id) {
             o.area = area;
         }
         let waiting = self.area_entry(area);
@@ -534,7 +532,7 @@ impl World {
     /// 1: `CCTrigger::LoadFromStruct` 0x0079A7E0 among them), so being added to its area sends no SPAWN (DAOLib
     /// dev/LOAD_EVENTS.md "Never resent"). An object of another class has no such flag.
     pub fn mark_spawned(&mut self, object: u32) {
-        if let Some(lifecycle) = self.objects.get_mut(&object).and_then(|o| o.lifecycle_mut()) {
+        if let Some(lifecycle) = self.get_mut(object).and_then(|o| o.lifecycle_mut()) {
             lifecycle.spawned = true;
         }
     }

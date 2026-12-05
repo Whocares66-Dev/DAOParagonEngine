@@ -9,8 +9,7 @@ impl World {
     pub fn set_area_lists(&mut self, areas: impl IntoIterator<Item = (String, String)>) {
         self.area_lists = areas.into_iter().map(|(a, l)| (a.to_ascii_lowercase(), l)).collect();
         let lists: Vec<(u32, String)> = self
-            .objects
-            .values()
+            .objects()
             .filter(|o| o.kind == ObjectType::Area)
             .map(|o| {
                 let list = self.list_named(&o.resref).or_else(|| self.list_named(&o.tag));
@@ -18,7 +17,7 @@ impl World {
             })
             .collect();
         for (id, list) in lists {
-            if let Some(o) = self.objects.get_mut(&id) {
+            if let Some(o) = self.get_mut(id) {
                 o.list = list;
             }
         }
@@ -30,8 +29,7 @@ impl World {
     pub fn module_has_area(&self, tag: &str) -> bool {
         self.area_lists.contains_key(&tag.to_ascii_lowercase())
             || self
-                .objects
-                .values()
+                .objects()
                 .any(|o| o.kind == ObjectType::Area && o.tag.eq_ignore_ascii_case(tag))
     }
 

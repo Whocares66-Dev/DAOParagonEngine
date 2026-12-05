@@ -328,6 +328,45 @@ fn ids_after_a_load_go_on_from_the_saved_cursor() {
     assert_eq!(waypoint(&mut loaded, None), saved + 1, "a loaded game's next id");
 }
 
+/// Ids a save asks for, out of their order.
+const SAVED_OUT_OF_ORDER: [u32; 4] = [900, 300, 700, 500];
+
+/// Whatever order objects are made in, every pass over the world's objects shall take them in ascending id order: the
+/// table's ids, its objects, and the update order past the objects the time slice ran. [the world's passes by id:
+/// `World::ids`, `World::update_order` after `World_Update` 0x0064B010's slice; the order the objects held as a map by
+/// id, kept by the entities' index]
+#[test]
+fn every_pass_over_the_objects_visits_them_in_ascending_id() {
+    let mut w = bare_world();
+    let made: Vec<u32> = SAVED_OUT_OF_ORDER.iter().map(|&id| waypoint(&mut w, Some(id))).collect();
+    assert_eq!(made, SAVED_OUT_OF_ORDER, "fixture: each made under the id asked");
+    let mut ascending = w.ids();
+    ascending.sort_unstable();
+    assert_eq!(w.ids(), ascending, "the table's ids");
+    let objects: Vec<u32> = w.objects().map(|o| o.id).collect();
+    assert_eq!(objects, ascending, "the table's objects");
+    let rest: Vec<u32> = w.update_order().into_iter().filter(|id| made.contains(id)).collect();
+    assert_eq!(rest, [300, 500, 700, 900], "the update order's rest");
+}
+
+/// An id a save kept for the module, above every id a new world gives.
+const SAVED_MODULE_ID: u32 = 5_000;
+
+/// When a load puts an object under the id its save kept, the object table shall immediately find it by that id alone,
+/// with its own id field, its place in the ascending order and the world's link to it following. [`CCModule::CCModule`
+/// 0x00604410 sets the module's id to the save's (0x0060478C) before `AddObject` registers it (CALL 0x0060477E)]
+#[test]
+fn an_object_put_under_its_saved_id_is_found_by_it_alone() {
+    let mut w = bare_world();
+    let made = w.module();
+    w.restore_module_id(SAVED_MODULE_ID);
+    assert_eq!(w.module(), SAVED_MODULE_ID);
+    assert!(w.get(made).is_none(), "the id it was made under finds nothing");
+    assert_eq!(w.get(SAVED_MODULE_ID).map(|o| o.id), Some(SAVED_MODULE_ID));
+    assert_eq!(w.ids().last(), Some(&SAVED_MODULE_ID), "the highest id, last in the order");
+    assert_ne!(waypoint(&mut w, Some(SAVED_MODULE_ID)), SAVED_MODULE_ID, "the saved id is held");
+}
+
 /// When the app looks an id up as "an object", the object table shall answer a placed object and never an area, the
 /// module, the party, a world map, a pin or an id it does not hold. [`CClientExoApp::GetObjectById` 0x005D5BE0 casts
 /// through slot +0x18 at 0x005D5C11]

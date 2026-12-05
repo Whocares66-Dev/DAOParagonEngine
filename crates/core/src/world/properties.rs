@@ -153,8 +153,10 @@ impl World {
     /// Definitions put in place: every object made from now on, and every object not yet written, reads them; the
     /// party-wide set is empty until the hero is set up.
     pub(crate) fn install_property_definitions(&mut self, definitions: Arc<Definitions>) {
-        for o in self.objects.values_mut() {
-            o.properties.use_definitions(definitions.clone());
+        for id in self.ids() {
+            if let Some(o) = self.get_mut(id) {
+                o.properties.use_definitions(definitions.clone());
+            }
         }
         self.property_definitions = definitions;
         self.party_properties = Vec::new();

@@ -80,7 +80,7 @@ impl World {
     /// An object's tag set as `SetTag` (0x006693E0) sets it: taken out of the module's tag index and put back with the tag,
     /// so it is the latest of its tag ([`World::register`]).
     pub fn retag(&mut self, id: u32, tag: &str) {
-        if let Some(o) = self.objects.get_mut(&id) {
+        if let Some(o) = self.get_mut(id) {
             o.tag = tag.to_owned();
         }
         self.register(id);
@@ -132,11 +132,13 @@ impl World {
     /// An object registered under its tag as it stands (`CCModule::AddObjectToTagIndex`, 0x00600270's second half): taken
     /// out where it was and put in ahead of every other of its tag. The party is never registered.
     pub fn register(&mut self, id: u32) {
-        let state = &mut **self;
-        state.tag_index.remove(id);
-        if let Some(o) = state.objects.get(&id).filter(|o| o.kind != ObjectType::Party) {
-            state.tag_index.insert(&o.tag, id);
+        // The index is taken out for the call, so the object's tag is read where it stands.
+        let mut index = std::mem::take(&mut self.tag_index);
+        index.remove(id);
+        if let Some(o) = self.get(id).filter(|o| o.kind != ObjectType::Party) {
+            index.insert(&o.tag, id);
         }
+        self.tag_index = index;
     }
 
     /// An object destroyed leaves the tag index.

@@ -321,9 +321,9 @@ impl World {
         self.frame_clock = Some(total);
     }
 
-    /// The frame clock of `gone`, the world this one replaces, where the host has given this one none: the clock is the
-    /// application's, not the module's.
-    pub(crate) fn keep_frame_clock(&mut self, gone: &World) {
+    /// The frame clock of `gone`, the state of the world this one replaces, where the host has given this one none: the
+    /// clock is the application's, not the module's.
+    pub(crate) fn keep_frame_clock(&mut self, gone: &crate::world::WorldState) {
         if self.frame_clock.is_none() {
             self.frame_clock = gone.frame_clock;
         }

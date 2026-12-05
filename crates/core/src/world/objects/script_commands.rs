@@ -498,10 +498,9 @@ impl World {
     /// field and that list differ, which nothing makes).
     pub(crate) fn clear_type2_effect_visuals_in_area(&mut self, area: u32, data: Option<&dyn Data>) {
         let objects: Vec<(u32, ObjectType)> = self
-            .objects
-            .iter()
-            .filter(|(_, o)| o.area == area)
-            .map(|(&id, o)| (id, o.kind))
+            .objects()
+            .filter(|o| o.area == area)
+            .map(|o| (o.id, o.kind))
             .collect();
         for (id, kind) in objects {
             match kind {

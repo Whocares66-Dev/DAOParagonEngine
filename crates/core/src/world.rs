@@ -1,7 +1,7 @@
 //! The world as the scripts see it (dev/plan.md, workstream 4): the game's objects by id, each
 //! with its type, tag, template, place, active state, script and local variables. Paragon builds
-//! it from what it loads (the module, its areas and what they place) and keeps it beside Bevy's
-//! entities; the script functions read and change it.
+//! it from what it loads (the module, its areas and what they place) in a Bevy world, each object
+//! an entity; the script functions read and change it.
 
 use crate::conversation::globals::ConversationGlobals;
 use crate::math::Vec2;
@@ -14,7 +14,6 @@ use crate::world::plots::manager::PlotManager;
 use crate::world::state::death_effect::Dying;
 use crate::world::state::effect_pictures::Pictures;
 use crate::world::state::effects_holder::HolderEffects;
-use crate::world::state::object::Object;
 use crate::world::state::object::ObjectType;
 use crate::world::state::script_variables::Locals;
 use crate::world::state::timer::NEW_GAME_TIMER_MS;
@@ -50,8 +49,9 @@ pub const TRAINING_UNPAUSE: i32 = 1069;
 
 /// The game's world as the rules see it: a view of the Bevy world that holds the game (#532, the objects' plan, step B2).
 /// It is the Bevy world itself, made transparent so that a host holding the Bevy world reaches the same rules by a cast
-/// ([`World::from_ecs_mut`]), never by a copy. What the world keeps besides its entities is one resource, [`WorldState`],
-/// which `World` dereferences to, so the rules read `world.now` and `world.areas` as before.
+/// ([`World::from_ecs_mut`]), never by a copy. Each object is an entity, found by its id through
+/// [`Objects`](crate::world::state::object_table::Objects) ([`World::get`]); what the world keeps besides its objects is
+/// one resource, [`WorldState`], which `World` dereferences to, so the rules read `world.now` and `world.areas` as before.
 #[repr(transparent)]
 pub struct World(bevy_ecs::world::World);
 
@@ -59,10 +59,6 @@ pub struct World(bevy_ecs::world::World);
 /// `Deref` and `DerefMut`). The concerns of its fields leave it one by one as their areas become the ECS's own (#532).
 #[derive(Debug, bevy_ecs::resource::Resource)]
 pub struct WorldState {
-    /// Kept in id order, so a pass over every object needs no sort ([`World::ids`], and a pass reads the map itself).
-    pub(crate) objects: std::collections::BTreeMap<u32, Object>,
-    /// The world database's id pools (`WorldDatabase`, DAOLib dev/SAVES.md): every object's id comes from them.
-    ids: area_index::WorldIds,
     pub(crate) module: u32,
     /// The game's time in seconds, which the host moves on.
     pub now: f64,
@@ -501,11 +497,6 @@ impl Default for WorldState {
     /// The state of a world before anything is made in it: no module, no hero, no party ([`World::install`] makes them).
     fn default() -> Self {
         Self {
-            objects: std::collections::BTreeMap::new(),
-            // The first pool begins at 1 (`WorldDatabase::CreateIdPools` 0x004D59A0). The compiler's constants 0 and 1 are the
-            // bytecode's alone: the VM's CONST of an object translates them (`RunScriptChunk` 0x00A301B0, case 4), so no id is
-            // kept back for them; OBJECT_INVALID is -1, in no pool.
-            ids: area_index::WorldIds::default(),
             module: OBJECT_INVALID,
             now: 0.0,
             timer_offset_ms: NEW_GAME_TIMER_MS,
@@ -670,8 +661,12 @@ impl std::ops::DerefMut for World {
 }
 
 impl std::fmt::Debug for World {
+    /// The objects in id order, then the state.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("World").field(&**self).finish()
+        f.debug_struct("World")
+            .field("objects", &self.objects().collect::<Vec<_>>())
+            .field("state", &**self)
+            .finish()
     }
 }
 
@@ -691,8 +686,10 @@ impl World {
         unsafe { &mut *std::ptr::from_mut(ecs).cast::<World>() }
     }
 
-    /// Makes the rules' world in `ecs`: its state, then its module, the party and the hero, as a new world has them.
+    /// Makes the rules' world in `ecs`: its object table and state, then its module, the party and the hero, as a new world
+    /// has them.
     pub fn install(ecs: &mut bevy_ecs::world::World) -> &mut World {
+        ecs.insert_resource(crate::world::state::object_table::Objects::default());
         ecs.insert_resource(WorldState::default());
         let world = Self::from_ecs_mut(ecs);
         world.module = world.add(ObjectType::Module, "", "", OBJECT_INVALID, Vec3::ZERO);

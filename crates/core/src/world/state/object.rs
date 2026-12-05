@@ -100,7 +100,11 @@ impl ObjectType {
 /// for every other: an object holds its own class's part and no other's. A reader asks the class by asking for the part
 /// ([`Self::creature_data`], `World::creature`, as `CServerExoAppInternal::GetCreatureById` 0x005D58C0 answers null for an
 /// object of another class), so the compiler holds every reader to the answer it gives an object of another class.
-#[derive(Clone, Debug)]
+///
+/// One component of the object's entity, beside its [`ObjectId`](crate::world::state::object_table::ObjectId) and
+/// [`Kind`](crate::world::state::object_table::Kind): its groups leave it as components of their own as their areas
+/// become the ECS's (#532).
+#[derive(Clone, Debug, bevy_ecs::component::Component)]
 pub struct Object {
     pub id: u32,
     pub kind: ObjectType,
@@ -815,7 +819,7 @@ impl World {
     /// `SetVisible(1)` (0x0069A950) lists it (`AddObject` 0x00649BE0 at 0x0069A9A6), behind what was shown before it
     /// ([`Self::track_visible`]).
     pub(crate) fn make_unshown(&mut self, id: u32) {
-        let Some(o) = self.objects.get_mut(&id) else { return };
+        let Some(o) = self.get_mut(id) else { return };
         o.scene = crate::world::objects::scene::Scene::gone();
         self.visible_order.retain(|&v| v != id);
     }
@@ -841,7 +845,7 @@ impl World {
 
     /// An object's place or facing set by a script: kept for the host (`placed`).
     pub(crate) fn place(&mut self, object: u32) {
-        if self.objects.contains_key(&object) && !self.placed.contains(&object) {
+        if self.get(object).is_some() && !self.placed.contains(&object) {
             self.placed.push(object);
         }
         // CCObject::SetLocation (0x00696F90) runs UpdateAILevel.
@@ -902,7 +906,7 @@ impl Object {
 /// `MOV` at 0x00698D02), and a change handed to the host's pictures (`Pictures::activity`). Whether it changed. The whole
 /// function is [`World::set_active`].
 pub fn set_object_active(world: &mut World, id: u32, active: bool) -> bool {
-    let Some(o) = world.objects.get_mut(&id) else {
+    let Some(o) = world.get_mut(id) else {
         return false;
     };
     let changed = o.active != active;
