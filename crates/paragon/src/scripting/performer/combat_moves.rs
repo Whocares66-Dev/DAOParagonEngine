@@ -207,7 +207,7 @@ pub(in crate::scripting) fn evade(
     world: &mut World,
     bodies: &mut SystemState<(
         Query<'static, 'static, (&'static ScriptObject, &'static mut Performer)>,
-        crate::scripting::Objects<'static>,
+        crate::scripting::Objects<'static, 'static>,
     )>,
 ) {
     if !rules::has_rules(world) {

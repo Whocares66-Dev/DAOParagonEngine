@@ -241,7 +241,7 @@ mod tests {
                 Default::default(),
             )
         };
-        let creature = app.world_mut().spawn(ScriptObject(object)).id();
+        let creature = crate::scripting::objects::spawn_drawing(app.world_mut(), object, ());
         let figure = app.world_mut().spawn((FigureOf(creature), Visibility::default())).id();
         let mut mesh = |shown: bool| {
             let v = if shown {

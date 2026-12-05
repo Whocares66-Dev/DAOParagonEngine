@@ -706,7 +706,7 @@ struct RequestReads<'w, 's> {
             &'static GlobalTransform,
         ),
     >,
-    objects: crate::scripting::Objects<'w>,
+    objects: crate::scripting::Objects<'w, 's>,
     #[cfg(feature = "gui")]
     stage: Query<'w, 's, (&'static crate::ui::picker_stage::PickerClone, &'static GlobalTransform)>,
     barking: Query<'w, 's, &'static crate::audio::Speaking>,

@@ -785,7 +785,7 @@ pub fn draw_made(
                         None => d.place(format!("placeable {}", placed.template), &placed),
                     }
                 };
-                d.commands.entity(entity).insert(crate::scripting::ScriptObject(id));
+                d.commands.entity(entity).queue(crate::scripting::objects::drawing_of(id));
                 if !placed.active {
                     d.commands.entity(entity).insert(Visibility::Hidden);
                 }

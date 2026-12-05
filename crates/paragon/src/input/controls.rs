@@ -950,7 +950,7 @@ pub(crate) struct DragFrame<'w, 's> {
     pointer: Pointer<'w, 's>,
     cameras: Query<'w, 's, (&'static Camera, &'static GlobalTransform), With<crate::render::render_path::PathCamera>>,
     creatures: Query<'w, 's, (&'static ScriptObject, &'static GlobalTransform)>,
-    objects: crate::scripting::Objects<'w>,
+    objects: crate::scripting::Objects<'w, 's>,
 }
 
 /// The drag box's outline on the screen.

@@ -46,7 +46,7 @@ pub(super) struct ChooseFrame<'w, 's> {
 #[derive(SystemParam)]
 pub(super) struct SpeakerFace<'w, 's> {
     faces: Query<'w, 's, (&'static ScriptObject, &'static crate::creature::face::FacePlay)>,
-    objects: crate::scripting::Objects<'w>,
+    objects: crate::scripting::Objects<'w, 's>,
 }
 
 /// The keys' messages through the conversation mode's group (input.rs; `Input::RegisterActions` 0x006E30D0's fixed

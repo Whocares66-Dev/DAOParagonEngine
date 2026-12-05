@@ -336,26 +336,26 @@ mod tests {
         app.add_message::<crate::camera::CameraTarget>()
             .add_systems(Update, mark_controlled);
         let hero = rules::rules(app.world()).hero();
-        let stale = app
-            .world_mut()
-            .spawn((
-                ScriptObject(hero),
+        let stale = crate::scripting::objects::spawn_drawing(
+            app.world_mut(),
+            hero,
+            (
                 Walker::default(),
                 Controlled,
                 InheritedVisibility::HIDDEN,
                 Transform::default(),
-            ))
-            .id();
-        let fresh = app
-            .world_mut()
-            .spawn((
-                ScriptObject(hero),
+            ),
+        );
+        let fresh = crate::scripting::objects::spawn_drawing(
+            app.world_mut(),
+            hero,
+            (
                 Walker::default(),
                 Player,
                 InheritedVisibility::VISIBLE,
                 Transform::default(),
-            ))
-            .id();
+            ),
+        );
         app.update();
         assert!(app.world().get::<Controlled>(fresh).is_some());
         assert!(app.world().get::<Controlled>(stale).is_none());
@@ -426,23 +426,26 @@ mod tests {
             },
             ..Default::default()
         };
-        let driven = app
-            .world_mut()
-            .spawn((
-                ScriptObject(hero),
+        let driven = crate::scripting::objects::spawn_drawing(
+            app.world_mut(),
+            hero,
+            (
                 walking(true),
                 Controlled,
                 InheritedVisibility::HIDDEN,
                 Transform::default(),
-            ))
-            .id();
-        app.world_mut().spawn((
-            ScriptObject(hero),
-            Walker::default(),
-            Player,
-            InheritedVisibility::VISIBLE,
-            Transform::default(),
-        ));
+            ),
+        );
+        crate::scripting::objects::spawn_drawing(
+            app.world_mut(),
+            hero,
+            (
+                Walker::default(),
+                Player,
+                InheritedVisibility::VISIBLE,
+                Transform::default(),
+            ),
+        );
         app.update();
         let left = app.world().get::<Walker>(driven).unwrap();
         assert_eq!(left.motion, Motion::Stopping);

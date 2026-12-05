@@ -116,7 +116,7 @@ pub(crate) struct Core<'w, 's> {
         ),
         With<Performer>,
     >,
-    objects: Objects<'w>,
+    objects: Objects<'w, 's>,
 }
 
 impl Core<'_, '_> {
@@ -239,7 +239,7 @@ fn spawn_dead(world: &mut World) {
 }
 
 /// A host part run as its schedule: a creature's with [`PassCreature`] made the creature whose turn it is, its entity the
-/// one the index has for it now.
+/// drawing its id finds now (`objects::drawing_in`).
 fn host_part(world: &mut World, part: HostPart) {
     let turn = match part {
         HostPart::Switched => return world.run_schedule(FrameSwitched),
@@ -247,9 +247,7 @@ fn host_part(world: &mut World, part: HostPart) {
         HostPart::Projectiles => return world.run_schedule(ClientProjectiles),
         HostPart::Twitch(turn) | HostPart::Statue(turn) | HostPart::Step(turn) => turn,
     };
-    let entity = world
-        .get_resource::<super::objects::ObjectEntities>()
-        .and_then(|index| index.get(turn.id));
+    let entity = super::objects::drawing_in(world, turn.id);
     world.insert_resource(PassCreature {
         id: turn.id,
         entity,
@@ -300,25 +298,33 @@ mod tests {
     #[derive(Component)]
     struct Marked;
 
-    /// Fixture: the id of the creature whose turn it is.
-    const ID: u32 = 7;
-
     /// When a creature's host part queues a change to the app's world (a command step's root motion, its controller let
     /// go), the change shall be made before the part hands back to core's walk of the frame, so that core's next step and
     /// every later part of the frame see it.
     #[test]
     fn a_host_parts_commands_are_applied_before_the_next_core_step() {
         let mut app = App::new();
-        app.init_resource::<super::super::objects::ObjectEntities>();
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        let id = {
+            let w = rules::rules_mut(app.world_mut());
+            let area = w.module();
+            w.add(
+                paragon_core::world::state::object::ObjectType::Creature,
+                "turn",
+                "",
+                area,
+                paragon_core::math::Vec3::ZERO,
+            )
+        };
         app.add_schedule(schedule(CreatureStep));
         app.add_systems(CreatureStep, |mut commands: Commands, pass: Res<PassCreature>| {
             if let Some(entity) = pass.entity {
                 commands.entity(entity).insert(Marked);
             }
         });
-        let creature = app.world_mut().spawn(ScriptObject(ID)).id();
+        let creature = crate::scripting::objects::spawn_drawing(app.world_mut(), id, ());
         let turn = paragon_core::frame::Turn {
-            id: ID,
+            id,
             ..Default::default()
         };
         host_part(app.world_mut(), HostPart::Step(turn));

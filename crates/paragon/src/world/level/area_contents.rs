@@ -555,7 +555,7 @@ fn finish_area(d: &mut Drawing, area: &crate::world::area::Area, drawn: AreaDraw
                 if hidden {
                     d.commands.entity(entity).insert(Visibility::Hidden);
                 }
-                d.commands.entity(entity).insert(crate::scripting::ScriptObject(object));
+                d.commands.entity(entity).queue(crate::scripting::objects::drawing_of(object));
                 // One with no model is not drawn as a placeable is: a body bag whose corpse has decayed is drawn by
                 // `draw_made` once the save's LootableCreatureAppearanceType (+0x668) names its model (`corpse_model_of`),
                 // which it does for an entity that is not `Usable`.
@@ -572,7 +572,7 @@ fn finish_area(d: &mut Drawing, area: &crate::world::area::Area, drawn: AreaDraw
                         .entity(entity)
                         .insert(crate::scripting::performer::play_rows::StartRow(row));
                 }
-                d.commands.entity(entity).insert(crate::scripting::ScriptObject(object));
+                d.commands.entity(entity).queue(crate::scripting::objects::drawing_of(object));
                 if !placed.active {
                     d.commands.entity(entity).insert(Visibility::Hidden);
                 }

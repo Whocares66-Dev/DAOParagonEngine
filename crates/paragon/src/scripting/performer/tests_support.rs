@@ -2,7 +2,7 @@
 
 use crate::creature::clipset::ClipSet;
 use crate::scripting::performer::Performer;
-use crate::scripting::{ScriptObject, rules};
+use crate::scripting::rules;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::world::state::object::ObjectType;
@@ -21,17 +21,17 @@ pub(super) fn creature(app: &mut App) -> (Entity, u32) {
         w.add(ObjectType::Creature, "c", "c", area, paragon_core::math::Vec3::ZERO)
     };
     let node = AnimationNodeIndex::new(1);
-    let entity = app
-        .world_mut()
-        .spawn((
-            ScriptObject(id),
+    let entity = crate::scripting::objects::spawn_drawing(
+        app.world_mut(),
+        id,
+        (
             Performer::new(node, HashMap::default()),
             crate::world::level::Walker::default(),
             AnimationPlayer::default(),
             ClipSet::new(),
             Transform::IDENTITY,
-        ))
-        .id();
+        ),
+    );
     (entity, id)
 }
 

@@ -215,6 +215,7 @@ mod tests {
         use paragon_core::ai::movement::Motion;
         use paragon_core::game_modes::staging::EntryStep;
         let mut app = App::new();
+        crate::scripting::rules::rules_into(app.world_mut(), paragon_core::world::World::default());
         app.add_message::<EntryAct>()
             .add_message::<PlayRowNow>()
             .add_systems(Update, entry_acts);
@@ -233,22 +234,36 @@ mod tests {
             walker.anim.set_move_weights(true, 0.0, None, None);
             walker
         };
-        let creature = |app: &mut App, id: u32| {
-            app.world_mut()
-                .spawn((
-                    ScriptObject(id),
+        // A creature of the rules' world, drawn running: its id and its drawing.
+        let creature = |app: &mut App| {
+            let id = {
+                let w = crate::scripting::rules::rules_mut(app.world_mut());
+                let area = w.module();
+                w.add(
+                    paragon_core::world::state::object::ObjectType::Creature,
+                    "c",
+                    "",
+                    area,
+                    paragon_core::math::Vec3::ZERO,
+                )
+            };
+            let drawing = crate::scripting::objects::spawn_drawing(
+                app.world_mut(),
+                id,
+                (
                     Performer::new(bevy::animation::graph::AnimationNodeIndex::new(0), Default::default()),
                     running(),
-                ))
-                .id()
+                ),
+            );
+            (id, drawing)
         };
-        let (controlled, owner) = (creature(&mut app, 7), creature(&mut app, 8));
+        let ((controlled_id, controlled), (owner_id, owner)) = (creature(&mut app), creature(&mut app));
         app.world_mut().write_message(EntryAct {
-            object: 7,
+            object: controlled_id,
             step: EntryStep::StopControlled,
         });
         app.world_mut().write_message(EntryAct {
-            object: 8,
+            object: owner_id,
             step: EntryStep::HardStop,
         });
         app.update();

@@ -171,7 +171,7 @@ pub(in crate::scripting) struct FetchFigures<'w, 's> {
             &'static crate::world::level::ClipTree,
         ),
     >,
-    objects: crate::scripting::Objects<'w>,
+    objects: crate::scripting::Objects<'w, 's>,
 }
 
 /// The file a row's clip is read from, and whether it is the effect creator's override tree's: the creator's tree is

@@ -389,9 +389,7 @@ mod clear_transition_tests {
                 .anim
                 .set_mode(paragon_core::ai::movement::anim_controller::Mode::Transition(held));
         }
-        let entity = world
-            .spawn((walker, player, ClipSet::new(), crate::scripting::ScriptObject(object)))
-            .id();
+        let entity = crate::scripting::objects::spawn_drawing(&mut world, object, (walker, player, ClipSet::new()));
         // The record as the system takes it: what the world holds as it runs.
         let record = RecordView::of(
             &rules::rules(&world)

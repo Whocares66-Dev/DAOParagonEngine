@@ -951,7 +951,7 @@ pub(in crate::scripting) struct Poses<'w, 's> {
         ),
     >,
     bodies: Query<'w, 's, (&'static ScriptObject, &'static crate::world::level::ClipTree), With<Performer>>,
-    objects: crate::scripting::Objects<'w>,
+    objects: crate::scripting::Objects<'w, 's>,
     figures: Query<
         'w,
         's,

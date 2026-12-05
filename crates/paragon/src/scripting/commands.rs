@@ -629,7 +629,7 @@ pub(crate) struct StepFrame<'w, 's> {
     >,
     projectile_sounds: MessageWriter<'w, crate::audio::creature_sound::ProjectileSound>,
     making: super::abilities::ProjectileMaking<'w, 's>,
-    objects: super::Objects<'w>,
+    objects: super::Objects<'w, 's>,
 }
 
 /// The figure's rest pose held apart from the app's world beside its body ([`with_body`]), where it has one: what a clip
@@ -1180,7 +1180,6 @@ mod tests {
             .init_resource::<Time>()
             .init_resource::<crate::scripting::ScriptCache>()
             .init_resource::<ScriptTrace>()
-            .init_resource::<crate::scripting::objects::ObjectEntities>()
             .init_resource::<Assets<AnimationGraph>>()
             .init_resource::<Assets<AnimationClip>>()
             .init_resource::<crate::audio::creature_sound::ClipNames>()
@@ -1193,17 +1192,17 @@ mod tests {
             run: Some(AnimationNodeIndex::new(RUN)),
             ..Default::default()
         };
-        let creature = app
-            .world_mut()
-            .spawn((
-                ScriptObject(id),
+        let creature = crate::scripting::objects::spawn_drawing(
+            app.world_mut(),
+            id,
+            (
                 performer,
                 AnimationPlayer::default(),
                 ClipSet::default(),
                 Transform::default(),
                 walker,
-            ))
-            .id();
+            ),
+        );
         app.insert_resource(PassCreature {
             id,
             entity: Some(creature),

@@ -1,111 +1,165 @@
-//! Each object's entity: [`ScriptObject`] names the object of the script world an entity draws, and its hooks keep
-//! [`ObjectEntities`], the one index from an object's id to its entity, which every lookup by id reads ([`Objects`]);
-//! [`despawn_destroyed`] lets the entity of an object the world destroyed go.
+//! Each object's drawings: an entity that draws one of the rules' objects [`Draws`] the object's entity (a Bevy
+//! relationship, whose target [`Drawings`] Bevy keeps on the object's entity), and names the object by its id in
+//! [`ScriptObject`] for the readers that still look it up so (plan-b2c step R2 turns them to [`Draws`]). [`Objects`]
+//! finds an object's drawing by its id through core's object table; an object's entity despawned marks its drawings
+//! [`Gone`] ([`mark_gone`]), found by the id until [`despawn_gone`] lets them go at the end of the frame.
 //!
-//! An object has one entity: an area's level and the hero's walked entity are despawned before the next area's are made
-//! (world/transition.rs `change_area`, save/savegame/loading.rs), a creature drawn again is despawned before it is drawn
-//! (`redraw_changed`, `draw_made`'s body bag), and the hero redrawn keeps its entity (`redraw_hero`).
+//! A drawing is its own entity, under the level's root (the game's Z-up turn, CLAUDE.md), not the object's: the root is
+//! despawned at an area change and a load (world/transition.rs `change_area`, save/savegame/loading.rs) and takes its
+//! drawings with it, while the objects it drew outlive it (the hero first). So the relationship is not linked: an object's
+//! despawn leaves its drawings, and the drawings' despawn leaves the object. An object has one drawing: an area's level and
+//! the hero's walked entity are despawned before the next area's are made, a creature drawn again is despawned before it
+//! is drawn (`redraw_changed`, `draw_made`'s body bag), and the hero redrawn keeps its entity (`redraw_hero`).
 
-use bevy::ecs::lifecycle::HookContext;
 use bevy::ecs::system::SystemParam;
-use bevy::ecs::world::DeferredWorld;
 use bevy::prelude::*;
-use std::collections::BTreeMap;
+use paragon_core::world::state::object_table::ObjectId;
+use paragon_core::world::state::object_table::Objects as Table;
 
-/// The object an entity is in the script world. Immutable, so that every change is an insert its hooks see and the index
-/// ([`ObjectEntities`]) misses none: an entity that comes to draw another object (the hero's walked entity once the hero
-/// is made again, `redraw_hero`) has the component inserted again.
+/// The object an entity draws, by its id in the rules' world: what the readers not yet turned to [`Draws`] look an object
+/// up by. Immutable, so that a drawing that comes to draw another object (the hero's walked entity once the hero is made
+/// again, `redraw_hero`) has it inserted again, with [`Draws`] beside it ([`draw`]).
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
-#[component(immutable, on_insert = index_object, on_discard = unindex_object)]
+#[component(immutable)]
 pub struct ScriptObject(pub u32);
 
-/// Each object's entity, by the object's id, kept by [`ScriptObject`]'s hooks: an entity is in it from the insert of its
-/// component to the component's removal or the entity's despawn. Read through [`Objects`].
-#[derive(Resource, Default, Debug)]
-pub struct ObjectEntities(BTreeMap<u32, Entity>);
+/// The object's entity a drawing draws (core's object table finds it by the object's id). Bevy keeps the other side,
+/// [`Drawings`] on the object's entity, so that a drawing reaches its object's components and an object its drawings with
+/// no id looked up. Not linked: see the module's head.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+#[relationship(relationship_target = Drawings)]
+pub struct Draws(pub Entity);
 
-impl ObjectEntities {
-    /// The entity drawing the object, if one does.
-    pub fn get(&self, id: u32) -> Option<Entity> {
-        self.0.get(&id).copied()
+/// The drawings of an object ([`Draws`]'s target, on the object's entity), in the order they came to draw it: the last is
+/// the newest, the one found.
+#[derive(Component, Debug, PartialEq, Eq)]
+#[relationship_target(relationship = Draws)]
+pub struct Drawings(Vec<Entity>);
+
+/// A drawing whose object's entity was despawned this frame (destroyed by the rules, let go with its area, or put back by a
+/// world moved in), by the object's id: found by it ([`Objects::entity`]) until the frame's end, when [`despawn_gone`]
+/// lets it go. The visual effects' stops look a destroyed owner up so in the frame of the destroy (render/vfx/start.rs
+/// `plan_effects`; `RemoveEffectsOfObject` 0x0079EC20, called by `~CCObject` 0x0069A440).
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Gone(pub u32);
+
+/// `entity` made the drawing of the object of id `id`: its [`ScriptObject`], and [`Draws`] the object's entity where the
+/// rules' world has the object (a drawing of another object moves to this one; a drawing of an id with no object draws no
+/// entity). A drawing made to draw is no longer [`Gone`].
+pub(crate) fn draw(entity: &mut EntityWorldMut, id: u32) {
+    let object = entity.world().get_resource::<Table>().and_then(|table| table.entity(id));
+    entity.insert(ScriptObject(id)).remove::<Gone>();
+    match object {
+        Some(object) => {
+            entity.insert(Draws(object));
+        }
+        None => {
+            entity.remove::<Draws>();
+        }
     }
 }
 
-/// [`ScriptObject`]'s insert: the entity is the object's. A second entity for an id that has one is a fault of the
-/// drawing (an object has one entity, the module's head), named in the log; the newer is the one found.
-fn index_object(mut world: DeferredWorld, context: HookContext) {
-    let entity = context.entity;
-    let Some(&ScriptObject(id)) = world.get::<ScriptObject>(entity) else {
-        return;
-    };
-    if world.get_resource::<ObjectEntities>().is_none() {
-        // A world with no index yet (a test's, which has no ScriptPlugin): it is made, and the entity put in it, once the
-        // insert's commands are applied, which an exclusive insert does before it returns.
-        world.commands().queue(move |world: &mut World| {
-            if world.get::<ScriptObject>(entity) == Some(&ScriptObject(id)) {
-                world.get_resource_or_init::<ObjectEntities>().0.insert(id, entity);
-            }
-        });
-        return;
-    }
-    if let Some(other) = world.resource_mut::<ObjectEntities>().0.insert(id, entity)
-        && other != entity
-    {
-        warn!("object {id} is drawn by two entities, {other} and {entity}: the newer is the one found");
-    }
+/// [`draw`] as a command, for a drawing made through `Commands`: the object's entity is looked up as the command is
+/// applied.
+pub(crate) fn drawing_of(id: u32) -> impl EntityCommand {
+    move |mut entity: EntityWorldMut| draw(&mut entity, id)
 }
 
-/// [`ScriptObject`]'s removal or replacement (the entity despawned, the component taken off or inserted again): the entity
-/// is no longer the object's. An older entry of another entity is left as it is.
-fn unindex_object(mut world: DeferredWorld, context: HookContext) {
-    let entity = context.entity;
-    let Some(&ScriptObject(id)) = world.get::<ScriptObject>(entity) else {
-        return;
-    };
-    if let Some(mut index) = world.get_resource_mut::<ObjectEntities>()
-        && index.0.get(&id) == Some(&entity)
-    {
-        index.0.remove(&id);
-    }
+/// The newest of an object's drawings.
+fn newest(drawings: &Drawings) -> Option<Entity> {
+    drawings.collection().last().copied()
 }
 
-/// The index as a system reads it: an object's entity by its id. A world with no index has no object drawn.
+/// The drawings as a system finds them by an object's id: through core's object table to the object's entity and its
+/// [`Drawings`], or the drawing an object despawned this frame left ([`Gone`]). A world with no rules has no object drawn.
 #[derive(SystemParam)]
-pub struct Objects<'w> {
-    index: Option<Res<'w, ObjectEntities>>,
+pub struct Objects<'w, 's> {
+    table: Option<Res<'w, Table>>,
+    drawings: Query<'w, 's, &'static Drawings>,
+    gone: Query<'w, 's, (Entity, &'static Gone)>,
 }
 
-impl Objects<'_> {
-    /// The entity drawing the object, if one does.
+impl Objects<'_, '_> {
+    /// The entity drawing the object, if one does: its newest drawing, else, through the frame its entity was despawned
+    /// in, the drawing it left.
     pub fn entity(&self, id: u32) -> Option<Entity> {
-        self.index.as_ref()?.get(id)
+        let drawn = self
+            .table
+            .as_ref()
+            .and_then(|table| table.entity(id))
+            .and_then(|object| self.drawings.get(object).ok())
+            .and_then(newest);
+        drawn.or_else(|| {
+            self.gone
+                .iter()
+                .find(|(_, gone)| gone.0 == id)
+                .map(|(entity, _)| entity)
+        })
     }
 }
 
-/// The entity of each object the world destroyed since the last frame (`World::destroyed`, in the order destroyed) is
-/// despawned, at the end of the frame of the destroy: every system of the frame has seen it (the visual effects' stops,
-/// `start_effects`, find the destroyed owner's entity), and none of a later frame does. Until now nothing took the list,
-/// and the entity stayed, hidden by `show_active` because the object was missing (`scene::drawn`).
+/// [`Objects::entity`] for an exclusive system, over the whole world.
+pub(crate) fn drawing_in(world: &World, id: u32) -> Option<Entity> {
+    let drawn = world
+        .get_resource::<Table>()
+        .and_then(|table| table.entity(id))
+        .and_then(|object| world.get::<Drawings>(object))
+        .and_then(newest);
+    drawn.or_else(|| {
+        let mut gone = world.try_query::<(Entity, &Gone)>()?;
+        gone.iter(world)
+            .find(|(_, gone)| gone.0 == id)
+            .map(|(entity, _)| entity)
+    })
+}
+
+/// An object's entity despawned: each of its drawings marked [`Gone`] by the object's id, before Bevy takes their
+/// [`Draws`] off as the target goes. The drawing stays to the end of the frame ([`despawn_gone`]): every system of the
+/// frame sees it, none of a later frame does.
+pub(crate) fn mark_gone(
+    despawn: On<Despawn<ObjectId>>,
+    objects: Query<(&ObjectId, &Drawings)>,
+    mut commands: Commands,
+) {
+    let Ok((&ObjectId(id), drawings)) = objects.get(despawn.entity) else {
+        return;
+    };
+    for drawing in drawings.iter() {
+        commands.entity(drawing).try_insert(Gone(id));
+    }
+}
+
+/// The drawings of objects despawned this frame ([`Gone`]) let go at its end, every system of the frame having seen them
+/// (the visual effects' stops find the destroyed owner's drawing) and none of a later frame seeing them. The rules' list
+/// of the objects destroyed (`WorldState::destroyed`) said which before the relationship; the drawings now learn it from
+/// the despawn itself, and the list, which nothing else in the app reads, is emptied here as before.
 ///
-/// The hero's walked entity ([`crate::world::level::hero::Player`]) is not despawned: a hero destroyed is made again at once
-/// (`ResetForCharGen` 0x0069E120, `CreateHeroFromChargen` 0x0069DF10: the old deleted and a new one made), and the walked
-/// entity draws the new one (`redraw_hero` inserts its [`ScriptObject`] again).
-pub(crate) fn despawn_destroyed(
+/// The hero's walked entity ([`crate::world::level::hero::Player`]) is not let go, only unmarked: a hero destroyed is made
+/// again at once (`ResetForCharGen` 0x0069E120, `CreateHeroFromChargen` 0x0069DF10: the old deleted and a new one made),
+/// and the walked entity draws the new one (`redraw_hero` makes it the new hero's drawing).
+pub(crate) fn despawn_gone(
     mut commands: Commands,
     mut state: crate::scripting::rules::StateMut,
-    objects: Objects,
-    walked: Query<(), With<crate::world::level::hero::Player>>,
+    gone: Query<(Entity, Has<crate::world::level::hero::Player>), With<Gone>>,
 ) {
-    if state.destroyed.is_empty() {
-        return;
+    if !state.destroyed.is_empty() {
+        state.destroyed.clear();
     }
-    for id in std::mem::take(&mut state.destroyed) {
-        if let Some(entity) = objects.entity(id)
-            && !walked.contains(entity)
-        {
+    for (entity, walked) in &gone {
+        if walked {
+            commands.entity(entity).remove::<Gone>();
+        } else {
             commands.entity(entity).despawn();
         }
     }
+}
+
+/// A drawing of the object of id `id` spawned with `bundle`, as the level's drawing makes one ([`draw`]).
+#[cfg(test)]
+pub(crate) fn spawn_drawing(world: &mut World, id: u32, bundle: impl Bundle) -> Entity {
+    let mut entity = world.spawn(bundle);
+    draw(&mut entity, id);
+    entity.id()
 }
 
 #[cfg(test)]
@@ -115,60 +169,82 @@ mod tests {
     use paragon_core::math::Vec3;
     use paragon_core::world::state::object::ObjectType;
 
-    fn index(app: &App) -> &ObjectEntities {
-        app.world().resource::<ObjectEntities>()
+    /// An app with the rules' world installed, the despawn's observer and the end of the frame's let-go, as the script
+    /// plugin has them.
+    fn app() -> App {
+        let mut app = App::new();
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        app.add_observer(mark_gone).add_systems(Last, despawn_gone);
+        app
     }
 
-    /// While an entity has an object's [`ScriptObject`], the index shall answer that entity for the object's id; once the
-    /// entity is despawned the id shall have none, and an entity spawned for the id after it shall be the one answered.
+    /// A placeable made in the rules' world, in its module.
+    fn placeable(app: &mut App, tag: &str) -> u32 {
+        let w = rules::rules_mut(app.world_mut());
+        let area = w.module();
+        w.add(ObjectType::Placeable, tag, "", area, Vec3::ZERO)
+    }
+
+    /// The drawing a system finds for the object of id `id`.
+    fn found(app: &mut App, id: u32) -> Option<Entity> {
+        app.world_mut()
+            .run_system_cached_with(|In(id): In<u32>, objects: Objects| objects.entity(id), id)
+            .expect("the lookup runs")
+    }
+
+    /// While an entity draws an object, the object's id shall find that entity, and the object's entity shall have it
+    /// among its drawings; once the drawing is despawned the id shall find none, and a drawing made for the id after it
+    /// shall be the one found.
     #[test]
-    fn the_index_follows_an_objects_entity_through_spawn_and_despawn() {
-        let mut app = App::new();
-        let first = app.world_mut().spawn(ScriptObject(7)).id();
-        assert_eq!(index(&app).get(7), Some(first));
+    fn an_objects_drawing_is_found_by_its_id_while_it_draws_it() {
+        let mut app = app();
+        let id = placeable(&mut app, "drawn");
+        let first = spawn_drawing(app.world_mut(), id, ());
+        assert_eq!(found(&mut app, id), Some(first));
+        let object = app.world().resource::<Table>().entity(id).expect("the object's entity");
+        assert_eq!(app.world().get::<Draws>(first), Some(&Draws(object)));
+        assert_eq!(app.world().get::<Drawings>(object).and_then(newest), Some(first));
         app.world_mut().despawn(first);
-        assert_eq!(index(&app).get(7), None);
-        let second = app.world_mut().spawn(ScriptObject(7)).id();
-        assert_eq!(index(&app).get(7), Some(second));
+        assert_eq!(found(&mut app, id), None);
+        let second = spawn_drawing(app.world_mut(), id, ());
+        assert_eq!(found(&mut app, id), Some(second));
     }
 
-    /// When an entity's [`ScriptObject`] is inserted again with another id (the hero's walked entity drawing the hero made
-    /// again), the index shall answer the entity for the new id and nothing for the old; when the component is taken off,
-    /// nothing for either.
+    /// When a drawing is made the drawing of another object (the hero's walked entity drawing the hero made again), the new
+    /// object's id shall find it and the old one's none; when it is made the drawing of an id with no object, neither
+    /// shall, and it shall draw no entity.
     #[test]
-    fn an_entity_that_draws_another_object_moves_in_the_index() {
-        let mut app = App::new();
-        app.init_resource::<ObjectEntities>();
-        let walked = app.world_mut().spawn(ScriptObject(3)).id();
-        app.world_mut().entity_mut(walked).insert(ScriptObject(4));
-        assert_eq!(index(&app).get(3), None);
-        assert_eq!(index(&app).get(4), Some(walked));
-        app.world_mut().entity_mut(walked).remove::<ScriptObject>();
-        assert_eq!(index(&app).get(4), None);
+    fn a_drawing_that_draws_another_object_is_found_by_the_new_id_only() {
+        let mut app = app();
+        let (old, new) = (placeable(&mut app, "old"), placeable(&mut app, "new"));
+        let walked = spawn_drawing(app.world_mut(), old, ());
+        draw(&mut app.world_mut().entity_mut(walked), new);
+        assert_eq!(found(&mut app, old), None);
+        assert_eq!(found(&mut app, new), Some(walked));
+        assert_eq!(app.world().get::<ScriptObject>(walked), Some(&ScriptObject(new)));
+        draw(
+            &mut app.world_mut().entity_mut(walked),
+            paragon_core::scripting::value::OBJECT_INVALID,
+        );
+        assert_eq!(found(&mut app, new), None);
+        assert_eq!(app.world().get::<Draws>(walked), None);
     }
 
     /// When an object is destroyed in a frame, its entity shall be gone at that frame's end, and every other object's
     /// entity kept; the hero's walked entity shall be kept when the hero is destroyed, for the hero made again.
     #[test]
     fn a_destroyed_objects_entity_is_gone_in_the_frame_of_the_destroy() {
-        let mut app = App::new();
-        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
-        app.init_resource::<ObjectEntities>()
-            .add_systems(Last, despawn_destroyed);
-        let (first, second, kept, hero) = {
-            let w = rules::rules_mut(app.world_mut());
-            let area = w.module();
-            let first = w.add(ObjectType::Placeable, "first", "", area, Vec3::ZERO);
-            let second = w.add(ObjectType::Placeable, "second", "", area, Vec3::ZERO);
-            let kept = w.add(ObjectType::Placeable, "kept", "", area, Vec3::ZERO);
-            (first, second, kept, w.hero())
-        };
-        let spawn = |app: &mut App, id: u32| app.world_mut().spawn(ScriptObject(id)).id();
-        let (first_e, second_e, kept_e) = (spawn(&mut app, first), spawn(&mut app, second), spawn(&mut app, kept));
-        let hero_e = app
-            .world_mut()
-            .spawn((ScriptObject(hero), crate::world::level::hero::Player))
-            .id();
+        let mut app = app();
+        let (first, second, kept) = (
+            placeable(&mut app, "first"),
+            placeable(&mut app, "second"),
+            placeable(&mut app, "kept"),
+        );
+        let hero = rules::rules(app.world()).hero();
+        let first_e = spawn_drawing(app.world_mut(), first, ());
+        let second_e = spawn_drawing(app.world_mut(), second, ());
+        let kept_e = spawn_drawing(app.world_mut(), kept, ());
+        let hero_e = spawn_drawing(app.world_mut(), hero, crate::world::level::hero::Player);
         app.add_systems(Update, move |world: &mut World| {
             for id in [second, first, hero] {
                 rules::rules_mut(world).destroy(id);
@@ -179,7 +255,7 @@ mod tests {
         assert!(app.world().get_entity(second_e).is_err());
         assert!(app.world().get_entity(kept_e).is_ok());
         assert!(app.world().get_entity(hero_e).is_ok());
-        assert_eq!(index(&app).get(kept), Some(kept_e));
+        assert_eq!(found(&mut app, kept), Some(kept_e));
         assert!(rules::rules(app.world()).destroyed.is_empty());
     }
 
@@ -192,17 +268,10 @@ mod tests {
     /// (render/vfx/start.rs `start_effects`; `RemoveEffectsOfObject` 0x0079EC20, called by `~CCObject` 0x0069A440).
     #[test]
     fn a_destroyed_owners_drawing_is_found_by_its_id_through_the_frame_of_the_destroy() {
-        let mut app = App::new();
-        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
-        app.init_resource::<ObjectEntities>()
-            .init_resource::<Found>()
-            .add_systems(Last, despawn_destroyed);
-        let owner = {
-            let w = rules::rules_mut(app.world_mut());
-            let area = w.module();
-            w.add(ObjectType::Placeable, "owner", "", area, Vec3::ZERO)
-        };
-        let drawing = app.world_mut().spawn(ScriptObject(owner)).id();
+        let mut app = app();
+        app.init_resource::<Found>();
+        let owner = placeable(&mut app, "owner");
+        let drawing = spawn_drawing(app.world_mut(), owner, ());
         let destroy_once = move |world: &mut World, mut done: Local<bool>| {
             if !*done {
                 *done = true;

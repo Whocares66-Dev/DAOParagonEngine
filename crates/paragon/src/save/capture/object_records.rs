@@ -554,7 +554,7 @@ mod tests {
         let mut player = bevy::animation::AnimationPlayer::default();
         let node = bevy::animation::graph::AnimationNodeIndex::new(1);
         set.load_saved(&mut player, SITTING, node, std::time::Duration::ZERO);
-        ecs.spawn((crate::scripting::ScriptObject(drawn), set));
+        crate::scripting::objects::spawn_drawing(&mut ecs, drawn, set);
         let record = |id| SavedCreature {
             id,
             looping_animation: Some(SAVED_BEFORE),

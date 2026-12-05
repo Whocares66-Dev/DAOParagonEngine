@@ -1,5 +1,6 @@
 //! A creature drawn again where it stands: an appearance changed, a cut's clothes, the hero's looks.
 
+use crate::scripting::objects::Draws;
 use crate::scripting::rules;
 use crate::world::level::Install;
 use crate::world::level::creature_spawn::{ClipTree, DrawnAs};
@@ -214,17 +215,21 @@ pub(super) fn keep_through_redress(
 /// The hero redrawn where it stands when its looks change: its appearance (a shape taken) or what
 /// it has equipped.
 pub fn redraw_hero(world: &mut World) {
-    // A hero made again (`ResetForCharGen` 0x0069E120 deletes the hero and makes a new creature) is the one walked.
-    // Its object is inserted again (`ScriptObject` is immutable), so the index by id follows it.
+    // A hero made again (`ResetForCharGen` 0x0069E120 deletes the hero and makes a new creature) is the one walked: the
+    // walked entity is made its drawing. So is one whose hero has another entity under the same id (a world moved in keeps
+    // the ids, not the entities, and the old entity's despawn took the drawing's `Draws` off).
     let hero = rules::rules(world).hero();
-    let mut walked = world.query_filtered::<(Entity, &crate::scripting::ScriptObject), With<Player>>();
+    let object = world
+        .get_resource::<paragon_core::world::state::object_table::Objects>()
+        .and_then(|table| table.entity(hero));
+    let mut walked = world.query_filtered::<(Entity, &crate::scripting::ScriptObject, Option<&Draws>), With<Player>>();
     let moved: Vec<Entity> = walked
         .iter(world)
-        .filter(|(_, o)| o.0 != hero)
-        .map(|(e, _)| e)
+        .filter(|(_, o, draws)| o.0 != hero || draws.map(|d| d.0) != object)
+        .map(|(e, ..)| e)
         .collect();
     for entity in moved {
-        world.entity_mut(entity).insert(crate::scripting::ScriptObject(hero));
+        crate::scripting::objects::draw(&mut world.entity_mut(entity), hero);
     }
     let look = crate::creature::character::hero_look(rules::rules(world));
     let mut players = world.query_filtered::<(Entity, Option<&HeroDrawnFrom>), With<Player>>();
@@ -366,7 +371,7 @@ mod redraw_changed_tests {
 #[cfg(test)]
 mod hero_made_again_tests {
     use super::redraw_hero;
-    use crate::scripting::objects::{ObjectEntities, despawn_destroyed};
+    use crate::scripting::objects::{despawn_gone, drawing_in, mark_gone, spawn_drawing};
     use crate::scripting::{ScriptObject, rules};
     use crate::world::level::Player;
     use bevy::prelude::*;
@@ -386,17 +391,16 @@ mod hero_made_again_tests {
     fn the_hero_made_again_is_walked_by_the_same_drawing() {
         let mut app = App::new();
         rules::rules_into(app.world_mut(), paragon_core::world::World::default());
-        app.init_resource::<ObjectEntities>()
+        app.add_observer(mark_gone)
             .add_systems(Update, (make_the_hero_again, redraw_hero).chain())
-            .add_systems(Last, despawn_destroyed);
+            .add_systems(Last, despawn_gone);
         let old = rules::rules(app.world()).hero();
-        let walked = app.world_mut().spawn((ScriptObject(old), Player)).id();
+        let walked = spawn_drawing(app.world_mut(), old, Player);
         app.update();
         let new = rules::rules(app.world()).hero();
         assert_ne!(new, old, "a new creature is the hero");
         assert_eq!(app.world().get::<ScriptObject>(walked), Some(&ScriptObject(new)));
-        let index = app.world().resource::<ObjectEntities>();
-        assert_eq!(index.get(new), Some(walked));
-        assert_eq!(index.get(old), None);
+        assert_eq!(drawing_in(app.world(), new), Some(walked));
+        assert_eq!(drawing_in(app.world(), old), None);
     }
 }

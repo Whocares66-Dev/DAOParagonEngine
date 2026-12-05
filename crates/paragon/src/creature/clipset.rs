@@ -1547,15 +1547,11 @@ mod tests {
         rules::rules_into(world, script);
         let mut player = AnimationPlayer::default();
         player.start(node);
-        Some(
-            world
-                .spawn((
-                    ClipSet::with_table(std::sync::Arc::new(HeldName)),
-                    crate::scripting::ScriptObject(object),
-                    player,
-                ))
-                .id(),
-        )
+        Some(crate::scripting::objects::spawn_drawing(
+            world,
+            object,
+            (ClipSet::with_table(std::sync::Arc::new(HeldName)), player),
+        ))
     }
 
     /// Whether the creature's record holds a clip.
@@ -1668,15 +1664,11 @@ mod tests {
         let graph = app.world_mut().resource_mut::<Assets<AnimationGraph>>().add(graph);
         let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
         set.play(&mut player, ROW_A, node, Duration::ZERO);
-        let creature = app
-            .world_mut()
-            .spawn((
-                set,
-                player,
-                AnimationGraphHandle(graph),
-                crate::scripting::ScriptObject(object),
-            ))
-            .id();
+        let creature = crate::scripting::objects::spawn_drawing(
+            app.world_mut(),
+            object,
+            (set, player, AnimationGraphHandle(graph)),
+        );
         let done = move |world: &paragon_core::world::World| world.get(object).is_some_and(|o| !o.deactivating);
         app.add_systems(First, |mut frames: ResMut<DoneFrames>| frames.now += 1)
             .add_systems(Update, move |world: &mut World| {

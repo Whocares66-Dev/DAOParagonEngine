@@ -409,15 +409,11 @@ mod tests {
             if dead { 0 } else { 5 },
         );
         assert_eq!(script.creature_dead(id), dead);
-        let controlled = app
-            .world_mut()
-            .spawn((
-                Transform::default(),
-                driven_walker(),
-                Controlled,
-                crate::scripting::ScriptObject(id),
-            ))
-            .id();
+        let controlled = crate::scripting::objects::spawn_drawing(
+            app.world_mut(),
+            id,
+            (Transform::default(), driven_walker(), Controlled),
+        );
         (app, controlled)
     }
 

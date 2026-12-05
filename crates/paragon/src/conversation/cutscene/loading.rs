@@ -64,7 +64,7 @@ pub(crate) fn take_asked(world: &mut paragon_core::world::World, install: &daoli
 pub(crate) struct EnterFrame<'w, 's> {
     commands: Commands<'w, 's>,
     drawings: Drawings<'w, 's>,
-    objects: crate::scripting::Objects<'w>,
+    objects: crate::scripting::Objects<'w, 's>,
     controlled: Query<
         'w,
         's,

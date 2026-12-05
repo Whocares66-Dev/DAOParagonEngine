@@ -650,7 +650,7 @@ impl Plugin for ScriptPlugin {
         if !rules::has_rules(app.world()) {
             World::install(app.world_mut());
         }
-        app.init_resource::<objects::ObjectEntities>()
+        app.add_observer(objects::mark_gone)
             .init_resource::<ScriptCache>()
             .init_resource::<ScriptTrace>()
             .init_resource::<HostOrders>()
@@ -810,11 +810,11 @@ impl Plugin for ScriptPlugin {
                     tutorial_option,
                 ),
             )
-            // A destroyed object's entity goes at the end of the frame of its destroy, before a transition's or a load's
+            // A destroyed object's drawing goes at the end of the frame of its destroy, before a transition's or a load's
             // routine makes the next area's.
             .add_systems(
                 Last,
-                objects::despawn_destroyed.before(crate::world::transition::update_loading_mode),
+                objects::despawn_gone.before(crate::world::transition::update_loading_mode),
             )
             // `FrameStep` (0x004025C0): the animation manager's update after the frame clock's.
             .add_systems(

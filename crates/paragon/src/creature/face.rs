@@ -342,7 +342,7 @@ pub struct FaceTiming {
 pub struct FaceLookup<'w, 's> {
     install: Res<'w, crate::world::level::Install>,
     speakers: Query<'w, 's, (&'static ScriptObject, &'static HasFigure)>,
-    objects: crate::scripting::Objects<'w>,
+    objects: crate::scripting::Objects<'w, 's>,
     rigs: Query<'w, 's, (), With<FaceRig>>,
 }
 

@@ -547,7 +547,7 @@ mod tests {
         let mut app = App::new();
         rules::rules_into(app.world_mut(), world);
         app.add_plugins(ClipEventsPlugin);
-        let creature = app.world_mut().spawn(ScriptObject(id)).id();
+        let creature = crate::scripting::objects::spawn_drawing(app.world_mut(), id, ());
         let figure = app
             .world_mut()
             .spawn((crate::creature::figure::FigureOf(creature), ChildOf(creature)))

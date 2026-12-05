@@ -39,11 +39,11 @@ pub(crate) fn on_entity(queue: &mut CommandQueue, entity: Entity, write: impl Fn
 #[derive(SystemParam)]
 pub(crate) struct Drawings<'w, 's> {
     creatures: Query<'w, 's, (Entity, &'static ScriptObject, &'static Transform)>,
-    objects: crate::scripting::Objects<'w>,
+    objects: crate::scripting::Objects<'w, 's>,
 }
 
 impl Drawings<'_, '_> {
-    /// Each object's entity with its place, by the object's id: the entity the index finds for the object, where it is
+    /// Each object's entity with its place, by the object's id: the drawing its id finds, where it is
     /// placed. Read before a bind, which runs over the whole world.
     pub(crate) fn places(&self) -> HashMap<u32, (Entity, Transform)> {
         self.creatures
@@ -1467,16 +1467,18 @@ mod tests {
             area,
             Vec3::ZERO.core(),
         );
-        let creature = ecs
-            .spawn((
-                ScriptObject(object),
+        crate::scripting::rules::rules_into(&mut ecs, world);
+        let creature = crate::scripting::objects::spawn_drawing(
+            &mut ecs,
+            object,
+            (
                 Transform::default(),
                 crate::world::level::ClipTree {
                     appearance: FIXTURE_CREATURE_APPEARANCE,
                     gender: FIXTURE_CREATURE_GENDER,
                 },
-            ))
-            .id();
+            ),
+        );
         let plays = || {
             vec![CutsceneAction {
                 kind_type: ANIMATION,
@@ -1512,9 +1514,15 @@ mod tests {
         // LoadCutscene's pair for the actor named "guard".
         let mut paired = vec![rules::player::Paired::default(); playing.cut.actors.len()];
         let names: Vec<&str> = playing.cut.actors.iter().map(|a| a.name.as_str()).collect();
-        rules::player::bind_object_id_to_actor_by_tag(&world, &names, "guard", object, &mut paired);
+        rules::player::bind_object_id_to_actor_by_tag(
+            crate::scripting::rules::rules(&ecs),
+            &names,
+            "guard",
+            object,
+            &mut paired,
+        );
         playing.paired = paired;
-        bind_over(&mut ecs, &mut playing, &mut world);
+        bind_over(&mut ecs, &mut playing);
         let entities: Vec<Option<Entity>> = playing.actors.iter().map(|a| a.entity).collect();
         let answers = entities
             .into_iter()
@@ -1531,13 +1539,13 @@ mod tests {
 
     /// A one-actor cut whose actor's mapping tag is `tag`, at model level `lod`, bound over a world holding one object of
     /// `kind` with that tag, drawn by an entity of its own; `paired` has LoadCutscene's pair give the actor that object
-    /// before the bind. Answers the cut as played, the world and the object.
+    /// before the bind. Answers the cut as played, the world (the rules' in it) and the object.
     fn bind_tagged(
         kind: paragon_core::world::state::object::ObjectType,
         tag: &str,
         lod: i32,
         paired: bool,
-    ) -> (Playing, paragon_core::world::World, u32) {
+    ) -> (Playing, World, u32) {
         let mut ecs = World::new();
         let mut world = paragon_core::world::World::default();
         let area = world.add(
@@ -1551,7 +1559,8 @@ mod tests {
         let hero = world.hero();
         world.put_in_area(hero, area);
         let object = world.add(kind, tag, tag, area, Vec3::X.core());
-        ecs.spawn((ScriptObject(object), Transform::default()));
+        crate::scripting::rules::rules_into(&mut ecs, world);
+        crate::scripting::objects::spawn_drawing(&mut ecs, object, Transform::default());
         let cut = Cutscene {
             actors: vec![CutsceneActor {
                 id: 1,
@@ -1567,20 +1576,21 @@ mod tests {
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         if paired {
             let mut pair = rules::player::Paired::default();
-            rules::player::bind_object_to_actor(&world, object, &mut pair);
+            rules::player::bind_object_to_actor(crate::scripting::rules::rules(&ecs), object, &mut pair);
             playing.paired = vec![pair];
         }
-        bind_over(&mut ecs, &mut playing, &mut world);
-        (playing, world, object)
+        bind_over(&mut ecs, &mut playing);
+        (playing, ecs, object)
     }
 
-    /// `playing` bound with no scripts over `world`, drawn in `ecs` (the drawings read first, the app's writes applied
-    /// after), as a script's cut is.
-    fn bind_over(ecs: &mut World, playing: &mut Playing, world: &mut paragon_core::world::World) {
+    /// `playing` bound with no scripts over the rules' world in `ecs`, drawn there (the drawings read first, the app's
+    /// writes applied after), as a script's cut is.
+    fn bind_over(ecs: &mut World, playing: &mut Playing) {
         use bevy::ecs::system::RunSystemOnce;
         let drawn = ecs.run_system_once(|drawings: Drawings| drawings.places()).unwrap();
         let ids = ecs.entity_allocator().build_remote_allocator();
         let mut queue = bevy::ecs::world::CommandQueue::default();
+        let world = crate::scripting::rules::rules_mut(ecs);
         bind(&mut queue, &ids, playing, world, &mut NoScripts, &[], &drawn, None);
         queue.apply(ecs);
     }
@@ -1620,7 +1630,7 @@ mod tests {
             LOD,
             false,
         );
-        let o = world.get(guard).unwrap();
+        let o = crate::scripting::rules::rules(&world).get(guard).unwrap();
         assert_eq!(
             o.unavailable_levels,
             paragon_core::rendering::model_lod_level::forced_unavailable_levels(LOD)
@@ -1645,7 +1655,7 @@ mod tests {
             false,
         );
         assert_eq!(playing.actors[0].object, Some(chest));
-        let o = world.get(chest).unwrap();
+        let o = crate::scripting::rules::rules(&world).get(chest).unwrap();
         assert_eq!(o.unavailable_levels, 0);
         assert!(o.creature_data().is_none(), "a placeable has no look to keep");
     }
@@ -1660,7 +1670,7 @@ mod tests {
             0,
             false,
         );
-        let o = world.get(guard).unwrap();
+        let o = crate::scripting::rules::rules(&world).get(guard).unwrap();
         assert_eq!(o.creature_data().unwrap().cut_worn, Some(0x37));
     }
 

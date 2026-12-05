@@ -1426,6 +1426,74 @@ mod tests {
         }
     }
 
+    /// What the effects' plan ended in each frame.
+    #[derive(Resource, Default)]
+    struct Ended(Vec<Vec<(Entity, Ending)>>);
+
+    /// When an object is destroyed in a frame, the effects drawn on its drawing shall be stopped in that frame, a
+    /// placeable's with their cessation played: one held against the object, and one no game object placed, matched by the
+    /// drawing it is drawn on, which is found by the destroyed object's id through the frame though the object's entity is
+    /// gone. An effect drawn on another object's drawing shall be kept. [`RemoveEffectsOfObject` 0x0079EC20, called by
+    /// `~CCObject` 0x0069A440 with stopGracefully true]
+    #[test]
+    fn a_destroyed_owners_effects_are_stopped_in_the_frame_of_the_destroy() {
+        use crate::scripting::objects::{despawn_gone, mark_gone, spawn_drawing};
+        let mut app = App::new();
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        app.add_observer(mark_gone)
+            .init_resource::<MoveMarkers>()
+            .init_resource::<crate::world::level::ShownArea>()
+            .init_resource::<Ended>();
+        let placeable = |app: &mut App, tag: &str| {
+            let w = rules::rules_mut(app.world_mut());
+            let area = w.module();
+            w.add(
+                paragon_core::world::state::object::ObjectType::Placeable,
+                tag,
+                "",
+                area,
+                paragon_core::math::Vec3::ZERO,
+            )
+        };
+        let (owner, kept) = (placeable(&mut app, "owner"), placeable(&mut app, "kept"));
+        app.world_mut().spawn(LevelRoot);
+        let owner_drawing = spawn_drawing(app.world_mut(), owner, ());
+        let kept_drawing = spawn_drawing(app.world_mut(), kept, ());
+        let mut held = VisualEffect::bare([None, None, None, None], owner_drawing);
+        held.objects = EffectObjects::create(owner, false, None);
+        let held = app.world_mut().spawn(held).id();
+        let placed = app
+            .world_mut()
+            .spawn(VisualEffect::bare([None, None, None, None], owner_drawing))
+            .id();
+        app.world_mut()
+            .spawn(VisualEffect::bare([None, None, None, None], kept_drawing));
+        let destroy_once = move |world: &mut World, mut done: Local<bool>| {
+            if !*done {
+                *done = true;
+                rules::rules_mut(world).destroy(owner);
+            }
+        };
+        let record = |In(plan): In<Option<EffectPlan>>, mut ended: ResMut<Ended>| {
+            let mut ends = plan.map_or_else(Vec::new, |plan| plan.ends);
+            ends.sort();
+            ended.0.push(ends);
+        };
+        app.add_systems(
+            Update,
+            (destroy_once, take_effect_orders.pipe(plan_effects).pipe(record)).chain(),
+        )
+        .add_systems(Last, despawn_gone);
+        app.update();
+        let mut stopped = vec![(held, Ending::Stop), (placed, Ending::Stop)];
+        stopped.sort();
+        assert_eq!(app.world().resource::<Ended>().0, [stopped]);
+        assert!(
+            app.world().get_entity(owner_drawing).is_err(),
+            "the drawing gone at the frame's end"
+        );
+    }
+
     fn item(parent: Option<usize>, hook: Option<u8>) -> EffectItem {
         EffectItem {
             parent,
