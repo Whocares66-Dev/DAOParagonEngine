@@ -500,7 +500,7 @@ fn a_temporary_animated_effect_is_lengthened_by_a_clip_that_plays_once() {
         ..held(KNOCKDOWN, DURATION_TEMPORARY, 0, c, 1)
     };
     w.get_mut(c).unwrap().effects = vec![knock].into();
-    w.now = 4.0;
+    w.clock_mut().now = 4.0;
     rule(&mut w, Some(&clips), |f| {
         crate::game::effects::suspend::apply_all_effects(&mut f.game, c, Notify::Quiet)
     });
@@ -551,16 +551,16 @@ fn a_lengthened_effect_ends_at_the_update_that_reaches_its_duration_and_clip() {
             loops,
         };
         let (mut w, c) = holder("keeper");
-        w.now = 10.0;
+        w.clock_mut().now = 10.0;
         update(&mut w, None, c);
         apply_kind(&mut w, Some(&data), c, KNOCKDOWN, duration_type, seconds);
-        w.now = stands;
+        w.clock_mut().now = stands;
         assert!(
             update(&mut w, Some(&data), c).is_empty(),
             "{case}: no event at {stands}"
         );
         assert_eq!(listed(&w, c), [(KNOCKDOWN, false)], "{case}: standing at {stands}");
-        w.now = ends;
+        w.clock_mut().now = ends;
         let told = update(&mut w, Some(&data), c);
         assert_eq!(
             told.first().map(String::as_str),
@@ -1546,7 +1546,7 @@ fn a_paralysis_queues_its_execute_effect() {
 #[test]
 fn a_paralysis_stands_with_no_apply_effect() {
     let mut w = World::default();
-    w.now = 2.0;
+    w.clock_mut().now = 2.0;
     let c = drawn(&mut w, "keeper");
     let e = EffectData {
         duration_ms: 5000,

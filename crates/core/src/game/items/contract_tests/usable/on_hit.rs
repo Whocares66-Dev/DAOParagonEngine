@@ -116,7 +116,7 @@ fn a_blow_without_a_result_raises_nothing_and_a_miss_only_the_impact() {
 fn a_landed_blow_queues_attack_impact_to_the_attacker() {
     let mut g = usable_game();
     let (c, d, _, _) = blow_scene(&mut g);
-    g.w.now = 2.0;
+    g.w.clock_mut().now = 2.0;
     let events = struck(&mut g, c, d, &one_blow(HIT, d, MAIN_SWING), false);
     let impacts: Vec<&(u32, EventData)> = events.iter().filter(|(_, e)| e.kind == ATTACK_IMPACT).collect();
     let [(to, e)] = impacts[..] else {

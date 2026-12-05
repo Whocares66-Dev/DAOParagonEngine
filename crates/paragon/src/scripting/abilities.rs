@@ -1059,7 +1059,7 @@ mod cast_end_tests {
         };
         let mut host = Host {
             ground: None,
-            now: world.now as f32,
+            now: world.clock().now as f32,
             ms: 16.0,
             install,
             talks: None,

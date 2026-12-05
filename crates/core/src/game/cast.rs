@@ -997,14 +997,14 @@ mod tests {
             ..Default::default()
         });
         // Its launch reads the destination and keeps the hook it fell back to; nothing moves.
-        w.now = 1.0;
+        w.clock_mut().now = 1.0;
         crate::game::effects::projectiles::fly_projectiles(&mut w, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
         assert_eq!(
             w.get(p).unwrap().projectile.as_ref().unwrap().hook,
             FALLBACK_TARGET_HOOK
         );
         // Its next step reaches the node, where it arrives.
-        w.now = 2.0;
+        w.clock_mut().now = 2.0;
         let ended =
             crate::game::effects::projectiles::fly_projectiles(&mut w, &mut |_, _, _| None, &mut |_, _, _, _| {
                 Vec::new()

@@ -257,7 +257,7 @@ impl World {
     }
 }
 
-impl crate::world::WorldState {
+impl World {
     /// Whether the world's update runs this frame: the current mode runs the world (its slot +0x48, asked once a frame by
     /// `GameModeController::Update` at 0x00641FA8 for both `ClientAIMaster::Update` 0x0064A2D0 and
     /// `AIMaster::UpdateObjects` 0x0064B010), the game is not paused (`CClientExoApp::SetPaused` 0x005D6740 stops the world

@@ -1331,7 +1331,7 @@ fn a_clears_command_complete_is_queued_for_the_next_drain() {
     w.add_command(c, of(WAIT));
     w.start_next(c, &crate::game::NoTables);
     let _ = completes(&mut w, c);
-    w.now = 4.0;
+    w.clock_mut().now = 4.0;
     w.clear_all_commands(c);
     let mut queued: Vec<Queued> = std::iter::from_fn(|| w.next_given())
         .filter(|q| q.event.kind == COMMAND_COMPLETE)

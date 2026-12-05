@@ -225,7 +225,7 @@ fn set_ability_result_writes_nothing_without_a_creatures_use_under_way() {
 fn an_ability_impact_event_queues_cast_impact_from_the_cast_record() {
     use crate::scripting::event_types::ability_cast_impact::{ABILITY, HIT, RESULT, TARGET};
     let (mut w, caster, target) = using();
-    w.now = 5.0;
+    w.clock_mut().now = 5.0;
     let q = impact(&mut w, None, caster, filled(target), "");
     assert_eq!(
         (q.at, q.event.kind, q.script.as_deref()),
@@ -666,7 +666,7 @@ fn launched_toward(aim: Vec3) -> Flying {
 fn an_ability_projectiles_arrival_queues_cast_impact_to_its_receiver() {
     use crate::scripting::event_types::ability_cast_impact::{ABILITY, RESULT};
     let (mut w, caster, target) = using();
-    w.now = 5.0;
+    w.clock_mut().now = 5.0;
     let flying = launched_toward(Vec3::new(4.0, 15.0, 6.0));
     for (case, receiver) in [("the caster", caster), ("another", target)] {
         queue_ability_cast_impact(
@@ -746,7 +746,7 @@ fn a_use_with_no_cast_clip_queues_cast_impact_from_the_record() {
     use crate::scripting::event_types::ability_cast_impact::{ABILITY, RESULT};
     let (mut w, caster, target) = using();
     let mut scripts = keeper();
-    w.now = 2.0;
+    w.clock_mut().now = 2.0;
     crate::test_support::creature_data_mut(w.get_mut(caster).unwrap()).cast = CastRecord {
         ability: ARCANE_BOLT,
         target,

@@ -62,7 +62,7 @@
 //!
 //! The clock, the queue and the passes:
 //! 1. Due times are seconds, not the exe's (day, whole millisecond). The exe files an event at `WorldTime` plus the
-//!    delay, a (day, ms) pair compared by `CompareTimes` 0x00A35BE0; `Queued::at` is an `f64` of `World::now`, which is
+//!    delay, a (day, ms) pair compared by `CompareTimes` 0x00A35BE0; `Queued::at` is an `f64` of `WorldClock::now`, which is
 //!    not quantised (world/state/ai_master.rs `add_event_delta_time_by`, `insert_now`, `insert_later`). Two events
 //!    queued in different frames for the same millisecond tie in the exe and are decided by the insert rule; here they
 //!    need not tie. queue.rs puts every event at whole milliseconds, where both agree; a sub-millisecond pair's order
@@ -346,12 +346,12 @@ pub(super) fn stop_clocks(w: &mut World, on: bool) {
 
 /// Whether the animation manager is paused, as the stop of the clocks tells it (slot 0x14 at 0x005D55AD).
 pub(super) fn animation_paused(w: &World) -> bool {
-    w.interface.animation_pause.paused()
+    w.clock().animation_pause.paused()
 }
 
 /// The animation manager paused or unpaused by a direct call, as a cutscene's enter unpauses it (0x00692B29).
 pub(super) fn set_animation_paused(w: &mut World, on: bool) {
-    w.interface.animation_pause.set_paused(on);
+    w.clock_mut().animation_pause.set_paused(on);
 }
 
 /// The tutorial control's training mode (+0x88), as a tutorial's script sets it.
@@ -3380,7 +3380,7 @@ pub(super) fn decayed(w: &mut World, c: u32) {
         }),
         ..Default::default()
     });
-    w.now += 2.0;
+    w.clock_mut().now += 2.0;
     crate::game::combat::decay::decay_corpses(&mut functions(w), 2.0);
     w.destroy_due();
 }

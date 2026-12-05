@@ -567,7 +567,7 @@ mod tests {
     /// A world with a hero in an area, its world timer set to (`day`, `ms`) at `now` 10 and then run to `now` 10 + `run`.
     fn timer_world(day: i32, ms: i32, run: f64) -> World {
         let mut world = World::default();
-        world.now = 10.0;
+        world.clock_mut().now = 10.0;
         world.set_clocks(day, ms, 0.0);
         let area = world.add(
             ObjectType::Area,
@@ -578,7 +578,7 @@ mod tests {
         );
         world.hero();
         paragon_core::game::party::membership::adopt_party(&mut world, area);
-        world.now = 10.0 + run;
+        world.clock_mut().now = 10.0 + run;
         world
     }
 
@@ -616,7 +616,7 @@ mod tests {
     fn save_0x00a35fd0_writes_a_frozen_timers_kept_reading() {
         let mut world = timer_world(450_280, 1_000, 2.0);
         world.set_held(true);
-        world.tick(world.now + 50.0);
+        world.tick(world.clock().now + 50.0);
         assert_eq!(saved_timer(&world), (450_280, 3_000));
     }
 
@@ -627,10 +627,10 @@ mod tests {
         let saved = saved_timer(&timer_world(450_280, 5_610_030, 2.0));
         assert_eq!(saved, (450_280, 5_612_030));
         let mut loaded = timer_world(saved.0, saved.1, 0.0);
-        loaded.now = 900.0;
+        loaded.clock_mut().now = 900.0;
         loaded.set_clocks(saved.0, saved.1, 0.0);
         assert_eq!(saved_timer(&loaded), saved);
-        loaded.now = 905.0;
+        loaded.clock_mut().now = 905.0;
         assert_eq!(saved_timer(&loaded), (450_280, 5_617_030));
     }
 
@@ -794,9 +794,9 @@ mod tests {
             scripting::events::Queued,
         };
         let mut world = World::default();
-        world.now = 40.0;
+        world.clock_mut().now = 40.0;
         world.set_clocks(450_280, 5_610_030, 4_241.0);
-        world.now = 50.0;
+        world.clock_mut().now = 50.0;
         let hero = world.hero();
         let area = world.add(
             ObjectType::Area,
@@ -889,7 +889,7 @@ mod tests {
         let _ = std::fs::remove_file(path);
         assert_eq!(read.hero.commands, first.hero.commands);
         let mut again = World::default();
-        again.now = 900.0;
+        again.clock_mut().now = 900.0;
         again.set_clocks(read.world_timer.0, read.world_timer.1, f64::from(read.seconds_played));
         let hero2 = again.hero();
         let area2 = again.add(
@@ -909,7 +909,7 @@ mod tests {
         );
         crate::save::savecommand::restore_tactics(&mut again, hero2, read.hero.tactics.as_ref().unwrap());
         savegame::world_restore::restore_events(&mut again, &read);
-        again.now = 905.0;
+        again.clock_mut().now = 905.0;
         let second = capture(&again, None, &tree, &Default::default(), &|_, _| None).expect("capture");
         assert_eq!(
             second.world_timer,
@@ -2003,7 +2003,7 @@ mod tests {
     fn a_pending_destroy_survives_a_save() {
         let mut world = World::default();
         world.set_clocks(450_280, 5_610_030, 10.0);
-        world.now = 50.0;
+        world.clock_mut().now = 50.0;
         let area = world.add(
             ObjectType::Area,
             "tst100ar",
@@ -2034,7 +2034,7 @@ mod tests {
 
         // A world without the door yet, as a load is before its area's objects are placed.
         let mut again = World::default();
-        again.now = 900.0;
+        again.clock_mut().now = 900.0;
         again.set_clocks(first.world_timer.0, first.world_timer.1, 10.0);
         let area = again.add(
             ObjectType::Area,
@@ -2064,7 +2064,7 @@ mod tests {
             Some(again.world_ms() + i64::from(DESTROY_AFTER_MS)),
             "due as far on as it was"
         );
-        again.now = 902.0;
+        again.clock_mut().now = 902.0;
         assert!(again.next_due().is_none(), "the destroy runs no script");
         assert!(again.get(door).is_none());
     }
@@ -2072,7 +2072,7 @@ mod tests {
     /// A world at a timer with nothing queued.
     fn event_world() -> World {
         let mut w = World::default();
-        w.now = 50.0;
+        w.clock_mut().now = 50.0;
         w.set_clocks(450_162, 2_000_000, 0.0);
         w
     }

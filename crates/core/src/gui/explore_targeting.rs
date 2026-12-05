@@ -2283,7 +2283,7 @@ mod tests {
 
     /// A cooldown on [`ORDER_ABILITY`] for `who`, so `CanUseAbility` refuses it.
     fn cool_down(w: &mut World, who: u32) {
-        w.now = 1.0;
+        w.clock_mut().now = 1.0;
         w.get_mut(who)
             .unwrap()
             .abilities
@@ -2484,7 +2484,7 @@ mod tests {
             .unwrap()
             .abilities
             .give(crate::game::abilities::held::AbilityType::Talent, ORDER_ABILITY);
-        w.now = 1.0;
+        w.clock_mut().now = 1.0;
         w.get_mut(caster)
             .unwrap()
             .abilities

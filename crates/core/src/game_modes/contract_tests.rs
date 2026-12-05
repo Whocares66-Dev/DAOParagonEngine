@@ -221,7 +221,7 @@ fn shown(w: &mut World) -> Vec<Shown> {
 
 /// A timeline of `updates` controller updates after `call`, one host second apart.
 pub(super) fn timeline(w: &mut World, call: impl FnOnce(&mut World), updates: usize) -> Trace<Shown> {
-    let mut now = w.now;
+    let mut now = w.clock().now;
     Trace::run(w, shown, call, updates, move |w| {
         now += 1.0;
         update(w, now);

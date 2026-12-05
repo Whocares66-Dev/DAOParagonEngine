@@ -39,7 +39,7 @@ fn restore_decay(world: &mut World, save: &Save) {
 /// held for them (the saved events, step 0x12; the selection, step 0x15). Scripts run where the exe runs them (a restored
 /// creature's EQUIP), so the hero's see the plots as step 0xB has them: not yet read.
 ///
-/// `now` is the host's clock (the scripts' `World::now`, the app's elapsed seconds), set before anything
+/// `now` is the host's clock (the scripts' `WorldClock::now`, the app's elapsed seconds), set before anything
 /// is restored: what the save keeps as time left (effects, the queue's events) comes due from it, not
 /// from 0, which a load into a running game would put in the past. `frame_clock` is the frame clock's total where the
 /// app runs one (`EclipseGame` +0xB4), which the load's sample of the time played is taken on (`CCPlayer::LoadFromSave`);
@@ -92,7 +92,7 @@ fn world_from_save_running(
 fn module_made(game: &std::path::Path, install: &daolib_sys::Index, save: &Save, clocks: (f64, Option<f64>)) -> World {
     let mut world = crate::scripting::world_of_campaign(game, install);
     let (now, frame_clock) = clocks;
-    world.now = now;
+    world.clock_mut().now = now;
     if let Some(total) = frame_clock {
         world.set_frame_clock(total);
     }
@@ -643,13 +643,13 @@ mod tests {
         // plain event of any other id is now kept, not dropped.)
         save.events = vec![event(2_002_500, script(81))];
         let mut world = World::default();
-        world.now = 50.0;
+        world.clock_mut().now = 50.0;
         world.set_clocks(save.world_timer.0, save.world_timer.1, 0.0);
         restore_events(&mut world, &save);
         assert_eq!(world.queue_len(), 1);
-        world.now = 52.4;
+        world.clock_mut().now = 52.4;
         assert!(world.next_due().is_none());
-        world.now = 52.6;
+        world.clock_mut().now = 52.6;
         let due = world.next_due().expect("due 2.5 s after the load");
         assert_eq!((due.event.kind, due.event.creator, due.event.target), (81, 7, 9));
         assert_eq!(due.event.data.floats(), vec![1.013]);
@@ -697,7 +697,7 @@ mod tests {
             event(24, 2_002_000, payload(1001, vec![1.0, 2.0, 3.0], vec![42])),
         ];
         let mut world = World::default();
-        world.now = 50.0;
+        world.clock_mut().now = 50.0;
         world.set_clocks(450_162, 2_000_000, 0.0);
         restore_events(&mut world, &save);
         assert_eq!(world.queue_len(), 2, "one queue holds both");
@@ -755,7 +755,7 @@ mod tests {
             }),
         }];
         let mut world = World::default();
-        world.now = 50.0;
+        world.clock_mut().now = 50.0;
         world.set_clocks(450_162, 2_000_000, 0.0);
         restore_events(&mut world, &save);
         let written = crate::save::capture::game_record::events_of(&world);

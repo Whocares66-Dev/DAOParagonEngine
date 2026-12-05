@@ -488,7 +488,7 @@ impl AmbientDialogs {
         self.clear(talk, BarkClear::of(owner, false));
         self.buckets.insert(self.entries.len());
         self.entries
-            .push(BarkEntry::ambient_dialog_entry(owner, talk.world.now));
+            .push(BarkEntry::ambient_dialog_entry(owner, talk.world.clock().now));
         let mut conversation = conversation;
         conversation.play_ambient_line(talk, line, self);
         self.put_back(talk, conversation);

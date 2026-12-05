@@ -38,7 +38,7 @@ fn the_resurrect_queues_death_res_party_for_the_controlled_creature() {
     ];
     for Raised { case, controlled, now } in cases {
         let mut w = dead(controlled);
-        w.now = now;
+        w.clock_mut().now = now;
         w.interface.captured_on_death = true;
         assert!(death_resurrect(&mut w), "{case}");
         let (module, c) = (w.module(), id(&w, controlled));

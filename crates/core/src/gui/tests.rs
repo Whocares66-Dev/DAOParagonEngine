@@ -649,7 +649,7 @@ fn flycam_hidden_and_the_start_menu() {
         GameMode::FlyCam,
         "filed, not switched (0x005DD51F)"
     );
-    world.tick(world.now); // the controller's update takes it (0x00641F9A)
+    world.tick(world.clock().now); // the controller's update takes it (0x00641F9A)
     assert_eq!(world.game_mode_controller.mode(), GameMode::Pregame);
     // The music object's +0x94 (end-of-game credits) and the pregame data's scene: 62 with credits, -1 without.
     assert!(world.interface.end_credits_music);
@@ -717,7 +717,7 @@ fn showstartmenu_0x0066a5a0_no_argument_is_without_credits_and_pops_nothing() {
     assert_eq!(stack, [Value::Int(7)]);
     assert!(!world.interface.end_credits_music);
     assert_eq!(world.interface.pregame_scene, -1);
-    world.tick(world.now);
+    world.tick(world.clock().now);
     assert_eq!(world.game_mode_controller.mode(), GameMode::Pregame);
 }
 
@@ -728,7 +728,7 @@ fn showstartmenu_0x0066a5a0_files_pregame_for_the_controllers_update() {
     world.switch_mode_at_once(GameMode::Explore, true);
     show_start_menu(&mut world, vec![int(0)], 1).unwrap();
     assert_eq!(world.game_mode_controller.mode(), GameMode::Explore);
-    world.tick(world.now);
+    world.tick(world.clock().now);
     assert_eq!(world.game_mode_controller.mode(), GameMode::Pregame);
 }
 
@@ -752,7 +752,7 @@ fn showstartmenu_0x0066a5a0_a_training_mode_keeps_the_pause() {
     world.interface.training_mode = 1;
     show_start_menu(&mut world, vec![int(0)], 1).unwrap();
     assert!(world.paused());
-    world.tick(world.now);
+    world.tick(world.clock().now);
     assert_eq!(world.game_mode_controller.mode(), GameMode::Pregame);
 }
 
@@ -767,7 +767,7 @@ fn showstartmenu_0x0066a5a0_a_non_int_fails_with_nothing_changed() {
     assert!(!world.interface.end_credits_music);
     assert_eq!(world.interface.pregame_scene, scene);
     assert!(world.paused());
-    world.tick(world.now);
+    world.tick(world.clock().now);
     assert_eq!(world.game_mode_controller.mode(), GameMode::Explore);
 }
 
@@ -1422,7 +1422,7 @@ fn popups_pickers_and_death_are_asked_of_the_host() {
         GameMode::Explore,
         "filed, not switched (0x00660DB1)"
     );
-    world.tick(world.now); // the controller's update takes the stack first (0x00640AB0, 0x00641F9A)
+    world.tick(world.clock().now); // the controller's update takes the stack first (0x00640AB0, 0x00641F9A)
     assert_eq!(world.game_mode_controller.mode(), GameMode::PartyPicker);
     assert_eq!(
         world.game_mode_controller.base_request_mode(),
@@ -2417,7 +2417,7 @@ fn a_cutscene_asked_switches_no_mode_until_loaded() {
         GameMode::Explore,
         "filed, not switched (0x0066D467)"
     );
-    world.tick(world.now); // the controller's update takes it (0x00641F9A)
+    world.tick(world.clock().now); // the controller's update takes it (0x00641F9A)
     assert_eq!(world.game_mode_controller.mode(), GameMode::Cutscene);
     assert_eq!(world.cutscene_mode.request().map(|r| r.name.as_str()), Some("broken"));
 }
@@ -2518,7 +2518,7 @@ fn a_request_made_in_a_conversation_waits_for_its_end() {
     // Outside a conversation the cut is the host's at once.
     world.switch_mode_at_once(GameMode::Explore, true);
     world.load_cutscene("other".into(), Vec::new());
-    world.tick(world.now); // the controller's update takes it (0x00641F9A)
+    world.tick(world.clock().now); // the controller's update takes it (0x00641F9A)
     assert_eq!(world.game_mode_controller.mode(), cut);
     assert_eq!(world.cutscene_mode.request().map(|r| r.name.as_str()), Some("other"));
 }
@@ -2957,7 +2957,7 @@ fn setsharedcharareaname_0x0065f8f0_pushes_nothing() {
 #[test]
 fn messages_go_to_the_log_and_defaults_answer_nothing() {
     let mut world = World::default();
-    world.now = 12.5;
+    world.clock_mut().now = 12.5;
     let hero = world.hero();
     // The campaign's level cap of 25: properties' experience Max (row 19) and 26 experience rows under it; and
     // achievement 3's record, unlocked at 100, whose count is kept.
@@ -4190,7 +4190,7 @@ fn for_script_open_fade_map_0x007000a0_asks_nothing_but_the_fade_map() {
     assert_eq!(world.interface.open_container, Some(5));
     assert!(!asked(&world, Screen::ItemUpgrade));
     assert_eq!(world.interface.store, None);
-    world.tick(world.now);
+    world.tick(world.clock().now);
     assert_eq!(world.game_mode_controller.mode(), GameMode::Explore);
     assert!(asked(&world, Screen::FadeMap), "kept until the host takes it");
 }
@@ -6841,7 +6841,7 @@ fn a_second_cut_waits_for_the_first_and_follows_it_with_no_explore_between() {
     let change = crate::game_modes::game_mode_controller::GAMEMODE_CHANGE;
     world.switch_mode_at_once(GameMode::Explore, true);
     world.load_cutscene("first".into(), Vec::new());
-    world.tick(world.now); // the controller's update takes it (0x00641F9A)
+    world.tick(world.clock().now); // the controller's update takes it (0x00641F9A)
     assert_eq!(
         world.cutscene_mode.take_request().map(|r| r.name),
         Some("first".to_owned())
@@ -6849,7 +6849,7 @@ fn a_second_cut_waits_for_the_first_and_follows_it_with_no_explore_between() {
     told(&mut world);
     world.interface.auto_level_requests.clear();
     world.load_cutscene("second".into(), Vec::new());
-    world.tick(world.now);
+    world.tick(world.clock().now);
     assert!(world.cutscene_mode.request().is_none(), "the first plays on");
     assert!(told(&mut world).is_empty());
     world.leave_cutscene();
@@ -6915,13 +6915,13 @@ fn a_movie_holds_no_clock_waits_out_requests_and_ends_into_the_stack_then_the_ba
         GameMode::Gui,
         "filed, not switched (0x006DC6D0)"
     );
-    world.tick(world.now); // the open screen is interruptible: the controller's update takes it (0x00641F9A)
+    world.tick(world.clock().now); // the open screen is interruptible: the controller's update takes it (0x00641F9A)
     assert_eq!(world.game_mode_controller.mode(), GameMode::Movie);
     assert!(world.interface.movies.is_empty(), "an empty name queues nothing");
     told(&mut world);
     world.tick(10.0);
     world.tick(15.0);
-    assert_eq!(world.now, 15.0, "the world's clock runs through a movie");
+    assert_eq!(world.clock().now, 15.0, "the world's clock runs through a movie");
     assert!(world.update_held(world.module()), "but its pass is skipped");
     world.switch_mode_at_once(GameMode::Pregame, false);
     world.switch_mode_at_once(GameMode::Explore, false);

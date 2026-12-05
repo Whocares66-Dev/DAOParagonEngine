@@ -381,7 +381,7 @@ pub(crate) fn queued(w: &World) -> Vec<(u32, i32)> {
 
 /// The world's clock moved on by `ms`.
 pub(crate) fn later(w: &mut World, ms: u32) {
-    w.now += f64::from(ms) / 1000.0;
+    w.clock_mut().now += f64::from(ms) / 1000.0;
 }
 
 /// The queue drained with `book`'s scripts and no tables: every event due delivered, those its scripts queue due

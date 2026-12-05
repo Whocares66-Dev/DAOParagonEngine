@@ -405,7 +405,7 @@ mod tests {
         let mut f = crate::scripting::delivery::functions(w);
         f.game.tables = Some(&data);
         for _ in 0..n {
-            f.game.world.now += f64::from(seconds);
+            f.game.world.clock_mut().now += f64::from(seconds);
             decay_corpses(&mut f, seconds);
             f.game.world.destroy_due();
         }
@@ -979,7 +979,7 @@ mod tests {
     #[test]
     fn decay_corpse_queues_the_destroy_now_at_the_end_and_a_step_later_before() {
         let mut w = World::default();
-        w.now = 10.0;
+        w.clock_mut().now = 10.0;
         let (end, before) = (corpse(&mut w, 0), corpse(&mut w, 0));
         bagged(&mut w, end);
         bagged(&mut w, before);
@@ -1325,7 +1325,7 @@ mod tests {
     #[test]
     fn update_corpse_decay_ends_the_corpse_at_the_total() {
         let mut w = World::default();
-        w.now = 5.0;
+        w.clock_mut().now = 5.0;
         let (c, pooled) = (corpse(&mut w, 0), corpse(&mut w, 0));
         crate::test_support::creature_data_mut(w.get_mut(pooled).unwrap()).pool = Some(crate::world::pool::PoolRef {
             name: "pool".into(),
@@ -1645,7 +1645,7 @@ mod corpse_tests {
     /// `n` frames of `seconds`, both halves of the decay's update and the destroys due.
     fn run(w: &mut World, seconds: f32, n: usize) {
         for _ in 0..n {
-            w.now += f64::from(seconds);
+            w.clock_mut().now += f64::from(seconds);
             let mut f = crate::scripting::delivery::functions(w);
             f.game.tables = Some(&NO_TABLES);
             decay_corpses_shown(&mut f.game, seconds);

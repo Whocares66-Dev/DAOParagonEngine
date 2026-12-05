@@ -768,7 +768,7 @@ mod tests {
         let (ran, _, _) = show_party_picker_gui(&mut w, Vec::new());
         assert!(ran, "the command does not fail");
         assert_eq!(w.game_mode_controller.mode(), GameMode::Explore, "filed, not switched");
-        w.tick(w.now);
+        w.tick(w.clock().now);
         assert_eq!(
             w.game_mode_controller.mode(),
             GameMode::PartyPicker,

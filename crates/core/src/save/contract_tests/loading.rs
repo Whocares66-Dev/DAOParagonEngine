@@ -137,10 +137,10 @@ fn a_hero_that_cannot_be_made_ends_the_load_at_the_start_menu() {
 #[test]
 fn a_loaded_games_clocks_go_on_from_the_save() {
     let mut w = world();
-    w.now = 30.0;
+    w.clock_mut().now = 30.0;
     w.set_clocks(12, 3_000, 4_000.0);
     assert_eq!(w.world_timer(), (12, 3_000));
     assert!((w.play_time() - 4_000.0).abs() < 1.0, "{}", w.play_time());
-    w.now += 10.0;
+    w.clock_mut().now += 10.0;
     assert!((w.play_time() - 4_010.0).abs() < 1.0, "{}", w.play_time());
 }

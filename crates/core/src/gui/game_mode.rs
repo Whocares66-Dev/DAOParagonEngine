@@ -1015,7 +1015,7 @@ mod game_modes_tests {
         world.tick(1.0);
         assert_eq!(world.game_mode_controller.mode(), GameMode::Movie);
         world.return_to_start_menu(false);
-        world.tick(world.now);
+        world.tick(world.clock().now);
         assert_eq!(
             world.game_mode_controller.mode(),
             GameMode::Movie,
@@ -1024,7 +1024,7 @@ mod game_modes_tests {
         // The start-up list's Finish: +0x84 cleared (0x006DC0F9), then `ReturnToStartMenu(0)` (0x006DC111).
         world.interface.movie.return_to_start_menu = true;
         world.finish_movie();
-        world.tick(world.now);
+        world.tick(world.clock().now);
         assert_eq!(world.game_mode_controller.mode(), GameMode::Pregame);
         let mut told = Vec::new();
         while let Some((_, q)) = world.next_given_to() {

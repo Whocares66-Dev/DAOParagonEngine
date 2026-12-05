@@ -328,7 +328,7 @@ fn creature_reader(f: &mut Functions<'_>, body: &mut dyn ClipEventBody, event: &
     match event.kind {
         ClipEventKind::AttackImpact => {
             if let Some((target, result)) = swing::on_anim_event_attack_impact(&mut f.game, creature, text) {
-                let now = f.game.world.now;
+                let now = f.game.world.clock().now;
                 body.say(format!("{now:.2} s: object {creature} strikes {target}: {result}"));
             }
         }

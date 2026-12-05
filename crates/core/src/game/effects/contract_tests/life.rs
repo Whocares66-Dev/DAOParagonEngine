@@ -1582,14 +1582,14 @@ fn a_placeables_movement_rate_effects_change_nothing() {
 #[test]
 fn a_temporary_effect_ends_at_the_update_that_reaches_its_duration() {
     let (mut w, c) = holder("keeper");
-    w.now = 10.0;
+    w.clock_mut().now = 10.0;
     update(&mut w, None, c);
     apply_kind(&mut w, None, c, TYPE_DAMAGE, DURATION_TEMPORARY, 5.0);
     let id = list_of(&w, c)[0].id.to_string();
-    w.now = 14.9;
+    w.clock_mut().now = 14.9;
     assert!(update(&mut w, None, c).is_empty(), "short of its duration");
     assert_eq!(listed(&w, c), [(TYPE_DAMAGE, false)]);
-    w.now = 15.0;
+    w.clock_mut().now = 15.0;
     // REMOVE_EFFECT with the effect as its effect; GetHasEffects passes over it: it is invalid already.
     assert_eq!(
         update(&mut w, None, c),
@@ -1638,7 +1638,7 @@ fn a_temporary_effect_ends_at_the_update_that_reaches_its_duration() {
             ..fx(1, TYPE_DAMAGE, duration_type)
         }]
         .into();
-        w.now += f64::from(step_ms) / f64::from(crate::ai::ai_slice::MS_PER_SECOND);
+        w.clock_mut().now += f64::from(step_ms) / f64::from(crate::ai::ai_slice::MS_PER_SECOND);
         update(&mut w, None, c);
         let left: Vec<i32> = list_of(&w, c).with_invalid().iter().map(|e| e.elapsed_ms).collect();
         assert_eq!(left, after.into_iter().collect::<Vec<i32>>(), "{case}");
@@ -1652,7 +1652,7 @@ fn a_temporary_effect_ends_at_the_update_that_reaches_its_duration() {
 fn the_time_left_the_effect_bar_shows_is_the_duration_less_the_elapsed_time() {
     let mut w = World::default();
     let c = timed_holder(&mut w);
-    w.now = 1.0;
+    w.clock_mut().now = 1.0;
     frame(&mut w, None);
     let effects = list_of(&w, c);
     let icons = crate::gui::views::effect_icons(effects, |_| false);
@@ -1671,16 +1671,16 @@ fn an_effect_counts_its_holders_own_time() {
     apply_kind(&mut w, None, c, TYPE_DAMAGE, DURATION_TEMPORARY, 5.0);
     w.set_active(c, false);
     assert!(requested(&mut w, None).is_empty());
-    w.now = 10.0;
+    w.clock_mut().now = 10.0;
     w.set_active(c, true);
     assert!(requested(&mut w, None).is_empty());
     assert!(
         update(&mut w, None, c).is_empty(),
         "inactive: the world's ten seconds are not the holder's"
     );
-    w.now = 14.9;
+    w.clock_mut().now = 14.9;
     assert!(update(&mut w, None, c).is_empty());
-    w.now = 15.0;
+    w.clock_mut().now = 15.0;
     assert_eq!(update(&mut w, None, c)[0], REMOVE_EFFECT_EVENT, "its own five seconds");
 
     // A placeable, whose own update takes its timer's step before its effects (`CCPlaceable::Update` 0x0074DA40).
@@ -1692,7 +1692,7 @@ fn an_effect_counts_its_holders_own_time() {
     apply_kind(&mut w, None, p, TYPE_DAMAGE, DURATION_TEMPORARY, 5.0);
     w.set_active(p, false);
     assert!(requested(&mut w, None).is_empty());
-    w.now = 10.0;
+    w.clock_mut().now = 10.0;
     assert!(
         update(&mut w, None, p).is_empty(),
         "an inactive placeable has no update"
@@ -1700,9 +1700,9 @@ fn an_effect_counts_its_holders_own_time() {
     w.set_active(p, true);
     assert!(requested(&mut w, None).is_empty());
     assert!(update(&mut w, None, p).is_empty(), "inactive: not the placeable's time");
-    w.now = 14.9;
+    w.clock_mut().now = 14.9;
     assert!(update(&mut w, None, p).is_empty());
-    w.now = 15.0;
+    w.clock_mut().now = 15.0;
     assert_eq!(
         update(&mut w, None, p)[0],
         REMOVE_EFFECT_EVENT,
@@ -1713,7 +1713,7 @@ fn an_effect_counts_its_holders_own_time() {
     let (mut w, area) = world();
     let c = creature(&mut w, area, 0, Vec3::ZERO);
     w.get_mut(c).unwrap().effects = vec![fx(1, TYPE_DAMAGE, DURATION_TEMPORARY)].into();
-    w.now = 60.0;
+    w.clock_mut().now = 60.0;
     update(&mut w, None, c);
     assert_eq!(list_of(&w, c).with_invalid()[0].elapsed_ms, 0, "the first update");
 
@@ -1723,7 +1723,7 @@ fn an_effect_counts_its_holders_own_time() {
     w.set_dead_for_test(c, false);
     frame(&mut w, None);
     w.get_mut(c).unwrap().effects.push(fx(1, BARE, DURATION_TEMPORARY));
-    w.now = 2.0;
+    w.clock_mut().now = 2.0;
     w.frozen.insert(c);
     frame(&mut w, None);
     assert_eq!(list_of(&w, c).len(), 1, "frozen: a participant's effect waits");
@@ -1736,7 +1736,7 @@ fn an_effect_counts_its_holders_own_time() {
     };
     w.get_mut(c).unwrap().effects.push(long);
     w.set_active(c, false);
-    w.now = 7.0;
+    w.clock_mut().now = 7.0;
     w.set_active(c, true);
     frame(&mut w, None);
     let effects = &list_of(&w, c);
@@ -1777,7 +1777,7 @@ fn started_and_elapsed(w: &World, holder: u32, id: i32) -> Option<(bool, i32)> {
 
 /// The holder's update `seconds` after the last, with `data` at hand.
 fn update_after(w: &mut World, c: u32, seconds: f64, data: Option<&dyn Data>) {
-    w.now += seconds;
+    w.clock_mut().now += seconds;
     update(w, data, c);
 }
 

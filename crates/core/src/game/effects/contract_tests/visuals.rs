@@ -891,17 +891,17 @@ fn a_visual_effects_first_update_fits_its_duration_to_its_visual() {
     update(&mut w, Some(&files), c);
     add(&mut w, c, naming(VFX, INSTANT, ROW));
     let elapsed = |w: &World| find(w, c, ID).map(|e| (e.started, e.elapsed_ms));
-    w.now += 0.5;
+    w.clock_mut().now += 0.5;
     update(&mut w, Some(&files), c);
     assert_eq!(
         elapsed(&w),
         Some((true, 500)),
         "fitted and started, given that update's step"
     );
-    w.now += 4.0;
+    w.clock_mut().now += 4.0;
     update(&mut w, Some(&files), c);
     assert_eq!(elapsed(&w), Some((true, 4500)), "still held at 4.5 s");
-    w.now += 1.0;
+    w.clock_mut().now += 1.0;
     update(&mut w, Some(&files), c);
     assert_eq!(elapsed(&w), None, "ended once its visual's clips are over");
 }

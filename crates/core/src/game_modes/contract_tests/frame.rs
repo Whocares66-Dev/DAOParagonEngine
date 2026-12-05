@@ -206,9 +206,9 @@ fn the_frames_clock_advances_before_the_switch() {
     w.load_cutscene("cut".to_owned(), Vec::new());
     update(&mut w, 2.0);
     assert_eq!(mode(&w), GameMode::Cutscene);
-    assert_eq!(w.now, 2.0, "the frame that entered the cut advanced first");
+    assert_eq!(w.clock().now, 2.0, "the frame that entered the cut advanced first");
     update(&mut w, 3.0);
-    assert_eq!(w.now, 2.0, "held from then");
+    assert_eq!(w.clock().now, 2.0, "held from then");
 }
 
 /// Whenever the current mode is Loading, GUI or PartyPicker, a mode's base update shall never update the module (the

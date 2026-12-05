@@ -209,7 +209,7 @@ fn next(world: &mut World, core: &mut SystemState<Core>, run: &mut FrameRun) -> 
     let part = rules::with_game(world, |f| run.next(f, &host, &mut done)).flatten();
     // A death the update finished is DEATH (4) delivered by the host, not through the queue: traced as the queued ones are.
     let rules = rules::rules(world);
-    let now = rules.now;
+    let now = rules.clock().now;
     let finished: Vec<(u32, String)> = dying
         .into_iter()
         .filter(|&id| !rules.dying.iter().any(|d| d.creature == id))

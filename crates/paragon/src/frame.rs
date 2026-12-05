@@ -244,13 +244,14 @@ pub fn clock_stands(game_paused: bool, holds: ClockHolds) -> bool {
 /// The world's clock follows the game's pause at the head of the frame, before Bevy steps it (`First`, before
 /// `TimeSystems`): the exe stops and starts its world timer only through `SetWorldClocksStopped` (0x005D5540) and skips its
 /// `Advance` at the next frame's head while stopped (0x005D757E), so a pause asked anywhere in a frame stops the next
-/// frame's step and none of this one's. Every reader in the frame asks the world (`WorldState::paused`), not the clock.
+/// frame's step and none of this one's. Every reader in the frame asks the world's clock (`WorldClock::paused`), not
+/// Bevy's. The world's clock is the one part of the rules' world this reads.
 pub fn follow_pause(
-    state: Option<crate::scripting::rules::State>,
+    world_clock: Option<Res<paragon_core::world::state::timer::WorldClock>>,
     holds: Res<ClockHolds>,
     mut clock: ResMut<Time<Virtual>>,
 ) {
-    let paused = state.as_ref().is_some_and(|s| s.paused());
+    let paused = world_clock.is_some_and(|c| c.paused());
     let stands = clock_stands(paused, *holds);
     if stands != clock.is_paused() {
         if stands {
@@ -702,11 +703,11 @@ mod tests {
         let mut world = paragon_core::world::World::default();
         frame(&mut clock, &mut real, 16_000);
         world.tick(clock.elapsed_secs_f64());
-        let stood = world.now;
+        let stood = world.clock().now;
         world.set_held(true);
         frame(&mut clock, &mut real, 16_000);
         world.tick(clock.elapsed_secs_f64());
-        assert_eq!(world.now, stood);
+        assert_eq!(world.clock().now, stood);
     }
 
     /// 0x00A35931, 0x00A3595A: the frame is the clock's time since the last update's reading, each update's reading being
@@ -796,7 +797,7 @@ mod tests {
             total += frame(&mut clock, &mut real, micros);
             assert_eq!(clock.elapsed(), total);
             world.tick(clock.elapsed_secs_f64());
-            assert_eq!(world.now, total.as_secs_f64());
+            assert_eq!(world.clock().now, total.as_secs_f64());
         }
         assert_eq!(
             total,

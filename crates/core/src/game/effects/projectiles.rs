@@ -118,7 +118,7 @@ pub(crate) fn add_projectile(
     // `CProjectile::LoadModel` (0x007E7390, CALL from AddProjectile at 0x00679F7E): a row whose model does not load marks
     // the projectile for removal (the branch at 0x007E746D, MarkForRemoval at 0x007E7471).
     let removed = tables.and_then(|d| d.projectile_model_loads(kind)) == Some(false);
-    let last = world.now;
+    let last = world.clock().now;
     let is_area = |id: u32| world.get(id).is_some_and(|a| a.kind == ObjectType::Area);
     let controlled = crate::game::party::player::controlled_area(world);
     let area = if is_area(area) {
@@ -238,7 +238,7 @@ pub fn launch_projectile(game: &mut Game<'_>, id: u32) {
         );
         target = OBJECT_INVALID;
     }
-    let now = game.world.now;
+    let now = game.world.clock().now;
     if let Some(o) = game.world.get_mut(id) {
         o.position = flying.at;
         if let Some(p) = o.projectile.as_mut() {
@@ -578,7 +578,7 @@ pub fn update_projectile(game: &mut Game<'_>, host: &mut dyn ProjectileHost, id:
 /// 0x007E918A). A flight that ends, on a stop or at its destination, arrives ([`arrive`]); a launch that finds no arc ends
 /// with no impact (0x007E6850). A frame of no time moves nothing.
 fn fly(game: &mut Game<'_>, host: &mut dyn ProjectileHost, id: u32, mut p: Projectile) {
-    let now = game.world.now;
+    let now = game.world.clock().now;
     let aim = crate::game::cast::get_destination(game.world, p.target, &mut p.hook, p.point);
     let from = game.world.get(id).map_or(p.flying.at, |o| o.position);
     let dt = (now - p.last).max(0.0) as f32;

@@ -710,15 +710,15 @@ fn an_engine_effect_on_an_inactive_holder_waits_for_its_effects_applied_again() 
 #[test]
 fn a_resume_starts_no_effects_time_again_and_shows_no_innate_visual_under_a_death() {
     let (mut w, c) = holder("keeper");
-    w.now = 10.0;
+    w.clock_mut().now = 10.0;
     update(&mut w, None, c);
     apply_kind(&mut w, None, c, TYPE_DAMAGE, DURATION_TEMPORARY, 5.0);
-    w.now = 12.0;
+    w.clock_mut().now = 12.0;
     request_resume_effects(&mut w, c);
     assert!(requested(&mut w, None).is_empty());
-    w.now = 14.9;
+    w.clock_mut().now = 14.9;
     assert!(update(&mut w, None, c).is_empty());
-    w.now = 15.0;
+    w.clock_mut().now = 15.0;
     assert_eq!(
         update(&mut w, None, c)[0],
         REMOVE_EFFECT_EVENT,

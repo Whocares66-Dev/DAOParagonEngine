@@ -100,7 +100,7 @@ fn a_new_bark_ends_its_owners_earlier_barks() {
     let mut s = Stage::new(bark_lines());
     s.ask();
     s.take();
-    s.world.now += 1.0;
+    s.world.clock_mut().now += 1.0;
     s.ask();
     s.take();
     assert_eq!(s.book.ran("end").len(), 1, "the first bark's end action");
@@ -200,7 +200,7 @@ fn a_bark_line_ends_the_older_barks_of_its_speaker() {
     let second = s.creature("second", Vec3::new(3.0, 0.0, 0.0));
     s.ask();
     s.take();
-    s.world.now += 1.0;
+    s.world.clock_mut().now += 1.0;
     s.ask_of(second, "talk");
     s.take();
     assert!(s.barks.entry(s.owner).is_none(), "the older bark ended");

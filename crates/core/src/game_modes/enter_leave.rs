@@ -186,7 +186,7 @@ impl World {
         let enter = self.interface.chargen.enter(paused);
         self.set_paused(true);
         if enter.unpause_animations {
-            self.interface.animation_pause.set_paused(false);
+            self.clock_mut().animation_pause.set_paused(false);
         }
     }
 

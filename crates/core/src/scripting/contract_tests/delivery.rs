@@ -122,7 +122,7 @@ fn an_event_for_an_unloaded_creature_reaches_the_rebuilt_one_unless_due_while_ab
     }
     w.unload(&[c, a]);
     assert_eq!(queued(&w).len(), 2, "the area swap does not touch the queue");
-    w.now = 10.0;
+    w.clock_mut().now = 10.0;
     assert!(drain(&mut w, &mut book).ran.is_empty());
     assert_eq!(
         queued(&w).len(),
@@ -133,7 +133,7 @@ fn an_event_for_an_unloaded_creature_reaches_the_rebuilt_one_unless_due_while_ab
     let again = w.add_as(Some(c), ObjectType::Creature, "c", "c", a, Vec3::ZERO);
     assert_eq!(again, c);
     w.get_mut(again).unwrap().script = "rec".into();
-    w.now = 25.0;
+    w.clock_mut().now = 25.0;
     assert_eq!(
         ran(&drain(&mut w, &mut book)),
         [("rec", c, 100)],

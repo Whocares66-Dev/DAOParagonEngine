@@ -2,7 +2,7 @@
 
 use crate::world::World;
 
-impl crate::world::WorldState {
+impl World {
     /// Whether the per-frame client update (vtable +0x160, `CCCreature::RefreshIsInParty` 0x006BD4D0: the movement controller's
     /// tick, the body tilt, the look-at) is held: the world is held, the game paused, or the mode does not run the world. A
     /// conversation's `frozen` participant is NOT held here: the AIMaster's `CCCreature::Update` skips it, the client update

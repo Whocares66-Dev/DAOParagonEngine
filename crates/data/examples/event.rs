@@ -158,13 +158,13 @@ fn main() {
     let mut scripts = Install(&index, HashMap::new());
     let tables = Tables(&index);
     for step in 0..20 {
-        world.now = f64::from(step) * 0.5;
+        world.clock_mut().now = f64::from(step) * 0.5;
         let done = dispatch(&mut world, &mut scripts, Some(&tables));
         for line in &done.log {
             println!("log: {line}");
         }
         for (name, target, kind, result) in &done.ran {
-            println!("{:.1} s: {name} on event {kind} of {target}: {result:?}", world.now);
+            println!("{:.1} s: {name} on event {kind} of {target}: {result:?}", world.clock().now);
         }
         if let Some(c) = world.start_next(creature, &paragon_core::game::NoTables).cloned() {
             println!("command: {} {:?} {:?}", c.kind, c.ints, c.floats);

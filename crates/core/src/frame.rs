@@ -208,7 +208,7 @@ pub const FRAME: [Declared; 8] = [
         step: Step::ClientParts,
         gate: Gate::Mode,
     },
-    // The projectiles' own gate (`WorldState::projectile_update_secs`); the host's part also takes the uses that failed in
+    // The projectiles' own gate (`World::projectile_update_secs`); the host's part also takes the uses that failed in
     // the frame before (0x007421C1), which no gate holds.
     Declared {
         step: Step::Projectiles,
@@ -1166,7 +1166,7 @@ mod tests {
         let mut w = World::default();
         w.slice.set_clock(|| 0);
         let p = placeable(&mut w);
-        let ends = w.now + 10.0;
+        let ends = w.clock().now + 10.0;
         w.get_mut(p).unwrap().effects.push(crate::game::effects::EffectData {
             id: 1,
             kind: SCRIPTED_EFFECT,
@@ -1176,7 +1176,7 @@ mod tests {
         });
         frame(&mut w, 16.0);
         assert_eq!(w.get(p).unwrap().effects.len(), 1, "its time is not up");
-        w.now = ends + 1.0;
+        w.clock_mut().now = ends + 1.0;
         assert_eq!(w.get(p).unwrap().effects.len(), 1, "not before its turn");
         frame(&mut w, 16.0);
         assert!(w.get(p).unwrap().effects.is_empty(), "ended at its turn");
@@ -1306,7 +1306,7 @@ mod tests {
         w.slice.set_clock(|| 0);
         let levelled = item(&mut w, Some(0));
         let plain = item(&mut w, None);
-        let ends = w.now + 10.0;
+        let ends = w.clock().now + 10.0;
         for i in [levelled, plain] {
             w.get_mut(i).unwrap().effects.push(crate::game::effects::EffectData {
                 id: 1,
@@ -1318,7 +1318,7 @@ mod tests {
         }
         frame(&mut w, 16.0);
         assert_eq!(w.get(levelled).unwrap().effects.len(), 1, "its time is not up");
-        w.now = ends + 1.0;
+        w.clock_mut().now = ends + 1.0;
         frame(&mut w, 16.0);
         assert!(w.get(levelled).unwrap().effects.is_empty(), "ended at its turn");
         assert_eq!(w.get(plain).unwrap().effects.len(), 1, "never updated");
@@ -1370,7 +1370,7 @@ mod tests {
                 ..Default::default()
             });
         for ms in [16.0, 40.0, 16.0] {
-            w.now += 1.0;
+            w.clock_mut().now += 1.0;
             frame(&mut w, ms);
         }
         assert_eq!(

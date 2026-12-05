@@ -310,9 +310,6 @@ pub struct Interface {
     pub gui_shown: HashSet<i32>,
     /// The game's time scale (a deathblow's slow motion; core's `time_scale`, `CClientExoApp` +0x2BC).
     pub time_scale: crate::app::time_scale::TimeScale,
-    /// The animation manager's pause byte (`AnimationManager` +0x94): the clocks' changes handed on, and character creation's
-    /// unpause (`crate::app::time_scale::AnimationPause`).
-    pub animation_pause: crate::app::time_scale::AnimationPause,
     /// The explore camera's follow list (`CameraControllerBase` +0x30, `SetObjectFollowed` 0x007EED00: an id pushed on, every
     /// entry of it taken off): the deathblows' at a placement (combat/deathblow.rs), and the holder of an effect whose row has
     /// CameraFollow, put on by its apply (0x007A0ED7) and taken off by its removal (0x007A0947, effects/apply.rs).
@@ -711,7 +708,6 @@ impl Default for Interface {
             party_picker: 0,
             gui_shown: HashSet::new(),
             time_scale: crate::app::time_scale::TimeScale::default(),
-            animation_pause: crate::app::time_scale::AnimationPause::default(),
             camera_followed: Vec::new(),
             can_level_up: HashSet::new(),
             auto_level_up: HashMap::new(),

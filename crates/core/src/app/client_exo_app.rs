@@ -44,8 +44,9 @@ impl World {
         );
         self.replace_objects(&mut made);
         let gone = std::mem::replace(&mut **self, std::mem::take(&mut *made));
+        let gone_clock = std::mem::replace(self.clock_mut(), std::mem::take(made.clock_mut()));
         // The frame clock is the application's (`EclipseGame` +0xB4): a made world with none goes on with the one it had.
-        self.keep_frame_clock(&gone);
+        self.clock_mut().keep_frame_clock(&gone_clock);
         self.random = gone.random;
         // The frame effects are the application's, kept across a module; the module's areas, and their lists, are not.
         self.frame_effects = gone.frame_effects;
@@ -230,7 +231,7 @@ mod tests {
         let to = made.module();
         made.queue_to(to, waiting(1003));
         w.unload_module(made);
-        assert_eq!(w.now, 12.0);
+        assert_eq!(w.clock().now, 12.0);
         assert!(w.hostile(7, 8));
         assert!(!w.hostile(5, 6));
         assert_eq!(w.interface.gui_highlights[2], Some(3));
@@ -274,7 +275,7 @@ mod tests {
         let request = w.game_mode_controller.requests().back().expect("a request filed");
         assert_eq!(request.mode, GameMode::Pregame);
         assert!(!request.force);
-        w.tick(w.now);
+        w.tick(w.clock().now);
         assert_eq!(w.game_mode_controller.mode(), GameMode::Pregame);
     }
 

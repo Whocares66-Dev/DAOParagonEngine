@@ -103,7 +103,7 @@ fn frame_with(
     ray: &mut dyn FnMut(Vec3, Vec3, u32) -> Option<(Vec3, Struck)>,
     objects: &mut dyn FnMut(&World, Vec3, Vec3, u32) -> Vec<u32>,
 ) -> Vec<(u32, Option<Arrived>)> {
-    w.now += secs;
+    w.clock_mut().now += secs;
     fly_projectiles(w, ray, objects)
 }
 
@@ -134,10 +134,10 @@ fn launch(w: &mut World) {
 
 /// The host's frames of [`FRAME`] up to the game time `to`, no ray meeting anything.
 fn frames_to(w: &mut World, to: f64) {
-    while w.now + FRAME < to {
+    while w.clock().now + FRAME < to {
         clear_frame_of(w, FRAME);
     }
-    let rest = to - w.now;
+    let rest = to - w.clock().now;
     clear_frame_of(w, rest);
 }
 
@@ -760,7 +760,7 @@ fn a_projectile_whose_model_fails_goes_at_the_first_update_with_game_time() {
             step += 1;
             let secs: f32 = if step == 1 { 0.0 } else { 0.05 };
             w.set_paused(step == 2);
-            w.now += f64::from(secs);
+            w.clock_mut().now += f64::from(secs);
             if w.projectile_update_secs(secs).is_some() {
                 fly_projectiles(w, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
             }
@@ -1029,7 +1029,7 @@ fn a_projectiles_own_impact_event_is_raised_in_place_of_the_attack_impact() {
 #[test]
 fn the_impact_is_queued_from_the_projectile_to_its_event_target_due_now() {
     let (mut w, id, receiver, _) = impacting(7);
-    w.now = 5.0;
+    w.clock_mut().now = 5.0;
     let landed = w.world_ms();
     let landing = land(&mut w, id);
     let (sw, sid, sreceiver, sweep) = swept(&[40, 41]);
@@ -1568,7 +1568,7 @@ fn a_bolt_strikes_the_creatures_its_rays_pass_through() {
             )
         });
         let asked = std::cell::RefCell::new(Vec::new());
-        while w.now < FLOWN {
+        while w.clock().now < FLOWN {
             let mut objects = creature_shapes(&asked);
             frame_with(&mut w, FRAME, &mut |_, _, _| None, &mut objects);
         }
@@ -1819,7 +1819,7 @@ fn the_individual_impact_is_queued_to_the_caller_with_its_arguments() {
         SET_INDIVIDUAL_IMPACT_AOE_EVENT,
         &[O(caster), O(them), I(12), l, I(0)],
     );
-    w.now = IMPACT_SPREAD;
+    w.clock_mut().now = IMPACT_SPREAD;
     let (to, q) = w.next_due_to().unwrap();
     assert_eq!(
         (to, q.event.kind, q.event.creator, q.event.target),
@@ -1847,7 +1847,7 @@ fn the_individual_impact_is_due_its_base_delay_and_one_draw_later() {
     const FIRST_DRAW_MS: i32 = 0;
     let (mut w, area, me) = impact_caller();
     let l = location(area, Vec3::ZERO);
-    let (start, start_ms) = (w.now, w.world_ms());
+    let (start, start_ms) = (w.clock().now, w.world_ms());
     cmd(
         &mut w,
         None,
@@ -1855,7 +1855,7 @@ fn the_individual_impact_is_due_its_base_delay_and_one_draw_later() {
         SET_INDIVIDUAL_IMPACT_AOE_EVENT,
         &[O(me), O(me), I(12), l, I(BASE_MS)],
     );
-    w.now = start + 10.0;
+    w.clock_mut().now = start + 10.0;
     let queued = w.next_due().expect("queued");
     assert_eq!(queued.event.kind, INDIVIDUAL_IMPACT);
     let due_ms = (queued.at - start_ms) as i32;
@@ -1915,7 +1915,7 @@ fn the_individual_impact_is_saved_and_given_as_the_named_script_event() {
         (one.id, one.script_template, one.data.is_none()),
         (NAMED_SCRIPT_EVENT, false, true)
     );
-    w.now = IMPACT_SPREAD;
+    w.clock_mut().now = IMPACT_SPREAD;
     let q = w.next_due().expect("not spent as a plain event with no handler");
     assert_eq!(q.event.plain, Some(NAMED_SCRIPT_EVENT));
 }

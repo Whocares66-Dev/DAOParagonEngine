@@ -1070,14 +1070,14 @@ mod tests {
     #[test]
     fn game_mode_char_gen_enter_0x00719540_pauses_the_game() {
         let (mut w, _, _) = char_gen_world(true);
-        assert!(!w.interface.animation_pause.paused());
+        assert!(!w.clock().animation_pause.paused());
         enter_char_gen(&mut w);
         assert!(w.paused());
-        assert!(w.interface.animation_pause.paused());
+        assert!(w.clock().animation_pause.paused());
         // The clocks are stopped: stopping them again hands nothing on.
-        w.interface.animation_pause.set_paused(false);
+        w.clock_mut().animation_pause.set_paused(false);
         w.set_world_clocks_stopped(true);
-        assert!(!w.interface.animation_pause.paused());
+        assert!(!w.clock().animation_pause.paused());
     }
 
     /// 0x00719641: `SetSelectedChar(GetControlledCreatureId())`, whatever the screens' creature was.
@@ -1099,7 +1099,7 @@ mod tests {
         let enter = game_mode_char_gen_entered(&w, &mut tree);
         assert_eq!(enter.screen, 0x2E);
         assert!(!enter.unpause_animations);
-        assert!(w.interface.animation_pause.paused());
+        assert!(w.clock().animation_pause.paused());
     }
 
     /// 0x00719659: creation shows scene 1 alone, then unpauses the animation manager (slot 0x14 with 0, 0x0071966D): the
@@ -1111,7 +1111,7 @@ mod tests {
         let enter = game_mode_char_gen_entered(&w, &mut tree);
         assert_eq!(enter.screen, 1);
         assert!(enter.unpause_animations);
-        assert!(!w.interface.animation_pause.paused());
+        assert!(!w.clock().animation_pause.paused());
         assert!(w.paused(), "the game stays paused");
     }
 
@@ -1123,9 +1123,9 @@ mod tests {
         for level_up in [false, true] {
             let (mut w, _, _) = char_gen_world(level_up);
             assert!(w.set_paused(true));
-            assert!(w.interface.animation_pause.paused());
+            assert!(w.clock().animation_pause.paused());
             enter_char_gen(&mut w);
-            assert_eq!(w.interface.animation_pause.paused(), level_up);
+            assert_eq!(w.clock().animation_pause.paused(), level_up);
             assert!(w.interface.chargen.was_paused);
         }
     }

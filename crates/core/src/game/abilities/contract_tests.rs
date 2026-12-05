@@ -1013,7 +1013,7 @@ pub(super) fn complete_use(w: &mut World, c: u32, status: i32) {
 
 /// The world's clock at `now` seconds, as the frames before left it.
 pub(super) fn at_time(w: &mut World, now: f64) {
-    w.now = now;
+    w.clock_mut().now = now;
 }
 
 /// One step of the commands (`StepCommands` 0x0073D320's head).

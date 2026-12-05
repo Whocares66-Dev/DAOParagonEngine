@@ -27,7 +27,7 @@ fn plain_events_of_every_type_survive_a_save() {
     let fixture = |now: f64| {
         let mut w = World::default();
         w.set_clocks(TIMER.0, TIMER.1, 10.0);
-        w.now = now;
+        w.clock_mut().now = now;
         let area = w.add(
             ObjectType::Area,
             "tst100ar",
@@ -99,7 +99,7 @@ fn plain_events_of_every_type_survive_a_save() {
         "every kept type, in the list's order, due as far on as it was"
     );
     // Once due they are delivered and freed.
-    again.now = LATER + f64::from(loaded.len() as i32 + 1);
+    again.clock_mut().now = LATER + f64::from(loaded.len() as i32 + 1);
     again.stack_uses_due();
     assert!(capture_of(&again).events.iter().all(|e| e.script.is_some()));
 }

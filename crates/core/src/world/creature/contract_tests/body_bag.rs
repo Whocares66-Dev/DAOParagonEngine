@@ -114,7 +114,7 @@ fn an_unlooted_corpse_decays_into_its_shown_bag() {
     let mut gone_at = None;
     let mut f = crate::scripting::delivery::functions(&mut w);
     for update in 1..=UPDATES {
-        f.game.world.now += 1.0;
+        f.game.world.clock_mut().now += 1.0;
         decay_corpses(&mut f, 1.0);
         f.game.world.destroy_due();
         if gone_at.is_none() && f.game.world.get(c).is_none() {

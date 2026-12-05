@@ -116,7 +116,7 @@ fn a_temporary_area_effect_counts_its_time_down_then_asks_its_destroy() {
         let on = on_is == StillOn;
         let asked = asked_is == DestroyAsked;
         let (mut w, _, _, aoe) = owned();
-        w.now = 5.0;
+        w.clock_mut().now = 5.0;
         let a = w.get_mut(aoe).unwrap().aoe.as_mut().unwrap();
         (a.duration_type, a.duration_ms) = (kind, left);
         assert_eq!(update(&mut w, aoe, 30.0).0, on, "{case}");
@@ -443,7 +443,7 @@ fn the_removal_runs_exit_for_each_listed_creature_inside() {
     assert!(is_in_aoe(&mut w, c, aoe));
     let expire = |w: &mut World| with_scripts(w, crate::game::effects::age::expire_effects);
     assert!(expire(&mut w).is_empty(), "the plate's update before the time passes");
-    w.now = 31.0;
+    w.clock_mut().now = 31.0;
     assert!(expire(&mut w).is_empty());
     assert!(
         w.get(plate).unwrap().effects.is_empty() && w.get(aoe).is_some(),

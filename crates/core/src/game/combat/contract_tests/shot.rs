@@ -87,7 +87,7 @@ impl ProjectileHost for Level {
 
 /// One frame of the projectile manager's update, 0.05 s on: the ATTACK_IMPACT events given to `to` in it.
 fn frame(w: &mut World, level: &mut Level, to: u32) -> Vec<EventData> {
-    w.now += 0.05;
+    w.clock_mut().now += 0.05;
     crate::game::combat::projectile_manager::update_projectiles(
         &mut crate::scripting::delivery::functions(w).game,
         level,

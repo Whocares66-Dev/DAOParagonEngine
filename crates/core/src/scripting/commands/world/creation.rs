@@ -125,7 +125,7 @@ mod destroy_object_tests {
     #[test]
     fn destroy_object_marks_the_object_and_queues_its_event_the_delay_on() {
         let (mut w, area) = world();
-        w.now = 10.0;
+        w.clock_mut().now = 10.0;
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         let wp = w.add(ObjectType::Waypoint, "w", "w", area, Vec3::ZERO);
@@ -248,7 +248,7 @@ mod destroy_object_tests {
     #[test]
     fn destroy_object_queues_the_destroy_of_an_item_with_no_holder() {
         let (mut w, area) = world();
-        w.now = 4.0;
+        w.clock_mut().now = 4.0;
         let item = w.add(ObjectType::Item, "gem", "gem", area, Vec3::ZERO);
         w.get_mut(item).unwrap().item = Some(ItemData::of(&ItemTemplate::default()));
         destroy_object(&mut w, item, 0);

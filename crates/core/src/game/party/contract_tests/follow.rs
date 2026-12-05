@@ -3383,7 +3383,7 @@ fn a_click_on_the_walks_goal_orders_nothing() {
     // A group move alike, past the repeat's second.
     let (mut w, f) = group(1, Vec3::new(0.0, 2.0, 0.0));
     let hero = w.hero();
-    w.now = 5.0;
+    w.clock_mut().now = 5.0;
     walk_to(&mut w, hero, end, Vec2::new(0.0, 1.0));
     group_move(&mut commands(&mut w).game, Vec3::new(0.05, 10.0, 0.0), true, None);
     assert_eq!(goal(&w, f[0]), None);
@@ -3551,7 +3551,7 @@ fn a_move_click_answers_the_training() {
     );
     assert!(w.get(hero).unwrap().commands.is_empty(), "the repeat ordered nothing");
     let at = move_destination(Vec3::new(0.0, 10.0, 0.0), true).unwrap();
-    w.now = 5.0;
+    w.clock_mut().now = 5.0;
     assert!(click_tells_the_training(&mut w, at), "a click elsewhere");
     assert_eq!(goal(&w, hero).map(|g| g.1), Some(at));
 }

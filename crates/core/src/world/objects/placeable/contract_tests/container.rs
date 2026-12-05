@@ -412,7 +412,7 @@ fn a_loaded_projectile_is_held_through_the_projectiles_updates() {
         .unwrap();
     let at = seen(&w, id).position;
     for _ in 0..3 {
-        w.now += 0.5;
+        w.clock_mut().now += 0.5;
         fly_projectiles(&mut w, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
     }
     assert!(w.next_due().is_none());

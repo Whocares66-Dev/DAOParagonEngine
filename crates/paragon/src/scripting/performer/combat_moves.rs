@@ -334,7 +334,7 @@ mod figure_tests {
             }
             app.world_mut().get_mut::<AnimationPlayer>(entity).unwrap().play(node);
             // Past the clip's end.
-            rules::rules_mut(app.world_mut()).now = 2.0;
+            rules::rules_mut(app.world_mut()).clock_mut().now = 2.0;
             app.update();
             let performer = app.world().get::<Performer>(entity).unwrap();
             assert!(

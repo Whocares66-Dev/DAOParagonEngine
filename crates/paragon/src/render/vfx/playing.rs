@@ -29,7 +29,7 @@ const BLEND_RATE: f32 = 3.0;
 /// An object's frame delta (core's `scene_object::frame_delta`, `Object::GetFrameDelta` 0x005502D0) from the animation
 /// manager's two (`AnimationManager::Update` 0x0080E280, `GetFrameDelta` 0x00810340), as the frame's `FrameStep` left them
 /// on the animation clock: the game step, 0 while the manager is paused (its byte +0x94: core's
-/// `Interface::animation_pause`, which the world clocks' changes set), or for an object with the real clock's flag 0x2000
+/// `WorldClock::animation_pause`, which the world clocks' changes set), or for an object with the real clock's flag 0x2000
 /// (`real_clock`) the pause-independent step, which goes on. The object's own speed (+0x2E8) is the one its constructor
 /// gives, which nothing changes.
 pub(crate) fn object_delta(animation: &Time<crate::frame::Animation>, real_clock: bool) -> f32 {

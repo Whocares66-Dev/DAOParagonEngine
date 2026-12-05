@@ -121,7 +121,7 @@ impl Functions<'_> {
     // alone (`WorldTimer::Load` sets the day and ms offsets, not the total: DAOLib dev/SAVES.md).
     // GetTime 0x00653C50: handler (DAOLib dev/script_commands)
     pub(crate) fn get_time(&mut self, m: &mut Machine) -> Result<(), String> {
-        m.push(Value::Int(self.game.world.now as i32));
+        m.push(Value::Int(self.game.world.clock().now as i32));
         Ok(())
     }
 

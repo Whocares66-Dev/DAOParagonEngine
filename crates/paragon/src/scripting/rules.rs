@@ -4,7 +4,8 @@
 //! app world:
 //!
 //! - [`State`] and [`StateMut`], the rules' state (`Res<WorldState>`, `ResMut<WorldState>`) read or written by a system
-//!   that touches no object.
+//!   that touches no object; the world's clock is a resource of its own (`Res<WorldClock>`), which a system that needs only
+//!   the time, the pause or the hold takes alone.
 //! - [`Rules`], the read view a system that reads objects by id takes: the state, the object table and the objects.
 //! - [`rules`] and [`rules_mut`], core's world in an exclusive system or a `&World` reader (core's `World::from_ecs`),
 //!   and [`has_rules`], whether there is one.
@@ -114,11 +115,12 @@ pub(crate) fn has_rules(world: &World) -> bool {
 }
 
 /// The components through which a system has access to the rules' world, for the frame's order check
-/// (`frame::unordered_world_writers`): the state, the object table and the objects; none before the rules' world is
-/// registered.
+/// (`frame::unordered_world_writers`): the state, the clock, the object table and the objects; none before the rules'
+/// world is registered.
 pub(crate) fn rules_components(world: &World) -> Vec<bevy::ecs::component::ComponentId> {
     [
         world.component_id::<WorldState>(),
+        world.component_id::<paragon_core::world::state::timer::WorldClock>(),
         world.component_id::<Objects>(),
         world.component_id::<Object>(),
     ]
@@ -321,18 +323,18 @@ mod tests {
         };
         app.insert_resource(crate::world::level::Install(install));
         let tables = with_game(app.world_mut(), |f| {
-            f.game.world.now = SET_AT;
+            f.game.world.clock_mut().now = SET_AT;
             f.game.tables.is_some()
         });
         assert_eq!(tables, Some(true));
-        assert_eq!(rules(app.world()).now, SET_AT);
+        assert_eq!(rules(app.world()).clock().now, SET_AT);
         app.init_resource::<Talks>();
         let tables = with_game(app.world_mut(), |f| {
-            f.game.world.now = 2.0 * SET_AT;
+            f.game.world.clock_mut().now = 2.0 * SET_AT;
             f.game.tables.is_some()
         });
         assert_eq!(tables, Some(true));
-        assert_eq!(rules(app.world()).now, 2.0 * SET_AT);
+        assert_eq!(rules(app.world()).clock().now, 2.0 * SET_AT);
         assert!(app.world().contains_resource::<Talks>(), "the talk tables put back");
     }
 }

@@ -256,7 +256,7 @@ pub(crate) fn drive_leader(
         // `IsInCombat` (0x006A2580) as the move update asks it of the creatures in the way, CALL 0x007A959B in 0x007A9130.
         let in_combat = |w: &paragon_core::world::World, o: u32| paragon_core::game::approach::is_in_combat(w, o); // CALL 0x007A959B
         // The creatures' clock (`scripting::creature_clock`): the world's time.
-        let now = rules::rules(world).now as f32;
+        let now = rules::rules(world).clock().now as f32;
         // The level's sight, held apart from the world for the calls (a copy of its scene's handle).
         let ground = world.get_resource::<crate::movement::ground::Ground>().cloned();
         let step = {

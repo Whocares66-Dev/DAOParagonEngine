@@ -465,7 +465,7 @@ mod figure_tests {
             }
             // Frames of a tenth of a second to well past the clip's end.
             for frame in 1..=20 {
-                rules::rules_mut(app.world_mut()).now = f64::from(frame) * 0.1;
+                rules::rules_mut(app.world_mut()).clock_mut().now = f64::from(frame) * 0.1;
                 app.update();
                 if frame >= 3 {
                     assert!(

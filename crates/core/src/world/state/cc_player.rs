@@ -10,7 +10,7 @@ impl World {
     /// clock (`ForScript_GetPlayTime` 0x0069D340 reads `g_eclipseGame`+0xB4's total), which the game's pause does not stop
     /// and no cap shortens, from the sample of the last reset or load.
     pub fn play_time(&self) -> f64 {
-        self.frame_clock() - self.play_zero
+        self.clock().frame_clock() - self.play_zero
     }
 
     /// `CCPlayer::ResetPlayTime` (0x0069D2B0): the total played back to 0 (+0x88)
@@ -19,7 +19,7 @@ impl World {
     /// GetPlayTime (0x0069D340) adds the whole seconds the clock has moved since its last sample, so what it reads after is
     /// the clock's whole seconds less the sample's: `play_zero` stands where the play time's truncation gives that.
     pub fn reset_play_time(&mut self) {
-        self.play_zero = self.frame_clock().trunc();
+        self.play_zero = self.clock().frame_clock().trunc();
     }
 
     /// `CCPlayer::CreateHero` (0x0069D910) as far as the world holds it, before its template is laid over: a new creature
@@ -115,7 +115,7 @@ mod clock_tests {
         w.reset_play_time();
         w.set_held(true);
         w.tick(13.1);
-        assert_eq!(w.now, 10.7, "the world's time stands");
+        assert_eq!(w.clock().now, 10.7, "the world's time stands");
         assert_eq!(w.play_time() as i32, 3);
     }
 
@@ -352,10 +352,10 @@ mod tests {
         const PLAYED: f64 = 100.0;
         /// Fixture: the save's world day and time of day.
         const DAY_AND_TIME: (i32, i32) = (450_280, 5_610_030);
-        let mut w = crate::world::World::default().with(|s| s.now = LOADED_AT);
+        let mut w = crate::world::World::default().with_clock(|c| c.now = LOADED_AT);
         w.set_clocks(DAY_AND_TIME.0, DAY_AND_TIME.1, PLAYED);
         assert_eq!(w.play_time().floor(), PLAYED);
-        w.now = LATER;
+        w.clock_mut().now = LATER;
         assert_eq!(w.play_time().floor(), PLAYED + 1.0);
     }
 }

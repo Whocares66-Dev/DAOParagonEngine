@@ -2127,7 +2127,7 @@ mod tests {
                 ((0, 4), kept(SPELL, "", 7, false)),
             ],
         );
-        w.now = 1.0;
+        w.clock_mut().now = 1.0;
         w.get_mut(hero)
             .unwrap()
             .abilities

@@ -80,7 +80,7 @@ pub(crate) fn on_revive(world: &mut World, creature: u32) {
 /// ([`finish_death`], by `expire_effects`) when it ends instead of [`DEATH_DELAY`] after it began.
 /// A creature not dying is left alone.
 pub fn play_death(world: &mut World, creature: u32, seconds: f32) {
-    let now = world.now;
+    let now = world.clock().now;
     if let Some(d) = world.dying.iter_mut().find(|d| d.creature == creature) {
         d.due = Some(now + f64::from(seconds));
     }
@@ -106,7 +106,7 @@ pub(crate) fn death_command_ended(world: &mut World, creature: u32) {
 /// afresh, its sub-action's first tick (0x007AACD3..0x007AB30B) the host's to play again (`World::death_restarts`), whose
 /// [`play_death`] gives the step's time; [`DEATH_DELAY`] stands where the host plays none.
 pub(crate) fn death_command_started(world: &mut World, creature: u32) {
-    let now = world.now;
+    let now = world.clock().now;
     if let Some(d) = world
         .dying
         .iter_mut()
@@ -166,7 +166,7 @@ pub(super) fn advance_death(game: &mut Game<'_>, creature: u32) {
         drop_dying_health(game, creature);
     }
     let runs = crate::game::creature_update::object_updates(game.world, creature); // the tick 0x007AB313
-    if due.is_some_and(|t| game.world.now >= t) && runs {
+    if due.is_some_and(|t| game.world.clock().now >= t) && runs {
         finish_death(game, creature);
     }
 }
@@ -581,7 +581,7 @@ pub fn deathblow_death(game: &mut Game<'_>, attacker: u32, target: u32, row: i32
 /// read: the scripts remove the effects they choose. A placeable's death the scripts send
 /// DEATH for themselves, so it is not handed on; a ghost's is, and its deactivation ends it.
 pub(super) fn apply_death_natively(world: &mut World, target: u32, killer: u32) {
-    let now = world.now;
+    let now = world.clock().now;
     let Some(_o) = world.get_mut(target) else {
         return;
     };

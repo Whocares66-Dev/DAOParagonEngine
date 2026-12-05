@@ -167,7 +167,7 @@ fn death_heard(creator: u32) -> Heard {
 
 /// The world's update of effects, as each object's update runs it, [`STEP`] seconds on, the recorder's script at hand.
 fn tick(w: &mut World, data: Option<&dyn Data>) {
-    w.now += STEP;
+    w.clock_mut().now += STEP;
     rule_with(w, data, &mut recorder(), crate::game::effects::age::expire_effects);
 }
 
@@ -870,7 +870,7 @@ fn a_death_whose_command_is_cleared_waits_for_it() {
     w.start_next(v, &crate::game::NoTables);
     tick(&mut w, None);
     w.clear_all_commands(v);
-    w.now += 10.0;
+    w.clock_mut().now += 10.0;
     for _ in 0..4 {
         tick(&mut w, None);
     }
@@ -909,7 +909,7 @@ fn death_runs_no_second_time_for_a_command_begun_again() {
     assert!(update_execute_effect(&mut w, v));
     w.start_next(v, &crate::game::NoTables);
     assert!(w.death_restarts.is_empty() && w.dying.is_empty(), "nothing waits");
-    w.now += 10.0;
+    w.clock_mut().now += 10.0;
     tick(&mut w, None);
     assert!(heard(&mut w, v).is_empty());
 }

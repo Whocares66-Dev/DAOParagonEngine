@@ -16,7 +16,7 @@ use crate::world::state::effect_pictures::Pictures;
 use crate::world::state::effects_holder::HolderEffects;
 use crate::world::state::object::ObjectType;
 use crate::world::state::script_variables::Locals;
-use crate::world::state::timer::NEW_GAME_TIMER_MS;
+use crate::world::state::timer::WorldClock;
 use std::collections::HashMap;
 
 pub mod area;
@@ -51,7 +51,8 @@ pub const TRAINING_UNPAUSE: i32 = 1069;
 /// It is the Bevy world itself, made transparent so that a host holding the Bevy world reaches the same rules by a cast
 /// ([`World::from_ecs_mut`]), never by a copy. Each object is an entity, found by its id through
 /// [`Objects`](crate::world::state::object_table::Objects) ([`World::get`]); what the world keeps besides its objects is
-/// one resource, [`WorldState`], which `World` dereferences to, so the rules read `world.now` and `world.areas` as before.
+/// one resource, [`WorldState`], which `World` dereferences to, so the rules read `world.areas` as before, and its clock
+/// another, [`WorldClock`] ([`World::clock`]).
 #[repr(transparent)]
 pub struct World(bevy_ecs::world::World);
 
@@ -60,22 +61,9 @@ pub struct World(bevy_ecs::world::World);
 #[derive(Debug, bevy_ecs::resource::Resource)]
 pub struct WorldState {
     pub(crate) module: u32,
-    /// The game's time in seconds, which the host moves on.
-    pub now: f64,
-    /// The world timer (`EC::WorldTimer`, DAOLib dev/SAVES.md "the world timer"): its total in milliseconds when `now`
-    /// was 0, so that (day, ms) = the total divided by a day of [`DAY_MS`](crate::world::state::timer::DAY_MS). A load sets it (`SetTime`, 0xA35A80: the
-    /// offsets, the running total, which is the host's `now`, left alone). A new game's is the constructor's date.
-    pub timer_offset_ms: f64,
-    /// The world timer's frozen reading, (day, milliseconds), while it is frozen (`WorldTimer::Freeze` 0x00A35DE0 saves
-    /// `WorldTime` at +0x38/+0x3C and sets the flag; `SetWorldTime` 0x00A35A80 keeps it up to date while frozen).
-    timer_frozen: Option<(i32, i32)>,
     /// The frame clock's reading at which the play time read 0 (`CCPlayer` +0x84, the sample `ResetPlayTime` 0x0069D2B0 takes,
     /// less +0x88, the total a load brings): a load puts the play time to the seconds played the save kept.
     pub play_zero: f64,
-    /// The frame clock's total seconds (`EclipseGame` +0xB4, `ITimer::GetTotalSeconds` 0x004CB250), as the host last gave it
-    /// ([`World::set_frame_clock`]): never paused and never capped (`ITimer::Update` 0x004CB160). None where the host keeps
-    /// no frame clock (a test, a tool), whose own clock, the one [`World::advance_clock`] follows, stands for it.
-    frame_clock: Option<f64>,
     /// The player's area-map settings: `CCPlayer` +0x64 MapZoom (a float) and +0x74 LegendVisible (a bool), which the map's
     /// movie reads and sets (`Player.MapZoom`, `Player.LegendVisible`, Map.as) and a save keeps with the player (16295,
     /// 16296). A new party sets them to 1.0 and false (`CreateParty` 0x0069D200).
@@ -105,20 +93,6 @@ pub struct WorldState {
     /// on either side, so the queue's walks pass it by and the drain takes it as due (world/state/ai_master.rs,
     /// `insert_later`).
     queue: Vec<(u32, Queued, u32, Option<i32>)>,
-    /// The world held: a script's cutscene (game mode 5) is playing. Its enter (0x00692980) calls 0x005D5540(1) at
-    /// 0x00692B17, which pauses the world timer (app+0xD4) and sets app+0x100, then unpauses the animation manager and
-    /// the renderer again (0x00692B29, 0x00692B5B); its leave (0x00692450) calls 0x005D5540(0) at 0x006925F5,
-    /// unconditionally, after the end script (DAOLib dev/CUTSCENES.md, "What 0x005D5540 does and what a cut holds" and
-    /// "The leave"; FRAME_EFFECTS.md). While held: `now` and the world timer stand ([`World::tick`]), the delayed events
-    /// wait ([`World::next_due_to`]) and no creature is updated ([`World::update_held`]). A conversation (mode 4), a line's
-    /// cut included, holds nothing (DAOLib dev/CUTSCENES.md, a line's cut in dialogue mode).
-    held: bool,
-    /// The game paused (`CClientExoApp::SetPaused` 0x005D6740, which calls SetWorldClocksStopped 0x005D5540 as the cut's
-    /// enter does): no creature is updated, so no command begins ([`World::update_held`]). The host sets it from its clock
-    /// ([`World::set_paused`]), and the frame drains no event (`events::frame_drains`).
-    paused: bool,
-    /// How far `now` is behind the host's clock: the seconds the world's clocks have been stopped so far ([`World::tick`]).
-    held_for: f64,
     /// The next command sequence number to give (`CommandPool::New` 0x007468C0; the handler's word +0x48).
     next_command: u16,
     hero: u32,
@@ -515,10 +489,7 @@ impl Default for WorldState {
     fn default() -> Self {
         Self {
             module: OBJECT_INVALID,
-            now: 0.0,
-            timer_offset_ms: NEW_GAME_TIMER_MS,
             play_zero: 0.0,
-            frame_clock: None,
             map_zoom: 0.0,
             legend_visible: false,
             perceive_clock: 0.0,
@@ -528,10 +499,6 @@ impl Default for WorldState {
             step: 0,
             random: Randoms::default(),
             queue: Vec::new(),
-            held: false,
-            timer_frozen: None,
-            paused: false,
-            held_for: 0.0,
             // `CSCommandHandler::CSCommandHandler` (0x00746840) starts the word at 1 (0x0074689C), so the first command is 1.
             next_command: 1,
             hero: OBJECT_INVALID,
@@ -678,11 +645,12 @@ impl std::ops::DerefMut for World {
 }
 
 impl std::fmt::Debug for World {
-    /// The objects in id order, then the state.
+    /// The objects in id order, then the state and the clock.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("World")
             .field("objects", &self.objects().collect::<Vec<_>>())
             .field("state", &**self)
+            .field("clock", self.clock())
             .finish()
     }
 }
@@ -709,11 +677,12 @@ impl World {
         unsafe { &mut *std::ptr::from_mut(ecs).cast::<World>() }
     }
 
-    /// Makes the rules' world in `ecs`: its object table and state, then its module, the party and the hero, as a new world
-    /// has them.
+    /// Makes the rules' world in `ecs`: its object table, state and clock, then its module, the party and the hero, as a new
+    /// world has them.
     pub fn install(ecs: &mut bevy_ecs::world::World) -> &mut World {
         ecs.insert_resource(crate::world::state::object_table::Objects::default());
         ecs.insert_resource(WorldState::default());
+        ecs.insert_resource(WorldClock::default());
         let world = Self::from_ecs_mut(ecs);
         world.module = world.add(ObjectType::Module, "", "", OBJECT_INVALID, Vec3::ZERO);
         // The hero (the player's creature, tag "player") and the party, which exist from the
@@ -729,7 +698,7 @@ impl World {
     }
 
     /// This world made the rules' world of `ecs`, whole: its objects moved in under their ids (with its id pools) and its
-    /// state put in, randoms and all, in place of the rules' world `ecs` held, whose objects are despawned with their
+    /// state and clock put in, randoms and all, in place of the rules' world `ecs` held, whose objects are despawned with their
     /// entities; `ecs`'s own entities and resources stay. A host's start takes the campaign's world it made beside so (the
     /// exe's first module is made in place, no `UnloadModule`: [`World::unload_module`] is the change of module), and a
     /// test the world it made.
@@ -740,9 +709,13 @@ impl World {
         if !ecs.contains_resource::<WorldState>() {
             ecs.insert_resource(WorldState::default());
         }
+        if !ecs.contains_resource::<WorldClock>() {
+            ecs.insert_resource(WorldClock::default());
+        }
         let world = Self::from_ecs_mut(ecs);
         world.replace_objects(&mut self);
         **world = std::mem::take(&mut *self);
+        *world.clock_mut() = std::mem::take(self.clock_mut());
         world
     }
 
@@ -757,11 +730,30 @@ impl World {
     }
 
     /// This world with its state changed by `set`: what a struct literal over a default world was when the state was the
-    /// world's own fields (`World { now: 5.0, ..World::default() }` is `World::default().with(|s| s.now = 5.0)`).
+    /// world's own fields (`World { band_pass_due: false, ..World::default() }` is
+    /// `World::default().with(|s| s.band_pass_due = false)`).
     pub fn with(mut self, set: impl FnOnce(&mut WorldState)) -> World {
         let state: &mut WorldState = &mut self;
         set(state);
         self
+    }
+
+    /// This world with its clock changed by `set`, as [`World::with`] changes its state (`World::default().with_clock(|c|
+    /// c.now = 5.0)`).
+    pub fn with_clock(mut self, set: impl FnOnce(&mut WorldClock)) -> World {
+        set(self.clock_mut());
+        self
+    }
+
+    /// The world's clock ([`WorldClock`]): the world timer, the frame clock's total, the game's pause, a cut's hold and the
+    /// stop of the clocks, a resource of the Bevy world beside the state.
+    pub fn clock(&self) -> &WorldClock {
+        self.0.resource::<WorldClock>()
+    }
+
+    /// [`World::clock`], to change it.
+    pub fn clock_mut(&mut self) -> &mut WorldClock {
+        self.0.resource_mut::<WorldClock>().into_inner()
     }
 
     /// The diagnostics noted since the last call, in order, for the host's log.
@@ -822,7 +814,7 @@ mod tests {
     fn the_world_moved_into_the_app_is_the_one_made() {
         let mut made = World::default();
         let thing = made.add(ObjectType::Placeable, "made_thing", "made", made.module(), Vec3::ZERO);
-        made.now = MADE_AT;
+        made.clock_mut().now = MADE_AT;
         made.random.seed(SEEDS);
         let (hero, module, randoms) = (made.hero(), made.module(), made.random);
         let mut ecs = bevy_ecs::world::World::new();
@@ -839,7 +831,7 @@ mod tests {
             world.tagged("old_thing").is_empty(),
             "none of the objects the host's world held"
         );
-        assert_eq!((world.hero(), world.module(), world.now), (hero, module, MADE_AT));
+        assert_eq!((world.hero(), world.module(), world.clock().now), (hero, module, MADE_AT));
         assert_eq!(world.random, randoms, "the random streams whole");
         assert!(ecs.contains_resource::<HostOwn>(), "the host's resource stays");
         assert!(ecs.get::<Drawing>(drawing).is_some(), "the host's entity stays");

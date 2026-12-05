@@ -401,7 +401,7 @@ mod tests {
         let mut inside = false;
         chargen_mode(&tree, &mut world, &mut inside);
         assert!(world.paused());
-        assert!(!world.interface.animation_pause.paused(), "creation's figure moves");
+        assert!(!world.clock().animation_pause.paused(), "creation's figure moves");
         assert!(!world.interface.chargen.finished, "the creation screen ends it");
         assert!(world.finish_chargen(true));
         world.tick(0.0);
@@ -426,7 +426,7 @@ mod tests {
         let mut inside = false;
         chargen_mode(&tree, &mut world, &mut inside);
         assert_eq!(tree.0.lock().unwrap().full_screens.base(), Screen::LevelUp);
-        assert!(world.interface.animation_pause.paused());
+        assert!(world.clock().animation_pause.paused());
         assert!(world.finish_chargen(true));
         world.tick(0.0);
         chargen_mode(&tree, &mut world, &mut inside);

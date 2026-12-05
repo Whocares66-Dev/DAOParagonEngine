@@ -56,7 +56,7 @@ fn name(part: HostPart) -> &'static str {
 fn note(w: &World, hero: u32, before: f64, seen: &mut Vec<Mark>) {
     let o = w.get(hero).expect("the hero");
     let holds = [
-        (Mark::Clock, w.now > before),
+        (Mark::Clock, w.clock().now > before),
         (Mark::Switched, w.game_mode_controller.mode() == GameMode::Combat),
         (Mark::HandedOut, w.clip_events.waiting() == 0),
         (Mark::Cooled, o.abilities.cooldowns().remaining(COOLING, "") < COOLDOWN),
@@ -115,7 +115,7 @@ impl Walked {
         w.plot_actions.set_set(1);
         w.plot_actions
             .set_plot_action_cooldown(ACTION, ACTION_COOLDOWN, 0, 0, 0, "");
-        let before = w.now;
+        let before = w.clock().now;
         scene.stage.raise(hero, UNREAD_MARK, "");
         Self {
             scene,

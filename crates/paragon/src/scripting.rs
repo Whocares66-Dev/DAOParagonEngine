@@ -624,15 +624,15 @@ pub(crate) fn with_world_functions<T>(
     answer
 }
 
-/// The creatures' own clock, in seconds: the world's (`World::now`), which stands while the world is held (a script's cutscene).
+/// The creatures' own clock, in seconds: the world's (`WorldClock::now`), which stands while the world is held (a script's cutscene).
 /// A command's sub-actions advance by the creature's Update dt, its `ObjectTimer` (+0x2B8) refreshed once per Update
 /// (0x006FA1D0 at 0x006BE58D): the world-clock milliseconds since that creature's last Update (DAOLib dev/TURN_BASED.md, "How
 /// often a creature's command runs"). In a cut the world timer holds and no creature is updated (0x005D5540(1); the AIMaster
 /// pass 0x0064B010 not run: dev/CUTSCENES.md, "What 0x005D5540 does and what a cut holds"), so a command's waits, its clip
 /// ends, the approach's timeout and the stall counter stand, and go on after the cut from where they stood. Every Performer
 /// timer is on this one clock; the animation players play on the frame's.
-pub(crate) fn creature_clock(state: &paragon_core::world::WorldState) -> f32 {
-    state.now as f32
+pub(crate) fn creature_clock(world: &World) -> f32 {
+    world.clock().now as f32
 }
 
 /// [`show_active`] with the reading of the rules it is piped from (`active_wanted`): a piped system is named by a set, as a
@@ -833,27 +833,31 @@ impl Plugin for ScriptPlugin {
 /// test after `UpdateSound`: the timer frozen by `SetWorldClocksStopped` 0x005D5540, which the game's pause and a cutscene's
 /// hold both reach), and a value of 0 or more is the game clock's speed (the world timer's +0x54; the animation manager takes
 /// the value as its scale, [`step_animation`]). Only a deathblow's slow motion moves it from 1.0 (core's `time_scale`).
-fn game_time_scale(mut state: rules::StateMut, mut time: ResMut<Time<Virtual>>, frame: Res<Time<crate::frame::Frame>>) {
+fn game_time_scale(
+    mut state: rules::StateMut,
+    clock: Res<paragon_core::world::state::timer::WorldClock>,
+    mut time: ResMut<Time<Virtual>>,
+    frame: Res<Time<crate::frame::Frame>>,
+) {
     // Every frame, the scale's fade nearly always at rest.
-    let ui = &mut state.interface;
-    let stopped = ui.animation_pause.clocks_are_stopped();
-    crate::frame::advance_time_scale(&mut ui.time_scale, stopped, &mut time, frame.delta_secs());
+    let stopped = clock.world_clocks_stopped();
+    crate::frame::advance_time_scale(&mut state.interface.time_scale, stopped, &mut time, frame.delta_secs());
 }
 
 /// `FrameStep`'s update of the animation manager (0x004025C0 calls `AnimationManager::Update` 0x0080E280 once the frame
 /// clock is updated): the frame clock's new step, scaled by the fade's value of the frame, none while the manager's byte is
-/// set (core's `Interface::animation_pause`).
+/// set (core's `WorldClock::animation_pause`).
 fn step_animation(
     state: rules::State,
+    world_clock: Res<paragon_core::world::state::timer::WorldClock>,
     frame: Res<Time<crate::frame::Frame>>,
     mut clock: ResMut<Time<crate::frame::Animation>>,
 ) {
-    let ui = &state.interface;
     crate::frame::step_animation_clock(
         &mut clock,
         frame.delta_secs(),
-        ui.time_scale.current(),
-        ui.animation_pause.paused(),
+        state.interface.time_scale.current(),
+        world_clock.animation_pause.paused(),
     );
 }
 
@@ -978,7 +982,7 @@ pub(crate) fn exit_area(world: &mut bevy::ecs::world::World) {
     for line in done.log {
         info!("script: {line}");
     }
-    let now = rules::rules(world).now;
+    let now = rules::rules(world).clock().now;
     let Some(mut trace) = world.get_resource_mut::<ScriptTrace>() else {
         return;
     };

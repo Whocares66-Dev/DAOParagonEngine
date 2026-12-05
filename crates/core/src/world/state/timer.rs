@@ -1,5 +1,5 @@
 //! `EC::WorldTimer`, the world clock, with `ObjectTimer`, each holder's own step of it: the calendar functions, the
-//! clock's reading and setting, the stop of the clocks and the pause.
+//! clock's reading and setting, the stop of the clocks and the pause, held in [`WorldClock`], a resource of its own.
 
 use crate::world::World;
 
@@ -291,10 +291,66 @@ impl ObjectTimer {
 pub fn world_timer(world: &mut World, clock_us: i64) {
     let ((year, month, day), (hour, minute, second, ms)) = (NEW_GAME_DATE, NEW_GAME_TIME);
     world.set_date_time(year, month, day, hour, minute, second, ms);
-    world.timer_offset_ms -= (clock_us / TIMER_US_PER_MS) as f64;
+    world.clock_mut().timer_offset_ms -= (clock_us / TIMER_US_PER_MS) as f64;
 }
 
-impl crate::world::WorldState {
+/// The world's clock: the world timer (`EC::WorldTimer`, the app's +0xD4) with what stops it, held once. One resource of
+/// the Bevy world beside [`WorldState`](crate::world::WorldState) (#532, the time plan's step 8): a system that only reads
+/// the time, the pause or the hold takes it alone (`Res<WorldClock>`), and the rules reach it through
+/// [`World::clock`] and [`World::clock_mut`].
+#[derive(Clone, Debug, bevy_ecs::resource::Resource)]
+pub struct WorldClock {
+    /// The game's time in seconds, which the host moves on.
+    pub now: f64,
+    /// The world timer (`EC::WorldTimer`, DAOLib dev/SAVES.md "the world timer"): its total in milliseconds when `now`
+    /// was 0, so that (day, ms) = the total divided by a day of [`DAY_MS`]. A load sets it (`SetTime`, 0xA35A80: the
+    /// offsets, the running total, which is the host's `now`, left alone). A new game's is the constructor's date.
+    pub timer_offset_ms: f64,
+    /// The world timer's frozen reading, (day, milliseconds), while it is frozen (`WorldTimer::Freeze` 0x00A35DE0 saves
+    /// `WorldTime` at +0x38/+0x3C and sets the flag; `SetWorldTime` 0x00A35A80 keeps it up to date while frozen).
+    timer_frozen: Option<(i32, i32)>,
+    /// The frame clock's total seconds (`EclipseGame` +0xB4, `ITimer::GetTotalSeconds` 0x004CB250), as the host last gave it
+    /// ([`WorldClock::set_frame_clock`]): never paused and never capped (`ITimer::Update` 0x004CB160). None where the host
+    /// keeps no frame clock (a test, a tool), whose own clock, the one [`WorldClock::advance`] follows, stands for it.
+    frame_clock: Option<f64>,
+    /// The world held: a script's cutscene (game mode 5) is playing. Its enter (0x00692980) calls 0x005D5540(1) at
+    /// 0x00692B17, which pauses the world timer (app+0xD4) and sets app+0x100, then unpauses the animation manager and
+    /// the renderer again (0x00692B29, 0x00692B5B); its leave (0x00692450) calls 0x005D5540(0) at 0x006925F5,
+    /// unconditionally, after the end script (DAOLib dev/CUTSCENES.md, "What 0x005D5540 does and what a cut holds" and
+    /// "The leave"; FRAME_EFFECTS.md). While held: `now` and the world timer stand ([`World::tick`]), the delayed events
+    /// wait ([`World::next_due_to`]) and no creature is updated ([`World::update_held`]). A conversation (mode 4), a line's
+    /// cut included, holds nothing (DAOLib dev/CUTSCENES.md, a line's cut in dialogue mode).
+    held: bool,
+    /// The game paused (`CClientExoApp::SetPaused` 0x005D6740, which calls SetWorldClocksStopped 0x005D5540 as the cut's
+    /// enter does): no creature is updated, so no command begins ([`World::update_held`]). The host sets it from its clock
+    /// ([`World::set_paused`]), and the frame drains no event (`events::frame_drains`).
+    paused: bool,
+    /// How far `now` is behind the host's clock: the seconds the world's clocks have been stopped so far
+    /// ([`WorldClock::advance`]).
+    held_for: f64,
+    /// The world clocks' stop (the app's +0x100, which `SetWorldClocksStopped` 0x005D5540 sets) and the animation manager's
+    /// pause byte (`AnimationManager` +0x94) it hands each change to, which character creation also unpauses
+    /// ([`AnimationPause`](crate::app::time_scale::AnimationPause)).
+    pub animation_pause: crate::app::time_scale::AnimationPause,
+}
+
+impl Default for WorldClock {
+    /// The clock of a world before anything is made in it: at 0, running, the world timer at the constructor's date.
+    fn default() -> Self {
+        Self {
+            now: 0.0,
+            timer_offset_ms: NEW_GAME_TIMER_MS,
+            timer_frozen: None,
+            frame_clock: None,
+            held: false,
+            paused: false,
+            held_for: 0.0,
+            animation_pause: Default::default(),
+        }
+    }
+}
+
+impl WorldClock {
     /// Whether the world is held: a script's cutscene plays (`held`).
     pub fn world_held(&self) -> bool {
         self.held
@@ -304,22 +360,21 @@ impl crate::world::WorldState {
     pub fn paused(&self) -> bool {
         self.paused
     }
-}
 
-impl World {
-    /// The world's clock moved to the host's (`elapsed`, its seconds): `now` follows it, less the time the world's clocks
-    /// have been stopped. While they are stopped ([`Self::world_clocks_stopped`], the one state `SetWorldClocksStopped`
-    /// 0x005D5540 sets: the game's pause, a cut's hold, or the stop asked directly) `now` (and so the day clock, the
-    /// effects' ends and the events' due times) stands, as `WorldTimer::Freeze` (0x00A35DE0) freezes the timer (read
-    /// through 0x00A35AF0), whatever the host's clock does; the frame goes on, and with it the play time, which GetPlayTime
-    /// reads off the frame's clock (`g_eclipseGame`+0xB4, DAOLib dev/script_commands/item_prop.md, GetPlayTime), not the
-    /// world timer. Started again (`Unfreeze` 0x00A35E20), `now` goes on from where it stood.
-    ///
-    /// The exe advances the clock at the head of `CClientExoApp::FrameUpdate` (0x005D7560, `EC::WorldTimer::Advance`
-    /// 0x00A35A10) and then runs the controller's update (0x00641F90), whose switch comes first: the app's frame makes the
-    /// two calls itself, this one then [`Self::update_game_mode`] with the host that holds the modes' parts.
-    pub fn advance_clock(&mut self, elapsed: f64) {
-        self.step += 1;
+    /// The app's byte +0x100 ([`Self::set_world_clocks_stopped`]): the world's clocks are stopped, by a pause or a
+    /// cutscene's hold.
+    pub fn world_clocks_stopped(&self) -> bool {
+        self.animation_pause.clocks_are_stopped()
+    }
+
+    /// The clock moved to the host's (`elapsed`, its seconds): `now` follows it, less the time the world's clocks have been
+    /// stopped. While they are stopped ([`Self::world_clocks_stopped`], the one state `SetWorldClocksStopped` 0x005D5540
+    /// sets: the game's pause, a cut's hold, or the stop asked directly) `now` (and so the day clock, the effects' ends and
+    /// the events' due times) stands, as `WorldTimer::Freeze` (0x00A35DE0) freezes the timer (read through 0x00A35AF0),
+    /// whatever the host's clock does; the frame goes on, and with it the play time, which GetPlayTime reads off the frame's
+    /// clock (`g_eclipseGame`+0xB4, DAOLib dev/script_commands/item_prop.md, GetPlayTime), not the world timer. Started
+    /// again (`Unfreeze` 0x00A35E20), `now` goes on from where it stood.
+    pub fn advance(&mut self, elapsed: f64) {
         if self.world_clocks_stopped() {
             self.held_for = elapsed - self.now;
         } else {
@@ -328,14 +383,14 @@ impl World {
     }
 
     /// The frame clock's total seconds as the host reads it at the frame's head (`EclipseGame` +0xB4, which `FrameStep`
-    /// 0x004025C0 steps after `FrameUpdate`): the clock the time played counts by ([`Self::play_time`]).
+    /// 0x004025C0 steps after `FrameUpdate`): the clock the time played counts by ([`World::play_time`]).
     pub fn set_frame_clock(&mut self, total: f64) {
         self.frame_clock = Some(total);
     }
 
-    /// The frame clock of `gone`, the state of the world this one replaces, where the host has given this one none: the
+    /// The frame clock of `gone`, the clock of the world this one replaces, where the host has given this one none: the
     /// clock is the application's, not the module's.
-    pub(crate) fn keep_frame_clock(&mut self, gone: &crate::world::WorldState) {
+    pub(crate) fn keep_frame_clock(&mut self, gone: &WorldClock) {
         if self.frame_clock.is_none() {
             self.frame_clock = gone.frame_clock;
         }
@@ -343,16 +398,8 @@ impl World {
 
     /// The frame clock's total seconds (`ITimer::GetTotalSeconds` 0x004CB250): the host's, or where it keeps none the host's
     /// own clock, the world's time and the time its clocks have been stopped.
-    pub(crate) fn frame_clock(&self) -> f64 {
+    pub fn frame_clock(&self) -> f64 {
         self.frame_clock.unwrap_or(self.now + self.held_for)
-    }
-
-    /// A frame of a world whose modes hold nothing outside it (no conversation, no cut's player: tests and tools): the
-    /// clock advanced ([`Self::advance_clock`]), then the controller's switch with no host
-    /// (`GameModeController::Update` 0x00641F90, the CALL to `SwitchMode` 0x00641D30 at 0x00641F9A).
-    pub fn tick(&mut self, elapsed: f64) {
-        self.advance_clock(elapsed);
-        self.update_game_mode(&mut crate::game_modes::game_mode_controller::NoHost);
     }
 
     /// The world held or let go by a script's cutscene: its enter (0x00692980) stops the world clocks
@@ -367,7 +414,7 @@ impl World {
         self.held = held;
         self.set_world_clocks_stopped(held);
         if held {
-            self.interface.animation_pause.set_paused(false);
+            self.animation_pause.set_paused(false);
         }
     }
 
@@ -379,10 +426,10 @@ impl World {
     /// leaves the cut's figures moving, and a cut's leave lets the clocks go under a pause that stands.
     ///
     /// The host's: the `Advance` calls around the freeze and the running total kept at +0x30 (0x005D5560..0x005D5592), which
-    /// are the host's clock (`now`, [`Self::tick`]); the scene's physics paused or resumed (slots 0x60 and 0x64,
+    /// are the host's clock (`now`, [`Self::advance`]); the scene's physics paused or resumed (slots 0x60 and 0x64,
     /// 0x005D55D7..0x005D55DF) and the renderer's own pause (slot 0x6C, 0x005D55E9).
     pub fn set_world_clocks_stopped(&mut self, stopped: bool) {
-        if !self.interface.animation_pause.clocks_stopped(stopped) {
+        if !self.animation_pause.clocks_stopped(stopped) {
             return;
         }
         if stopped {
@@ -392,6 +439,84 @@ impl World {
         } else if let Some((day, ms)) = self.timer_frozen.take() {
             self.set_timer(day, ms);
         }
+    }
+
+    /// `WorldTimer::SetWorldTime` (0x00A35A80): the offsets are the given time less the running total; a frozen timer's kept
+    /// reading is the given time too.
+    fn set_timer(&mut self, day: i32, time_ms: i32) {
+        let total_ms = world_timer_advance(self.now) / TIMER_US_PER_MS;
+        self.timer_offset_ms = f64::from(day) * DAY_MS as f64 + f64::from(time_ms) - total_ms as f64;
+        if self.timer_frozen.is_some() {
+            self.timer_frozen = Some((day, time_ms));
+        }
+    }
+
+    /// The world timer as a save writes it (`WorldTimer::Save`, 0x00A35FD0, writes `WorldTime`, 0xA35AF0): the day and the milliseconds into it,
+    /// below [`DAY_MS`]. A frozen timer answers the reading its freeze kept (0x00A35AFB), however `now` moves.
+    pub fn world_timer(&self) -> (i32, i32) {
+        self.timer_frozen.unwrap_or_else(|| self.timer_after(0.0))
+    }
+
+    /// The world timer now as one count of whole milliseconds, its day times [`DAY_MS`] and its milliseconds of the day
+    /// (`WorldTime` 0x00A35AF0, a frozen timer's kept reading included): the moment the AI master's queue keys its events
+    /// by and asks them due against (`AIMaster::AddEventDeltaTime` 0x0064ACE0 and `EventPending` 0x0064A850 read it).
+    pub fn world_ms(&self) -> i64 {
+        let (day, ms) = self.world_timer();
+        i64::from(day) * DAY_MS + i64::from(ms)
+    }
+
+    /// The world timer `seconds` from now: what an event due then is saved with. The running total there is
+    /// [`world_timer_advance`]'s whole microseconds, of which `WorldTime` (0x00A35AF0) takes the whole milliseconds
+    /// (`__alldiv` by 1,000 at 0x00A35B25).
+    pub fn timer_after(&self, seconds: f64) -> (i32, i32) {
+        let total_ms = world_timer_advance(self.now + seconds) / TIMER_US_PER_MS;
+        let total = self.timer_offset_ms as i64 + total_ms;
+        (total.div_euclid(DAY_MS) as i32, total.rem_euclid(DAY_MS) as i32)
+    }
+}
+
+impl World {
+    /// Whether the world is held: a script's cutscene plays ([`WorldClock::world_held`]).
+    pub fn world_held(&self) -> bool {
+        self.clock().world_held()
+    }
+
+    /// Whether the game is paused ([`WorldClock::paused`]).
+    pub fn paused(&self) -> bool {
+        self.clock().paused()
+    }
+
+    /// The world's clock moved to the host's (`elapsed`, its seconds, [`WorldClock::advance`]), and the frame's number on.
+    ///
+    /// The exe advances the clock at the head of `CClientExoApp::FrameUpdate` (0x005D7560, `EC::WorldTimer::Advance`
+    /// 0x00A35A10) and then runs the controller's update (0x00641F90), whose switch comes first: the app's frame makes the
+    /// two calls itself, this one then [`Self::update_game_mode`] with the host that holds the modes' parts.
+    pub fn advance_clock(&mut self, elapsed: f64) {
+        self.step += 1;
+        self.clock_mut().advance(elapsed);
+    }
+
+    /// The frame clock's total seconds as the host reads it at the frame's head ([`WorldClock::set_frame_clock`]).
+    pub fn set_frame_clock(&mut self, total: f64) {
+        self.clock_mut().set_frame_clock(total);
+    }
+
+    /// A frame of a world whose modes hold nothing outside it (no conversation, no cut's player: tests and tools): the
+    /// clock advanced ([`Self::advance_clock`]), then the controller's switch with no host
+    /// (`GameModeController::Update` 0x00641F90, the CALL to `SwitchMode` 0x00641D30 at 0x00641F9A).
+    pub fn tick(&mut self, elapsed: f64) {
+        self.advance_clock(elapsed);
+        self.update_game_mode(&mut crate::game_modes::game_mode_controller::NoHost);
+    }
+
+    /// The world held or let go by a script's cutscene ([`WorldClock::set_held`]).
+    pub fn set_held(&mut self, held: bool) {
+        self.clock_mut().set_held(held);
+    }
+
+    /// `CClientExoApp::SetWorldClocksStopped` (0x005D5540, [`WorldClock::set_world_clocks_stopped`]).
+    pub fn set_world_clocks_stopped(&mut self, stopped: bool) {
+        self.clock_mut().set_world_clocks_stopped(stopped);
     }
 
     /// `ObjectTimer::Update` (0x006FA1D0) on an object's own timer (`CCObject` +0x2B8, an area's its own), at the world
@@ -407,10 +532,10 @@ impl World {
         }
     }
 
-    /// The app's byte +0x100 ([`Self::set_world_clocks_stopped`]): the world's clocks are stopped, by a pause or a
+    /// The app's byte +0x100 ([`WorldClock::world_clocks_stopped`]): the world's clocks are stopped, by a pause or a
     /// cutscene's hold.
     pub fn world_clocks_stopped(&self) -> bool {
-        self.interface.animation_pause.clocks_are_stopped()
+        self.clock().world_clocks_stopped()
     }
 
     /// The milliseconds the creature's update is given this frame: the time since its last update (`ObjectTimer` +8, read at
@@ -447,7 +572,7 @@ impl World {
     /// This flag is the game's one pause: every caller of the exe's `SetPaused` calls this, and the host's world clock
     /// follows it at the head of each frame, never the other way.
     pub fn set_paused(&mut self, paused: bool) -> bool {
-        if self.paused == paused {
+        if self.paused() == paused {
             return true;
         }
         if !paused && self.interface.training_mode != 0 {
@@ -460,8 +585,9 @@ impl World {
 
     /// The pause set (`SetWorldClocksStopped` and the mode's `OnPausedChanged`, 0x005D67D9 on), once `SetPaused` has let it.
     pub(crate) fn apply_paused(&mut self, paused: bool) {
-        self.set_world_clocks_stopped(paused);
-        self.paused = paused;
+        let clock = self.clock_mut();
+        clock.set_world_clocks_stopped(paused);
+        clock.paused = paused;
         if !paused {
             self.interface.tutorials.paused = false;
         }
@@ -474,8 +600,8 @@ impl World {
     /// of the clock's whole seconds and the save's total on top: GetPlayTime (0x0069D340) then gives the total plus the whole
     /// seconds the clock has moved past the sample, so the clock's fraction at the load is counted as [`Self::reset_play_time`] does.
     pub fn set_clocks(&mut self, day: i32, time_ms: i32, played: f64) {
-        self.set_timer(day, time_ms);
-        self.play_zero = self.frame_clock().trunc() - played;
+        self.clock_mut().set_timer(day, time_ms);
+        self.play_zero = self.clock().frame_clock().trunc() - played;
     }
 
     /// `EC::WorldTimer::SetDateTime` (0x00A35E80): the world timer set to a calendar date and time, as `SetWorldTime`
@@ -485,39 +611,21 @@ impl World {
     /// `now` already is.
     pub fn set_date_time(&mut self, year: u32, month: u32, day: u32, hour: u32, minute: u32, second: u32, ms: i32) {
         let of_day = milliseconds_of_day(hour, minute, second, ms);
-        self.set_timer(day_number(year, month, day), of_day);
+        self.clock_mut().set_timer(day_number(year, month, day), of_day);
     }
 
-    /// `WorldTimer::SetWorldTime` (0x00A35A80): the offsets are the given time less the running total; a frozen timer's kept
-    /// reading is the given time too.
-    fn set_timer(&mut self, day: i32, time_ms: i32) {
-        let total_ms = world_timer_advance(self.now) / TIMER_US_PER_MS;
-        self.timer_offset_ms = f64::from(day) * DAY_MS as f64 + f64::from(time_ms) - total_ms as f64;
-        if self.timer_frozen.is_some() {
-            self.timer_frozen = Some((day, time_ms));
-        }
-    }
-
-    /// The world timer as a save writes it (`WorldTimer::Save`, 0x00A35FD0, writes `WorldTime`, 0xA35AF0): the day and the milliseconds into it,
-    /// below [`DAY_MS`]. A frozen timer answers the reading its freeze kept (0x00A35AFB), however `now` moves.
+    /// The world timer as a save writes it ([`WorldClock::world_timer`]).
     pub fn world_timer(&self) -> (i32, i32) {
-        self.timer_frozen.unwrap_or_else(|| self.timer_after(0.0))
+        self.clock().world_timer()
     }
 
-    /// The world timer now as one count of whole milliseconds, its day times [`DAY_MS`] and its milliseconds of the day
-    /// (`WorldTime` 0x00A35AF0, a frozen timer's kept reading included): the moment the AI master's queue keys its events
-    /// by and asks them due against (`AIMaster::AddEventDeltaTime` 0x0064ACE0 and `EventPending` 0x0064A850 read it).
+    /// The world timer now as one count of whole milliseconds ([`WorldClock::world_ms`]).
     pub fn world_ms(&self) -> i64 {
-        let (day, ms) = self.world_timer();
-        i64::from(day) * DAY_MS + i64::from(ms)
+        self.clock().world_ms()
     }
 
-    /// The world timer `seconds` from now: what an event due then is saved with. The running total there is
-    /// [`world_timer_advance`]'s whole microseconds, of which `WorldTime` (0x00A35AF0) takes the whole milliseconds
-    /// (`__alldiv` by 1,000 at 0x00A35B25).
+    /// The world timer `seconds` from now ([`WorldClock::timer_after`]).
     pub fn timer_after(&self, seconds: f64) -> (i32, i32) {
-        let total_ms = world_timer_advance(self.now + seconds) / TIMER_US_PER_MS;
-        let total = self.timer_offset_ms as i64 + total_ms;
-        (total.div_euclid(DAY_MS) as i32, total.rem_euclid(DAY_MS) as i32)
+        self.clock().timer_after(seconds)
     }
 }

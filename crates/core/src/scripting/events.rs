@@ -207,7 +207,7 @@ const MOST_EVENTS_A_DISPATCH: usize = 10_000;
 /// what the deliveries at once since the last call ran and printed is handed back with this call's own.
 pub fn dispatch_budgeted(world: &mut World, scripts: &mut dyn Scripts, data: Option<&dyn Data>) -> Dispatched {
     let mode = world.game_mode_controller.mode();
-    let stopped = world.interface.animation_pause.clocks_are_stopped();
+    let stopped = world.world_clocks_stopped();
     let area_steps = world.loading_routine() == Some(crate::game_modes::game_mode_loading::LoadRoutine::AreaLoadSteps);
     if !frame_drains(mode, stopped, world.world_held(), area_steps) {
         return world.take_delivered_now();
