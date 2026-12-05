@@ -200,7 +200,7 @@ fn an_item_loaded_from_a_save_enters_its_owner_quietly() {
     }
 }
 
-/// When a save puts an item back, the item shall immediately hold the saved cost (Paragon's side of open item I2), no newly-acquired mark and no store
+/// When a save that lacks the item's material puts an item back, the item shall immediately hold the saved cost, no newly-acquired mark and no store
 /// mark. [`ItemLocation::LoadItemList` 0x007626C0 under the flags 0x40; `CCItem::LoadFromStruct` 0x00758340 at 0x007586DA]
 #[test]
 fn a_loaded_item_is_put_back_silently_with_its_saved_cost() {
@@ -422,8 +422,8 @@ fn a_loaded_item_holds_the_saved_flags_over_the_templates() {
     }
 }
 
-/// When a save puts an item back, the item shall hold the saved stack, recipe and cost over the template's, the cost as saved and not counted again
-/// (Paragon's side of open item I2). [`CCItem::LoadFromStruct` 0x00758340 at 0x0075841D, 0x0075867D, 0x007586DA]
+/// When a save puts an item back, the item shall hold the saved stack, recipe and cost over the template's, the cost as saved where the save lacks
+/// the item's material. [`CCItem::LoadFromStruct` 0x00758340 at 0x0075841D, 0x0075867D, 0x007586DA]
 #[test]
 fn a_loaded_item_holds_the_saved_stack_recipe_and_cost() {
     let mut b = bench();
@@ -648,7 +648,7 @@ fn a_loaded_item_holds_its_saved_runes_in_their_slots_after_its_material_sized_t
     );
     let c = b.stranger();
     let item = |material, subitems: &[&str]| SavedItem {
-        material,
+        material: Some(material),
         subitems: subitems.iter().map(|s| s.to_string()).collect(),
         ..saved("blade")
     };
@@ -668,6 +668,78 @@ fn a_loaded_item_holds_its_saved_runes_in_their_slots_after_its_material_sized_t
         "no slots at material 82, then the list grows them"
     );
     assert_eq!(b.w.get(runes[1]).unwrap().resref, "gem");
+}
+
+/// When a save that holds an item's material puts the item back, the item shall count its cost again from its base cost, its material and its
+/// properties in place of the saved cost, before its saved runes are made, so that an item saved with runes is put back without their worth.
+/// [`CCItem::LoadFromStruct` 0x00758340: `SetMaterialType` 0x00756540 at 0x00758778, which ends in `RecalculateCost` 0x00755430 (0x007566DC); the
+/// runes made after it at 0x007588E8]
+#[test]
+fn a_loaded_items_cost_is_counted_again_with_its_material_before_its_runes_are_made() {
+    const SAVED_COST: i32 = 999;
+    const GEM_COST: i32 = 10;
+    let mut b = bench();
+    b.data.items.insert(
+        "gem".into(),
+        ItemTemplate {
+            tag: "gem".into(),
+            cost: GEM_COST,
+            ..b.data.items["plain"].clone()
+        },
+    );
+    let c = b.stranger();
+    let item = SavedItem {
+        value: SAVED_COST,
+        material: Some(PLAIN_MATERIAL),
+        subitems: vec!["gem".into()],
+        ..saved("plain")
+    };
+    let id = restored(&mut b, c, &item);
+    let rune = b.data(id).runes[0];
+    assert_eq!(
+        b.data(rune).value,
+        (GEM_COST as f32 * PLAIN_MULTIPLIER) as i32,
+        "the rune has a worth of its own"
+    );
+    assert_eq!(
+        b.data(id).value,
+        PLAIN_VALUE,
+        "neither the saved cost nor the rune's worth"
+    );
+}
+
+/// When a save puts an item back, the item shall hold the save's material, the material 0 like any other, and the save's stack size as it is,
+/// neither raised nor clamped. [`CCItem::LoadFromStruct` 0x00758340: `SetStackSize` with the raw ItemStackSize, `SetMaterialType` at 0x00758778]
+#[test]
+fn a_loaded_item_holds_the_saved_material_and_stack_size_as_they_are() {
+    let mut b = bench();
+    let c = b.stranger();
+    let item = SavedItem {
+        material: Some(0),
+        stack: 0,
+        ..saved("plain")
+    };
+    let id = restored(&mut b, c, &item);
+    assert_eq!((b.data(id).material, b.data(id).stack), (0, 0));
+}
+
+/// When a save puts a stackable item back into a list, the list shall take it onto a stack of its kind that has room for all of it, and hold an
+/// item no stack takes as an item of its own. [`ItemLocation::LoadItemList` 0x007626C0 under the flags 0x40; `ItemLocation::Add` 0x00762240's
+/// walk of the list; `CCItem::MergeStack` 0x00755D10]
+#[test]
+fn a_loaded_stackable_item_joins_a_stack_of_its_kind_that_has_room() {
+    let mut b = bench();
+    let c = b.stranger();
+    let quiver = |stack| SavedItem {
+        stack,
+        ..saved("quiver")
+    };
+    let first = restored(&mut b, c, &quiver(20));
+    restored(&mut b, c, &quiver(30));
+    assert_eq!(b.w.backpack(c), [first]);
+    assert_eq!(b.data(first).stack, 50);
+    restored(&mut b, c, &saved("plain"));
+    assert_eq!(b.w.backpack(c).len(), 2, "a sword stacks on nothing");
 }
 
 /// When a save puts an item back, the item shall be the object of its saved id under its saved tag, with the saved plot flag and script variables.

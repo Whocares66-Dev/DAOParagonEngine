@@ -18,7 +18,8 @@
 //!    then, for ammunition (bitm_base `Type` 7), a positive sum cut to a third ([`AMMUNITION_SHARE`]), at least 1;
 //! 3. each rune's own counted cost added.
 //!
-//! A load keeps the saved cost (`ItemData::value`) as the save gives it ([`super::saved::restore_item`]).
+//! A load counts the cost again where the save holds the item's material, before the saved runes are made, and keeps the
+//! saved cost (`ItemData::value`) otherwise ([`super::saved::restore_item`]).
 
 use super::equipment::TYPE_AMMO;
 use crate::game::items::inventory;

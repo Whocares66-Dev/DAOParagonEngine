@@ -7,6 +7,8 @@ use crate::game::effects::visuals;
 use crate::game::items::equipment;
 use crate::game::items::inventory;
 use crate::game::items::runes;
+use crate::game::items::stacking;
+use crate::game::items::worth;
 use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::scripting::value::OBJECT_INVALID;
@@ -35,7 +37,10 @@ pub struct SavedItem {
     pub indestructible: bool,
     pub stealable: bool,
     pub plot: bool,
-    pub material: i32,
+    /// SavegameItemMaterialType: none where the save has not the field, which leaves the template's material and the saved
+    /// cost as they are (`HasField` before the set at 0x00758778 of `CCItem::LoadFromStruct` 0x00758340). The save's schema
+    /// declares the field for every item (`CCItem::SaveSchema`), so every item the game's own writer saved has it.
+    pub material: Option<i32>,
     pub ability: i32,
     pub value: i32,
     /// The template's Cost as saved (`BaseCost`, field 0x3FD): none where the save has not the field.
@@ -76,7 +81,10 @@ fn list_group_of(position_y: f32) -> f32 {
 
 /// An item as a save's load puts it back (the item-list loader `ItemLocation::LoadItemList` 0x007626C0 with the global flags'
 /// 0x40, which keeps the newly-acquired mark off, and the item's own `CCItem::LoadFromStruct` 0x00758340): under its saved id, with its saved values over its
-/// template's, in its owner's slot or backpack. A pack item raises no event; a worn item of the active
+/// template's, in its owner's slot or backpack (a stackable pack item merged onto a stack of the list that takes it whole). Left:
+/// the loader's reuse of an item that already has the saved id (`GetItemById` at the head of 0x007626C0, the struct then
+/// loaded over it): a load's world holds no item before its lists are read, and `World::add_as` gives such an item
+/// another id. A pack item raises no event; a worn item of the active
 /// set raises EQUIP as the Equipment loader's add does (below). An equipped item's stats are not added to its wearer's modifiers: the
 /// save's properties already hold them; they are only kept to be taken off again.
 pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding: Holding) -> Option<u32> {
@@ -122,15 +130,18 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
     );
     let mut data = ItemData::of(&t);
     data.no_template = no_template;
-    data.stack = saved.stack.max(1);
+    // The stack size is set as read, neither raised to 1 nor clamped (`SetStackSize` with the raw dword of ItemStackSize).
+    data.stack = saved.stack;
     data.droppable = saved.droppable;
     data.damaged = saved.damaged;
     data.irremovable = saved.irremovable;
     data.indestructible = saved.indestructible;
     data.stealable = saved.stealable;
     data.plot = saved.plot;
-    if saved.material != 0 {
-        data.material = saved.material;
+    // The material is set where the save has the field, the material 0 like any other (`SetMaterialType` 0x00756540,
+    // called at 0x00758778 with the field's dword).
+    if let Some(material) = saved.material {
+        data.material = material;
     }
     // ItemAbilityID (0x3F3) goes through SetItemAbilityId as it is, 0 and a negative one too (0x00758489-0x00758491): the
     // writer 0x00754020 writes the field for every item (0x007540FA), so every save has it.
@@ -211,9 +222,29 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
     visuals::make_loaded(o);
     // The save's MaterialType goes through SetItemMaterialType (0x00758340), which sizes the slots, then its runes.
     runes::fit_runes(game, id);
+    // `SetMaterialType` ends by counting the Cost again (`RecalculateCost` 0x00755430, called at 0x007566DC), after the
+    // loader has read the saved ItemCost and before it makes the runes (`CreateItemFromTemplate` at 0x007588E8): the saved
+    // cost is counted over from the base cost, the material and the properties, with no rune yet in a slot, so an item
+    // saved with runes is put back without their worth. A save without the material field keeps the saved cost.
+    // An item whose template cannot be read and whose save holds no BaseCost has no base cost to count from: its saved
+    // cost is all that is known of it, and is kept.
+    let countable = !no_template || saved.base_cost.is_some();
+    if saved.material.is_some() && countable {
+        worth::recalculate_cost(game.world, game.tables(), id);
+    }
     runes::restore_runes(game, id, &saved.subitems);
     match holding {
-        Holding::Pack => inventory::put_in(game, owner, id),
+        // The list's add (`ItemLocation::Add` 0x00762240) runs under the load's flag 0x40, which is not the no-merge bit
+        // (0x1): with nothing at the item's own place it offers the item to each stack of the list in turn, and one that
+        // takes it whole uses the loaded item up (`MergeStack` 0x00755D10, then the item's destroy), as a template's list
+        // does (`inventory::add_listed`).
+        Holding::Pack => {
+            if stacking::merge_onto_stacks(game.world, game.tables(), owner, id) {
+                game.world.destroy(id);
+            } else {
+                inventory::put_in(game, owner, id);
+            }
+        }
         Holding::Slot { slot, set } => {
             let active = active_set(game.world, owner);
             let Some(c) = game.world.get_mut(owner) else {

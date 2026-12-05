@@ -59,7 +59,9 @@ pub(super) fn item_of(i: &SavedItem) -> paragon_core::game::items::saved::SavedI
         indestructible: i.indestructible,
         stealable: i.stealable,
         plot: i.plot,
-        material: i.material,
+        // The save's schema declares SavegameItemMaterialType for every item (`CCItem::SaveSchema`), so the field is there
+        // in every item a save holds; the shim's 0 for an absent one would be a material of 0 all the same.
+        material: Some(i.material),
         ability: i.ability,
         value: i.cost,
         // The shim gives the field as 0 where the save lacks it, so a 0 is taken as absent (no presence flag crosses it).

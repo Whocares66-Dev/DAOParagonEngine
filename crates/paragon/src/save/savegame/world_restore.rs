@@ -209,7 +209,10 @@ fn read_module_state(
         set.is_none() || save.campaign.plot_actions_enabled,
         set.unwrap_or(0),
     ); // CALL 0x005FF8B0 -> 0x006FDCF0
-    // Which groups are hostile to which (`GroupHostility::Load` 0x0064C310).
+    // Which groups are hostile to which (`GroupHostility::Load` 0x0064C310). The exe clears the table only where the save
+    // has the list (`GetStructListField` 0x4042 gives a block), a save without it keeping the module's own rows. Left:
+    // the record gives an absent list and an empty one alike (an empty vector), so the table is made of the saved rows
+    // in both cases; every save of the game's own writer has the list.
     world.restore_hostility(&save.campaign.groups);
 }
 
@@ -459,6 +462,10 @@ pub(crate) fn restore_party_settings(world: &mut World, p: &daolib_sys::save::Sa
     if let Some(v) = p.run_in_drive_mode {
         world.party_state.run = v;
     }
+    // `CCParty::Load` (0x00637D50) sets the quickbar's expand value only where the save has the field set (`HasField` and
+    // not `IsFieldUnset` of 0x3FB6) and the backpack's sort mode only where its field is not unset (0x3FAB), else the
+    // party keeps what it has. The record carries neither field's presence, so both are assigned: the same result, since
+    // a load reads into a party just made, whose values are the 0 an absent field gives here.
     world.party_state.quickbar_expand = p.quickbar_expand;
     world.party_state.backpack_sort = p.backpack_sort;
     for s in &p.stored_items {
