@@ -2,12 +2,11 @@
 //! portrait's talk.
 
 use crate::conversation::dialogue::talks::Talks;
-use crate::scripting::ScriptWorld;
+use crate::scripting::rules;
 use crate::ui::gui::dispatch::Cx;
 use crate::ui::gui::item_views::flash_if_full;
 use crate::ui::gui::scene_host::QuickSaveKey;
 use crate::ui::gui::{Messages, SharedTree};
-use crate::world::level::Install;
 use bevy::prelude::*;
 use paragon_core::game_modes::chargen::gui_char_gen_base::AssignAbility;
 use paragon_core::gui::GameMode;
@@ -23,32 +22,47 @@ use paragon_data::tables::Tables;
 #[derive(Resource, Default)]
 pub(super) struct TalkAsked(pub(super) Option<u32>);
 
+/// The conversation a portrait's right click asks for, read from the rules; [`talk_to`] takes the ask and starts it, in the
+/// same system (piped: the read and the writes run as one, in this frame).
 pub(super) fn portrait_talk(
-    mut asked: ResMut<TalkAsked>,
-    world: Res<ScriptWorld>,
+    world: &World,
+    asked: Res<TalkAsked>,
     dialogue: Res<crate::conversation::dialogue::open_conversation::Dialogue>,
-    mut starts: MessageWriter<crate::conversation::dialogue::StartConversation>,
-) {
-    let Some(member) = asked.0.take() else { return };
+) -> Option<crate::conversation::dialogue::StartConversation> {
+    let member = asked.0?;
+    let world = rules::rules(world);
     // Another member than the one controlled, the controlled creature having no order (the engine's rule), and no
     // conversation playing.
     if dialogue.is_playing()
-        || member == paragon_core::game::party::selection::controlled(&world.0)
-        || !world.0.idle(paragon_core::game::party::selection::controlled(&world.0))
-        || !paragon_core::game::party::membership::members(&world.0).contains(&member)
+        || member == paragon_core::game::party::selection::controlled(world)
+        || !world.idle(paragon_core::game::party::selection::controlled(world))
+        || !paragon_core::game::party::membership::members(world).contains(&member)
     {
+        return None;
+    }
+    let dialog = paragon_core::conversation::asking::conversation_resref(world, member)?;
+    let tag = world.get(member).map_or_else(String::new, |o| o.tag.clone());
+    info!("portrait right click: talk to {tag}");
+    Some(crate::conversation::dialogue::StartConversation {
+        owner: member,
+        other: paragon_core::scripting::value::OBJECT_INVALID,
+        tag,
+        file: dialog.to_owned(),
+        forced: false,
+    })
+}
+
+/// [`portrait_talk`]'s writes: the ask taken, whether or not it starts a conversation, and the conversation started.
+pub(super) fn talk_to(
+    In(start): In<Option<crate::conversation::dialogue::StartConversation>>,
+    mut asked: ResMut<TalkAsked>,
+    mut starts: MessageWriter<crate::conversation::dialogue::StartConversation>,
+) {
+    if asked.0.take().is_none() {
         return;
     }
-    if let Some(dialog) = paragon_core::conversation::asking::conversation_resref(&world.0, member) {
-        let tag = world.0.get(member).map_or_else(String::new, |o| o.tag.clone());
-        info!("portrait right click: talk to {tag}");
-        starts.write(crate::conversation::dialogue::StartConversation {
-            owner: member,
-            other: paragon_core::scripting::value::OBJECT_INVALID,
-            tag,
-            file: dialog.to_owned(),
-            forced: false,
-        });
+    if let Some(start) = start {
+        starts.write(start);
     }
 }
 
@@ -57,7 +71,7 @@ pub(super) fn portrait_talk(
 pub(super) fn screen_message(
     message: &str,
     tree: &SharedTree,
-    world: &mut ScriptWorld,
+    world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
     talks: &Talks,
@@ -66,7 +80,7 @@ pub(super) fn screen_message(
     let name = name.strip_prefix("GUI.").unwrap_or(name);
     let n: Vec<i32> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
     // The creature a `GUI.SelectedChar` message goes to.
-    let controlled = paragon_core::game::party::selection::controlled(&world.0);
+    let controlled = paragon_core::game::party::selection::controlled(world);
     let who = tree.0.lock().unwrap().selected_char.unwrap_or(controlled);
     match name {
         // The full-screen stack's messages, core's handlers (`paragon_core::gui::full_screen`): `ToggleFullScreenGUI`
@@ -85,8 +99,8 @@ pub(super) fn screen_message(
                 if t.front_end != 2 {
                     return true;
                 }
-                let status = world.0.world_map.gui_status();
-                let mode = world.0.game_mode_controller.mode();
+                let status = world.world_map.gui_status();
+                let mode = world.game_mode_controller.mode();
                 match name {
                     "SetFullScreenGUIMessage" | "SetFullScreenGUI" => {
                         t.handle_message_set_full_screen_gui_message(args, status, mode)
@@ -95,7 +109,7 @@ pub(super) fn screen_message(
                     "CycleFullScreenGUIRightMessage" | "CycleFullScreenGUILeftMessage" => {
                         t.handle_message_cycle_full_screen_gui_message(name.contains("Right"))
                     }
-                    _ => match t.handle_message_toggle_full_screen_gui_message(&mut world.0, args, status) {
+                    _ => match t.handle_message_toggle_full_screen_gui_message(world, args, status) {
                         Toggled::Shown(screen) => Some(screen),
                         Toggled::NotHandled => return false,
                         Toggled::Hidden | Toggled::Refused => None,
@@ -127,13 +141,9 @@ pub(super) fn screen_message(
             tree.0
                 .lock()
                 .unwrap()
-                .handle_message_hide_gui_screen_message(&mut world.0, args);
+                .handle_message_hide_gui_screen_message(world, args);
         }
-        "PopGUIScreenMessage" => tree
-            .0
-            .lock()
-            .unwrap()
-            .handle_message_pop_gui_screen_message(&mut world.0),
+        "PopGUIScreenMessage" => tree.0.lock().unwrap().handle_message_pop_gui_screen_message(world),
         // The message box (`Popups.ShowDialogBox` has set its text and buttons under GUIPopupLayer): the popup movie is told to
         // show it, and takes the pointer and the keys until a button is pressed (`HandleMessage_ShowDialogBoxMessage` 0x0060BB60:
         // the popup layer made sure of, then `PopupLayer.ShowDialogBoxFromGame` if its movie is found).
@@ -151,7 +161,7 @@ pub(super) fn screen_message(
                 tree.invokes.push(call);
             }
             if name == "InvokeCallback" {
-                tree.handle_message_dialog_box_closed_message(&mut world.0);
+                tree.handle_message_dialog_box_closed_message(world);
             }
         }
         // The Escape menu's Quit (MainMenu.as:170): back to the start menu, the game let go (gui_saves::run_jobs).
@@ -176,7 +186,7 @@ pub(super) fn screen_message(
             };
             let target = levelup_target(
                 controlled,
-                world.0.interface.can_level_up.contains(&controlled),
+                world.interface.can_level_up.contains(&controlled),
                 flagged,
                 asked,
                 can,
@@ -191,7 +201,7 @@ pub(super) fn screen_message(
         // `GoToGuiWithFollowerMessage <screen> <follower>` (handler 0x0060B430): a follower of the party's pool only
         // (`CCParty::IsInPartyPool`), then its screen full screen; the next GUI mode opens on it (0x00606C60, `screen_pause`).
         "GoToGuiWithFollower" | "GoToGuiWithFollowerMessage" => {
-            let pool = paragon_core::game::party::membership::pool(&world.0);
+            let pool = paragon_core::game::party::membership::pool(world);
             let Some((screen, follower)) = paragon_core::gui::system::go_to_gui_with_follower(args, &pool) else {
                 return true;
             };
@@ -206,11 +216,9 @@ pub(super) fn screen_message(
             );
         }
         // Every dialog result's (0x0060FB50).
-        "DialogBoxClosed" | "DialogBoxClosedMessage" => tree
-            .0
-            .lock()
-            .unwrap()
-            .handle_message_dialog_box_closed_message(&mut world.0),
+        "DialogBoxClosed" | "DialogBoxClosedMessage" => {
+            tree.0.lock().unwrap().handle_message_dialog_box_closed_message(world)
+        }
         // The level-up screen's events, as the engine raises them from its messages (DAOLib dev/CHARGEN.md): each is run at once
         // on the module with the creature as object 0, and sys_chargen applies it. `GUILevelUp::HandleMessage_CharGenStartMessage`
         // 0x00733D10 raises event 0x2C with the message's creature (+4) as object 0 and its int (+8) as int 0, and
@@ -250,7 +258,7 @@ pub(super) fn screen_message(
         | "GUILevelUp.CharGenSelectLevelupClass" => {
             let Some(&creature) = n.first() else { return true };
             let creature = creature as u32;
-            let module = world.0.module();
+            let module = world.module();
             // A message's field the movie left out keeps its default, 0 (ui/messages.rs).
             let int = |i: usize| n.get(i).copied().unwrap_or(0);
             let event = match name {
@@ -269,7 +277,7 @@ pub(super) fn screen_message(
                 // The base's handler, as creation's (0x007FCE60): with no module nothing is raised.
                 "GUILevelUp.CharGenAssignAbility" => {
                     let tokens: Vec<&str> = args.split_whitespace().collect();
-                    let Some(e) = AssignAbility::parse(&tokens).handle_message(&world.0) else {
+                    let Some(e) = AssignAbility::parse(&tokens).handle_message(world) else {
                         return true;
                     };
                     e
@@ -294,7 +302,7 @@ pub(super) fn screen_message(
             } else {
                 paragon_core::gui::levelup::CHARGEN_ASSIGN_ABILITIES
             };
-            let module = world.0.module();
+            let module = world.module();
             let mut event = paragon_core::scripting::events::EventData::new(kind);
             event.creator = module;
             event.target = module;
@@ -305,7 +313,7 @@ pub(super) fn screen_message(
         // The portraits' select-all toggle (Portraits.as SelectAllToggle_mc: both buttons send it), as `=` does
         // (follow.rs): ToggleFullPartySelectMessage (0x00636E40).
         "Party.ToggleFullPartySelectMessage" | "ToggleFullPartySelectMessage" => {
-            paragon_core::game::party::selection::select_all(&mut world.0);
+            paragon_core::game::party::selection::select_all(world);
         }
         // The portraits' hold toggle writes the party's HoldPositions (Portraits.as HoldPositionToggle_mc: SetValue
         // Party.HoldPositions true, the second button false; party +0xA4, as H toggles it, 0x0062F1F0).
@@ -314,31 +322,31 @@ pub(super) fn screen_message(
             tree.0.lock().unwrap().toggle_main_interface();
         }
         "Party.HoldPositions" => {
-            world.0.party_state.hold = matches!(args.trim(), "true" | "1");
+            world.party_state.hold = matches!(args.trim(), "true" | "1");
         }
         // The quickbar movie's lock and expansion (Quickbar.as: SetValue after a click on the lock, after a drag of the
         // handle): the party's attributes, which the save keeps (`CCParty::WriteToSave` 0x006343A0).
         "Party.QuickbarLocked" => {
-            world.0.party_state.quickbar_locked = matches!(args.trim(), "true" | "1");
+            world.party_state.quickbar_locked = matches!(args.trim(), "true" | "1");
         }
         "Party.QuickbarExpandValue" => {
-            world.0.party_state.quickbar_expand = args.trim().parse().unwrap_or(0.0);
+            world.party_state.quickbar_expand = args.trim().parse().unwrap_or(0.0);
         }
         // The map movie's zoom and legend (Map.as: SetValue as the map closes): the player's attributes, which the save
         // keeps with the player (16295, 16296).
         "Player.MapZoom" => {
             if let Ok(zoom) = args.trim().parse() {
-                world.0.map_zoom = zoom;
+                world.map_zoom = zoom;
             }
         }
         "Player.LegendVisible" => {
-            world.0.legend_visible = matches!(args.trim(), "true" | "1");
+            world.legend_visible = matches!(args.trim(), "true" | "1");
         }
         // The appearance page's Background slider set (`GUIPaperdoll::SetPortraitBackground` 0x007FF450): the party hero's
         // record takes the value the paper creature's took.
         paragon_core::gui::portrait::BACKGROUND_SET => {
             if let Ok(value) = args.trim().parse() {
-                paragon_core::game_modes::chargen::gui_paperdoll::set_portrait_background(&mut world.0, value);
+                paragon_core::game_modes::chargen::gui_paperdoll::set_portrait_background(world, value);
             }
         }
         // `SelectAdjacentCharacter` (0x0060EE60; next 0x0060F3B0, previous 0x0060F3C0): the screens' creature steps from the
@@ -351,7 +359,7 @@ pub(super) fn screen_message(
             let in_camp = tree.0.lock().unwrap().in_camp;
             // The call at 0x0060F3B2 (the next one's handler).
             let next = paragon_core::gui::adjacent_character::select_adjacent_character(
-                &world.0,
+                world,
                 in_camp,
                 who,
                 name.starts_with("SelectNext"),
@@ -362,9 +370,7 @@ pub(super) fn screen_message(
                     t.set_selected_char(Some(next));
                     t.up(Screen::CharacterRecord)
                 };
-                if let Some(event) =
-                    paragon_core::gui::adjacent_character::char_record_opened(&world.0, record_up, next)
-                {
+                if let Some(event) = paragon_core::gui::adjacent_character::char_record_opened(world, record_up, next) {
                     run_event(world, install, cache, talks, event);
                 }
                 // The skills' and the spells' screen reads the new creature's list as soon as it is told of it.
@@ -377,7 +383,7 @@ pub(super) fn screen_message(
         // shipped movie is known to (ledger_notes.csv).
         "RepairItem" | "RepairItemMessage" => {
             let Some(&item) = n.first() else { return true };
-            let moved = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
+            let moved = crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
                 paragon_core::game::items::repair_item_gui(f.game.world, item as u32)
             });
             tree.0.lock().unwrap().gui_sounds.extend(moved.sound_row);
@@ -388,7 +394,7 @@ pub(super) fn screen_message(
             let slot = n.get(1).copied().unwrap_or(255);
             // EquipItemMessage (0x006BE330) and UnequipItemMessage (0x006BC050): the click by the item's type, and
             // the inventory's full overlay for an unequip the backpack refused.
-            let moved = crate::scripting::with_functions(world, install, cache, Some(talks), |f| match name {
+            let moved = crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| match name {
                 "SelectedChar.EquipItem" => paragon_core::game::items::equip_item_gui(&mut f.game, who, item, slot),
                 "SelectedChar.UnequipItem" => paragon_core::game::items::unequip_item_gui(&mut f.game, who, item),
                 _ => paragon_core::game::items::drop_item_gui(&mut f.game, who, item),
@@ -406,13 +412,13 @@ pub(super) fn screen_message(
         // (0x00524E30) cuts the text at its last dot, finds the object `GUI.SelectedChar` in the data tree and sends the message
         // to its receiver (slot +0x4C, the creature the attribute holds).
         "SelectedChar.SwitchWeaponSet" => {
-            crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
+            crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
                 paragon_core::gui::quickbar::handle_message_switch_weapon_set_message(f, who);
             });
         }
         "SelectedChar.SwitchWeaponSetNow" => {
             if let Some(&set) = n.first() {
-                crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
+                crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
                     paragon_core::game::items::switch_weapon_set(&mut f.game, who, set);
                 });
             }
@@ -433,7 +439,7 @@ pub(super) fn screen_message(
             };
             info!("gui: gift {item} to {follower}");
             // The gift screen's GiftItemMessage handler (0x00718210, run by the message, no CALL of it); its DeliverNow CALL is 0x007182A6.
-            crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
+            crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
                 paragon_core::gui::gift::gift_item(f, follower as u32, item as u32) // the handler's work, 0x007182A6
             });
         }
@@ -444,7 +450,7 @@ pub(super) fn screen_message(
             }
         }
         // A banner played to its end (UberNotificationArea's `ClearHeadAlert`): CCParty's HideUberAlertMessage (0x0062F240).
-        "Party.HideUberAlert" => crate::ui::approval::hide_uber(&mut tree.0.lock().unwrap().alerts, &world.0),
+        "Party.HideUberAlert" => crate::ui::approval::hide_uber(&mut tree.0.lock().unwrap().alerts, world),
         // A quest alert's click (Alert.as `OnButtonAction`): `GoToQuest <resref> <completed>` (GoToQuestMessage, handler
         // 0x00606860): the Journal's NotificationQuest and NotificationQuestIsCompleted set (0x00707DB0), then
         // `SetFullScreenGUIMessage("Journal")`
@@ -482,12 +488,12 @@ pub(super) fn screen_message(
         // backpack location's sort, the party's (saved as 16299), then the views are refreshed.
         "GUIInventory.SetBackpackSort" => {
             let sort = n.first().copied().unwrap_or(0);
-            world.0.party_state.backpack_sort = sort;
+            world.party_state.backpack_sort = sort;
             tree.0.lock().unwrap().sort = sort;
         }
         "GUIInventory.ClearNewlyAcquiredFlag" => {
             if let Some(&id) = n.first() {
-                paragon_core::game::items::clear_newly_acquired(&mut world.0, id as u32);
+                paragon_core::game::items::clear_newly_acquired(world, id as u32);
             }
         }
         _ => return false,
@@ -498,24 +504,28 @@ pub(super) fn screen_message(
 /// The panels' messages the scripts sent since the last frame (core's panels/openers.rs: OpenStore, ShowChantersGUI,
 /// ShowCraftingGUI, OpenItemUpgradeGUI, OpenFadeMap), each handed to the GUI system once, in order, as each command's
 /// `Messages::Send` does in its call; a scene shown runs what a message's show runs. Kept until the game is up.
-pub(super) fn script_screen_asks(
-    tree: Res<SharedTree>,
-    mut world: ResMut<ScriptWorld>,
-    install: Res<Install>,
-    mut cache: ResMut<crate::scripting::ScriptCache>,
-    talks: Res<Talks>,
-) {
-    if tree.0.lock().unwrap().front_end != 2 {
+///
+/// Exclusive: a scene's show runs the rules whole (its scripts at once).
+pub(super) fn script_screen_asks(world: &mut World) {
+    let Some(tree) = world.get_resource::<SharedTree>().cloned() else {
+        return;
+    };
+    if !super::scripts_ready(world) || tree.0.lock().unwrap().front_end != 2 {
         return;
     }
     // Drained every frame, nearly always empty: the take is the interface's own bookkeeping, not a change of the world's
     // (`redraw_changed` and `redraw_worn` wait on one).
-    for ask in paragon_core::gui::panels::openers::take_screen_asks(&mut world.bypass_change_detection().0) {
-        let shown = tree.0.lock().unwrap().handle_screen_ask(&mut world.0, ask);
+    let asks = rules::with_rules_unmarked(world, paragon_core::gui::panels::openers::take_screen_asks);
+    for ask in asks {
+        let shown = tree.0.lock().unwrap().handle_screen_ask(rules::rules_mut(world), ask);
         info!("gui: {ask:?}: {shown:?}");
         // The container's own inventory is its view: shown, it keeps the container the others let go.
         if let Some(screen) = shown.filter(|_| ask != paragon_core::gui::panels::openers::ScreenAsk::Container) {
-            full_screen_shown(&tree, &mut world, &install.0, &mut cache, &talks, screen);
+            rules::with_scripts(world, |world, install, cache, talks| {
+                if let Some(talks) = talks {
+                    full_screen_shown(&tree, world, install, cache, talks, screen);
+                }
+            });
         }
     }
 }
@@ -525,13 +535,13 @@ pub(super) fn script_screen_asks(
 /// (0x00708280) before the movie reads them.
 fn full_screen_shown(
     tree: &SharedTree,
-    world: &mut ScriptWorld,
+    world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
     talks: &Talks,
     screen: Screen,
 ) {
-    world.0.interface.open_container = None;
+    world.interface.open_container = None;
     let selected = {
         let t = tree.0.lock().unwrap();
         t.members.get(t.selected).map(|m| m.id)
@@ -549,7 +559,7 @@ fn full_screen_shown(
 /// (`GameModeGUI::HandleMessage_FindAbilityChainsMessage` 0x00718090) and at 0x0071945F (`GameModeCharGen`'s 0x00719450).
 pub(super) fn make_chains(
     tree: &SharedTree,
-    world: &mut ScriptWorld,
+    world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
     talks: &Talks,
@@ -558,7 +568,7 @@ pub(super) fn make_chains(
     mode: i32,
 ) {
     // 0x007180A9 / 0x00719466: an id that is no creature makes no list and leaves the served ones.
-    let Some(entries) = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
+    let Some(entries) = crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
         paragon_core::gui::chains::handle_message_find_ability_chains_message(f, creature, kind, mode)
     }) else {
         return;
@@ -611,7 +621,7 @@ pub(super) fn make_chains(
 /// The skills' or the spells' list for a creature, made now where that screen is up (gui_abilities.rs).
 fn abilities_chains(
     tree: &SharedTree,
-    world: &mut ScriptWorld,
+    world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
     talks: &Talks,
@@ -644,15 +654,14 @@ fn abilities_chains(
 /// While the level-up screen is up its three lists are kept for the creature (the engine answers `FindAbilityChains` as the
 /// message is sent, before the movie's next statement reads the list, which a message taken a frame later cannot do): made again
 /// when the creature's abilities, level or attributes change. The skills' and the spells' screen likewise, for the creature
-/// selected, in the book's mode (gui_abilities.rs).
-pub(super) fn levelup_chains(
-    tree: Res<SharedTree>,
-    mut world: ResMut<ScriptWorld>,
-    install: Res<Install>,
-    mut cache: ResMut<crate::scripting::ScriptCache>,
-    talks: Res<Talks>,
-    mut last: Local<Option<(u32, u64)>>,
-) {
+/// selected, in the book's mode (gui_abilities.rs). Exclusive: the lists are made by the rules over the whole world.
+pub(super) fn levelup_chains(world: &mut World, mut last: Local<Option<(u32, u64)>>) {
+    let Some(tree) = world.get_resource::<SharedTree>().cloned() else {
+        return;
+    };
+    if !super::scripts_ready(world) {
+        return;
+    }
     let (creature, mode, kinds) = {
         let tree = tree.0.lock().unwrap();
         if tree.up(Screen::LevelUp) {
@@ -666,20 +675,17 @@ pub(super) fn levelup_chains(
     };
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    if let Some(o) = world.0.get(creature) {
+    let w = rules::rules(world);
+    if let Some(o) = w.get(creature) {
         let mut abilities: Vec<i32> = o.abilities.iter().copied().collect();
         abilities.sort_unstable();
         abilities.hash(&mut h);
         for p in 1..=6 {
-            world
-                .0
-                .property(creature, p, paragon_core::world::properties::PropertyValue::Total)
+            w.property(creature, p, paragon_core::world::properties::PropertyValue::Total)
                 .to_bits()
                 .hash(&mut h);
         }
-        world
-            .0
-            .property(creature, 15, paragon_core::world::properties::PropertyValue::Total)
+        w.property(creature, 15, paragon_core::world::properties::PropertyValue::Total)
             .to_bits()
             .hash(&mut h);
     }
@@ -690,14 +696,17 @@ pub(super) fn levelup_chains(
         return;
     }
     *last = Some(now);
-    for kind in kinds {
-        make_chains(&tree, &mut world, &install.0, &mut cache, &talks, creature, kind, mode);
-    }
+    rules::with_scripts(world, |world, install, cache, talks| {
+        let Some(talks) = talks else { return };
+        for kind in kinds {
+            make_chains(&tree, world, install, cache, talks, creature, kind, mode);
+        }
+    });
 }
 
 /// One of the level-up screen's events on the module, its errors logged.
 fn run_chargen(
-    world: &mut ScriptWorld,
+    world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
     talks: &Talks,
@@ -725,20 +734,20 @@ fn run_chargen(
 /// The paperdoll it makes anew is the paperdoll system's (ui/paperdoll.rs).
 pub(crate) fn character_record_show(cx: &mut Cx) {
     let selected = cx.tree.0.lock().unwrap().selected_char;
-    let event = paragon_core::gui::adjacent_character::gui_character_record_on_show(&cx.world.0, selected);
+    let event = paragon_core::gui::adjacent_character::gui_character_record_on_show(cx.world, selected);
     run_event(cx.world, cx.install, cx.cache, cx.talks, event);
 }
 
 /// A screen's event a core rule made, run at once on its module, its errors logged.
 fn run_event(
-    world: &mut ScriptWorld,
+    world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
     talks: &Talks,
     event: paragon_core::scripting::events::EventData,
 ) {
     let (kind, ints, module) = (event.kind, event.data.ints().to_vec(), event.creator);
-    match crate::scripting::event_now(world, install, cache, Some(talks), module, event) {
+    match crate::scripting::event_now_with(world, install, cache, Some(talks), module, event, None) {
         Ok(_) => info!("level-up: event {kind} {ints:?}"),
         Err(e) => warn!("level-up: event {kind}: {e}"),
     }

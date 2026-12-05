@@ -220,9 +220,9 @@ impl Host for Hook {
             // item of that id answers its GetItemStat, the number; no such item, or nothing lent, no answer.
             "GetItemStat" => {
                 let data = crate::scripting::install_data::InstallData::new(&self.install, None);
-                let stat = self.lend.with(|lent| {
-                    paragon_core::gui::system::gui_fs_command_get_item_stat(&lent.world.0, &data, args)
-                })??;
+                let stat = self
+                    .lend
+                    .with(|lent| paragon_core::gui::system::gui_fs_command_get_item_stat(&lent.world, &data, args))??;
                 Some(ExternalValue::Number(f64::from(stat)).into())
             }
             // A specialization's achievement (HasAchievement 0x007163D0 → `OnlineFeatures::HasAchievementByName` 0x0047A610:
@@ -233,14 +233,14 @@ impl Host for Hook {
                 let data = crate::scripting::install_data::InstallData::new(&self.install, Some(&self.talks));
                 let has = self
                     .lend
-                    .with(|lent| lent.world.0.interface.has_achievement_by_name(Some(&data), args))?;
+                    .with(|lent| lent.world.interface.has_achievement_by_name(Some(&data), args))?;
                 Some(ExternalValue::Bool(has).into())
             }
             // "<creature> <ability>": `GuiFSCommand::HasAbilityPreRequisites` 0x00715E10, asked of the world's creature
             // (`paragon_core::scripting::commands::Functions::has_ability_pre_requisites`); no such creature, no answer.
             "HasAbilityPreRequisites" => {
                 let open = self.lend.with(|lent| {
-                    crate::scripting::with_functions(
+                    crate::scripting::with_world_functions(
                         &mut lent.world,
                         &self.install,
                         &mut lent.cache,
@@ -259,7 +259,7 @@ impl Host for Hook {
             // (`paragon_core::scripting::commands::Functions::creature_can_use_item`), the number 1 or 0; either missing, no answer.
             "CreatureCanUseItem" => {
                 let can = self.lend.with(|lent| {
-                    crate::scripting::with_functions(
+                    crate::scripting::with_world_functions(
                         &mut lent.world,
                         &self.install,
                         &mut lent.cache,
@@ -285,7 +285,7 @@ impl Host for Hook {
             "HasAbility" => {
                 let has = self.lend.with(|lent| {
                     paragon_core::gui::system::gui_fs_command_has_ability(args, |creature, ability| {
-                        lent.world.0.get(creature).map(|o| o.abilities.holds(ability as i32))
+                        lent.world.get(creature).map(|o| o.abilities.holds(ability as i32))
                     })
                 })??;
                 Some(ExternalValue::Number(f64::from(u8::from(has))).into())
@@ -297,7 +297,6 @@ impl Host for Hook {
                 let active = self.lend.with(|lent| {
                     paragon_core::gui::system::gui_fs_command_is_modal_ability_active(args, |creature, ability| {
                         lent.world
-                            .0
                             .creature(creature)
                             .map(|c| c.modal.contains(&(ability as i32)))
                     })
@@ -358,7 +357,7 @@ impl Host for Hook {
                     let (path, value) = paragon_core::gui::system::gui_fs_command_set_value(args);
                     let tree = &self.tree;
                     let written = self.lend.with(|lent| {
-                        crate::ui::tactics::set_value(&mut tree.lock().unwrap(), &mut lent.world.0, path, value)
+                        crate::ui::tactics::set_value(&mut tree.lock().unwrap(), &mut lent.world, path, value)
                     });
                     if written == Some(true) {
                         return None;

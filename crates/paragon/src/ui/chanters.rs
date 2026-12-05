@@ -27,8 +27,8 @@ use paragon_core::gui::full_screen::Screen;
 
 /// The board screen's show: the journal's board, as ShowChantersGUI built it (core's `Tree::show_panel`).
 pub(crate) fn on_show(cx: &mut crate::ui::gui::dispatch::Cx) {
-    cx.tree.0.lock().unwrap().show_panel(&cx.world.0, Screen::Chanters);
-    if let Some(board) = &cx.world.0.chanter_board {
+    cx.tree.0.lock().unwrap().show_panel(cx.world, Screen::Chanters);
+    if let Some(board) = &cx.world.chanter_board {
         info!(
             "gui: chanter's board {} opened: {:?}",
             board.id,
@@ -45,7 +45,7 @@ pub(crate) fn on_show(cx: &mut crate::ui::gui::dispatch::Cx) {
 /// played).
 pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
     cx.tree.0.lock().unwrap().close_panel(Screen::Chanters);
-    paragon_core::scripting::delivery::functions(&mut cx.world.0).clear_chanter_board();
+    paragon_core::scripting::delivery::functions(cx.world).clear_chanter_board();
     info!("gui: chanter's board closed");
 }
 

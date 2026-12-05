@@ -2,7 +2,7 @@
 //! script world.
 
 use crate::conversation::dialogue::talks::Talks;
-use crate::scripting::ScriptWorld;
+use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
 use crate::world::level::Install;
 use bevy::prelude::*;
@@ -44,25 +44,26 @@ fn creature_name(
 /// reasons published once a bar's cycle ends (0x0071D4A0), before the tree reads them. The interface's selected character,
 /// which the step also refreshes, is the screens' creature (the tree's), handed to the world first: each `SetSelectedChar`
 /// (0x0060C830) the tree took since the last frame, in order (`paragon_core::gui::quickbar::set_selected_char`), then the one it holds.
-pub(super) fn quickbars_update(
-    tree: Res<SharedTree>,
-    mut world: ResMut<ScriptWorld>,
-    install: Res<Install>,
-    talks: Res<Talks>,
-    mut cache: ResMut<crate::scripting::ScriptCache>,
-) {
+/// Exclusive: the step is a rule over the whole world.
+pub(super) fn quickbars_update(world: &mut World) {
+    let Some(tree) = world.get_resource::<SharedTree>().cloned() else {
+        return;
+    };
+    if !super::scripts_ready(world) {
+        return;
+    }
     let (selected, asks) = {
         let mut t = tree.0.lock().unwrap();
         (t.selected_char, std::mem::take(&mut t.selected_asks))
     };
     if !asks.is_empty() {
-        crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
+        rules::with_game(world, |f| {
             for creature in asks {
                 paragon_core::gui::quickbar::set_selected_char(f, creature);
             }
         });
     }
-    let w = &mut world.0;
+    let w = rules::rules_mut(world);
     w.interface.selected_char = Some(selected.unwrap_or_else(|| paragon_core::game::party::selection::controlled(w)));
     use paragon_core::gui::GameMode;
     if !matches!(
@@ -71,13 +72,7 @@ pub(super) fn quickbars_update(
     ) {
         return;
     }
-    crate::scripting::with_functions(
-        &mut world,
-        &install.0,
-        &mut cache,
-        Some(&talks),
-        paragon_core::gui::quickbar::update_quickbars,
-    );
+    rules::with_game(world, paragon_core::gui::quickbar::update_quickbars);
 }
 
 /// The party's selection changed (`CCParty::OnSelectionChanged` 0x00637220, which ends by resetting the screens' selected
@@ -86,19 +81,30 @@ pub(super) fn quickbars_update(
 pub(super) struct SelectionChanged;
 
 /// Sends [`SelectionChanged`] once for the selection edits core has made since the last frame.
-pub(super) fn announce_selection_change(mut world: ResMut<ScriptWorld>, mut changed: MessageWriter<SelectionChanged>) {
+pub(super) fn announce_selection_change(mut state: rules::StateMut, mut changed: MessageWriter<SelectionChanged>) {
     // The flag's take, every frame, is the interface's own bookkeeping, not a change of the world's (`redraw_changed` and
     // `redraw_worn` wait on one).
-    if world.bypass_change_detection().0.party_state.selection.take_changed() {
+    if state.bypass_change_detection().party_state.selection.take_changed() {
         changed.write(SelectionChanged);
     }
 }
 
+/// What [`refresh_tree`], which reads the rules, leaves for [`refreshed`] to write, in the same system (piped: the read and
+/// the writes run as one, in this frame).
+pub(super) struct Refreshed {
+    /// The loading screen is the world map's movie (`LoadScreen::world_map`).
+    world_map: bool,
+    /// The loading screen's movie has closed (`LoadScreen::closed`, set only).
+    loading_closed: bool,
+    /// The entries shown newly acquired, for the write-back ([`NewlyAcquiredShown`]); none where there are none.
+    newly_acquired: Option<Vec<paragon_core::gui::tree::ItemView>>,
+}
+
+/// The data tree made again from the rules, each frame.
 pub(super) fn refresh_tree(
     mut selection_changes: MessageReader<SelectionChanged>,
     tree: Res<SharedTree>,
-    world: Res<ScriptWorld>,
-    mut newly_acquired: ResMut<NewlyAcquiredShown>,
+    world: &World,
     install: Res<Install>,
     talks: Res<Talks>,
     mut cache: Local<std::collections::HashMap<i32, Slot>>,
@@ -113,16 +119,16 @@ pub(super) fn refresh_tree(
     mut item_names: Local<ItemCache>,
     mut last_container: Local<Option<u32>>,
     time: Res<Time>,
-    mut load_screen: ResMut<crate::ui::loadscreen::LoadScreen>,
+    load_screen: Res<crate::ui::loadscreen::LoadScreen>,
     mut names: Local<(
         std::collections::HashMap<String, Option<String>>,
         std::collections::HashMap<i32, String>,
         std::collections::HashMap<String, i32>,
         std::collections::HashMap<i32, String>,
     )>,
-) {
+) -> Refreshed {
     let (creature_names, class_names, tints, race_names) = &mut *names;
-    let w = &world.0;
+    let w = rules::rules(world);
     let mut tree = tree.0.lock().unwrap();
     tree.hero = w.hero();
     tree.partyless = w.get(w.party()).is_none();
@@ -162,10 +168,8 @@ pub(super) fn refresh_tree(
     tree.loading_outro = load_screen.outro;
     tree.loading_light = load_screen.kind == crate::ui::loadscreen::Kind::Light;
     tree.loading_map = load_screen.kind == crate::ui::loadscreen::Kind::WorldMap;
-    load_screen.world_map = tree.map_movie && tree.up(Screen::WorldMap);
-    if tree.loading_closed {
-        load_screen.closed = true;
-    }
+    let world_map = tree.map_movie && tree.up(Screen::WorldMap);
+    let loading_closed = tree.loading_closed;
     if !load_screen.up {
         tree.loading_closed = false;
     }
@@ -364,7 +368,7 @@ pub(super) fn refresh_tree(
         .playing
         .as_ref()
         .filter(|p| !p.is_line_cut())
-        .and_then(|_| world.0.cutscene_mode.subtitle().shown(tree.subtitles))
+        .and_then(|_| w.cutscene_mode.subtitle().shown(tree.subtitles))
         .and_then(|id| talks.string(id))
         .unwrap_or_default();
     // PARAGON_GUI_TEXT=<text, with \r and \n written out>: the fixed tooltip's text, for looking at how a movie draws one.
@@ -708,17 +712,41 @@ pub(super) fn refresh_tree(
         })
         .cloned()
         .collect();
-    if !marked.is_empty() && !fake_loot() {
+    Refreshed {
+        world_map,
+        loading_closed,
+        newly_acquired: (!marked.is_empty() && !fake_loot()).then_some(marked),
+    }
+}
+
+/// [`refresh_tree`]'s writes: the loading screen told whether it is the world map's movie and that its movie closed, and the
+/// entries shown newly acquired kept for the write-back.
+pub(super) fn refreshed(
+    In(refreshed): In<Refreshed>,
+    mut load_screen: ResMut<crate::ui::loadscreen::LoadScreen>,
+    mut newly_acquired: ResMut<NewlyAcquiredShown>,
+) {
+    load_screen.world_map = refreshed.world_map;
+    if refreshed.loading_closed {
+        load_screen.closed = true;
+    }
+    if let Some(marked) = refreshed.newly_acquired {
         newly_acquired.0 = marked;
     }
 }
 
 /// `Refresh`'s write-back (0x007FB8CF, core's [`NewlyAcquiredShown`]): the items [`refresh_tree`] showed newly acquired made
-/// so in the world, right after the refresh that read them. A frame with none leaves the world unchanged.
-pub(super) fn write_back_newly_acquired(mut shown: ResMut<NewlyAcquiredShown>, mut world: ResMut<ScriptWorld>) {
-    if !shown.0.is_empty() {
-        shown.write_back(&mut world.0);
+/// so in the world, right after the refresh that read them. A frame with none leaves the world unchanged. Exclusive: the
+/// write-back changes the rules' objects.
+pub(super) fn write_back_newly_acquired(world: &mut World) {
+    if !rules::has_rules(world)
+        || world
+            .get_resource::<NewlyAcquiredShown>()
+            .is_none_or(|shown| shown.0.is_empty())
+    {
+        return;
     }
+    world.resource_scope(|world, mut shown: Mut<NewlyAcquiredShown>| shown.write_back(rules::rules_mut(world)));
 }
 
 /// A quickbar slot of an ability: its abi_base row's name, icon and the columns the movie reads.

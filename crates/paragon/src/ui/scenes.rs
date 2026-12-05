@@ -105,7 +105,7 @@ pub(crate) fn hooks(
     }
     let mut cx = Cx {
         tree: &tree,
-        world: &mut world,
+        world: &mut world.0,
         install: &install.0,
         cache: &mut cache,
         talks: &talks,

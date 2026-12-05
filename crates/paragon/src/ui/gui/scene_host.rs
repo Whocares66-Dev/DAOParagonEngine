@@ -2,7 +2,7 @@
 //! book, the pause of a full-screen screen, the front end and character creation's mode.
 
 use crate::conversation::dialogue::talks::Talks;
-use crate::scripting::ScriptWorld;
+use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
 use crate::ui::gui::chargen_messages::CharGenState;
 use crate::ui::gui::movies::MovieNode;
@@ -10,18 +10,19 @@ use crate::world::level::Install;
 use bevy::prelude::*;
 use paragon_core::gui::GameMode;
 use paragon_core::gui::full_screen::Screen;
+use paragon_core::world::WorldState;
 
 /// The world behind a full-screen screen blurred and desaturated (da_blurdesaturate, switched on by the scene's book-frame
 /// bit): in over 0.25 s, out over 1 s (lib-agent-2), off on the book back's close (`GUIBookback::Close` 0x00717090), the rule
 /// [`paragon_core::rendering::frame_effects::FrameEffects::follow_book`].
-pub(super) fn book_blur(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>) {
+pub(super) fn book_blur(tree: Res<SharedTree>, mut state: rules::StateMut) {
     let (up, back_up) = {
         let t = tree.0.lock().unwrap();
         (t.book_up(), t.bookback.back_up)
     };
     // Every frame, and the frame effects are presentation's: no system waits on them by change detection (render/frame.rs
     // `tick`).
-    world.bypass_change_detection().0.frame_effects.follow_book(up, back_up);
+    state.bypass_change_detection().frame_effects.follow_book(up, back_up);
 }
 
 pub(super) fn screens(tree: Res<SharedTree>, mut nodes: Query<(&MovieNode, &mut Visibility)>) {
@@ -43,46 +44,53 @@ pub(super) fn screens(tree: Res<SharedTree>, mut nodes: Query<(&MovieNode, &mut 
 /// is up (`IsFullScreenPanelShown` 0x00606DB0) and whether a box is. A training mode's change runs the rule again (`SetTrainingMode`
 /// 0x00692E90 calls `OnGameModeChanged` after every change, 0x0069316A). The Escape menu's show hides the HUD whatever the mode's
 /// change left (`GUIMainMenu::OnShow` 0x0072E130 → HideHud), and nothing undoes that until the next change; the same show turns
-/// the tutorials off first ([`paragon_core::world::World::gui_main_menu_on_show`]).
+/// the tutorials off first ([`paragon_core::world::World::gui_main_menu_on_show`]). Exclusive: the menu's show is a rule
+/// over the whole world.
 pub(super) fn hud_on_mode_change(
-    tree: Res<SharedTree>,
-    mut world: ResMut<ScriptWorld>,
+    world: &mut World,
     mut last_training: Local<Option<i32>>,
     mut menu_was_up: Local<bool>,
 ) {
-    let training = world.0.interface.training_mode;
+    let Some(tree) = world.get_resource::<SharedTree>().cloned() else {
+        return;
+    };
+    if !rules::has_rules(world) {
+        return;
+    }
+    let training = rules::rules(world).interface.training_mode;
     let mut t = tree.0.lock().unwrap();
     t.training = training != 0;
-    let mode = world.0.game_mode_controller.mode();
+    let mode = rules::rules(world).game_mode_controller.mode();
     // The screens' report, made every frame, is the interface's own state, which no system waits on by change detection
     // (`redraw_changed` and `redraw_worn` wait on the world's): it leaves the world unchanged.
-    t.report_screens(&mut world.bypass_change_detection().0.interface);
+    rules::with_rules_unmarked(world, |w| t.report_screens(&mut w.interface));
     if last_training.is_some_and(|last| last != training) {
-        world.0.interface.on_game_mode_changed(mode);
+        rules::rules_mut(world).interface.on_game_mode_changed(mode);
     }
     *last_training = Some(training);
     let menu = t.up(Screen::MainMenu);
     if menu && !*menu_was_up {
-        world.0.gui_main_menu_on_show();
-        world.0.interface.hide_hud();
+        let w = rules::rules_mut(world);
+        w.gui_main_menu_on_show();
+        w.interface.hide_hud();
     }
     *menu_was_up = menu;
-    t.hud = world.0.interface.hud;
+    t.hud = rules::rules(world).interface.hud;
 }
 
 /// The engine's ShowScene and its hide, told to the scripts: a scene that has come up raises EVENT_TYPE_GUI_OPENED (and the
 /// inventory's, the level-up's and the tactics' their training events; paragon_core::gui::system::gui_opened), a scene gone lets go of
-/// its shown flag (gui_closed). The rules' `gui_shown` is the one record of what is up as the scripts know it.
-pub(super) fn scene_events(
-    tree: Res<SharedTree>,
-    mut world: ResMut<ScriptWorld>,
-    install: Res<Install>,
-    mut cache: ResMut<crate::scripting::ScriptCache>,
-    talks: Res<Talks>,
-) {
+/// its shown flag (gui_closed). The rules' `gui_shown` is the one record of what is up as the scripts know it. Exclusive:
+/// the events run the scripts at once.
+pub(super) fn scene_events(world: &mut World) {
+    let Some(tree) = world.get_resource::<SharedTree>().cloned() else {
+        return;
+    };
+    if !super::scripts_ready(world) {
+        return;
+    }
     let up = tree.0.lock().unwrap().scenes_up();
-    let gone: Vec<i32> = world
-        .0
+    let gone: Vec<i32> = rules::rules(world)
         .interface
         .gui_shown
         .iter()
@@ -90,16 +98,14 @@ pub(super) fn scene_events(
         .filter(|s| !up.iter().any(|&(u, _)| u == *s))
         .collect();
     for scene in gone {
-        paragon_core::gui::system::gui_closed(&mut world.0, scene);
+        paragon_core::gui::system::gui_closed(rules::rules_mut(world), scene);
         debug!("gui: scene {scene} hidden");
     }
     for (scene, container) in up {
-        if world.0.interface.gui_shown.contains(&scene) {
+        if rules::rules(world).interface.gui_shown.contains(&scene) {
             continue;
         }
-        crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
-            paragon_core::gui::system::gui_opened(f, scene, container)
-        });
+        rules::with_game(world, |f| paragon_core::gui::system::gui_opened(f, scene, container));
         info!("gui: scene {scene} shown (GUI_OPENED)");
     }
 }
@@ -149,8 +155,8 @@ pub(super) fn book_scene(tree: Res<SharedTree>, mut was_up: Local<bool>, mut was
 /// registered to GUIBookback's `HandleMessage` (0x00717100, [`paragon_core::gui::views::BookBack::hide_book_front`]).
 /// `GUI::GUIBookback::RegisterHandler_HideBookBackMessage` (0x00717420) is the same for `HideBookBackMessage`: it is
 /// registered to GUIBookback's `HandleMessage` (0x00717120, [`paragon_core::gui::views::BookBack::hide_book_back`]).
-pub(super) fn book_message(message: &str, tree: &SharedTree, world: &ScriptWorld) -> bool {
-    let state = world.0.world_map.travel_state().number();
+pub(super) fn book_message(message: &str, tree: &SharedTree, world: &WorldState) -> bool {
+    let state = world.world_map.travel_state().number();
     tree.0.lock().unwrap().book_message(message, state)
 }
 
@@ -162,13 +168,19 @@ pub(super) fn quit_asked(tree: Res<SharedTree>, mut exit: MessageWriter<AppExit>
 }
 
 /// The GUI mode as the screens make it (core's [`paragon_core::gui::tree::Tree::follow_gui_mode`]): asked for by a screen up, finished by the last
-/// going, its enter's default character selected and its leave's screens popped.
-pub(super) fn screen_pause(
-    tree: Res<SharedTree>,
-    mut world: ResMut<ScriptWorld>,
-    mut follow: Local<paragon_core::gui::full_screen::GuiModeFollow>,
-) {
-    tree.0.lock().unwrap().follow_gui_mode(&mut world.0, &mut follow);
+/// going, its enter's default character selected and its leave's screens popped. Exclusive: the mode's request and its
+/// enter and leave are rules over the whole world.
+pub(super) fn screen_pause(world: &mut World, mut follow: Local<paragon_core::gui::full_screen::GuiModeFollow>) {
+    let Some(tree) = world.get_resource::<SharedTree>().cloned() else {
+        return;
+    };
+    if !rules::has_rules(world) {
+        return;
+    }
+    tree.0
+        .lock()
+        .unwrap()
+        .follow_gui_mode(rules::rules_mut(world), &mut follow);
 }
 
 /// `GameModeExplore::Enter` (0x0070E820, the combat mode's enter too) has the GUI system select its default character
@@ -184,36 +196,43 @@ pub(super) fn explore_select_default(tree: Res<SharedTree>) {
 /// mode 0, at the intro's end: sp_module_start's `GEN_START_CHARGEN`, DAOLib dev/CHARGEN.md), and the hero list the menu's
 /// Load Game and Resume are enabled by. (The screens the menu pushes show its buttons again themselves as they close:
 /// SaveLoad.as:295, the options' likewise.) Then character creation's mode as it is entered and left (`chargen_mode`).
-pub(super) fn front_end(
-    tree: Res<SharedTree>,
-    mut world: ResMut<ScriptWorld>,
-    module: Res<crate::world::level::module_events::ModuleLoaded>,
-    video: Res<crate::ui::video::Movies>,
-    install: Res<Install>,
-    talks: Res<Talks>,
-    mut state: ResMut<CharGenState>,
-    mut listed: Local<bool>,
-    mut in_chargen: Local<bool>,
-) {
+/// Exclusive: creation's mode entered is a rule over the whole world.
+pub(super) fn front_end(world: &mut World, mut listed: Local<bool>, mut in_chargen: Local<bool>) {
+    let (Some(tree), Some(module), Some(video)) = (
+        world.get_resource::<SharedTree>().cloned(),
+        world.get_resource::<crate::world::level::module_events::ModuleLoaded>(),
+        world.get_resource::<crate::ui::video::Movies>(),
+    ) else {
+        return;
+    };
+    let (held, busy) = (module.held, video.busy());
+    if !rules::has_rules(world)
+        || !world.contains_resource::<Install>()
+        || !world.contains_resource::<Talks>()
+        || !world.contains_resource::<CharGenState>()
+    {
+        return;
+    }
     // The world is borrowed to write only for a request, a New Game or creation's mode entered: the other frames leave it
     // unchanged.
-    let request = if world.0.interface.start_chargen.is_some() {
-        world.0.interface.start_chargen.take()
+    let request = if rules::rules(world).interface.start_chargen.is_some() {
+        rules::rules_mut(world).interface.start_chargen.take()
     } else {
         None
     };
     let front = {
         let mut t = tree.0.lock().unwrap();
-        t.movie_playing = video.busy();
+        t.movie_playing = busy;
         // New Game's module load asked for (`CClientExoApp::LoadModule` 0x005D95C0, a kind 8 request): the loading mode's
         // routine makes it (savegame::loading::new_game_routine).
-        if std::mem::take(&mut t.module_asked) && module.held {
-            world.0.ask_new_game();
+        if std::mem::take(&mut t.module_asked) && held {
+            rules::rules_mut(world).ask_new_game();
         }
         match request {
             Some((_, 0)) if t.front_end == 3 => {
                 t.front_end = 1;
-                t.chargen_import = world.0.interface.chargen_import_enabled;
+                t.chargen_import = rules::rules(world).interface.chargen_import_enabled;
+                let mut state = world.resource_mut::<CharGenState>();
                 *state = CharGenState::default();
                 crate::creature::character::make_head(None);
                 state.gender = 1;
@@ -234,16 +253,16 @@ pub(super) fn front_end(
     // 0x006D0720).
     if front == 0 && !*listed {
         let reset = crate::ui::saves::Choose::ResetForPregame;
-        crate::ui::saves::refresh(&tree, &world, &install.0, &talks, reset); // CALL 0x0064CC20
+        let (install, talks) = (world.resource::<Install>(), world.resource::<Talks>());
+        crate::ui::saves::refresh(&tree, rules::rules(world), &install.0, talks, reset); // CALL 0x0064CC20
     }
     *listed = front == 0;
-    let entering = world.0.game_mode_controller.mode() == GameMode::CharGen && !*in_chargen;
-    let world = if entering {
-        &mut world.0
+    let entering = rules::rules(world).game_mode_controller.mode() == GameMode::CharGen && !*in_chargen;
+    if entering {
+        chargen_mode(&tree, rules::rules_mut(world), &mut in_chargen);
     } else {
-        &mut world.bypass_change_detection().0
-    };
-    chargen_mode(&tree, world, &mut in_chargen);
+        rules::with_rules_unmarked(world, |world| chargen_mode(&tree, world, &mut in_chargen));
+    }
 }
 
 /// Character creation's mode (11, `GameModeCharGen`) as the host sees it entered, the controller's switch having made the
@@ -289,9 +308,8 @@ mod tests {
         let mut app = App::new();
         let mut world = paragon_core::world::World::default();
         world.game_mode_controller.set_mode_for_test(GameMode::Gui);
-        app.insert_resource(ScriptWorld(world))
-            .init_resource::<SharedTree>()
-            .add_plugins(crate::modes::ModesPlugin);
+        rules::rules_into(app.world_mut(), world);
+        app.init_resource::<SharedTree>().add_plugins(crate::modes::ModesPlugin);
         crate::ui::gui::add_mode_hooks(&mut app);
         app.update();
         let tree = app.world().resource::<SharedTree>().clone();
@@ -327,8 +345,8 @@ mod tests {
         // Past the start menu (0 lists the heroes) and not waiting on creation (3).
         tree.0.lock().unwrap().front_end = 2;
         let mut app = App::new();
+        rules::rules_into(app.world_mut(), world);
         app.insert_resource(tree.clone())
-            .insert_resource(ScriptWorld(world))
             .insert_resource(crate::world::level::Install(install))
             .init_resource::<crate::world::level::module_events::ModuleLoaded>()
             .init_resource::<crate::ui::video::Movies>()
@@ -339,11 +357,11 @@ mod tests {
             .add_systems(Update, front_end);
         app.update();
         assert_eq!(
-            app.world().resource::<ScriptWorld>().0.interface.start_chargen,
+            rules::rules(app.world()).interface.start_chargen,
             None,
             "the request is taken"
         );
-        let paused = app.world().resource::<ScriptWorld>().0.paused();
+        let paused = rules::rules(app.world()).paused();
         let t = tree.0.lock().unwrap();
         Some((t.full_screens.base(), t.levelup, paused))
     }
@@ -456,32 +474,24 @@ mod tests {
         assert!(world.interface.tutorials.enabled);
         let tree = SharedTree::default();
         let mut app = App::new();
+        rules::rules_into(app.world_mut(), world);
         app.insert_resource(tree.clone())
-            .insert_resource(ScriptWorld(world))
             .add_systems(Update, hud_on_mode_change);
         app.update();
         assert_eq!(tree.0.lock().unwrap().hud, Hud::Up);
-        assert!(app.world().resource::<ScriptWorld>().0.interface.tutorials.enabled);
+        assert!(rules::rules(app.world()).interface.tutorials.enabled);
         tree.0.lock().unwrap().full_screens.show_and_push(Screen::MainMenu);
         app.update();
         {
             let t = tree.0.lock().unwrap();
             assert_eq!(t.hud, Hud::Down);
-            assert!(
-                !app.world().resource::<ScriptWorld>().0.interface.hud_closed,
-                "hidden, not closed"
-            );
+            assert!(!rules::rules(app.world()).interface.hud_closed, "hidden, not closed");
         }
-        assert!(!app.world().resource::<ScriptWorld>().0.interface.tutorials.enabled);
+        assert!(!rules::rules(app.world()).interface.tutorials.enabled);
         // Only the show does it: the menu left up, a tutorial switched back on stays on.
-        app.world_mut()
-            .resource_mut::<ScriptWorld>()
-            .0
-            .interface
-            .tutorials
-            .enabled = true;
+        rules::rules_mut(app.world_mut()).interface.tutorials.enabled = true;
         app.update();
-        assert!(app.world().resource::<ScriptWorld>().0.interface.tutorials.enabled);
+        assert!(rules::rules(app.world()).interface.tutorials.enabled);
     }
 
     /// A game past the start menu with these screens up, its GUI mode entered (`screen_pause`, GameModeGUI's enter
@@ -497,32 +507,27 @@ mod tests {
             }
         }
         let mut app = App::new();
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
         app.insert_resource(tree.clone())
-            .insert_resource(ScriptWorld::default())
             .init_resource::<Time<Virtual>>()
             .add_systems(Update, (screen_pause, frame_head).chain());
         app.update();
-        assert_eq!(
-            app.world().resource::<ScriptWorld>().0.game_mode_controller.mode(),
-            GameMode::Gui
-        );
+        assert_eq!(rules::rules(app.world()).game_mode_controller.mode(), GameMode::Gui);
         (tree, app)
     }
 
     /// The head of the world's frame as `world_pass::world_frame` makes it, for an app of the interface's systems alone: the
     /// controller's update.
-    fn frame_head(mut world: ResMut<ScriptWorld>) {
-        world
-            .0
-            .update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
+    fn frame_head(world: &mut World) {
+        rules::rules_mut(world).update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
     }
 
     fn paused(app: &App) -> bool {
-        app.world().resource::<ScriptWorld>().0.paused()
+        rules::rules(app.world()).paused()
     }
 
     fn mode(app: &App) -> GameMode {
-        app.world().resource::<ScriptWorld>().0.game_mode_controller.mode()
+        rules::rules(app.world()).game_mode_controller.mode()
     }
 
     /// `GameModeGUI::Enter` (0x007187D0) pauses the game (`SetPaused(1, 0)` at 0x0071887E) after keeping that it was not
@@ -531,7 +536,7 @@ mod tests {
     fn game_mode_gui_enter_0x007187d0_pauses_a_running_game() {
         let (tree, mut app) = screens_up(Screen::Inventory, &[]);
         assert!(paused(&app));
-        assert!(!app.world().resource::<ScriptWorld>().0.interface.gui_was_paused);
+        assert!(!rules::rules(app.world()).interface.gui_was_paused);
         tree.0.lock().unwrap().full_screens.pop_all();
         app.update();
         assert_ne!(mode(&app), GameMode::Gui);
@@ -549,15 +554,15 @@ mod tests {
             t.full_screens.show_only(Screen::Inventory);
         }
         let mut app = App::new();
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
         app.insert_resource(tree.clone())
-            .insert_resource(ScriptWorld::default())
             .init_resource::<Time<Virtual>>()
             .add_systems(Update, (screen_pause, frame_head).chain());
-        app.world_mut().resource_mut::<ScriptWorld>().0.set_paused(true);
+        rules::rules_mut(app.world_mut()).set_paused(true);
         app.update();
         assert_eq!(mode(&app), GameMode::Gui);
         assert!(paused(&app));
-        assert!(app.world().resource::<ScriptWorld>().0.interface.gui_was_paused);
+        assert!(rules::rules(app.world()).interface.gui_was_paused);
         tree.0.lock().unwrap().full_screens.pop_all();
         app.update();
         assert_ne!(mode(&app), GameMode::Gui);
@@ -576,8 +581,8 @@ mod tests {
             t.gui_follower = Some(4);
         }
         let mut app = App::new();
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
         app.insert_resource(tree.clone())
-            .insert_resource(ScriptWorld::default())
             .init_resource::<Time<Virtual>>()
             .add_systems(Update, (screen_pause, frame_head).chain());
         app.update();
@@ -614,7 +619,7 @@ mod tests {
     /// reaches its handler and is taken; text it did not register is not.
     #[test]
     fn gui_bookback_0x007178b0_registers_the_four_book_messages_by_text() {
-        let world = ScriptWorld::default();
+        let world = paragon_core::world::World::default();
         let tree = shared_tree();
         assert!(book_message("ShowBookContentsMessage", &tree, &world));
         assert!(tree.0.lock().unwrap().bookback.show_contents, "0x00716A40 ran");
@@ -649,7 +654,7 @@ mod tests {
     /// the message under that name shows the book's contents, read back as the `GUIBookback.ShowContents` attribute.
     #[test]
     fn register_handler_show_book_contents_message_0x007172a0_routes_the_message_to_show_contents() {
-        let world = ScriptWorld::default();
+        let world = paragon_core::world::World::default();
         for message in ["ShowBookContentsMessage", "GUIBookback.ShowBookContentsMessage"] {
             let tree = shared_tree();
             assert_eq!(
@@ -670,7 +675,7 @@ mod tests {
     /// (0x00716A40) sets ShowContents alone, leaving the scenes shown and ShowBlack as they were.
     #[test]
     fn register_handler_show_book_contents_message_0x007172a0_is_taken_by_the_book_and_touches_nothing_else() {
-        let world = ScriptWorld::default();
+        let world = paragon_core::world::World::default();
         for (front_up, back_up, show_black) in [(false, false, false), (true, true, true), (true, false, true)] {
             let tree = shared_tree();
             tree.0.lock().unwrap().bookback = BookBack {
@@ -695,13 +700,13 @@ mod tests {
 
     /// Puts the world map's journey in the travel state the interface reads as `state`: 1 on the way to an encounter, 2 to
     /// the destination.
-    fn in_travel_state(world: &mut ScriptWorld, state: u8) {
+    fn in_travel_state(world: &mut paragon_core::world::World, state: u8) {
         match state {
-            1 => world.0.world_map_start_travelling("ran270ar", "start", None),
-            2 => world.0.world_map_complete_random_encounter(),
+            1 => world.world_map_start_travelling("ran270ar", "start", None),
+            2 => world.world_map_complete_random_encounter(),
             _ => {}
         }
-        assert_eq!(world.0.world_map.travel_state().number(), state);
+        assert_eq!(world.world_map.travel_state().number(), state);
     }
 
     /// `RegisterHandler_ShowBookFrontMessage` (0x00717320) binds the class `ShowBookFrontMessage` to GUIBookback's
@@ -709,7 +714,7 @@ mod tests {
     #[test]
     fn register_handler_show_book_front_message_0x00717320_routes_the_message_to_show_the_front() {
         for state in [0, 1] {
-            let mut world = ScriptWorld::default();
+            let mut world = paragon_core::world::World::default();
             in_travel_state(&mut world, state);
             for message in ["ShowBookFrontMessage", "GUIBookback.ShowBookFrontMessage"] {
                 let tree = shared_tree();
@@ -730,7 +735,7 @@ mod tests {
     /// message but leaves the front scene as it was.
     #[test]
     fn register_handler_show_book_front_message_0x00717320_is_taken_but_shows_nothing_while_travelling() {
-        let mut world = ScriptWorld::default();
+        let mut world = paragon_core::world::World::default();
         in_travel_state(&mut world, 2);
         for front_up in [false, true] {
             let tree = shared_tree();
@@ -747,7 +752,7 @@ mod tests {
     /// (0x007170C0) touches the front scene alone, leaving the contents, ShowBlack and the back scene as they were.
     #[test]
     fn register_handler_show_book_front_message_0x00717320_is_taken_by_the_book_and_touches_nothing_else() {
-        let world = ScriptWorld::default();
+        let world = paragon_core::world::World::default();
         for (show_contents, show_black, back_up) in [(false, false, false), (true, true, true), (true, false, true)] {
             let tree = shared_tree();
             tree.0.lock().unwrap().bookback = BookBack {
@@ -776,7 +781,7 @@ mod tests {
     #[test]
     fn register_handler_hide_book_front_message_0x007173a0_routes_the_message_to_hide_the_front() {
         for state in [0, 1, 2] {
-            let mut world = ScriptWorld::default();
+            let mut world = paragon_core::world::World::default();
             in_travel_state(&mut world, state);
             for message in ["HideBookFrontMessage", "GUIBookback.HideBookFrontMessage"] {
                 let tree = shared_tree();
@@ -794,7 +799,7 @@ mod tests {
     /// returns 1 (0x00717114), whether or not the front scene was up.
     #[test]
     fn register_handler_hide_book_front_message_0x007173a0_is_taken_by_the_book() {
-        let world = ScriptWorld::default();
+        let world = paragon_core::world::World::default();
         for front_up in [false, true] {
             let tree = shared_tree();
             tree.0.lock().unwrap().bookback.front_up = front_up;
@@ -809,7 +814,7 @@ mod tests {
     /// The handler 0x00717100 hides only scene 0x3C: the contents, ShowBlack and the back scene (0x3B) stay as they were.
     #[test]
     fn register_handler_hide_book_front_message_0x007173a0_touches_nothing_else() {
-        let world = ScriptWorld::default();
+        let world = paragon_core::world::World::default();
         for (show_contents, show_black, back_up) in [(false, false, false), (true, true, true), (true, false, true)] {
             let tree = shared_tree();
             tree.0.lock().unwrap().bookback = BookBack {
@@ -834,7 +839,7 @@ mod tests {
     /// at 0x00717130) is false, so the handler hides scene 0x3B (slot 0x38 with 0x3B at 0x00717147).
     #[test]
     fn register_handler_hide_book_back_message_0x00717420_hides_the_back_with_no_book_screen_up() {
-        let world = ScriptWorld::default();
+        let world = paragon_core::world::World::default();
         for (front_end, screen) in [(2, Screen::None), (2, Screen::MainMenu), (0, Screen::Journal)] {
             for message in ["HideBookBackMessage", "GUIBookback.HideBookBackMessage"] {
                 let tree = shared_tree();
@@ -857,7 +862,7 @@ mod tests {
     /// scene 0x3B stays up, and the book backing still takes the message.
     #[test]
     fn register_handler_hide_book_back_message_0x00717420_keeps_the_back_while_a_book_screen_is_up() {
-        let world = ScriptWorld::default();
+        let world = paragon_core::world::World::default();
         for screen in [Screen::Journal, Screen::Inventory, Screen::WorldMap] {
             let tree = shared_tree();
             {
@@ -882,7 +887,7 @@ mod tests {
     /// puts ShowContents to 0 (0x007170BB): ShowBlack and the front scene (0x3C) stay as they were.
     #[test]
     fn register_handler_hide_book_back_message_0x00717420_is_taken_and_touches_nothing_else() {
-        let world = ScriptWorld::default();
+        let world = paragon_core::world::World::default();
         for (show_contents, show_black, front_up) in [(false, false, false), (true, true, true), (true, false, true)] {
             let tree = shared_tree();
             tree.0.lock().unwrap().bookback = BookBack {

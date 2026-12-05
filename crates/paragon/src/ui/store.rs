@@ -33,7 +33,7 @@ use paragon_core::gui::full_screen::Screen;
 
 /// The store screen's close (`GUIStore::Close` 0x00729820): core's end of the visit, the store let go.
 pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
-    crate::scripting::with_functions(cx.world, cx.install, cx.cache, Some(cx.talks), |f| {
+    crate::scripting::with_world_functions(cx.world, cx.install, cx.cache, Some(cx.talks), |f| {
         paragon_core::game::store::visit::close(&mut f.game)
     });
     info!("gui: store closed");
@@ -41,8 +41,8 @@ pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
 
 /// The store screen's show (`GUIStore::OnShow` 0x007296B0): its views made anew (core's `Tree::show_panel`).
 pub(crate) fn on_show(cx: &mut crate::ui::gui::dispatch::Cx) {
-    cx.tree.0.lock().unwrap().show_panel(&cx.world.0, Screen::Store);
-    info!("gui: store {:?} opened", cx.world.0.interface.store);
+    cx.tree.0.lock().unwrap().show_panel(cx.world, Screen::Store);
+    info!("gui: store {:?} opened", cx.world.interface.store);
 }
 
 /// The callback `Store::BuyItem` (0x007ECF00 at 0x007ED14C) sends when the backpack refuses: `Store.FlashFullOverlay` with the text of

@@ -101,7 +101,7 @@ fn recipes(
 /// The crafting screen's show (`GUICrafting::OnShow` 0x007276E0): its recipes made for the scene's Skill, which
 /// ShowCraftingGUI set (core's panels/openers.rs).
 pub(crate) fn on_show(cx: &mut crate::ui::gui::dispatch::Cx) {
-    let made = crate::scripting::with_functions(cx.world, cx.install, cx.cache, Some(cx.talks), |f| {
+    let made = crate::scripting::with_world_functions(cx.world, cx.install, cx.cache, Some(cx.talks), |f| {
         recipes(f, cx.install, cx.talks)
     });
     let mut t = cx.tree.0.lock().unwrap();

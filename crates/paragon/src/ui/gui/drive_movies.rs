@@ -1,7 +1,7 @@
 //! The movies' drive each frame: the window's input given to them, their frames stepped, their calls served.
 
 use crate::conversation::dialogue::talks::Talks;
-use crate::scripting::ScriptWorld;
+use crate::scripting::rules;
 use crate::ui::gui::chargen_messages::CharGenState;
 use crate::ui::gui::hook::Hook;
 use crate::ui::gui::lend::{Lend, Lending};
@@ -14,6 +14,7 @@ use crate::ui::gui::screen_messages::TalkAsked;
 use crate::ui::gui::{GuiCalls, Messages, Shared, SharedTree};
 use crate::ui::hud::GuiTaken;
 use crate::world::level::Install;
+use bevy::ecs::system::SystemState;
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
@@ -58,7 +59,6 @@ pub(super) struct Shares<'w> {
     sounds: Res<'w, crate::audio::gamesound::InterfaceSounds>,
     contexts: Res<'w, crate::input::contexts::ContextCommands>,
     registered: Res<'w, crate::ui::portrait::Registered>,
-    world: ResMut<'w, ScriptWorld>,
     cache: ResMut<'w, crate::scripting::ScriptCache>,
     job: ResMut<'w, crate::ui::saves::SaveJob>,
     chargen: ResMut<'w, CharGenState>,
@@ -67,23 +67,54 @@ pub(super) struct Shares<'w> {
     pillarbox: Res<'w, crate::render::pillarbox::Pillarbox>,
 }
 
-pub(super) fn drive(
-    mut movies: NonSendMut<Movies>,
-    time: Res<Time<Real>>,
-    shared: Res<Shared>,
-    install: Res<Install>,
-    shares: Shares,
-    talks: Res<Talks>,
-    mut images: ResMut<Assets<Image>>,
-    mut taken: ResMut<GuiTaken>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    mouse: Res<ButtonInput<MouseButton>>,
-    mut remote: ResMut<GuiInput>,
-    mut raw: Raw,
-    keyboard: Res<ButtonInput<KeyCode>>,
-    mut asked: ResMut<TalkAsked>,
-    mut pointer_over: ResMut<crate::ui::hud::PointerOverGui>,
-) {
+/// What the drive reads and writes of the app besides the rules.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct Drive<'w, 's> {
+    movies: NonSendMut<'w, Movies>,
+    time: Res<'w, Time<Real>>,
+    shared: Res<'w, Shared>,
+    install: Res<'w, Install>,
+    shares: Shares<'w>,
+    talks: Res<'w, Talks>,
+    images: ResMut<'w, Assets<Image>>,
+    taken: ResMut<'w, GuiTaken>,
+    windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
+    mouse: Res<'w, ButtonInput<MouseButton>>,
+    remote: ResMut<'w, GuiInput>,
+    raw: Raw<'w, 's>,
+    keyboard: Res<'w, ButtonInput<KeyCode>>,
+    asked: ResMut<'w, TalkAsked>,
+    pointer_over: ResMut<'w, crate::ui::hud::PointerOverGui>,
+}
+
+/// The movies driven for a frame: the rules lent to their hooks while they are stepped ([`Lend`]), so a movie's message is
+/// answered at once. Exclusive: the hooks run the rules over the whole world.
+pub(super) fn drive(world: &mut World, params: &mut SystemState<Drive>) {
+    rules::with_rules_beside(world, |world, rules| {
+        if let Ok(drive) = params.get_mut(world) {
+            drive_movies(drive, rules);
+        }
+    });
+}
+
+fn drive_movies(drive: Drive, world: &mut paragon_core::world::World) {
+    let Drive {
+        mut movies,
+        time,
+        shared,
+        install,
+        shares,
+        talks,
+        mut images,
+        mut taken,
+        windows,
+        mouse,
+        mut remote,
+        mut raw,
+        keyboard,
+        mut asked,
+        mut pointer_over,
+    } = drive;
     let Shares {
         tree,
         calls,
@@ -91,7 +122,6 @@ pub(super) fn drive(
         sounds,
         contexts,
         registered,
-        mut world,
         mut cache,
         mut job,
         mut chargen,
@@ -100,12 +130,12 @@ pub(super) fn drive(
         pillarbox,
     } = shares;
     // `CloseHud` closed the HUD's seven (core's `Interface::hud_closed`), read before the world is lent to the movies.
-    let hud_was_closed = world.0.interface.hud_closed;
+    let hud_was_closed = world.interface.hud_closed;
     // The lists and `GUI.SelectedChar` set to what the views now hold, once a frame before any movie's observers look
     // (the tree's lists.rs): what changed tells the observers on its way.
     tree.0.lock().unwrap().file_lists();
     // From here to the end of the movies' step the world is theirs to answer with.
-    let lending = Lending::new(&lend, &mut world, &mut cache, &mut job, &mut chargen);
+    let lending = Lending::new(&lend, world, &mut cache, &mut job, &mut chargen);
     // The party member whose portrait a left click landed on: the portrait's rollover wrote its id to
     // `GameModeExplore.GUITargetedPlayer` (Portrait.as:69-82), which the engine reads as the cursor's target; the click
     // selects it (Party::Select, Shift adds).
@@ -1011,15 +1041,15 @@ pub(super) fn drive(
     }
     if let Some(member) = portrait_clicked {
         let add = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
-        if paragon_core::game::party::membership::members(&world.0).contains(&member) {
+        if paragon_core::game::party::membership::members(world).contains(&member) {
             let changed = paragon_core::game::party::selection::select(
-                &mut paragon_core::scripting::delivery::functions(&mut world.0).game,
+                &mut paragon_core::scripting::delivery::functions(world).game,
                 member,
                 add,
             );
             info!(
                 "portrait click: {} {}",
-                world.0.get(member).map_or("?", |o| o.tag.as_str()),
+                world.get(member).map_or("?", |o| o.tag.as_str()),
                 if changed { "selected" } else { "kept" }
             );
         }

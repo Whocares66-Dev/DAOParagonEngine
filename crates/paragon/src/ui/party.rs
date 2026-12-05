@@ -302,14 +302,14 @@ pub(crate) mod scene {
     /// `GUIPartyPicker::OnShow` (0x0072B5B0), as the scene comes up: the list is built (`CCParty::BuildPartyPickerList`, `open`), the
     /// application's pause is kept and lifted (`SetPaused(0)`).
     pub(crate) fn on_show(cx: &mut Cx) {
-        let kept = paragon_core::gui::panels::party::kept_pause_lifted(&mut cx.world.0);
-        cx.world.0.interface.picker_was_paused = kept;
+        let kept = paragon_core::gui::panels::party::kept_pause_lifted(cx.world);
+        cx.world.interface.picker_was_paused = kept;
     }
 
     /// `GUIPartyPicker::Close` (0x0072B550), as the scene goes: the pause it kept is put back (`SetPaused`).
     pub(crate) fn close(cx: &mut Cx) {
-        let kept = cx.world.0.interface.picker_was_paused;
-        cx.world.0.set_paused(kept); // 0x0072B568
+        let kept = cx.world.interface.picker_was_paused;
+        cx.world.set_paused(kept); // 0x0072B568
     }
 }
 

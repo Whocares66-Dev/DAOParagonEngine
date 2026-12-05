@@ -1,6 +1,5 @@
-//! The script world and the screens' state lent to the movies' calls while the movies run.
+//! The rules' world and the screens' state lent to the movies' calls while the movies run.
 
-use crate::scripting::ScriptWorld;
 use crate::ui::gui::chargen_messages::CharGenState;
 
 /// What a movie's call may reach while the movies run. The engine's `SendMessage` is `Messages::Send`, synchronous, inside the
@@ -13,7 +12,7 @@ pub(super) struct Lend(std::rc::Rc<std::cell::RefCell<Option<Lent>>>);
 
 /// The parts lent: the script world and its scripts, the save screens' job and character creation's state.
 pub(super) struct Lent {
-    pub(super) world: ScriptWorld,
+    pub(super) world: paragon_core::world::World,
     pub(super) cache: crate::scripting::ScriptCache,
     pub(super) job: crate::ui::saves::SaveJob,
     pub(super) chargen: CharGenState,
@@ -29,7 +28,7 @@ impl Lend {
 /// The parts lent for as long as it lives, and put back when it goes.
 pub(super) struct Lending<'a> {
     lend: &'a Lend,
-    world: &'a mut ScriptWorld,
+    world: &'a mut paragon_core::world::World,
     cache: &'a mut crate::scripting::ScriptCache,
     job: &'a mut crate::ui::saves::SaveJob,
     chargen: &'a mut CharGenState,
@@ -38,7 +37,7 @@ pub(super) struct Lending<'a> {
 impl<'a> Lending<'a> {
     pub(super) fn new(
         lend: &'a Lend,
-        world: &'a mut ScriptWorld,
+        world: &'a mut paragon_core::world::World,
         cache: &'a mut crate::scripting::ScriptCache,
         job: &'a mut crate::ui::saves::SaveJob,
         chargen: &'a mut CharGenState,
@@ -78,20 +77,20 @@ mod tests {
     #[test]
     fn the_lend_gives_the_world_while_it_lasts_and_takes_it_back() {
         let lend = Lend::default();
-        let mut world = ScriptWorld::default();
+        let mut world = paragon_core::world::World::default();
         let mut cache = crate::scripting::ScriptCache::default();
         let mut job = crate::ui::saves::SaveJob::default();
         let mut chargen = CharGenState::default();
-        let hero = world.0.hero();
+        let hero = world.hero();
         // Nothing lent: a hook queues the message for the frame.
         assert!(lend.with(|_| ()).is_none());
         {
             let _lending = Lending::new(&lend, &mut world, &mut cache, &mut job, &mut chargen);
-            assert_eq!(lend.with(|l| l.world.0.hero()), Some(hero));
+            assert_eq!(lend.with(|l| l.world.hero()), Some(hero));
             // A handler is not in a handler: the lend in use is none.
             assert_eq!(lend.with(|_| lend.with(|_| ()).is_none()), Some(true));
         }
         assert!(lend.with(|_| ()).is_none());
-        assert_eq!(world.0.hero(), hero);
+        assert_eq!(world.hero(), hero);
     }
 }

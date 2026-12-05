@@ -927,10 +927,10 @@ pub(crate) fn save_load_close(cx: &mut crate::ui::gui::dispatch::Cx) {
 /// main hand is empty and whose off hand holds anything but a shield gets it moved to the main hand. The loot panel is
 /// the same scene, so its close does it too. Then [`inventory_let_go`].
 pub(crate) fn inventory_close(cx: &mut crate::ui::gui::dispatch::Cx) {
-    crate::scripting::with_functions(cx.world, cx.install, cx.cache, Some(cx.talks), |f| {
+    crate::scripting::with_world_functions(cx.world, cx.install, cx.cache, Some(cx.talks), |f| {
         paragon_core::game::items::move_lone_off_hands(&mut f.game)
     });
-    inventory_let_go(&mut cx.tree.0.lock().unwrap(), &mut cx.world.0);
+    inventory_let_go(&mut cx.tree.0.lock().unwrap(), cx.world);
 }
 
 /// The end of the inventory's close (`GUIInventory::Close` 0x007318A4-0x007318ED): the screen's tab goes back to 0 (+0x1F4,

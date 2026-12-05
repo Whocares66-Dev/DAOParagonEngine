@@ -28,9 +28,11 @@ use crate::ui::gui::scene_host::{
     QuickSaveKey, book_blur, book_scene, explore_select_default, front_end, hud_on_mode_change, quit_asked,
     saving_scene, scene_events, screen_pause, screens,
 };
-use crate::ui::gui::screen_messages::{TalkAsked, levelup_chains, portrait_talk, screen_keys, script_screen_asks};
+use crate::ui::gui::screen_messages::{
+    TalkAsked, levelup_chains, portrait_talk, screen_keys, script_screen_asks, talk_to,
+};
 use crate::ui::gui::tree_refresh::{
-    SelectionChanged, announce_selection_change, quickbars_update, refresh_tree, write_back_newly_acquired,
+    SelectionChanged, announce_selection_change, quickbars_update, refresh_tree, refreshed, write_back_newly_acquired,
 };
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::core_pipeline::upscaling::upscaling;
@@ -90,6 +92,15 @@ pub(crate) struct SharedTree(pub(crate) Arc<Mutex<Tree>>);
 
 pub struct GuiPlugin(pub Vec<String>);
 
+/// Whether the app has what a script call needs: the rules' world, the install, the scripts read so far and the talk
+/// tables (the interface's systems that make one ran only with all four).
+fn scripts_ready(world: &World) -> bool {
+    crate::scripting::rules::has_rules(world)
+        && world.contains_resource::<crate::world::level::Install>()
+        && world.contains_resource::<crate::scripting::ScriptCache>()
+        && world.contains_resource::<crate::conversation::dialogue::talks::Talks>()
+}
+
 /// The interface's hooks on the game mode's enters and leaves (crate::modes), run at the switch in its frame.
 pub(crate) fn add_mode_hooks(app: &mut App) {
     app.add_systems(OnEnter(crate::modes::ExploreOrCombat), explore_select_default)
@@ -147,7 +158,7 @@ impl Plugin for GuiPlugin {
                     crate::ui::tutorials::refresh,
                     quickbars_update,
                     announce_selection_change,
-                    refresh_tree,
+                    refresh_tree.pipe(refreshed),
                     write_back_newly_acquired,
                     over_frame,
                     // `UpdateGUI` (0x0052A470, F5) is after the world pass and the mode's update (F3).
@@ -214,7 +225,7 @@ impl Plugin for GuiPlugin {
                     (crate::ui::death::tell,),
                     actions,
                     appearance_head,
-                    portrait_talk,
+                    portrait_talk.pipe(talk_to),
                     screens,
                     scene_events.after(write_back_newly_acquired),
                     (book_scene, book_blur).chain(),

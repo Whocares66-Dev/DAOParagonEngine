@@ -2,7 +2,6 @@
 //! and head, the hero's import.
 
 use crate::conversation::dialogue::talks::Talks;
-use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use crate::ui::gui::screen_messages::screen_message;
 use crate::world::level::Install;
@@ -254,7 +253,7 @@ pub(super) fn chargen_message(
     message: &str,
     state: &mut CharGenState,
     tree: &SharedTree,
-    world: &mut ScriptWorld,
+    world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
     talks: &Talks,
@@ -291,12 +290,14 @@ pub(super) fn chargen_message(
             SelectKind::Specialization => {}
         }
         drop(tree);
-        let module = world.0.module();
+        let module = world.module();
         for step in select.handle_message(module, true) {
             match step {
                 SelectStep::DeliverNow(event) => {
                     let kind = event.kind;
-                    if let Err(e) = crate::scripting::event_now(world, install, cache, Some(talks), module, *event) {
+                    if let Err(e) =
+                        crate::scripting::event_now_with(world, install, cache, Some(talks), module, *event, None)
+                    {
                         warn!("character creation: event {kind}: {e}");
                     }
                 }
@@ -368,26 +369,23 @@ pub(super) fn chargen_message(
         // `GUIPaperdoll::Refresh(hero, ...)` at 0x007384C4 and 0x00738785 (below; CHARGEN.md lists the callers).
         // The message's string (+4) is the set's name whole; with no paper creature the message is unhandled.
         "GUI.SetSoundSet" => {
-            let hero = world.0.hero();
-            let paper = world.0.get(hero).is_some().then_some(hero);
+            let hero = world.hero();
+            let paper = world.get(hero).is_some().then_some(hero);
             let screen = tree.front_end == 1;
             return paragon_core::game_modes::chargen::sound_set_messages::handle_message_set_sound_set(
-                &mut world.0,
+                world,
                 screen,
                 paper,
                 args.trim(),
             );
         }
         "GUI.TestSoundSet" => {
-            let hero = world.0.hero();
-            let paper = world.0.get(hero).is_some().then_some(hero);
+            let hero = world.hero();
+            let paper = world.get(hero).is_some().then_some(hero);
             let screen = tree.front_end == 1;
             let entry = tokens.first().and_then(|t| t.parse::<i32>().ok()).unwrap_or_default();
             return paragon_core::game_modes::chargen::sound_set_messages::handle_message_test_sound_set(
-                &mut world.0,
-                screen,
-                paper,
-                entry,
+                world, screen, paper, entry,
             );
         }
         // `CharGenStartAppearanceScene <forward> <seeded>` (0x00739D20): whichever page it begins, the head is reset
@@ -411,8 +409,8 @@ pub(super) fn chargen_message(
                     AppearanceSceneStep::ResetHead => {
                         crate::creature::character::reset_head();
                         // `ResetHead`'s `SetMorphName("")` (0x0074BAC5) on the paperdoll's hero's appearance (+0x58, +0x7B0).
-                        let hero = world.0.hero();
-                        if let Some(h) = world.0.creature_mut(hero) {
+                        let hero = world.hero();
+                        if let Some(h) = world.creature_mut(hero) {
                             h.morph_name = paragon_core::animation::character::set_morph_name("").to_owned();
                         }
                     }
@@ -450,7 +448,7 @@ pub(super) fn chargen_message(
         "GUICharGen.CharGenResetCreature" => {
             use paragon_core::game_modes::chargen::gui_char_gen::ResetCreatureStep;
             let steps = paragon_core::game_modes::chargen::gui_char_gen::handle_message_char_gen_reset_creature_message(
-                &mut world.0,
+                world,
                 |w, hero| {
                     let template = paragon_core::game::party::player::hero_template(None);
                     if !crate::scripting::hero_template_script(w, install, hero, &template) {
@@ -480,10 +478,8 @@ pub(super) fn chargen_message(
             use paragon_core::game_modes::chargen::gui_char_gen::ImportHeroStep;
             let (hero, save) = hero_and_save(&tokens);
             let tree = &mut *tree;
-            let import = paragon_core::game_modes::chargen::gui_char_gen::handle_message_import_hero_message(
-                &mut world.0,
-                true,
-                |w| {
+            let import =
+                paragon_core::game_modes::chargen::gui_char_gen::handle_message_import_hero_message(world, true, |w| {
                     let (saves, members, party_hero) = (&mut tree.saves, &tree.members, tree.hero);
                     let asked = HeroImport {
                         hero,
@@ -492,8 +488,7 @@ pub(super) fn chargen_message(
                         appearance_only: false,
                     };
                     import_hero_from_save(saves, members, party_hero, w, asked, install, talks)
-                },
-            );
+                });
             for step in import.steps {
                 match step {
                     ImportHeroStep::ClearCharGenCreature => tree.chargen_creature = None,
@@ -515,7 +510,7 @@ pub(super) fn chargen_message(
             let refresh_word = tokens.get(2).and_then(|t| t.parse::<i32>().ok()).unwrap_or(0);
             let tree = &mut *tree;
             let update = paragon_core::game_modes::chargen::gui_char_gen::handle_message_update_hero_appearance_message(
-                &mut world.0,
+                world,
                 refresh_word,
                 |w, refresh| {
                     let (saves, members, party_hero) = (&mut tree.saves, &tree.members, tree.hero);
@@ -550,11 +545,13 @@ pub(super) fn chargen_message(
             drop(tree);
             use paragon_core::game_modes::chargen::gui_char_gen::CharGenStartStep;
             for step in paragon_core::game_modes::chargen::gui_char_gen::handle_message_char_gen_start_message(
-                &world.0, creature, mode, true,
+                world, creature, mode, true,
             ) {
                 if let CharGenStartStep::DeliverNow(event) = step {
                     let module = event.creator;
-                    if let Err(e) = crate::scripting::event_now(world, install, cache, Some(talks), module, *event) {
+                    if let Err(e) =
+                        crate::scripting::event_now_with(world, install, cache, Some(talks), module, *event, None)
+                    {
                         warn!("character creation: event 44: {e}");
                     }
                 }
@@ -567,10 +564,10 @@ pub(super) fn chargen_message(
             drop(tree);
             let assign = AssignAttribute::parse(&tokens);
             state.picks.assign_attribute(assign.attribute as u32, assign.points);
-            let module = world.0.module();
+            let module = world.module();
             let event = assign.handle_message(module);
             let kind = event.kind;
-            if let Err(e) = crate::scripting::event_now(world, install, cache, Some(talks), module, event) {
+            if let Err(e) = crate::scripting::event_now_with(world, install, cache, Some(talks), module, event, None) {
                 warn!("character creation: event {kind}: {e}");
             }
         }
@@ -582,12 +579,12 @@ pub(super) fn chargen_message(
             drop(tree);
             let assign = AssignAbility::parse(&tokens);
             state.picks.assign_ability(assign.ability);
-            let module = world.0.module();
-            let Some(event) = assign.handle_message(&world.0) else {
+            let module = world.module();
+            let Some(event) = assign.handle_message(world) else {
                 return false;
             };
             let kind = event.kind;
-            if let Err(e) = crate::scripting::event_now(world, install, cache, Some(talks), module, event) {
+            if let Err(e) = crate::scripting::event_now_with(world, install, cache, Some(talks), module, event, None) {
                 warn!("character creation: event {kind}: {e}");
             }
         }
@@ -601,21 +598,21 @@ pub(super) fn chargen_message(
             drop(tree);
             let message = paragon_core::game_modes::chargen::gui_char_gen::SelectAppearanceAndSoundSet::parse(&tokens);
             let steps = paragon_core::game_modes::chargen::gui_char_gen::handle_message_char_gen_select_appearance_and_sound_set(
-                &world.0, &message, true,
+                world, &message, true,
             );
             for step in steps {
                 match step {
                     paragon_core::game_modes::chargen::gui_char_gen::AppearanceAndSoundSetStep::DeliverNow(event) => {
                         let (kind, target) = (event.kind, event.target);
-                        if let Err(e) = crate::scripting::event_now(world, install, cache, Some(talks), target, *event) {
+                        if let Err(e) = crate::scripting::event_now_with(world, install, cache, Some(talks), target, *event, None) {
                             warn!("character creation: event {kind}: {e}");
                         }
                     }
                     paragon_core::game_modes::chargen::gui_char_gen::AppearanceAndSoundSetStep::SavePortraitSettingsToPlayerChar => {}
                     paragon_core::game_modes::chargen::gui_char_gen::AppearanceAndSoundSetStep::CommitHeadMorph => {
-                        let hero = world.0.hero();
-                        let hero = world.0.get(hero).map(|_| hero);
-                        crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
+                        let hero = world.hero();
+                        let hero = world.get(hero).map(|_| hero);
+                        crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
                             crate::creature::character::commit_head_morph(
                                 f,
                                 hero.is_some(),
@@ -636,7 +633,7 @@ pub(super) fn chargen_message(
             drop(tree);
             use paragon_core::game_modes::chargen::gui_char_gen::SelectNameStep;
             for step in paragon_core::game_modes::chargen::gui_char_gen::handle_message_char_gen_select_name_message(
-                &world.0, creature, &temp,
+                world, creature, &temp,
             ) {
                 match step {
                     SelectNameStep::WriteTempCharName(name) => {
@@ -644,14 +641,15 @@ pub(super) fn chargen_message(
                     }
                     SelectNameStep::DeliverNow(event) => {
                         let module = event.creator;
-                        if let Err(e) = crate::scripting::event_now(world, install, cache, Some(talks), module, *event)
+                        if let Err(e) =
+                            crate::scripting::event_now_with(world, install, cache, Some(talks), module, *event, None)
                         {
                             warn!("character creation: event 49: {e}");
                         }
                     }
                     SelectNameStep::SetHero(hero) => {
                         let data = crate::scripting::install_data::InstallData::new(install, Some(talks));
-                        paragon_core::game::party::names::set_hero(&mut world.0, &data, hero);
+                        paragon_core::game::party::names::set_hero(world, &data, hero);
                     }
                 }
             }
@@ -666,7 +664,7 @@ pub(super) fn chargen_message(
         // full-screen screen is popped: creation's own, which is the front end here and not on the tree's stack, is told
         // below.
         "GUI.HideFullScreenGUI" if tree.front_end == 1 => {
-            tree.handle_message_hide_full_screen_gui_message(&mut world.0, true);
+            tree.handle_message_hide_full_screen_gui_message(world, true);
             tree.invokes
                 .push(Invoke::new("chargen", "_root", "FinishSceneFromGame"));
         }
