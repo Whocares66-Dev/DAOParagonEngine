@@ -579,6 +579,11 @@ pub(super) fn walk(
         let mut root = object
             .and_then(|o| script.0.creature(o.0))
             .map_or_else(RecordView::default, |c| RecordView::of(&c.root_motion));
+        // A script's facing ask (the facing apply 0x00655170 calls `MovementController::SetDesiredFacing` 0x00A638B0 inside
+        // the script's call) is handed to the creature's controller, which makes the call once at this update's head.
+        if let Some(o) = object && script.0.facing_asked(o.0).is_some() {
+            walker.facing_asked = script.bypass_change_detection().0.take_facing_asked(o.0);
+        }
         let Walker {
             controller,
             walk,

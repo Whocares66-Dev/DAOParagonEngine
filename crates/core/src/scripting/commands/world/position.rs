@@ -138,8 +138,10 @@ impl Functions<'_> {
         // (`World::object`).
         if let Some(at) = self.game.world.object(o).map(|o| o.position) {
             let d = (p - at).normalized();
-            apply_facing(self.game.world, self.game.tables(), o, d); // SETFACINGPOSITION's call, 0x00655778
-            self.game.world.place(o);
+            // SETFACINGPOSITION's call, 0x00655778.
+            if apply_facing(self.game.world, self.game.tables(), o, d) {
+                self.game.world.place(o);
+            }
         }
         Ok(())
     }
@@ -162,8 +164,10 @@ impl Functions<'_> {
             if !toward {
                 d = -d;
             }
-            apply_facing(self.game.world, self.game.tables(), o, d); // SETFACINGOBJECT's call, 0x006558F7
-            self.game.world.place(o);
+            // SETFACINGOBJECT's call, 0x006558F7.
+            if apply_facing(self.game.world, self.game.tables(), o, d) {
+                self.game.world.place(o);
+            }
         }
         Ok(())
     }

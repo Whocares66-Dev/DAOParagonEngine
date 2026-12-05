@@ -134,17 +134,15 @@ struct FacingPoint {
     held: Vec3,
 }
 
-/// When a script asks SetFacingPosition(o, p), the object shall immediately face o toward p: the 3-D unit direction if
-/// inactive, the horizontal yaw if active, east for a p above or at o. [`SETFACINGPOSITION` 0x006556B0,
-/// `ScriptBackend::SetFacing` 0x00655170]
+/// When a script asks SetFacingPosition(o, p) of an object that is not active, the object shall immediately hold the 3-D
+/// unit direction from o to p, its tilt kept, east for a p at o. [`SETFACINGPOSITION` 0x006556B0,
+/// `ScriptBackend::SetFacing` 0x00655170: `SetOrientation` at 0x0065518B]
 #[test]
 fn set_facing_position_turns_the_object_to_face_the_point() {
     #[rustfmt::skip]
     let rows = [
-        FacingPoint { name: "active: horizontal and unit", at: Vec3::ZERO, active: true, point: Vec3::new(0.0, 3.0, 4.0), held: Vec3::Y },
         FacingPoint { name: "inactive: the direction itself", at: Vec3::ZERO, active: false, point: Vec3::new(0.0, 3.0, 4.0), held: Vec3::new(0.0, 0.6, 0.8) },
         FacingPoint { name: "from its own place", at: Vec3::new(1.0, 1.0, 0.0), active: false, point: Vec3::new(1.0, 4.0, 4.0), held: Vec3::new(0.0, 0.6, 0.8) },
-        FacingPoint { name: "straight above: east", at: Vec3::ZERO, active: true, point: Vec3::new(0.0, 0.0, 5.0), held: Vec3::X },
         FacingPoint { name: "its own spot: east", at: Vec3::new(2.0, 3.0, 0.0), active: false, point: Vec3::new(2.0, 3.0, 0.0), held: Vec3::X },
     ];
     for row in rows {
@@ -271,20 +269,20 @@ struct FacingObject {
     vector: Vec3,
 }
 
-/// When a script asks SetFacingObject(a, b, invert), the object shall immediately turn a toward b (away for invert 0),
-/// keeping the height only when a is inactive, and tell the host a was placed. [SetFacingObject 0x00655790,
-/// `ScriptBackend::SetFacing` 0x00655170]
+/// When a script asks SetFacingObject(a, b, invert) of an a that is not active, the object shall immediately hold the 3-D
+/// unit direction from a to b (the opposite for invert 0), its height kept, and tell the host a was placed.
+/// [SetFacingObject 0x00655790, `ScriptBackend::SetFacing` 0x00655170: `SetOrientation` at 0x0065518B]
 #[test]
 fn set_facing_object_turns_the_facer_toward_the_target() {
     #[rustfmt::skip]
     let rows = [
-        FacingObject { name: "toward, east", target_at: Vec3::new(5.0, 0.0, 0.0), active: true, invert: Some(1), facing: -90.0, vector: Vec3::X },
-        FacingObject { name: "invert 0: away", target_at: Vec3::new(5.0, 0.0, 0.0), active: true, invert: Some(0), facing: 90.0, vector: Vec3::new(-1.0, 0.0, 0.0) },
-        FacingObject { name: "no invert: toward", target_at: Vec3::new(0.0, 5.0, 0.0), active: true, invert: None, facing: 0.0, vector: Vec3::Y },
-        FacingObject { name: "inactive: the height kept", target_at: Vec3::new(3.0, 0.0, 4.0), active: false, invert: Some(1), facing: -90.0, vector: Vec3::new(0.6, 0.0, 0.8) },
-        FacingObject { name: "inactive, away", target_at: Vec3::new(3.0, 0.0, 4.0), active: false, invert: Some(0), facing: 90.0, vector: Vec3::new(-0.6, 0.0, -0.8) },
-        FacingObject { name: "the same spot: east", target_at: Vec3::ZERO, active: true, invert: Some(1), facing: -90.0, vector: Vec3::X },
-        FacingObject { name: "the same spot, away: west", target_at: Vec3::ZERO, active: true, invert: Some(0), facing: 90.0, vector: Vec3::new(-1.0, 0.0, 0.0) },
+        FacingObject { name: "toward, east", target_at: Vec3::new(5.0, 0.0, 0.0), active: false, invert: Some(1), facing: -90.0, vector: Vec3::X },
+        FacingObject { name: "invert 0: away", target_at: Vec3::new(5.0, 0.0, 0.0), active: false, invert: Some(0), facing: 90.0, vector: Vec3::new(-1.0, 0.0, 0.0) },
+        FacingObject { name: "no invert: toward", target_at: Vec3::new(0.0, 5.0, 0.0), active: false, invert: None, facing: 0.0, vector: Vec3::Y },
+        FacingObject { name: "the height kept", target_at: Vec3::new(3.0, 0.0, 4.0), active: false, invert: Some(1), facing: -90.0, vector: Vec3::new(0.6, 0.0, 0.8) },
+        FacingObject { name: "away, the height kept", target_at: Vec3::new(3.0, 0.0, 4.0), active: false, invert: Some(0), facing: 90.0, vector: Vec3::new(-0.6, 0.0, -0.8) },
+        FacingObject { name: "the same spot: east", target_at: Vec3::ZERO, active: false, invert: Some(1), facing: -90.0, vector: Vec3::X },
+        FacingObject { name: "the same spot, away: west", target_at: Vec3::ZERO, active: false, invert: Some(0), facing: 90.0, vector: Vec3::new(-1.0, 0.0, 0.0) },
     ];
     for row in rows {
         let (mut w, area) = world();
@@ -434,8 +432,8 @@ fn set_facing_stores_from_angle_of_the_float() {
     }
 }
 
-/// When a script sets an object's facing and asks it back with the same bMirrorYAxis, the object shall immediately
-/// answer the facing set, within 0.001, in -180..180, active or not. [SetFacing 0x006551D0, GetFacing 0x00655090]
+/// When a script sets the facing of an object that is not active and asks it back with the same bMirrorYAxis, the object
+/// shall immediately answer the facing set, within 0.001, in -180..180. [SetFacing 0x006551D0, GetFacing 0x00655090]
 #[test]
 fn a_facing_set_reads_back() {
     use crate::scripting::commands::names::{GET_FACING, SET_FACING};
@@ -450,18 +448,17 @@ fn a_facing_set_reads_back() {
         ("30 with -1", 30.0, -1),
     ];
     for (case, facing, mirror) in rows {
-        for active in [true, false] {
-            let mut p = places();
-            let c = p.c;
-            active_byte(&mut p.w, c, active);
-            p.cmd(SET_FACING, &[O(c), F(facing), I(mirror)]);
-            let back = float(&p.cmd(GET_FACING, &[O(c), I(mirror)]));
-            assert!((back - facing).abs() < DEGREES, "{case}, active {active}: {back}");
-        }
+        let mut p = places();
+        let c = p.c;
+        active_byte(&mut p.w, c, false);
+        p.cmd(SET_FACING, &[O(c), F(facing), I(mirror)]);
+        let back = float(&p.cmd(GET_FACING, &[O(c), I(mirror)]));
+        assert!((back - facing).abs() < DEGREES, "{case}: {back}");
     }
 }
 
-/// A row of SetFacing on an active creature: the facing and bMirrorYAxis given, and its engine angle after.
+/// A row of SetFacing on an active creature: the facing and bMirrorYAxis given, and the engine angle of the direction its
+/// movement controller is asked for.
 struct Turned {
     case: &'static str,
     facing: f32,
@@ -469,10 +466,12 @@ struct Turned {
     engine: f32,
 }
 
-/// When a script sets an active creature's facing, the object shall immediately turn it on the ground to the direction:
-/// its engine angle is the direction's. [SetFacing 0x006551D0: the apply 0x00655170 at 0x00655272]
+/// When a script sets an active creature's facing, the object shall ask the creature's movement controller for the
+/// direction and leave the creature's orientation as it is: the controller turns it over the frames that follow, and a
+/// GetFacing in the same script still answers the old facing. [SetFacing 0x006551D0: the apply 0x00655170 at 0x00655272,
+/// `MovementController::SetDesiredFacing` 0x00A638B0 called at 0x006551A8]
 #[test]
-fn set_facing_turns_an_active_creature() {
+fn set_facing_asks_an_active_creatures_controller_and_leaves_its_orientation() {
     use crate::scripting::commands::names::SET_FACING;
     #[rustfmt::skip]
     let rows = [
@@ -487,19 +486,53 @@ fn set_facing_turns_an_active_creature() {
         let mut p = places();
         let c = p.c;
         assert!(is_active(&p.w, c));
+        let before = orientation_of(&p.w, c);
+        told_placed(&mut p.w);
         p.cmd(SET_FACING, &[O(c), F(row.facing), I(row.mirror)]);
-        let got = facing_of(&p.w, c);
+        let got = p.w.facing_asked(c).expect("the controller is asked").to_angle();
         assert!((got - row.engine).abs() < DEGREES, "{}: {got}", row.case);
+        assert_eq!(orientation_of(&p.w, c), before, "{}: the orientation is left", row.case);
+        assert!(told_placed(&mut p.w).is_empty(), "{}: nothing was placed", row.case);
     }
     // Mirrored 0 is south, the engine's 180 or -180, one direction.
     let mut p = places();
     let c = p.c;
     p.cmd(SET_FACING, &[O(c), F(0.0), I(1)]);
-    assert!(
-        (facing_of(&p.w, c).abs() - 180.0).abs() < DEGREES,
-        "{}",
-        facing_of(&p.w, c)
-    );
+    let south = p.w.facing_asked(c).expect("the controller is asked").to_angle();
+    assert!((south.abs() - 180.0).abs() < DEGREES, "{south}");
+}
+
+/// When a script asks SetFacingPosition or SetFacingObject of an active creature, the object shall ask the creature's
+/// movement controller for the 3-D unit direction to the point or the target (the opposite for invert 0), leave the
+/// creature's orientation as it is and tell the host of no placing; the ask is the controller's once it is taken.
+/// [`SETFACINGPOSITION` 0x006556B0, SetFacingObject 0x00655790, `ScriptBackend::SetFacing` 0x00655170:
+/// `MovementController::SetDesiredFacing` 0x00A638B0 called at 0x006551A8]
+#[test]
+fn facing_a_point_or_an_object_asks_an_active_creatures_controller() {
+    // The orientation the creature holds before, south.
+    let held = Vec3::new(0.0, -1.0, 0.0);
+    // The point above and ahead: the direction as made, its height in it (the controller takes it to the ground).
+    let (mut w, area) = world();
+    let a = facer(&mut w, area, Vec3::ZERO, held);
+    told_placed(&mut w);
+    with_vector(&mut w, a, SET_FACING_POSITION, Vec3::new(0.0, 3.0, 4.0));
+    assert!(near(w.facing_asked(a).expect("asked"), Vec3::new(0.0, 0.6, 0.8)));
+    assert_eq!(orientation_of(&w, a), held);
+    assert!(told_placed(&mut w).is_empty());
+    // An object to the east, toward it and away.
+    for (invert, asked) in [(Some(1), Vec3::X), (Some(0), Vec3::new(-1.0, 0.0, 0.0)), (None, Vec3::X)] {
+        let (mut w, area) = world();
+        let a = facer(&mut w, area, Vec3::ZERO, held);
+        let b = creature(&mut w, area, "b", Vec3::new(5.0, 0.0, 0.0));
+        told_placed(&mut w);
+        set_facing_object(&mut w, a, b, invert);
+        assert!(near(w.facing_asked(a).expect("asked"), asked), "{invert:?}");
+        assert_eq!(orientation_of(&w, a), held, "{invert:?}");
+        assert!(told_placed(&mut w).is_empty(), "{invert:?}");
+        // Taken for the controller, the ask is made once.
+        assert!(w.take_facing_asked(a).is_some());
+        assert_eq!(w.facing_asked(a), None);
+    }
 }
 
 /// If the id names no `CCObject` (an id of nothing, OBJECT_INVALID, an area, the module), then the object shall

@@ -166,6 +166,18 @@ impl World {
         self.get_mut(id).and_then(Object::creature_data_mut)
     }
 
+    /// The facing a script asked of a creature's movement controller and its controller has not been handed yet
+    /// ([`crate::game::combat::CreatureData::facing_asked`]).
+    pub fn facing_asked(&self, id: u32) -> Option<crate::math::Vec3> {
+        self.creature(id).and_then(|c| c.facing_asked)
+    }
+
+    /// [`Self::facing_asked`] taken for the creature's controller (the host's walker, at its update's head): the ask is
+    /// made of the controller once.
+    pub fn take_facing_asked(&mut self, id: u32) -> Option<crate::math::Vec3> {
+        self.creature_mut(id).and_then(|c| c.facing_asked.take())
+    }
+
     /// An object given another id, as a load puts the hero and the party under the ids the save
     /// kept; the world's references to it follow. Meant for a world just made, before anything
     /// holds its old id.

@@ -120,6 +120,11 @@ pub struct MovementController<N = ()> {
     /// app's stamp system (movement/creature_stamps.rs) once a frame, in the state the stop left
     /// ([`crate::ai::pathfinding::CreatureStamp::placed_again`]).
     pub obstacle_due: bool,
+    /// One call of `SetDesiredFacing` (0x00A638B0) made from outside the update and not yet carried out: a script's SetFacing,
+    /// SetFacingPosition or SetFacingObject on an active creature (the facing apply 0x00655170), handed on by the host from
+    /// the creature's `facing_asked`. The next update makes the call once, in the state it finds ([`Self::set_desired_facing_once`]),
+    /// and forgets it: unlike [`Self::turning`] it is not asked again where the controller was not free to turn.
+    pub facing_asked: Option<Vec3>,
 }
 
 impl<N> Default for MovementController<N> {
@@ -152,6 +157,7 @@ impl<N> Default for MovementController<N> {
             search: None,
             model_lod: None,
             obstacle_due: false,
+            facing_asked: None,
         }
     }
 }
@@ -444,6 +450,40 @@ impl<N> MovementController<N> {
             turns_left(self.orientation, way),
             running,
         ))
+    }
+
+    /// One call of `MovementController::SetDesiredFacing` (0x00A638B0) with `direction`, as a script's facing apply makes it
+    /// (0x00655170, for an active creature): the desired facing (+0x90) is written whatever the state, cleared for a direction
+    /// of no length; off the facing by more than [`TURN_ANGLE`], a controller standing idle (state 0) and free (not drawn, or
+    /// no root-motion clip held) goes to the standing turn (`SetState(4)`, 0x00A6398D), and its clip's angle and side are
+    /// answered. In any other state nothing more is done: a walk's follower writes its own desired facing over it at its next
+    /// step (`FollowPath` 0x00A64350), a stop turns on toward it (`TurnTowardMovement` 0x00A63B20 reads +0x90 in state 3) and
+    /// asks it again at its end (0x00A64591), a standing turn under way goes on to it. The call is made once: an idle
+    /// controller held by a root-motion clip keeps the desired facing and never turns to it.
+    pub fn set_desired_facing_once(
+        &mut self,
+        direction: Vec3,
+        drawn: bool,
+        root_clip_held: bool,
+    ) -> Option<StandingTurn> {
+        let set = set_desired_facing(
+            direction,
+            self.orientation,
+            self.motion == Motion::Idle,
+            drawn,
+            root_clip_held,
+        );
+        self.desired_facing = set.desired();
+        match set {
+            DesiredFacing::Turn(desired) => {
+                self.set_state(Motion::Turning);
+                Some(StandingTurn {
+                    degrees: self.orientation.angle_between(desired),
+                    left: turns_left(self.orientation, desired),
+                })
+            }
+            DesiredFacing::Held(_) | DesiredFacing::Faced(_) | DesiredFacing::Cleared => None,
+        }
     }
 
     /// The standing ask ([`Self::turning`]) put to `SetDesiredFacing` (0x00A638B0, [`set_desired_facing`]) while the controller
@@ -1579,5 +1619,68 @@ mod on_anim_event {
             c.anim.on_mvmt_lock(true, |row| row == 74);
             assert!(c.anim.start_locked, "{kind:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod facing_asked_once_tests {
+    use super::*;
+
+    /// Fixture: the creature is drawn (the byte +0x74) and holds no root-motion clip.
+    const DRAWN: bool = true;
+    const NO_CLIP: bool = false;
+
+    /// A controller standing idle, facing north.
+    fn standing() -> MovementController {
+        MovementController {
+            orientation: Vec3::Y,
+            ..Default::default()
+        }
+    }
+
+    /// When a facing more than a degree off its own is asked of a movement controller that stands idle and is free of a
+    /// root-motion clip, the controller shall keep the direction on the ground as its desired facing and go to its standing
+    /// turn, its orientation left for its updates to turn. [`MovementController::SetDesiredFacing` 0x00A638B0: the store at
+    /// 0x00A6391B, `SetState(4)` at 0x00A6398D]
+    #[test]
+    fn a_facing_asked_of_an_idle_controller_begins_its_standing_turn() {
+        let mut c = standing();
+        // East and up: only its part on the ground is kept.
+        let turn = c
+            .set_desired_facing_once(Vec3::new(3.0, 0.0, 4.0), DRAWN, NO_CLIP)
+            .expect("the turn begins");
+        assert_eq!(c.motion, Motion::Turning);
+        assert!((c.desired_facing.x - 1.0).abs() < 1e-6 && c.desired_facing.y.abs() < 1e-6);
+        assert_eq!(c.desired_facing.z, 0.0);
+        assert!((turn.degrees - 90.0).abs() < 1e-3, "{turn:?}");
+        assert_eq!(c.orientation, Vec3::Y);
+    }
+
+    /// While a movement controller is not idle, or stands held by a root-motion clip, or already faces the direction, a
+    /// facing asked of it shall only be kept as its desired facing, its state as it was; and a direction of no length shall
+    /// clear the desired facing. [`MovementController::SetDesiredFacing` 0x00A638B0: the state test at 0x00A6396B.., the
+    /// angle's at 0x00A63969, the clear at 0x00A63999]
+    #[test]
+    fn a_facing_asked_of_a_controller_not_free_to_turn_is_only_kept() {
+        // Walking: the follower's next step writes its own over it.
+        let mut walking = standing();
+        walking.motion = Motion::Moving;
+        assert_eq!(walking.set_desired_facing_once(Vec3::X, DRAWN, NO_CLIP), None);
+        assert_eq!(walking.motion, Motion::Moving);
+        assert_eq!(walking.desired_facing, Vec3::X);
+        // Standing, drawn, a root-motion clip held: kept, never begun.
+        let mut held = standing();
+        assert_eq!(held.set_desired_facing_once(Vec3::X, DRAWN, true), None);
+        assert_eq!(held.motion, Motion::Idle);
+        assert_eq!(held.desired_facing, Vec3::X);
+        // Already faced: nothing to turn.
+        let mut faced = standing();
+        assert_eq!(faced.set_desired_facing_once(Vec3::Y, DRAWN, NO_CLIP), None);
+        assert_eq!(faced.motion, Motion::Idle);
+        // No direction: the desired facing is cleared.
+        let mut cleared = standing();
+        cleared.desired_facing = Vec3::X;
+        assert_eq!(cleared.set_desired_facing_once(Vec3::ZERO, DRAWN, NO_CLIP), None);
+        assert_eq!(cleared.desired_facing, Vec3::ZERO);
     }
 }

@@ -467,3 +467,27 @@ fn the_forward_and_backward_walk_weights_cross_over_a_quarter_second() {
     let crossing = c.anim.loop_weights();
     assert!((crossing.forward - 0.5).abs() < 1e-6 && (crossing.backward - 0.5).abs() < 1e-6);
 }
+
+/// When a facing is asked once of a movement controller that stands idle (a script's SetFacing, SetFacingPosition or
+/// SetFacingObject of an active creature), the movement controller shall begin its standing turn at its next update,
+/// turn the creature a part of the way each update, and stand idle once it faces the direction; the ask is made that
+/// once. [ScriptBackend::SetFacing 0x00655170 calls SetDesiredFacing 0x00A638B0 at 0x006551A8; Update 0x00A644E0:
+/// TurnTowardMovement 0x00A63B20 in state 4, the turn's end 0x00A645B3..0x00A645FD]
+#[test]
+fn a_facing_asked_once_is_turned_to_over_the_following_updates() {
+    /// More updates than a quarter turn takes at [`FRAME_MS`].
+    const UPDATES: usize = 60;
+    let mut c = MovementController::<()>::default();
+    c.orientation = Vec3::Y;
+    c.facing_asked = Some(Vec3::X);
+    step_undrawn(&mut c, Vec3::ZERO, FRAME_MS);
+    assert_eq!(c.facing_asked, None, "the ask is the controller's now");
+    assert_eq!(state_of(&c), 4);
+    let left = c.orientation.angle_between(Vec3::X);
+    assert!(left > 1.0 && left < 90.0, "one update turns a part of the way: {left} degrees left");
+    for _ in 0..UPDATES {
+        step_undrawn(&mut c, Vec3::ZERO, FRAME_MS);
+    }
+    assert_eq!(state_of(&c), 0, "faced, it stands idle");
+    assert!(c.orientation.angle_between(Vec3::X) < 1.0, "{:?}", c.orientation);
+}

@@ -120,6 +120,13 @@ pub struct CreatureData {
     /// a standing turn (`MovementController::sound_state`). The enter and the leave of combat read whether it is 0
     /// ([`crate::game::combat::combat_state`]).
     pub movement_state: u8,
+    /// A facing a script asked of its movement controller and the host's walker has yet to hand it
+    /// (`MovementController::SetDesiredFacing` 0x00A638B0, called by the facing apply 0x00655170 for an active creature): the
+    /// direction as the script gave it. Paragon's own: the exe's controller is the creature's member (+0xA30) and is asked
+    /// inside the script's call; core's is the walker's, which takes this at its next update, before its step
+    /// (`MovementController::facing_asked`, crate::ai::movement). A later ask replaces an earlier one
+    /// not yet taken, as a second call would overwrite the desired facing (+0x90). Not saved: neither is the controller's.
+    pub facing_asked: Option<Vec3>,
     /// The byte at creature +0xB80: seen by the party. Set when an active party member's `AddPerceived` (0x006B3240, the
     /// APPEAR path, 0x006B3291) takes this creature into its list; cleared when the controlled creature's update loses it
     /// (`UpdatePerception` 0x006B89B0, 0x006B8C2F), and at the creature's making (`InitMembers` 0x006B4070, 0x006B4163). The

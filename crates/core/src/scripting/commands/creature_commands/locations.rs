@@ -38,8 +38,8 @@ impl Functions<'_> {
         // SetFacing (0x006551D0, posorient.md): the direction `Vector3::FromAngle` (0x0065523B) of the float as
         // given, unwrapped, its y negated (`FMUL -1.0` at 0x0065524E) when bMirrorYAxis is EXACTLY 1 (`CMP 1` at
         // 0x00655243): a script facing; any other value takes the engine angle. An active creature turns over
-        // time (the facing apply 0x00655170 through SetDesiredFacing 0x00A638B0, state 4); here it is at once,
-        // [I]: the host's walker takes the facing the moment the object is placed.
+        // time (the facing apply 0x00655170 through SetDesiredFacing 0x00A638B0, state 4): its controller is asked and
+        // its orientation left, so the host is told of no placing for it.
         let object = m.pop_object()?;
         let facing = m.pop_float()?;
         let mirror = if args > 2 { m.pop_int()? } else { 1 }; // `JLE` at 0x00655218
@@ -58,8 +58,10 @@ impl Functions<'_> {
         // area's, the module's or the party's, changes nothing (`JZ` at 0x0065526A) and the command succeeds.
         // The int is popped only with more than 2 arguments (`JLE` at 0x00655218), the flag else 1.
         if self.game.world.object(object).is_some() {
-            shapes::apply_facing(self.game.world, self.game.tables(), object, direction); // SETFACING's call, 0x00655272
-            self.game.world.place(object);
+            // SETFACING's call, 0x00655272.
+            if shapes::apply_facing(self.game.world, self.game.tables(), object, direction) {
+                self.game.world.place(object);
+            }
         }
         Ok(())
     }

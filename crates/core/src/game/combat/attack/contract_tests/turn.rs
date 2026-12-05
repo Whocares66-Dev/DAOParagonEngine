@@ -219,13 +219,15 @@ fn an_attacks_pending_turn_plays_179_right_or_180_left() {
             Case::At(at) | Case::Oriented(at, _) => (at, result_is(1)),
             Case::Door => (Vec3::new(2.0, 0.0, 0.0), result_is(1)),
             Case::TurnedByScript => {
-                // SetFacing(OBJECT_SELF, 180, FALSE): facing -y, its right -x.
+                // SetOrientation(OBJECT_SELF, [0, -1, 0]), which writes the vector at once: facing -y, its right -x. (A
+                // SetFacing of an active creature only asks its movement controller, 0x00655170.)
                 #[rustfmt::skip]
                 let mut tail = vec![
-                    Op::Const(I(0)),
-                    Op::Const(F(180.0)),
+                    Op::Const(F(0.0)),
+                    Op::Const(F(-1.0)),
+                    Op::Const(F(0.0)),
                     Op::SelfObject,
-                    Op::Action { command: crate::scripting::commands::names::SET_FACING, args: 3 },
+                    Op::Action { command: crate::scripting::commands::names::SET_ORIENTATION, args: 2 },
                 ];
                 tail.extend(result_is(1));
                 (Vec3::new(2.0, 0.0, 0.0), tail)

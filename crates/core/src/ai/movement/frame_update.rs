@@ -129,6 +129,11 @@ impl<N> MovementController<N> {
         if self.is_walking() && self.motion != Motion::Moving {
             self.set_off();
         }
+        // A script's facing ask, made once (`SetDesiredFacing` 0x00A638B0): a creature not drawn is free of any clip.
+        if let Some(asked) = self.facing_asked.take() {
+            const NO_CLIP_HELD: bool = false;
+            self.set_desired_facing_once(asked, frame.drawn, NO_CLIP_HELD);
+        }
         let stepped = self.step_frame(frame, None);
         // The creature's facing is the frame's (the move update's `SetOrientation`).
         self.orientation = frame.orientation;
@@ -163,6 +168,9 @@ impl<N> MovementController<N> {
         let setting_off = moving && self.motion == Motion::Idle;
         if setting_off {
             self.set_off();
+        }
+        if let Some(asked) = self.facing_asked.take() {
+            began |= self.take_facing_asked(animation, asked, drawn);
         }
         if !moving && self.motion == Motion::Idle {
             began |= self.begin_standing_turn(animation, drawn);
@@ -321,6 +329,21 @@ impl<N> MovementController<N> {
     fn cut_for_a_new_move(&mut self, animation: &mut dyn MovementAnimation<N>) {
         self.clear_transition(animation);
         self.set_state(Motion::Idle);
+    }
+
+    /// A script's facing ask (`ScriptBackend::SetFacing` 0x00655170 for an active creature), made of the controller once
+    /// ([`MovementController::set_desired_facing_once`]) after a move given this frame has set off, so the move keeps the
+    /// state as it does in the exe, where the move's start follows the script's call. Where the standing turn begins, its
+    /// clip does (`EnterTurnInPlace` 0x00A6AFF0, entered by the anim controller's update in state 4). Whether a clip began.
+    fn take_facing_asked(&mut self, animation: &mut dyn MovementAnimation<N>, asked: Vec3, drawn: bool) -> bool {
+        let held_clip = animation.root_motion_clip_held();
+        match self.set_desired_facing_once(asked, drawn, held_clip) {
+            Some(turn) => {
+                let begun = animation.enter_turn_in_place(self, turn);
+                self.enter_transition(Kind::Turn, begun)
+            }
+            None => false,
+        }
     }
 
     /// A standing turn (state 4, `SetDesiredFacing` 0x00A638B0, [`Self::ask_turn`]): the facing asked put to the
