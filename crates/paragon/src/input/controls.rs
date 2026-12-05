@@ -177,7 +177,6 @@ pub fn update_cursor(
     install: Res<crate::world::level::Install>,
     scene: PickScene,
     mut world: ResMut<ScriptWorld>,
-    mut cache: ResMut<crate::scripting::ScriptCache>,
     mut under: ResMut<UnderCursor>,
     mut last: ResMut<LastPick>,
 ) {
@@ -188,12 +187,11 @@ pub fn update_cursor(
         return;
     }
     // CanMoveTo's mover: the controlled creature's safe-location probe (its movement parameters' +4 and the other creatures'
-    // controllers). Read through the script functions, which borrow the world mutably; nothing in it changes.
-    let controlled = paragon_core::game::party::selection::controlled(&world.0);
-    let probe = crate::scripting::with_functions(world.bypass_change_detection(), &install.0, &mut cache, None, |f| {
-        paragon_core::world::placement::safe_probe(f.game.world, f.game.tables(), controlled, false)
-    });
+    // controllers), read from the world and the install's tables.
     let w = &world.0;
+    let controlled = paragon_core::game::party::selection::controlled(w);
+    let tables = crate::scripting::install_data::InstallData::new(&install.0, None);
+    let probe = paragon_core::world::placement::safe_probe(w, &tables, controlled, false);
     let picked = 'pick: {
         // The pick answers nothing with the pointer over the interface (MouseOverInterface, 0x0070EAAC).
         if over.over {
