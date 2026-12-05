@@ -175,7 +175,7 @@ pub(crate) fn controlled_look(
         let hovered = match cursor_hover_step(panning, over_interface, object, selecting, aiming) {
             HoverStep::Untouched => None,
             HoverStep::Clear => hover.clear_cursor_look_target(),
-            HoverStep::Hover => hover.update(dt, spot, &globals, &mut state.bypass_change_detection().random),
+            HoverStep::Hover => hover.update(dt, spot, &globals, &mut state.random),
         };
         cursor_cleared |= hovered == Some(Slot2::Clear);
         writes.extend(hovered);
@@ -700,11 +700,11 @@ pub(crate) fn update_look_at(world: &mut World, frame: &mut SystemState<LookFram
             track: tracks.get(&entity).copied().filter(|_| acting),
             cut_steps: &cut_steps,
         };
-        rules::with_rules_unmarked(world, |w| look.look(w, &step));
+        look.look(rules::rules_mut(world), &step);
         put_look(world, figure, look);
     }
-    // What was asked this frame is heard (drained without waking what watches the world).
-    rules::with_rules_unmarked(world, paragon_core::animation::looking::writes_heard);
+    // What was asked this frame is heard.
+    paragon_core::animation::looking::writes_heard(rules::rules_mut(world));
     frame.apply(world);
 }
 

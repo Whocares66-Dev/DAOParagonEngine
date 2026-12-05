@@ -67,11 +67,9 @@ pub(super) fn tick_approach(world: &mut bevy::ecs::world::World) {
         return;
     };
     let update_ms = rules::rules(world).update_ms(object, frame_ms);
-    rules::with_rules_unmarked(world, |rules| {
-        if let Some(o) = rules.get_mut(object) {
-            o.sub_actions.tick_approach(update_ms);
-        }
-    });
+    if let Some(o) = rules::rules_mut(world).get_mut(object) {
+        o.sub_actions.tick_approach(update_ms);
+    }
     if let Some(mut performer) = world.get_mut::<Performer>(entity) {
         performer.carrying.tick_approach(update_ms);
     }

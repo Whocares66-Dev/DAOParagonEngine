@@ -231,9 +231,8 @@ pub(super) fn die(world: &mut World, bodies: &mut SystemState<DeathBodies>) {
     let now = creature_clock(rules::rules(world));
     let data = InstallData::new(&install, None);
     // The deaths whose ExecuteEffect began again after a clear: its first tick is played again (core `death_command_started`).
-    // Taken every frame, nearly always empty: the take is the host's own bookkeeping, not a change of the world's
-    // (`redraw_changed` and `redraw_worn` wait on one).
-    let restarted: Vec<u32> = rules::with_rules_unmarked(world, |rules| std::mem::take(&mut rules.death_restarts));
+    // Taken every frame, nearly always empty.
+    let restarted: Vec<u32> = std::mem::take(&mut rules::rules_mut(world).death_restarts);
     let list: Vec<(Entity, u32, bool)> = match bodies.get_mut(world) {
         Ok(b) => b
             .creatures

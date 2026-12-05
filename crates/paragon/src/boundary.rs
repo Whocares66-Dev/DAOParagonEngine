@@ -16,13 +16,12 @@
 use crate::scripting::rules;
 use bevy::prelude::*;
 
-/// A system that takes a list of the rules' state with `take` and writes it as messages, in its order. The take is the
-/// app's own bookkeeping, not a change of the world's (`redraw_changed` and `redraw_worn` wait on one).
+/// A system that takes a list of the rules' state with `take` and writes it as messages, in its order.
 pub(crate) fn relay<M: Message>(
     take: fn(&mut paragon_core::world::WorldState) -> Vec<M>,
 ) -> impl FnMut(rules::StateMut, MessageWriter<M>) {
     move |mut state: rules::StateMut, mut told: MessageWriter<M>| {
-        let list = take(state.bypass_change_detection());
+        let list = take(&mut state);
         if !list.is_empty() {
             told.write_batch(list);
         }

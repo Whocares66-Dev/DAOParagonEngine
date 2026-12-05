@@ -132,9 +132,7 @@ pub fn apply(world: &mut World, frame: &mut SystemState<ApplyFrame>) {
     // The frame effects' switch, from a changed `EnableFrameBufferEffects` (`ApplyChangedOptions` 0x005E1A10 to 0x005E1A23),
     // and their level, from a changed `GraphicsDetailLevel` (0x005E1B77, `SetGraphicsDetailLevel`'s store at 0x00458ED3;
     // render/frame.rs).
-    rules::with_rules_unmarked(world, |w| {
-        crate::render::frame::apply_changed_options(&mut w.frame_effects, &told.saved);
-    });
+    crate::render::frame::apply_changed_options(&mut rules::rules_mut(world).frame_effects, &told.saved);
 }
 
 /// [`apply`]'s side of the app: the options read, the volumes, the gamma, the display, the shadows, the lights and the

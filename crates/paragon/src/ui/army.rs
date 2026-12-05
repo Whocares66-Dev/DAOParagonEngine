@@ -30,16 +30,13 @@ use paragon_core::gui::panels::army::{ArmyView, take_movie_writes};
 /// The bar's data from the script world each frame: the action table read where it is not yet, the movie's writes
 /// taken back, the view for the tokens.
 pub(crate) fn sync(tree: Res<SharedTree>, mut state: rules::StateMut, install: Res<crate::world::level::Install>) {
-    // The state is borrowed to write only for a load or a movie's write: a frame with neither leaves it unchanged.
     if state.plot_actions.table.is_empty() {
         let data = crate::scripting::install_data::InstallData::new(&install.0, None);
         state.plot_actions.load_army_infos_from_gda(&data);
     }
     let mut t = tree.0.lock().unwrap();
     // What the movie wrote: NewActionSet once its intro has played, an action's Updated at a rollover.
-    if take_movie_writes(&mut t, &mut state.bypass_change_detection().plot_actions) {
-        state.set_changed();
-    }
+    take_movie_writes(&mut t, &mut state.plot_actions);
     let view = ArmyView::of(&state.plot_actions);
     if t.army.as_ref() != Some(&view) {
         t.army = Some(view);

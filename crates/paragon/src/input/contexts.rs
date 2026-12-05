@@ -110,9 +110,8 @@ pub fn training(mut state: rules::StateMut, mut context: ResMut<ModeContext>) {
 }
 
 /// `CCCreature::RefreshInputEffectGroups` (0x0069F200) on the gate for each creature the party asked it of (core's
-/// `World::refresh_input_effect_groups`), with the install's tables. Every frame, its list nearly always empty: the take and
-/// the gate's groups are the input's own state, which no system waits on by change detection (`redraw_changed` and
-/// `redraw_worn` wait on the world's). Exclusive: the groups are the creatures' effects', read over the whole world.
+/// `World::refresh_input_effect_groups`), with the install's tables. Every frame, its list nearly always empty.
+/// Exclusive: the groups are the creatures' effects', read over the whole world.
 pub fn effect_groups(world: &mut World) {
     if !rules::has_rules(world) {
         return;
@@ -123,16 +122,14 @@ pub fn effect_groups(world: &mut World) {
     let data = install
         .as_deref()
         .map(|i| crate::scripting::install_data::InstallData::new(i, None));
-    rules::with_rules_unmarked(world, |rules| {
-        rules.refresh_input_effect_groups(data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data))
-    });
+    rules::rules_mut(world)
+        .refresh_input_effect_groups(data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data));
 }
 
 /// The cursor's group each frame (`UpdateInputContext` 0x00710120 in the explore and combat modes, 0x00694730 in the
 /// others), from what this frame's pick found: the camera's look latch, the drag box, the pointer over the interface, the
 /// cursor's object (a portrait's creature among them) and ground, and the aim's judgement of the pick's record. The group is
-/// the input gate's own state, set every frame and waited on by no system's change detection: the world is not marked
-/// changed for it. Exclusive: the group is judged over the cursor's object in the rules.
+/// the input gate's own state, set every frame. Exclusive: the group is judged over the cursor's object in the rules.
 pub fn cursor(world: &mut World, scene: &mut SystemState<CursorScene>) {
     if !rules::has_rules(world) {
         return;
@@ -168,7 +165,7 @@ pub fn cursor(world: &mut World, scene: &mut SystemState<CursorScene>) {
         walkable_ground: matches!(*under, UnderCursor::Ground { walkable: true, .. }),
         aim,
     };
-    rules::with_rules_unmarked(world, |rules| rules.update_cursor_input_context(&context));
+    rules::rules_mut(world).update_cursor_input_context(&context);
 }
 
 /// What the cursor's group reads of the app: the pick, the pointer over the interface, the look's latch and the drag.

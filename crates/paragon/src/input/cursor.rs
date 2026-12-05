@@ -315,9 +315,9 @@ fn choose(world: &mut World, frame: &mut SystemState<ChooseFrame>) {
         };
         (inputs, idle_request, f.install.0.clone())
     };
-    // `CanPerformPlaceableAction` (0x006A8860) rewrites the hovered placeable's label texts as the pointer asks, which nothing
-    // else watches: it is not a change of the world.
-    let (ended, request) = crate::scripting::rules::with_rules_unmarked(world, |w| {
+    // `CanPerformPlaceableAction` (0x006A8860) rewrites the hovered placeable's label texts as the pointer asks.
+    let (ended, request) = {
+        let w = crate::scripting::rules::rules_mut(world);
         // An aim ended since the last frame (`EndTargeting` 0x007113F0) set "standard" then, before this frame's ask.
         let ended = w.input.aim.take_ended_cursor();
         let aim = w.input.aim.aim().cloned();
@@ -368,7 +368,7 @@ fn choose(world: &mut World, frame: &mut SystemState<ChooseFrame>) {
             Some(Request::Interface)
         };
         (ended, request)
-    });
+    };
     let Ok(mut f) = frame.get_mut(world) else {
         return;
     };

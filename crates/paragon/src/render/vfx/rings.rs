@@ -79,8 +79,8 @@ pub(crate) fn selection_rings(
 ) {
     let Ok(level_root) = roots.single() else { return };
     // The creatures `CCCreature::SetLocation` was called on (0x006B6BC0): each places its held row again (0x006B6DE3).
-    // A drain, nearly always empty, by presentation: no change of the world (`redraw_changed` waits on one).
-    let located = std::mem::take(&mut rules_state.bypass_change_detection().located);
+    // A drain, nearly always empty, by presentation.
+    let located = std::mem::take(&mut rules_state.located);
     let RingsSeen {
         shown,
         paused_pass,

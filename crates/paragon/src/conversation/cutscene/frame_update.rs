@@ -617,8 +617,8 @@ pub(crate) fn settle(
 ) {
     let mut shown: HashMap<u32, (paragon_core::conversation::scene_objects::ReleaseShown, Option<i32>)> =
         HashMap::default();
-    // Taken three times a frame, nearly always empty: the drain is no change of the world (`redraw_changed` waits on one).
-    for (object, s, before) in std::mem::take(&mut state.bypass_change_detection().release_shown) {
+    // Taken three times a frame, nearly always empty.
+    for (object, s, before) in std::mem::take(&mut state.release_shown) {
         shown.insert(object, (s, before));
     }
     for (entity, at, player, transitions, performer, walker, object, cut_let_go, figure) in &mut released {

@@ -72,9 +72,8 @@ pub(in crate::scripting) fn additive_animations(
         return;
     };
     let now = creature_clock(rules::rules(world));
-    // Taken every frame, nearly always empty: the take is the host's own bookkeeping, not a change of the world's
-    // (`redraw_changed` and `redraw_worn` wait on one).
-    let asked = rules::with_rules_unmarked(world, |w| std::mem::take(&mut w.additive_animations));
+    // Taken every frame, nearly always empty.
+    let asked = std::mem::take(&mut rules::rules_mut(world).additive_animations);
     // Each creature's combat state and whether its weapons are drawn, as its unequip's end reads them.
     let combat: bevy::platform::collections::HashMap<u32, _> = {
         let w = rules::rules(world);

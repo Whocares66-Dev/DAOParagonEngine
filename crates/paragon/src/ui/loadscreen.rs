@@ -235,11 +235,8 @@ fn run(world: &mut World, frame: &mut SystemState<RunFrame>) {
     }
     // Load step 7 waits on the world map's movie only while the load's screen is the world map (+0x14C == 0x10) and its scene is
     // up (GUIWorldMap +0xBC; 0x006C91F2, 0x006C9206): the script world holds POSTLOADEXIT under the same two tests. Told every
-    // frame, nearly always the same: the hold is read by the load's step, never by change detection, so the world is not
-    // marked changed for it.
-    rules::with_rules_unmarked(world, |script| {
-        script.set_world_map_load_screen(told.world_map_load_screen);
-    });
+    // frame, nearly always the same.
+    rules::rules_mut(world).set_world_map_load_screen(told.world_map_load_screen);
     if told.down {
         rules::rules_mut(world).set_world_map_load_screen(false);
     }

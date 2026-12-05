@@ -509,11 +509,7 @@ fn play_sounds(world: &mut World, frame: &mut SystemState<SoundsFrame>) {
             ambience.link(area, &tag, &sounds);
         }
         world.resource_scope(|world, mut mixer: Mut<Mixer>| {
-            // The sound objects' flags read, the tick's given back below and the timers' draws: none is a change any system
-            // waits on (`redraw_changed` and `redraw_worn` wait on the world's), and this runs every frame.
-            rules::with_rules_unmarked(world, |world| {
-                play(world, &mut ambience, &mut mixer, &listener, seconds, mode)
-            });
+            play(rules::rules_mut(world), &mut ambience, &mut mixer, &listener, seconds, mode);
         });
     });
 }

@@ -267,16 +267,13 @@ pub fn update_cursor(world: &mut World, frame: &mut SystemState<CursorFrame>) {
         *world.resource_mut::<UnderCursor>() = found;
     }
     // `UpdateHighlightedObject` (0x0070D6E0), called on the pick at 0x00713071 by the explore mode's update (combat's
-    // inherits it): the highlight moves to the cursor object. The bytes are read by the floaties' pass each frame, not on a
-    // change, so the world is not marked changed at every pick.
+    // inherits it): the highlight moves to the cursor object. The bytes are read by the floaties' pass each frame.
     if rules::rules(world).game_mode_controller.mode().is_explore_or_combat() {
         let cursor = match found {
             UnderCursor::Object(id) => Some(id),
             _ => None,
         };
-        rules::with_rules_unmarked(world, |rules| {
-            paragon_core::input::pick::update_highlighted_object(rules, cursor)
-        });
+        paragon_core::input::pick::update_highlighted_object(rules::rules_mut(world), cursor);
     }
 }
 
@@ -1041,15 +1038,9 @@ pub(crate) fn drag_box(
             std::collections::HashMap::new()
         };
         let project = |m: u32| projected.get(&m).copied();
-        // The world is written only where a drag ends (`set_selection_list`): a frame with no drag on marks it unchanged.
-        let shown = if dragging {
-            drag.select
-                .update_drag_select(rules::rules_mut(world), held, cursor, inclusive, project)
-        } else {
-            rules::with_rules_unmarked(world, |rules| {
-                drag.select.update_drag_select(rules, held, cursor, inclusive, project)
-            })
-        };
+        let shown = drag
+            .select
+            .update_drag_select(rules::rules_mut(world), held, cursor, inclusive, project);
         // The outline takes the window's logical pixels.
         let Ok(f) = frame.get(world) else {
             return;

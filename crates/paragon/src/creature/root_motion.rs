@@ -129,11 +129,9 @@ pub fn write_record(world: &mut World, entity: Entity, write: impl FnOnce(&mut R
     if !rules::has_rules(world) {
         return;
     }
-    rules::with_rules_unmarked(world, |w| {
-        if let Some(c) = w.creature_mut(id) {
-            write(&mut c.root_motion);
-        }
-    });
+    if let Some(c) = rules::rules_mut(world).creature_mut(id) {
+        write(&mut c.root_motion);
+    }
 }
 
 /// A creature's record as a system that queues its writes ([`with_record`]) reads it within the frame: what the world held
@@ -274,7 +272,7 @@ fn apply(world: &mut World, frame: &mut SystemState<Placed>) {
         creatures.iter().map(|c| (c.object, c.at.translation.core())).collect();
     // What the sync-aligns' rates asked of the root motion (`SyncAlign::SetRate` 0x007C1690): the ease flags off, the clip
     // re-based to the creature's place, or the record reset (`ResetRootMotion` 0x006A2150 -> `RootMotion::Reset` 0x00A65CF0).
-    let requests = rules::with_rules_unmarked(world, |w| std::mem::take(&mut w.sync_requests));
+    let requests = std::mem::take(&mut rules::rules_mut(world).sync_requests);
     for creature in creatures {
         let Creature {
             entity,
@@ -292,8 +290,8 @@ fn apply(world: &mut World, frame: &mut SystemState<Placed>) {
         // Its last frame is applied before it ends (the time held at `GetLengthMs` 0x00A38ED0), so the clip's whole travel is
         // made. A lunge holds no clip (0x00A65ED0 runs on +0x6A with +0x40 null, its time never held): it ends with its flags,
         // at its command's end.
-        let stepped = rules::with_rules_unmarked(world, |w| {
-            let record = &mut w.creature_mut(object)?.root_motion;
+        let stepped = rules::rules_mut(world).creature_mut(object).and_then(|c| {
+            let record = &mut c.root_motion;
             for request in requests.iter() {
                 match request {
                     SyncRequest::ClearRootMotionFlags(id) if *id == object => record.clear_flags(),
@@ -405,19 +403,17 @@ fn apply(world: &mut World, frame: &mut SystemState<Placed>) {
                     return None;
                 };
                 let stepped = world.resource_scope(|world, ground: Mut<crate::movement::ground::Ground>| {
-                    rules::with_rules_unmarked(world, |w| {
-                        crate::movement::walk::walk_system::controller_move(
-                            &ground,
-                            w,
-                            data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data),
-                            object,
-                            &positions,
-                            at,
-                            target.glam().truncate(),
-                            walker,
-                            dt,
-                        )
-                    })
+                    crate::movement::walk::walk_system::controller_move(
+                        &ground,
+                        rules::rules_mut(world),
+                        data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data),
+                        object,
+                        &positions,
+                        at,
+                        target.glam().truncate(),
+                        walker,
+                        dt,
+                    )
                 });
                 walker.orientation = orientation;
                 Some(stepped)
@@ -500,7 +496,7 @@ fn apply_sync(world: &mut World, frame: &mut SystemState<Placed>) {
         let orientation = left_orientation.unwrap_or(own_orientation);
         let model = (start.core(), transform.rotation.core());
         let Some(step) =
-            rules::with_rules_unmarked(world, |w| w.sync_root_pose(object, dt, model, left.core(), orientation))
+            rules::rules_mut(world).sync_root_pose(object, dt, model, left.core(), orientation)
         else {
             continue;
         };
@@ -539,9 +535,7 @@ fn apply_sync(world: &mut World, frame: &mut SystemState<Placed>) {
         let ground_z = world
             .get_resource::<crate::movement::ground::Ground>()
             .map_or(placed.z, |g| g.height(placed.to_array()));
-        rules::with_rules_unmarked(world, |w| {
-            w.sync_reverse_step(object, dt, model, left.core(), ground_z, orientation)
-        });
+        rules::rules_mut(world).sync_reverse_step(object, dt, model, left.core(), ground_z, orientation);
     }
 }
 

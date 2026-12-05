@@ -101,16 +101,13 @@ pub(super) fn stance(world: &mut World) {
     let now = creature_clock(rules::rules(world));
     let replay = with_body(world, entity, |world, performer, player, transitions, walker| {
         // What changes of the combat state asked of this body (`CCCreature::EnterCombat` 0x006ABA40, `LeaveCombat` 0x006ABBF0,
-        // decided and queued inside the script's call by core's `combat_state`), taken at the creature's turn: the take is the
-        // host's own bookkeeping, not a change of the world's (`redraw_changed` and `redraw_worn` wait on one).
+        // decided and queued inside the script's call by core's `combat_state`), taken at the creature's turn.
         let mut asked = Vec::new();
-        rules::with_rules_unmarked(world, |rules| {
-            rules.combat_body.retain(|&(c, change)| {
-                if c == object {
-                    asked.push(change);
-                }
-                c != object
-            })
+        rules::rules_mut(world).combat_body.retain(|&(c, change)| {
+            if c == object {
+                asked.push(change);
+            }
+            c != object
         });
         let w = rules::rules(world);
         let o = w.creature(object)?;
@@ -309,9 +306,8 @@ pub(crate) fn carry_out_frame(world: &mut World, frame: &mut SystemState<ClientF
     }
     let now = creature_clock(rules::rules(world));
     // The walkers the dialogue mode's leave let go have their wait's timer set to 0 (`GameModeDialog::Leave` 0x006910D0's loop over
-    // +0x2F4), before the creature's movement tick below counts it. Taken every frame, nearly always none: the take is the
-    // host's own bookkeeping, not a change of the world's (`redraw_changed` and `redraw_worn` wait on one).
-    let released = rules::with_rules_unmarked(world, |rules| rules.take_released_walkers());
+    // +0x2F4), before the creature's movement tick below counts it.
+    let released = rules::rules_mut(world).take_released_walkers();
     let held = rules::rules(world).client_update_held();
     // sf-creatures: the dead do nothing (their death is `die`'s): read of the rules before the bodies are taken.
     let Ok(f) = frame.get_mut(world) else {

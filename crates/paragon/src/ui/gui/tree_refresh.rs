@@ -82,9 +82,7 @@ pub(super) struct SelectionChanged;
 
 /// Sends [`SelectionChanged`] once for the selection edits core has made since the last frame.
 pub(super) fn announce_selection_change(mut state: rules::StateMut, mut changed: MessageWriter<SelectionChanged>) {
-    // The flag's take, every frame, is the interface's own bookkeeping, not a change of the world's (`redraw_changed` and
-    // `redraw_worn` wait on one).
-    if state.bypass_change_detection().party_state.selection.take_changed() {
+    if state.party_state.selection.take_changed() {
         changed.write(SelectionChanged);
     }
 }

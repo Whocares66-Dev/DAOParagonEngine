@@ -613,7 +613,7 @@ fn walk_one(
     if let Some(o) = object
         && rules::rules(world).facing_asked(o).is_some()
     {
-        walker.facing_asked = rules::with_rules_unmarked(world, |rules| rules.take_facing_asked(o));
+        walker.facing_asked = rules::rules_mut(world).take_facing_asked(o);
     }
     let controlled_here = world.get::<crate::movement::follow::Controlled>(entity).is_some();
     let (updated, next, root, drawn) = {
@@ -727,18 +727,16 @@ fn walk_one(
             camera.rig.trail.clear();
         }
     }
-    // What the snap's search reads (`MovementController::IsMoving` 0x00A630E0, World::moving): kept without waking what
-    // watches the world. A way given and not yet stepped counts, as it does for `controlled`: the exe's state is set
-    // as the way is given.
+    // What the snap's search reads (`MovementController::IsMoving` 0x00A630E0, World::moving). A way given and not yet
+    // stepped counts, as it does for `controlled`: the exe's state is set as the way is given.
     if let Some(object) = object {
-        rules::with_rules_unmarked(world, |rules| {
-            if moving || walker.is_moving(rules.movement_enabled(object), drawn) {
-                rules.moving.insert(object);
-            } else {
-                rules.moving.remove(&object);
-                rules.move_direction.remove(&object);
-            }
-        });
+        let rules = rules::rules_mut(world);
+        if moving || walker.is_moving(rules.movement_enabled(object), drawn) {
+            rules.moving.insert(object);
+        } else {
+            rules.moving.remove(&object);
+            rules.move_direction.remove(&object);
+        }
     }
 
     // The creature takes the frame's facing after the update (`CCCreature::UpdateMovement` 0x006BB890). While a clip holds
@@ -791,19 +789,17 @@ fn walk_one(
     let feet = match (frame.ground, object) {
         // Its controller (0x006B1ED0's capsule, by its appearance and whether it is in the active party): walls,
         // placeables and the other creatures stop it or turn it along them, and its place is the capsule's.
-        (Some(g), Some(o)) => rules::with_rules_unmarked(world, |rules| {
-            controller_move(
-                g,
-                rules,
-                frame.data.map(|d| d as &dyn paragon_core::world::game::Data),
-                o,
-                positions,
-                at.translation,
-                next,
-                walker,
-                gated_dt,
-            )
-        }),
+        (Some(g), Some(o)) => controller_move(
+            g,
+            rules::rules_mut(world),
+            frame.data.map(|d| d as &dyn paragon_core::world::game::Data),
+            o,
+            positions,
+            at.translation,
+            next,
+            walker,
+            gated_dt,
+        ),
         // A walker outside the script world (a level shown alone) takes the ray.
         (Some(g), None) => next.extend(g.walk_height(at.translation.to_array(), [next.x, next.y])),
         (None, _) => {
@@ -820,9 +816,7 @@ fn walk_one(
     if let Some(o) = object {
         positions.insert(o, feet.core());
         if stepped.length_squared() > 1e-10 {
-            rules::with_rules_unmarked(world, |rules| {
-                rules.move_direction.insert(o, stepped.core());
-            });
+            rules::rules_mut(world).move_direction.insert(o, stepped.core());
         }
     }
 }

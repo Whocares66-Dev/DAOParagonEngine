@@ -322,12 +322,12 @@ fn seed_achievements(world: &mut World, install: &daolib_sys::Index) {
 /// item's or a cutscene actor's, `SetEquippedItemsEffectsActive` 0x006A00D0 and `SetEffectsActive` 0x006A0F10), done with the install's
 /// tables (`SEffectsHolder::ApplyAllEffects` 0x007A17D0, `RemoveAllEffects` 0x007A1710). No script runs: the events are off.
 /// The game's diagnostics noted since the last frame, written as warnings ([`paragon_core::world::World::take_notes`]).
-/// Exclusive: the take is core's world's (`World::take_notes`); the app's own bookkeeping, so the world is not marked changed.
+/// Exclusive: the take is core's world's (`World::take_notes`).
 fn log_notes(world: &mut bevy::ecs::world::World) {
     if !rules::has_rules(world) {
         return;
     }
-    for line in rules::with_rules_unmarked(world, |rules| rules.take_notes()) {
+    for line in rules::rules_mut(world).take_notes() {
         warn!("game: {line}");
     }
 }
@@ -838,9 +838,8 @@ impl Plugin for ScriptPlugin {
 /// hold both reach), and a value of 0 or more is the game clock's speed (the world timer's +0x54; the animation manager takes
 /// the value as its scale, [`step_animation`]). Only a deathblow's slow motion moves it from 1.0 (core's `time_scale`).
 fn game_time_scale(mut state: rules::StateMut, mut time: ResMut<Time<Virtual>>, frame: Res<Time<crate::frame::Frame>>) {
-    // Every frame, the scale's fade nearly always at rest: its step is waited on by no system's change detection
-    // (`redraw_changed` and `redraw_worn` wait on the world's), so the world is not marked changed for it.
-    let ui = &mut state.bypass_change_detection().interface;
+    // Every frame, the scale's fade nearly always at rest.
+    let ui = &mut state.interface;
     let stopped = ui.animation_pause.clocks_are_stopped();
     crate::frame::advance_time_scale(&mut ui.time_scale, stopped, &mut time, frame.delta_secs());
 }

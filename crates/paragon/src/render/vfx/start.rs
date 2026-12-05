@@ -379,8 +379,7 @@ pub(crate) struct EffectOrders {
 }
 
 /// The effects' lists the rules filled since the last frame, taken for [`start_effects`]: drained every frame, nearly always
-/// empty, the take the host's own bookkeeping, not a change of the world's (`redraw_changed` and `redraw_worn` wait on one).
-/// None while no level is drawn, whose frame leaves them for the next.
+/// empty. None while no level is drawn, whose frame leaves them for the next.
 pub(crate) fn take_effect_orders(
     mut state: rules::StateMut,
     roots: Query<Entity, With<LevelRoot>>,
@@ -388,7 +387,7 @@ pub(crate) fn take_effect_orders(
     if roots.single().is_err() {
         return None;
     }
-    let queued = state.bypass_change_detection();
+    let queued = &mut *state;
     let mut orders = EffectOrders::default();
     for order in queued.visuals.take() {
         use paragon_core::game::effects::visuals::Order;

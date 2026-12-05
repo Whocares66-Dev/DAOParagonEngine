@@ -7,12 +7,16 @@
 //!   that touches no object.
 //! - [`Rules`], the read view a system that reads objects by id takes: the state, the object table and the objects.
 //! - [`rules`] and [`rules_mut`], core's world in an exclusive system or a `&World` reader (core's `World::from_ecs`),
-//!   [`with_rules_unmarked`] for the app's own bookkeeping, and [`has_rules`], whether there is one.
+//!   and [`has_rules`], whether there is one.
 //! - [`with_scripts`] and [`with_game`], the one maker of a script call's parts and of core's `Functions` over them: the
 //!   install, the scripts read so far ([`ScriptCache`]) and the talk tables, scoped out of the world for the call.
 //! - [`rules_into`], a world made beside (a test's, the campaign's at the start) made the app's.
 //! - [`body_scope`] (and [`body_scope_or`] for a component with no default), one of a creature's components held across
 //!   a core call that needs the whole world; [`bodies_scope`], one component of many creatures.
+//!
+//! No reader waits on the state's change ticks (plan-b2c step C2): the redraws wait on an object's (`Changed<Object>`,
+//! world/level/redraw.rs), and every write marks the state as a `ResMut` written does. A reader that would wait on the
+//! state's says so here.
 
 use super::{ScriptCache, with_world_functions};
 use crate::conversation::dialogue::talks::Talks;
@@ -42,20 +46,6 @@ impl std::ops::Deref for State<'_> {
 #[derive(SystemParam)]
 pub(crate) struct StateMut<'w> {
     state: ResMut<'w, WorldState>,
-}
-
-impl StateMut<'_> {
-    /// The state written without marking it changed: the app's own bookkeeping (a list drained, the input's gate), which
-    /// no reader of the world's changes waits on.
-    pub(crate) fn bypass_change_detection(&mut self) -> &mut WorldState {
-        self.state.bypass_change_detection()
-    }
-
-    /// The state marked changed, as a `ResMut`'s `set_changed` does: after a write made through
-    /// [`Self::bypass_change_detection`] that turned out to change it (a movie's write taken back).
-    pub(crate) fn set_changed(&mut self) {
-        self.state.set_changed();
-    }
 }
 
 impl std::ops::Deref for StateMut<'_> {
@@ -108,13 +98,6 @@ impl Rules<'_, '_> {
     pub(crate) fn ids(&self) -> Vec<u32> {
         self.table.iter().map(|(id, _)| id).collect()
     }
-
-    /// Whether the rules' state changed since the system last ran: every write through the seam's [`rules_mut`],
-    /// [`with_game`] or a [`StateMut`] marks it, the app's own bookkeeping does not ([`with_rules_unmarked`]). The redraws
-    /// wait on it until they read each object's change (plan-b2c step C2).
-    pub(crate) fn is_changed(&self) -> bool {
-        self.state.is_changed()
-    }
 }
 
 impl std::ops::Deref for Rules<'_, '_> {
@@ -144,13 +127,6 @@ pub(crate) fn rules_components(world: &World) -> Vec<bevy::ecs::component::Compo
     .collect()
 }
 
-/// When the rules' state was last marked changed: for a test that the app's own bookkeeping (a clock's step, a drain)
-/// marks nothing a reader of the world's changes would wake on.
-#[cfg(test)]
-pub(crate) fn state_last_changed(world: &World) -> bevy::ecs::change_detection::Tick {
-    world.resource_ref::<WorldState>().last_changed()
-}
-
 /// Core's world, read: for a system that takes `&World` and calls core's rules over it.
 pub(crate) fn rules(world: &World) -> &paragon_core::world::World {
     paragon_core::world::World::from_ecs(world)
@@ -160,16 +136,6 @@ pub(crate) fn rules(world: &World) -> &paragon_core::world::World {
 pub(crate) fn rules_mut(world: &mut World) -> &mut paragon_core::world::World {
     world.resource_mut::<WorldState>().set_changed();
     paragon_core::world::World::from_ecs_mut(world)
-}
-
-/// `call` given core's world to change as the app's own bookkeeping (a drain, the input's gate, the pick's highlight),
-/// not marked changed: no reader of the world's changes (`redraw_changed`, `redraw_worn`) waits on it. Core marks the
-/// state changed as it writes it; the mark it had before the call is put back after.
-pub(crate) fn with_rules_unmarked<T>(world: &mut World, call: impl FnOnce(&mut paragon_core::world::World) -> T) -> T {
-    let marked = world.resource_ref::<WorldState>().last_changed();
-    let answer = call(paragon_core::world::World::from_ecs_mut(world));
-    world.resource_mut::<WorldState>().set_last_changed(marked);
-    answer
 }
 
 /// `world` made the app's rules' world, in place of the one it held (core's `World::move_into`): its objects and state

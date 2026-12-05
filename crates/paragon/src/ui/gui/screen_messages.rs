@@ -513,9 +513,8 @@ pub(super) fn script_screen_asks(world: &mut World) {
     if !super::scripts_ready(world) || tree.0.lock().unwrap().front_end != 2 {
         return;
     }
-    // Drained every frame, nearly always empty: the take is the interface's own bookkeeping, not a change of the world's
-    // (`redraw_changed` and `redraw_worn` wait on one).
-    let asks = rules::with_rules_unmarked(world, paragon_core::gui::panels::openers::take_screen_asks);
+    // Drained every frame, nearly always empty.
+    let asks = paragon_core::gui::panels::openers::take_screen_asks(rules::rules_mut(world));
     for ask in asks {
         let shown = tree.0.lock().unwrap().handle_screen_ask(rules::rules_mut(world), ask);
         info!("gui: {ask:?}: {shown:?}");

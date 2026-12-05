@@ -40,10 +40,8 @@ pub(crate) fn refresh(
         t.fademap = None;
         return;
     }
-    // What the movie wrote: each pin's LastState, kept on the pin. The state is marked changed only where a pin took one.
-    if take_last_states(&mut t, &mut state.bypass_change_detection().world_map) {
-        state.set_changed();
-    }
+    // What the movie wrote: each pin's LastState, kept on the pin.
+    take_last_states(&mut t, &mut state.world_map);
     let view = FadeMapView::of(&state.world_map, &|id| talks.string(id).unwrap_or_default());
     if t.fademap.as_ref() != Some(&view) {
         t.fademap = Some(view);

@@ -317,7 +317,7 @@ pub struct WorldState {
     /// turning in place, or gone idle with its movement tree not yet faded); the host keeps it as its walkers move
     /// (walk.rs). The snap's search is NearestFree for them. Kept here because the walker is a Bevy component that
     /// `Functions` cannot reach, and the creature's current command is not its state (follows, approaches, flee and jumps
-    /// drive the walker too); written with `bypass_change_detection`, as `frozen` is kept by the host.
+    /// drive the walker too).
     pub moving: std::collections::HashSet<u32>,
     /// Creatures whose movement controller is off: its byte +0x75 (the creature's +0xAA5) clear. The constructor sets it
     /// (0x00A63322); `Conversation::BindLookAt` clears it (0x007F25BD, [`crate::conversation::participants::bind_effects`])

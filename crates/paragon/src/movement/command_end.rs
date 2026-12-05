@@ -33,7 +33,7 @@ pub(crate) fn apply_command_ends(mut state: rules::StateMut, mut creatures: Quer
     if state.command_ends.is_empty() {
         return;
     }
-    let ends = std::mem::take(&mut state.bypass_change_detection().command_ends);
+    let ends = std::mem::take(&mut state.command_ends);
     for (object, mut walker) in &mut creatures {
         if ends.iter().any(|e| e.object == object.0) {
             let turn = ends.iter().any(|e| e.object == object.0 && e.turn_end);

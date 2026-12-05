@@ -606,8 +606,7 @@ fn gait_and_vegetation(
         };
         let allowed = *allowed;
         let sound = |row| sound_tables::vegetation(&data, m, row);
-        // The draw is no change of the world's objects for the systems that wait on one (this runs for every creature each frame).
-        let random = &mut world_state.bypass_change_detection().random;
+        let random = &mut world_state.random;
         if let Some(path) =
             paragon_core::game::creature_update::update_vegetation_sound(rustle, at.core(), veg, random, allowed, sound)
         {
@@ -699,11 +698,8 @@ fn update_sound_emitters(
             mixer.set_at(v, weapon);
         }
         // 0x006AA6D8..0x006AA735: the countdown runs out and is drawn again for every creature, before the area and the
-        // controlled creature are asked. The draw is no change of the world's objects for the systems that wait on one, as
-        // the vegetation's is not (`gait_and_vegetation`).
-        let ran_out = state
-            .reverb
-            .update(elapsed, || world_state.bypass_change_detection().random.crt_rand());
+        // controlled creature are asked.
+        let ran_out = state.reverb.update(elapsed, || world_state.random.crt_rand());
         if !ran_out || !emitters_take_reverb(has_area, controlled) {
             continue;
         }

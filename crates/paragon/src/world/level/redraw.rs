@@ -5,15 +5,18 @@ use crate::world::level::Install;
 use crate::world::level::creature_spawn::{ClipTree, DrawnAs};
 use crate::world::level::hero::{Player, Walker, spawn_character};
 use bevy::prelude::*;
+use paragon_core::world::state::object::Object;
 
 /// A creature whose appearance the scripts changed (a shape taken, SetAppearanceType) let go, for
-/// draw_made to draw again from its appearance; the hero is redrawn in place (redraw_hero).
+/// draw_made to draw again from its appearance; the hero is redrawn in place (redraw_hero). A frame in which no object
+/// changed is skipped.
 pub fn redraw_changed(
     mut commands: Commands,
     rules: rules::Rules,
+    changed: Query<(), Changed<Object>>,
     creatures: Query<(Entity, &crate::scripting::ScriptObject, &DrawnAs), Without<Player>>,
 ) {
-    if !rules.is_changed() {
+    if changed.is_empty() {
         return;
     }
     for (entity, object, drawn) in &creatures {
@@ -46,12 +49,13 @@ pub struct Redress(pub(super) daolib_sys::Look);
 /// A creature other than the hero whose cut changed what it wears, drawn again in place where that changes its looks
 /// (Actor::Bind's IsDifferentFrom 0x00747EF0, then SetAppearance; a bareheaded creature in a cut that takes
 /// helmets off stays as it is). The hero's is `redraw_hero`. Its looks are core's read of the creature's equipment over the
-/// rules' world ([`crate::creature::character::worn_items`]); its writes are commands.
+/// rules' world ([`crate::creature::character::worn_items`]); its writes are commands. A frame in which no object
+/// changed is skipped.
 pub fn redraw_worn(
     mut commands: Commands,
     install: Res<Install>,
     world: &World,
-    changed: rules::Rules,
+    changed: Query<(), Changed<Object>>,
     creatures: Query<
         (
             Entity,
@@ -64,7 +68,7 @@ pub fn redraw_worn(
 ) {
     use crate::creature::character::{template_look, worn_items};
     use paragon_core::animation::character::{cut_keeps, wears_otherwise};
-    if !changed.is_changed() {
+    if changed.is_empty() {
         return;
     }
     let world = rules::rules(world);
@@ -305,7 +309,8 @@ mod redraw_changed_tests {
     use crate::scripting::{ScriptObject, rules};
     use crate::world::level::creature_spawn::DrawnAs;
     use bevy::prelude::*;
-    use paragon_core::world::state::object::ObjectType;
+    use paragon_core::world::state::object::{Object, ObjectType};
+    use paragon_core::world::state::object_table::Objects;
 
     /// The appearance a creature was drawn as, and the one the scripts give it after.
     const DRAWN: i32 = 1;
@@ -329,24 +334,31 @@ mod redraw_changed_tests {
         (app, object, entity)
     }
 
-    /// A creature whose appearance the scripts changed is let go in that frame, and none is let go in a frame the world
-    /// did not change.
+    /// When no object changed in a frame, the redraw shall let no creature go, even one drawn otherwise than its
+    /// object now is; when a script changed a creature's appearance in a frame, the creature drawn otherwise shall be
+    /// let go in that frame.
     #[test]
-    fn a_creature_whose_appearance_changed_is_let_go_in_the_frame_the_world_changed() {
+    fn a_frame_with_no_object_changed_redraws_none_and_one_with_an_appearance_changed_does() {
         let (mut app, object, entity) = drawn_creature();
-        // Its appearance differs from its figure's, but no frame has changed the world since the last: the frame skips.
-        rules::with_rules_unmarked(app.world_mut(), |w| w.get_mut(object).unwrap().appearance = TAKEN);
+        // Its appearance made to differ from its figure's with no change marked: no object changed since the last
+        // frame.
+        let held = app.world().resource::<Objects>().entity(object).unwrap();
+        app.world_mut()
+            .get_mut::<Object>(held)
+            .unwrap()
+            .bypass_change_detection()
+            .appearance = TAKEN;
         app.update();
         assert!(
             app.world().get_entity(entity).is_ok(),
-            "a frame the world did not change lets none go"
+            "a frame with no object changed lets none go"
         );
-        // The scripts change the world: the creature drawn otherwise is let go in that frame.
-        let _ = rules::rules_mut(app.world_mut());
+        // A script sets its appearance (SetAppearanceType's write through core): the object changed in this frame.
+        rules::rules_mut(app.world_mut()).get_mut(object).unwrap().appearance = TAKEN;
         app.update();
         assert!(
             app.world().get_entity(entity).is_err(),
-            "let go in the frame the world changed"
+            "let go in the frame its appearance changed"
         );
     }
 }

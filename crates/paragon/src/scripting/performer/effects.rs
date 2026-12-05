@@ -215,9 +215,9 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
     }
     let now = creature_clock(rules::rules(world));
     let data = InstallData::new(&install, None);
-    // Taken whole: a holder with no figure has nothing to show, and its part is dropped. Every frame, nearly always empty:
-    // the take is the host's own bookkeeping, not a change of the world's (`redraw_changed` and `redraw_worn` wait on one).
-    let removed = rules::with_rules_unmarked(world, |w| std::mem::take(&mut w.sync_effects_removed));
+    // Taken whole: a holder with no figure has nothing to show, and its part is dropped. Every frame, nearly always
+    // empty.
+    let removed = std::mem::take(&mut rules::rules_mut(world).sync_effects_removed);
     let looping = |row: i32| paragon_core::game::performing::row_type_loops(&data, row);
     let transition = |row: i32| paragon_core::game::performing::row_transition(&data, row);
     // The trace's lines, in the order they are made.

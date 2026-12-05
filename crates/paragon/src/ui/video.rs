@@ -411,10 +411,9 @@ fn start_with(world: &mut World, names: Vec<String>) {
 }
 
 /// The script's queue (`GameModeMovie::QueueMovie` 0x006DC660 queues at once, whatever the mode; the mode's Update plays it).
-/// Drained every frame, nearly always empty: the take is the host's own bookkeeping, not a change of the world's
-/// (`redraw_changed` and `redraw_worn` wait on one).
+/// Drained every frame, nearly always empty.
 fn take(mut movies: ResMut<Movies>, mut state: rules::StateMut) {
-    for name in std::mem::take(&mut state.bypass_change_detection().interface.movies) {
+    for name in std::mem::take(&mut state.interface.movies) {
         movies.push(Request {
             name,
             origin: Origin::Script,

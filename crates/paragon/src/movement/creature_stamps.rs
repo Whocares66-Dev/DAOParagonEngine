@@ -54,16 +54,14 @@ pub fn sync(
     // A creature's stamp moves no revision (`walk::keep_current`'s copy is of the level's and the placeables' ground, which
     // IsFree reads; it ignores the creatures').
     let placed_now = rules::bodies_scope::<Walker, _>(world, &drawn, |world, walkers| {
-        rules::with_rules_unmarked(world, |rules| {
-            stamps.sync(
-                rules,
-                area,
-                &data,
-                ids.iter()
-                    .zip(walkers.iter_mut())
-                    .map(|(&id, walker)| (id, walker.as_mut().map(|w| &mut w.controller))),
-            )
-        })
+        stamps.sync(
+            rules::rules_mut(world),
+            area,
+            &data,
+            ids.iter()
+                .zip(walkers.iter_mut())
+                .map(|(&id, walker)| (id, walker.as_mut().map(|w| &mut w.controller))),
+        )
     });
     if let Ok(mut c) = COST.lock() {
         let ns = started.elapsed().as_nanos() as u64;

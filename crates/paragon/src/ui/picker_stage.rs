@@ -1104,7 +1104,7 @@ fn look(
     let to_level = root.affine().inverse();
     let slots = paragon_core::gui::panels::party::stage_clone_look_slots(Some(target.core()));
     let dt = time.delta_secs();
-    let random = &mut state.bypass_change_detection().random;
+    let random = &mut state.random;
     for (of, mut look) in &mut figures {
         if !clones.contains(of.0) {
             continue;

@@ -60,10 +60,8 @@ fn placeable_collisions(world: &mut World, mut state: Local<CollisionState>) {
     let moving = w.moving.contains(&who);
     let mut overlapping = std::collections::HashSet::new();
     if !paused && let Some(feet) = w.get(who).map(|o| o.position) {
-        let capsule = rules::with_rules_unmarked(world, |w| {
-            w.with_installed_tables(|f| {
-                paragon_core::world::placement::controller_of(f.game.world, f.game.tables(), who)
-            })
+        let capsule = rules::rules_mut(world).with_installed_tables(|f| {
+            paragon_core::world::placement::controller_of(f.game.world, f.game.tables(), who)
         });
         let CollisionState { enabled, .. } = &mut *state;
         let enabled = std::cell::RefCell::new(enabled);
@@ -115,26 +113,24 @@ fn controller_triggers(world: &mut World, mut tracker: Local<paragon_core::game:
     let mut overlapping = std::collections::HashSet::new();
     let who = paragon_core::game::party::selection::controlled(w);
     if !paused && let Some(area) = w.get(who).map(|o| o.area) {
-        let capsules: Vec<(u32, [f32; 3], placement::Controller)> = rules::with_rules_unmarked(world, |w| {
-            w.with_installed_tables(|f| {
-                let mut found = Vec::new();
-                for id in f.game.world.ids() {
-                    let Some(feet) = f
-                        .game
-                        .world
-                        .get(id)
-                        .filter(|o| o.kind == ObjectType::Creature && o.area == area)
-                        .map(|o| o.position.to_array())
-                    else {
-                        continue;
-                    };
-                    if placement::has_controller(f.game.world, f.game.tables(), id) {
-                        let whole = placement::controller_of(f.game.world, f.game.tables(), id);
-                        found.push((id, feet, whole));
-                    }
+        let capsules: Vec<(u32, [f32; 3], placement::Controller)> = rules::rules_mut(world).with_installed_tables(|f| {
+            let mut found = Vec::new();
+            for id in f.game.world.ids() {
+                let Some(feet) = f
+                    .game
+                    .world
+                    .get(id)
+                    .filter(|o| o.kind == ObjectType::Creature && o.area == area)
+                    .map(|o| o.position.to_array())
+                else {
+                    continue;
+                };
+                if placement::has_controller(f.game.world, f.game.tables(), id) {
+                    let whole = placement::controller_of(f.game.world, f.game.tables(), id);
+                    found.push((id, feet, whole));
                 }
-                found
-            })
+            }
+            found
         });
         let ground = world.resource::<crate::movement::ground::Ground>();
         let w = rules::rules(world);
@@ -160,12 +156,10 @@ fn controller_triggers(world: &mut World, mut tracker: Local<paragon_core::game:
         );
     }
     if !reports.staying.is_empty() {
-        rules::with_rules_unmarked(world, |w| {
-            w.with_installed_tables(|f| {
-                for (creature, placeable) in reports.staying {
-                    traps::controller_stays(f.game.world, f.game.tables(), creature, placeable);
-                }
-            })
+        rules::rules_mut(world).with_installed_tables(|f| {
+            for (creature, placeable) in reports.staying {
+                traps::controller_stays(f.game.world, f.game.tables(), creature, placeable);
+            }
         });
     }
 }

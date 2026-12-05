@@ -54,38 +54,37 @@ pub(in crate::scripting) fn apply_mode_trees(world: &mut World, trees: &mut Syst
     };
     let drawn: std::collections::HashSet<u32> = creatures.iter().map(|&(_, id)| id).collect();
     let data = install.as_deref().map(|i| InstallData::new(i, None));
-    // The creature's orders for the host taken, every frame and nearly always none: the take is the host's own
-    // bookkeeping, not a change of the world's (`redraw_changed` and `redraw_worn` wait on one). A weapon trees' move
-    // takes the creature's wielded trees as they are now.
-    let asked: Vec<Option<Vec<(TreeOrder, Option<paragon_core::animation::trees::WieldTrees>)>>> =
-        rules::with_rules_unmarked(world, |w| {
-            let mut asked = Vec::with_capacity(creatures.len());
-            for &(_, id) in &creatures {
-                let Some(o) = w.get_mut(id) else {
-                    asked.push(None);
-                    continue;
+    // The creature's orders for the host taken, every frame and nearly always none. A weapon trees' move takes the
+    // creature's wielded trees as they are now.
+    let asked: Vec<Option<Vec<(TreeOrder, Option<paragon_core::animation::trees::WieldTrees>)>>> = {
+        let w = rules::rules_mut(world);
+        let mut asked = Vec::with_capacity(creatures.len());
+        for &(_, id) in &creatures {
+            let Some(o) = w.get_mut(id) else {
+                asked.push(None);
+                continue;
+            };
+            let mut orders = paragon_core::game::performing::due_tree_orders(o);
+            orders.extend(
+                paragon_core::game::performing::due_blend_tree_changes(o)
+                    .into_iter()
+                    .map(|(name, kind)| TreeOrder::Apply { kind, name }),
+            );
+            let mut with_wield = Vec::with_capacity(orders.len());
+            for order in orders {
+                let wield = match (&order, data.as_ref()) {
+                    (TreeOrder::WeaponTrees { .. }, Some(data)) => {
+                        Some(paragon_core::animation::trees::wield_trees_of(w, data, id))
+                    }
+                    _ => None,
                 };
-                let mut orders = paragon_core::game::performing::due_tree_orders(o);
-                orders.extend(
-                    paragon_core::game::performing::due_blend_tree_changes(o)
-                        .into_iter()
-                        .map(|(name, kind)| TreeOrder::Apply { kind, name }),
-                );
-                let mut with_wield = Vec::with_capacity(orders.len());
-                for order in orders {
-                    let wield = match (&order, data.as_ref()) {
-                        (TreeOrder::WeaponTrees { .. }, Some(data)) => {
-                            Some(paragon_core::animation::trees::wield_trees_of(w, data, id))
-                        }
-                        _ => None,
-                    };
-                    with_wield.push((order, wield));
-                }
-                asked.push(Some(with_wield));
+                with_wield.push((order, wield));
             }
-            paragon_core::game::performing::drop_undrawn_blend_trees(w, &drawn);
-            asked
-        });
+            asked.push(Some(with_wield));
+        }
+        paragon_core::game::performing::drop_undrawn_blend_trees(w, &drawn);
+        asked
+    };
     let Ok(mut t) = trees.get_mut(world) else {
         return;
     };

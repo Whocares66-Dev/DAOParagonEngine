@@ -20,9 +20,7 @@ pub(super) fn book_blur(tree: Res<SharedTree>, mut state: rules::StateMut) {
         let t = tree.0.lock().unwrap();
         (t.book_up(), t.bookback.back_up)
     };
-    // Every frame, and the frame effects are presentation's: no system waits on them by change detection (render/frame.rs
-    // `tick`).
-    state.bypass_change_detection().frame_effects.follow_book(up, back_up);
+    state.frame_effects.follow_book(up, back_up);
 }
 
 pub(super) fn screens(tree: Res<SharedTree>, mut nodes: Query<(&MovieNode, &mut Visibility)>) {
@@ -61,9 +59,8 @@ pub(super) fn hud_on_mode_change(
     let mut t = tree.0.lock().unwrap();
     t.training = training != 0;
     let mode = rules::rules(world).game_mode_controller.mode();
-    // The screens' report, made every frame, is the interface's own state, which no system waits on by change detection
-    // (`redraw_changed` and `redraw_worn` wait on the world's): it leaves the world unchanged.
-    rules::with_rules_unmarked(world, |w| t.report_screens(&mut w.interface));
+    // The screens' report, made every frame, is the interface's own state.
+    t.report_screens(&mut rules::rules_mut(world).interface);
     if last_training.is_some_and(|last| last != training) {
         rules::rules_mut(world).interface.on_game_mode_changed(mode);
     }
@@ -257,12 +254,7 @@ pub(super) fn front_end(world: &mut World, mut listed: Local<bool>, mut in_charg
         crate::ui::saves::refresh(&tree, rules::rules(world), &install.0, talks, reset); // CALL 0x0064CC20
     }
     *listed = front == 0;
-    let entering = rules::rules(world).game_mode_controller.mode() == GameMode::CharGen && !*in_chargen;
-    if entering {
-        chargen_mode(&tree, rules::rules_mut(world), &mut in_chargen);
-    } else {
-        rules::with_rules_unmarked(world, |world| chargen_mode(&tree, world, &mut in_chargen));
-    }
+    chargen_mode(&tree, rules::rules_mut(world), &mut in_chargen);
 }
 
 /// Character creation's mode (11, `GameModeCharGen`) as the host sees it entered, the controller's switch having made the

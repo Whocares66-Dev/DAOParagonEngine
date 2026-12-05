@@ -430,10 +430,9 @@ pub fn world_map_view(
     if let Some((tag, cells)) = told.explored {
         state.interface.explored.insert(tag, cells);
     }
-    // The minimap's own state, kept in the world and waited on by no system's change detection (`redraw_changed` and
-    // `redraw_worn` wait on the world's), so the world is not marked changed for it.
+    // The minimap's own state, kept in the world.
     if let Some(icons) = told.icons {
-        state.bypass_change_detection().map_icons = icons;
+        state.map_icons = icons;
     }
     if !told.screens_up {
         return;
@@ -451,14 +450,8 @@ pub fn world_map_view(
             .map(|n| map_image_name(&n, &daolib_sys::language(), |file| install.0.has(file)))
             .unwrap_or_default()
     };
-    // What the movie wrote: a pin's RecentlyActivated, kept on the pin (it clears it once the flash is shown). The world is
-    // marked changed only where a pin took one.
-    if paragon_core::gui::panels::world_map::take_recently_activated(
-        &mut t,
-        &mut state.bypass_change_detection().world_map,
-    ) {
-        state.set_changed();
-    }
+    // What the movie wrote: a pin's RecentlyActivated, kept on the pin (it clears it once the flash is shown).
+    paragon_core::gui::panels::world_map::take_recently_activated(&mut t, &mut state.world_map);
     if let Some(view) = WorldMapView::of(&state.world_map, &text, resource)
         && t.worldmap != view
     {
