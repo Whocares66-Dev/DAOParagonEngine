@@ -273,6 +273,69 @@ pub fn update_can_level_up(world: &mut World, creature: u32) {
     }
 }
 
+/// The specialisation points (property 38, `ReadStatValue(stats, 0x26)` in `CCCreature::CanLevelUp` 0x006ACBC0).
+const SPECIALISATION_POINTS: i32 = 38;
+/// The class property (27), whose total cut to an int is `CCCreatureStats::GetClass` (0x0071B010).
+const CLASS_PROPERTY: i32 = 27;
+/// The classes table (3, `cla_`), which `CanLevelUp` walks by row index (`FindTable(3)`).
+const TABLE_CLASSES: i32 = 3;
+
+/// One row of the classes table as `CCCreature::CanLevelUp` (0x006ACBC0) reads it, a cell that does not read none:
+/// BaseClass (hash 0x37760E31), StartingAbility1 (0x4D8C23AB) and Achievement (0x1E6721D3).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SpecialisationRow {
+    pub base_class: Option<i32>,
+    pub starting_ability: Option<i32>,
+    pub achievement: Option<String>,
+}
+
+impl SpecialisationRow {
+    /// Whether the row is a specialisation open to a creature of `class`: its BaseClass reads, is not 0 and is the
+    /// creature's class (`ok && rowVal != 0 && rowVal == cls`); its StartingAbility1 reads and the creature does not
+    /// hold it (`HasAbility` 0x0071BEC0); its Achievement reads and is unlocked (`OnlineFeatures::HasAchievementByName`
+    /// 0x0047A610). The tests are made in that order, each only where the one before held.
+    pub fn open_to(&self, class: i32, holds: impl Fn(i32) -> bool, unlocked: impl Fn(&str) -> bool) -> bool {
+        self.base_class.is_some_and(|base| base != 0 && base == class)
+            && self.starting_ability.is_some_and(|ability| !holds(ability))
+            && self.achievement.as_deref().is_some_and(unlocked)
+    }
+}
+
+/// `CCCreature::CanLevelUp` (0x006ACBC0), which `GuiExternal::CanLevelUpFromCharacterSheet` (0x00713FE0) and the
+/// level-up message answer with: the creature's attribute, skill and talent points (properties 34, 35, 36) add to more
+/// than 0, or it has a specialisation point (property 38 above 0) and a row of the classes table is a specialisation open
+/// to it ([`SpecialisationRow::open_to`]). Unlike [`update_can_level_up`]'s stored flag it is worked out when asked.
+pub fn can_level_up(world: &World, tables: &dyn Data, creature: u32) -> bool {
+    let points: f32 = LEVEL_UP_POINTS
+        .iter()
+        .map(|p| property_total(world, creature, *p))
+        .sum();
+    if points > 0.0 {
+        return true;
+    }
+    let has_specialisation_point = property_total(world, creature, SPECIALISATION_POINTS) > 0.0;
+    if !has_specialisation_point {
+        return false;
+    }
+    let Some(o) = world.get(creature) else { return false };
+    let class = property_total(world, creature, CLASS_PROPERTY) as i32;
+    let rows = tables.m2da_rows(TABLE_CLASSES, "").unwrap_or(0);
+    (0..rows)
+        .filter_map(|index| tables.m2da_row_id(TABLE_CLASSES, index, ""))
+        .any(|row| {
+            SpecialisationRow {
+                base_class: tables.m2da_int(TABLE_CLASSES, "BaseClass", row, ""),
+                starting_ability: tables.m2da_int(TABLE_CLASSES, "StartingAbility1", row, ""),
+                achievement: tables.m2da_string(TABLE_CLASSES, "Achievement", row, ""),
+            }
+            .open_to(
+                class,
+                |ability| o.abilities.holds(ability),
+                |name| world.interface.has_achievement_by_name(Some(tables), name),
+            )
+        })
+}
+
 /// The definitions read when the engine starts (`CreatureProperties::LoadDefinitions` 0x007964F0), so a host's reading of
 /// a creature's properties sees the kinds, the limits and the engine links from the first frame.
 pub fn load_property_rows(world: &mut World, tables: &dyn Data) {
@@ -380,5 +443,91 @@ pub fn tick_cooldowns(world: &mut World, seconds: f32) {
         if let Some(o) = world.get_mut(id) {
             o.abilities.cooldowns_mut().tick(dt);
         }
+    }
+}
+
+#[cfg(test)]
+mod level_up_tests {
+    use super::SpecialisationRow;
+
+    /// The warrior's class and a specialisation of it whose starting ability is 4018 and whose achievement is "ACH".
+    const WARRIOR: i32 = 1;
+    const START: i32 = 4018;
+
+    fn row(base_class: Option<i32>, starting_ability: Option<i32>, achievement: Option<&str>) -> SpecialisationRow {
+        SpecialisationRow {
+            base_class,
+            starting_ability,
+            achievement: achievement.map(str::to_owned),
+        }
+    }
+
+    /// When the engine asks whether a creature may level up by a specialisation, a row of the classes table shall count
+    /// only where its BaseClass is the creature's class and not 0, the creature lacks its StartingAbility1, and its
+    /// Achievement is unlocked; a cell that does not read counts the row out. [CCCreature::CanLevelUp 0x006ACBC0: `ok &&
+    /// rowVal != 0 && rowVal == cls`, HasAbility 0x0071BEC0, HasAchievementByName 0x0047A610]
+    #[test]
+    fn a_specialisation_is_open_by_its_class_its_starting_ability_and_its_achievement() {
+        let full = row(Some(WARRIOR), Some(START), Some("ACH"));
+        let lacks = |_: i32| false;
+        let unlocked = |name: &str| name == "ACH";
+        // (case, the row, the creature's class, whether it holds the ability, open)
+        let cases = [
+            (
+                "the creature's class, ability lacked, unlocked",
+                full.clone(),
+                WARRIOR,
+                false,
+                true,
+            ),
+            ("another class's specialisation", full.clone(), 2, false, false),
+            ("the starting ability already held", full.clone(), WARRIOR, true, false),
+            (
+                "the achievement locked",
+                row(Some(WARRIOR), Some(START), Some("OTHER")),
+                WARRIOR,
+                false,
+                false,
+            ),
+            (
+                "no BaseClass cell",
+                row(None, Some(START), Some("ACH")),
+                WARRIOR,
+                false,
+                false,
+            ),
+            (
+                "no StartingAbility1 cell",
+                row(Some(WARRIOR), None, Some("ACH")),
+                WARRIOR,
+                false,
+                false,
+            ),
+            (
+                "no Achievement cell",
+                row(Some(WARRIOR), Some(START), None),
+                WARRIOR,
+                false,
+                false,
+            ),
+        ];
+        for (case, r, class, held, open) in cases {
+            assert_eq!(r.open_to(class, |_| held, unlocked), open, "{case}");
+        }
+        // A base class's row (BaseClass 0) is no specialisation, even to a creature whose class reads 0.
+        assert!(!row(Some(0), Some(START), Some("ACH")).open_to(0, lacks, unlocked));
+    }
+
+    /// When a creature has attribute, skill or talent points, the creature shall be able to level up whatever the
+    /// classes table holds; with none and no specialisation point, it shall not. [CCCreature::CanLevelUp 0x006ACBC0: the
+    /// sum of stats 0x22, 0x23, 0x24 above 0; stat 0x26 above 0 before the table is read]
+    #[test]
+    fn points_alone_let_a_creature_level_up_and_no_points_do_not() {
+        use crate::world::state::object::ObjectType;
+        let mut w = crate::world::World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", 0, crate::math::Vec3::ZERO);
+        assert!(!super::can_level_up(&w, &crate::game::NoTables, c));
+        w.set_property_value(c, 35, super::PropertyValue::Base, 1.0);
+        assert!(super::can_level_up(&w, &crate::game::NoTables, c));
     }
 }

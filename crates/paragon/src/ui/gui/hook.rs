@@ -227,7 +227,7 @@ impl Host for Hook {
             // A specialization's achievement (HasAchievement 0x007163D0 → `OnlineFeatures::HasAchievementByName` 0x0047A610:
             // the name exact, its record's +0x10C; a name not listed is false), core's `Interface::has_achievement_by_name`
             // asked of the script world's records, which start from the player's profile (scripting.rs `seed_achievements`;
-            // see `specialisation_open`). Nothing lent, no answer.
+            // see core's `world::properties::can_level_up`). Nothing lent, no answer.
             "HasAchievement" => {
                 let data = crate::scripting::install_data::InstallData::new(&self.install, Some(&self.talks));
                 let has = self

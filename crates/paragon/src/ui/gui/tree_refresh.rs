@@ -4,7 +4,6 @@
 use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
-use crate::ui::gui::screen_messages::specialisation_open;
 use crate::world::level::Install;
 use bevy::prelude::*;
 use daolib_sys::{Creature, Placeable, PlaceableLoc, Store};
@@ -424,14 +423,9 @@ pub(super) fn refresh_tree(
             Default::default()
         };
         // CCCreature 0x006ACBC0, which GuiExternal::CanLevelUpFromCharacterSheet 0x00713FE0 answers: attribute, skill or
-        // talent points (properties 34, 35, 36), or a specialisation point (38) with a specialisation open (#302).
-        let points: f32 = [34, 35, 36]
-            .iter()
-            .map(|p| w.property(id, *p, paragon_core::world::properties::PropertyValue::Total))
-            .sum();
-        let can_level_up = points > 0.0
-            || (w.property(id, 38, paragon_core::world::properties::PropertyValue::Total) > 0.0
-                && specialisation_open(w, &data, id));
+        // talent points, or a specialisation point with a specialisation open (#302). The achievements it asks are the
+        // script world's, seeded from the player's profile at the world's start (scripting.rs `seed_achievements`).
+        let can_level_up = paragon_core::world::properties::can_level_up(w, &data, id);
         let layout = paragon_core::game::items::can_use::equipment_layout(&data, &o.tag); // 0x006A3EB0, called at 0x006AC064
         let commands =
             paragon_core::gui::views::refresh_command_display_strings(o.current.as_ref(), &o.commands, &mut |c| {

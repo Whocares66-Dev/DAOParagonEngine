@@ -458,7 +458,9 @@ pub fn ability_open(
         return false;
     }
     let kind = column("AbilityType").unwrap_or(0);
-    if level < column("PrereqLevel").unwrap_or(0) as f32 {
+    // `CCCreature::GetLevel` (0x00630460) cuts the level's total to an int, which is compared with the row's int
+    // (`level >= PrereqLevel`).
+    if (level as i32) < column("PrereqLevel").unwrap_or(0) {
         return false;
     }
     let needs = column("PrereqAbility").unwrap_or(0);

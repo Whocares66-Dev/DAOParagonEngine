@@ -853,32 +853,3 @@ pub(super) fn screen_keys(
         }
     }
 }
-
-/// Whether a specialisation is open to the creature (0x006ACBC0's second branch, DAOLib dev/GUI.md): a row of the classes
-/// table (3, `cla_`) whose BaseClass is the creature's class (property 27, 0x0071B010), whose StartingAbility1 the
-/// creature lacks (0x0071BEC0) and whose Achievement is unlocked (0x0047A610, the OnlineFeatures list's +0x10C, filled
-/// from the profile and by `UnlockAchievement`; Paragon's is the script world's `achievement_names`). A base class's
-/// Achievement is empty, so it never counts. The set is seeded from the
-/// player's profile at the world's start (scripting.rs `seed_achievements`).
-pub(super) fn specialisation_open(
-    w: &paragon_core::world::World,
-    data: &crate::scripting::install_data::InstallData,
-    id: u32,
-) -> bool {
-    use paragon_core::world::game::Data;
-    const TABLE_CLASSES: i32 = 3;
-    let Some(o) = w.get(id) else { return false };
-    let class = w.property(id, 27, paragon_core::world::properties::PropertyValue::Total) as i32;
-    let rows = data.m2da_rows(TABLE_CLASSES, "").unwrap_or(0);
-    (0..rows)
-        .filter_map(|i| data.m2da_row_id(TABLE_CLASSES, i, ""))
-        .any(|row| {
-            data.m2da_int(TABLE_CLASSES, "BaseClass", row, "") == Some(class)
-                && data
-                    .m2da_string(TABLE_CLASSES, "Achievement", row, "")
-                    .is_some_and(|a| !a.is_empty() && w.interface.has_achievement_by_name(Some(data), &a)) // 0x0047A610
-                && data
-                    .m2da_int(TABLE_CLASSES, "StartingAbility1", row, "")
-                    .is_some_and(|a| !o.abilities.holds(a))
-        })
-}

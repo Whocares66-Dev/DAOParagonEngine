@@ -65,10 +65,16 @@ pub struct Refusal {
     pub why: String,
 }
 
+/// The double at 0x00AE7FF0 the fatigue's modifier is multiplied by (`FMUL qword` at 0x0071D055): the float 0.01, widened.
+const FATIGUE_PER_CENT: f64 = 0.009_999_999_776_482_582;
+
 /// The cost the gate compares with mana or stamina: abi_base's `Cost` × (1 + fatigue's modifier / 100), whole, with no
-/// difficulty term (0x0071D032..0x0071D069; the scripts' own `Ability_GetAbilityCost` rounds and is the scripts').
+/// difficulty term (0x0071D032..0x0071D06D; the scripts' own `Ability_GetAbilityCost` rounds and is the scripts'). The
+/// factor is made on the x87 stack in double (`FMUL qword [0x00AE7FF0]`, `FADD qword` 1.0) and rounded to a float once
+/// (`FSTP float` at 0x0071D061), then times the cost and rounded again (0x0071D069..0x0071D06D).
 fn engine_cost(cost: f32, fatigue: f32) -> f32 {
-    (fatigue * 0.01 + 1.0) * cost
+    let factor = (f64::from(fatigue) * FATIGUE_PER_CENT + 1.0) as f32;
+    factor * cost
 }
 
 /// `CreatureAbilities::CanUseItem` (0x0062AA80): the instance of the ability and `tag`, its source item an item that
@@ -306,5 +312,18 @@ pub(crate) fn conjuring_for_test(world: &mut World, creature: u32, ability: i32)
     };
     if let Some(o) = world.get_mut(creature) {
         o.sub_actions = crate::game::carry_out::SubActionList::of(UseAbility::queued_by_pending(casting).to_vec());
+    }
+}
+
+#[cfg(test)]
+mod cost_tests {
+    /// When a caster with fatigue 19 and 47.6 mana or stamina asks for an ability whose table cost is 40, the gate shall
+    /// let the cost be paid: the factor is made in double from the fatigue and the float 0.01 and rounded to a float
+    /// once, which gives 47.599998 and not single precision's 47.600002. [CCCreatureStats::CanUseAbility 0x0071CE90:
+    /// FMUL qword [0x00AE7FF0], FADD qword 1.0, FSTP float at 0x0071D055..0x0071D061, then FMUL float, FSTP float]
+    #[test]
+    fn a_caster_pays_a_cost_whose_fatigue_factor_is_made_in_double() {
+        let held = 47.6_f32;
+        assert!(super::engine_cost(40.0, 19.0) <= held);
     }
 }
