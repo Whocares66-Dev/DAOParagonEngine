@@ -529,11 +529,21 @@ pub(crate) fn run_current_command(runs: &mut dyn Runs, object: u32, step_ms: i32
 #[derive(Clone, Debug, Default)]
 pub struct SubActionList {
     entries: Vec<Entry>,
-    /// The byte of the step whose handler runs now (+8 set), none between runs.
-    running: Option<bool>,
+    /// The step whose handler runs now (+8 set), none between runs: its uninterruptible byte and its type, which the exe
+    /// reads off the list's front, where the running step stays while its handler runs.
+    running: Option<Running>,
     /// The list was released while a step's handler ran (+4, `ReleaseSubActions` 0x00745B10): that step does not come
     /// back.
     released_under_run: bool,
+}
+
+/// What the list remembers of the step taken out to run.
+#[derive(Clone, Copy, Debug)]
+struct Running {
+    /// The step's byte (+0x10 of the record): a soft clear does not end its command.
+    uninterruptible: bool,
+    /// The step's type (the record's +0).
+    number: u32,
 }
 
 impl SubActionList {
@@ -558,16 +568,21 @@ impl SubActionList {
 
     /// `CCCreature::ForScript_IsConjuring` (0x0073C7B0): the type of the list's front step (the record's +0, read through
     /// the queue's list at +0xC), none for an empty list (the null test at 0x0073C7C7). IsConjuring (0x00659CC0) asks it
-    /// for the conjure, 7.
+    /// for the conjure, 7. The step whose handler runs is the front while it runs (`RunCurrentCommand` 0x0073CB60 takes
+    /// it off the list only after `Execute` returns), so a script that step runs is answered with that step's type, not
+    /// the type of the one behind it.
     pub fn front_type(&self) -> Option<u32> {
-        self.entries.first().map(|e| e.action.number())
+        match self.running {
+            Some(running) => Some(running.number),
+            None => self.entries.first().map(|e| e.action.number()),
+        }
     }
 
     /// Whether a soft clear ends the command (`ClearCurrentCommand` 0x0073C730 at 0x0073C76D..0x0073C77F): an empty list
     /// does, and a front step (the running one first) whose byte is clear.
     pub fn front_gives_way(&self) -> bool {
         match self.running {
-            Some(uninterruptible) => !uninterruptible,
+            Some(running) => !running.uninterruptible,
             None => self.entries.first().is_none_or(|e| !e.uninterruptible),
         }
     }
@@ -588,7 +603,10 @@ impl SubActionList {
             return None;
         }
         let front = self.entries.remove(0);
-        self.running = Some(front.uninterruptible);
+        self.running = Some(Running {
+            uninterruptible: front.uninterruptible,
+            number: front.action.number(),
+        });
         self.released_under_run = false;
         Some(front)
     }

@@ -146,6 +146,10 @@ impl World {
         let o = self.get_mut(object)?;
         if o.current.is_none() {
             let mut next = o.commands.pop_front()?;
+            // A type with no start handler: popped and dropped, not current, not ended (0x00742DBD).
+            if !crate::game::commands::has_start_handler(next.kind) {
+                return None;
+            }
             // `CSCommandHandler::Start` (0x00742DA0) tells the creature the command's type (`CCCreature::OnCommandStarted` 0x006A00B0,
             // the vtable +0xEC call at 0x00742DD5), whose answer for any but ExecuteEffect is a sync rate of 0.
             if self

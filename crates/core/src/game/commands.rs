@@ -71,6 +71,20 @@ pub const CLEARED: i32 = -2;
 /// (`CCObject::StepCommands` 0x0073D320 at 0x0073D377): COMMAND_SUCCESSFUL, not a failure.
 pub const START_REFUSED_END: i32 = SUCCESSFUL;
 
+/// The command types the start table has a handler for (`CSCommandHandler::Initialize` 0x00747480 fills a table of 43
+/// slots, 0xAC bytes, zeroed first): every type from 1 to 0x2A but 0x22 and 0x23. The invalid type 0 has none.
+const START_HANDLER_TYPES: std::ops::RangeInclusive<i32> = 1..=0x2A;
+/// The two types inside the table with no start handler.
+const NO_START_HANDLER: [i32; 2] = [0x22, 0x23];
+
+/// Whether `CSCommandHandler::Start` (0x00742DA0) starts a command of this type: its slot of the start table is not null
+/// (`CMP dword [EAX + EBP*4], 0; JE` at 0x00742DBD). A command of a type with none is popped off the queue by
+/// `StartNextCommand` (0x0073C7D0) and then neither made current nor ended: it is gone with no COMMAND_COMPLETE. A type
+/// past the table reads beyond it in the exe; it is taken as having none.
+pub fn has_start_handler(kind: i32) -> bool {
+    START_HANDLER_TYPES.contains(&kind) && !NO_START_HANDLER.contains(&kind)
+}
+
 /// A place: its area, its position in the game's axes, its facing.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Location {

@@ -701,6 +701,12 @@ fn a_standing_death_queues_its_execute_effect_alone() {
     const CASES: [(&str, fn(&mut World) -> u32); 2] = [("a creature busy waiting", busy), ("a placeable", placeable)];
     for (case, make) in CASES {
         let mut w = World::default();
+        // commands.gda's add behaviour of ExecuteEffect (row 32: a hard clear), which `QueueExecuteEffect` reads.
+        crate::test_support::install_scripts(
+            &mut w,
+            crate::test_support::NoScript,
+            Some(&crate::game::commands::queue::CommandsGda),
+        );
         let killer = drawn(&mut w, "");
         let h = make(&mut w);
         apply_by(&mut w, None, killer, h, TYPE_DEATH, DURATION_PERMANENT, 0.0);

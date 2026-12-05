@@ -117,6 +117,39 @@ fn a_command_queued_on_an_idle_owner_is_current_from_its_next_step() {
     assert_eq!(crate::game::commands::current_command_type(&s.w, c), WAIT);
 }
 
+/// When the owner's step starts a command whose type has no start handler (the invalid type 0, or 0x22 or 0x23), the
+/// owner's step shall immediately drop it: it is not made current, no COMMAND_COMPLETE is ever sent for it, and the
+/// command behind it starts at the next step. [CSCommandHandler::Start 0x00742DA0: the null test of the start table's
+/// slot at 0x00742DBD, before the command is filed at 0x00742DCD; StartNextCommand 0x0073C7D0's PopFront]
+#[test]
+fn a_command_of_a_type_with_no_start_handler_is_dropped_at_its_start() {
+    for kind in [0, 0x22, 0x23] {
+        let (mut s, c) = alone();
+        s.w.add_command(
+            c,
+            CommandData {
+                kind,
+                ..CommandData::default()
+            },
+        );
+        let wait = s.wait(c, 5.0);
+        s.give(c, &wait);
+        s.frame(FRAME_MS);
+        assert_eq!(
+            (s.current(c), s.waiting(c)),
+            (0, vec![WAIT]),
+            "type {kind}: popped, not current"
+        );
+        s.frame(FRAME_MS);
+        assert_eq!(
+            (s.current(c), s.waiting(c)),
+            (WAIT, vec![]),
+            "type {kind}: the next starts"
+        );
+        assert!(completes(&mut s.w, c).is_empty(), "type {kind}: no COMMAND_COMPLETE");
+    }
+}
+
 /// When the owner's step finds no command under way, the owner's step shall immediately start the queue's head alone,
 /// the others left waiting in their order. [StepCommands 0x0073D38B, StartNextCommand 0x0073C7D0: one PopFront at
 /// 0x0073C7E2, and nothing with the count +0x2D4 at 0, 0x0073C7D3]

@@ -44,8 +44,9 @@ pub(crate) const PARALYZE_PRIORITY: i32 = 998;
 pub(super) const PARALYZE_FLAGS: i32 = 0xFF;
 /// `CGameEffect::GetAnimationPriority` (0x00A65380) for duration type 6, and the death handler's own (0x007A1326).
 pub(super) const DEATH_PRIORITY: i32 = 999;
-/// commands.gda's AddBehavior 2 (a hard clear), ExecuteEffect's row (AddBehavior and AddBehaviorSelf both 2).
-const ADD_HARD_CLEAR: i32 = 2;
+/// `QueueNewCommand`'s override that asks commands.gda for the type's add behaviour (-1, `QueueCommand` 0x0073CD10 at
+/// 0x0073CDF4).
+const ADD_BY_THE_TABLE: i32 = -1;
 
 /// An effect's animation priority, `CGameEffect::GetAnimationPriority` (0x00A65380): 999 for duration type 6 (DEATH, 0x00A65380
 /// `CMP`); 0 for a type of 12 and up with no animation (+0x34); else its +0x38 ([`EffectData::priority`]), which the constructor
@@ -109,7 +110,8 @@ fn has_execute_effect(o: &crate::world::state::object::Object) -> bool {
 
 /// `CCObject::QueueExecuteEffect` (0x00695F20), which tests nothing itself: the data filled only for an INSTANT effect
 /// (0x00695F71: int 1 the animation, int 2 the priority, object 1 the creator), then `QueueNewCommand(0x20, data, 1, 1, 0, -1,
-/// 1)` (0x0073D000): in front, static, by commands.gda's add behaviour 2 (`ClearAllCommands(1, 0)` first). Its callers are
+/// 1)` (0x0073D000; `PUSH -1` at 0x00695FB0): in front, static, by the add behaviour commands.gda gives the type (row 32:
+/// 2 in the install, `ClearAllCommands(1, 0)` first; its AddBehaviorSelf where an ExecuteEffect is under way). Its callers are
 /// slot 0x1C (`Functions::execute_effect`), `CCCreature::Update` ([`update_execute_effect`]) and `CCObject::ResumeEffects`
 /// 0x006978F0 ([`queue_top_execute_effect`]).
 fn queue_execute_effect(world: &mut World, target: u32, e: &EffectData) {
@@ -122,7 +124,7 @@ fn queue_execute_effect(world: &mut World, target: u32, e: &EffectData) {
         command.ints = vec![0, e.animation, animation_priority(e)];
         command.objects = vec![OBJECT_INVALID, e.creator];
     }
-    crate::game::commands::queue::queue_command_front(world, target, command, ADD_HARD_CLEAR);
+    crate::game::commands::queue::queue_command_front(world, target, command, ADD_BY_THE_TABLE);
 }
 
 /// The tail of `CCObject::ResumeEffects` (0x006978F0, 0x00697909 to 0x0069791F): the object's top effect (+0x158 through

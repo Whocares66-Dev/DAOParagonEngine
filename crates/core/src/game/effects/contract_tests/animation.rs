@@ -78,6 +78,18 @@ fn idle(w: &mut World) -> u32 {
     w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO)
 }
 
+/// A world whose installed tables are commands.gda's add behaviours (row 32, ExecuteEffect's: 2, a hard clear), which
+/// `QueueExecuteEffect` (0x00695F20) reads for the override -1 it passes.
+fn world_with_commands() -> World {
+    let mut w = World::default();
+    crate::test_support::install_scripts(
+        &mut w,
+        crate::test_support::NoScript,
+        Some(&crate::game::commands::queue::CommandsGda),
+    );
+    w
+}
+
 /// A command of a type, nothing else set.
 fn command(kind: i32) -> CommandData {
     CommandData {
@@ -708,7 +720,7 @@ fn with_an_execute_effect_there_only_an_instant_at_or_above_the_top_queues_anoth
 /// 0x00695F20: 0x00695FB0 to 0x00695FB6; QueueNewCommand 0x0073D000 with commands.gda's add behaviour 2]
 #[test]
 fn the_execute_effect_is_queued_in_front_static_over_a_hard_clear() {
-    let mut w = World::default();
+    let mut w = world_with_commands();
     let c = idle(&mut w);
     let behind = CommandData {
         is_static: true,
@@ -722,7 +734,7 @@ fn the_execute_effect_is_queued_in_front_static_over_a_hard_clear() {
         "in front of a static command"
     );
     assert!(queued.is_static && !queued.player_issued, "static, not the player's");
-    let mut w = World::default();
+    let mut w = world_with_commands();
     let c = idle(&mut w);
     let kept = CommandData {
         is_static: true,
@@ -774,7 +786,7 @@ fn an_execute_effect_queued_over_a_use_ends_it_cleared() {
         ability,
     } in cases
     {
-        let mut w = World::default();
+        let mut w = world_with_commands();
         let caster = drawn(&mut w, "keeper");
         let o = w.get_mut(caster).unwrap();
         o.current = Some(CommandData {
@@ -886,7 +898,7 @@ fn a_creatures_update_queues_execute_effect_for_a_valid_top_with_none() {
         Case { case: "other commands only", before: Before::WaitsOnly, queues: true },
     ];
     for Case { case, before, queues } in cases {
-        let mut w = World::default();
+        let mut w = world_with_commands();
         let c = w.add(ObjectType::Creature, "c", "", 0, Vec3::ZERO);
         let o = w.get_mut(c).unwrap();
         let top = ranked(1, 250, 997);
@@ -920,7 +932,7 @@ fn a_creatures_update_queues_execute_effect_for_a_valid_top_with_none() {
         }
     }
     // Through a script's apply: the apply queued one, so the update queues none; ended, it comes back.
-    let mut w = World::default();
+    let mut w = world_with_commands();
     let c = drawn(&mut w, "keeper");
     apply_by(&mut w, Some(&overwhelm_rows()), c, c, STUN, DURATION_TEMPORARY, 4.0);
     assert!(!update_execute_effect(&mut w, c), "the apply's own is queued");
