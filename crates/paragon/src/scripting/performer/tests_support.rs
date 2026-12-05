@@ -2,7 +2,7 @@
 
 use crate::creature::clipset::ClipSet;
 use crate::scripting::performer::Performer;
-use crate::scripting::{ScriptObject, ScriptWorld};
+use crate::scripting::{ScriptObject, rules};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::world::state::object::ObjectType;
@@ -16,7 +16,7 @@ pub(super) fn figure_of_row(row: i32) -> Performer {
 /// A creature in the script world and drawn, with what its commands keep on its entity.
 pub(super) fn creature(app: &mut App) -> (Entity, u32) {
     let id = {
-        let w = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
+        let w = rules::rules_mut(app.world_mut());
         let area = w.add(ObjectType::Area, "a", "a", w.module(), paragon_core::math::Vec3::ZERO);
         w.add(ObjectType::Creature, "c", "c", area, paragon_core::math::Vec3::ZERO)
     };
@@ -36,7 +36,7 @@ pub(super) fn creature(app: &mut App) -> (Entity, u32) {
 }
 
 pub(super) fn set(app: &mut App, id: u32, key: &'static str, value: i32) {
-    let w = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
+    let w = rules::rules_mut(app.world_mut());
     // The combat state as a script's SetCombatState sets it, the enter or the leave run inside the call.
     if key == "combat_state" {
         paragon_core::game::combat::combat_state::set_combat_state(
@@ -55,7 +55,7 @@ pub(super) fn set(app: &mut App, id: u32, key: &'static str, value: i32) {
 
 /// Both hands' drawn bytes, as a clip's two events leave them.
 pub(super) fn hands(app: &mut App, id: u32, drawn: bool) {
-    let w = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
+    let w = rules::rules_mut(app.world_mut());
     w.get_mut(id)
         .unwrap()
         .creature_data_mut()

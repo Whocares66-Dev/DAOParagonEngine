@@ -3,7 +3,8 @@
 use crate::scripting::abilities::cast_events;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::Performer;
-use crate::scripting::{ScriptObject, ScriptWorld};
+use crate::scripting::{ScriptObject, rules};
+use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
 use paragon_core::game::commands::{PLAY_ANIMATION, USE_ABILITY};
 use paragon_core::game::performing::{Tree, row_transition};
@@ -20,26 +21,61 @@ pub(in crate::scripting) const TABLE_APPEARANCE_ROWS: i32 = 2;
 /// set by a script at run time (Lily's, 32, by bhm000ar_generic_area's Ambient_Start) is played as
 /// one in the template is; Paragon once loaded the template's pattern's clips with the creature and
 /// so played none of the other.
-pub(in crate::scripting) fn fetch_clips(
-    install: Res<crate::world::level::Install>,
-    world: Res<ScriptWorld>,
-    mut graphs: ResMut<Assets<AnimationGraph>>,
-    mut clip_assets: crate::audio::creature_sound::NamedClips,
-    mut creatures: Query<(
-        &ScriptObject,
-        &mut Performer,
-        &AnimationGraphHandle,
-        &crate::world::level::ClipRest,
-        &crate::world::level::ClipTree,
-    )>,
-    pass: Res<crate::scripting::world_pass::PassCreature>,
-    objects: crate::scripting::Objects,
-) {
+///
+/// Exclusive, at the creature's turn in the world pass: the rows are read from core's world, then loaded on the figures.
+pub(in crate::scripting) fn fetch_clips(world: &mut World, figures: &mut SystemState<FetchFigures>) {
+    let Some(install) = world
+        .get_resource::<crate::world::level::Install>()
+        .map(|i| i.0.clone())
+    else {
+        return;
+    };
+    let Some((pass_id, pass_entity)) = world
+        .get_resource::<crate::scripting::world_pass::PassCreature>()
+        .map(|p| (p.id, p.entity))
+    else {
+        return;
+    };
+    if !rules::has_rules(world) {
+        return;
+    }
+    let data = InstallData::new(&install, None);
+    let turn_object = pass_entity.and_then(|e| world.get::<ScriptObject>(e)).map(|o| o.0);
+    let rules = rules::rules(world);
     // An interaction's creature partner plays its clip of the other side in the actor's step (`InteractWithObject` 0x007A6EA0),
     // whether or not it has a command of its own: this step, the actor's, readies the partner's rows, its entity found by
     // its id.
-    let rows = InstallData::new(&install.0, None);
-    let partner = paragon_core::game::commands::interact::partner_rows(&world.0, pass.id, &rows); // CALL 0x007A7206
+    let partner = paragon_core::game::commands::interact::partner_rows(rules, pass_id, &data); // CALL 0x007A7206
+    // The rows the turn's command asks for: an interaction's clips, or a PlayAnimation's and an ability's first rows, each
+    // with the chain after it.
+    let wanted = turn_object.and_then(|id| {
+        let o = rules.get(id)?;
+        if o.sub_actions.plays_animation() {
+            return None;
+        }
+        let command = o.current.as_ref().or(o.commands.front()).filter(|c| {
+            c.kind == PLAY_ANIMATION || c.kind == USE_ABILITY || c.kind == paragon_core::game::commands::INTERACT
+        })?;
+        Some(if command.kind == paragon_core::game::commands::INTERACT {
+            Wanted::Interact(paragon_core::game::commands::interact::clip_rows(rules, &data, command))
+        } else {
+            let first = command.ints.first().copied().unwrap_or(0);
+            Wanted::Starts(paragon_core::game::performing::start_rows(
+                &data,
+                command.kind == PLAY_ANIMATION,
+                first,
+            ))
+        })
+    });
+    let Ok(FetchFigures {
+        mut graphs,
+        mut clip_assets,
+        mut creatures,
+        objects,
+    }) = figures.get_mut(world)
+    else {
+        return;
+    };
     if let Some((partner, owed)) = partner
         && let Some(entity) = objects.entity(partner)
         && let Ok((_, mut performer, graph, rest, tree)) = creatures.get_mut(entity)
@@ -47,7 +83,7 @@ pub(in crate::scripting) fn fetch_clips(
         for &row in &owed {
             if !performer.clips.contains_key(&row) {
                 load_row(
-                    &install.0,
+                    &install,
                     &mut graphs,
                     &mut clip_assets,
                     graph,
@@ -59,29 +95,21 @@ pub(in crate::scripting) fn fetch_clips(
             }
         }
     }
-    let mut turn = creatures.iter_many_mut(&pass.entity);
-    while let Some(item) = turn.fetch_next() {
-        // The creature's entity where it is not of this query (no performer) is passed by.
-        let Ok((object, mut performer, graph, rest, tree)) = item else {
-            continue;
-        };
-        let Some(o) = world.0.get(object.0) else { continue };
-        if o.sub_actions.plays_animation() {
-            continue;
-        }
-        let Some(command) = o.current.as_ref().or(o.commands.front()).filter(|c| {
-            c.kind == PLAY_ANIMATION || c.kind == USE_ABILITY || c.kind == paragon_core::game::commands::INTERACT
-        }) else {
-            continue;
-        };
-        let data = InstallData::new(&install.0, None);
-        if command.kind == paragon_core::game::commands::INTERACT {
+    let (Some(wanted), Some(entity)) = (wanted, pass_entity) else {
+        return;
+    };
+    // The creature's entity where it is not of this query (no performer) is passed by.
+    let Ok((_, mut performer, graph, rest, tree)) = creatures.get_mut(entity) else {
+        return;
+    };
+    match wanted {
+        Wanted::Interact(rows) => {
             // An interaction's clips: its table's cells for this creature's side (sub-action 53, 0x007A4BC0), each made as
             // the row is, with no chain after it.
-            for row in paragon_core::game::commands::interact::clip_rows(&world.0, &data, command) {
+            for row in rows {
                 if !performer.clips.contains_key(&row) {
                     load_row(
-                        &install.0,
+                        &install,
                         &mut graphs,
                         &mut clip_assets,
                         graph,
@@ -92,32 +120,58 @@ pub(in crate::scripting) fn fetch_clips(
                     );
                 }
             }
-            continue;
         }
-        // A PlayAnimation's row; an ability's conjure and cast rows (its CastAnim, the talents' `sw_tal_*` among them,
-        // which the creature's load does not preload: #304's hurlocks stood still through Shield Bash and Assault).
-        let first = command.ints.first().copied().unwrap_or(0);
-        let starts = paragon_core::game::performing::start_rows(&data, command.kind == PLAY_ANIMATION, first);
-        for mut row in starts {
-            // The chain of rows, a loop's exit and a one-shot's next, as far as the exe's sub-action goes (two).
-            for _ in 0..3 {
-                if row <= 0 || performer.clips.contains_key(&row) {
-                    break;
+        Wanted::Starts(starts) => {
+            // A PlayAnimation's row; an ability's conjure and cast rows (its CastAnim, the talents' `sw_tal_*` among them,
+            // which the creature's load does not preload: #304's hurlocks stood still through Shield Bash and Assault).
+            for mut row in starts {
+                // The chain of rows, a loop's exit and a one-shot's next, as far as the exe's sub-action goes (two).
+                for _ in 0..3 {
+                    if row <= 0 || performer.clips.contains_key(&row) {
+                        break;
+                    }
+                    load_row(
+                        &install,
+                        &mut graphs,
+                        &mut clip_assets,
+                        graph,
+                        rest,
+                        tree,
+                        &mut performer,
+                        row,
+                    );
+                    row = row_transition(&data, row);
                 }
-                load_row(
-                    &install.0,
-                    &mut graphs,
-                    &mut clip_assets,
-                    graph,
-                    rest,
-                    tree,
-                    &mut performer,
-                    row,
-                );
-                row = row_transition(&data, row);
             }
         }
     }
+}
+
+/// The rows a creature's command asks [`fetch_clips`] for.
+enum Wanted {
+    /// An interaction's clips, each alone.
+    Interact(Vec<i32>),
+    /// The first rows of a PlayAnimation or an ability, each with the chain after it.
+    Starts(Vec<i32>),
+}
+
+/// What [`fetch_clips`] loads the clips with and on: the graphs, the clips, the figures and the index of their objects.
+#[derive(SystemParam)]
+pub(in crate::scripting) struct FetchFigures<'w, 's> {
+    graphs: ResMut<'w, Assets<AnimationGraph>>,
+    clip_assets: crate::audio::creature_sound::NamedClips<'w>,
+    creatures: Query<
+        'w,
+        's,
+        (
+            &'static ScriptObject,
+            &'static mut Performer,
+            &'static AnimationGraphHandle,
+            &'static crate::world::level::ClipRest,
+            &'static crate::world::level::ClipTree,
+        ),
+    >,
+    objects: crate::scripting::Objects<'w>,
 }
 
 /// The file a row's clip is read from, and whether it is the effect creator's override tree's: the creator's tree is

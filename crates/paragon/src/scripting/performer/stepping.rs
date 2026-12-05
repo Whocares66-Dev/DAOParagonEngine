@@ -6,7 +6,7 @@ use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::Performer;
 use crate::scripting::performer::clips::{TABLE_ANIMATIONS, clip_event_ms, tree_clip, tree_file};
 use crate::scripting::performer::mode_trees::tree_has;
-use crate::scripting::{ScriptObject, ScriptWorld};
+use crate::scripting::{ScriptObject, rules};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::game::performing::{row_loops, row_transition};
@@ -17,7 +17,7 @@ use std::time::Duration;
 /// of a fight can be diffed. One observer, so no play call is touched: the clip found back by the Performer's row table.
 pub(in crate::scripting) fn trace_clips(
     time: Res<Time>,
-    world: Res<ScriptWorld>,
+    rules: rules::Rules,
     mut last: Local<HashMap<Entity, AnimationNodeIndex>>,
     creatures: Query<(Entity, &ScriptObject, &Performer, &ClipSet)>,
 ) {
@@ -37,7 +37,7 @@ pub(in crate::scripting) fn trace_clips(
                 .find(|(_, (node, _))| *node == main)
                 .map(|(row, (_, length))| (*row, *length))
         };
-        let tag = world.0.get(object.0).map_or("", |o| o.tag.as_str());
+        let tag = rules.get(object.0).map_or("", |o| o.tag.as_str());
         match row {
             Some((row, length)) => info!(
                 "anim {:.2} s: object {} {tag} row {row}, {length:.2} s",

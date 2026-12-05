@@ -1,8 +1,9 @@
 //! The models' places: core's places put into the world, the named nodes marked.
 
-use crate::scripting::{ScriptObject, ScriptWorld};
+use crate::scripting::{ScriptObject, rules};
 use crate::vector::ToCore;
 use crate::vector::ToGlam;
+use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 
@@ -13,80 +14,101 @@ use bevy::prelude::*;
 /// keeps its own place: the cut drives its model's place, not the object's (0x007CF450 sets the model's, not the
 /// object's +0x120; DAOLib dev/CUTSCENES.md, "The actors"), so a script asks it where it was bound or where a script
 /// put it, and the cut's release (0x007E10A0) can tell a creature a script moved from one it did not.
-pub(in crate::scripting) fn places_to_world(
-    mut world: ResMut<ScriptWorld>,
-    mut teleports: MessageWriter<crate::render::vfx::PlaceTeleport>,
-    mut creatures: Query<(
-        Entity,
-        &ScriptObject,
-        &mut Transform,
-        Option<&mut crate::world::level::Walker>,
-        Has<crate::conversation::cutscene::Acting>,
-    )>,
-    (parents, hooks, named, roots): (
-        Query<&ChildOf>,
-        Query<(Entity, &crate::creature::model_parts::CrustHook, &GlobalTransform)>,
-        Query<(Entity, &NamedNode, &GlobalTransform)>,
-        Query<&GlobalTransform, With<crate::world::level::LevelRoot>>,
-    ),
-) {
-    let to_level = roots
-        .single()
-        .map_or(bevy::math::Affine3A::IDENTITY, |r| r.affine().inverse());
-    // The nodes read below, each given to the object whose model holds it: from the nodes up, not down every node of
-    // every model each frame (#333).
-    let mut nodes: HashMap<Entity, ModelPlaces> = HashMap::default();
-    let owner = |node: Entity| {
-        std::iter::successors(Some(node), |e| parents.get(*e).ok().map(ChildOf::parent))
-            .find(|e| creatures.contains(*e))
-    };
-    for (node, hook, global) in &hooks {
-        if let Some(object) = owner(node) {
-            let at = to_level.transform_point3(global.translation());
-            let (_, turn, _) = (to_level * global.affine()).to_scale_rotation_translation();
-            nodes
-                .entry(object)
-                .or_default()
-                .crust
-                .push((i32::from(hook.0), at, turn));
-        }
+///
+/// Exclusive: the places are written into core's world (the app writing rules data, plan-b2c's class b'). The bodies and
+/// their models' nodes are read first, the world written, then a placed creature's drawing moved where the script put it.
+pub(in crate::scripting) fn places_to_world(world: &mut World, places: &mut SystemState<Places>) {
+    if !rules::has_rules(world) {
+        return;
     }
-    for (node, name, global) in &named {
-        if let Some(object) = owner(node) {
-            let places = nodes.entry(object).or_default();
-            if matches!(name, NamedNode::Root) {
+    let (bodies, mut nodes) = {
+        let Ok(Places {
+            creatures,
+            parents,
+            hooks,
+            named,
+            roots,
+            ..
+        }) = places.get_mut(world)
+        else {
+            return;
+        };
+        let to_level = roots
+            .single()
+            .map_or(bevy::math::Affine3A::IDENTITY, |r| r.affine().inverse());
+        // The nodes read below, each given to the object whose model holds it: from the nodes up, not down every node of
+        // every model each frame (#333).
+        let mut nodes: HashMap<Entity, ModelPlaces> = HashMap::default();
+        let owner = |node: Entity| {
+            std::iter::successors(Some(node), |e| parents.get(*e).ok().map(ChildOf::parent))
+                .find(|e| creatures.contains(*e))
+        };
+        for (node, hook, global) in &hooks {
+            if let Some(object) = owner(node) {
+                let at = to_level.transform_point3(global.translation());
                 let (_, turn, _) = (to_level * global.affine()).to_scale_rotation_translation();
-                places
-                    .root
-                    .get_or_insert((to_level.transform_point3(global.translation()), turn));
-                continue;
-            }
-            let at = to_level.transform_point3(global.translation());
-            match name {
-                NamedNode::Head => _ = places.head.get_or_insert(at),
-                NamedNode::Prop01 => {
-                    let (_, turn, _) = (to_level * global.affine()).to_scale_rotation_translation();
-                    places.prop01.get_or_insert((at, turn));
-                }
-                NamedNode::Root => continue,
+                nodes
+                    .entry(object)
+                    .or_default()
+                    .crust
+                    .push((i32::from(hook.0), at, turn));
             }
         }
-    }
-    let placed = std::mem::take(&mut world.0.placed);
-    for (entity, object, mut at, walker, acting) in &mut creatures {
-        let Some(o) = world.0.get_mut(object.0) else { continue };
+        for (node, name, global) in &named {
+            if let Some(object) = owner(node) {
+                let places = nodes.entry(object).or_default();
+                if matches!(name, NamedNode::Root) {
+                    let (_, turn, _) = (to_level * global.affine()).to_scale_rotation_translation();
+                    places
+                        .root
+                        .get_or_insert((to_level.transform_point3(global.translation()), turn));
+                    continue;
+                }
+                let at = to_level.transform_point3(global.translation());
+                match name {
+                    NamedNode::Head => _ = places.head.get_or_insert(at),
+                    NamedNode::Prop01 => {
+                        let (_, turn, _) = (to_level * global.affine()).to_scale_rotation_translation();
+                        places.prop01.get_or_insert((at, turn));
+                    }
+                    NamedNode::Root => continue,
+                }
+            }
+        }
+        // Each body as it stands: its drawing's place, its movement controller's state and orientation vector, whether a
+        // cut plays it.
+        let bodies: Vec<_> = creatures
+            .iter()
+            .map(|(entity, object, at, walker, acting)| {
+                (
+                    entity,
+                    object.0,
+                    *at,
+                    walker.map(|w| (w.sound_state(), w.orientation)),
+                    acting,
+                )
+            })
+            .collect();
+        (bodies, nodes)
+    };
+    // The creatures a script placed, each moved where the script put it: its drawing's place and turn, and its walker's
+    // orientation vector.
+    let mut moves = Vec::new();
+    let w = rules::rules_mut(world);
+    let placed = std::mem::take(&mut w.placed);
+    for (entity, id, at, walker, acting) in bodies {
+        let Some(o) = w.get_mut(id) else { continue };
         // Its movement controller's state (+0xB20), which the enter and the leave of combat read inside a script's call.
         if let Some(c) = o.creature_data_mut() {
-            c.movement_state = walker.as_deref().map_or(0, |w| w.sound_state());
+            c.movement_state = walker.map_or(0, |(state, _)| state);
         }
-        if placed.contains(&object.0) {
-            // Its effects' emitters leave no streak along the move (SetPlaceTeleport 0x00547940).
-            teleports.write(crate::render::vfx::PlaceTeleport(entity));
-            at.translation = o.position.glam();
-            at.rotation = Quat::from_rotation_z(o.facing().to_radians());
-            if let Some(mut walker) = walker {
-                walker.orientation = o.orientation;
-            }
+        if placed.contains(&id) {
+            moves.push((
+                entity,
+                o.position.glam(),
+                Quat::from_rotation_z(o.facing().to_radians()),
+                o.orientation,
+            ));
             continue;
         }
         if !acting {
@@ -94,8 +116,8 @@ pub(in crate::scripting) fn places_to_world(
             // The creature's orientation vector (+0x130) is what its movement controller's update leaves in the frame
             // (`MovementController::Update` 0x00A644E0 turns the frame's copy, `CCObject::SetOrientation` 0x00694CE0 writes it
             // back): the walker's vector as it is, not the bearing of the drawn turn made a vector again.
-            match walker.as_deref() {
-                Some(walker) => o.orientation = walker.orientation,
+            match walker {
+                Some((_, orientation)) => o.orientation = orientation,
                 None => o.set_facing(at.rotation.to_euler(EulerRot::ZYX).0.to_degrees()),
             }
         }
@@ -122,6 +144,50 @@ pub(in crate::scripting) fn places_to_world(
         // Its node Prop01, where a plain ranged attack's arrow is held (as `crate::render::vfx::hold_point` finds it, crust 0).
         c.prop01 = prop01.map(|(at, turn)| (at.core(), turn.core()));
     }
+    let Ok(mut p) = places.get_mut(world) else {
+        return;
+    };
+    for (entity, translation, rotation, orientation) in moves {
+        // Its effects' emitters leave no streak along the move (SetPlaceTeleport 0x00547940).
+        p.teleports.write(crate::render::vfx::PlaceTeleport(entity));
+        if let Ok((_, _, mut at, walker, _)) = p.creatures.get_mut(entity) {
+            at.translation = translation;
+            at.rotation = rotation;
+            if let Some(mut walker) = walker {
+                walker.orientation = orientation;
+            }
+        }
+    }
+}
+
+/// What [`places_to_world`] reads of the app and moves: the bodies, their models' nodes and the level's root, and the
+/// teleports of the placed.
+#[derive(SystemParam)]
+pub(in crate::scripting) struct Places<'w, 's> {
+    teleports: MessageWriter<'w, crate::render::vfx::PlaceTeleport>,
+    creatures: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static ScriptObject,
+            &'static mut Transform,
+            Option<&'static mut crate::world::level::Walker>,
+            Has<crate::conversation::cutscene::Acting>,
+        ),
+    >,
+    parents: Query<'w, 's, &'static ChildOf>,
+    hooks: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static crate::creature::model_parts::CrustHook,
+            &'static GlobalTransform,
+        ),
+    >,
+    named: Query<'w, 's, (Entity, &'static NamedNode, &'static GlobalTransform)>,
+    roots: Query<'w, 's, &'static GlobalTransform, With<crate::world::level::LevelRoot>>,
 }
 
 /// A creature a script has just placed (`SetPosition`, a pooled creature taken by `CreateObject`: the world's `placed`) is moved
@@ -130,7 +196,7 @@ pub(in crate::scripting) fn places_to_world(
 /// beginning in the frame of the placement to search from the creature's drawn place (a pooled creature taken from its
 /// parking at (65505, 65505) found no path, #417). `places_to_world` still takes the list and does the same.
 pub(in crate::scripting) fn place_early(
-    world: Res<ScriptWorld>,
+    rules: rules::Rules,
     mut teleports: MessageWriter<crate::render::vfx::PlaceTeleport>,
     mut creatures: Query<(
         Entity,
@@ -140,7 +206,7 @@ pub(in crate::scripting) fn place_early(
     )>,
     pass: Res<crate::scripting::world_pass::PassCreature>,
 ) {
-    if !world.0.placed.contains(&pass.id) {
+    if !rules.placed.contains(&pass.id) {
         return;
     }
     let mut turn = creatures.iter_many_mut(&pass.entity);
@@ -149,10 +215,10 @@ pub(in crate::scripting) fn place_early(
         let Ok((entity, object, mut at, walker)) = item else {
             continue;
         };
-        if !world.0.placed.contains(&object.0) {
+        if !rules.placed.contains(&object.0) {
             continue;
         }
-        let Some(o) = world.0.get(object.0) else { continue };
+        let Some(o) = rules.get(object.0) else { continue };
         teleports.write(crate::render::vfx::PlaceTeleport(entity));
         at.translation = o.position.glam();
         at.rotation = Quat::from_rotation_z(o.facing().to_radians());
@@ -217,11 +283,11 @@ mod acting_places {
     #[test]
     fn an_acting_creature_keeps_its_own_place() {
         let mut app = App::new();
-        app.init_resource::<ScriptWorld>()
-            .add_message::<crate::render::vfx::PlaceTeleport>()
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        app.add_message::<crate::render::vfx::PlaceTeleport>()
             .add_systems(Update, places_to_world);
         let (acting, walking) = {
-            let w = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
+            let w = rules::rules_mut(app.world_mut());
             let area = w.add(
                 ObjectType::Area,
                 "area",
@@ -252,12 +318,12 @@ mod acting_places {
             .id();
         app.world_mut().spawn((ScriptObject(walking), moved));
         app.update();
-        let place = |app: &App, o: u32| app.world().resource::<ScriptWorld>().0.get(o).unwrap().position;
+        let place = |app: &App, o: u32| rules::rules(app.world()).get(o).unwrap().position;
         assert_eq!(place(&app, acting), Vec3::new(1.0, 2.0, 3.0).core());
         assert_eq!(place(&app, walking), Vec3::new(9.0, 9.0, 0.0).core());
         // A script's SetPosition on the acting creature: its place is the script's, and its drawing goes there.
         {
-            let w = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
+            let w = rules::rules_mut(app.world_mut());
             w.get_mut(acting).unwrap().position = Vec3::new(5.0, 6.0, 7.0).core();
             w.placed.push(acting);
         }
@@ -274,11 +340,11 @@ mod acting_places {
     #[test]
     fn a_crust_node_is_placed_at_its_world_translation() {
         let mut app = App::new();
-        app.init_resource::<ScriptWorld>()
-            .add_message::<crate::render::vfx::PlaceTeleport>()
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        app.add_message::<crate::render::vfx::PlaceTeleport>()
             .add_systems(Update, places_to_world);
         let id = {
-            let w = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
+            let w = rules::rules_mut(app.world_mut());
             let area = w.add(
                 ObjectType::Area,
                 "area",
@@ -303,7 +369,7 @@ mod acting_places {
             GlobalTransform::from_xyz(5.0, 7.0, 9.0),
         ));
         app.update();
-        let w = &app.world().resource::<ScriptWorld>().0;
+        let w = rules::rules(app.world());
         assert_eq!(
             w.get(id).unwrap().posed.crust_nodes,
             vec![(3, Vec3::new(5.0, 7.0, 9.0).core())]

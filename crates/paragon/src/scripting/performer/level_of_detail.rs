@@ -1,8 +1,9 @@
 //! The creatures' level of detail bands and the scene's fades.
 
-use crate::scripting::{ScriptObject, ScriptWorld};
+use crate::scripting::{ScriptObject, rules};
 use crate::vector::ToCore;
 use crate::vector::ToGlam;
+use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::gui::GameMode;
@@ -28,16 +29,8 @@ use paragon_core::gui::GameMode;
 /// 0x00617240), and the pass only shows or hides it (`paragon_core::world::objects::scene::shown_at`); the band an object is put in is used for a
 /// creature alone here. Not modelled: the bands' cost cap.
 pub(in crate::scripting) fn lod_bands(
-    time: Res<Time>,
-    real: Res<Time<Real>>,
-    mut world: ResMut<ScriptWorld>,
-    install: Res<crate::world::level::Install>,
-    game_camera: Option<Res<crate::camera::GameCamera>>,
-    cut: Option<Res<crate::conversation::cutscene::Cutscenes>>,
-    dialogue: Option<Res<crate::conversation::dialogue::open_conversation::Dialogue>>,
-    lod_origin: Option<Res<crate::conversation::line_camera::LodOrigin>>,
-    cameras: Query<&Transform, With<crate::render::render_path::PathCamera>>,
-    figures: Query<(&ScriptObject, Option<&crate::world::level::ClipTree>, &Transform)>,
+    world: &mut World,
+    scene: &mut SystemState<LodScene>,
     mut timing: Local<(
         paragon_core::game::performing::LodManager,
         paragon_core::game::performing::ChunkOrigin,
@@ -46,20 +39,56 @@ pub(in crate::scripting) fn lod_bands(
     mut doors: Local<HashMap<i32, bool>>,
     mut cut_seen: Local<Option<String>>,
     mut line_seen: Local<Option<(String, u32)>>,
-    movies: Option<Res<crate::ui::video::Movies>>,
 ) {
+    if !rules::has_rules(world) {
+        return;
+    }
+    // What the pass reads of the app, taken before the rules run over the whole world (exclusive: the band pass and the
+    // origin's copy are core's over every scene-controlled object).
+    let Ok(LodScene {
+        time,
+        real,
+        install,
+        game_camera,
+        cut,
+        dialogue,
+        lod_origin,
+        cameras,
+        figures,
+        movies,
+    }) = scene.get(world)
+    else {
+        return;
+    };
+    let install = install.0.clone();
+    let movie_playing = movies.as_ref().is_some_and(|m| m.playing());
+    let focus = game_camera.as_ref().and_then(|c| c.eye_and_focus()).map(|(_, f)| f);
+    let (dt, game_dt) = (real.delta_secs(), time.delta_secs());
+    // The cut playing: its name, its LOD position and the objects its player has bound.
+    let playing = cut
+        .as_ref()
+        .and_then(|c| c.playing.as_ref())
+        .map(|p| (p.name.clone(), p.lod_position(), p.bound_objects()));
+    let dialogue_playing = dialogue.as_ref().is_some_and(|d| d.is_playing());
+    let lod_origin = lod_origin.as_ref().and_then(|o| o.0.clone());
+    let camera = cameras.single().ok().map(|c| c.translation);
+    // Each drawn creature's look and its model's place: where it is drawn, which a cut moves while the object's own
+    // position stays where the cut found it (#345: Gorim, his object 10 m off at the conversation's start, drew his level
+    // 2 armour in close shots).
+    let shown: HashMap<u32, (Option<(i32, i32)>, Vec3)> = figures
+        .iter()
+        .map(|(o, tree, at)| (o.0, (tree.map(|t| (t.appearance, t.gender)), at.translation)))
+        .collect();
+    let world = rules::rules_mut(world);
     use paragon_core::game::performing::{Candidate, ChunkOrigin, PassContext};
     // `GameMode::Update` (0x00694640, 0x0069465D) runs `LodManager::Update` only when the mode's slot 0x44 says so; its
     // timer takes no time while it does not (it advances inside the update).
-    let movie_playing = movies.as_ref().is_some_and(|m| m.playing());
-    let mode = world.0.game_mode_controller.mode();
-    let focus = game_camera.as_ref().and_then(|c| c.eye_and_focus()).map(|(_, f)| f);
+    let mode = world.game_mode_controller.mode();
     let (manager, chunk_origin) = &mut *timing;
     // The pass's point is the ChunkManager's +0x550 as the previous frame's module update left it (`ChunkOrigin`): this
     // frame's camera has set the focus already (slot 0x58), the copy comes after the pass (CCModule::Update, last, below).
     // Before any copy the focus itself stands in.
     let origin = chunk_origin.point().glam().or(focus);
-    let (dt, game_dt) = (real.delta_secs(), time.delta_secs());
     let cutscene = mode == GameMode::Cutscene;
     let cx = PassContext {
         explore: mode == GameMode::Explore,
@@ -70,13 +99,6 @@ pub(in crate::scripting) fn lod_bands(
     // The tick count `ClassifyDistancesTimed` reads (`GetTickCount` 0x00618F89): real milliseconds.
     let began_at = std::time::Instant::now();
     let mut clock = || began_at.elapsed().as_millis() as u64;
-    // Each drawn creature's look and its model's place: where it is drawn, which a cut moves while the object's own
-    // position stays where the cut found it (#345: Gorim, his object 10 m off at the conversation's start, drew his level
-    // 2 armour in close shots).
-    let shown: HashMap<u32, (Option<(i32, i32)>, Vec3)> = figures
-        .iter()
-        .map(|(o, tree, at)| (o.0, (tree.map(|t| (t.appearance, t.gender)), at.translation)))
-        .collect();
     // `RebuildBands` over the list of scene-controlled objects (0x00618DC0): each creature's and placeable's `BandDistance`
     // from the point `eye` (`UpdateOrigin` 0x006170B0) and LOD class (+0x240, `Object::lod_class`: 0 for the party and the non-party
     // followers, 1 once removed from either or given an appearance, the constructor's 2 else).
@@ -94,13 +116,13 @@ pub(in crate::scripting) fn lod_bands(
             let size = match look {
                 Some((appearance, gender)) if creature => *sizes
                     .entry((appearance, gender))
-                    .or_insert_with(|| crate::world::level::appearance_size(&install.0, appearance, gender)),
+                    .or_insert_with(|| crate::world::level::appearance_size(&install, appearance, gender)),
                 _ => 0.0,
             };
             let door = !creature
                 && *doors
                     .entry(o.appearance)
-                    .or_insert_with(|| crate::movement::ground::is_door(&install.0, o.appearance));
+                    .or_insert_with(|| crate::movement::ground::is_door(&install, o.appearance));
             list.push(Candidate {
                 id,
                 distance: paragon_core::game::performing::band_distance(w, id, eye.core(), model, size, door),
@@ -115,31 +137,26 @@ pub(in crate::scripting) fn lod_bands(
         paragon_core::game::performing::update_origin(w).map(|eye| gather(w, eye.glam()))
     };
     'frame: {
-        if !world.0.should_update_lod(movie_playing) {
+        if !world.should_update_lod(movie_playing) {
             break 'frame;
         }
         // The objects `IsObjectInDialogOrCutscene` (0x005D5600) answers for, which the pass leaves as they are: in dialogue
         // mode with no conversation open the player's bound objects (with one open the answer is its participant list's alone,
         // `World::frozen`, which `World::is_participant` reads itself, 0x0068CC30); in a cutscene the player's bound objects
         // (`GameModeCutscene::HasActor`).
-        let cut_bound = || {
-            cut.as_ref()
-                .and_then(|c| c.playing.as_ref())
-                .map(|p| p.bound_objects())
-                .unwrap_or_default()
-        };
-        world.0.scene_bound = match mode {
-            GameMode::Dialog if dialogue.as_ref().is_some_and(|d| d.is_playing()) => Default::default(),
+        let cut_bound = || playing.as_ref().map(|p| p.2.clone()).unwrap_or_default();
+        world.scene_bound = match mode {
+            GameMode::Dialog if dialogue_playing => Default::default(),
             GameMode::Dialog | GameMode::Cutscene => cut_bound().into_iter().collect(),
             _ => Default::default(),
         };
         // An activation, a party join or a mode's entry asks for the pass at once (the exe's timer set to -1).
-        if std::mem::take(&mut world.0.band_pass_due) {
+        if std::mem::take(&mut world.band_pass_due) {
             manager.ask();
         }
         // A cut's start runs the pass at once from its own LOD origin, as it binds (0x007D3A10 at 0x007E3EE4, then
         // LodManager::Update with 1000 s), so its first frame isn't drawn at the bands the explore camera left.
-        let cut_now = cut.as_ref().and_then(|c| c.playing.as_ref()).map(|p| p.name.as_str());
+        let cut_now = playing.as_ref().map(|p| p.0.as_str());
         let began = cut_now.is_some() && cut_now != cut_seen.as_deref();
         if cut_now != cut_seen.as_deref() {
             *cut_seen = cut_now.map(str::to_owned);
@@ -148,7 +165,6 @@ pub(in crate::scripting) fn lod_bands(
         // its end at once (ShowLine 0x0068E250), once the camera is placed for it.
         let line_origin = lod_origin
             .as_ref()
-            .and_then(|o| o.0.as_ref())
             .filter(|_| mode == GameMode::Dialog && cut_now.is_none());
         let line_began =
             line_origin.is_some_and(|(file, line, _)| line_seen.as_ref().is_none_or(|s| s.0 != *file || s.1 != *line));
@@ -159,21 +175,21 @@ pub(in crate::scripting) fn lod_bands(
         } else {
             *line_seen = None;
         }
-        let Ok(camera) = cameras.single() else { break 'frame };
-        let eye = match (cut.as_ref().and_then(|c| c.playing.as_ref()), origin) {
-            (Some(playing), _) => playing.lod_position(),
+        let Some(camera) = camera else { break 'frame };
+        let eye = match (playing.as_ref(), origin) {
+            (Some(playing), _) => playing.1,
             (None, _) if line_origin.is_some() => line_origin.map_or(Vec3::ZERO, |(.., at)| *at),
             (None, Some(origin)) if !cutscene => origin,
-            _ => crate::audio::mixer::to_game(camera.translation),
+            _ => crate::audio::mixer::to_game(camera),
         };
         // The layout's +0x550 (`LodManager::UpdateOrigin` 0x006170B0 reads it): a conversation camera's place (0x0068D4B0) or a
         // cutscene's LOD position (0x007D3A10), else the focus the module's update copied (`ChunkManager::Update` 0x005CA1B0).
         // `IsObjectNearCameraFocus` (0x007C4AE0) reads it from `World::layout_origin`.
-        world.0.layout_origin = Some(eye.core());
+        world.layout_origin = Some(eye.core());
         // The frame's own call, then the cut's and the line's with a thousand seconds (always due).
-        manager.update(&mut world.0, game_dt, cx, &mut from_origin, 0, &mut clock);
+        manager.update(world, game_dt, cx, &mut from_origin, 0, &mut clock);
         if began || line_began {
-            manager.update(&mut world.0, 1000.0, cx, &mut from_origin, 0, &mut clock);
+            manager.update(world, 1000.0, cx, &mut from_origin, 0, &mut clock);
         }
     }
     // `CCModule::Update` (0x006946D0), last: `ChunkManager::Update` 0x005CA1B0 copies the focus the camera set into the
@@ -184,12 +200,12 @@ pub(in crate::scripting) fn lod_bands(
         && let Some(f) = focus
         && {
             let jumped = chunk_origin.copy_focus(f.core(), mode == GameMode::Explore);
-            world.0.layout_origin = chunk_origin.point();
+            world.layout_origin = chunk_origin.point();
             jumped
         }
     {
         manager.update(
-            &mut world.0,
+            world,
             1000.0,
             cx,
             &mut from_origin,
@@ -202,6 +218,40 @@ pub(in crate::scripting) fn lod_bands(
 /// The fades of the scene's objects each frame (`CCObject::UpdateFade` 0x00695A90, from the client AI master's update, paused
 /// or not): an object the band pass hid leaves the scene when its half second is over. The render clock's, not the
 /// game's (`paragon_core::world::objects::scene::tick_scene`).
-pub(in crate::scripting) fn scene_fades(time: Res<Time>, real: Res<Time<Real>>, mut world: ResMut<ScriptWorld>) {
-    paragon_core::world::objects::scene::tick_scene(&mut world.0, real.delta_secs(), time.delta_secs());
+/// Exclusive, in the client pass: the fade is core's over every object of the scene.
+pub(in crate::scripting) fn scene_fades(world: &mut World) {
+    let (Some(game), Some(real)) = (
+        world.get_resource::<Time>().map(Time::delta_secs),
+        world.get_resource::<Time<Real>>().map(Time::delta_secs),
+    ) else {
+        return;
+    };
+    if !rules::has_rules(world) {
+        return;
+    }
+    paragon_core::world::objects::scene::tick_scene(rules::rules_mut(world), real, game);
+}
+
+/// What the band pass reads of the app: the clocks, the install, the cameras, the cut and the conversation playing, the
+/// movies, and each drawn figure's look and place.
+#[derive(SystemParam)]
+pub(in crate::scripting) struct LodScene<'w, 's> {
+    time: Res<'w, Time>,
+    real: Res<'w, Time<Real>>,
+    install: Res<'w, crate::world::level::Install>,
+    game_camera: Option<Res<'w, crate::camera::GameCamera>>,
+    cut: Option<Res<'w, crate::conversation::cutscene::Cutscenes>>,
+    dialogue: Option<Res<'w, crate::conversation::dialogue::open_conversation::Dialogue>>,
+    lod_origin: Option<Res<'w, crate::conversation::line_camera::LodOrigin>>,
+    cameras: Query<'w, 's, &'static Transform, With<crate::render::render_path::PathCamera>>,
+    figures: Query<
+        'w,
+        's,
+        (
+            &'static ScriptObject,
+            Option<&'static crate::world::level::ClipTree>,
+            &'static Transform,
+        ),
+    >,
+    movies: Option<Res<'w, crate::ui::video::Movies>>,
 }
