@@ -385,11 +385,9 @@ mod tests {
     /// A creature in area 1 with health current 40.9 of a base 50.7.
     fn creature(world: &mut World) -> u32 {
         let id = world.add(ObjectType::Creature, "c", "", 1, Vec3::ZERO);
-        let o = world.get_mut(id).unwrap();
-        o.properties
-            .store(crate::game::combat::HEALTH, crate::world::properties::CURRENT, 40.9);
-        o.properties
-            .store(crate::game::combat::HEALTH, crate::world::properties::BASE, 50.7);
+        let o = world.properties_mut(id).unwrap();
+        o.store(crate::game::combat::HEALTH, crate::world::properties::CURRENT, 40.9);
+        o.store(crate::game::combat::HEALTH, crate::world::properties::BASE, 50.7);
         id
     }
 
@@ -491,11 +489,10 @@ mod tests {
             stats_floaty_numbers(&world, id, true, false).flags,
             STATS_NAME_AND_HEALTH + STATS_HOSTILE + STATS_IN_PARTY
         );
-        world.get_mut(id).unwrap().properties.store(
-            crate::game::combat::HEALTH,
-            crate::world::properties::CURRENT,
-            0.0,
-        );
+        world
+            .properties_mut(id)
+            .unwrap()
+            .store(crate::game::combat::HEALTH, crate::world::properties::CURRENT, 0.0);
         assert_eq!(
             stats_floaty_numbers(&world, id, false, false).flags,
             STATS_NAME_AND_HEALTH + STATS_DEAD + STATS_HOSTILE

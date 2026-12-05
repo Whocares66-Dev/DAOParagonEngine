@@ -122,9 +122,8 @@ fn the_frames_drain_comes_after_the_client_pass() {
     let mut w = world();
     w.game_mode_controller.set_mode_for_test(GameMode::Explore);
     let c = creature(&mut w, "rec");
-    w.get_mut(c)
+    w.abilities_mut(c)
         .unwrap()
-        .abilities
         .cooldowns_mut()
         .running(COOLING, "", 4.0, 4.0);
     // SetLocalInt(OBJECT_SELF, "LEFT", FloatToInt(GetRemainingCooldown(OBJECT_SELF, COOLING, "") * 1000.0)).

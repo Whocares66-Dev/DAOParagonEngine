@@ -369,7 +369,7 @@ fn a_projectile_load_makes_one_of_the_first_item_with_a_projectile() {
         let before = w.ids().len();
         assert_eq!(load(&mut w, &data, p), None, "{base:?}");
         assert_eq!(w.ids().len(), before);
-        assert!(seen(&w, p).loaded.queue.is_empty());
+        assert!(w.loaded_shots(p).unwrap().queue.is_empty());
     }
     // 5 passed over, 7 the one, 8 never read.
     held_item(&mut w, p, 7);
@@ -379,7 +379,7 @@ fn a_projectile_load_makes_one_of_the_first_item_with_a_projectile() {
         .locals
         .ints
         .insert("ITEM_CRUST".into(), 42);
-    let before = seen(&w, p).loaded.clone();
+    let before = w.loaded_shots(p).unwrap().clone();
     let first = load(&mut w, &data, p).unwrap();
     let shot = seen(&w, first).projectile.clone().unwrap();
     let area = w.place(p).unwrap().area;
@@ -393,7 +393,7 @@ fn a_projectile_load_makes_one_of_the_first_item_with_a_projectile() {
         (Phase::Held, OBJECT_INVALID, OBJECT_INVALID)
     );
     let second = load(&mut w, &data, p).unwrap();
-    let loaded = &seen(&w, p).loaded;
+    let loaded = w.loaded_shots(p).unwrap();
     assert_eq!(loaded.queue, [first, second], "each at the back");
     assert_eq!(loaded.look_loaded, before.look_loaded, "the look-at untouched");
     assert_eq!(loaded.look_parts, before.look_parts);
@@ -431,7 +431,7 @@ fn a_loaded_projectile_is_held_through_the_projectiles_updates() {
     assert!(w.next_due().is_none());
     assert_eq!(seen(&w, id).projectile.as_ref().map(|s| s.phase), Some(Phase::Held));
     assert_eq!(
-        (w.place(id).unwrap().position, &seen(&w, p).loaded.queue),
+        (w.place(id).unwrap().position, &w.loaded_shots(p).unwrap().queue),
         (at, &vec![id])
     );
 }

@@ -677,9 +677,9 @@ mod tests {
     fn creature_with_properties() -> (World, u32, u32) {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-        let o = w.get_mut(c).unwrap();
-        o.properties.store(1, BASE, 10.0);
-        o.properties.store(1, MODIFIER, 3.0);
+        let o = w.properties_mut(c).unwrap();
+        o.store(1, BASE, 10.0);
+        o.store(1, MODIFIER, 3.0);
         set_health(&mut w, c, 25.0);
         (w, area, c)
     }
@@ -753,7 +753,7 @@ mod tests {
     fn get_creature_property_0x0066cf60_answers_minus_one_for_anything_not_a_creature() {
         let (mut w, area, _) = creature_with_properties();
         let placeable = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(2.0, 0.0, 0.0));
-        w.get_mut(placeable).unwrap().properties.store(1, BASE, 10.0);
+        w.properties_mut(placeable).unwrap().store(1, BASE, 10.0);
         assert_eq!(get_property(&mut w, placeable, 1, BASE), [Value::Float(-1.0)]);
         assert_eq!(get_property(&mut w, OBJECT_INVALID, 1, BASE), [Value::Float(-1.0)]);
     }
@@ -1236,11 +1236,11 @@ mod tests {
         world.standing_mut(c).unwrap().allegiance.group = 0;
         let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         for o in [c, p] {
-            let props = &mut world.get_mut(o).unwrap().properties;
+            let props = world.properties_mut(o).unwrap();
             props.store(crate::game::combat::HEALTH, BASE, 50.0);
             props.store(crate::game::combat::HEALTH, CURRENT, 50.0);
         }
-        world.get_mut(c).unwrap().properties.store(ATTRIBUTE, BASE, 10.0);
+        world.properties_mut(c).unwrap().store(ATTRIBUTE, BASE, 10.0);
         (world, c, p)
     }
 
@@ -1386,7 +1386,7 @@ mod tests {
         let (mut w, c, p) = set_creature_property_world();
         set_creature_property(&mut w, p, HEALTH, 0.0, CURRENT);
         set_creature_property(&mut w, p, HEALTH, 70.0, BASE);
-        let props = &w.get(p).unwrap().properties;
+        let props = w.properties(p).unwrap();
         assert_eq!(Some(&props.value(HEALTH, CURRENT)), Some(&50.0));
         assert_eq!(Some(&props.value(HEALTH, BASE)), Some(&50.0));
         assert_eq!(death_effects(&w, p), 0);
@@ -2913,7 +2913,7 @@ mod tests {
     fn get_creature_property_0x0066d0e0_answers_total_base_current_modifier_by_type() {
         use crate::world::properties::{BASE, CURRENT, MODIFIER, TOTAL};
         let (mut w, c, _) = set_creature_property_world();
-        let props = &mut w.get_mut(c).unwrap().properties;
+        let props = w.properties_mut(c).unwrap();
         props.store(crate::game::combat::HEALTH, MODIFIER, 6.0);
         props.store(crate::game::combat::HEALTH, CURRENT, 20.0);
         let health = crate::game::combat::HEALTH;
@@ -2929,7 +2929,7 @@ mod tests {
     fn get_creature_property_0x0066d0e0_pushes_the_float_untruncated() {
         use crate::world::properties::{BASE, MODIFIER};
         let (mut w, c, _) = set_creature_property_world();
-        let props = &mut w.get_mut(c).unwrap().properties;
+        let props = w.properties_mut(c).unwrap();
         props.store(ATTRIBUTE, BASE, 12.75);
         props.store(ATTRIBUTE, MODIFIER, -2.5);
         assert_eq!(

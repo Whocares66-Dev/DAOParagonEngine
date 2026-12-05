@@ -111,8 +111,8 @@ pub(crate) fn update_property_flagged(
     }
     properties::read_property_tables(game.world, game.tables());
     let old = property(game.world, game.tables(), o, p, CURRENT).unwrap_or(0.0);
-    if let Some(x) = game.world.get_mut(o) {
-        x.properties.add(p, value, delta);
+    if let Some(x) = game.world.properties_mut(o) {
+        x.add(p, value, delta);
     }
     notify_property_changed(game, o, p, old, flag);
 }
@@ -244,8 +244,8 @@ pub(crate) fn remove_death_effects(game: &mut Game<'_>, o: u32) {
 /// 0x0065A388): the health property's own `SetCurrent` (0x0079C8D0, held within its minimum and its total), not the stats'
 /// writer, so no one is told: a health set to 0 this way is no death.
 pub(crate) fn set_health(world: &mut World, o: u32, value: i32) {
-    if let Some(x) = world.get_mut(o) {
-        x.properties.set(HEALTH, CURRENT, value as f32);
+    if let Some(x) = world.properties_mut(o) {
+        x.set(HEALTH, CURRENT, value as f32);
     }
 }
 

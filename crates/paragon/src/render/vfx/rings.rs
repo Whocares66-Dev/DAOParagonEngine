@@ -210,8 +210,8 @@ pub(crate) fn ring_creatures(
     // `CCParty::IsSelected` (0x006316D0) at 0x006AACBA: the party's whole selection, not the controlled creature alone.
     let selection = paragon_core::game::party::selection::selection(w);
     let controlled_has_ability = w
-        .get(controlled)
-        .is_some_and(|c| c.abilities.holds(selection_ring::ABILITY));
+        .abilities(controlled)
+        .is_some_and(|c| c.holds(selection_ring::ABILITY));
     // The pass of a paused or held world (`UpdateObjectsPaused` 0x0064A100, 0x0064A18A) chooses for every creature.
     let paused_pass = w.paused() || w.world_held();
     let mut creatures = HashMap::new();

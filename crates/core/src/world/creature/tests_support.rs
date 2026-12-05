@@ -68,7 +68,7 @@ pub(crate) fn stranger(w: &mut World) -> u32 {
 }
 
 pub(crate) fn held(w: &World, o: u32) -> Vec<i32> {
-    w.get(o).unwrap().abilities.iter().copied().collect()
+    w.abilities(o).unwrap().iter().copied().collect()
 }
 
 /// The trees `o` asked applied or removed, in order.

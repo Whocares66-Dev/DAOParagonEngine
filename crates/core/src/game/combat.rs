@@ -272,11 +272,11 @@ pub struct CreatureData {
 /// An object's property of a value type, as `GetCreatureProperty` answers it, for tests.
 #[cfg(test)]
 pub(crate) fn property(
-    o: &crate::world::state::object::Object,
+    properties: &crate::world::properties::set::CreatureProperties,
     property: i32,
     value: crate::world::properties::PropertyValue,
 ) -> f32 {
-    o.properties.value(property, value)
+    properties.value(property, value)
 }
 
 /// Whether `a` and `b` are hostile, as the exe's IsObjectHostile (0x0064B900, DAOLib
@@ -345,13 +345,16 @@ pub(crate) fn is_creature(world: &World, o: u32) -> bool {
 /// (0x0067D390, asked again each turn), so the index is always inside it and the game never takes that branch.
 pub(crate) fn count_abilities(world: &World, tables: &dyn Data, o: u32, kind: i32, gui: i32) -> i32 {
     use crate::game::abilities::held::AbilityType;
-    let Some(c) = world.get(o).filter(|c| c.kind == ObjectType::Creature) else {
+    if world.get(o).is_none_or(|c| c.kind != ObjectType::Creature) {
+        return 0;
+    }
+    let Some(c) = world.abilities(o) else {
         return 0;
     };
     let data = tables;
     let held: Vec<i32> = match AbilityType::of_number(kind) {
-        None => c.abilities.iter().copied().collect(),
-        Some(kind) => c.abilities.of_type(kind).to_vec(),
+        None => c.iter().copied().collect(),
+        Some(kind) => c.of_type(kind).to_vec(),
     };
     let counted =
         |a: i32| gui == 0 || (gui_ability_record_exists(data, a) && data.m2da_int(1, "GUIType", a, "") == Some(gui));
@@ -384,7 +387,7 @@ pub(crate) fn ability_available(world: &mut World, tables: &dyn Data, o: u32, ab
     ability_open(
         tables,
         level,
-        |id| world.get(o).is_some_and(|c| c.abilities.holds(id)),
+        |id| world.abilities(o).is_some_and(|c| c.holds(id)),
         |p| bases.get(&p).copied().unwrap_or(0.0),
         ability,
     )

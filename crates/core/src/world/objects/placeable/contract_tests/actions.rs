@@ -531,8 +531,8 @@ fn an_unlock_is_enabled_by_the_rogue_on_a_light_lock_or_by_the_key() {
             o.placeable.as_mut().unwrap().lock.key.name = tag.into();
         }
         if case.rogue {
-            object(&mut w, creature)
-                .abilities
+            w.abilities_mut(creature)
+                .unwrap()
                 .give(crate::game::abilities::held::AbilityType::Talent, HIDDEN_ROGUE);
         }
         for tag in case.items {

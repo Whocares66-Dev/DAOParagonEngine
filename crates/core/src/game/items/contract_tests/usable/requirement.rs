@@ -175,10 +175,7 @@ fn combat_magic_reads_a_strength_requirement_as_magic() {
         let hero = g.w.hero();
         let item = g.loose("sword");
         if combat_magic {
-            g.w.get_mut(hero)
-                .unwrap()
-                .abilities
-                .give(AbilityType::Talent, COMBAT_MAGIC);
+            g.w.abilities_mut(hero).unwrap().give(AbilityType::Talent, COMBAT_MAGIC);
         }
         set_total(&mut g, hero, STRENGTH, strength);
         set_total(&mut g, hero, MAGIC, magic);

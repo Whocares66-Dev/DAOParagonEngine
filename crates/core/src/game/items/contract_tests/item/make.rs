@@ -525,9 +525,8 @@ fn a_template_item_its_creature_cannot_use_is_carried_and_not_worn() {
             .floats
             .insert((BITM_BASE, "reqprop1val".into(), HEAVY_BASE), REQUIRED_VALUE);
         let c = if member { b.w.hero() } else { b.stranger() };
-        b.w.get_mut(c)
+        b.w.properties_mut(c)
             .unwrap()
-            .properties
             .store(REQUIRED_PROPERTY, crate::world::properties::BASE, HERO_VALUE);
         b.call(c, LOAD_ITEMS_FROM_TEMPLATE, &[O(c), S(Arc::from("mage")), I(1)]);
         let slots: Vec<i32> = b.w.holdings(c).unwrap().equipped.keys().copied().collect();

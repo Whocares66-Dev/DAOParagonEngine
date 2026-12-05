@@ -151,7 +151,8 @@ pub(crate) fn has_rules(world: &World) -> bool {
 /// The components through which a system has access to the rules' world, for the frame's order check
 /// (`frame::unordered_world_writers`): the state, the clock, the object table, the objects and the components that have
 /// left them (the effects, the place, the activity, the orders, the script state, the model state, the holdings, the
-/// standing); none before the rules' world is registered.
+/// standing, the abilities, the properties, the sub-action progress, the loaded shots); none before the rules' world is
+/// registered.
 pub(crate) fn rules_components(world: &World) -> Vec<bevy::ecs::component::ComponentId> {
     [
         world.component_id::<WorldState>(),
@@ -166,6 +167,10 @@ pub(crate) fn rules_components(world: &World) -> Vec<bevy::ecs::component::Compo
         world.component_id::<ModelState>(),
         world.component_id::<paragon_core::game::items::list_item_location::Holdings>(),
         world.component_id::<paragon_core::world::state::standing::Standing>(),
+        world.component_id::<paragon_core::game::abilities::held::Abilities>(),
+        world.component_id::<paragon_core::world::properties::set::CreatureProperties>(),
+        world.component_id::<paragon_core::game::cast::SubActionProgress>(),
+        world.component_id::<paragon_core::game::end_shared::LoadedShots>(),
     ]
     .into_iter()
     .flatten()

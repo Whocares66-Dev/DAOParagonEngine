@@ -351,7 +351,7 @@ mod chargen_tests {
                 .map(|o| o.resref.clone())
                 .unwrap_or_default()
         };
-        let mut abilities: Vec<i32> = o.abilities.iter().copied().collect();
+        let mut abilities: Vec<i32> = w.abilities(hero).unwrap().iter().copied().collect();
         abilities.sort_unstable();
         let held = w.holdings(hero).unwrap();
         let mut equipped: Vec<(i32, String)> = held.equipped.iter().map(|(s, i)| (*s, resref(*i))).collect();

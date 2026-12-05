@@ -741,11 +741,10 @@ pub struct AttackSlot {
 }
 
 pub fn attack_slot(world: &crate::world::World, creature: u32) -> AttackSlot {
-    let Some(o) = world.get(creature) else {
+    let (Some(o), Some(loaded)) = (world.get(creature), world.loaded_shots(creature)) else {
         return AttackSlot::default();
     };
-    let projectile = o
-        .loaded
+    let projectile = loaded
         .queue
         .first()
         .and_then(|&id| world.get(id))
@@ -3615,9 +3614,8 @@ mod tests {
         };
         world.get_mut(arrow).unwrap().projectile = Some(shot(crate::scripting::value::OBJECT_INVALID));
         world
-            .get_mut(archer)
+            .loaded_shots_mut(archer)
             .unwrap()
-            .loaded
             .on_anim_event_projectile_load(arrow);
         let point = attack_slot(&world, archer);
         assert_eq!(point.slot, Some(archer));
@@ -4732,9 +4730,8 @@ mod look_at_tests {
         };
         world.get_mut(arrow).unwrap().projectile = Some(shot(OBJECT_INVALID));
         world
-            .get_mut(archer)
+            .loaded_shots_mut(archer)
             .unwrap()
-            .loaded
             .on_anim_event_projectile_load(arrow);
         let point = attack_slot(&world, archer);
         assert_eq!(
@@ -4788,9 +4785,8 @@ mod look_at_tests {
         let arrow = world.add(ObjectType::Projectile, "", "", OBJECT_INVALID, Vec3::ZERO);
         world.get_mut(arrow).unwrap().projectile = Some(shot);
         world
-            .get_mut(archer)
+            .loaded_shots_mut(archer)
             .unwrap()
-            .loaded
             .on_anim_event_projectile_load(arrow);
         arrow
     }
@@ -4808,9 +4804,8 @@ mod look_at_tests {
             }
         );
         world
-            .get_mut(archer)
+            .loaded_shots_mut(archer)
             .unwrap()
-            .loaded
             .on_anim_event_projectile_load(9_999);
         assert_eq!(
             attack_slot(&world, archer),

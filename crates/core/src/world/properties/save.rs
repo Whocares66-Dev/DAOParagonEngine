@@ -10,9 +10,8 @@
 //! for the hero alone (`CCCreature::IsHero` 0x00660A20).
 
 use super::property::SavedProperty;
-use super::set::{List, saved_list};
+use super::set::{CreatureProperties, List, saved_list};
 use crate::world::World;
-use crate::world::state::object::Object;
 
 /// The three lists of a creature's save record.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -27,12 +26,12 @@ pub struct SavedProperties {
 
 /// `CreatureProperties::WriteToSave` (0x00797000): a creature's properties into its save record; the party-wide set only
 /// where `is_hero` (`CMP byte ptr [ESP + 0x28], 0x0` at 0x0079707E; `CCCreatureStats::SaveToStruct` 0x0071BA40 passes the
-/// creature's +0x7D4 being 1, at 0x0071BB5F). `o` is the creature as its properties are written (its passives swapped,
-/// `crate::game::abilities::passives::saved_properties`).
-pub fn write_to_save(world: &World, o: &Object, is_hero: bool) -> SavedProperties {
+/// creature's +0x7D4 being 1, at 0x0071BB5F). `properties` are the creature's as they are written (its passives
+/// swapped, `crate::game::abilities::passives::saved_properties`).
+pub fn write_to_save(world: &World, properties: &CreatureProperties, is_hero: bool) -> SavedProperties {
     SavedProperties {
-        own: o.properties.saved(List::Own),
-        heroic: o.properties.saved(List::Heroic),
+        own: properties.saved(List::Own),
+        heroic: properties.saved(List::Heroic),
         party: if is_hero {
             party_properties_saved(world)
         } else {
@@ -51,12 +50,12 @@ pub fn party_properties_saved(world: &World) -> Vec<SavedProperty> {
 /// party-wide at 0x0079614B), the party-wide list only for the hero (`CMP byte [EBP+0xC], 1` at 0x00796058, the flag
 /// `CCCreatureStats::LoadFromStruct` 0x0071EDC0 hands it).
 pub fn load(world: &mut World, o: u32, own: &[SavedProperty], heroic: &[SavedProperty], party: &[SavedProperty]) {
-    if let Some(x) = world.get_mut(o) {
+    if let Some(x) = world.properties_mut(o) {
         for saved in own {
-            x.properties.read_saved(List::Own, saved);
+            x.read_saved(List::Own, saved);
         }
         for saved in heroic {
-            x.properties.read_saved(List::Heroic, saved);
+            x.read_saved(List::Heroic, saved);
         }
     }
     if world.is_hero(o) {

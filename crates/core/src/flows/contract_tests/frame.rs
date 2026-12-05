@@ -54,12 +54,12 @@ fn name(part: HostPart) -> &'static str {
 
 /// Each mark that holds of `w` and is not in `seen` yet, added in the listing's order; `before` the clock before the frame.
 fn note(w: &World, hero: u32, before: f64, seen: &mut Vec<Mark>) {
-    let o = w.get(hero).expect("the hero");
+    let o = w.abilities(hero).expect("the hero");
     let holds = [
         (Mark::Clock, w.clock().now > before),
         (Mark::Switched, w.game_mode_controller.mode() == GameMode::Combat),
         (Mark::HandedOut, w.clip_events.waiting() == 0),
-        (Mark::Cooled, o.abilities.cooldowns().remaining(COOLING, "") < COOLDOWN),
+        (Mark::Cooled, o.cooldowns().remaining(COOLING, "") < COOLDOWN),
         (
             Mark::Drained,
             !w.pending_events()
@@ -95,9 +95,8 @@ impl Walked {
         let hero = scene.hero;
         let w = &mut scene.stage.w;
         w.set_game_mode(GameMode::Combat, false);
-        w.get_mut(hero)
+        w.abilities_mut(hero)
             .expect("the hero")
-            .abilities
             .cooldowns_mut()
             .running(COOLING, "", COOLDOWN, COOLDOWN);
         let mut event = crate::scripting::events::EventData::new(crate::scripting::event_types::heartbeat2::KIND);

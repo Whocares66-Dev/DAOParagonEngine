@@ -686,7 +686,7 @@ fn a_death_makes_an_immortal_creature_mortal() {
         immortal(&mut w, v);
         apply_by(&mut w, None, killer, v, TYPE_DEATH, DURATION_PERMANENT, 0.0);
         assert_eq!(crate::world::creature::immortal::is_immortal(&w, v), 0, "{case}");
-        let minimum = object_of(&w, v).properties.minimum_current(crate::game::combat::HEALTH);
+        let minimum = w.properties(v).unwrap().minimum_current(crate::game::combat::HEALTH);
         assert_eq!(minimum, 0.0, "{case}");
     }
 }

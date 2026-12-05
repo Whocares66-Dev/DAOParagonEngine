@@ -120,12 +120,8 @@ pub fn ability_chains(f: &mut Functions<'_>, creature: u32, kind: i32, mode: i32
             show: d.m2da_int(ABI_BASE, "ShowInCharGen", id, "").unwrap_or(7),
         })
         .collect();
-    let (abilities, appearance) = f
-        .game
-        .world
-        .get(creature)
-        .zip(f.game.world.model_state(creature))
-        .map_or((Default::default(), 0), |(o, m)| (o.abilities.clone(), m.appearance));
+    let abilities = f.game.world.abilities(creature).cloned().unwrap_or_default();
+    let appearance = f.game.world.model_state(creature).map_or(0, |m| m.appearance);
     let has = |id: i32| abilities.holds(id);
     let humanoid = d
         .m2da_string(APPEARANCE, "CombatModelTree", appearance, "")
@@ -530,10 +526,10 @@ mod tests {
         let table = d.table();
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
-        let o = w.get_mut(hero).unwrap();
-        o.abilities = Default::default();
+        let o = w.abilities_mut(hero).unwrap();
+        *o = Default::default();
         for &a in owned {
-            o.abilities.give(crate::game::abilities::held::AbilityType::Talent, a);
+            o.give(crate::game::abilities::held::AbilityType::Talent, a);
         }
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&table);

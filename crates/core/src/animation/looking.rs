@@ -321,7 +321,7 @@ impl LookAt {
         // The stance: the eyes and head off in the combat trees (`SetCombatTrees` 0x006A7F30); a loaded shot's alternate
         // set, which has the body on (`LookAt::Apply` 0x006CA990), as the projectile load wrote it (0x006B72DD).
         self.parts.switches.set_parts_for_combat(heard.combat_trees);
-        let shots = heard.object.and_then(|o| world.get(o)).map(|o| &o.loaded);
+        let shots = heard.object.and_then(|o| world.loaded_shots(o));
         self.parts.switches.loaded = shots.is_some_and(|s| s.look_loaded);
         if let Some(shots) = shots {
             self.parts.switches.alternate = shots.look_parts;

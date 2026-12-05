@@ -1236,7 +1236,7 @@ mod cast_end_tests {
             (None, Some(RESISTANCE))
         );
         assert!(
-            world.get(caster).unwrap().loaded.look_loaded,
+            world.loaded_shots(caster).unwrap().look_loaded,
             "the look-at's loaded set"
         );
     }

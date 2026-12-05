@@ -416,11 +416,11 @@ pub(crate) fn release(world: &mut World, id: u32, tag: &str, item: &ItemData) {
     if was_packed && item.owner == world.party() {
         crate::game::party::item_abilities::remove_item_ability_from_members(world, id, item.ability, tag);
     }
-    let Some(owner) = world.get_mut(item.owner) else {
+    let Some(owner) = world.properties_mut(item.owner) else {
         return;
     };
     for (p, v) in &item.applied {
-        owner.properties.add(*p, MODIFIER, -v);
+        owner.add(*p, MODIFIER, -v);
     }
 }
 

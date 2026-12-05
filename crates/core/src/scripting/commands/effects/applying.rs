@@ -584,7 +584,7 @@ mod tests {
             w.set_property_rows(rows);
             let c = creature(&mut w);
             {
-                let props = &mut w.get_mut(c).unwrap().properties;
+                let props = w.properties_mut(c).unwrap();
                 props.store(HEALTH, BASE, 50.0);
                 props.store(HEALTH, CURRENT, 50.0);
             }
@@ -1038,10 +1038,7 @@ mod tests {
                 assert_eq!(is_immortal(&w, target), 0, "{target}");
             }
             assert_eq!(
-                w.get(c)
-                    .unwrap()
-                    .properties
-                    .minimum_current(crate::game::combat::HEALTH),
+                w.properties(c).unwrap().minimum_current(crate::game::combat::HEALTH),
                 0.0
             );
         }

@@ -462,7 +462,7 @@ pub(crate) fn s(text: &str) -> Value {
 
 /// The creature's armour total (property 11).
 pub(crate) fn armour(w: &World, c: u32) -> f32 {
-    crate::game::combat::property(w.get(c).unwrap(), 11, crate::world::properties::TOTAL)
+    crate::game::combat::property(w.properties(c).unwrap(), 11, crate::world::properties::TOTAL)
 }
 
 // The scripts: by name, "rec" (the recorder) and "genev_tutorial" in every bench, and those a test adds.

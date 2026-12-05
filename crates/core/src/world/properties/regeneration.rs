@@ -36,13 +36,14 @@ pub fn regenerate_one(game: &mut Game<'_>, id: u32, seconds: f32) {
         c.regenerate_ms -= period;
         steps += 1;
     }
-    let old_health = o.properties.current(HEALTH);
-    let old_mana = o.properties.current(MANA_STAMINA);
+    let Some(p) = world.properties_mut(id) else { return };
+    let old_health = p.current(HEALTH);
+    let old_mana = p.current(MANA_STAMINA);
     for _ in 0..steps {
         // Only a current strictly above 0 steps (`FLDZ; FCOMP; TEST AH, 0x5; JP` at 0x0071B1D2 to 0x0071B1DD): a NaN is
         // skipped as 0 is.
-        if o.properties.current(HEALTH) > 0.0 {
-            o.properties.regenerate_all(in_combat);
+        if p.current(HEALTH) > 0.0 {
+            p.regenerate_all(in_combat);
         }
     }
     life::notify_property_changed(game, id, HEALTH, old_health, true); // 0x0071B201

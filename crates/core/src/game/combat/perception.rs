@@ -826,12 +826,12 @@ pub fn refresh_survival(world: &mut World, data: &dyn Data) {
         if world.creature_dead(m) {
             continue;
         }
-        let Some(o) = world.get(m) else { continue };
-        if let Some(r) = (1..=4).rev().find(|r| o.abilities.holds(SURVIVAL_ABILITY + r)) {
+        let Some(o) = world.abilities(m) else { continue };
+        if let Some(r) = (1..=4).rev().find(|r| o.holds(SURVIVAL_ABILITY + r)) {
             rank = rank.max(r);
         }
         max_level = max_level.max(world.property(m, 15, crate::world::properties::TOTAL) as i32);
-        darkspawn |= o.abilities.holds(SENSE_DARKSPAWN);
+        darkspawn |= o.holds(SENSE_DARKSPAWN);
     }
     // The tables are static: the rows are read where the tables give them and kept for a later call whose tables
     // give none (the party's own joins from the host, a screen's, made with no tables installed).

@@ -904,7 +904,8 @@ fn create_reads_its_template_and_spawns() {
         ),
         (3, 2, 3)
     );
-    assert!(o.abilities.holds(90081) && o.abilities.holds(90102));
+    let abilities = world.abilities(demon).unwrap();
+    assert!(abilities.holds(90081) && abilities.holds(90102));
     assert_eq!(crate::test_support::creature_data(o).perception.range(), 30.0);
     assert_eq!(s.locals.ints.get("CREATURE_SPAWNED"), Some(&0));
     assert_eq!(o.dialog.conversation, "bhm600_demon_new");

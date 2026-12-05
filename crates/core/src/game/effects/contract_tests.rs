@@ -519,8 +519,8 @@ fn requested(w: &mut World, data: Option<&dyn Data>) -> Vec<String> {
 fn write_health(w: &mut World, c: u32, value: f32) -> Vec<String> {
     use crate::game::combat::HEALTH;
     use crate::world::properties::CURRENT;
-    let old = w.get(c).map_or(0.0, |o| o.properties.value(HEALTH, CURRENT));
-    w.get_mut(c).unwrap().properties.store(HEALTH, CURRENT, value);
+    let old = w.properties(c).map_or(0.0, |o| o.value(HEALTH, CURRENT));
+    w.properties_mut(c).unwrap().store(HEALTH, CURRENT, value);
     rule(w, None, |f| {
         crate::world::creature::life::notify_property_changed(&mut f.game, c, HEALTH, old, true)
     })

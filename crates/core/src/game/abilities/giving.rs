@@ -32,7 +32,7 @@ use crate::tables::{abi_base, guitypes};
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::properties::TreeOrder;
-use crate::world::state::object::{Object, ObjectType};
+use crate::world::state::object::ObjectType;
 
 /// Whether the creature is being read from a save (creature +0xC58, set by `CCCreature::Load` 0x006ABDC0 across the
 /// template's lists and the save's): an ability given then adds no passive and tells no script.
@@ -94,31 +94,27 @@ pub fn add_ability(game: &mut Game<'_>, creature: u32, ability: i32, item: Optio
     };
     let held = game
         .world
-        .get(creature)
-        .is_some_and(|o| o.abilities.of_type(kind).contains(&ability));
+        .abilities(creature)
+        .is_some_and(|o| o.of_type(kind).contains(&ability));
     if held && !(kind == AbilityType::Item && item.is_some()) {
         return false; // 0x0071EB1E..0x0071EB34
     }
     if !held {
-        if let Some(o) = game.world.get_mut(creature) {
-            o.abilities.push(kind, ability); // CALL 0x0076B540
+        if let Some(o) = game.world.abilities_mut(creature) {
+            o.push(kind, ability); // CALL 0x0076B540
         }
         if membership::in_party(game.world, creature) {
             perception::refresh_survival(game.world, game.tables()); // CALL 0x00631F30 at 0x0071EB7F
         }
         let tables = game.tables();
-        if let Some(o) = game.world.get_mut(creature) {
-            o.count_tree_in(tables, ability);
-        }
+        count_tree_in(game.world, creature, tables, ability);
     }
     // The item's tag, empty where the item is not one (0x0071EC16..0x0071EC2C).
     let item_tag = item
         .and_then(|i| game.world.get(i).filter(|o| o.kind == ObjectType::Item))
         .map(|o| o.tag.clone());
-    if let Some(o) = game.world.get_mut(creature) {
-        o.abilities
-            .cooldowns
-            .find_or_create(ability, item_tag.as_deref().unwrap_or("")); // CALL 0x0071D6D0
+    if let Some(o) = game.world.abilities_mut(creature) {
+        o.cooldowns.find_or_create(ability, item_tag.as_deref().unwrap_or("")); // CALL 0x0071D6D0
     }
     if kind == AbilityType::Item && quickbar::has_party_data(game.world, creature) {
         let source = item.zip(item_tag.as_deref());
@@ -127,8 +123,8 @@ pub fn add_ability(game: &mut Game<'_>, creature: u32, ability: i32, item: Optio
     if !held && how == Acquisition::Live {
         let style = game
             .world
-            .get(creature)
-            .map(|o| o.abilities.weapon_style())
+            .abilities(creature)
+            .map(|o| o.weapon_style())
             .unwrap_or_default();
         passives::apply_passive(game, creature, ability, style, Direction::On); // CALL 0x0071B600 at 0x0071EC8C
         if kind == AbilityType::Item {
@@ -138,32 +134,39 @@ pub fn add_ability(game: &mut Game<'_>, creature: u32, ability: i32, item: Optio
     !held
 }
 
-impl Object {
-    /// An ability's tree counted for one more holder, and asked applied for the first (0x0071EBCF..0x0071EC0A).
-    fn count_tree_in(&mut self, tables: &dyn Data, ability: i32) {
-        let name = ability_tree(tables, ability);
-        let count = self.abilities.trees.entry(name.clone()).or_insert(0);
-        *count += 1;
-        if *count == 1
-            && let Some(c) = self.creature_data_mut()
-        {
-            c.tree_orders.push(TreeOrder::Apply { kind: 0, name });
-        }
+/// An ability's tree counted for one more holder among `creature`'s abilities, and asked of the creature applied for
+/// the first (0x0071EBCF..0x0071EC0A).
+fn count_tree_in(world: &mut World, creature: u32, tables: &dyn Data, ability: i32) {
+    let name = ability_tree(tables, ability);
+    let Some(abilities) = world.abilities_mut(creature) else {
+        return;
+    };
+    let count = abilities.trees.entry(name.clone()).or_insert(0);
+    *count += 1;
+    if *count == 1
+        && let Some(c) = world.creature_mut(creature)
+    {
+        c.tree_orders.push(TreeOrder::Apply { kind: 0, name });
     }
+}
 
-    /// An ability's tree counted for one holder fewer, and asked removed with the last (0x0071EFE4..0x0071F05D).
-    fn count_tree_out(&mut self, tables: &dyn Data, ability: i32) {
-        let name = ability_tree(tables, ability);
-        let Some(count) = self.abilities.trees.get_mut(&name) else {
-            return;
-        };
-        *count -= 1;
-        if *count == 0 {
-            self.abilities.trees.remove(&name);
-            if let Some(c) = self.creature_data_mut() {
-                c.tree_orders.push(TreeOrder::Apply { kind: 2, name });
-            }
-        }
+/// An ability's tree counted for one holder fewer among `creature`'s abilities, and asked of the creature removed with
+/// the last (0x0071EFE4..0x0071F05D).
+fn count_tree_out(world: &mut World, creature: u32, tables: &dyn Data, ability: i32) {
+    let name = ability_tree(tables, ability);
+    let Some(abilities) = world.abilities_mut(creature) else {
+        return;
+    };
+    let Some(count) = abilities.trees.get_mut(&name) else {
+        return;
+    };
+    *count -= 1;
+    if *count != 0 {
+        return;
+    }
+    abilities.trees.remove(&name);
+    if let Some(c) = world.creature_mut(creature) {
+        c.tree_orders.push(TreeOrder::Apply { kind: 2, name });
     }
 }
 
@@ -179,8 +182,8 @@ pub(crate) fn remove_ability(
 ) {
     if !game
         .world
-        .get(creature)
-        .is_some_and(|o| o.abilities.of_type(kind).contains(&ability))
+        .abilities(creature)
+        .is_some_and(|o| o.of_type(kind).contains(&ability))
     {
         return;
     }
@@ -190,21 +193,19 @@ pub(crate) fn remove_ability(
         }
         let style = game
             .world
-            .get(creature)
-            .map(|o| o.abilities.weapon_style())
+            .abilities(creature)
+            .map(|o| o.weapon_style())
             .unwrap_or_default();
         passives::apply_passive(game, creature, ability, style, Direction::Off); // 0x0071EF84
-        if let Some(o) = game.world.get_mut(creature) {
-            o.abilities.cooldowns.forget(ability, tag); // 0x0071EFB7
-            o.abilities.erase(kind, ability); // 0x0071EFD5
+        if let Some(o) = game.world.abilities_mut(creature) {
+            o.cooldowns.forget(ability, tag); // 0x0071EFB7
+            o.erase(kind, ability); // 0x0071EFD5
         }
         if membership::in_party(game.world, creature) {
             perception::refresh_survival(game.world, game.tables()); // 0x0071F002
         }
         let tables = game.tables();
-        if let Some(o) = game.world.get_mut(creature) {
-            o.count_tree_out(tables, ability);
-        }
+        count_tree_out(game.world, creature, tables, ability);
     }
     // The interface: a talent's, spell's or skill's quickslots emptied (`RemoveQuickslotsFor` for mode 1,
     // `CreatureAbilities::RemoveAbility` 0x0062CF60 otherwise); an item ability's instance let go.

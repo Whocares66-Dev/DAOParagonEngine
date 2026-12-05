@@ -536,7 +536,7 @@ fn a_restored_worn_item_is_not_checked_and_adds_no_stats() {
     let hero = b.w.hero();
     let totals = |b: &Bench| -> Vec<f32> {
         PROPERTIES
-            .map(|p| crate::game::combat::property(b.w.get(hero).unwrap(), p, crate::world::properties::TOTAL))
+            .map(|p| crate::game::combat::property(b.w.properties(hero).unwrap(), p, crate::world::properties::TOTAL))
             .collect()
     };
     let before = totals(&b);

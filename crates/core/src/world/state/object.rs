@@ -104,8 +104,12 @@ impl ObjectType {
 /// ([`Orders`](crate::game::commands::queue::Orders)), its script state
 /// ([`ScriptState`](crate::world::state::script_variables::ScriptState)), its model's state
 /// ([`ModelState`](crate::world::state::object::model_state::ModelState)), what it holds and wears
-/// ([`Holdings`](crate::game::items::list_item_location::Holdings)) and its standing
-/// ([`Standing`](crate::world::state::standing::Standing)).
+/// ([`Holdings`](crate::game::items::list_item_location::Holdings)), its standing
+/// ([`Standing`](crate::world::state::standing::Standing)), its abilities
+/// ([`Abilities`](crate::game::abilities::held::Abilities)), its properties
+/// ([`CreatureProperties`](crate::world::properties::set::CreatureProperties)), its sub-action progress
+/// ([`SubActionProgress`](crate::game::cast::SubActionProgress)) and its loaded shots
+/// ([`LoadedShots`](crate::game::end_shared::LoadedShots)).
 #[derive(Clone, Debug, bevy_ecs::component::Component)]
 pub struct Object {
     pub id: u32,
@@ -119,17 +123,6 @@ pub struct Object {
     /// Where it roams about and how far.
     pub roam: Option<Location>,
     pub roam_radius: f32,
-    /// A creature's sub-action progress (`CCCreature` +0xB64, made on first use by `GetOrCreateSubActionProgress` 0x006AB440; a
-    /// zeroed record is the same as none): the bar the action-bar floaty shows ([`crate::game::cast::SubActionProgress`]).
-    pub progress: crate::game::cast::SubActionProgress,
-    /// The projectiles it made at "Projectile Load" and has not launched, and the look-at's loaded-shot byte (+0x0E): the
-    /// object's queue at +0x158 ([`crate::game::end_shared::LoadedShots`]), a creature's and a placeable's alike (a
-    /// placeable's container loads its shots too).
-    pub loaded: crate::game::end_shared::LoadedShots,
-    /// The abilities it holds, with their cooldowns ([`crate::game::abilities::held`]).
-    pub abilities: crate::game::abilities::held::Abilities,
-    /// Its properties, one per row of properties.gda and of HeroicStats ([`crate::world::properties::set`]).
-    pub properties: crate::world::properties::set::CreatureProperties,
     /// A creature's own fields (`CCCreature`'s): its threat table, cooldowns, perception list, tactics and heartbeat
     /// (combat.rs, party.rs). Some exactly for an object made as a creature; read it through [`Self::creature_data`] or
     /// `World::creature`.

@@ -41,8 +41,9 @@ fn the_background_defaults_row_is_race_class_and_background_or_minus_1() {
         if let Some(c) = x.creature_data_mut() {
             c.identity.race = 3;
         }
-        x.properties.store(CLASS, BASE, 2.0);
-        x.properties.store(BACKGROUND, BASE, 5.0);
+        let p = w.properties_mut(o).unwrap();
+        p.store(CLASS, BASE, 2.0);
+        p.store(BACKGROUND, BASE, 5.0);
     }
 
     struct Case<'a> {

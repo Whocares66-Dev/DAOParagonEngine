@@ -291,9 +291,8 @@ mod tests {
     #[test]
     fn the_questions_read_their_arguments_as_the_exe_does() {
         let (mut w, _, a, _) = party();
-        w.get_mut(a)
+        w.abilities_mut(a)
             .unwrap()
-            .abilities
             .give(crate::game::abilities::held::AbilityType::Talent, 50);
         let data = tables();
         let ask = |args: &str| question(&w, &data, "ListTacticActions", args).unwrap().0;

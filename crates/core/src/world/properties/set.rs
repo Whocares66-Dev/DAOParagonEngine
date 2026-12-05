@@ -16,6 +16,8 @@
 
 use std::sync::Arc;
 
+use crate::world::World;
+
 use super::PropertyValue;
 use super::definitions::Definitions;
 use super::formulas;
@@ -64,7 +66,14 @@ impl List {
 }
 
 /// A creature's own and heroic properties.
-#[derive(Clone)]
+///
+/// The set `CCCreatureStats` keeps at +0x190, a component of the object's entity beside its
+/// [`Object`](crate::world::state::object::Object) (#532, the objects' plan, step B5). Every object is made with one
+/// over the world's definitions, nothing written ([`World::add_as`]), as every object held it while it was a field of
+/// `Object`. The rules reach it by the object's id ([`World::properties`], [`World::properties_mut`]); a host through
+/// `Query<&CreatureProperties>` on the object's entity, which a drawing's `Draws` names. A write marks this component
+/// changed, not the object.
+#[derive(Clone, bevy_ecs::component::Component)]
 pub struct CreatureProperties {
     /// The prototypes this set copies and reads until it is written.
     definitions: Arc<Definitions>,
@@ -351,4 +360,63 @@ pub(crate) fn saved_list(list: &[Option<Property>]) -> Vec<SavedProperty> {
     let held = list.iter().enumerate();
     held.filter_map(|(index, p)| p.filter(Property::is_modified).map(|p| p.saved(index as i32)))
         .collect()
+}
+
+impl World {
+    /// The properties of the object of id `id`, whatever its kind; none for an id naming no object.
+    pub fn properties(&self, id: u32) -> Option<&CreatureProperties> {
+        let entity = self.entity_of(id)?;
+        self.ecs().get::<CreatureProperties>(entity)
+    }
+
+    /// [`World::properties`], to change them.
+    pub fn properties_mut(&mut self, id: u32) -> Option<&mut CreatureProperties> {
+        let entity = self.entity_of(id)?;
+        self.ecs_mut()
+            .get_mut::<CreatureProperties>(entity)
+            .map(bevy_ecs::change_detection::Mut::into_inner)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::Vec3;
+    use crate::scripting::value::OBJECT_INVALID;
+    use crate::world::properties::BASE;
+    use crate::world::state::object::ObjectType;
+
+    /// Fixture: the property written (an attribute's row of the definitions every world has) and its base.
+    const WRITTEN: i32 = 1;
+    const WRITTEN_BASE: f32 = 12.0;
+
+    /// When an object is made no property of it shall have been written; one written shall be found by the object's id,
+    /// on the object's own entity and in a world the object is moved into; once the object is destroyed its id shall
+    /// find none.
+    #[test]
+    fn an_objects_properties_are_found_by_its_id_until_they_are_gone() {
+        let mut made = World::default();
+        let p = made.add(ObjectType::Placeable, "p", "", OBJECT_INVALID, Vec3::ZERO);
+        assert!(
+            made.properties(p).is_some_and(CreatureProperties::is_empty),
+            "made without it"
+        );
+        made.properties_mut(p).unwrap().store(WRITTEN, BASE, WRITTEN_BASE);
+        let entity = made.entity_of(p).unwrap();
+        assert!(
+            made.ecs()
+                .get::<CreatureProperties>(entity)
+                .is_some_and(|x| x.value(WRITTEN, BASE) == WRITTEN_BASE),
+            "on its entity"
+        );
+        let mut ecs = bevy_ecs::world::World::new();
+        World::install(&mut ecs);
+        let w = made.move_into(&mut ecs);
+        assert!(
+            w.properties(p).is_some_and(|x| x.value(WRITTEN, BASE) == WRITTEN_BASE),
+            "moved in with the object"
+        );
+        w.destroy(p);
+        assert!(w.properties(p).is_none(), "gone with the object");
+    }
 }

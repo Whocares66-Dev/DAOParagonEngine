@@ -577,7 +577,7 @@ fn health_of_placeables_waypoints_and_the_rest() {
     );
     call(&mut w, c, SET_CREATURE_MAX_STAMINA, &[O(p), I(40)]);
     call(&mut w, c, SET_CREATURE_STAMINA, &[O(p), I(40)]);
-    assert!(w.get(p).unwrap().properties.is_empty());
+    assert!(w.properties(p).unwrap().is_empty());
 }
 
 /// `ScriptCommand::SETMAXHEALTH` (0x0065A330) pops its object and its integer (0x0065A33D, 0x0065A35C) and pushes nothing,
@@ -639,7 +639,7 @@ fn set_max_health_0x0065a330_sets_a_creatures_current_health_within_its_total() 
             "the maximum, given {given}"
         );
         assert_eq!(
-            w.get(c).map(|o| o.properties.value(HEALTH, BASE)),
+            w.properties(c).map(|o| o.value(HEALTH, BASE)),
             Some(50.0),
             "the base, given {given}"
         );
@@ -665,7 +665,7 @@ fn health_value(
     c: u32,
     kind: crate::world::properties::PropertyValue,
 ) -> f32 {
-    w.get(c).unwrap().properties.value(HEALTH, kind)
+    w.properties(c).unwrap().value(HEALTH, kind)
 }
 
 /// `CCCreature::SetHealth` (0x006AB5B0): the value, made a float (FILD at 0x006AB5C2), is the health's current through its
@@ -722,9 +722,8 @@ fn set_health_0x006ab5b0_holds_a_negative_value_to_zero() {
 fn set_health_0x006ab5b0_holds_an_immortal_creature_to_one() {
     let mut w = World::default();
     let (c, rows) = creature_with_health_base(&mut w, 50.0);
-    w.get_mut(c)
+    w.properties_mut(c)
         .unwrap()
-        .properties
         .set_minimum_current(crate::game::combat::HEALTH, 1.0);
     for (value, current) in [(0, 1.0), (-10, 1.0), (1, 1.0), (12, 12.0)] {
         crate::world::creature::life::set_health(&mut w, c, value);
@@ -809,7 +808,7 @@ fn set_max_health_0x0065a330_stores_a_placeables_maximum_and_leaves_its_health()
             "the health, maximum {maximum}"
         );
     }
-    assert!(w.get(p).unwrap().properties.is_empty(), "no creature property made");
+    assert!(w.properties(p).unwrap().is_empty(), "no creature property made");
 }
 
 /// `ScriptCommand::SETMAXHEALTH` (0x0065A330) on any other kind of object calls the plain CCObject's slot +0x12C,
@@ -828,8 +827,8 @@ fn set_max_health_0x0065a330_does_nothing_to_an_object_that_is_no_creature_or_pl
         call(&mut w, c, SET_MAX_HEALTH, &[O(o), I(5)]);
         assert_eq!(call(&mut w, c, GET_HEALTH, &[O(o)]), [I(health)], "{kind:?}");
         assert_eq!(call(&mut w, c, DEPRECATED_GET_MAX_HEALTH, &[O(o)]), [I(-1)], "{kind:?}");
+        assert!(w.properties(o).unwrap().is_empty(), "{kind:?}");
         let o = w.get(o).unwrap();
-        assert!(o.properties.is_empty(), "{kind:?}");
         assert!(
             !o.placeable
                 .as_ref()
@@ -885,11 +884,11 @@ fn is_dead_and_get_health_agree() {
     };
     // A creature before anything sets its health (1): alive; 0.4 truncates to 0: dead.
     assert_eq!(check(&mut w, c), 1);
-    w.get_mut(c).unwrap().properties.store(HEALTH, CURRENT, 0.4);
-    w.get_mut(c).unwrap().properties.store(HEALTH, BASE, 50.0);
+    w.properties_mut(c).unwrap().store(HEALTH, CURRENT, 0.4);
+    w.properties_mut(c).unwrap().store(HEALTH, BASE, 50.0);
     assert_eq!(check(&mut w, c), 0);
     assert_eq!(call(&mut w, c, IS_DEAD, &[O(c)]), [I(1)]);
-    w.get_mut(c).unwrap().properties.store(HEALTH, CURRENT, 12.0);
+    w.properties_mut(c).unwrap().store(HEALTH, CURRENT, 12.0);
     assert_eq!(check(&mut w, c), 12);
     // A placeable: its health (none set, 0); a waypoint 1; an item -1; no object -1, not dead.
     assert_eq!(check(&mut w, p), 0);
@@ -931,10 +930,10 @@ fn get_health_of_a_creature_is_its_current_truncated() {
     let mut w = World::default();
     let c = creature(&mut w);
     assert_eq!(call(&mut w, c, GET_HEALTH, &[O(c)]), [I(1)]);
-    w.get_mut(c).unwrap().properties.store(HEALTH, BASE, 50.0);
-    w.get_mut(c).unwrap().properties.store(HEALTH, CURRENT, 7.9);
+    w.properties_mut(c).unwrap().store(HEALTH, BASE, 50.0);
+    w.properties_mut(c).unwrap().store(HEALTH, CURRENT, 7.9);
     assert_eq!(call(&mut w, c, GET_HEALTH, &[O(c)]), [I(7)]);
-    w.get_mut(c).unwrap().properties.store(HEALTH, CURRENT, 0.4);
+    w.properties_mut(c).unwrap().store(HEALTH, CURRENT, 0.4);
     assert_eq!(call(&mut w, c, GET_HEALTH, &[O(c)]), [I(0)]);
 }
 
@@ -1006,9 +1005,9 @@ fn get_health_with_no_object_to_pop_aborts() {
 fn is_dead_0x0065a3a0_of_a_creature_is_its_truncated_health_at_or_below_0() {
     let mut w = World::default();
     let c = creature(&mut w);
-    w.get_mut(c).unwrap().properties.store(HEALTH, BASE, 50.0);
+    w.properties_mut(c).unwrap().store(HEALTH, BASE, 50.0);
     for (health, dead) in [(0.4, 1), (0.0, 1), (-3.0, 1), (1.0, 0), (12.0, 0)] {
-        w.get_mut(c).unwrap().properties.store(HEALTH, CURRENT, health);
+        w.properties_mut(c).unwrap().store(HEALTH, CURRENT, health);
         assert_eq!(call(&mut w, c, IS_DEAD, &[O(c)]), [I(dead)], "health {health}");
     }
 }
@@ -1131,7 +1130,7 @@ fn get_creature_mana_or_stamina_0x0066cc30_truncates_the_current() {
     let mut w = World::default();
     let c = creature(&mut w);
     call(&mut w, c, SET_CREATURE_MAX_MANA, &[O(c), I(40)]);
-    w.get_mut(c).unwrap().properties.store(MANA_STAMINA, CURRENT, 7.9);
+    w.properties_mut(c).unwrap().store(MANA_STAMINA, CURRENT, 7.9);
     assert_eq!(call(&mut w, c, GET_CREATURE_MANA, &[O(c)]), [I(7)]);
     assert_eq!(call(&mut w, c, GET_CREATURE_STAMINA, &[O(c)]), [I(7)]);
 }
@@ -1142,7 +1141,7 @@ fn get_creature_mana_or_stamina_0x0066cc30_is_one_property_whatever_the_class() 
     for class in [1.0, 2.0] {
         let mut w = World::default();
         let c = creature(&mut w);
-        w.get_mut(c).unwrap().properties.store(27, BASE, class);
+        w.properties_mut(c).unwrap().store(27, BASE, class);
         call(&mut w, c, SET_CREATURE_MAX_STAMINA, &[O(c), I(30)]);
         call(&mut w, c, SET_CREATURE_STAMINA, &[O(c), I(18)]);
         assert_eq!(call(&mut w, c, GET_CREATURE_STAMINA, &[O(c)]), [I(18)], "class {class}");
@@ -1206,7 +1205,7 @@ fn stamina_cleared_and_dead() {
     assert_eq!(call(&mut w, c, GET_CREATURE_STAMINA, &[O(c)]), [I(0)]);
     // IsDead is health at or below 0.
     assert_eq!(call(&mut w, c, IS_DEAD, &[O(c)]), [I(0)]);
-    w.get_mut(c).unwrap().properties.store(HEALTH, CURRENT, 0.0);
+    w.properties_mut(c).unwrap().store(HEALTH, CURRENT, 0.0);
     assert_eq!(call(&mut w, c, IS_DEAD, &[O(c)]), [I(1)]);
     // No attack under way: the weapons' values are 0.
     assert_eq!(call(&mut w, c, GET_WEAPON_ATTACK_RATING, &[O(c), I(1)]), [F(0.0)]);
@@ -2730,9 +2729,8 @@ fn on_mana_stamina_changed_0x006afb90_of_a_nan_old_value_raises_nothing() {
 #[test]
 fn on_mana_stamina_changed_0x006afb90_of_a_nan_current_raises_nothing() {
     let (mut w, c) = mana_world(true);
-    w.get_mut(c)
+    w.properties_mut(c)
         .unwrap()
-        .properties
         .store(MANA_STAMINA, crate::world::properties::CURRENT, f32::NAN);
     crate::world::creature::life::mana_changed(&mut w, &crate::game::NoTables, c, MANA_STAMINA, 10.0);
     assert!(depleted_creators(&mut w, c).is_empty());
@@ -2745,7 +2743,7 @@ fn set_creature_mana_or_stamina_0x0066cd00_sets_the_current() {
     let (mut w, c) = mana_world(true);
     call(&mut w, c, SET_CREATURE_MANA, &[O(c), I(12)]);
     assert_eq!(call(&mut w, c, GET_CREATURE_MANA, &[O(c)]), [I(12)]);
-    assert_eq!(w.get(c).map(|o| o.properties.value(MANA_STAMINA, CURRENT)), Some(12.0));
+    assert_eq!(w.properties(c).map(|o| o.value(MANA_STAMINA, CURRENT)), Some(12.0));
 }
 
 /// The depletable's own SetCurrent (slot +0x2C, 0x0066CDAA) holds the value within 0 and the total: above the maximum
@@ -2757,12 +2755,9 @@ fn set_creature_mana_or_stamina_0x0066cd00_holds_the_current_within_the_minimum_
     assert_eq!(call(&mut w, c, GET_CREATURE_MANA, &[O(c)]), [I(30)]);
     call(&mut w, c, SET_CREATURE_MANA, &[O(c), I(-5)]);
     assert_eq!(call(&mut w, c, GET_CREATURE_MANA, &[O(c)]), [I(0)]);
-    let o = w.get(c).unwrap();
-    assert_eq!(Some(&o.properties.value(MANA_STAMINA, BASE)), Some(&30.0));
-    assert_eq!(
-        o.properties.value(MANA_STAMINA, crate::world::properties::MODIFIER),
-        0.0
-    );
+    let o = w.properties(c).unwrap();
+    assert_eq!(Some(&o.value(MANA_STAMINA, BASE)), Some(&30.0));
+    assert_eq!(o.value(MANA_STAMINA, crate::world::properties::MODIFIER), 0.0);
 }
 
 /// The handler calls the property's slot itself, not `CCCreatureStats::SetCurrent` (0x0071B320): no
@@ -2796,10 +2791,10 @@ fn set_creature_mana_or_stamina_0x0066cd00_leaves_anything_not_a_creature() {
     let (mut w, c) = mana_world(true);
     let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    w.get_mut(p).unwrap().properties.store(MANA_STAMINA, BASE, 30.0);
-    w.get_mut(p).unwrap().properties.store(MANA_STAMINA, CURRENT, 20.0);
+    w.properties_mut(p).unwrap().store(MANA_STAMINA, BASE, 30.0);
+    w.properties_mut(p).unwrap().store(MANA_STAMINA, CURRENT, 20.0);
     assert!(call(&mut w, c, SET_CREATURE_MANA, &[O(p), I(5)]).is_empty());
-    assert_eq!(w.get(p).map(|o| o.properties.value(MANA_STAMINA, CURRENT)), Some(20.0));
+    assert_eq!(w.properties(p).map(|o| o.value(MANA_STAMINA, CURRENT)), Some(20.0));
     assert!(call(&mut w, c, SET_CREATURE_STAMINA, &[O(OBJECT_INVALID), I(5)]).is_empty());
 }
 
@@ -2829,7 +2824,7 @@ fn get_creature_max_mana_or_stamina_0x0066cdc0_answers_the_total_not_the_current
 #[test]
 fn get_creature_max_mana_or_stamina_0x0066cdc0_truncates_the_total() {
     let (mut w, c) = mana_world(true);
-    w.get_mut(c).unwrap().properties.store(MANA_STAMINA, BASE, 30.7);
+    w.properties_mut(c).unwrap().store(MANA_STAMINA, BASE, 30.7);
     assert_eq!(call(&mut w, c, GET_CREATURE_MAX_MANA, &[O(c)]), [I(30)]);
     assert_eq!(call(&mut w, c, GET_CREATURE_MAX_STAMINA, &[O(c)]), [I(30)]);
 }
@@ -2840,7 +2835,7 @@ fn get_creature_max_mana_or_stamina_0x0066cdc0_truncates_the_total() {
 fn get_creature_max_mana_or_stamina_0x0066cdc0_is_one_property_whatever_the_class() {
     for class in [1.0, 2.0] {
         let (mut w, c) = mana_world(true);
-        w.get_mut(c).unwrap().properties.store(27, BASE, class);
+        w.properties_mut(c).unwrap().store(27, BASE, class);
         call(&mut w, c, SET_CREATURE_MAX_STAMINA, &[O(c), I(25)]);
         assert_eq!(
             call(&mut w, c, GET_CREATURE_MAX_STAMINA, &[O(c)]),
@@ -2862,7 +2857,7 @@ fn get_creature_max_mana_or_stamina_0x0066cdc0_answers_minus_1_for_anything_not_
     let (mut w, c) = mana_world(true);
     let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    w.get_mut(p).unwrap().properties.store(MANA_STAMINA, BASE, 30.0);
+    w.properties_mut(p).unwrap().store(MANA_STAMINA, BASE, 30.0);
     for o in [p, OBJECT_INVALID] {
         assert_eq!(call(&mut w, c, GET_CREATURE_MAX_MANA, &[O(o)]), [I(-1)]);
         assert_eq!(call(&mut w, c, GET_CREATURE_MAX_STAMINA, &[O(o)]), [I(-1)]);
@@ -2900,9 +2895,9 @@ fn get_creature_attribute_0x0066d0a0_pops_object_property_type_and_pushes_one_in
 fn get_creature_attribute_0x0066d0a0_answers_total_base_current_modifier_by_type() {
     use crate::world::properties::MODIFIER;
     let (mut w, c) = mana_world(true);
-    let x = w.get_mut(c).unwrap();
-    x.properties.store(MANA_STAMINA, MODIFIER, 6.0);
-    x.properties.store(MANA_STAMINA, CURRENT, 11.0);
+    let x = w.properties_mut(c).unwrap();
+    x.store(MANA_STAMINA, MODIFIER, 6.0);
+    x.store(MANA_STAMINA, CURRENT, 11.0);
     let ask = |w: &mut World, kind: crate::world::properties::PropertyValue| {
         call(w, c, GET_CREATURE_ATTRIBUTE, &[O(c), I(MANA_STAMINA), I(kind.number())])
     };
@@ -2917,9 +2912,9 @@ fn get_creature_attribute_0x0066d0a0_answers_total_base_current_modifier_by_type
 fn get_creature_attribute_0x0066d0a0_truncates_toward_zero() {
     use crate::world::properties::MODIFIER;
     let (mut w, c) = mana_world(true);
-    let x = w.get_mut(c).unwrap();
-    x.properties.store(MANA_STAMINA, CURRENT, 7.9);
-    x.properties.store(MANA_STAMINA, MODIFIER, -2.5);
+    let x = w.properties_mut(c).unwrap();
+    x.store(MANA_STAMINA, CURRENT, 7.9);
+    x.store(MANA_STAMINA, MODIFIER, -2.5);
     assert_eq!(
         call(
             &mut w,
@@ -2961,7 +2956,7 @@ fn get_creature_attribute_0x0066d0a0_answers_minus_1_for_anything_not_a_creature
     let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
-    w.get_mut(p).unwrap().properties.store(MANA_STAMINA, BASE, 30.0);
+    w.properties_mut(p).unwrap().store(MANA_STAMINA, BASE, 30.0);
     for o in [p, item, OBJECT_INVALID] {
         for kind in [TOTAL, BASE, CURRENT] {
             assert_eq!(
@@ -2982,7 +2977,7 @@ fn get_creature_attribute_0x0066d0a0_answers_minus_1_for_anything_not_a_creature
 #[test]
 fn get_creature_attribute_0x0066d0a0_is_the_int_of_get_creature_property() {
     let (mut w, c) = mana_world(true);
-    w.get_mut(c).unwrap().properties.store(MANA_STAMINA, BASE, 12.75);
+    w.properties_mut(c).unwrap().store(MANA_STAMINA, BASE, 12.75);
     assert_eq!(
         call(
             &mut w,
@@ -3041,9 +3036,9 @@ fn set_creature_max_mana_or_stamina_0x0066ce90_sets_the_base_and_keeps_the_modif
         &[O(c), I(MANA_STAMINA), F(6.0), I(MODIFIER.number())],
     );
     assert!(call(&mut w, c, SET_CREATURE_MAX_MANA, &[O(c), I(40)]).is_empty());
-    let o = w.get(c).unwrap();
-    assert_eq!(Some(&o.properties.value(MANA_STAMINA, BASE)), Some(&40.0));
-    assert_eq!(Some(&o.properties.value(MANA_STAMINA, MODIFIER)), Some(&6.0));
+    let o = w.properties(c).unwrap();
+    assert_eq!(Some(&o.value(MANA_STAMINA, BASE)), Some(&40.0));
+    assert_eq!(Some(&o.value(MANA_STAMINA, MODIFIER)), Some(&6.0));
     assert_eq!(call(&mut w, c, GET_CREATURE_MAX_MANA, &[O(c)]), [I(46)]);
 }
 
@@ -3083,17 +3078,17 @@ fn set_creature_max_mana_or_stamina_0x0066ce90_leaves_anything_not_a_creature() 
     let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
-    w.get_mut(p).unwrap().properties.store(MANA_STAMINA, BASE, 30.0);
-    w.get_mut(p).unwrap().properties.store(MANA_STAMINA, CURRENT, 20.0);
+    w.properties_mut(p).unwrap().store(MANA_STAMINA, BASE, 30.0);
+    w.properties_mut(p).unwrap().store(MANA_STAMINA, CURRENT, 20.0);
     for command in [SET_CREATURE_MAX_MANA, SET_CREATURE_MAX_STAMINA] {
         assert!(call(&mut w, c, command, &[O(p), I(5)]).is_empty());
         assert!(call(&mut w, c, command, &[O(item), I(5)]).is_empty());
         assert!(call(&mut w, c, command, &[O(OBJECT_INVALID), I(5)]).is_empty());
     }
-    let o = w.get(p).unwrap();
-    assert_eq!(Some(&o.properties.value(MANA_STAMINA, BASE)), Some(&30.0));
-    assert_eq!(Some(&o.properties.value(MANA_STAMINA, CURRENT)), Some(&20.0));
-    assert!(w.get(item).unwrap().properties.is_empty());
+    let o = w.properties(p).unwrap();
+    assert_eq!(Some(&o.value(MANA_STAMINA, BASE)), Some(&30.0));
+    assert_eq!(Some(&o.value(MANA_STAMINA, CURRENT)), Some(&20.0));
+    assert!(w.properties(item).unwrap().is_empty());
     assert_eq!(call(&mut w, c, GET_CREATURE_MAX_MANA, &[O(c)]), [I(30)]);
 }
 
@@ -3103,7 +3098,7 @@ fn set_creature_max_mana_or_stamina_0x0066ce90_leaves_anything_not_a_creature() 
 fn set_creature_max_mana_or_stamina_0x0066ce90_is_one_property_for_both_commands_whatever_the_class() {
     for class in [1.0, 2.0] {
         let (mut w, c) = mana_world(true);
-        w.get_mut(c).unwrap().properties.store(27, BASE, class);
+        w.properties_mut(c).unwrap().store(27, BASE, class);
         call(&mut w, c, SET_CREATURE_MAX_STAMINA, &[O(c), I(22)]);
         assert_eq!(
             call(&mut w, c, GET_CREATURE_MAX_MANA, &[O(c)]),
@@ -3137,7 +3132,7 @@ fn notify_property_changed_0x00719a00_of_a_non_creature_notifies_nothing() {
     let (mut w, c) = mana_world(true);
     let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    let props = &mut w.get_mut(p).unwrap().properties;
+    let props = w.properties_mut(p).unwrap();
     props.store(MANA_STAMINA, BASE, 30.0);
     props.store(MANA_STAMINA, CURRENT, 0.0);
     props.store(HEALTH, BASE, 50.0);
@@ -3237,7 +3232,7 @@ fn notify_property_changed_0x00719a00_hands_mana_its_old_value() {
 fn notify_property_changed_0x00719a00_of_another_property_notifies_nothing() {
     use crate::world::properties::{BASE, CURRENT};
     let (mut w, c) = mana_world(true);
-    let props = &mut w.get_mut(c).unwrap().properties;
+    let props = w.properties_mut(c).unwrap();
     props.store(MANA_STAMINA, CURRENT, 0.0);
     props.store(HEALTH, BASE, 50.0);
     props.store(HEALTH, CURRENT, 0.0);
@@ -3341,18 +3336,16 @@ fn set_modifier_0x0071b280_that_takes_health_to_zero_kills() {
 #[test]
 fn set_modifier_0x0071b280_compares_the_old_health_as_a_float() {
     let (mut w, c) = set_modifier_world();
-    w.get_mut(c)
+    w.properties_mut(c)
         .unwrap()
-        .properties
         .store(HEALTH, crate::world::properties::CURRENT, 0.5);
     set_modifier(&mut w, c, HEALTH, 0.0);
     assert_eq!(current(&mut w, c, HEALTH), 0.5);
     assert_eq!(death_effects(&w, c), 1);
 
     let (mut w, c) = set_modifier_world();
-    w.get_mut(c)
+    w.properties_mut(c)
         .unwrap()
-        .properties
         .store(HEALTH, crate::world::properties::CURRENT, 0.5);
     set_modifier(&mut w, c, HEALTH, -49.7);
     assert!(current(&mut w, c, HEALTH) > 0.0);
@@ -3365,9 +3358,8 @@ fn set_modifier_0x0071b280_compares_the_old_health_as_a_float() {
 #[test]
 fn set_modifier_0x0071b280_leaves_a_dead_creature_dead_without_another_death() {
     let (mut w, c) = set_modifier_world();
-    w.get_mut(c)
+    w.properties_mut(c)
         .unwrap()
-        .properties
         .store(HEALTH, crate::world::properties::CURRENT, 0.0);
     set_modifier(&mut w, c, HEALTH, 100.0);
     assert_eq!(current(&mut w, c, HEALTH), 0.0);
@@ -3394,9 +3386,8 @@ fn set_modifier_0x0071b280_that_takes_mana_to_zero_raises_depleted() {
 #[test]
 fn set_modifier_0x0071b280_of_another_property_does_not_notify_health() {
     let (mut w, c) = set_modifier_world();
-    w.get_mut(c)
+    w.properties_mut(c)
         .unwrap()
-        .properties
         .store(HEALTH, crate::world::properties::CURRENT, 0.5);
     set_modifier(&mut w, c, SET_MODIFIER_OTHER, 5.0);
     assert_eq!(
@@ -3475,9 +3466,8 @@ fn add_modifier_0x0071b2d0_hands_on_its_callers_flag() {
 #[test]
 fn add_modifier_0x0071b2d0_compares_the_old_health_as_a_float() {
     let (mut w, c) = set_modifier_world();
-    w.get_mut(c)
+    w.properties_mut(c)
         .unwrap()
-        .properties
         .store(HEALTH, crate::world::properties::CURRENT, 0.5);
     add_modifier(&mut w, c, HEALTH, 0.0, true);
     assert_eq!(current(&mut w, c, HEALTH), 0.5);
@@ -3501,9 +3491,8 @@ fn add_modifier_0x0071b2d0_that_takes_mana_to_zero_raises_depleted() {
 #[test]
 fn add_modifier_0x0071b2d0_of_another_property_does_not_notify_health() {
     let (mut w, c) = set_modifier_world();
-    w.get_mut(c)
+    w.properties_mut(c)
         .unwrap()
-        .properties
         .store(HEALTH, crate::world::properties::CURRENT, 0.5);
     add_modifier(&mut w, c, SET_MODIFIER_OTHER, 5.0, true);
     assert_eq!(death_effects(&w, c), 0);
@@ -3518,7 +3507,7 @@ fn add_modifier_0x0071b2d0_of_a_non_creature_notifies_nothing() {
     let (mut w, c) = set_modifier_world();
     let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    let props = &mut w.get_mut(p).unwrap().properties;
+    let props = w.properties_mut(p).unwrap();
     props.store(HEALTH, BASE, 50.0);
     props.store(HEALTH, CURRENT, 50.0);
     props.store(MANA_STAMINA, BASE, 30.0);
@@ -3589,9 +3578,8 @@ fn add_to_current_0x0071b370_notifies_with_the_current_from_before() {
 #[test]
 fn add_to_current_0x0071b370_compares_the_old_health_as_a_float() {
     let (mut w, c) = set_modifier_world();
-    w.get_mut(c)
+    w.properties_mut(c)
         .unwrap()
-        .properties
         .store(HEALTH, crate::world::properties::CURRENT, 0.5);
     add_to_current(&mut w, c, HEALTH, 0.0, true);
     assert_eq!(death_effects(&w, c), 1);
@@ -3625,7 +3613,7 @@ fn add_to_current_0x0071b370_that_takes_mana_to_zero_raises_depleted() {
 fn add_to_current_0x0071b370_of_a_property_without_a_current_stores_and_raises_nothing() {
     use crate::world::properties::CURRENT;
     let (mut w, c) = set_modifier_world();
-    w.get_mut(c).unwrap().properties.store(HEALTH, CURRENT, 0.5);
+    w.properties_mut(c).unwrap().store(HEALTH, CURRENT, 0.5);
     add_to_current(&mut w, c, SET_MODIFIER_OTHER, 5.0, true);
     assert_eq!(
         w.property(c, SET_MODIFIER_OTHER, CURRENT),
@@ -3643,7 +3631,7 @@ fn add_to_current_0x0071b370_of_a_property_without_a_current_stores_and_raises_n
 fn update_creature_property_0x006699c0_of_another_kind_neither_writes_nor_notifies() {
     use crate::world::properties::{BASE, CURRENT, MODIFIER, TOTAL};
     let (mut w, c) = set_modifier_world();
-    w.get_mut(c).unwrap().properties.store(HEALTH, CURRENT, 0.5);
+    w.properties_mut(c).unwrap().store(HEALTH, CURRENT, 0.5);
     for kind in [BASE.number(), TOTAL.number(), 0, 5] {
         call(
             &mut w,
@@ -3752,7 +3740,7 @@ fn update_creature_property_0x006699c0_leaves_anything_not_a_creature_alone() {
     let (mut w, c) = set_modifier_world();
     let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    let props = &mut w.get_mut(p).unwrap().properties;
+    let props = w.properties_mut(p).unwrap();
     props.store(HEALTH, BASE, 50.0);
     props.store(HEALTH, CURRENT, 50.0);
     call(
@@ -3767,7 +3755,7 @@ fn update_creature_property_0x006699c0_leaves_anything_not_a_creature_alone() {
         UPDATE_CREATURE_PROPERTY,
         &[O(p), I(HEALTH), F(-20.0), I(MODIFIER.number())],
     );
-    let props = &w.get(p).unwrap().properties;
+    let props = w.properties(p).unwrap();
     assert_eq!(Some(&props.value(HEALTH, CURRENT)), Some(&50.0));
     assert_eq!(props.value(HEALTH, MODIFIER), 0.0);
 }
@@ -3878,9 +3866,8 @@ fn health_handler_world() -> (World, u32) {
 /// write (`CCCreatureStats::SetCurrent` 0x0071B320 into `NotifyPropertyChanged` 0x00719A00, then `OnHealthChanged`).
 fn write_health(w: &mut World, c: u32, value: f32, flag: bool) {
     let old = current(w, c, HEALTH);
-    w.get_mut(c)
+    w.properties_mut(c)
         .unwrap()
-        .properties
         .store(HEALTH, crate::world::properties::CURRENT, value);
     crate::world::creature::life::notify_property_changed(
         &mut crate::scripting::delivery::functions(w).game,
@@ -3893,9 +3880,8 @@ fn write_health(w: &mut World, c: u32, value: f32, flag: bool) {
 
 /// The creature dead as a stored health of 0 leaves it, with no handler run.
 fn lay_dead(w: &mut World, c: u32) {
-    w.get_mut(c)
+    w.properties_mut(c)
         .unwrap()
-        .properties
         .store(HEALTH, crate::world::properties::CURRENT, 0.0);
     assert!(w.creature_dead(c));
 }
@@ -3944,9 +3930,8 @@ fn on_health_changed_0x006bc4b0_takes_a_branch_only_across_zero() {
     assert_eq!(death_effects(&w, c), 0, "dead to alive");
 
     let (mut w, c) = health_handler_world();
-    w.get_mut(c)
+    w.properties_mut(c)
         .unwrap()
-        .properties
         .store(HEALTH, crate::world::properties::CURRENT, f32::NAN);
     write_health(&mut w, c, 0.0, true);
     assert_eq!(death_effects(&w, c), 0, "a NaN old health goes down neither branch");
@@ -4000,13 +3985,13 @@ fn tracking_member(w: &mut World, c: u32) -> u32 {
     let area = w.place(c).unwrap().area;
     let m = w.add(ObjectType::Creature, "m", "m", area, Vec3::ZERO);
     crate::game::party::membership::set_follower_state(w, m, crate::game::party::membership::ACTIVE);
-    let o = w.get_mut(m).unwrap();
-    o.abilities.give(
+    w.abilities_mut(m).unwrap().give(
         crate::game::abilities::held::AbilityType::Talent,
         crate::game::combat::perception::SURVIVAL_ABILITY + 3,
     );
-    o.properties.store(HEALTH, crate::world::properties::BASE, 50.0);
-    o.properties.store(HEALTH, crate::world::properties::CURRENT, 50.0);
+    let o = w.properties_mut(m).unwrap();
+    o.store(HEALTH, crate::world::properties::BASE, 50.0);
+    o.store(HEALTH, crate::world::properties::CURRENT, 50.0);
     crate::game::combat::perception::refresh_survival(w, &crate::game::NoTables);
     assert_eq!(w.survival.rank, 3);
     m
@@ -4030,7 +4015,7 @@ fn on_health_changed_0x006bc4b0_works_a_members_tracking_out_again_at_death_and_
 fn on_health_changed_0x006bc4b0_leaves_the_tracking_for_a_creature_outside_the_party() {
     let (mut w, c) = health_handler_world();
     let m = tracking_member(&mut w, c);
-    w.get_mut(m).unwrap().abilities.give(
+    w.abilities_mut(m).unwrap().give(
         crate::game::abilities::held::AbilityType::Talent,
         crate::game::combat::perception::SURVIVAL_ABILITY + 4,
     );
@@ -4308,7 +4293,7 @@ fn creature_stats_0x0071e940_start_with_race_0() {
 fn creature_stats_0x0071e940_start_with_default_properties() {
     use crate::world::properties::BASE;
     let (w, c) = new_stats_creature();
-    assert!(w.get(c).unwrap().properties.is_empty());
+    assert!(w.properties(c).unwrap().is_empty());
     let (mut w2, d) = new_stats_creature();
     assert_eq!(w.property(c, HEALTH, BASE), w2.property(d, HEALTH, BASE));
     call(
@@ -5071,14 +5056,13 @@ fn set_object_property_0x0066be50_clear_creature_properties_leaves_a_placeable()
     let mut w = World::default();
     let c = creature(&mut w);
     let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
-    w.get_mut(p)
+    w.properties_mut(p)
         .unwrap()
-        .properties
         .store(11, crate::world::properties::BASE, 4.0);
     call(&mut w, c, CLEAR_CREATURE_PROPERTIES, &[O(p)]);
     assert_eq!(
-        w.get(p)
-            .map(|o| o.properties.value(11, crate::world::properties::BASE))
+        w.properties(p)
+            .map(|o| o.value(11, crate::world::properties::BASE))
             .as_ref(),
         Some(&4.0)
     );

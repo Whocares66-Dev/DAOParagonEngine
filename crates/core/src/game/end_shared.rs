@@ -11,6 +11,8 @@
 //!
 //! The host (the app crate) keeps the components; it asks these for the decision and writes the answer back.
 
+use crate::world::World;
+
 /// `MovementController::RequestStop` (0x00A63AC0): a walk or a run (1, 2) goes to stopping (3), a standing turn (4) to idle (0),
 /// anything else stays. It touches nothing but the state (the path is left; `SelectPrimaryPath` only reselects).
 pub fn request_stop(state: i32) -> i32 {
@@ -101,7 +103,14 @@ pub fn turn_done(angle_between: f32, holds_gob_clip: bool) -> bool {
 
 /// The loaded shot of a shooter: its queue of projectiles made at "Projectile Load" and not yet launched (the object's list at
 /// +0x158) and the look-at's byte +0x0E.
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// A creature's and a placeable's alike (a placeable's container loads its shots too); a component of the object's
+/// entity beside its [`Object`](crate::world::state::object::Object) (#532, the objects' plan, step B5). Every object
+/// is made with an empty one ([`World::add_as`]), as every object held it while it was a field of `Object`. The rules
+/// reach it by the object's id ([`World::loaded_shots`], [`World::loaded_shots_mut`]); a host through
+/// `Query<&LoadedShots>` on the object's entity, which a drawing's `Draws` names. A write marks this component changed,
+/// not the object.
+#[derive(Clone, Debug, PartialEq, Eq, bevy_ecs::component::Component)]
 pub struct LoadedShots {
     /// Projectile ids, the oldest first.
     pub queue: Vec<u32>,
@@ -110,6 +119,22 @@ pub struct LoadedShots {
     pub look_parts: [bool; 3],
     /// The look-at's loaded-shot set (parts: eyes 0, head 0, body 1) is the one `LookAt::Apply` uses (0x006CA990).
     pub look_loaded: bool,
+}
+
+impl World {
+    /// The loaded shots of the object of id `id`, whatever its kind; none for an id naming no object.
+    pub fn loaded_shots(&self, id: u32) -> Option<&LoadedShots> {
+        let entity = self.entity_of(id)?;
+        self.ecs().get::<LoadedShots>(entity)
+    }
+
+    /// [`World::loaded_shots`], to change them.
+    pub fn loaded_shots_mut(&mut self, id: u32) -> Option<&mut LoadedShots> {
+        let entity = self.entity_of(id)?;
+        self.ecs_mut()
+            .get_mut::<LoadedShots>(entity)
+            .map(bevy_ecs::change_detection::Mut::into_inner)
+    }
 }
 
 /// The look-at's alternate parts the projectile load sets: bytes +0x0B, +0x0C and +0x0D := 0, 0, 1 (eyes and head off, body on), the
@@ -455,7 +480,7 @@ mod tests {
             crate::math::Vec3::ZERO,
         );
         let hero = world.hero();
-        world.get_mut(hero).unwrap().loaded.on_anim_event_projectile_load(id);
+        world.loaded_shots_mut(hero).unwrap().on_anim_event_projectile_load(id);
         id
     }
 
@@ -482,7 +507,7 @@ mod tests {
         );
         // `ReleaseLookAtAndProjectiles` (0x00745D70) hands the popped id to `RemoveProjectile` (0x00745DB0), which destroys it.
         assert!(world.get(shot).is_none());
-        assert!(!world.get(hero).unwrap().loaded.look_loaded);
+        assert!(!world.loaded_shots(hero).unwrap().look_loaded);
     }
 
     /// 0x00745D7F: the look-at's byte +0x0E is cleared before the queue is read, so an empty queue still clears it; the
@@ -530,7 +555,7 @@ mod tests {
         );
         assert!(world.get(shots[0]).is_none() && world.get(shots[1]).is_none());
         assert!(world.get(shots[2]).is_some());
-        assert_eq!(world.get(hero).unwrap().loaded.queue, [shots[2]]);
+        assert_eq!(world.loaded_shots(hero).unwrap().queue, [shots[2]]);
     }
 
     /// 0x00745D95: a command's end with nothing queued destroys nothing and still clears the look-at's byte.
@@ -543,6 +568,43 @@ mod tests {
             &crate::game::commands::CommandData::default(),
             crate::game::commands::SUCCESSFUL,
         );
-        assert!(!world.get(hero).unwrap().loaded.look_loaded);
+        assert!(!world.loaded_shots(hero).unwrap().look_loaded);
+    }
+
+    /// Fixture: the id of the projectile an object loads.
+    const SHOT: u32 = 40;
+
+    /// When an object is made it shall have no shot loaded; one it loads shall be found by the object's id, on the
+    /// object's own entity and in a world the object is moved into; once the object is destroyed its id shall find
+    /// none.
+    #[test]
+    fn an_objects_loaded_shots_are_found_by_its_id_until_they_are_gone() {
+        let mut made = World::default();
+        let p = made.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "p",
+            "",
+            crate::scripting::value::OBJECT_INVALID,
+            crate::math::Vec3::ZERO,
+        );
+        assert!(
+            made.loaded_shots(p).is_some_and(|x| x.queue.is_empty()),
+            "made without it"
+        );
+        made.loaded_shots_mut(p).unwrap().on_anim_event_projectile_load(SHOT);
+        let entity = made.entity_of(p).unwrap();
+        assert!(
+            made.ecs().get::<LoadedShots>(entity).is_some_and(|x| x.queue == [SHOT]),
+            "on its entity"
+        );
+        let mut ecs = bevy_ecs::world::World::new();
+        World::install(&mut ecs);
+        let w = made.move_into(&mut ecs);
+        assert!(
+            w.loaded_shots(p).is_some_and(|x| x.queue == [SHOT]),
+            "moved in with the object"
+        );
+        w.destroy(p);
+        assert!(w.loaded_shots(p).is_none(), "gone with the object");
     }
 }

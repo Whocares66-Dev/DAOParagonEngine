@@ -1098,7 +1098,7 @@ fn an_effect_on_the_party_is_listed_on_each_active_member() {
 fn a_modify_property_effect_moves_the_properties_modifier_until_it_is_removed() {
     let mut world = World::default();
     let c = world.add(ObjectType::Creature, "c", "c", world.module(), Vec3::ZERO);
-    world.get_mut(c).unwrap().properties.store(5, VALUE_BASE, 10.0);
+    world.properties_mut(c).unwrap().store(5, VALUE_BASE, 10.0);
     // e = EffectModifyProperty(5, 2.0, -1000, 1.5, 0, 0.0); ApplyEffectModifyProperty(e).
     let stack = run(
         &mut world,
@@ -1129,20 +1129,16 @@ fn a_modify_property_effect_moves_the_properties_modifier_until_it_is_removed() 
         [5],
         "the constructor keeps -1000 out: it is above 0 for none"
     );
-    let o = object_of(&world, c);
+    let o = world.properties(c).unwrap();
     let total = crate::game::combat::property(o, 5, VALUE_TOTAL);
-    assert_eq!(
-        (o.properties.value(5, VALUE_MODIFIER), total),
-        (2.0, 12.0),
-        "one property"
-    );
+    assert_eq!((o.value(5, VALUE_MODIFIER), total), (2.0, 12.0), "one property");
     let mut all = effect_of(&stack[0]);
     all.script.push_int(ALL_ATTRIBUTES);
     all.script.push_float(1.5);
     let all = Value::Engine(Engine::new(EFFECT_KIND, EngineData::Effect(all)));
     let one = |command: u16, e: Value| vec![Op::Const(e), Op::Action { command, args: 1 }, Op::Retn];
     run(&mut world, None, c, one(APPLY_EFFECT_MODIFY_PROPERTY, all.clone()));
-    let p = &object_of(&world, c).properties;
+    let p = world.properties(c).unwrap();
     assert_eq!(
         (
             p.value(5, VALUE_MODIFIER),
@@ -1159,12 +1155,12 @@ fn a_modify_property_effect_moves_the_properties_modifier_until_it_is_removed() 
         c,
         one(REMOVE_EFFECT_MODIFY_PROPERTY, stack[0].clone()),
     );
-    let o = object_of(&world, c);
+    let o = world.properties(c).unwrap();
     assert_eq!(
         (
-            o.properties.value(5, VALUE_MODIFIER),
+            o.value(5, VALUE_MODIFIER),
             crate::game::combat::property(o, 5, VALUE_TOTAL),
-            o.properties.value(1, VALUE_MODIFIER)
+            o.value(1, VALUE_MODIFIER)
         ),
         (0.0, 10.0, 0.0),
         "both removed: back where they were"

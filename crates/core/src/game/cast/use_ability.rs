@@ -326,7 +326,7 @@ pub struct Launched {
 /// A depletable's current value as the scripts left it, for the trace: none for a creature whose properties nothing has
 /// written.
 pub fn current_of(world: &World, object: u32, property: i32) -> Option<f32> {
-    let properties = &world.get(object)?.properties;
+    let properties = world.properties(object)?;
     (!properties.is_empty()).then(|| properties.current(property))
 }
 
@@ -618,8 +618,8 @@ impl Casting {
             // The record copied to the projectile and the caster's reset.
             self.loaded = Some(crate::game::combat::ability::launch_record(world, object)); // CALL 0x006B72A2, CALL 0x006B72B0
             // The look-at's loaded set from 0x006B72DD, until the launch clears it (`RaiseProjectileLaunched` 0x006AFA40).
-            if let Some(o) = world.get_mut(object) {
-                o.loaded.load_look_at(); // the stores at 0x006B72DD of 0x006B6F60
+            if let Some(o) = world.loaded_shots_mut(object) {
+                o.load_look_at(); // the stores at 0x006B72DD of 0x006B6F60
             }
         }
     }

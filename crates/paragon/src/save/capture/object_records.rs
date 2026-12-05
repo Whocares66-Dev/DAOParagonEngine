@@ -229,15 +229,21 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         .iter()
         .partition(|id| world.get(**id).and_then(|o| o.item.as_ref()).is_some_and(|i| i.plot));
     let (commands, current_command, current_subactions) = crate::save::savecommand::commands_of(world, id, live);
-    let [talents, spells, skills] = paragon_core::game::abilities::lists::saved_lists(&o.abilities);
+    let abilities = world.abilities(id)?;
+    let [talents, spells, skills] = paragon_core::game::abilities::lists::saved_lists(abilities);
     // In the order switched on, as the exe keeps and saves them.
     let modal: Vec<i32> = c.modal.clone();
     // The bar shown, the lock and the auto level-up, the writer 0x0062B1E0's, with party data only.
     let quickbar = paragon_core::gui::quickbar::save_quickbars_state(world, id);
     // The properties as `CCCreatureStats::SaveToStruct` 0x0071BA40 writes them (its passives taken off for its weapon
     // condition and put on for none), then the three lists `CreatureProperties::WriteToSave` 0x00797000 fills from them.
+    let own_properties = world.properties(id)?;
     let written = world.with_tables(|data| {
-        paragon_core::game::abilities::passives::saved_properties(data.unwrap_or(&paragon_core::game::NoTables), o)
+        paragon_core::game::abilities::passives::saved_properties(
+            data.unwrap_or(&paragon_core::game::NoTables),
+            abilities,
+            own_properties,
+        )
     });
     let properties = paragon_core::world::properties::save::write_to_save(world, &written, hero);
     Some(SavedCreature {
@@ -286,7 +292,7 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         // The pool reference (+0xB60): the name (0x405E) is the resource's, with its extension, as the exe's CreatePool keeps it.
         pool_name: c.pool.as_ref().map(|p| p.name.clone()).unwrap_or_default(),
         pool_available: c.pool.as_ref().map(|p| p.available),
-        has_stats: !o.properties.is_empty(),
+        has_stats: !own_properties.is_empty(),
         spells,
         talents,
         skills,

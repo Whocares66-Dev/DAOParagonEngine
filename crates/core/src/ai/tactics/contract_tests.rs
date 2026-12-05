@@ -266,9 +266,8 @@ fn set_tactic_entry_writes_a_valid_row_and_leaves_an_invalid_one() {
     ];
     for &(case, row, taken) in cases {
         let (mut w, _, a, _) = party();
-        w.get_mut(a)
+        w.abilities_mut(a)
             .unwrap()
-            .abilities
             .give(crate::game::abilities::held::AbilityType::Talent, 50);
         let [on, target, condition, command, param] = row;
         set_entry(&mut w, a, 2, row);
@@ -451,19 +450,16 @@ fn the_screen_is_offered_what_the_tables_and_the_party_allow() {
         (vec![3, 6, 6], Some(vec![-1, a as i32, b as i32]))
     );
     assert_eq!(ask(&w, "ListTacticActions", &format!("{a} 1 1")).0, Vec::<i32>::new());
-    w.get_mut(a)
+    w.abilities_mut(a)
         .unwrap()
-        .abilities
         .give(crate::game::abilities::held::AbilityType::Talent, 50);
-    w.get_mut(a)
+    w.abilities_mut(a)
         .unwrap()
-        .abilities
         .give(crate::game::abilities::held::AbilityType::Talent, 51);
     assert_eq!(ask(&w, "ListTacticActions", &format!("{a} 1 1")).0, [4, 5]);
     assert_eq!(ask(&w, "ListTacticAbilities", &format!("{a} 1 4")).0, Vec::<i32>::new());
-    w.get_mut(a)
+    w.abilities_mut(a)
         .unwrap()
-        .abilities
         .give(crate::game::abilities::held::AbilityType::Talent, 53);
     assert_eq!(ask(&w, "ListTacticAbilities", &format!("{a} 1 1")).0, [50, 53]);
     assert_eq!(ask(&w, "ListTacticAbilities", &format!("{a} 1 4")).0, [53]);

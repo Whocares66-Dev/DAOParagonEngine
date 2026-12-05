@@ -164,7 +164,7 @@ fn placeable_action_enabled(world: &World, creature: u32, placeable: u32, action
     if action != ACTION_UNLOCK {
         return true;
     }
-    let (Some(p), Some(c)) = (world.get(placeable), world.get(creature)) else {
+    let (Some(p), Some(c)) = (world.get(placeable), world.abilities(creature)) else {
         return false;
     };
     // The lock's fields; anything not a placeable reads as one made with no key required and an easy lock, as before.
@@ -172,7 +172,7 @@ fn placeable_action_enabled(world: &World, creature: u32, placeable: u32, action
         .placeable
         .as_ref()
         .is_none_or(|h| h.lock.key_required == 0 && h.lock.pick_lock < PICK_LOCK_LIMIT);
-    if open && c.abilities.holds(HIDDEN_ROGUE) {
+    if open && c.holds(HIDDEN_ROGUE) {
         return true;
     }
     // `FindByTag` is given the tag as it stands, an empty one too (0x006A88CD): no emptiness filter. Each item's tag (+0xB8) is
@@ -303,8 +303,8 @@ impl Functions<'_> {
             p.base_item = base_item;
             p.crust = crust;
         });
-        if let Some(p) = self.game.world.get_mut(o) {
-            p.loaded.queue.push(id);
+        if let Some(p) = self.game.world.loaded_shots_mut(o) {
+            p.queue.push(id);
         }
         Some(id)
     }

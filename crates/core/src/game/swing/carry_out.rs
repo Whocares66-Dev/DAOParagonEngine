@@ -1703,14 +1703,14 @@ mod tests {
     fn a_shots_load_queues_its_arrow_and_sets_the_look_at_once() {
         let mut world = World::default();
         let (attacker, target, order) = attacking(&mut world, 0);
-        world.get_mut(attacker).unwrap().loaded.queue.push(3);
+        world.loaded_shots_mut(attacker).unwrap().queue.push(3);
         at_shot(&mut world, attacker, order, shooting(target, 1));
         let mut host = Recorded { now: 1.1, ..host() };
         let mut f = crate::scripting::delivery::functions(&mut world);
         step(&mut f, &mut host, attacker, 1.2);
         step(&mut f, &mut host, attacker, 1.4);
         let made = blow(f.game.world, attacker).shot.as_ref().unwrap().projectile.unwrap();
-        let loaded = &f.game.world.get(attacker).unwrap().loaded;
+        let loaded = f.game.world.loaded_shots(attacker).unwrap();
         assert_eq!(loaded.queue, [3, made], "pushed on the back, once");
         assert_eq!(loaded.look_parts, crate::game::end_shared::LOADED_LOOK_PARTS);
         assert!(loaded.look_loaded);
@@ -1737,8 +1737,9 @@ mod tests {
         );
         let o = f.game.world.get(attacker).unwrap();
         assert_eq!(crate::test_support::creature_data(o).attack.hands, records(target));
-        assert!(o.loaded.queue.is_empty());
-        assert!(!o.loaded.look_loaded);
+        let loaded = f.game.world.loaded_shots(attacker).unwrap();
+        assert!(loaded.queue.is_empty());
+        assert!(!loaded.look_loaded);
     }
 
     /// With the attack no longer the current command, its list is let go and the load event makes nothing (0x006B6F7B):
@@ -1752,7 +1753,7 @@ mod tests {
         let mut host = Recorded { now: 1.1, ..host() };
         let mut f = crate::scripting::delivery::functions(&mut world);
         step(&mut f, &mut host, attacker, 1.2);
-        let loaded = &f.game.world.get(attacker).unwrap().loaded;
+        let loaded = f.game.world.loaded_shots(attacker).unwrap();
         assert!(loaded.queue.is_empty() && !loaded.look_loaded);
     }
 

@@ -96,15 +96,16 @@ pub fn plan(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Result<Ve
     {
         return Err(format!("object {creature} is not a creature"));
     }
-    let saved = f
-        .game
-        .world
-        .get(creature)
-        .map(|o| (o.abilities.clone(), o.properties.clone()));
+    let saved = (
+        f.game.world.abilities(creature).cloned(),
+        f.game.world.properties(creature).cloned(),
+    );
     let result = plan_checked(f, creature, spend);
-    if let (Some(o), Some((abilities, properties))) = (f.game.world.get_mut(creature), saved) {
-        o.abilities = abilities;
-        o.properties = properties;
+    if let (Some(abilities), Some(o)) = (saved.0, f.game.world.abilities_mut(creature)) {
+        *o = abilities;
+    }
+    if let (Some(properties), Some(o)) = (saved.1, f.game.world.properties_mut(creature)) {
+        *o = properties;
     }
     result
 }
@@ -144,8 +145,8 @@ fn plan_checked(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Resul
         let max = f
             .game
             .world
-            .get(creature)
-            .and_then(|o| o.properties.property(attribute))
+            .properties(creature)
+            .and_then(|o| o.property(attribute))
             .map_or(f32::MAX, |p| p.maximum());
         let base = crate::world::creature::life::property(f.game.world, f.game.tables(), creature, attribute, BASE)
             .unwrap_or(0.0);
@@ -155,8 +156,8 @@ fn plan_checked(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Resul
             ));
         }
         left.attribute -= n as f32;
-        if let Some(o) = f.game.world.get_mut(creature) {
-            o.properties.set(attribute, BASE, base + n as f32);
+        if let Some(o) = f.game.world.properties_mut(creature) {
+            o.set(attribute, BASE, base + n as f32);
         }
         steps.push((CHARGEN_ASSIGN_ATTRIBUTES, vec![attribute, n]));
     }
@@ -179,7 +180,7 @@ fn plan_checked(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Resul
                 "ability {ability} is not a skill, talent or spell (type {kind})"
             ));
         }
-        if f.game.world.get(creature).is_some_and(|o| o.abilities.holds(ability)) {
+        if f.game.world.abilities(creature).is_some_and(|o| o.holds(ability)) {
             return Err(format!("the creature already has ability {ability}"));
         }
         let (points_left, name) = if kind == SKILL {
@@ -235,7 +236,7 @@ fn plan_checked(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Resul
         {
             return Err(format!("specialization {ability} has no row in abi_base"));
         }
-        if f.game.world.get(creature).is_some_and(|o| o.abilities.holds(ability)) {
+        if f.game.world.abilities(creature).is_some_and(|o| o.holds(ability)) {
             return Err(format!("the creature already has ability {ability}"));
         }
         if left.specialization < 1.0 {
@@ -284,7 +285,7 @@ fn why_not(f: &mut Functions<'_>, creature: u32, ability: i32) -> String {
     if level < level_needed as f32 {
         return format!("it needs level {level_needed} and the creature is level {level}");
     }
-    if needs != 0 && !f.game.world.get(creature).is_some_and(|c| c.abilities.holds(needs)) {
+    if needs != 0 && !f.game.world.abilities(creature).is_some_and(|c| c.holds(needs)) {
         return format!("it needs ability {needs} first");
     }
     if attribute != 0 {
@@ -352,9 +353,9 @@ mod tests {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let c = world.add(ObjectType::Creature, "hero", "hero", area, Vec3::ZERO);
-        let o = world.get_mut(c).unwrap();
+        let o = world.properties_mut(c).unwrap();
         for (p, v) in [(15, 3.0), (1, 12.0), (34, 3.0), (35, 2.0), (36, 2.0), (38, 1.0)] {
-            o.properties.store(p, crate::world::properties::BASE, v);
+            o.store(p, crate::world::properties::BASE, v);
         }
         (world, c)
     }
@@ -391,10 +392,10 @@ mod tests {
             ]
         );
         // Nothing was applied: the checks' copy was put back.
-        let o = world.get(c).unwrap();
-        assert!(o.abilities.iter().next().is_none());
-        assert_eq!(o.properties.value(1, crate::world::properties::BASE), 12.0);
-        assert_eq!(o.properties.value(34, crate::world::properties::BASE), 3.0);
+        assert!(world.abilities(c).unwrap().iter().next().is_none());
+        let o = world.properties(c).unwrap();
+        assert_eq!(o.value(1, crate::world::properties::BASE), 12.0);
+        assert_eq!(o.value(34, crate::world::properties::BASE), 3.0);
     }
 
     fn refused(spend: Spending) -> String {

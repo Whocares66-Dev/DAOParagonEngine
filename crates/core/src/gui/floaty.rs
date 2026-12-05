@@ -904,7 +904,7 @@ impl<F: Frame> Scene for FrameScene<'_, F> {
     }
 
     fn progress(&self, owner: u32) -> Option<SubActionProgress> {
-        self.0.world().get(owner).map(|o| o.progress)
+        self.0.world().progress(owner).copied()
     }
 
     fn arrow(&self, owner: u32) -> Option<(i32, bool, (i32, i32))> {
@@ -1091,7 +1091,7 @@ impl FloatyLayer {
                 self.set_stats_floaty(id, stats);
             }
             // The action bar, past the stats part whatever its answer (0x006A5374).
-            if o.kind == ObjectType::Creature && explore && wants_action_bar(&o.progress) {
+            if o.kind == ObjectType::Creature && explore && w.progress(id).is_some_and(wants_action_bar) {
                 self.ensure_bar(id);
             }
             // The plot icon.
@@ -3371,13 +3371,13 @@ mod tests {
         let mut layer = FloatyLayer::default();
         layer.markers(&h, false, &Choices::default());
         assert_eq!(layer.find(c, Kind::ActionBar), None, "no progress, no bar");
-        h.w.get_mut(c).unwrap().progress.value = 0.25;
+        h.w.progress_mut(c).unwrap().value = 0.25;
         layer.markers(&h, false, &Choices::default());
         let bar = layer.find(c, Kind::ActionBar).expect("a bar with no plate");
         assert_eq!(layer.find(c, Kind::Stats), None);
         layer.markers(&h, false, &Choices::default());
         assert_eq!(layer.find(c, Kind::ActionBar), Some(bar), "made once");
-        h.w.get_mut(c).unwrap().progress = SubActionProgress::default();
+        *h.w.progress_mut(c).unwrap() = SubActionProgress::default();
         layer.markers(&h, false, &Choices::default());
         assert_eq!(layer.find(c, Kind::ActionBar), Some(bar), "kept at 0");
     }
@@ -3396,7 +3396,7 @@ mod tests {
         };
         for (name, progress) in [("held", held), ("NaN", nan)] {
             let (mut h, c) = marker_host();
-            h.w.get_mut(c).unwrap().progress = progress;
+            *h.w.progress_mut(c).unwrap() = progress;
             let mut layer = FloatyLayer::default();
             layer.markers(&h, false, &Choices::default());
             assert!(layer.find(c, Kind::ActionBar).is_some(), "{name}");
@@ -3408,7 +3408,7 @@ mod tests {
     #[test]
     fn update_interaction_markers_0x0070d340_no_controlled_creature_no_markers() {
         let (mut h, c) = marker_host();
-        h.w.get_mut(c).unwrap().progress.value = 0.25;
+        h.w.progress_mut(c).unwrap().value = 0.25;
         let mut layer = FloatyLayer::default();
         layer.markers(&h, true, &Choices::default());
         assert!(layer.find(c, Kind::Stats).is_some(), "fixture: controlled, a plate");

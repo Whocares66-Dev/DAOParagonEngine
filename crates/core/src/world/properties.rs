@@ -89,10 +89,10 @@ impl World {
     /// A property of an object as `GetCreatureProperty` answers it; 0 for no object. A party-wide id reads the one
     /// party-wide set whichever object asks (`CMP EDI, 0x7D0` at 0x0064360C).
     pub fn property(&self, object: u32, id: i32, value: PropertyValue) -> f32 {
-        let Some(o) = self.get(object) else { return 0.0 };
+        let Some(o) = self.properties(object) else { return 0.0 };
         match List::of(id) {
             Some((List::Party, index)) => self.party_value(index, value),
-            _ => o.properties.value(id, value),
+            _ => o.value(id, value),
         }
     }
 
@@ -120,8 +120,8 @@ impl World {
                 }
             }
             _ => {
-                if let Some(o) = self.get_mut(object) {
-                    o.properties.set(id, value, to);
+                if let Some(o) = self.properties_mut(object) {
+                    o.set(id, value, to);
                 }
             }
         }
@@ -143,10 +143,10 @@ impl World {
         if !self.property_definitions.tables_read() {
             return None;
         }
-        let o = self.get(object)?;
+        let o = self.properties(object)?;
         match List::of(id)? {
             (List::Party, index) => self.party_properties.get(index)?.as_ref().map(Property::kind),
-            _ => o.properties.kind(id),
+            _ => o.kind(id),
         }
     }
 
@@ -154,8 +154,8 @@ impl World {
     /// party-wide set is empty until the hero is set up.
     pub(crate) fn install_property_definitions(&mut self, definitions: Arc<Definitions>) {
         for id in self.ids() {
-            if let Some(o) = self.get_mut(id) {
-                o.properties.use_definitions(definitions.clone());
+            if let Some(o) = self.properties_mut(id) {
+                o.use_definitions(definitions.clone());
             }
         }
         self.property_definitions = definitions;
@@ -182,8 +182,8 @@ impl World {
                 }
             }
             _ => {
-                if let Some(o) = self.get_mut(object) {
-                    o.properties.store(id, value, to);
+                if let Some(o) = self.properties_mut(object) {
+                    o.store(id, value, to);
                 }
             }
         }
@@ -222,7 +222,9 @@ impl World {
 pub fn health_of(world: &World, object: u32) -> i32 {
     let Some(o) = world.get(object) else { return -1 };
     match o.kind {
-        ObjectType::Creature => o.properties.current(crate::game::combat::HEALTH) as i32,
+        ObjectType::Creature => world
+            .properties(object)
+            .map_or(-1, |p| p.current(crate::game::combat::HEALTH) as i32),
         ObjectType::Placeable => o.placeable.as_ref().map(|h| h.durability.health).unwrap_or(0),
         ObjectType::Waypoint => 1,
         _ => -1,
@@ -319,7 +321,9 @@ pub fn can_level_up(world: &World, tables: &dyn Data, creature: u32) -> bool {
     if !has_specialisation_point {
         return false;
     }
-    let Some(o) = world.get(creature) else { return false };
+    let Some(o) = world.abilities(creature) else {
+        return false;
+    };
     let class = property_total(world, creature, CLASS_PROPERTY) as i32;
     let rows = tables.m2da_rows(TABLE_CLASSES, "").unwrap_or(0);
     (0..rows)
@@ -332,7 +336,7 @@ pub fn can_level_up(world: &World, tables: &dyn Data, creature: u32) -> bool {
             }
             .open_to(
                 class,
-                |ability| o.abilities.holds(ability),
+                |ability| o.holds(ability),
                 |name| world.interface.has_achievement_by_name(Some(tables), name),
             )
         })
@@ -434,16 +438,18 @@ pub(crate) fn read_property_tables(world: &mut World, tables: &dyn Data) {
 /// (0x006BD600); a throttled creature's gathered seconds come with its next update.
 pub fn tick_cooldowns(world: &mut World, seconds: f32) {
     for id in world.ids() {
-        let Some(o) = world.get(id) else { continue };
+        let (Some(o), Some(abilities)) = (world.get(id), world.abilities(id)) else {
+            continue;
+        };
         // The tick is the creature's update's: an object of another class runs none.
-        if o.abilities.cooldowns().entries().is_empty() || o.creature_data().is_none_or(|c| c.profile.combatant != 0) {
+        if abilities.cooldowns().entries().is_empty() || o.creature_data().is_none_or(|c| c.profile.combatant != 0) {
             continue;
         }
         let Some(dt) = world.client_secs(id, seconds) else {
             continue;
         };
-        if let Some(o) = world.get_mut(id) {
-            o.abilities.cooldowns_mut().tick(dt);
+        if let Some(o) = world.abilities_mut(id) {
+            o.cooldowns_mut().tick(dt);
         }
     }
 }

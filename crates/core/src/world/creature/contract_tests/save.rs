@@ -90,7 +90,7 @@ fn a_save_lists_the_own_properties_changed_since_the_template() {
         for &how in case.acts {
             act(&mut w, c, how);
         }
-        let own = write_to_save(&w, w.get(c).unwrap(), false).own;
+        let own = write_to_save(&w, w.properties(c).unwrap(), false).own;
         assert_eq!(
             own.iter().map(|s| s.index).collect::<Vec<_>>(),
             case.listed,
@@ -151,7 +151,7 @@ fn a_saved_element_holds_the_fields_of_its_propertys_class() {
         for &how in case.acts {
             act(&mut w, c, how);
         }
-        let own = write_to_save(&w, w.get(c).unwrap(), false).own;
+        let own = write_to_save(&w, w.properties(c).unwrap(), false).own;
         let saved = own.into_iter().find(|s| s.index == case.element.index);
         assert_eq!(saved, Some(case.element), "{}", case.name);
     }
@@ -188,7 +188,7 @@ fn a_save_lists_the_heroic_properties_a_pool_member_holds() {
         for &how in case.acts {
             act(&mut w, c, how);
         }
-        let saved = write_to_save(&w, w.get(c).unwrap(), false).heroic;
+        let saved = write_to_save(&w, w.properties(c).unwrap(), false).heroic;
         let saved: Vec<_> = saved.iter().map(|s| (s.index, s.base, s.modifier)).collect();
         assert_eq!(saved, case.listed, "{}", case.name);
     }
@@ -240,7 +240,7 @@ fn the_heros_record_alone_lists_the_party_wide_set() {
             act(&mut w, hero, how);
         }
         let saved = if case.record == Hero { hero } else { other };
-        let party = write_to_save(&w, w.get(saved).unwrap(), case.record == Hero).party;
+        let party = write_to_save(&w, w.properties(saved).unwrap(), case.record == Hero).party;
         let party: Vec<_> = party.iter().map(|s| (s.index, s.base)).collect();
         assert_eq!(party, case.listed, "{}", case.name);
     }
@@ -343,7 +343,7 @@ fn a_load_reads_each_element_back_as_written() {
         set(&mut w, c, p, kind, v);
     }
     load_rate_ids(&mut w, c, HEALTH, MANA_REGEN, 0);
-    let saved = write_to_save(&w, w.get(c).unwrap(), false);
+    let saved = write_to_save(&w, w.properties(c).unwrap(), false);
     let again = creature(&mut w, area, 0, Vec3::ZERO);
     load(&mut w, again, &saved.own, &[], &[]);
     for (p, kind) in [
@@ -355,7 +355,7 @@ fn a_load_reads_each_element_back_as_written() {
     ] {
         assert_eq!(get(&mut w, again, p, kind), get(&mut w, c, p, kind), "{p} {kind}");
     }
-    let resaved = write_to_save(&w, w.get(again).unwrap(), false).own;
+    let resaved = write_to_save(&w, w.properties(again).unwrap(), false).own;
     let health = resaved.iter().find(|s| s.index == HEALTH).unwrap();
     assert_eq!(
         (health.regen, health.combat_regen),

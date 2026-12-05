@@ -311,9 +311,8 @@ fn a_heavy_one_hander_is_not_for_the_off_hand_of_a_pool_member_without_the_talen
 fn the_talent_lets_a_pool_member_hold_a_heavy_one_hander_in_the_off_hand() {
     let mut g = can_equip_game(Some(TALENT));
     let c = pool_member(&mut g);
-    g.w.get_mut(c)
+    g.w.abilities_mut(c)
         .unwrap()
-        .abilities
         .give(AbilityType::Talent, HEAVY_OFF_HAND_ABILITY);
     let item = g.loose("heavy");
     assert_eq!(reason(&mut g, c, item, OFF_HAND), EQUIP_OK);
@@ -330,9 +329,8 @@ fn only_a_talent_3036_lets_a_pool_member_hold_a_heavy_one_hander() {
     for kind in NOT_TALENTS {
         let mut g = can_equip_game(kind);
         let c = pool_member(&mut g);
-        g.w.get_mut(c)
+        g.w.abilities_mut(c)
             .unwrap()
-            .abilities
             .give_by_table(&g.data, HEAVY_OFF_HAND_ABILITY);
         let item = g.loose("heavy");
         assert_eq!(

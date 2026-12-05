@@ -285,7 +285,7 @@ impl Host for Hook {
             "HasAbility" => {
                 let has = self.lend.with(|lent| {
                     paragon_core::gui::system::gui_fs_command_has_ability(args, |creature, ability| {
-                        lent.world.get(creature).map(|o| o.abilities.holds(ability as i32))
+                        lent.world.abilities(creature).map(|o| o.holds(ability as i32))
                     })
                 })??;
                 Some(ExternalValue::Number(f64::from(u8::from(has))).into())

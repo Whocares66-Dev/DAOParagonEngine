@@ -120,7 +120,7 @@ impl Functions<'_> {
         let item_ability = kind == Some(4);
         match command {
             HAS_ABILITY => {
-                let has = known && self.game.world.get(o).is_some_and(|c| c.abilities.holds(ability));
+                let has = known && self.game.world.abilities(o).is_some_and(|c| c.holds(ability));
                 m.push(Value::Int(has.into()));
             }
             ADD_ABILITY => {

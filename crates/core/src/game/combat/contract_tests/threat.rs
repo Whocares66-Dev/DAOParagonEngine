@@ -352,7 +352,7 @@ fn in_combat(w: &mut World, rate: f32) -> (u32, u32) {
     crate::test_support::creature_data_mut(o)
         .combat
         .set_state(CombatState::InCombat);
-    o.properties.store(THREAT_DECREASE_RATE, BASE, rate);
+    w.properties_mut(c).unwrap().store(THREAT_DECREASE_RATE, BASE, rate);
     set(w, c, &[(e, 20.0, 0.0)]);
     (c, e)
 }
@@ -386,8 +386,10 @@ fn threat_moves_by_the_rate_times_the_seconds_at_each_update_in_combat() {
     for (case, rate, modifier, state, dead, ms, before, after) in cases {
         let mut w = World::default();
         let (c, e) = in_combat(&mut w, rate);
+        w.properties_mut(c)
+            .unwrap()
+            .store(THREAT_DECREASE_RATE, MODIFIER, modifier);
         let o = w.get_mut(c).unwrap();
-        o.properties.store(THREAT_DECREASE_RATE, MODIFIER, modifier);
         crate::test_support::creature_data_mut(o).combat.set_state(state);
         set(&mut w, c, &[(e, before, 0.0), (GONE, before, 0.0)]);
         if dead {
@@ -514,7 +516,7 @@ fn threat_cools_and_nears_at_each_update_in_combat_and_the_most_hated_is_first()
     let near = beside(&mut w, c, Vec3::new(30.0, 0.0, 5.0));
     call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(far), F(20.0)]);
     call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(near), F(10.0)]);
-    w.get_mut(c).unwrap().properties.store(THREAT_DECREASE_RATE, BASE, -0.5);
+    w.properties_mut(c).unwrap().store(THREAT_DECREASE_RATE, BASE, -0.5);
     let pass = |w: &mut World, ms: f32| {
         crate::game::combat::threat::decay_threat(&mut crate::scripting::delivery::functions(w), ms)
     };

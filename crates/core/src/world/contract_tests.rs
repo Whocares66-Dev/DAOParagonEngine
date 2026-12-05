@@ -3430,16 +3430,15 @@ pub(super) fn is_dead(w: &World, c: u32) -> bool {
 /// `c`'s property `p` with its base and its current value, as its template's load leaves them.
 pub(super) fn with_property(w: &mut World, c: u32, p: i32, base: f32, current: f32) {
     use crate::world::properties::{BASE, CURRENT};
-    let o = w.get_mut(c).expect("the creature");
-    o.properties.store(p, BASE, base);
-    o.properties.store(p, CURRENT, current);
+    let o = w.properties_mut(c).expect("the creature");
+    o.store(p, BASE, base);
+    o.store(p, CURRENT, current);
 }
 
 /// `c`'s property `p`'s current value, none where it has no such property.
 pub(super) fn current_of(w: &World, c: u32, p: i32) -> Option<f32> {
-    let o = w.get(c).expect("the creature");
-    o.properties
-        .property(p)
+    let o = w.properties(c).expect("the creature");
+    o.property(p)
         .map(|_| w.property(c, p, crate::world::properties::CURRENT))
 }
 
@@ -3518,9 +3517,8 @@ pub(super) fn team_changed(w: &mut World, c: u32, team: i32) {
 
 /// `c`'s health total (property 7's), as its template's load leaves it.
 pub(super) fn health_total(w: &mut World, c: u32, total: f32) {
-    let o = w.get_mut(c).expect("the creature");
-    o.properties
-        .store(crate::game::combat::HEALTH, crate::world::properties::TOTAL, total);
+    let o = w.properties_mut(c).expect("the creature");
+    o.store(crate::game::combat::HEALTH, crate::world::properties::TOTAL, total);
 }
 
 /// `c` made from the template `resref`, as its template's load records it.

@@ -720,7 +720,7 @@ pub(crate) fn find_instance_for(world: &World, data: &dyn Data, who: u32, abilit
     if kind == ITEM_TYPE {
         return item_abilities::instance_of(world, who, ability, tag).map(|i| i.item);
     }
-    (tag.is_empty() && world.get(who).is_some_and(|o| o.abilities.holds(ability)))
+    (tag.is_empty() && world.abilities(who).is_some_and(|o| o.holds(ability)))
         .then_some(crate::scripting::value::OBJECT_INVALID)
 }
 
@@ -815,7 +815,7 @@ pub fn projectile_launched(game: &mut Game<'_>, caster: u32, record: Option<&Cas
             game.print(format!("PROJECTILE_LAUNCHED (ability {ability}) of {caster}: {error}"));
         }
     }
-    game.world.get_mut(caster).and_then(|o| o.loaded.launched())
+    game.world.loaded_shots_mut(caster).and_then(|o| o.launched())
 }
 
 /// The direct impact of a use with no cast animation (sub-action 8, `CSSubActionHandler::UseAbility` 0x007A7440 at

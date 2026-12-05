@@ -24,11 +24,9 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         // A creature without a stats object (no properties, the convention `set_hero` uses) leaves the result -1
         // (`JZ` at 0x0066C548, the +0x7C4 attribute's Get answering null).
-        let v = if self
-            .game
-            .world
-            .get(o)
-            .is_some_and(|c| c.kind == ObjectType::Creature && !c.properties.is_empty())
+        let world = &*self.game.world;
+        let v = if world.get(o).is_some_and(|c| c.kind == ObjectType::Creature)
+            && world.properties(o).is_some_and(|p| !p.is_empty())
         {
             names::background_defaults_index(self.game.world, o)
         } else {
@@ -332,8 +330,10 @@ impl Functions<'_> {
         if let Some(x) = self.game.world.object_standing_mut(o) {
             x.protection.plot = plot != 0;
         }
-        if let Some(x) = self.game.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) {
-            x.properties.set_regenerates(crate::game::combat::HEALTH, plot == 0);
+        if self.game.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature)
+            && let Some(p) = self.game.world.properties_mut(o)
+        {
+            p.set_regenerates(crate::game::combat::HEALTH, plot == 0);
         }
         Ok(())
     }
@@ -852,7 +852,7 @@ mod tests {
             SET_CREATURE_PROPERTY,
             &[O(c), I(crate::game::combat::HEALTH), Value::Float(10.0), I(1)],
         );
-        assert!(!w.get(c).unwrap().properties.is_empty());
+        assert!(!w.properties(c).unwrap().is_empty());
         c
     }
 
@@ -872,7 +872,7 @@ mod tests {
     fn get_racial_type_without_stats_answers_the_appearance_race() {
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-        assert!(w.get(c).unwrap().properties.is_empty());
+        assert!(w.properties(c).unwrap().is_empty());
         call(&mut w, c, SET_CREATURE_RACIAL_TYPE, &[O(c), I(2)]);
         assert_eq!(call(&mut w, c, GET_CREATURE_RACIAL_TYPE, &[O(c)]), [I(2)]);
     }

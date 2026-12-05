@@ -101,9 +101,8 @@ pub(crate) fn creature(w: &mut World, area: u32, group: i32, at: Vec3) -> u32 {
 
 /// A creature's current health (property 7, value kind 3, `PROPERTY_VALUE_CURRENT`).
 pub(crate) fn set_health(w: &mut World, c: u32, health: f32) {
-    w.get_mut(c)
+    w.properties_mut(c)
         .unwrap()
-        .properties
         .store(crate::game::combat::HEALTH, crate::world::properties::CURRENT, health);
 }
 

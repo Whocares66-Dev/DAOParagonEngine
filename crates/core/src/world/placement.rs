@@ -1727,9 +1727,10 @@ mod tests {
         )];
         let c = w.add(ObjectType::Creature, "c", "c", area, at);
         w.activity_mut(c).unwrap().active = true;
-        let o = w.get_mut(c).unwrap();
-        o.properties
+        w.properties_mut(c)
+            .unwrap()
             .store(crate::game::combat::HEALTH, crate::world::properties::CURRENT, 10.0);
+        let o = w.get_mut(c).unwrap();
         if regions {
             crate::test_support::creature_data_mut(o).regions.push(trigger);
         }

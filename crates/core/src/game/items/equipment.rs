@@ -793,9 +793,8 @@ pub(crate) fn can_equip_item_in_slot(game: &mut Game<'_>, creature: u32, item: u
 /// 0x006AF72A) is taken as it is (`GetAbilityType` 0x00719990 reads abi_base only for a type of 0), so only the talents'
 /// list is searched (0x007199D0).
 fn has_heavy_off_hand_talent(world: &World, creature: u32) -> bool {
-    world.get(creature).is_some_and(|o| {
-        o.abilities
-            .of_type(crate::game::abilities::held::AbilityType::Talent)
+    world.abilities(creature).is_some_and(|o| {
+        o.of_type(crate::game::abilities::held::AbilityType::Talent)
             .contains(&HEAVY_OFF_HAND_ABILITY)
     })
 }

@@ -567,8 +567,8 @@ impl World {
         // The loaded shot let go (0x00745D70): the look-at's byte cleared and what was queued handed to the projectile
         // manager's `RemoveProjectile` (0x00679B90, at 0x00745DB0), which destroys each: no impact, no ammunition, no event.
         let released = self
-            .get_mut(object)
-            .map(|o| o.loaded.release_look_at_and_projectiles())
+            .loaded_shots_mut(object)
+            .map(|o| o.release_look_at_and_projectiles())
             .unwrap_or_default();
         for projectile in released {
             self.destroy(projectile);

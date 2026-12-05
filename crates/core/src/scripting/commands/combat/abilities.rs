@@ -20,12 +20,12 @@ impl Functions<'_> {
         let ability = m.pop_int()?;
         // The tag for 3 or more arguments alone (`CMP argc,3 / JL` at 0x0066A2FC).
         let tag = if args >= 3 { m.pop_string()? } else { Arc::from("") };
-        let left = self
-            .game
-            .world
+        let world = &*self.game.world;
+        let left = world
             .get(o)
             .filter(|c| c.kind == ObjectType::Creature)
-            .map_or(0.0, |c| c.abilities.cooldowns().remaining(ability, &tag));
+            .and(world.abilities(o))
+            .map_or(0.0, |c| c.cooldowns().remaining(ability, &tag));
         m.push(Value::Float(left));
         Ok(())
     }
@@ -39,8 +39,10 @@ impl Functions<'_> {
         let seconds = m.pop_float()?;
         // The tag for 4 or more arguments alone, else the empty string (`CMP argc,4 / JL` at 0x0066A1E6).
         let tag = if args >= 4 { m.pop_string()? } else { Arc::from("") };
-        if let Some(c) = self.game.world.get_mut(o).filter(|c| c.kind == ObjectType::Creature) {
-            c.abilities.cooldowns_mut().set(ability, &tag, seconds);
+        if self.game.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature)
+            && let Some(c) = self.game.world.abilities_mut(o)
+        {
+            c.cooldowns_mut().set(ability, &tag, seconds);
         }
         Ok(())
     }
@@ -55,23 +57,21 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let kind = m.pop_int()?;
         let cooling = m.pop_int()? != 0;
-        let found: Vec<i32> = self
-            .game
-            .world
+        let world = &*self.game.world;
+        let found: Vec<i32> = world
             .get(o)
             .filter(|c| c.kind == ObjectType::Creature)
-            .filter(|_| quickbar::has_party_data(self.game.world, o)) // GetStats called at 0x0067313D
+            .filter(|_| quickbar::has_party_data(world, o)) // GetStats called at 0x0067313D
+            .and(world.abilities(o))
             .map_or(Vec::new(), |c| {
                 let mut found = match kind {
-                    0 => c.abilities.talents_spells_skills(),
-                    TALENTS..=SKILLS => {
-                        AbilityType::of_number(kind).map_or(Vec::new(), |k| c.abilities.of_type(k).to_vec())
-                    }
+                    0 => c.talents_spells_skills(),
+                    TALENTS..=SKILLS => AbilityType::of_number(kind).map_or(Vec::new(), |k| c.of_type(k).to_vec()),
                     _ => Vec::new(),
                 };
                 if cooling {
                     for i in (0..found.len()).rev() {
-                        if c.abilities.cooldowns().remaining(found[i], "") <= 0.0 {
+                        if c.cooldowns().remaining(found[i], "") <= 0.0 {
                             found.swap_remove(i);
                         }
                     }

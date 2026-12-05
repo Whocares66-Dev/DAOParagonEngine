@@ -207,7 +207,14 @@ const PROGRESS_KINDS: [u32; 1] = [crate::game::commands::SUBACTION_CONJURE];
 
 /// A creature's sub-action progress (`SubActionProgress`, a `ClampedUnitFloat`: the kind of sub-action it shows, its value in
 /// [0, 1] and the byte at +0x14 that says a different one holds it; `CCCreature::GetOrCreateSubActionProgress` 0x006AB440).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+///
+/// The record `CCCreature` keeps at +0xB64, a component of the object's entity beside its
+/// [`Object`](crate::world::state::object::Object) (#532, the objects' plan, step B5). Every object is made with a
+/// zeroed one, the same as none ([`World::add_as`]), as every object held it while it was a field of `Object`. The
+/// rules reach it by the object's id ([`World::progress`], [`World::progress_mut`]); a host through
+/// `Query<&SubActionProgress>` on the object's entity, which a drawing's `Draws` names. A write marks this component
+/// changed, not the object.
+#[derive(Clone, Copy, Debug, Default, PartialEq, bevy_ecs::component::Component)]
 pub struct SubActionProgress {
     pub kind: u32,
     pub value: f32,
@@ -267,27 +274,43 @@ impl SubActionProgress {
     }
 }
 
+impl World {
+    /// The sub-action progress of the object of id `id`, whatever its kind; none for an id naming no object.
+    pub fn progress(&self, id: u32) -> Option<&SubActionProgress> {
+        let entity = self.entity_of(id)?;
+        self.ecs().get::<SubActionProgress>(entity)
+    }
+
+    /// [`World::progress`], to change it.
+    pub fn progress_mut(&mut self, id: u32) -> Option<&mut SubActionProgress> {
+        let entity = self.entity_of(id)?;
+        self.ecs_mut()
+            .get_mut::<SubActionProgress>(entity)
+            .map(bevy_ecs::change_detection::Mut::into_inner)
+    }
+}
+
 /// `CSSubActionHandler::Execute` (0x007A7300) before a sub-action's step on a creature: its progress record taken or held
 /// ([`SubActionProgress::begin`]). `time_spent` is the sub-action's own (record +0xC); the host calls it as each sub-action of a
 /// cast starts, with 0. A creature that is gone has no record (the handler's `GetOrCreateSubActionProgress` answers a creature's).
 pub fn sub_action_begin(world: &mut World, creature: u32, kind: u32, time_spent: i32) {
-    if let Some(o) = world.get_mut(creature) {
-        o.progress.begin(kind, time_spent);
+    if let Some(o) = world.progress_mut(creature) {
+        o.begin(kind, time_spent);
     }
 }
 
 /// `Execute` after a step ([`SubActionProgress::end`]): the handler's answer `result` (0 going on, 1 done, anything else a
 /// failure) stored for the kinds that keep a bar.
 pub fn sub_action_end(world: &mut World, creature: u32, kind: u32, spent_ms: i32, length_ms: i32, result: i32) {
-    if let Some(o) = world.get_mut(creature) {
-        o.progress.end(kind, spent_ms, length_ms, result);
+    if let Some(o) = world.progress_mut(creature) {
+        o.end(kind, spent_ms, length_ms, result);
     }
 }
 
 /// `UseAbilityPending` (0x007A83F0) done on a creature: its progress record cleared ([`SubActionProgress::clear`]).
 pub fn sub_action_pending_done(world: &mut World, creature: u32) {
-    if let Some(o) = world.get_mut(creature) {
-        o.progress.clear();
+    if let Some(o) = world.progress_mut(creature) {
+        o.clear();
     }
 }
 
@@ -516,13 +539,13 @@ mod tests {
         sub_action_end(&mut w, c, crate::game::commands::SUBACTION_CONJURE, 400, 1000, 0);
         sub_action_begin(&mut w, c, crate::game::commands::SUBACTION_PENDING, 0);
         assert!(
-            w.get(c).unwrap().progress.held,
+            w.progress(c).unwrap().held,
             "the pending step finds the old bar partway"
         );
         sub_action_pending_done(&mut w, c);
-        assert_eq!(w.get(c).unwrap().progress, SubActionProgress::default());
+        assert_eq!(*w.progress(c).unwrap(), SubActionProgress::default());
         sub_action_begin(&mut w, c, crate::game::commands::SUBACTION_CONJURE, 0);
-        assert!(!w.get(c).unwrap().progress.held);
+        assert!(!w.progress(c).unwrap().held);
     }
 
     /// A creature's record is its own: the conjure fills the caster's bar and no one else's.
@@ -534,8 +557,8 @@ mod tests {
         let b = w.add(ObjectType::Creature, "b", "", area, Vec3::new(1.0, 0.0, 0.0));
         sub_action_begin(&mut w, a, crate::game::commands::SUBACTION_CONJURE, 0);
         sub_action_end(&mut w, a, crate::game::commands::SUBACTION_CONJURE, 500, 1000, 0);
-        assert_eq!(w.get(a).unwrap().progress.value, 0.5);
-        assert_eq!(w.get(b).unwrap().progress, SubActionProgress::default());
+        assert_eq!(w.progress(a).unwrap().value, 0.5);
+        assert_eq!(*w.progress(b).unwrap(), SubActionProgress::default());
     }
 
     /// A creature that has never had a bar has the constructor's record (`GetOrCreateSubActionProgress` 0x006AB440 makes it
@@ -545,7 +568,7 @@ mod tests {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
-        let progress = w.get(c).unwrap().progress;
+        let progress = *w.progress(c).unwrap();
         assert_eq!(
             progress,
             SubActionProgress {
@@ -557,7 +580,7 @@ mod tests {
         assert!(!wants_action_bar(&progress));
         // A record of kind 0 is "none": any sub-action takes it, even one that keeps no bar.
         sub_action_begin(&mut w, c, crate::game::commands::SUBACTION_ANIMATION, 0);
-        let taken = w.get(c).unwrap().progress;
+        let taken = *w.progress(c).unwrap();
         assert_eq!(taken.kind, crate::game::commands::SUBACTION_ANIMATION);
         assert!(!taken.held);
     }
@@ -571,14 +594,14 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
         sub_action_begin(&mut w, c, crate::game::commands::SUBACTION_CONJURE, 0);
         sub_action_end(&mut w, c, crate::game::commands::SUBACTION_CONJURE, 300, 1000, 0);
-        let left = w.get(c).unwrap().progress;
+        let left = *w.progress(c).unwrap();
         assert_eq!(left.kind, crate::game::commands::SUBACTION_CONJURE);
         assert!((left.value - 0.3).abs() < 1e-6);
         // A step that has spent time leaves it alone; the next sub-action finds the same partway bar and holds it.
         sub_action_begin(&mut w, c, crate::game::commands::SUBACTION_ANIMATION, 5);
-        assert_eq!(w.get(c).unwrap().progress, left);
+        assert_eq!(*w.progress(c).unwrap(), left);
         sub_action_begin(&mut w, c, crate::game::commands::SUBACTION_ANIMATION, 0);
-        let held = w.get(c).unwrap().progress;
+        let held = *w.progress(c).unwrap();
         assert_eq!((held.kind, held.value, held.held), (left.kind, left.value, true));
     }
 
@@ -847,10 +870,10 @@ mod tests {
         sub_action_end(&mut w, c, conjure, 700, 1000, 0);
         sub_action_begin(&mut w, c, crate::game::commands::SUBACTION_ANIMATION, 0);
         sub_action_end(&mut w, c, crate::game::commands::SUBACTION_ANIMATION, 100, 1000, 0);
-        assert!(w.get(c).unwrap().progress.held);
+        assert!(w.progress(c).unwrap().held);
         sub_action_begin(&mut w, c, conjure, 0);
         assert_eq!(
-            w.get(c).unwrap().progress,
+            *w.progress(c).unwrap(),
             SubActionProgress {
                 kind: conjure,
                 value: 0.0,
@@ -858,7 +881,7 @@ mod tests {
             }
         );
         sub_action_end(&mut w, c, conjure, 200, 1000, 0);
-        let p = w.get(c).unwrap().progress;
+        let p = *w.progress(c).unwrap();
         assert!((p.value - 0.2).abs() < 1e-6);
         assert!(!p.held);
     }
@@ -1068,5 +1091,44 @@ mod tests {
             bar.end(conjure, 200, 1000, result);
             assert_eq!(bar.kind, other, "result {result}");
         }
+    }
+
+    /// Fixture: the progress an object is given.
+    const GIVEN: f32 = 0.5;
+
+    /// When an object is made its sub-action progress shall be zeroed; a value it is given shall be found by the
+    /// object's id, on the object's own entity and in a world the object is moved into; once the object is destroyed
+    /// its id shall find none.
+    #[test]
+    fn an_objects_sub_action_progress_is_found_by_its_id_until_it_is_gone() {
+        let mut made = World::default();
+        let p = made.add(
+            crate::world::state::object::ObjectType::Placeable,
+            "p",
+            "",
+            crate::scripting::value::OBJECT_INVALID,
+            crate::math::Vec3::ZERO,
+        );
+        assert!(
+            made.progress(p).is_some_and(|x| *x == SubActionProgress::default()),
+            "made without it"
+        );
+        made.progress_mut(p).unwrap().set(GIVEN);
+        let entity = made.entity_of(p).unwrap();
+        assert!(
+            made.ecs()
+                .get::<SubActionProgress>(entity)
+                .is_some_and(|x| x.value == GIVEN),
+            "on its entity"
+        );
+        let mut ecs = bevy_ecs::world::World::new();
+        World::install(&mut ecs);
+        let w = made.move_into(&mut ecs);
+        assert!(
+            w.progress(p).is_some_and(|x| x.value == GIVEN),
+            "moved in with the object"
+        );
+        w.destroy(p);
+        assert!(w.progress(p).is_none(), "gone with the object");
     }
 }

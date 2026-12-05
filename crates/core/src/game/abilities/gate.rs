@@ -115,7 +115,9 @@ pub fn can_use_ability(game: &mut Game<'_>, caster: u32, ability: i32, tag: &str
         }
     }
     let world = &*game.world;
-    let Some(o) = world.get(caster) else {
+    let (Some(o), Some(properties), Some(abilities)) =
+        (world.get(caster), world.properties(caster), world.abilities(caster))
+    else {
         return Err(no(FAILED, None, "the caster is gone".into()));
     };
     // The stats asked are a creature's (`CCCreatureStats`): its callers have the creature's.
@@ -133,7 +135,7 @@ pub fn can_use_ability(game: &mut Game<'_>, caster: u32, ability: i32, tag: &str
             "an effect on the caster disables abilities of this type".into(),
         ));
     }
-    let property = |p: i32, kind: crate::world::properties::PropertyValue| o.properties.value(p, kind);
+    let property = |p: i32, kind: crate::world::properties::PropertyValue| properties.value(p, kind);
     let mana = property(crate::game::combat::MANA_STAMINA, CURRENT);
     let cost = engine_cost(abi_base::cost(tables, ability), property(FATIGUE, MODIFIER));
     if cost > mana && !c.modal.contains(&BLOOD_MAGIC) {
@@ -154,7 +156,7 @@ pub fn can_use_ability(game: &mut Game<'_>, caster: u32, ability: i32, tag: &str
     }
     // The timer looked under is the function's own tag, which takes the asked tag only for an item ability (0x0071CF08).
     let cooldown_tag = if ability_type == ITEM_TYPE { tag } else { "" };
-    let left = o.abilities.cooldowns().remaining(ability, cooldown_tag);
+    let left = abilities.cooldowns().remaining(ability, cooldown_tag);
     if left > 0.0 {
         return Err(no(FAILED, written, format!("on cooldown, {left:.1} s left")));
     }
@@ -248,7 +250,7 @@ pub(crate) fn use_conditions(
         }
     }
     if mask & 0xE00 != 0 {
-        let class = world.get(o).map_or(0.0, |c| c.properties.value(CURRENT_CLASS, BASE)) as i32;
+        let class = world.properties(o).map_or(0.0, |c| c.value(CURRENT_CLASS, BASE)) as i32;
         if let Some(reason) = class_refusal(class, mask) {
             return (false, Some(reason));
         }

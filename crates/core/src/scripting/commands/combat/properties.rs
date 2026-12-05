@@ -67,8 +67,8 @@ impl Functions<'_> {
         let n = m.pop_int()? as f32; // FILD at 0x0066CEEA
         if combat::is_creature(self.game.world, o) {
             properties::read_property_tables(self.game.world, self.game.tables());
-            if let Some(x) = self.game.world.get_mut(o) {
-                x.properties.set(MANA_STAMINA, BASE, n);
+            if let Some(x) = self.game.world.properties_mut(o) {
+                x.set(MANA_STAMINA, BASE, n);
             }
         }
         Ok(())
@@ -106,8 +106,8 @@ impl Functions<'_> {
         let n = m.pop_int()?;
         if combat::is_creature(self.game.world, o) {
             properties::read_property_tables(self.game.world, self.game.tables());
-            if let Some(x) = self.game.world.get_mut(o) {
-                x.properties.set(MANA_STAMINA, CURRENT, n as f32);
+            if let Some(x) = self.game.world.properties_mut(o) {
+                x.set(MANA_STAMINA, CURRENT, n as f32);
             }
         }
         Ok(())
@@ -157,8 +157,10 @@ impl Functions<'_> {
         // The modifiers are kept, ids of 1000 and up untouched; no event, no notice. A creature alone.
         let (o, _) = Self::pop_object_property_value(m, args)?;
         properties::read_property_tables(self.game.world, self.game.tables());
-        if let Some(o) = self.game.world.get_mut(o).filter(|o| o.kind == ObjectType::Creature) {
-            o.properties.reset_to_defaults();
+        if self.game.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature)
+            && let Some(p) = self.game.world.properties_mut(o)
+        {
+            p.reset_to_defaults();
         }
         Ok(())
     }

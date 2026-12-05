@@ -84,7 +84,7 @@ impl Functions<'_> {
         if self.game.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
             for &vector in vectors {
                 // The list's first ability removed until the list is empty (the call at 0x0071F1D0).
-                while let Some(&ability) = self.game.world.get(o).and_then(|c| c.abilities.of_type(vector).first()) {
+                while let Some(&ability) = self.game.world.abilities(o).and_then(|c| c.of_type(vector).first()) {
                     giving::remove_ability(
                         &mut self.game,
                         o,
@@ -242,9 +242,8 @@ mod tests {
 
     fn set_points(w: &mut crate::world::World, c: u32, points: f32) {
         use crate::scripting::commands::names::SET_CAN_LEVEL_UP;
-        w.get_mut(c)
+        w.properties_mut(c)
             .unwrap()
-            .properties
             .store(34, crate::world::properties::BASE, points);
         let hero = w.hero();
         crate::test_support::call(w, hero, SET_CAN_LEVEL_UP, &[Value::Object(c), I(1)]);
@@ -271,9 +270,8 @@ mod tests {
     fn get_can_level_up_0x0066b8a0_reads_the_stored_flag_not_the_points() {
         let (mut w, area) = crate::test_support::world();
         let c = leveller(&mut w, area, 2.0);
-        w.get_mut(c)
+        w.properties_mut(c)
             .unwrap()
-            .properties
             .store(34, crate::world::properties::BASE, 0.0);
         assert_eq!(
             get_can_level_up_run(&mut w, Value::Object(c)).1,
@@ -351,9 +349,8 @@ mod tests {
     fn with_attribute_points(w: &mut crate::world::World, area: u32, points: f32) -> u32 {
         use crate::gui::levelup::ATTRIBUTE_POINTS;
         let c = crate::test_support::creature(w, area, 0, crate::math::Vec3::ZERO);
-        w.get_mut(c)
+        w.properties_mut(c)
             .unwrap()
-            .properties
             .store(ATTRIBUTE_POINTS, crate::world::properties::BASE, points);
         c
     }
@@ -367,9 +364,8 @@ mod tests {
         let c = with_attribute_points(&mut w, area, 2.0);
         assert!(set_can_level_up_run(&mut w, &[Value::Object(c), I(1)], 2).0);
         assert!(w.interface.can_level_up.contains(&c));
-        w.get_mut(c)
+        w.properties_mut(c)
             .unwrap()
-            .properties
             .store(ATTRIBUTE_POINTS, crate::world::properties::BASE, 0.0);
         assert!(set_can_level_up_run(&mut w, &[Value::Object(c), I(1)], 2).0);
         assert!(!w.interface.can_level_up.contains(&c));

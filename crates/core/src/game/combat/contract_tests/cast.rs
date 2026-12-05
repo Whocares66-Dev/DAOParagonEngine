@@ -616,17 +616,17 @@ fn the_fire_pops_the_oldest_loaded_projectile() {
     for (case, record, raised) in cases {
         let (mut w, caster, _) = using();
         let mut scripts = keeper();
-        let o = w.get_mut(caster).unwrap();
+        let o = w.loaded_shots_mut(caster).unwrap();
         for id in [70, 71, 72] {
-            o.loaded.on_anim_event_projectile_load(id);
+            o.on_anim_event_projectile_load(id);
         }
-        o.loaded.load_look_at();
+        o.load_look_at();
         let queued = w.queue_len();
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.scripts = Some(&mut scripts);
         let popped = projectile_launched(&mut f.game, caster, record.as_ref());
         assert_eq!(popped, Some(70), "{case}");
-        let loaded = &w.get(caster).unwrap().loaded;
+        let loaded = w.loaded_shots(caster).unwrap();
         assert_eq!(
             (loaded.queue.clone(), loaded.look_loaded),
             (vec![71, 72], false),

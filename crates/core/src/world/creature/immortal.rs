@@ -29,9 +29,11 @@ pub fn set_immortal(world: &mut crate::world::World, o: u32, v: i32) {
         return;
     };
     standing.protection.immortal = v;
-    if let Some(x) = world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) {
+    if world.get(o).is_some_and(|x| x.kind == ObjectType::Creature)
+        && let Some(p) = world.properties_mut(o)
+    {
         let minimum = if v != 0 { 1.0 } else { 0.0 };
-        x.properties.set_minimum_current(crate::game::combat::HEALTH, minimum);
+        p.set_minimum_current(crate::game::combat::HEALTH, minimum);
     }
 }
 

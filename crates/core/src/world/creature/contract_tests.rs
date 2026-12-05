@@ -575,9 +575,9 @@ pub(super) fn tables(stealth_interval_ms: Option<f32>) -> crate::test_support::T
 /// (`CCParty::UpdateSurvival` 0x00631F30) with [`tables`].
 pub(super) fn learn(w: &mut World, c: u32, level: f32, abilities: &[i32]) {
     set(w, c, LEVEL, BASE, level);
-    let o = w.get_mut(c).unwrap();
+    let o = w.abilities_mut(c).unwrap();
     for a in abilities.iter().copied() {
-        o.abilities.give(crate::game::abilities::held::AbilityType::Talent, a);
+        o.give(crate::game::abilities::held::AbilityType::Talent, a);
     }
     crate::game::combat::perception::refresh_survival(w, &tables(None));
 }
@@ -1040,9 +1040,8 @@ pub(super) fn plate(at: Vec3) -> (World, u32, u32, u32) {
     w.triggers = vec![(trigger, square(crate::math::Vec2::ZERO))];
     let c = w.add(ObjectType::Creature, "c", "c", area, at);
     w.activity_mut(c).unwrap().active = true;
-    let o = w.get_mut(c).unwrap();
-    o.properties
-        .store(crate::game::combat::HEALTH, crate::world::properties::CURRENT, 10.0);
+    let o = w.properties_mut(c).unwrap();
+    o.store(crate::game::combat::HEALTH, crate::world::properties::CURRENT, 10.0);
     (w, area, trigger, c)
 }
 

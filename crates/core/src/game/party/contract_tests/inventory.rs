@@ -224,7 +224,7 @@ fn an_item_arriving_in_the_party_gives_the_pool_its_ability() {
     let (party, hero) = (g.w.party(), g.w.hero());
     let none = with_ability(&mut g, NO_ITEM_ABILITY);
     assert!(moved(&mut g, none, party, 0));
-    assert!(!g.w.get(hero).unwrap().abilities.holds(NO_ITEM_ABILITY));
+    assert!(!g.w.abilities(hero).unwrap().holds(NO_ITEM_ABILITY));
     assert!(
         !g.w.pending_events()
             .iter()
@@ -232,7 +232,7 @@ fn an_item_arriving_in_the_party_gives_the_pool_its_ability() {
     );
     let potion = with_ability(&mut g, ABILITY);
     assert!(moved(&mut g, potion, party, NO_EVENTS | NO_ALERT | NO_NEW_MARK));
-    assert!(g.w.get(hero).unwrap().abilities.holds(ABILITY));
+    assert!(g.w.abilities(hero).unwrap().holds(ABILITY));
 }
 
 /// When an item with an ability leaves the party's inventory, the party shall take that ability from its pool's members;
@@ -244,14 +244,14 @@ fn an_item_leaving_the_party_takes_its_ability_from_the_pool() {
     let none = with_ability(&mut g, NO_ITEM_ABILITY);
     let potion = with_ability(&mut g, ABILITY);
     assert!(moved(&mut g, none, party, 0) && moved(&mut g, potion, party, 0));
-    assert!(g.w.get(hero).unwrap().abilities.holds(ABILITY));
+    assert!(g.w.abilities(hero).unwrap().holds(ABILITY));
     g.with(|f| crate::game::items::inventory::take_item(&mut f.game, none));
     assert!(
-        g.w.get(hero).unwrap().abilities.holds(ABILITY),
+        g.w.abilities(hero).unwrap().holds(ABILITY),
         "an item with none takes nothing"
     );
     g.with(|f| crate::game::items::inventory::take_item(&mut f.game, potion));
-    assert!(!g.w.get(hero).unwrap().abilities.holds(ABILITY));
+    assert!(!g.w.abilities(hero).unwrap().holds(ABILITY));
 }
 
 /// When an item with an ability arrives in the party's inventory, the party shall queue INVENTORY_ADDED to the
@@ -315,7 +315,7 @@ fn an_event_delivered_at_once_runs_before_the_ability_changes() {
             .map(|l| l.chars().filter(char::is_ascii_digit).collect())
             .collect();
         assert_eq!(seen, [saw], "{case:?}");
-        assert_eq!(g.w.get(hero).unwrap().abilities.holds(ABILITY), !in_pack, "{case:?}");
+        assert_eq!(g.w.abilities(hero).unwrap().holds(ABILITY), !in_pack, "{case:?}");
     }
 }
 

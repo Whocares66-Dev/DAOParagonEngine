@@ -230,10 +230,7 @@ pub(crate) fn can_use_item(game: &mut Game<'_>, creature: u32, item: u32) -> boo
     if !ignores_requirements(d, &properties) {
         let in_pool = membership::in_pool(game.world, creature);
         for index in 0..requirement_count(d, base) {
-            let has_magic = game
-                .world
-                .get(creature)
-                .is_some_and(|o| o.abilities.holds(COMBAT_MAGIC));
+            let has_magic = game.world.abilities(creature).is_some_and(|o| o.holds(COMBAT_MAGIC));
             let strength = life::property(game.world, game.tables(), creature, 1, TOTAL).unwrap_or(0.0);
             let magic = life::property(game.world, game.tables(), creature, 4, TOTAL).unwrap_or(0.0);
             let has = |a: i32| a == COMBAT_MAGIC && has_magic;

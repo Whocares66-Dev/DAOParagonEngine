@@ -105,7 +105,7 @@ pub fn has_ability_source(world: &World, who: u32, ability: i32, tag: &str, item
         instance_of(world, who, ability, tag)
             .is_some_and(|i| i.item != crate::scripting::value::OBJECT_INVALID && item.is_none_or(|id| id == i.item))
     } else {
-        world.get(who).is_some_and(|o| o.abilities.holds(ability))
+        world.abilities(who).is_some_and(|o| o.holds(ability))
     }
 }
 
@@ -279,7 +279,7 @@ pub(crate) fn on_leave_pool(world: &mut World, who: u32) {
     world.party_state.item_abilities.remove(&who);
     world.interface.quickbars.remove(&who);
     world.interface.auto_level_up.remove(&who);
-    if let Some(o) = world.get_mut(who) {
-        o.properties.delete_heroic(); // CALL 0x00796FF0 at 0x00719E83
+    if let Some(o) = world.properties_mut(who) {
+        o.delete_heroic(); // CALL 0x00796FF0 at 0x00719E83
     }
 }

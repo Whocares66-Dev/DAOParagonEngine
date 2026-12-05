@@ -933,13 +933,13 @@ mod tests {
     fn holder(w: &mut crate::world::World, area: u32, kind: crate::world::state::object::ObjectType) -> u32 {
         let o = w.add(kind, "o", "o", area, crate::math::Vec3::ZERO);
         for a in [100, 101, 102, 103] {
-            w.get_mut(o).unwrap().abilities.give_by_table(&CLEAR_ROWS, a);
+            w.abilities_mut(o).unwrap().give_by_table(&CLEAR_ROWS, a);
         }
         o
     }
 
     fn held(w: &crate::world::World, o: u32) -> Vec<i32> {
-        let mut v: Vec<i32> = w.get(o).unwrap().abilities.iter().copied().collect();
+        let mut v: Vec<i32> = w.abilities(o).unwrap().iter().copied().collect();
         v.sort_unstable();
         v
     }
@@ -1037,7 +1037,7 @@ mod tests {
             let (mut w, area) = crate::test_support::world();
             let c = crate::test_support::creature(&mut w, area, 0, crate::math::Vec3::ZERO);
             for a in [104, 101] {
-                w.get_mut(c).unwrap().abilities.give_by_table(&CLEAR_ROWS, a);
+                w.abilities_mut(c).unwrap().give_by_table(&CLEAR_ROWS, a);
             }
             let (ok, _) = clear_ability_list_run(&mut w, &[Value::Object(c), I(kind)]);
             assert!(ok);

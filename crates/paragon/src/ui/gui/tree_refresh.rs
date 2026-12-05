@@ -403,7 +403,7 @@ pub(super) fn refresh_tree(
         let mut attributes = std::collections::HashMap::new();
         let mut bases = std::collections::HashMap::new();
         // Every property the creature has, and the two bars (7 health, 8 mana or stamina).
-        let mut properties: Vec<i32> = o.properties.written_ids();
+        let mut properties: Vec<i32> = w.properties(id)?.written_ids();
         properties.extend([7, 8]);
         properties.extend(paragon_core::world::properties::property_ids(w));
         properties.sort_unstable();
@@ -469,7 +469,7 @@ pub(super) fn refresh_tree(
             portrait_level_up: w.interface.can_level_up.contains(&id),
             equipment,
             weapon_set: c.gear.active_weapon_set,
-            abilities: o.abilities.clone(),
+            abilities: w.abilities(id)?.clone(),
             tactics: paragon_core::ai::tactics::party_tactics::PartyTactics::of(w, id).cloned(),
             effects: effect_icons(w.effects(id)?.valid(), |kind| {
                 paragon_core::game::effects::queries::considers_hostile(Some(&data), kind)
@@ -610,9 +610,8 @@ pub(super) fn refresh_tree(
     // 0x0071C250 matches the ability exactly and the tag without case), so two instances of one ability from items of
     // different tags each show their own; an instance with no timer shows 0.
     let cooling = |ability: i32, tag: &str| -> f32 {
-        w.get(selected_id).map_or(0.0, |o| {
-            o.abilities
-                .cooldowns()
+        w.abilities(selected_id).map_or(0.0, |o| {
+            o.cooldowns()
                 .entries()
                 .iter()
                 .find(|c| c.ability() == ability && c.tag().eq_ignore_ascii_case(tag))

@@ -15,6 +15,7 @@
 use super::cooldowns::Cooldowns;
 use super::passives::WeaponStyle;
 use crate::tables::abi_base;
+use crate::world::World;
 use crate::world::game::Data;
 use std::collections::HashMap;
 
@@ -73,7 +74,13 @@ impl AbilityType {
 }
 
 /// A creature's abilities: the four lists, and the state the stats keep with them.
-#[derive(Clone, Debug, Default, PartialEq)]
+///
+/// What `CCCreatureStats` keeps at +0x150 to +0x180 and beside them, a component of the object's entity beside its
+/// [`Object`](crate::world::state::object::Object) (#532, the objects' plan, step B5). Every object is made with an
+/// empty one ([`World::add_as`]), as every object held it while it was a field of `Object`. The rules reach it by the
+/// object's id ([`World::abilities`], [`World::abilities_mut`]); a host through `Query<&Abilities>` on the object's
+/// entity, which a drawing's `Draws` names. A write marks this component changed, not the object.
+#[derive(Clone, Debug, Default, PartialEq, bevy_ecs::component::Component)]
 pub struct Abilities {
     talents: Vec<i32>,
     spells: Vec<i32>,
@@ -193,5 +200,57 @@ impl Abilities {
     /// The weapon style the passives stand put on for.
     pub fn weapon_style(&self) -> WeaponStyle {
         self.style
+    }
+}
+
+impl World {
+    /// The abilities of the object of id `id`, whatever its kind; none for an id naming no object.
+    pub fn abilities(&self, id: u32) -> Option<&Abilities> {
+        let entity = self.entity_of(id)?;
+        self.ecs().get::<Abilities>(entity)
+    }
+
+    /// [`World::abilities`], to change them.
+    pub fn abilities_mut(&mut self, id: u32) -> Option<&mut Abilities> {
+        let entity = self.entity_of(id)?;
+        self.ecs_mut()
+            .get_mut::<Abilities>(entity)
+            .map(bevy_ecs::change_detection::Mut::into_inner)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::Vec3;
+    use crate::scripting::value::OBJECT_INVALID;
+    use crate::world::state::object::ObjectType;
+
+    /// Fixture: the talent an object is given.
+    const GIVEN: i32 = 7;
+
+    /// When an object is made it shall hold no ability; one it is given shall be found by the object's id, on the
+    /// object's own entity and in a world the object is moved into; once the object is destroyed its id shall find
+    /// none.
+    #[test]
+    fn an_objects_abilities_are_found_by_its_id_until_it_is_gone() {
+        let mut made = World::default();
+        let p = made.add(ObjectType::Placeable, "p", "", OBJECT_INVALID, Vec3::ZERO);
+        assert!(made.abilities(p).is_some_and(|x| !x.holds(GIVEN)), "made without it");
+        made.abilities_mut(p).unwrap().give(AbilityType::Talent, GIVEN);
+        let entity = made.entity_of(p).unwrap();
+        assert!(
+            made.ecs().get::<Abilities>(entity).is_some_and(|x| x.holds(GIVEN)),
+            "on its entity"
+        );
+        let mut ecs = bevy_ecs::world::World::new();
+        World::install(&mut ecs);
+        let w = made.move_into(&mut ecs);
+        assert!(
+            w.abilities(p).is_some_and(|x| x.holds(GIVEN)),
+            "moved in with the object"
+        );
+        w.destroy(p);
+        assert!(w.abilities(p).is_none(), "gone with the object");
     }
 }

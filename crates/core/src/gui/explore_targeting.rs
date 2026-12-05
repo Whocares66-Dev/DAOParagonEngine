@@ -2289,9 +2289,8 @@ mod tests {
     /// A cooldown on [`ORDER_ABILITY`] for `who`, so `CanUseAbility` refuses it.
     fn cool_down(w: &mut World, who: u32) {
         w.clock_mut().now = 1.0;
-        w.get_mut(who)
+        w.abilities_mut(who)
             .unwrap()
-            .abilities
             .cooldowns_mut()
             .running(ORDER_ABILITY, "", 5.0, 4.0);
     }
@@ -2388,9 +2387,8 @@ mod tests {
     fn perform_ability_message_0x00711b50_a_mode_on_is_used_on_the_caster() {
         let (mut w, caster, _, _) = order_world();
         w.interface.quickbars.insert(caster, Default::default());
-        w.get_mut(caster)
+        w.abilities_mut(caster)
             .unwrap()
-            .abilities
             .give(crate::game::abilities::held::AbilityType::Talent, ORDER_ABILITY);
         w.get_mut(caster)
             .unwrap()
@@ -2485,14 +2483,12 @@ mod tests {
         let (mut w, caster, _, _) = order_world();
         let area = w.place(caster).unwrap().area;
         let item = w.add(ObjectType::Item, "potion", "potion", area, Vec3::ZERO);
-        w.get_mut(caster)
+        w.abilities_mut(caster)
             .unwrap()
-            .abilities
             .give(crate::game::abilities::held::AbilityType::Talent, ORDER_ABILITY);
         w.clock_mut().now = 1.0;
-        w.get_mut(caster)
+        w.abilities_mut(caster)
             .unwrap()
-            .abilities
             .cooldowns_mut()
             .running(ORDER_ABILITY, "potion", 5.0, 4.0);
         let mut from = |item: u32| {
@@ -2533,9 +2529,8 @@ mod tests {
 
     /// A cooldown of `ability` under `tag` on `who`, running until 6 s.
     fn cool(w: &mut World, who: u32, ability: i32, tag: &str) {
-        w.get_mut(who)
+        w.abilities_mut(who)
             .unwrap()
-            .abilities
             .cooldowns_mut()
             .running(ability, tag, 6.0, 6.0);
     }
@@ -2610,7 +2605,7 @@ mod tests {
             check(&mut w, Some((me, ABILITY))),
             (Some(crate::input::cursor::STANDARD), None)
         );
-        w.get_mut(me).unwrap().abilities.cooldowns_mut().tick(7.0);
+        w.abilities_mut(me).unwrap().cooldowns_mut().tick(7.0);
         assert_eq!(check(&mut w, Some((me, ABILITY))), (None, Some((me, ABILITY))));
     }
 

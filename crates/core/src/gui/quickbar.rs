@@ -334,7 +334,7 @@ pub fn refresh_queued_abilities(f: &mut Functions<'_>, o: u32) {
     }
     let data = f.game.tables();
     let world: &World = f.game.world;
-    let Some(creature) = world.get(o) else {
+    let Some(abilities) = world.abilities(o) else {
         return;
     };
     let Some(orders) = world.orders(o) else {
@@ -374,7 +374,7 @@ pub fn refresh_queued_abilities(f: &mut Functions<'_>, o: u32) {
         .iter()
         .filter_map(|&(ability, item)| {
             let key = instance(ability, item)?;
-            let ready = creature.abilities.cooldowns().remaining(key.0, &key.1) == 0.0
+            let ready = abilities.cooldowns().remaining(key.0, &key.1) == 0.0
                 && status(key.0) == 0
                 && bar.error(key.0, &key.1) == -1;
             Some((key, ready))
@@ -486,8 +486,8 @@ pub(crate) fn ensure_party_data(world: &mut World, o: u32) {
     if world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) && !world.interface.quickbars.contains_key(&o) {
         world.interface.quickbars.insert(o, Default::default());
         // Its heroic properties made with the party data (`LoadHeroicDefinitions` 0x007966D0, the CALL at 0x0071CE34).
-        if let Some(c) = world.get_mut(o) {
-            c.properties.load_heroic_definitions();
+        if let Some(c) = world.properties_mut(o) {
+            c.load_heroic_definitions();
         }
     }
 }
@@ -1232,9 +1232,8 @@ mod tests {
         /// vector as `AddAbility` (0x0071EAC0) left it, and a queued use of it.
         fn hold_instance(&mut self, tag: &str, item: u32) {
             self.w
-                .get_mut(self.hero)
+                .abilities_mut(self.hero)
                 .unwrap()
-                .abilities
                 .give(crate::game::abilities::held::AbilityType::Item, POTION);
             self.w.party_state.item_abilities.insert(
                 self.hero,
@@ -1348,7 +1347,7 @@ mod tests {
         assert!(r.instances().is_empty(), "the instance is destroyed");
         assert_eq!(r.queued_uses(), 0, "its queued use is dropped");
         assert!(
-            r.w.get(r.hero).unwrap().abilities.holds(POTION),
+            r.w.abilities(r.hero).unwrap().holds(POTION),
             "the type-4 vector keeps the ability"
         );
         assert!(
@@ -1378,9 +1377,8 @@ mod tests {
         let mut r = Rig::new();
         r.put_item_slot(7, "p");
         r.hold_instance("p", OBJECT_INVALID);
-        r.w.get_mut(r.hero)
+        r.w.abilities_mut(r.hero)
             .unwrap()
-            .abilities
             .take(crate::game::abilities::held::AbilityType::Item, POTION);
         r.set(7, SPELL, "", "");
         assert_eq!(r.instances(), [("p".to_string(), OBJECT_INVALID)]);
@@ -2139,9 +2137,8 @@ mod tests {
             ],
         );
         w.clock_mut().now = 1.0;
-        w.get_mut(hero)
+        w.abilities_mut(hero)
             .unwrap()
-            .abilities
             .cooldowns_mut()
             .running(COOLING, "", 5.0, 4.0);
         for _ in 0..4 {
@@ -2556,9 +2553,8 @@ mod tests {
     fn a_queued_use_marks_its_ability_pending_until_it_leaves_the_queue() {
         let (mut w, hero, _, _) = gui_party();
         w.interface.quickbars.insert(hero, Quickbar::default());
-        w.get_mut(hero)
+        w.abilities_mut(hero)
             .unwrap()
-            .abilities
             .give(crate::game::abilities::held::AbilityType::Skill, SKILL);
         let pass = |w: &mut World| {
             let mut f = crate::scripting::delivery::functions(w);
@@ -2584,7 +2580,7 @@ mod tests {
         pass(&mut w);
         assert!(!pending(&w), "the use gone: cleared at the next pass");
         w.orders_mut(hero).unwrap().commands.push_back(a_use());
-        assert!(w.get_mut(hero).unwrap().abilities.cooldowns_mut().set(SKILL, "", 5.0));
+        assert!(w.abilities_mut(hero).unwrap().cooldowns_mut().set(SKILL, "", 5.0));
         pass(&mut w);
         assert!(!pending(&w), "queued, but its cooldown has time left");
     }

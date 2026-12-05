@@ -142,7 +142,7 @@ const COLUMN_BASE: i32 = 100;
 
 /// The modifier a creature holds for a property, if the creature exists.
 fn modifier(b: &Bench, creature: u32, property: i32) -> Option<f32> {
-    b.w.get(creature).map(|o| o.properties.value(property, MODIFIER))
+    b.w.properties(creature).map(|o| o.value(property, MODIFIER))
 }
 
 /// The wearer of boots made of `material`, wearing them in slot 6.

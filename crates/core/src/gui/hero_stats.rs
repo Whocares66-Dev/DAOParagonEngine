@@ -268,6 +268,7 @@ pub fn write_hero_stats_xml(
 ) -> Option<HeroStatsXml> {
     let hero = world.hero();
     let h = world.get(hero)?;
+    let abilities = world.abilities(hero)?;
     let hc = h.creature_data()?;
     // `LocString::GetText` (0x004D1EB0): the talk table's text of a name's string reference.
     let text = |o: &Object| {
@@ -325,7 +326,7 @@ pub fn write_hero_stats_xml(
         ("SkillList", "Skill", AbilityType::Skill),
     ] {
         let mut list = Element::new(list);
-        for (index, ability) in h.abilities.of_type(kind).iter().copied().enumerate() {
+        for (index, ability) in abilities.of_type(kind).iter().copied().enumerate() {
             let mut e = Element::new(entry);
             e.set_attribute("Index", index);
             e.set_attribute("ID", ability);
@@ -476,7 +477,7 @@ mod tests {
 
     fn set(w: &mut World, id: i32, kind: crate::world::properties::PropertyValue, value: f32) {
         let hero = w.hero();
-        w.get_mut(hero).unwrap().properties.store(id, kind, value);
+        w.properties_mut(hero).unwrap().store(id, kind, value);
     }
 
     /// An item tagged `tag` with that stack and those (property, power) entries.
@@ -738,7 +739,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         for ability in [10, 11, 13] {
-            w.get_mut(hero).unwrap().abilities.give_by_table(&data, ability);
+            w.abilities_mut(hero).unwrap().give_by_table(&data, ability);
         }
         let root = player(&mut w, &data);
         assert_eq!(
@@ -956,9 +957,8 @@ mod tests {
         ));
         let mut w = World::default();
         let hero = w.hero();
-        w.get_mut(hero)
+        w.abilities_mut(hero)
             .unwrap()
-            .abilities
             .give(crate::game::abilities::held::AbilityType::Talent, 10);
         let text = written(&mut w, &data, "Ana").unwrap().text();
         let lines: Vec<&str> = text.lines().collect();

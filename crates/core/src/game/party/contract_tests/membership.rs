@@ -160,9 +160,8 @@ fn a_creature_joining_the_active_party_takes_the_partys_group_and_is_made_active
         let (mut w, hero) = hero_alone();
         let c = stranger(&mut w, "c");
         w.standing_mut(c).unwrap().allegiance.group = OTHER_GROUP;
-        w.get_mut(c)
+        w.abilities_mut(c)
             .unwrap()
-            .abilities
             .give(crate::game::abilities::held::AbilityType::Talent, SURVIVAL_RANK_2);
         crate::test_support::set_health(&mut w, c, 5.0);
         crate::world::state::object::set_object_active(&mut w, c, false);
@@ -373,9 +372,8 @@ fn leaving_takes_a_creature_out_of_the_pool_with_its_record_tactics_and_party_da
         set_state(&mut w, f, before);
         let c = follower(&mut w, "c", AVAILABLE);
         PartyTactics::restore(&mut w, f, &used_tactics());
-        w.get_mut(f)
+        w.abilities_mut(f)
             .unwrap()
-            .abilities
             .give(crate::game::abilities::held::AbilityType::Talent, 5);
         w.interface.auto_level_up.insert(f, 1);
         w.party_state.item_abilities.insert(f, Vec::new());
@@ -394,7 +392,7 @@ fn leaving_takes_a_creature_out_of_the_pool_with_its_record_tactics_and_party_da
         assert!(!w.interface.quickbars.contains_key(&f), "{case}");
         assert!(!w.interface.auto_level_up.contains_key(&f), "{case}");
         assert!(!w.party_state.item_abilities.contains_key(&f), "{case}");
-        assert!(w.get(f).unwrap().abilities.holds(5), "{case}");
+        assert!(w.abilities(f).unwrap().holds(5), "{case}");
         assert_eq!((w.pack_of(f), w.money(f), w.money(party)), (f, 0, 50), "{case}");
         assert!(w.holdings(f).unwrap().inventory.is_empty(), "{case}");
         set_state(&mut w, f, ACTIVE);

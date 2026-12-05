@@ -1519,9 +1519,8 @@ fn setters_and_their_getters_agree() {
     world.interface.quickbars.insert(hero, Default::default()); // the party data SetAutoLevelUp needs (0x00719B17)
     // SetCanLevelUp works the flag out from the points (UpdateCanLevelUp 0x006ACA10), its argument unused: one attribute point.
     world
-        .get_mut(hero)
+        .properties_mut(hero)
         .unwrap()
-        .properties
         .store(34, crate::world::properties::BASE, 1.0);
     // Achievement 7, named ACH_X: the record UnlockAchievementByID and UnlockAchievement both reach.
     let rows = crate::test_support::TableRows::default()
@@ -3257,12 +3256,11 @@ fn atmosphere_colours_clear_abilities_completion() {
     call(&mut w, c, SET_AUTO_LEVEL_UP, &[O(hero), I(1)]);
     assert_eq!(call(&mut w, c, GET_AUTO_LEVEL_UP, &[O(hero)]), [I(1)]);
     // CharGen_ClearAbilityList: kind 0 empties the talents' list.
-    w.get_mut(c)
+    w.abilities_mut(c)
         .unwrap()
-        .abilities
         .give(crate::game::abilities::held::AbilityType::Talent, 10500);
     call(&mut w, c, CHAR_GEN_CLEAR_ABILITY_LIST, &[O(c), I(0)]);
-    assert!(!w.get(c).unwrap().abilities.holds(10500));
+    assert!(!w.abilities(c).unwrap().holds(10500));
 }
 
 /// StartCharGen's bImportEnabled is the creation screen's import button alone (0x0066B0E0 stores it only for mode 0): a

@@ -2000,7 +2000,7 @@ mod tests {
         );
         println!(
             "attack {attack} defense {defense}, condition {:?}",
-            world.get(hero).unwrap().abilities.weapon_style()
+            world.abilities(hero).unwrap().weapon_style()
         );
         if let Ok(expect) = std::env::var("PARAGON_LOAD_TEST_EXPECT") {
             let v: Vec<f32> = expect.split(',').filter_map(|t| t.parse().ok()).collect();

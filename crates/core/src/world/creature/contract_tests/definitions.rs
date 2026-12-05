@@ -13,7 +13,7 @@ fn class(w: &mut World, c: u32, id: i32) -> i32 {
 
 /// The ids of a depletable's two regeneration properties, as the save writes them.
 fn rate_ids(w: &World, c: u32, id: i32) -> (Option<i32>, Option<i32>) {
-    let saved = write_to_save(w, w.get(c).unwrap(), false);
+    let saved = write_to_save(w, w.properties(c).unwrap(), false);
     let list = if id >= 1000 { saved.heroic } else { saved.own };
     let element = list.into_iter().find(|s| s.index == id % 1000).expect("written");
     (element.regen, element.combat_regen)

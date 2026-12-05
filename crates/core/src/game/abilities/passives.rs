@@ -18,15 +18,16 @@
 //! equip that gives a style puts the conditional passives back.
 
 use crate::game::Game;
-use crate::game::abilities::held::AbilityType;
+use crate::game::abilities::held::{Abilities, AbilityType};
 use crate::game::combat::HEALTH;
 use crate::game::items;
 use crate::tables::{abi_base, passive_abilities};
 use crate::world::World;
 use crate::world::creature::life;
 use crate::world::game::Data;
+use crate::world::properties::set::CreatureProperties;
 use crate::world::properties::{CURRENT, MODIFIER, TOTAL};
-use crate::world::state::object::{Object, ObjectType};
+use crate::world::state::object::ObjectType;
 
 /// How a creature wields its weapons, for the conditional passives (`GetWeaponStyleCondition` 0x0071A0C0); a script and
 /// a row of passive_abilities see the bit.
@@ -159,23 +160,26 @@ pub(crate) fn weapon_style_of_hands(world: &World, tables: &dyn Data, creature: 
 /// new style is kept. No other moment looks at the style.
 pub(crate) fn reapply_passives_for_weapons(game: &mut Game<'_>, creature: u32) {
     let style = weapon_style_of_hands(game.world, game.tables(), creature);
-    let Some(o) = game.world.get(creature).filter(|o| o.kind == ObjectType::Creature) else {
+    if game.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
+        return;
+    }
+    let Some(o) = game.world.abilities(creature) else {
         return;
     };
-    let held = o.abilities.weapon_style();
+    let held = o.weapon_style();
     if held == style {
         return;
     }
     let abilities: Vec<i32> = AbilityType::ALL
         .into_iter()
-        .flat_map(|kind| o.abilities.of_type(kind).to_vec())
+        .flat_map(|kind| o.of_type(kind).to_vec())
         .collect();
     for ability in abilities {
         apply_passive(game, creature, ability, held, Direction::Off);
         apply_passive(game, creature, ability, style, Direction::On);
     }
-    if let Some(o) = game.world.get_mut(creature) {
-        o.abilities.style = style;
+    if let Some(o) = game.world.abilities_mut(creature) {
+        o.style = style;
     }
 }
 
@@ -183,21 +187,24 @@ pub(crate) fn reapply_passives_for_weapons(game: &mut Game<'_>, creature: u32) {
 /// taken off for the style it stands at and put on for no style (0x0071BB0D, 0x0071BB3D), so the modifiers written hold
 /// the unconditional passives and none of the conditional ones, and the currents are as those changes leave them (a
 /// health one passive short of full written full, by the top-up). The engine puts everything back after the write; here
-/// the live creature is not touched and a copy is answered.
-pub fn saved_properties(tables: &dyn Data, o: &Object) -> Object {
-    let mut saved = o.clone();
-    let get = |x: &Object, p: i32, kind: crate::world::properties::PropertyValue| x.properties.value(p, kind);
-    let style = o.abilities.weapon_style();
-    for &ability in o.abilities.iter() {
+/// the live creature's `properties` are not touched and a copy is answered.
+pub fn saved_properties(
+    tables: &dyn Data,
+    abilities: &Abilities,
+    properties: &CreatureProperties,
+) -> CreatureProperties {
+    let mut saved = properties.clone();
+    let style = abilities.weapon_style();
+    for &ability in abilities.iter() {
         for (property, amount) in passive_of(tables, ability, style) {
-            saved.properties.add(property, MODIFIER, -amount);
+            saved.add(property, MODIFIER, -amount);
         }
         for (property, amount) in passive_of(tables, ability, WeaponStyle::NoStyle) {
-            let max_before = get(&saved, HEALTH, TOTAL) as i32;
-            saved.properties.add(property, MODIFIER, amount);
-            let current_after = get(&saved, property, CURRENT) as i32;
-            if tops_up(property, max_before, get(&saved, HEALTH, TOTAL) as i32, current_after) {
-                saved.properties.add(property, CURRENT, amount);
+            let max_before = saved.value(HEALTH, TOTAL) as i32;
+            saved.add(property, MODIFIER, amount);
+            let current_after = saved.value(property, CURRENT) as i32;
+            if tops_up(property, max_before, saved.value(HEALTH, TOTAL) as i32, current_after) {
+                saved.add(property, CURRENT, amount);
             }
         }
     }
@@ -210,7 +217,7 @@ pub fn saved_properties(tables: &dyn Data, o: &Object) -> Object {
 /// made for the load and its stats are the constructor's (0x0071EA8F); Paragon's was made from its template first, and
 /// its template's equipment may have set a style.
 pub fn properties_loaded(world: &mut World, creature: u32) {
-    if let Some(o) = world.get_mut(creature) {
-        o.abilities.style = WeaponStyle::NoStyle;
+    if let Some(o) = world.abilities_mut(creature) {
+        o.style = WeaponStyle::NoStyle;
     }
 }

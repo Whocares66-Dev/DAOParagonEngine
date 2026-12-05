@@ -156,12 +156,14 @@ fn record_json(v: &paragon_core::world::state::record::Value) -> Value {
 
 pub(super) fn object_json(world: &World, id: u32) -> Value {
     let script = rules::rules(world);
-    let (Some(o), Some(listed), Some(place), Some(state), Some(model)) = (
+    let (Some(o), Some(listed), Some(place), Some(state), Some(model), Some(known), Some(own)) = (
         script.get(id),
         script.effects(id),
         script.place(id),
         script.script_state(id),
         script.model_state(id),
+        script.abilities(id),
+        script.properties(id),
     ) else {
         return Value::Null;
     };
@@ -175,13 +177,12 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
         (3, PropertyValue::Current),
         (4, PropertyValue::Modifier),
     ];
-    let properties: Vec<_> = o
-        .properties
+    let properties: Vec<_> = own
         .written_ids()
         .into_iter()
         .flat_map(|p| values.map(|(k, value)| json!([p, k, script.property(id, p, value)])))
         .collect();
-    let mut abilities: Vec<_> = o.abilities.iter().copied().collect();
+    let mut abilities: Vec<_> = known.iter().copied().collect();
     abilities.sort_unstable();
     // A creature's own fields; an object of another class has none, and answers null for each.
     let creature = o.creature_data();
@@ -230,8 +231,7 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
         // Each effect's type and source ability, for looking at what the AI's conditions see.
         "effect_kinds": listed.valid().map(|e| json!([e.kind, e.ability])).collect::<Vec<_>>(),
         // Ability cooldowns running: [ability, item tag, seconds left].
-        "cooldowns": o
-            .abilities
+        "cooldowns": known
             .cooldowns()
             .entries()
             .iter()

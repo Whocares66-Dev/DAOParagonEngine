@@ -96,8 +96,8 @@ use crate::tables::{abi_base, bitm_base, guitypes, passive_abilities};
 use crate::test_support::TableRows;
 use crate::world::World;
 use crate::world::game::Data;
+use crate::world::properties::set::CreatureProperties;
 use crate::world::properties::{BASE, CURRENT, MODIFIER, PropertyValue, TOTAL};
-use crate::world::state::object::Object;
 use crate::world::state::object::ObjectType;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -519,7 +519,7 @@ pub(super) fn has(w: &mut World, c: u32, ability: i32) -> bool {
 
 /// `c`'s list of abilities of `kind`, in order.
 pub(super) fn held(w: &World, c: u32, kind: AbilityType) -> Vec<i32> {
-    w.get(c).unwrap().abilities.of_type(kind).to_vec()
+    w.abilities(c).unwrap().of_type(kind).to_vec()
 }
 
 /// Property `p`'s modifier on `c`.
@@ -674,12 +674,12 @@ pub(super) fn placeable(w: &mut World, area: u32) -> u32 {
 /// `ability` put straight in `o`'s list of `kind`, past every command's test, as a save's lists or an engine call that
 /// asks nothing leave it.
 pub(super) fn listed(w: &mut World, o: u32, kind: AbilityType, ability: i32) {
-    w.get_mut(o).unwrap().abilities.give(kind, ability);
+    w.abilities_mut(o).unwrap().give(kind, ability);
 }
 
 /// Every ability `o` holds, the four lists in the order each was given.
 pub(super) fn in_order(w: &World, o: u32) -> Vec<i32> {
-    w.get(o).unwrap().abilities.iter().copied().collect()
+    w.abilities(o).unwrap().iter().copied().collect()
 }
 
 /// The alerts queued for the interface, in order, taken.
@@ -720,12 +720,12 @@ pub(super) fn slots_of(w: &World, c: u32, ability: i32) -> Vec<(i32, i32)> {
 
 /// `c` standing at `style`, as the last equip that changed its hands left it.
 pub(super) fn standing_at(w: &mut World, c: u32, style: WeaponStyle) {
-    w.get_mut(c).unwrap().abilities.stand_at(style);
+    w.abilities_mut(c).unwrap().stand_at(style);
 }
 
 /// The weapon style `c`'s passives stand at.
 pub(super) fn style(w: &World, c: u32) -> WeaponStyle {
-    w.get(c).unwrap().abilities.weapon_style()
+    w.abilities(c).unwrap().weapon_style()
 }
 
 /// Property `p`'s total on `c`.
@@ -792,7 +792,7 @@ pub(super) fn unequip(w: &mut World, rows: &TableRows, c: u32, i: u32) {
 
 /// The fraction left of `c`'s timer under (ability, tag), as the interface binds it; 0 for none.
 pub(super) fn fraction(w: &World, c: u32, ability: i32, tag: &str) -> f32 {
-    let cooldowns = w.get(c).unwrap().abilities.cooldowns();
+    let cooldowns = w.abilities(c).unwrap().cooldowns();
     let entry = cooldowns
         .entries()
         .iter()
@@ -802,15 +802,14 @@ pub(super) fn fraction(w: &World, c: u32, ability: i32, tag: &str) -> f32 {
 
 /// How many timers `c` keeps, idle, running or orphaned.
 pub(super) fn timers(w: &World, c: u32) -> usize {
-    w.get(c).unwrap().abilities.cooldowns().entries().len()
+    w.abilities(c).unwrap().cooldowns().entries().len()
 }
 
 /// `o`'s timer under (ability, tag) running with `left` of `duration` seconds, as earlier updates left it, for a
 /// duration no script's SetCooldown gives.
 pub(super) fn running(w: &mut World, o: u32, ability: i32, tag: &str, left: f32, duration: f32) {
-    w.get_mut(o)
+    w.abilities_mut(o)
         .unwrap()
-        .abilities
         .cooldowns_mut()
         .running(ability, tag, left, duration);
 }
@@ -833,7 +832,7 @@ pub(super) fn talking(w: &mut World, c: u32) {
 /// `abilities` put in `o`'s lists by their table types in `rows`, in that order, past every command's test.
 pub(super) fn holding(w: &mut World, rows: &TableRows, o: u32, abilities: &[i32]) {
     for &a in abilities {
-        w.get_mut(o).unwrap().abilities.give_by_table(rows, a);
+        w.abilities_mut(o).unwrap().give_by_table(rows, a);
     }
 }
 
@@ -858,18 +857,18 @@ pub(super) fn no_party_data(w: &mut World, c: u32) {
 // From the save requirements.
 
 /// `c` as a save writes it: its properties with the passives swapped for no style (`SaveToStruct` 0x0071BA40).
-pub(super) fn as_saved(w: &World, rows: &TableRows, c: u32) -> Object {
-    saved_properties(rows, w.get(c).unwrap())
+pub(super) fn as_saved(w: &World, rows: &TableRows, c: u32) -> CreatureProperties {
+    saved_properties(rows, w.abilities(c).unwrap(), w.properties(c).unwrap())
 }
 
-/// A value of property `p` of an object as written, `kind` the value kind.
-pub(super) fn written(o: &Object, p: i32, kind: PropertyValue) -> f32 {
-    o.properties.value(p, kind)
+/// A value of property `p` of an object's properties as written, `kind` the value kind.
+pub(super) fn written(properties: &CreatureProperties, p: i32, kind: PropertyValue) -> f32 {
+    properties.value(p, kind)
 }
 
 /// The lists a save writes of `c`'s abilities: talents, spells, skills.
 pub(super) fn lists_written(w: &World, c: u32) -> [Vec<i32>; 3] {
-    saved_lists(&w.get(c).unwrap().abilities)
+    saved_lists(w.abilities(c).unwrap())
 }
 
 /// `c`'s properties put back from a save's own list, each (property, modifier) with a base of 0
@@ -896,22 +895,21 @@ pub(super) fn restored_modifiers(w: &mut World, c: u32, modifiers: &[(i32, f32)]
 
 /// `c` of class `class` (property 27's base), as its template or SetClass leaves it.
 pub(super) fn of_class(w: &mut World, c: u32, class: i32) {
-    w.get_mut(c)
+    w.properties_mut(c)
         .unwrap()
-        .properties
         .store(crate::game::abilities::gate::CURRENT_CLASS, BASE, class as f32);
 }
 
 /// `c`'s mana or stamina current stored as `current`, as a script's write leaves it, no maximum asked.
 pub(super) fn stored_mana(w: &mut World, c: u32, current: f32) {
-    w.get_mut(c).unwrap().properties.store(MANA_STAMINA, CURRENT, current);
+    w.properties_mut(c).unwrap().store(MANA_STAMINA, CURRENT, current);
 }
 
 /// `c`'s fatigue (property 41) with `base` and `modifier`, as its effects leave it.
 pub(super) fn fatigued(w: &mut World, c: u32, base: f32, modifier: f32) {
-    let o = w.get_mut(c).unwrap();
-    o.properties.store(FATIGUE, BASE, base);
-    o.properties.store(FATIGUE, MODIFIER, modifier);
+    let o = w.properties_mut(c).unwrap();
+    o.store(FATIGUE, BASE, base);
+    o.store(FATIGUE, MODIFIER, modifier);
 }
 
 /// `c`'s use-ability command in its conjure of `ability`, as its conjure sub-action leaves it.
@@ -1145,12 +1143,12 @@ pub(super) fn target_chosen(w: &mut World, c: u32, target: Option<u32>) {
 
 /// `c`'s progress bar record (the conjure's), as the interface reads it.
 pub(super) fn progress(w: &World, c: u32) -> crate::game::cast::SubActionProgress {
-    w.get(c).unwrap().progress
+    *w.progress(c).unwrap()
 }
 
 /// `c`'s progress bar record left as `progress`, as an earlier use left it.
 pub(super) fn with_progress(w: &mut World, c: u32, progress: crate::game::cast::SubActionProgress) {
-    w.get_mut(c).unwrap().progress = progress;
+    *w.progress_mut(c).unwrap() = progress;
 }
 
 /// The kind of `c`'s command under way.

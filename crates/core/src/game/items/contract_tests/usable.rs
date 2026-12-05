@@ -96,7 +96,7 @@ fn base_int(g: &mut Bench, column: &str, base: i32, value: i32) {
 
 /// `who`'s total of `property` (a creature's attribute), as a creature with nothing else on it has it.
 fn set_total(g: &mut Bench, who: u32, property: i32, value: f32) {
-    let properties = &mut g.w.get_mut(who).unwrap().properties;
+    let properties = g.w.properties_mut(who).unwrap();
     properties.store(property, crate::world::properties::BASE, value);
 }
 

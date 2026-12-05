@@ -675,8 +675,8 @@ pub(super) fn levelup_chains(world: &mut World, mut last: Local<Option<(u32, u64
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     let w = rules::rules(world);
-    if let Some(o) = w.get(creature) {
-        let mut abilities: Vec<i32> = o.abilities.iter().copied().collect();
+    if let Some(o) = w.abilities(creature) {
+        let mut abilities: Vec<i32> = o.iter().copied().collect();
         abilities.sort_unstable();
         abilities.hash(&mut h);
         for p in 1..=6 {

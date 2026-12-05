@@ -1050,9 +1050,8 @@ mod tests {
         fn get_ability_list_0x00673080_needs_party_data() {
             let (mut w, area) = world();
             let a = creature(&mut w, area, 0, Vec3::ZERO);
-            w.get_mut(a)
+            w.abilities_mut(a)
                 .unwrap()
-                .abilities
                 .give(crate::game::abilities::held::AbilityType::Talent, 10);
             let got = call(&mut w, a, GET_ABILITY_LIST, &[O(a), I(0), I(0)]);
             assert!(matches!(got.as_slice(), [Value::Array(_, items)] if items.is_empty()));

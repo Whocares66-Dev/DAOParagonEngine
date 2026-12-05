@@ -187,7 +187,7 @@ fn told(w: &World, who: u32, which: i32) -> Vec<(Vec<u32>, Vec<i32>)> {
 
 /// How many times `who` holds `ability`.
 fn held(w: &World, who: u32, ability: i32) -> usize {
-    w.get(who).unwrap().abilities.iter().filter(|&&a| a == ability).count()
+    w.abilities(who).unwrap().iter().filter(|&&a| a == ability).count()
 }
 
 /// Queues a use of `ability` on `who`.
@@ -218,13 +218,13 @@ fn uses_queued(w: &World, who: u32, ability: i32) -> usize {
 fn an_item_entering_the_pack_gives_its_ability_to_the_pool() {
     let (mut w, hero, active, idle) = item_party();
     let pot = item(&mut w, "pot", POULTICE);
-    let before: Vec<i32> = w.get(active).unwrap().abilities.iter().copied().collect();
+    let before: Vec<i32> = w.abilities(active).unwrap().iter().copied().collect();
     on_item_added(&mut w, pot);
     for who in [hero, active, idle] {
         assert_eq!(source(&w, who, POULTICE, "POT"), Some(pot), "every pool member");
         assert_eq!(told(&w, who, ACQUIRED), [(vec![who, pot], vec![ACQUIRED, POULTICE])]);
     }
-    let after: Vec<i32> = w.get(active).unwrap().abilities.iter().copied().collect();
+    let after: Vec<i32> = w.abilities(active).unwrap().iter().copied().collect();
     assert_eq!(after[..before.len()], before[..], "appended");
     assert_eq!(after[before.len()..], [POULTICE]);
 
@@ -456,7 +456,7 @@ fn an_item_leaving_the_pack_passes_its_source_on_or_takes_the_ability() {
     let (mut w, hero, active, _) = item_party();
     let pot = item(&mut w, "pot", POULTICE);
     on_item_added(&mut w, pot);
-    w.get_mut(active).unwrap().abilities = Default::default();
+    *w.abilities_mut(active).unwrap() = Default::default();
     queue_use(&mut w, active, POULTICE);
     remove_item_ability_from_members(&mut w, pot, POULTICE, "pot");
     assert_eq!(source(&w, hero, POULTICE, "pot"), None);
@@ -489,9 +489,9 @@ fn a_creature_joining_the_pool_is_given_the_heros_item_abilities() {
     // A hero with no instances gives nothing.
     let (mut w, ..) = item_party();
     let late = w.add(ObjectType::Creature, "late", "late", w.module(), Vec3::ZERO);
-    let before: Vec<i32> = w.get(late).unwrap().abilities.iter().copied().collect();
+    let before: Vec<i32> = w.abilities(late).unwrap().iter().copied().collect();
     set_state(&mut w, late, AVAILABLE);
-    let after: Vec<i32> = w.get(late).unwrap().abilities.iter().copied().collect();
+    let after: Vec<i32> = w.abilities(late).unwrap().iter().copied().collect();
     assert_eq!(after, before);
     assert!(told(&w, late, ACQUIRED).is_empty());
 
@@ -536,7 +536,7 @@ fn a_creature_leaving_the_pool_loses_its_party_data() {
     assert!(!w.interface.quickbars.contains_key(&active));
     assert!(!w.interface.auto_level_up.contains_key(&active));
     assert!(!crate::gui::quickbar::has_party_data(&w, active));
-    let written = w.get(active).unwrap().properties.written_ids();
+    let written = w.properties(active).unwrap().written_ids();
     assert!(
         written.iter().all(|p| !(HEROIC_FIRST..PARTY_FIRST).contains(p)),
         "{written:?}"
@@ -617,8 +617,9 @@ fn the_hero_names_the_party_and_its_background_names_the_dog() {
             let h = w.get_mut(hero).unwrap();
             h.name.text = Some("Aldric".to_string());
             crate::test_support::creature_data_mut(h).identity.race = race;
+            let p = w.properties_mut(hero).unwrap();
             for &(property, kind, value) in stored {
-                h.properties.store(property, kind, value);
+                p.store(property, kind, value);
             }
         }
         set_hero(&mut w, &table(index), hero);
@@ -632,7 +633,7 @@ fn the_hero_names_the_party_and_its_background_names_the_dog() {
     crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
         .identity
         .race = 3;
-    w.get_mut(hero).unwrap().properties.store(27, BASE, 1.0);
+    w.properties_mut(hero).unwrap().store(27, BASE, 1.0);
     set_hero(&mut w, &table(2_301), hero);
     assert_eq!(w.party_state.names.dog, "Kept");
 }

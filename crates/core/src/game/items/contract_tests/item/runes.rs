@@ -114,7 +114,7 @@ fn a_material_set_on_an_unworn_item_changes_no_stats() {
     b.data.floats.insert((materialrules::ID, "armor".into(), 3), 2.0);
     let c = b.stranger();
     let boots = b.create("boots", c, 1);
-    let armour = |b: &Bench| b.w.get(c).unwrap().properties.value(ARMOUR_PROPERTY, MODIFIER);
+    let armour = |b: &Bench| b.w.properties(c).unwrap().value(ARMOUR_PROPERTY, MODIFIER);
     let before = armour(&b);
     b.call(c, SET_ITEM_MATERIAL_TYPE, &[O(boots), I(DOUBLING)]);
     assert_eq!(b.data(boots).material, DOUBLING);
