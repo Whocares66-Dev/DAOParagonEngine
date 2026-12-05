@@ -1077,7 +1077,8 @@ fn a_deathblows_key_matches_its_rows_column_by_column() {
     };
     let pick = |rows: &[(i32, SyncDeathKey)], k: SyncDeathKey, roll: u32| {
         let mut drawn = 0;
-        let (row, n) = pick_random_animation(rows, k, &mut || {
+        let widths = crate::game::combat::attack::combat_anim_table::SyncDeathWidths::of(rows);
+        let (row, n) = pick_random_animation(rows, &widths, k, &mut || {
             drawn += 1;
             roll
         });

@@ -205,7 +205,8 @@ fn sync_death_match(
         wield: wield as u32,
         partsbased: partsbased as u32,
     };
-    let (row, n) = pick_random_animation(&rows, wanted, rand);
+    let widths = super::combat_anim_table::SyncDeathWidths::of_table(data, TABLE_SYNC_DEATH);
+    let (row, n) = pick_random_animation(&rows, &widths, wanted, rand);
     let key = format!(
         "Partsbased {partsbased} PiercingType {piercing} Position {position} Appearance {look} WeaponWield {wield}: {n} rows"
     );

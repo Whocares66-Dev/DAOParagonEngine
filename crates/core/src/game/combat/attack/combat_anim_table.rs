@@ -16,8 +16,8 @@ pub struct SyncDeathKey {
 }
 
 /// The fields' widths of the deathblow table (`ComputeColumnWidths` 0x00A3AE10, each column [`crate::game::swing::column_bit_width`]
-/// of its largest value among the rows), and the packing by them.
-struct SyncDeathWidths {
+/// of its values ORed, [`crate::game::swing::column_bits`]), and the packing by them.
+pub struct SyncDeathWidths {
     piercing: u32,
     position: u32,
     look: u32,
@@ -26,9 +26,23 @@ struct SyncDeathWidths {
 }
 
 impl SyncDeathWidths {
-    fn of(rows: &[(i32, SyncDeathKey)]) -> Self {
+    /// The widths `Load` (0x00A3B240) works out of `table` before it files a row: each column by itself over every row
+    /// number from 0 up to the row count (`GetColumnBitWidth` 0x00A3A260).
+    pub fn of_table(data: &dyn crate::world::game::Data, table: i32) -> Self {
+        let width = |column: &str| swing::column_bit_width(swing::column_bits(data, table, column));
+        Self {
+            piercing: width("PiercingType"),
+            position: width("Position"),
+            look: width("Appearance"),
+            wield: width("WeaponWield"),
+            partsbased: width("Partsbased"),
+        }
+    }
+
+    /// The widths of a table that holds these rows and no others.
+    pub fn of(rows: &[(i32, SyncDeathKey)]) -> Self {
         let width = |column: fn(&SyncDeathKey) -> u32| {
-            swing::column_bit_width(rows.iter().map(|(_, k)| column(k)).max().unwrap_or(0))
+            swing::column_bit_width(rows.iter().fold(0, |bits, (_, k)| bits | column(k)))
         };
         Self {
             piercing: width(|k| k.piercing),
@@ -73,10 +87,10 @@ impl SyncDeathWidths {
 /// field but not the whole key runs into the field above and is looked up as the fields it reads back as.
 pub fn pick_random_animation(
     rows: &[(i32, SyncDeathKey)],
+    widths: &SyncDeathWidths,
     key: SyncDeathKey,
     rand: &mut dyn FnMut() -> u32,
 ) -> (i32, usize) {
-    let widths = SyncDeathWidths::of(rows);
     let packed = widths.pack(&key);
     let low = |bits: u32| 1u32.checked_shl(bits).map_or(u32::MAX, |b| b - 1);
     let total = widths.piercing + widths.second() + widths.partsbased;

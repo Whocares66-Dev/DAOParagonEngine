@@ -54,18 +54,44 @@ pub const ATTACK_SWING: i32 = 107;
 /// `GetColumnBitWidth` 0x00A3A260 find for each column's largest value, `SplitKey` 0x00A3AD20 taking a field back to its
 /// columns) and reads a row's columns by `ReadRowColumns` 0x00A3AEF0; each field has one column, so a row's value is compared
 /// with the key's directly, which is the same test.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CombatAnimTable {
     rows: Vec<AnimRow>,
+    /// The WeaponWield and AttackerResult fields' widths in bits (`ComputeColumnWidths` 0x00A3AE10, called by `Load` before
+    /// any row is filed: [`column_bit_width`] of [`column_bits`]).
+    wield_width: u32,
+    result_width: u32,
     /// The AttackerAnimation of the table's row [`NO_LIST_ANSWER`], 0 where it has none: what a key with no rows plays
     /// ([`CombatAnimTable::no_rows_animation`]).
     pub(crate) no_rows_animation: i32,
 }
 
-/// A combat animation table column's width in bits (`GetColumnBitWidth` 0x00A3A260: `log(max) / log(2) + 1` of the column's
-/// largest value `max`), 1 for a column of zeros.
-pub fn column_bit_width(max: u32) -> u32 {
-    max.checked_ilog2().map_or(1, |l| l + 1)
+/// A combat animation table column's width in bits (`GetColumnBitWidth` 0x00A3A260) from its values ORed together
+/// ([`column_bits`]): `(int)(log((double)(int)bits) / log(2.0)) + 1`, the place of the highest bit set. With no bit set
+/// the logarithm is minus infinity, and with the top one set (a negative int) it is not a number: either way the cast
+/// gives the least int, and the width, that plus 1, is used only as a count of x86 shifts (`PackKey` 0x00A3A340,
+/// `UnpackKey` 0x00A3A2E0, `SplitKey`, the masks `(1 << width) - 1`), which take its low five bits: 1. So 1 here.
+pub fn column_bit_width(bits: u32) -> u32 {
+    if bits as i32 <= 0 {
+        return 1;
+    }
+    bits.ilog2() + 1
+}
+
+/// A column's values ORed as `GetColumnBitWidth` (0x00A3A260) gathers them: for each number from 0 up to the table's row
+/// count (the row 0 too, which `Load` files under no key), the cell of the row with that ID where the table's getter reads
+/// it (`GetIntByRowId`, the `OR` only on its true answer), whatever the row's other columns do.
+pub fn column_bits(data: &dyn Data, table: i32, column: &str) -> u32 {
+    let count = data.m2da_rows(table, "").unwrap_or(0);
+    (0..count)
+        .filter_map(|row| data.m2da_int(table, column, row, ""))
+        .fold(0, |bits, value| bits | value as u32)
+}
+
+impl Default for CombatAnimTable {
+    fn default() -> Self {
+        Self::new(Vec::new())
+    }
 }
 
 /// A row of the table 104: its columns as the table loader reads them.
@@ -104,6 +130,8 @@ impl CombatAnimTable {
             .collect();
         Self {
             rows,
+            wield_width: column_bit_width(column_bits(data, SWING_TABLE, "WeaponWield")),
+            result_width: column_bit_width(column_bits(data, SWING_TABLE, "AttackerResult")),
             no_rows_animation: data
                 .m2da_int(SWING_TABLE, "AttackerAnimation", NO_LIST_ANSWER, "")
                 .unwrap_or(0),
@@ -139,9 +167,13 @@ impl CombatAnimTable {
             .then(|| values.map(|v| v.unwrap_or(0) as u32))
     }
 
-    /// The table of these rows, its row [`NO_LIST_ANSWER`] without an animation.
+    /// The table of these rows and no others (its widths from these rows' values alone), its row [`NO_LIST_ANSWER`] without
+    /// an animation.
     pub fn new(rows: Vec<AnimRow>) -> Self {
+        let bits = |column: fn(&AnimRow) -> u32| rows.iter().fold(0, |bits, r| bits | column(r));
         Self {
+            wield_width: column_bit_width(bits(|r| r.wield)),
+            result_width: column_bit_width(bits(|r| r.result)),
             rows,
             no_rows_animation: 0,
         }
@@ -154,11 +186,6 @@ impl CombatAnimTable {
         self.no_rows_animation
     }
 
-    /// A key field's width in bits ([`column_bit_width`] of the column's largest value).
-    fn width(&self, column: impl Fn(&AnimRow) -> u32) -> u32 {
-        column_bit_width(self.rows.iter().map(column).max().unwrap_or(0))
-    }
-
     /// `CombatAnimTable::PackKey` (0x00A3A340): the key of `hands` and `result`, the hands above the result's field and the
     /// result above the third's (`hands << (w_result + w_third) | result << w_third | third`). The fields are not masked
     /// (`OR` at 0x00A3A357 and 0x00A3A359), so a value too wide for its field runs into the field above, and the shifts are
@@ -166,7 +193,7 @@ impl CombatAnimTable {
     /// column (`CSSubActionHandler::Initialize` 0x007AB8D0), so it is 0 bits wide (`ComputeColumnWidths` 0x00A3AE10 sums
     /// nothing) and holds 0.
     pub fn pack_key(&self, hands: u32, result: u32) -> u32 {
-        hands.wrapping_shl(self.width(|r| r.result)) | result
+        hands.wrapping_shl(self.result_width) | result
     }
 
     /// The animations an attack may play when the `hands` that landed (`swing_hand_mask`: 1 the main hand, 2 the off hand, 3
@@ -181,7 +208,7 @@ impl CombatAnimTable {
     /// past every field's width (hands too wide) is none `Load` filed and finds nothing, and a result too wide for its field
     /// spills into the hands' bits, so it is looked up as the hands and result its key reads back as.
     pub fn animations_for(&self, hands: u32, result: u32) -> Vec<i32> {
-        let (hands_width, result_width) = (self.width(|r| r.wield), self.width(|r| r.result));
+        let (hands_width, result_width) = (self.wield_width, self.result_width);
         let key = self.pack_key(hands, result);
         if key.checked_shr(hands_width + result_width).unwrap_or(0) != 0 {
             return Vec::new();
@@ -464,6 +491,38 @@ pub fn plan_shot(
 
 #[cfg(test)]
 mod tests {
+    /// While the swings' table is loaded, the table shall size each key field by every row numbered from 0 up to its row
+    /// count that reads that field's column, the row 0 and a row whose other column does not read included, so a result
+    /// that fits the field so sized is looked up as itself and one too wide for it runs into the hands' bits.
+    /// [`GetColumnBitWidth` 0x00A3A260, called through `ComputeColumnWidths` 0x00A3AE10 by `Load` 0x00A3B240 before its row
+    /// loop from 1; `PackKey` 0x00A3A340]
+    #[test]
+    fn a_key_fields_width_counts_row_0_and_rows_that_read_only_that_column() {
+        let filed = || {
+            crate::test_support::TableRows::default()
+                .int(SWING_TABLE, "WeaponWield", 1, 1)
+                .int(SWING_TABLE, "AttackerResult", 1, 1)
+                .int(SWING_TABLE, "AttackerAnimation", 1, 107)
+        };
+        // A result of 3 against a field one bit wide spills into the hands and is looked up as hands 1, result 1.
+        let plain = filed().ids(SWING_TABLE, &[0, 1]);
+        let row_0 = filed()
+            .int(SWING_TABLE, "AttackerResult", 0, 8)
+            .ids(SWING_TABLE, &[0, 1]);
+        let half_read = filed()
+            .int(SWING_TABLE, "AttackerResult", 2, 4)
+            .ids(SWING_TABLE, &[0, 1, 2]);
+        for (case, data, found_by_3) in [
+            ("the filed rows alone", plain, vec![107]),
+            ("row 0's result of 8", row_0, vec![]),
+            ("a row with a result of 4 and no hands", half_read, vec![]),
+        ] {
+            let table = CombatAnimTable::load(&data);
+            assert_eq!(table.animations_for(1, 1), vec![107], "{case}");
+            assert_eq!(table.animations_for(1, 3), found_by_3, "{case}");
+        }
+    }
+
     /// Table 104 as the install has it (nosynccombatanims): hit and miss rows, a backstab, a deathblow.
     fn table_104() -> CombatAnimTable {
         let row = |result, wield, animation| AnimRow {
