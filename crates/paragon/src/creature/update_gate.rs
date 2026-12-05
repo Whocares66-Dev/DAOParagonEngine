@@ -135,7 +135,8 @@ impl UpdateGate {
 /// world, between the gate's reads and writes of the creature. What the gate reads of the drawing is read first, for every
 /// creature; each creature's gate is then written and its update run, in the creatures' order; the frame's lists last.
 pub(crate) fn gate(world: &mut World, frame: &mut SystemState<GateFrame>) {
-    if !rules::has_rules(world) {
+    // Nothing is taken from the world where the frame's resources are missing, as when the system did not run.
+    if !rules::has_rules(world) || frame.get_mut(world).is_err() {
         return;
     }
     let install = world
@@ -153,7 +154,7 @@ pub(crate) fn gate(world: &mut World, frame: &mut SystemState<GateFrame>) {
     let visible_changed = std::mem::take(&mut w.visible_changed);
     let party: HashSet<u32> = members(w).into_iter().collect();
     let (dt, creatures) = {
-        let mut f = frame.get_mut(world);
+        let Ok(mut f) = frame.get_mut(world) else { return };
         // `ClientAIMaster::Update`'s timer, its milliseconds as seconds (FMUL by 0.001 at 0x0064A2F1).
         let dt = paragon_core::ai::ai_slice::secs_of_ms(f.client.timer.update(world_timer) as f32); // CALL 0x0064A2D9, CALL 0x006FA201, FMUL 0x0064A2F1
         let creatures: Vec<Seen> = f
@@ -183,7 +184,10 @@ pub(crate) fn gate(world: &mut World, frame: &mut SystemState<GateFrame>) {
     let mut fresh = Vec::new();
     for seen in creatures {
         let object = seen.object;
-        if !rules::rules(world).get(object).is_some_and(|o| o.kind == ObjectType::Creature) {
+        if !rules::rules(world)
+            .get(object)
+            .is_some_and(|o| o.kind == ObjectType::Creature)
+        {
             continue;
         }
         if seen.flagged {

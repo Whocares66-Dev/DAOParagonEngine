@@ -407,7 +407,7 @@ fn script_requests(
         return;
     };
     let (steps, requests): (Vec<ProjectStep>, Vec<SoundRequest>) = {
-        let mut r = reads.get(world);
+        let Ok(mut r) = reads.get(world) else { return };
         (r.steps.read().cloned().collect(), r.requests.read().cloned().collect())
     };
     // The sets `SetSoundSet` (0x006BD0E0) assigned: each project's `Disable2DAProbabilities` raises the creature's flag
@@ -439,7 +439,11 @@ fn script_requests(
             for request in requests {
                 match request {
                     // `PlayGUISound` (the party's selection's Click, 0x006368F0): the interface sounds play it (`interface_sounds`).
-                    SoundRequest::Gui { row, column } => reads.get(world).interface.push(row, column),
+                    SoundRequest::Gui { row, column } => {
+                        if let Ok(r) = reads.get(world) {
+                            r.interface.push(row, column);
+                        }
+                    }
                     SoundRequest::Play { event, position, .. } => {
                         let Some(e) = mixer.bank.event(&event) else {
                             debug!("PlaySound: no event {event}");
@@ -476,7 +480,8 @@ fn script_requests(
                     }
                     // `ForScript_PlaySound(path, 0, 0, 0)` (0x005BC7F0): no place, so 2-D at the listener.
                     SoundRequest::Engine(path) => {
-                        let listener = *reads.get(world).listener;
+                        let Ok(r) = reads.get(world) else { continue };
+                        let listener = *r.listener;
                         crate::audio::creature_sound::start_event(
                             &mut mixer,
                             &listener,
@@ -511,7 +516,7 @@ fn script_requests(
                         // The object is the backend's own `this`, so the line is drawn whether or not it is in the scene or
                         // within earshot; what follows the draw (0x006B58BB bag draw, 0x006B5A78 roll) is playback alone.
                         let (found, voice_playing, forced, female) = {
-                            let r = reads.get(world);
+                            let Ok(r) = reads.get(world) else { continue };
                             let w = rules::rules(world);
                             let found = r
                                 .objects
@@ -540,16 +545,21 @@ fn script_requests(
                         };
                         // The draws come before the audibility gates (0x006B58C6 takes the bag's line whatever the listener's
                         // distance), so the shuffle bag and the shared generator advance as the exe's do.
-                        let Some((set, strref)) =
-                            sound_set_line(&install, rules::rules_mut(world), &mut bags, creature, entry, probability)
-                        else {
+                        let Some((set, strref)) = sound_set_line(
+                            &install,
+                            rules::rules_mut(world),
+                            &mut bags,
+                            creature,
+                            entry,
+                            probability,
+                        ) else {
                             debug!("sound set: object {creature} entry {entry}: no line");
                             continue;
                         };
                         let Some((entity, at)) = found else {
                             continue;
                         };
-                        let r = reads.get(world);
+                        let Ok(r) = reads.get(world) else { continue };
                         // `PlaySoundSetVoice` (0x0069FE50) tests no distance: the voice is a 3D event, which the mixer attenuates by the
                         // creature's place. The party picker's clone is where the camera is (its stage is a place apart from the
                         // creature's).
@@ -687,7 +697,15 @@ struct RequestReads<'w, 's> {
     voices: Res<'w, crate::audio::Voices>,
     listener: Res<'w, crate::audio::mixer::Listener>,
     emitters: Option<Res<'w, crate::audio::creature_sound::Voices>>,
-    creatures: Query<'w, 's, (Entity, &'static crate::scripting::ScriptObject, &'static GlobalTransform)>,
+    creatures: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static crate::scripting::ScriptObject,
+            &'static GlobalTransform,
+        ),
+    >,
     objects: crate::scripting::Objects<'w>,
     #[cfg(feature = "gui")]
     stage: Query<'w, 's, (&'static crate::ui::picker_stage::PickerClone, &'static GlobalTransform)>,
@@ -765,10 +783,7 @@ mod tests {
             row: 0x2B,
             column: "Click",
         };
-        rules::rules_mut(app.world_mut())
-            .interface
-            .sounds
-            .push(click);
+        rules::rules_mut(app.world_mut()).interface.sounds.push(click);
         let sounds = app.world().resource::<InterfaceSounds>().clone();
         let played = vec![InterfaceSound::Play(0x2B, "Click".to_owned())];
         app.update();

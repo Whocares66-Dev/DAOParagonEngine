@@ -110,7 +110,7 @@ pub(crate) fn hand_out(
     let has_rules = rules::has_rules(world);
     let waiting = has_rules && rules::rules(world).clip_events.waiting() > 0;
     let (raised, entities, install, heads) = {
-        let mut f = frame.get_mut(world);
+        let Ok(mut f) = frame.get_mut(world) else { return };
         if !has_rules {
             f.crossed.clear();
             return;
@@ -134,7 +134,12 @@ pub(crate) fn hand_out(
         if raised.is_empty() && !waiting {
             return;
         }
-        decapitating.extend(raised.iter().filter(|e| e.kind == ClipEventKind::Decapitate).map(|e| e.owner));
+        decapitating.extend(
+            raised
+                .iter()
+                .filter(|e| e.kind == ClipEventKind::Decapitate)
+                .map(|e| e.owner),
+        );
         let entities: HashMap<u32, Entity> = f.objects.iter().map(|(entity, object, _)| (object.0, entity)).collect();
         // The names of the nodes of each figure a decapitation waiting may walk (`UpdateHeadPartVisibility` 0x006A6B90's
         // lookup), by its object.
@@ -179,7 +184,7 @@ pub(crate) fn hand_out(
         decapitating.clear();
     }
     let asked = body.asked;
-    let mut of = bodies.get_mut(world);
+    let Ok(mut of) = bodies.get_mut(world) else { return };
     let mut writes = BodyWrites {
         entities: &entities,
         install: install.as_deref(),

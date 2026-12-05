@@ -364,15 +364,11 @@ fn area_sounds(world: &mut World, frame: &mut SystemState<AreaSounds>) {
     let _phase = daolib_sys::profile::phase("sys ambience::area_sounds");
     let has_rules = rules::has_rules(world);
     let kept = {
-        let mut f = frame.get_mut(world);
+        let Ok(mut f) = frame.get_mut(world) else { return };
         if !f.shown.is_changed() {
             return;
         }
-        let AreaSounds {
-            shown,
-            ambience,
-            mixer,
-        } = &mut f;
+        let AreaSounds { shown, ambience, mixer } = &mut f;
         let Some(area) = &shown.0 else { return };
         // The load's reset takes the old area out of the world (`CCArea::SetSoundsAndMusicActive(false)` from
         // `ResetWorldForLoad`, CALL 0x006C5E61): each of its sound objects' in-world setter (slot 0x140, CALL 0x0067C1D2) stops
@@ -491,7 +487,7 @@ fn play_sounds(world: &mut World, frame: &mut SystemState<SoundsFrame>) {
     let mode = rules::rules(world).game_mode_controller.mode();
     let _phase = daolib_sys::profile::phase("sys ambience::play_sounds");
     let (seconds, listener) = {
-        let f = frame.get(world);
+        let Ok(f) = frame.get(world) else { return };
         (f.time.delta_secs(), *f.listener)
     };
     world.resource_scope(|world, mut ambience: Mut<Ambience>| {
@@ -500,7 +496,8 @@ fn play_sounds(world: &mut World, frame: &mut SystemState<SoundsFrame>) {
         let linked = ambience
             .linked
             .is_none()
-            .then(|| frame.get(world))
+            .then(|| frame.get(world).ok())
+            .flatten()
             .and_then(|f| {
                 f.shown_area
                     .as_ref()
@@ -514,7 +511,9 @@ fn play_sounds(world: &mut World, frame: &mut SystemState<SoundsFrame>) {
         world.resource_scope(|world, mut mixer: Mut<Mixer>| {
             // The sound objects' flags read, the tick's given back below and the timers' draws: none is a change any system
             // waits on (`redraw_changed` and `redraw_worn` wait on the world's), and this runs every frame.
-            rules::with_rules_unmarked(world, |world| play(world, &mut ambience, &mut mixer, &listener, seconds, mode));
+            rules::with_rules_unmarked(world, |world| {
+                play(world, &mut ambience, &mut mixer, &listener, seconds, mode)
+            });
         });
     });
 }

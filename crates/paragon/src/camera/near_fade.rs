@@ -115,7 +115,7 @@ pub(super) fn fade_near(
         return;
     }
     {
-        let mut f = shapes.get_mut(world);
+        let Ok(mut f) = shapes.get_mut(world) else { return };
         // A figure with no parts is given none, so it is not looked at again.
         for (figure, held) in &f.figures {
             if held.is_none() {
@@ -128,7 +128,9 @@ pub(super) fn fade_near(
     let mode = rules::rules(world).game_mode_controller.mode();
     // Each held object's new fade, written to the world after the pass: an object is stepped once a pass.
     let written = world.resource_scope(|world, mut near: Mut<NearFade>| {
-        let f = pass.get(world);
+        let Ok(f) = pass.get(world) else {
+            return Vec::new();
+        };
         let w = rules::rules(world);
         let eye = f.game.eye_and_focus().map(|(eye, _)| eye);
         let dt = f.time.delta_secs().min(MANAGER_STEP);

@@ -614,7 +614,7 @@ pub fn advance(world: &mut World, frame: &mut SystemState<Advancing>) {
         .map(|i| i.0.clone());
     let plain = ClipKinds::default();
     let (dt, raised) = {
-        let mut f = frame.get_mut(world);
+        let Ok(mut f) = frame.get_mut(world) else { return };
         let dt = f.time.delta_secs();
         let mut raised = Vec::new();
         for (entity, mut set, mut player, performer, object) in &mut f.sets {
@@ -638,7 +638,7 @@ pub fn advance(world: &mut World, frame: &mut SystemState<Advancing>) {
             Some((clip, playing)) => clip_done(w, object, clip, playing),
             None => AnimationDone::Handled,
         };
-        let mut f = frame.get_mut(world);
+        let Ok(mut f) = frame.get_mut(world) else { continue };
         let Ok((_, mut set, mut player, performer, _)) = f.sets.get_mut(entity) else {
             continue;
         };
@@ -1543,12 +1543,7 @@ mod tests {
             module,
             paragon_core::math::Vec3::ZERO,
         );
-        script
-            .get_mut(object)
-            .unwrap()
-            .creature_data_mut()
-            .unwrap()
-            .root_motion = motion;
+        script.get_mut(object).unwrap().creature_data_mut().unwrap().root_motion = motion;
         rules::rules_into(world, script);
         let mut player = AnimationPlayer::default();
         player.start(node);
@@ -1684,32 +1679,26 @@ mod tests {
             .id();
         let done = move |world: &paragon_core::world::World| world.get(object).is_some_and(|o| !o.deactivating);
         app.add_systems(First, |mut frames: ResMut<DoneFrames>| frames.now += 1)
-            .add_systems(
-                Update,
-                move |world: &mut World| {
-                    let heard = done(rules::rules(world));
-                    let mut frames = world.resource_mut::<DoneFrames>();
-                    if frames.heard.is_none() && heard {
-                        frames.heard = Some(frames.now);
-                    }
-                },
-            )
-            .add_systems(
-                Last,
-                move |world: &mut World| {
-                    let finished = world
-                        .get::<AnimationPlayer>(creature)
-                        .is_some_and(|p| p.animation(node).is_some_and(|a| a.is_finished()));
-                    let applied = done(rules::rules(world));
-                    let mut frames = world.resource_mut::<DoneFrames>();
-                    if frames.ended.is_none() && finished {
-                        frames.ended = Some(frames.now);
-                    }
-                    if frames.applied.is_none() && applied {
-                        frames.applied = Some(frames.now);
-                    }
-                },
-            );
+            .add_systems(Update, move |world: &mut World| {
+                let heard = done(rules::rules(world));
+                let mut frames = world.resource_mut::<DoneFrames>();
+                if frames.heard.is_none() && heard {
+                    frames.heard = Some(frames.now);
+                }
+            })
+            .add_systems(Last, move |world: &mut World| {
+                let finished = world
+                    .get::<AnimationPlayer>(creature)
+                    .is_some_and(|p| p.animation(node).is_some_and(|a| a.is_finished()));
+                let applied = done(rules::rules(world));
+                let mut frames = world.resource_mut::<DoneFrames>();
+                if frames.ended.is_none() && finished {
+                    frames.ended = Some(frames.now);
+                }
+                if frames.applied.is_none() && applied {
+                    frames.applied = Some(frames.now);
+                }
+            });
         for _ in 0..8 {
             app.update();
         }

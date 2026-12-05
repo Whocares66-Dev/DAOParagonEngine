@@ -128,7 +128,7 @@ fn show_lod(world: &mut World, frame: &mut SystemState<LodFrame>, writes: &mut S
         return;
     }
     let levels: Vec<(Entity, Option<u32>, usize)> = {
-        let f = frame.get(world);
+        let Ok(f) = frame.get(world) else { return };
         let w = rules::rules(world);
         f.figures
             .iter()
@@ -159,7 +159,7 @@ fn show_lod(world: &mut World, frame: &mut SystemState<LodFrame>, writes: &mut S
         }
     }
     let swapped = {
-        let mut f = writes.get_mut(world);
+        let Ok(mut f) = writes.get_mut(world) else { return };
         let mut swapped = Vec::new();
         for (figure, object, lod) in levels {
             let Ok(mut lods) = f.lods.get_mut(figure) else {
@@ -345,10 +345,7 @@ mod tests {
         assert_eq!(f.level(), 0);
         f.band(3);
         assert_eq!(f.level(), 3);
-        assert_eq!(
-            rules::rules(f.app.world()).get_model_lod_level(f.object),
-            3
-        );
+        assert_eq!(rules::rules(f.app.world()).get_model_lod_level(f.object), 3);
         f.unavailable(level_bit(2) | level_bit(3));
         f.band(2);
         assert_eq!(f.level(), 0);

@@ -370,7 +370,8 @@ pub(super) fn on_zoom_changed(
     world: &mut World,
     zoomed: &mut bevy::ecs::system::SystemState<MessageReader<'static, 'static, CameraZoomedIn>>,
 ) {
-    if zoomed.get_mut(world).read().count() > 0 {
+    let Ok(mut zoomed) = zoomed.get_mut(world) else { return };
+    if zoomed.read().count() > 0 {
         rules::with_game(world, |f| f.send_training_event(ZOOM_TRAINING_EVENT, None));
     }
 }

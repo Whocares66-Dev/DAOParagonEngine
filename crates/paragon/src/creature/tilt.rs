@@ -30,8 +30,8 @@
 use crate::creature::clipset::ClipSet;
 use crate::movement::ground::Ground;
 use crate::scripting::install_data::InstallData;
-use crate::vector::ToCore;
 use crate::scripting::rules;
+use crate::vector::ToCore;
 use crate::world::level::{Install, creature_spawn::DrawnAs, hero::Walker};
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::platform::collections::HashMap;
@@ -160,7 +160,7 @@ fn tilt(
             .or_insert_with(|| paragon_core::animation::rows::get_anim_state(&data, row))
     };
     let bodies: Vec<(Entity, Carrier)> = {
-        let f = frame.get(world);
+        let Ok(f) = frame.get(world) else { return };
         let frame_dt = f.time.delta_secs();
         f.bodies
             .iter()
@@ -232,8 +232,7 @@ fn tilt(
                 } else {
                     let height = height(w, &data, object, drawn);
                     // The walker's orientation where it has one (its controller's), else its transform's.
-                    let orientation =
-                        walker.map_or_else(|| crate::vector::orientation_of(place.rotation), |(_, o)| o);
+                    let orientation = walker.map_or_else(|| crate::vector::orientation_of(place.rotation), |(_, o)| o);
                     target(
                         ground,
                         Params { height, ..p },

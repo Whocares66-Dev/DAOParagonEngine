@@ -260,7 +260,8 @@ fn apply(world: &mut World, frame: &mut SystemState<Placed>) {
     if !rules::has_rules(world) || rules::rules(world).world_held() {
         return;
     }
-    let (creatures, install) = frame.get(world).read();
+    let Ok(placed) = frame.get(world) else { return };
+    let (creatures, install) = placed.read();
     let data = install
         .as_deref()
         .map(|i| crate::scripting::install_data::InstallData::new(i, None));
@@ -463,7 +464,8 @@ fn apply_sync(world: &mut World, frame: &mut SystemState<Placed>) {
     if running.is_empty() {
         return;
     }
-    let (creatures, install) = frame.get(world).read();
+    let Ok(placed) = frame.get(world) else { return };
+    let (creatures, install) = placed.read();
     let data = install
         .as_deref()
         .map(|i| crate::scripting::install_data::InstallData::new(i, None));
@@ -497,9 +499,9 @@ fn apply_sync(world: &mut World, frame: &mut SystemState<Placed>) {
         let left = left_place.unwrap_or(start);
         let orientation = left_orientation.unwrap_or(own_orientation);
         let model = (start.core(), transform.rotation.core());
-        let Some(step) = rules::with_rules_unmarked(world, |w| {
-            w.sync_root_pose(object, dt, model, left.core(), orientation)
-        }) else {
+        let Some(step) =
+            rules::with_rules_unmarked(world, |w| w.sync_root_pose(object, dt, model, left.core(), orientation))
+        else {
             continue;
         };
         let goal = step.goal.glam();

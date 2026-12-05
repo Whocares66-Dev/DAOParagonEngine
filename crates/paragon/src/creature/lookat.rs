@@ -87,7 +87,10 @@ pub struct LookAtPlugin;
 impl Plugin for LookAtPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<crate::input::cursor::ResetCursor>()
-            .add_systems(Update, (cursor_spot.pipe(controlled_look).in_set(crate::frame::ModeUpdateSet),))
+            .add_systems(
+                Update,
+                (cursor_spot.pipe(controlled_look).in_set(crate::frame::ModeUpdateSet),),
+            )
             // `UpdateLookAt`, the client pass's (`CCCreature::AIUpdate` 0x006BD4D0), after the movement and its root motion.
             .add_systems(
                 crate::scripting::world_pass::ClientPass,
@@ -519,7 +522,7 @@ pub(crate) fn update_look_at(world: &mut World, frame: &mut SystemState<LookFram
         .as_deref()
         .map(|i| crate::scripting::install_data::InstallData::new(i, None));
     let (dt, player, talking, line, tracks, figures) = {
-        let f = frame.get(world);
+        let Ok(f) = frame.get(world) else { return };
         let w = rules::rules(world);
         let dt = f.time.delta_secs().min(0.1);
         let leader = f.controlled.iter().next().map(|o| o.0);
@@ -577,7 +580,12 @@ pub(crate) fn update_look_at(world: &mut World, frame: &mut SystemState<LookFram
         // nothing (0x006CA996), so a step it does not turn by is gone, not kept for a later frame.
         let cut_steps = world
             .get_resource_mut::<Cutscenes>()
-            .and_then(|mut c| c.bypass_change_detection().playing.as_mut().map(|p| p.take_head_steps(entity)))
+            .and_then(|mut c| {
+                c.bypass_change_detection()
+                    .playing
+                    .as_mut()
+                    .map(|p| p.take_head_steps(entity))
+            })
             .unwrap_or_default();
         // Its owner's own update runs it (`update_by_owner`).
         if by_owner {
@@ -586,7 +594,7 @@ pub(crate) fn update_look_at(world: &mut World, frame: &mut SystemState<LookFram
         // The creature the look-at is the figure's of: its place and facing, its object, whether a cut acts it; and the
         // figure's look-at, taken for its frame.
         let (mut look, seen) = {
-            let mut f = frame.get(world);
+            let Ok(mut f) = frame.get(world) else { continue };
             let (Ok((object, acting)), Ok(at)) = (f.creatures.get(entity), f.places.get(entity).copied()) else {
                 continue;
             };
