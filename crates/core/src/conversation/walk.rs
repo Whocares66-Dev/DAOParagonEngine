@@ -546,16 +546,14 @@ impl Conversation {
     /// participants no longer count as in conversation, `HasParticipant` 0x007F0930); the end action run once (its
     /// answer dropped, 0x007F0FE8), DialogIsAmbient whether it had become a bark; every bound participant released;
     /// every listed creature's look-at put back ([`conversation_end_look_ats`]); dialogue mode left
-    /// (`LeaveDialogueMode(false)` 0x007EED70): for a conversation that began it, the mode's `AbortConversation`
-    /// (0x0068F470) resumes the owner's effects, the owner being still the mode's (+0x170) unless the conversation
-    /// became a bark, whose `EndConversation` reset it.
+    /// (`LeaveDialogueMode(false)` 0x007EED70, the CALL at 0x007F10A7): for a conversation that began it (+0x34, tested
+    /// at 0x007EED97), the mode's `AbortConversation` ([`abort_conversation`]).
     ///
-    /// Not ported, a fault of the exe's left out on purpose: a conversation that began as a dialogue and became a bark
-    /// keeps its `dialogueModeEntered` byte (`LeaveDialogueMode(true)` at its first ambient line calls
-    /// `EndConversation` 0x0068F640 and does not clear it), so its delete calls the mode's `AbortConversation` all the
-    /// same, against whatever the dialogue mode holds by then: with a newer dialogue open, that one's owner has its
-    /// effects resumed, its line's cut is deleted, its shown line, speaker and replies are reset and the mode is marked
-    /// finished. Here a bark's end leaves a newer dialogue alone.
+    /// A fault of the exe's, kept (#530, #563): a conversation that began as a dialogue and became a bark keeps its
+    /// +0x34 (`LeaveDialogueMode(true)` at its first ambient line calls `EndConversation` 0x0068F640 at 0x007EED8C and
+    /// returns without clearing it), so its delete as a bark aborts whatever the dialogue mode holds by then: with a
+    /// newer dialogue open that has shown a line, that one's owner has its effects resumed and the mode is marked
+    /// finished, so the newer dialogue ends at the controller's next update.
     pub(super) fn end(mut self, talk: &mut Talk<'_>) {
         // The ending byte is this conversation's own; `IsParticipant` (0x0068CC30) asks it of the mode's conversation
         // alone, the one whose participants it freezes, so only that one's deletion is the world's.
@@ -566,8 +564,8 @@ impl Conversation {
         let end = self.file.end.clone();
         run_action(talk.world, talk.scripts, self.owner, &end, self.kind == Kind::Bark);
         self.let_go(talk);
-        if std::mem::take(&mut self.begun) && self.kind == Kind::Dialogue {
-            abort_conversation(talk.world, talk.scripts, self.owner);
+        if std::mem::take(&mut self.begun) {
+            abort_conversation(talk.world, talk.scripts);
         }
         if modes {
             talk.world.conversation_state_mut().ending = false;
@@ -657,16 +655,26 @@ pub fn start_line_of_text(texts: impl IntoIterator<Item = Option<u32>>, strref: 
     texts.into_iter().position(|t| t == Some(strref)).map(|i| i as u32)
 }
 
-/// What of `GameModeDialog::AbortConversation` (0x0068F470) the world holds: the owner, found as a creature
-/// (`GetCreatureById` 0x005D58C0), has its effects resumed inside the call (`CCObject::ResumeEffects`, CALL at
-/// 0x0068F4E1), with the install's tables ([`Scripts::with_game`]). The cut player's teardown, the telemetry, the state
-/// reset and `MarkFinished` are the mode's own.
-pub fn abort_conversation(world: &mut World, scripts: &mut dyn Scripts, owner: u32) {
-    if is_creature(world, owner) {
+/// What of `GameModeDialog::AbortConversation` (0x0068F470) the world holds, acting on whatever the dialogue mode
+/// holds now, not on the conversation being deleted: the mode's owner (+0x170, read at 0x0068F4C9), found as a
+/// creature (`GetCreatureById` 0x005D58C0), has its effects resumed inside the call (`CCObject::ResumeEffects`, CALL at
+/// 0x0068F4E1), with the install's tables ([`Scripts::with_game`]); the owner reset (`ResetConversationState`
+/// 0x0068F420, CALL at 0x0068F5EF); the mode marked finished (`MarkFinished` 0x0068D810, CALL at 0x0068F616,
+/// [`World::mark_dialogue_finished`]).
+///
+/// The cut player's teardown and the telemetry are the host's. The rest of the reset is the line on screen, the
+/// dialogue mode's [`Screen`], which a bark's delete does not reach: the mode finished is left at the controller's next
+/// update, before its own update runs again, and its leave deletes the conversation it still holds
+/// ([`dialogue_mode::DialogueMode::leave`]); a line the aborted dialogue goes on to show in the same call (the abort
+/// made by its own line's clear of its speaker's barks) is shown over the reset in the exe too.
+pub fn abort_conversation(world: &mut World, scripts: &mut dyn Scripts) {
+    let owner = world.modes.dialog.owner.take();
+    if let Some(owner) = owner.filter(|&o| is_creature(world, o)) {
         scripts.with_game(world, &mut |game| {
             crate::game::effects::suspend::resume_effects(game, owner);
         });
     }
+    world.mark_dialogue_finished();
 }
 
 /// The look-ats `~Conversation` (0x007F0F50) puts back for its participants, after `ReleaseAllParticipants(0)` and

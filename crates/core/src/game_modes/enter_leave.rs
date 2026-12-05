@@ -28,9 +28,16 @@ pub struct ModeStates {
     pub(crate) gui: GuiModeState,
 }
 
-/// `GameModeDialog`'s bytes the controller and the leave read.
+/// `GameModeDialog`'s bytes the controller, the leave and the abort read.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct DialogModeState {
+    /// The mode's owner (+0x170), apart from its conversation's: the conversation's owner as `BeginConversation`
+    /// (0x006913E0) stores it at the first shown line (0x006914AF), none (-1) once `ResetConversationState`
+    /// (0x0068F420) has run since: from `EndConversation` (0x0068F676, a dialogue become a bark), `AbortConversation`
+    /// (0x0068F5EF), a refused `AcceptData` (0x0068FDF8) and an enter whose start line does not play (0x0068FE8D). A
+    /// dialogue's normal end resets nothing, so the owner stands until its delete's abort. `AbortConversation`
+    /// (0x0068F470) resumes its effects ([`crate::conversation::walk::abort_conversation`]).
+    pub(crate) owner: Option<u32>,
     /// The finished byte (+0x2BC): set by `MarkFinished` (0x0068D810) and by the enter where the start line does not
     /// play (0x0068FEB2), cleared by the first line's `BeginConversation` (0x0069173C); the leave does not write it, so
     /// the second take of the switch that leaves the mode still reads the mode finished.

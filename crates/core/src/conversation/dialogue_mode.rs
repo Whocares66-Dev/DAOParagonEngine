@@ -145,15 +145,18 @@ impl Screen {
 }
 
 /// `Conversation::BeginOnce` (0x007EED30) the first time, `GameModeDialog::BeginConversation` (0x006913E0), reached
-/// only from a line that is shown: the journal's record opened (0x0069156F); the controlled creature's movement
-/// controller to state 0; the hostiles made inactive (`DeactivateHostiles` 0x0068F6B0, its one caller here, after the
-/// screen is shown and before the owner is touched), so the scripts of the lines passed over before this one have run
-/// by then and a conversation that shows no line deactivates none; the mode's input group activated (`Activate` at
-/// 0x00691716) and its `began` byte set, which the leave reads; the lockout 0; with a camera partner and the owner
-/// creature both there, the owner's commands cleared and the owner stopped and turned to face the partner; and last the
-/// roofs shown (`ShowRoofsForScene(false)`, [`crate::game_modes::roof_fade::ShowRoofsForScene`]). The movements are the
+/// only from a line that is shown: the conversation's owner made the mode's (+0x170, 0x006914AF); the journal's record
+/// opened (0x0069156F); the controlled creature's movement controller to state 0; the hostiles made inactive
+/// (`DeactivateHostiles` 0x0068F6B0, its one caller here, after the screen is shown and before the owner is touched),
+/// so the scripts of the lines passed over before this one have run by then and a conversation that shows no line
+/// deactivates none; the mode's input group activated (`Activate` at 0x00691716) and its `began` byte set, which the
+/// leave reads; the lockout 0 and the finished byte cleared (0x0069173C), so a bark's abort met before the first line,
+/// by that line's clear of its speaker's barks, does not end the dialogue; with a camera partner and the owner creature
+/// both there, the owner's commands cleared and the owner stopped and turned to face the partner; and last the roofs
+/// shown (`ShowRoofsForScene(false)`, [`crate::game_modes::roof_fade::ShowRoofsForScene`]). The movements are the
 /// host's ([`DialogueMode::take_entry_acts`]).
 pub(super) fn begin_conversation(screen: &mut Screen, talk: &mut Talk<'_>, conversation: &Conversation) {
+    talk.world.modes.dialog.owner = Some(conversation.owner());
     talk.world.plots_mut().journal.begin_conversation();
     talk.scripts.with_game(talk.world, &mut |game| {
         crate::world::objects::script_commands::deactivate_hostiles(game);
@@ -167,6 +170,7 @@ pub(super) fn begin_conversation(screen: &mut Screen, talk: &mut Talk<'_>, conve
     }
     talk.world.modes.dialog.began = true;
     screen.lockout = Lockout::default();
+    talk.world.modes.dialog.finished = false;
     let world = &mut *talk.world;
     let owner = conversation.owner();
     let controlled = crate::game::party::selection::controlled(world.party_state());
@@ -472,8 +476,10 @@ impl DialogueMode {
     /// (`GameModeDialogData::Create` 0x0068CEE0, `Open` 0x007EF310), the start probed (`Conversation::Start`
     /// 0x007F2210, or the line `open_at` names, the remote control's), and then:
     /// - refused and not forced: the start line played where there is one, so an ambient start line becomes a bark
-    ///   (`PlayStartLine` 0x007F2370 from 0x0068FDF1); the conversation is not deleted, so its end action does not run
-    ///   (0x0068FE22, the parcel alone freed at 0x00640DDC); the take drops the request;
+    ///   (`PlayStartLine` 0x007F2370 from 0x0068FDF1); then the mode's state reset (`ResetConversationState` at
+    ///   0x0068FDF8), so the owner a dialogue that ended and waits for its leave still holds is dropped and that
+    ///   dialogue's abort at its delete resumes no one's effects; the conversation is not deleted, so its end action
+    ///   does not run (0x0068FE22, the parcel alone freed at 0x00640DDC); the take drops the request;
     /// - accepted, or forced (a slideshow's, 0x0068FDE3): held for the mode's enter ([`Self::enter`]).
     ///
     /// Answers whether the request was accepted.
@@ -496,6 +502,7 @@ impl DialogueMode {
             if let Played::BecameBark { line } = conversation.play_start_line(talk, None, barks) {
                 barks.start_ambient(talk, conversation, line);
             }
+            talk.world.modes.dialog.owner = None;
             return false;
         }
         self.accepted = Some((conversation, request.forced));
@@ -504,7 +511,8 @@ impl DialogueMode {
 
     /// `Enter` (0x0068FE40), the conversation's part, the mode already 4: the accepted conversation made the active
     /// one, its participants from now frozen, and its start line played (`PlayStartLine` at 0x0068FE81); a start line
-    /// that does not play finishes the mode (0x0068FEB2), and the leave at the next update deletes the conversation.
+    /// that does not play resets the mode's state (`ResetConversationState` at 0x0068FE8D: its owner none) and finishes
+    /// the mode (0x0068FEB2), and the leave at the next update deletes the conversation.
     pub fn enter(&mut self, talk: &mut Talk<'_>, barks: &mut AmbientDialogs) {
         let Some((mut conversation, forced)) = self.accepted.take() else {
             return;
@@ -514,38 +522,45 @@ impl DialogueMode {
         self.screen.cancel_fade.enter();
         conversation.freeze_participants(talk.world);
         self.conversation = Some(conversation);
-        self.play_and_settle(talk, barks, |conversation, talk, screen, barks| {
+        let played = self.play_and_settle(talk, barks, |conversation, talk, screen, barks| {
             conversation.play_start_line(talk, Some(screen), barks)
         });
+        if played == Some(Played::Ends) {
+            talk.world.modes.dialog.owner = None;
+        }
     }
 
     /// A walk step played on the active conversation, then what it came to: going on, ended (the mode finished, the
-    /// conversation held for its leave), or turned into a bark (handed to the bark manager).
+    /// conversation held for its leave), or turned into a bark (handed to the bark manager). Answers what the step
+    /// played, none where the mode held no conversation.
     fn play_and_settle(
         &mut self,
         talk: &mut Talk<'_>,
         barks: &mut AmbientDialogs,
         step: impl FnOnce(&mut Conversation, &mut Talk<'_>, &mut Screen, &mut AmbientDialogs) -> Played,
-    ) {
-        let Some(conversation) = self.conversation.as_mut() else {
-            return;
-        };
-        match step(conversation, talk, &mut self.screen, barks) {
+    ) -> Option<Played> {
+        let conversation = self.conversation.as_mut()?;
+        let played = step(conversation, talk, &mut self.screen, barks);
+        match played {
             Played::GoesOn => {}
             Played::Ends => self.close(talk),
             Played::BecameBark { line } => self.hand_to_barks(talk, barks, line),
         }
+        Some(played)
     }
 
     /// The dialogue reached an ambient line: `GameModeDialog::EndConversation` (0x0068F640, from
-    /// `LeaveDialogueMode(true)` 0x007EED70) lets the conversation go without deleting it (finished, the state reset),
-    /// and the bark manager takes it (`StartAmbient` 0x006FF9E0), playing the rest of the line. The mode is left at the
-    /// next update with no conversation to delete, so no end action runs.
+    /// `LeaveDialogueMode(true)` 0x007EED70) lets the conversation go without deleting it (finished, the state reset:
+    /// the mode's owner none, `ResetConversationState` at 0x0068F676), and the bark manager takes it (`StartAmbient`
+    /// 0x006FF9E0), playing the rest of the line. The mode is left at the next update with no conversation to delete,
+    /// so no end action runs. The conversation keeps its begun byte (+0x34), so its delete as a bark aborts the mode
+    /// ([`Conversation::end`]).
     pub fn hand_to_barks(&mut self, talk: &mut Talk<'_>, barks: &mut AmbientDialogs, line: u32) {
         let Some(conversation) = self.conversation.take() else {
             return;
         };
         self.screen.reset();
+        talk.world.modes.dialog.owner = None;
         talk.world.mark_dialogue_finished();
         barks.start_ambient(talk, conversation, line);
     }
@@ -567,11 +582,13 @@ impl DialogueMode {
         }
     }
 
-    /// The dialogue mode's leave deleting its conversation (`GameModeDialog::Leave` 0x006910D0, `~Conversation`
-    /// 0x007F0F50), as the controller's switch calls it ([`FrameHost::delete_conversation`]): the conversation that
-    /// ended, its end action run; nothing where the mode holds none (a conversation handed to the barks).
+    /// The dialogue mode's leave deleting its conversation (`GameModeDialog::Leave` 0x006910D0: whatever +0x1C8 holds,
+    /// tested at 0x006912A6 and deleted by `~Conversation` 0x007F0F50 at 0x006912D0), as the controller's switch calls
+    /// it ([`FrameHost::delete_conversation`]), its end action run: the conversation that ended, or one still on screen
+    /// that a bark's abort finished ([`super::walk::abort_conversation`]); nothing where the mode holds none (a
+    /// conversation handed to the barks).
     pub fn leave(&mut self, talk: &mut Talk<'_>) {
-        if let Some(conversation) = self.ended.take() {
+        if let Some(conversation) = self.ended.take().or_else(|| self.conversation.take()) {
             conversation.end(talk);
         }
     }
@@ -776,9 +793,11 @@ impl DialogueMode {
         }
         let next = conversation.advance(talk, reply);
         match next {
-            Some(next) => self.play_and_settle(talk, barks, |conversation, talk, screen, barks| {
-                conversation.play(talk, next, Some(screen), barks)
-            }),
+            Some(next) => {
+                self.play_and_settle(talk, barks, |conversation, talk, screen, barks| {
+                    conversation.play(talk, next, Some(screen), barks)
+                });
+            }
             None => self.close(talk),
         }
     }

@@ -3,6 +3,7 @@
 //! kept walkers +0x2F0).
 
 use super::*;
+use crate::conversation::ambient::BarkClear;
 use crate::conversation::cutscene::actor_list::stage_bounds;
 use crate::conversation::keep_out::{KEPT_STATE, KEPT_TIMER, KeepOut};
 use crate::conversation::participants::bind_object;
@@ -135,25 +136,122 @@ fn the_journal_holds_a_record_of_the_lines_shown_and_the_replies_chosen() {
     );
 }
 
-/// When a dialogue's conversation is aborted, the dialogue mode shall resume its owner's effects inside the call where
-/// the owner is a creature: they are applied again and the holder told they changed. [AbortConversation 0x0068F470:
-/// GetCreatureById 0x005D58C0, JZ at 0x0068F4DD, ResumeEffects at 0x0068F4E1; CCObject::ResumeEffects 0x006978F0:
-/// ApplyAllEffects at 0x006978FE, the holder's slot 0x34 at 0x007A16C5]
+/// When a conversation is aborted, the dialogue mode shall resume the effects of the mode's owner inside the call where
+/// it is a creature (they are applied again and the holder told they changed), then hold no owner. [AbortConversation
+/// 0x0068F470: +0x170 at 0x0068F4C9, GetCreatureById 0x005D58C0, JZ at 0x0068F4DD, ResumeEffects at 0x0068F4E1,
+/// ResetConversationState at 0x0068F5EF; CCObject::ResumeEffects 0x006978F0: ApplyAllEffects at 0x006978FE, the
+/// holder's slot 0x34 at 0x007A16C5]
 #[test]
 fn an_abort_resumes_the_owners_effects() {
     let (mut w, npc) = world_with(ObjectType::Creature, "npc", Vec3::ZERO);
     let door = w.add(ObjectType::Placeable, "d", "d", w.module(), Vec3::ZERO);
-    // (case, the owner, its effects resumed)
+    // (case, the mode's owner, its effects resumed)
     for (case, owner, resumed) in [
-        ("a creature", npc, true),
-        ("a placeable", door, false),
-        ("no object", door + 1000, false),
-        ("reset (-1)", OBJECT_INVALID, false),
+        ("a creature", Some(npc), true),
+        ("a placeable", Some(door), false),
+        ("no object", Some(door + 1000), false),
+        ("reset (-1)", None, false),
     ] {
         w.creature_mut(npc).unwrap().timers.effects_dirty = false;
-        abort_conversation(&mut w, &mut Watch::default(), owner);
+        w.modes.dialog.owner = owner;
+        abort_conversation(&mut w, &mut Watch::default());
         assert_eq!(w.creature(npc).unwrap().timers.effects_dirty, resumed, "{case}");
+        assert_eq!(w.modes.dialog.owner, None, "{case}: the owner reset");
     }
+}
+
+/// [`line_reply_line`] with its last line ambient, played to that line: the owner's dialogue become a bark at line 2
+/// and the mode left. The install also holds "other" (line 0, text 20 -> reply 1, text 21 -> line 2, text 22), whose
+/// end action is the script "end other".
+fn bark_from_dialogue() -> Stage {
+    let mut lines = line_reply_line();
+    lines.lines[2].as_mut().unwrap().ambient = true;
+    let mut s = Stage::new(lines);
+    let other = ConversationFile {
+        name: "other".into(),
+        end: script("end other"),
+        ..file(
+            vec![Some(npc(20, &[1])), Some(reply(21, &[2])), Some(npc(22, &[]))],
+            &[0],
+        )
+    };
+    s.library.0.insert("other".into(), Arc::new(other));
+    s.ask();
+    s.take();
+    s.voice(None);
+    s.update(1.0);
+    assert!(s.select(0));
+    s.update(0.0);
+    assert!(
+        s.barks.entry(s.owner).is_some() && s.game_mode() == GameMode::Explore,
+        "fixture: the dialogue a bark, the mode left"
+    );
+    s
+}
+
+/// While a dialogue that has shown a line is open, when a conversation that began as a dialogue and became a bark is
+/// deleted, the dialogue mode shall immediately resume the open dialogue's owner's effects and mark itself finished,
+/// and the open dialogue shall end at the next update, its end action run inside the mode's leave. A fault of the
+/// exe's, kept (#530, #563). [LeaveDialogueMode 0x007EED70: EndConversation at 0x007EED8C leaves +0x34 set, tested at
+/// 0x007EED97; ~Conversation 0x007F0F50: LeaveDialogueMode(false) at 0x007F10A7; AbortConversation 0x0068F470: +0x170
+/// at 0x0068F4C9, ResumeEffects at 0x0068F4E1, MarkFinished at 0x0068F616; Leave 0x006910D0: +0x1C8 deleted at
+/// 0x006912D0]
+#[test]
+fn a_bark_that_was_a_dialogue_ends_the_dialogue_open_at_its_end() {
+    let mut s = bark_from_dialogue();
+    let newer = s.creature("newer", Vec3::new(2.0, 0.0, 0.0));
+    s.ask_of(newer, "other");
+    s.take();
+    assert_eq!(
+        (s.game_mode(), s.mode.shown_line()),
+        (GameMode::Dialog, Some(0)),
+        "fixture: the newer dialogue shows its first line"
+    );
+    let old = s.owner;
+    for id in [old, newer] {
+        s.world.creature_mut(id).unwrap().timers.effects_dirty = false;
+    }
+    s.with(|_, barks, talk| barks.clear(talk, BarkClear::of(old, false)));
+    assert_eq!(s.book.ran("end").len(), 1, "the bark's end action");
+    assert!(
+        s.world.creature(newer).unwrap().timers.effects_dirty,
+        "the newer dialogue's owner resumed"
+    );
+    assert!(s.world.modes.dialog.finished, "the mode marked finished");
+    s.take();
+    assert_eq!(s.game_mode(), GameMode::Explore);
+    assert_eq!(
+        s.book.ran("end other").len(),
+        1,
+        "the newer dialogue's end action, in the leave"
+    );
+    assert!(!s.mode.holds_conversation());
+}
+
+/// When a dialogue's first shown line ends a bark that began as a dialogue (its speaker's barks cleared before the line
+/// is shown), the dialogue shall go on: the abort finds no owner, the bark's handover having reset the mode's, and the
+/// dialogue mode's begin clears the finished byte the abort set. [PlayLine 0x007F1EF0: Clear at 0x007F20DD before
+/// BeginOnce 0x007EED30; EndConversation 0x0068F640: ResetConversationState at 0x0068F676; AbortConversation
+/// 0x0068F470; BeginConversation 0x006913E0: 0x006914AF, 0x0069173C]
+#[test]
+fn a_bark_ended_by_a_dialogues_first_line_leaves_the_dialogue_on() {
+    let mut s = bark_from_dialogue();
+    let owner = s.owner;
+    s.ask_of(owner, "other");
+    s.take();
+    assert_eq!(s.book.ran("end").len(), 1, "the bark ended by the line's clear");
+    assert!(s.barks.entry(owner).is_none());
+    assert_eq!(
+        s.world.modes.dialog.owner,
+        Some(owner),
+        "the dialogue's begin made its owner the mode's"
+    );
+    assert_eq!(
+        (s.game_mode(), s.mode.shown_line(), s.world.modes.dialog.finished),
+        (GameMode::Dialog, Some(0), false)
+    );
+    s.take();
+    assert_eq!(s.game_mode(), GameMode::Dialog, "still open after the next update");
 }
 
 /// The box (0..10 in x and y) the walkers below walk toward, with nobody kept.
