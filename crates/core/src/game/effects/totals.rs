@@ -99,9 +99,15 @@ pub(super) fn recompute(world: &mut World, holder: u32, changed: &EffectData, ch
             // and the id alone): an upkeep effect that has ended still costs until its holder's update drops it.
             // The sum is handed to the holder's slot +0x80, a creature's `SEffectsHolder_SetAbilityUpkeepCost`
             // (`EffectsManager::ApplyEffect` 0x007A0E30): only a creature keeps it.
-            let listed: f32 = others().filter(|e| e.kind == TYPE_UPKEEP).map(upkeep_cost).sum();
+            // The apply's sum starts from the applied effect's own cost and adds the listed ones in list order, a
+            // float at each step (`FADD dword; FSTP dword` at 0x007A11A8); the removal's starts from nothing.
+            let own = if applied { upkeep_cost(changed) } else { 0.0 };
+            let sum = others()
+                .filter(|e| e.kind == TYPE_UPKEEP)
+                .map(upkeep_cost)
+                .fold(own, |sum, cost| cost + sum);
             if let Some(c) = object.creature_data_mut() {
-                c.ability_upkeep_cost = if applied { upkeep_cost(changed) + listed } else { listed };
+                c.ability_upkeep_cost = sum;
             }
         }
     }

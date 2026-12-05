@@ -67,6 +67,8 @@ fn a_total_is_its_parts_held_between_the_rows_limits() {
         total("limits the wrong way round: the max, from below", A, (10.0, 5.0), 0, 0.0, (3.0, -10.0), 5.0),
         total("limits the wrong way round: the max, from above", A, (10.0, 5.0), 0, 0.0, (20.0, 5.0), 5.0),
         total("an attribute adds its link's share", A, WIDE, 6, 14.0, (5.0, 3.0), 28.0),
+        // Base, share (2.5) and modifier are summed before the sum is made a float: float by float it is a step under.
+        total("an attribute's parts are rounded once", A, WIDE, 6, 10.5, (0.1, 0.1), 2.7),
         total("the share is clamped with the sum", A, (0.0, 8.0), 8, 14.0, (3.0, 2.0), 8.0),
         total("the share joins the sum within the limits", A, (-1000.0, 1000.0), 8, 14.0, (3.0, 2.0), 11.0),
         total("a simple property: its base, no modifier", S, WIDE, 0, 0.0, (5.0, 10.0), 5.0),

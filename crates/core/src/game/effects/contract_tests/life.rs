@@ -1321,6 +1321,15 @@ fn upeffect_values_give_the_creature_the_sum_of_their_cost() {
         "the last removed: the first, ended but listed until the update, still costs"
     );
 
+    {
+        // The applied effect's own cost first, then the listed ones in their order.
+        let (mut w, c) = holder("");
+        upkeep(&mut w, c, 0.1);
+        upkeep(&mut w, c, 0.1);
+        upkeep(&mut w, c, 0.6);
+        assert_eq!(upkeep_of(&w, c), (0.6_f32 + 0.1) + 0.1, "the new one's own, then the listed in order");
+    }
+
     let with_cost = |c: u32, id: i32, cost: f32| EffectData {
         script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
             floats: vec![cost],
