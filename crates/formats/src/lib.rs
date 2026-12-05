@@ -33,9 +33,11 @@
 //!   the indices.
 //! - [`model`]: a model's hierarchy (`.mmh`): its nodes with their transforms, bones, meshes, weapon trails and cloths.
 //! - [`mao`]: a material object (`.mao`, XML): its definition, textures and parameters, as the engine files them.
+//! - [`clip`]: an animation clip (`.ani`): its channels and their keys, the rotations decoded; and its events (`.evt`).
 
 pub mod addins;
 pub mod bytes;
+pub mod clip;
 pub mod conversation;
 pub mod erf;
 pub mod fev;

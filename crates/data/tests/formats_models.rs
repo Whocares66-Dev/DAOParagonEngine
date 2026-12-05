@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use daolib_sys::Index;
-use paragon_formats::{mao, mesh, model};
+use paragon_formats::{clip, mao, mesh, model};
 
 fn install() -> Option<Index> {
     let game = std::env::var("PARAGON_GAME")
@@ -508,4 +508,127 @@ fn the_installs_material_objects_read_as_daolib_reads_them() {
         t.compared += their_textures.len() + their_parameters.len();
     }
     t.finish("material objects", MATERIALS_AT_LEAST);
+}
+
+/// The `.ani` files the install reads, at the least (DAOLib's reading: 4,518 the game takes).
+const CLIPS_AT_LEAST: usize = 4_000;
+/// The `.evt` files, at the least (DAOLib's reading: 3,161).
+const EVENT_FILES_AT_LEAST: usize = 1_000;
+
+/// How far apart a rotation key's parts may be: the exe's step and order of sums, which paragon-formats follows, and
+/// DAOLib's may differ in a float's last places.
+const ROTATION_TOLERANCE: f32 = 1e-6;
+
+/// Every clip the install reads shall be read alike by both readers: the same length and flags, the same channels
+/// (node, what, whether a rotation) and the same keys: each time bit for bit, each rotation within
+/// [`ROTATION_TOLERANCE`], each other value bit for bit. A file one refuses the other shall refuse.
+#[test]
+fn the_installs_clips_read_as_daolib_reads_them() {
+    let Some(index) = install() else { return };
+    let mut t = Tally::default();
+    for name in names(&index, "ani") {
+        let Ok(bytes) = index.read(&name) else {
+            t.unread += 1;
+            continue;
+        };
+        t.files += 1;
+        let (theirs, ours) = match (daolib_sys::Clip::parse(&bytes), clip::read(&bytes)) {
+            (Ok(theirs), Ok(ours)) => (theirs, ours),
+            (Err(_), Err(_)) => {
+                t.refused_both += 1;
+                continue;
+            }
+            (theirs, ours) => {
+                t.fault(
+                    &name,
+                    format!("DAOLib read: {}, ours: {:?}", theirs.is_ok(), ours.err()),
+                );
+                continue;
+            }
+        };
+        let flags = |length: f32, a: bool, o: bool, i: bool| (length.to_bits(), a, o, i);
+        if flags(theirs.length, theirs.additive, theirs.is_override, theirs.ignore_scale)
+            != flags(ours.length, ours.additive, ours.is_override, ours.ignore_scale)
+        {
+            t.fault(&name, "length or flags".into());
+        }
+        if theirs.channels.len() != ours.channels.len() {
+            t.fault(
+                &name,
+                format!("{} channels, ours {}", theirs.channels.len(), ours.channels.len()),
+            );
+            continue;
+        }
+        for (at, (their, our)) in theirs.channels.iter().zip(&ours.channels).enumerate() {
+            let mut differs = |what: String| t.fault(&name, format!("channel {at} ({}): {what}", our.name));
+            if (&their.node, &their.what, their.is_rotation) != (&our.node, &our.what, our.is_rotation()) {
+                differs("node, what or kind".into());
+            }
+            if their.keys.len() != our.keys.len() {
+                differs(format!("{} keys, ours {}", their.keys.len(), our.keys.len()));
+                continue;
+            }
+            for (k, ((time, value), key)) in their.keys.iter().zip(&our.keys).enumerate() {
+                let same_value = if our.is_rotation() {
+                    value
+                        .iter()
+                        .zip(key.value)
+                        .all(|(a, b)| (a - b).abs() <= ROTATION_TOLERANCE)
+                } else {
+                    value.map(f32::to_bits) == key.value.map(f32::to_bits)
+                };
+                if time.to_bits() != key.time.to_bits() || !same_value {
+                    differs(format!(
+                        "key {k}: DAOLib ({time}, {value:?}), ours ({}, {:?})",
+                        key.time, key.value
+                    ));
+                    break;
+                }
+            }
+            t.compared += 1;
+        }
+    }
+    t.finish("clips", CLIPS_AT_LEAST);
+}
+
+/// Every clip's events file the install reads shall be read alike by both readers: the same events in the same order,
+/// each its time bit for bit, its id, target and text. A file one refuses the other shall refuse.
+#[test]
+fn the_installs_clip_events_read_as_daolib_reads_them() {
+    let Some(index) = install() else { return };
+    let mut t = Tally::default();
+    for name in names(&index, "evt") {
+        let Ok(bytes) = index.read(&name) else {
+            t.unread += 1;
+            continue;
+        };
+        t.files += 1;
+        let (theirs, ours) = match (daolib_sys::clip_events(&bytes), clip::events(&bytes)) {
+            (Ok(theirs), Ok(ours)) => (theirs, ours),
+            (Err(_), Err(_)) => {
+                t.refused_both += 1;
+                continue;
+            }
+            (theirs, ours) => {
+                t.fault(
+                    &name,
+                    format!("DAOLib read: {}, ours: {:?}", theirs.is_ok(), ours.err()),
+                );
+                continue;
+            }
+        };
+        let theirs: Vec<_> = theirs
+            .iter()
+            .map(|e| (e.time.to_bits(), e.id, e.target, e.text.clone()))
+            .collect();
+        let ours: Vec<_> = ours
+            .iter()
+            .map(|e| (e.time.to_bits(), e.id, e.target, e.text.clone()))
+            .collect();
+        if theirs != ours {
+            t.fault(&name, format!("DAOLib {theirs:?}, ours {ours:?}"));
+        }
+        t.compared += ours.len();
+    }
+    t.finish("clip events", EVENT_FILES_AT_LEAST);
 }

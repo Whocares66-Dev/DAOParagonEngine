@@ -530,7 +530,10 @@ pub(crate) mod tests {
     }
 
     pub(crate) const U8: u16 = Type::U8 as u16;
+    pub(crate) const U16: u16 = Type::U16 as u16;
     pub(crate) const U32: u16 = Type::U32 as u16;
+    pub(crate) const U64: u16 = Type::U64 as u16;
+    pub(crate) const F64: u16 = Type::F64 as u16;
     pub(crate) const S32: u16 = Type::S32 as u16;
     pub(crate) const F32: u16 = Type::F32 as u16;
     pub(crate) const VECTOR3: u16 = Type::Vector3 as u16;
@@ -636,6 +639,14 @@ pub(crate) mod tests {
                 .flat_map(u32::to_le_bytes)
                 .collect();
             self.list(at, label, elements.len() as u32, &words);
+        }
+
+        /// A generic field by reference holding a struct: its template and its offset.
+        pub(crate) fn generic(&mut self, at: At, label: u32, to: At) {
+            let word = u32::from(to.template) | (u32::from(STRUCT) << 16);
+            let mut bytes = word.to_le_bytes().to_vec();
+            bytes.extend_from_slice(&to.offset.to_le_bytes());
+            self.put(at, label, &bytes);
         }
 
         pub(crate) fn bytes(&self) -> Vec<u8> {
