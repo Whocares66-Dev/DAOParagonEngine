@@ -8,7 +8,7 @@ Markdown here is not hard-wrapped: one line per paragraph or list item.
 
 Each repository has one keeper session; read any of them, write in none but a new note under its `dev/` (the user's rule, recorded in DAOAddressLibrary's CLAUDE.md).
 
-- `C:\project\DAOLib` (lib-agent): the game's formats read in C++, `src/dao/core`, which Paragon links. **A reader of a game format goes there, not here**: ask lib-agent, with a `dev/` note of what Paragon needs (`dev/PARAGON_AREA.md` is the first). Its `dev/` is the engine's reading: script commands, message handlers, AI, saves, files, the GUI.
+- `C:\project\DAOLib` (lib-agent): the game's formats read in C++, `src/dao/core`, which Paragon still links through the shim while it moves off it. **Paragon is being made independent of DAOLib** (the user, 2026-12-04): a reader of a game format is written in Rust in `crates/formats`, family by family, and a family is switched over once its reader gives the same values as DAOLib's over the whole install (DAOLib through daolib-sys is the oracle in paragon-data's tests until the end). Nothing new is added to the shim or asked of lib-agent for a format. Its `dev/` stays the engine's reading: script commands, message handlers, AI, saves, files, the GUI.
 - `C:\project\DAOAddressLibrary` (addr-lib-agent): every function's ID and address per build. A name found while reading the exe goes to it as one line: `ID-or-0xADDR<TAB>name`, kind, a sentence, the evidence.
 - `C:\project\DAOElgaraShaders` (elgara-agent): the vanilla renderer as read and patched; the reference for rendering parity.
 - `C:\project\DAOEluvianMCP` (eluvian-agent): Eluvian, the running game over MCP (the oracle Paragon is compared with), and ghilana, the game's files over MCP.
@@ -35,6 +35,8 @@ crates/core/       paragon-core: the game's logic with no dependencies, built an
                     subsystem under src/, named as the ledger names them (#350: scripting, world, game, ai, animation, audio,
                     camera, conversation, input, gui, game_modes, rendering, physics, video, app; frame, math, random,
                     msvc_sort at the root), every item named by its path: lib.rs re-exports nothing
+crates/formats/    paragon-formats: the game's file formats read in Rust with no dependencies (bytes in, plain values out), Paragon's own
+                    readers taking over from DAOLib's core and the shim family by family; each tested alone on bytes made in the test
 crates/data/       paragon-data: where core meets DAOLib, the install's files read into core's plain values with no Bevy (depends on core and daolib-sys): install_data.rs (core's data trait over the install), the talk tables, the templates, a placeable's type, the clips; the script examples (disasm,
                     calls, census, coverage, event: `cargo run -p paragon-data --example disasm`) and tests/ over the real install
 crates/paragon-gui/ the game's interface: its .gfx movies made plain SWF (external images cut from the install's atlases),

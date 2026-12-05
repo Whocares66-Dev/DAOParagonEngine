@@ -1,0 +1,10 @@
+[package]
+name = "paragon-formats"
+description = "The game's file formats read in Rust, with no dependencies: Paragon's own readers, taking over from DAOLib"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true

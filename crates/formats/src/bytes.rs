@@ -1,0 +1,102 @@
+//! Little-endian reads over a byte slice. Every read is bounds-checked and answers [`ReadError`] past the end: a file
+//! from a player's disk or a mod may be cut short or wrong, and a reader says so instead of panicking.
+
+/// Why a read failed: where, and what was being read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReadError {
+    /// The offset the read began at.
+    pub at: usize,
+    /// What the reader was after, for the message.
+    pub what: &'static str,
+}
+
+impl std::fmt::Display for ReadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} at offset {:#x}", self.what, self.at)
+    }
+}
+
+impl std::error::Error for ReadError {}
+
+/// `len` bytes at `at`, or the error naming `what`.
+pub fn slice<'a>(bytes: &'a [u8], at: usize, len: usize, what: &'static str) -> Result<&'a [u8], ReadError> {
+    at.checked_add(len)
+        .and_then(|end| bytes.get(at..end))
+        .ok_or(ReadError { at, what })
+}
+
+fn array<const N: usize>(bytes: &[u8], at: usize, what: &'static str) -> Result<[u8; N], ReadError> {
+    slice(bytes, at, N, what).map(|s| {
+        let mut out = [0; N];
+        out.copy_from_slice(s);
+        out
+    })
+}
+
+pub fn u8_at(bytes: &[u8], at: usize, what: &'static str) -> Result<u8, ReadError> {
+    array::<1>(bytes, at, what).map(|b| b[0])
+}
+
+pub fn u16_at(bytes: &[u8], at: usize, what: &'static str) -> Result<u16, ReadError> {
+    array(bytes, at, what).map(u16::from_le_bytes)
+}
+
+pub fn u32_at(bytes: &[u8], at: usize, what: &'static str) -> Result<u32, ReadError> {
+    array(bytes, at, what).map(u32::from_le_bytes)
+}
+
+pub fn u64_at(bytes: &[u8], at: usize, what: &'static str) -> Result<u64, ReadError> {
+    array(bytes, at, what).map(u64::from_le_bytes)
+}
+
+pub fn i16_at(bytes: &[u8], at: usize, what: &'static str) -> Result<i16, ReadError> {
+    array(bytes, at, what).map(i16::from_le_bytes)
+}
+
+pub fn i32_at(bytes: &[u8], at: usize, what: &'static str) -> Result<i32, ReadError> {
+    array(bytes, at, what).map(i32::from_le_bytes)
+}
+
+pub fn i64_at(bytes: &[u8], at: usize, what: &'static str) -> Result<i64, ReadError> {
+    array(bytes, at, what).map(i64::from_le_bytes)
+}
+
+pub fn f32_at(bytes: &[u8], at: usize, what: &'static str) -> Result<f32, ReadError> {
+    array(bytes, at, what).map(f32::from_le_bytes)
+}
+
+pub fn f64_at(bytes: &[u8], at: usize, what: &'static str) -> Result<f64, ReadError> {
+    array(bytes, at, what).map(f64::from_le_bytes)
+}
+
+/// UTF-16LE text of `units` code units at `at`, a lone surrogate becoming U+FFFD.
+pub fn utf16_at(bytes: &[u8], at: usize, units: usize, what: &'static str) -> Result<String, ReadError> {
+    let raw = slice(bytes, at, units.checked_mul(2).ok_or(ReadError { at, what })?, what)?;
+    let units = raw.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]]));
+    Ok(char::decode_utf16(units)
+        .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A read within the bytes shall give the little-endian value there, and a read that would pass the end, or whose
+    /// end overflows, shall give the error with the offset it began at.
+    #[test]
+    fn a_read_gives_the_little_endian_value_or_the_error_at_its_offset() {
+        let b = [0x78, 0x56, 0x34, 0x12, 0xFF];
+        assert_eq!(u32_at(&b, 0, "word"), Ok(0x1234_5678));
+        assert_eq!(u16_at(&b, 3, "half"), Ok(0xFF12));
+        assert_eq!(u32_at(&b, 2, "word"), Err(ReadError { at: 2, what: "word" }));
+        assert_eq!(slice(&b, usize::MAX, 2, "tail"), Err(ReadError { at: usize::MAX, what: "tail" }));
+    }
+
+    /// Text shall be read as UTF-16LE code units, a lone surrogate becoming the replacement character.
+    #[test]
+    fn text_is_utf16_with_a_lone_surrogate_replaced() {
+        let b = [b'a', 0, 0x00, 0xD8, b'b', 0];
+        assert_eq!(utf16_at(&b, 0, 3, "text").as_deref(), Ok("a\u{FFFD}b"));
+    }
+}

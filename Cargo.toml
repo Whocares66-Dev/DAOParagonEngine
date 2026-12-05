@@ -16,6 +16,7 @@ daolib-sys = { path = "crates/daolib-sys" }
 paragon-core = { path = "crates/core" }
 paragon-convert = { path = "crates/convert" }
 paragon-data = { path = "crates/data" }
+paragon-formats = { path = "crates/formats" }
 paragon-gui = { path = "crates/paragon-gui" }
 
 # Correctness and cost; the checks of taste are left out. tools/check.ps1 fails on any warning.
