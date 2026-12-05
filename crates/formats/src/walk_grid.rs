@@ -404,10 +404,12 @@ fn entrances(cut: &Cut<'_>, block: usize, memory: &[u8], size: i64) -> Vec<Entra
             break;
         };
         let (column, row) = cell_of(cut, at, place, size);
-        let parent = (cut.parents && first > k)
-            .then(|| memory.get(first - k - 1).copied())
-            .flatten()
-            .filter(|&p| p != NO_PARENT);
+        // The parent bytes count back from the first record: the k-th entrance's is k + 1 bytes before it.
+        let parent = if cut.parents && first > k {
+            memory.get(first - k - 1).copied().filter(|&p| p != NO_PARENT)
+        } else {
+            None
+        };
         let to = usize::from(to);
         let mut entrance = Entrance {
             column,
