@@ -516,7 +516,9 @@ pub(super) fn prepare(
         }
         player.stop_all();
         if let Some(mut transitions) = transitions {
-            acted.row_before = bodies.of(entity).map(paragon_core::animation::playing::PlayingRows::current);
+            acted.row_before = bodies
+                .of(entity)
+                .map(paragon_core::animation::playing::PlayingRows::current);
             *transitions = transitions.cleared();
         }
         debug!(

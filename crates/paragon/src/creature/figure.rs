@@ -314,6 +314,8 @@ mod tests {
         ("FaceHead", Home::Part),
         ("WeaponTrail", Home::Part),
         ("PhysicsPart", Home::Part),
+        // An Object of a figure (render/lights.rs): on its body node or a held weapon's holder, its root a bone under it.
+        ("FigureObject", Home::Part),
         ("Ring", Home::Relationship),
         ("RingOf", Home::Relationship),
         ("EffectParts", Home::Relationship),

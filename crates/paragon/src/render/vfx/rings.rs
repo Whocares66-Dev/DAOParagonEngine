@@ -111,7 +111,7 @@ pub(crate) fn selection_rings(
             }
             _ => false,
         };
-        let Some(creature) = ids.get(draws.0).ok().and_then(|id| creatures.get(&id.0)) else {
+        let Some((id, creature)) = ids.get(draws.0).ok().and_then(|id| Some((id.0, creatures.get(&id.0)?))) else {
             continue;
         };
         let Some(mut state) = state else {
@@ -165,10 +165,7 @@ pub(crate) fn selection_rings(
         effect.follows = follows;
         spawn_visual(
             &mut commands,
-            (
-                Name::new(format!("ring {row} on {}", object.0)),
-                RingOf { creature: entity },
-            ),
+            (Name::new(format!("ring {row} on {id}")), RingOf { creature: entity }),
             effect,
         );
     }

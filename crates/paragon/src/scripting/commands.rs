@@ -304,7 +304,9 @@ pub(crate) fn active_wanted(
         .iter()
         .map(|(entity, draws, cut_hidden, shot_hidden)| {
             // A drawing of no object (the walked entity before the hero is made) is out of the scene.
-            let object = draws.and_then(|d| d.id(world)).unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
+            let object = draws
+                .and_then(|d| d.id(world))
+                .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
             // Out of the scene (the band pass's show distance, or a deactivation, `SetActive` 0x00698CD0 hiding it as the pass does,
             // once its fade is over: `paragon_core::world::objects::scene::drawn`), or hidden by its room, it is not drawn; its scripts and AI run on.
             let wanted = if paragon_core::world::objects::scene::drawn(rules, object)
@@ -384,7 +386,9 @@ pub(crate) fn carry_out_frame(world: &mut World, frame: &mut SystemState<ClientF
             trace_lines.push(format!("{now:.2} s: object {object} waits for a creature in its way"));
             let pause = performer.pause;
             if let Some(mut recorded) = rows.of_mut(entity) {
-                transitions.play(&mut recorded, &mut player, PAUSE_ROW, pause, BLEND).repeat();
+                transitions
+                    .play(&mut recorded, &mut player, PAUSE_ROW, pause, BLEND)
+                    .repeat();
             }
         }
     }
@@ -910,7 +914,9 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
 
     fn play_pause(&mut self) {
         let pause = self.performer.pause;
-        self.transitions.play(self.rows, self.player, PAUSE_ROW, pause, BLEND).repeat();
+        self.transitions
+            .play(self.rows, self.player, PAUSE_ROW, pause, BLEND)
+            .repeat();
     }
 
     fn enter_idle(&mut self) {
@@ -924,7 +930,8 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
     }
 
     fn begin_move(&mut self) {
-        self.performer.begin_move(self.walker, self.player, self.transitions, self.rows);
+        self.performer
+            .begin_move(self.walker, self.player, self.transitions, self.rows);
     }
 
     fn set_weapon_state(&mut self, world: &mut paragon_core::world::World, object: u32, mode: i32, now: f32) {

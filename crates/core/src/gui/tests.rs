@@ -1173,7 +1173,11 @@ fn displayportraitmessage_0x00661f40_the_argument_is_id_colour_text() {
     let mut world = World::default();
     display_portrait_message(&mut world, portrait_args(42, "Some  text!", -5)).unwrap();
     display_portrait_message(&mut world, portrait_args(3, "", 16777215)).unwrap();
-    let args: Vec<_> = world.told::<crate::gui::views::Invoke>().iter().map(|c| c.argument.clone()).collect();
+    let args: Vec<_> = world
+        .told::<crate::gui::views::Invoke>()
+        .iter()
+        .map(|c| c.argument.clone())
+        .collect();
     assert_eq!(
         args,
         [Some("42 -5 Some  text!".to_owned()), Some("3 16777215 ".to_owned())]
@@ -1186,7 +1190,10 @@ fn displayportraitmessage_0x00661f40_the_argument_is_id_colour_text() {
 fn displayportraitmessage_0x00661f40_pops_object_then_text_then_colour() {
     let mut world = World::default();
     display_portrait_message(&mut world, vec![int(9), s("text"), Op::Const(Value::Object(5))]).unwrap();
-    assert_eq!(world.told::<crate::gui::views::Invoke>()[0].argument, Some("5 9 text".to_owned()));
+    assert_eq!(
+        world.told::<crate::gui::views::Invoke>()[0].argument,
+        Some("5 9 text".to_owned())
+    );
 }
 
 /// Any pop that fails answers -639 (0x00661FC6, 0x00661FF3): the script fails and no call is sent.

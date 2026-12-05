@@ -68,7 +68,9 @@ pub(super) fn scene_states(world: &World, objects: Query<(Entity, Option<&Draws>
         .iter()
         .map(|(entity, draws)| {
             // A drawing of no object (the walked entity before the hero is made) is out of the scene.
-            let o = draws.and_then(|d| d.id(world)).unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
+            let o = draws
+                .and_then(|d| d.id(world))
+                .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
             // A corpse's own fade (death.rs's `fade_corpses`) has its materials, as the camera's near fade lets it.
             let alpha = (w.get(o).is_some() && paragon_core::game::combat::decay::corpse_fade(w, o).is_none())
                 .then(|| paragon_core::world::objects::scene::draw_alpha(w, o));

@@ -408,7 +408,10 @@ mod tests {
                 (true, vec![I(5)]),
                 "{o:#x}"
             );
-            assert!(crate::gui::interface_queues::level_up_notices_told(&w).is_empty(), "{o:#x}");
+            assert!(
+                crate::gui::interface_queues::level_up_notices_told(&w).is_empty(),
+                "{o:#x}"
+            );
         }
         assert!(w.interface.can_level_up.contains(&p));
     }

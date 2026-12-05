@@ -57,15 +57,7 @@ pub fn redraw_worn(
     install: Res<Install>,
     world: &World,
     changed: Query<(), Changed<Object>>,
-    creatures: Query<
-        (
-            Entity,
-            &Draws,
-            Option<&DrawnWorn>,
-            Option<&DrawnHands>,
-        ),
-        (With<DrawnAs>, Without<Player>),
-    >,
+    creatures: Query<(Entity, &Draws, Option<&DrawnWorn>, Option<&DrawnHands>), (With<DrawnAs>, Without<Player>)>,
 ) {
     use crate::creature::character::{template_look, worn_items};
     use paragon_core::animation::character::{cut_keeps, wears_otherwise};

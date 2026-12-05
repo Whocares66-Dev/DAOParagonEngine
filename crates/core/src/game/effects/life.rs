@@ -467,7 +467,11 @@ pub(super) fn end_listed_effect(game: &mut Game<'_>, holder: u32, id: i32, at: u
     let Some(at) = place_of(game.world, holder, id, at) else {
         return Walked::Keep;
     };
-    let Some(e) = game.world.effects_mut(holder).and_then(|listed| listed.list.get_mut(at)) else {
+    let Some(e) = game
+        .world
+        .effects_mut(holder)
+        .and_then(|listed| listed.list.get_mut(at))
+    else {
         return Walked::Keep;
     };
     // Nothing is done to an effect already invalid (0x007A0A9E).

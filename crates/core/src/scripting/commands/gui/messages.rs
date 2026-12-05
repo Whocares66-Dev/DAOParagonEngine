@@ -22,7 +22,9 @@ impl Functions<'_> {
             .unwrap_or_default();
         let icon = cla_data::icon(data, class);
         let kind = crate::gui::panels::approval::ALERT_SPEC_UNLOCKED;
-        self.game.world.tell(crate::gui::AlertRequest::UberNotification { kind, text, icon });
+        self.game
+            .world
+            .tell(crate::gui::AlertRequest::UberNotification { kind, text, icon });
         Ok(())
     }
 
@@ -36,7 +38,9 @@ impl Functions<'_> {
         // (`00663c55 CMP argc,1 / JLE 0x00663c70`), else it stays the empty string (constructed at 0x00663C12).
         let icon = (if args > 1 { m.pop_string()? } else { Arc::from("") }).to_string(); // StackPopString at 0x00663C67
         let kind = crate::gui::panels::approval::ALERT_AREA_UNLOCKED;
-        self.game.world.tell(crate::gui::AlertRequest::UberNotification { kind, text, icon });
+        self.game
+            .world
+            .tell(crate::gui::AlertRequest::UberNotification { kind, text, icon });
         Ok(())
     }
 

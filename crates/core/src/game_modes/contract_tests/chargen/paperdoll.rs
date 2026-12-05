@@ -31,7 +31,7 @@ struct Appearance {
 
 fn appearance(w: &World, hero: u32) -> Appearance {
     let h = w.get(hero).unwrap();
-    let changed = crate::game::items::equipment::stuck_removals_told(&w).contains(&hero);
+    let changed = crate::game::items::equipment::stuck_removals_told(w).contains(&hero);
     assert_eq!(
         changed,
         sound_set(w, hero) == "ss_default",

@@ -136,11 +136,7 @@ pub(crate) fn update_rooms(world: &mut World, objects: &mut QueryState<&'static 
 }
 
 /// [`update_rooms`]'s body, the level's rooms held.
-fn update_area_rooms(
-    world: &mut World,
-    objects: &mut QueryState<&'static Draws>,
-    vis: &mut Mut<RoomVisibility>,
-) {
+fn update_area_rooms(world: &mut World, objects: &mut QueryState<&'static Draws>, vis: &mut Mut<RoomVisibility>) {
     let area = world.get_resource::<crate::world::level::ShownArea>().and_then(|s| s.0);
     let (Some(area), true, true) = (
         area,
@@ -208,13 +204,16 @@ fn update_area_rooms(
     let w = rules::rules(world);
     let mut hidden = std::collections::HashSet::new();
     for drawn in objects.iter(world) {
-        let Some(o) = world.get::<paragon_core::world::state::object::Object>(drawn.0).filter(|o| {
-            !matches!(
-                o.kind,
-                paragon_core::world::state::object::ObjectType::Creature
-                    | paragon_core::world::state::object::ObjectType::Placeable
-            )
-        }) else {
+        let Some(o) = world
+            .get::<paragon_core::world::state::object::Object>(drawn.0)
+            .filter(|o| {
+                !matches!(
+                    o.kind,
+                    paragon_core::world::state::object::ObjectType::Creature
+                        | paragon_core::world::state::object::ObjectType::Placeable
+                )
+            })
+        else {
             continue;
         };
         let rooms = o

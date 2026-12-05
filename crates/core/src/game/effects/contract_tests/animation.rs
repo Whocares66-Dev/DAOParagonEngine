@@ -283,7 +283,7 @@ fn an_effect_listed_invalid_is_not_the_top_until_the_top_is_dropped() {
         Some(LISTED),
         "a top made invalid after its listing stays the top"
     );
-    remove_effect(w.get_mut(c).unwrap(), 0);
+    remove_effect(w.effects_mut(c).unwrap(), 0);
     assert_eq!(
         top_id(&w, c),
         Some(REFUSED),
@@ -1457,12 +1457,20 @@ fn a_resume_replays_the_top_animation_without_the_pause() {
         "a top with a looping animation"
     );
     let (w, _) = resumed(false, false, false);
-    assert!(w.told::<crate::game::effects::suspend::EffectAnimationReplay>().is_empty(), "no top animation: not the pause");
+    assert!(
+        w.told::<crate::game::effects::suspend::EffectAnimationReplay>()
+            .is_empty(),
+        "no top animation: not the pause"
+    );
     let mut w = World::default();
     let bare = drawn(&mut w, "");
     crate::game::effects::suspend::request_resume_effects(&mut w, bare);
     requested(&mut w, Some(&LOOPS));
-    assert!(w.told::<crate::game::effects::suspend::EffectAnimationReplay>().is_empty(), "no effect at all");
+    assert!(
+        w.told::<crate::game::effects::suspend::EffectAnimationReplay>()
+            .is_empty(),
+        "no effect at all"
+    );
     assert_eq!(execute_effects(&w, bare), 0, "no effect at all: no command");
 }
 
@@ -2464,7 +2472,11 @@ fn a_removed_sync_half_gives_back_what_it_took_in_order() {
                 pause,
             })
             .collect();
-        assert_eq!(w.told::<crate::game::effects::sync_pair::Released>(), expected, "{case}: the host's part");
+        assert_eq!(
+            w.told::<crate::game::effects::sync_pair::Released>(),
+            expected,
+            "{case}: the host's part"
+        );
         assert_eq!(e.engine.flags(), marks_after, "{case}: the marks");
         assert_eq!(
             controller_counts(&w, holder),
@@ -2490,7 +2502,10 @@ fn a_removed_sync_half_gives_back_what_it_took_in_order() {
     };
     crate::game::effects::sync_pair::release(&mut w, Some(&PAIR_ROWS), door, &mut e);
     assert_eq!(e.engine.flags(), [1, 0, 1], "a placeable keeps its marks");
-    assert!(w.told::<crate::game::effects::sync_pair::Released>().is_empty(), "a placeable");
+    assert!(
+        w.told::<crate::game::effects::sync_pair::Released>().is_empty(),
+        "a placeable"
+    );
 }
 
 /// A creature out of the others' way holding one effect of the type, its clip and controller marked taken.
@@ -2548,7 +2563,11 @@ fn only_the_removal_of_a_scripted_type_gives_back() {
         rule(&mut w, None, |f| {
             crate::game::effects::life::end_effect(&mut f.game, holder, VICTIMS, Notify::Quiet)
         });
-        assert_eq!(w.told::<crate::game::effects::sync_pair::Released>(), pause_released(holder, given), "{case}");
+        assert_eq!(
+            w.told::<crate::game::effects::sync_pair::Released>(),
+            pause_released(holder, given),
+            "{case}"
+        );
         assert_eq!(controller_counts(&w, holder), Some(controller), "{case}");
     }
 }
@@ -2567,12 +2586,19 @@ fn a_suspended_holders_half_is_given_back_once() {
         (false, false, false),
         "owing nothing, still listed"
     );
-    assert_eq!(w.told::<crate::game::effects::sync_pair::Released>().len(), 1, "the first suspension");
+    assert_eq!(
+        w.told::<crate::game::effects::sync_pair::Released>().len(),
+        1,
+        "the first suspension"
+    );
     w.forget_told::<crate::game::effects::sync_pair::Released>();
     rule(&mut w, None, |f| {
         crate::game::effects::suspend::remove_all_effects_keep(&mut f.game, holder)
     });
-    assert!(w.told::<crate::game::effects::sync_pair::Released>().is_empty(), "the second suspension");
+    assert!(
+        w.told::<crate::game::effects::sync_pair::Released>().is_empty(),
+        "the second suspension"
+    );
 }
 
 /// When the execute-effect command comes to a creature's sync half, the sync pairs shall immediately clear the lent

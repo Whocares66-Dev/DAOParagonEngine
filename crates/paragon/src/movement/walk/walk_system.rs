@@ -855,11 +855,7 @@ fn walk_one(
 pub(super) type DrawnWalkers<'w, 's> = Query<
     'w,
     's,
-    (
-        Entity,
-        &'static Transform,
-        crate::scripting::objects::Naming,
-    ),
+    (Entity, &'static Transform, crate::scripting::objects::Naming),
     (With<Walker>, Without<crate::conversation::cutscene::Acting>),
 >;
 

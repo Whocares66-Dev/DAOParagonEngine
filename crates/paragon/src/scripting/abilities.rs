@@ -184,7 +184,17 @@ impl Caster<'_> {
             self.transitions.as_deref_mut(),
             self.rows.as_deref_mut(),
         ) {
-            return play_stance(world, performer, player, transitions, rows, object, drawn, combat_state, now);
+            return play_stance(
+                world,
+                performer,
+                player,
+                transitions,
+                rows,
+                object,
+                drawn,
+                combat_state,
+                now,
+            );
         }
         if let Some(o) = world.creature_mut(object) {
             o.combat

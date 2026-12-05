@@ -131,7 +131,10 @@ impl World {
     /// A record told to the host: written to its type's message buffer, which the type's reader takes in write order.
     pub fn tell<M: Message>(&mut self, message: M) {
         let written = self.0.write_message(message);
-        debug_assert!(written.is_some(), "a message type the rules' world registers (world/told.rs)");
+        debug_assert!(
+            written.is_some(),
+            "a message type the rules' world registers (world/told.rs)"
+        );
     }
 
     /// The records of type `M` told and kept, oldest first, read in place without taking them: in a world no host updates

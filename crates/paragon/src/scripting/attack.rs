@@ -150,7 +150,9 @@ impl AttackHost for Host<'_, '_, Shown<'_>> {
             rows,
             ..
         } = self.attacker();
-        transitions.play(rows, player, PAUSE_ROW, performer.pause, BLEND).repeat();
+        transitions
+            .play(rows, player, PAUSE_ROW, performer.pause, BLEND)
+            .repeat();
     }
 
     fn built_dual_wield(&self) -> bool {

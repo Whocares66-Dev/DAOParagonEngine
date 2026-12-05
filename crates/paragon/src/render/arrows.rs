@@ -130,7 +130,10 @@ fn draw_arrows(
     mut drawn: Query<(Entity, &mut Drawn)>,
     // The arrows' transforms written, and the target's hook brought up to date (the helper reads every `Transform`): one
     // at a time.
-    mut places: ParamSet<(Query<&mut Transform, With<Drawn>>, bevy::transform::helper::TransformHelper)>,
+    mut places: ParamSet<(
+        Query<&mut Transform, With<Drawn>>,
+        bevy::transform::helper::TransformHelper,
+    )>,
     (children, names, hooks, globals, roots): (
         Query<&Children>,
         Query<&Name>,

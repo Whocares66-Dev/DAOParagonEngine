@@ -221,12 +221,7 @@ pub(in crate::scripting) struct Places<'w, 's> {
 pub(in crate::scripting) fn place_early(
     rules: rules::Rules,
     mut teleports: MessageWriter<crate::render::vfx::PlaceTeleport>,
-    mut creatures: Query<(
-        Entity,
-        &Draws,
-        &mut Transform,
-        Option<&mut crate::world::level::Walker>,
-    )>,
+    mut creatures: Query<(Entity, &Draws, &mut Transform, Option<&mut crate::world::level::Walker>)>,
     pass: Res<crate::scripting::world_pass::PassCreature>,
 ) {
     if !rules.placed.contains(&pass.id) {
@@ -436,7 +431,10 @@ mod acting_places {
             ))
             .id();
         // Nothing has propagated: the head's GlobalTransform is still at the origin.
-        assert_eq!(app.world().get::<GlobalTransform>(head).unwrap().translation(), Vec3::ZERO);
+        assert_eq!(
+            app.world().get::<GlobalTransform>(head).unwrap().translation(),
+            Vec3::ZERO
+        );
         app.update();
         let height = rules::rules(app.world()).get(id).unwrap().posed.head;
         assert!(height.is_some_and(|h| (h - HEIGHT).abs() < 1e-5), "{height:?}");

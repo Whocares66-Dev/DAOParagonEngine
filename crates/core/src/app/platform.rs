@@ -384,7 +384,10 @@ mod tests {
     /// A full-screen device shall not be asked where the display lists no mode of the format: the window is left as it is.
     #[test]
     fn a_full_screen_device_with_no_mode_listed_asks_nothing() {
-        assert_eq!(device_window(mode(1920, 1080, false), WindowedSize::Kept, &[], Some(60_000)), None);
+        assert_eq!(
+            device_window(mode(1920, 1080, false), WindowedSize::Kept, &[], Some(60_000)),
+            None
+        );
     }
 
     /// AcquireGraphicsDriver 0x00865860 shall keep a windowed start's size as asked (its size option 1), not the display's
@@ -445,7 +448,10 @@ mod tests {
     #[test]
     fn deactivation_loses_an_exclusive_device_at_its_mode() {
         let mut device = ExclusiveDevice::default();
-        assert_eq!(device.on_activate_app(false, Some(display()[1])), Some(ExclusiveFocus::Leave));
+        assert_eq!(
+            device.on_activate_app(false, Some(display()[1])),
+            Some(ExclusiveFocus::Leave)
+        );
         assert_eq!(device.lost, Some(display()[1]));
     }
 
@@ -480,7 +486,10 @@ mod tests {
         let mut device = ExclusiveDevice::default();
         device.on_activate_app(false, Some(display()[1]));
         assert_eq!(device.on_activate_app(false, None), None);
-        assert_eq!(device.on_activate_app(true, None), Some(ExclusiveFocus::Restore(display()[1])));
+        assert_eq!(
+            device.on_activate_app(true, None),
+            Some(ExclusiveFocus::Restore(display()[1]))
+        );
     }
 
     /// A reactivation followed by a deactivation (both within one frame's messages, or apart) shall lose the device again

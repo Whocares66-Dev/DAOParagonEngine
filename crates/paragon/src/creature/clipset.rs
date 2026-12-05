@@ -28,7 +28,7 @@
 use std::time::Duration;
 
 use crate::creature::anim::ClipKinds;
-use crate::scripting::objects::{Draws, Drawings};
+use crate::scripting::objects::{Drawings, Draws};
 use crate::scripting::rules;
 use bevy::animation::{ActiveAnimation, AnimationPlayer, RepeatAnimation, graph::AnimationNodeIndex};
 use bevy::app::{AnimationSystems, PostUpdate};
@@ -177,9 +177,11 @@ impl ClipSet {
         let drawing = context.entity;
         let holder = rows_holder(drawing, world.get::<Draws>(drawing));
         let drawn_on = holder != drawing
-            && world
-                .get::<Drawings>(holder)
-                .is_some_and(|drawings| drawings.iter().any(|d| d != drawing && world.get::<ClipSet>(d).is_some()));
+            && world.get::<Drawings>(holder).is_some_and(|drawings| {
+                drawings
+                    .iter()
+                    .any(|d| d != drawing && world.get::<ClipSet>(d).is_some())
+            });
         if !drawn_on {
             world.commands().entity(holder).try_remove::<PlayingRows>();
         }
@@ -668,7 +670,11 @@ pub fn advance(world: &mut World, frame: &mut SystemState<Advancing>) {
                 && let (Some(object), true) = (crate::scripting::objects::named_in(&f.ids, naming), has_rules)
             {
                 set.done_raised = true;
-                raised.push((entity, object, ended_clip(&set, &rows, &player, kinds, install.as_deref())));
+                raised.push((
+                    entity,
+                    object,
+                    ended_clip(&set, &rows, &player, kinds, install.as_deref()),
+                ));
                 continue;
             }
             advance_set(&mut set, &mut rows, &mut player, kinds, dt);
@@ -692,7 +698,13 @@ pub fn advance(world: &mut World, frame: &mut SystemState<Advancing>) {
             // Deactivated in place of the next play (0x00696CC7): nothing is handed on.
             set.next.clear();
         }
-        advance_set(&mut set, &mut rows, &mut player, performer.map_or(&plain, |p| &p.kinds), dt);
+        advance_set(
+            &mut set,
+            &mut rows,
+            &mut player,
+            performer.map_or(&plain, |p| &p.kinds),
+            dt,
+        );
     }
 }
 

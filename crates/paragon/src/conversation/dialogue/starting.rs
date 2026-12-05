@@ -41,8 +41,7 @@ pub(super) fn entry_acts(
                 });
             }
             EntryStep::StopControlled | EntryStep::HardStop | EntryStep::Face(_) => {
-                let Some((entity, _, mut walker)) =
-                    objects.entity(act.object).and_then(|e| creatures.get_mut(e).ok())
+                let Some((entity, _, mut walker)) = objects.entity(act.object).and_then(|e| creatures.get_mut(e).ok())
                 else {
                     continue;
                 };

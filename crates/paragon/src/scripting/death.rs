@@ -163,7 +163,11 @@ pub(super) struct DeathRestarted;
 
 /// A creature's death hook told ([`DeathNotice`], `SEffectsHolder_OnDeath` 0x006B3620): its drawings marked for
 /// [`death_hooks`], which carries out the host's part where the frame took the rules' notices.
-pub(super) fn death_noticed(notice: On<DeathNotice>, objects: Query<&super::objects::Drawings>, mut commands: Commands) {
+pub(super) fn death_noticed(
+    notice: On<DeathNotice>,
+    objects: Query<&super::objects::Drawings>,
+    mut commands: Commands,
+) {
     let Ok(drawings) = objects.get(notice.entity) else {
         return;
     };
@@ -174,7 +178,11 @@ pub(super) fn death_noticed(notice: On<DeathNotice>, objects: Query<&super::obje
 
 /// A dying creature's ExecuteEffect begun again told ([`DeathRestart`], core's `death_command_started`): its drawings
 /// marked for [`die`], which plays the step's first tick again.
-pub(super) fn death_restarted(restart: On<DeathRestart>, objects: Query<&super::objects::Drawings>, mut commands: Commands) {
+pub(super) fn death_restarted(
+    restart: On<DeathRestart>,
+    objects: Query<&super::objects::Drawings>,
+    mut commands: Commands,
+) {
     let Ok(drawings) = objects.get(restart.entity) else {
         return;
     };
@@ -198,7 +206,10 @@ pub(super) fn death_restarted(restart: On<DeathRestart>, objects: Query<&super::
 pub(super) fn death_hooks(
     mut commands: Commands,
     marked: Query<Entity, With<DeathNoticed>>,
-    mut creatures: Query<(Entity, &mut crate::world::level::Walker), (With<DeathNoticed>, With<Draws>, With<Performer>)>,
+    mut creatures: Query<
+        (Entity, &mut crate::world::level::Walker),
+        (With<DeathNoticed>, With<Draws>, With<Performer>),
+    >,
     mut figures: Query<(&crate::creature::figure::FigureOf, &mut crate::creature::lookat::LookAt)>,
 ) {
     // Every mark taken, whether or not its drawing is a walking creature's, as the notices were.
@@ -301,7 +312,9 @@ pub(super) fn die(world: &mut World, bodies: &mut SystemState<DeathBodies>) {
                 commands.entity(entity).remove::<Dying>();
                 let pause = performer.pause;
                 if let Some(mut recorded) = rows.of_mut(entity) {
-                    transitions.play(&mut recorded, &mut player, PAUSE_ROW, pause, BLEND).repeat();
+                    transitions
+                        .play(&mut recorded, &mut player, PAUSE_ROW, pause, BLEND)
+                        .repeat();
                 }
             }
             // The death's clip played out: the clip set's Done rule hands it to the loop.
@@ -498,7 +511,9 @@ pub(super) fn die(world: &mut World, bodies: &mut SystemState<DeathBodies>) {
                         && let Some((node, _)) = clip
                     {
                         // Already in the row's state: its loop, and the step's time 0, so DEATH at once.
-                        transitions.play(&mut recorded, &mut player, shown, node, blend).repeat();
+                        transitions
+                            .play(&mut recorded, &mut player, shown, node, blend)
+                            .repeat();
                         0.0
                     } else if let Some((node, _)) = clip {
                         transitions.play(&mut recorded, &mut player, shown, node, blend);

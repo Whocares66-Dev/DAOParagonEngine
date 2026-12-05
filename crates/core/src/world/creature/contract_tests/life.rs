@@ -175,7 +175,12 @@ fn a_crossing_tells_the_host_unless_a_simulated_death_is_on() {
             give_effect(&mut w, it, effect);
         }
         set(&mut w, it, HEALTH, CURRENT, 0.0);
-        assert_eq!(w.told_on::<crate::game::effects::death::DeathNotice>().contains(&it), c.told_of_death, "{}", c.name);
+        assert_eq!(
+            w.told_on::<crate::game::effects::death::DeathNotice>().contains(&it),
+            c.told_of_death,
+            "{}",
+            c.name
+        );
         set(&mut w, it, HEALTH, CURRENT, 20.0);
         assert_eq!(
             crate::test_support::switches_written(&w).contains(&(it, true)),
@@ -238,6 +243,11 @@ fn a_creature_saved_dead_is_dead_after_the_load() {
             "{}: its perception forgotten",
             c.name
         );
-        assert_eq!(w.told_on::<crate::game::effects::death::DeathNotice>().contains(&me), c.dead, "{}: the host told", c.name);
+        assert_eq!(
+            w.told_on::<crate::game::effects::death::DeathNotice>().contains(&me),
+            c.dead,
+            "{}: the host told",
+            c.name
+        );
     }
 }

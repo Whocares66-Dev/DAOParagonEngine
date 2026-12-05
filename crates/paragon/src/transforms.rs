@@ -73,9 +73,7 @@ mod tests {
         let root = world
             .spawn(Transform::from_rotation(Quat::from_rotation_x(-FRAC_PI_2)))
             .id();
-        let figure = world
-            .spawn((Transform::from_translation(MARK), ChildOf(root)))
-            .id();
+        let figure = world.spawn((Transform::from_translation(MARK), ChildOf(root))).id();
         let neck = world
             .spawn((Name::new("neck"), Transform::from_xyz(0.0, 0.0, NECK), ChildOf(figure)))
             .id();
@@ -133,7 +131,10 @@ mod tests {
         let transforms = state.get(world).unwrap();
         let now = crate::coords::to_game(world_transform(&transforms, head).unwrap().translation());
         let height = Vec3::new(0.0, 0.0, NECK + HEAD_OVER_NECK);
-        assert!(last.distance(MARK + height) < 1e-4, "{last:?}: the propagated place, before the move");
+        assert!(
+            last.distance(MARK + height) < 1e-4,
+            "{last:?}: the propagated place, before the move"
+        );
         assert!(now.distance(moved + height) < 1e-4, "{now:?}: where it now stands");
     }
 }

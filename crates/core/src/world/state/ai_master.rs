@@ -658,7 +658,7 @@ impl World {
     /// queue a save left out of order ([`World::queue_restored`]). The front is the first event this drain hands on: while
     /// the world is held every event waits; and the world map's load step holds its kinds.
     fn is_front_event_due(&self) -> Option<usize> {
-        if self.held {
+        if self.world_held() {
             return None; // AIMaster::UpdateObjects returns at the stopped byte, 0x0064B01C
         }
         let front = self

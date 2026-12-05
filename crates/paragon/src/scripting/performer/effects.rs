@@ -220,7 +220,10 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
     let transition = |row: i32| paragon_core::game::performing::row_transition(&data, row);
     // The trace's lines, in the order they are made.
     let mut traced = Vec::new();
-    let (removed, creatures): (Vec<paragon_core::game::effects::sync_pair::Released>, Vec<(Entity, u32)>) = {
+    let (removed, creatures): (
+        Vec<paragon_core::game::effects::sync_pair::Released>,
+        Vec<(Entity, u32)>,
+    ) = {
         let Ok(mut p) = poses.get_mut(world) else {
             return;
         };
@@ -534,9 +537,10 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                     // another pose lends another.
                     let lent = (creator != object)
                         .then(|| {
-                            p.bodies.get(p.objects.entity(creator)?).ok().and_then(|t| {
-                                data.m2da_string(TABLE_APPEARANCE_ROWS, "OverrideTree", t.appearance, "")
-                            })
+                            p.bodies
+                                .get(p.objects.entity(creator)?)
+                                .ok()
+                                .and_then(|t| data.m2da_string(TABLE_APPEARANCE_ROWS, "OverrideTree", t.appearance, ""))
                         })
                         .flatten()
                         .filter(|name| !name.is_empty());
@@ -847,7 +851,9 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                         .get(&PAUSE_ROW)
                         .map_or(BLEND, |&(_, length)| Duration::from_secs_f32((length * 0.2).max(0.05)));
                     let pause = performer.pause;
-                    transitions.play(&mut recorded, &mut player, PAUSE_ROW, pause, fade).repeat();
+                    transitions
+                        .play(&mut recorded, &mut player, PAUSE_ROW, pause, fade)
+                        .repeat();
                     performer.pose = None;
                 }
             }

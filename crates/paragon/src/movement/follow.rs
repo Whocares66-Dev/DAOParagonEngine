@@ -252,12 +252,7 @@ fn party_after_talk(world: &mut World, mut talking: Local<bool>) {
 struct FollowScene<'w, 's> {
     time: Res<'w, Time>,
     pass: Res<'w, crate::scripting::world_pass::PassCreature>,
-    walkers: Query<
-        'w,
-        's,
-        (Entity, &'static Draws, &'static Transform, &'static Walker),
-        With<GlobalTransform>,
-    >,
+    walkers: Query<'w, 's, (Entity, &'static Draws, &'static Transform, &'static Walker), With<GlobalTransform>>,
     /// Each walker's place as it stands at its turn, its transforms brought up to date
     /// ([`crate::transforms::world_transform`]): the world pass runs before the frame's propagation.
     transforms: bevy::transform::helper::TransformHelper<'w, 's>,

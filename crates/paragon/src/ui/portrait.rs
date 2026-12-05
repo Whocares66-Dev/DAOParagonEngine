@@ -657,7 +657,7 @@ fn make(
     };
     let Figures {
         children,
-        names,
+        names: node_names,
         meshes,
         mut characters,
         mut transforms,
@@ -728,7 +728,7 @@ fn make(
             current.dressed = true;
             current.bones = children
                 .iter_descendants(current.sitter)
-                .filter_map(|d| names.get(d).ok().map(|n| (n.as_str().to_ascii_lowercase(), d)))
+                .filter_map(|d| node_names.get(d).ok().map(|n| (n.as_str().to_ascii_lowercase(), d)))
                 .collect();
             // On the portrait layer alone, and each character material its own, which the rig lights.
             for d in children.iter_descendants(current.sitter) {
@@ -750,9 +750,23 @@ fn make(
         if current.dressed {
             if let Some(clip) = &current.clip {
                 let rest = rests.get(current.sitter).ok();
-                pose(clip, current.pose.expression, rest, &current.bones, &mut transforms.p0());
+                pose(
+                    clip,
+                    current.pose.expression,
+                    rest,
+                    &current.bones,
+                    &mut transforms.p0(),
+                );
             }
-            let shot = shoot(current.sitter, current.scene, &current.pose, rig, &children, &names, &transforms.p2());
+            let shot = shoot(
+                current.sitter,
+                current.scene,
+                &current.pose,
+                rig,
+                &children,
+                &node_names,
+                &transforms.p2(),
+            );
             if let Some(shot) = shot {
                 let mut rigs = transforms.p1();
                 if let Ok(mut t) = rigs.get_mut(current.camera) {

@@ -20,12 +20,13 @@ use crate::scripting::rules;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::lights::LevelLights;
 use crate::world::level::{LevelRoot, creature_spawn::DrawnAs, hero::Player};
+use bevy::camera::primitives::Aabb;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::rendering::lights::node::Body;
-use paragon_core::rendering::scene_object::ObjectBounds;
 use paragon_core::rendering::lights::state::{LightState, LitBy, Registers};
 use paragon_core::rendering::lights::subset::light_subset_of;
+use paragon_core::rendering::scene_object::ObjectBounds;
 
 pub struct SceneLightsPlugin;
 
@@ -710,7 +711,10 @@ mod tests {
             assert_eq!(held(&app, object), Some(vec![(Fade::Held, 1.0)]), "{object:?}");
         }
         assert!(app.world().get::<FigureLit>(figure).is_none());
-        assert!(app.world().get::<FigureLit>(head).is_none(), "a mesh is lit by its Object's state");
+        assert!(
+            app.world().get::<FigureLit>(head).is_none(),
+            "a mesh is lit by its Object's state"
+        );
     }
 
     /// `LightState::Fill` (0x0046B260): the held static light's place and reach (the radius) and its colour times its

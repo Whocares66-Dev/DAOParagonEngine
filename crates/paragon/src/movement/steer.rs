@@ -66,11 +66,7 @@ pub(crate) struct Steering<'w, 's> {
     walkers: Query<
         'w,
         's,
-        (
-            Entity,
-            &'static Transform,
-            Option<&'static crate::scripting::Draws>,
-        ),
+        (Entity, &'static Transform, Option<&'static crate::scripting::Draws>),
         (With<Walker>, With<crate::movement::follow::Controlled>),
     >,
     ids: Query<'w, 's, &'static paragon_core::world::state::object_table::ObjectId>,

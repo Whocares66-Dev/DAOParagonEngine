@@ -669,7 +669,11 @@ fn a_newly_unlocked_article_raises_the_codex_banner() {
     for case in cases {
         let mut w = one_article(case.entry_type);
         set_by(&mut w, &codex_tables(), "cod_a", 2, true);
-        let alerts: Vec<_> = w.told::<crate::world::codex::CodexUpdate>().iter().map(|u| u.alert).collect();
+        let alerts: Vec<_> = w
+            .told::<crate::world::codex::CodexUpdate>()
+            .iter()
+            .map(|u| u.alert)
+            .collect();
         assert_eq!(alerts, case.alerts, "{}", case.name);
     }
 }

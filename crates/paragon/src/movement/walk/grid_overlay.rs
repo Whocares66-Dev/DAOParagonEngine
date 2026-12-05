@@ -208,11 +208,7 @@ pub(crate) struct ClickScene<'w, 's> {
     walkers: Query<
         'w,
         's,
-        (
-            Entity,
-            &'static Transform,
-            Option<&'static crate::scripting::Draws>,
-        ),
+        (Entity, &'static Transform, Option<&'static crate::scripting::Draws>),
         (With<Walker>, With<crate::movement::follow::Controlled>),
     >,
     ids: Query<'w, 's, &'static paragon_core::world::state::object_table::ObjectId>,
@@ -237,14 +233,10 @@ pub(crate) fn click_route(world: &mut World, scene: &mut SystemState<ClickScene>
         let Some(crate::input::controls::Clicked::At(at)) = scene.ground_click.0 else {
             return;
         };
-        let walker = scene
-            .walkers
-            .single()
-            .ok()
-            .map(|(entity, place, object)| {
-                let id = object.and_then(|o| scene.ids.get(o.0).ok()).map(|id| id.0);
-                (entity, place.translation, id)
-            });
+        let walker = scene.walkers.single().ok().map(|(entity, place, object)| {
+            let id = object.and_then(|o| scene.ids.get(o.0).ok()).map(|id| id.0);
+            (entity, place.translation, id)
+        });
         (at, walker)
     };
     let (hit, height) = (at.truncate(), Some(at.z));

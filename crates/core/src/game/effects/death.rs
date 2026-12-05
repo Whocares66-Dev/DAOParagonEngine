@@ -397,7 +397,7 @@ fn death_step_of(
         DeathPlay::Held
     } else if sync {
         DeathPlay::Sync
-    } else if o.appearance == SHORT_BLEND_APPEARANCE {
+    } else if world.get(creature)?.appearance == SHORT_BLEND_APPEARANCE {
         DeathPlay::OnceShort
     } else {
         DeathPlay::Once

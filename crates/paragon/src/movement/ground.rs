@@ -1259,10 +1259,7 @@ pub(crate) fn placeable_shapes(
 pub(crate) fn kinematic_shapes(
     ground: Option<Res<Ground>>,
     only: Option<Res<PlaceablesOnly>>,
-    placeables: Query<
-        (Entity, &crate::scripting::Draws, &GlobalTransform),
-        With<crate::world::doors::PlaceableRest>,
-    >,
+    placeables: Query<(Entity, &crate::scripting::Draws, &GlobalTransform), With<crate::world::doors::PlaceableRest>>,
     ids: Query<&paragon_core::world::state::object_table::ObjectId>,
     children: Query<&Children>,
     nodes: Query<(&Name, &GlobalTransform)>,

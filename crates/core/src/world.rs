@@ -773,7 +773,10 @@ mod tests {
             world.tagged("old_thing").is_empty(),
             "none of the objects the host's world held"
         );
-        assert_eq!((world.hero(), world.module(), world.clock().now), (hero, module, MADE_AT));
+        assert_eq!(
+            (world.hero(), world.module(), world.clock().now),
+            (hero, module, MADE_AT)
+        );
         assert_eq!(world.random, randoms, "the random streams whole");
         assert!(ecs.contains_resource::<HostOwn>(), "the host's resource stays");
         assert!(ecs.get::<Drawing>(drawing).is_some(), "the host's entity stays");

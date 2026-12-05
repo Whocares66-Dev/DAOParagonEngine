@@ -4043,7 +4043,10 @@ fn on_health_changed_0x006bc4b0_runs_the_death_hook_unless_a_simulate_death_is_h
     simulating_death(&mut w, c);
     write_health(&mut w, c, 0.0, false);
     assert!(w.creature_dead(c));
-    assert!(w.told_on::<crate::game::effects::death::DeathNotice>().is_empty(), "a SimulateDeath held: no death hook");
+    assert!(
+        w.told_on::<crate::game::effects::death::DeathNotice>().is_empty(),
+        "a SimulateDeath held: no death hook"
+    );
 }
 
 /// The revive first clears the commands the hard way (`ClearAllCommands(1, 0)` 0x0073C930 at 0x006BC58C): the queued ones go,
@@ -4227,7 +4230,10 @@ fn on_health_changed_0x006bc4b0_a_simulate_death_skips_the_hooks_alone() {
             .is_empty(),
         "the death's list clear"
     );
-    assert!(w.told_on::<crate::game::effects::death::DeathNotice>().is_empty(), "no death hook");
+    assert!(
+        w.told_on::<crate::game::effects::death::DeathNotice>().is_empty(),
+        "no death hook"
+    );
 
     let o = w.get_mut(c).unwrap();
     crate::test_support::creature_data_mut(o).decay.dead_ms = 5000.0;

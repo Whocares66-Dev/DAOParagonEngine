@@ -56,7 +56,9 @@ impl Functions<'_> {
         let gained = new as i32 - t.rows().len() as i32;
         t.set_row_count(new);
         if alert && gained > 0 {
-            self.game.world.tell(crate::gui::AlertRequest::TacticsSlots { creature, gained });
+            self.game
+                .world
+                .tell(crate::gui::AlertRequest::TacticsSlots { creature, gained });
         }
         Ok(())
     }

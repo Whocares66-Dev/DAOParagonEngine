@@ -1073,7 +1073,10 @@ mod bounds_tests {
         };
         let (centre, radius) = sunk.world_bounding_sphere().unwrap();
         assert!(close(centre, Vec3::ZERO), "{centre:?}");
-        assert!((radius - half_diagonal).abs() < 1e-6, "the place at the centre: {radius}");
+        assert!(
+            (radius - half_diagonal).abs() < 1e-6,
+            "the place at the centre: {radius}"
+        );
         let mut untracked = ObjectBounds { flags: 0, ..lifted };
         let (centre, radius) = untracked.world_bounding_sphere().unwrap();
         assert!(close(centre, Vec3::new(0.0, 0.0, 1.0)), "{centre:?}");

@@ -291,7 +291,11 @@ fn a_refused_click_changes_no_choice() {
         let changed = click_as(&mut w, &mut chosen, case.phase, case.status, case.pointer, under);
         assert!(!changed, "{}", case.case);
         assert_eq!(chosen, ids(&w, case.before), "{}", case.case);
-        assert!(crate::gui::interface_queues::portraits_told(&w).is_empty(), "{}", case.case);
+        assert!(
+            crate::gui::interface_queues::portraits_told(&w).is_empty(),
+            "{}",
+            case.case
+        );
     }
 }
 
@@ -421,7 +425,11 @@ fn an_unselect_lets_the_chosen_entry_of_its_slot_go() {
         let (w, chosen, changed) = unselect(&case);
         assert!(changed, "{}", case.case);
         assert_eq!(chosen, ids(&w, case.after), "{}", case.case);
-        assert!(crate::gui::interface_queues::portraits_told(&w).is_empty(), "{}", case.case);
+        assert!(
+            crate::gui::interface_queues::portraits_told(&w).is_empty(),
+            "{}",
+            case.case
+        );
     }
 }
 

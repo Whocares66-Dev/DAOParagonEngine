@@ -118,7 +118,8 @@ fn a_voice_off_the_creation_screen_or_without_its_creature_is_unhandled() {
         );
         assert_eq!(sound_set(&w, hero), "", "{case}");
         assert!(
-            crate::audio::sound_set::loads_asked(&w).is_empty() && w.told::<crate::gui::sound::SoundRequest>().is_empty(),
+            crate::audio::sound_set::loads_asked(&w).is_empty()
+                && w.told::<crate::gui::sound::SoundRequest>().is_empty(),
             "{case}"
         );
     }

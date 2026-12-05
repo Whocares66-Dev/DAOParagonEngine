@@ -307,7 +307,11 @@ fn benching_a_member_takes_it_out_of_the_active_party_and_keeps_it_in_the_pool()
         assert_eq!(ask(&mut w, IS_FOLLOWER, a), 0, "{case}");
         assert_eq!(tactics_of(&w, a), kept, "{case}");
         assert_eq!(ask(&mut w, GET_GROUP_ID, a), 0, "{case}: the group stays");
-        assert_eq!(crate::gui::interface_queues::level_up_notices_told(&w), [(a, false)], "{case}");
+        assert_eq!(
+            crate::gui::interface_queues::level_up_notices_told(&w),
+            [(a, false)],
+            "{case}"
+        );
         assert_eq!(ai_level(&w, a), 1, "{case}: the area's base level");
         assert_eq!(
             (lod(&w, a), w.get(a).unwrap().unavailable_levels),
@@ -341,7 +345,10 @@ fn benching_a_creature_outside_the_active_party_puts_it_in_the_pool_alone() {
         assert_eq!(pool(&w), [hero, f, g], "{case}");
         assert_eq!(members(&w), [hero, f], "{case}");
         assert_eq!(selection(&w), [hero], "{case}");
-        assert!(crate::gui::interface_queues::level_up_notices_told(&w).is_empty(), "{case}");
+        assert!(
+            crate::gui::interface_queues::level_up_notices_told(&w).is_empty(),
+            "{case}"
+        );
     }
 }
 
@@ -481,7 +488,10 @@ fn the_sole_active_member_is_never_taken_out() {
         assert_eq!(selection(&w), [f], "{case}");
         assert_eq!(lod(&w, f), LOD_CLASS_PARTY, "{case}");
         assert_eq!(tactics_of(&w, f), kept, "{case}");
-        assert!(crate::gui::interface_queues::level_up_notices_told(&w).is_empty(), "{case}");
+        assert!(
+            crate::gui::interface_queues::level_up_notices_told(&w).is_empty(),
+            "{case}"
+        );
 
         let (mut w, hero) = hero_alone();
         set_state(&mut w, hero, number);

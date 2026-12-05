@@ -299,7 +299,11 @@ mod tests {
         for n in [3, 0, -2, 100] {
             let mut world = World::default();
             run_script(&mut world, vec![Op::Const(Value::Int(n)), set_music_intensity()]).unwrap();
-            assert_eq!(world.told::<SoundRequest>(), [SoundRequest::MusicIntensity(n as f32)], "{n}");
+            assert_eq!(
+                world.told::<SoundRequest>(),
+                [SoundRequest::MusicIntensity(n as f32)],
+                "{n}"
+            );
         }
     }
 
@@ -569,7 +573,10 @@ mod tests {
         let mut ops = sound_set_on(c, -3, 0.0);
         ops.extend(sound_set_on(c, 1000, 0.0));
         run_script(&mut world, ops).unwrap();
-        assert_eq!(world.told::<SoundRequest>(), [sound_set(c, -3, 0.0), sound_set(c, 1000, 0.0)]);
+        assert_eq!(
+            world.told::<SoundRequest>(),
+            [sound_set(c, -3, 0.0), sound_set(c, 1000, 0.0)]
+        );
     }
 
     /// The command answers 0 and pushes nothing (0x006625E9), whether a line was asked or not.

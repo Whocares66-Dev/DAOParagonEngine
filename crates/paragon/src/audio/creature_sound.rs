@@ -845,11 +845,7 @@ struct ClipRules {
 
 /// [`ClipRules`] for each sound event its clips raised, in the order raised: none for an event of no weight or of an
 /// entity that is no object.
-fn clip_rules(
-    world: &World,
-    mut events: MessageReader<ClipSound>,
-    creatures: Query<&Draws>,
-) -> Vec<Option<ClipRules>> {
+fn clip_rules(world: &World, mut events: MessageReader<ClipSound>, creatures: Query<&Draws>) -> Vec<Option<ClipRules>> {
     let (Some(install), true) = (world.get_resource::<Install>(), rules::has_rules(world)) else {
         return events.read().map(|_| None).collect();
     };
@@ -1010,7 +1006,10 @@ fn clip_sounds(
                 emitted.borrow_mut().extend(voices.iter().copied());
                 *started.borrow_mut() = voices;
             }
-            None => debug!("sound: {what} of {} has no event (surface {surface}, {:?})", read.object, m),
+            None => debug!(
+                "sound: {what} of {} has no event (surface {surface}, {:?})",
+                read.object, m
+            ),
         };
         // A sound kept in a slot stops the one before it (always, as `PlayMovementSoundInstance` stops it first), and is attached to the clip that played it
         // (`PlayMovementSoundInstance` 0x006AA940, `KeepClipEventHandle` 0x00A60260; only ids 14 and 17 fill the handle).
@@ -1807,7 +1806,9 @@ mod tests {
         step(&mut app);
         app.world_mut()
             .entity_mut(entity)
-            .insert(Transform::from_translation(crate::coords::to_bevy(Vec3::new(30.0, 40.0, 0.0))));
+            .insert(Transform::from_translation(crate::coords::to_bevy(Vec3::new(
+                30.0, 40.0, 0.0,
+            ))));
         step(&mut app);
         let (at_body, at_weapon) = app.world().resource::<Voices>().0[&entity].places.expect("placed");
         assert!(

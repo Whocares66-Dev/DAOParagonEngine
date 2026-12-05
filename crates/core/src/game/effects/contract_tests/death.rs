@@ -907,7 +907,10 @@ fn death_runs_no_second_time_for_a_command_begun_again() {
     w.clear_all_commands(v);
     assert!(update_execute_effect(&mut w, v));
     w.start_next(v, &crate::game::NoTables);
-    assert!(w.told_on::<crate::game::effects::death::DeathRestart>().is_empty() && w.dying.is_empty(), "nothing waits");
+    assert!(
+        w.told_on::<crate::game::effects::death::DeathRestart>().is_empty() && w.dying.is_empty(),
+        "nothing waits"
+    );
     w.clock_mut().now += 10.0;
     tick(&mut w, None);
     assert!(heard(&mut w, v).is_empty());
@@ -992,9 +995,16 @@ fn death_releases_the_creatures_physics_body_unless_its_decay_keeps_it() {
         });
         play_death(&mut w, v, 1.0);
         tick(&mut w, Some(&DecayRows));
-        assert!(w.told_on::<crate::game::effects::death::PhysicsReleased>().is_empty(), "{case}: not before DEATH");
+        assert!(
+            w.told_on::<crate::game::effects::death::PhysicsReleased>().is_empty(),
+            "{case}: not before DEATH"
+        );
         tick(&mut w, Some(&DecayRows));
-        assert_eq!(w.told_on::<crate::game::effects::death::PhysicsReleased>().contains(&v), released, "{case}");
+        assert_eq!(
+            w.told_on::<crate::game::effects::death::PhysicsReleased>().contains(&v),
+            released,
+            "{case}"
+        );
     }
 }
 
@@ -1214,7 +1224,14 @@ fn a_death_hands_the_host_one_death_notice() {
     for Case { case, happen, notices } in CASES {
         let (mut w, c, _) = standing_in_a_trigger();
         happen(&mut w, c);
-        assert_eq!(w.told_on::<crate::game::effects::death::DeathNotice>().iter().filter(|&&x| x == c).count(), notices, "{case}");
+        assert_eq!(
+            w.told_on::<crate::game::effects::death::DeathNotice>()
+                .iter()
+                .filter(|&&x| x == c)
+                .count(),
+            notices,
+            "{case}"
+        );
     }
 }
 
@@ -1731,7 +1748,10 @@ fn a_spawn_read_as_another_value_changes_nothing() {
         spawn_dead(&mut w, c);
         assert!(!w.creature_dead(c), "{value}");
         assert_eq!(effect_on(&w, c).len(), 1, "{value}");
-        assert!(w.told_on::<crate::game::effects::death::DeathNotice>().is_empty(), "{value}");
+        assert!(
+            w.told_on::<crate::game::effects::death::DeathNotice>().is_empty(),
+            "{value}"
+        );
     }
 }
 

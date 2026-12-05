@@ -1043,7 +1043,9 @@ fn track_mode(
     mut mixer: ResMut<Mixer>,
     ducking: Option<ResMut<crate::audio::ducking::Ducking>>,
 ) {
-    let (Some(state), Some(clock)) = (state, clock) else { return };
+    let (Some(state), Some(clock)) = (state, clock) else {
+        return;
+    };
     let mode = state.game_mode_controller.mode();
     mixer.mode = mode;
     if let Some((categories, paused)) = ducking.and_then(|mut d| d.0.set_paused(clock.paused(), mode)) {

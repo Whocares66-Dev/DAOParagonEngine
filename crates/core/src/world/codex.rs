@@ -1173,10 +1173,7 @@ mod tests {
             .iter()
             .map(|flags| group_of(flags, flags.contains(&true)))
             .collect();
-        Codex {
-            groups,
-            updated: true,
-        }
+        Codex { groups, updated: true }
     }
 
     /// Every group goes through ClearUpdated (0x006ED681): each entry of each group ends not Updated.

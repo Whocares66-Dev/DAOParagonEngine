@@ -95,7 +95,12 @@ fn a_new_gender_rebuilds_the_model() {
         set_gender(&mut w, it, c.value);
         let rebuilt = w.get(it).unwrap().lod_class == LOD_CLASS_LEFT;
         assert_eq!(rebuilt, c.rebuilt, "{}", c.name);
-        assert_eq!(crate::game::items::equipment::stuck_removals_told(&w).contains(&it), c.let_go, "{}", c.name);
+        assert_eq!(
+            crate::game::items::equipment::stuck_removals_told(&w).contains(&it),
+            c.let_go,
+            "{}",
+            c.name
+        );
     }
 }
 

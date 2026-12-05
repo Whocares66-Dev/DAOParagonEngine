@@ -438,16 +438,7 @@ impl Pointer<'_, '_> {
 }
 
 /// The creatures the pick looks at: entity, the object it draws, place, visibility.
-pub type Creatures<'w, 's> = Query<
-    'w,
-    's,
-    (
-        Entity,
-        &'static Draws,
-        &'static GlobalTransform,
-        &'static Visibility,
-    ),
->;
+pub type Creatures<'w, 's> = Query<'w, 's, (Entity, &'static Draws, &'static GlobalTransform, &'static Visibility)>;
 
 /// The creatures' shapes in the physics scene, the half of `World::RaycastObjectIds` (0x00648FC0) the level's scene
 /// ([`crate::movement::ground::Ground::object_ids`]) does not hold: each creature's selection capsule ([`selection_capsule`],

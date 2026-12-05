@@ -84,7 +84,11 @@ fn a_change_of_row_or_gender_lets_the_stuck_projectiles_go() {
         let mut g = Bench::new();
         let (c, sword) = built(&mut g);
         make_change(&mut g, c, sword, change);
-        assert_eq!(crate::game::items::equipment::stuck_removals_told(&g.w).contains(&c), unstuck, "{case}");
+        assert_eq!(
+            crate::game::items::equipment::stuck_removals_told(&g.w).contains(&c),
+            unstuck,
+            "{case}"
+        );
     }
 }
 

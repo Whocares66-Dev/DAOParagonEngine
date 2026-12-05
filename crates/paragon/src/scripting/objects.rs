@@ -39,7 +39,11 @@ pub(crate) type Drawing = Or<(With<Draws>, With<crate::world::level::hero::Playe
 
 /// What a drawing's id is read from, its object standing or not ([`named`]): its [`Draws`], its [`Gone`], and whether
 /// it is the walked entity.
-pub(crate) type Naming = (Option<&'static Draws>, Option<&'static Gone>, Has<crate::world::level::hero::Player>);
+pub(crate) type Naming = (
+    Option<&'static Draws>,
+    Option<&'static Gone>,
+    Has<crate::world::level::hero::Player>,
+);
 
 /// The id a drawing was made to draw, its object standing or not: its object's ([`Draws`]); through the frame its
 /// object's entity was despawned in, the one it had ([`Gone`]); for the walked entity before the scripts made a hero,
@@ -272,7 +276,11 @@ mod tests {
         draw(&mut app.world_mut().entity_mut(walked), new);
         assert_eq!(found(&mut app, old), None);
         assert_eq!(found(&mut app, new), Some(walked));
-        let new_object = app.world().resource::<Table>().entity(new).expect("the new object's entity");
+        let new_object = app
+            .world()
+            .resource::<Table>()
+            .entity(new)
+            .expect("the new object's entity");
         assert_eq!(app.world().get::<Draws>(walked), Some(&Draws(new_object)));
         draw(
             &mut app.world_mut().entity_mut(walked),

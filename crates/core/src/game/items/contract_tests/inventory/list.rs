@@ -435,7 +435,10 @@ fn an_attribute_set_by_a_script_places_the_item_again_beside_its_first_alike_ent
         g.call(hero, SET_ITEM_IRREMOVABLE, &[O(y), I(0)]);
         assert_eq!(held(&g, holder), [y, z, x], "{kind}");
         assert_eq!((queued(&g, ADDED).len(), queued(&g, REMOVED).len()), events, "{kind}");
-        assert!(!crate::gui::interface_queues::items_alert_told(&g.w) && !g.data(y).newly_acquired, "{kind}");
+        assert!(
+            !crate::gui::interface_queues::items_alert_told(&g.w) && !g.data(y).newly_acquired,
+            "{kind}"
+        );
     }
 }
 

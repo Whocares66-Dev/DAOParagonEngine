@@ -60,8 +60,17 @@ pub(in crate::scripting) fn sheathing(
         return None; // RET 0x007A298A
     }
     // CALL 0x007A2883
-    let step = play_stance(world, performer, player, transitions, rows, object, drawn, combat_state, now);
-    step
+    play_stance(
+        world,
+        performer,
+        player,
+        transitions,
+        rows,
+        object,
+        drawn,
+        combat_state,
+        now,
+    )
 }
 
 /// Sub-action 48's change of stance (0x007A26E0): the drawn state set, and the draw or sheathing clip of its weapon style

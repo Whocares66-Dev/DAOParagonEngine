@@ -164,7 +164,10 @@ fn main() {
             println!("log: {line}");
         }
         for (name, target, kind, result) in &done.ran {
-            println!("{:.1} s: {name} on event {kind} of {target}: {result:?}", world.clock().now);
+            println!(
+                "{:.1} s: {name} on event {kind} of {target}: {result:?}",
+                world.clock().now
+            );
         }
         if let Some(c) = world.start_next(creature, &paragon_core::game::NoTables).cloned() {
             println!("command: {} {:?} {:?}", c.kind, c.ints, c.floats);

@@ -24,11 +24,7 @@ pub fn cost() -> serde_json::Value {
 /// [`StampSync::sync`] over the creatures drawn, each with its movement controller where it has one. The controllers are
 /// handed over without marking them changed: the stop it takes is the host's own bookkeeping. Exclusive: the stamps are a
 /// rule over the whole world, the walkers held out of it for the call ([`rules::bodies_scope`]).
-pub fn sync(
-    world: &mut World,
-    creatures: &mut SystemState<Query<(Entity, &Draws)>>,
-    mut stamps: Local<StampSync>,
-) {
+pub fn sync(world: &mut World, creatures: &mut SystemState<Query<(Entity, &Draws)>>, mut stamps: Local<StampSync>) {
     if !rules::has_rules(world) {
         return;
     }

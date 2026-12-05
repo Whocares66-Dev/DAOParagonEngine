@@ -313,7 +313,10 @@ pub(crate) fn placeable_alphas(
         .iter()
         // slot 0x5C CALL at 0x0074E8A9
         .filter_map(|(entity, object)| {
-            Some((entity, paragon_core::world::objects::scene::draw_alpha(w, object.id(world)?)))
+            Some((
+                entity,
+                paragon_core::world::objects::scene::draw_alpha(w, object.id(world)?),
+            ))
         })
         .collect()
 }

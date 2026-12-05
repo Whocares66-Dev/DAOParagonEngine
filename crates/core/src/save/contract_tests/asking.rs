@@ -15,9 +15,7 @@ use std::sync::Arc;
 
 /// The save screen's clicks heard, by their row.
 fn clicks(w: &World) -> Vec<i32> {
-    w.interface
-        .sounds
-        .iter()
+    w.told_iter::<crate::gui::sound::SoundRequest>()
         .filter_map(|s| match s {
             crate::gui::sound::SoundRequest::Gui { row, column: "Click" } => Some(*row),
             _ => None,

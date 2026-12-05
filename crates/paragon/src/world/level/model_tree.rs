@@ -222,7 +222,9 @@ pub(super) fn spawn_model_tree(
         if skeleton {
             if assembly.root.is_none()
                 && node.kind == "node"
-                && node.name.eq_ignore_ascii_case(paragon_core::rendering::scene_object::ROOT_BONE)
+                && node
+                    .name
+                    .eq_ignore_ascii_case(paragon_core::rendering::scene_object::ROOT_BONE)
             {
                 assembly.root = Some(entity.id());
             }

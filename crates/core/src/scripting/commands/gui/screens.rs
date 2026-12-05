@@ -1035,7 +1035,10 @@ mod tests {
         w.forget_told::<crate::gui::sound::SoundRequest>();
         let (result, _) = run_one_argument_in(&mut w, PLAY_MOVIE, &[I(1)]);
         assert!(result.is_err());
-        assert!(w.told::<crate::gui::sound::SoundRequest>().is_empty(), "no event without the call");
+        assert!(
+            w.told::<crate::gui::sound::SoundRequest>().is_empty(),
+            "no event without the call"
+        );
     }
 
     /// `ForScript_PlayMovie` (0x006DC680): the not-finished byte (+0x84) is set (0x006DC713), so the movie mode, once taken, is

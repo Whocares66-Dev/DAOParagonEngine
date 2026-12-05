@@ -304,7 +304,9 @@ fn creature_set_location_tail(game: &mut Game<'_>, object: u32, area: u32, posit
     // The selection ring placed again (`SetSelectionVfx(+0xA0C, 1)`, 0x006B6DE3) and the equipped items' effects made
     // active (`SetEquippedItemsEffectsActive(true)`, CALL at 0x006B6DEC).
     game.world
-        .tell_on(object, |entity| crate::world::creature::selection_ring::Located { entity });
+        .tell_on(object, |entity| crate::world::creature::selection_ring::Located {
+            entity,
+        });
     suspend::set_equipped_items_effects_active(game, object, true);
     // With the area given and a pool reference (+0xB60, 0x006B6DF7), the creature joins the area's pool of it
     // (`CCArea::AddPooledObject` 0x00687360, CALL 0x006B6E26).

@@ -689,7 +689,11 @@ fn every_effect_handed_is_listed_valid_only_if_its_apply_holds_it() {
         );
         let expected: &[&str] = if told { &[APPLY_EFFECT] } else { &[] };
         assert_eq!(events(&log), expected, "{name} (type {kind}): the script");
-        assert_eq!(w.told::<crate::game::effects::CameraShakeApplied>().len(), shakes, "{name}: shakes");
+        assert_eq!(
+            w.told::<crate::game::effects::CameraShakeApplied>().len(),
+            shakes,
+            "{name}: shakes"
+        );
         if !stands {
             assert_eq!(animation_queued(&w, c), queued_before, "{name}: no animation queued");
         }
@@ -770,7 +774,10 @@ fn a_temporary_shake_is_handed_to_the_camera_with_its_holder() {
     );
     let (mut w, c) = holder("keeper");
     apply_kind(&mut w, None, c, TYPE_CAMERA_SHAKE, DURATION_PERMANENT, 0.0);
-    assert!(w.told::<crate::game::effects::CameraShakeApplied>().is_empty(), "a permanent shake shakes nothing");
+    assert!(
+        w.told::<crate::game::effects::CameraShakeApplied>().is_empty(),
+        "a permanent shake shakes nothing"
+    );
 }
 
 /// If an effect's apply or its APPLY_EFFECT script refuses it, then the effects holder shall never make its visual nor

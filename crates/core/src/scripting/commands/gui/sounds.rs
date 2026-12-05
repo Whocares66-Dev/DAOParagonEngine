@@ -91,7 +91,9 @@ impl Functions<'_> {
                 active,
                 playing: active,
             };
-            self.game.world.tell(SoundRequest::ActivateObject { object: id, active });
+            self.game
+                .world
+                .tell(SoundRequest::ActivateObject { object: id, active });
         }
         Ok(())
     }
@@ -113,7 +115,9 @@ impl Functions<'_> {
                 continue;
             };
             music.enter_state = state;
-            self.game.world.tell(SoundRequest::MusicVolumeState { trigger: id, state });
+            self.game
+                .world
+                .tell(SoundRequest::MusicVolumeState { trigger: id, state });
         }
         Ok(())
     }
@@ -298,9 +302,7 @@ mod tests {
             assert_eq!(flags(&world, o), (true, true), "{o}");
         }
         let mut asked: Vec<u32> = world
-            .interface
-            .sounds
-            .iter()
+            .told_iter::<SoundRequest>()
             .map(|r| match r {
                 SoundRequest::ActivateObject { object, active: false } => *object,
                 other => panic!("{other:?}"),
@@ -518,9 +520,7 @@ mod tests {
             assert_eq!(enter_state(&world, o), Some(1), "{o}");
         }
         let mut asked: Vec<u32> = world
-            .interface
-            .sounds
-            .iter()
+            .told_iter::<SoundRequest>()
             .map(|r| match r {
                 SoundRequest::MusicVolumeState { trigger, state: 4 } => *trigger,
                 other => panic!("{other:?}"),

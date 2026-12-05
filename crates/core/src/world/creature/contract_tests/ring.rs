@@ -177,7 +177,11 @@ fn a_move_to_another_area_files_the_creature_for_its_ring() {
     w.forget_told_on::<crate::world::creature::selection_ring::Located>();
     let here = call(&mut w, a, GET_LOCATION, &[O(a)]).remove(0);
     call(&mut w, b, SET_LOCATION, &[O(b), here.clone()]);
-    assert!(w.told_on::<crate::world::creature::selection_ring::Located>().is_empty(), "within the area");
+    assert!(
+        w.told_on::<crate::world::creature::selection_ring::Located>()
+            .is_empty(),
+        "within the area"
+    );
     call(&mut w, c, SET_LOCATION, &[O(c), here]);
     assert_eq!(w.told_on::<crate::world::creature::selection_ring::Located>(), [c]);
 }

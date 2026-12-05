@@ -681,10 +681,9 @@ pub(super) fn spawn_creature(
         );
         // A weapon is an Object of its own, attached to the body's node (`AttachWeaponToNode` 0x00A66B70), lit apart.
         if let Some(bounds) = loader.object_bounds(std::slice::from_ref(&weapon.model)) {
-            commands.entity(holder).insert(crate::render::lights::FigureObject {
-                bounds,
-                root: own.root,
-            });
+            commands
+                .entity(holder)
+                .insert(crate::render::lights::FigureObject { bounds, root: own.root });
         }
         // A weapon's model is changed with the body's (AnimBaseWield's slot 0x44, 0x00A669C0: the body's, then its two
         // held items').
