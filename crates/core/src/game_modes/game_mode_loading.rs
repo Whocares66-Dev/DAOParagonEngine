@@ -430,6 +430,63 @@ impl World {
     }
 }
 
+/// `GameModeLoading::ResetWorldForLoad` (0x006C5E40), which the light loading runs as it begins (`UpdateLightLoading`
+/// 0x006C8420's first step, after its pause): a transition to another area of the list in memory, the one load that
+/// keeps the area left with its objects. The list swap does not call it; there the list let go takes its objects with
+/// it. Of the area the party is in (`CurrentArea` 0x005FE470), still the area left:
+/// - its sound objects made inactive and the music's intensity 0 (`SetSoundsAndMusicActive(0)` 0x0067C160, CALL
+///   0x006C5E61): the audio host's, as it lets the area's sounds go;
+/// - the area's own effects removed, the remove handlers run and the effects kept listed (its holder's slot 6,
+///   `SEffectsHolder::RemoveAllEffects` 0x007A1710, CALL 0x006C5E75);
+/// - every visual effect destroyed (`VfxManager::DestroyAllEffects` 0x0079E0B0) and every projectile cleared
+///   (0x00442940): the host's, whose drawings of both go with the area's root;
+/// - every running bark ended, each with its conversation's end action (`CAmbientDialogManager::Clear(-1, 1, 1)`, the
+///   pushes at 0x006C5E94 to 0x006C5E98): asked of the bark manager through [`World::bark_clears`];
+/// - the GUI told (its slot +0x12C): no rule of the world's.
+///
+/// In the exe this comes before the party leaves the area (the arrival's step, 0x006C73C0), so a bark's end action runs
+/// before the area's EXIT script; the host, which makes the transition at once, asks it as the transition begins.
+pub fn reset_world_for_load(game: &mut crate::game::Game<'_>) {
+    if let Some(area) = crate::game::party::selection::current_area(game.world) {
+        crate::game::effects::suspend::remove_all_effects_keep(game, area);
+    }
+    let every_bark = crate::conversation::ambient::BarkClear {
+        of: None,
+        cancel_fade: true,
+    };
+    if !game.world.bark_clears.contains(&every_bark) {
+        game.world.bark_clears.push(every_bark);
+    }
+}
+
+#[cfg(test)]
+mod reset_world_for_load_tests {
+    use crate::conversation::ambient::BarkClear;
+    use crate::math::Vec3;
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
+
+    /// When the party goes to another area of the list in memory, the load shall end every running bark, whoever speaks
+    /// it, cutting its speaker's face fade, before the area left is put aside with its objects.
+    /// [GameModeLoading::ResetWorldForLoad 0x006C5E40: Clear(-1, 1, 1) at 0x006C5E94-0x006C5EA1; its one caller
+    /// UpdateLightLoading 0x006C8420]
+    #[test]
+    fn a_transition_within_the_list_ends_every_running_bark() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "here", "here", w.module(), Vec3::ZERO);
+        let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::ZERO);
+        crate::game::party::selection::select(&mut crate::scripting::delivery::functions(&mut w).game, hero, false);
+        w.bark_clears.clear();
+        super::reset_world_for_load(&mut crate::scripting::delivery::functions(&mut w).game);
+        let every_bark = BarkClear {
+            of: None,
+            cancel_fade: true,
+        };
+        assert_eq!(w.bark_clears, [every_bark]);
+        assert!(every_bark.takes(12345, &[]), "a bark between two others than the party is ended too");
+    }
+}
+
 #[cfg(test)]
 impl World {
     /// The area and waypoint of the transition waiting on the queue, as plain strings.

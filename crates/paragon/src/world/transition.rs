@@ -170,6 +170,15 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
         warn!("area transition to {tag}: the load failed: {:?}", failure.reason);
         return;
     }
+    // The light loading's first step resets the world it leaves (`ResetWorldForLoad` 0x006C5E40, core's
+    // `reset_world_for_load`): the area's own effects removed and every bark ended with its end action. The area's
+    // sounds, visual effects and projectiles go with its root below. The list swap has no such step.
+    if same_list {
+        let mut script = world.resource_mut::<ScriptWorld>();
+        script
+            .0
+            .with_installed_tables(|f| paragon_core::game_modes::game_mode_loading::reset_world_for_load(&mut f.game));
+    }
     // The creatures the graphics detail chooses (CCArea::ReadCreatureList 0x00683820, ClientOptions +0x4F0; #438).
     let detail = world.resource::<ScriptWorld>().0.interface.graphics_detail_level;
     let kept = {
