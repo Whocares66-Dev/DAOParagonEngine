@@ -220,8 +220,6 @@ pub(crate) fn with_game<T>(
 /// component's default left, change detection bypassed, so no archetype moves and nothing reads as added), handed to
 /// `call` with the world, and put back after, marked changed as a `Mut` written is. Where `call` despawned the entity (a
 /// creature destroyed by its own step), the component is dropped. None where the entity has none.
-// Its users come with the scripting step (plan-b2c step 5: the command step's and the abilities' bodies).
-#[allow(dead_code)]
 pub(crate) fn body_scope<C, T>(
     world: &mut World,
     entity: Entity,
@@ -230,7 +228,20 @@ pub(crate) fn body_scope<C, T>(
 where
     C: Component<Mutability = Mutable> + Default,
 {
-    let mut held = std::mem::take(world.get_mut::<C>(entity)?.bypass_change_detection());
+    body_scope_or(world, entity, C::default(), call)
+}
+
+/// [`body_scope`] for a component with no default of its own: `placeholder` left in its place for the call.
+pub(crate) fn body_scope_or<C, T>(
+    world: &mut World,
+    entity: Entity,
+    placeholder: C,
+    call: impl FnOnce(&mut World, &mut C) -> T,
+) -> Option<T>
+where
+    C: Component<Mutability = Mutable>,
+{
+    let mut held = std::mem::replace(world.get_mut::<C>(entity)?.bypass_change_detection(), placeholder);
     let answer = call(world, &mut held);
     if let Some(mut slot) = world.get_mut::<C>(entity) {
         *slot = held;
