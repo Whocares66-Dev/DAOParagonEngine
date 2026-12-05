@@ -23,8 +23,9 @@
 //! Stand-ins: the Saving screen is not made; the list in memory is the current area's list (the
 //! engine keeps a list it fast-loaded as well, which is not modelled).
 
-use crate::scripting::ScriptWorld;
+use crate::scripting::rules;
 use crate::world::level::{LevelRoot, module_events::ModuleLoaded};
+use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
 use bevy::render::render_resource::PipelineCache;
 use bevy::render::{Render, RenderApp, RenderSystems};
@@ -158,8 +159,8 @@ impl LoadScreen {
 
 /// The engine's load mode (9) is under way for a load, not a save: a save's loading mode (kind 3) shows the Saving
 /// scene, not this one (saving.rs).
-pub fn load_mode(script: &ScriptWorld) -> bool {
-    script.0.game_mode_controller.mode() == GameMode::Loading && script.0.interface.loading_kind != 3
+pub fn load_mode(state: &paragon_core::world::WorldState) -> bool {
+    state.game_mode_controller.mode() == GameMode::Loading && state.interface.loading_kind != 3
 }
 
 fn show_backdrop(screen: Res<LoadScreen>, mut backdrop: Query<&mut Visibility, With<Backdrop>>) {
@@ -175,25 +176,92 @@ fn show_backdrop(screen: Res<LoadScreen>, mut backdrop: Query<&mut Visibility, W
     }
 }
 
+/// What the load screen's frame reads and keeps of the app.
+#[derive(bevy::ecs::system::SystemParam)]
+struct RunFrame<'w, 's> {
+    screen: ResMut<'w, LoadScreen>,
+    talks: Res<'w, crate::conversation::dialogue::talks::Talks>,
+    module: Res<'w, ModuleLoaded>,
+    compiling: Res<'w, Compiling>,
+    roots: Query<'w, 's, (), With<LevelRoot>>,
+    meshes: Query<'w, 's, (), With<Mesh3d>>,
+    last_mode: Local<'s, GameMode>,
+    last_sent: Local<'s, bool>,
+}
+
+/// What [`run`] reads of the rules before it changes the screen.
+struct RulesSeen {
+    mode: GameMode,
+    loading: bool,
+    loaded_from_save: bool,
+    load_hint: Option<u32>,
+    world_map_asked: bool,
+    travel_state: u8,
+}
+
+/// What [`run`] tells the rules after it changed the screen: the hint taken, the world map's load screen as it was told,
+/// and whether the screen came down after.
+struct RulesTold {
+    hint_taken: bool,
+    world_map_load_screen: bool,
+    down: bool,
+}
+
 /// The load screen's frame. The load's kind chooses the world map as its screen where `SetLoadKind` (0x006C63F0) calls
-/// `UseWorldMapAsScreen`: CALLs 0x006C647A, 0x006C64AC and 0x006C64CF.
-fn run(
-    mut screen: ResMut<LoadScreen>,
-    mut script: ResMut<ScriptWorld>,
-    talks: Res<crate::conversation::dialogue::talks::Talks>,
-    module: Res<ModuleLoaded>,
-    compiling: Res<Compiling>,
-    roots: Query<(), With<LevelRoot>>,
-    meshes: Query<(), With<Mesh3d>>,
-    mut last_mode: Local<GameMode>,
-    mut last_sent: Local<bool>,
-) {
-    let mode = script.0.game_mode_controller.mode();
-    let loading = load_mode(&script);
+/// `UseWorldMapAsScreen`: CALLs 0x006C647A, 0x006C64AC and 0x006C64CF. Exclusive: the world map's load screen is told
+/// through the rules' world (`set_world_map_load_screen`); the rules are read first, the screen changed, then the rules
+/// told, in the order the frame made them.
+fn run(world: &mut World, frame: &mut SystemState<RunFrame>) {
+    if !rules::has_rules(world) {
+        return;
+    }
+    let seen = {
+        let script = rules::rules(world);
+        RulesSeen {
+            mode: script.game_mode_controller.mode(),
+            loading: load_mode(script),
+            loaded_from_save: script.save_marks.loaded_from_save(),
+            load_hint: script.interface.load_hint,
+            world_map_asked: script.interface.loading_world_map_asked,
+            travel_state: script.world_map.travel_state().number(),
+        }
+    };
+    let Ok(frame) = frame.get_mut(world) else {
+        return;
+    };
+    let told = run_screen(frame, &seen);
+    if told.hint_taken {
+        rules::rules_mut(world).interface.load_hint = None;
+    }
+    // Load step 7 waits on the world map's movie only while the load's screen is the world map (+0x14C == 0x10) and its scene is
+    // up (GUIWorldMap +0xBC; 0x006C91F2, 0x006C9206): the script world holds POSTLOADEXIT under the same two tests. Told every
+    // frame, nearly always the same: the hold is read by the load's step, never by change detection, so the world is not
+    // marked changed for it.
+    rules::with_rules_unmarked(world, |script| {
+        script.set_world_map_load_screen(told.world_map_load_screen);
+    });
+    if told.down {
+        rules::rules_mut(world).set_world_map_load_screen(false);
+    }
+}
+
+/// [`run`]'s changes of the screen, from what the rules held at the frame's start.
+fn run_screen(frame: RunFrame, seen: &RulesSeen) -> RulesTold {
+    let RunFrame {
+        mut screen,
+        talks,
+        module,
+        compiling,
+        roots,
+        meshes,
+        mut last_mode,
+        mut last_sent,
+    } = frame;
+    let mode = seen.mode;
+    let loading = seen.loading;
+    let mut hint_taken = false;
     // Begun: the load mode is entered (a saved game, a transition), or the module's first area of a new game is made.
-    if (loading && *last_mode != GameMode::Loading)
-        || (module.sent && !*last_sent && !script.0.save_marks.loaded_from_save())
-    {
+    if (loading && *last_mode != GameMode::Loading) || (module.sent && !*last_sent && !seen.loaded_from_save) {
         screen.pending = true;
     }
     *last_mode = mode;
@@ -205,14 +273,10 @@ fn run(
         screen.closed = false;
         screen.calm = 0;
         screen.since = Some(std::time::Instant::now());
-        // SetLoadHint resolved its row when it was called (core); a text the talk table lacks leaves the earlier one.
-        if let Some(text) = script
-            .0
-            .interface
-            .load_hint
-            .take()
-            .and_then(|strref| talks.string(strref))
-        {
+        // SetLoadHint resolved its row when it was called (core); a text the talk table lacks leaves the earlier one. The
+        // hint is taken from the rules either way ([`run`]).
+        hint_taken = true;
+        if let Some(text) = seen.load_hint.and_then(|strref| talks.string(strref)) {
             screen.hint = text;
         }
         // Only the Loading scene shows the hint; a hint a "?" is in is a missing string, which the movie ignores.
@@ -220,11 +284,7 @@ fn run(
         // 0x006C6060: the world map's scene up (GUIWorldMap +0xBC, the test at 0x006C6077) and a travel under way (WorldMap +0xA8 non-zero), called by
         // `SetLoadKind` for the kinds 4, 5 and 7 alone (CALLs 0x006C647A, 0x006C64AC, 0x006C64CF); the area load steps' kind
         // that follows leaves the screen they chose (core's `loading_world_map_asked`).
-        if paragon_core::gui::system::keeps_world_map_up(
-            script.0.interface.loading_world_map_asked,
-            screen.world_map,
-            script.0.world_map.travel_state().number(),
-        ) {
+        if paragon_core::gui::system::keeps_world_map_up(seen.world_map_asked, screen.world_map, seen.travel_state) {
             screen.kind = Kind::WorldMap;
         }
         screen.text = if screen.kind == Kind::Town && !screen.hint.contains('?') {
@@ -234,16 +294,13 @@ fn run(
         };
         info!("load screen: {:?} up (hint {:?})", screen.kind, screen.text);
     }
-    // Load step 7 waits on the world map's movie only while the load's screen is the world map (+0x14C == 0x10) and its scene is
-    // up (GUIWorldMap +0xBC; 0x006C91F2, 0x006C9206): the script world holds POSTLOADEXIT under the same two tests. Told every
-    // frame, nearly always the same: the hold is read by the load's step, never by change detection, so the world is not
-    // marked changed for it.
-    script
-        .bypass_change_detection()
-        .0
-        .set_world_map_load_screen(screen.up && screen.kind == Kind::WorldMap && screen.world_map);
+    let mut told = RulesTold {
+        hint_taken,
+        world_map_load_screen: screen.up && screen.kind == Kind::WorldMap && screen.world_map,
+        down: false,
+    };
     if !screen.up {
-        return;
+        return told;
     }
     let shown = screen.since.map_or(0.0, |t| t.elapsed().as_secs_f32());
     if !screen.outro {
@@ -261,9 +318,10 @@ fn run(
     if screen.outro && (!screen.movie || !waits || screen.closed || shown > SHOWN_MOST + 5.0) {
         screen.up = false;
         screen.outro = false;
-        script.0.set_world_map_load_screen(false);
+        told.down = true;
         info!("load screen: down");
     }
+    told
 }
 
 #[cfg(test)]
