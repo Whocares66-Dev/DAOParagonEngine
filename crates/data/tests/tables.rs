@@ -213,7 +213,8 @@ fn a_merged_tables_rows_columns_and_hashed_cells() {
     }
 
     // The abilities: their rows and columns, and a cell read both ways. The core's abi_base 551 rows (no Documents
-    // here, so no offers.xml: an unlisted offer's files are left out, as the game leaves them, DAOLib #249); 51 columns.
+    // here, so no offers.xml: an unlisted offer's files are left out, as the game leaves them, DAOLib #249); 51
+    // columns.
     let abilities = index.worksheet_rows(1).expect("abilities");
     let columns = index.worksheet_columns(1).expect("abilities' columns");
     assert!(abilities.len() >= 551 && columns.len() == 51);
@@ -223,7 +224,8 @@ fn a_merged_tables_rows_columns_and_hashed_cells() {
         index.worksheet_cell_hashed(1, abilities[10], hash("Label")).expect("by hash")
     );
 
-    // The rows in the engine's order, sorted by ID: the classes' index 2 is the Wizard (2) whatever file comes first (#160).
+    // The rows in the engine's order, sorted by ID: the classes' index 2 is the Wizard (2) whatever file comes first
+    // (#160).
     assert!(abilities.windows(2).all(|w| w[0] < w[1]));
     let classes = index.worksheet_rows(3).expect("classes");
     assert_eq!(&classes[..4], &[0, 1, 2, 3]);

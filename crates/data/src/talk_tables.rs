@@ -12,8 +12,8 @@ use paragon_formats::tlk;
 use std::sync::{Arc, Mutex};
 
 /// The game's talk tables (`CTlkTable`, DAOLib #106, `dev/FILES.md` "Talk tables"), read through the install: the
-/// core's, the add-ins' and offers' (when the index has them) and the campaign's, searched in the game's order, the first
-/// table that holds an id answering. No lookup reads a gender: the hero's being female puts the `_f` tables ahead
+/// core's, the add-ins' and offers' (when the index has them) and the campaign's, searched in the game's order, the
+/// first table that holds an id answering. No lookup reads a gender: the hero's being female puts the `_f` tables ahead
 /// (`set_female`). Shared with the scripts' host (`GetStringByStringId`, `GetTlkTableString`), so cheap to clone.
 #[derive(Clone, Default)]
 pub struct Talks(Arc<Mutex<TalkState>>);
@@ -36,9 +36,10 @@ struct TalkState {
 /// core's `install::LoadOrder` (through [`Strings::tables`]), which reads the add-ins, the offers and the campaign's
 /// packages from the install, until the install itself is Paragon's to read (issue #565, the index). `male` is the
 /// tables in the order for a male hero, the load order with one setting of the gender (`CTlkTable::SetGender`
-/// 0x004E5CF0): its plain tables reversed ahead of the `_f` ones in theirs. The plain tables reversed back, then the `_f`
-/// ones, are the load order as every setting of a gender orders it, a setting moving the tables of one gender ahead of
-/// the rest in reverse and keeping the rest in theirs. A table that cannot be read is left out and its error kept.
+/// 0x004E5CF0): its plain tables reversed ahead of the `_f` ones in theirs. The plain tables reversed back, then the
+/// `_f` ones, are the load order as every setting of a gender orders it, a setting moving the tables of one gender
+/// ahead of the rest in reverse and keeping the rest in theirs. A table that cannot be read is left out and its error
+/// kept.
 fn load_order(index: &Index, male: &Strings) -> (Vec<talk_tables::Entry>, Option<daolib_sys::Error>) {
     let names = male.tables();
     let plain = names.iter().filter(|(_, female)| !female).rev();
@@ -102,16 +103,16 @@ impl Talks {
     /// `TalkTables::set_gender`).
     ///
     /// `SetGender` walks its list once and moves each table of the gender set to the front (`RemoveAt(index)`,
-    /// `InsertAt(entry, 0)`), on every call: as a campaign loads (0x006C7B7C), by SetPartyLeader (0x006361D5) and by the
-    /// hero's appearance taking a gender (0x006A6915, 0x006A692B). The tables of that gender so end up ahead of the
+    /// `InsertAt(entry, 0)`), on every call: as a campaign loads (0x006C7B7C), by SetPartyLeader (0x006361D5) and by
+    /// the hero's appearance taking a gender (0x006A6915, 0x006A692B). The tables of that gender so end up ahead of the
     /// others in the reverse of the order they had, and a second setting of the same gender reverses them again; the
     /// other gender's tables keep the order the settings before left them.
     ///
     /// Left: the order after more than one setting. Here a setting of the gender already held changes nothing, and a
     /// change orders the tables as one setting does from the load order. The two differ only where two tables of one
     /// gender hold the same id with different text. paragon-formats' list keeps the engine's order setting by setting;
-    /// it waits on a template's localised text ([`Talks::text_of`]) leaving DAOLib's tables, which are built whole for a
-    /// gender, so that the two keep one order. The error of a reading that failed comes back.
+    /// it waits on a template's localised text ([`Talks::text_of`]) leaving DAOLib's tables, which are built whole for
+    /// a gender, so that the two keep one order. The error of a reading that failed comes back.
     pub fn set_female(&self, female: bool) -> Option<daolib_sys::Error> {
         let mut state = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.female == female {

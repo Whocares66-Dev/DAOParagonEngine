@@ -1847,8 +1847,8 @@ impl Drop for Index {
 struct Kept(std::sync::Mutex<Vec<std::sync::Arc<dyn std::any::Any + Send + Sync>>>);
 
 impl Index {
-    /// The value of type `T` kept on this install, made by `make` the first time it is asked for and the same one after.
-    /// `make` runs under the lock that guards the kept values, so it asks for no other kept value.
+    /// The value of type `T` kept on this install, made by `make` the first time it is asked for, the same one
+    /// after. `make` runs under the lock that guards the kept values, so it asks for no other kept value.
     pub fn kept<T: std::any::Any + Send + Sync>(&self, make: impl FnOnce() -> T) -> std::sync::Arc<T> {
         let mut kept = self.1.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(found) = kept

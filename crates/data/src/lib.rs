@@ -10,8 +10,8 @@
 //! - [`install_data`]: core's data trait answered from the install, which the script functions and the rules ask: the
 //!   data tables as `GetM2DA*` reads them, the talk tables' strings, the templates and the items they carry.
 //! - [`item_views`]: an item as the interface's movies read it, its template's and base item's texts read once.
-//! - [`tables`]: the data tables' cells, rows and columns, of a table file or a merged table, read by paragon-formats and
-//!   kept on the install; an area's colour grade.
+//! - [`tables`]: the data tables' cells, rows and columns, of a table file or a merged table, read by
+//!   paragon-formats and kept on the install; an area's colour grade.
 //! - [`talk_tables`]: the text of a string id, in the order of the hero's gender.
 //! - [`conversations`]: a conversation's `.dlg` as core's plain file.
 //! - [`templates`]: a creature's, placeable's, item's, store's and trigger's template as the script world takes it.

@@ -258,7 +258,7 @@ impl Tables for Index {
             .columns()
             .iter()
             .enumerate()
-            .filter_map(|(c, column)| Some((column.hash, t.cell(at, c)?.into())))
+            .filter_map(|(c, column)| Some((column.hash, Cell::from(t.cell(at, c)?))))
             .collect()))
     }
 
@@ -329,7 +329,7 @@ impl Tables for Index {
             .columns()
             .iter()
             .enumerate()
-            .filter_map(|(c, column)| Some((column.hash, merged.cell(at, c)?.into())))
+            .filter_map(|(c, column)| Some((column.hash, Cell::from(merged.cell(at, c)?))))
             .collect()))
     }
 }
