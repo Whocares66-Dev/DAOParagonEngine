@@ -1984,7 +1984,8 @@ extern "C"
     // bytes with Paragon's state, given as the views above (daolib-sys fills them from its Saved* model), laid over
     // what core read of them. An object is matched with the file's by its id; what Paragon does not carry stays as
     // the file has it, and an object of the views the file lacks is made, with a fresh id if its own is taken. The
-    // areas given are laid over those of the original of the same tag. Null for an original that is not a save.
+    // areas given are laid over those of the original of the same tag, and one the original lacks is added after its own
+    // (CSAreaList::PrepareSaveStructs 0x006FB3A0). Null for an original that is not a save.
     typedef struct dl_save_written dl_save_written;
     dl_save_written *dl_save_write(const uint8_t *original, size_t len, const dl_sv_top *top, const dl_sv_area *areas,
                                    uint32_t area_count);

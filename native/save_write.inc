@@ -1742,8 +1742,13 @@ extern "C"
                 const std::wstring tag = Wide(view.tag);
                 auto at = std::find_if(save.areas.begin(), save.areas.end(),
                                              [&](const auto &a) { return SameText(a.tag, tag); });
-                if (at == save.areas.end() && fresh)
+                if (at == save.areas.end())
                 {
+                    // An area the file holds no struct for (every area of a blank; one the game entered since the file
+                    // was saved, a travel to a list it never held, #542): `CSAreaList::PrepareSaveStructs` (0x006FB3A0)
+                    // grows the area list (0x006FB817) by a fresh ARE1 for each loaded area without one, after the
+                    // structs it keeps, sets its Tag (0x006FB985), and `CCArea::WriteToSave` (0x00683C80) fills it. The
+                    // file's other areas keep their places and bytes.
                     sv::Area made;
                     made.tag = tag;
                     made.id = ctx.Claim(view.id);
@@ -1751,11 +1756,6 @@ extern "C"
                     made.minCreatureImportance = 1;
                     save.areas.push_back(std::move(made));
                     at = save.areas.end() - 1;
-                }
-                if (at == save.areas.end())
-                {
-                    ctx.notes.push_back("area " + Utf8(tag) + " is not in the original: not written");
-                    continue;
                 }
                 PutArea(ctx, *at, view);
             }

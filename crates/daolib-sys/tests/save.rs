@@ -818,6 +818,64 @@ fn a_triggers_outline_and_class_round_trip_through_a_das() {
     assert_eq!((back.trigger_type, back.music), (Some(5), Some(music)));
 }
 
+/// `CSAreaList::PrepareSaveStructs` (0x006FB3A0): a save made after a travel to an area the save it is laid over has no
+/// struct for holds that area in a struct of its own after the file's (the area list grown at 0x006FB817, the Tag set at
+/// 0x006FB985), filled as `CCArea::WriteToSave` (0x00683C80) fills it; the file's areas keep their places and contents, and
+/// the save written again over itself is the same bytes (#542). With no install: over a save written on core's blank.
+#[test]
+fn prepare_save_structs_0x006fb3a0_adds_an_area_the_save_laid_over_lacks() {
+    use daolib_sys::save::{SavedArea, SavedTrigger};
+    let mut save = Save::from_parts(
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        vec![SavedArea {
+            tag: "tst100ar".into(),
+            id: 4000,
+            whole: true,
+            ..Default::default()
+        }],
+        vec!["tst100ar".into()],
+        0,
+        4000,
+    );
+    save.hero.id = 4;
+    save.hero.template = "default_player".into();
+    save.hero.tag = "player".into();
+    let first = save
+        .write_original(&daolib_sys::save::blank().expect("blank"))
+        .expect("written");
+    let mut travelled = Save::parse(&first.bytes).expect("reads");
+    let before = travelled.area("tst100ar").expect("the file's area");
+    let trigger = SavedTrigger {
+        id: 4101,
+        kind: "TRGR".into(),
+        position: [5.0, 6.0, 0.0],
+        orientation: [0.0, 0.0, 0.0, 1.0],
+        active: true,
+        geometry: vec![[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [0.0, 1.0, 0.0]],
+        trigger_type: Some(0),
+        ..Default::default()
+    };
+    travelled.areas.push(SavedArea {
+        tag: "tst200ar".into(),
+        id: 4100,
+        triggers: vec![trigger.clone()],
+        whole: true,
+        ..Default::default()
+    });
+    let second = travelled.write_original(&first.bytes).expect("written");
+    let back = Save::parse(&second.bytes).expect("reads");
+    assert_eq!(back.area_tags, vec!["tst100ar".to_owned(), "tst200ar".to_owned()]);
+    assert_eq!(back.area("tst100ar"), Some(before), "the file's area is as it was");
+    let added = back.area("tst200ar").expect("the area travelled to is held");
+    assert_eq!(added.id, 4100);
+    assert_eq!(added.triggers.len(), 1);
+    assert_eq!(added.triggers[0].geometry, trigger.geometry);
+    let again = back.write_original(&second.bytes).expect("written");
+    assert!(again.bytes == second.bytes, "the rewrite changed the file");
+}
+
 /// `CCPlayer::LoadFromSavegame` (0x0069DBB0): the player's MapZoom (field 16295, set at 0x0069DC81) and LegendVisible (16296,
 /// any byte but 0 true, set at 0x0069DCB1) are kept by a save and read back from it, and a save that does not carry them
 /// (0x0069DC53 taken) has a new party's, 1.0 and false (`CreateParty` 0x0069D200). Through a written blank save, no install.
