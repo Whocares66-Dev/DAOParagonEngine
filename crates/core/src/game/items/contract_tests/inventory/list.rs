@@ -294,12 +294,12 @@ fn a_move_into_the_items_own_list_at_another_entrys_place_takes_it_out_and_adds_
     );
 }
 
-/// When an item is moved into the creature's inventory that already holds it, the inventory shall immediately take it out
-/// and add it again where it was, as a move from any other holder: a backpack with no room refuses it, and one with
-/// room keeps its order. [`MoveItemTo` 0x00762990 at 0x00762A26 compares the item's location (+0x4E8), which is the
-/// Backpack `ItemLocation::Add` 0x00762240 stored, with the `Inventory` the creature gives (0x006BA800): never the
-/// same, so `CanAddChecked` at 0x00762AAD is asked with the item still in its list, and the add is given the place found
-/// before it left]
+/// When an item is moved into the creature's inventory that already holds it, the inventory shall immediately take it
+/// out and add it again where it was, as a move from any other holder: a backpack with no room refuses it, and one
+/// with room keeps its order. [`MoveItemTo` 0x00762990 at 0x00762A26 compares the item's location (+0x4E8), which is
+/// the Backpack `ItemLocation::Add` 0x00762240 stored, with the `Inventory` the creature gives (0x006BA800): never the
+/// same, so `CanAddChecked` at 0x00762AAD is asked with the item still in its list, and the add is given the place
+/// found before it left]
 #[test]
 fn a_move_into_the_inventory_that_holds_the_item_is_a_move_like_any_other() {
     let mut g = Bench::new();

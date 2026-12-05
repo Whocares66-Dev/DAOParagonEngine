@@ -209,8 +209,8 @@ fn delay_event_files_the_event_its_seconds_later() {
         Delay { name: "a day back is none", seconds: -7_200.0, delay_ms: 0 },
         Delay { name: "minus infinity is none", seconds: f32::NEG_INFINITY, delay_ms: 0 },
         Delay { name: "minus zero is none", seconds: -0.0, delay_ms: 0 },
-        // The indefinite (-2^31) added to the time of day as an unsigned count is not below a day's: the timer carries a
-        // day and keeps the count less a day's milliseconds, 32 bits wide, so the pair filed reads 2^31 ms on.
+        // The indefinite (-2^31) added to the time of day as an unsigned count is not below a day's: the timer carries
+        // a day and keeps the count less a day's milliseconds, 32 bits wide, so the pair filed reads 2^31 ms on.
         Delay { name: "a NaN is the truncation's indefinite, carried as an unsigned count", seconds: f32::NAN, delay_ms: -i64::from(i32::MIN) },
     ];
     /// The world timer's reading when the script runs, far enough on that the NaN's delay back stays within it.

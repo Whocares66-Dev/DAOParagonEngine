@@ -215,9 +215,9 @@ pub fn effect_counter(world: &World) -> i32 {
 }
 
 /// The effect counter put back from a save, as the load stores the field's own value (`GetRawDword` into
-/// `s_nextEffectId`, GameModeLoading.cpp:1464; 1 where the save has none, which the save's reader gives): the next effect
-/// made takes `next`, so it does not number from 1 beside the restored effects under their saved ids. A counter of 0
-/// is kept, and gives the id 0.
+/// `s_nextEffectId`, GameModeLoading.cpp:1464; 1 where the save has none, which the save's reader gives): the next
+/// effect made takes `next`, so it does not number from 1 beside the restored effects under their saved ids. A counter
+/// of 0 is kept, and gives the id 0.
 pub fn restore_effect_counter(world: &mut World, next: i32) {
     world.effect_events.last_id = next.wrapping_sub(1);
 }

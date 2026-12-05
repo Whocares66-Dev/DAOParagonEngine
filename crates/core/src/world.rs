@@ -91,9 +91,9 @@ pub struct World {
     /// the object that queued it, which is not always the event's creator, and which a save writes as field 0x40F9).
     /// The last is set for an event whose due time the exe keeps with milliseconds outside a day (`WorldTimer::AddTime`
     /// 0x00A35B90 for a delay that takes the time of day below 0; a save's record read so): the day of that pair, whose
-    /// milliseconds are then the event's count less that day's. `CompareTimes` (0x00A35BE0) answers -2 with such a time on
-    /// either side, so the queue's walks pass it by and the drain takes it as due
-    /// (world/state/ai_master.rs, `insert_later`).
+    /// milliseconds are then the event's count less that day's. `CompareTimes` (0x00A35BE0) answers -2 with such a time
+    /// on either side, so the queue's walks pass it by and the drain takes it as due (world/state/ai_master.rs,
+    /// `insert_later`).
     queue: Vec<(u32, Queued, u32, Option<i32>)>,
     /// The world held: a script's cutscene (game mode 5) is playing. Its enter (0x00692980) calls 0x005D5540(1) at
     /// 0x00692B17, which pauses the world timer (app+0xD4) and sets app+0x100, then unpauses the animation manager and
