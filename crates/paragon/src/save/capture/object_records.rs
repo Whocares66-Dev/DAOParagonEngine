@@ -287,6 +287,9 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         tactics: crate::save::savecommand::tactics_of(world, id),
         // Not laid over the file's (save_write.inc): the hero's portrait camera rides along as the save had it.
         portrait: None,
+        // Not captured: the next animation (+0x140, `CCObject::SaveToStruct` 0x00697EE0 at 0x00697FB2) is the drawn
+        // creature's clip set's, out of the world this reads; nor written by DAOLib's typed writer (savewrite.rs).
+        looping_animation: None,
     })
 }
 

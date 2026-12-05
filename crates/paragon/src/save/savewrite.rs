@@ -34,10 +34,11 @@ fn creature_quirks(c: &mut SavedCreature, deactivating: &dyn Fn(u32) -> bool) {
 /// has a deactivation pending.
 ///
 /// Left of `CCObject::SaveToStruct` (0x00697EE0):
-/// - ObjectLoopingAnimation (0x3F80, the model's +0x140, 0x00697FB2 to 0x00697FF2): DAOLib's records and native writer
-///   carry no such field. The exe's load plays the saved id from its start (`CCObject::LoadFromStruct` 0x00698F9D to
-///   0x00699045); Paragon's plays the loop of the resumed PlayAnimation step instead
-///   (`paragon_core::game::carry_out::PlayAnimationStep::read`).
+/// - ObjectLoopingAnimation (0x3F80, the model's +0x140, 0x00697FB2 to 0x00697FF2): DAOLib's native writer carries no
+///   such field, and the capture does not hold the drawn creature's next animation. The exe's load plays the saved id
+///   (`CCObject::LoadFromStruct` 0x00698F9D to 0x00699045), as Paragon's does for an area creature of an original's
+///   file (`SavedCreature::looping_animation`, #566); a save of Paragon's comes back with the loop of the resumed
+///   PlayAnimation step alone (`paragon_core::game::carry_out::PlayAnimationStep::read`).
 /// - The event script's set byte (+0x288, 0x006980ED): the script is written whether set over the template's or not, and
 ///   a load leaves one equal to the script the object has (`CCObject::LoadFromStruct` 0x0069919B).
 /// - The branch that writes no commands and a blank action queue (0x006982F7 to 0x0069834D), taken where the loading

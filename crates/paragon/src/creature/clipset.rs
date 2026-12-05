@@ -163,6 +163,25 @@ impl ClipSet {
         self.play_node(player, node, blend)
     }
 
+    /// The row a creature restored from a save was saved looping, `node` its clip, played as the main clip over `blend`
+    /// (`CCObject::LoadFromStruct` 0x00698ED0), the rows recorded as core's
+    /// [`load_saved`](paragon_core::animation::playing::PlayingRows::load_saved) has it: made the next row, then
+    /// played. It does not loop unless the caller asks.
+    pub fn load_saved<'p>(
+        &mut self,
+        player: &'p mut AnimationPlayer,
+        row: i32,
+        node: AnimationNodeIndex,
+        blend: Duration,
+    ) -> &'p mut ActiveAnimation {
+        let table = self
+            .table
+            .as_ref()
+            .map(|t| t.0.as_ref() as &dyn paragon_core::world::game::Data);
+        self.rows.load_saved(row, table);
+        self.play_node(player, node, blend)
+    }
+
     /// A clip the movement controller plays as its tree's own (a cycle): recorded as the movement tree, [`MOVEMENT_ANIMATION`].
     /// A transition clip (a start, a stop, a standing turn) is [`play_transition`](Self::play_transition)'s.
     pub fn play_movement<'p>(
@@ -716,6 +735,20 @@ mod tests {
         assert_eq!(set.row(), ROW_A);
         set.play(&mut player, ROW_B, b, Duration::ZERO);
         assert_eq!(set.row(), ROW_B);
+    }
+
+    /// A creature restored from a save is shown in the row it was saved looping (`CCObject::LoadFromStruct` 0x00698ED0,
+    /// #566): its clip takes the place of the pause the creature was drawn in, and the row is both its playing and its
+    /// next one, the next set before the play (0x00698FDC) where a plain play leaves the pause.
+    #[test]
+    fn load_from_struct_0x00698ed0_shows_the_row_saved_looping_in_place_of_the_pause() {
+        let (pause, sitting) = nodes();
+        let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
+        set.play(&mut player, PAUSE_ROW, pause, Duration::ZERO).repeat();
+        set.load_saved(&mut player, ROW_B, sitting, BLEND_TWO_AND_A_HALF).repeat();
+        assert_eq!(set.main(), Some(sitting));
+        assert_eq!((set.row(), set.next_animation()), (ROW_B, ROW_B));
+        assert!(set.releasing.contains(&pause));
     }
 
     /// `AnimBase::AnimBase` (0x00A60B50) stores 0 in +0x13C and +0x144 (0x00A60C66, 0x00A60C76): a base that has played nothing

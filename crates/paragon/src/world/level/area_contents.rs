@@ -746,6 +746,16 @@ fn make_area_contents(
             crate::scripting::with_functions(world, &install.0, script_cache, None, |f| {
                 crate::save::savegame::saved_objects::apply_saved(f, object, saved)
             });
+            // The row it was saved looping (`CCObject::LoadFromStruct` 0x00698ED0, 0x00698F90 to 0x00699045), where the
+            // save has one, played again in place of the pause its drawing stood it in: a creature saved sitting sits
+            // (#566). The exe asks for an animation base; here, the drawn creature's clips.
+            if let crate::save::savegame::SavedObject::Creature(c) = saved
+                && let (Some(row), Some(d), Some((entity, _))) = (c.looping_animation, d.as_deref_mut(), &drawn_as)
+            {
+                d.commands
+                    .entity(*entity)
+                    .insert(crate::scripting::performer::play_rows::SavedAnimation(row as i32));
+            }
         } else {
             // Its first entry (add-to-area 0x006B6BC0: +0xC54 still 0, as an area's placed creatures keep it) queues its SPAWN
             // to itself, the event naming no creator, when the area's waiting list is entered (DAOLib dev/LOAD_EVENTS.md

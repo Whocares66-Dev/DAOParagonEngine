@@ -92,7 +92,21 @@ impl PlayingRows {
     pub fn set_next(&mut self, row: i32) {
         self.next = row;
     }
+
+    /// The row a body's object was saved looping (SavegameObjectLoopingAnimation, 0x3F80), as the object's restore from
+    /// a save gives it back (`CCObject::LoadFromStruct` 0x00698ED0, where the struct has the field and the object an
+    /// animation base): made the next row first (the store at +0x140, 0x00698FDC), then played (`SetCurrentAnimation`
+    /// 0x00A5FCC0, the call at 0x00699045, at [`LOAD_BLEND`]). A looping row is its own next; a one-shot hands to its
+    /// `TransitionTo`, or, naming none, to itself, where a plain play would leave the next row it had.
+    pub fn load_saved(&mut self, row: i32, data: Option<&dyn Data>) {
+        self.set_next(row);
+        self.play(row, data);
+    }
 }
+
+/// The blend a restored object's saved looping row is played at (`CCObject::LoadFromStruct` 0x00698ED0): the float 2.5
+/// at 0x00B03B08, pushed at 0x0069902F, a rate in weight a second (0.4 s).
+pub const LOAD_BLEND: f32 = 2.5;
 
 /// The next row after a play of `row`: a looping row is its own next; a one-shot's is its `TransitionTo` where that is
 /// not 0, its low word (`MOVZX EAX, AX` at 0x00A5F49F); a one-shot without one leaves `next` as it was.
@@ -155,6 +169,22 @@ mod tests {
             );
         }
         assert_eq!(rows.plays(), 4);
+    }
+
+    /// A body whose object is restored from a save plays the row it was saved looping and hands on to it
+    /// (`CCObject::LoadFromStruct` 0x00698ED0, #566): a creature saved sitting plays its sitting loop, its own next; a
+    /// one-shot saved there hands to its `TransitionTo`, or, naming none, to itself.
+    #[test]
+    fn load_from_struct_0x00698ed0_plays_the_row_saved_looping_and_hands_on_to_it() {
+        for (row, next) in [(LOOP, LOOP), (ENTER, LOOP), (GESTURE, GESTURE)] {
+            let mut rows = PlayingRows::default();
+            rows.load_saved(row, Some(&ROWS));
+            assert_eq!(
+                (rows.current(), rows.previous(), rows.next()),
+                (row, MOVEMENT_TREE, next),
+                "row {row}"
+            );
+        }
     }
 
     /// A looping row asked for again is still recorded: the previous row becomes that same row.

@@ -3,7 +3,8 @@
 //! struct written through its GFF4 editor ([`paragon_core::world::state::record::Source`] and [`Sink`]). Each reads or sets
 //! what the file has at a label and knows nothing of what the field is for; a record's declaration or a class's handle says
 //! which label a field is and at what width. A save's placeable structs are kept with their records for the load
-//! ([`keep_placeable_structs`]) and written again by the placeable's class over DAOLib's typed writer ([`write_placeables`]).
+//! ([`keep_placeable_structs`]) and written again by the placeable's class over DAOLib's typed writer
+//! ([`write_placeables`]); a save's creatures are given the fields their typed records lack ([`keep_creature_fields`]).
 
 use daolib_sys::{Gff3, Gff4Editor, Gff4Node};
 use paragon_core::scripting::value::OBJECT_INVALID;
@@ -134,23 +135,48 @@ impl Sink for SaveStruct<'_, '_> {
 /// reads its fields from ([`paragon_core::world::objects::placeable::saved::load_from_struct`]). The area is the save's
 /// ARE1 of the same tag (its list 16010); a record no struct matches keeps none.
 pub fn keep_placeable_structs(file: &std::sync::Arc<daolib_sys::Gff4>, area: &mut daolib_sys::save::SavedArea) {
-    use paragon_core::save::labels;
-    let Some(node) = file
-        .root()
-        .into_iter()
-        .flat_map(|r| r.list(labels::AREA_LIST))
-        .find(|a| a.string(labels::TAG).is_some_and(|t| t.eq_ignore_ascii_case(&area.tag)))
-    else {
+    let Some(node) = saved_area(file, &area.tag) else {
         return;
     };
-    let by_id: std::collections::HashMap<u32, Gff4Node<'_>> = node
-        .list(labels::AREA_PLACEABLES)
-        .into_iter()
-        .filter_map(|p| Some((p.int(labels::OBJECT_ID)? as u32, p)))
-        .collect();
+    let by_id = by_object_id(&node, paragon_core::save::labels::AREA_PLACEABLES);
     for p in &mut area.placeables {
         p.fields = by_id.get(&p.id).and_then(|n| n.owned(file));
     }
+}
+
+/// Each creature of the save's area given what its struct holds that DAOLib's typed record does not carry, matched by
+/// its ObjectID in the area's list (16011): its looping animation (SavegameObjectLoopingAnimation 16256, which
+/// `CCObject::LoadFromStruct` 0x00698ED0 reads as a dword where the struct has it, 0x00698F90 to 0x00698FC6). A record
+/// no struct matches, or whose struct has no such field, keeps none.
+pub fn keep_creature_fields(file: &std::sync::Arc<daolib_sys::Gff4>, area: &mut daolib_sys::save::SavedArea) {
+    use paragon_core::save::labels;
+    let Some(node) = saved_area(file, &area.tag) else {
+        return;
+    };
+    let by_id = by_object_id(&node, labels::AREA_CREATURES);
+    for c in &mut area.creatures {
+        c.looping_animation = by_id
+            .get(&c.id)
+            .and_then(|n| n.int(labels::OBJECT_LOOPING_ANIMATION))
+            .map(|row| row as u32);
+    }
+}
+
+/// The save's area struct of a tag: an ARE1 of the top struct's list 16001.
+fn saved_area<'f>(file: &'f daolib_sys::Gff4, tag: &str) -> Option<Gff4Node<'f>> {
+    use paragon_core::save::labels;
+    file.root()
+        .into_iter()
+        .flat_map(|r| r.list(labels::AREA_LIST))
+        .find(|a| a.string(labels::TAG).is_some_and(|t| t.eq_ignore_ascii_case(tag)))
+}
+
+/// The structs of one of an area's object lists, by their ObjectID.
+fn by_object_id<'f>(area: &Gff4Node<'f>, list: u32) -> std::collections::HashMap<u32, Gff4Node<'f>> {
+    area.list(list)
+        .into_iter()
+        .filter_map(|o| Some((o.int(paragon_core::save::labels::OBJECT_ID)? as u32, o)))
+        .collect()
 }
 
 /// A save's bytes with each placeable struct of every area written again by the placeable's class from the world

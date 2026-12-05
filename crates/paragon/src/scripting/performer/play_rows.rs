@@ -57,6 +57,63 @@ pub(in crate::scripting) fn start_rows(
     }
 }
 
+/// The row a creature restored from a save was saved looping (SavegameObjectLoopingAnimation,
+/// `CCObject::LoadFromStruct` 0x00698ED0): played by [`saved_animations`] when its performer is there.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct SavedAnimation(pub i32);
+
+/// Each restored creature's [`SavedAnimation`] given to its animation set as the load gives it, once its clips are in:
+/// not through `CCObject::Play` (no replacement row, no draw for the pause's speed, no look-at resumed), but straight
+/// to the base (`AnimBase::SetCurrentAnimation` 0x00A5FCC0, the call at 0x00699045: speed 1.0, the blend
+/// [`LOAD_BLEND`](paragon_core::animation::playing::LOAD_BLEND)), the row made the next first
+/// ([`ClipSet::load_saved`]). A creature whose trees have no clip for the row keeps the pause. Before [`start_rows`]
+/// and [`play_rows`], so that a command the load resumed plays over it, as it does in the exe.
+pub(in crate::scripting) fn saved_animations(
+    mut commands: Commands,
+    install: Res<crate::world::level::Install>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
+    mut clip_assets: crate::audio::creature_sound::NamedClips,
+    mut placed: Query<(
+        Entity,
+        &SavedAnimation,
+        &mut Performer,
+        &mut AnimationPlayer,
+        &mut ClipSet,
+        &AnimationGraphHandle,
+        &crate::world::level::ClipRest,
+        &crate::world::level::ClipTree,
+    )>,
+) {
+    let data = InstallData::new(&install.0, None);
+    for (entity, saved, mut performer, mut player, mut set, graph, rest, tree) in &mut placed {
+        commands.entity(entity).remove::<SavedAnimation>();
+        let row = saved.0;
+        let node = if row == crate::creature::clipset::PAUSE_ROW {
+            Some(performer.pause)
+        } else {
+            load_row(
+                &install.0,
+                &mut graphs,
+                &mut clip_assets,
+                graph,
+                rest,
+                tree,
+                &mut performer,
+                row,
+            )
+            .map(|(node, _)| node)
+        };
+        let Some(node) = node else {
+            continue;
+        };
+        let blend = Duration::from_secs_f32(1.0 / paragon_core::animation::playing::LOAD_BLEND);
+        let playing = set.load_saved(&mut player, row, node, blend);
+        if row_loops(&data, row) {
+            playing.repeat();
+        }
+    }
+}
+
 /// The idle row a pooled creature's reset plays (`ResetPooledCreature`'s `Play(1, 1.0, -1.0, 1)`, 0x006ABA30:
 /// `paragon_core::world::World::idle_plays`), asked of [`play_rows`] at the blend code -1.0 as [`PlayRowNow`].
 pub(in crate::scripting) fn idle_plays(mut world: ResMut<ScriptWorld>, mut rows: MessageWriter<PlayRowNow>) {

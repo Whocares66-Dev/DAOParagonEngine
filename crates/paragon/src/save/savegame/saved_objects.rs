@@ -196,6 +196,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         auto_level_up: _,           // restored with the quick bars (the party data's, LoadQuickbars 0x0062C3D0)
         module_names: _,            // kept from the file by the capture
         module_overrides: _,
+        looping_animation: _,       // played by the drawn creature's clips (area_contents.rs, `SavedAnimation`)
     } = c;
     let queued = f.game.world.queue_len();
     // An area's pooled creature rejoins its area's pool, in the order the area's creatures are restored (the exe's

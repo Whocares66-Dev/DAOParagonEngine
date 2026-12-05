@@ -90,11 +90,14 @@ impl SaveTree {
 }
 
 /// An area of a save, read whole, with each placeable's struct kept with its record where the save was read from an
-/// original's file: the struct the placeable's class reads its fields from (paragon-data's `keep_placeable_structs`).
+/// original's file: the struct the placeable's class reads its fields from (paragon-data's `keep_placeable_structs`);
+/// and each creature given the fields of its struct the typed record lacks (`keep_creature_fields`: its looping
+/// animation).
 pub fn read_area(save: &Save, tag: &str) -> Option<SavedArea> {
     let mut area = save.area(tag)?;
     if let Some(file) = save.structs() {
         paragon_data::fields::keep_placeable_structs(file, &mut area);
+        paragon_data::fields::keep_creature_fields(file, &mut area);
     }
     Some(area)
 }

@@ -48,8 +48,8 @@ use performer::{
     mode_trees::appear_clips, mode_trees::apply_mode_trees, places::mark_named_nodes, places::place_early,
     places::places_to_world, play_rows::PlayRow, play_rows::animation_requests, play_rows::effect_animation_replays,
     play_rows::freeze_statues, play_rows::idle_plays, play_rows::idle_twitch, play_rows::pause_plays,
-    play_rows::play_rows, play_rows::start_rows, play_rows::statues, stepping::trace_clips, weapons::hang_weapons,
-    weapons::move_weapons,
+    play_rows::play_rows, play_rows::saved_animations, play_rows::start_rows, play_rows::statues, stepping::trace_clips,
+    weapons::hang_weapons, weapons::move_weapons,
 };
 use std::sync::Arc;
 
@@ -695,6 +695,13 @@ impl Plugin for ScriptPlugin {
             )
             .add_systems(Update, mark_named_nodes.before(places_to_world))
             .add_systems(Update, start_rows.before(play_rows).after(appear_clips))
+            // A restored creature's saved looping row is its load's, before the world's frame resumes its commands.
+            .add_systems(
+                Update,
+                saved_animations
+                    .before(world_pass::world_frame)
+                    .run_if(resource_exists::<crate::world::level::Install>),
+            )
             // What the world pass asked to be played is played in its frame, as each `Play` call is made at once in the
             // exe: after the pass, before the rows are played.
             .add_systems(Update, idle_plays.after(world_pass::world_frame).before(play_rows))
