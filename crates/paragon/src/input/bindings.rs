@@ -381,17 +381,23 @@ pub fn read(
     // buttons' records (the wheel's events here come after the frame's presses and releases). A pixel-unit scroll (a
     // touchpad's, which DirectInput has none of) is Paragon's own: one notch a frame, by the sign of the frame's sum.
     let mut pixels = 0.0;
+    // The frame's notches, summed, for the camera's own read of the wheel (`Inputs::wheel`).
+    let mut notches = 0;
     for record in wheel.read() {
         match record.unit {
             MouseScrollUnit::Line => {
                 let data = (record.y * WHEEL_DELTA as f32).round() as i32;
-                events.extend(Event::wheel(wheel_record_notches(data)));
+                let made = wheel_record_notches(data);
+                notches += made;
+                events.extend(Event::wheel(made));
             }
             MouseScrollUnit::Pixel => pixels += record.y,
         }
     }
     if pixels != 0.0 {
-        events.extend(Event::wheel(pixels.signum() as i32));
+        let made = pixels.signum() as i32;
+        notches += made;
+        events.extend(Event::wheel(made));
     }
     // The wheel's and the motion's words take no modifiers, and an axis that did not move makes no event (core's
     // `Event::wheel` and `Event::motion`).
@@ -429,7 +435,7 @@ pub fn read(
     let frame = registered.bindings.read(&devices, |input| modes.allows_input(input));
     inputs.down = frame.down.into_iter().collect();
     inputs.pairs = frame.pairs.into_iter().collect();
-    inputs.wheel = notches;
+    inputs.wheel = notches as f32;
     inputs.motion = motion.delta;
 }
 

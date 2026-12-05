@@ -118,7 +118,6 @@ pub fn unordered_world_writers(
     world: &mut World,
     label: impl bevy::ecs::schedule::ScheduleLabel,
 ) -> Vec<(String, String)> {
-    use bevy::ecs::system::System;
     world.schedule_scope(label, |world, schedule| {
         if let Err(error) = schedule.initialize(world) {
             panic!("the schedule does not build: {error}");

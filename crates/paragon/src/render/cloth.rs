@@ -1043,6 +1043,7 @@ mod tests {
 
     /// Gives the eye, at the origin looking along -z, a frustum of a quarter turn each way from a tenth of a metre on.
     fn give_eye_a_frustum(app: &mut App) {
+        #[allow(deprecated)] // Bevy's own camera projection: reversed, infinite.
         let clip_from_world = Mat4::perspective_infinite_reverse_rh(std::f32::consts::FRAC_PI_2, 1.0, 0.1);
         // The far plane 1000 m out along the view, as Bevy gives a camera's: an infinite projection has none.
         let frustum = Frustum(bevy::shape::ViewFrustum::from_clip_from_world_custom_far(
