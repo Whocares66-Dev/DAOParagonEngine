@@ -208,7 +208,11 @@ pub(crate) struct ClickScene<'w, 's> {
     walkers: Query<
         'w,
         's,
-        (Entity, &'static Transform, Option<&'static crate::scripting::ScriptObject>),
+        (
+            Entity,
+            &'static Transform,
+            Option<&'static crate::scripting::ScriptObject>,
+        ),
         (With<Walker>, With<crate::movement::follow::Controlled>),
     >,
 }

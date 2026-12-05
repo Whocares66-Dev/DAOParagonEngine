@@ -282,10 +282,7 @@ pub fn center_on_object(world: &mut paragon_core::world::World, id: u32) -> crat
 /// 0x006DC900). Exclusive: the ability's use runs the rules whole.
 fn quickbar_keys(
     world: &mut World,
-    frame: &mut SystemState<(
-        MessageReader<crate::input::KeyMessage>,
-        Res<crate::input::Inputs>,
-    )>,
+    frame: &mut SystemState<(MessageReader<crate::input::KeyMessage>, Res<crate::input::Inputs>)>,
 ) {
     if !world.contains_resource::<crate::world::level::Install>() || !rules::has_rules(world) {
         return;

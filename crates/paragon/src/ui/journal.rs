@@ -69,7 +69,10 @@ pub fn journal_view(
         return;
     }
     // What the movie wrote of the groups (core's `take_group_writes`): the state is marked changed only where it wrote.
-    if take_group_writes(&mut tree.0.lock().unwrap(), &mut state.bypass_change_detection().journal) {
+    if take_group_writes(
+        &mut tree.0.lock().unwrap(),
+        &mut state.bypass_change_detection().journal,
+    ) {
         state.set_changed();
     }
     if time.elapsed_secs() < *next {

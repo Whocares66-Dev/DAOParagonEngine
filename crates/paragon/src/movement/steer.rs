@@ -66,7 +66,11 @@ pub(crate) struct Steering<'w, 's> {
     walkers: Query<
         'w,
         's,
-        (Entity, &'static Transform, Option<&'static crate::scripting::ScriptObject>),
+        (
+            Entity,
+            &'static Transform,
+            Option<&'static crate::scripting::ScriptObject>,
+        ),
         (With<Walker>, With<crate::movement::follow::Controlled>),
     >,
     stances: Query<
@@ -111,7 +115,13 @@ pub(crate) fn drive_leader(
             return;
         };
         let stance = scene.stances.single().ok();
-        (entity, at.translation, object.map(|o| o.0), stance, scene.dialogue.is_playing())
+        (
+            entity,
+            at.translation,
+            object.map(|o| o.0),
+            stance,
+            scene.dialogue.is_playing(),
+        )
     };
     rules::body_scope(world, entity, |world, walker: &mut Walker| {
         // A conversation takes the creature from the keys: the explore mode's steering does not run, and a drive left going

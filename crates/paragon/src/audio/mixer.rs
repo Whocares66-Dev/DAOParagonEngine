@@ -1477,8 +1477,7 @@ mod tests {
         let combat = test_voice(&mut m, "vfxamb_combat");
         let mut app = App::new();
         crate::scripting::rules::rules_into(app.world_mut(), paragon_core::world::World::default());
-        app.insert_resource(m)
-            .add_plugins(crate::modes::ModesPlugin);
+        app.insert_resource(m).add_plugins(crate::modes::ModesPlugin);
         add_mode_hooks(&mut app);
         app.update();
         let held = |app: &App| {
@@ -2150,8 +2149,7 @@ mod tests {
     fn update_0x005bd880_takes_the_mode_each_frame_gives() {
         let mut app = App::new();
         crate::scripting::rules::rules_into(app.world_mut(), paragon_core::world::World::default());
-        app.insert_resource(test_mixer())
-            .add_systems(Update, track_mode);
+        app.insert_resource(test_mixer()).add_systems(Update, track_mode);
         for mode in [GameMode::Dialog, GameMode::Cutscene, GameMode::Explore] {
             crate::scripting::rules::rules_mut(app.world_mut())
                 .game_mode_controller

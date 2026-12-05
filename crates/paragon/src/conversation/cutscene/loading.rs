@@ -338,8 +338,7 @@ pub(super) fn prepare(
         // Its height, and the follower animation hack, at the end of its Bind (0x007E3CED).
         acted.height = tree.map(|t| crate::world::level::appearance_height(&install.0, t.appearance, t.gender));
         let hacks = hacks.get_or_insert_with(|| ani_hacks(&install.0));
-        let entry =
-            hacks.find_follower_ani_hack_entry(acted.object.and_then(|o| world.get(o)).map(|o| o.tag.as_str()));
+        let entry = hacks.find_follower_ani_hack_entry(acted.object.and_then(|o| world.get(o)).map(|o| o.tag.as_str()));
         let plays_humanoid = tree.map(|t| {
             install
                 .0

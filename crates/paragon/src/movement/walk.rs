@@ -134,7 +134,10 @@ pub fn shown_grid_in(world: &World) -> Option<&WalkGrid> {
     if !rules::has_rules(world) {
         return None;
     }
-    shown_grid(rules::rules(world), world.get_resource::<crate::world::level::ShownArea>())
+    shown_grid(
+        rules::rules(world),
+        world.get_resource::<crate::world::level::ShownArea>(),
+    )
 }
 
 /// The walk grid of the area shown, for the script host and the readers of the layout's static cells (a `Data` is made in

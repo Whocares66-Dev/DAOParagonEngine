@@ -575,9 +575,7 @@ pub(crate) fn plan_effects(
             // (0x0069786C: `SEffectsHolder_CreateVisual`, slot 0xA0 null), nor one whose graphics are not placed (0x00697879).
             let located = object == area;
             let graphics_placed = drawn(object).is_some();
-            if !located
-                && (!o.active || !paragon_core::game::effects::draws_its_visuals(w, object, graphics_placed))
-            {
+            if !located && (!o.active || !paragon_core::game::effects::draws_its_visuals(w, object, graphics_placed)) {
                 return;
             }
             if !have.insert((object, id)) {

@@ -619,10 +619,7 @@ fn gait_and_vegetation(
 
 /// What [`gait_and_vegetation`] reads of the rules' world, by each creature's entity, once the listener is placed: the
 /// creature's sound materials (`SetSoundMaterials`) and whether its movement sounds play (`ShouldPlayMovementSound`).
-fn vegetation_rules(
-    world: &World,
-    creatures: Query<(Entity, &ScriptObject)>,
-) -> HashMap<Entity, (Materials, bool)> {
+fn vegetation_rules(world: &World, creatures: Query<(Entity, &ScriptObject)>) -> HashMap<Entity, (Materials, bool)> {
     let (Some(install), true) = (
         world.get_resource::<Install>(),
         world.get_resource::<Listener>().is_some_and(|l| l.placed),
@@ -1683,10 +1680,8 @@ mod tests {
         let (mut app, entity) = emitter_app(install, false);
         let id = app.world().get::<ScriptObject>(entity).unwrap().0;
         // The cut moved the model; the object stays where it was.
-        rules::rules_mut(app.world_mut())
-            .get_mut(id)
-            .unwrap()
-            .position = paragon_core::math::Vec3::new(-50.0, -60.0, 0.0);
+        rules::rules_mut(app.world_mut()).get_mut(id).unwrap().position =
+            paragon_core::math::Vec3::new(-50.0, -60.0, 0.0);
         app.world_mut()
             .resource_mut::<Time>()
             .advance_by(std::time::Duration::from_millis(16));

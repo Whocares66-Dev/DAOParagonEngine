@@ -463,11 +463,7 @@ mod tests {
         shake(&mut app).update(0.1);
         shake_effect(&mut app, [5.0, 6.0, 9.0, 8.0], 2.0);
         frame(&mut app);
-        assert!(
-            crate::scripting::rules::rules(app.world())
-                .camera_shakes
-                .is_empty()
-        );
+        assert!(crate::scripting::rules::rules(app.world()).camera_shakes.is_empty());
         let at = offset_after(&mut app, 0.0);
         assert!(close(at[0], (2.0f32 * 0.1).sin() * 0.5 * 0.9), "{at:?}");
         assert!(close(at[1], (3.0f32 * 0.1).cos() * 0.25 * 0.9), "{at:?}");

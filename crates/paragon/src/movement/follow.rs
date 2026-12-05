@@ -233,8 +233,9 @@ fn party_after_talk(world: &mut World, mut talking: Local<bool>) {
         let level = world.get_resource::<crate::movement::ground::Ground>().cloned();
         // The copy of the world's grid of the area shown ([`crate::movement::walk::current`]).
         let grid = crate::movement::walk::current();
-        let ground =
-            |spot: paragon_core::math::Vec3, toward: paragon_core::math::Vec3| free_toward(grid.as_deref()?, spot, toward);
+        let ground = |spot: paragon_core::math::Vec3, toward: paragon_core::math::Vec3| {
+            free_toward(grid.as_deref()?, spot, toward)
+        };
         let ground: paragon_core::game::party::follow::Ground = &ground;
         // `IsStillPerceived` (0x006A8D60) asks the rooms' view and the eye-to-eye ray alone, not the room walk.
         let view = |w: &paragon_core::world::World, a: u32, b: u32| level.as_ref().is_none_or(|g| g.views(w, a, b));
@@ -251,7 +252,16 @@ fn party_after_talk(world: &mut World, mut talking: Local<bool>) {
 struct FollowScene<'w, 's> {
     time: Res<'w, Time>,
     pass: Res<'w, crate::scripting::world_pass::PassCreature>,
-    walkers: Query<'w, 's, (&'static ScriptObject, &'static Transform, &'static Walker, &'static GlobalTransform)>,
+    walkers: Query<
+        'w,
+        's,
+        (
+            &'static ScriptObject,
+            &'static Transform,
+            &'static Walker,
+            &'static GlobalTransform,
+        ),
+    >,
     camera: Query<'w, 's, (&'static Camera, &'static GlobalTransform), With<crate::render::render_path::PathCamera>>,
 }
 

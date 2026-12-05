@@ -361,8 +361,7 @@ mod tests {
         world.get_mut(waiting).unwrap().gore = BEFORE;
         let mut app = App::new();
         seam::rules_into(app.world_mut(), world);
-        app.init_resource::<Cutscenes>()
-            .add_systems(Update, drive_gore);
+        app.init_resource::<Cutscenes>().add_systems(Update, drive_gore);
         let gore = || CutsceneAction {
             kind_type: SET_GORE,
             stop: RUN,
@@ -388,9 +387,7 @@ mod tests {
         playing.actors[1].object = Some(waiting);
         app.world_mut().resource_mut::<Cutscenes>().playing = Some(playing);
         app.update();
-        let gore_of = |app: &App, o: u32| {
-            seam::rules(app.world()).get(o).unwrap().gore
-        };
+        let gore_of = |app: &App, o: u32| seam::rules(app.world()).get(o).unwrap().gore;
         assert_eq!(gore_of(&app, ran), 1.0, "clamped by the setter");
         assert_eq!(
             gore_of(&app, waiting),
@@ -427,8 +424,7 @@ mod tests {
         world.get_mut(without).unwrap().gore = 0.6;
         let mut app = App::new();
         seam::rules_into(app.world_mut(), world);
-        app.init_resource::<Cutscenes>()
-            .add_systems(Update, drive_gore);
+        app.init_resource::<Cutscenes>().add_systems(Update, drive_gore);
         let cut = Cutscene {
             run_time: 100.0,
             actors: vec![
@@ -460,8 +456,7 @@ mod tests {
     fn gore_app(world: paragon_core::world::World) -> App {
         let mut app = App::new();
         seam::rules_into(app.world_mut(), world);
-        app.init_resource::<Cutscenes>()
-            .add_systems(Update, drive_gore);
+        app.init_resource::<Cutscenes>().add_systems(Update, drive_gore);
         let cut = Cutscene {
             run_time: 100.0,
             actors: vec![CutsceneActor {

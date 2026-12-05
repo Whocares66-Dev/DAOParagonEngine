@@ -684,8 +684,7 @@ mod tests {
                 line,
             );
             let creature = bound[0].1;
-            world
-                .store_property(creature, paragon_core::game::combat::HEALTH, CURRENT, HEALTH);
+            world.store_property(creature, paragon_core::game::combat::HEALTH, CURRENT, HEALTH);
             let aoe = world.add(
                 paragon_core::world::state::object::ObjectType::AreaOfEffect,
                 "",
@@ -703,10 +702,7 @@ mod tests {
                 world.get_mut(creature).unwrap().position = Vec3::new(30.0, 0.0, 0.0).core();
             }
             release_now(&mut ecs, playing, &mut world, None);
-            (
-                world.get(creature).unwrap().position,
-                world.get(aoe).unwrap().position,
-            )
+            (world.get(creature).unwrap().position, world.get(aoe).unwrap().position)
         };
         let line = || -> Option<LineKey> { Some(("c".into(), 1)) };
         assert_eq!(run(line(), false), (FINAL_AT.core(), FINAL_AT.core()), "stage place");

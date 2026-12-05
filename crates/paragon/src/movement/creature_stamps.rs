@@ -32,7 +32,10 @@ pub fn sync(
     if !rules::has_rules(world) {
         return;
     }
-    let Some(install) = world.get_resource::<crate::world::level::Install>().map(|i| i.0.clone()) else {
+    let Some(install) = world
+        .get_resource::<crate::world::level::Install>()
+        .map(|i| i.0.clone())
+    else {
         return;
     };
     let area = world

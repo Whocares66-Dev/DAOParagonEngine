@@ -226,7 +226,15 @@ pub(crate) struct PointerRead<'w, 's> {
     portraits: Res<'w, crate::ui::portrait::PortraitNames>,
     window: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
     cameras: Query<'w, 's, (&'static Camera, &'static GlobalTransform), With<crate::render::render_path::PathCamera>>,
-    clones: Query<'w, 's, (Entity, &'static crate::ui::picker_stage::PickerClone, &'static GlobalTransform)>,
+    clones: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static crate::ui::picker_stage::PickerClone,
+            &'static GlobalTransform,
+        ),
+    >,
     figures: Query<'w, 's, &'static crate::creature::figure::HasFigure>,
     shapes: Query<'w, 's, &'static crate::creature::body_shapes::BodyShapes>,
     globals: Query<'w, 's, &'static GlobalTransform>,

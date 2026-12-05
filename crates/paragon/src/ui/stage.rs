@@ -35,8 +35,8 @@
 //! degrees to face the screen's right).
 
 use crate::creature::clipset::ClipSet;
-use crate::scripting::rules;
 use crate::scripting::performer::Performer;
+use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{AreaToShow, figures::Paperdoll};
@@ -217,7 +217,9 @@ fn open_creation(world: &mut World) {
     }
     let (Some(tree), Some(install)) = (
         world.get_resource::<SharedTree>().cloned(),
-        world.get_resource::<crate::world::level::Install>().map(|i| i.0.clone()),
+        world
+            .get_resource::<crate::world::level::Install>()
+            .map(|i| i.0.clone()),
     ) else {
         return;
     };

@@ -393,7 +393,14 @@ mod clear_transition_tests {
             .spawn((walker, player, ClipSet::new(), crate::scripting::ScriptObject(object)))
             .id();
         // The record as the system takes it: what the world holds as it runs.
-        let record = RecordView::of(&rules::rules(&world).get(object).unwrap().creature_data().unwrap().root_motion);
+        let record = RecordView::of(
+            &rules::rules(&world)
+                .get(object)
+                .unwrap()
+                .creature_data()
+                .unwrap()
+                .root_motion,
+        );
         world
             .run_system_once(
                 move |mut commands: Commands, mut walkers: Query<(&mut Walker, &AnimationPlayer, &mut ClipSet)>| {

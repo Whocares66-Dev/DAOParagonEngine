@@ -4,8 +4,8 @@ use crate::conversation::cutscene::binding::set_visible;
 use crate::conversation::cutscene::loading::finish;
 use crate::conversation::cutscene::sounds::{hear_clips, stop_clip};
 use crate::conversation::cutscene::{CHANGE_VISIBILITY, CutHidden, CutsceneSound, Cutscenes, Released};
-use crate::creature::clipset::ClipSet;
 use crate::conversation::dialogue::open_conversation::Dialogue;
+use crate::creature::clipset::ClipSet;
 use crate::scripting::{ScriptCache, ScriptObject, rules as seam};
 use crate::vector::ToGlam;
 use bevy::ecs::system::{SystemParam, SystemState};
@@ -390,7 +390,13 @@ fn update_with(
             continue;
         }
         for visible in std::mem::take(&mut playing.actors[i].set_visible_calls) {
-            set_visible(seam::rules_mut(world), &playing.cut.actors, i, &mut playing.actors[i], visible);
+            set_visible(
+                seam::rules_mut(world),
+                &playing.cut.actors,
+                i,
+                &mut playing.actors[i],
+                visible,
+            );
         }
     }
     let Ok(mut f) = frame.get_mut(world) else {

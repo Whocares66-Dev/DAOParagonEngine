@@ -73,10 +73,7 @@ pub(super) fn shown_text(
     };
     let npc = file.line(line)?;
     // Who speaks as resolved (an inactive speaker's line is the owner's).
-    let speaker = mode
-        .speaker()
-        .and_then(|s| world.get(s))
-        .or_else(|| world.get(owner));
+    let speaker = mode.speaker().and_then(|s| world.get(s)).or_else(|| world.get(owner));
     let speaker = speaker.map(|o| o.tag.clone()).unwrap_or_default();
     let words = rules::text::plain_line(&tags, world, &talks.text(npc.text));
     let mut shown = if words.is_empty() {

@@ -103,23 +103,25 @@ pub(crate) fn hooks(world: &mut World, mut was: Local<[bool; SCREENS.len()]>) {
         return;
     }
     world.try_resource_scope(|world, mut job: Mut<crate::ui::saves::SaveJob>| {
-        world.try_resource_scope(|world, mut chargen: Mut<crate::ui::gui::chargen_messages::CharGenState>| {
-            crate::scripting::rules::with_scripts(world, |rules, install, cache, talks| {
-                let Some(talks) = talks else { return };
-                let mut cx = Cx {
-                    tree: &tree,
-                    world: rules,
-                    install,
-                    cache,
-                    talks,
-                    job: &mut job,
-                    chargen: &mut chargen,
-                };
-                for hook in closed.into_iter().chain(shown) {
-                    hook(&mut cx);
-                }
-            });
-        });
+        world.try_resource_scope(
+            |world, mut chargen: Mut<crate::ui::gui::chargen_messages::CharGenState>| {
+                crate::scripting::rules::with_scripts(world, |rules, install, cache, talks| {
+                    let Some(talks) = talks else { return };
+                    let mut cx = Cx {
+                        tree: &tree,
+                        world: rules,
+                        install,
+                        cache,
+                        talks,
+                        job: &mut job,
+                        chargen: &mut chargen,
+                    };
+                    for hook in closed.into_iter().chain(shown) {
+                        hook(&mut cx);
+                    }
+                });
+            },
+        );
     });
 }
 

@@ -54,11 +54,7 @@ pub(super) struct SpeakerFace<'w, 's> {
 /// is handled as the message is, before the mode's update (`GameModeDialog::Update` 0x0068DDD0), which then runs.
 /// Exclusive: the choice, the skip and the update run the conversation's rules (its scripts and plots) over the whole
 /// world.
-pub(super) fn choose(
-    world: &mut World,
-    frame: &mut SystemState<ChooseFrame>,
-    face: &mut SystemState<SpeakerFace>,
-) {
+pub(super) fn choose(world: &mut World, frame: &mut SystemState<ChooseFrame>, face: &mut SystemState<SpeakerFace>) {
     if !talk_parts(world) {
         return;
     }
@@ -97,7 +93,9 @@ fn choose_with(
     // A line's cut holding its replies: nothing is chosen until they are offered (its skip is the cut's, cutscene.rs, and its
     // finish offers them); the lockout and the line's timer run down as the update has them on the cut's path (#436).
     if f.held.0 {
-        talk(world, |talk| mode.update(talk, ambient, dt, now, VoiceNow::default(), true));
+        talk(world, |talk| {
+            mode.update(talk, ambient, dt, now, VoiceNow::default(), true)
+        });
         return;
     }
     let given = f.input.0.take();
@@ -224,7 +222,8 @@ fn voice_of_line(
             out.hush = true;
         }
         if let Some(object) = s.revert.take() {
-            out.rows.push(crate::scripting::performer::play_rows::PlayRow { object, row: 1 });
+            out.rows
+                .push(crate::scripting::performer::play_rows::PlayRow { object, row: 1 });
         }
         return None;
     }
@@ -234,7 +233,8 @@ fn voice_of_line(
         return None;
     }
     if let Some(object) = s.revert.take() {
-        out.rows.push(crate::scripting::performer::play_rows::PlayRow { object, row: 1 });
+        out.rows
+            .push(crate::scripting::performer::play_rows::PlayRow { object, row: 1 });
     }
     let (Some(line), Some(speaker), Some(file)) = (mode.shown_line(), mode.speaker(), mode.file()) else {
         return None;

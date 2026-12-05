@@ -42,7 +42,12 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
         .then(|| {
             let install = world.resource::<crate::world::level::Install>().0.clone();
             let o = target?;
-            Some(crate::world::interact::placeable_action_of(rules::rules(world), &install, o, 0))
+            Some(crate::world::interact::placeable_action_of(
+                rules::rules(world),
+                &install,
+                o,
+                0,
+            ))
         })
         .flatten();
     let grid = crate::movement::walk::shown_grid_in(world).cloned();

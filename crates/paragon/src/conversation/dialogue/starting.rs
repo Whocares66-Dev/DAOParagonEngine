@@ -67,10 +67,7 @@ pub(super) fn entry_acts(
 /// 1, data)`, `World::ask_conversation`), a script's slideshow with them (`World::ask_slideshow`), for the controller's
 /// next update to take (`AcceptData` 0x0068FDA0 and `Enter` 0x0068FE40, the start line played under mode 4:
 /// [`crate::conversation::mode_host::ModeHost`]). Exclusive: the asks are core's over the whole world.
-pub(super) fn start(
-    world: &mut World,
-    starts: &mut SystemState<MessageReader<'static, 'static, StartConversation>>,
-) {
+pub(super) fn start(world: &mut World, starts: &mut SystemState<MessageReader<'static, 'static, StartConversation>>) {
     if !talk_parts(world) {
         return;
     }

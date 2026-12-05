@@ -300,9 +300,7 @@ mod tests {
         let mut loaded = paragon_core::rendering::shadow_maps::ShadowReach::default();
         loaded.begin_cut(RANGE);
         assert_eq!(app.world().resource::<crate::render::shadow::Reach>().0, loaded);
-        assert!(
-            !seam::rules(app.world()).frame_effects.level_effects_on()
-        );
+        assert!(!seam::rules(app.world()).frame_effects.level_effects_on());
         app.world_mut().resource_mut::<Cutscenes>().playing = None;
         app.update();
         stamp += 1;
@@ -312,9 +310,7 @@ mod tests {
             app.world().resource::<crate::render::shadow::Reach>().0,
             paragon_core::rendering::shadow_maps::ShadowReach::default()
         );
-        assert!(
-            seam::rules(app.world()).frame_effects.level_effects_on()
-        );
+        assert!(seam::rules(app.world()).frame_effects.level_effects_on());
     }
 
     /// `ActionSetFog::Reset` (0x007CD3F0), run at the teardown by `Actor::Reset` (slot +0x8, 0x007D8A91): the fog override a

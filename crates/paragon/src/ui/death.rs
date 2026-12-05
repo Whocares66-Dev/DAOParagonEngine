@@ -53,11 +53,7 @@ pub(crate) fn tell(
         let t = tree.0.lock().unwrap();
         info!(
             "death screen: up ({}captured), hint {:?}, {} saves",
-            if world.interface.captured_on_death {
-                ""
-            } else {
-                "not "
-            },
+            if world.interface.captured_on_death { "" } else { "not " },
             t.death_hint,
             t.saves.files.len()
         );

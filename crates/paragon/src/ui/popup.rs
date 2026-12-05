@@ -154,10 +154,7 @@ pub(crate) fn message(
     };
     let (Some(&kind), Some(&button)) = (n.first(), n.get(1)) else {
         warn!("gui: popup result without its row and button: {message}");
-        tree.0
-            .lock()
-            .unwrap()
-            .handle_message_dialog_box_closed_message(world);
+        tree.0.lock().unwrap().handle_message_dialog_box_closed_message(world);
         return true;
     };
     handle_message_script_dialog_result_message(

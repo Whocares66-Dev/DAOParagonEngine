@@ -64,8 +64,8 @@ pub(crate) fn message(
         info!("gui: {name}: no item at {token}");
         return true;
     };
-    let done = crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
-        match (attach, n.as_slice()) {
+    let done =
+        crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| match (attach, n.as_slice()) {
             (true, [rune, slot, ..]) => paragon_core::game::items::runes::attach_rune(
                 &mut f.game,
                 item,
@@ -78,8 +78,7 @@ pub(crate) fn message(
                 usize::try_from(*slot).unwrap_or(usize::MAX),
             ),
             _ => false,
-        }
-    });
+        });
     info!(
         "gui: {name} {args} on {item}: {}",
         if done { "done" } else { "refused" }
