@@ -45,6 +45,12 @@ pub struct Placeable {
     action_in_use: i32,
     /// A transition that does not loop is playing (+0x6CC): while it plays the placeable cannot be used.
     transition_playing: bool,
+    /// A door's state change is under way (+0x6B0, a dword): set by `ForScript_SetPlaceableState` (0x0074F9D0) for a
+    /// placeable whose BaseType is a door's (`CMP byte [ESI+0x638], 1` at 0x0074F9FD, the store at 0x0074FA06), whatever
+    /// the change plays and at once or not, and cleared where its animation ends (`OnAnimationEvent` 0x0074C360, the
+    /// animation-done event 13). Its one reader is the physics trigger report's stay
+    /// ([`crate::game::traps::controller_stays`]). Off as made.
+    door_moving: bool,
     /// The trap's detected word (+0x5EC), as SetTrapDetected stored it: the glow and the walk grid's placeable counter
     /// follow it.
     trap_detected: i32,
@@ -414,6 +420,16 @@ impl Placeable {
         self.transition_playing
     }
 
+    /// Whether a door's state change is under way (+0x6B0).
+    pub fn door_moving(&self) -> bool {
+        self.door_moving
+    }
+
+    /// The door's moving word stored (+0x6B0): the state change sets it, the animation's end clears it.
+    pub(crate) fn set_door_moving(&mut self, moving: bool) {
+        self.door_moving = moving;
+    }
+
     /// The trap's detected word (+0x5EC).
     pub fn trap_detected(&self) -> i32 {
         self.trap_detected
@@ -589,6 +605,21 @@ pub fn is_usable_now(o: &Object) -> bool {
     !o.placeable.as_ref().is_some_and(Placeable::transition_playing) && crate::world::interact::interactive(o)
 }
 
+/// Whether a placeable's BaseType (+0x638, a byte) is a door's, as `ForScript_SetPlaceableState` (0x0074F9FD) and the
+/// physics trigger report (0x007E979A) test it: the type the host read at the template's load, else the table's.
+pub fn base_type_is_door(world: &World, data: Option<&dyn Data>, o: u32) -> bool {
+    use crate::world::objects::door::{DOOR_BASE_TYPE, is_door};
+    world
+        .get(o)
+        .filter(|p| p.kind == ObjectType::Placeable)
+        .is_some_and(|p| {
+            p.placeable
+                .as_ref()
+                .and_then(|h| h.base_type)
+                .map_or_else(|| is_door(data, p.appearance), |t| t & 0xFF == DOOR_BASE_TYPE)
+        })
+}
+
 /// The end of the placeable's animation (`CCPlaceable::OnAnimEventAnimationDone` 0x0074D200): the transition byte cleared;
 /// a dead placeable of a type removed when dead faded out (`SetVisibilityTarget(0)`) and destroyed 3 s on, so the 3 s run
 /// from the end of its last transition. A destroy already pending keeps its own time. The host calls this where the clip
@@ -600,6 +631,9 @@ pub fn placeable_animation_done(world: &mut World, data: Option<&dyn Data>, o: u
     let appearance = p.appearance;
     if let Some(placeable) = p.placeable.as_mut() {
         placeable.transition_playing = false;
+        // The same event in `OnAnimationEvent` (0x0074C360, case 13): a door's moving word cleared. Only a door's is
+        // ever set, so the exe's BaseType test there changes nothing.
+        placeable.set_door_moving(false);
     }
     if crate::world::properties::health_of(world, o) <= 0 && removed_when_dead(data, appearance) {
         crate::world::objects::scene::set_visibility_target(world, o, false);
@@ -658,6 +692,13 @@ impl Functions<'_> {
         };
         if old == state && !at_once {
             return;
+        }
+        // A door is marked moving first of all (0x0074F9FD, 0x0074FA06), whether or not the change plays a clip: an
+        // at-once change, or one with no transition clip, leaves it set until some later animation of the door ends.
+        if base_type_is_door(self.game.world, self.game.tables, o)
+            && let Some(placeable) = self.game.world.get_mut(o).and_then(|p| p.placeable.as_mut())
+        {
+            placeable.set_door_moving(true);
         }
         let (look, loops) = if at_once {
             if crate::world::properties::health_of(self.game.world, o) <= 0

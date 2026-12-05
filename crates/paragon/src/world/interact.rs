@@ -23,6 +23,7 @@ impl Plugin for InteractPlugin {
                 // The crossings of the frame's moves (`UpdateTriggerSet` 0x006AE100, from each `OnPositionChanged`).
                 cross_triggers.after(crate::scripting::world_pass::world_frame),
                 placeable_collisions.after(crate::scripting::world_pass::world_frame),
+                controller_triggers.after(placeable_collisions),
             ),
         );
     }
@@ -80,6 +81,80 @@ fn placeable_collisions(
     }
     for placeable in state.tracker.step(paused, who, moving, &overlapping) {
         paragon_core::game::traps::raise_placeable_collision_event(&mut script.0, placeable, who);
+    }
+}
+
+/// The trigger report's controller half (`CPhysicsTriggerReport::OnTrigger` 0x007E96B0, its first branch): each
+/// creature's controller capsule against the placeables' own shapes. On enter the placeable's trap is triggered
+/// (EVENT_TYPE_TRAP_TRIGGERED, 16, the creature its object 0: `RaiseTrapTriggeredEvent` 0x0074F900); while it stays in
+/// a door that is not moving the creature is put back through its snap (`OnPositionChanged(position, 1)`). The rules
+/// and the edges are paragon_core's (`traps::controller_entered`, `controller_stays`, `ControllerTriggers`).
+///
+/// The overlaps are measured here, a per-frame test standing for PhysX's reports (INFERRED, as `placeable_collisions`'
+/// is): every creature of the controlled creature's area that has a controller, its capsule at
+/// `REPORT_CAPSULE_SCALE` of the controller's radius and height about the same centre (the controller's kinematic
+/// actor, the shape PhysX reports for), against each box of each placeable's `.phy` whose own groups mask has
+/// `PLACEABLE_MASK`. Left: a placeable's spheres, capsules and meshes, which the per-prop query does not answer (the
+/// engine's report covers every shape), and the vector the event carries (the placeable actor's velocity, zero for
+/// one not being moved: zero is given always).
+fn controller_triggers(
+    ground: Option<Res<crate::movement::ground::Ground>>,
+    mut script: ResMut<ScriptWorld>,
+    mut tracker: Local<paragon_core::game::traps::ControllerTriggers>,
+) {
+    use paragon_core::game::traps;
+    use paragon_core::world::placement;
+    use paragon_core::world::state::object::ObjectType;
+    let Some(ground) = ground else {
+        return;
+    };
+    let paused = script.0.paused() || script.0.world_held();
+    let mut overlapping = std::collections::HashSet::new();
+    let who = paragon_core::game::party::selection::controlled(&script.0);
+    if !paused && let Some(area) = script.0.get(who).map(|o| o.area) {
+        let capsules: Vec<(u32, [f32; 3], placement::Controller)> =
+            script.bypass_change_detection().0.with_installed_tables(|f| {
+                let mut found = Vec::new();
+                for id in f.game.world.ids() {
+                    let Some(feet) = f
+                        .game
+                        .world
+                        .get(id)
+                        .filter(|o| o.kind == ObjectType::Creature && o.area == area)
+                        .map(|o| o.position.to_array())
+                    else {
+                        continue;
+                    };
+                    if placement::has_controller(f.game.world, f.game.tables(), id) {
+                        let whole = placement::controller_of(f.game.world, f.game.tables(), id);
+                        found.push((id, feet, whole));
+                    }
+                }
+                found
+            });
+        let world = &script.0;
+        let wanted = |owner: u32| world.get(owner).is_some_and(|o| o.kind == ObjectType::Placeable);
+        for (creature, feet, whole) in capsules {
+            let report = placement::Controller {
+                radius: whole.radius * traps::REPORT_CAPSULE_SCALE,
+                height: whole.height * traps::REPORT_CAPSULE_SCALE,
+                above: whole.above,
+            };
+            for (placeable, shape) in ground.solid_box_overlaps(report, feet, &wanted) {
+                overlapping.insert((creature, placeable, shape));
+            }
+        }
+    }
+    let reports = tracker.step(paused, &overlapping);
+    for (creature, placeable) in reports.entered {
+        traps::controller_entered(&mut script.0, creature, placeable, paragon_core::math::Vec3::ZERO);
+    }
+    if !reports.staying.is_empty() {
+        script.bypass_change_detection().0.with_installed_tables(|f| {
+            for (creature, placeable) in reports.staying {
+                traps::controller_stays(f.game.world, f.game.tables(), creature, placeable);
+            }
+        });
     }
 }
 

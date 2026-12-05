@@ -5,8 +5,8 @@
 
 use super::*;
 use crate::game::traps::{
-    PLACEABLE_COLLISION, PlaceableCollisions, TRAP_TRIGGERED, TRIGGER_MARGIN, raise_placeable_collision_event,
-    raise_trap_triggered_event, trap_on_use,
+    ControllerTriggers, PLACEABLE_COLLISION, PlaceableCollisions, TRAP_TRIGGERED, TRIGGER_MARGIN, controller_entered,
+    raise_placeable_collision_event, raise_trap_triggered_event, still_door, trap_on_use,
 };
 use crate::scripting::commands::names::SET_TRAP_DETECTED;
 use std::collections::HashSet;
@@ -255,4 +255,56 @@ fn a_trap_detected_glows_as_a_trap() {
         call(&mut w, SET_TRAP_DETECTED, &[Value::Object(p), Value::Int(value)]);
         assert_eq!(update_glow(seen(&w, p), true, true, GlowMarks::default()), glow);
     }
+}
+
+/// When a creature's controller capsule begins to overlap a shape of a placeable, the physics report shall trigger that
+/// placeable's trap once for the shape, the creature the event's object, whatever the placeable's TrapFlag and whichever
+/// creature it is; while the capsule stays it shall report a stay each step and no further enter, until the capsule
+/// has left and comes in again; and while the game is paused it shall report nothing. [CPhysicsTriggerReport::OnTrigger
+/// 0x007E96B0: 0x007E96B4, 0x007E96C3, 0x007E96D0, 0x007E9735, 0x007E9740; FinishCreateActor's group 8 at 0x00839EB9;
+/// the scene's pair (8, 4) in PhysicsScene's constructor 0x0082DA80]
+#[test]
+fn a_controller_entering_a_placeables_shape_springs_its_trap_once_and_then_stays() {
+    let set = |triples: &[(u32, u32, u32)]| triples.iter().copied().collect::<HashSet<(u32, u32, u32)>>();
+    let mut edges = ControllerTriggers::default();
+    let first = edges.step(false, &set(&[(1, 7, 0)]));
+    assert_eq!(first.entered, [(1, 7)], "the enter");
+    assert!(first.staying.is_empty());
+    let held = edges.step(true, &set(&[(1, 7, 0), (2, 7, 0)]));
+    assert!(held.entered.is_empty() && held.staying.is_empty(), "paused: no step, no report");
+    let second = edges.step(false, &set(&[(1, 7, 0), (2, 7, 0)]));
+    assert_eq!(second.entered, [(2, 7)], "another creature enters");
+    assert_eq!(second.staying, [(1, 7)], "the first stays");
+    let left = edges.step(false, &set(&[(2, 7, 0)]));
+    assert!(left.entered.is_empty(), "a leave reports nothing here");
+    assert_eq!(left.staying, [(2, 7)]);
+    let again = edges.step(false, &set(&[(1, 7, 0), (2, 7, 0)]));
+    assert_eq!(again.entered, [(1, 7)], "entered again once left");
+
+    // The enter's event: a placeable with no trap flag, entered by any creature.
+    let (mut w, p, hero) = trap_and_hero();
+    assert!(controller_entered(&mut w, hero, p, Vec3::ZERO));
+    let queued = w.take_last_queued(p, TRAP_TRIGGERED).expect("queued");
+    assert_eq!((queued.event.creator, queued.event.target), (p, p));
+    assert_eq!(queued.event.data.objects(), [hero]);
+    assert!(!controller_entered(&mut w, hero, hero, Vec3::ZERO), "the other shape's owner is no placeable");
+    assert!(w.take_last_queued(hero, TRAP_TRIGGERED).is_none());
+}
+
+/// While a creature's capsule stays in a placeable's shape, the physics report shall put the creature back only where
+/// the placeable is a door whose state change is not under way: a door is moving from its state change until its
+/// animation ends, and a placeable that is no door never counts. [OnTrigger 0x007E96B0: 0x007E979A, 0x007E97A7;
+/// ForScript_SetPlaceableState 0x0074F9D0: 0x0074F9FD, 0x0074FA06; CCPlaceable::OnAnimationEvent 0x0074C360]
+#[test]
+fn a_door_counts_as_still_until_its_state_changes_and_again_when_its_animation_ends() {
+    let (mut w, door, _) = stage(DOOR, CLOSED);
+    assert!(still_door(&w, Some(&DOORS), door), "as made");
+    set_state(&mut w, door, OPENED);
+    assert!(!still_door(&w, Some(&DOORS), door), "moving from the change");
+    super::super::placeable_animation_done(&mut w, Some(&DOORS), door);
+    assert!(still_door(&w, Some(&DOORS), door), "still again at the animation's end");
+    let (mut w, chest, _) = stage(CHEST, CLOSED);
+    assert!(!still_door(&w, Some(&DOORS), chest), "no door");
+    set_state(&mut w, chest, OPENED);
+    assert!(!still_door(&w, Some(&DOORS), chest));
 }

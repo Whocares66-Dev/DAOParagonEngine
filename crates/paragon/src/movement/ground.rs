@@ -541,6 +541,38 @@ impl Ground {
         found
     }
 
+    /// The solid boxes of the placeables `wanted` names that a creature's report capsule at `feet` overlaps, as (script
+    /// object, shape number) pairs: a `.phy` box as it is (no margin) whose own groups mask has `PLACEABLE_MASK`, the
+    /// other shape of the trigger report's controller half (`CPhysicsTriggerReport::OnTrigger` 0x007E96B0;
+    /// paragon_core's `ControllerTriggers`). Boxes only: the per-prop query answers no sphere, capsule or mesh of a
+    /// placeable, which the engine's report also covers.
+    pub fn solid_box_overlaps(
+        &self,
+        capsule: paragon_core::world::placement::Controller,
+        feet: [f32; 3],
+        wanted: &dyn Fn(u32) -> bool,
+    ) -> std::collections::HashSet<(u32, u32)> {
+        use paragon_core::game::traps::PLACEABLE_MASK;
+        let mut found = std::collections::HashSet::new();
+        let (Ok(c), Ok(owners)) = (self.0.collision.read(), self.0.owners.lock()) else {
+            return found;
+        };
+        for (&prop, &(owner, _)) in owners.iter().filter(|(_, (owner, _))| wanted(*owner)) {
+            for shape in c.prop_trigger_overlaps(
+                prop,
+                feet,
+                capsule.radius,
+                capsule.height,
+                capsule.above,
+                0.0,
+                PLACEABLE_MASK,
+            ) {
+                found.insert((owner, shape));
+            }
+        }
+        found
+    }
+
     /// A physics particle's sphere swept from `from` to `to` through the scene: its centre at the touch and the touch's own
     /// normal, as the actor's contact gives it (the sweep's hit, `SweepHit::normal`; #363 item 11, where a second ray
     /// after the touch could miss and leave the normal up). A sphere already touching where it starts is held there: the
