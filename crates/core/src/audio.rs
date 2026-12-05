@@ -22,6 +22,7 @@ mod contract_tests;
 pub mod ducking;
 pub mod emitters;
 pub mod event;
+pub mod event_parameters;
 pub mod event_properties;
 pub mod listener;
 pub mod materials;
