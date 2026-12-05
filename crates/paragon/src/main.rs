@@ -420,6 +420,7 @@ fn main() -> AppExit {
     .insert_resource(bevy::ui::picking_backend::UiPickingSettings { require_markers: true })
     .insert_resource(Platform::from_options(&ui::options::load()))
     .add_systems(First, (on_window_message, pump_messages).chain())
+    .add_systems(Update, make_window_position)
     .add_plugins(render::distortion_mask::DistortionMaskPlugin)
     .add_plugins(render::dynamic_mesh::DynamicMeshPlugin)
     .add_plugins((
@@ -653,7 +654,9 @@ const MAIN_WINDOW_TITLE: &str = "Dragon Age";
 ///
 /// The window `MakeWindow` (0x00413B10) makes: the style 0x80CA0000 (pushed at 0x00413BA1), WS_POPUP, WS_CAPTION,
 /// WS_SYSMENU and WS_MINIMIZEBOX, with no WS_THICKFRAME and no WS_MAXIMIZEBOX: a title bar with close and minimise, which
-/// cannot be resized or maximised; placed at the centre of the desktop's client rectangle.
+/// cannot be resized or maximised; placed at the centre of the desktop's client rectangle. Bevy's `Centered` places it
+/// first, by its client area and never past the desktop's corner; [`make_window_position`] then gives it the exe's
+/// place, by its whole rectangle, once winit has made it and its frame is known.
 ///
 /// Left to Bevy and winit, which make the window: the Win32 class registered once (+0x5C, 0x00416794-0x004167FC), the
 /// handle and the size kept on the platform (+0x48, +0x50, +0x54), and the false returned when the class or the window
@@ -677,6 +680,37 @@ pub fn create_main_window(size: UVec2, vsync: bool) -> Window {
         position: bevy::window::WindowPosition::Centered(bevy::window::MonitorSelection::Primary),
         ..default()
     }
+}
+
+/// `MakeWindow` (0x00413B10)'s place for the primary window ([`paragon_core::app::platform::make_window_position`]), set
+/// once winit has made the window: its outer size (the client and the frame and title bar winit gave it, as
+/// `AdjustWindowRectEx` gives the exe's) centred on the primary monitor, the desktop window's client rectangle. Bevy's
+/// `Centered` centres the client area alone and stops at the monitor's corner, so a window of the desktop's size had
+/// its frame on the screen's left edge and its last columns off the right, where the screen's edge pan (`ReadInput`
+/// 0x007EE515) could not reach them (#496).
+fn make_window_position(
+    mut placed: Local<bool>,
+    mut primary: Query<(Entity, &mut Window), With<PrimaryWindow>>,
+    _main_thread: bevy::ecs::system::NonSendMarker,
+) {
+    if *placed {
+        return;
+    }
+    let Ok((entity, mut window)) = primary.single_mut() else {
+        return;
+    };
+    let sizes = bevy::winit::WINIT_WINDOWS.with_borrow(|winit| {
+        let made = winit.get_window(entity)?;
+        let desktop = made.primary_monitor()?.size().cast::<i32>();
+        let outer = made.outer_size().cast::<i32>();
+        Some(([desktop.width, desktop.height], [outer.width, outer.height]))
+    });
+    let Some((desktop, outer)) = sizes else {
+        return;
+    };
+    *placed = true;
+    let [x, y] = paragon_core::app::platform::make_window_position(desktop, outer);
+    window.position = bevy::window::WindowPosition::At(IVec2::new(x, y));
 }
 
 /// The platform's cursor clip state ([`paragon_core::app::platform::Platform`]) as the app's resource.

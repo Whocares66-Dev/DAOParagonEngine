@@ -189,9 +189,43 @@ pub fn get_cursor_edge(client: Option<[i32; 2]>, back_buffer: [i32; 2]) -> Optio
     client.map(|[x, y]| [edge(x, back_buffer[0]), edge(y, back_buffer[1])])
 }
 
+/// `Eclipse::PlatformWin32::MakeWindow` (0x00413B10)'s place for the main window, the top left corner `CreateWindowExW`
+/// is given (0x00413BB5): the whole window (`window`, the client size made a window rectangle by `AdjustWindowRectEx`
+/// with the style 0x80CA0000, 0x00413B55: its frame and title bar included) centred on the desktop (`desktop`, the
+/// size of `GetClientRect(GetDesktopWindow())`, 0x00413B19-0x00413B25). Each axis is half the desktop's size less the
+/// window's, halved signed toward zero (`CDQ; SUB EAX, EDX; SAR EAX, 1` at 0x00413B77-0x00413B8E and
+/// 0x00413B90-0x00413B9E), so a window larger than the desktop is placed past its left and top edges: at a resolution
+/// of the desktop's size the frame hangs off both sides and the client area spans the desktop's width.
+pub fn make_window_position(desktop: [i32; 2], window: [i32; 2]) -> [i32; 2] {
+    [(desktop[0] - window[0]) / 2, (desktop[1] - window[1]) / 2]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// MakeWindow (0x00413B10) shall place the main window with its whole rectangle, frame and title bar included,
+    /// centred on the desktop: each corner coordinate is half the desktop's size less the window's.
+    #[test]
+    fn the_main_window_is_centred_by_its_whole_rectangle() {
+        // A 1280 x 720 client with a 3-pixel frame and a 23-pixel title bar: a 1286 x 749 window.
+        assert_eq!(make_window_position([1920, 1080], [1286, 749]), [317, 165]);
+    }
+
+    /// MakeWindow (0x00413B10) shall place a window larger than the desktop past the desktop's left and top edges, the
+    /// excess halved toward zero, never stopped at the desktop's corner: a client of the desktop's width then has its
+    /// first column on the desktop's first and its last on the desktop's last (#496).
+    #[test]
+    fn a_window_larger_than_the_desktop_hangs_off_its_left_and_top() {
+        // A 1920 x 1200 client on a 1920 x 1200 desktop, framed 3 pixels a side under a 23-pixel title bar.
+        let (frame, width) = (3, 1920);
+        let [x, y] = make_window_position([width, 1200], [width + 2 * frame, 1229]);
+        assert_eq!([x, y], [-3, -14]);
+        assert_eq!(x + frame, 0);
+        assert_eq!(x + frame + width - 1, width - 1);
+        // An odd excess halves toward zero, not toward minus infinity.
+        assert_eq!(make_window_position([1920, 1080], [1921, 1081]), [0, 0]);
+    }
 
     /// GetCursorEdge (0x004139C0): no client point (GetCursorPos or ScreenToClient failed) is false, no edge.
     #[test]
