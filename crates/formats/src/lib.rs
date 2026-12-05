@@ -21,14 +21,23 @@
 //!   starts, its end action and its voice bank.
 //! - [`template`]: the toolset's templates (`.utc`, `.uti`, `.utp`, `.utm`, `.utt`, all GFF3): typed views of the
 //!   fields the exe reads, each none where the template lacks it, and every other field by its label.
+//! - [`gda`]: a data table (`.gda`): its columns by hash, its rows, a cell read as the exe reads it or by its type.
+//! - [`m2da`]: the merged tables as the game's table store builds them from the `.gda` files, and its tables by id and
+//!   by name.
+
+
 
 pub mod bytes;
 pub mod conversation;
 pub mod erf;
 pub mod fev;
 pub mod fsb;
+pub mod gda;
 pub mod gff3;
 pub mod gff4;
+
+
+pub mod m2da;
 pub mod plot;
 pub mod resources;
 pub mod template;
