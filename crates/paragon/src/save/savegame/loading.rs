@@ -220,6 +220,8 @@ fn start_from_save(world: &mut bevy::ecs::world::World, loaded: LoadedGame) -> R
     world.resource_mut::<crate::camera::GameCamera>().set_on(true);
     world.insert_resource(AreaToShow(Some(area)));
     world.insert_resource(SaveTree::of(save.clone()));
+    // The rows the hero and the pool were saved looping, played when each is drawn (#571); the last game's go with it.
+    world.insert_resource(crate::scripting::performer::play_rows::LoopingRows::of_party(&save));
     // The list in memory goes with the game it was built for.
     world.insert_resource(crate::world::area::KeptAreas::default());
     world.insert_resource(crate::world::area::Fixtures::default());
@@ -303,6 +305,7 @@ pub fn start_over(world: &mut bevy::ecs::world::World) -> Result<(), String> {
     world.remove_resource::<LoadedGame>();
     world.insert_resource(crate::save::savewrite::HeroFolder::default()); // a new game has no hero folder (0x006460E0)
     world.insert_resource(SaveTree::default());
+    world.insert_resource(crate::scripting::performer::play_rows::LoopingRows::default());
     // The list in memory goes with the game it was built for.
     world.insert_resource(crate::world::area::KeptAreas::default());
     world.insert_resource(crate::world::area::Fixtures::default());
@@ -348,6 +351,10 @@ pub fn leave_areas(world: &mut bevy::ecs::world::World, areas: &[u32]) -> Vec<St
     // The shown area's audio is taken while the areas kept still name its sound objects.
     let shown = world.get_resource::<crate::world::level::ShownArea>().and_then(|s| s.0);
     let shown_audio = crate::save::capture::audio_state::AudioNow::of(world);
+    // Each creature's looping animation, its body's next row, as `CCArea::WriteToSave` writes it with the creature
+    // (`CCObject::SaveToStruct` 0x00697EE0, 0x00697FB2): a creature seated in an area left sits when it comes back
+    // (#571).
+    let looping = crate::save::capture::object_records::LoopingNow::of(world);
     let mut fixtures = world
         .remove_resource::<crate::world::area::Fixtures>()
         .unwrap_or_default();
@@ -362,7 +369,7 @@ pub fn leave_areas(world: &mut bevy::ecs::world::World, areas: &[u32]) -> Vec<St
         .collect();
     let mut tree = world.remove_resource::<SaveTree>().unwrap_or_default();
     let mut left = Vec::new();
-    {
+    let gone = {
         let mut script = world.resource_mut::<crate::scripting::ScriptWorld>();
         let w = &mut script.0;
         for &area in areas {
@@ -389,6 +396,7 @@ pub fn leave_areas(world: &mut bevy::ecs::world::World, areas: &[u32]) -> Vec<St
             if let Some(audio) = audio {
                 audio.apply(&mut saved);
             }
+            looping.apply_area(&mut saved);
             let (created, placeables) = (saved.creatures.len(), saved.placeables.len());
             tree.write(saved);
             info!("area {tag} left: {created} creatures and {placeables} placeables written to the save tree");
@@ -404,6 +412,13 @@ pub fn leave_areas(world: &mut bevy::ecs::world::World, areas: &[u32]) -> Vec<St
         for area in areas {
             fixtures.areas.remove(area);
             kept.0.remove(area);
+        }
+        gone
+    };
+    // Nor is a row kept for a creature let go: its struct in the tree holds it.
+    if let Some(mut rows) = world.get_resource_mut::<crate::scripting::performer::play_rows::LoopingRows>() {
+        for id in &gone {
+            rows.0.forget(*id);
         }
     }
     world.insert_resource(tree);

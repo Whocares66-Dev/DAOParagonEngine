@@ -2,17 +2,18 @@
 //! area keeps (`CRE1`). One reader for the three; a field a struct's template lacks is none.
 //!
 //! The engine loads the creature's whole template (`.utc`, 0x006ABDC0) and lays the save over it
-//! (`CCCreature::LoadFromStruct` 0x006BE980, after `CCObject::LoadFromStruct` 0x00698ED0), so a field that is none keeps
-//! the template's value. Its order, which this file's reading follows: the object's fields (position, orientation,
-//! effects, active, immortal, plot, variables, event script, name, tag, team, interaction radius, commands, action
-//! queue); importance (16263, kept only where present and not unset, else -1); the party fields (16203 the follower
-//! state, 1 and 7 joining the party; 16279; 16280 to 16282 together, the follow flag 1 where absent); the stats
-//! (16209, only where the template's Combatant flag +0xBD4 is 0: the writer saves combatants' stats only); tactics
-//! (16822, only where 16821 is not 0); group, stealth, plot giver, items scaled, trackable, race, interactive,
-//! controllable, class ranks; equipment (16218, 16219), backpack (16210, 16211, 16212); body bag, rank; appearance; sound
-//! set and the hero's portrait; roam centre and radius, pool name and availability, no-permanent-death and time since
-//! death, each of those last five only where present and not unset (CCCreature.cpp:13514-13550). The hero's morph
-//! (16950) is read by the model builder (0x006C0DE0), not by the restore.
+//! (`CCCreature::LoadFromStruct` 0x006BE980, after `CCObject::LoadFromStruct` 0x00698ED0), so a field that is none
+//! keeps the template's value. Its order, which this file's reading follows: the object's fields (position,
+//! orientation, looping animation, effects, active, immortal, plot, variables, event script, name, tag, team,
+//! interaction radius, commands, action queue); importance (16263, kept only where present and not unset, else -1); the
+//! party fields (16203 the follower state, 1 and 7 joining the party; 16279; 16280 to 16282 together, the follow flag 1
+//! where absent); the stats (16209, only where the template's Combatant flag +0xBD4 is 0: the writer saves combatants'
+//! stats only); tactics (16822, only where 16821 is not 0); group, stealth, plot giver, items scaled, trackable, race,
+//! interactive, controllable, class ranks; equipment (16218, 16219), backpack (16210, 16211, 16212); body bag, rank;
+//! appearance; sound set and the hero's portrait; roam centre and radius, pool name and availability,
+//! no-permanent-death and time since death, each of those last five only where present and not unset
+//! (CCCreature.cpp:13514-13550). The hero's morph (16950) is read by the model builder (0x006C0DE0), not by the
+//! restore.
 
 use super::effect::{SavedCommand, SavedEffect, SavedSubaction, action_queue, commands, effects};
 use super::fields;
@@ -215,6 +216,11 @@ pub struct SavedCreature {
     pub position: Option<[f32; 3]>,
     /// A quaternion x, y, z, w.
     pub orientation: Option<[f32; 4]>,
+    /// SavegameObjectLoopingAnimation (16256): the row its animation handed on to when saved (the base's next row,
+    /// +0x140, `CCObject::SaveToStruct` 0x00697EE0 at 0x00697FB2), which `CCObject::LoadFromStruct` (0x00698ED0, a raw
+    /// dword at 0x00698FC6) plays again for the hero, a pool member and an area's creature alike: a creature saved
+    /// sitting sits.
+    pub looping_animation: Option<u32>,
     pub active: Option<bool>,
     /// SavegamePartyMembers (16203): the follower state, GetFollowerState's answer: 0 none, 1 ACTIVE, 2 AVAILABLE,
     /// 3 UNAVAILABLE, 5 SUSPENDED, 7 LOCKEDACTIVE; 1 and 7 are in the party (`SavedCreature::in_party`).
@@ -353,6 +359,7 @@ impl SavedCreature {
             tag: fields::text(s, l::OBJECT_TAG),
             position: fields::vec3(s, l::POSITION),
             orientation: fields::quat(s, l::ORIENTATION),
+            looping_animation: fields::dword(s, l::OBJECT_LOOPING_ANIMATION),
             active: fields::flag(s, l::OBJECT_ACTIVE),
             follower_state: fields::sbyte(s, l::PARTY_MEMBERS),
             event_script: fields::text(s, l::OBJECT_EVENT_SCRIPT),

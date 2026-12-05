@@ -51,6 +51,7 @@ pub fn spawn_area(
         tree,
         mut camera,
         mut level_grid,
+        mut looping,
     ): (
         ResMut<ModuleLoaded>,
         ResMut<ShownArea>,
@@ -61,6 +62,7 @@ pub fn spawn_area(
         Res<crate::save::savegame::SaveTree>,
         MessageWriter<crate::camera::CameraTarget>,
         ResMut<crate::movement::walk::LevelGrid>,
+        ResMut<crate::scripting::performer::play_rows::LoopingRows>,
     ),
 ) {
     let (Some(area), Ok(root)) = (&shown.0, roots.single()) else {
@@ -190,7 +192,7 @@ pub fn spawn_area(
                 // The area's script triggers and their outlines, which a creature's regions are sought among (aoe.rs
                 // `regions_at`).
                 world.0.triggers = made.outlines.clone();
-                keep_area(&mut fixtures, &mut kept, area_object, area.clone(), made);
+                keep_area(&mut fixtures, &mut kept, &mut looping.0, area_object, area.clone(), made);
                 continue;
             }
             let mut other = match crate::world::area::Area::read(&install.0, &tag) {
@@ -220,7 +222,7 @@ pub fn spawn_area(
                 "area list: {} built with {} placeables and {} creatures, not shown",
                 other.tag, made.placeables, made.creatures
             );
-            keep_area(&mut fixtures, &mut kept, other_object, other, made);
+            keep_area(&mut fixtures, &mut kept, &mut looping.0, other_object, other, made);
         }
         let data = crate::scripting::install_data::InstallData::new(&install.0, None);
         world.0.enter_waiting_objects(&built, &data); // CALL 0x0067F420 for each area, from 0x006C6EE0
@@ -294,6 +296,8 @@ struct MadeObjects {
     placeables: usize,
     creatures: usize,
     drawn: usize,
+    /// Each restored creature's row it was saved looping, by object: kept until it is drawn (`LoopingRows`).
+    looping: Vec<(u32, i32)>,
 }
 
 /// The area as an object of the script world (`CCArea::CCArea`, made by `CSAreaList::LoadAreas` 0x006FABB0 under the id the save
@@ -355,14 +359,19 @@ fn creature_appearance(install: &Index, template: &str, look: Option<&daolib_sys
     })
 }
 
-/// An area's load kept: its triggers' shapes for the saves and its file for its showing and its audio ([`KeptAreas`]).
+/// An area's load kept: its triggers' shapes for the saves, its file for its showing and its audio ([`KeptAreas`]), and
+/// its restored creatures' saved looping rows until they are drawn.
 fn keep_area(
     fixtures: &mut crate::world::area::Fixtures,
     kept: &mut crate::world::area::KeptAreas,
+    looping: &mut paragon_core::animation::playing::KeptRows,
     area_object: u32,
     area: crate::world::area::Area,
     made: MadeObjects,
 ) {
+    for &(object, row) in &made.looping {
+        looping.keep(object, row);
+    }
     fixtures.areas.insert(area_object);
     fixtures.triggers.extend(made.triggers);
     kept.0.insert(
@@ -395,6 +404,7 @@ fn make_area_contents(
         placeables: 0,
         creatures: 0,
         drawn: 0,
+        looping: Vec::new(),
     };
     // The waypoints, objects the scripts find by tag (a transition's destination, a patrol's).
     for wp in &area.waypoints {
@@ -748,13 +758,13 @@ fn make_area_contents(
             });
             // The row it was saved looping (`CCObject::LoadFromStruct` 0x00698ED0, 0x00698F90 to 0x00699045), where the
             // save has one, played again in place of the pause its drawing stood it in: a creature saved sitting sits
-            // (#566). The exe asks for an animation base; here, the drawn creature's clips.
+            // (#566). The exe asks for an animation base, which every creature has (made with its template's read,
+            // 0x006C06F0); here the row is kept until the creature is drawn, now for the area shown, when it is entered
+            // for another of the list (`give_kept_rows`, #571).
             if let crate::save::savegame::SavedObject::Creature(c) = saved
-                && let (Some(row), Some(d), Some((entity, _))) = (c.looping_animation, d.as_deref_mut(), &drawn_as)
+                && let Some(row) = c.looping_animation
             {
-                d.commands
-                    .entity(*entity)
-                    .insert(crate::scripting::performer::play_rows::SavedAnimation(row as i32));
+                made.looping.push((object, row as i32));
             }
         } else {
             // Its first entry (add-to-area 0x006B6BC0: +0xC54 still 0, as an area's placed creatures keep it) queues its SPAWN

@@ -54,6 +54,8 @@ pub fn capture_any(
             }
         }
     }
+    // Each creature's looping animation, its body's next row, which lives with its drawing (#571).
+    crate::save::capture::object_records::LoopingNow::of(world).apply_save(&mut save);
     // The ambient dialogue manager's barks (list 16530), which live with the dialogue's entities.
     save.campaign.ambient_dialogs = crate::conversation::dialogue::barks::saved_barks(world);
     Ok((save, base))

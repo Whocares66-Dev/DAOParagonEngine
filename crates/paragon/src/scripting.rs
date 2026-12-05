@@ -47,9 +47,9 @@ use performer::{
     combat_moves::deathblow_safe_places, combat_moves::evade, level_of_detail::lod_bands, level_of_detail::scene_fades,
     mode_trees::appear_clips, mode_trees::apply_mode_trees, places::mark_named_nodes, places::place_early,
     places::places_to_world, play_rows::PlayRow, play_rows::animation_requests, play_rows::effect_animation_replays,
-    play_rows::freeze_statues, play_rows::idle_plays, play_rows::idle_twitch, play_rows::pause_plays,
-    play_rows::play_rows, play_rows::saved_animations, play_rows::start_rows, play_rows::statues, stepping::trace_clips,
-    weapons::hang_weapons, weapons::move_weapons,
+    play_rows::freeze_statues, play_rows::give_kept_rows, play_rows::idle_plays, play_rows::idle_twitch,
+    play_rows::pause_plays, play_rows::play_rows, play_rows::saved_animations, play_rows::start_rows,
+    play_rows::statues, stepping::trace_clips, weapons::hang_weapons, weapons::move_weapons,
 };
 use std::sync::Arc;
 
@@ -655,6 +655,7 @@ impl Plugin for ScriptPlugin {
             .init_resource::<ScriptTrace>()
             .init_resource::<HostOrders>()
             .init_resource::<crate::frame::ClockHolds>()
+            .init_resource::<performer::play_rows::LoopingRows>()
             .add_systems(PreStartup, ensure_script_host)
             .add_systems(First, ensure_script_host)
             .add_systems(First, crate::frame::follow_pause.before(bevy::time::TimeSystems))
@@ -695,7 +696,9 @@ impl Plugin for ScriptPlugin {
             )
             .add_systems(Update, mark_named_nodes.before(places_to_world))
             .add_systems(Update, start_rows.before(play_rows).after(appear_clips))
-            // A restored creature's saved looping row is its load's, before the world's frame resumes its commands.
+            // A restored creature's saved looping row is its load's, before the world's frame resumes its commands; a
+            // row kept while a creature was not drawn is given to its drawing first.
+            .add_systems(Update, give_kept_rows.before(saved_animations))
             .add_systems(
                 Update,
                 saved_animations

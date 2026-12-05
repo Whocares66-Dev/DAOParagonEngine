@@ -62,6 +62,74 @@ pub(in crate::scripting) fn start_rows(
 #[derive(Component, Clone, Copy, Debug)]
 pub struct SavedAnimation(pub i32);
 
+/// The next rows of the creatures not drawn (core's [`KeptRows`](paragon_core::animation::playing::KeptRows)): given
+/// back by a saved game's load (the hero and the pool, [`LoopingRows::of_party`]; an area's creatures, `spawn_area`),
+/// kept from a drawing let go while its creature stays ([`keep_drawn_rows`]), taken up by [`give_kept_rows`] when the
+/// creature is drawn, and written by a save while it is not (the capture's `LoopingNow`).
+#[derive(Resource, Default, Clone, Debug)]
+pub struct LoopingRows(pub paragon_core::animation::playing::KeptRows);
+
+impl LoopingRows {
+    /// The rows a saved game's load gives back to the hero and each member of the party's pool, where their structs
+    /// have one: their loads reach `CCObject::LoadFromStruct` (0x00698ED0) as an area creature's does (the hero's from
+    /// `CCPlayer::LoadFromSavegame` 0x0069DBB0, a pool member's from `CCParty::Load` 0x00637D50, each through
+    /// `CCCreature::Load` 0x006ABDC0), and they are drawn after the load's area.
+    pub fn of_party(save: &daolib_sys::save::Save) -> Self {
+        let mut kept = paragon_core::animation::playing::KeptRows::default();
+        for c in std::iter::once(&save.hero).chain(&save.party.pool) {
+            if let Some(row) = c.looping_animation {
+                kept.keep(c.id, row as i32);
+            }
+        }
+        Self(kept)
+    }
+}
+
+/// Each creature drawn whose next row is kept given it as a restored creature's [`SavedAnimation`], played by
+/// [`saved_animations`] as the load plays it (`CCObject::LoadFromStruct` 0x00698ED0): the row its save gave back, or
+/// the one its drawing let go of left, which the exe's body, never let go, plays on.
+pub(in crate::scripting) fn give_kept_rows(
+    mut commands: Commands,
+    mut kept: ResMut<LoopingRows>,
+    drawn: Query<(Entity, &ScriptObject), (With<ClipSet>, Without<SavedAnimation>)>,
+) {
+    if kept.0.is_empty() {
+        return;
+    }
+    for (entity, object) in &drawn {
+        if let Some(row) = kept.0.take(object.0) {
+            commands.entity(entity).insert(SavedAnimation(row));
+        }
+    }
+}
+
+/// The next rows of the drawn creatures that stay while their drawing goes with the level's root (an area left within
+/// the list in memory keeps its objects, core's `areas_to_let_go`): kept until they are drawn again, as the exe's body
+/// is the creature's own (`CCObject::CreateAnimBase` 0x00694DB0, from the template's read) and plays on. The hero and
+/// the party travel and are drawn again at once in the area entered: theirs are not kept. A creature let go (an area of
+/// another list, dropped by `leave_areas`) is no longer in the world and keeps nothing.
+pub(crate) fn keep_drawn_rows(world: &mut bevy::ecs::world::World) {
+    let Some(script) = world.get_resource::<ScriptWorld>() else {
+        return;
+    };
+    let (hero, travelling) = (
+        script.0.hero(),
+        paragon_core::game::party::membership::travelling(&script.0),
+    );
+    let Some(mut drawn) = world.try_query::<(&ScriptObject, &ClipSet)>() else {
+        return;
+    };
+    let rows: Vec<(u32, i32)> = drawn
+        .iter(world)
+        .filter(|(o, _)| o.0 != hero && !travelling.contains(&o.0) && script.0.creature(o.0).is_some())
+        .map(|(o, set)| (o.0, set.next_animation()))
+        .collect();
+    let mut kept = world.get_resource_or_init::<LoopingRows>();
+    for (object, row) in rows {
+        kept.0.keep(object, row);
+    }
+}
+
 /// Each restored creature's [`SavedAnimation`] given to its animation set as the load gives it, once its clips are in:
 /// not through `CCObject::Play` (no replacement row, no draw for the pause's speed, no look-at resumed), but straight
 /// to the base (`AnimBase::SetCurrentAnimation` 0x00A5FCC0, the call at 0x00699045: speed 1.0, the blend

@@ -33,12 +33,11 @@ fn creature_quirks(c: &mut SavedCreature, deactivating: &dyn Fn(u32) -> bool) {
 /// exe's 0x00697EE0: an object about to deactivate is saved inactive). `deactivating` says whether an object (by id)
 /// has a deactivation pending.
 ///
+/// ObjectLoopingAnimation (0x3F80, the base's +0x140, `CCObject::SaveToStruct` 0x00697FB2 to 0x00697FF2), which
+/// DAOLib's native writer does not carry, is written over its file by paragon-data's `write_looping_animations` from
+/// the model's (the capture's `LoopingNow`, #571).
+///
 /// Left of `CCObject::SaveToStruct` (0x00697EE0):
-/// - ObjectLoopingAnimation (0x3F80, the model's +0x140, 0x00697FB2 to 0x00697FF2): DAOLib's native writer carries no
-///   such field, and the capture does not hold the drawn creature's next animation. The exe's load plays the saved id
-///   (`CCObject::LoadFromStruct` 0x00698F9D to 0x00699045), as Paragon's does for an area creature of an original's
-///   file (`SavedCreature::looping_animation`, #566); a save of Paragon's comes back with the loop of the resumed
-///   PlayAnimation step alone (`paragon_core::game::carry_out::PlayAnimationStep::read`).
 /// - The event script's set byte (+0x288, 0x006980ED): the script is written whether set over the template's or not, and
 ///   a load leaves one equal to the script the object has (`CCObject::LoadFromStruct` 0x0069919B).
 /// - The branch that writes no commands and a blank action queue (0x006982F7 to 0x0069834D), taken where the loading
@@ -227,6 +226,7 @@ pub fn write_slot(
     if let Some(world) = target.objects {
         written.bytes = paragon_data::fields::write_placeables(&written.bytes, world)?;
     }
+    written.bytes = paragon_data::fields::write_looping_animations(&written.bytes, &save)?;
     // The metadata: the base's through core's SaveMeta::Write with this one's fields set (the base's area name where this
     // has none; the story and the file's other fields ride along), or the blank's with all of it set.
     let met_path = match base_folder {

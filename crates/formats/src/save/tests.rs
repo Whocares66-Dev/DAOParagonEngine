@@ -349,6 +349,29 @@ fn a_creatures_unset_field_is_none_where_its_loader_asks() {
     );
 }
 
+/// The row a creature was saved looping (SavegameObjectLoopingAnimation 16256) shall be read for the hero, a member of
+/// the party's pool and an area's creature alike, as `CCObject::LoadFromStruct` (0x00698ED0) reads it for each of their
+/// loads; a struct without the field shall give none (#571).
+#[test]
+fn the_looping_animation_is_read_for_the_hero_the_pool_and_an_area() {
+    const SITTING: u32 = 912;
+    const PAUSE: u32 = 1;
+    let looping = |row| vec![(l::OBJECT_LOOPING_ANIMATION, V::U32(row))];
+    assert_eq!(hero(looping(SITTING)).looping_animation, Some(SITTING), "the hero");
+    let pool = party(vec![(
+        l::POOL_MEMBERS,
+        V::Structs(vec![n(b"CRL1", looping(PAUSE)), n(b"CRL1", looping(SITTING))]),
+    )]);
+    assert_eq!(
+        pool.pool.iter().map(|c| c.looping_animation).collect::<Vec<_>>(),
+        [Some(PAUSE), Some(SITTING)],
+        "the pool"
+    );
+    let area = area(vec![(l::AREA_CREATURES, V::Structs(vec![n(b"CRE1", looping(SITTING))]))]);
+    assert_eq!(area.creatures[0].looping_animation, Some(SITTING), "an area's creature");
+    assert_eq!(hero(vec![]).looping_animation, None, "no such field");
+}
+
 /// The hero's name shall be its string reference and, only where the field's text word is not 0, its own text.
 #[test]
 fn a_name_has_its_own_text_only_where_its_text_word_is_not_zero() {

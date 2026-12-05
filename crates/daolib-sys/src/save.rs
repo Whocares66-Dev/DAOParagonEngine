@@ -1154,9 +1154,11 @@ pub struct SavedCreature {
     pub portrait: Option<SavedPortrait>,
     /// SavegameObjectLoopingAnimation (16256, 0x3F80): the row its animation hands on to when saved (its next
     /// animation, +0x140, written by `CCObject::SaveToStruct` 0x00697EE0 at 0x00697FB2), which
-    /// `CCObject::LoadFromStruct` (0x00698ED0) plays again: a creature saved sitting sits (#566). DAOLib's record does
-    /// not carry it: Paragon's load reads it from the creature's struct (paragon-data's `keep_creature_fields`). None
-    /// where the struct has no such field and in a record of Paragon's own model.
+    /// `CCObject::LoadFromStruct` (0x00698ED0) plays again: a creature saved sitting sits (#566). The shim's record
+    /// does not carry it: Paragon's load reads it from the creature's struct (paragon-data's `keep_creature_fields` for
+    /// an area's, `keep_party_fields` for the hero and the pool), Paragon's capture gives it from the creature's body,
+    /// and its write lays it over the file (`write_looping_animations`, #571). None where the struct has no such field
+    /// and in a record of Paragon's own model from before it was kept.
     #[serde(default)]
     pub looping_animation: Option<u32>,
 }

@@ -161,11 +161,16 @@ pub fn open(name: &str) -> Result<Arc<Save>, String> {
         &path.to_string_lossy(),
         &players,
     );
-    let save = match parsed {
+    let mut save = match parsed {
         None => return Err(format!("save {name}: not a PC GFF V4.0 file")),
         Some(Err(e)) => return Err(e.to_string()),
         Some(Ok(save)) => save,
     };
+    // The hero's and the pool's fields their typed records lack (their looping animations, #571), as `read_area` gives
+    // an area's creatures theirs.
+    if let Some(file) = save.structs().cloned() {
+        paragon_data::fields::keep_party_fields(&file, &mut save);
+    }
     let Some(read) = read else {
         return Err(format!(
             "save {name}: build {} version {} is not one the game loads",

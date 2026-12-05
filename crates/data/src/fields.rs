@@ -4,7 +4,8 @@
 //! what the file has at a label and knows nothing of what the field is for; a record's declaration or a class's handle says
 //! which label a field is and at what width. A save's placeable structs are kept with their records for the load
 //! ([`keep_placeable_structs`]) and written again by the placeable's class over DAOLib's typed writer
-//! ([`write_placeables`]); a save's creatures are given the fields their typed records lack ([`keep_creature_fields`]).
+//! ([`write_placeables`]); a save's creatures are given the fields their typed records lack ([`keep_creature_fields`],
+//! [`keep_party_fields`]), and those fields written again over the typed writer's ([`write_looping_animations`]).
 
 use daolib_sys::{Gff3, Gff4Editor, Gff4Node};
 use paragon_core::scripting::value::OBJECT_INVALID;
@@ -155,11 +156,81 @@ pub fn keep_creature_fields(file: &std::sync::Arc<daolib_sys::Gff4>, area: &mut 
     };
     let by_id = by_object_id(&node, labels::AREA_CREATURES);
     for c in &mut area.creatures {
-        c.looping_animation = by_id
-            .get(&c.id)
-            .and_then(|n| n.int(labels::OBJECT_LOOPING_ANIMATION))
-            .map(|row| row as u32);
+        c.looping_animation = looping_animation(by_id.get(&c.id));
     }
+}
+
+/// The hero and each member of the party's pool given what their structs hold that DAOLib's typed records do not carry:
+/// their looping animation, which their loads read as an area creature's is read (`CCObject::LoadFromStruct`
+/// 0x00698ED0, reached through `CCCreature::Load` 0x006ABDC0 after the template: the hero's from
+/// `CCPlayer::LoadFromSavegame` 0x0069DBB0 by `CreateHero` 0x0069D910, each pool member's from `CCParty::Load`
+/// 0x00637D50). The hero's struct is the player's (16002) CRP1 (16208), the pool's the party's (16003) CRL1s (16204),
+/// each member matched by its ObjectID; a record no struct matches, or whose struct has no such field, keeps none.
+pub fn keep_party_fields(file: &daolib_sys::Gff4, save: &mut daolib_sys::save::Save) {
+    use paragon_core::save::labels;
+    let Some(root) = file.root() else {
+        return;
+    };
+    let hero = root
+        .child(labels::PLAYERCHAR)
+        .and_then(|p| p.child(labels::PLAYER_CHAR_CHAR));
+    save.hero.looping_animation = looping_animation(hero.as_ref());
+    let Some(party) = root.child(labels::PARTY_LIST) else {
+        return;
+    };
+    let by_id = by_object_id(&party, labels::PARTY_POOL_MEMBERS);
+    for c in &mut save.party.pool {
+        c.looping_animation = looping_animation(by_id.get(&c.id));
+    }
+}
+
+/// A creature struct's SavegameObjectLoopingAnimation (16256), read as `CCObject::LoadFromStruct` (0x00698ED0) reads
+/// it: a raw dword where the struct's template has the field (`HasField` at 0x00698F90, `GetRawDword` at 0x00698FC6).
+fn looping_animation(creature: Option<&Gff4Node<'_>>) -> Option<u32> {
+    creature
+        .and_then(|n| n.int(paragon_core::save::labels::OBJECT_LOOPING_ANIMATION))
+        .map(|row| row as u32)
+}
+
+/// A save's bytes with each creature's looping animation (SavegameObjectLoopingAnimation 16256) written over what
+/// DAOLib's typed writer wrote, which carries no such field: the row the model holds for the creature (Paragon's
+/// capture: its body's next row, `CCObject::SaveToStruct` 0x00697EE0 at 0x00697FB2 to 0x00697FF2), into its struct
+/// where the struct's template has the field, as the exe's writer asks (`HasField` at 0x00697FB9). The structs are the
+/// hero's (16002's 16208), the pool's (16003's 16204) and every area's creatures (16001's 16011), each matched by its
+/// ObjectID; a struct the model holds no row for keeps what the file has.
+pub fn write_looping_animations(bytes: &[u8], save: &daolib_sys::save::Save) -> Result<Vec<u8>, String> {
+    use paragon_core::save::labels;
+    let rows: std::collections::HashMap<u32, u32> = std::iter::once(&save.hero)
+        .chain(&save.party.pool)
+        .chain(save.areas.iter().flat_map(|a| &a.creatures))
+        .filter_map(|c| Some((c.id, c.looping_animation?)))
+        .collect();
+    if rows.is_empty() {
+        return Ok(bytes.to_vec());
+    }
+    let file = daolib_sys::Gff4::parse(bytes).map_err(|e| e.to_string())?;
+    let root = file.root().ok_or("the save has no top struct")?;
+    let mut editor = file.editor().map_err(|e| e.to_string())?;
+    let hero = root
+        .child(labels::PLAYERCHAR)
+        .and_then(|p| p.child(labels::PLAYER_CHAR_CHAR));
+    let pool = root
+        .child(labels::PARTY_LIST)
+        .map(|p| p.list(labels::PARTY_POOL_MEMBERS))
+        .unwrap_or_default();
+    let areas = root
+        .list(labels::AREA_LIST)
+        .into_iter()
+        .flat_map(|a| a.list(labels::AREA_CREATURES));
+    for at in hero.into_iter().chain(pool).chain(areas) {
+        let Some(row) = at.int(labels::OBJECT_ID).and_then(|id| rows.get(&(id as u32))) else {
+            continue;
+        };
+        if at.has(labels::OBJECT_LOOPING_ANIMATION) {
+            editor.number(&at, labels::OBJECT_LOOPING_ANIMATION, i64::from(*row));
+        }
+    }
+    Ok(editor.bytes())
 }
 
 /// The save's area struct of a tag: an ARE1 of the top struct's list 16001.

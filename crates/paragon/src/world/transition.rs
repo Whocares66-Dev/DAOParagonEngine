@@ -206,7 +206,9 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
         area.select_creatures(detail);
     }
     // The area left: its level and everything placed under it, and any drawing of the hero left
-    // outside it (one spawned for the area as its root went is left without a parent).
+    // outside it (one spawned for the area as its root went is left without a parent). The next rows of the creatures
+    // that stay in it are kept for their drawing again (a creature seated sits when the party comes back, #571).
+    crate::scripting::performer::play_rows::keep_drawn_rows(world);
     let roots: Vec<Entity> = world.query_filtered::<Entity, With<LevelRoot>>().iter(world).collect();
     for root in roots {
         world.despawn(root);

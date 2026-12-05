@@ -108,6 +108,47 @@ impl PlayingRows {
 /// at 0x00B03B08, pushed at 0x0069902F, a rate in weight a second (0.4 s).
 pub const LOAD_BLEND: f32 = 2.5;
 
+/// The next rows of creatures whose bodies are not drawn, by object. In the exe the animation base, and its next row
+/// (+0x140), lives with the creature whether or not it is drawn: `CCCreature::ReadFields` (0x006C06F0) makes it as the
+/// template is read (`CCObject::CreateAnimBase` 0x00694DB0), so a save's load reaches every creature with one
+/// (`CCObject::LoadFromStruct` 0x00698ED0, after the template in `CCCreature::Load` 0x006ABDC0: an area's creature, the
+/// hero through `CCPlayer::CreateHero` 0x0069D910, a pool member through `CCParty::Load` 0x00637D50), and every save
+/// writes it (`CCObject::SaveToStruct` 0x00697EE0). Paragon's body is its drawing's, so the row is kept here while a
+/// creature has none: given back by a save to a creature drawn later or never (a pool member out of the party, an area
+/// of the list in memory not shown), or kept from a drawing let go while its creature stays (an area left within the
+/// list in memory), until a drawing takes it up.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KeptRows(std::collections::HashMap<u32, i32>);
+
+impl KeptRows {
+    /// The next row of a creature without a drawn body kept, over any kept before.
+    pub fn keep(&mut self, object: u32, row: i32) {
+        self.0.insert(object, row);
+    }
+
+    /// The row a creature drawn now takes up, no longer kept here.
+    pub fn take(&mut self, object: u32) -> Option<i32> {
+        self.0.remove(&object)
+    }
+
+    /// A creature let go (its area dropped): nothing kept for it.
+    pub fn forget(&mut self, object: u32) {
+        self.0.remove(&object);
+    }
+
+    /// Whether no row is kept.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The row a creature is saved looping (SavegameObjectLoopingAnimation, written by `CCObject::SaveToStruct`
+    /// 0x00697EE0 from the base's +0x140, 0x00697FB2 to 0x00697FF2): its drawn body's next row (`drawn_next`), else the
+    /// row kept for it, else the pause, the next row a base has before any play (`AnimBase::AnimBase` 0x00A60B50).
+    pub fn saved(&self, object: u32, drawn_next: Option<i32>) -> i32 {
+        drawn_next.or_else(|| self.0.get(&object).copied()).unwrap_or(PAUSE)
+    }
+}
+
 /// The next row after a play of `row`: a looping row is its own next; a one-shot's is its `TransitionTo` where that is
 /// not 0, its low word (`MOVZX EAX, AX` at 0x00A5F49F); a one-shot without one leaves `next` as it was.
 fn next_after(next: i32, row: i32, data: &dyn Data) -> i32 {
@@ -185,6 +226,23 @@ mod tests {
                 "row {row}"
             );
         }
+    }
+
+    /// A creature is saved with the next row of its animation base (`CCObject::SaveToStruct` 0x00697EE0, 0x00697FB2,
+    /// #571): its drawn body's where it is drawn; where it is not, the row its load gave back or its drawing left,
+    /// until a drawing takes that row up; with neither, the pause a base starts with (0x00A60B50).
+    #[test]
+    fn save_to_struct_0x00697ee0_writes_the_next_row_drawn_or_kept() {
+        const SITTING: u32 = 7;
+        const STANDING: u32 = 8;
+        let mut kept = KeptRows::default();
+        kept.keep(SITTING, LOOP);
+        assert_eq!(kept.saved(SITTING, None), LOOP, "not drawn: the row kept");
+        assert_eq!(kept.saved(SITTING, Some(GESTURE)), GESTURE, "drawn: its body's");
+        assert_eq!(kept.saved(STANDING, None), PAUSE, "neither: the base's own");
+        assert_eq!(kept.take(SITTING), Some(LOOP));
+        assert_eq!(kept.saved(SITTING, None), PAUSE, "taken up by a drawing");
+        assert!(kept.is_empty());
     }
 
     /// A looping row asked for again is still recorded: the previous row becomes that same row.

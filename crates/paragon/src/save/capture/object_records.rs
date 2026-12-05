@@ -10,6 +10,63 @@ use paragon_core::world::World;
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::script_variables::Locals;
 
+/// Each live creature's looping animation as a save writes it (SavegameObjectLoopingAnimation, `CCObject::SaveToStruct`
+/// 0x00697EE0, 0x00697FB2 to 0x00697FF2: its animation base's next row, +0x140), by object, as core's
+/// [`KeptRows::saved`](paragon_core::animation::playing::KeptRows::saved) has it: its drawn body's next row
+/// ([`ClipSet::next_animation`](crate::creature::clipset::ClipSet::next_animation)), else the row kept while it has
+/// no drawing ([`LoopingRows`](crate::scripting::performer::play_rows::LoopingRows)), else the pause. Laid over the
+/// records the capture makes, which [`creature_of`] makes from the script world alone; a record of a creature no longer
+/// in the world (an area of the save tree, one the save it came from keeps) holds its own.
+pub(crate) struct LoopingNow(std::collections::HashMap<u32, i32>);
+
+impl LoopingNow {
+    pub(crate) fn of(world: &bevy::ecs::world::World) -> Self {
+        let drawn: std::collections::HashMap<u32, i32> = world
+            .try_query::<(&crate::scripting::ScriptObject, &crate::creature::clipset::ClipSet)>()
+            .map(|mut q| {
+                q.iter(world)
+                    .map(|(o, set)| (o.0, set.next_animation()))
+                    .collect::<std::collections::HashMap<_, _>>()
+            })
+            .unwrap_or_default();
+        let none = paragon_core::animation::playing::KeptRows::default();
+        let kept = world
+            .get_resource::<crate::scripting::performer::play_rows::LoopingRows>()
+            .map_or(&none, |l| &l.0);
+        let Some(script) = world.get_resource::<crate::scripting::ScriptWorld>() else {
+            return Self(Default::default());
+        };
+        Self(
+            script
+                .0
+                .ids()
+                .into_iter()
+                .filter(|&id| script.0.creature(id).is_some())
+                .map(|id| (id, kept.saved(id, drawn.get(&id).copied())))
+                .collect(),
+        )
+    }
+
+    /// A creature's record given its row, where it is a creature of the world.
+    pub(crate) fn apply(&self, c: &mut SavedCreature) {
+        if let Some(&row) = self.0.get(&c.id) {
+            c.looping_animation = Some(row as u32);
+        }
+    }
+
+    /// Each creature of an area's record given its row.
+    pub(crate) fn apply_area(&self, area: &mut daolib_sys::save::SavedArea) {
+        area.creatures.iter_mut().for_each(|c| self.apply(c));
+    }
+
+    /// The hero's, the pool's and every area's creatures given their rows.
+    pub(crate) fn apply_save(&self, save: &mut Save) {
+        self.apply(&mut save.hero);
+        save.party.pool.iter_mut().for_each(|c| self.apply(c));
+        save.areas.iter_mut().for_each(|a| self.apply_area(a));
+    }
+}
+
 /// The corpse decay's total time to keep (field 16499, `Decays::saved_total`): kept where the save it came from had one.
 pub(super) fn decay_total(world: &World, base: Option<&Save>) -> Option<i32> {
     let had = base.is_some_and(|b| b.campaign.creature_time_before_decay.is_some());
@@ -287,8 +344,8 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         tactics: crate::save::savecommand::tactics_of(world, id),
         // Not laid over the file's (save_write.inc): the hero's portrait camera rides along as the save had it.
         portrait: None,
-        // Not captured: the next animation (+0x140, `CCObject::SaveToStruct` 0x00697EE0 at 0x00697FB2) is the drawn
-        // creature's clip set's, out of the world this reads; nor written by DAOLib's typed writer (savewrite.rs).
+        // The next animation (+0x140, `CCObject::SaveToStruct` 0x00697EE0 at 0x00697FB2) is the drawn creature's clip
+        // set's, out of the world this reads: laid over the record by [`LoopingNow`].
         looping_animation: None,
     })
 }
@@ -474,6 +531,101 @@ mod tests {
         assert_eq!(decay_total(&world, Some(&base)), None);
         base.campaign.creature_time_before_decay = Some(60_000);
         assert_eq!(decay_total(&world, Some(&base)), Some(60_000));
+    }
+
+    /// A save writes each creature's looping animation, its animation base's next row (`CCObject::SaveToStruct`
+    /// 0x00697EE0, 0x00697FB2, #571): a drawn creature's from its body, one not drawn from the row kept for it (a pool
+    /// member out of the party, given its row back by the load), one with neither the pause a base starts with
+    /// (0x00A60B50); a record of a creature no longer in the world keeps its own.
+    #[test]
+    fn save_to_struct_0x00697ee0_writes_each_creatures_next_row() {
+        const SITTING: i32 = 912;
+        const SAVED_BEFORE: u32 = 802;
+        const GONE: u32 = 0x00FF_FFFF;
+        let (script, ids) = party_world(&[("drawn", 0), ("kept", 0), ("neither", 0)]);
+        let (drawn, kept, neither) = (ids[0], ids[1], ids[2]);
+        assert!(script.get(GONE).is_none(), "an id no object of the world has");
+        let mut ecs = bevy::ecs::world::World::new();
+        ecs.insert_resource(crate::scripting::ScriptWorld(script));
+        let mut rows = paragon_core::animation::playing::KeptRows::default();
+        rows.keep(kept, SITTING);
+        ecs.insert_resource(crate::scripting::performer::play_rows::LoopingRows(rows));
+        let mut set = crate::creature::clipset::ClipSet::new();
+        let mut player = bevy::animation::AnimationPlayer::default();
+        let node = bevy::animation::graph::AnimationNodeIndex::new(1);
+        set.load_saved(&mut player, SITTING, node, std::time::Duration::ZERO);
+        ecs.spawn((crate::scripting::ScriptObject(drawn), set));
+        let record = |id| SavedCreature {
+            id,
+            looping_animation: Some(SAVED_BEFORE),
+            ..Default::default()
+        };
+        let mut area = SavedArea {
+            creatures: [drawn, kept, neither, GONE].into_iter().map(record).collect(),
+            ..Default::default()
+        };
+        LoopingNow::of(&ecs).apply_area(&mut area);
+        let pause = paragon_core::animation::playing::PAUSE as u32;
+        assert_eq!(
+            area.creatures.iter().map(|c| c.looping_animation).collect::<Vec<_>>(),
+            [Some(SITTING as u32), Some(SITTING as u32), Some(pause), Some(SAVED_BEFORE)]
+        );
+    }
+
+    /// A creature's looping animation is written into its struct, the hero's, a pool member's and an area creature's
+    /// alike (`CCObject::SaveToStruct` 0x00697EE0 at 0x00697FB2, where the template has the field), and read back from
+    /// each by a load (`CCObject::LoadFromStruct` 0x00698ED0, which the hero's and the pool's loads reach too, #571).
+    #[test]
+    fn the_looping_animation_is_written_and_read_back_for_the_hero_the_pool_and_an_area() {
+        const SITTING: u32 = 912;
+        let mut save = Save::from_parts(
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            Vec::new(),
+            Vec::new(),
+            0,
+            0,
+        );
+        save.hero = SavedCreature {
+            id: 4,
+            template: "default_player".into(),
+            tag: "player".into(),
+            active: true,
+            looping_animation: Some(SITTING),
+            ..Default::default()
+        };
+        save.party.pool.push(SavedCreature {
+            id: 5,
+            template: "gen00fl_alistair".into(),
+            looping_animation: Some(SITTING),
+            ..Default::default()
+        });
+        save.areas.push(SavedArea {
+            tag: "bhn100ar_castle_cousland".into(),
+            id: 9,
+            creatures: vec![SavedCreature {
+                id: 11,
+                template: "gen00fl_dog".into(),
+                looping_animation: Some(SITTING),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        let blank = daolib_sys::save::blank().expect("core makes a blank");
+        let written = save.write_original(&blank).expect("written");
+        let bytes = paragon_data::fields::write_looping_animations(&written.bytes, &save).expect("laid over");
+        let mut back = Save::parse(&bytes).expect("reads");
+        let file = back.structs().cloned().expect("read from a file");
+        paragon_data::fields::keep_party_fields(&file, &mut back);
+        let area = savegame::read_area(&back, "bhn100ar_castle_cousland").expect("the area reads back");
+        assert_eq!(back.hero.looping_animation, Some(SITTING), "the hero");
+        assert_eq!(
+            back.party.pool.iter().map(|c| c.looping_animation).collect::<Vec<_>>(),
+            [Some(SITTING)],
+            "the pool"
+        );
+        assert_eq!(area.creatures[0].looping_animation, Some(SITTING), "an area's creature");
     }
 
     /// A follower's locked flag, sub-state and follow flag come back from its record, after the follower state's restore has
