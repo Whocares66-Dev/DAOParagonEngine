@@ -121,7 +121,7 @@ pub(crate) struct RoofFade(paragon_core::game_modes::roof_fade::RoofFade);
 /// not the world timer.
 pub(super) fn fade_roofs(
     mut commands: Commands,
-    time: Res<Time<Real>>,
+    time: crate::frame::ModeClock,
     game: Res<crate::camera::GameCamera>,
     mut resets: MessageReader<crate::camera::CameraReset>,
     cutoff: Res<Cutoff>,

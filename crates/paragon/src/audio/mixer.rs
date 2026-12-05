@@ -1169,7 +1169,7 @@ fn place_listener(
 ///   release after it, ducking.rs), and the 2 s are FMOD's load, which this mixer's own stands for.
 /// - The backend's own update (the manager's +0x90, slot +0xC, 0x005BDCB3): FMOD's.
 fn drive(
-    time: Res<Time<Real>>,
+    time: crate::frame::ModeClock,
     listener: Res<Listener>,
     volumes: Res<Volumes>,
     reverb: Option<Res<crate::audio::ambience::ListenerReverbState>>,

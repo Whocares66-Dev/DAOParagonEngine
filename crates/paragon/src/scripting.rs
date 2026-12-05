@@ -816,15 +816,27 @@ fn game_time_scale(
     mut time: ResMut<Time<Virtual>>,
     real: Res<Time<Real>>,
     mut step: ResMut<crate::frame::AnimationStep>,
+    mut clock: Option<ResMut<crate::frame::FrameClock>>,
 ) {
     let ui = &mut world.0.interface;
     let stopped = ui.animation_pause.clocks_are_stopped();
-    step.0 = crate::frame::step_time_scale(
+    // The fade takes the frame clock's step as `FrameUpdate` read it (0x005D759B); then `FrameStep` updates the clock
+    // (0x004025C0) and the clips take the new step. Without a frame clock both are Bevy's real step.
+    let bevy = real.delta_secs();
+    let (before, after) = match clock.as_deref_mut() {
+        Some(clock) => {
+            let before = clock.delta_secs().unwrap_or(bevy);
+            (before, clock.step_at(std::time::Instant::now()).unwrap_or(bevy))
+        }
+        None => (bevy, bevy),
+    };
+    step.0 = crate::frame::step_time_scale_between(
         &mut ui.time_scale,
         &ui.animation_pause,
         stopped,
         &mut time,
-        real.delta_secs(),
+        before,
+        after,
     );
 }
 

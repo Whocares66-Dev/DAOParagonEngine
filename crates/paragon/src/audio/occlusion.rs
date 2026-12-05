@@ -71,7 +71,7 @@ fn surface_factor(install: &daolib_sys::Index, rows: &mut HashMap<i32, Option<f3
 /// category gain times its rolloff at the distance times what the occlusion lets through, 0 once it is beyond its reach or fully
 /// occluded. That is this mixer's design, not the exe's.
 fn occlude(
-    time: Res<Time<Real>>,
+    time: crate::frame::ModeClock,
     listener: Res<Listener>,
     world: Res<ScriptWorld>,
     install: Res<Install>,

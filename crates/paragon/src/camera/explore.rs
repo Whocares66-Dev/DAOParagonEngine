@@ -67,7 +67,7 @@ pub(super) struct Followed<'w, 's> {
 /// and `DecreasePitch` (9, 10); the wheel's `CameraZoomInMessage` and `CameraZoomOutMessage`, which the explore mode's
 /// handlers alone take (0x0070BD70, 0x0070BD90): in another mode the notches are dropped.
 pub(super) fn update_camera(
-    time: Res<Time<Real>>,
+    time: crate::frame::ModeClock,
     mut input: CameraInput,
     platform: Res<crate::Platform>,
     mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>,
