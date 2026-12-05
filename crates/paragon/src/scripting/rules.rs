@@ -112,6 +112,12 @@ impl Rules<'_> {
     pub(crate) fn objects(&self) -> impl Iterator<Item = &Object> + '_ {
         self.world.0.objects()
     }
+
+    /// Whether the rules changed since the system last ran: the whole world's change, which the redraws wait on until
+    /// they read each object's (plan-b2c step C2).
+    pub(crate) fn is_changed(&self) -> bool {
+        self.world.is_changed()
+    }
 }
 
 impl std::ops::Deref for Rules<'_> {
