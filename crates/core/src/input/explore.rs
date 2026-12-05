@@ -29,12 +29,20 @@ use crate::world::World;
 /// `GameModeExplore::Enter` (FLD 0x0070E975, FSTP 0x0070E97B).
 pub const POST_CUTSCENE_FILTER_SECONDS: f32 = 2.0;
 
-/// The explore mode's input state between frames: `s_movePressed` (0x00C35E77) and `s_postCutsceneInputFilterTimer`.
+/// The explore mode's input state between frames: `s_movePressed` (0x00C35E77), `s_postCutsceneInputFilterTimer`, the
+/// mode's pending target (+0xBC) and the target the cycling messages selected (`g_selectedTarget`).
 #[derive(Clone, Debug, Default)]
 pub struct ExploreInput {
     move_pressed: MovePressed,
     /// The filter's time left, seconds; 0 when it is not counting.
     filter_left: f32,
+    /// `GameModeExplore` +0xBC (`GetTargetingStartObjectId` 0x0070C7D0 reads it): the controlled creature's last attack
+    /// target. The mode's update stores the attack target whenever there is one ([`World::store_pending_target`]), and
+    /// the mode's Enter (0x0070E820, which the combat mode's enter runs too) puts -1 in it.
+    pending_target: Option<u32>,
+    /// `g_selectedTarget` (0x00C06794): the object the target-cycling messages last selected (`GameModeExplore::SelectTarget`
+    /// 0x0070D030), read by the actions on the selected target and the hover's and the look-at's slot 2.
+    pub selected_target: Option<u32>,
 }
 
 /// What a release of the act button over the world does (`MoveCharacterToLocationMessage` 0x0070C9A0).
@@ -58,6 +66,11 @@ impl ExploreInput {
     /// The filter's time left, seconds.
     pub fn filter_left(&self) -> f32 {
         self.filter_left
+    }
+
+    /// The pending target (+0xBC), none for -1.
+    pub fn pending_target(&self) -> Option<u32> {
+        self.pending_target
     }
 }
 
@@ -109,6 +122,17 @@ impl World {
         self.input.explore.move_pressed.press();
     }
 
+    /// `GameModeExplore::Update` (0x00712F90, 0x007130C0 to 0x007130E4, after `UpdateSelectedTargetMarker`): the
+    /// controlled creature's attack target, where it has one (`AttackTargetById` != -1, the jump at 0x007130CF), stored as
+    /// the pending target (+0xBC); with none the last one stays.
+    pub fn store_pending_target(&mut self) {
+        let controlled = crate::game::party::selection::controlled(self); // 0x007130C0 and 0x007130D7
+        let attack = crate::gui::explore_target_marker::attack_target(self, controlled); // 0x007130C8, 0x007130DF
+        if let Some(target) = attack {
+            self.input.explore.pending_target = Some(target);
+        }
+    }
+
     /// `MoveCharacterToLocationMessage` (0x0070C9A0): with the pressed byte clear only the interface's "Click" plays;
     /// armed, the byte is cleared and the controlled creature, where there is one and it lives (slot 0x1D0 `IsDead`
     /// answering 0), walks to `ground`, the cursor's ground record (+0xD0) where its walkable byte (+0xD4) is set.
@@ -146,12 +170,14 @@ impl super::InputState {
         self.modes.pop(Group::PostCutsceneInputFilter);
     }
 
-    /// `GameModeExplore::Enter` (0x0070E820), its input part: from a mode other than explore or combat (0x0070E92D) the
-    /// pressed byte cleared (0x0070E943); from a conversation (4) or a cutscene (5) the filter's time set (0x0070E96B,
-    /// 0x0070E97B), and the filter pushed whenever time is left (0x0070E9B4), so time left from an earlier entry pushes it
-    /// again; the tutorial's group pushed while a training is under way (0x0070EA6D). The look target it forgets there
-    /// (0x0070E93E) is already gone, the leave having cleared it.
+    /// `GameModeExplore::Enter` (0x0070E820), its input part: the pending target forgotten from whatever mode
+    /// (0x0070E92F: `MOV [ESI+0xBC], -1`); from a mode other than explore or combat (0x0070E92D) the pressed byte cleared
+    /// (0x0070E943); from a conversation (4) or a cutscene (5) the filter's time set (0x0070E96B, 0x0070E97B), and the
+    /// filter pushed whenever time is left (0x0070E9B4), so time left from an earlier entry pushes it again; the
+    /// tutorial's group pushed while a training is under way (0x0070EA6D). The look target it forgets there (0x0070E93E)
+    /// is already gone, the leave having cleared it.
     fn explore_enter(&mut self, left: GameMode, training: i32) {
+        self.explore.pending_target = None;
         if !left.is_explore_or_combat() {
             self.explore.move_pressed.disarm();
         }
@@ -319,6 +345,53 @@ mod tests {
         assert_eq!(w.input.modes.slot(Slot::GameMode), Some(Group::GameModeDialog.into()));
         w.switch_input_mode(GameMode::Dialog, GameMode::Loading);
         assert_eq!(w.input.modes.slot(Slot::GameMode), None, "loading has no group");
+    }
+
+    /// `GameModeExplore::Enter` (0x0070E820, 0x0070E92F: `MOV [ESI+0xBC], -1`) forgets the pending target, the combat mode's
+    /// enter too (it runs the explore mode's).
+    #[test]
+    fn game_mode_explore_enter_0x0070e820_forgets_the_pending_target() {
+        let mut w = World::default();
+        w.input.explore.pending_target = Some(5);
+        w.switch_input_mode(GameMode::Explore, GameMode::Dialog);
+        assert_eq!(w.input.explore.pending_target(), Some(5), "not in explore: kept");
+        w.switch_input_mode(GameMode::Dialog, GameMode::Explore);
+        assert_eq!(w.input.explore.pending_target(), None);
+        w.input.explore.pending_target = Some(5);
+        w.switch_input_mode(GameMode::Explore, GameMode::Combat);
+        assert_eq!(w.input.explore.pending_target(), None);
+    }
+
+    /// `GameModeExplore::Update` (0x00712F90, 0x007130C0 to 0x007130E4): the controlled creature's attack target is stored as
+    /// the pending target (+0xBC) each frame it has one; with none (-1, the jump at 0x007130CF) the last one stays.
+    #[test]
+    fn game_mode_explore_update_0x00712f90_stores_the_controlled_creatures_attack_target() {
+        let mut w = World::default();
+        let hero = w.hero();
+        crate::game::party::selection::set_selection(&mut w, hero, false);
+        let set = |w: &mut World, target: Option<u32>| {
+            w.get_mut(hero)
+                .unwrap()
+                .creature_data_mut()
+                .unwrap()
+                .combat
+                .set_attack_target(target);
+        };
+        w.store_pending_target();
+        assert_eq!(w.input.explore.pending_target(), None);
+        set(&mut w, Some(9));
+        w.store_pending_target();
+        assert_eq!(w.input.explore.pending_target(), Some(9));
+        set(&mut w, Some(12));
+        w.store_pending_target();
+        assert_eq!(w.input.explore.pending_target(), Some(12));
+        set(&mut w, None);
+        w.store_pending_target();
+        assert_eq!(
+            w.input.explore.pending_target(),
+            Some(12),
+            "no attack target: the last one stays"
+        );
     }
 
     /// `MoveCharacterToLocationMessage` (0x0070C9A0): unarmed, the Click; armed, a walk to walkable ground with a living

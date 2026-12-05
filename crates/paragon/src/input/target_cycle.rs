@@ -9,9 +9,9 @@
 //! iterator's function slot), here the closure the handler passes.
 //!
 //! Each handler is `StepSortedTarget` over the objects its rule accepts, from `g_selectedTarget` (0x00C06794), then
-//! `GameModeExplore::SelectTarget` (0x0070D030) with the id it gives. Here that is [`SelectedTarget`], whose change gives the
-//! controlled creature's look-at its slot 2 (`SetLookAtTarget(id, 2)` 0x0070D147, creature/lookat.rs `controlled_look`), and which aim.rs's
-//! reading of `g_selectedTarget` is to take (it takes it as none until it does).
+//! `GameModeExplore::SelectTarget` (0x0070D030) with the id it gives. Here that is core's
+//! `ExploreInput::selected_target`, whose change gives the controlled creature's look-at its slot 2
+//! (`SetLookAtTarget(id, 2)` 0x0070D147, creature/lookat.rs `controlled_look`), and which aim.rs reads as `g_selectedTarget`.
 //!
 //! No key sends these messages: neither keymap.gda nor `RegisterActions` binds one of the six (Tab is `HighlightObjects`),
 //! so they come from whatever writes a [`KeyMessage`] (the remote control, the interface's messages, a pad's binding).
@@ -34,33 +34,6 @@ use crate::render::render_path::PathCamera;
 use crate::scripting::{ScriptObject, ScriptWorld};
 use bevy::prelude::*;
 use paragon_core::gui::target_cycle::{Candidate, TargetRule};
-
-/// `g_selectedTarget` (0x00C06794): the object the target-cycling messages last selected.
-#[derive(Resource, Default, Debug, PartialEq, Eq)]
-pub struct SelectedTarget(pub Option<u32>);
-
-/// `GameModeExplore` +0xBC (0x0070C7D0 reads it): the controlled creature's last attack target. The mode's update takes the
-/// controlled creature's attack target into it whenever there is one (`AttackTargetById`, `!= -1`, 0x0071309A), and
-/// `Enter` (0x0070E820, which the combat mode's enter calls too) puts -1 in it.
-#[derive(Resource, Default, Debug, PartialEq, Eq)]
-pub struct PendingTarget(pub Option<u32>);
-
-/// `GameModeExplore::Enter` (0x0070E820, combat's enter too): `MOV [ESI+0xBC], -1`, the [`PendingTarget`] forgotten. Run at
-/// the enter of explore or combat (crate::modes).
-pub fn forget_pending_target(mut pending: ResMut<PendingTarget>) {
-    pending.0 = None;
-}
-
-/// The mode's update's write of [`PendingTarget`], in explore or combat (its run condition, input.rs).
-pub fn track_pending_target(world: Res<ScriptWorld>, mut pending: ResMut<PendingTarget>) {
-    let w = &world.0;
-    // `GameModeExplore::Update` (0x00712F90): `AttackTargetById(controlled) != -1` is stored (0x007130E4).
-    let controlled = paragon_core::game::party::selection::controlled(w); // 0x007130C0 and 0x007130D7
-    let attack = paragon_core::gui::explore_target_marker::attack_target(w, controlled); // 0x007130C8, 0x007130DF
-    if let Some(target) = attack {
-        pending.0 = Some(target);
-    }
-}
 
 /// The pending target's slot 0x19C as `GetTargetingStartObjectId` (0x0070C7F3) asks it: `CanGlow` for a creature
 /// (0x006AD200: [`crate::render::glow::creature_can_glow`]); else `CCObject::CanGlow` 0x00695640 of its +0x23C, see
@@ -104,9 +77,8 @@ pub fn cycle(
     mut messages: MessageReader<KeyMessage>,
     cameras: Query<(&Camera, &GlobalTransform), With<PathCamera>>,
     objects: Query<(&ScriptObject, &GlobalTransform)>,
-    world: Res<ScriptWorld>,
+    mut world: ResMut<ScriptWorld>,
     install: Res<crate::world::level::Install>,
-    mut selected: ResMut<SelectedTarget>,
 ) {
     let asks: Vec<(TargetRule, i32)> = messages
         .read()
@@ -122,8 +94,9 @@ pub fn cycle(
         return;
     };
     let w = &world.0;
-    if selected.0.is_some_and(|id| w.get(id).is_none()) {
-        selected.0 = None;
+    let mut selected = w.input.explore.selected_target;
+    if selected.is_some_and(|id| w.get(id).is_none()) {
+        selected = None;
     }
     // `AreaObjectsIterator::CollectCandidates` (0x007C5430): only the controlled creature's area's objects.
     let in_area = paragon_core::gui::target_cycle::AreaObjectsIterator::new(w).collect_candidates(w);
@@ -168,7 +141,7 @@ pub fn cycle(
     // for two at one x.
     candidates.sort_by_key(|c| in_area.iter().position(|&id| id == c.id));
     for (rule, step) in asks {
-        let selected = &mut selected.0;
+        let selected = &mut selected;
         // Each message's handler in the core: `SelectTarget`'s console line, if any, is logged (0x0070D10C: there is no
         // console window).
         let line = match (rule, step > 0) {
@@ -231,18 +204,19 @@ pub fn cycle(
             info!("console: {line}");
         }
     }
+    if world.0.input.explore.selected_target != selected {
+        world.0.input.explore.selected_target = selected;
+    }
 }
 
 /// The explore mode's action messages on a target, and the pad's target modes: `PerformSecondaryActionOnTargetUnderCursorMessage` (0x00713300, Shift and
 /// the act button's release) on the object under the cursor, and `PerformDefaultActionOnTargetMessage` (0x00713350) and
-/// `PerformSecondaryActionOnTargetMessage` (0x00713390) on the target the cycling messages selected ([`SelectedTarget`]): the
+/// `PerformSecondaryActionOnTargetMessage` (0x00713390) on the target the cycling messages selected (`g_selectedTarget`): the
 /// object's primary or secondary kind, carried out as a click does (core `gui/explore_actions.rs`). An object gone does
 /// nothing.
 pub fn perform_actions(
     mut messages: MessageReader<KeyMessage>,
     under: Res<crate::input::controls::UnderCursor>,
-    mut selected: ResMut<SelectedTarget>,
-    pending: Res<PendingTarget>,
     install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,
     mut cache: ResMut<crate::scripting::ScriptCache>,
@@ -255,21 +229,23 @@ pub fn perform_actions(
             // (0x0070D680, [`paragon_core::gui::target_cycle::handle_message_activate_analog_target_mode_message`]).
             KeyMessage::Other(text @ ("ActivateLinearTargetModeMessage" | "ActivateAnalogTargetModeMessage")) => {
                 let w = &world.0;
+                let pending = w.input.explore.pending_target();
+                let mut selected = w.input.explore.selected_target;
                 let can_glow =
                     |id, o: &paragon_core::world::state::object::Object| pending_can_glow(w, &install.0, id, o);
                 let line = if *text == "ActivateLinearTargetModeMessage" {
                     paragon_core::gui::target_cycle::handle_message_activate_linear_target_mode_message(
                         w,
-                        pending.0,
-                        &mut selected.0,
+                        pending,
+                        &mut selected,
                         can_glow,
                         object_name,
                     )
                 } else {
                     paragon_core::gui::target_cycle::handle_message_activate_analog_target_mode_message(
                         w,
-                        pending.0,
-                        &mut selected.0,
+                        pending,
+                        &mut selected,
                         can_glow,
                         object_name,
                     )
@@ -277,17 +253,20 @@ pub fn perform_actions(
                 if let Some(Some(line)) = line {
                     info!("console: {line}");
                 }
+                if world.0.input.explore.selected_target != selected {
+                    world.0.input.explore.selected_target = selected;
+                }
                 continue;
             }
             KeyMessage::PerformSecondaryActionUnderCursor => match *under {
                 crate::input::controls::UnderCursor::Object(id) => (id, true),
                 _ => continue,
             },
-            KeyMessage::Other("PerformDefaultActionOnTargetMessage") => match selected.0 {
+            KeyMessage::Other("PerformDefaultActionOnTargetMessage") => match world.0.input.explore.selected_target {
                 Some(id) => (id, false),
                 None => continue,
             },
-            KeyMessage::Other("PerformSecondaryActionOnTargetMessage") => match selected.0 {
+            KeyMessage::Other("PerformSecondaryActionOnTargetMessage") => match world.0.input.explore.selected_target {
                 Some(id) => (id, true),
                 None => continue,
             },
@@ -316,74 +295,6 @@ pub fn perform_actions(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// `GameModeExplore::Enter` (0x0070E820, 0x0070E92F: `MOV [ESI+0xBC], -1`) forgets the pending target, the combat mode's
-    /// enter too (it runs the explore mode's).
-    #[test]
-    fn game_mode_explore_enter_0x0070e820_forgets_the_pending_target() {
-        let mut world = paragon_core::world::World::default();
-        world
-            .game_mode_controller
-            .set_mode_for_test(paragon_core::gui::GameMode::Dialog);
-        let mut app = App::new();
-        app.insert_resource(ScriptWorld(world))
-            .insert_resource(PendingTarget(Some(5)))
-            .add_plugins(crate::modes::ModesPlugin)
-            .add_systems(OnEnter(crate::modes::ExploreOrCombat), forget_pending_target);
-        app.update();
-        assert_eq!(
-            app.world().resource::<PendingTarget>().0,
-            Some(5),
-            "not in explore: kept"
-        );
-        crate::modes::enter_for_test(app.world_mut(), paragon_core::gui::GameMode::Explore);
-        app.update();
-        assert_eq!(app.world().resource::<PendingTarget>().0, None);
-        app.world_mut().resource_mut::<PendingTarget>().0 = Some(5);
-        crate::modes::enter_for_test(app.world_mut(), paragon_core::gui::GameMode::Combat);
-        app.update();
-        assert_eq!(app.world().resource::<PendingTarget>().0, None);
-    }
-
-    /// `GameModeExplore::Update` (0x00712F90, 0x007130C0 to 0x007130E4): the controlled creature's attack target is stored as
-    /// the pending target (+0xBC) each frame it has one; with none (-1, the jump at 0x007130CF) the last one stays.
-    #[test]
-    fn game_mode_explore_update_0x00712f90_stores_the_controlled_creatures_attack_target() {
-        let mut world = paragon_core::world::World::default();
-        let hero = world.hero();
-        paragon_core::game::party::selection::set_selection(&mut world, hero, false);
-        world
-            .game_mode_controller
-            .set_mode_for_test(paragon_core::gui::GameMode::Explore);
-        let mut app = App::new();
-        app.insert_resource(ScriptWorld(world))
-            .init_resource::<PendingTarget>()
-            .add_systems(Update, track_pending_target);
-        let set = |app: &mut App, target: Option<u32>| {
-            let w = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
-            w.get_mut(hero)
-                .unwrap()
-                .creature_data_mut()
-                .unwrap()
-                .combat
-                .set_attack_target(target);
-        };
-        app.update();
-        assert_eq!(app.world().resource::<PendingTarget>().0, None);
-        set(&mut app, Some(9));
-        app.update();
-        assert_eq!(app.world().resource::<PendingTarget>().0, Some(9));
-        set(&mut app, Some(12));
-        app.update();
-        assert_eq!(app.world().resource::<PendingTarget>().0, Some(12));
-        set(&mut app, None);
-        app.update();
-        assert_eq!(
-            app.world().resource::<PendingTarget>().0,
-            Some(12),
-            "no attack target: the last one stays"
-        );
-    }
 
     /// `World::ObjectScreenX` (0x007C4EB0) keeps the projection's own x for a place behind the camera (the in-front flag
     /// is never read, 0x007C4F1F): the shared projection answers it, where Bevy's viewport projection refused it.

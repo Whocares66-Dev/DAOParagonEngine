@@ -72,7 +72,7 @@ impl Plugin for AimPlugin {
 /// `handle_message_perform_ability_message` chooses, and this uses the ability, begins the aim, or tells the refusal.
 /// `item` is the slot's item (`OBJECT_INVALID` for none); `force_self` whether input 0x2F `ForceSelfTarget` is
 /// held now (`Input::IsDown`, 0x00711B50); `selected` the target the cycling messages selected (`g_selectedTarget`,
-/// target_cycle.rs `SelectedTarget`).
+/// core's `ExploreInput::selected_target`).
 pub fn perform_ability(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
@@ -200,7 +200,6 @@ pub fn perform_on_object(
 /// `PerformAbilityOnSelectedTargetMessage` from its key (0x00711A00).
 fn perform_on_selected(
     mut keys: MessageReader<crate::input::KeyMessage>,
-    selected: Res<crate::input::target_cycle::SelectedTarget>,
     install: Res<crate::world::level::Install>,
     talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
     mut world: ResMut<ScriptWorld>,
@@ -212,7 +211,8 @@ fn perform_on_selected(
             crate::input::KeyMessage::Other("PerformAbilityOnSelectedTargetMessage")
         )
     });
-    if let (true, Some(id)) = (asked, selected.0) {
+    let selected = world.0.input.explore.selected_target;
+    if let (true, Some(id)) = (asked, selected) {
         perform_on_object(&mut world, &install.0, &mut cache, talks.as_deref(), id);
     }
 }

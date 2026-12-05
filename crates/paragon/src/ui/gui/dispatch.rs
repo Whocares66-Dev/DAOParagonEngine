@@ -181,7 +181,6 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
 pub(super) fn actions(
     messages: Res<Messages>,
     install: Res<Install>,
-    selected: Res<crate::input::target_cycle::SelectedTarget>,
     mut world: ResMut<ScriptWorld>,
     mut input: ResMut<crate::conversation::dialogue::DialogueInput>,
     mut cache: ResMut<crate::scripting::ScriptCache>,
@@ -231,6 +230,7 @@ pub(super) fn actions(
                 .map(|i| i as u32)
                 .filter(|i| world.0.get(*i).is_some_and(|o| o.item.is_some()))
                 .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
+            let selected = world.0.input.explore.selected_target;
             crate::input::aim::perform_ability(
                 &mut world,
                 &install.0,
@@ -240,7 +240,7 @@ pub(super) fn actions(
                 caster,
                 item,
                 inputs.is_down(paragon_core::input::tables::NumberedInput::ForceSelfTarget),
-                selected.0,
+                selected,
             );
             // In the GUI mode the order has gone to the base mode (above); core's `handle_message_perform_ability_message_gui`
             // (0x00718110) asks that mode's `IsInTargetingMode` (slot 0x64 of the explore mode's vtable 0x00B16374,

@@ -104,7 +104,7 @@ impl Plugin for LookAtPlugin {
 /// (`GameModeExplore::UpdateLookAtOffset` 0x0070B7D0, from `UpdateCamera` 0x0070B6C0: [`controlled_look_offset`]), every other
 /// creature's at 0 (`CCParty::SetSelection` 0x00636A74 and `Leave` 0x00711598 reset the one that loses it), and slot 2's two
 /// writers: the cursor's hover (`UpdateCursorShape` 0x0070F600, [`CursorHover`]) and `SelectTarget`'s selected target
-/// ([`SelectedTarget`], the global 0x00C06794: a change of it is a call), the last winning. The hover is stepped only where the
+/// (core's `ExploreInput::selected_target`, the global 0x00C06794: a change of it is a call), the last winning. The hover is stepped only where the
 /// cursor's choice reaches it (core's `cursor_hover_step`: not while panning, the select button held or an ability aimed). The
 /// mode's leave clears the hover.
 pub(crate) fn controlled_look(
@@ -113,7 +113,6 @@ pub(crate) fn controlled_look(
     inputs: Option<Res<crate::input::Inputs>>,
     camera: Option<Res<crate::camera::GameCamera>>,
     under: Option<Res<crate::input::controls::UnderCursor>>,
-    selected: Option<Res<crate::input::target_cycle::SelectedTarget>>,
     over: Option<Res<crate::ui::hud::PointerOverGui>>,
     cutoff: Option<Res<crate::camera::cutoff::Cutoff>>,
     controlled: Query<(Entity, &ScriptObject, &Transform), With<crate::movement::follow::Controlled>>,
@@ -179,7 +178,7 @@ pub(crate) fn controlled_look(
         };
         cursor_cleared |= hovered == Some(Slot2::Clear);
         writes.extend(hovered);
-        let now = selected.as_deref().and_then(|s| s.0);
+        let now = world.0.input.explore.selected_target;
         if now != *last_selected {
             *last_selected = now;
             writes.push(now.map_or(Slot2::Clear, Slot2::Set));

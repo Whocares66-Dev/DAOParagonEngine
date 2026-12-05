@@ -289,7 +289,6 @@ fn quickbar_keys(
     mut world: ResMut<ScriptWorld>,
     mut cache: ResMut<crate::scripting::ScriptCache>,
     inputs: Res<crate::input::Inputs>,
-    selected: Res<crate::input::target_cycle::SelectedTarget>,
 ) {
     let Some(n) = messages.read().find_map(|m| match *m {
         crate::input::KeyMessage::ActivateQuickslot(n) => Some(n),
@@ -302,6 +301,7 @@ fn quickbar_keys(
     let Some(talks) = talks else { return };
     // Key n is ActivateQuickslot<n>, the bar's slot n - 1 (DAOLib dev/GUI.md's key table).
     let caster = paragon_core::game::party::selection::controlled(&world.0);
+    let selected = world.0.input.explore.selected_target;
     let Some(s) = quickbar(&install.0, &talks, &world)
         .into_iter()
         .find(|s| s.slot == slot as i32)
@@ -317,7 +317,7 @@ fn quickbar_keys(
         caster,
         s.item,
         inputs.is_down(paragon_core::input::tables::NumberedInput::ForceSelfTarget),
-        selected.0,
+        selected,
     );
 }
 

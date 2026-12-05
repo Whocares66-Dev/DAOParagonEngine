@@ -54,15 +54,9 @@ impl Plugin for InputPlugin {
             .init_resource::<bindings::KeyRemap>()
             .init_resource::<Inputs>()
             .add_message::<KeyMessage>()
-            .init_resource::<target_cycle::SelectedTarget>()
-            .init_resource::<target_cycle::PendingTarget>()
             .add_systems(
                 Update,
-                (
-                    target_cycle::track_pending_target.run_if(in_state(crate::modes::ExploreOrCombat)),
-                    target_cycle::cycle,
-                    target_cycle::perform_actions,
-                )
+                (target_cycle::cycle, target_cycle::perform_actions)
                     .chain()
                     // The input's messages are handled before the world's frame (`DispatchInput`, 0x00412EB0).
                     .in_set(crate::frame::InputDispatchSet)
@@ -96,11 +90,6 @@ impl Plugin for InputPlugin {
                 PreUpdate,
                 (bindings::register, bindings::read).chain().in_set(InputSet::Read),
             )
-            // `GameModeExplore::Enter` (0x0070E820, combat's too) forgets the pending target.
-            .add_systems(
-                OnEnter(crate::modes::ExploreOrCombat),
-                target_cycle::forget_pending_target,
-            )
             .add_systems(
                 Update,
                 game_mode_explore::update
@@ -118,7 +107,8 @@ mod game_mode_explore {
     use super::*;
 
     /// `GameModeExplore::Update` (0x00712F90, which combat's update runs too): first the aim's check and the post-cutscene
-    /// filter's time (core's `update_explore_input`, by the mode's seconds, which the game's pause does not stop); after the
+    /// filter's time (core's `update_explore_input`, by the mode's seconds, which the game's pause does not stop); the
+    /// selected target's marker, then the pending target (core's `store_pending_target`); after the
     /// interaction markers and before the drag select and the steering, `CClientExoApp::SetPaused(1, 0)` (the call at
     /// 0x00713135, byPlayer 0) every frame one of the pausing inputs is down (`paragon_core::input::target_mode_down`). It
     /// only pauses (a held key does not toggle) and the world's training-mode refusal is of an unpause. Run in explore or
@@ -146,6 +136,8 @@ mod game_mode_explore {
                 data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data),
             );
         }
+        // The controlled creature's attack target kept as the pending target (+0xBC, 0x007130E4).
+        world.0.store_pending_target();
         if paragon_core::input::target_mode_down(|input| inputs.is_down(input)) {
             world.0.set_paused(true);
         }

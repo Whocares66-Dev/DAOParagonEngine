@@ -120,13 +120,13 @@ fn hover(
     over: Res<crate::ui::hud::PointerOverGui>,
     world: Res<ScriptWorld>,
     install: Res<crate::world::level::Install>,
-    selected: Res<crate::input::target_cycle::SelectedTarget>,
     mut last_selected: Local<Option<u32>>,
     mut glow: ResMut<ObjectGlow>,
 ) {
     let w = &world.0;
-    let before = if std::mem::replace(&mut *last_selected, selected.0) != selected.0 {
-        selected.0
+    let selected = w.input.explore.selected_target;
+    let before = if std::mem::replace(&mut *last_selected, selected) != selected {
+        selected
     } else {
         glow.hover
     };
@@ -136,7 +136,7 @@ fn hover(
             _ => None,
         };
         let data = crate::scripting::install_data::InstallData::new(&install.0, None);
-        paragon_core::world::interact::update_hover_object(w, Some(&data), selected.0, before, cursor, over.over)
+        paragon_core::world::interact::update_hover_object(w, Some(&data), selected, before, cursor, over.over)
     } else {
         None
     };
