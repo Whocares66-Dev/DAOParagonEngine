@@ -164,27 +164,6 @@ pub mod ffi {
     pub type Mao = Opaque;
     pub type Image = Opaque;
     pub type Layout = Opaque;
-    pub type Stage = Opaque;
-
-    #[repr(C)]
-    pub struct dl_stage_place {
-        pub tag: *const c_char,
-        pub position: [f32; 3],
-        pub orientation: [f32; 4],
-        pub default_camera: *const c_char,
-    }
-
-    #[repr(C)]
-    pub struct dl_stage_camera {
-        pub tag: *const c_char,
-        pub position: [f32; 3],
-        pub orientation: [f32; 4],
-        pub fov: f32,
-        pub looking_from: *const c_char,
-        pub looking_at: *const c_char,
-        pub looking_at_second: *const c_char,
-        pub looking_at_type: u8,
-    }
     pub type Materials = Opaque;
     pub type Pass = Opaque;
     pub type Semantics = Opaque;
@@ -215,36 +194,8 @@ pub mod ffi {
     pub type Cube = Opaque;
     pub type Ncs = Opaque;
     pub type Campaign = Opaque;
-    pub type Conversation = Opaque;
     pub type Strings = Opaque;
-    pub type Cutscene = Opaque;
     pub type WalkPatches = Opaque;
-
-    #[repr(C)]
-    pub struct CutsceneActor {
-        pub name: *const c_char,
-        pub id: u32,
-        pub model: *const c_char,
-        pub creature: *const c_char,
-        pub mapping_tag: *const c_char,
-        pub camera_target: i32,
-        pub pose: i32,
-        pub origin_position: [f32; 3],
-        pub origin_orientation: [f32; 4],
-        pub final_position: [f32; 3],
-        pub final_orientation: [f32; 4],
-        pub master: u8,
-        pub scale: f32,
-        pub actions: u32,
-        pub inventory: u8,
-        pub pose_humanoid: u8,
-        pub ambient_anim: i32,
-        pub crust_parent: i32,
-        pub transition_delay: f32,
-        pub previous_pose: i32,
-        pub lod: i32,
-        pub pose_speed: f32,
-    }
 
     #[repr(C)]
     #[derive(Clone, Copy)]
@@ -254,61 +205,6 @@ pub mod ffi {
         pub kind: u8,
         pub control1: [f32; 2],
         pub control2: [f32; 2],
-    }
-
-    #[repr(C)]
-    pub struct CutsceneAction {
-        pub kind: *const c_char,
-        pub kind_type: u8,
-        pub start: f32,
-        pub stop: f32,
-        pub category: u8,
-        pub curves: u32,
-        pub animation: *const c_char,
-        pub speed: f32,
-        pub start_offset: f32,
-        pub text: u32,
-        pub vo_bank: *const c_char,
-        pub no_vo_in_game: u8,
-        pub fa_head_move: u8,
-        pub sound: *const c_char,
-        pub actor: i32,
-        pub node: i32,
-        pub tag: *const c_char,
-        pub look_at: *const c_char,
-        pub visible: u8,
-        pub draw_main: u8,
-        pub draw_off: u8,
-        pub effect: *const c_char,
-        pub movie: *const c_char,
-        pub stage_camera_default: u8,
-        pub stage_camera_henchman: u8,
-        pub look_speed: f32,
-        pub realign_start: u8,
-        pub realign_continue: u8,
-        pub shake_type: u8,
-        pub shake_noise_type: u8,
-        pub shake_correlated: u8,
-        pub shake_seed: u32,
-        pub shake_frequency: f32,
-        pub shake_roughness: f32,
-        pub shake_ramp_in: f32,
-        pub shake_ramp_out: f32,
-        pub link_is_target_crust: u8,
-        pub link_use_offset: u8,
-        pub cloth_physics: u8,
-        pub gore: f32,
-        pub has_fog: u8,
-        pub fog_enabled: u8,
-        pub fog_color: [f32; 3],
-        pub fog_intensity: f32,
-        pub fog_cap: f32,
-        pub fog_zenith: f32,
-        pub play_gad: u8,
-        pub blend_gad: u8,
-        pub extend_gad: u8,
-        pub apply_future_gads: u8,
-        pub link_to_movement: f32,
     }
 
     pub type Ldf = Opaque;
@@ -590,12 +486,6 @@ pub mod ffi {
         pub fn dl_mao_parameter_value(mao: *const Mao, at: u32) -> *const c_char;
 
         pub fn dl_layout_parse(data: *const u8, len: usize) -> *mut Layout;
-        pub fn dl_stage_parse(data: *const u8, len: usize) -> *mut Stage;
-        pub fn dl_stage_free(stage: *mut Stage);
-        pub fn dl_stage_place_count(stage: *const Stage) -> u32;
-        pub fn dl_stage_place_at(stage: *const Stage, at: u32, out: *mut dl_stage_place) -> i32;
-        pub fn dl_stage_camera_count(stage: *const Stage) -> u32;
-        pub fn dl_stage_camera_at(stage: *const Stage, at: u32, out: *mut dl_stage_camera) -> i32;
         pub fn dl_layout_free(layout: *mut Layout);
         pub fn dl_layout_lamp_count(layout: *const Layout) -> u32;
         pub fn dl_layout_lamp(layout: *const Layout, at: u32, out: *mut dl_lamp) -> i32;
@@ -825,8 +715,6 @@ pub mod ffi {
         pub fn dl_gad_position_at(gad: *const Gad, time: f32, xyz: *mut f32) -> i32;
         pub fn dl_gad_orientation_at(gad: *const Gad, time: f32, xyzw: *mut f32) -> i32;
 
-        pub fn dl_conversation_parse(data: *const u8, len: usize) -> *mut Conversation;
-        pub fn dl_conversation_free(conversation: *mut Conversation);
         pub fn dl_walk_patches_parse(data: *const u8, len: usize) -> *mut WalkPatches;
         pub fn dl_walk_patches_free(patches: *mut WalkPatches);
         pub fn dl_walk_patches_count(patches: *const WalkPatches) -> u32;
@@ -840,84 +728,9 @@ pub mod ffi {
             padding: *mut f32,
         ) -> i32;
         pub fn dl_walk_patch_cells(patches: *const WalkPatches, state: u32) -> *const u8;
-        pub fn dl_cutscene_parse(data: *const u8, len: usize) -> *mut Cutscene;
-        pub fn dl_cutscene_free(cutscene: *mut Cutscene);
-        pub fn dl_cutscene_end_script(cutscene: *const Cutscene) -> *const c_char;
-        pub fn dl_cutscene_area(cutscene: *const Cutscene) -> *const c_char;
-        pub fn dl_cutscene_run_time(cutscene: *const Cutscene) -> f32;
-        pub fn dl_cutscene_area_required(cutscene: *const Cutscene) -> i32;
-        pub fn dl_cutscene_actor_count(cutscene: *const Cutscene) -> u32;
-        pub fn dl_cutscene_fps(cutscene: *const Cutscene) -> u32;
-        pub fn dl_cutscene_blend_tree(cutscene: *const Cutscene) -> *const c_char;
-        pub fn dl_cutscene_stage(cutscene: *const Cutscene) -> *const c_char;
-        pub fn dl_cutscene_play_until_vo(cutscene: *const Cutscene) -> i32;
-        pub fn dl_cutscene_henchman_tag(cutscene: *const Cutscene) -> *const c_char;
-        pub fn dl_cutscene_shadow_radius(cutscene: *const Cutscene) -> f32;
-        pub fn dl_cutscene_enable_level_fbes(cutscene: *const Cutscene) -> i32;
-        pub fn dl_cutscene_light_occlusion(cutscene: *const Cutscene) -> i32;
-        pub fn dl_cutscene_henchman_action_count(cutscene: *const Cutscene) -> u32;
-        pub fn dl_cutscene_actor_at(cutscene: *const Cutscene, at: u32, out: *mut CutsceneActor) -> i32;
-        pub fn dl_cutscene_action_at(cutscene: *const Cutscene, actor: u32, at: u32, out: *mut CutsceneAction) -> i32;
-        pub fn dl_cutscene_action_gad_positions(
-            cutscene: *const Cutscene,
-            actor: u32,
-            action: u32,
-            out: *mut f32,
-            capacity: u32,
-        ) -> u32;
-        pub fn dl_cutscene_action_gad_orientations(
-            cutscene: *const Cutscene,
-            actor: u32,
-            action: u32,
-            out: *mut f32,
-            capacity: u32,
-        ) -> u32;
-        pub fn dl_cutscene_action_link_distances(
-            cutscene: *const Cutscene,
-            actor: u32,
-            action: u32,
-            out: *mut f32,
-            capacity: u32,
-        ) -> u32;
         pub fn dl_gad_keys_position_at(keys: *const f32, count: usize, time: f32, xyz: *mut f32) -> i32;
         pub fn dl_gad_keys_orientation_at(keys: *const f32, count: usize, time: f32, xyzw: *mut f32) -> i32;
-        pub fn dl_cutscene_action_parameter_count(cutscene: *const Cutscene, actor: u32, action: u32) -> u32;
-        pub fn dl_cutscene_action_parameter(
-            cutscene: *const Cutscene,
-            actor: u32,
-            action: u32,
-            at: u32,
-            value: *mut f32,
-            curve: *mut i32,
-            vector: *mut i32,
-        ) -> *const c_char;
-        pub fn dl_cutscene_curve(cutscene: *const Cutscene, actor: u32, action: u32, curve: u32, base: *mut f32)
-        -> u32;
-        pub fn dl_cutscene_lod_origin(cutscene: *const Cutscene, position: *mut f32, orientation: *mut f32);
-        pub fn dl_cutscene_lod_curve_count(cutscene: *const Cutscene) -> u32;
-        pub fn dl_cutscene_lod_curve(cutscene: *const Cutscene, curve: u32, base: *mut f32) -> u32;
-        pub fn dl_cutscene_lod_curve_vertex(
-            cutscene: *const Cutscene,
-            curve: u32,
-            at: u32,
-            vertex: *mut f32,
-            kind: *mut u8,
-            control1: *mut f32,
-            control2: *mut f32,
-        ) -> i32;
-        pub fn dl_cutscene_curve_vertex(
-            cutscene: *const Cutscene,
-            actor: u32,
-            action: u32,
-            curve: u32,
-            at: u32,
-            vertex: *mut f32,
-            kind: *mut u8,
-            control1: *mut f32,
-            control2: *mut f32,
-        ) -> i32;
         pub fn dl_curve_value_at(base: f32, vertices: *const dl_curve_vertex, count: usize, time: f32) -> f32;
-        pub fn dl_conversation_line_cutscene(conversation: *const Conversation, at: u32) -> *mut Cutscene;
         pub fn dl_tree_node_clip(
             index: *const Index,
             tree: *const c_char,
@@ -2653,90 +2466,6 @@ pub struct Probe {
     pub irradiance: [f32; 48],
 }
 
-/// A stage's (`.stg`) place, in the stage's frame (core's stage::Place).
-#[derive(Clone, Debug, PartialEq)]
-pub struct StagePlace {
-    pub tag: String,
-    pub position: [f32; 3],
-    /// A quaternion (x, y, z, w).
-    pub orientation: [f32; 4],
-    /// The tag of the camera that frames it.
-    pub default_camera: String,
-}
-
-/// A stage's camera, in the stage's frame (core's stage::Camera).
-#[derive(Clone, Debug, PartialEq)]
-pub struct StageCamera {
-    pub tag: String,
-    pub position: [f32; 3],
-    /// A quaternion (x, y, z, w); the camera looks along its local +Y.
-    pub orientation: [f32; 4],
-    /// StageCameraFOV, degrees, as the file has it.
-    pub fov: f32,
-    pub looking_from: String,
-    pub looking_at: String,
-    pub looking_at_second: String,
-    pub looking_at_type: u8,
-}
-
-/// A stage (`.stg`): the places a cutscene's actors are put at and the cameras it cuts to
-/// (core's stage::StageOf, DAOLib #196; dev/CUTSCENES.md).
-#[derive(Clone, Debug, Default)]
-pub struct Stage {
-    pub places: Vec<StagePlace>,
-    pub cameras: Vec<StageCamera>,
-}
-
-impl Stage {
-    pub fn parse(bytes: &[u8]) -> Result<Self> {
-        let _phase = profile::phase("core Stage::parse");
-        let raw = unsafe { ffi::dl_stage_parse(bytes.as_ptr(), bytes.len()) };
-        if raw.is_null() {
-            return Err(last_error());
-        }
-        let places = (0..unsafe { ffi::dl_stage_place_count(raw) })
-            .filter_map(|i| {
-                // SAFETY: a plain C struct of numbers and pointers, all zero a valid value.
-                let mut p: ffi::dl_stage_place = unsafe { std::mem::zeroed() };
-                (unsafe { ffi::dl_stage_place_at(raw, i, &mut p) } != 0).then(|| StagePlace {
-                    tag: text(p.tag),
-                    position: p.position,
-                    orientation: p.orientation,
-                    default_camera: text(p.default_camera),
-                })
-            })
-            .collect();
-        let cameras = (0..unsafe { ffi::dl_stage_camera_count(raw) })
-            .filter_map(|i| {
-                // SAFETY: as above.
-                let mut c: ffi::dl_stage_camera = unsafe { std::mem::zeroed() };
-                (unsafe { ffi::dl_stage_camera_at(raw, i, &mut c) } != 0).then(|| StageCamera {
-                    tag: text(c.tag),
-                    position: c.position,
-                    orientation: c.orientation,
-                    fov: c.fov,
-                    looking_from: text(c.looking_from),
-                    looking_at: text(c.looking_at),
-                    looking_at_second: text(c.looking_at_second),
-                    looking_at_type: c.looking_at_type,
-                })
-            })
-            .collect();
-        unsafe { ffi::dl_stage_free(raw) };
-        Ok(Self { places, cameras })
-    }
-
-    /// A place by its tag, exactly, as core's FindPlace.
-    pub fn place(&self, tag: &str) -> Option<&StagePlace> {
-        self.places.iter().find(|p| p.tag == tag)
-    }
-
-    /// A camera by its tag, exactly, as core's FindCamera.
-    pub fn camera(&self, tag: &str) -> Option<&StageCamera> {
-        self.cameras.iter().find(|c| c.tag == tag)
-    }
-}
-
 /// A room's layout (`<level>_<room>_ll.mmh`): its lamps, ambient light and probes.
 #[derive(Clone, Debug, Default)]
 pub struct Layout {
@@ -4126,254 +3855,8 @@ pub fn gad_keys_orientation_at(keys: &[[f32; 5]], time: f32) -> Option<[f32; 4]>
         .then_some(xyzw)
 }
 
-/// A cutscene (core's cutscene::CutsceneOf, a .cut): the script run when it ends or is skipped, its
-/// length, its area (and whether one must be current), its frames a second (0 for none: the engine
-/// takes 30), its own blend tree, its stage, and its actors with their actions.
-#[derive(Clone, Debug, Default)]
-pub struct Cutscene {
-    pub end_script: String,
-    pub run_time: f32,
-    pub area: String,
-    pub area_required: bool,
-    pub fps: u32,
-    pub blend_tree: String,
-    pub stage: String,
-    pub play_until_vo: bool,
-    /// CutsceneHenchmanTag: the creature whose actor a stage camera's henchman lookup follows.
-    pub henchman_tag: String,
-    /// CutsceneShadowRadius (5020): the shadows' range while the cut plays, 30.0 where unwritten.
-    pub shadow_radius: f32,
-    /// CutsceneEnableLevelFBEs (5013): the area's own frame-buffer effects stay on while the cut plays; true where
-    /// unwritten.
-    pub enable_level_fbes: bool,
-    /// CutsceneLightOcclusion (5021): the sun's shade under figures (the light manager's subset switch) while the cut
-    /// plays; false where unwritten.
-    pub light_occlusion: bool,
-    /// The cut's field 5012 (0x1394) as the file has it, a byte; None where unwritten. `CutscenePlayer::Load` (0x007E1910)
-    /// reads it into the player's +0x11B, whether its clips' events are fired (core's `cutscene::load_fires_clip_events`).
-    /// `parse` and `of_line` take it from the file by its label, through the generic reader ([`Gff4`]).
-    pub clip_events: Option<u8>,
-    /// The cut's field 5008 (0x1390): a movie of its own, the name without its extension, empty for none.
-    /// `CutscenePlayer::Load` (0x007E1910) reads it into the player's +0x124 (PUSH 0x1390 at 0x007E1955, empty where unwritten:
-    /// the default `DAT_00ADEF14`); `CutscenePlayer::Update` (0x007E3D30) plays it in place of the cut (core's
-    /// `cutscene::update_cut_movie`). `parse` and `of_line` take it from the file by its label, through the generic reader
-    /// ([`Gff4`]).
-    pub movie: String,
-    /// CutsceneHenchmanActions (5051): actions added to the henchman's actor, read as an actor's are.
-    pub henchman_actions: Vec<CutsceneAction>,
-    /// The player's LOD position by time (CutsceneLodCurves: x, y and z in the origin's frame; none, or not three, for a
-    /// cut without), and that frame's place and turn (a quaternion, x, y, z, w).
-    pub lod_curves: Vec<CutsceneCurve>,
-    pub lod_origin_position: [f32; 3],
-    pub lod_origin_orientation: [f32; 4],
-    pub actors: Vec<CutsceneActor>,
-}
-
-/// A cutscene's actor (core's cutscene::Actor): a camera, the master, or a figure, which a mapping
-/// tag binds to the area's creature of that tag. Quaternions (x, y, z, w).
-#[derive(Clone, Debug, Default)]
-pub struct CutsceneActor {
-    pub name: String,
-    pub id: u32,
-    /// "tools_null" for a camera or the master.
-    pub model: String,
-    /// Its template; empty for none.
-    pub creature: String,
-    pub mapping_tag: String,
-    /// The actor's id the camera is aimed at; None for none.
-    pub camera_target: Option<u32>,
-    /// CutsceneActorPose: its pose clip pose_<n>.
-    pub pose: Option<i32>,
-    pub origin_position: [f32; 3],
-    pub origin_orientation: [f32; 4],
-    pub final_position: [f32; 3],
-    pub final_orientation: [f32; 4],
-    pub master: bool,
-    pub scale: f32,
-    /// CutsceneActorInventory (5217): the inventory slots it keeps on, by bit (the engine's
-    /// Actor::ClearUnmaskedSlots, 0x007CD1C0).
-    pub inventory: u8,
-    /// CutsceneActorPoseHumanoid (5213, written 255 or 0): one of the follower animation hack's tests (ApplyFollowerAniHack
-    /// 0x007E33C0, +0x451).
-    pub pose_humanoid: bool,
-    /// CutsceneActorAmbientAnim (5225, -1 for none): the AMBIENT_ANIM_PATTERN a conversation's release of the actor restores when
-    /// it is above 0 (`ReleaseParticipant` 0x007F0790; the actor's +0x4EC, read in `EC::Cutscene::Actor::Actor` 0x007DFC60).
-    pub ambient_anim: i32,
-    /// CutsceneActionApplycrustTargetID (5640): the id of the actor it is a crust of, none for -1 (`EC::Cutscene::Actor::Actor`
-    /// reads it into +0x508 at 0x007E03C3, -1 for an actor without it); `CutscenePlayer::MoveCrustActorsToEnd` (0x007D80A0)
-    /// binds such actors after the others.
-    pub crust_parent: Option<i32>,
-    /// CutsceneActorTransitionDelay (5218, 0 where unwritten): the follower pose's start (`EC::Cutscene::Actor::Actor` stores it
-    /// at +0x4D8, 0x007E02F7).
-    pub transition_delay: f32,
-    /// CutsceneActorPreviousPose (5219, -1 where unwritten): the pose the creature stood in before the cut
-    /// (`EC::Cutscene::Actor::Actor` stores it at +0x458, 0x007E032A); None for -1.
-    pub previous_pose: Option<i32>,
-    /// CutsceneActorLod (5224, 0 where unwritten, as stored): the model level `Actor::Bind` forces on the actor's model
-    /// (`EC::Cutscene::Actor::Actor` stores it at +0x4E8, 0x007E03F8; `ForceModelLevel` 0x007CD160 reads it, every value).
-    pub lod: i32,
-    /// CutsceneActorPoseSpeed (5212, 1 where unwritten): the rate of its pose loop (`EC::Cutscene::Actor::Actor` 0x007DFC60
-    /// stores it at +0x4D4, 0x007E0291; `UpdateFollowerAniHack` 0x007D6140 plays the loop at `((t - length) - delay) * rate +
-    /// offset`). DAOLib #340.
-    pub pose_speed: f32,
-    pub actions: Vec<CutsceneAction>,
-}
-
-/// One of an actor's actions (core's cutscene::Action): the fields of its own template, the others
-/// empty, 0 or -1.
-#[derive(Clone, Debug, Default)]
-pub struct CutsceneAction {
-    /// Its template: "AANI", "TRAK", "ASLN".
-    pub kind: String,
-    /// CutsceneActionType: 4 an animation, 11 the active camera, 13 the field of view, 17 a
-    /// position track, 18 an orientation track, 23 a spoken line, 47 a skip marker.
-    pub kind_type: u8,
-    /// Seconds into the cutscene; a stop of 1e10 is its end.
-    pub start: f32,
-    pub stop: f32,
-    pub category: u8,
-    pub curves: Vec<CutsceneCurve>,
-    pub animation: String,
-    pub speed: f32,
-    pub start_offset: f32,
-    /// A spoken line's string reference (0xFFFFFFFF for none).
-    pub text: u32,
-    pub vo_bank: String,
-    /// AnimateFace's CutsceneActionSpeakLineFaHeadMove: the face player's level (0 or 1).
-    pub fa_head_move: bool,
-    /// ASLN's CutsceneActionSpeakLineNoVOIngame (5565): the line's voice is not played in the game; 0 if unwritten (0x007DC2A7).
-    pub no_vo_in_game: bool,
-    pub sound: String,
-    /// Another actor's id: the active camera's, a look's, a link's; -1 for none.
-    pub actor: i32,
-    pub node: i32,
-    pub tag: String,
-    pub look_at: String,
-    pub visible: bool,
-    pub draw_main: bool,
-    pub draw_off: bool,
-    pub effect: String,
-    pub movie: String,
-    /// AJSC (JumpToCamera): its tag is a place's, whose default camera is the camera (5570).
-    pub stage_camera_default: bool,
-    /// AJSC: the camera is the default camera of the henchman's first place (5571; first).
-    pub stage_camera_henchman: bool,
-    /// ACHT (ActionHeadtracking; DAOLib #245): the look-at multiplier set on its first frame (5621).
-    pub look_speed: f32,
-    /// ACHT: the creature's facing refreshed on its first frame (5628), and on each step while it runs (5629).
-    pub realign_start: bool,
-    pub realign_continue: bool,
-    /// ASHK (a shake, 20; DAOLib #301): 1 turns the actor, 2 moves it, any other does nothing (5600).
-    pub shake_type: u8,
-    pub shake_seed: u32,
-    pub shake_frequency: f32,
-    /// 0 white, 1 smooth, 2 fractal (5605).
-    pub shake_noise_type: u8,
-    pub shake_correlated: bool,
-    pub shake_roughness: f32,
-    pub shake_ramp_in: f32,
-    pub shake_ramp_out: f32,
-    /// ALNK (a link, 27): the target is a crust hook of its model (5636), and the actor's pose in its origin's frame is
-    /// applied (5637). Its target is `actor`, its node `node` (a weaponparts.gda row).
-    pub link_is_target_crust: bool,
-    pub link_use_offset: bool,
-    /// ACTP (36): the cloth physics switch. AGOR (45): the gore level.
-    pub cloth_physics: bool,
-    pub gore: f32,
-    /// AFOG (46): none for another action.
-    pub fog: Option<CutFog>,
-    /// AANI's travel (DAOLib #287, the cut's own GAD keys): PlayGad (5405), BlendGad (5410), ExtendGad (5411) and
-    /// ApplyFutureGads (5413).
-    pub play_gad: bool,
-    pub blend_gad: bool,
-    pub extend_gad: bool,
-    pub apply_future_gads: bool,
-    /// CutsceneActionAnimLinkToMovement (5407, the action's +0x6C; 0 where unwritten and under PlayGad, DAOLib #340): above 0 the
-    /// clip's time follows [`CutsceneAction::link_distances`], not the clock (`ActionPlayAnimation::Update` 0x007DB400,
-    /// 0x007DB5AD-0x007DB642).
-    pub link_to_movement: f32,
-    /// CutsceneActionAnimLinkToMoveDist (5412, +0xC4/+0xC8): a key each 1/30 s, in the file's order.
-    pub link_distances: Vec<f32>,
-    /// GadKeysPos (5408) as (time, x, y, z) and GadKeysOri (5409) as (time, x, y, z, w), flat, in the file's order:
-    /// where the clip's root has gone, cumulative from its start. Sampled by [`CutsceneAction::travel_at`].
-    pub gad_positions: Vec<f32>,
-    pub gad_orientations: Vec<f32>,
-    /// AFBE: the effect's parameters, each with the curve that moves it.
-    pub parameters: Vec<EffectParameter>,
-}
-
-/// Keys read through the shim (a travel's, the link's distances): the count asked first, then the keys, `width` floats each.
-fn gad_keys(width: usize, read: impl Fn(*mut f32, u32) -> u32) -> Vec<f32> {
-    let count = read(std::ptr::null_mut(), 0) as usize;
-    let mut keys = vec![0.0f32; count * width];
-    if count > 0 {
-        read(keys.as_mut_ptr(), u32::try_from(count).unwrap_or(u32::MAX));
-    }
-    keys
-}
-
-impl CutsceneAction {
-    /// How far the clip's travel has taken its actor at a time on the cut's clock: its position keys and orientation keys
-    /// sampled at the time since its start, by core's `gad::PositionAt` and `OrientationAt` (the sampler a clip's .gad
-    /// uses, `Gad::position_at`; the engine's `0x00A38DE0`, `0x00A38D20`): the first key before the first and the last after
-    /// the last. None for no keys.
-    pub fn travel_at(&self, time: f32) -> (Option<[f32; 3]>, Option<[f32; 4]>) {
-        let local = time - self.start;
-        let mut xyz = [0.0f32; 3];
-        let mut xyzw = [0.0f32; 4];
-        let position = (unsafe {
-            ffi::dl_gad_keys_position_at(
-                self.gad_positions.as_ptr(),
-                self.gad_positions.len() / 4,
-                local,
-                xyz.as_mut_ptr(),
-            )
-        } != 0)
-            .then_some(xyz);
-        let orientation = (unsafe {
-            ffi::dl_gad_keys_orientation_at(
-                self.gad_orientations.as_ptr(),
-                self.gad_orientations.len() / 5,
-                local,
-                xyzw.as_mut_ptr(),
-            )
-        } != 0)
-            .then_some(xyzw);
-        (position, orientation)
-    }
-}
-
-/// An AFOG action's fog (the global override 0x005389B0 takes it): whether it is on, its colour, intensity, cap and zenith.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct CutFog {
-    pub enabled: bool,
-    pub color: [f32; 3],
-    pub intensity: f32,
-    pub cap: f32,
-    pub zenith: f32,
-}
-
-/// An AFBE action's effect parameter: its name, its own value, and the action's curve that moves it.
-#[derive(Clone, Debug, Default)]
-pub struct EffectParameter {
-    pub name: String,
-    pub value: f32,
-    /// The action's curve; None for none.
-    pub curve: Option<usize>,
-    /// The element of a vector parameter.
-    pub vector: Option<usize>,
-}
-
-/// A curve of an action: its base (its value with no vertices) and its vertices on the cutscene's
-/// clock.
-#[derive(Clone, Debug, Default)]
-pub struct CutsceneCurve {
-    pub base: f32,
-    pub vertices: Vec<CurveVertex>,
-}
-
-/// A curve's vertex (time, value) and the transition after it to the next: 0 a 2-D cubic Bezier
-/// whose controls are absolute (time, value) points, 1 linear, 2 step.
+/// A curve's vertex as DAOLib's sampler takes it: its (time, value) and the transition from it to the next: 0 a 2-D cubic
+/// Bezier whose controls are absolute (time, value) points, 1 linear, 2 step.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CurveVertex {
     pub time: f32,
@@ -4381,302 +3864,6 @@ pub struct CurveVertex {
     pub transition: u8,
     pub control1: [f32; 2],
     pub control2: [f32; 2],
-}
-
-impl CutsceneCurve {
-    /// The curve's value at a time on the cutscene's clock, as the engine samples it (core's
-    /// cutscene::ValueAt, DAOLib #184).
-    pub fn value_at(&self, time: f32) -> f32 {
-        let vertices: Vec<ffi::dl_curve_vertex> = self
-            .vertices
-            .iter()
-            .map(|v| ffi::dl_curve_vertex {
-                time: v.time,
-                value: v.value,
-                kind: v.transition,
-                control1: v.control1,
-                control2: v.control2,
-            })
-            .collect();
-        unsafe { ffi::dl_curve_value_at(self.base, vertices.as_ptr(), vertices.len(), time) }
-    }
-}
-
-/// The label of the cut's field `CutscenePlayer::Load` reads into the player's +0x11B (PUSH 0x1394 at 0x007E20A6).
-const CUTSCENE_CLIP_EVENTS: u32 = 5012;
-/// The label of the cut's own movie, which `CutscenePlayer::Load` reads into the player's +0x124 (PUSH 0x1390 at 0x007E1955).
-const CUTSCENE_MOVIE: u32 = 5008;
-/// The label of a conversation's list of lines (0x2EE2, `Conversation::GetLine` 0x0068D840).
-const CONVERSATION_LINES: u32 = 12002;
-/// The label of a line's own cut struct (0x2FB3, `Conversation::GetLineCut` 0x007EFCC0).
-const CONVERSATION_LINE_CUT: u32 = 12211;
-
-impl Cutscene {
-    pub fn parse(bytes: &[u8]) -> Result<Self> {
-        let _phase = profile::phase("core Cutscene::parse");
-        let raw = unsafe { ffi::dl_cutscene_parse(bytes.as_ptr(), bytes.len()) };
-        if raw.is_null() {
-            return Err(last_error());
-        }
-        let mut out = Self::of(raw);
-        unsafe { ffi::dl_cutscene_free(raw) };
-        let file = Gff4::parse(bytes).ok();
-        let root = file.as_ref().and_then(|file| file.root());
-        out.clip_events = root
-            .as_ref()
-            .and_then(|root| root.int(CUTSCENE_CLIP_EVENTS))
-            .map(|byte| byte as u8);
-        out.movie = root.and_then(|root| root.string(CUTSCENE_MOVIE)).unwrap_or_default();
-        Ok(out)
-    }
-
-    /// The cut a conversation's line holds in its own file (ConversationFile::LineCutscene), from
-    /// the conversation's bytes.
-    pub fn of_line(conversation: &[u8], line: u32) -> Result<Self> {
-        let raw = unsafe { ffi::dl_conversation_parse(conversation.as_ptr(), conversation.len()) };
-        if raw.is_null() {
-            return Err(last_error());
-        }
-        let cut = unsafe { ffi::dl_conversation_line_cutscene(raw, line) };
-        let out = if cut.is_null() {
-            Err(last_error())
-        } else {
-            let mut out = Self::of(cut);
-            unsafe { ffi::dl_cutscene_free(cut) };
-            // The line's cut where the engine finds it: the line of that index in the conversation's list
-            // (`Conversation::GetLine` 0x0068D840), its cut struct (`Conversation::GetLineCut` 0x007EFCC0).
-            let file = Gff4::parse(conversation).ok();
-            let cut = file.as_ref().and_then(|file| {
-                file.root()?
-                    .list(CONVERSATION_LINES)
-                    .get(line as usize)?
-                    .child(CONVERSATION_LINE_CUT)
-            });
-            out.clip_events = cut
-                .as_ref()
-                .and_then(|cut| cut.int(CUTSCENE_CLIP_EVENTS))
-                .map(|byte| byte as u8);
-            out.movie = cut.and_then(|cut| cut.string(CUTSCENE_MOVIE)).unwrap_or_default();
-            Ok(out)
-        };
-        unsafe { ffi::dl_conversation_free(raw) };
-        out
-    }
-
-    fn of(raw: *const ffi::Cutscene) -> Self {
-        let actors = (0..unsafe { ffi::dl_cutscene_actor_count(raw) })
-            .filter_map(|a| {
-                let mut f: ffi::CutsceneActor = unsafe { std::mem::zeroed() };
-                if unsafe { ffi::dl_cutscene_actor_at(raw, a, &mut f) } == 0 {
-                    return None;
-                }
-                let actions = (0..f.actions).filter_map(|n| cutscene_action(raw, a, n)).collect();
-                Some(CutsceneActor {
-                    name: text(f.name),
-                    id: f.id,
-                    model: text(f.model),
-                    creature: text(f.creature),
-                    mapping_tag: text(f.mapping_tag),
-                    camera_target: u32::try_from(f.camera_target).ok(),
-                    pose: (f.pose >= 0).then_some(f.pose),
-                    origin_position: f.origin_position,
-                    origin_orientation: f.origin_orientation,
-                    final_position: f.final_position,
-                    final_orientation: f.final_orientation,
-                    master: f.master != 0,
-                    scale: f.scale,
-                    inventory: f.inventory,
-                    pose_humanoid: f.pose_humanoid != 0,
-                    ambient_anim: f.ambient_anim,
-                    crust_parent: (f.crust_parent != -1).then_some(f.crust_parent),
-                    transition_delay: f.transition_delay,
-                    previous_pose: (f.previous_pose != -1).then_some(f.previous_pose),
-                    lod: f.lod,
-                    pose_speed: f.pose_speed,
-                    actions,
-                })
-            })
-            .collect();
-        let (mut lod_origin_position, mut lod_origin_orientation) = ([0f32; 3], [0f32; 4]);
-        unsafe {
-            ffi::dl_cutscene_lod_origin(
-                raw,
-                lod_origin_position.as_mut_ptr(),
-                lod_origin_orientation.as_mut_ptr(),
-            )
-        };
-        Self {
-            end_script: text(unsafe { ffi::dl_cutscene_end_script(raw) }),
-            run_time: unsafe { ffi::dl_cutscene_run_time(raw) },
-            area: text(unsafe { ffi::dl_cutscene_area(raw) }),
-            area_required: unsafe { ffi::dl_cutscene_area_required(raw) } != 0,
-            fps: unsafe { ffi::dl_cutscene_fps(raw) },
-            blend_tree: text(unsafe { ffi::dl_cutscene_blend_tree(raw) }),
-            stage: text(unsafe { ffi::dl_cutscene_stage(raw) }),
-            play_until_vo: unsafe { ffi::dl_cutscene_play_until_vo(raw) } != 0,
-            henchman_tag: text(unsafe { ffi::dl_cutscene_henchman_tag(raw) }),
-            shadow_radius: unsafe { ffi::dl_cutscene_shadow_radius(raw) },
-            enable_level_fbes: unsafe { ffi::dl_cutscene_enable_level_fbes(raw) } != 0,
-            light_occlusion: unsafe { ffi::dl_cutscene_light_occlusion(raw) } != 0,
-            // Read from the file by the callers (`parse`, `of_line`).
-            clip_events: None,
-            movie: String::new(),
-            // The shim keeps the list as the actor one past the last.
-            henchman_actions: (0..unsafe { ffi::dl_cutscene_henchman_action_count(raw) })
-                .filter_map(|n| cutscene_action(raw, unsafe { ffi::dl_cutscene_actor_count(raw) }, n))
-                .collect(),
-            lod_curves: (0..unsafe { ffi::dl_cutscene_lod_curve_count(raw) })
-                .map(|c| {
-                    let mut base = 0.0;
-                    let count = unsafe { ffi::dl_cutscene_lod_curve(raw, c, &mut base) };
-                    let vertices = (0..count)
-                        .map(|k| {
-                            let (mut v, mut c1, mut c2, mut kind) = ([0f32; 2], [0f32; 2], [0f32; 2], 0u8);
-                            unsafe {
-                                ffi::dl_cutscene_lod_curve_vertex(
-                                    raw,
-                                    c,
-                                    k,
-                                    v.as_mut_ptr(),
-                                    &mut kind,
-                                    c1.as_mut_ptr(),
-                                    c2.as_mut_ptr(),
-                                )
-                            };
-                            CurveVertex {
-                                time: v[0],
-                                value: v[1],
-                                transition: kind,
-                                control1: c1,
-                                control2: c2,
-                            }
-                        })
-                        .collect();
-                    CutsceneCurve { base, vertices }
-                })
-                .collect(),
-            lod_origin_position,
-            lod_origin_orientation,
-            actors,
-        }
-    }
-}
-
-/// An actor's action of a cutscene handle, with its curves; None where there is none.
-fn cutscene_action(raw: *const ffi::Cutscene, actor: u32, at: u32) -> Option<CutsceneAction> {
-    let mut g: ffi::CutsceneAction = unsafe { std::mem::zeroed() };
-    if unsafe { ffi::dl_cutscene_action_at(raw, actor, at, &mut g) } == 0 {
-        return None;
-    }
-    let curves = (0..g.curves)
-        .map(|c| {
-            let mut base = 0.0;
-            let count = unsafe { ffi::dl_cutscene_curve(raw, actor, at, c, &mut base) };
-            let vertices = (0..count)
-                .map(|k| {
-                    let (mut v, mut c1, mut c2, mut kind) = ([0f32; 2], [0f32; 2], [0f32; 2], 0u8);
-                    unsafe {
-                        ffi::dl_cutscene_curve_vertex(
-                            raw,
-                            actor,
-                            at,
-                            c,
-                            k,
-                            v.as_mut_ptr(),
-                            &mut kind,
-                            c1.as_mut_ptr(),
-                            c2.as_mut_ptr(),
-                        )
-                    };
-                    CurveVertex {
-                        time: v[0],
-                        value: v[1],
-                        transition: kind,
-                        control1: c1,
-                        control2: c2,
-                    }
-                })
-                .collect();
-            CutsceneCurve { base, vertices }
-        })
-        .collect();
-    Some(CutsceneAction {
-        kind: text(g.kind),
-        kind_type: g.kind_type,
-        start: g.start,
-        stop: g.stop,
-        category: g.category,
-        curves,
-        animation: text(g.animation),
-        speed: g.speed,
-        start_offset: g.start_offset,
-        text: g.text,
-        vo_bank: text(g.vo_bank),
-        fa_head_move: g.fa_head_move != 0,
-        no_vo_in_game: g.no_vo_in_game != 0,
-        sound: text(g.sound),
-        actor: g.actor,
-        node: g.node,
-        tag: text(g.tag),
-        look_at: text(g.look_at),
-        visible: g.visible != 0,
-        draw_main: g.draw_main != 0,
-        draw_off: g.draw_off != 0,
-        effect: text(g.effect),
-        movie: text(g.movie),
-        stage_camera_default: g.stage_camera_default != 0,
-        stage_camera_henchman: g.stage_camera_henchman != 0,
-        look_speed: g.look_speed,
-        realign_start: g.realign_start != 0,
-        realign_continue: g.realign_continue != 0,
-        shake_type: g.shake_type,
-        shake_seed: g.shake_seed,
-        shake_frequency: g.shake_frequency,
-        shake_noise_type: g.shake_noise_type,
-        shake_correlated: g.shake_correlated != 0,
-        shake_roughness: g.shake_roughness,
-        shake_ramp_in: g.shake_ramp_in,
-        shake_ramp_out: g.shake_ramp_out,
-        link_is_target_crust: g.link_is_target_crust != 0,
-        link_use_offset: g.link_use_offset != 0,
-        cloth_physics: g.cloth_physics != 0,
-        gore: g.gore,
-        fog: (g.has_fog != 0).then_some(CutFog {
-            enabled: g.fog_enabled != 0,
-            color: g.fog_color,
-            intensity: g.fog_intensity,
-            cap: g.fog_cap,
-            zenith: g.fog_zenith,
-        }),
-        play_gad: g.play_gad != 0,
-        blend_gad: g.blend_gad != 0,
-        extend_gad: g.extend_gad != 0,
-        apply_future_gads: g.apply_future_gads != 0,
-        link_to_movement: g.link_to_movement,
-        link_distances: gad_keys(1, |out, capacity| unsafe {
-            ffi::dl_cutscene_action_link_distances(raw, actor, at, out, capacity)
-        }),
-        gad_positions: gad_keys(4, |out, capacity| unsafe {
-            ffi::dl_cutscene_action_gad_positions(raw, actor, at, out, capacity)
-        }),
-        gad_orientations: gad_keys(5, |out, capacity| unsafe {
-            ffi::dl_cutscene_action_gad_orientations(raw, actor, at, out, capacity)
-        }),
-        parameters: (0..unsafe { ffi::dl_cutscene_action_parameter_count(raw, actor, at) })
-            .filter_map(|p| {
-                let (mut value, mut curve, mut vector) = (0.0, -1, -1);
-                let name = unsafe {
-                    ffi::dl_cutscene_action_parameter(raw, actor, at, p, &mut value, &mut curve, &mut vector)
-                };
-                (!name.is_null()).then(|| EffectParameter {
-                    name: text(name),
-                    value,
-                    curve: usize::try_from(curve).ok(),
-                    vector: usize::try_from(vector).ok(),
-                })
-            })
-            .collect(),
-    })
 }
 
 /// The talk tables of an install in the order the game searches them (core's `install::Strings`, DAOLib
@@ -7125,8 +6312,8 @@ mod texture_quality_tests {
 #[cfg(test)]
 mod sample_rotation_keys_tests {
     //! `AnimClip::SampleRotationKeys` (0x00A38D20), as a cut's travel samples its orientation keys
-    //! ([`super::CutsceneAction::travel_at`]): keys of (time, x, y, z, w).
-    use super::CutsceneAction;
+    //! ([`super::gad_keys_orientation_at`]): keys of (time, x, y, z, w).
+    use super::gad_keys_orientation_at;
 
     const IDENTITY: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 
@@ -7136,13 +6323,10 @@ mod sample_rotation_keys_tests {
         [0.0, half.sin(), 0.0, half.cos()]
     }
 
-    /// The orientation sampled at `time` from keys of (time, quaternion), the action starting at 0.
+    /// The orientation sampled at `time` into the clip from keys of (time, quaternion).
     fn sample(keys: &[(f32, [f32; 4])], time: f32) -> [f32; 4] {
-        let action = CutsceneAction {
-            gad_orientations: keys.iter().flat_map(|(t, q)| std::iter::once(*t).chain(*q)).collect(),
-            ..Default::default()
-        };
-        action.travel_at(time).1.expect("orientation keys sample")
+        let keys: Vec<[f32; 5]> = keys.iter().map(|&(t, [x, y, z, w])| [t, x, y, z, w]).collect();
+        gad_keys_orientation_at(&keys, time).expect("orientation keys sample")
     }
 
     fn assert_near(got: [f32; 4], want: [f32; 4], what: &str) {
@@ -7206,37 +6390,18 @@ mod sample_rotation_keys_tests {
         let keys = [(0.0, IDENTITY), (1.0, [0.0, 1.0, 0.0, 0.0])];
         assert_near(sample(&keys, 0.5), about_y(90.0), "half of the half turn as written");
     }
-
-    /// `ApplyGadStep` (0x007D92E0) samples at the time into the clip: the cut's clock less the action's start.
-    #[test]
-    fn the_keys_are_sampled_at_the_time_since_the_action_started() {
-        let action = CutsceneAction {
-            start: 10.0,
-            gad_orientations: [0.0, 0.0, 0.0, 0.0, 1.0]
-                .into_iter()
-                .chain([1.0])
-                .chain(about_y(90.0))
-                .collect(),
-            ..Default::default()
-        };
-        assert_near(action.travel_at(10.5).1.unwrap(), about_y(45.0), "half a second in");
-        assert_near(action.travel_at(9.0).1.unwrap(), IDENTITY, "before the start");
-    }
 }
 
 #[cfg(test)]
 mod sample_vector_keys_tests {
     //! `AnimClip::SampleVectorKeys` (0x00A38DE0), as a cut's travel samples its position keys
-    //! ([`super::CutsceneAction::travel_at`]): keys of (time, x, y, z).
-    use super::CutsceneAction;
+    //! ([`super::gad_keys_position_at`]): keys of (time, x, y, z).
+    use super::gad_keys_position_at;
 
-    /// The position sampled at `time` from keys of (time, position), the action starting at 0.
+    /// The position sampled at `time` into the clip from keys of (time, position).
     fn sample(keys: &[(f32, [f32; 3])], time: f32) -> [f32; 3] {
-        let action = CutsceneAction {
-            gad_positions: keys.iter().flat_map(|(t, p)| std::iter::once(*t).chain(*p)).collect(),
-            ..Default::default()
-        };
-        action.travel_at(time).0.expect("position keys sample")
+        let keys: Vec<[f32; 4]> = keys.iter().map(|&(t, [x, y, z])| [t, x, y, z]).collect();
+        gad_keys_position_at(&keys, time).expect("position keys sample")
     }
 
     fn assert_near(got: [f32; 3], want: [f32; 3], what: &str) {
@@ -7292,18 +6457,6 @@ mod sample_vector_keys_tests {
         let keys = [(0.0, [1.0, 2.0, 3.0]), (1.0, [-1.0, -2.0, -3.0])];
         assert_near(sample(&keys, 0.5), [0.0, 0.0, 0.0], "halfway");
         assert_near(sample(&keys, 0.75), [-0.5, -1.0, -1.5], "three quarters");
-    }
-
-    /// `ApplyGadStep` (0x007D92E0) samples at the time into the clip: the cut's clock less the action's start.
-    #[test]
-    fn the_keys_are_sampled_at_the_time_since_the_action_started() {
-        let action = CutsceneAction {
-            start: 10.0,
-            gad_positions: vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 4.0, 6.0],
-            ..Default::default()
-        };
-        assert_near(action.travel_at(10.5).0.unwrap(), [1.0, 2.0, 3.0], "half a second in");
-        assert_near(action.travel_at(9.0).0.unwrap(), [0.0, 0.0, 0.0], "before the start");
     }
 }
 

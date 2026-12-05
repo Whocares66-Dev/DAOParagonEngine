@@ -28,31 +28,6 @@ extern "C"
     typedef struct dl_mao dl_mao;
     typedef struct dl_image dl_image;
     typedef struct dl_layout dl_layout;
-    typedef struct dl_stage dl_stage;
-
-    // A stage's (.stg) place: its tag, position and orientation (x, y, z, w) in the stage's frame,
-    // and the camera that frames it.
-    typedef struct dl_stage_place
-    {
-        const char *tag;
-        float position[3];
-        float orientation[4];
-        const char *default_camera;
-    } dl_stage_place;
-
-    // A stage's camera: its tag, position and orientation in the stage's frame, its field of view
-    // (degrees, as the file has it), and what it looks from and at (tags; empty for none).
-    typedef struct dl_stage_camera
-    {
-        const char *tag;
-        float position[3];
-        float orientation[4];
-        float fov;
-        const char *looking_from;
-        const char *looking_at;
-        const char *looking_at_second;
-        uint8_t looking_at_type;
-    } dl_stage_camera;
     typedef struct dl_materials dl_materials;
     typedef struct dl_pass dl_pass;
     typedef struct dl_level dl_level;
@@ -66,8 +41,6 @@ extern "C"
     typedef struct dl_cube dl_cube;
     typedef struct dl_ncs dl_ncs;
     typedef struct dl_campaign dl_campaign;
-    typedef struct dl_conversation dl_conversation;
-    typedef struct dl_cutscene dl_cutscene;
     typedef struct dl_walk_patches dl_walk_patches;
     typedef struct dl_effect dl_effect;
     typedef struct dl_events dl_events;
@@ -370,12 +343,6 @@ extern "C"
         float irradiance[48]; // red, green and blue 4x4 matrices; all 0 where never baked
     } dl_probe;
 
-    dl_stage *dl_stage_parse(const uint8_t *data, size_t len); // core's stage::StageOf
-    void dl_stage_free(dl_stage *stage);
-    uint32_t dl_stage_place_count(const dl_stage *stage);
-    int dl_stage_place_at(const dl_stage *stage, uint32_t at, dl_stage_place *out);
-    uint32_t dl_stage_camera_count(const dl_stage *stage);
-    int dl_stage_camera_at(const dl_stage *stage, uint32_t at, dl_stage_camera *out);
     dl_layout *dl_layout_parse(const uint8_t *data, size_t len);
     void dl_layout_free(dl_layout *layout);
     uint32_t dl_layout_lamp_count(const dl_layout *layout);
@@ -895,154 +862,11 @@ extern "C"
     const char *dl_campaign_variable(const dl_campaign *campaign, uint32_t at, uint8_t *type, uint8_t *kind,
                                      int32_t *integer, float *real, const char **text);
 
-    // -- A conversation (core's ConversationFile, a .dlg), held for the cut a line holds: its lines are read by
-    // paragon-formats.
-    dl_conversation *dl_conversation_parse(const uint8_t *data, size_t len);
-    void dl_conversation_free(dl_conversation *conversation);
-    // The cut a line holds in the file (core's ConversationFile::LineCutscene); null for none.
-    dl_cutscene *dl_conversation_line_cutscene(const dl_conversation *conversation, uint32_t at);
-
-    // -- A cutscene (core's cutscene::CutsceneOf, a .cut): its end script, run time in seconds, area,
-    // whether an area must be current, and how many actors it has.
-    dl_cutscene *dl_cutscene_parse(const uint8_t *data, size_t len);
-    void dl_cutscene_free(dl_cutscene *cutscene);
-    const char *dl_cutscene_end_script(const dl_cutscene *cutscene);
-    const char *dl_cutscene_area(const dl_cutscene *cutscene);
-    float dl_cutscene_run_time(const dl_cutscene *cutscene);
-    int dl_cutscene_area_required(const dl_cutscene *cutscene);
-    uint32_t dl_cutscene_actor_count(const dl_cutscene *cutscene);
-    // Its frames a second (0 where the file has none: the engine takes 30), its own blend tree
-    // (CutsceneBlendtree, an ANBT: "jowan_attacks.cub"), its stage (CutsceneStageResRef, "" for
-    // none) and whether a line's cut waits on its voices (CutscenePlayUntilVoCompletes).
-    uint32_t dl_cutscene_fps(const dl_cutscene *cutscene);
-    const char *dl_cutscene_blend_tree(const dl_cutscene *cutscene);
-    const char *dl_cutscene_stage(const dl_cutscene *cutscene);
-    int dl_cutscene_play_until_vo(const dl_cutscene *cutscene);
-    // CutsceneHenchmanTag (5050): the tag of the creature whose actor a stage camera's henchman
-    // lookup follows ("" for none).
-    const char *dl_cutscene_henchman_tag(const dl_cutscene *cutscene);
-    // CutsceneShadowRadius (5020, 30.0 where unwritten) and CutsceneEnableLevelFBEs (5013, true where unwritten).
-    float dl_cutscene_shadow_radius(const dl_cutscene *cutscene);
-    int dl_cutscene_enable_level_fbes(const dl_cutscene *cutscene);
-    // CutsceneLightOcclusion (5021, false where unwritten): the sun's shade under figures while the cut plays.
-    int dl_cutscene_light_occlusion(const dl_cutscene *cutscene);
-    // CutsceneHenchmanActions (5051): how many; each is read by the actor functions below (dl_cutscene_action_at, its
-    // curves, gads and parameters) with the actor index dl_cutscene_actor_count (the one past the last actor).
-    uint32_t dl_cutscene_henchman_action_count(const dl_cutscene *cutscene);
-    // The player's LOD position (CutsceneLodCurves, CutsceneLodOriginPos, CutsceneLodOriginOri): the frame's place and
-    // its turn (x, y, z, w), and the curves (x, y, z) by their base and vertices, as an action's curves are read.
-    void dl_cutscene_lod_origin(const dl_cutscene *cutscene, float position[3], float orientation[4]);
-    uint32_t dl_cutscene_lod_curve_count(const dl_cutscene *cutscene);
-    uint32_t dl_cutscene_lod_curve(const dl_cutscene *cutscene, uint32_t curve, float *base);
-    int dl_cutscene_lod_curve_vertex(const dl_cutscene *cutscene, uint32_t curve, uint32_t at, float vertex[2],
-                                     uint8_t *type, float control1[2], float control2[2]);
-
-    // An actor of a cutscene (core's cutscene::Actor): a camera, the master, or a figure, which a
-    // mapping tag binds to the area's creature of that tag. Quaternions (x, y, z, w).
-    typedef struct dl_cutscene_actor
-    {
-        const char *name;
-        uint32_t id;
-        const char *model;       // "tools_null" for a camera or the master
-        const char *creature;    // its template; "" for none
-        const char *mapping_tag; // "" for none
-        int32_t camera_target;   // an actor's id; -1 for none
-        int32_t pose;            // CutsceneActorPose: its pose clip pose_<n>; -1 for none
-        float origin_position[3];
-        float origin_orientation[4];
-        float final_position[3];
-        float final_orientation[4];
-        uint8_t master;
-        float scale;
-        uint32_t actions;
-        uint8_t inventory;     // CutsceneActorInventory: the slots it keeps on (Actor::ClearUnmaskedSlots)
-        uint8_t pose_humanoid; // CutsceneActorPoseHumanoid (5213): 255 or 0, as written
-        int32_t ambient_anim;  // CutsceneActorAmbientAnim (5225): -1 for none
-        int32_t crust_parent;  // CutsceneActionApplycrustTargetID (5640): the actor it is a crust of; -1 for none
-        float transition_delay; // CutsceneActorTransitionDelay (5218): the follower pose's start (+0x4D8, 0x007E02F7); 0 unwritten
-        int32_t previous_pose;  // CutsceneActorPreviousPose (5219): the pose before the cut (+0x458); -1 for none
-        int32_t lod;            // CutsceneActorLod (5224): the model level Bind forces (+0x4E8, 0x007E03F8); 0 unwritten
-        float pose_speed;       // CutsceneActorPoseSpeed (5212): the pose loop's rate (+0x4D4, 0x007E0291); 1 unwritten
-    } dl_cutscene_actor;
-    int dl_cutscene_actor_at(const dl_cutscene *cutscene, uint32_t at, dl_cutscene_actor *out);
-
-    // One of an actor's actions, in the file's order (core's cutscene::Action): the fields of its
-    // own template, the others "", 0 or -1.
-    typedef struct dl_cutscene_action
-    {
-        const char *kind;  // its template: "AANI", "TRAK", "ASLN"
-        uint8_t type;      // CutsceneActionType: 4 an animation, 11 the active camera, 17 a position track
-        float start, stop; // seconds; a stop of 1e10 is the cutscene's end
-        uint8_t category;
-        uint32_t curves;
-        const char *animation; // AANI: its node in the cut's blend tree
-        float speed, start_offset;
-        uint32_t text;               // ASLN's line, AANF's (a string reference; 0xFFFFFFFF for none)
-        const char *vo_bank;         // ASLN
-        uint8_t no_vo_in_game;       // ASLN: CutsceneActionSpeakLineNoVOIngame (5565), 0 if unwritten (0x007DC2A7)
-        uint8_t fa_head_move;        // AANF's CutsceneActionSpeakLineFaHeadMove (5564): its face's level
-        const char *sound;           // ACSP
-        int32_t actor;               // another actor's id: AACC's camera, ACHT's look, ALNK's target
-        int32_t node;                // ALNK
-        const char *tag;             // AJSC's and AJSP's stage tag
-        const char *look_at;         // AJSP
-        uint8_t visible;             // ACVI
-        uint8_t draw_main, draw_off; // ADW_
-        const char *effect;          // AFBE
-        const char *movie;           // APBM
-        // AJSC: how its tag finds the stage camera (0x007DC450; DAOLib #203): the place of that tag's
-        // default camera (5570), the henchman's place's default camera (5571, first), else the tag.
-        uint8_t stage_camera_default, stage_camera_henchman;
-        // ACHT (ActionHeadtracking; DAOLib #245): the look-at multiplier set on its first frame (5621), the creature's
-        // facing refreshed on its first frame (5628) and on each step while it runs (5629).
-        float look_speed;
-        uint8_t realign_start, realign_continue;
-        // ASHK (a shake, 20; DAOLib #301): its type (1 turns the actor, 2 moves it), the noise's seed, frequency, kind
-        // (0 white, 1 smooth, 2 fractal), whether it is correlated, its roughness, and the ramps in and out in seconds.
-        uint8_t shake_type, shake_noise_type, shake_correlated;
-        uint32_t shake_seed;
-        float shake_frequency, shake_roughness, shake_ramp_in, shake_ramp_out;
-        // ALNK (a link, 27): the target is a crust hook of its model; the actor's pose in its origin's frame is applied.
-        uint8_t link_is_target_crust, link_use_offset;
-        // ACTP (cloth physics, 36): the switch. AGOR (gore, 45): the level.
-        uint8_t cloth_physics;
-        float gore;
-        // AFOG (fog, 46): whether the action has one, whether it is enabled, its colour, intensity, cap and zenith.
-        uint8_t has_fog, fog_enabled;
-        float fog_color[3], fog_intensity, fog_cap, fog_zenith;
-        // AANI's travel (the cut's own GAD keys, DAOLib #287): PlayGad, BlendGad, ExtendGad, ApplyFutureGads.
-        uint8_t play_gad, blend_gad, extend_gad, apply_future_gads;
-        // AANI's CutsceneActionAnimLinkToMovement (5407, +0x6C): above 0 the clip's time follows the distance keys
-        // (dl_cutscene_action_link_distances); 0 unwritten, and 0 under PlayGad as the constructor leaves it (DAOLib #340).
-        float link_to_movement;
-    } dl_cutscene_action;
-    // An AANI's travel keys, cumulative from the clip's start: GadKeysPos as (time, x, y, z) and GadKeysOri as (time, x, y,
-    // z, w), in the file's order. Writes up to `capacity` keys into `out` and answers how many the action has.
-    uint32_t dl_cutscene_action_gad_positions(const dl_cutscene *cutscene, uint32_t actor, uint32_t action, float *out,
-                                              uint32_t capacity);
-    uint32_t dl_cutscene_action_gad_orientations(const dl_cutscene *cutscene, uint32_t actor, uint32_t action,
-                                                 float *out, uint32_t capacity);
-    // An AANI's CutsceneActionAnimLinkToMoveDist (5412, +0xC4/+0xC8): a key each 1/30 s, in the file's order. Writes up to
-    // `capacity` into `out` and answers how many the action has.
-    uint32_t dl_cutscene_action_link_distances(const dl_cutscene *cutscene, uint32_t actor, uint32_t action, float *out,
-                                               uint32_t capacity);
-    // Travel keys as above sampled at a time into the clip (core's gad::PositionAt and OrientationAt, which a clip's .gad is
-    // sampled by); 0 for no keys.
+    // -- The samplers of a cutscene's values, which are rules, not reading: a clip's travel keys, cumulative from its start,
+    // GadKeysPos as (time, x, y, z) and GadKeysOri as (time, x, y, z, w), sampled at a time into the clip (core's
+    // gad::PositionAt and OrientationAt, which a clip's .gad is sampled by); 0 for no keys.
     int dl_gad_keys_position_at(const float *keys, size_t count, float time, float *xyz);
     int dl_gad_keys_orientation_at(const float *keys, size_t count, float time, float *xyzw);
-    int dl_cutscene_action_at(const dl_cutscene *cutscene, uint32_t actor, uint32_t at, dl_cutscene_action *out);
-    // An AFBE action's effect parameters (core's EffectParameter): name, its own value, and the action's curve
-    // that moves it (-1 for none) with the element of a vector parameter (-1 for none).
-    uint32_t dl_cutscene_action_parameter_count(const dl_cutscene *cutscene, uint32_t actor, uint32_t action);
-    const char *dl_cutscene_action_parameter(const dl_cutscene *cutscene, uint32_t actor, uint32_t action, uint32_t at,
-                                             float *value, int32_t *curve, int32_t *vector);
-    // One of an action's curves: its base (the value with no vertices) and how many vertices; each
-    // vertex's (time, value), and the transition after it to the next (type 0 a 2-D Bezier, 1
-    // linear, 2 step; the Bezier's controls absolute (time, value) points).
-    uint32_t dl_cutscene_curve(const dl_cutscene *cutscene, uint32_t actor, uint32_t action, uint32_t curve,
-                               float *base);
-    int dl_cutscene_curve_vertex(const dl_cutscene *cutscene, uint32_t actor, uint32_t action, uint32_t curve,
-                                 uint32_t at, float vertex[2], uint8_t *type, float control1[2], float control2[2]);
 
     // A curve sampled at a time on the cutscene's clock as the engine does (core's cutscene::ValueAt):
     // its base, and its vertices with the transition after each (the last vertex's is not read).
