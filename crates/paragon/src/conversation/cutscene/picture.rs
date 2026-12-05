@@ -18,7 +18,7 @@ pub(super) fn set_fog_override(
     let now = cutscenes
         .playing
         .as_ref()
-        .and_then(|p| p.fog)
+        .and_then(|p| p.fog.as_ref())
         .map(|f| crate::render::render_path::FogRecord {
             colour: Vec3::from_array(f.color),
             intensity: f.intensity,
@@ -235,8 +235,8 @@ pub(super) fn drive_frame_effects(
 #[cfg(test)]
 mod tests {
     use crate::conversation::cutscene::Playing;
-    use crate::conversation::cutscene::tests_support::fog_cut;
-    use daolib_sys::Cutscene;
+    use crate::conversation::cutscene::tests_support::{blank_cut, fog_cut};
+    use paragon_formats::cutscene::Cutscene;
 
     use super::*;
 
@@ -284,7 +284,7 @@ mod tests {
         let cut = Cutscene {
             shadow_radius: RANGE,
             enable_level_fbes: false,
-            ..Default::default()
+            ..blank_cut()
         };
         app.world_mut().resource_mut::<Cutscenes>().playing =
             Some(Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None));

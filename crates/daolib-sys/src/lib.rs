@@ -4092,6 +4092,40 @@ pub fn walk_patches(bytes: &[u8]) -> Result<Vec<WalkPatch>> {
     Ok(out)
 }
 
+/// A cutscene curve's value at a time on the cut's clock, as the engine samples it (core's cutscene::ValueAt, DAOLib #184;
+/// `Curve::ValueAt` 0x007D2440): its base where it has no vertices, the vertices' own transitions between them (the last
+/// one's is not read).
+pub fn curve_value_at(base: f32, vertices: impl IntoIterator<Item = CurveVertex>, time: f32) -> f32 {
+    let vertices: Vec<ffi::dl_curve_vertex> = vertices
+        .into_iter()
+        .map(|v| ffi::dl_curve_vertex {
+            time: v.time,
+            value: v.value,
+            kind: v.transition,
+            control1: v.control1,
+            control2: v.control2,
+        })
+        .collect();
+    unsafe { ffi::dl_curve_value_at(base, vertices.as_ptr(), vertices.len(), time) }
+}
+
+/// A clip's travel keys of (time, x, y, z), cumulative from its start, sampled at a time into the clip by core's
+/// `gad::PositionAt` (the sampler a clip's .gad uses, `Gad::position_at`; the engine's 0x00A38DE0): the first key before
+/// the first and the last after the last. None for no keys.
+pub fn gad_keys_position_at(keys: &[[f32; 4]], time: f32) -> Option<[f32; 3]> {
+    let mut xyz = [0.0f32; 3];
+    (unsafe { ffi::dl_gad_keys_position_at(keys.as_flattened().as_ptr(), keys.len(), time, xyz.as_mut_ptr()) } != 0)
+        .then_some(xyz)
+}
+
+/// A clip's turn keys of (time, x, y, z, w), sampled at a time into the clip by core's `gad::OrientationAt` (the engine's
+/// 0x00A38D20), as [`gad_keys_position_at`]. None for no keys.
+pub fn gad_keys_orientation_at(keys: &[[f32; 5]], time: f32) -> Option<[f32; 4]> {
+    let mut xyzw = [0.0f32; 4];
+    (unsafe { ffi::dl_gad_keys_orientation_at(keys.as_flattened().as_ptr(), keys.len(), time, xyzw.as_mut_ptr()) } != 0)
+        .then_some(xyzw)
+}
+
 /// A cutscene (core's cutscene::CutsceneOf, a .cut): the script run when it ends or is skipped, its
 /// length, its area (and whether one must be current), its frames a second (0 for none: the engine
 /// takes 30), its own blend tree, its stage, and its actors with their actions.

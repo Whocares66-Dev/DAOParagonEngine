@@ -3,7 +3,7 @@
 use crate::conversation::cutscene::binding::{Drawings, bind, release};
 use crate::conversation::cutscene::playing::{ani_hacks, idle_clip};
 use crate::conversation::cutscene::sounds::with_sounds;
-use crate::conversation::cutscene::{ANIMATION, Clip, Cutscenes, Figure, Playing, STRIPPED};
+use crate::conversation::cutscene::{ANIMATION, Clip, Cutscenes, Figure, Playing, kind_number};
 use crate::creature::anim::Layers;
 use crate::creature::clipset::ClipSet;
 use crate::scripting::{ScriptCache, ScriptObject, rules as seam};
@@ -11,7 +11,6 @@ use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::ecs::world::CommandQueue;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use daolib_sys::Cutscene;
 use paragon_core::animation::clip_set::Sampling;
 use paragon_core::conversation::cutscene as rules;
 use paragon_core::conversation::cutscene::actor::DEFAULT_HEIGHT;
@@ -21,17 +20,27 @@ use paragon_core::conversation::cutscene::follower_ani_hack::apply_follower_ani_
 use paragon_core::conversation::scene_objects;
 use paragon_core::game_modes::game_mode_controller::FrameHost;
 use paragon_data::tables::Tables;
+use paragon_formats::cutscene::{Cutscene, Kind};
 
 /// A cut resource read as `CutscenePlayer::CutscenePlayer` (0x007E26E0) reads it: `Resources::Find` of `<stem>.cut`
 /// (0x007E29CA), and only a GFF V4.0 file (core's [`loads`]) is parsed; the rest is an error, the player's state 6.
-pub(super) fn read_cut(install: &daolib_sys::Index, stem: &str) -> daolib_sys::Result<Cutscene> {
-    let bytes = install.read(&format!("{stem}.cut"));
+pub(super) fn read_cut(install: &daolib_sys::Index, stem: &str) -> Result<Cutscene, String> {
+    let bytes = install.read(&format!("{stem}.cut")).map_err(|e| e.to_string());
     if !loads(bytes.as_deref().ok(), || false, true) {
-        return Err(bytes
-            .err()
-            .unwrap_or_else(|| daolib_sys::Error("not a GFF V4.0 cut".into())));
+        return Err(bytes.err().unwrap_or_else(|| "not a GFF V4.0 cut".to_owned()));
     }
-    Cutscene::parse(&bytes?)
+    Cutscene::parse(&bytes?).map_err(|e| e.to_string())
+}
+
+/// The cut a conversation's line holds in its own file (`Conversation::GetLineCut` 0x007EFCC0 of the line of that index,
+/// `Conversation::GetLine` 0x0068D840), read as a `.cut`'s top struct is, from the conversation's bytes; an error for a
+/// file that is no GFF4 and for a line that holds no `CUT`.
+pub(super) fn read_line_cut(conversation: &[u8], line: u32) -> Result<Cutscene, String> {
+    let file = paragon_formats::gff4::File::parse(conversation).map_err(|e| e.to_string())?;
+    usize::try_from(line)
+        .ok()
+        .and_then(|line| Cutscene::of_line(&file, line))
+        .ok_or_else(|| format!("line {line} holds no cutscene"))
 }
 
 /// A script's LoadCutscene asks (`World::ask_cutscene`): the player is built before the mode is requested
@@ -352,9 +361,14 @@ pub(super) fn prepare(
             playing.cut.actors[i].pose.is_some(),
             playing.cut.actors[i].pose_humanoid,
             plays_humanoid,
-            playing.cut.actors[i].actions.iter().map(|x| {
-                (x.kind_type == ANIMATION)
-                    .then(|| install.0.tree_node_clip(&tree_name, &x.animation).unwrap_or_default())
+            playing.cut.actors[i].actions.iter().map(|x| match &x.kind {
+                Kind::PlayAnimation(animation) => Some(
+                    install
+                        .0
+                        .tree_node_clip(&tree_name, &animation.animation)
+                        .unwrap_or_default(),
+                ),
+                _ => None,
             }),
         );
         if applied.is_some() && !acted.state.pose.stripped {
@@ -371,10 +385,10 @@ pub(super) fn prepare(
         }
         if let Some(applied) = &applied {
             playing.plain = None;
-            for (x, &removed) in playing.cut.actors[i].actions.iter_mut().zip(&applied.removed) {
-                if removed {
-                    x.kind_type = STRIPPED;
-                }
+            // Taken off once, never put back: a prepare made again strips what it strips again.
+            acted.stripped.resize(applied.removed.len(), false);
+            for (stripped, &removed) in acted.stripped.iter_mut().zip(&applied.removed) {
+                *stripped |= removed;
             }
         }
         if let Some(mut walker) = walker {
@@ -431,24 +445,27 @@ pub(super) fn prepare(
         };
         let actor = &playing.cut.actors[i];
         for (n, x) in actor.actions.iter().enumerate() {
-            if x.kind_type != ANIMATION {
+            if kind_number(x, Some(&*acted), n) != ANIMATION {
                 continue;
             }
+            let Kind::PlayAnimation(animation) = &x.kind else {
+                continue;
+            };
             // An animation action naming none plays nothing (pre440cs_ogre's player_placeholder has
             // one, its start 1e10 and its speed NaN).
-            if x.animation.is_empty() {
+            if animation.animation.is_empty() {
                 debug!("cutscene {}: actor {i}'s action {n} names no animation", playing.name);
                 continue;
             }
-            match install.0.tree_node_clip(&tree_name, &x.animation) {
+            match install.0.tree_node_clip(&tree_name, &animation.animation) {
                 Some(file) => {
                     let clip = node_of(file.clone(), &mut graph);
                     if let Some(node) = with_sounds(acted, &install.0, clip, &file) {
                         acted.clips.insert(n, node);
-                        acted.stop_names.insert(node.node, x.animation.clone());
+                        acted.stop_names.insert(node.node, animation.animation.clone());
                     }
                 }
-                None => warn!("cutscene {}: {tree_name} has no {}", playing.name, x.animation),
+                None => warn!("cutscene {}: {tree_name} has no {}", playing.name, animation.animation),
             }
         }
         if let Some(applied) = &applied {

@@ -82,7 +82,8 @@ pub(super) fn hear_clips(
 
 #[cfg(test)]
 mod tests {
-    use daolib_sys::Cutscene;
+    use crate::conversation::cutscene::tests_support::blank_cut;
+    use paragon_formats::cutscene::Cutscene;
 
     use super::*;
 
@@ -138,7 +139,8 @@ mod tests {
 
     /// `CutscenePlayer::Load` (0x007E1910) stores the cut's field 5012 in the player's +0x11B (0x007E20E1), which
     /// `SetAnimationTime` (0x007CE1B0) passes to the seek: a cut whose file writes 0 there has a mapped creature's clip pass
-    /// its events unheard, its time still moved on; one without the field (a cut as `Default` makes it) hears them.
+    /// its events unheard, its time still moved on; one without the field (the reader's flag set, as the blank cut has it)
+    /// hears them.
     #[test]
     fn load_0x007e1910_a_cut_whose_file_stops_clip_events_hears_none() {
         use crate::audio::creature_sound::ClipSounds;
@@ -154,17 +156,17 @@ mod tests {
         let entity = Entity::PLACEHOLDER;
         let was = |time: f32| -> HashMap<AnimationNodeIndex, f32> { [(node, time)].into_iter().collect() };
         let hear = |cut: &Cutscene| {
-            let fires = paragon_core::conversation::cutscene::actor_list::load_fires_clip_events(cut.clip_events);
+            let fires = cut.clip_events;
             let mut heard = was(0.4);
             let raised = hear_clips(entity, true, fires, true, &sounds, &[(node, 1.0, 0.6)], &mut heard);
             (raised.len(), heard)
         };
 
         let silent = Cutscene {
-            clip_events: Some(0),
-            ..Default::default()
+            clip_events: false,
+            ..blank_cut()
         };
         assert_eq!(hear(&silent), (0, was(0.6)));
-        assert_eq!(hear(&Cutscene::default()), (1, was(0.6)));
+        assert_eq!(hear(&blank_cut()), (1, was(0.6)));
     }
 }

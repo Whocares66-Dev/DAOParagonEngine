@@ -2,6 +2,7 @@
 
 use crate::conversation::cutscene::binding::set_visible;
 use crate::conversation::cutscene::loading::finish;
+use crate::conversation::cutscene::playing::{face_moves_head, line_text};
 use crate::conversation::cutscene::sounds::{hear_clips, stop_clip};
 use crate::conversation::cutscene::{CHANGE_VISIBILITY, CutHidden, CutsceneSound, Cutscenes, Released};
 use crate::conversation::dialogue::open_conversation::Dialogue;
@@ -378,7 +379,7 @@ fn update_with(
         let x = &playing.cut.actors[i].actions[n];
         faces_begun.retain(|b| b.0 != i || b.3 > x.start);
         if !faces_begun.iter().any(|b| b.0 == i) {
-            faces_begun.push((i, n, x.text, x.start, x.fa_head_move));
+            faces_begun.push((i, n, line_text(x), x.start, face_moves_head(x)));
         }
     }
     let mut faces_played: Vec<(usize, usize)> = Vec::new();
@@ -418,7 +419,9 @@ fn update_with(
         }
     }
     let live: Vec<Vec<(usize, f32, f32)>> = (0..playing.actors.len()).map(|i| playing.weights(i)).collect();
-    let fires = paragon_core::conversation::cutscene::actor_list::load_fires_clip_events(playing.cut.clip_events);
+    // Whether the cut's clips' events fire (the player's +0x11B, `CutscenePlayer::Load` 0x007E1910): the file's field 5012 as
+    // the reader takes it, on for any byte but 0 and where the file has none.
+    let fires = playing.cut.clip_events;
     for (i, acted) in playing.actors.iter_mut().enumerate() {
         let Some(entity) = acted.entity.filter(|_| acted.prepared) else {
             continue;
@@ -434,7 +437,7 @@ fn update_with(
         if playing.cut.actors[i]
             .actions
             .iter()
-            .any(|x| x.kind_type == CHANGE_VISIBILITY)
+            .any(|x| x.kind.number() == CHANGE_VISIBILITY)
         {
             let hidden = acted.hidden;
             let mut e = f.commands.entity(entity);
@@ -672,10 +675,10 @@ mod tests {
     use super::*;
     use crate::conversation::cutscene::playing::step_times;
     use crate::conversation::cutscene::tests_support::{
-        ACTION_START, ACTION_STOP, CUT_RUN_TIME, POSE_LENGTH, POSE_START, STEP_END,
+        ACTION_START, ACTION_STOP, CUT_RUN_TIME, POSE_LENGTH, POSE_START, STEP_END, action_of, blank_actor, blank_cut,
     };
     use crate::conversation::cutscene::{Clip, Playing, SKIP_MARKER};
-    use daolib_sys::{Cutscene, CutsceneAction, CutsceneActor};
+    use paragon_formats::cutscene::{Action, Actor, Cutscene};
     use paragon_core::animation::clip_set::Sampling;
     use paragon_core::conversation::cutscene::actions::ActionKind;
 
@@ -684,24 +687,23 @@ mod tests {
     /// transition is the bind's (`UpdatePoseTransition` 0x007CE490): another pose before names it.
     #[test]
     fn update_follower_ani_hack_0x007d6140_sets_the_pose_length_the_step_times_use() {
-        let actor = CutsceneActor {
+        let actor = Actor {
             pose: Some(1),
             previous_pose: Some(2),
             transition_delay: POSE_START,
             pose_speed: 1.0,
             // A kind `CreateAction` (0x007DDAA0) makes, so the list keeps it.
-            actions: vec![CutsceneAction {
-                kind_type: ActionKind::CameraFov as u8,
+            actions: vec![Action {
                 start: ACTION_START,
                 stop: ACTION_STOP,
-                ..Default::default()
+                ..action_of(ActionKind::CameraFov as u8)
             }],
-            ..Default::default()
+            ..blank_actor()
         };
         let cut = Cutscene {
             run_time: CUT_RUN_TIME,
             actors: vec![actor],
-            ..Default::default()
+            ..blank_cut()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         playing.actors[0].state.pose.update_pose_transition(None);
@@ -738,18 +740,17 @@ mod tests {
             .init_resource::<crate::ui::video::Movies>()
             .init_resource::<Cutscenes>()
             .add_systems(Update, skip);
-        let marker = CutsceneAction {
-            kind_type: SKIP_MARKER,
+        let marker = Action {
             start: SEEK_MARKER,
-            ..Default::default()
+            ..action_of(SKIP_MARKER)
         };
         let cut = Cutscene {
             run_time: SEEK_RUN_TIME,
-            actors: vec![CutsceneActor {
+            actors: vec![Actor {
                 actions: vec![marker],
-                ..Default::default()
+                ..blank_actor()
             }],
-            ..Default::default()
+            ..blank_cut()
         };
         app.world_mut().resource_mut::<Cutscenes>().playing =
             Some(Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None));
@@ -813,7 +814,7 @@ mod tests {
     fn a_script_cut_skipped_to_its_end_stops_its_sounds_as_it_is_let_go() {
         let mut app = skipping(Some(Cutscene {
             run_time: 10.0,
-            ..Default::default()
+            ..blank_cut()
         }));
         assert!(
             !app.world()

@@ -39,7 +39,7 @@ pub(super) fn drive_gore(world: &mut World, scene: &mut SystemState<GoreScene>) 
         let mut reset_due: std::collections::HashSet<u32> = std::collections::HashSet::new();
         if let Some(playing) = s.cutscenes.playing.as_ref() {
             for (acted, actor) in playing.actors.iter().zip(&playing.cut.actors) {
-                if !actor.actions.iter().any(|x| x.kind_type == SET_GORE) {
+                if !actor.actions.iter().any(|x| x.kind.number() == SET_GORE) {
                     continue;
                 }
                 if let Some(object) = acted.object {
@@ -299,11 +299,11 @@ fn hang(commands: &mut Commands, w: &crate::world::level::Wielded, drawn: bool) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::conversation::cutscene::tests_support::wielded_world;
+    use crate::conversation::cutscene::tests_support::{action_of, blank_actor, blank_cut, wielded_world};
     use crate::conversation::cutscene::{Acted, Playing};
     use crate::vector::ToCore;
-    use daolib_sys::{Cutscene, CutsceneAction, CutsceneActor};
     use paragon_core::conversation::cutscene::actions::ActionKind;
+    use paragon_formats::cutscene::{Action, Actor, Cutscene};
 
     fn parent_of(world: &World, entity: Entity) -> Option<Entity> {
         world.get::<ChildOf>(entity).map(ChildOf::parent)
@@ -362,24 +362,23 @@ mod tests {
         let mut app = App::new();
         seam::rules_into(app.world_mut(), world);
         app.init_resource::<Cutscenes>().add_systems(Update, drive_gore);
-        let gore = || CutsceneAction {
-            kind_type: SET_GORE,
+        let gore = || Action {
             stop: RUN,
-            ..Default::default()
+            ..action_of(SET_GORE)
         };
         let cut = Cutscene {
             run_time: RUN,
             actors: vec![
-                CutsceneActor {
+                Actor {
                     actions: vec![gore()],
-                    ..Default::default()
+                    ..blank_actor()
                 },
-                CutsceneActor {
+                Actor {
                     actions: vec![gore()],
-                    ..Default::default()
+                    ..blank_actor()
                 },
             ],
-            ..Default::default()
+            ..blank_cut()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         playing.actors[0].object = Some(ran);
@@ -428,17 +427,16 @@ mod tests {
         let cut = Cutscene {
             run_time: 100.0,
             actors: vec![
-                CutsceneActor {
-                    actions: vec![CutsceneAction {
-                        kind_type: SET_GORE,
+                Actor {
+                    actions: vec![Action {
                         stop: 100.0,
-                        ..Default::default()
+                        ..action_of(SET_GORE)
                     }],
-                    ..Default::default()
+                    ..blank_actor()
                 },
-                CutsceneActor::default(),
+                blank_actor(),
             ],
-            ..Default::default()
+            ..blank_cut()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         playing.actors[0].object = Some(with);
@@ -459,16 +457,15 @@ mod tests {
         app.init_resource::<Cutscenes>().add_systems(Update, drive_gore);
         let cut = Cutscene {
             run_time: 100.0,
-            actors: vec![CutsceneActor {
+            actors: vec![Actor {
                 creature: "template".into(),
-                actions: vec![CutsceneAction {
-                    kind_type: SET_GORE,
+                actions: vec![Action {
                     stop: 100.0,
-                    ..Default::default()
+                    ..action_of(SET_GORE)
                 }],
-                ..Default::default()
+                ..blank_actor()
             }],
-            ..Default::default()
+            ..blank_cut()
         };
         let playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         app.world_mut().resource_mut::<Cutscenes>().playing = Some(playing);
@@ -674,28 +671,27 @@ mod tests {
                 ChildOf(other),
             ))
             .id();
-        let toggle = || CutsceneAction {
-            kind_type: ActionKind::TogglePhysics as u8,
+        let toggle = || Action {
             stop: 10.0,
-            ..Default::default()
+            ..action_of(ActionKind::TogglePhysics as u8)
         };
         let cut = Cutscene {
             run_time: 10.0,
             actors: vec![
-                CutsceneActor {
+                Actor {
                     actions: vec![toggle()],
-                    ..Default::default()
+                    ..blank_actor()
                 },
-                CutsceneActor {
+                Actor {
                     actions: vec![toggle()],
-                    ..Default::default()
+                    ..blank_actor()
                 },
-                CutsceneActor {
+                Actor {
                     actions: vec![toggle()],
-                    ..Default::default()
+                    ..blank_actor()
                 },
             ],
-            ..Default::default()
+            ..blank_cut()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         playing.actors[0].entity = Some(switched);

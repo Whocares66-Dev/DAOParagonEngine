@@ -1,6 +1,6 @@
 //! Cutscenes (issue #29), played as lib-agent-2 read the engine's player (DAOLib dev/CUTSCENES.md
-//! and its reading of 2026-10-18, "A cutscene as the engine plays it"; the .cut is core's
-//! cutscene::CutsceneOf through the shim).
+//! and its reading of 2026-10-18, "A cutscene as the engine plays it"; the .cut is paragon-formats' cutscene reader,
+//! the .stg its stage reader).
 //!
 //! A script's cutscene (LoadCutscene, `World::cutscene_mode`) plays in cutscene mode (5); a conversation
 //! line's cut plays in dialogue mode (4), for the line shown (dialogue.rs). Both are the same player:
@@ -17,8 +17,8 @@
 //!   until the next of its kind. Each actor carries its state from step to step (`Playing::step_to`, `step_times`,
 //!   core's `cutscene::step::advance`): at each of those times its live actions run by category, in file order within it
 //!   (0x007DA1E0), so what a stopped action last set stays, and one that adds to the place (AutoAdjustHeight) adds at each update.
-//! - A curve is sampled at the cut's own time (0x007D2440) by core's cutscene::ValueAt through the
-//!   shim (`CutsceneCurve::value_at`, DAOLib #184): no vertices its base, clamped before the first and
+//! - A curve is sampled at the cut's own time (0x007D2440) by DAOLib's cutscene::ValueAt through the
+//!   shim (`daolib_sys::curve_value_at`, DAOLib #184; `playing::value_at`): no vertices its base, clamped before the first and
 //!   after the last, a vertex's own value within 1e-4 of it; between, the transition's type 1 linear,
 //!   2 step, 0 a 2-D cubic Bezier through absolute (time, value) controls (0x007CCDF0, 0x007CCEF0).
 //!   Paragon's own sampler gave the same values over 2,605 curves of 40 cutscenes (323,733 samples,
@@ -89,12 +89,12 @@ use crate::conversation::cutscene::picture::{
 };
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use daolib_sys::Cutscene;
 use paragon_core::animation::clip_set::Sampling;
 use paragon_core::conversation::cutscene as rules;
 use paragon_core::conversation::cutscene::actions::ActionKind;
 use paragon_core::conversation::cutscene::cutscene_player::CutscenePlayer;
 use paragon_core::conversation::cutscene::step;
+use paragon_formats::cutscene::Cutscene;
 
 mod actor_drives;
 mod binding;
@@ -108,31 +108,28 @@ mod stage;
 #[cfg(test)]
 mod tests_support;
 
+pub(crate) use playing::value_at;
+
 /// The field of view of a camera with no CameraFOV, in degrees (a conversation's camera's, 0x0068D74E).
 const DEFAULT_FOV: f32 = 40.0;
 /// The action types played here.
 const ANIMATION: u8 = ActionKind::PlayAnimation as u8;
-#[cfg(test)]
-const ACTIVE_CAMERA: u8 = ActionKind::MakeActiveCamera as u8;
 const POSITION: u8 = ActionKind::MoveSpline as u8;
 const ORIENTATION: u8 = ActionKind::Rotate as u8;
-const SPEAK_LINE: u8 = ActionKind::SpeakLine as u8;
 /// ActionAnimateFace (vtable 0xB232E0, constructor 0x007DD1B0, update 0x007CE9A0): the face animation of a line on the
 /// actor, "<Text strref>_m" (0x007DD298-0x007DD2BE), begun once at its start and run to its own end: its stop is set to
 /// 1e10 (0x007DD35F). Its head move (field 5564, CutsceneActionSpeakLineFaHeadMove) is the face player's level, 0 or 1
 /// (0x007CEA24..0x007CEA38; DAOLib 69d990e): the face never loops and seeks with the cut.
 const ANIMATE_FACE: u8 = ActionKind::AnimateFace as u8;
 const JUMP_TO_PLACE: u8 = ActionKind::JumpToPlace as u8;
-#[cfg(test)]
-const JUMP_TO_CAMERA: u8 = ActionKind::JumpToCamera as u8;
 const SKIP_MARKER: u8 = ActionKind::SkipMarker as u8;
 const PLAY_MOVIE: u8 = ActionKind::PlayMovie as u8;
 /// The ducking event a cut's movie plays as it starts: the string built at 0x007CE7D0 for `ForScript_PlaySound` (CALL 0x007CE7F3).
 const ON_MOVIE_DUCKING: &str = "audio_categories/ducking/OnMovie";
 /// ActionSound (`ACSP`, vtable 0x00B231F0; ctor 0x007DA670, update 0x007D3100, dtor 0x007D91A0): an FMOD event by its path.
 const SOUND: u8 = ActionKind::Sound as u8;
-const FRAME_BUFFER_EFFECT: u8 = ActionKind::FrameBufferEffect as u8;
 /// ActionHeadtracking (`ACHT`, ctor 0x007DA820, update 0x007D0D00): the actor's look-at turned toward another actor.
+#[cfg(test)]
 const HEADTRACKING: u8 = ActionKind::Headtracking as u8;
 /// ActionAutoAdjustHeight (constructor 0x007DD0D0, update 0x007D1280): each update while live its actor's place goes up by
 /// the party leader's height less 1.75, read once at the cut's start, from wherever it stands then. So over a track, which
@@ -142,20 +139,14 @@ const AUTO_ADJUST_HEIGHT: u8 = ActionKind::AutoAdjustHeight as u8;
 /// ActionChangeVisibility (update 0x007D44C0, Reset 0x007D44D0): every live update `Actor::SetVisible(visible)` (0x007D4220),
 /// field 5680 (core's `visible`); nothing restores it until the action is reset or the cut let go.
 const CHANGE_VISIBILITY: u8 = ActionKind::ChangeVisibility as u8;
-/// ActionDrawWeapon (update 0x007D1210, Reset 0x007D1260): slot 3 (the main hand) and slot 4 (the off hand) each attached to its
-/// drawn node (WearR/WearL when sheathed) by the base item's column (table 6), every live update; fields 5730 and 5731.
-#[cfg(test)]
-const DRAW_WEAPON: u8 = ActionKind::DrawWeapon as u8;
-/// ActionShake (`ASHK`, constructor 0x007DA990, update 0x007D0ED0), ActionSnapToWalkmesh (update 0x007CCD50), ActionSetGore (update
-/// 0x007CFCA0) and ActionSetFog (update 0x007CE6F0). LinkToActor (27, 0x007D3CF0) is [`drive_links`]; TogglePhysics (36,
-/// 0x007CFC90) is [`drive_cloth_physics`].
-/// ActionLinkToActor (`ALNK`, update 0x007D3CF0, Unlink 0x007D1150, Reset 0x007D35F0): the actor's model on another actor's node.
-const LINK_TO_ACTOR: u8 = ActionKind::LinkToActor as u8;
-#[cfg(test)]
-const SHAKE: u8 = ActionKind::Shake as u8;
+// Read by their kind, with no number named here: ActionDrawWeapon (update 0x007D1210, Reset 0x007D1260): slot 3 (the main
+// hand) and slot 4 (the off hand) each attached to its drawn node (WearR/WearL when sheathed) by the base item's column
+// (table 6), every live update; fields 5730 and 5731. ActionShake (`ASHK`, constructor 0x007DA990, update 0x007D0ED0),
+// ActionSnapToWalkmesh (update 0x007CCD50) and ActionSetFog (update 0x007CE6F0). LinkToActor (27, 0x007D3CF0) is
+// `drive_links`; TogglePhysics (36, 0x007CFC90) is `drive_cloth_physics`. ActionLinkToActor (`ALNK`, update 0x007D3CF0,
+// Unlink 0x007D1150, Reset 0x007D35F0): the actor's model on another actor's node.
+/// ActionSetGore (update 0x007CFCA0): `drive_gore`.
 const SET_GORE: u8 = ActionKind::SetGore as u8;
-#[cfg(test)]
-const SET_FOG: u8 = ActionKind::SetFog as u8;
 /// ActionOrientationFollowsCurve (update 0x007CFD60): the actor turned to the heading of the velocity its position track
 /// (MoveSpline, 0x007D32F0) last stored, FromYawPitchRoll(ToAngle(v), 0, 0) kept as its base orientation in the stage
 /// (SetOrientationInStage, storeBase 1; DAOLib dev/CUTSCENES.md, "The curve's slope").
@@ -164,6 +155,16 @@ const ORIENTATION_FOLLOWS_CURVE: u8 = ActionKind::OrientationFollowsCurve as u8;
 /// An animation action `ApplyFollowerAniHack` took off its actor's list (0x004A62E0 at 0x007E35E6), kept in its place
 /// so the others' indices stand: of no type played here.
 const STRIPPED: u8 = u8::MAX;
+
+/// An action's type as the app and the step go by it: the file's (`Kind::number`), or [`STRIPPED`] for an animation the
+/// follower hack took off its actor's list ([`Acted::stripped`], none for an actor not yet prepared).
+fn kind_number(x: &paragon_formats::cutscene::Action, acted: Option<&Acted>, n: usize) -> u8 {
+    if acted.is_some_and(|a| a.stripped.get(n).copied().unwrap_or(false)) {
+        STRIPPED
+    } else {
+        x.kind.number()
+    }
+}
 
 pub struct CutscenePlugin;
 
@@ -269,7 +270,7 @@ pub struct Playing {
     step_order: Vec<usize>,
     /// The cut's stage file (CutsceneStageResRef's .stg): the places and cameras its JumpToPlace
     /// and JumpToCamera actions name.
-    stage_file: Option<daolib_sys::Stage>,
+    stage_file: Option<paragon_formats::stage::Stage>,
     /// The line it plays for; None for a script's cutscene.
     line: Option<LineKey>,
     /// A line cut's finish told to the conversation, once (`Dialogue::cut_finished`).
@@ -302,7 +303,7 @@ pub struct Playing {
     camera_id: Option<u32>,
     /// The fog the latest SetFog (46) put on the atmosphere's global override (0x005389B0), none where its flag is clear or
     /// before one; gone with the cut (its Reset passes none, 0x007CD3F0). [`set_fog_override`] gives each change to the renderer.
-    fog: Option<daolib_sys::CutFog>,
+    fog: Option<paragon_formats::cutscene::Fog>,
     /// The SetFog action (actor, action) whose fog that is, as the step keeps it.
     fog_action: Option<(usize, usize)>,
     /// The cut as the step reads it ([`plain_actors`]); none until the first step and after its actions are changed.
@@ -382,6 +383,9 @@ struct Acted {
     prepared: bool,
     /// Whether its clips were added to a graph (and the actor marked `CutPrepared`).
     on_graph: bool,
+    /// The animation actions `ApplyFollowerAniHack` took off its list (0x004A62E0 at 0x007E35E6), by the action's place:
+    /// kept in the cut so the others' places stand, of [`STRIPPED`]'s type to the step ([`kind_number`]).
+    stripped: Vec<bool>,
     /// Its creature's current animation row as the cut took it over: the AnimBase's current one, which a release applies again
     /// (`ReapplyCurrentAnimation` 0x00A5FDA0). The cut's own animation actions leave that row as it was: no function of the
     /// cutscene player calls `AnimBase::SetCurrentAnimation` (0x00A5FCC0, whose callers are 0x00695932, 0x00699045, AnimBase's
@@ -462,13 +466,56 @@ pub struct Headtrack {
 
 #[cfg(test)]
 mod tests {
-    use crate::conversation::cutscene::tests_support::{curve, fog_cut, snap_to_walkmesh, vertex, wielded_world};
+    use crate::conversation::cutscene::tests_support::{
+        action_of, base, blank_action, blank_actor, blank_animation, blank_cut, blank_kind, curve, fog_cut, jump_to_camera,
+        jump_to_place, look_at, orientation_keys, position_keys, snap_to_walkmesh, vertex, wielded_world,
+    };
     use crate::vector::ToCore;
     use crate::vector::ToGlam;
-    use daolib_sys::{CutsceneAction, CutsceneActor, CutsceneCurve};
+    use paragon_formats::cutscene::{
+        Action, Actor, Curve, Fog, Headtracking, Kind, LinkToActor, PlayAnimation, Shake, SpeakLine,
+    };
+    use paragon_formats::plot::LocalisedString;
+    use paragon_formats::stage::{Camera, Place, Stage};
 
     use super::*;
     use paragon_core::math::Quat as CoreQuat;
+
+    /// Fixture: a shake with every field 0 and clear.
+    fn blank_shake() -> Shake {
+        Shake {
+            kind: 0,
+            seed: 0,
+            frequency: 0.0,
+            noise: 0,
+            correlated: false,
+            roughness: 0.0,
+            ramp_in: 0.0,
+            ramp_out: 0.0,
+        }
+    }
+
+    /// Fixture: a fog with every field 0 and clear.
+    fn blank_fog() -> Fog {
+        Fog {
+            enabled: false,
+            color: [0.0; 3],
+            intensity: 0.0,
+            cap: 0.0,
+            zenith: 0.0,
+        }
+    }
+
+    /// Fixture: a spoken line of no text, bank or face set, its face's level 0, its voice not turned off.
+    fn blank_line() -> SpeakLine {
+        SpeakLine {
+            text: None,
+            lipsync: String::new(),
+            vo_bank: String::new(),
+            face_level: 0,
+            no_vo_in_game: false,
+        }
+    }
 
     /// `ActionDrawWeapon::AttachSlot` (0x007CFDB0) is handed the appearance slot (MOVZX EDX, BL at 0x007CFE56), not a hand:
     /// slot 3's weapon follows the main hand's ask and slot 4's the off hand's.
@@ -484,7 +531,7 @@ mod tests {
 
     /// `step::jump_to_place_pose` over the shim's stage file and the app's vectors, for the tests of a jump with a file.
     fn jump_to_place_pose(
-        file: Option<&daolib_sys::Stage>,
+        file: Option<&Stage>,
         tag: &str,
         look_at: &str,
         s: Vec3,
@@ -541,13 +588,13 @@ mod tests {
         const STAGE_YAW: f32 = 0.5;
         /// Fixture: the float error allowed in a comparison.
         const SLACK: f32 = 1e-5;
-        let place = |tag: &str, position: [f32; 3]| daolib_sys::StagePlace {
+        let place = |tag: &str, position: [f32; 3]| Place {
             tag: tag.into(),
             position,
             orientation: [0.0, 0.0, 0.0, 1.0],
             default_camera: String::new(),
         };
-        let file = daolib_sys::Stage {
+        let file = Stage {
             places: vec![place("spot", PLACE), place("look", LOOK)],
             cameras: vec![],
         };
@@ -569,37 +616,35 @@ mod tests {
     fn a_stage_camera_jump_that_has_stopped_leaves_the_camera_to_its_tracks() {
         // bhm400_irving line 191: a JumpToCamera for the first second, then the camera actor's own
         // tracks (here the base, the origin) for the rest of the line, as the game shows it.
-        let camera = daolib_sys::StageCamera {
+        let camera = Camera {
             tag: "cam".into(),
             position: [5.0, 0.0, 0.0],
             orientation: [0.0, 0.0, 0.0, 1.0],
             fov: 45.0,
             looking_from: String::new(),
-            looking_at: String::new(),
-            looking_at_second: String::new(),
+            looking_at_primary: String::new(),
+            looking_at_secondary: String::new(),
             looking_at_type: 0,
         };
-        let action = |kind: u8, start: f32, stop: f32, tag: &str| CutsceneAction {
-            kind_type: kind,
+        let action = |kind: Kind, start: f32, stop: f32| Action {
             start,
             stop,
-            tag: tag.into(),
-            ..default()
+            ..blank_action(kind)
         };
-        let actor = CutsceneActor {
+        let actor = Actor {
             id: 1,
             actions: vec![
-                action(POSITION, 0.0, 9999.0, ""),
-                action(JUMP_TO_CAMERA, 0.0, 1.0, "cam"),
+                action(blank_kind(POSITION), 0.0, 9999.0),
+                action(jump_to_camera("cam"), 0.0, 1.0),
             ],
-            ..default()
+            ..blank_actor()
         };
         let cut = Cutscene {
             actors: vec![actor],
-            ..default()
+            ..blank_cut()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
-        playing.stage_file = Some(daolib_sys::Stage {
+        playing.stage_file = Some(Stage {
             places: vec![],
             cameras: vec![camera],
         });
@@ -620,20 +665,20 @@ mod tests {
         const LATE: f32 = 0.75;
         /// Fixture: the action's stop, well after both starts.
         const SOUND_STOP: f32 = 10.0;
-        let actor = CutsceneActor {
+        let actor = Actor {
             id: 1,
-            actions: vec![CutsceneAction {
-                kind_type: SOUND,
+            actions: vec![Action {
                 start: SOUND_START,
                 stop: SOUND_STOP,
-                sound: "fx/door".into(),
-                ..default()
+                ..blank_action(Kind::Sound {
+                    event: "fx/door".into(),
+                })
             }],
-            ..default()
+            ..blank_actor()
         };
         let cut = Cutscene {
             actors: vec![actor],
-            ..default()
+            ..blank_cut()
         };
         let mut playing = Playing::new("t".into(), cut.clone(), (Vec3::ZERO, Quat::IDENTITY), None);
         playing.start_actions(true, SOUND_START + LATE, SOUND_START + LATE);
@@ -650,19 +695,18 @@ mod tests {
         /// Fixture: the sound action's start and stop.
         const SOUND_START: f32 = 1.0;
         const SOUND_STOP: f32 = 10.0;
-        let actor = CutsceneActor {
+        let actor = Actor {
             id: 1,
-            actions: vec![CutsceneAction {
-                kind_type: SOUND,
+            actions: vec![Action {
                 start: SOUND_START,
                 stop: SOUND_STOP,
-                ..default()
+                ..action_of(SOUND)
             }],
-            ..default()
+            ..blank_actor()
         };
         let cut = Cutscene {
             actors: vec![actor],
-            ..default()
+            ..blank_cut()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         playing.start_actions(true, SOUND_START, SOUND_START);
@@ -676,21 +720,21 @@ mod tests {
         /// Fixture: the sound action's start and stop.
         const SOUND_START: f32 = 1.0;
         const SOUND_STOP: f32 = 10.0;
-        let first = CutsceneActor { id: 1, ..default() };
-        let second = CutsceneActor {
+        let first = Actor { id: 1, ..blank_actor() };
+        let second = Actor {
             id: 2,
-            actions: vec![CutsceneAction {
-                kind_type: SOUND,
+            actions: vec![Action {
                 start: SOUND_START,
                 stop: SOUND_STOP,
-                sound: "fx/bell".into(),
-                ..default()
+                ..blank_action(Kind::Sound {
+                    event: "fx/bell".into(),
+                })
             }],
-            ..default()
+            ..blank_actor()
         };
         let cut = Cutscene {
             actors: vec![first, second],
-            ..default()
+            ..blank_cut()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         playing.start_actions(true, SOUND_START, SOUND_START);
@@ -713,20 +757,20 @@ mod tests {
         const MIDDLE: f32 = 2.0;
         /// Fixture: a time past the stop.
         const AFTER: f32 = 4.0;
-        let actor = CutsceneActor {
+        let actor = Actor {
             id: 1,
-            actions: vec![CutsceneAction {
-                kind_type: PLAY_MOVIE,
+            actions: vec![Action {
                 start: MOVIE_START,
                 stop: MOVIE_STOP,
-                movie: "cin_test".into(),
-                ..default()
+                ..blank_action(Kind::PlayMovie {
+                    movie: "cin_test".into(),
+                })
             }],
-            ..default()
+            ..blank_actor()
         };
         let cut = Cutscene {
             actors: vec![actor],
-            ..default()
+            ..blank_cut()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         playing.start_actions(true, BEFORE, MIDDLE);
@@ -743,28 +787,29 @@ mod tests {
     fn a_stage_place_jump_that_has_stopped_leaves_the_actor_to_its_tracks() {
         // 122059's Irving: a JumpToPlace until 3.15 s, then his MoveSpline walks him (here the
         // track's base, the origin; the place the stage file's `irving1`, as `ActionJumpToPlace::Update` 0x007DC720 finds it).
-        let action = |kind: u8, start: f32, stop: f32| CutsceneAction {
-            kind_type: kind,
+        let action = |kind: Kind, start: f32, stop: f32| Action {
             start,
             stop,
-            tag: "irving1".into(),
-            ..default()
+            ..blank_action(kind)
         };
-        let actor = CutsceneActor {
+        let actor = Actor {
             id: 1,
-            actions: vec![action(POSITION, 0.0, 9999.0), action(JUMP_TO_PLACE, 0.0, 1.0)],
+            actions: vec![
+                action(blank_kind(POSITION), 0.0, 9999.0),
+                action(jump_to_place("irving1"), 0.0, 1.0),
+            ],
             final_position: [5.0, 0.0, 0.0],
-            ..default()
+            ..blank_actor()
         };
         let cut = Cutscene {
             actors: vec![actor],
-            ..default()
+            ..blank_cut()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         /// Fixture: the stage place `irving1`'s position.
         const IRVING_PLACE: [f32; 3] = [5.0, 0.0, 0.0];
-        playing.stage_file = Some(daolib_sys::Stage {
-            places: vec![daolib_sys::StagePlace {
+        playing.stage_file = Some(Stage {
+            places: vec![Place {
                 tag: "irving1".into(),
                 position: IRVING_PLACE,
                 orientation: [0.0, 0.0, 0.0, 1.0],
@@ -782,26 +827,26 @@ mod tests {
     #[test]
     fn value_at_0x007d2440_a_curve_without_vertices_is_its_base() {
         let empty = curve(7.0, Vec::new());
-        assert_eq!(empty.value_at(-5.0), 7.0);
-        assert_eq!(empty.value_at(0.0), 7.0);
-        assert_eq!(empty.value_at(100.0), 7.0);
+        assert_eq!(value_at(&empty, -5.0), 7.0);
+        assert_eq!(value_at(&empty, 0.0), 7.0);
+        assert_eq!(value_at(&empty, 100.0), 7.0);
     }
 
     /// 0x007D2488..0x007D2497: at or before the first vertex's time, the first vertex's value (not the base).
     #[test]
     fn value_at_0x007d2440_at_or_before_the_first_vertex_is_its_value() {
         let c = curve(7.0, vec![vertex(1.0, 10.0, 1), vertex(3.0, 30.0, 1)]);
-        assert_eq!(c.value_at(1.0), 10.0);
-        assert_eq!(c.value_at(0.0), 10.0);
-        assert_eq!(c.value_at(-100.0), 10.0);
+        assert_eq!(value_at(&c, 1.0), 10.0);
+        assert_eq!(value_at(&c, 0.0), 10.0);
+        assert_eq!(value_at(&c, -100.0), 10.0);
     }
 
     /// 0x007D24C4..0x007D24DE: at or after the last vertex's time, the last vertex's value.
     #[test]
     fn value_at_0x007d2440_at_or_after_the_last_vertex_is_its_value() {
         let c = curve(7.0, vec![vertex(1.0, 10.0, 1), vertex(3.0, 30.0, 1)]);
-        assert_eq!(c.value_at(3.0), 30.0);
-        assert_eq!(c.value_at(9.0), 30.0);
+        assert_eq!(value_at(&c, 3.0), 30.0);
+        assert_eq!(value_at(&c, 9.0), 30.0);
     }
 
     /// 0x007D2514..0x007D256F: strictly within 1e-4 of an inner vertex (the double at 0x00B10B98), that vertex's own value,
@@ -812,9 +857,9 @@ mod tests {
             0.0,
             vec![vertex(0.0, 0.0, 1), vertex(2.0, 100.0, 1), vertex(4.0, 0.0, 1)],
         );
-        assert_eq!(linear.value_at(1.99995), 100.0);
-        assert_eq!(linear.value_at(2.00005), 100.0);
-        let off = linear.value_at(1.9998);
+        assert_eq!(value_at(&linear, 1.99995), 100.0);
+        assert_eq!(value_at(&linear, 2.00005), 100.0);
+        let off = value_at(&linear, 1.9998);
         assert_ne!(off, 100.0);
         assert!((off - 99.99).abs() < 1e-2);
         // A step into the vertex holds its start value up to the band, then the vertex's own.
@@ -822,8 +867,8 @@ mod tests {
             0.0,
             vec![vertex(0.0, 0.0, 2), vertex(2.0, 100.0, 1), vertex(4.0, 0.0, 1)],
         );
-        assert_eq!(step.value_at(1.99995), 100.0);
-        assert_eq!(step.value_at(1.9998), 0.0);
+        assert_eq!(value_at(&step, 1.99995), 100.0);
+        assert_eq!(value_at(&step, 1.9998), 0.0);
     }
 
     /// 0x007D2551..0x007D25BE: the segment runs from the vertex before the first one later than the time, and its
@@ -834,28 +879,28 @@ mod tests {
             0.0,
             vec![vertex(0.0, 0.0, 1), vertex(2.0, 10.0, 2), vertex(4.0, 50.0, 1)],
         );
-        assert_eq!(c.value_at(1.0), 5.0);
-        assert_eq!(c.value_at(3.0), 10.0);
+        assert_eq!(value_at(&c, 1.0), 5.0);
+        assert_eq!(value_at(&c, 3.0), 10.0);
         let stepped = curve(0.0, vec![vertex(0.0, 0.0, 2), vertex(2.0, 10.0, 1)]);
-        assert_eq!(stepped.value_at(1.0), 0.0);
+        assert_eq!(value_at(&stepped, 1.0), 0.0);
     }
 
     /// 0x007D25EE..0x007D2646: transition 1 is v0 + ((t - t0) / (t1 - t0)) (v1 - v0).
     #[test]
     fn value_at_0x007d2440_transition_1_is_linear() {
         let c = curve(7.0, vec![vertex(1.0, 10.0, 1), vertex(3.0, 30.0, 1)]);
-        assert_eq!(c.value_at(2.0), 20.0);
-        assert_eq!(c.value_at(1.5), 15.0);
+        assert_eq!(value_at(&c, 2.0), 20.0);
+        assert_eq!(value_at(&c, 1.5), 15.0);
         let down = curve(0.0, vec![vertex(0.0, 8.0, 1), vertex(4.0, 0.0, 1)]);
-        assert_eq!(down.value_at(1.0), 6.0);
+        assert_eq!(value_at(&down, 1.0), 6.0);
     }
 
     /// 0x007D25DD..0x007D25E0: transition 2 holds the segment's start value until the next vertex.
     #[test]
     fn value_at_0x007d2440_transition_2_is_a_step() {
         let c = curve(7.0, vec![vertex(1.0, 10.0, 2), vertex(3.0, 30.0, 1)]);
-        assert_eq!(c.value_at(1.5), 10.0);
-        assert_eq!(c.value_at(2.9), 10.0);
+        assert_eq!(value_at(&c, 1.5), 10.0);
+        assert_eq!(value_at(&c, 2.9), 10.0);
     }
 
     /// 0x007D2653..0x007D2745: transition 0 is `Bezier::ValueAt` (0x007CCEF0) through the start vertex, its two absolute
@@ -866,35 +911,32 @@ mod tests {
         start.control1 = [1.0, 10.0];
         start.control2 = [2.0, 20.0];
         let line = curve(0.0, vec![start, vertex(3.0, 30.0, 1)]);
-        assert!((line.value_at(1.5) - 15.0).abs() < 1e-2);
+        assert!((value_at(&line, 1.5) - 15.0).abs() < 1e-2);
         // On a later segment the controls are read from that segment's start vertex: even control times give s = 0.5 at
         // the segment's middle, values 0, 0, 0, 1 give s³.
         let mut second = vertex(1.0, 0.0, 0);
         second.control1 = [4.0 / 3.0, 0.0];
         second.control2 = [5.0 / 3.0, 0.0];
         let later = curve(0.0, vec![vertex(0.0, 0.0, 1), second, vertex(2.0, 1.0, 1)]);
-        assert!((later.value_at(1.5) - 0.125).abs() < 1e-3);
+        assert!((value_at(&later, 1.5) - 0.125).abs() < 1e-3);
     }
 
     /// 0x007D25D7: any other transition type falls to the base (0x007D246F); the clamps at the ends still give the vertices.
     #[test]
     fn value_at_0x007d2440_another_transition_is_the_base() {
         let odd = curve(-1.0, vec![vertex(0.0, 0.0, 9), vertex(1.0, 1.0, 1)]);
-        assert_eq!(odd.value_at(0.5), -1.0);
-        assert_eq!(odd.value_at(0.0), 0.0);
-        assert_eq!(odd.value_at(1.0), 1.0);
+        assert_eq!(value_at(&odd, 0.5), -1.0);
+        assert_eq!(value_at(&odd, 0.0), 0.0);
+        assert_eq!(value_at(&odd, 1.0), 1.0);
     }
 
     /// A Bezier segment (transition 0) from `(t0, values[0])` to `(t3, values[3])` with absolute controls at the given
     /// times and the middle values.
-    fn bezier_segment(times: [f32; 4], values: [f32; 4]) -> CutsceneCurve {
+    fn bezier_segment(times: [f32; 4], values: [f32; 4]) -> Curve {
         let mut start = vertex(times[0], values[0], 0);
         start.control1 = [times[1], values[1]];
         start.control2 = [times[2], values[2]];
-        CutsceneCurve {
-            base: 0.0,
-            vertices: vec![start, vertex(times[3], values[3], 1)],
-        }
+        curve(0.0, vec![start, vertex(times[3], values[3], 1)])
     }
 
     /// Bezier::ValueAt (0x007CCEF0): s is what SolveParameter (0x007CCDF0) finds for the time, not the time itself.
@@ -902,8 +944,8 @@ mod tests {
     fn a_bezier_is_valued_at_the_parameter_its_time_curve_reaches() {
         // Time curve s³ (controls at 0, 0): the time 0.125 is reached at s = 0.5; values 0, 1/3, 2/3, 1 give s itself.
         let curve = bezier_segment([0.0, 0.0, 0.0, 1.0], [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0]);
-        assert!((curve.value_at(0.125) - 0.5).abs() < 1e-3);
-        assert!((curve.value_at(0.125) - 0.125).abs() > 0.1);
+        assert!((value_at(&curve, 0.125) - 0.5).abs() < 1e-3);
+        assert!((value_at(&curve, 0.125) - 0.125).abs() > 0.1);
     }
 
     /// Bezier::ValueAt (0x007CCEF0): u³V0 + 3u²sV1 + 3us²V2 + s³V3, the values taken in vertex, control 1, control 2, end order.
@@ -912,23 +954,23 @@ mod tests {
         let even = [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0];
         let curve = bezier_segment(even, [1.0, 2.0, 4.0, 8.0]);
         // s = 0.5: 0.125 + 0.375·2 + 0.375·4 + 0.125·8.
-        assert!((curve.value_at(0.5) - 3.375).abs() < 1e-3);
+        assert!((value_at(&curve, 0.5) - 3.375).abs() < 1e-3);
         // s = 0.25: 0.421875 + 0.84375 + 0.5625 + 0.125.
-        assert!((curve.value_at(0.25) - 1.953125).abs() < 1e-3);
+        assert!((value_at(&curve, 0.25) - 1.953125).abs() < 1e-3);
         // Reversed values weigh the other way.
         let reversed = bezier_segment(even, [8.0, 4.0, 2.0, 1.0]);
-        assert!((reversed.value_at(0.25) - 5.359375).abs() < 1e-3);
+        assert!((value_at(&reversed, 0.25) - 5.359375).abs() < 1e-3);
         // Controls are absolute: the same segment moved to [2, 3] gives the same values at the same local times.
         let moved = bezier_segment(even.map(|t| t + 2.0), [1.0, 2.0, 4.0, 8.0]);
-        assert!((moved.value_at(2.25) - 1.953125).abs() < 1e-3);
+        assert!((value_at(&moved, 2.25) - 1.953125).abs() < 1e-3);
     }
 
     /// Bezier::ValueAt (0x007CCEF0): s = 0 is the start vertex's value, s = 1 the end's.
     #[test]
     fn a_bezier_runs_from_its_start_value_to_its_end_value() {
         let curve = bezier_segment([0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0], [1.0, 2.0, 4.0, 8.0]);
-        assert!((curve.value_at(0.0002) - 1.0).abs() < 1e-2);
-        assert!((curve.value_at(0.9998) - 8.0).abs() < 1e-2);
+        assert!((value_at(&curve, 0.0002) - 1.0).abs() < 1e-2);
+        assert!((value_at(&curve, 0.9998) - 8.0).abs() < 1e-2);
     }
 
     /// Bezier::ValueAt (0x007CCEF0): only the values enter the sum; the control times move only s.
@@ -936,29 +978,27 @@ mod tests {
     fn a_bezier_control_time_moves_only_the_parameter() {
         // With the time curve s³ fixed, s = 0.5 at time 0.125 whatever the values: values 0, 0, 0, 1 give s³.
         let cubic = bezier_segment([0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, 1.0]);
-        assert!((cubic.value_at(0.125) - 0.125).abs() < 1e-3);
+        assert!((value_at(&cubic, 0.125) - 0.125).abs() < 1e-3);
         // The same values with even control times are valued at s = t: 0.5³.
         let even = bezier_segment([0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0], [0.0, 0.0, 0.0, 1.0]);
-        assert!((even.value_at(0.5) - 0.125).abs() < 1e-3);
+        assert!((value_at(&even, 0.5) - 0.125).abs() < 1e-3);
     }
 
     /// ChangeVisibility (0x007D44C0): the latest begun action's value stands, after its stop too.
     #[test]
     fn an_actor_is_as_visible_as_its_latest_change() {
-        let change = |start: f32, stop: f32, visible: bool| CutsceneAction {
-            kind_type: CHANGE_VISIBILITY,
+        let change = |start: f32, stop: f32, visible: bool| Action {
             start,
             stop,
-            visible,
-            ..Default::default()
+            ..blank_action(Kind::ChangeVisibility { visible })
         };
         let cut = Cutscene {
             run_time: 10.0,
-            actors: vec![CutsceneActor {
+            actors: vec![Actor {
                 actions: vec![change(1.0, 2.0, false), change(5.0, 6.0, true)],
-                ..Default::default()
+                ..blank_actor()
             }],
-            ..Default::default()
+            ..blank_cut()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         for (t, hidden) in [(0.5, false), (1.5, true), (4.0, true), (5.5, false), (9.0, false)] {
@@ -971,15 +1011,15 @@ mod tests {
     /// crust of another (field 5640 read, not -1) is bound after the others, whatever its place in the file.
     #[test]
     fn a_crust_actor_is_bound_after_the_others() {
-        let actor = |id: u32, crust_parent: Option<i32>| CutsceneActor {
+        let actor = |id: u32, crust_target: Option<u32>| Actor {
             id,
-            crust_parent,
-            ..Default::default()
+            crust_target,
+            ..blank_actor()
         };
         let cut = Cutscene {
             run_time: 1.0,
             actors: vec![actor(1, None), actor(2, Some(3)), actor(3, None)],
-            ..Default::default()
+            ..blank_cut()
         };
         let playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         assert_eq!(playing.bind_order, [0, 2, 1]);
@@ -999,21 +1039,22 @@ mod tests {
         const FIXTURE_STOP: f32 = 3.0;
         /// Fixture: the actor's id.
         const FIXTURE_ID: u32 = 7;
-        let actor = CutsceneActor {
+        let actor = Actor {
             id: FIXTURE_ID,
-            actions: vec![CutsceneAction {
-                kind_type: HEADTRACKING,
+            actions: vec![Action {
                 start: FIXTURE_START,
                 stop: FIXTURE_STOP,
-                realign_start: true,
-                ..Default::default()
+                ..blank_action(Kind::Headtracking(Headtracking {
+                    realign_start: true,
+                    ..look_at(0)
+                }))
             }],
-            ..Default::default()
+            ..blank_actor()
         };
         let cut = Cutscene {
             run_time: FIXTURE_STOP,
             actors: vec![actor],
-            ..Default::default()
+            ..blank_cut()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         let entity = bevy::prelude::World::new().spawn_empty().id();
@@ -1037,29 +1078,26 @@ mod tests {
     /// A cut of two actors, ids 7 and 8, the first with a head tracking from 0.5 to 3 looking at `target` at speed 2, at 4
     /// frames a second, each actor drawn by its own entity.
     fn head_tracking_cut(target: i32) -> (Playing, Entity, Entity) {
-        let tracking = CutsceneAction {
-            kind_type: HEADTRACKING,
+        let tracking = Action {
             start: 0.5,
             stop: 3.0,
-            actor: target,
-            look_speed: 2.0,
-            ..Default::default()
+            ..blank_action(Kind::Headtracking(Headtracking {
+                speed: 2.0,
+                ..look_at(target)
+            }))
         };
         let cut = Cutscene {
             run_time: 3.0,
             fps: 4,
             actors: vec![
-                CutsceneActor {
+                Actor {
                     id: 7,
                     actions: vec![tracking],
-                    ..Default::default()
+                    ..blank_actor()
                 },
-                CutsceneActor {
-                    id: 8,
-                    ..Default::default()
-                },
+                Actor { id: 8, ..blank_actor() },
             ],
-            ..Default::default()
+            ..blank_cut()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         let mut world = bevy::prelude::World::new();
@@ -1116,51 +1154,43 @@ mod tests {
     /// delta turned by the extended clips' orientations, over a track that sets the place absolutely at each step.
     #[test]
     fn a_clips_travel_is_added_to_the_tracks_place_and_its_last_key_stays() {
-        let track = CutsceneAction {
-            kind_type: POSITION,
+        let track = Action {
             stop: 20.0,
-            curves: vec![
-                CutsceneCurve {
-                    base: 1.0,
-                    vertices: Vec::new(),
-                },
-                CutsceneCurve::default(),
-                CutsceneCurve::default(),
-            ],
-            ..Default::default()
+            curves: vec![base(1.0), Curve::default(), Curve::default()],
+            ..action_of(POSITION)
         };
         // Keys: (time, x, y, z). A turn of 90 degrees about z ends the first clip: (0, 0, sin 45, cos 45).
-        let walk = |start: f32, stop: f32, extend: bool, ori: Vec<f32>| CutsceneAction {
-            kind_type: ANIMATION,
+        let walk = |start: f32, stop: f32, extend: bool, ori: Vec<f32>| Action {
             start,
             stop,
             category: 20,
-            play_gad: true,
-            extend_gad: extend,
-            apply_future_gads: extend,
-            gad_positions: vec![0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 4.0, 0.0],
-            gad_orientations: ori,
-            ..Default::default()
+            ..blank_action(Kind::PlayAnimation(PlayAnimation {
+                play_gad: true,
+                extend_gad: extend,
+                apply_future_gads: extend,
+                gad_positions: position_keys(&[0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 4.0, 0.0]),
+                gad_orientations: orientation_keys(&ori),
+                ..blank_animation()
+            }))
         };
         let s = std::f32::consts::FRAC_1_SQRT_2;
         let turn = vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 0.0, 0.0, s, s];
         let cut = Cutscene {
             run_time: 20.0,
-            actors: vec![CutsceneActor {
+            actors: vec![Actor {
                 actions: vec![
                     track,
-                    CutsceneAction {
-                        kind_type: ORIENTATION,
+                    Action {
                         stop: 20.0,
-                        ..Default::default()
+                        ..action_of(ORIENTATION)
                     },
                     walk(1.0, 3.0, true, turn),
                     walk(5.0, 7.0, false, Vec::new()),
                 ],
                 origin_orientation: [0.0, 0.0, 0.0, 1.0],
-                ..Default::default()
+                ..blank_actor()
             }],
-            ..Default::default()
+            ..blank_cut()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         // Before it: the track alone.
@@ -1204,40 +1234,33 @@ mod tests {
         const IDENTITY: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
         /// Fixture: how near two places must be.
         const NEAR_PLACE: f32 = 1e-4;
-        let clip = |start: f32, stop: f32, play_gad: bool| CutsceneAction {
-            kind_type: ANIMATION,
+        let clip = |start: f32, stop: f32, play_gad: bool| Action {
             start,
             stop,
             category: CLIP_CATEGORY,
-            play_gad,
-            gad_positions: KEYS.to_vec(),
-            ..Default::default()
+            ..blank_action(Kind::PlayAnimation(PlayAnimation {
+                play_gad,
+                gad_positions: position_keys(&KEYS),
+                ..blank_animation()
+            }))
         };
         // A track that sets the place afresh at each step, before the clips.
-        let track = CutsceneAction {
-            kind_type: POSITION,
+        let track = Action {
             stop: RUN_TIME,
-            curves: vec![
-                CutsceneCurve {
-                    base: TRACK_X,
-                    vertices: Vec::new(),
-                },
-                CutsceneCurve::default(),
-                CutsceneCurve::default(),
-            ],
-            ..Default::default()
+            curves: vec![base(TRACK_X), Curve::default(), Curve::default()],
+            ..action_of(POSITION)
         };
-        let place = |clips: Vec<CutsceneAction>| {
+        let place = |clips: Vec<Action>| {
             let mut actions = vec![track.clone()];
             actions.extend(clips);
             let cut = Cutscene {
                 run_time: RUN_TIME,
-                actors: vec![CutsceneActor {
+                actors: vec![Actor {
                     actions,
                     origin_orientation: IDENTITY,
-                    ..Default::default()
+                    ..blank_actor()
                 }],
-                ..Default::default()
+                ..blank_cut()
             };
             let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
             playing.run_to(STOP);
@@ -1259,43 +1282,33 @@ mod tests {
         let s = std::f32::consts::FRAC_1_SQRT_2;
         let yaw = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
         let roll = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
-        let track = CutsceneAction {
-            kind_type: ORIENTATION,
+        let track = Action {
             stop: 20.0,
-            curves: vec![
-                CutsceneCurve {
-                    base: 90.0,
-                    vertices: Vec::new(),
-                },
-                CutsceneCurve::default(),
-                CutsceneCurve::default(),
-            ],
-            ..Default::default()
+            curves: vec![base(90.0), Curve::default(), Curve::default()],
+            ..action_of(ORIENTATION)
         };
-        let clip = |extend: bool, blend: bool, weight: f32| CutsceneAction {
-            kind_type: ANIMATION,
+        let clip = |extend: bool, blend: bool, weight: f32| Action {
             start: 0.0,
             stop: 2.0,
             category: 20,
-            play_gad: true,
-            extend_gad: extend,
-            blend_gad: blend,
-            gad_orientations: vec![0.0, s, 0.0, 0.0, s, 10.0, s, 0.0, 0.0, s],
-            curves: vec![CutsceneCurve {
-                base: weight,
-                vertices: Vec::new(),
-            }],
-            ..Default::default()
+            curves: vec![base(weight)],
+            ..blank_action(Kind::PlayAnimation(PlayAnimation {
+                play_gad: true,
+                extend_gad: extend,
+                blend_gad: blend,
+                gad_orientations: orientation_keys(&[0.0, s, 0.0, 0.0, s, 10.0, s, 0.0, 0.0, s]),
+                ..blank_animation()
+            }))
         };
-        let facing = |action: CutsceneAction, at: f32| {
+        let facing = |action: Action, at: f32| {
             let cut = Cutscene {
                 run_time: 20.0,
-                actors: vec![CutsceneActor {
+                actors: vec![Actor {
                     actions: vec![track.clone(), action],
                     origin_orientation: [0.0, 0.0, 0.0, 1.0],
-                    ..Default::default()
+                    ..blank_actor()
                 }],
-                ..Default::default()
+                ..blank_cut()
             };
             let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
             playing.run_to(at);
@@ -1316,44 +1329,41 @@ mod tests {
     /// ExtendGad and BlendGad left at its end keeps the weight it had at its stop.
     #[test]
     fn blend_clips_share_the_place_by_their_weights() {
-        let track = CutsceneAction {
-            kind_type: POSITION,
+        let track = Action {
             stop: 20.0,
-            ..Default::default()
+            ..action_of(POSITION)
         };
-        let blend = |position: [f32; 3], weight: f32, extend: bool| CutsceneAction {
-            kind_type: ANIMATION,
+        let blend = |position: [f32; 3], weight: f32, extend: bool| Action {
             start: 0.0,
             stop: 2.0,
             category: 20,
-            play_gad: true,
-            blend_gad: true,
-            extend_gad: extend,
-            gad_positions: vec![
-                0.0,
-                position[0],
-                position[1],
-                position[2],
-                10.0,
-                position[0],
-                position[1],
-                position[2],
-            ],
-            curves: vec![CutsceneCurve {
-                base: weight,
-                vertices: Vec::new(),
-            }],
-            ..Default::default()
+            curves: vec![base(weight)],
+            ..blank_action(Kind::PlayAnimation(PlayAnimation {
+                play_gad: true,
+                blend_gad: true,
+                extend_gad: extend,
+                gad_positions: position_keys(&[
+                    0.0,
+                    position[0],
+                    position[1],
+                    position[2],
+                    10.0,
+                    position[0],
+                    position[1],
+                    position[2],
+                ]),
+                ..blank_animation()
+            }))
         };
-        let place = |actions: Vec<CutsceneAction>, at: f32| {
+        let place = |actions: Vec<Action>, at: f32| {
             let cut = Cutscene {
                 run_time: 20.0,
-                actors: vec![CutsceneActor {
+                actors: vec![Actor {
                     actions: std::iter::once(track.clone()).chain(actions).collect(),
                     origin_orientation: [0.0, 0.0, 0.0, 1.0],
-                    ..Default::default()
+                    ..blank_actor()
                 }],
-                ..Default::default()
+                ..blank_cut()
             };
             let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
             playing.run_to(at);
@@ -1382,32 +1392,31 @@ mod tests {
     #[test]
     fn a_turn_without_apply_future_gads_does_not_turn_the_next_clip() {
         let s = std::f32::consts::FRAC_1_SQRT_2;
-        let clip = |start: f32, stop: f32, future: bool, positions: Vec<f32>, orientations: Vec<f32>| CutsceneAction {
-            kind_type: ANIMATION,
+        let clip = |start: f32, stop: f32, future: bool, positions: Vec<f32>, orientations: Vec<f32>| Action {
             start,
             stop,
             category: 20,
-            play_gad: true,
-            extend_gad: true,
-            apply_future_gads: future,
-            gad_positions: positions,
-            gad_orientations: orientations,
-            ..Default::default()
+            ..blank_action(Kind::PlayAnimation(PlayAnimation {
+                play_gad: true,
+                extend_gad: true,
+                apply_future_gads: future,
+                gad_positions: position_keys(&positions),
+                gad_orientations: orientation_keys(&orientations),
+                ..blank_animation()
+            }))
         };
         let place = |future: bool| {
             let cut = Cutscene {
                 run_time: 30.0,
-                actors: vec![CutsceneActor {
+                actors: vec![Actor {
                     actions: vec![
-                        CutsceneAction {
-                            kind_type: POSITION,
+                        Action {
                             stop: 100.0,
-                            ..Default::default()
+                            ..action_of(POSITION)
                         },
-                        CutsceneAction {
-                            kind_type: ORIENTATION,
+                        Action {
                             stop: 100.0,
-                            ..Default::default()
+                            ..action_of(ORIENTATION)
                         },
                         clip(
                             1.0,
@@ -1425,9 +1434,9 @@ mod tests {
                         ),
                     ],
                     origin_orientation: [0.0, 0.0, 0.0, 1.0],
-                    ..Default::default()
+                    ..blank_actor()
                 }],
-                ..Default::default()
+                ..blank_cut()
             };
             let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
             playing.run_to(13.0);
@@ -1452,51 +1461,49 @@ mod tests {
     #[test]
     fn a_blend_clips_jump_is_the_clips_own_and_turned_by_the_extended_turn() {
         let s = std::f32::consts::FRAC_1_SQRT_2;
-        let track = CutsceneAction {
-            kind_type: POSITION,
+        let track = Action {
             stop: 100.0,
-            ..Default::default()
+            ..action_of(POSITION)
         };
         // The turn clip: no travel, a -90 degree turn at its end.
-        let turn = CutsceneAction {
-            kind_type: ANIMATION,
+        let turn = Action {
             start: 1.0,
             stop: 3.0,
             category: 20,
-            play_gad: true,
-            extend_gad: true,
-            apply_future_gads: true,
-            gad_orientations: vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 0.0, 0.0, -s, s],
-            ..Default::default()
+            ..blank_action(Kind::PlayAnimation(PlayAnimation {
+                play_gad: true,
+                extend_gad: true,
+                apply_future_gads: true,
+                gad_orientations: orientation_keys(&[0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 0.0, 0.0, -s, s]),
+                ..blank_animation()
+            }))
         };
         // Keys (time, x, y, z): a walk to (5, 3, 0) at 2.25 s, then (78.7, -30, -2.2) from 2.28 s, sinking to -3 by 3.2 s.
         let keys = vec![
             0.0, 0.0, 0.0, 0.0, 2.25, 5.0, 3.0, 0.0, 2.28, 78.7, -30.0, -2.19, 3.2, 78.7, -30.0, -3.0, 6.0, 78.7,
             -30.0, -3.0,
         ];
-        let blend = CutsceneAction {
-            kind_type: ANIMATION,
+        let blend = Action {
             start: 10.0,
             stop: 16.0,
             category: 20,
-            play_gad: true,
-            blend_gad: true,
-            extend_gad: true,
-            gad_positions: keys,
-            curves: vec![CutsceneCurve {
-                base: 100.0,
-                vertices: Vec::new(),
-            }],
-            ..Default::default()
+            curves: vec![base(100.0)],
+            ..blank_action(Kind::PlayAnimation(PlayAnimation {
+                play_gad: true,
+                blend_gad: true,
+                extend_gad: true,
+                gad_positions: position_keys(&keys),
+                ..blank_animation()
+            }))
         };
         let cut = Cutscene {
             run_time: 30.0,
-            actors: vec![CutsceneActor {
+            actors: vec![Actor {
                 actions: vec![track, turn, blend],
                 origin_orientation: [0.0, 0.0, 0.0, 1.0],
-                ..Default::default()
+                ..blank_actor()
             }],
-            ..Default::default()
+            ..blank_cut()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         let close = |a: Vec3, b: Vec3| (a - b).length() < 1e-2;
@@ -1524,55 +1531,40 @@ mod tests {
     /// offset the cut began with, fading over 3 s, and a shake of kind 1 adds to it only from category 50.
     #[test]
     fn a_line_cuts_camera_is_turned_by_the_offset_it_began_with() {
-        let shake = |category: u8| CutsceneAction {
-            kind_type: SHAKE,
+        let shake = |category: u8| Action {
             stop: 10.0,
             category,
-            shake_type: 1,
-            shake_seed: 1,
-            shake_frequency: 10.0,
-            curves: vec![
-                CutsceneCurve {
-                    base: 1.0,
-                    vertices: Vec::new(),
-                },
-                CutsceneCurve {
-                    base: 1.0,
-                    vertices: Vec::new(),
-                },
-                CutsceneCurve {
-                    base: 1.0,
-                    vertices: Vec::new(),
-                },
-            ],
-            ..Default::default()
+            curves: vec![base(1.0), base(1.0), base(1.0)],
+            ..blank_action(Kind::Shake(Shake {
+                kind: 1,
+                seed: 1,
+                frequency: 10.0,
+                ..blank_shake()
+            }))
         };
-        let cut = |actions: Vec<CutsceneAction>| Cutscene {
+        let cut = |actions: Vec<Action>| Cutscene {
             run_time: 10.0,
-            actors: vec![CutsceneActor {
+            actors: vec![Actor {
                 id: 5,
                 actions: [
-                    CutsceneAction {
-                        kind_type: ACTIVE_CAMERA,
+                    Action {
                         stop: 10.0,
-                        actor: 5,
-                        ..Default::default()
+                        ..blank_action(Kind::MakeActiveCamera { camera: Some(5) })
                     },
-                    CutsceneAction {
-                        kind_type: ORIENTATION,
+                    Action {
                         stop: 10.0,
-                        ..Default::default()
+                        ..action_of(ORIENTATION)
                     },
                 ]
                 .into_iter()
                 .chain(actions)
                 .collect(),
                 origin_orientation: [0.0, 0.0, 0.0, 1.0],
-                ..Default::default()
+                ..blank_actor()
             }],
-            ..Default::default()
+            ..blank_cut()
         };
-        let start = |actions: Vec<CutsceneAction>| {
+        let start = |actions: Vec<Action>| {
             let mut playing = Playing::new(
                 "t".into(),
                 cut(actions),
@@ -1609,37 +1601,34 @@ mod tests {
     /// A shake (0x007D0ED0) turns or moves the actor on top of the pose, only while live, never past its stop.
     #[test]
     fn a_shake_moves_an_actor_by_its_noise_while_it_lasts() {
-        let curve = |base: f32| CutsceneCurve {
-            base,
-            vertices: Vec::new(),
+        let noise = |kind: u8| Shake {
+            kind,
+            seed: 7,
+            frequency: 10.0,
+            ..blank_shake()
         };
-        let action = CutsceneAction {
-            kind_type: SHAKE,
+        let action = Action {
             start: 0.0,
             stop: 1.0,
-            shake_type: 2,
-            shake_seed: 7,
-            shake_frequency: 10.0,
-            curves: vec![curve(1.0), curve(0.0), curve(0.5)],
-            ..Default::default()
+            curves: vec![base(1.0), base(0.0), base(0.5)],
+            ..blank_action(Kind::Shake(noise(2)))
         };
         let table = crate::conversation::shake::tables(&action).swap_remove(0);
         let stage = (Vec3::ZERO, Quat::from_rotation_z(std::f32::consts::FRAC_PI_2));
-        let track = |kind_type: u8, x: f32| CutsceneAction {
-            kind_type,
+        let track = |kind_type: u8, x: f32| Action {
             stop: 10.0,
-            curves: vec![curve(x), curve(0.0), curve(0.0)],
-            ..Default::default()
+            curves: vec![base(x), base(0.0), base(0.0)],
+            ..action_of(kind_type)
         };
-        let run = |shake: CutsceneAction, at: f32| {
+        let run = |shake: Action, at: f32| {
             let cut = Cutscene {
                 run_time: 10.0,
-                actors: vec![CutsceneActor {
+                actors: vec![Actor {
                     actions: vec![track(POSITION, 10.0), track(ORIENTATION, 0.0), shake],
                     origin_orientation: [0.0, 0.0, 0.0, 1.0],
-                    ..Default::default()
+                    ..blank_actor()
                 }],
-                ..Default::default()
+                ..blank_cut()
             };
             let mut playing = Playing::new("t".into(), cut, stage, None);
             playing.run_to(at);
@@ -1655,8 +1644,8 @@ mod tests {
         let (p, _) = run(action.clone(), 1.5);
         assert!((p - Vec3::new(0.0, 10.0, 0.0)).length() < 1e-4);
         // A turn multiplies the orientation.
-        let turn = CutsceneAction {
-            shake_type: 1,
+        let turn = Action {
+            kind: Kind::Shake(noise(1)),
             ..action
         };
         let (_, o) = run(turn, 0.5);
@@ -1677,27 +1666,25 @@ mod tests {
             Some(Vec3::new(1.0, 2.0, -91.0))
         );
         assert_eq!(snap_to_walkmesh(Vec3::ZERO, |_, _| None), None);
-        let fog = |enabled| CutsceneAction {
-            kind_type: SET_FOG,
+        let fog = |enabled| Action {
             stop: 10.0,
-            fog: Some(daolib_sys::CutFog {
+            ..blank_action(Kind::SetFog(Fog {
                 enabled,
                 intensity: 0.5,
-                ..Default::default()
-            }),
-            ..Default::default()
+                ..blank_fog()
+            }))
         };
         let cut = |action| Cutscene {
             run_time: 10.0,
-            actors: vec![CutsceneActor {
+            actors: vec![Actor {
                 actions: vec![action],
-                ..Default::default()
+                ..blank_actor()
             }],
-            ..Default::default()
+            ..blank_cut()
         };
         let mut on = Playing::new("t".into(), cut(fog(true)), (Vec3::ZERO, Quat::IDENTITY), None);
         on.run_to(1.0);
-        assert_eq!(on.fog.map(|f| f.intensity), Some(0.5));
+        assert_eq!(on.fog.as_ref().map(|f| f.intensity), Some(0.5));
         let mut off = Playing::new("t".into(), cut(fog(false)), (Vec3::ZERO, Quat::IDENTITY), None);
         off.run_to(1.0);
         assert!(off.fog.is_none());
@@ -1714,33 +1701,32 @@ mod tests {
         let sought = (0..3).any(|_| playing.step(0.1));
         assert!(sought, "an update goes to the marker");
         assert!(playing.player.time() >= 5.0);
-        assert_eq!(playing.fog.map(|f| f.intensity), Some(0.5));
+        assert_eq!(playing.fog.as_ref().map(|f| f.intensity), Some(0.5));
     }
 
     /// A cut of two movie actions (the first until 8 s, the second from 9 s) and a skip marker at 5 s.
     fn movie_cut() -> Cutscene {
-        let movie = |start, stop| CutsceneAction {
-            kind_type: PLAY_MOVIE,
+        let movie = |start, stop| Action {
             start,
             stop,
-            movie: "cin_test".into(),
-            ..Default::default()
+            ..blank_action(Kind::PlayMovie {
+                movie: "cin_test".into(),
+            })
         };
         Cutscene {
             run_time: 10.0,
-            actors: vec![CutsceneActor {
+            actors: vec![Actor {
                 actions: vec![
                     movie(1.0, 8.0),
-                    CutsceneAction {
-                        kind_type: SKIP_MARKER,
+                    Action {
                         start: 5.0,
-                        ..Default::default()
+                        ..action_of(SKIP_MARKER)
                     },
                     movie(9.0, 10.0),
                 ],
-                ..Default::default()
+                ..blank_actor()
             }],
-            ..Default::default()
+            ..blank_cut()
         }
     }
 
@@ -1780,10 +1766,10 @@ mod tests {
     /// ShowLine's length for the line's timer (0x0068E250) and IsFinished (0x007CD290) for a line's cut.
     #[test]
     fn a_line_cuts_timer_and_finish() {
-        let cut = |play_until_vo| Cutscene {
+        let cut = |play_until_vo_completes| Cutscene {
             run_time: 5.0,
-            play_until_vo,
-            ..Default::default()
+            play_until_vo_completes,
+            ..blank_cut()
         };
         let line = || Some(("c".to_owned(), 1));
         let mut waits = Playing::new("t".into(), cut(true), (Vec3::ZERO, Quat::IDENTITY), line());
@@ -1813,22 +1799,26 @@ mod tests {
     fn cut_of_lines(lines: &[(f32, u32)]) -> Playing {
         let actions = lines
             .iter()
-            .map(|&(start, text)| CutsceneAction {
-                kind_type: SPEAK_LINE,
+            .map(|&(start, text)| Action {
                 start,
                 stop: start + 1.0,
-                text,
-                ..default()
+                ..blank_action(Kind::SpeakLine(SpeakLine {
+                    text: Some(LocalisedString {
+                        strref: text,
+                        text: String::new(),
+                    }),
+                    ..blank_line()
+                }))
             })
             .collect();
-        let actor = CutsceneActor {
+        let actor = Actor {
             id: 1,
             actions,
-            ..default()
+            ..blank_actor()
         };
         let cut = Cutscene {
             actors: vec![actor],
-            ..default()
+            ..blank_cut()
         };
         Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None)
     }
@@ -1850,21 +1840,18 @@ mod tests {
     /// ActionDrawWeapon (0x007D1210): each live update asks for the hands' weapons drawn or sheathed, and the last stands.
     #[test]
     fn a_draw_weapon_action_holds_its_hands_until_the_next() {
-        let draw = |start: f32, stop: f32, main: bool, off: bool| CutsceneAction {
-            kind_type: DRAW_WEAPON,
+        let draw = |start: f32, stop: f32, main: bool, off: bool| Action {
             start,
             stop,
-            draw_main: main,
-            draw_off: off,
-            ..Default::default()
+            ..blank_action(Kind::DrawWeapon { main, off })
         };
         let cut = Cutscene {
             run_time: 10.0,
-            actors: vec![CutsceneActor {
+            actors: vec![Actor {
                 actions: vec![draw(1.0, 2.0, true, false), draw(5.0, 6.0, false, false)],
-                ..Default::default()
+                ..blank_actor()
             }],
-            ..Default::default()
+            ..blank_cut()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         for (t, weapons) in [
@@ -1881,23 +1868,24 @@ mod tests {
     /// ActionLinkToActor holds its link on the steps before its length and lets go at it (0x007D3CF0, detach 0x007D4015).
     #[test]
     fn a_link_holds_until_its_length() {
-        let link = CutsceneAction {
-            kind_type: LINK_TO_ACTOR,
+        let link = Action {
             start: 1.0,
             stop: 3.0,
-            actor: 7,
-            node: 4,
-            link_is_target_crust: true,
-            ..Default::default()
+            ..blank_action(Kind::LinkToActor(LinkToActor {
+                target: 7,
+                node: 4,
+                target_is_crust: true,
+                use_offset: false,
+            }))
         };
         let cut = Cutscene {
             run_time: 10.0,
-            actors: vec![CutsceneActor {
+            actors: vec![Actor {
                 actions: vec![link],
                 origin_orientation: [0.0, 0.0, 0.0, 1.0],
-                ..Default::default()
+                ..blank_actor()
             }],
-            ..Default::default()
+            ..blank_cut()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         for (t, linked) in [(0.5, false), (1.5, true), (2.9, true), (3.5, false)] {
@@ -1912,33 +1900,28 @@ mod tests {
 
     #[test]
     fn auto_adjust_height_lifts_a_track_once_and_climbs_without_one() {
-        let curve = |base: f32| daolib_sys::CutsceneCurve {
-            base,
-            vertices: Vec::new(),
-        };
-        let action = |kind_type: u8, curves: Vec<daolib_sys::CutsceneCurve>| CutsceneAction {
-            kind_type,
+        let action = |kind_type: u8, curves: Vec<Curve>| Action {
             stop: 100.0,
             curves,
-            ..Default::default()
+            ..action_of(kind_type)
         };
         let cut = Cutscene {
             run_time: 100.0,
             actors: vec![
-                CutsceneActor {
+                Actor {
                     actions: vec![
-                        action(POSITION, vec![curve(0.0), curve(0.0), curve(2.0)]),
+                        action(POSITION, vec![base(0.0), base(0.0), base(2.0)]),
                         action(AUTO_ADJUST_HEIGHT, vec![]),
                     ],
                     origin_orientation: [0.0, 0.0, 0.0, 1.0],
-                    ..Default::default()
+                    ..blank_actor()
                 },
-                CutsceneActor {
+                Actor {
                     actions: vec![action(AUTO_ADJUST_HEIGHT, vec![])],
-                    ..Default::default()
+                    ..blank_actor()
                 },
             ],
-            ..Default::default()
+            ..blank_cut()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         playing.auto_lift = Some(-0.15);
@@ -1963,26 +1946,25 @@ mod tests {
         const ORIGIN: [f32; 3] = [1.0, 2.0, 0.0];
         /// Fixture: the cut's run time, the actions' stop.
         const RUN: f32 = 100.0;
-        let action = || CutsceneAction {
-            kind_type: AUTO_ADJUST_HEIGHT,
+        let action = || Action {
             stop: RUN,
-            ..Default::default()
+            ..action_of(AUTO_ADJUST_HEIGHT)
         };
         let cut = Cutscene {
             run_time: RUN,
             actors: vec![
-                CutsceneActor {
+                Actor {
                     actions: vec![action()],
-                    ..Default::default()
+                    ..blank_actor()
                 },
-                CutsceneActor {
+                Actor {
                     actions: vec![action()],
                     origin_position: ORIGIN,
                     origin_orientation: [0.0, 0.0, 0.0, 1.0],
-                    ..Default::default()
+                    ..blank_actor()
                 },
             ],
-            ..Default::default()
+            ..blank_cut()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         playing.auto_lift = Some(LIFT);
@@ -2010,16 +1992,20 @@ mod tests {
         const RUN: f32 = 10.0;
         let cut = Cutscene {
             run_time: RUN,
-            actors: vec![CutsceneActor {
-                actions: vec![CutsceneAction {
-                    kind_type: ANIMATE_FACE,
-                    text: LINE,
+            actors: vec![Actor {
+                actions: vec![Action {
                     stop: RUN,
-                    ..Default::default()
+                    ..blank_action(Kind::AnimateFace(paragon_formats::cutscene::AnimateFace {
+                        text: Some(LocalisedString {
+                            strref: LINE,
+                            text: String::new(),
+                        }),
+                        face_level: 0,
+                    }))
                 }],
-                ..Default::default()
+                ..blank_actor()
             }],
-            ..Default::default()
+            ..blank_cut()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         playing.start_actions(true, 0.0, 0.0);
@@ -2041,7 +2027,7 @@ mod tests {
     fn a_script_cut_skipped_early_leaves_its_skipped_byte_clear() {
         let cut = Cutscene {
             run_time: 10.0,
-            ..Default::default()
+            ..blank_cut()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         assert!(!playing.player.played_through(), "Start clears +0x119 (0x007CD0E1)");
@@ -2060,7 +2046,7 @@ mod tests {
     fn a_script_cut_run_to_its_end_is_skipped_by_its_update() {
         let cut = Cutscene {
             run_time: 1.0,
-            ..Default::default()
+            ..blank_cut()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         for _ in 0..10 {
@@ -2086,7 +2072,7 @@ mod tests {
     fn a_line_cut_run_to_its_end_leaves_its_skipped_byte_clear() {
         let cut = Cutscene {
             run_time: 1.0,
-            ..Default::default()
+            ..blank_cut()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), Some(("c".into(), 1)));
         for _ in 0..10 {

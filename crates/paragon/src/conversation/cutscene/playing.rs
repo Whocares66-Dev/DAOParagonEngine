@@ -2,13 +2,12 @@
 
 use crate::conversation::cutscene::stage::{StageView, camera_tag};
 use crate::conversation::cutscene::{
-    ANIMATION, Acted, DEFAULT_FOV, FRAME_BUFFER_EFFECT, HEADTRACKING, Headtrack, LINK_TO_ACTOR, LineKey, LineStart,
-    ON_MOVIE_DUCKING, PLAY_MOVIE, Playing, SKIP_MARKER, SOUND, SPEAK_LINE,
+    ANIMATION, Acted, DEFAULT_FOV, Headtrack, LineKey, LineStart, ON_MOVIE_DUCKING, PLAY_MOVIE, Playing, SKIP_MARKER,
+    SOUND, kind_number,
 };
 use crate::vector::ToCore;
 use crate::vector::ToGlam;
 use bevy::prelude::*;
-use daolib_sys::{Cutscene, CutsceneAction};
 use paragon_core::conversation::cutscene as rules;
 use paragon_core::conversation::cutscene::cutscene_mode::{CutsceneMode, CutsceneSkip};
 use paragon_core::conversation::cutscene::cutscene_player::{CutHeader, CutscenePlayer, Holder, PlayerUpdate};
@@ -17,6 +16,8 @@ use paragon_core::conversation::cutscene::player::Started;
 use paragon_core::conversation::cutscene::step;
 use paragon_core::math::Quat as CoreQuat;
 use paragon_data::tables::Tables;
+use paragon_formats::cutscene::{Action, Curve, Cutscene, Kind, Transition};
+use paragon_formats::gff4::NULL;
 
 /// The map 0x00C38E10 (core's [`AniHacks::load`]) from the install's table 289 and the list tables its rows name.
 pub(super) fn ani_hacks(install: &daolib_sys::Index) -> AniHacks {
@@ -71,9 +72,191 @@ pub(super) fn idle_clip(
     install.anim_clip(tree.appearance, tree.gender, row)
 }
 
+/// The id that names no actor, as the step reads an action's actor: the -1 the exe compares against.
+const NO_ACTOR: i32 = -1;
+/// The node of an action that is no link: none, the -1 the step's link takes for the target's default node.
+const NO_NODE: i32 = -1;
+
+/// A curve's vertices each with the transition from it to the next, as the sampler and the step take them: (time, value,
+/// type, control 1, control 2), none after the last (a Bezier of zero controls, which neither reads).
+fn keyed(curve: &Curve) -> impl Iterator<Item = (f32, f32, u8, [f32; 2], [f32; 2])> + '_ {
+    let none = Transition::default();
+    curve.vertices.iter().enumerate().map(move |(k, v)| {
+        let t = curve.transitions.get(k).copied().unwrap_or(none);
+        (
+            v.time,
+            v.value,
+            t.kind,
+            [t.control1.time, t.control1.value],
+            [t.control2.time, t.control2.value],
+        )
+    })
+}
+
+/// A curve's value at a time on the cut's clock (`Curve::ValueAt` 0x007D2440): DAOLib's sampler through the shim
+/// (`daolib_sys::curve_value_at`, DAOLib #184), the one part of the cut the shim still answers.
+pub(crate) fn value_at(curve: &Curve, time: f32) -> f32 {
+    let vertices = keyed(curve).map(|(time, value, transition, control1, control2)| daolib_sys::CurveVertex {
+        time,
+        value,
+        transition,
+        control1,
+        control2,
+    });
+    daolib_sys::curve_value_at(curve.base, vertices, time)
+}
+
 /// An action's curve at a time; 0 for a curve it lacks.
-fn sample(action: &CutsceneAction, curve: usize, time: f32) -> f32 {
-    action.curves.get(curve).map_or(0.0, |c| c.value_at(time))
+fn sample(action: &Action, curve: usize, time: f32) -> f32 {
+    action.curves.get(curve).map_or(0.0, |c| value_at(c, time))
+}
+
+/// How far an animation's travel (its cut's own GAD keys) has taken its actor at a time on the cut's clock: the keys sampled
+/// at the time since the action's start (`ApplyGadStep` 0x007D92E0) by DAOLib's samplers through the shim (core's
+/// `gad::PositionAt` and `OrientationAt`, the engine's 0x00A38DE0 and 0x00A38D20): the first key before the first, the last
+/// after the last. None for no keys, and for an action of another type.
+pub(super) fn travel_at(x: &Action, time: f32) -> (Option<[f32; 3]>, Option<[f32; 4]>) {
+    let Kind::PlayAnimation(animation) = &x.kind else {
+        return (None, None);
+    };
+    let local = time - x.start;
+    let positions: Vec<[f32; 4]> = animation
+        .gad_positions
+        .iter()
+        .map(|k| {
+            let [px, py, pz] = k.position;
+            [k.time, px, py, pz]
+        })
+        .collect();
+    let orientations: Vec<[f32; 5]> = animation
+        .gad_orientations
+        .iter()
+        .map(|k| {
+            let [qx, qy, qz, qw] = k.orientation;
+            [k.time, qx, qy, qz, qw]
+        })
+        .collect();
+    (
+        daolib_sys::gad_keys_position_at(&positions, local),
+        daolib_sys::gad_keys_orientation_at(&orientations, local),
+    )
+}
+
+/// The string id of a line an action speaks or whose face it plays (Text, 22), [`NULL`] for none and for an action of
+/// another type.
+pub(super) fn line_text(x: &Action) -> u32 {
+    let text = match &x.kind {
+        Kind::SpeakLine(line) => line.text.as_ref(),
+        Kind::AnimateFace(face) => face.text.as_ref(),
+        _ => None,
+    };
+    text.map_or(NULL, |t| t.strref)
+}
+
+/// Whether a face's player moves the head (CutsceneActionSpeakLineFaHeadMove, 5564: its level, on for any byte but 0); clear
+/// for an action of another type.
+pub(super) fn face_moves_head(x: &Action) -> bool {
+    match &x.kind {
+        Kind::SpeakLine(line) => line.face_level != 0,
+        Kind::AnimateFace(face) => face.face_level != 0,
+        _ => false,
+    }
+}
+
+/// A spoken line's voice as `ActionSpeakLine::ActionSpeakLine` (0x007DC0D0) reads it: its line's string id ([`NULL`] for
+/// none), its bank and its NoVOIngame (5565); none for an action of another type.
+fn spoken(x: &Action) -> Option<(u32, &str, bool)> {
+    match &x.kind {
+        Kind::SpeakLine(line) => Some((line_text(x), line.vo_bank.as_str(), line.no_vo_in_game)),
+        _ => None,
+    }
+}
+
+/// An action's actor id as the step reads it: the id, or [`NO_ACTOR`] for none.
+fn actor_id(id: Option<u32>) -> i32 {
+    id.map_or(NO_ACTOR, u32::cast_signed)
+}
+
+/// An action as the step reads it (core's `step::Action`): its type (`kind_type`, the follower hack's `STRIPPED` where
+/// it took the action off), its times, category and curves, and the fields its type's update uses, those of another type
+/// none: an empty tag, no line, [`NO_ACTOR`] and [`NO_NODE`], every flag clear.
+fn plain_action(x: &Action, kind_type: u8) -> step::Action {
+    let animation = match &x.kind {
+        Kind::PlayAnimation(a) => Some(a),
+        _ => None,
+    };
+    let (tag, look_at) = match &x.kind {
+        Kind::JumpToCamera(jump) => (jump.tag.clone(), String::new()),
+        Kind::JumpToPlace(jump) => (jump.tag.clone(), jump.look_at.clone()),
+        _ => (String::new(), String::new()),
+    };
+    let (actor, node) = match &x.kind {
+        Kind::MakeActiveCamera { camera } => (actor_id(*camera), NO_NODE),
+        Kind::Headtracking(look) => (actor_id(look.target), NO_NODE),
+        Kind::LinkToActor(link) => (link.target.cast_signed(), link.node),
+        _ => (NO_ACTOR, NO_NODE),
+    };
+    let (realign_start, realign_continue) = match &x.kind {
+        Kind::Headtracking(look) => (look.realign_start, look.realign_continue),
+        _ => (false, false),
+    };
+    let (link_is_target_crust, link_use_offset) = match &x.kind {
+        Kind::LinkToActor(link) => (link.target_is_crust, link.use_offset),
+        _ => (false, false),
+    };
+    let (draw_main, draw_off) = match x.kind {
+        Kind::DrawWeapon { main, off } => (main, off),
+        _ => (false, false),
+    };
+    step::Action {
+        kind_type,
+        category: x.category,
+        start: x.start,
+        stop: x.stop,
+        curves: x
+            .curves
+            .iter()
+            .map(|curve| {
+                keyed(curve)
+                    .map(
+                        |(time, value, transition, control1, control2)| paragon_core::conversation::cutscene::curve::Vertex {
+                            time,
+                            value,
+                            transition,
+                            control1,
+                            control2,
+                        },
+                    )
+                    .collect()
+            })
+            .collect(),
+        tag,
+        look_at,
+        text: line_text(x),
+        visible: matches!(x.kind, Kind::ChangeVisibility { visible: true }),
+        draw_main,
+        draw_off,
+        actor,
+        node,
+        realign_start,
+        realign_continue,
+        shake_type: match &x.kind {
+            Kind::Shake(shake) => shake.kind,
+            _ => 0,
+        },
+        link_is_target_crust,
+        link_use_offset,
+        cloth_physics: matches!(x.kind, Kind::TogglePhysics { cloth_physics: true }),
+        gore: match x.kind {
+            Kind::SetGore { gore } => gore,
+            _ => 0.0,
+        },
+        fog: matches!(&x.kind, Kind::SetFog(fog) if fog.enabled),
+        play_gad: animation.is_some_and(|a| a.play_gad),
+        blend_gad: animation.is_some_and(|a| a.blend_gad),
+        extend_gad: animation.is_some_and(|a| a.extend_gad),
+        apply_future_gads: animation.is_some_and(|a| a.apply_future_gads),
+    }
 }
 
 pub(super) fn quat(q: [f32; 4]) -> Quat {
@@ -105,24 +288,14 @@ pub(super) fn step_times(cut: &Cutscene, acted: &[Acted], before: f32, t: f32) -
 }
 
 /// The cut as the step reads it (core's `cutscene::step`): each actor's origin, pose and actions with the fields their
-/// updates use, made from the file's where the cut is loaded and again where its actions are changed.
-fn plain_actors(cut: &Cutscene) -> Vec<step::Actor> {
-    let vertices = |curve: &daolib_sys::CutsceneCurve| {
-        curve
-            .vertices
-            .iter()
-            .map(|v| paragon_core::conversation::cutscene::curve::Vertex {
-                time: v.time,
-                value: v.value,
-                transition: v.transition,
-                control1: v.control1,
-                control2: v.control2,
-            })
-            .collect()
-    };
+/// updates use ([`plain_action`]), made from the file's where the cut is loaded and again where its actions are changed.
+/// `acted` is the actors as played, in the cut's order, whose follower hack may have stripped actions (none for an actor
+/// it does not reach).
+fn plain_actors(cut: &Cutscene, acted: &[Acted]) -> Vec<step::Actor> {
     cut.actors
         .iter()
-        .map(|actor| step::Actor {
+        .enumerate()
+        .map(|(a, actor)| step::Actor {
             id: actor.id,
             origin_position: paragon_core::math::Vec3::from_array(actor.origin_position),
             origin_orientation: CoreQuat::from_array(actor.origin_orientation).normalize(),
@@ -132,33 +305,8 @@ fn plain_actors(cut: &Cutscene) -> Vec<step::Actor> {
             actions: actor
                 .actions
                 .iter()
-                .map(|x| step::Action {
-                    kind_type: x.kind_type,
-                    category: x.category,
-                    start: x.start,
-                    stop: x.stop,
-                    curves: x.curves.iter().map(vertices).collect(),
-                    tag: x.tag.clone(),
-                    look_at: x.look_at.clone(),
-                    text: x.text,
-                    visible: x.visible,
-                    draw_main: x.draw_main,
-                    draw_off: x.draw_off,
-                    actor: x.actor,
-                    node: x.node,
-                    realign_start: x.realign_start,
-                    realign_continue: x.realign_continue,
-                    shake_type: x.shake_type,
-                    link_is_target_crust: x.link_is_target_crust,
-                    link_use_offset: x.link_use_offset,
-                    cloth_physics: x.cloth_physics,
-                    gore: x.gore,
-                    fog: x.fog.is_some_and(|f| f.enabled),
-                    play_gad: x.play_gad,
-                    blend_gad: x.blend_gad,
-                    extend_gad: x.extend_gad,
-                    apply_future_gads: x.apply_future_gads,
-                })
+                .enumerate()
+                .map(|(n, x)| plain_action(x, kind_number(x, acted.get(a), n)))
                 .collect(),
         })
         .collect()
@@ -170,7 +318,7 @@ pub(super) struct StepHost<'a> {
     name: &'a str,
     cut: &'a Cutscene,
     stage: (Vec3, Quat),
-    stage_file: Option<&'a daolib_sys::Stage>,
+    stage_file: Option<&'a paragon_formats::stage::Stage>,
     henchman: Option<usize>,
     heights: &'a [f32],
     /// The actors in the player's list order ([`Playing::step_order`]).
@@ -191,7 +339,7 @@ impl step::Host for StepHost<'_> {
         action: usize,
         time: f32,
     ) -> (Option<paragon_core::math::Vec3>, Option<CoreQuat>) {
-        let (position, orientation) = self.cut.actors[actor].actions[action].travel_at(time);
+        let (position, orientation) = travel_at(&self.cut.actors[actor].actions[action], time);
         (
             position.map(paragon_core::math::Vec3::from_array),
             orientation.map(CoreQuat::from_array),
@@ -199,13 +347,20 @@ impl step::Host for StepHost<'_> {
     }
 
     fn travel_last_keys(&self, actor: usize, action: usize) -> (Option<paragon_core::math::Vec3>, Option<CoreQuat>) {
-        // The lists are flat, (time, x, y, z) and (time, x, y, z, w) a key: the last key's floats after its time.
-        let x = &self.cut.actors[actor].actions[action];
-        let position = x.gad_positions.rchunks_exact(4).next();
-        let orientation = x.gad_orientations.rchunks_exact(5).next();
+        // The last whole key of each list, its values after its time (a part key at the end is none, as the exe counts
+        // the keys, `ApplyGadStep` 0x007D92E0).
+        let Kind::PlayAnimation(animation) = &self.cut.actors[actor].actions[action].kind else {
+            return (None, None);
+        };
         (
-            position.map(|k| paragon_core::math::Vec3::new(k[1], k[2], k[3])),
-            orientation.map(|k| CoreQuat::from_xyzw(k[1], k[2], k[3], k[4])),
+            animation
+                .gad_positions
+                .last()
+                .map(|k| paragon_core::math::Vec3::from_array(k.position)),
+            animation
+                .gad_orientations
+                .last()
+                .map(|k| CoreQuat::from_array(k.orientation)),
         )
     }
 
@@ -236,10 +391,13 @@ impl step::Host for StepHost<'_> {
     /// pitched by it (`StageView::look_at`).
     fn stage_camera(&self, actor: usize, action: usize) -> Option<step::JumpPose> {
         let x = &self.cut.actors[actor].actions[action];
-        let tag = self.stage_file.map(|f| camera_tag(x, f, self.cut, self.henchman));
+        let Kind::JumpToCamera(jump) = &x.kind else {
+            return None;
+        };
+        let tag = self.stage_file.map(|f| camera_tag(jump, f, self.cut, self.henchman));
         let found = self.stage_file.zip(tag.as_deref()).and_then(|(f, t)| f.camera(t));
         let Some(camera) = found else {
-            debug!("cut {}: no stage camera for {} ({:?})", self.name, x.tag, tag);
+            debug!("cut {}: no stage camera for {} ({:?})", self.name, jump.tag, tag);
             return None;
         };
         let (s, q) = self.stage;
@@ -271,7 +429,7 @@ impl step::Host for StepHost<'_> {
 }
 
 /// Whether an action is live at a time: within 1e-4 s of its interval.
-pub(super) fn live(action: &CutsceneAction, t: f32) -> bool {
+pub(super) fn live(action: &Action, t: f32) -> bool {
     paragon_core::conversation::cutscene::actor::live(action.start, action.stop, t)
 }
 
@@ -289,12 +447,9 @@ impl Playing {
     pub(super) fn has_voice_action(&self) -> bool {
         !self.no_voice
             && self.cut.actors.iter().flat_map(|a| &a.actions).any(|x| {
-                x.kind_type == SPEAK_LINE
-                    && paragon_core::conversation::cutscene::actions::action_speak_line_voice(
-                        x.text,
-                        &x.vo_bank,
-                        x.no_vo_in_game,
-                    )
+                spoken(x).is_some_and(|(text, bank, no_vo)| {
+                    paragon_core::conversation::cutscene::actions::action_speak_line_voice(text, bank, no_vo)
+                })
             })
     }
 
@@ -324,7 +479,9 @@ impl Playing {
         // An actor's list holds only what `CreateAction` (0x007DDAA0) makes (core's `keep_created_actions`); the henchman list
         // is taken so as it is added (core's `apply_henchman_actions`).
         for actor in &mut cut.actors {
-            paragon_core::conversation::cutscene::actor_list::keep_created_actions(&mut actor.actions, |x| x.kind_type);
+            paragon_core::conversation::cutscene::actor_list::keep_created_actions(&mut actor.actions, |x| {
+                x.kind.number()
+            });
         }
         // Each action as `CreateAction` (0x007DDAA0) makes it: a spoken line's stop is its constructor's (0x007DC0D0), and
         // so is a face's (0x007DD1B0).
@@ -334,8 +491,8 @@ impl Playing {
             .flat_map(|a| &mut a.actions)
             .chain(&mut cut.henchman_actions)
         {
-            let line_stop = rules::actions::action_speak_line(x.kind_type, x.stop);
-            x.stop = rules::actions::action_animate_face(x.kind_type, line_stop);
+            let line_stop = rules::actions::action_speak_line(x.kind.number(), x.stop);
+            x.stop = rules::actions::action_animate_face(x.kind.number(), line_stop);
         }
         // A skip marker's constructor puts its start among the player's where it is before the run time (0x007DCC60): the
         // player keeps or drops each (`cutscene_player::keeps_skip_marker`).
@@ -343,7 +500,7 @@ impl Playing {
             .actors
             .iter()
             .flat_map(|a| a.actions.iter())
-            .filter(|x| x.kind_type == SKIP_MARKER)
+            .filter(|x| x.kind.number() == SKIP_MARKER)
             .map(|x| x.start)
             .collect();
         let holder = if line.is_some() {
@@ -356,7 +513,7 @@ impl Playing {
             run_time: cut.run_time,
             end_script: cut.end_script.clone(),
             animatic: cut.movie.clone(),
-            play_until_voice: cut.play_until_vo,
+            play_until_voice: cut.play_until_vo_completes,
         };
         let mut player = CutscenePlayer::new(name.clone(), header, holder, (stage.0.core(), stage.1.core()), markers);
         player.start();
@@ -380,7 +537,7 @@ impl Playing {
         // The player's list order (0x007E3DD8, 0x007E3F45): the henchmen, then the actors with a crust parent (field 5640,
         // read into +0x508 at 0x007E03C3; not -1), moved to its end.
         let tags: Vec<String> = cut.actors.iter().map(|a| a.mapping_tag.clone()).collect();
-        let crusts: Vec<bool> = cut.actors.iter().map(|a| a.crust_parent.is_some()).collect();
+        let crusts: Vec<bool> = cut.actors.iter().map(|a| a.crust_target.is_some()).collect();
         let bind_order = paragon_core::conversation::cutscene::actor_list::bind_order(&tags, &crusts);
         let ids: Vec<i32> = cut.actors.iter().map(|a| a.id.cast_signed()).collect();
         let camera_targets: Vec<Option<i32>> = cut.actors.iter().map(|a| a.camera_target.map(|t| t as i32)).collect();
@@ -390,8 +547,10 @@ impl Playing {
             .map(|a| {
                 a.actions
                     .iter()
-                    .filter(|x| x.kind_type == LINK_TO_ACTOR)
-                    .map(|x| x.actor)
+                    .filter_map(|x| match &x.kind {
+                        Kind::LinkToActor(link) => Some(link.target.cast_signed()),
+                        _ => None,
+                    })
                     .collect()
             })
             .collect();
@@ -446,14 +605,10 @@ impl Playing {
     /// place where it hasn't three.
     pub fn lod_position(&self) -> Vec3 {
         let t = self.player.time();
-        let curves: Vec<f32> = self.cut.lod_curves.iter().map(|c| c.value_at(t)).collect();
+        let curves: Vec<f32> = self.cut.lod_curves.iter().map(|c| value_at(c, t)).collect();
         let origin = paragon_core::math::Vec3::from_array(self.cut.lod_origin_position);
-        // A file with no orientation reads as zeros: the identity.
-        let turn = if self.cut.lod_origin_orientation == [0.0; 4] {
-            Quat::IDENTITY
-        } else {
-            quat(self.cut.lod_origin_orientation)
-        };
+        // A file with no orientation is read as the identity (the exe's default); one of zeros is taken as it ([`quat`]).
+        let turn = quat(self.cut.lod_origin_orientation);
         rules::player::sample_lod_position(self.player.stage(), (origin, turn.core()), &curves).glam()
     }
 
@@ -471,7 +626,7 @@ impl Playing {
     pub(super) fn start_actions(&mut self, play_all: bool, before: f32, t: f32) {
         let times = step_times(&self.cut, &self.actors, before, t);
         if self.plain.is_none() {
-            self.plain = Some(plain_actors(&self.cut));
+            self.plain = Some(plain_actors(&self.cut, &self.actors));
         }
         let plain = self.plain.as_deref().unwrap_or_default();
         let line = self.line.is_some();
@@ -480,10 +635,11 @@ impl Playing {
             match start {
                 Started::Face(a, n) => self.face_requests.push((a, n)),
                 Started::Movie(a, n) => {
-                    let x = &self.cut.actors[a].actions[n];
-                    if !x.movie.is_empty() {
+                    if let Kind::PlayMovie { movie } = &self.cut.actors[a].actions[n].kind
+                        && !movie.is_empty()
+                    {
                         self.movie_requests.push(crate::ui::video::Request {
-                            name: paragon_core::conversation::cutscene::actions::action_play_movie(&x.movie),
+                            name: paragon_core::conversation::cutscene::actions::action_play_movie(movie),
                             origin: crate::ui::video::Origin::Cutscene,
                         });
                     }
@@ -499,24 +655,21 @@ impl Playing {
                     );
                 }
                 Started::Sound(a, n) => {
-                    let x = &self.cut.actors[a].actions[n];
-                    if !x.sound.is_empty() {
-                        self.sound_requests.push((x.sound.clone(), a));
+                    if let Kind::Sound { event } = &self.cut.actors[a].actions[n].kind
+                        && !event.is_empty()
+                    {
+                        self.sound_requests.push((event.clone(), a));
                     }
                 }
                 Started::Line(a, n) => {
-                    let x = &self.cut.actors[a].actions[n];
+                    let (text, bank, no_vo) = spoken(&self.cut.actors[a].actions[n]).unwrap_or((NULL, "", false));
                     // An action with CutsceneActionSpeakLineNoVOIngame (5565, read into the action at 0x007DC2A7) skips the
                     // project load, the event and the face.
-                    let voice = paragon_core::conversation::cutscene::actions::action_speak_line_voice(
-                        x.text,
-                        &x.vo_bank,
-                        x.no_vo_in_game,
-                    )
-                    .then(|| (x.vo_bank.clone(), x.text, self.actors[a].object));
+                    let voice = paragon_core::conversation::cutscene::actions::action_speak_line_voice(text, bank, no_vo)
+                        .then(|| (bank.to_owned(), text, self.actors[a].object));
                     // The line's first run hands its text to the cutscene mode (SetSubtitle, CALL 0x007CFA94).
                     self.line_starts.push(LineStart {
-                        text: paragon_core::conversation::cutscene::actions::action_speak_line_update(x.text),
+                        text: paragon_core::conversation::cutscene::actions::action_speak_line_update(text),
                         voice,
                         actor: a,
                     });
@@ -531,7 +684,7 @@ impl Playing {
 
     /// A line's cut that does not wait on its voice (CutscenePlayUntilVoCompletes 0, the player's +0x11C).
     pub fn runs_on_past_voice(&self) -> bool {
-        self.is_line_cut() && !self.cut.play_until_vo
+        self.is_line_cut() && !self.cut.play_until_vo_completes
     }
 
     /// The head tracking live at t, by the entity that draws each actor that has one (the latest begun): the action
@@ -545,19 +698,22 @@ impl Playing {
             .zip(&self.actors)
             .filter_map(|(actor, acted)| {
                 let entity = acted.entity?;
-                let x = actor
+                let (x, look) = actor
                     .actions
                     .iter()
-                    .filter(|x| x.kind_type == HEADTRACKING && live(x, t))
-                    .max_by(|a, b| a.start.total_cmp(&b.start))?;
-                let target = u32::try_from(x.actor)
-                    .ok()
+                    .filter_map(|x| match &x.kind {
+                        Kind::Headtracking(look) if live(x, t) => Some((x, look)),
+                        _ => None,
+                    })
+                    .max_by(|a, b| a.0.start.total_cmp(&b.0.start))?;
+                let target = look
+                    .target
                     .filter(|&id| id != actor.id)
                     .and_then(|id| self.cut.actors.iter().position(|a| a.id == id))
                     .and_then(|i| self.actors[i].entity);
                 let track = Headtrack {
                     start: x.start,
-                    speed: x.look_speed,
+                    speed: look.speed,
                 };
                 Some((entity, track, target))
             })
@@ -590,7 +746,7 @@ impl Playing {
         entity: Entity,
     ) -> Option<(&mut paragon_core::conversation::cutscene::actor_realign::Realign, bool)> {
         let at = self.actors.iter().position(|a| a.entity == Some(entity))?;
-        let kinds: Vec<u8> = self.cut.actors[at].actions.iter().map(|x| x.kind_type).collect();
+        let kinds: Vec<u8> = self.cut.actors[at].actions.iter().map(|x| x.kind.number()).collect();
         if !paragon_core::conversation::cutscene::actor_realign::has_headtracking_action(&kinds) {
             return None;
         }
@@ -638,13 +794,17 @@ impl Playing {
     /// A line cut's length for the line's timer (ShowLine 0x0068E250, 0x0068E5BE-0x0068E5FF): its run time, or 1.0 where it
     /// waits on its voice (PlayUntilVo) and the line is NoVOIngame (core's `staging::cut_line_length`).
     pub(super) fn line_length(&self) -> f32 {
-        paragon_core::game_modes::staging::cut_line_length(self.cut.run_time, self.cut.play_until_vo, self.no_voice)
+        paragon_core::game_modes::staging::cut_line_length(
+            self.cut.run_time,
+            self.cut.play_until_vo_completes,
+            self.no_voice,
+        )
     }
 
     /// Whether the offer shows "(Continue.)" for an empty reply (+0x1B4, which OfferReplies sets to the line's NoVOIngame and
     /// ShowResponses clears for a cut that does not wait on its voice; a skip to the end sets it, 0x00691E32).
     pub(super) fn shows_continue(&self) -> bool {
-        self.player.skipped_to_end() || rules::player::shows_continue(self.no_voice, self.cut.play_until_vo)
+        self.player.skipped_to_end() || rules::player::shows_continue(self.no_voice, self.cut.play_until_vo_completes)
     }
 
     /// `GameModeCutscene::HandleMessage_SkipCutsceneMessage` (0x00691D60, core's `CutsceneMode::skip`): true where the next
@@ -694,7 +854,7 @@ impl Playing {
                 .actions
                 .iter()
                 .enumerate()
-                .filter(|(_, x)| x.kind_type == PLAY_MOVIE)
+                .filter(|(_, x)| x.kind.number() == PLAY_MOVIE)
             {
                 paragon_core::conversation::cutscene::actions::action_play_movie_stop(
                     &mut self.movie_stops,
@@ -710,7 +870,7 @@ impl Playing {
     /// [`CutsceneSound::StopAll`].
     fn stop_sounds(&mut self) {
         for (a, actor) in self.cut.actors.iter().enumerate() {
-            for (n, _) in actor.actions.iter().enumerate().filter(|(_, x)| x.kind_type == SOUND) {
+            for (n, _) in actor.actions.iter().enumerate().filter(|(_, x)| x.kind.number() == SOUND) {
                 paragon_core::conversation::cutscene::actions::action_sound_stop(&mut self.started, (a, n));
             }
         }
@@ -779,7 +939,10 @@ impl Playing {
         });
         self.camera_id = player.camera_id;
         self.fog_action = player.fog;
-        self.fog = player.fog.and_then(|(a, n)| self.cut.actors[a].actions[n].fog);
+        self.fog = player.fog.and_then(|(a, n)| match &self.cut.actors[a].actions[n].kind {
+            Kind::SetFog(fog) => Some(fog.clone()),
+            _ => None,
+        });
         self.offset = player.offset.glam();
         self.derive(t);
     }
@@ -793,7 +956,7 @@ impl Playing {
             .map(|a| paragon_core::conversation::cutscene::actor::get_height(a.height))
             .collect();
         if self.plain.is_none() {
-            self.plain = Some(plain_actors(&self.cut));
+            self.plain = Some(plain_actors(&self.cut, &self.actors));
         }
         let plain = self.plain.as_deref().unwrap_or_default();
         let overlays: Vec<std::collections::HashSet<usize>> = self
@@ -860,23 +1023,27 @@ impl Playing {
                 // is the cut's master or the active camera (actor +0x24, player +0x1D8; 0x007D4536).
                 // The effect is in force only while the action is live, so there is no registration to take back as
                 // ActionFrameBufferEffect::Reset (0x007D4800) does from the exe's effect list.
-                if x.kind_type != FRAME_BUFFER_EFFECT || !rules::player::frame_effect_live(x.start, x.stop, t) {
+                let Kind::FrameBufferEffect(effect) = &x.kind else {
+                    continue;
+                };
+                if !rules::player::frame_effect_live(x.start, x.stop, t) {
                     continue;
                 }
                 frame_effects.push(paragon_core::rendering::frame_effects::cut_actions::CutEffect {
                     actor: actor_at,
                     action: action_at,
-                    effect: x.effect.clone(),
+                    effect: effect.effect.clone(),
                     enabled: actor.master || camera_id == Some(actor.id),
                     time: t - x.start,
-                    parameters: x
+                    // A parameter's curve and element are the file's bytes, signed; a negative one names none.
+                    parameters: effect
                         .parameters
                         .iter()
                         .map(|p| paragon_core::rendering::frame_effects::cut_actions::CutParameter {
                             name: p.name.clone(),
                             value: p.value,
-                            curve: p.curve,
-                            element: p.vector,
+                            curve: usize::try_from(p.curve).ok(),
+                            element: usize::try_from(p.element).ok(),
                         })
                         .collect(),
                     curves: (0..x.curves.len()).map(|c| sample(x, c, t)).collect(),
@@ -905,12 +1072,22 @@ impl Playing {
         let t = self.stepped;
         let mut out = Vec::new();
         for (i, x) in self.cut.actors[actor].actions.iter().enumerate() {
-            if x.kind_type != ANIMATION {
+            if kind_number(x, self.actors.get(actor), i) != ANIMATION {
                 continue;
             }
-            let link = (x.link_to_movement, x.link_distances.as_slice());
-            let weighed =
-                rules::player::animation_weight(x.start, x.stop, x.speed, x.start_offset, link, sample(x, 0, t), t);
+            let Kind::PlayAnimation(animation) = &x.kind else {
+                continue;
+            };
+            let link = (animation.link_to_movement, animation.link_distances.as_slice());
+            let weighed = rules::player::animation_weight(
+                x.start,
+                x.stop,
+                animation.speed,
+                animation.start_offset,
+                link,
+                sample(x, 0, t),
+                t,
+            );
             if let Some((weight, clip_time)) = weighed {
                 out.push((i, weight, clip_time));
             }
@@ -923,36 +1100,39 @@ impl Playing {
 mod tests {
     use super::*;
     use crate::conversation::cutscene::tests_support::{
-        ACTION_START, ACTION_STOP, CUT_RUN_TIME, POSE_LENGTH, POSE_START, STEP_END, vertex,
+        ACTION_START, ACTION_STOP, CUT_RUN_TIME, Key, POSE_LENGTH, POSE_START, STEP_END, action_of, base, blank_action,
+        blank_actor, blank_animation, blank_cut, curve as curve_of, jump_to_place, orientation_keys, position_keys,
+        vertex,
     };
-    use crate::conversation::cutscene::{JUMP_TO_CAMERA, JUMP_TO_PLACE, ORIENTATION_FOLLOWS_CURVE, POSITION};
+    use crate::conversation::cutscene::{HEADTRACKING, ORIENTATION, ORIENTATION_FOLLOWS_CURVE, POSITION};
     use crate::vector::ToCore;
     use crate::vector::ToGlam;
-    use daolib_sys::{CurveVertex, CutsceneActor, CutsceneCurve};
     use paragon_core::conversation::cutscene::actor::DEFAULT_HEIGHT;
+    use paragon_formats::cutscene::{Actor, JumpToCamera, PlayAnimation};
+    use paragon_formats::stage::{Camera, Place, Stage};
 
     /// A curve's slope at a time: core's `slope_at` (`Curve::SlopeAt` 0x007D2760) over the file's vertices.
-    fn slope_at(curve: &daolib_sys::CutsceneCurve, time: f32) -> f32 {
+    fn slope_at(curve: &Curve, time: f32) -> f32 {
         let cut = Cutscene {
-            actors: vec![CutsceneActor {
-                actions: vec![CutsceneAction {
+            actors: vec![Actor {
+                actions: vec![Action {
                     curves: vec![curve.clone()],
-                    ..Default::default()
+                    ..action_of(POSITION)
                 }],
-                ..Default::default()
+                ..blank_actor()
             }],
-            ..Default::default()
+            ..blank_cut()
         };
-        paragon_core::conversation::cutscene::curve::slope_at(&plain_actors(&cut)[0].actions[0].curves[0], time)
+        paragon_core::conversation::cutscene::curve::slope_at(&plain_actors(&cut, &[])[0].actions[0].curves[0], time)
     }
 
     /// An actor as the step reads it.
-    fn plain(actor: &CutsceneActor) -> step::Actor {
+    fn plain(actor: &Actor) -> step::Actor {
         let cut = Cutscene {
             actors: vec![actor.clone()],
-            ..Default::default()
+            ..blank_cut()
         };
-        plain_actors(&cut).remove(0)
+        plain_actors(&cut, &[]).remove(0)
     }
 
     fn core_stage(stage: (Vec3, Quat)) -> (paragon_core::math::Vec3, CoreQuat) {
@@ -960,13 +1140,13 @@ mod tests {
     }
 
     /// Where a position track puts its actor at a time (core's `step::track_position`, 0x007D0660).
-    fn position_at(actor: &CutsceneActor, track: &CutsceneAction, time: f32, stage: (Vec3, Quat)) -> Vec3 {
+    fn position_at(actor: &Actor, track: &Action, time: f32, stage: (Vec3, Quat)) -> Vec3 {
         let c = Vec3::new(sample(track, 0, time), sample(track, 1, time), sample(track, 2, time));
         step::track_position(&plain(actor), c.core(), core_stage(stage)).glam()
     }
 
     /// How an orientation track turns its actor at a time (core's `step::track_orientation`, 0x007CF6B0).
-    fn orientation_at(actor: &CutsceneActor, track: &CutsceneAction, time: f32, stage: (Vec3, Quat)) -> Quat {
+    fn orientation_at(actor: &Actor, track: &Action, time: f32, stage: (Vec3, Quat)) -> Quat {
         let angles = Vec3::new(sample(track, 0, time), sample(track, 1, time), sample(track, 2, time));
         step::track_orientation(&plain(actor), angles.core(), core_stage(stage)).glam()
     }
@@ -977,15 +1157,15 @@ mod tests {
     }
 
     /// Fixture: a stage camera tagged "cam" at `position` turned `orientation`, its field of view 35, looking at nothing.
-    fn stage_cam(position: [f32; 3], orientation: Quat) -> daolib_sys::StageCamera {
-        daolib_sys::StageCamera {
+    fn stage_cam(position: [f32; 3], orientation: Quat) -> Camera {
+        Camera {
             tag: "cam".into(),
             position,
             orientation: orientation.to_array(),
             fov: 35.0,
             looking_from: String::new(),
-            looking_at: String::new(),
-            looking_at_second: String::new(),
+            looking_at_primary: String::new(),
+            looking_at_secondary: String::new(),
             looking_at_type: 0,
         }
     }
@@ -998,37 +1178,35 @@ mod tests {
     /// through the host's public `stage_camera`. `jumps` are the other actors' JumpToPlace (tag, start); `heights` by actor.
     fn place_stage_camera_pose(
         stage: (Vec3, Quat),
-        camera: daolib_sys::StageCamera,
+        camera: Camera,
         jumps: &[(&str, f32)],
         heights: &[f32],
     ) -> Option<step::JumpPose> {
-        let action = |kind: u8, start: f32, tag: &str| CutsceneAction {
-            kind_type: kind,
+        let action = |kind: Kind, start: f32| Action {
             start,
             stop: start + 1.0,
-            tag: tag.into(),
-            ..default()
+            ..blank_action(kind)
         };
-        let mut actors = vec![CutsceneActor {
+        let mut actors = vec![Actor {
             id: 1,
-            actions: vec![action(JUMP_TO_CAMERA, 0.0, "cam")],
-            ..default()
+            actions: vec![action(jump_camera("cam", false, false), 0.0)],
+            ..blank_actor()
         }];
         for (n, &(tag, start)) in jumps.iter().enumerate() {
-            actors.push(CutsceneActor {
+            actors.push(Actor {
                 id: n as u32 + 2,
-                actions: vec![action(JUMP_TO_PLACE, start, tag)],
-                ..default()
+                actions: vec![action(jump_to_place(tag), start)],
+                ..blank_actor()
             });
         }
-        let cut = Cutscene { actors, ..default() };
-        let place = |tag: &str, position: [f32; 3]| daolib_sys::StagePlace {
+        let cut = Cutscene { actors, ..blank_cut() };
+        let place = |tag: &str, position: [f32; 3]| Place {
             tag: tag.into(),
             position,
             orientation: [0.0, 0.0, 0.0, 1.0],
             default_camera: String::new(),
         };
-        let file = daolib_sys::Stage {
+        let file = Stage {
             places: vec![place("a", PLACE_A), place("b", PLACE_B)],
             cameras: vec![camera],
         };
@@ -1116,7 +1294,7 @@ mod tests {
         let mut camera = stage_cam([0.0, -4.0, 1.5], Quat::IDENTITY);
         camera.looking_at_type = 2;
         camera.looking_from = "a".into();
-        camera.looking_at = "b".into();
+        camera.looking_at_primary = "b".into();
         // Actor 1 jumped to A (3.5 m tall), actor 2 to B (the default 1.75).
         let heights = [DEFAULT_HEIGHT, 3.5, DEFAULT_HEIGHT];
         let pose =
@@ -1155,7 +1333,7 @@ mod tests {
         let mut camera = stage_cam([0.0, -4.0, 1.5], Quat::IDENTITY);
         camera.looking_at_type = 2;
         camera.looking_from = "a".into();
-        camera.looking_at = "b".into();
+        camera.looking_at_primary = "b".into();
         let (placed, turn) = stage_placed(stage, [0.0, -4.0, 1.5], Quat::IDENTITY);
         for jumps in [&[("a", 0.0)][..], &[("b", 0.0)][..]] {
             let heights = [DEFAULT_HEIGHT, 3.5];
@@ -1183,7 +1361,7 @@ mod tests {
         let mut camera = stage_cam([0.0, -4.0, 1.5], Quat::IDENTITY);
         camera.looking_at_type = 2;
         camera.looking_from = "a".into();
-        camera.looking_at = "b".into();
+        camera.looking_at_primary = "b".into();
         let heights = [DEFAULT_HEIGHT, 3.5, DEFAULT_HEIGHT];
         let pose =
             place_stage_camera_pose(stage, camera, &[("a", 0.0), ("b", 0.0)], &heights).expect("the stage's camera");
@@ -1240,8 +1418,8 @@ mod tests {
         let pose_of = |kind: u8, second: &str| {
             let mut camera = stage_cam([1.0, 0.0, 0.0], Quat::IDENTITY);
             camera.looking_at_type = kind;
-            camera.looking_at = "a".into();
-            camera.looking_at_second = second.into();
+            camera.looking_at_primary = "a".into();
+            camera.looking_at_secondary = second.into();
             place_stage_camera_pose(stage, camera, &[("a", 0.0), ("b", 0.0)], &heights).expect("the stage's camera")
         };
         let lifted = |kind: u8, second: &str, by: f32| {
@@ -1278,7 +1456,7 @@ mod tests {
             let mut camera = stage_cam([1.0, 0.0, 0.0], Quat::IDENTITY);
             camera.looking_at_type = kind;
             camera.looking_from = "a".into();
-            camera.looking_at = "b".into();
+            camera.looking_at_primary = "b".into();
             let pose = place_stage_camera_pose(stage, camera, &[("a", 0.0), ("b", 0.0)], &heights)
                 .expect("the stage's camera");
             assert!(
@@ -1302,7 +1480,7 @@ mod tests {
         let (placed, _) = stage_placed(stage, [1.0, 0.0, 0.0], Quat::IDENTITY);
         let mut camera = stage_cam([1.0, 0.0, 0.0], Quat::IDENTITY);
         camera.looking_at_type = 1;
-        camera.looking_at = "a".into();
+        camera.looking_at_primary = "a".into();
         let heights = [
             DEFAULT_HEIGHT,
             paragon_core::conversation::cutscene::actor::LOOK_AT_HEIGHT + 1.0,
@@ -1315,33 +1493,33 @@ mod tests {
     /// `action`, through the host's public `stage_camera`; none where none is found. The stage's cameras are "own" (fov 10),
     /// "cam_a" (20) and "cam_b" (30); its place "a" defaults to cam_a, "b" to cam_b, "bare" to none. `henchman` is actor 1's
     /// actions, the cut's henchman actor, where given; `file` false gives the cut no stage file.
-    fn jump_to_camera_fov(action: CutsceneAction, henchman: Option<Vec<CutsceneAction>>, file: bool) -> Option<f32> {
-        let mut actors = vec![CutsceneActor {
+    fn jump_to_camera_fov(action: Action, henchman: Option<Vec<Action>>, file: bool) -> Option<f32> {
+        let mut actors = vec![Actor {
             id: 1,
             actions: vec![action],
-            ..default()
+            ..blank_actor()
         }];
         let henchman_at = henchman.map(|actions| {
-            actors.push(CutsceneActor {
+            actors.push(Actor {
                 id: 2,
                 actions,
-                ..default()
+                ..blank_actor()
             });
             1
         });
-        let cut = Cutscene { actors, ..default() };
-        let camera = |tag: &str, fov: f32| daolib_sys::StageCamera {
+        let cut = Cutscene { actors, ..blank_cut() };
+        let camera = |tag: &str, fov: f32| Camera {
             tag: tag.into(),
             fov,
             ..stage_cam([0.0; 3], Quat::IDENTITY)
         };
-        let place = |tag: &str, default_camera: &str| daolib_sys::StagePlace {
+        let place = |tag: &str, default_camera: &str| Place {
             tag: tag.into(),
             position: [0.0; 3],
             orientation: [0.0, 0.0, 0.0, 1.0],
             default_camera: default_camera.into(),
         };
-        let stage = daolib_sys::Stage {
+        let stage = Stage {
             places: vec![place("a", "cam_a"), place("b", "cam_b"), place("bare", "")],
             cameras: vec![camera("own", 10.0), camera("cam_a", 20.0), camera("cam_b", 30.0)],
         };
@@ -1360,27 +1538,30 @@ mod tests {
         step::Host::stage_camera(&host, 0, 0).and_then(|pose| pose.fov)
     }
 
-    /// A JumpToCamera tagged `tag`, with StageCameraDefault (+0x44) and the henchman flag (+0x45) as given.
-    fn jump_to_camera(tag: &str, default_flag: bool, henchman_flag: bool) -> CutsceneAction {
-        CutsceneAction {
-            kind_type: JUMP_TO_CAMERA,
+    /// The kind of a JumpToCamera tagged `tag`, with StageCameraDefault (+0x44) and the henchman flag (+0x45) as given.
+    fn jump_camera(tag: &str, default_flag: bool, henchman_flag: bool) -> Kind {
+        Kind::JumpToCamera(JumpToCamera {
+            tag: tag.into(),
+            place_default: default_flag,
+            henchman: henchman_flag,
+        })
+    }
+
+    /// A JumpToCamera tagged `tag` from 0 to 1 s, with StageCameraDefault (+0x44) and the henchman flag (+0x45) as given.
+    fn jump_to_camera(tag: &str, default_flag: bool, henchman_flag: bool) -> Action {
+        Action {
             start: 0.0,
             stop: 1.0,
-            tag: tag.into(),
-            stage_camera_default: default_flag,
-            stage_camera_henchman: henchman_flag,
-            ..default()
+            ..blank_action(jump_camera(tag, default_flag, henchman_flag))
         }
     }
 
     /// A JumpToPlace to `tag`.
-    fn jump_to(tag: &str) -> CutsceneAction {
-        CutsceneAction {
-            kind_type: JUMP_TO_PLACE,
+    fn jump_to(tag: &str) -> Action {
+        Action {
             start: 0.0,
             stop: 1.0,
-            tag: tag.into(),
-            ..default()
+            ..blank_action(jump_to_place(tag))
         }
     }
 
@@ -1487,18 +1668,19 @@ mod tests {
                 ..Default::default()
             }]
         };
+        // The action's type does not enter the step's times.
         let cut = Cutscene {
             run_time: CUT_RUN_TIME,
-            actors: vec![CutsceneActor {
+            actors: vec![Actor {
                 pose: Some(1),
-                actions: vec![CutsceneAction {
+                actions: vec![Action {
                     start: ACTION_START,
                     stop: ACTION_STOP,
-                    ..Default::default()
+                    ..action_of(POSITION)
                 }],
-                ..Default::default()
+                ..blank_actor()
             }],
-            ..Default::default()
+            ..blank_cut()
         };
         let end = POSE_START + POSE_LENGTH;
         assert_eq!(
@@ -1528,12 +1710,12 @@ mod tests {
         }];
         let cut = Cutscene {
             run_time: CUT_RUN_TIME,
-            actors: vec![CutsceneActor {
+            actors: vec![Actor {
                 pose: Some(1),
                 transition_delay: POSE_START,
-                ..Default::default()
+                ..blank_actor()
             }],
-            ..Default::default()
+            ..blank_cut()
         };
         assert_eq!(step_times(&cut, &acted, f32::NEG_INFINITY, STEP_END), [STEP_END]);
     }
@@ -1545,7 +1727,7 @@ mod tests {
         let mut bezier = vertex(0.0, 0.0, 0);
         bezier.control1 = [1.0, 10.0];
         bezier.control2 = [2.0, 20.0];
-        let curve = |vertices: Vec<CurveVertex>| CutsceneCurve { base: 0.0, vertices };
+        let curve = |keys: Vec<Key>| curve_of(0.0, keys);
         // Under two vertices: none. Linear: rise over span. Step and clamped ends: the first segment's, the last's.
         assert_eq!(slope_at(&curve(vec![vertex(0.0, 5.0, 1)]), 0.5), 0.0);
         let linear = curve(vec![vertex(0.0, 0.0, 1), vertex(2.0, 8.0, 2), vertex(4.0, 8.0, 1)]);
@@ -1560,8 +1742,7 @@ mod tests {
         let wanted = Quat::from_rotation_z(0.5 - std::f32::consts::FRAC_PI_2) * Vec3::Y;
         assert!((heading_turn(Vec3::new(1.0, 0.0, 0.0), stage) * Vec3::Y - wanted).length() < 1e-5);
         // As a step does it: the velocity the track stored at each update, the turn kept after both stop.
-        let track = |stop: f32, category: u8| CutsceneAction {
-            kind_type: POSITION,
+        let track = |stop: f32, category: u8| Action {
             stop,
             category,
             curves: vec![
@@ -1569,23 +1750,22 @@ mod tests {
                 curve(vec![]),
                 curve(vec![]),
             ],
-            ..Default::default()
+            ..action_of(POSITION)
         };
-        let follows = |stop: f32, category: u8| CutsceneAction {
-            kind_type: ORIENTATION_FOLLOWS_CURVE,
+        let follows = |stop: f32, category: u8| Action {
             stop,
             category,
-            ..Default::default()
+            ..action_of(ORIENTATION_FOLLOWS_CURVE)
         };
         // The follower is listed first and has the higher category: it still runs after the track.
         let cut = Cutscene {
             run_time: 10.0,
-            actors: vec![CutsceneActor {
+            actors: vec![Actor {
                 actions: vec![follows(4.0, 10), track(4.0, 0)],
                 origin_orientation: [0.0, 0.0, 0.0, 1.0],
-                ..Default::default()
+                ..blank_actor()
             }],
-            ..Default::default()
+            ..blank_cut()
         };
         let mut playing = Playing::new("t".into(), cut, stage, None);
         for t in [2.0, 9.0] {
@@ -1611,38 +1791,28 @@ mod tests {
         const JUMP_STOPS: f32 = 5.0;
         /// Fixture: a step's end after the track's stop and before the jump's.
         const TRACK_STOPS_AFTER: f32 = 3.0;
-        let track = CutsceneAction {
-            kind_type: POSITION,
+        let track = Action {
             start: TRACK_STARTS,
             stop: TRACK_STOPS,
-            curves: vec![
-                CutsceneCurve {
-                    base: 1.0,
-                    vertices: Vec::new(),
-                },
-                CutsceneCurve::default(),
-                CutsceneCurve::default(),
-            ],
-            ..Default::default()
+            curves: vec![base(1.0), base(0.0), base(0.0)],
+            ..action_of(POSITION)
         };
-        let jump = CutsceneAction {
-            kind_type: JUMP_TO_PLACE,
+        let jump = Action {
             start: JUMP_STARTS,
             stop: JUMP_STOPS,
             category: 10,
-            tag: "spot".into(),
-            ..Default::default()
+            ..blank_action(jump_to_place("spot"))
         };
         let cut = Cutscene {
             run_time: 10.0,
-            actors: vec![CutsceneActor {
+            actors: vec![Actor {
                 actions: vec![track, jump],
                 origin_orientation: [0.0, 0.0, 0.0, 1.0],
                 final_position: [7.0, 8.0, 9.0],
                 final_orientation: [0.0, 0.0, 0.0, 1.0],
-                ..Default::default()
+                ..blank_actor()
             }],
-            ..Default::default()
+            ..blank_cut()
         };
         assert_eq!(
             step_times(&cut, &[], f32::NEG_INFINITY, TRACK_STOPS_AFTER),
@@ -1658,8 +1828,8 @@ mod tests {
         // origin stands, 0x007DC580).
         /// Fixture: the stage place `spot`'s position.
         const SPOT: [f32; 3] = [7.0, 8.0, 9.0];
-        playing.stage_file = Some(daolib_sys::Stage {
-            places: vec![daolib_sys::StagePlace {
+        playing.stage_file = Some(Stage {
+            places: vec![Place {
                 tag: "spot".into(),
                 position: SPOT,
                 orientation: [0.0, 0.0, 0.0, 1.0],
@@ -1678,18 +1848,14 @@ mod tests {
 
     #[test]
     fn a_track_places_and_turns_through_its_origin_and_the_stage() {
-        let curve = |v: f32| CutsceneCurve {
-            base: v,
-            vertices: Vec::new(),
-        };
-        let actor = CutsceneActor {
+        let actor = Actor {
             origin_position: [1.0, 0.0, 0.0],
             origin_orientation: Quat::from_rotation_z(std::f32::consts::FRAC_PI_2).to_array(),
-            ..Default::default()
+            ..blank_actor()
         };
-        let track = CutsceneAction {
-            curves: vec![curve(0.0), curve(2.0), curve(0.0)],
-            ..Default::default()
+        let track = Action {
+            curves: vec![base(0.0), base(2.0), base(0.0)],
+            ..action_of(POSITION)
         };
         // The origin turned a quarter about z: its +y is the world's -x.
         let p = position_at(&actor, &track, 0.0, (Vec3::ZERO, Quat::IDENTITY));
@@ -1698,11 +1864,11 @@ mod tests {
         let p = position_at(&actor, &track, 0.0, stage);
         assert!((p - Vec3::new(11.0, 0.0, 0.0)).length() < 1e-5);
         // Yaw 90 about z then nothing: +y looks along -x.
-        let turn = CutsceneAction {
-            curves: vec![curve(90.0), curve(0.0), curve(0.0)],
-            ..Default::default()
+        let turn = Action {
+            curves: vec![base(90.0), base(0.0), base(0.0)],
+            ..action_of(ORIENTATION)
         };
-        let still = CutsceneActor::default();
+        let still = blank_actor();
         let q = orientation_at(&still, &turn, 0.0, (Vec3::ZERO, Quat::IDENTITY));
         assert!((q * Vec3::Y - Vec3::new(-1.0, 0.0, 0.0)).length() < 1e-5);
     }
@@ -1712,19 +1878,47 @@ mod tests {
     #[test]
     fn a_step_over_a_head_tracking_adds_no_substeps() {
         let cut = Cutscene {
-            actors: vec![CutsceneActor {
+            actors: vec![Actor {
                 id: 1,
-                actions: vec![CutsceneAction {
-                    kind_type: HEADTRACKING,
+                actions: vec![Action {
                     start: 0.0,
                     stop: 1.0,
-                    ..Default::default()
+                    ..action_of(HEADTRACKING)
                 }],
-                ..Default::default()
+                ..blank_actor()
             }],
-            ..Default::default()
+            ..blank_cut()
         };
         let acted = [Acted::default()];
         assert_eq!(step_times(&cut, &acted, 0.1, 0.2), [0.2]);
+    }
+
+    /// `ApplyGadStep` (0x007D92E0) samples a clip's travel at the time into the clip: the cut's clock less the action's
+    /// start, the first key before it; an action of another type has no travel.
+    #[test]
+    fn apply_gad_step_0x007d92e0_samples_the_travel_since_the_action_started() {
+        /// Fixture: the action's start on the cut's clock.
+        const START: f32 = 10.0;
+        let half = std::f32::consts::FRAC_PI_4;
+        let quarter_about_y = [0.0, half.sin(), 0.0, half.cos()];
+        let eighth = std::f32::consts::FRAC_PI_8;
+        let eighth_about_y = [0.0, eighth.sin(), 0.0, eighth.cos()];
+        let [qx, qy, qz, qw] = quarter_about_y;
+        let x = Action {
+            start: START,
+            ..blank_action(Kind::PlayAnimation(PlayAnimation {
+                gad_positions: position_keys(&[0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 4.0, 6.0]),
+                gad_orientations: orientation_keys(&[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, qx, qy, qz, qw]),
+                ..blank_animation()
+            }))
+        };
+        let near = |got: &[f32], want: &[f32]| got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-5);
+        let (position, orientation) = travel_at(&x, START + 0.5);
+        assert!(near(&position.expect("position keys"), &[1.0, 2.0, 3.0]), "{position:?}");
+        assert!(near(&orientation.expect("orientation keys"), &eighth_about_y), "{orientation:?}");
+        let (position, orientation) = travel_at(&x, START - 1.0);
+        assert!(near(&position.expect("position keys"), &[0.0, 0.0, 0.0]), "{position:?}");
+        assert!(near(&orientation.expect("orientation keys"), &[0.0, 0.0, 0.0, 1.0]), "{orientation:?}");
+        assert_eq!(travel_at(&action_of(POSITION), START), (None, None));
     }
 }

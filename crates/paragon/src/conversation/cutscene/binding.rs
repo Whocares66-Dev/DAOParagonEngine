@@ -15,13 +15,13 @@ use bevy::ecs::system::SystemParam;
 use bevy::ecs::world::CommandQueue;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use daolib_sys::CutsceneActor;
 use paragon_core::conversation::cutscene as rules;
 use paragon_core::conversation::cutscene::cutscene_player::{BindRecord, CutscenePlayer, EndPlace};
 use paragon_core::conversation::cutscene::step;
 use paragon_core::conversation::participants::{
     Participants, Released as LetGo, bind_object, erase, let_go, release_effects,
 };
+use paragon_formats::cutscene::Actor;
 
 /// `write` made on `entity` as `queue` is applied, passed by where the entity is gone, as `Commands`' `try_` and
 /// silenced writes are: a bind's and a release's writes to the app are queued beside the rules they interleave with,
@@ -177,7 +177,7 @@ pub(super) fn bind(
         let acts = actor
             .actions
             .iter()
-            .any(|x| matches!(x.kind_type, ANIMATION | POSITION | ORIENTATION));
+            .any(|x| matches!(x.kind.number(), ANIMATION | POSITION | ORIENTATION));
         // The null model draws nothing.
         let null = actor.model.eq_ignore_ascii_case("tools_null");
         // An effect's model (fxm_, fxa_: the mercury, a transition's glow) is the effects' to draw
@@ -258,7 +258,7 @@ pub(super) fn bind(
 /// holds them now, the actor's `FinalPos` and `FinalOri`, and whether the end puts it back (`Actor::Bind` 0x007E36B0).
 pub(super) fn record_bind(
     player: &mut CutscenePlayer,
-    actor: &CutsceneActor,
+    actor: &Actor,
     object: u32,
     world: &paragon_core::world::World,
 ) {
@@ -286,13 +286,13 @@ pub(super) fn record_bind(
 /// (`update`).
 pub(super) fn set_visible(
     world: &mut paragon_core::world::World,
-    actors: &[CutsceneActor],
+    actors: &[Actor],
     i: usize,
     acted: &mut Acted,
     visible: bool,
 ) {
-    let id = actors[i].id as i32;
-    let is_crust_parent = actors.iter().any(|a| a.crust_parent == Some(id));
+    let id = actors[i].id;
+    let is_crust_parent = actors.iter().any(|a| a.crust_target == Some(id));
     let (Some(object), Some(_model)) = (acted.object, acted.entity) else {
         return;
     };
@@ -333,7 +333,7 @@ pub(super) fn release(
         if playing.cut.actors[i]
             .actions
             .iter()
-            .any(|x| x.kind_type == CHANGE_VISIBILITY)
+            .any(|x| x.kind.number() == CHANGE_VISIBILITY)
         {
             let active = paragon_core::conversation::cutscene::actions::action_change_visibility_reset(
                 world,
@@ -389,7 +389,7 @@ pub(super) fn release(
             on_entity(queue, entity, |e| e.despawn());
             continue;
         }
-        if actor.actions.iter().any(|x| x.kind_type == ANIMATE_FACE) {
+        if actor.actions.iter().any(|x| x.kind.number() == ANIMATE_FACE) {
             let stop = paragon_core::conversation::cutscene::actions::action_animate_face_destructor(
                 playing.player.played_through(),
                 playing.shows_continue(),
@@ -513,9 +513,10 @@ fn suspend_area(world: &mut paragon_core::world::World, playing: &Playing) {
 mod tests {
     use super::*;
     use crate::conversation::cutscene::LineKey;
+    use crate::conversation::cutscene::tests_support::{action_of, blank_actor, blank_cut};
     use crate::vector::ToCore;
-    use daolib_sys::{Cutscene, CutsceneAction};
     use paragon_core::conversation::cutscene::actor::DEFAULT_HEIGHT;
+    use paragon_formats::cutscene::{Action, Cutscene};
 
     /// The teardown (0x007E10A0; DAOLib dev/CUTSCENES.md, 172313c): a line cut's creature whose own place and
     /// facing still equal those at binding goes to its FinalPos on the stage; one a script moved during the cut
@@ -534,14 +535,14 @@ mod tests {
                 Vec3::ZERO.core(),
             );
             let bound = Transform::from_xyz(1.0, 2.0, 0.0);
-            let actor = CutsceneActor {
+            let actor = Actor {
                 final_position: [10.0, 0.0, 0.0],
                 final_orientation: [0.0, 0.0, 0.0, 1.0],
-                ..default()
+                ..blank_actor()
             };
             let cut = Cutscene {
                 actors: vec![actor.clone(), actor],
-                ..default()
+                ..blank_cut()
             };
             let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), line);
             let mut entities = Vec::new();
@@ -615,14 +616,14 @@ mod tests {
         line: Option<LineKey>,
         stage: (Vec3, Quat),
     ) -> (Playing, Vec<(Entity, u32)>) {
-        let actor = CutsceneActor {
+        let actor = Actor {
             final_position: FINAL_AT.to_array(),
             final_orientation: [0.0, 0.0, 0.0, 1.0],
-            ..default()
+            ..blank_actor()
         };
         let cut = Cutscene {
             actors: vec![actor; kinds.len()],
-            ..default()
+            ..blank_cut()
         };
         let mut playing = Playing::new("t".into(), cut, stage, line);
         let mut bound = Vec::new();
@@ -786,7 +787,7 @@ mod tests {
             x.shown_automatic = false;
         }
         world.shown_on.clear();
-        let playing = Playing::new("t".into(), Cutscene::default(), (Vec3::ZERO, Quat::IDENTITY), None);
+        let playing = Playing::new("t".into(), blank_cut(), (Vec3::ZERO, Quat::IDENTITY), None);
         release_now(&mut ecs, playing, &mut world, None);
         let x = world.get(here).unwrap();
         assert!(x.shown_in_room && x.shown_automatic);
@@ -944,7 +945,7 @@ mod tests {
             world.get_mut(o).unwrap().shown_in_room = false;
         }
         world.shown_on.clear();
-        let playing = Playing::new("t".into(), Cutscene::default(), (Vec3::ZERO, Quat::IDENTITY), None);
+        let playing = Playing::new("t".into(), blank_cut(), (Vec3::ZERO, Quat::IDENTITY), None);
         suspend_area(&mut world, &playing);
         assert!(world.get(here).unwrap().shown_in_room);
         assert!(world.shown_on.contains(&here));
@@ -993,8 +994,8 @@ mod tests {
         world.get_mut(shown).unwrap().shown_in_room = true;
         world.shown_on.clear();
         let cut = Cutscene {
-            actors: vec![CutsceneActor::default(), CutsceneActor::default()],
-            ..default()
+            actors: vec![blank_actor(), blank_actor()],
+            ..blank_cut()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         playing.actors[0].object = Some(hidden);
@@ -1021,8 +1022,8 @@ mod tests {
             Vec3::ZERO.core(),
         );
         let cut = Cutscene {
-            actors: vec![CutsceneActor::default(), CutsceneActor::default()],
-            ..default()
+            actors: vec![blank_actor(), blank_actor()],
+            ..blank_cut()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), Some(("c".into(), 1)));
         let mut participants = Participants::default();
@@ -1065,8 +1066,8 @@ mod tests {
         let mut ecs = World::new();
         let mut world = paragon_core::world::World::default();
         let cut = Cutscene {
-            actors: vec![CutsceneActor::default()],
-            ..default()
+            actors: vec![blank_actor()],
+            ..blank_cut()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         let mut player = AnimationPlayer::default();
@@ -1094,12 +1095,12 @@ mod tests {
         const CRUST: u32 = 2;
         use paragon_core::world::state::effects_holder::HolderEffects;
         use paragon_core::world::state::object::ObjectType;
-        let actor = |id: u32, crust_parent: Option<i32>| CutsceneActor {
+        let actor = |id: u32, crust_target: Option<u32>| Actor {
             id,
-            crust_parent,
-            ..Default::default()
+            crust_target,
+            ..blank_actor()
         };
-        let hide = |actors: &[CutsceneActor]| {
+        let hide = |actors: &[Actor]| {
             let mut world = paragon_core::world::World::default();
             let creature = world.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO.core());
             let mut acted = Acted {
@@ -1114,7 +1115,7 @@ mod tests {
                 acted.out_of_scene,
             )
         };
-        let (requests, _, out) = hide(&[actor(PARENT, None), actor(CRUST, Some(PARENT as i32))]);
+        let (requests, _, out) = hide(&[actor(PARENT, None), actor(CRUST, Some(PARENT))]);
         assert!(
             requests.is_empty() && !out,
             "a crust parent's creature keeps its effects"
@@ -1144,17 +1145,14 @@ mod tests {
         (world, creature, acted)
     }
 
-    /// Fixture: a cut's actors, the first with id 1, the second with id 2 and `crust_parent`.
-    fn visible_actors(crust_parent: Option<i32>) -> Vec<CutsceneActor> {
+    /// Fixture: a cut's actors, the first with id 1, the second with id 2 and `crust_target`.
+    fn visible_actors(crust_target: Option<u32>) -> Vec<Actor> {
         vec![
-            CutsceneActor {
-                id: 1,
-                ..Default::default()
-            },
-            CutsceneActor {
+            Actor { id: 1, ..blank_actor() },
+            Actor {
                 id: 2,
-                crust_parent,
-                ..Default::default()
+                crust_target,
+                ..blank_actor()
             },
         ]
     }
@@ -1290,17 +1288,14 @@ mod tests {
         );
         let object = world.add(kind, "c", "c", area, Vec3::ZERO.core());
         set(world.get_mut(object).unwrap());
-        let change = CutsceneAction {
-            kind_type: CHANGE_VISIBILITY,
-            ..Default::default()
-        };
+        let change = action_of(CHANGE_VISIBILITY);
         let cut = Cutscene {
-            actors: vec![CutsceneActor {
+            actors: vec![Actor {
                 id: 1,
                 actions: vec![change; changes],
-                ..Default::default()
+                ..blank_actor()
             }],
-            ..default()
+            ..blank_cut()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), Some(("c".into(), 1)));
         playing.actors[0].entity = Some(ecs.spawn(Transform::default()).id());
@@ -1480,35 +1475,31 @@ mod tests {
             ),
         );
         let plays = || {
-            vec![CutsceneAction {
-                kind_type: ANIMATION,
+            vec![Action {
                 start: 0.0,
                 stop: 1.0,
-                ..Default::default()
+                ..action_of(ANIMATION)
             }]
         };
         let cut = Cutscene {
             actors: vec![
-                CutsceneActor {
+                Actor {
                     id: 1,
                     name: "guard".into(),
                     mapping_tag: "guard".into(),
                     model: FIXTURE_OWN_MODEL.into(),
                     actions: plays(),
-                    ..Default::default()
+                    ..blank_actor()
                 },
-                CutsceneActor {
+                Actor {
                     id: 2,
                     model: FIXTURE_OWN_MODEL.into(),
                     actions: plays(),
-                    ..Default::default()
+                    ..blank_actor()
                 },
-                CutsceneActor {
-                    id: 3,
-                    ..Default::default()
-                },
+                Actor { id: 3, ..blank_actor() },
             ],
-            ..Default::default()
+            ..blank_cut()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         // LoadCutscene's pair for the actor named "guard".
@@ -1562,16 +1553,16 @@ mod tests {
         crate::scripting::rules::rules_into(&mut ecs, world);
         crate::scripting::objects::spawn_drawing(&mut ecs, object, Transform::default());
         let cut = Cutscene {
-            actors: vec![CutsceneActor {
+            actors: vec![Actor {
                 id: 1,
                 mapping_tag: tag.into(),
                 lod,
                 scale: 1.0,
                 // The cut keeps every slot but the head's on.
                 inventory: 0x37,
-                ..Default::default()
+                ..blank_actor()
             }],
-            ..Default::default()
+            ..blank_cut()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         if paired {

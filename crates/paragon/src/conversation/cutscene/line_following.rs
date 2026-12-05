@@ -1,7 +1,7 @@
 //! The cutscene of a conversation's line: the line followed, its replies held.
 
 use crate::conversation::cutscene::binding::{Drawings, bind, release};
-use crate::conversation::cutscene::loading::read_cut;
+use crate::conversation::cutscene::loading::{read_cut, read_line_cut};
 use crate::conversation::cutscene::stage::set_stage_by_tag;
 use crate::conversation::cutscene::{Cutscenes, LineKey, Playing};
 use crate::conversation::dialogue::open_conversation::{Dialogue, RepliesHeld};
@@ -12,7 +12,6 @@ use crate::vector::ToGlam;
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::ecs::world::CommandQueue;
 use bevy::prelude::*;
-use daolib_sys::Cutscene;
 use paragon_core::conversation::participants::{admit, erase, release_effects};
 use paragon_formats::conversation::Cut;
 
@@ -110,7 +109,8 @@ fn follow_with(
         let cut = if matches!(line.cut, Some(Cut::InLine)) {
             install
                 .read(&format!("{file}.dlg"))
-                .and_then(|b| Cutscene::of_line(&b, at))
+                .map_err(|e| e.to_string())
+                .and_then(|b| read_line_cut(&b, at))
         } else {
             let stem = cut_name.strip_suffix(".cut").unwrap_or(cut_name);
             read_cut(&install, stem)
@@ -152,7 +152,8 @@ fn follow_with(
                     let file = file.strip_suffix(".stg").unwrap_or(&file);
                     playing.stage_file = install
                         .read(&format!("{file}.stg"))
-                        .and_then(|b| daolib_sys::Stage::parse(&b))
+                        .map_err(|e| e.to_string())
+                        .and_then(|b| paragon_formats::stage::Stage::parse(&b).map_err(|e| e.to_string()))
                         .inspect_err(|e| warn!("line cut: stage {file}.stg: {e}"))
                         .ok();
                 }

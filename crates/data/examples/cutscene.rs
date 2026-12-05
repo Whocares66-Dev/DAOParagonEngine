@@ -1,8 +1,10 @@
 //! Prints a cutscene: its length, frames a second, blend tree and stage, and each actor with its
 //! actions (type, times, curves' vertices): `cargo run -p paragon-data --example cutscene -- bhmcs_intro`, or a
 //! conversation's line's cut `-- bhm100_jowan 23`.
-use daolib_sys::{Cutscene, Index};
+use daolib_sys::Index;
 use paragon_formats::conversation::{Conversation, Cut};
+use paragon_formats::cutscene::{Cutscene, Kind};
+use paragon_formats::gff4;
 fn main() {
     let name = std::env::args()
         .nth(1)
@@ -12,17 +14,17 @@ fn main() {
         std::path::PathBuf::from,
     );
     let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).unwrap();
-    let cut = match std::env::args().nth(2).and_then(|l| l.parse::<u32>().ok()) {
+    let cut = match std::env::args().nth(2).and_then(|l| l.parse::<usize>().ok()) {
         Some(at) => {
             let bytes = index.read(&format!("{name}.dlg")).unwrap();
             let c = Conversation::parse(&bytes).unwrap();
-            let l = c.lines[at as usize].as_ref().unwrap();
+            let l = c.lines[at].as_ref().unwrap();
             println!(
                 "line {at}: cut {:?} stage {:?} at speaker {:?} speaker {:?}",
                 l.cut, l.stage_name, l.stage_at_current_location, l.speaker
             );
             match &l.cut {
-                Some(Cut::InLine) => Cutscene::of_line(&bytes, at).unwrap(),
+                Some(Cut::InLine) => Cutscene::of_line(&gff4::File::parse(&bytes).unwrap(), at).unwrap(),
                 Some(Cut::Named(Some(name))) => {
                     let n = name.strip_suffix(".cut").unwrap_or(name);
                     Cutscene::parse(&index.read(&format!("{n}.cut")).unwrap()).unwrap()
@@ -55,52 +57,75 @@ fn main() {
         );
         for x in &a.actions {
             let mut extra = String::new();
-            for (k, v) in [
-                ("anim", &x.animation),
-                ("vo", &x.vo_bank),
-                ("tag", &x.tag),
-                ("effect", &x.effect),
-                ("sound", &x.sound),
-            ] {
-                if !v.is_empty() {
-                    extra.push_str(&format!(" {k} {v:?}"));
+            let (mut speed, mut offset) = (0.0, 0.0);
+            match &x.kind {
+                Kind::PlayAnimation(animation) => {
+                    extra.push_str(&format!(" anim {:?}", animation.animation));
+                    (speed, offset) = (animation.speed, animation.start_offset);
                 }
-            }
-            if x.stage_camera_default {
-                extra.push_str(" [default camera]");
-            }
-            if x.stage_camera_henchman {
-                extra.push_str(" [henchman camera]");
-            }
-            if x.actor >= 0 {
-                extra.push_str(&format!(" actor {}", x.actor));
-            }
-            if x.text != u32::MAX && x.text != 0 {
-                extra.push_str(&format!(" text {}", x.text));
+                Kind::SpeakLine(line) => {
+                    if !line.vo_bank.is_empty() {
+                        extra.push_str(&format!(" vo {:?}", line.vo_bank));
+                    }
+                    if let Some(text) = &line.text {
+                        extra.push_str(&format!(" text {}", text.strref));
+                    }
+                }
+                Kind::AnimateFace(face) => {
+                    if let Some(text) = &face.text {
+                        extra.push_str(&format!(" text {}", text.strref));
+                    }
+                }
+                Kind::JumpToCamera(jump) => {
+                    extra.push_str(&format!(" tag {:?}", jump.tag));
+                    if jump.place_default {
+                        extra.push_str(" [default camera]");
+                    }
+                    if jump.henchman {
+                        extra.push_str(" [henchman camera]");
+                    }
+                }
+                Kind::JumpToPlace(jump) => extra.push_str(&format!(" tag {:?} look at {:?}", jump.tag, jump.look_at)),
+                Kind::FrameBufferEffect(effect) => extra.push_str(&format!(" effect {:?}", effect.effect)),
+                Kind::Sound { event } => extra.push_str(&format!(" sound {event:?}")),
+                Kind::MakeActiveCamera { camera: Some(id) } => extra.push_str(&format!(" actor {id}")),
+                Kind::Headtracking(look) => {
+                    if let Some(id) = look.target {
+                        extra.push_str(&format!(" actor {id}"));
+                    }
+                }
+                Kind::LinkToActor(link) => extra.push_str(&format!(" actor {} node {}", link.target, link.node)),
+                _ => {}
             }
             println!(
                 "  {} {:2} cat {:2} {:8.3}..{:8.3} speed {:.2} off {:.2} curves {}{extra}",
-                x.kind,
-                x.kind_type,
+                x.template,
+                x.kind.number(),
                 x.category,
                 x.start,
                 x.stop.min(9999.0),
-                x.speed,
-                x.start_offset,
+                speed,
+                offset,
                 x.curves.len()
             );
-            for p in &x.parameters {
-                println!(
-                    "      parameter {:?} value {} curve {:?} element {:?}",
-                    p.name, p.value, p.curve, p.vector
-                );
+            if let Kind::FrameBufferEffect(effect) = &x.kind {
+                for p in &effect.parameters {
+                    println!(
+                        "      parameter {:?} value {} curve {} element {}",
+                        p.name, p.value, p.curve, p.element
+                    );
+                }
             }
             if verbose {
                 for c in &x.curves {
                     let v: Vec<String> = c
                         .vertices
                         .iter()
-                        .map(|v| format!("({:.2},{:.2},{})", v.time, v.value, v.transition))
+                        .enumerate()
+                        .map(|(k, v)| {
+                            let transition = c.transitions.get(k).map_or(0, |t| t.kind);
+                            format!("({:.2},{:.2},{transition})", v.time, v.value)
+                        })
                         .collect();
                     println!("      base {:.2}: {}", c.base, v.join(" "));
                 }

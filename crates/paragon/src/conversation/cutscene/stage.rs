@@ -4,8 +4,9 @@ use crate::conversation::cutscene::JUMP_TO_PLACE;
 use crate::vector::ToCore;
 use crate::vector::ToGlam;
 use bevy::prelude::*;
-use daolib_sys::{Cutscene, CutsceneAction};
 use paragon_core::conversation::cutscene::step;
+use paragon_formats::cutscene::{Action, Cutscene, JumpToCamera, Kind};
+use paragon_formats::stage::Stage;
 
 /// The tag of the stage camera a JumpToCamera goes to (its first run, 0x007DF35F to 0x007DF45D;
 /// lib-agent-2, DAOLib dev/CUTSCENES.md, #203): with CutsceneActionStageCameraHenchman (5571, which
@@ -13,33 +14,36 @@ use paragon_core::conversation::cutscene::step;
 /// sent to by a JumpToPlace, or the action's own tag where that actor has none, or "" where there
 /// is no henchman's actor; with CutsceneActionStageCameraDefault (5570) the default camera of the
 /// place the action's tag names (0x007D1E10, "" where no place has it); else the tag itself.
-pub(super) fn camera_tag(
-    x: &CutsceneAction,
-    file: &daolib_sys::Stage,
-    cut: &Cutscene,
-    henchman: Option<usize>,
-) -> String {
+pub(super) fn camera_tag(x: &JumpToCamera, file: &Stage, cut: &Cutscene, henchman: Option<usize>) -> String {
     let default_of = |place: &str| file.place(place).map(|p| p.default_camera.clone()).unwrap_or_default();
-    if x.stage_camera_henchman {
+    if x.henchman {
         let Some(actor) = henchman.and_then(|i| cut.actors.get(i)) else {
             return String::new();
         };
-        return match actor.actions.iter().find(|a| a.kind_type == JUMP_TO_PLACE) {
-            Some(first) => default_of(&first.tag),
+        return match actor.actions.iter().find(|a| a.kind.number() == JUMP_TO_PLACE) {
+            Some(first) => default_of(place_tag(first)),
             None => x.tag.clone(),
         };
     }
-    if x.stage_camera_default {
+    if x.place_default {
         return default_of(&x.tag);
     }
     x.tag.clone()
+}
+
+/// The place a JumpToPlace (25) names (its Tag, 1); empty for an action of another type.
+fn place_tag(x: &Action) -> &str {
+    match &x.kind {
+        Kind::JumpToPlace(jump) => &jump.tag,
+        _ => "",
+    }
 }
 
 /// What a stage camera's look-at reads of the cut (`ActionJumpToCamera::PlaceStageCamera` 0x007DEAF0): the stage, the cut's actors
 /// in the player's list order (+0x1CC, [`Playing::step_order`]), their heights by actor, and the ground.
 pub(super) struct StageView<'a> {
     pub(super) stage: (Vec3, Quat),
-    pub(super) file: Option<&'a daolib_sys::Stage>,
+    pub(super) file: Option<&'a Stage>,
     pub(super) cut: &'a Cutscene,
     pub(super) order: &'a [usize],
     pub(super) heights: &'a [f32],
@@ -59,8 +63,8 @@ impl StageView<'_> {
                 self.cut.actors[a]
                     .actions
                     .iter()
-                    .filter(|x| x.kind_type == JUMP_TO_PLACE)
-                    .map(|x| (x.tag.as_str(), x.start, x.stop))
+                    .filter(|x| x.kind.number() == JUMP_TO_PLACE)
+                    .map(|x| (place_tag(x), x.start, x.stop))
                     .collect()
             })
             .collect();
@@ -103,7 +107,7 @@ impl StageView<'_> {
     /// its position and orientation.
     pub(super) fn place_stage_camera(
         &self,
-        camera: &daolib_sys::StageCamera,
+        camera: &paragon_formats::stage::Camera,
         time: f32,
         position: Vec3,
         orientation: Quat,
@@ -114,7 +118,7 @@ impl StageView<'_> {
         };
         match camera.looking_at_type {
             2 => {
-                let (a, b) = (camera.looking_from.as_str(), camera.looking_at.as_str());
+                let (a, b) = (camera.looking_from.as_str(), camera.looking_at_primary.as_str());
                 let (Some(height_b), Some(height_a)) = (height_of(b), height_of(a)) else {
                     return (position, orientation);
                 };
@@ -134,9 +138,9 @@ impl StageView<'_> {
             }
             1 | 3 => {
                 let places: Vec<paragon_core::conversation::cutscene::actions::LookPlace> =
-                    std::iter::once(camera.looking_at.as_str())
+                    std::iter::once(camera.looking_at_primary.as_str())
                         .chain(paragon_core::conversation::cutscene::actions::look_at_seconds(
-                            &camera.looking_at_second,
+                            &camera.looking_at_secondary,
                         ))
                         .map(|tag| paragon_core::conversation::cutscene::actions::LookPlace {
                             ground_delta: self.get_ground_delta(tag),
@@ -215,29 +219,87 @@ pub(super) fn set_stage_by_tag(
 /// bound), whole, as core's [`paragon_core::conversation::cutscene::actor_list::apply_henchman_actions`]: the henchman actor's animation actions after the first removed, the
 /// cut's own henchman list (CutsceneHenchmanActions, +0x230) added to it, and the head-tracking actions aimed at
 /// [`paragon_core::conversation::cutscene::actor_list::HENCHMAN_TARGET`] (0x007DF2B1) removed from the henchman's list and aimed at its id (`Actor+0x1C`) on every other actor.
+///
+/// Core's rule reads and writes a head tracking's target as the exe holds it, a signed id (-1 for none): each action goes
+/// to it beside that id ([`TrackedAction`]) and comes back with the target it was given.
 pub(super) fn apply_henchman_actions(cut: &mut Cutscene, henchman: usize) {
     let id = i32::try_from(cut.actors[henchman].id).unwrap_or(-1);
-    let mut lists: Vec<Vec<CutsceneAction>> = cut.actors.iter_mut().map(|a| std::mem::take(&mut a.actions)).collect();
+    let mut lists: Vec<Vec<TrackedAction>> = cut
+        .actors
+        .iter_mut()
+        .map(|a| std::mem::take(&mut a.actions).into_iter().map(TrackedAction::of).collect())
+        .collect();
+    let template: Vec<TrackedAction> = cut.henchman_actions.iter().cloned().map(TrackedAction::of).collect();
     paragon_core::conversation::cutscene::actor_list::apply_henchman_actions(
         &mut lists,
         henchman,
         id,
-        &cut.henchman_actions,
-        |x| x.kind_type,
-        |x| &mut x.actor,
+        &template,
+        |x| x.action.kind.number(),
+        |x| &mut x.target,
     );
     for (actor, list) in cut.actors.iter_mut().zip(lists) {
-        actor.actions = list;
+        actor.actions = list.into_iter().map(TrackedAction::into_action).collect();
+    }
+}
+
+/// An action with its head tracking's target (+0x28) as the exe holds it, a signed id, -1 for none (and for an action that
+/// is no head tracking, whose target nothing reads).
+#[derive(Clone)]
+struct TrackedAction {
+    action: Action,
+    target: i32,
+}
+
+/// The id a head tracking's target of none is held as (+0x28): the -1 the exe compares against.
+const NO_TARGET: i32 = -1;
+
+impl TrackedAction {
+    fn of(action: Action) -> Self {
+        let target = match &action.kind {
+            Kind::Headtracking(look) => look.target.map_or(NO_TARGET, u32::cast_signed),
+            _ => NO_TARGET,
+        };
+        Self { action, target }
+    }
+
+    /// The action with the target it was given, a head tracking's put back as the file's id (none for -1).
+    fn into_action(self) -> Action {
+        let mut action = self.action;
+        if let Kind::Headtracking(look) = &mut action.kind {
+            look.target = (self.target != NO_TARGET).then_some(self.target.cast_unsigned());
+        }
+        action
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::conversation::cutscene::tests_support::snap_to_walkmesh;
-    use crate::conversation::cutscene::{ANIMATION, HEADTRACKING, JUMP_TO_CAMERA};
-    use daolib_sys::CutsceneActor;
+    use crate::conversation::cutscene::tests_support::{
+        action_of, blank_action, blank_actor, blank_cut, jump_to_place, look_at, snap_to_walkmesh,
+    };
+    use crate::conversation::cutscene::{ANIMATION, HEADTRACKING};
     use paragon_core::conversation::cutscene::actor_list::HENCHMAN_TARGET;
+    use paragon_formats::cutscene::{Actor, Headtracking};
+    use paragon_formats::stage::{Camera, Place};
+
+    /// A head tracking's target as the exe holds it, a signed id (-1 for none); -1 for an action of another type.
+    fn target_of(x: &Action) -> i32 {
+        match &x.kind {
+            Kind::Headtracking(look) => look.target.map_or(-1, u32::cast_signed),
+            _ => -1,
+        }
+    }
+
+    /// A stage camera jump to a tag with its two flags: the place's default camera (5570) and the henchman's (5571).
+    fn camera_jump(tag: &str, place_default: bool, henchman: bool) -> JumpToCamera {
+        JumpToCamera {
+            tag: tag.into(),
+            place_default,
+            henchman,
+        }
+    }
 
     /// `CutscenePlayer::ApplyHenchmanActions` 0x007DF120 on a cut's actors: the henchman's later animations go (0x007DF193), the
     /// cut's own list is added (`Actor::AddAction`), and the head-tracking aimed at [`HENCHMAN_TARGET`] (0x007DF2B1) is dropped from
@@ -256,20 +318,21 @@ mod tests {
         const SECOND: f32 = 2.0;
         /// Fixture: the start of the template's animation.
         const TEMPLATE: f32 = 3.0;
-        let look = |target: i32| CutsceneAction {
-            kind_type: HEADTRACKING,
-            actor: target,
-            ..Default::default()
+        // The exe's target is a signed id: the henchman target is a negative one, kept as its bits.
+        let look = |target: i32| {
+            blank_action(Kind::Headtracking(Headtracking {
+                target: Some(target.cast_unsigned()),
+                ..look_at(0)
+            }))
         };
-        let animation = |start: f32| CutsceneAction {
-            kind_type: ANIMATION,
+        let animation = |start: f32| Action {
             start,
-            ..Default::default()
+            ..action_of(ANIMATION)
         };
-        let actor = |id: u32, actions: Vec<CutsceneAction>| CutsceneActor {
+        let actor = |id: u32, actions: Vec<Action>| Actor {
             id,
             actions,
-            ..Default::default()
+            ..blank_actor()
         };
         let mut cut = Cutscene {
             actors: vec![
@@ -285,55 +348,49 @@ mod tests {
                 actor(BYSTANDER_ID, vec![look(HENCHMAN_TARGET), look(OTHER_TARGET)]),
             ],
             henchman_actions: vec![animation(TEMPLATE), look(HENCHMAN_TARGET)],
-            ..Default::default()
+            ..blank_cut()
         };
         apply_henchman_actions(&mut cut, 0);
         let own = &cut.actors[0].actions;
         // The first animation stays, the second goes, the template's animation is added after them, and its head-tracking action aimed
         // at the henchman target is removed with the other (the walk follows the adding).
         assert_eq!(
-            own.iter().map(|x| (x.kind_type, x.start)).collect::<Vec<_>>(),
+            own.iter().map(|x| (x.kind.number(), x.start)).collect::<Vec<_>>(),
             [(ANIMATION, FIRST), (HEADTRACKING, 0.0), (ANIMATION, TEMPLATE)]
         );
-        assert_eq!(own[1].actor, OTHER_TARGET);
+        assert_eq!(target_of(&own[1]), OTHER_TARGET);
         assert_eq!(
-            cut.actors[1].actions.iter().map(|x| x.actor).collect::<Vec<_>>(),
+            cut.actors[1].actions.iter().map(target_of).collect::<Vec<_>>(),
             [HENCHMAN_ID as i32, OTHER_TARGET]
         );
     }
 
     #[test]
     fn a_jump_to_camera_finds_its_camera_by_the_henchmans_place_then_a_place_then_its_tag() {
-        let place = |tag: &str, camera: &str| daolib_sys::StagePlace {
+        let place = |tag: &str, camera: &str| Place {
             tag: tag.into(),
             position: [0.0; 3],
             orientation: [0.0, 0.0, 0.0, 1.0],
             default_camera: camera.into(),
         };
-        let file = daolib_sys::Stage {
+        let file = Stage {
             places: vec![place("node1", "cam2_1_2"), place("node2", "cam2_3_2")],
             cameras: vec![],
         };
-        let jump = |kind: u8, tag: &str| CutsceneAction {
-            kind_type: kind,
-            tag: tag.into(),
-            ..default()
-        };
         // The henchman's actor is sent to node2 first, then node1.
-        let henchman = CutsceneActor {
+        let henchman = Actor {
             name: "OWNER".into(),
-            actions: vec![jump(JUMP_TO_PLACE, "node2"), jump(JUMP_TO_PLACE, "node1")],
-            ..default()
+            actions: vec![
+                blank_action(jump_to_place("node2")),
+                blank_action(jump_to_place("node1")),
+            ],
+            ..blank_actor()
         };
         let cut = Cutscene {
-            actors: vec![CutsceneActor::default(), henchman],
-            ..default()
+            actors: vec![blank_actor(), henchman],
+            ..blank_cut()
         };
-        let camera = |default, henchman_flag, tag: &str| CutsceneAction {
-            stage_camera_default: default,
-            stage_camera_henchman: henchman_flag,
-            ..jump(JUMP_TO_CAMERA, tag)
-        };
+        let camera = |default, henchman_flag, tag: &str| camera_jump(tag, default, henchman_flag);
         // alistair_main line 1351: the henchman flag, its tag an actor's.
         assert_eq!(
             camera_tag(&camera(false, true, "gen00fl_alistair"), &file, &cut, Some(1)),
@@ -359,22 +416,16 @@ mod tests {
 
     /// The default camera of the place a StageCameraDefault JumpToCamera's tag names, as
     /// `Stage::GetPlaceDefaultCamera` (0x007D1E10) gives it through `Stage::FindPlaceByTag` (0x007D19A0).
-    fn place_default_camera(places: Vec<daolib_sys::StagePlace>, tag: &str) -> String {
-        let file = daolib_sys::Stage {
+    fn place_default_camera(places: Vec<Place>, tag: &str) -> String {
+        let file = Stage {
             places,
             cameras: vec![],
         };
-        let action = CutsceneAction {
-            kind_type: JUMP_TO_CAMERA,
-            tag: tag.into(),
-            stage_camera_default: true,
-            ..default()
-        };
-        camera_tag(&action, &file, &Cutscene::default(), None)
+        camera_tag(&camera_jump(tag, true, false), &file, &blank_cut(), None)
     }
 
-    fn stage_place(tag: &str, camera: &str) -> daolib_sys::StagePlace {
-        daolib_sys::StagePlace {
+    fn stage_place(tag: &str, camera: &str) -> Place {
+        Place {
             tag: tag.into(),
             position: [0.0; 3],
             orientation: [0.0, 0.0, 0.0, 1.0],
@@ -467,41 +518,39 @@ mod tests {
             return;
         };
         // Two places on Ostagar's ramp, at z 0 in a stage put at (648, 278): the ground isn't at 0.
-        let place = |tag: &str, x: f32| daolib_sys::StagePlace {
+        let place = |tag: &str, x: f32| Place {
             tag: tag.into(),
             position: [x, 0.0, 0.0],
             orientation: [0.0, 0.0, 0.0, 1.0],
             default_camera: String::new(),
         };
-        let file = daolib_sys::Stage {
+        let file = Stage {
             places: vec![place("actor1", 0.0), place("actor2", 4.0)],
             cameras: vec![],
         };
         let stage = (Vec3::new(648.0, 278.0, 0.0), Quat::IDENTITY);
         // Each actor jumped to the place of its name from the start.
-        let actor = |name: &str| CutsceneActor {
+        let actor = |name: &str| Actor {
             name: name.into(),
-            actions: vec![CutsceneAction {
-                kind_type: JUMP_TO_PLACE,
+            actions: vec![Action {
                 start: 0.0,
                 stop: 1.0,
-                tag: name.into(),
-                ..default()
+                ..blank_action(jump_to_place(name))
             }],
-            ..default()
+            ..blank_actor()
         };
         let cut = Cutscene {
             actors: vec![actor("actor1"), actor("actor2")],
-            ..default()
+            ..blank_cut()
         };
-        let camera = |kind: u8, second: &str| daolib_sys::StageCamera {
+        let camera = |kind: u8, second: &str| Camera {
             tag: "cam".into(),
             position: [0.0; 3],
             orientation: [0.0, 0.0, 0.0, 1.0],
             fov: 35.0,
             looking_from: String::new(),
-            looking_at: "actor1".into(),
-            looking_at_second: second.into(),
+            looking_at_primary: "actor1".into(),
+            looking_at_secondary: second.into(),
             looking_at_type: kind,
         };
         // SnapToWalkmesh's z (0x007DA4F0: TraceGroundHeight's highest accepted hit, 0x007D8EB0), 0 where it meets nothing: what
