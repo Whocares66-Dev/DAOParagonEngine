@@ -1,7 +1,7 @@
 //! The oracle for paragon-formats' readers of models and their animation (#565, stage 8): every file of each kind in
 //! the player's install read both ways, by DAOLib (through daolib-sys) and by `paragon_formats`, and every value
 //! daolib-sys gives compared, the first files and fields that differ named. A vertex element's values, a chunk's
-//! indices and a channel's keys are compared by a hash of their bits. Skipped where there is no install
+//! indices and a cloth's mesh at rest are compared by a hash of their bits. Skipped where there is no install
 //! (PARAGON_GAME names another). The counts are printed (`-- --nocapture`).
 
 use std::collections::{BTreeSet, HashMap};
@@ -158,8 +158,13 @@ fn the_installs_meshes_read_as_daolib_reads_them() {
             for (their_usage, our_usage) in USAGES {
                 for usage_index in 0..USAGE_INDICES {
                     let element = chunk.find(our_usage, usage_index);
-                    if theirs.format(c, their_usage, usage_index) != element.map(|e| e.format as u8) {
+                    let their_format = theirs.format(c, their_usage, usage_index);
+                    if their_format != element.map(|e| e.format as u8) {
                         differs(&format!("{our_usage:?} {usage_index}'s format"));
+                    }
+                    // Neither has the element: no values to ask for (daolib-sys makes room for them before it asks).
+                    if their_format.is_none() && element.is_none() {
+                        continue;
                     }
                     let their_values = theirs.floats(c, their_usage, usage_index);
                     let our_values = element.and_then(|e| chunk.floats(e));
