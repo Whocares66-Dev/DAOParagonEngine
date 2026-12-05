@@ -120,7 +120,7 @@ impl Functions<'_> {
                         if let Some(module) = self
                             .game
                             .world
-                            .get_mut(module)
+                            .script_state_mut(module)
                             .filter(|module| module.locals.strings.contains_key(RUNSCRIPT_VAR))
                         {
                             module.locals.strings.insert(RUNSCRIPT_VAR.to_owned(), text.to_owned());
@@ -203,7 +203,7 @@ mod tests {
         let mut world = World::default();
         let module = world.module();
         world
-            .get_mut(module)
+            .script_state_mut(module)
             .unwrap()
             .locals
             .strings
@@ -240,7 +240,7 @@ mod tests {
 
     fn variable(world: &World) -> Option<String> {
         world
-            .get(world.module())
+            .script_state(world.module())
             .unwrap()
             .locals
             .strings
@@ -280,7 +280,7 @@ mod tests {
         assert_eq!(answer, "Failure: No such script");
         assert!(log.is_empty(), "{log:?}");
         assert_eq!(variable(&world).as_deref(), Some("old"));
-        let module = world.get(world.module()).unwrap();
+        let module = world.script_state(world.module()).unwrap();
         assert!(!module.locals.is_changed(LocalKind::Text, RUNSCRIPT_VAR));
     }
 
@@ -344,7 +344,7 @@ mod tests {
         let module = world.module();
         assert!(
             !world
-                .get(module)
+                .script_state(module)
                 .unwrap()
                 .locals
                 .is_changed(LocalKind::Text, RUNSCRIPT_VAR)
@@ -353,7 +353,7 @@ mod tests {
         assert_eq!(variable(&world).as_deref(), Some("12"));
         assert!(
             world
-                .get(module)
+                .script_state(module)
                 .unwrap()
                 .locals
                 .is_changed(LocalKind::Text, RUNSCRIPT_VAR)

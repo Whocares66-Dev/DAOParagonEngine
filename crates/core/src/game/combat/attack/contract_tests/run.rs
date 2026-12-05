@@ -293,7 +293,7 @@ fn an_attacks_turn_fails_in_its_order_before_the_scripts() {
             Case::OwnerPlaceable => {
                 let area = w.place(target).unwrap().area;
                 owner = w.add(ObjectType::Placeable, "post", "post", area, Vec3::ZERO);
-                w.get_mut(owner).unwrap().script = "owner_core".into();
+                w.script_state_mut(owner).unwrap().script = "owner_core".into();
             }
             Case::OwnerGone => owner = OBJECT_INVALID,
             Case::Flags(flags) => hold_flags(&mut w, owner, flags),

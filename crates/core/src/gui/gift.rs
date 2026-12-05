@@ -62,9 +62,9 @@ mod tests {
         }
         let mut w = World::default();
         let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
-        w.get_mut(f).unwrap().script = "gifted".into();
+        w.script_state_mut(f).unwrap().script = "gifted".into();
         let g = w.add(ObjectType::Creature, "g", "", w.module(), Vec3::ZERO);
-        w.get_mut(g).unwrap().script = "waiting".into();
+        w.script_state_mut(g).unwrap().script = "waiting".into();
         let item = w.add(ObjectType::Item, "i", "", w.module(), Vec3::ZERO);
         let at = w.world_ms();
         w.queue_to(
@@ -96,7 +96,7 @@ mod tests {
         }
         let mut w = World::default();
         let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
-        w.get_mut(f).unwrap().script = "gifted".into();
+        w.script_state_mut(f).unwrap().script = "gifted".into();
         let item = w.add(ObjectType::Item, "i", "", w.module(), Vec3::ZERO);
         let mut scripts = Loads(Vec::new());
         let mut functions = crate::scripting::delivery::functions(&mut w);

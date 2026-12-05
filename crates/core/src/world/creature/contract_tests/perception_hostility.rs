@@ -269,7 +269,7 @@ fn a_change_in_an_earlier_turn_is_announced_by_a_later_turn_of_the_same_frame() 
     // A's turn comes before B's: the higher AI level first.
     crate::ai::ai_level::store_ai_level(&mut w, a, 4);
     crate::ai::ai_level::store_ai_level(&mut w, b, 3);
-    w.get_mut(a).unwrap().script = "a_handler".into();
+    w.script_state_mut(a).unwrap().script = "a_handler".into();
     fn frame<'a>(w: &'a mut World, scripts: Option<&'a mut (dyn crate::scripting::events::Scripts + 'a)>) {
         let mut f = crate::scripting::delivery::functions(w);
         f.game.scripts = scripts;

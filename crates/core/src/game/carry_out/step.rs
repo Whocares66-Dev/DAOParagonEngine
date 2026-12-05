@@ -116,12 +116,13 @@ pub trait CommandHost<N> {
     fn stop_left(&self, world: &World, object: u32) -> f32;
     /// The placeable's use spot (`CCPlaceable::GetUseSpot` 0x0074F240) for a user at `user` of that personal space and eye
     /// height; `retry` its 5th argument; `probe` the user's, for IsLocationSafe's ray in its GetSafeLocation calls. None where
-    /// its melee ring has no room.
+    /// its melee ring has no room. `target_locals` are the placeable's local variables.
     fn use_spot(
         &self,
         grid: &WalkGrid,
         target: &Object,
         target_place: &crate::world::state::object::place::Place,
+        target_locals: &crate::world::state::script_variables::Locals,
         user: Vec3,
         personal_space: f32,
         eye: f32,

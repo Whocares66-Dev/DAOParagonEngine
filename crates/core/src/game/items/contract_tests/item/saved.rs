@@ -768,6 +768,7 @@ fn a_loaded_item_is_the_object_of_its_saved_id_under_its_saved_tag() {
     let id = restored(&mut b, c, &item);
     assert_eq!(id, SAVED_ID);
     let o = b.w.get(id).unwrap();
-    assert_eq!((&*o.tag, o.locals.ints.get("COUNTER").copied()), ("kept", Some(5)));
+    let locals = &b.w.script_state(id).unwrap().locals;
+    assert_eq!((&*o.tag, locals.ints.get("COUNTER").copied()), ("kept", Some(5)));
     assert!(o.item.as_ref().unwrap().plot);
 }

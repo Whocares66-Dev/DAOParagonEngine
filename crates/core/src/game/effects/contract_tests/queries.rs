@@ -226,7 +226,11 @@ fn the_effect_flags_are_the_class_default_ored_with_every_valid_effects() {
     // Placed dead (CREATURE_SPAWN_DEAD 2): its SimulateDeath carries the mark at engine flag 4 and lays flags 0.
     let faker = drawn(&mut w, "");
     let spawn_dead = crate::game::effects::death::SPAWN_DEAD;
-    w.get_mut(faker).unwrap().locals.ints.insert(spawn_dead.into(), 2);
+    w.script_state_mut(faker)
+        .unwrap()
+        .locals
+        .ints
+        .insert(spawn_dead.into(), 2);
     rule(&mut w, None, |f| {
         crate::game::effects::death::spawn_dead(&mut f.game, faker)
     });

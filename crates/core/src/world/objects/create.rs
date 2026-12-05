@@ -124,9 +124,13 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
             if made_active {
                 game.world.make_unshown(id);
             }
+            let s = game.world.script_state_mut(id).expect("just added");
+            s.script = t.script;
+            s.locals = t.locals;
+            if !script.is_empty() {
+                s.script = script.to_string();
+            }
             let o = game.world.get_mut(id).expect("just added");
-            o.script = t.script;
-            o.locals = t.locals;
             for (key, v) in t.state {
                 o.set_field(key, crate::world::state::record::Value::Int(v));
             }
@@ -138,9 +142,6 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
                 c.perception.set_range(range);
             }
             crate::world::area::load_template_dialog(o, &t.dialog);
-            if !script.is_empty() {
-                o.script = script.to_string();
-            }
             // The template's lists (`LoadTemplateAbilityLists` 0x0071F1F0, from `LoadFromTemplate`): each ability given
             // with its passive, before the items.
             lists::give_template_abilities(
@@ -226,7 +227,7 @@ fn take_pooled(game: &mut Game<'_>, area: u32, name: &str, l: Location, script: 
     // An activation makes the controller and its snap ([`crate::world::World::set_active`]).
     script_commands::set_active(game, id, active);
     if !script.is_empty()
-        && let Some(o) = game.world.get_mut(id)
+        && let Some(o) = game.world.script_state_mut(id)
     {
         o.script = script.to_string();
     }

@@ -77,7 +77,7 @@ pub fn create_hero_from_chargen(
     let joined = |w: &crate::world::World| !crate::game::party::membership::members(w).is_empty();
     if !joined(world) {
         if made {
-            if let Some(h) = world.get_mut(hero) {
+            if let Some(h) = world.script_state_mut(hero) {
                 h.script = "player_core".into();
             }
             crate::game::party::membership::set_follower_state(world, hero, crate::game::party::membership::ACTIVE);

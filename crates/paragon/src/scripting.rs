@@ -66,11 +66,14 @@ pub fn hero_template_script(world: &mut World, install: &daolib_sys::Index, hero
     let Some(t) = paragon_data::templates::template_script(install, &format!("{template}.utc")) else {
         return false;
     };
+    let Some(s) = world.script_state_mut(hero) else {
+        return false;
+    };
+    s.script = t.script;
+    s.locals = t.locals;
     let Some(h) = world.get_mut(hero) else {
         return false;
     };
-    h.script = t.script;
-    h.locals = t.locals;
     // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at 0x00748CB9).
     if let Some(c) = h.creature_data_mut() {
         c.morph_name = paragon_core::animation::character::set_morph_name(&t.head_morph).to_owned();
@@ -134,7 +137,7 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
             world.module_name = SINGLE_PLAYER_MODULE.into();
             let module = world.module();
             let mut declared = paragon_core::world::state::script_variables::Locals::default();
-            if let Some(m) = world.get_mut(module) {
+            if let Some(m) = world.script_state_mut(module) {
                 m.script = campaign.script.clone();
                 for (name, kind, value) in campaign.variables {
                     use daolib_sys::CampaignValue as V;
@@ -553,7 +556,7 @@ pub fn event_now_with(
     let name = own
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
-        .or_else(|| world.get(target).map(|o| o.script.clone()))
+        .or_else(|| world.script_state(target).map(|o| o.script.clone()))
         .unwrap_or_default();
     if name.is_empty() {
         return Err(format!("object {target} has no script"));

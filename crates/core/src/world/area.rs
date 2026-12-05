@@ -189,12 +189,15 @@ impl World {
     ///
     /// TeamId and InteractRadius, read between them, are a creature's `instance_state`'s and a placeable's class's reader's.
     pub fn read_instance_reactions(&mut self, object: u32, r: &InstanceReactions) {
-        let Some(o) = self.get_mut(object) else {
+        let Some(s) = self.script_state_mut(object) else {
             return;
         };
         if let Some(script) = r.event_script.as_ref().filter(|s| !s.is_empty()) {
-            o.script = script.clone();
+            s.script = script.clone();
         }
+        let Some(o) = self.get_mut(object) else {
+            return;
+        };
         if let Some(destroyable) = r.is_destroyable {
             o.removal.destroyable = destroyable;
         }
@@ -204,7 +207,9 @@ impl World {
         if let Some(immortal) = r.immortal {
             o.protection.immortal = i32::from(immortal);
         }
-        o.disabled_events.extend(r.enabled_events.iter().copied());
+        if let Some(s) = self.script_state_mut(object) {
+            s.disabled_events.extend(r.enabled_events.iter().copied());
+        }
         for (kind, ids) in &r.listeners {
             for &listener in ids {
                 self.listen(object, listener, *kind);
@@ -451,9 +456,11 @@ pub fn add_area_object(
 ) -> u32 {
     let module = world.module();
     let id = world.add_as(saved_id, ObjectType::Area, tag, tag, module, Vec3::ZERO);
-    if let Some(a) = world.get_mut(id) {
+    if let Some(a) = world.script_state_mut(id) {
         a.script = script.to_owned();
         a.locals = declared.clone();
+    }
+    if let Some(a) = world.get_mut(id) {
         if let Some(s) = name_strref {
             a.name.strref = Some(s);
         }
@@ -619,7 +626,11 @@ pub fn send_module_events(world: &mut World, from_save: bool) -> EventData {
     } else {
         &[MODULE_LOAD, MODULE_START]
     };
-    let off = |world: &World, kind: i32| world.get(module).is_some_and(|m| m.disabled_events.contains(&kind));
+    let off = |world: &World, kind: i32| {
+        world
+            .script_state(module)
+            .is_some_and(|m| m.disabled_events.contains(&kind))
+    };
     for &kind in kinds {
         if off(world, kind) {
             continue;
@@ -689,14 +700,16 @@ pub fn add_trigger(world: &mut World, area_object: u32, t: TriggerObject, vars: 
     }
     if let Some(o) = world.get_mut(id) {
         o.trigger = Some(crate::world::objects::trigger::Trigger::made(t.class));
+    }
+    if let Some(s) = world.script_state_mut(id) {
         match t.template_locals {
             Some(tt) => {
-                o.script = tt.script;
-                o.locals = tt.locals;
+                s.script = tt.script;
+                s.locals = tt.locals;
             }
-            None => o.script = t.region_script.to_owned(),
+            None => s.script = t.region_script.to_owned(),
         }
-        vars(&mut o.locals);
+        vars(&mut s.locals);
     }
     world.read_instance_reactions(id, t.reactions);
     // An object restored from a save sends no SPAWN (its first-entry flag set: World::mark_spawned).
@@ -789,10 +802,10 @@ pub fn add_store(
         return None;
     };
     world.activity_mut(id)?.active = active;
-    let o = world.get_mut(id)?;
-    o.script = tt.script;
-    o.locals = tt.locals;
-    vars(&mut o.locals);
+    let s = world.script_state_mut(id)?;
+    s.script = tt.script;
+    s.locals = tt.locals;
+    vars(&mut s.locals);
     Some(id)
 }
 
@@ -931,7 +944,7 @@ mod tests {
             },
         );
         assert!(!kinds_to(&mut w, t).contains(&SPAWN));
-        w.get_mut(t).unwrap().disabled_events.clear();
+        w.script_state_mut(t).unwrap().disabled_events.clear();
         let other = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
         crate::game::commands::script_commands::set_location(
             &mut crate::scripting::delivery::functions(&mut w).game,
@@ -1081,9 +1094,8 @@ mod tests {
     fn load_from_area_instance_0x007503c9_the_instances_object_block_goes_over_the_templates() {
         let mut w = World::default();
         let p = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
-        let o = w.get_mut(p).unwrap();
-        o.script = "template_core".into();
-        o.protection.plot = false;
+        w.script_state_mut(p).unwrap().script = "template_core".into();
+        w.get_mut(p).unwrap().protection.plot = false;
         w.read_instance_reactions(
             p,
             &InstanceReactions {
@@ -1092,14 +1104,13 @@ mod tests {
                 ..Default::default()
             },
         );
-        let o = w.get(p).unwrap();
-        assert_eq!(o.script, "instance_core");
-        assert!(o.protection.plot);
+        assert_eq!(w.script_state(p).unwrap().script, "instance_core");
+        assert!(w.get(p).unwrap().protection.plot);
         // An instance without the block keeps the template's.
         let q = w.add(ObjectType::Placeable, "q", "q", 0, Vec3::ZERO);
-        w.get_mut(q).unwrap().script = "template_core".into();
+        w.script_state_mut(q).unwrap().script = "template_core".into();
         w.read_instance_reactions(q, &InstanceReactions::default());
-        assert_eq!(w.get(q).unwrap().script, "template_core");
+        assert_eq!(w.script_state(q).unwrap().script, "template_core");
     }
 
     /// 0x006C0A13 (`MOVZX EDX, AL`) and 0x006C0A26: the template's NoPermDeath byte is +0xBD8 as it is, widened.
@@ -1440,9 +1451,10 @@ mod store_tests {
         let o = world.get(id).expect("the store is in the world");
         assert_eq!(o.kind, ObjectType::Store);
         assert!(!world.activity(id).unwrap().active);
-        assert_eq!(o.script, "store_core");
-        assert_eq!(o.locals.ints.get("TEMPLATE_VAR"), Some(&1));
-        assert_eq!(o.locals.ints.get("AREA_VAR"), Some(&2));
+        let s = world.script_state(id).expect("the store is in the world");
+        assert_eq!(s.script, "store_core");
+        assert_eq!(s.locals.ints.get("TEMPLATE_VAR"), Some(&1));
+        assert_eq!(s.locals.ints.get("AREA_VAR"), Some(&2));
     }
 
     /// A store whose template does not load fails `Store::LoadFromStruct` (0x007EB997 answers the template's load) and

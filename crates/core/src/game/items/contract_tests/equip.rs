@@ -190,7 +190,11 @@ fn scale(b: &mut Bench, c: u32, level: i32) {
 /// The AREA_ID local of the area the creature stands in.
 fn set_area_id(b: &mut Bench, c: u32, id: i32) {
     let area = b.w.place(c).unwrap().area;
-    b.w.get_mut(area).unwrap().locals.ints.insert("AREA_ID".into(), id);
+    b.w.script_state_mut(area)
+        .unwrap()
+        .locals
+        .ints
+        .insert("AREA_ID".into(), id);
 }
 
 /// What a creature's equipment holds in the tests of a slot's answer: a sword live in the main hand, armour live in the chest, and

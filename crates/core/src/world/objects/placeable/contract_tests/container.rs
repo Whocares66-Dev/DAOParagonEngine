@@ -369,7 +369,11 @@ fn a_projectile_load_makes_one_of_the_first_item_with_a_projectile() {
     // 5 passed over, 7 the one, 8 never read.
     held_item(&mut w, p, 7);
     let item = held_item(&mut w, p, 8);
-    object(&mut w, item).locals.ints.insert("ITEM_CRUST".into(), 42);
+    w.script_state_mut(item)
+        .unwrap()
+        .locals
+        .ints
+        .insert("ITEM_CRUST".into(), 42);
     let before = seen(&w, p).loaded.clone();
     let first = load(&mut w, &data, p).unwrap();
     let shot = seen(&w, first).projectile.clone().unwrap();
@@ -391,7 +395,11 @@ fn a_projectile_load_makes_one_of_the_first_item_with_a_projectile() {
     // The crust is the chosen item's ITEM_CRUST.
     let (mut w, p) = made();
     let item = held_item(&mut w, p, 9);
-    object(&mut w, item).locals.ints.insert("ITEM_CRUST".into(), 42);
+    w.script_state_mut(item)
+        .unwrap()
+        .locals
+        .ints
+        .insert("ITEM_CRUST".into(), 42);
     let id = load(&mut w, &data, p).unwrap();
     assert_eq!(
         seen(&w, id).projectile.as_ref().map(|s| (s.kind, s.crust)),

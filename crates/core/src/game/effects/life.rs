@@ -622,9 +622,9 @@ pub(super) fn raise_effect_event(game: &mut Game<'_>, object: u32, effect: &Effe
 /// none for a caller that keeps no current event (the party, a world map, a pin).
 pub(crate) fn current_effect(world: &World, caller: u32) -> Option<&EffectData> {
     world
-        .get(caller)
-        .filter(|o| o.kind.has_script_state())
-        .and_then(|o| o.current_event.as_ref())
+        .kept_script_state(caller)?
+        .current_event
+        .as_ref()
         .filter(|e| e.kind == EVENT_APPLY || e.kind == EVENT_REMOVE)
         .and_then(|e| e.effects.first())
 }

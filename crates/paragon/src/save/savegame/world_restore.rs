@@ -128,7 +128,7 @@ fn read_module_state(
     save: &Save,
 ) {
     let module = world.module();
-    if let Some(m) = world.get_mut(module) {
+    if let Some(m) = world.script_state_mut(module) {
         set_vars(&mut m.locals, &save.campaign.vars);
     }
     // The journal, and the plot actions' states and counts.
@@ -283,19 +283,22 @@ fn read_party(
                 paragon_core::world::creature::set_sound_set::load_sound_set(f.game.world, id, &template.sound_set);
             }
             if let Some(template) = template
-                && let Some(o) = f.game.world.get_mut(id)
+                && let Some(s) = f.game.world.script_state_mut(id)
             {
-                // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at 0x00748CB9),
-                // the save's laid over it by `apply_creature`.
-                if let Some(c) = o.creature_data_mut() {
-                    c.morph_name = paragon_core::animation::character::set_morph_name(&template.head_morph).to_owned();
+                s.script = template.script;
+                s.locals = template.locals;
+                if let Some(o) = f.game.world.get_mut(id) {
+                    // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at
+                    // 0x00748CB9), the save's laid over it by `apply_creature`.
+                    if let Some(c) = o.creature_data_mut() {
+                        c.morph_name =
+                            paragon_core::animation::character::set_morph_name(&template.head_morph).to_owned();
+                    }
+                    for (key, v) in template.state {
+                        o.set_field(key, paragon_core::world::state::record::Value::Int(v));
+                    }
+                    paragon_core::world::area::load_template_dialog(o, &template.dialog);
                 }
-                o.script = template.script;
-                o.locals = template.locals;
-                for (key, v) in template.state {
-                    o.set_field(key, paragon_core::world::state::record::Value::Int(v));
-                }
-                paragon_core::world::area::load_template_dialog(o, &template.dialog);
             }
             // Joining the pool first, so that its items go where a pool member's go.
             // The state as saved (SavegamePartyMembers); a record without one is the camp's, AVAILABLE.
@@ -368,7 +371,7 @@ fn restore_hero(f: &mut Functions<'_>, hero: u32, h: &SavedCreature) {
     // area put out of play, the city gates' reserve standing in for it (#297), stays out after a load, unless it was saved
     // ACTIVE or LOCKED_ACTIVE, which the creature's read puts back in play (`load_from_struct_active`, 0x006BEA6D).
     apply_creature(f, hero, h);
-    if let Some(o) = f.game.world.get_mut(hero) {
+    if let Some(o) = f.game.world.script_state_mut(hero) {
         o.script = if h.event_script.is_empty() {
             o.script.clone()
         } else {
@@ -912,7 +915,7 @@ mod tests {
         let talks = crate::conversation::dialogue::talks::Talks::new(install.clone());
         let world = world_from_save_running(&game, &install, &talks, &save, (0.0, None), &mut cache);
         assert_eq!(
-            world.get(HERO).and_then(|h| h.locals.ints.get(SEEN)).copied(),
+            world.script_state(HERO).and_then(|h| h.locals.ints.get(SEEN)).copied(),
             Some(1),
             "the hero's EQUIP ran with the plot not yet read"
         );

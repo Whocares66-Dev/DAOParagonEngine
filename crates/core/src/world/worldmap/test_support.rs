@@ -176,7 +176,7 @@ impl crate::scripting::delivery::ScriptHost for OneScript {
 /// module now runs it.
 pub(crate) fn module_script(w: &mut World, ops: Vec<Op>) {
     let module = w.module();
-    w.get_mut(module).expect("the module").script = "module".into();
+    w.script_state_mut(module).expect("the module").script = "module".into();
     w.set_script_host(Arc::new(OneScript(Arc::new(Script::assemble("module", ops)))));
 }
 

@@ -215,7 +215,7 @@ const SYNC_ROWS: Tables = Tables {
 fn holder(script: &str) -> (World, u32) {
     let (mut w, area) = world();
     let c = creature(&mut w, area, 0, Vec3::ZERO);
-    w.get_mut(c).unwrap().script = script.into();
+    w.script_state_mut(c).unwrap().script = script.into();
     (w, c)
 }
 
@@ -225,7 +225,7 @@ fn drawn(world: &mut World, script: &str) -> u32 {
     let (hero, module) = (world.hero(), world.module());
     world.put_in_area(hero, module);
     let c = world.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
-    world.get_mut(c).unwrap().script = script.into();
+    world.script_state_mut(c).unwrap().script = script.into();
     c
 }
 

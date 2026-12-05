@@ -1,13 +1,70 @@
-//! `ScriptVariableTable`: an object's local variables.
+//! `ScriptVariableTable`: an object's local variables; and the object's script state they are part of, the
+//! [`ScriptState`] component of its entity, found by the object's id ([`World::script_state`],
+//! [`World::script_state_mut`]).
 
 use crate::game::commands::CommandData;
 use crate::game::commands::Location;
 use crate::game::effects::EffectData;
 use crate::scripting::events::EventData;
+use crate::world::World;
 use std::borrow::Borrow;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::hash::Hash;
+
+/// What an object's script works with (`CCObject`'s): the script its events go to, its local variables, the event types
+/// switched off for it and the event it is handling now. A component of the object's entity beside its
+/// [`Object`](crate::world::state::object::Object) (#532, the objects' plan, step B5). Every object is made with an
+/// empty one ([`World::add_as`]), as every object held these fields while they were `Object`'s.
+///
+/// The rules reach it by the object's id ([`World::script_state`], [`World::script_state_mut`]); a host through
+/// `Query<&ScriptState>` on the object's entity. A write marks this component changed, not the object.
+#[derive(Clone, Debug, Default, bevy_ecs::component::Component)]
+pub struct ScriptState {
+    /// The script its events go to (`.ncs` without the extension); empty for none.
+    pub script: String,
+    pub locals: Locals,
+    /// The event types its script is not sent (EnablevEvent): `CCObject` +0x28C ([`World::set_event_enabled`]).
+    pub disabled_events: HashSet<i32>,
+    /// The event its script is handling now (`CCObject +0x2A8`, `currentScriptEvent`, which `GetCurrentEvent`
+    /// 0x00658210 reads for the object running the script; an area's is +0x3C4, the module's +0x390):
+    /// `DeliverEventScript` (0x006985F0) sets it before the script runs (0x00698669) and puts back what it was after
+    /// (0x00698828), so a script run on another object reads that object's own, none outside a delivery. Set by
+    /// [`run_event`](crate::scripting::events::run_event).
+    pub current_event: Option<EventData>,
+}
+
+impl World {
+    /// The script state of the object of id `id`, whatever its kind; none for an id naming no object.
+    pub fn script_state(&self, id: u32) -> Option<&ScriptState> {
+        let entity = self.entity_of(id)?;
+        self.0.get::<ScriptState>(entity)
+    }
+
+    /// [`World::script_state`], to change it.
+    pub fn script_state_mut(&mut self, id: u32) -> Option<&mut ScriptState> {
+        let entity = self.entity_of(id)?;
+        self.0
+            .get_mut::<ScriptState>(entity)
+            .map(bevy_ecs::change_detection::Mut::into_inner)
+    }
+
+    /// [`World::script_state`] of an object whose class keeps one, as the script commands that read a variable table or
+    /// the current event find it (`GetGameObjectById`, then an area's or the module's by its type byte, else the
+    /// `CCObject` cast): none for the party, a world map or a pin
+    /// ([`ObjectType::has_script_state`](crate::world::state::object::ObjectType::has_script_state)), nor for an id
+    /// naming no object.
+    pub fn kept_script_state(&self, id: u32) -> Option<&ScriptState> {
+        self.get(id).filter(|o| o.kind.has_script_state())?;
+        self.script_state(id)
+    }
+
+    /// [`World::kept_script_state`], to change it.
+    pub fn kept_script_state_mut(&mut self, id: u32) -> Option<&mut ScriptState> {
+        self.get(id).filter(|o| o.kind.has_script_state())?;
+        self.script_state_mut(id)
+    }
+}
 
 /// An object's local variables by name, as `GetLocal*` and `SetLocal*` keep them: its template's
 /// VarTable's, then what scripts set. A variable never set reads as its type's zero.
@@ -225,5 +282,74 @@ impl Locals {
     /// An int set as a script's `SetLocalInt` (create 1) does: stored and marked changed.
     pub fn set_int(&mut self, name: &str, value: i32) {
         self.ints.insert(name.to_owned(), value);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::Vec3;
+    use crate::scripting::value::OBJECT_INVALID;
+    use crate::world::state::object::ObjectType;
+
+    /// Fixture: the script an object is given.
+    const SCRIPT: &str = "plate";
+    /// Fixture: the local int an object is given, and its value.
+    const VAR: &str = "COUNTER";
+    const VALUE: i32 = 5;
+    /// Fixture: an event type switched off.
+    const OFF: i32 = 7;
+
+    /// A placeable made, given [`SCRIPT`], [`VAR`] at [`VALUE`] and [`OFF`] switched off.
+    fn scripted(w: &mut World) -> u32 {
+        let p = w.add(ObjectType::Placeable, "p", "", OBJECT_INVALID, Vec3::ZERO);
+        let s = w.script_state_mut(p).unwrap();
+        s.script = SCRIPT.into();
+        s.locals.set_int(VAR, VALUE);
+        s.disabled_events.insert(OFF);
+        p
+    }
+
+    /// What the object of id `id` holds of its script state: its script, [`VAR`] and whether [`OFF`] is switched off;
+    /// none for an id naming no object.
+    fn held(w: &World, id: u32) -> Option<(String, Option<i32>, bool)> {
+        w.script_state(id).map(|s| {
+            (
+                s.script.clone(),
+                s.locals.ints.get(VAR).copied(),
+                s.disabled_events.contains(&OFF),
+            )
+        })
+    }
+
+    /// When an object is made it shall have no script, no local and no event switched off; what it is given shall be
+    /// found by the object's id, on the object's own entity; once the object is destroyed its id shall find none.
+    #[test]
+    fn an_objects_script_state_is_found_by_its_id_until_it_is_gone() {
+        let mut w = World::default();
+        let made = w.add(ObjectType::Placeable, "made", "", OBJECT_INVALID, Vec3::ZERO);
+        assert_eq!(held(&w, made), Some((String::new(), None, false)), "made with none");
+        let p = scripted(&mut w);
+        assert_eq!(held(&w, p), Some((SCRIPT.into(), Some(VALUE), true)));
+        let entity = w.entity_of(p).unwrap();
+        assert_eq!(
+            w.ecs().get::<ScriptState>(entity).map(|s| s.script.as_str()),
+            Some(SCRIPT),
+            "on its entity"
+        );
+        w.destroy(p);
+        assert_eq!(held(&w, p), None, "gone with the object");
+    }
+
+    /// When a world made beside is moved into a Bevy world (a host's start, a test's), each object shall bring its
+    /// script state.
+    #[test]
+    fn a_world_moved_in_brings_each_objects_script_state() {
+        let mut made = World::default();
+        let p = scripted(&mut made);
+        let mut ecs = bevy_ecs::world::World::new();
+        World::install(&mut ecs);
+        let world = made.move_into(&mut ecs);
+        assert_eq!(held(world, p), Some((SCRIPT.into(), Some(VALUE), true)));
     }
 }

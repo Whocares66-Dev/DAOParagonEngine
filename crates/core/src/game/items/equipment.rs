@@ -197,7 +197,7 @@ pub(crate) fn weapon_projectile(world: &World, tables: &dyn Data, creature: u32)
     let ammo = inventory::item(world, in_slot(world, creature, SLOT_RANGEDAMMO, set)?)?;
     let mut row = bitm_base::projectile(tables, ammo.base_item);
     let local = in_slot(world, creature, SLOT_MAIN, set)
-        .and_then(|main| world.get(main))
+        .and_then(|main| world.script_state(main))
         .and_then(|o| o.locals.ints.get("PROJECTILE_OVERRIDE").copied())
         .unwrap_or(0);
     if local != 0 {
@@ -478,7 +478,7 @@ pub(crate) fn scale_equipped_items(game: &mut Game<'_>, creature: u32, level: i3
     }
     let area_id = game
         .world
-        .get(area)
+        .script_state(area)
         .and_then(|a| a.locals.ints.get("AREA_ID").copied())
         .unwrap_or(0);
     if area_id == 0 && level <= 0 {
@@ -1235,7 +1235,7 @@ pub(crate) fn item_in_equip_slot(world: &World, creature: u32, slot: i32, set: i
 /// variable 10), 0 for none.
 pub(crate) fn weapon_projectile_crust(world: &World, creature: u32) -> i32 {
     in_slot(world, creature, SLOT_RANGEDAMMO, active_set(world, creature))
-        .and_then(|ammo| world.get(ammo))
+        .and_then(|ammo| world.script_state(ammo))
         .and_then(|o| o.locals.ints.get("ITEM_CRUST").copied())
         .unwrap_or(0)
 }

@@ -471,7 +471,10 @@ impl World {
         let Some(o) = self.get_mut(object) else { return };
         let Some(lifecycle) = o.lifecycle_mut() else { return };
         let first = !std::mem::replace(&mut lifecycle.spawned, true);
-        if first && !o.disabled_events.contains(&crate::scripting::events::SPAWN) {
+        let off = |s: &crate::world::state::script_variables::ScriptState| {
+            s.disabled_events.contains(&crate::scripting::events::SPAWN)
+        };
+        if first && !self.script_state(object).is_some_and(off) {
             let spawn = EventData::new(crate::scripting::events::SPAWN);
             // AIMaster::AddEventDeltaTime(0, 0, self, self, 10, event): CALL 0x006B6C7F, 0x00750BB1, 0x0079B78D.
             self.add_event_delta_time_by(object, object, 0, 0, spawn, None);

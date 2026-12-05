@@ -141,7 +141,7 @@ fn item_of(world: &World, id: u32, position: [f32; 3]) -> Option<SavedItem> {
         infinite: i.props.infinite,
         plot: i.plot,
         material: i.material,
-        vars: script_variable_table_write_to_save(&o.locals), // CALL 0x006980E8
+        vars: script_variable_table_write_to_save(&world.script_state(id)?.locals), // CALL 0x006980E8
         // The item's effect record (+0x158): the base writer 0x00697EE0 writes SavegameEffectList (16623) from the
         // holder's slot 2 as a creature's (DAOLib dev/SAVE_WRITER.md; #318).
         effects: effects_of(world.effects(id)?),
@@ -246,7 +246,7 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         orientation: place.saved_rotation(o).to_array(),
         active: world.activity(id).is_some_and(|a| a.active),
         follower_state: paragon_core::game::party::membership::follower_state(world, id),
-        event_script: o.script.clone(),
+        event_script: world.script_state(id)?.script.clone(),
         name_strref: None,
         name: o.name.text.clone(),
         immortal: o.protection.immortal != 0,
@@ -326,7 +326,7 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         plot_items: if pooled { Vec::new() } else { items_of(world, &plot) },
         money: 0,
         effects: effects_of(world.effects(id)?),
-        vars: script_variable_table_write_to_save(&o.locals), // CALL 0x006980E8
+        vars: script_variable_table_write_to_save(&world.script_state(id)?.locals), // CALL 0x006980E8
         morph: if hero {
             crate::creature::character::hero_morph_bytes()
         } else {
@@ -368,7 +368,7 @@ pub(super) fn placeable_of(world: &World, id: u32, o: &Object, place: &Place, li
         plot: o.protection.plot,
         health: h.durability.health as f32,
         max_health: h.durability.max_health as f32,
-        event_script: o.script.clone(),
+        event_script: world.script_state(id).map(|s| s.script.clone()).unwrap_or_default(),
         items: items_of(world, &o.inventory),
         max_items: Some(world.max_slots(id)), // CALL 0x007CA82B
         treasure_group: h.container.treasure_category,
@@ -397,7 +397,10 @@ pub(super) fn placeable_of(world: &World, id: u32, o: &Object, place: &Place, li
         // 0x0074D7C3).
         interaction_radius: Some(place.interaction_radius),
         effects: world.effects(id).map(effects_of).unwrap_or_default(),
-        vars: script_variable_table_write_to_save(&o.locals), // CALL 0x006980E8
+        vars: world
+            .script_state(id)
+            .map(|s| script_variable_table_write_to_save(&s.locals))
+            .unwrap_or_default(), // CALL 0x006980E8
         commands,
         current_command,
         current_subactions,
@@ -421,7 +424,7 @@ pub(super) fn store_of(world: &World, id: u32, o: &Object, place: &Place) -> Sav
         template: o.resref.clone(),
         tag: o.tag.clone(),
         position: place.position.to_array(),
-        event_script: o.script.clone(),
+        event_script: world.script_state(id).map(|s| s.script.clone()).unwrap_or_default(),
         markup: d.markup,
         markdown: d.markdown,
         gold: d.money,
@@ -1161,7 +1164,7 @@ mod tests {
                 ..paragon_core::game::items::ItemTemplate::default()
             },
         ));
-        world.get_mut(id).unwrap().locals.set_int("SET", 3);
+        world.script_state_mut(id).unwrap().locals.set_int("SET", 3);
         let saved = item_of(&world, id, [0.0; 3]).expect("item");
         assert_eq!(saved.vars.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), ["SET"]);
     }

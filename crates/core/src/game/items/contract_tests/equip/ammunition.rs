@@ -862,7 +862,7 @@ fn a_projectile_override_wins_over_the_ammunitions_and_needs_ammunition() {
         let c = b.stranger();
         let bow = b.loose("bow");
         assert!(b.equip(c, bow, MAIN, ACTIVE), "{}", r.case);
-        b.w.get_mut(bow)
+        b.w.script_state_mut(bow)
             .unwrap()
             .locals
             .ints
@@ -879,12 +879,16 @@ fn a_projectile_override_wins_over_the_ammunitions_and_needs_ammunition() {
     let bow = b.loose("bow");
     assert!(b.equip(c, bow, MAIN, ACTIVE));
     let ammo = b.slot(c, AMMO).unwrap();
-    b.w.get_mut(ammo).unwrap().locals.ints.insert(ITEM_CRUST.into(), CRUST);
+    b.w.script_state_mut(ammo)
+        .unwrap()
+        .locals
+        .ints
+        .insert(ITEM_CRUST.into(), CRUST);
     assert_eq!(
         b.with(|f| crate::game::items::equipment::weapon_projectile_crust(f.game.world, c)),
         CRUST
     );
-    b.w.get_mut(bow)
+    b.w.script_state_mut(bow)
         .unwrap()
         .locals
         .ints

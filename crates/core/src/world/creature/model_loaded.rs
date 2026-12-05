@@ -37,7 +37,7 @@ pub const MODEL_LEVEL_SWAPPED: i32 = 1;
 pub fn on_created(game: &mut Game<'_>, creature: u32) {
     let disabled = game
         .world
-        .get(creature)
+        .script_state(creature)
         .is_some_and(|o| o.locals.ints.get(crate::gui::PHYSICS_DISABLED).is_some_and(|&v| v != 0));
     if disabled {
         movement::set_controller_interaction_count(game.world, creature, 0); // CALL 0x0069EBB0 at 0x006C2074

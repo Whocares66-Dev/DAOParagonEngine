@@ -185,7 +185,7 @@ fn revive(game: &mut Game<'_>, o: u32, flag: bool) {
         perception::refresh_survival(game.world, game.tables());
     }
     aoe::refresh_trigger_membership(game.world, o);
-    if let Some(x) = game.world.get_mut(o)
+    if let Some(x) = game.world.script_state_mut(o)
         && x.locals.ints.get(crate::game::effects::death::SPAWN_DEAD) == Some(&1)
     {
         x.locals.set_int(crate::game::effects::death::SPAWN_DEAD, 0);

@@ -801,7 +801,7 @@ mod tests {
             }
         }
         let (mut w, hero) = party_of_one();
-        w.get_mut(hero).unwrap().script = "player_core".into();
+        w.script_state_mut(hero).unwrap().script = "player_core".into();
         let foe = creature(&mut w, "foe", 5);
         let mut scripts = NoScripts;
         let mut f = crate::scripting::delivery::functions(&mut w);

@@ -52,7 +52,10 @@ pub const RUNE_ENABLED: &str = "ITEM_RUNE_ENABLED";
 pub(crate) fn rune_slot_count(world: &World, tables: &dyn Data, item: u32) -> usize {
     let Some(o) = world.get(item) else { return 0 };
     let Some(i) = o.item.as_ref() else { return 0 };
-    if o.locals.ints.get(RUNE_ENABLED).copied().unwrap_or(0) == 0 {
+    let enabled = world
+        .script_state(item)
+        .and_then(|s| s.locals.ints.get(RUNE_ENABLED).copied());
+    if enabled.unwrap_or(0) == 0 {
         return 0;
     }
     let base = bitm_base::rune_count(tables, i.base_item);

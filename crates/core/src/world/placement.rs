@@ -686,7 +686,10 @@ fn has_controller_but_for_death(world: &World, object: u32) -> bool {
         return false;
     }
     // The script local the gate reads is local int 11, PHYSICS_DISABLED (`GetLocalInt` with key {0, 0xB} at 0x006B1F5F, called at 0x006B1F67).
-    if o.locals.ints.get(crate::gui::PHYSICS_DISABLED).copied().unwrap_or(0) != 0 {
+    let disabled = world
+        .script_state(object)
+        .and_then(|s| s.locals.ints.get(crate::gui::PHYSICS_DISABLED).copied());
+    if disabled.unwrap_or(0) != 0 {
         return false;
     }
     world.area(object).is_some() && o.creature_data().is_some_and(|c| !c.controller.is_ghost())
@@ -1098,7 +1101,7 @@ mod tests {
         let mut world = crate::world::World::default();
         let (_, other) = other_in_an_area(&mut world);
         let set = |w: &mut crate::world::World, key: &str, v: i32| {
-            w.get_mut(other).unwrap().locals.ints.insert(key.into(), v);
+            w.script_state_mut(other).unwrap().locals.ints.insert(key.into(), v);
         };
         set(&mut world, crate::game::effects::death::SPAWN_DEAD, 1);
         assert!(crate::world::placement::has_controller(
@@ -1299,7 +1302,7 @@ mod tests {
         }
         world.activity_mut(hero).unwrap().active = true;
         world
-            .get_mut(hero)
+            .script_state_mut(hero)
             .unwrap()
             .locals
             .ints
@@ -1711,7 +1714,7 @@ mod tests {
         w.put_in_area(hero, area);
         w.activity_mut(hero).unwrap().active = false;
         let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
-        w.get_mut(trigger).unwrap().script = "plate".into();
+        w.script_state_mut(trigger).unwrap().script = "plate".into();
         w.triggers = vec![(
             trigger,
             vec![

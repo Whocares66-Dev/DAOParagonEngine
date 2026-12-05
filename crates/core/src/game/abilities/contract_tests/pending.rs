@@ -303,7 +303,7 @@ fn the_launch_runs_on_ability_core_with_the_caster_alone() {
 fn a_cast_start_or_launch_switched_off_is_not_run() {
     for off in [ABILITY_CAST_START, PROJECTILE_LAUNCHED] {
         let (mut w, caster, target) = bolt_scene();
-        w.get_mut(caster).unwrap().disabled_events.insert(off);
+        w.script_state_mut(caster).unwrap().disabled_events.insert(off);
         let record = CastRecord {
             ability: ARCANE_BOLT,
             target,

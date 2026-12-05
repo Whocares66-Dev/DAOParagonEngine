@@ -146,10 +146,12 @@ pub(crate) fn decayable(world: &World, tables: &dyn Data, creature: u32) -> bool
     if (c.profile.no_permanent_death && !pooled(o))
         || c.profile.combatant != 0
         || membership::pool(world).contains(&creature)
-        || o.locals
-            .ints
-            .get(crate::game::effects::death::SPAWN_DEAD)
-            .is_some_and(|&v| v > 0)
+        || world.script_state(creature).is_some_and(|s| {
+            s.locals
+                .ints
+                .get(crate::game::effects::death::SPAWN_DEAD)
+                .is_some_and(|&v| v > 0)
+        })
     {
         return false;
     }

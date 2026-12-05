@@ -794,13 +794,11 @@ fn make_area_contents(
             let _phase = daolib_sys::profile::phase("template_script utp");
             paragon_data::templates::template_script(install, &format!("{}.utp", placed.template))
         };
-        if let (Some(o), Some(t)) = (world.get_mut(object), template) {
+        if let (Some(o), Some(t)) = (world.get_mut(object), &template) {
             // sf-creatures: its conversation (the template's Conversation, the object's +0x3D8, in lower case:
             // `CCObject::ReadFields` 0x0069AAD0, `CopyLowered` at 0x0069B21F), which BeginConversation with none named plays
             // and HasConversation asks, which placeable_core asks before BeginConversation (the basement's talking statue).
             paragon_core::world::area::load_template_dialog(o, &t.dialog);
-            o.script = t.script;
-            o.locals = t.locals;
             // Its Appearance, for its state controller (paragon-core's objects.rs).
             o.appearance = t.appearance.unwrap_or(0);
             // Its BaseType, read at the template's load into the byte +0x638 (`GetPlaceableBaseType` 0x0065EFC0): the door test of
@@ -810,7 +808,11 @@ fn make_area_contents(
             {
                 h.base_type = Some(base);
             }
-            placed.set_vars(&mut o.locals);
+        }
+        if let (Some(s), Some(t)) = (world.script_state_mut(object), template) {
+            s.script = t.script;
+            s.locals = t.locals;
+            placed.set_vars(&mut s.locals);
         }
         // Its fields as the engine's load reads them (`CCPlaceable::LoadFromAreaInstance` 0x0074EFE0): the template's
         // (slot +0x1C0 at 0x0074F0BE) by its class's reader (`CCPlaceable::ReadFields` 0x00750370, core's
@@ -959,7 +961,7 @@ fn make_area_contents(
         );
         // Its script and its template's variables, the instance's ints over them; then the
         // engine's EVENT_TYPE_SPAWN (3), which the creature's script (creature_core) handles.
-        let template = {
+        let mut template = {
             let _phase = daolib_sys::profile::phase("template_script utc");
             paragon_data::templates::template_script(install, &format!("{}.utc", placed.template))
         };
@@ -971,6 +973,13 @@ fn make_area_contents(
         let mut start_row = None;
         if let Some(a) = world.activity_mut(object) {
             a.active = placed.active;
+        }
+        if let Some(s) = world.script_state_mut(object) {
+            if let Some(t) = template.as_mut() {
+                s.script = std::mem::take(&mut t.script);
+                s.locals = std::mem::take(&mut t.locals);
+            }
+            placed.set_vars(&mut s.locals);
         }
         if let Some(o) = world.get_mut(object) {
             // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at 0x00748CB9), a
@@ -987,8 +996,6 @@ fn make_area_contents(
                 // pre200pt_dying_soldier's UT_Talk(oJory, oPC) found none. With HasConversation's answer, as a
                 // placeable's, and in lower case (0x006C0B87).
                 paragon_core::world::area::load_template_dialog(o, &t.dialog);
-                o.script = t.script;
-                o.locals = t.locals;
                 for (key, v) in t.state {
                     o.set_field(key, paragon_core::world::state::record::Value::Int(v));
                 }
@@ -1003,7 +1010,6 @@ fn make_area_contents(
                     c.perception.set_range(range as f32);
                 }
             }
-            placed.set_vars(&mut o.locals);
             // Its own TeamId, Rank, TreasureCategory and IsSelectable over its template's, as CCCreature::ReadFields
             // 0x006C06F0 reads the .are instance (area.rs's instance_state; #275).
             for (key, v) in placed.instance_state(o.kind) {

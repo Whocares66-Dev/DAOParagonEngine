@@ -88,10 +88,10 @@ fn a_placeables_first_placing_queues_spawn_once() {
     place(&mut w, p, other);
     assert_eq!(spawns(&w), [p], "one SPAWN for two entries");
     let off = made_in(&mut w, area);
-    object(&mut w, off).disabled_events.insert(3);
+    w.script_state_mut(off).unwrap().disabled_events.insert(3);
     place(&mut w, off, other);
     assert_eq!(spawned(&w, off), Some(true), "marked though nothing was queued");
-    object(&mut w, off).disabled_events.clear();
+    w.script_state_mut(off).unwrap().disabled_events.clear();
     place(&mut w, off, area);
     assert_eq!(spawns(&w), [p], "the one switched off never spawns");
 }

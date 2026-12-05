@@ -543,9 +543,9 @@ fn the_deaths_remove_handler_runs_remove_effect() {
 fn the_event_runs_on_the_holders_script_not_the_creators() {
     let (mut w, area) = world();
     let creator = creature(&mut w, area, 0, Vec3::ZERO);
-    w.get_mut(creator).unwrap().script = "rejecter".into();
+    w.script_state_mut(creator).unwrap().script = "rejecter".into();
     let c = creature(&mut w, area, 0, Vec3::ZERO);
-    w.get_mut(c).unwrap().script = "keeper".into();
+    w.script_state_mut(c).unwrap().script = "keeper".into();
     let log = apply_by(&mut w, None, creator, c, TYPE_DAMAGE, DURATION_PERMANENT, 0.0);
     assert_eq!(
         listed(&w, c),
@@ -586,7 +586,7 @@ fn the_apply_and_remove_events_carry_no_creator() {
     let (mut w, area) = world();
     let creator = creature(&mut w, area, 0, Vec3::ZERO);
     let c = creature(&mut w, area, 0, Vec3::ZERO);
-    w.get_mut(c).unwrap().script = "holder".into();
+    w.script_state_mut(c).unwrap().script = "holder".into();
     let e = made(&mut w, None, creator, TYPE_DAMAGE);
     let args = [I(DURATION_PERMANENT), e, O(c), F(0.0), O(creator), I(0)];
     let (_, applied) = cmd_with(
@@ -826,7 +826,7 @@ fn refusals() -> [Refusal; 5] {
             remove_kind(w, c, TYPE_DAMAGE);
         }),
         ("its script refuses it", |w, c| {
-            w.get_mut(c).unwrap().script = "rejecter".into();
+            w.script_state_mut(c).unwrap().script = "rejecter".into();
             apply_kind(w, Some(&SHOWN), c, SCRIPTED, DURATION_PERMANENT, 0.0);
         }),
         ("its apply refuses it, a shake not temporary", |w, c| {
@@ -1696,7 +1696,7 @@ fn an_effect_counts_its_holders_own_time() {
     let (mut w, area) = world();
     let p = w.add(ObjectType::Placeable, "chest", "", area, Vec3::ZERO);
     w.activity_mut(p).unwrap().active = true;
-    w.get_mut(p).unwrap().script = "keeper".into();
+    w.script_state_mut(p).unwrap().script = "keeper".into();
     update(&mut w, None, p);
     apply_kind(&mut w, None, p, TYPE_DAMAGE, DURATION_TEMPORARY, 5.0);
     w.set_active(p, false);

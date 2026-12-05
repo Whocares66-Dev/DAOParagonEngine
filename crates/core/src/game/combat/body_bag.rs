@@ -114,7 +114,7 @@ pub(crate) fn spawn_body_bag(game: &mut Game<'_>, creature: u32, force: bool) {
         if let Some(b) = world.activity_mut(bag) {
             b.active = true;
         }
-        if let Some(b) = world.get_mut(bag) {
+        if let Some(b) = world.script_state_mut(bag) {
             b.script = BODY_BAG_SCRIPT.to_owned();
         }
         bag

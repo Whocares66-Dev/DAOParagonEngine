@@ -235,7 +235,6 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         at.load_rotation(paragon_core::math::Quat::from_array(c.orientation));
     }
     if let Some(o) = f.game.world.get_mut(id) {
-
         for (key, value) in [
             ("allegiance.group", c.group),
             ("allegiance.team", c.team),
@@ -304,7 +303,6 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         if let Some(name) = &c.name {
             o.name.text = Some(name.clone());
         }
-        set_vars(&mut o.locals, &c.vars);
         // `CAppearance::SetGore` (0x00747C40) keeps the gore between 0 and 1, and not a number is 1: the FCOM against 1.0 is
         // unordered, so the JP at 0x00747C4D is taken.
         o.set_gore(c.appearance.gore); // CALL 0x0074A9D1
@@ -326,8 +324,11 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
                 orientation: None,
             });
         }
+    }
+    if let Some(s) = f.game.world.script_state_mut(id) {
+        set_vars(&mut s.locals, &c.vars);
         if !c.event_script.is_empty() {
-            o.script = c.event_script.clone();
+            s.script = c.event_script.clone();
         }
     }
     if let Some(listed) = f.game.world.effects_mut(id) {
@@ -524,7 +525,7 @@ impl paragon_core::world::state::object::saved::LoadLists for PlaceableLists<'_>
     }
 
     fn variables(&mut self, game: &mut paragon_core::game::Game<'_>, id: u32) {
-        if let Some(o) = game.world.get_mut(id) {
+        if let Some(o) = game.world.script_state_mut(id) {
             set_vars(&mut o.locals, &self.0.vars);
         }
     }
@@ -613,7 +614,7 @@ pub fn apply_saved(f: &mut Functions<'_>, id: u32, saved: &SavedObject) {
             if let Some(a) = f.game.world.activity_mut(id) {
                 a.active = t.active;
             }
-            if let Some(o) = f.game.world.get_mut(id) {
+            if let Some(o) = f.game.world.script_state_mut(id) {
                 set_vars(&mut o.locals, &t.vars);
                 // Its event script, where the save kept one: the common read `CCObject::LoadFromStruct` 0x00698ED0 reads
                 // 16221 (0x3f5d) and sets it over the template's only past 0x00699177 `CMP dword ptr [ESP + 0x48],0x0; JZ
@@ -1068,7 +1069,7 @@ mod tests {
         world.add_to_area(id);
         assert_eq!(world.queue_len(), queued, "loaded: no SPAWN");
         let (mut world, fresh) = placeable_in_world();
-        world.get_mut(fresh).unwrap().disabled_events.clear();
+        world.script_state_mut(fresh).unwrap().disabled_events.clear();
         let queued = world.queue_len();
         world.add_to_area(fresh);
         assert_eq!(world.queue_len(), queued + 1, "no record: its SPAWN");
@@ -1306,7 +1307,7 @@ mod tests {
         let place = world.place(id).unwrap();
         assert_eq!(place.position, paragon_core::math::Vec3::new(1.0, 2.0, 3.0));
         assert_eq!((o.protection.plot, o.allegiance.team), (true, 5));
-        assert_eq!(o.locals.ints.get("SAVED"), Some(&4));
+        assert_eq!(world.script_state(id).unwrap().locals.ints.get("SAVED"), Some(&4));
     }
 
     /// 0x006BEA6D: a creature saved ACTIVE (1) or LOCKED_ACTIVE (7) comes back active though saved inactive; saved

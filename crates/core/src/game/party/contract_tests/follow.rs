@@ -451,7 +451,7 @@ fn click_tells_the_training(w: &mut World, point: Vec3) -> bool {
         }
     }
     let hero = w.hero();
-    w.get_mut(hero).unwrap().locals.ints.remove("moved");
+    w.script_state_mut(hero).unwrap().locals.ints.remove("moved");
     w.interface.training_mode = 2;
     w.interface.tutorials.waiting = Some(crate::gui::tutorials::Waiting {
         step: 1,
@@ -476,7 +476,7 @@ fn click_tells_the_training(w: &mut World, point: Vec3) -> bool {
         functions.game.scripts = Some(&mut scripts);
         move_click(&mut functions.game, point, None);
     }
-    w.get(hero).unwrap().locals.ints.get("moved") == Some(&1)
+    w.script_state(hero).unwrap().locals.ints.get("moved") == Some(&1)
 }
 
 /// The events a move click queued, as (kind, creator, target), in order (no scripts given: `order_received`'s event

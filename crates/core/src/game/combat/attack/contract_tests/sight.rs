@@ -51,7 +51,11 @@ fn door(w: &mut World, area: u32, at: Vec3, tag: Option<&str>) -> u32 {
         h.base_type = Some(SIGHT_BLOCKING_DOOR);
     }
     if let Some(tag) = tag {
-        o.locals.strings.insert(PLC_AT_DEST_AREA_TAG.into(), tag.into());
+        w.script_state_mut(d)
+            .unwrap()
+            .locals
+            .strings
+            .insert(PLC_AT_DEST_AREA_TAG.into(), tag.into());
     }
     d
 }
@@ -143,6 +147,7 @@ fn an_attacks_sight_at_a_creature_runs_head_to_head_under_0x24() {
             w.place(plain).unwrap(),
             w.get(t).unwrap(),
             w.place(t).unwrap(),
+            &w.script_state(t).unwrap().locals,
             None,
             shift,
         );
@@ -156,6 +161,7 @@ fn an_attacks_sight_at_a_creature_runs_head_to_head_under_0x24() {
             w.place(plain).unwrap(),
             w.get(t).unwrap(),
             w.place(t).unwrap(),
+            &w.script_state(t).unwrap().locals,
             Some(Vec3::new(7.0, 8.0, 0.5)),
             shift,
         );
@@ -172,6 +178,7 @@ fn an_attacks_sight_at_a_creature_runs_head_to_head_under_0x24() {
         w.place(trap).unwrap(),
         w.get(foe).unwrap(),
         w.place(foe).unwrap(),
+        &w.script_state(foe).unwrap().locals,
         None,
         STAFF_OFFSET,
     )
@@ -250,7 +257,10 @@ fn an_attacks_sight_at_a_placeable_runs_to_its_strike_point_unraised() {
             }
         }
         assert_eq!(
-            crate::game::combat::attack::line_of_sight::has_los_mask(w.get(d).unwrap()),
+            crate::game::combat::attack::line_of_sight::has_los_mask(
+                w.get(d).unwrap(),
+                &w.script_state(d).unwrap().locals
+            ),
             transition,
             "{case}"
         );

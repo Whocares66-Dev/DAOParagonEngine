@@ -353,7 +353,7 @@ fn apply(world: &mut World, frame: &mut SystemState<Placed>) {
             // whose last branch tests the appearance (+0x7B0 at 0x006B6B1D, which every creature has) and then moves the
             // creature only where `CCArea::WalkLine` to the clip's place answers 1; the skip is inferred (#169) to be that line's
             // refusal for a placed body: it is not yet compared in play.
-            if w.get(object).is_some_and(|o| {
+            if w.script_state(object).is_some_and(|o| {
                 o.locals
                     .ints
                     .get(paragon_core::game::effects::death::SPAWN_DEAD)

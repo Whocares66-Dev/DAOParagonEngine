@@ -95,7 +95,11 @@ fn can_use_item_with_an_object_that_does_not_fit_pushes_0_and_runs_no_restrictio
         let stack = can_use_command(&mut g, &sheets(), None, cells);
         assert_eq!(stack, [I(0)], "{case}");
     }
-    assert_eq!(g.w.get(item).unwrap().locals.ints.get("ran"), None, "no script ran");
+    assert_eq!(
+        g.w.script_state(item).unwrap().locals.ints.get("ran"),
+        None,
+        "no script ran"
+    );
 }
 
 /// A bar's lock, as the creature's party data has it.

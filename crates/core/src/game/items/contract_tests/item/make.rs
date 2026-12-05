@@ -91,9 +91,16 @@ fn every_item_made_after_the_first_is_a_copy_without_the_templates_variables() {
     for (resref, count) in [("sword", 3), ("quiver", 150)] {
         let items = b.with(|f| crate::game::items::inventory::items_from_template(&mut f.game, resref, count));
         assert!(items.len() > 1, "{resref}");
-        assert_eq!(b.w.get(items[0]).unwrap().locals.ints.get("x"), Some(&1), "{resref}");
+        assert_eq!(
+            b.w.script_state(items[0]).unwrap().locals.ints.get("x"),
+            Some(&1),
+            "{resref}"
+        );
         for &copy in &items[1..] {
-            assert!(b.w.get(copy).unwrap().locals.ints.get("x").is_none(), "{resref}");
+            assert!(
+                b.w.script_state(copy).unwrap().locals.ints.get("x").is_none(),
+                "{resref}"
+            );
         }
     }
 }

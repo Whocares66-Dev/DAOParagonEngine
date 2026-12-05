@@ -19,7 +19,7 @@ use crate::world::state::effects_holder::Effects;
 use crate::world::state::object::Object;
 use crate::world::state::object::ObjectType;
 use crate::world::state::object::place::Place;
-use crate::world::state::script_variables::Locals;
+use crate::world::state::script_variables::ScriptState;
 use bevy_ecs::change_detection::Mut;
 use bevy_ecs::entity::Entity;
 use bevy_ecs::lifecycle::HookContext;
@@ -135,8 +135,6 @@ impl World {
                 tag: tag.to_owned(),
                 resref: resref.to_owned(),
                 list,
-                script: String::new(),
-                locals: Locals::default(),
                 appearance: 0,
                 lod_class: LOD_CLASS_CONSTRUCTED,
                 unavailable_levels: 0,
@@ -153,8 +151,6 @@ impl World {
                 progress: Default::default(),
                 loaded: Default::default(),
                 abilities: Default::default(),
-                disabled_events: Default::default(),
-                current_event: None,
                 properties,
                 posed: Default::default(),
                 creature: (kind == ObjectType::Creature).then(Default::default),
@@ -175,7 +171,6 @@ impl World {
                 removal: Default::default(),
                 interaction: Default::default(),
                 map_marker: Default::default(),
-
                 name: Default::default(),
                 dialog: Default::default(),
                 purse: if kind == ObjectType::Store {
@@ -188,6 +183,7 @@ impl World {
             Place::new(area, position),
             Activity::default(),
             crate::game::commands::queue::Orders::default(),
+            ScriptState::default(),
         ));
         if kind.is_object() {
             self.visible_order.push(id);
@@ -348,10 +344,10 @@ impl World {
             let Some(entity) = made.entity_of(id) else {
                 continue;
             };
-            if let Some((kind, object, effects, place, activity, orders)) =
-                made.0.entity_mut(entity).take::<(Kind, Object, Effects, Place, Activity, Orders)>()
+            if let Some((kind, object, effects, place, activity, orders, script_state)) =
+                made.0.entity_mut(entity).take::<(Kind, Object, Effects, Place, Activity, Orders, ScriptState)>()
             {
-                self.0.spawn((ObjectId(id), kind, object, effects, place, activity, orders));
+                self.0.spawn((ObjectId(id), kind, object, effects, place, activity, orders, script_state));
             }
         }
         self.0.resource_mut::<Objects>().ids = made.0.resource::<Objects>().ids;

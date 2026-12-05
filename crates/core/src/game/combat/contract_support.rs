@@ -796,7 +796,7 @@ pub(crate) fn creature_at(w: &mut World, area: u32, x: f32) -> u32 {
 /// A sphere area of effect of `radius` at (`x`, 0, 0) in `area`, its script "plate".
 pub(crate) fn sphere_at(w: &mut World, area: u32, x: f32, radius: f32) -> u32 {
     let aoe = w.add(ObjectType::AreaOfEffect, "e", "e", area, Vec3::new(x, 0.0, 0.0));
-    w.get_mut(aoe).unwrap().script = "plate".into();
+    w.script_state_mut(aoe).unwrap().script = "plate".into();
     w.get_mut(aoe).unwrap().aoe = Some(AoeData {
         shape: b'S',
         radius,
@@ -870,7 +870,7 @@ pub(crate) fn is_in_aoe(w: &mut World, c: u32, aoe: u32) -> bool {
 /// A trigger in `area` the host walks, its outline the square (-1..1, -1..1), its script "plate".
 pub(crate) fn square_trigger(w: &mut World, area: u32) -> u32 {
     let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
-    w.get_mut(trigger).unwrap().script = "plate".into();
+    w.script_state_mut(trigger).unwrap().script = "plate".into();
     let square = vec![
         Vec2::new(-1.0, -1.0),
         Vec2::new(1.0, -1.0),

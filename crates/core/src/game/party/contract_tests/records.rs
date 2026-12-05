@@ -829,10 +829,10 @@ fn entry_events_queue_enter_then_a_dead_creatures_death() {
         }
         w.set_dead_for_test(hero, dead);
         if own_death_off {
-            w.get_mut(hero).unwrap().disabled_events.insert(DEATH);
+            w.script_state_mut(hero).unwrap().disabled_events.insert(DEATH);
         }
         if controlled_death_off {
-            w.get_mut(a).unwrap().disabled_events.insert(DEATH);
+            w.script_state_mut(a).unwrap().disabled_events.insert(DEATH);
         }
         w.truncate_queue(0);
         raise_entry_events(&mut w, hero);
@@ -920,7 +920,7 @@ fn a_hero_whose_load_fails_is_deleted() {
     let mut seen = None;
     let made = create_hero(&mut w, |w, h| {
         seen = Some((h, w.hero() == h, w.is_hero(h)));
-        w.get_mut(h).unwrap().script = "laid".into();
+        w.script_state_mut(h).unwrap().script = "laid".into();
         true
     });
     let hero = made.expect("a load that works answers the hero");
@@ -931,7 +931,9 @@ fn a_hero_whose_load_fails_is_deleted() {
     );
     assert_ne!(hero, old, "a new creature");
     assert_eq!(
-        w.get(hero).map(|c| (c.kind, c.script.as_str())),
+        w.get(hero)
+            .zip(w.script_state(hero))
+            .map(|(c, s)| (c.kind, s.script.as_str())),
         Some((ObjectType::Creature, "laid"))
     );
     assert_eq!(w.hero(), hero);

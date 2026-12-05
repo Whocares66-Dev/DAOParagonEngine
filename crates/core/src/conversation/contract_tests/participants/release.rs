@@ -81,7 +81,11 @@ fn a_release_restores_the_ambient_pattern_the_cut_gave() {
         let (mut w, o) = world_with(kind.unwrap_or(ObjectType::Creature), "o", Vec3::ZERO);
         let o = if kind.is_some() { o } else { o + 1000 };
         if let Some(s) = state {
-            w.get_mut(o).unwrap().locals.ints.insert(AMBIENT_SYSTEM_STATE.into(), s);
+            w.script_state_mut(o)
+                .unwrap()
+                .locals
+                .ints
+                .insert(AMBIENT_SYSTEM_STATE.into(), s);
         }
         let mut watch = Watch::default();
         release_bound(&mut w, &mut watch, &[(o, pattern)]);
@@ -158,7 +162,7 @@ fn a_release_hands_an_ambient_creature_back_and_pauses_the_rest() {
     for (case, pooled, state, paused) in cases {
         let (mut w, npc) = world_with(ObjectType::Creature, "npc", Vec3::ZERO);
         let o = if pooled { w.hero() } else { npc };
-        w.get_mut(o)
+        w.script_state_mut(o)
             .unwrap()
             .locals
             .ints
@@ -193,7 +197,11 @@ fn a_released_participant_is_released_inside_the_call() {
     let (mut w, c) = world_with(ObjectType::Creature, "c", Vec3::ZERO);
     let o = w.get_mut(c).unwrap();
     crate::test_support::creature_data_mut(o).cut_worn = Some(1);
-    o.locals.ints.insert(AMBIENT_SYSTEM_STATE.into(), AMBIENT_ENABLED);
+    w.script_state_mut(c)
+        .unwrap()
+        .locals
+        .ints
+        .insert(AMBIENT_SYSTEM_STATE.into(), AMBIENT_ENABLED);
     let shown = release_bound(&mut w, &mut Watch::default(), &[(c, -1)]);
     assert_eq!(shown.len(), 1);
     assert!(!shown[0].1.pause, "handed to its ambient behaviour");
@@ -254,7 +262,7 @@ fn ambient_continue_is_delivered_to_the_creature_inside_the_call() {
 
     let area = w.place(w.hero()).unwrap().area;
     let c = w.add(ObjectType::Creature, "d", "", area, Vec3::ZERO);
-    w.get_mut(c).unwrap().script = "npc_events".into();
+    w.script_state_mut(c).unwrap().script = "npc_events".into();
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.scripts = Some(&mut scripts);
     send_ambient_continue(&mut f.game, c);
@@ -370,7 +378,7 @@ fn a_spawn_dead_creature_is_replayed_and_lets_go_of_its_pair() {
         on_attach_point_event(&mut w, npc, ATTACKER_ATTACH_EVENT, "3");
         assert!(w.sync_rate_runs(npc), "fixture: paired");
         if spawn_dead {
-            let ints = &mut w.get_mut(npc).unwrap().locals.ints;
+            let ints = &mut w.script_state_mut(npc).unwrap().locals.ints;
             ints.insert(crate::game::effects::death::SPAWN_DEAD.into(), -1);
         }
         assert_eq!(

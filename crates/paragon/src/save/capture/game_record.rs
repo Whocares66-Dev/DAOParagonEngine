@@ -92,7 +92,7 @@ pub fn capture_of_kind(
             areas.push(a);
         }
     }
-    let module = world.get(world.module());
+    let module = world.script_state(world.module());
     let groups = world.saved_hostility_rows();
     // The journal's three lists (`Journal::WriteToSave` 0x006ED770).
     let journal_lists = world.journal.write_to_save();
@@ -1418,9 +1418,9 @@ mod tests {
             Vec3::new(4.0, 5.0, 0.5).core(),
         );
         world.place_mut(aoe).unwrap().set_facing(90.0);
+        world.script_state_mut(aoe).unwrap().script = "bdn200ip_floor_pad".into();
         {
             let o = world.get_mut(aoe).unwrap();
-            o.script = "bdn200ip_floor_pad".into();
             o.tag = "AOE_PRESSURE_PLATE_SQR_DWF".into();
             o.aoe = Some(paragon_core::game::combat::aoe::AoeData {
                 row: 10,
@@ -1492,7 +1492,12 @@ mod tests {
         let place = again.place(id).unwrap();
         let a = o.aoe.as_ref().unwrap();
         assert_eq!(
-            (place.area, place.position.to_array(), o.script.as_str(), o.tag.as_str()),
+            (
+                place.area,
+                place.position.to_array(),
+                again.script_state(id).unwrap().script.as_str(),
+                o.tag.as_str()
+            ),
             (
                 area2,
                 [4.0, 5.0, 0.5],

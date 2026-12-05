@@ -150,7 +150,9 @@ struct Heard {
 
 /// The event the recorder kept on `o` since the last look, taken.
 fn heard(w: &mut World, o: u32) -> Vec<Heard> {
-    let Some(x) = w.get_mut(o) else { return Vec::new() };
+    let Some(x) = w.script_state_mut(o) else {
+        return Vec::new();
+    };
     let (Some(kind), Some(creator)) = (x.locals.ints.remove("kind"), x.locals.objects.remove("creator")) else {
         return Vec::new();
     };
@@ -223,7 +225,7 @@ fn spawned(value: i32) -> (World, u32) {
     let (mut w, area) = world();
     let c = creature(&mut w, area, 0, Vec3::ZERO);
     w.set_dead_for_test(c, false);
-    w.get_mut(c).unwrap().locals.set_int(SPAWN_DEAD, value);
+    w.script_state_mut(c).unwrap().locals.set_int(SPAWN_DEAD, value);
     (w, c)
 }
 
@@ -253,7 +255,7 @@ fn simulating(w: &mut World, c: u32, id: i32) {
 fn in_a_trigger(active: bool) -> (World, u32, u32) {
     let (mut w, area) = world();
     let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
-    w.get_mut(trigger).unwrap().script = "plate".into();
+    w.script_state_mut(trigger).unwrap().script = "plate".into();
     let square = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
     w.triggers = vec![(trigger, square.map(|(x, y)| Vec2::new(x, y)).to_vec())];
     let c = creature(&mut w, area, 0, Vec3::new(0.5, 0.0, 0.0));
@@ -643,9 +645,9 @@ fn blow(w: &mut World, c: u32) -> Vec<String> {
 
 /// A death the holder's script refuses (its script made the rejecter for the apply, then the keeper again).
 fn refused_death(w: &mut World, c: u32) -> Vec<String> {
-    w.get_mut(c).unwrap().script = "rejecter".into();
+    w.script_state_mut(c).unwrap().script = "rejecter".into();
     let log = apply_death_kind(w, c);
-    w.get_mut(c).unwrap().script = "keeper".into();
+    w.script_state_mut(c).unwrap().script = "keeper".into();
     log
 }
 
@@ -740,8 +742,8 @@ fn busy(w: &mut World) -> u32 {
 /// A placeable of health 10 whose script is the keeper.
 fn placeable(w: &mut World) -> u32 {
     let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+    w.script_state_mut(p).unwrap().script = "keeper".into();
     let o = w.get_mut(p).unwrap();
-    o.script = "keeper".into();
     if let Some(h) = o.placeable.as_mut() {
         h.durability.health = 10;
     }
@@ -835,7 +837,7 @@ fn own_death(w: &mut World, v: u32) -> u32 {
 
 fn placeable_death(w: &mut World, killer: u32) -> u32 {
     let p = placeable(w);
-    w.get_mut(p).unwrap().script = "recorder".into();
+    w.script_state_mut(p).unwrap().script = "recorder".into();
     apply_by(w, None, killer, p, TYPE_DEATH, DURATION_PERMANENT, 0.0);
     p
 }
@@ -1245,7 +1247,7 @@ fn two_simulated_deaths(w: &mut World, c: u32) {
 }
 
 fn playing_dead(w: &mut World, c: u32) {
-    w.get_mut(c).unwrap().locals.set_int(SPAWN_DEAD, 2);
+    w.script_state_mut(c).unwrap().locals.set_int(SPAWN_DEAD, 2);
     spawn_dead(w, c);
 }
 
@@ -1782,7 +1784,7 @@ fn a_spawn_dead_read_answers_whether_the_variable_is_set() {
     }
     let (mut w, area) = world();
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    w.get_mut(p).unwrap().locals.set_int(SPAWN_DEAD, 2);
+    w.script_state_mut(p).unwrap().locals.set_int(SPAWN_DEAD, 2);
     assert!(!spawn_dead(&mut w, p), "a placeable");
     assert!(list_of(&w, p).is_empty() && w.told_on::<crate::game::effects::death::DeathNotice>().is_empty());
 }
@@ -1797,7 +1799,7 @@ fn an_inactive_creature_made_to_play_dead_enters_its_trigger_regions() {
         crate::test_support::creature_data(object_of(&w, c)).regions.is_empty(),
         "inactive: in no region"
     );
-    w.get_mut(c).unwrap().locals.set_int(SPAWN_DEAD, 2);
+    w.script_state_mut(c).unwrap().locals.set_int(SPAWN_DEAD, 2);
     spawn_dead(&mut w, c);
     assert_eq!(crate::test_support::creature_data(object_of(&w, c)).regions, [trigger]);
     assert_eq!(kinds_for(&mut w, trigger), [ENTER]);

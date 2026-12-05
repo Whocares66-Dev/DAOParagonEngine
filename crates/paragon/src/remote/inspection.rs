@@ -29,7 +29,7 @@ pub(super) fn creatures(In(params): In<Option<Value>>, world: &mut World) -> Brp
     let rooms = world.resource::<crate::world::rooms::RoomVisibility>();
     let mut out = Vec::new();
     for (id, speed) in listed {
-        let (Some(o), Some(place)) = (script.get(id), script.place(id)) else {
+        let (Some(o), Some(place), Some(state)) = (script.get(id), script.place(id), script.script_state(id)) else {
             continue;
         };
         let dialog = paragon_core::conversation::asking::conversation_resref(script, id);
@@ -54,10 +54,10 @@ pub(super) fn creatures(In(params): In<Option<Value>>, world: &mut World) -> Brp
             "position": place.position.to_array(),
             "facing": script_facing(place.facing()),
             "active": script.activity(id).is_some_and(|a| a.active),
-            "script": o.script,
+            "script": state.script,
             "command": script.orders(id).and_then(|q| q.current.as_ref()).map(|c| json!({ "kind": c.kind, "ints": c.ints, "floats": c.floats, "objects": c.objects })),
             "queued": script.orders(id).map_or(0, |q| q.commands.len()),
-            "ambient": o.locals.ints.get("AMBIENT_SYSTEM_STATE"),
+            "ambient": state.locals.ints.get("AMBIENT_SYSTEM_STATE"),
             "room": room,
             "seen": seen,
             "dark": room.map(|r| rooms.dark_of(r)),
@@ -84,7 +84,7 @@ pub(super) fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
         (None, None) => rules::rules(world).hero(),
     };
     if let Some(script) = param(&params, "script").and_then(Value::as_str)
-        && let Some(o) = rules::rules_mut(world).get_mut(id)
+        && let Some(o) = rules::rules_mut(world).script_state_mut(id)
     {
         o.script = script.to_owned();
     }
@@ -149,7 +149,9 @@ fn record_json(v: &paragon_core::world::state::record::Value) -> Value {
 
 pub(super) fn object_json(world: &World, id: u32) -> Value {
     let script = rules::rules(world);
-    let (Some(o), Some(listed), Some(place)) = (script.get(id), script.effects(id), script.place(id)) else {
+    let (Some(o), Some(listed), Some(place), Some(state)) =
+        (script.get(id), script.effects(id), script.place(id), script.script_state(id))
+    else {
         return Value::Null;
     };
     // Each property the creature holds its own copy of: [id, value kind, value] for its base, current and modifier.
@@ -184,7 +186,7 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
         "position": place.position.to_array(),
         "appearance": o.appearance,
         "active": script.activity(id).is_some_and(|a| a.active),
-        "script": o.script,
+        "script": state.script,
         // A creature's combat record's words (the object's other fields are its records, below).
         "state": creature
             .map(|c| c.combat.words())
@@ -193,9 +195,9 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
             .collect::<std::collections::BTreeMap<_, _>>(),
         // Its records, each by its name, as their declarations give them.
         "records": record_json(&paragon_core::world::state::record::Value::Record(records)),
-        "ints": o.locals.ints.iter().collect::<std::collections::BTreeMap<_, _>>(),
-        "strings": o.locals.strings.iter().collect::<std::collections::BTreeMap<_, _>>(),
-        "resources": o.locals.resources.iter().collect::<std::collections::BTreeMap<_, _>>(),
+        "ints": state.locals.ints.iter().collect::<std::collections::BTreeMap<_, _>>(),
+        "strings": state.locals.strings.iter().collect::<std::collections::BTreeMap<_, _>>(),
+        "resources": state.locals.resources.iter().collect::<std::collections::BTreeMap<_, _>>(),
         "properties": properties,
         "abilities": abilities,
         // sf-objects: its perception list and modal abilities on (paragon-core's combat.rs).
@@ -444,7 +446,7 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
                     })?,
             };
             // A variable the object does not keep reads as 0 or empty, as the game's GetLocal* answer it.
-            let locals = script.get(id).map(|o| &o.locals);
+            let locals = script.script_state(id).map(|o| &o.locals);
             let value = match kind {
                 "int" => json!(locals.and_then(|l| l.ints.get(name)).copied().unwrap_or(0)),
                 "float" => json!(locals.and_then(|l| l.floats.get(name)).copied().unwrap_or(0.0)),

@@ -614,7 +614,7 @@ fn an_effect_whose_animation_ranks_queues_execute_effect_where_none_is() {
     assert_eq!(execute_effects(&w, p), 1, "a placeable");
     let rows = overwhelm_rows();
     let q = w.add(ObjectType::Placeable, "q", "q", module, Vec3::ZERO);
-    w.get_mut(q).unwrap().script = "keeper".into();
+    w.script_state_mut(q).unwrap().script = "keeper".into();
     apply_by(&mut w, Some(&rows), q, q, OVERWHELMING, DURATION_TEMPORARY, 2.0);
     assert_eq!(execute_effects(&w, q), 1, "a placeable given the overwhelm by a script");
 }
@@ -1671,7 +1671,7 @@ fn sync_death(id: i32, script_int_0: i32, duration_type: i32) -> EffectData {
 /// A creature at a place, its script the one that prints each effect event it is told.
 fn pair_creature(w: &mut World, at: Vec3) -> u32 {
     let c = w.add(ObjectType::Creature, "c", "c", 0, at);
-    w.get_mut(c).unwrap().script = "keeper".into();
+    w.script_state_mut(c).unwrap().script = "keeper".into();
     c
 }
 

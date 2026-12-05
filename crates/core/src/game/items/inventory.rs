@@ -89,10 +89,10 @@ pub(crate) fn make_item(game: &mut Game<'_>, resref: &str) -> Option<u32> {
     let id = game
         .world
         .add(ObjectType::Item, &t.tag, resref, OBJECT_INVALID, Vec3::ZERO);
-    let o = game.world.get_mut(id)?;
-    o.item = Some(ItemData::of(&t));
-    o.script = t.script;
-    o.locals = t.locals;
+    game.world.get_mut(id)?.item = Some(ItemData::of(&t));
+    let s = game.world.script_state_mut(id)?;
+    s.script = t.script;
+    s.locals = t.locals;
     // The template load sets the material through SetItemMaterialType (0x007572D0 calls 0x00756540 at 0x00757558),
     // which sizes the rune slots.
     runes::fit_runes(game, id);
@@ -588,13 +588,8 @@ pub(crate) fn for_script_remove_items_by_tag(game: &mut Game<'_>, moved: Vec<u32
 pub(crate) fn copy_from(game: &mut Game<'_>, source: u32) -> Option<u32> {
     let o = game.world.get(source)?;
     let mut data = o.item.clone()?;
-    let (tag, resref, script, name, plot) = (
-        o.tag.clone(),
-        o.resref.clone(),
-        o.script.clone(),
-        o.name.clone(),
-        o.protection.plot,
-    );
+    let (tag, resref, name, plot) = (o.tag.clone(), o.resref.clone(), o.name.clone(), o.protection.plot);
+    let script = game.world.script_state(source)?.script.clone();
     let effects: Vec<_> = game.world.effects(source)?.valid().cloned().collect();
     data.owner = OBJECT_INVALID;
     data.made = false;
@@ -607,9 +602,9 @@ pub(crate) fn copy_from(game: &mut Game<'_>, source: u32) -> Option<u32> {
     let id = game
         .world
         .add(ObjectType::Item, &tag, &resref, OBJECT_INVALID, Vec3::ZERO);
+    game.world.script_state_mut(id)?.script = script;
     let c = game.world.get_mut(id)?;
     c.item = Some(data);
-    c.script = script;
     c.name = name;
     // The plot byte (+0x2C4, copied at 0x00758A8C..0x00758A92); the object's other records are the new item's own.
     c.protection.plot = plot;

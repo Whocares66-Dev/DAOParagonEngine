@@ -140,7 +140,7 @@ pub(crate) fn area(w: &mut World) -> u32 {
 /// An object of `kind` in `area`, tagged `tag`, whose script is `script` (empty for none).
 pub(crate) fn object_in(w: &mut World, area: u32, kind: ObjectType, tag: &str, script: &str) -> u32 {
     let o = w.add(kind, tag, tag, area, Vec3::ZERO);
-    w.get_mut(o).unwrap().script = script.to_owned();
+    w.script_state_mut(o).unwrap().script = script.to_owned();
     o
 }
 
@@ -363,7 +363,7 @@ pub(crate) fn event_of(v: &Value) -> EventData {
 
 /// The event current on `o`, as GetCurrentEvent reads it.
 pub(crate) fn current_event(w: &World, o: u32) -> Option<EventData> {
-    w.get(o).and_then(|x| x.current_event.clone())
+    w.script_state(o).and_then(|x| x.current_event.clone())
 }
 
 /// `e` queued for `to` by the engine, `ms` after now (0: no delay), as `AddEventDeltaTime` queues it.
@@ -584,7 +584,7 @@ impl Stage {
 // From queue.rs:
 /// `o`'s local int `name`, none where unset.
 pub(crate) fn local_int(w: &World, o: u32, name: &str) -> Option<i32> {
-    w.get(o).and_then(|x| x.locals.ints.get(name).copied())
+    w.script_state(o).and_then(|x| x.locals.ints.get(name).copied())
 }
 
 // From saves.rs:

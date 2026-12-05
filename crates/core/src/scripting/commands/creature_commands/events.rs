@@ -71,7 +71,7 @@ impl Functions<'_> {
         let name = if name.is_empty() {
             self.game
                 .world
-                .get(caller)
+                .script_state(caller)
                 .map(|o| o.script.clone())
                 .unwrap_or_default()
         } else {
@@ -180,7 +180,7 @@ impl Functions<'_> {
         let object = m.pop_object()?;
         let script = m.stack_pop_resource()?; // StackPopResource, 0x00658B16
         let stem = script.split('.').next().unwrap_or_default().to_owned();
-        if let Some(o) = self.game.world.get_mut(object).filter(|o| o.kind.has_script_state()) {
+        if let Some(o) = self.game.world.kept_script_state_mut(object) {
             o.script = stem;
         }
         Ok(())

@@ -26,7 +26,7 @@ pub(crate) fn area_of(
         whole,
         tag: a.tag.clone(),
         id: area,
-        vars: script_variable_table_write_to_save(&a.locals),
+        vars: script_variable_table_write_to_save(&world.script_state(area)?.locals),
         effects: effects_of(world.effects(area)?),
         // What the party has explored (SavegameAreaMap), as the fog keeps it.
         explored: world
@@ -58,6 +58,9 @@ pub(crate) fn area_of(
             ObjectType::Creature => out.creatures.extend(creature_of(world, id, false, live)),
             ObjectType::Placeable => out.placeables.push(placeable_of(world, id, o, place, live)),
             ObjectType::Trigger => {
+                let Some(state) = world.script_state(id) else {
+                    continue;
+                };
                 let (commands, current_command, current_subactions) =
                     crate::save::savecommand::commands_of(world, id, live);
                 let shape = fixtures.triggers.get(&id).filter(|_| whole);
@@ -72,10 +75,10 @@ pub(crate) fn area_of(
                     position: place.position.to_array(),
                     orientation: place.saved_rotation(o).to_array(),
                     active: world.activity(id).is_some_and(|a| a.active),
-                    event_script: o.script.clone(),
+                    event_script: state.script.clone(),
                     // Each point less the trigger's place, x, y and z, as the engine's writer keeps it (0x00799E10).
                     geometry: shape.map(|s| s.geometry.clone()).unwrap_or_default(),
-                    vars: script_variable_table_write_to_save(&o.locals),
+                    vars: script_variable_table_write_to_save(&state.locals),
                     trigger_type: shape.map(|s| s.trigger_type),
                     // The audio regions' fields are the audio host's (`AudioNow`).
                     reverb: None,
@@ -84,9 +87,11 @@ pub(crate) fn area_of(
                 });
             }
             ObjectType::Store => out.stores.push(store_of(world, id, o, place)),
-            ObjectType::AreaOfEffect => out
-                .aoe_objects
-                .extend(crate::save::savegame::area_overlay::aoe_of(o, place)),
+            ObjectType::AreaOfEffect => out.aoe_objects.extend(
+                world
+                    .script_state(id)
+                    .and_then(|state| crate::save::savegame::area_overlay::aoe_of(o, place, state)),
+            ),
             ObjectType::Waypoint => out.waypoints.push(SavedWaypoint {
                 id,
                 tag: o.tag.clone(),
@@ -155,7 +160,7 @@ mod tests {
     fn ccarea_write_to_save_0x00683d6a_writes_the_areas_id_and_changed_variables() {
         let mut world = World::default();
         let area = one_area(&mut world);
-        let locals = &mut world.get_mut(area).unwrap().locals;
+        let locals = &mut world.script_state_mut(area).unwrap().locals;
         locals.ints.declare("DECLARED".into(), 5);
         locals.set_int("SET", 3);
         let saved = area_of(&world, area, &Default::default(), &|_, _| None).unwrap();

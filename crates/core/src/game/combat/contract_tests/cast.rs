@@ -54,7 +54,7 @@ fn keeper() -> Table {
 
 /// The event `o`'s `ability_core` last kept, taken.
 fn kept(w: &mut World, o: u32) -> Option<EventData> {
-    w.get_mut(o).unwrap().locals.events.remove("e")
+    w.script_state_mut(o).unwrap().locals.events.remove("e")
 }
 
 /// A caster using Arcane Bolt on a target 10 m away, the use under way: the world, the caster and the target.

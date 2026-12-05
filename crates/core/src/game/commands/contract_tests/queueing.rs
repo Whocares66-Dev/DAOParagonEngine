@@ -477,7 +477,7 @@ fn a_players_command_runs_player_command_added_before_its_clear() {
             (PLAYER_COMMAND_ADDED, kind),
             "{case}"
         );
-        let o = s.w.get(c).unwrap();
+        let o = s.w.script_state(c).unwrap();
         assert_eq!(o.locals.objects.get("o0").copied(), Some(c), "{case}");
         assert_eq!(o.locals.objects.get("creator").copied(), Some(c), "{case}");
         // As the event ran: a Wait under way and one queued, so neither the clear nor the queueing had come.
@@ -568,7 +568,7 @@ fn the_players_attack_order_goes_in_front_after_its_soft_clear_then_tells_the_cr
         // the attack.
         assert_eq!(s.seen(c, "kind"), ORDER_RECEIVED, "{case}");
         assert_eq!((s.seen(c, "cur"), s.seen(c, "queued")), (SHEATHING, 2), "{case}");
-        let o = s.w.get(c).unwrap();
+        let o = s.w.script_state(c).unwrap();
         assert_eq!(o.locals.objects.get("creator").copied(), Some(c), "{case}");
         assert_eq!(o.locals.objects.get("order target").copied(), Some(target), "{case}");
         assert_eq!((s.current(c), s.waiting(c)), (SHEATHING, vec![ATTACK, WAIT]), "{case}");

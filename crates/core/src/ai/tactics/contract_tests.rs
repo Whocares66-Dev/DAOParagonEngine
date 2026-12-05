@@ -359,7 +359,7 @@ fn a_predefined_preset_runs_event_83_on_reset_rows_and_is_then_the_creatures() {
         ],
     ));
     rec.push(Op::Retn);
-    w.get_mut(a).unwrap().script = "rec".into();
+    w.script_state_mut(a).unwrap().script = "rec".into();
     let mut scripts = Named(vec![("rec".into(), Arc::new(Script::assemble("rec", rec)))]);
     let mut preset = |w: &mut World, id: i32| {
         let code = vec![
@@ -379,14 +379,14 @@ fn a_predefined_preset_runs_event_83_on_reset_rows_and_is_then_the_creatures() {
     };
     preset(&mut w, 7);
     assert_eq!(
-        w.get(a).unwrap().locals.ints.get("type"),
+        w.script_state(a).unwrap().locals.ints.get("type"),
         None,
         "an id not added does nothing"
     );
     assert_eq!(row_ints(&mut w, a, 1)[2], 2);
     call(&mut w, a, ADD_TACTIC_PRESET_ID, &[O(a), I(7)]);
     preset(&mut w, 7);
-    let local = |w: &World, n: &str| w.get(a).unwrap().locals.ints.get(n).copied();
+    let local = |w: &World, n: &str| w.script_state(a).unwrap().locals.ints.get(n).copied();
     assert_eq!(
         (local(&w, "type"), local(&w, "id"), local(&w, "command")),
         (Some(83), Some(7), Some(0))

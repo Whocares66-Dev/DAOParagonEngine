@@ -505,10 +505,13 @@ pub(super) fn restart_innate_visuals(game: &mut Game<'_>, holder: u32, notify: N
 /// Answers whether the variable was set (not 0): `ApplySpawnDead` returns it (0x006BF710's `iVar7 != 0`), and a release
 /// passes it to `ReplayEffectAnimation` as its playPause (0x007F2B17).
 pub fn spawn_dead(game: &mut Game<'_>, o: u32) -> bool {
-    let Some(c) = game.world.get(o).filter(|c| c.kind == ObjectType::Creature) else {
+    if game.world.get(o).is_none_or(|c| c.kind != ObjectType::Creature) {
+        return false;
+    }
+    let Some(s) = game.world.script_state(o) else {
         return false;
     };
-    let value = c.locals.ints.get(SPAWN_DEAD).copied().unwrap_or(0);
+    let value = s.locals.ints.get(SPAWN_DEAD).copied().unwrap_or(0);
     let Some(c) = game.world.activity_mut(o) else {
         return false;
     };

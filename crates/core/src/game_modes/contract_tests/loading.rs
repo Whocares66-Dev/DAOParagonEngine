@@ -534,7 +534,7 @@ fn arrival(kind: i32) -> (World, u32) {
     let (mut w, area) = crate::test_support::world();
     let hero = w.hero();
     assert!(crate::game::party::selection::set_selection_list(&mut w, &[hero], true));
-    w.get_mut(area).unwrap().script = AREA_SCRIPT.into();
+    w.script_state_mut(area).unwrap().script = AREA_SCRIPT.into();
     w.begin_loading(kind);
     w.begin_area_load_steps();
     due_events(&mut w);

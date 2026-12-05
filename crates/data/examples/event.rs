@@ -105,7 +105,6 @@ fn main() {
     );
     {
         let o = world.get_mut(creature).unwrap();
-        o.script = utc.event_script().unwrap_or_default();
         o.appearance = look.as_ref().and_then(|l| l.appearance_type()).unwrap_or(0);
         let byte = |v: Option<u8>| v.map(i32::from);
         for (key, value) in [
@@ -124,13 +123,15 @@ fn main() {
                 o.set_field(key, paragon_core::world::state::record::Value::Int(v));
             }
         }
+        let s = world.script_state_mut(creature).unwrap();
+        s.script = utc.event_script().unwrap_or_default();
         for (name, value) in utc.var_table().iter().filter_map(|e| Some((e.name()?, e.value()?))) {
             match value {
-                Variable::Int(v) => _ = o.locals.ints.declare(name, v),
-                Variable::Float(v) => _ = o.locals.floats.declare(name, v),
-                Variable::String(v) | Variable::Resource(v) => _ = o.locals.strings.declare(name, v),
+                Variable::Int(v) => _ = s.locals.ints.declare(name, v),
+                Variable::Float(v) => _ = s.locals.floats.declare(name, v),
+                Variable::String(v) | Variable::Resource(v) => _ = s.locals.strings.declare(name, v),
                 Variable::Object => {
-                    _ = o
+                    _ = s
                         .locals
                         .objects
                         .declare(name, paragon_core::scripting::value::OBJECT_INVALID)
@@ -142,7 +143,7 @@ fn main() {
     // NAME=value arguments after the event: ints set on the creature, as an area's instance does.
     for pair in args.iter().skip(3) {
         if let Some((name, value)) = pair.split_once('=')
-            && let (Some(o), Ok(v)) = (world.get_mut(creature), value.parse::<i32>())
+            && let (Some(o), Ok(v)) = (world.script_state_mut(creature), value.parse::<i32>())
         {
             o.locals.ints.insert(name.to_owned(), v);
         }

@@ -141,7 +141,7 @@ fn scene() -> Scene {
     let hero = world.add(ObjectType::Creature, "hero", "hero", area, Vec3::ZERO);
     let chest = world.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
     for o in [hero, chest] {
-        world.get_mut(o).unwrap().script = "counts_swords".into();
+        world.script_state_mut(o).unwrap().script = "counts_swords".into();
     }
     if let Some(h) = world.get_mut(chest).unwrap().placeable.as_mut() {
         h.container.cannot_add_items = true;
@@ -371,7 +371,7 @@ fn a_member_takes_into_the_partys_backpack_against_its_size() {
     let (hero, chest) = (s.b.w.hero(), s.chest);
     let module = s.b.w.module();
     let follower = s.b.w.add(ObjectType::Creature, "f", "f", module, Vec3::ZERO);
-    s.b.w.get_mut(hero).unwrap().script = "rec".into();
+    s.b.w.script_state_mut(hero).unwrap().script = "rec".into();
     crate::game::party::membership::set_follower_state(&mut s.b.w, follower, 2);
     for _ in 0..BACKPACK_MAX - 1 {
         s.give(hero, "sword", 1);

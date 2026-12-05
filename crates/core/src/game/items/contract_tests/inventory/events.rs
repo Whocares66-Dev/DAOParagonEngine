@@ -131,7 +131,7 @@ fn an_owner_is_not_told_when_the_flags_the_item_or_the_owner_say_so() {
 fn an_owner_hears_at_once_under_the_flag_0x400() {
     let mut g = Bench::new();
     let chest = g.chest();
-    g.w.get_mut(chest).unwrap().script = "rec".into();
+    g.w.script_state_mut(chest).unwrap().script = "rec".into();
     let robe = g.loose("robe");
     g.with(|f| {
         crate::game::items::inventory::with_flags(&mut f.game, DELIVER_NOW, |f| {
@@ -162,7 +162,7 @@ fn an_owner_hears_at_once_under_the_flag_0x400() {
 fn a_queued_inventory_event_waits_while_the_world_is_held() {
     let mut g = Bench::new();
     let chest = g.chest();
-    g.w.get_mut(chest).unwrap().script = "rec".into();
+    g.w.script_state_mut(chest).unwrap().script = "rec".into();
     let sword = g.loose("sword");
     g.with(|f| crate::game::items::inventory::add_item(&mut f.game, sword, chest));
     assert!(g.printed().is_empty(), "no script runs in the call");

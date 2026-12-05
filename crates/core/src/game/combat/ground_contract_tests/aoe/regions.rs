@@ -212,7 +212,7 @@ fn a_regions_diff_tells_each_left_then_each_entered() {
             in_conversation(&mut w, &[c]);
         }
         if off {
-            w.get_mut(trigger).unwrap().disabled_events.insert(ENTER);
+            w.script_state_mut(trigger).unwrap().disabled_events.insert(ENTER);
         }
         enter_regions(&mut w, c, given.iter().map(id).collect());
         let want: Vec<(u32, i32)> = events.iter().map(|(r, k)| (id(r), *k)).collect();
@@ -319,7 +319,7 @@ fn a_regions_event_carries_the_creature_and_the_regions_creator() {
         }
         w.activity_mut(trigger).unwrap().active = !inactive;
         if exit_off {
-            w.get_mut(trigger).unwrap().disabled_events.insert(EXIT);
+            w.script_state_mut(trigger).unwrap().disabled_events.insert(EXIT);
         }
         let region = if trigger_kind { trigger } else { aoe };
         let untouched = |w: &World| {

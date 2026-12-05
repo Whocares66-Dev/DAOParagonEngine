@@ -58,7 +58,7 @@ impl Functions<'_> {
         if let Some(c) = self
             .game
             .world
-            .get_mut(o)
+            .script_state_mut(o)
             .filter(|c| c.locals.ints.contains_key(PHYSICS_DISABLED))
         {
             c.locals.set_int(PHYSICS_DISABLED, i32::from(!enable)); // CALL 0x00703DB0 at 0x0066C046

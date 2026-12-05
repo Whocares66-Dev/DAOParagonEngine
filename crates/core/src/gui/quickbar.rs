@@ -1266,7 +1266,13 @@ mod tests {
         }
 
         fn heard(&self) -> Option<i32> {
-            self.w.get(self.w.module()).unwrap().locals.ints.get("kind").copied()
+            self.w
+                .script_state(self.w.module())
+                .unwrap()
+                .locals
+                .ints
+                .get("kind")
+                .copied()
         }
 
         fn training(&mut self) {
@@ -2490,7 +2496,11 @@ mod tests {
             "a pool member out of the active party is not walked outside camp"
         );
         let area = w.place(hero).unwrap().area;
-        w.get_mut(area).unwrap().locals.ints.insert("AREA_PARTY_CAMP".into(), 1);
+        w.script_state_mut(area)
+            .unwrap()
+            .locals
+            .ints
+            .insert("AREA_PARTY_CAMP".into(), 1);
         update_quickbars(&mut crate::scripting::delivery::functions(&mut w));
         assert!(!dirty(&w, benched), "in camp the pool is walked");
     }

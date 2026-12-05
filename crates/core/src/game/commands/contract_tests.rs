@@ -703,7 +703,7 @@ impl Stage {
     /// `o`'s events go to a [`recorder`] with `tail`.
     pub(crate) fn listen(&mut self, o: u32, tail: Vec<Op>) {
         let name = format!("{RECORDER}{o}");
-        self.w.get_mut(o).unwrap().script = name.clone();
+        self.w.script_state_mut(o).unwrap().script = name.clone();
         self.scripts.get_or_insert_with(Book::default).put(name, recorder(tail));
     }
 

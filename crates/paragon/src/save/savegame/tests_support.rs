@@ -19,15 +19,15 @@ pub(super) fn aoe_world(a: paragon_core::game::combat::aoe::AoeData) -> (World, 
         paragon_core::math::Vec3::new(1.0, 2.0, 3.0),
     );
     w.place_mut(id).unwrap().set_facing(90.0);
+    w.script_state_mut(id).unwrap().script = "plate".into();
     let o = w.get_mut(id).unwrap();
-    o.script = "plate".into();
     o.aoe = Some(a);
     (w, id)
 }
 
 pub(super) fn saved(a: paragon_core::game::combat::aoe::AoeData) -> daolib_sys::save::SavedAoe {
     let (w, id) = aoe_world(a);
-    aoe_of(w.get(id).unwrap(), w.place(id).unwrap()).unwrap()
+    aoe_of(w.get(id).unwrap(), w.place(id).unwrap(), w.script_state(id).unwrap()).unwrap()
 }
 
 /// A saved effect with every field its own value, so that a field put in another's place shows.

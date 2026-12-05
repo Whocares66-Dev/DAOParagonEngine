@@ -1784,7 +1784,11 @@ fn get_local(w: &mut World, caller: u32, object: u32, name: &str) -> Value {
 
 /// The record a save writes of `object`'s local command `name`, if it has one.
 fn local_record(w: &World, object: u32, name: &str) -> Option<SavedCommand> {
-    w.get(object)?.locals.commands.get(name).map(CommandData::to_saved)
+    w.script_state(object)?
+        .locals
+        .commands
+        .get(name)
+        .map(CommandData::to_saved)
 }
 
 /// When a script sets a local command on a creature, an area or the module, GetLocalCommand of that name shall
@@ -1813,7 +1817,11 @@ fn a_local_command_set_is_read_back_as_the_last_set() {
     let mut stored = held(&order);
     stored.player_issued = true;
     let id = stored.id;
-    f.w.get_mut(c).unwrap().locals.commands.insert("ORDER".into(), stored);
+    f.w.script_state_mut(c)
+        .unwrap()
+        .locals
+        .commands
+        .insert("ORDER".into(), stored);
     let got = get_local(&mut f.w, c, c, "ORDER");
     assert_eq!(held(&got).id, id);
     assert_eq!(answer(&mut f.w, c, GET_COMMAND_IS_PLAYER_ISSUED, &[got]), I(1));
@@ -1853,11 +1861,11 @@ fn get_local_command_answers_the_null_command_where_none_is_found() {
     let wait = made(&mut f.w, c, COMMAND_WAIT, &[F(1.0)]);
     let stored = held(&wait);
     for o in [map, party, c, area] {
-        if let Some(o) = f.w.get_mut(o) {
+        if let Some(o) = f.w.script_state_mut(o) {
             o.locals.commands.insert("next".into(), stored.clone());
         }
     }
-    let locals = &mut f.w.get_mut(c).unwrap().locals;
+    let locals = &mut f.w.script_state_mut(c).unwrap().locals;
     locals.ints.insert("x".into(), 3);
     locals.floats.insert("x".into(), 2.0);
     locals.strings.insert("x".into(), "s".into());
@@ -1886,7 +1894,7 @@ fn set_local_command_keeps_nothing_on_the_party_or_no_object() {
     let c = f.c;
     let party = f.w.party();
     let wait = made(&mut f.w, c, COMMAND_WAIT, &[F(1.0)]);
-    f.w.get_mut(party)
+    f.w.script_state_mut(party)
         .unwrap()
         .locals
         .commands
@@ -1901,7 +1909,10 @@ fn set_local_command_keeps_nothing_on_the_party_or_no_object() {
     assert_eq!(local_record(&f.w, party, "OTHER"), None, "the party's new name");
     set_local(&mut f.w, c, NO_OBJECT, "CMD", &wait, None);
     assert!(f.w.get(NO_OBJECT).is_none());
-    assert!(f.w.get(c).unwrap().locals.commands.is_empty(), "nothing set elsewhere");
+    assert!(
+        f.w.script_state(c).unwrap().locals.commands.is_empty(),
+        "nothing set elsewhere"
+    );
 }
 
 /// If the locals are declared first, then SetLocalCommand shall immediately write a declared name only, an undeclared
@@ -1924,7 +1935,7 @@ fn set_local_command_writes_only_a_declared_name_when_locals_are_declared_first(
     for (case, declared, name, kept) in cases {
         let mut f = fixture();
         let c = f.c;
-        f.w.get_mut(c)
+        f.w.script_state_mut(c)
             .unwrap()
             .locals
             .commands

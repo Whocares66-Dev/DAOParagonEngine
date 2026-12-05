@@ -307,7 +307,7 @@ fn an_area_effect_holds_its_effects_creator_ability_id_and_script() {
         let o = w.get(e.script.objects()[0]).unwrap();
         let a = o.aoe.as_ref().unwrap();
         assert_eq!((a.creator, a.ability, a.effect), (held, ABILITY, EFFECT_ID), "{case}");
-        assert_eq!(o.script, script, "{case}");
+        assert_eq!(w.script_state(e.script.objects()[0]).unwrap().script, script, "{case}");
         assert_eq!(e.script.objects().len(), 1, "{case}: object 0 names it");
     }
     // A script's apply: "plate.ncs" kept as "plate".
@@ -324,7 +324,7 @@ fn an_area_effect_holds_its_effects_creator_ability_id_and_script() {
         30.0,
     );
     let made = w.effects(plate).unwrap()[0].script.objects()[0];
-    assert_eq!(w.get(made).unwrap().script, "plate");
+    assert_eq!(w.script_state(made).unwrap().script, "plate");
 }
 
 /// When an effect that made its area effect is applied again, the effects manager shall immediately make no other
@@ -471,7 +471,7 @@ fn a_placed_area_effect_lists_those_inside_and_tells_them_when_told() {
         };
         assert_eq!(enters, want, "{case}");
         assert!(
-            !w.get(aoe).unwrap().disabled_events.contains(&ENTER),
+            !w.script_state(aoe).unwrap().disabled_events.contains(&ENTER),
             "{case}: ENTER on again after the join"
         );
     }

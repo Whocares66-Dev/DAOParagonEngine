@@ -307,7 +307,7 @@ pub fn member_within_range_2d(world: &World, at: Vec3, range_squared: f32) -> Op
 pub fn ambient_branch(world: &World, id: u32) -> bool {
     !crate::game::party::membership::in_party(world, id)
         && world
-            .get(id)
+            .script_state(id)
             .and_then(|o| o.locals.ints.get("AMBIENT_SYSTEM_STATE"))
             .is_some_and(|s| s & AMBIENT_ENABLED != 0)
 }
@@ -333,8 +333,9 @@ pub fn ambient(
     let Some(at) = world.place(id).map(|p| p.position) else {
         return;
     };
+    let Some(s) = world.script_state(id) else { return };
+    let state = s.locals.ints.get("AMBIENT_SYSTEM_STATE").copied().unwrap_or(0);
     let Some(o) = world.get_mut(id) else { return };
-    let state = o.locals.ints.get("AMBIENT_SYSTEM_STATE").copied().unwrap_or(0);
     let Some(c) = o.creature_data_mut() else { return };
     // 0x006BE5FE-0x006BE610: +0xC84 += the ObjectTimer ms; 0x006BE616 `FCOMP [0x00B106AC]; TEST AH, 0x41; JNZ` past it
     // only strictly; 0x006BE62A-0x006BE62C zeroed; 0x006BE627 `TEST CL, 0x40` ... 0x006BE632 `JNZ` (RUNNING sends none).
@@ -524,12 +525,13 @@ pub fn ambient_idle_row(
     loops: &dyn Fn(i32) -> bool,
     transition_to: &dyn Fn(i32) -> i32,
 ) -> Option<i32> {
-    let o = world.get(creature).filter(|o| o.kind == ObjectType::Creature)?;
-    let state = o.locals.ints.get("AMBIENT_SYSTEM_STATE").copied().unwrap_or(0);
+    world.get(creature).filter(|o| o.kind == ObjectType::Creature)?;
+    let locals = &world.script_state(creature)?.locals;
+    let state = locals.ints.get("AMBIENT_SYSTEM_STATE").copied().unwrap_or(0);
     if state & AMBIENT_ENABLED == 0 || state & AMBIENT_SPAWNSTART == 0 {
         return None;
     }
-    let pattern = o.locals.ints.get("AMBIENT_ANIM_PATTERN").copied().unwrap_or(0);
+    let pattern = locals.ints.get("AMBIENT_ANIM_PATTERN").copied().unwrap_or(0);
     if pattern <= 0 {
         return None;
     }
@@ -1673,7 +1675,7 @@ mod tests {
     /// A creature with these ambient locals.
     fn ambient_creature(state: i32, pattern: i32) -> (World, u32) {
         let (mut w, c) = setup();
-        let o = w.get_mut(c).unwrap();
+        let o = w.script_state_mut(c).unwrap();
         o.locals.ints.insert("AMBIENT_SYSTEM_STATE".into(), state);
         o.locals.ints.insert("AMBIENT_ANIM_PATTERN".into(), pattern);
         (w, c)
@@ -1793,7 +1795,7 @@ mod tests {
     #[test]
     fn the_ambient_clock_counts_only_while_enabled_and_its_event_runs_at_once() {
         let (mut w, c) = setup();
-        w.get_mut(c).unwrap().script = "amb".into();
+        w.script_state_mut(c).unwrap().script = "amb".into();
         /// Fixture: one update's milliseconds.
         const TICK_MS: f32 = 1000.0;
         // The turn runs the branch only where its ambient flag is set (`Turn::ambient`).
@@ -1809,7 +1811,7 @@ mod tests {
             assert!(tick(&mut w).is_empty());
         }
         let enable = |w: &mut World, state: i32| {
-            w.get_mut(c)
+            w.script_state_mut(c)
                 .unwrap()
                 .locals
                 .ints

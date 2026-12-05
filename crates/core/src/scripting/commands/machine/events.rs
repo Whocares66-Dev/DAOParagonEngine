@@ -73,8 +73,7 @@ impl Functions<'_> {
         let e = self
             .game
             .world
-            .get(m.caller)
-            .filter(|o| o.kind.has_script_state())
+            .kept_script_state(m.caller)
             .and_then(|o| o.current_event.clone());
         let v = match e {
             Some(e) => self.event_value(e),
@@ -233,7 +232,7 @@ impl Functions<'_> {
         let name = if stem.is_empty() {
             self.game
                 .world
-                .get(caller)
+                .script_state(caller)
                 .map(|o| o.script.clone())
                 .unwrap_or_default()
         } else {

@@ -130,7 +130,11 @@ fn a_material_gives_the_item_its_rune_slots_and_destroys_the_runes_past_them() {
     rune_tables(&mut b);
     let sword = b.item_of(LONGSWORD);
     let rune = b.item_of(RUNE_BASE);
-    b.w.get_mut(sword).unwrap().locals.ints.insert(RUNE_ENABLED.into(), 1);
+    b.w.script_state_mut(sword)
+        .unwrap()
+        .locals
+        .ints
+        .insert(RUNE_ENABLED.into(), 1);
     assert!(b.data(sword).runes.is_empty());
     b.with(|f| crate::game::items::inventory::set_material(&mut f.game, sword, LEATHER));
     assert_eq!(b.data(sword).runes, [OBJECT_INVALID; TWO_SLOTS]);
@@ -332,7 +336,11 @@ fn an_item_is_not_refused_as_its_own_rune() {
     rune_tables(&mut b);
     let sword = b.item_of(LONGSWORD);
     b.data(sword).material = LEATHER;
-    b.w.get_mut(sword).unwrap().locals.ints.insert(RUNE_ENABLED.into(), 1);
+    b.w.script_state_mut(sword)
+        .unwrap()
+        .locals
+        .ints
+        .insert(RUNE_ENABLED.into(), 1);
     b.with(|f| crate::game::items::runes::fit_runes(&mut f.game, sword));
     assert!(b.with(|f| crate::game::items::runes::attach_rune(&mut f.game, sword, sword, 0)));
     assert_eq!(b.data(sword).runes, [sword, OBJECT_INVALID]);

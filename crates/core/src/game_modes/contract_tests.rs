@@ -421,7 +421,11 @@ fn camp(w: &mut World) {
     let hero = w.hero();
     w.put_in_area(hero, area);
     crate::game::party::selection::set_selection(w, hero, false);
-    w.get_mut(area).unwrap().locals.ints.insert("AREA_PARTY_CAMP".into(), 1);
+    w.script_state_mut(area)
+        .unwrap()
+        .locals
+        .ints
+        .insert("AREA_PARTY_CAMP".into(), 1);
     assert!(crate::game::party::membership::in_camp(w), "fixture: in camp");
 }
 

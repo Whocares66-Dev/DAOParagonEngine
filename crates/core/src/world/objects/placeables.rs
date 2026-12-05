@@ -282,7 +282,7 @@ impl Functions<'_> {
         let crust = self
             .game
             .world
-            .get(item)
+            .script_state(item)
             .and_then(|i| i.locals.ints.get("ITEM_CRUST").copied())
             .unwrap_or(0);
         let base_item = inventory::item(self.game.world, item).map_or(0, |i| i.base_item);

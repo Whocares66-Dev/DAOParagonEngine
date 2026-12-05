@@ -303,7 +303,7 @@ pub(super) fn queue_wait(w: &mut World, c: u32) {
 
 /// `c`'s own script named `name`, as its template gives it.
 pub(super) fn with_script(w: &mut World, c: u32, name: &str) {
-    w.get_mut(c).unwrap().script = name.into();
+    w.script_state_mut(c).unwrap().script = name.into();
 }
 
 /// `c`'s appearance, the apr_base row its template names.
@@ -590,12 +590,12 @@ pub(super) fn told_of(w: &mut World, kind: i32) -> Vec<(u32, Vec<i32>)> {
 
 /// `c`'s local int `name`, as a script's GetLocalInt reads it.
 pub(super) fn local_int(w: &World, c: u32, name: &str) -> Option<i32> {
-    w.get(c).unwrap().locals.ints.get(name).copied()
+    w.script_state(c).unwrap().locals.ints.get(name).copied()
 }
 
 /// `c`'s local object `name`, as a script's GetLocalObject reads it.
 pub(super) fn local_object(w: &World, c: u32, name: &str) -> Option<u32> {
-    w.get(c).unwrap().locals.objects.get(name).copied()
+    w.script_state(c).unwrap().locals.objects.get(name).copied()
 }
 
 /// A play-animation command of a mode's blend tree queued on a creature: its animations row (0x88 on, 0x89 off), the
@@ -990,7 +990,7 @@ pub(super) fn earlier_result(w: &mut World, c: u32, result: i32) {
 
 /// The event `c`'s script kept as its local `name` (SetLocalEvent), if any.
 pub(super) fn local_event(w: &World, c: u32, name: &str) -> Option<EventData> {
-    w.get(c).unwrap().locals.events.get(name).cloned()
+    w.script_state(c).unwrap().locals.events.get(name).cloned()
 }
 
 /// `c`'s cast record, as its use's start leaves it.

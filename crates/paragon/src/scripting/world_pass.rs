@@ -180,7 +180,7 @@ fn next(world: &mut World, run: &mut FrameRun) -> Option<HostPart> {
     let finished: Vec<(u32, String)> = dying
         .into_iter()
         .filter(|&id| !rules.dying.iter().any(|d| d.creature == id))
-        .map(|id| (id, rules.get(id).map(|o| o.script.clone()).unwrap_or_default()))
+        .map(|id| (id, rules.script_state(id).map(|o| o.script.clone()).unwrap_or_default()))
         .collect();
     let Some(mut trace) = world.get_resource_mut::<ScriptTrace>() else {
         return part;

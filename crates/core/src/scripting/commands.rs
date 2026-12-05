@@ -170,8 +170,9 @@ impl<'a> Functions<'a> {
         }
         if let Some(receiver) = self.game.world.get(object)
             && matches!(receiver.kind, ObjectType::Area | ObjectType::Module)
+            && let Some(state) = self.game.world.script_state(object)
         {
-            let name = receiver.script.clone();
+            let name = state.script.clone();
             return self.hand_on(object, e, &name);
         }
         let name = events::event_script(self.game.world, self.game.tables, object, e.kind, own);
@@ -228,7 +229,7 @@ impl<'a> Functions<'a> {
                     let name = self
                         .game
                         .world
-                        .get(listener)
+                        .script_state(listener)
                         .map(|o| o.script.clone())
                         .unwrap_or_default();
                     self.handle_event(listener, e, &name)
@@ -836,7 +837,7 @@ mod tests {
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let leaving = move_to(&mut world, true);
         let gossip = world.add(ObjectType::Creature, "gossip", "", area, Vec3::ZERO);
-        world.get_mut(gossip).unwrap().script = "wait_more".into();
+        world.script_state_mut(gossip).unwrap().script = "wait_more".into();
         // wait_more: AddCommand(OBJECT_SELF, CommandWait(1.0), FALSE, FALSE, 0).
         let wait_more = Script::assemble(
             "wait_more",
@@ -1499,7 +1500,11 @@ mod script_command_tests {
         let before = Value::Engine(Engine::null(0x15));
         let given = Value::Engine(Engine::player(9));
         for o in [hero, party] {
-            w.get_mut(o).unwrap().locals.players.insert("P".into(), before.clone());
+            w.script_state_mut(o)
+                .unwrap()
+                .locals
+                .players
+                .insert("P".into(), before.clone());
             let ops = vec![
                 Op::Const(given.clone()),
                 Op::Const(text("P")),
@@ -1524,8 +1529,8 @@ mod script_command_tests {
             functions.game.tables = Some(&Declared);
             machine.run(&script, &mut functions).unwrap();
         }
-        assert_eq!(w.get(hero).unwrap().locals.players.get("P"), Some(&given));
-        assert_eq!(w.get(party).unwrap().locals.players.get("P"), Some(&before));
-        assert!(!w.get(hero).unwrap().locals.players.contains_key("UNDECLARED"));
+        assert_eq!(w.script_state(hero).unwrap().locals.players.get("P"), Some(&given));
+        assert_eq!(w.script_state(party).unwrap().locals.players.get("P"), Some(&before));
+        assert!(!w.script_state(hero).unwrap().locals.players.contains_key("UNDECLARED"));
     }
 }

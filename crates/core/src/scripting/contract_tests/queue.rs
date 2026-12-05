@@ -99,7 +99,7 @@ fn budgeted(count: usize, readings: &'static [i64]) -> (World, u32, Book) {
     let mut w = world();
     crate::ai::ai_slice::begin_frame(&mut w, FRAME_MS, false);
     let hero = w.hero();
-    w.get_mut(hero).unwrap().script = "rec".into();
+    w.script_state_mut(hero).unwrap().script = "rec".into();
     for n in 0..count {
         queue(&mut w, hero, 0, event(1000 + n as i32, OBJECT_INVALID, OBJECT_INVALID));
     }
@@ -291,7 +291,7 @@ fn an_engine_raise_is_queued_and_waits_for_a_held_world() {
         } },
         Row { case: "the screens' events to the module", raise: |w| {
             let (module, hero) = (w.module(), w.hero());
-            w.get_mut(module).unwrap().script = "rec".into();
+            w.script_state_mut(module).unwrap().script = "rec".into();
             announce_money(w, hero);
             picker_submit(w, &[], &[]);
             vec![(module, PARTY_MONEY_CHANGED), (module, PARTYPICKER_CLOSED)]
@@ -487,7 +487,7 @@ fn an_event_signalled_or_delayed_to_no_receiver_runs_nothing() {
                 To::Map => w.add(ObjectType::Map, "m", "m", module, Vec3::ZERO),
                 To::Pin => w.add(ObjectType::MapPatch, "p", "p", module, Vec3::ZERO),
             };
-            if let Some(o) = w.get_mut(receiver) {
+            if let Some(o) = w.script_state_mut(receiver) {
                 o.script = "recv".into();
             }
             let mut book = Book::default().with("recv", [keep_type("GOT"), vec![Op::Retn]].concat());

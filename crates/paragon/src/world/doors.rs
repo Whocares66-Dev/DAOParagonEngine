@@ -206,13 +206,14 @@ struct Looks<'w, 's> {
 /// DAOLib dev/PLACEABLES.md (a)), from its patch for its state, its facing, the user's PersonalSpace, its InteractRadius,
 /// its circle where the patch gives no spot (`paragon_core::world::doors::use_circle_radius`) and, for a door, its extra and its
 /// line of sight to each spot (the level's collision `ground`, `Ground::attack_sight`; none where the area has no
-/// collision); `probe` is the user's, for IsLocationSafe's ray over `ground`. None where no spot is found
-/// (`COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`, -5).
+/// collision); `probe` is the user's, for IsLocationSafe's ray over `ground`; `target_locals` are the placeable's local
+/// variables. None where no spot is found (`COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`, -5).
 pub fn use_spot(
     install: &daolib_sys::Index,
     grid: &paragon_core::ai::pathfinding::grid::WalkGrid,
     target: &paragon_core::world::state::object::Object,
     target_place: &paragon_core::world::state::object::place::Place,
+    target_locals: &paragon_core::world::state::script_variables::Locals,
     ground: Option<&crate::movement::ground::Ground>,
     user: Vec3,
     personal_space: f32,
@@ -232,7 +233,7 @@ pub fn use_spot(
         personal_space,
         interact,
         door,
-        area_transition: paragon_core::game::combat::attack::line_of_sight::has_los_mask(target),
+        area_transition: paragon_core::game::combat::attack::line_of_sight::has_los_mask(target, target_locals),
         retry,
         circle: paragon_core::world::doors::use_circle_radius(Some(&data), target, personal_space),
     };
@@ -249,6 +250,7 @@ pub fn use_spot(
             p.extend(grid.height(row, column) + eye),
             target,
             target_place,
+            target_locals,
         );
         ground.attack_sight(
             ray.from.to_array(),
@@ -407,12 +409,14 @@ mod tests {
         world.get_mut(id).expect("object").appearance = appearance;
         world.place_mut(id).expect("object").set_facing(z.to_degrees());
         let (object, place) = (world.get(id).expect("object"), world.place(id).expect("object"));
+        let locals = &world.script_state(id).expect("object").locals;
         let from = Vec2::new(16.0, -8.0);
         let spot = use_spot(
             &install,
             &grid,
             object,
             place,
+            locals,
             None,
             from.extend(stairs.at.z),
             0.35,
@@ -529,12 +533,14 @@ mod tests {
         world.get_mut(id).expect("object").appearance = appearance;
         world.place_mut(id).expect("object").set_facing(z.to_degrees());
         let (object, place) = (world.get(id).expect("object"), world.place(id).expect("object"));
+        let locals = &world.script_state(id).expect("object").locals;
         let spot = |retry| {
             use_spot(
                 &install,
                 &grid,
                 object,
                 place,
+                locals,
                 ground.as_ref(),
                 from.extend(0.0),
                 0.35,
@@ -1029,6 +1035,7 @@ mod tests {
             }
         }
         let door = door.expect("the tower door");
+        let locals = &world.script_state(door).expect("object").locals;
         let (door, door_place) = (world.get(door).expect("object"), world.place(door).expect("object"));
         let user = Vec3::new(648.0, 278.0, door_place.position.z);
         let spot = use_spot(
@@ -1036,6 +1043,7 @@ mod tests {
             &grid,
             door,
             door_place,
+            locals,
             ground.as_ref(),
             user,
             0.35,

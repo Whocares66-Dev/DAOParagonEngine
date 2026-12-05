@@ -209,7 +209,7 @@ fn the_creatures_near_a_walker_are_those_its_room_sees_within_its_reach() {
         let (mut w, a) = walker_world();
         let b = creature(&mut w, case.at);
         if let Some(v) = case.spawn_dead {
-            let ints = &mut w.get_mut(b).unwrap().locals.ints;
+            let ints = &mut w.script_state_mut(b).unwrap().locals.ints;
             ints.insert(crate::game::effects::death::SPAWN_DEAD.into(), v);
         }
         rebuild_trees(&mut w);

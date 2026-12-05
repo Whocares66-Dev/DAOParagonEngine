@@ -804,7 +804,7 @@ impl<T: Data> Bench<T> {
     /// A creature outside the party in the bench's area, its script "rec".
     pub(crate) fn stranger(&mut self) -> u32 {
         let c = crate::test_support::creature(&mut self.w, self.area, 0, Vec3::ZERO);
-        self.w.get_mut(c).unwrap().script = "rec".into();
+        self.w.script_state_mut(c).unwrap().script = "rec".into();
         c
     }
 
@@ -959,7 +959,13 @@ impl<T: Data> Bench<T> {
 
     /// The type of the last event the tutorial's script ran for, if it ran.
     pub(crate) fn tutorial_heard(&self) -> Option<i32> {
-        self.w.get(self.w.module()).unwrap().locals.ints.get("kind").copied()
+        self.w
+            .script_state(self.w.module())
+            .unwrap()
+            .locals
+            .ints
+            .get("kind")
+            .copied()
     }
 
     /// Where the quickbar's usable walk of the creature stands.

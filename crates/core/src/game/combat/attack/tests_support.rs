@@ -78,7 +78,7 @@ pub(crate) fn fight(result1: i32, result2: i32) -> (World, Table, u32, u32) {
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let attacker = world.add(ObjectType::Creature, "attacker", "attacker", area, Vec3::ZERO);
     let target = world.add(ObjectType::Creature, "target", "target", area, Vec3::new(2.0, 0.0, 0.0));
-    world.get_mut(attacker).unwrap().script = "attacker_core".into();
+    world.script_state_mut(attacker).unwrap().script = "attacker_core".into();
     world.get_mut(target).unwrap().appearance = 7;
     // The attack command under way, as the host has it while it swings.
     world.add_command(
@@ -241,8 +241,7 @@ pub(crate) fn turn_scene(at: Vec3, tail: Vec<Op>) -> (World, Table, u32, u32) {
     let owner = world.add(ObjectType::Creature, "owner", "owner", area, Vec3::ZERO);
     let target = world.add(ObjectType::Creature, "target", "target", area, at);
     world.place_mut(owner).unwrap().orientation = Vec3::new(0.0, 1.0, 0.0);
-    let o = world.get_mut(owner).unwrap();
-    o.script = "owner_core".into();
+    world.script_state_mut(owner).unwrap().script = "owner_core".into();
     world.orders_mut(owner).unwrap().command_result = 0;
     let scripts = Table(HashMap::from([("owner_core".to_owned(), pending_turn_recorder(tail))]));
     (world, scripts, owner, target)
@@ -256,7 +255,7 @@ pub(crate) fn turn(world: &mut World, scripts: &mut Table, owner: u32, target: u
 
 /// Whether COMMAND_PENDING ran on `o`'s script (the recorder stores the event's type).
 pub(crate) fn pending_ran(world: &World, o: u32) -> bool {
-    world.get(o).unwrap().locals.ints.contains_key("kind")
+    world.script_state(o).unwrap().locals.ints.contains_key("kind")
 }
 
 /// apr_base (2): appearance 1 a humanoid (`CombatModelTree` naming combat_humanoid), 2 a beast, 3 a humanoid of `PerSpace` 0,

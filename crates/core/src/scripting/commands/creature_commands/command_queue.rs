@@ -307,8 +307,7 @@ impl Functions<'_> {
         let c = self
             .game
             .world
-            .get(object)
-            .filter(|o| o.kind.has_script_state())
+            .kept_script_state(object)
             .and_then(|o| o.locals.commands.get(&*name))
             .cloned()
             .unwrap_or_default();
@@ -331,7 +330,7 @@ impl Functions<'_> {
         // create 0, `PUSH 0x0` at 0x0066E520), as the other setters; the command stored as a copy (`Command_copy`
         // 0x00741F30 into a new record, `CopyFrom` 0x00741FC0 over one already there).
         let declared_first = self.game.tables().locals_declared_first();
-        if let Some(o) = self.game.world.get_mut(object).filter(|o| o.kind.has_script_state()) {
+        if let Some(o) = self.game.world.kept_script_state_mut(object) {
             commands::store(&mut o.locals.commands, name, c, declared_first);
         }
         Ok(())

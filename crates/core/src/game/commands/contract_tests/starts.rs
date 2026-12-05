@@ -262,7 +262,7 @@ fn sword(w: &mut World) -> u32 {
 fn armed(drawn: bool) -> (Stage, u32, u32, u32) {
     let (mut s, c) = alone();
     s.data = Some(&crate::test_support::SWORD_SLOTS);
-    s.w.get_mut(c).unwrap().script = "creature_core".into();
+    s.w.script_state_mut(c).unwrap().script = "creature_core".into();
     let (first, second) = (sword(&mut s.w), sword(&mut s.w));
     {
         let mut f = s.functions();
@@ -918,7 +918,7 @@ fn a_creature_using_a_trapped_placeable_springs_the_trap_and_uses_nothing() {
         .collect();
     assert_eq!(sprung, [(door, user)]);
     assert!(!due.iter().any(|(_, e)| e.kind == USE), "no USE");
-    w.get_mut(door).unwrap().disabled_events.insert(TRAP_TRIGGERED);
+    w.script_state_mut(door).unwrap().disabled_events.insert(TRAP_TRIGGERED);
     assert_eq!(use_object(&mut w, &door_data(), door, user, 5), SUCCESSFUL);
     assert!(
         w.take_due_for_test().is_empty(),
@@ -969,7 +969,7 @@ fn a_use_queues_use_to_the_placeable_saying_which_side_the_user_is_on() {
         assert_eq!(used, [(door, user, vec![front])], "{case}");
     }
     let (mut w, door, user) = door_and_user();
-    w.get_mut(door).unwrap().disabled_events.insert(USE);
+    w.script_state_mut(door).unwrap().disabled_events.insert(USE);
     assert_eq!(use_object(&mut w, &door_data(), door, user, 5), SUCCESSFUL);
     assert!(queued(&mut w, USE).is_empty(), "USE off: none");
     assert_eq!(action_in_use(&w, door), 5, "the action still kept");

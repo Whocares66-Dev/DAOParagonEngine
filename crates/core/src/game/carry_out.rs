@@ -620,6 +620,7 @@ pub(crate) mod tests {
             _: &WalkGrid,
             _: &crate::world::state::object::Object,
             _: &crate::world::state::object::place::Place,
+            _: &crate::world::state::script_variables::Locals,
             _: Vec3,
             radius: f32,
             _: f32,

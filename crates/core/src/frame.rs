@@ -1213,7 +1213,7 @@ mod tests {
         let mut w = World::default();
         w.slice.set_clock(|| 0);
         let p = placeable(&mut w);
-        w.get_mut(p).unwrap().script = "chest_events".into();
+        w.script_state_mut(p).unwrap().script = "chest_events".into();
         w.effects_mut(p).unwrap().push(crate::game::effects::EffectData {
             id: 1,
             kind: SCRIPTED_EFFECT,
@@ -1416,7 +1416,7 @@ mod tests {
         let mut w = World::default();
         w.slice.set_clock(|| 0);
         let i = finished_item(&mut w, Some(0));
-        w.get_mut(i).unwrap().script = "gem_events".into();
+        w.script_state_mut(i).unwrap().script = "gem_events".into();
         w.effects_mut(i).unwrap().push(crate::game::effects::EffectData {
             id: 1,
             kind: SCRIPTED_EFFECT,
@@ -1675,7 +1675,7 @@ mod tests {
         crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
             .profile
             .combatant = 0;
-        w.get_mut(c)
+        w.script_state_mut(c)
             .unwrap()
             .locals
             .ints

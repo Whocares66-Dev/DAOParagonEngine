@@ -246,7 +246,7 @@ fn a_creatures_first_entry_to_another_area_queues_spawn() {
             .lifecycle
             .spawned = false;
         if off {
-            w.get_mut(c).unwrap().disabled_events.insert(SPAWN);
+            w.script_state_mut(c).unwrap().disabled_events.insert(SPAWN);
         }
         for (i, to) in tos.iter().enumerate() {
             let area = match to {

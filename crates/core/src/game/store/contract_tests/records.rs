@@ -192,7 +192,7 @@ fn a_loaded_store_is_its_templates_terms_then_its_saves() {
     let fields = get(&s.b.w, store).unwrap().fields();
     assert_eq!((fields.markup, fields.money), (Some(120), Some(500)));
     assert_eq!(fields.will_not_buy, [30, 30], "the template's row, then the save's");
-    assert_eq!(s.b.w.get(store).unwrap().script, "store_saved");
+    assert_eq!(s.b.w.script_state(store).unwrap().script, "store_saved");
 }
 
 /// When a saved store is loaded, the store shall immediately hold the save's items alone, unmarked, with no limit on its

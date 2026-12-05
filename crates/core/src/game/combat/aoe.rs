@@ -721,19 +721,23 @@ pub(crate) fn apply_area_of_effect(
         o.set_facing(facing);
     }
     if let Some(o) = world.get_mut(id) {
-        // The effect's string 0 its event script where it is not empty (0x00651A90: +0x26C, and +0x288 so the save
-        // writes it); else none, the constructor's.
-        if let Some(s) = e.script.strings().first().filter(|s| !s.is_empty()) {
-            o.script = s.clone();
-        }
         o.aoe = Some(a);
+    }
+    // The effect's string 0 its event script where it is not empty (0x00651A90: +0x26C, and +0x288 so the save
+    // writes it); else none, the constructor's.
+    if let Some(s) = e.script.strings().first().filter(|s| !s.is_empty())
+        && let Some(state) = world.script_state_mut(id)
+    {
+        state.script = s.clone();
     }
     e.script.set_object(0, id);
     attach_to_object(world, id, holder); // CALL 0x007E64D0 at 0x007A0430
     count_on_walk_grid(world, id); // slot 62, 0x007E6286
     // The join's ENTERs pass only with the holder's events byte set: the type is switched to it for the join and put
     // back after (0x007A0435..0x007A047D), a new area of effect having it on.
-    let enter_enabled = world.get(id).is_some_and(|o| !o.disabled_events.contains(&ENTER)); // 0x007A043D
+    let enter_enabled = world
+        .script_state(id)
+        .is_some_and(|o| !o.disabled_events.contains(&ENTER)); // 0x007A043D
     world.set_event_enabled(id, ENTER, notify == Notify::Told);
     scan_area_of_effect(world, id, None, None);
     world.set_event_enabled(id, ENTER, enter_enabled);
@@ -1232,7 +1236,7 @@ mod trigger_membership_tests {
     fn plate(at: Vec3) -> (crate::world::World, u32, u32) {
         let (mut w, area) = world();
         let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
-        w.get_mut(trigger).unwrap().script = "plate".into();
+        w.script_state_mut(trigger).unwrap().script = "plate".into();
         w.triggers = vec![(
             trigger,
             vec![

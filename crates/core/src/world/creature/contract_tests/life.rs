@@ -138,7 +138,7 @@ fn a_revival_puts_the_decay_time_back_to_0() {
 #[test]
 fn a_revival_puts_the_spawn_dead_local_back_to_0() {
     let (w, c) = revived();
-    assert_eq!(w.get(c).unwrap().locals.ints.get(SPAWN_DEAD), Some(&0));
+    assert_eq!(w.script_state(c).unwrap().locals.ints.get(SPAWN_DEAD), Some(&0));
 }
 
 /// When a notified write takes health across 0, the creature shall immediately tell the host of the death or the

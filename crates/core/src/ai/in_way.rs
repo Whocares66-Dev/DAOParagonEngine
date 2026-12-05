@@ -304,7 +304,9 @@ pub fn near(world: &World, tables: &dyn Data, mover: u32, view: &dyn Fn(&World, 
         .filter(|&id| id != mover)
         .filter_map(|id| {
             let o = world.get(id)?;
-            if o.locals
+            if world
+                .script_state(id)?
+                .locals
                 .ints
                 .get(crate::game::effects::death::SPAWN_DEAD)
                 .is_some_and(|d| *d >= 1)

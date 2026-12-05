@@ -424,7 +424,7 @@ fn the_create_message_delivers_craft_item_to_the_module() {
         if stocked {
             stock(&mut b);
         }
-        b.w.get_mut(module).unwrap().script = MODULE_SCRIPT.into();
+        b.w.script_state_mut(module).unwrap().script = MODULE_SCRIPT.into();
         b.scripts.add(MODULE_SCRIPT, module_script_ops());
         let character = if by_hero { hero } else { other };
         assert_eq!(craft(&mut b, recipe, character), made, "{case}");
@@ -449,7 +449,7 @@ fn the_create_message_delivers_craft_item_to_the_module() {
 fn the_create_message_without_the_party_does_nothing() {
     let (mut b, hero) = learnt(vec![1], Tables);
     let module = b.w.module();
-    b.w.get_mut(module).unwrap().script = MODULE_SCRIPT.into();
+    b.w.script_state_mut(module).unwrap().script = MODULE_SCRIPT.into();
     b.scripts.add(MODULE_SCRIPT, module_script_ops());
     let party = b.w.party();
     b.w.destroy(party);

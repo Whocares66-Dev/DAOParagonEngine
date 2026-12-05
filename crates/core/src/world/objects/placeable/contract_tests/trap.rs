@@ -70,7 +70,7 @@ fn a_trap_switched_off_sends_nothing_and_the_use_still_ends() {
     if let Some(h) = object(&mut w, p).placeable.as_mut() {
         h.trap.flag = 1;
     }
-    object(&mut w, p).disabled_events.insert(TRAP_TRIGGERED);
+    w.script_state_mut(p).unwrap().disabled_events.insert(TRAP_TRIGGERED);
     assert!(trap_on_use(&mut w, p, hero));
     assert_eq!(w.waiting(), 0);
 }
@@ -84,7 +84,7 @@ fn a_triggered_trap_queues_its_own_event_16_with_the_object_and_place() {
     let p = unplaced(&mut w, SHUT_STATE_OF_TRAP);
     w.add_object(p, area, crate::world::area_objects::Entry::Arrival);
     let hero = w.hero();
-    object(&mut w, p).disabled_events.insert(TRAP_TRIGGERED);
+    w.script_state_mut(p).unwrap().disabled_events.insert(TRAP_TRIGGERED);
     let at = Vec3::new(1.0, 2.0, 3.0);
     raise_trap_triggered_event(&mut w, p, hero, at);
     assert_eq!(w.waiting(), 1, "queued all the same");
@@ -187,7 +187,10 @@ fn open_item_4_the_controlled_creatures_enter_raises_the_collision_once() {
 #[test]
 fn a_placeable_collision_queues_event_77_with_the_creature() {
     let (mut w, p, hero) = trap_and_hero();
-    object(&mut w, p).disabled_events.insert(PLACEABLE_COLLISION);
+    w.script_state_mut(p)
+        .unwrap()
+        .disabled_events
+        .insert(PLACEABLE_COLLISION);
     raise_placeable_collision_event(&mut w, p, hero);
     assert_eq!(w.waiting(), 1);
     let queued = w

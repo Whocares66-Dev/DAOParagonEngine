@@ -1067,11 +1067,23 @@ mod items_tests {
         }
 
         fn module_int(&self, name: &str) -> Option<i32> {
-            self.w.get(self.w.module()).unwrap().locals.ints.get(name).copied()
+            self.w
+                .script_state(self.w.module())
+                .unwrap()
+                .locals
+                .ints
+                .get(name)
+                .copied()
         }
 
         fn module_object(&self, name: &str) -> Option<u32> {
-            self.w.get(self.w.module()).unwrap().locals.objects.get(name).copied()
+            self.w
+                .script_state(self.w.module())
+                .unwrap()
+                .locals
+                .objects
+                .get(name)
+                .copied()
         }
     }
 

@@ -68,7 +68,10 @@ fn a_restriction_refuses_a_creature_when_its_script_leaves_0() {
             Condition::ScriptNotThere => {}
             Condition::EventSwitchedOff => {
                 g.scripts.add("cond_500", sets_can_use(c, 1));
-                g.w.get_mut(c).unwrap().disabled_events.insert(EVENT_RESTRICTION);
+                g.w.script_state_mut(c)
+                    .unwrap()
+                    .disabled_events
+                    .insert(EVENT_RESTRICTION);
             }
         }
         assert_eq!(can_use(&mut g, &sheets, c, item), usable, "{case}");

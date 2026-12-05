@@ -1602,7 +1602,7 @@ mod tests {
         let (mut w, area) = crate::test_support::world();
         let hero = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
         let target = crate::test_support::creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-        w.get_mut(target).unwrap().script = "t".into();
+        w.script_state_mut(target).unwrap().script = "t".into();
         w.party_state.selection.put(&[hero]);
         w.plot_actions.load_table([(1, 1), (2, 1), (3, 2)]);
         w.plot_actions.set_state(1, 1);
@@ -1765,7 +1765,7 @@ mod tests {
     }
 
     fn local(w: &crate::world::World, o: u32, name: &str) -> i32 {
-        w.get(o).unwrap().locals.ints.get(name).copied().unwrap_or(0)
+        w.script_state(o).unwrap().locals.ints.get(name).copied().unwrap_or(0)
     }
 
     /// 0x006FC7E5/0x006FC7EC: while the game is paused nothing loses time and nothing is sent.

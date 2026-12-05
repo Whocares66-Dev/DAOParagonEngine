@@ -248,7 +248,7 @@ fn a_hero_the_record_leaves_out_joins_as_player_core() {
             true,
             |w, h| {
                 set_follower_state(w, h, state);
-                w.get_mut(h).unwrap().script = "other".into();
+                w.script_state_mut(h).unwrap().script = "other".into();
                 true
             },
             |_| {},
@@ -256,7 +256,7 @@ fn a_hero_the_record_leaves_out_joins_as_player_core() {
         assert!(done, "{case}");
         let hero = w.hero();
         assert_eq!(members(&w), [hero], "{case}");
-        assert_eq!(w.get(hero).unwrap().script, script, "{case}");
+        assert_eq!(w.script_state(hero).unwrap().script, script, "{case}");
     }
 }
 

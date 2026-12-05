@@ -148,6 +148,7 @@ pub(crate) fn rules_components(world: &World) -> Vec<bevy::ecs::component::Compo
         world.component_id::<Place>(),
         world.component_id::<Activity>(),
         world.component_id::<paragon_core::game::commands::queue::Orders>(),
+        world.component_id::<paragon_core::world::state::script_variables::ScriptState>(),
     ]
     .into_iter()
     .flatten()

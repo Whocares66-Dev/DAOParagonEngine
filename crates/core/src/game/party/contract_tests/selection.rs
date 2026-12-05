@@ -435,11 +435,11 @@ fn a_click_that_changes_the_selection_runs_on_select_at_once() {
     let mut table = Table(std::sync::Arc::new(crate::scripting::machine::Script::assemble(
         "sel", ops,
     )));
-    w.get_mut(a).unwrap().script = "sel".into();
+    w.script_state_mut(a).unwrap().script = "sel".into();
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.scripts = Some(&mut table);
     assert!(select(&mut f.game, a, false));
-    assert_eq!(w.get(a).unwrap().locals.ints.get("picked").copied(), Some(1));
+    assert_eq!(w.script_state(a).unwrap().locals.ints.get("picked").copied(), Some(1));
 }
 
 /// When the selection changes by any way but a click's select, the party shall never run ON_SELECT. [Select 0x00639E50,

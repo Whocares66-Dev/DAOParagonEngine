@@ -183,9 +183,9 @@ fn a_copy_takes_the_sources_identity_and_attributes() {
     let mut g = Bench::new();
     let chest = g.chest();
     let source = g.create("arrows", chest, 7);
+    g.w.script_state_mut(source).unwrap().script = "itm_ev".into();
     let o = g.w.get_mut(source).unwrap();
     o.resref = "res".into();
-    o.script = "itm_ev".into();
     o.name.text = Some("Blade".into());
     let d = o.item.as_mut().unwrap();
     d.plot = true;
@@ -212,9 +212,10 @@ fn a_copy_takes_the_sources_identity_and_attributes() {
         .unwrap();
     assert_ne!(copy, source);
     let (a, b) = (g.w.get(source).unwrap(), g.w.get(copy).unwrap());
+    let (sa, sb) = (g.w.script_state(source).unwrap(), g.w.script_state(copy).unwrap());
     assert_eq!(
-        (&b.tag, &b.resref, &b.script, &b.name),
-        (&a.tag, &a.resref, &a.script, &a.name)
+        (&b.tag, &b.resref, &sb.script, &b.name),
+        (&a.tag, &a.resref, &sa.script, &a.name)
     );
     let (a, b) = (a.item.as_ref().unwrap(), b.item.as_ref().unwrap());
     assert_eq!(
@@ -248,10 +249,11 @@ fn a_copy_has_no_script_variables_runes_or_reservations() {
     let mut g = Bench::new();
     let source = g.loose("sword");
     let rune = g.loose("sword");
+    let l = &mut g.w.script_state_mut(source).unwrap().locals;
+    l.ints.insert("x".into(), 1);
+    l.strings.insert("s".into(), "v".into());
+    l.ints.insert(crate::game::items::runes::RUNE_ENABLED.into(), 1);
     let o = g.w.get_mut(source).unwrap();
-    o.locals.ints.insert("x".into(), 1);
-    o.locals.strings.insert("s".into(), "v".into());
-    o.locals.ints.insert(crate::game::items::runes::RUNE_ENABLED.into(), 1);
     let d = o.item.as_mut().unwrap();
     d.runes = vec![rune, OBJECT_INVALID];
     d.made = true;
@@ -260,11 +262,16 @@ fn a_copy_has_no_script_variables_runes_or_reservations() {
         .with(|f| crate::game::items::inventory::copy_from(&mut f.game, source))
         .unwrap();
     let c = g.w.get(copy).unwrap();
-    assert!(c.locals.ints.is_empty() && c.locals.strings.is_empty());
+    let l = &g.w.script_state(copy).unwrap().locals;
+    assert!(l.ints.is_empty() && l.strings.is_empty());
     let d = c.item.as_ref().unwrap();
     assert!(d.runes.is_empty() && !d.made && d.reservations.is_empty());
     let kept = g.w.get(source).unwrap();
-    assert_eq!(kept.locals.ints.get("x"), Some(&1), "the source keeps its own");
+    assert_eq!(
+        g.w.script_state(source).unwrap().locals.ints.get("x"),
+        Some(&1),
+        "the source keeps its own"
+    );
     assert_eq!(kept.item.as_ref().unwrap().runes, [rune, OBJECT_INVALID]);
 }
 

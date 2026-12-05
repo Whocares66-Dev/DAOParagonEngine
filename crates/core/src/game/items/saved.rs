@@ -214,10 +214,10 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
         locals.objects.insert(k.clone(), *v);
     }
     let (base, material) = (data.base_item, data.material);
-    let o = game.world.get_mut(id)?;
-    o.item = Some(data);
-    o.script = t.script;
-    o.locals = locals;
+    game.world.get_mut(id)?.item = Some(data);
+    let s = game.world.script_state_mut(id)?;
+    s.script = t.script;
+    s.locals = locals;
     let effects = game.world.effects_mut(id)?;
     *effects = saved.effects.clone().into();
     visuals::make_loaded(effects);

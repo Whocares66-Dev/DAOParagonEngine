@@ -1019,7 +1019,7 @@ fn quickbars_are_the_party_datas() {
     // The hero has PHYSICS_DISABLED (as a template's load makes it); 839 writes it, and never makes it where there
     // is none (create 0, effect_access.md "The create flag").
     world
-        .get_mut(hero)
+        .script_state_mut(hero)
         .unwrap()
         .locals
         .ints
@@ -1033,8 +1033,14 @@ fn quickbars_are_the_party_datas() {
     assert_eq!(ints, [201, 200, 0, 201, 0, 0, 200, 0]);
     assert!(world.interface.quickbars[&hero].locked);
     assert!(!world.interface.quickbars.contains_key(&stranger));
-    assert_eq!(world.get(hero).unwrap().locals.ints.get(PHYSICS_DISABLED), Some(&1));
-    assert_eq!(world.get(stranger).unwrap().locals.ints.get(PHYSICS_DISABLED), None);
+    assert_eq!(
+        world.script_state(hero).unwrap().locals.ints.get(PHYSICS_DISABLED),
+        Some(&1)
+    );
+    assert_eq!(
+        world.script_state(stranger).unwrap().locals.ints.get(PHYSICS_DISABLED),
+        None
+    );
     let _ = run(&mut world, [two(LOCK_QUICKSLOT_BAR, hero, -1), vec![Op::Retn]].concat());
     assert!(!world.interface.quickbars[&hero].locked);
 }
@@ -3340,7 +3346,7 @@ fn start_char_gen_run(
     args: &[Value],
 ) -> (Result<(), crate::scripting::machine::Error>, Vec<String>) {
     let module = w.module();
-    w.get_mut(module).unwrap().script = "m_core".into();
+    w.script_state_mut(module).unwrap().script = "m_core".into();
     let mut scripts = Named(vec![("m_core".into(), event_printer("m_core"))]);
     let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
     ops.push(Op::Action {
@@ -8233,7 +8239,7 @@ fn set_object_property_0x0066be50_physics_controller_sets_the_interaction_count(
     crate::test_support::call(&mut world, c, SET_PHYSICS_CONTROLLER, &[O(c), I(0)]);
     assert_eq!(crate::ai::movement::interaction_count(world.get(c).unwrap()), 0);
     assert_eq!(
-        world.get(c).unwrap().locals.ints.get(PHYSICS_DISABLED),
+        world.script_state(c).unwrap().locals.ints.get(PHYSICS_DISABLED),
         None,
         "never created"
     );
@@ -8248,7 +8254,7 @@ fn set_object_property_0x0066be50_physics_controller_enabling_gives_the_creature
     let mut world = World::default();
     let c = physics_creature(&mut world);
     world
-        .get_mut(c)
+        .script_state_mut(c)
         .unwrap()
         .locals
         .ints
@@ -8259,14 +8265,20 @@ fn set_object_property_0x0066be50_physics_controller_enabling_gives_the_creature
         c
     ));
     crate::test_support::call(&mut world, c, SET_PHYSICS_CONTROLLER, &[O(c), I(1)]);
-    assert_eq!(world.get(c).unwrap().locals.ints.get(PHYSICS_DISABLED), Some(&0));
+    assert_eq!(
+        world.script_state(c).unwrap().locals.ints.get(PHYSICS_DISABLED),
+        Some(&0)
+    );
     assert!(crate::world::placement::has_controller(
         &world,
         &crate::game::NoTables,
         c
     ));
     crate::test_support::call(&mut world, c, SET_PHYSICS_CONTROLLER, &[O(c), I(0)]);
-    assert_eq!(world.get(c).unwrap().locals.ints.get(PHYSICS_DISABLED), Some(&1));
+    assert_eq!(
+        world.script_state(c).unwrap().locals.ints.get(PHYSICS_DISABLED),
+        Some(&1)
+    );
     assert!(!crate::world::placement::has_controller(
         &world,
         &crate::game::NoTables,
@@ -8280,14 +8292,17 @@ fn set_object_property_0x0066be50_physics_controller_leaves_a_placeable() {
     let mut world = World::default();
     let p = world.add(ObjectType::Placeable, "p", "p", world.module(), Vec3::ZERO);
     world
-        .get_mut(p)
+        .script_state_mut(p)
         .unwrap()
         .locals
         .ints
         .insert(PHYSICS_DISABLED.to_owned(), 0);
     crate::test_support::call(&mut world, p, SET_PHYSICS_CONTROLLER, &[O(p), I(0)]);
     let o = world.get(p).unwrap();
-    assert_eq!(o.locals.ints.get(PHYSICS_DISABLED), Some(&0));
+    assert_eq!(
+        world.script_state(p).unwrap().locals.ints.get(PHYSICS_DISABLED),
+        Some(&0)
+    );
     assert!(o.creature_data().is_none_or(|c| c.controller.included.is_none()));
 }
 

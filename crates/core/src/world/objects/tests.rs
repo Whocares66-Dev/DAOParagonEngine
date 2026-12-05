@@ -357,7 +357,7 @@ fn here(area: u32) -> crate::game::commands::Location {
 fn create_object_0x00651a90_sets_the_script_asked_over_the_one_held() {
     let mut w = World::default();
     let (area, first, _) = pooled(&mut w);
-    w.get_mut(first).unwrap().script = "old_script".into();
+    w.script_state_mut(first).unwrap().script = "old_script".into();
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.tables = Some(&crate::test_support::EveryTemplate);
     let taken = crate::world::objects::create::create_object(
@@ -370,7 +370,7 @@ fn create_object_0x00651a90_sets_the_script_asked_over_the_one_held() {
         NO_PERM_DEATH_CLEAR,
     );
     assert_eq!(taken, first);
-    assert_eq!(f.game.world.get(first).unwrap().script, "new_script");
+    assert_eq!(f.game.world.script_state(first).unwrap().script, "new_script");
     let made = crate::world::objects::create::create_object(
         &mut f.game,
         CREATURE_TYPE,
@@ -381,7 +381,7 @@ fn create_object_0x00651a90_sets_the_script_asked_over_the_one_held() {
         NO_PERM_DEATH_CLEAR,
     );
     assert_ne!(made, OBJECT_INVALID);
-    assert_eq!(f.game.world.get(made).unwrap().script, "wolf_script");
+    assert_eq!(f.game.world.script_state(made).unwrap().script, "wolf_script");
 }
 
 /// Fixture: `OBJECT_TYPE_CREATURE`, script constant 32 (the type argument of CreateObject).
@@ -452,7 +452,8 @@ fn load_template_0x006a27b0_reads_the_templates_fields_into_the_creature() {
     );
     let o = f.game.world.get(id).expect("made");
     assert_eq!(o.kind, ObjectType::Creature);
-    assert_eq!((o.tag.as_str(), o.script.as_str()), ("grey_wolf", "wolf_core"));
+    let script = f.game.world.script_state(id).expect("made").script.as_str();
+    assert_eq!((o.tag.as_str(), script), ("grey_wolf", "wolf_core"));
 }
 
 /// `CCCreature::LoadTemplate` (0x006A27B0): the resref the creature was loaded from is kept as its +0x1CC string
@@ -885,9 +886,10 @@ fn create_reads_its_template_and_spawns() {
     let waiting = world.waiting();
     let demon = create(&mut world, area, "bhm600cr_demon.utc", "", 0);
     let o = world.get(demon).unwrap();
+    let s = world.script_state(demon).unwrap();
     assert_eq!((o.tag.as_str(), o.resref.as_str()), ("the_demon", "bhm600cr_demon"));
     assert_eq!(
-        (o.script.as_str(), o.appearance, world.activity(demon).unwrap().active),
+        (s.script.as_str(), o.appearance, world.activity(demon).unwrap().active),
         ("bhm600cr_demon", 27, false)
     );
     assert_eq!(
@@ -900,7 +902,7 @@ fn create_reads_its_template_and_spawns() {
     );
     assert!(o.abilities.holds(90081) && o.abilities.holds(90102));
     assert_eq!(crate::test_support::creature_data(o).perception.range(), 30.0);
-    assert_eq!(o.locals.ints.get("CREATURE_SPAWNED"), Some(&0));
+    assert_eq!(s.locals.ints.get("CREATURE_SPAWNED"), Some(&0));
     assert_eq!(o.dialog.conversation, "bhm600_demon_new");
     assert!(o.dialog.is_set());
     // Its template's sound set, as its set and its default (0x006C06F0).
@@ -916,7 +918,7 @@ fn create_reads_its_template_and_spawns() {
     assert_eq!(world.waiting(), waiting + 1);
     // An override script takes the template's place; a template that does not load makes nothing (0x006861F0).
     let other = create(&mut world, area, "bhm600cr_demon.utc", "my_script", 1);
-    assert_eq!(world.get(other).unwrap().script, "my_script");
+    assert_eq!(world.script_state(other).unwrap().script, "my_script");
     assert_eq!(create(&mut world, area, "nobody.utc", "", 1), OBJECT_INVALID);
 }
 
@@ -1987,11 +1989,11 @@ fn an_event_type_switched_off_stays_off_for_that_object_alone() {
     let a = world.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
     let b = world.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
     world.set_event_enabled(a, 7, false);
-    assert!(world.get(a).unwrap().disabled_events.contains(&7));
-    assert!(world.get(b).unwrap().disabled_events.is_empty());
-    assert!(world.get(a).unwrap().disabled_events.len() == 1);
+    assert!(world.script_state(a).unwrap().disabled_events.contains(&7));
+    assert!(world.script_state(b).unwrap().disabled_events.is_empty());
+    assert!(world.script_state(a).unwrap().disabled_events.len() == 1);
     world.set_event_enabled(a, 7, true);
-    assert!(world.get(a).unwrap().disabled_events.is_empty());
+    assert!(world.script_state(a).unwrap().disabled_events.is_empty());
     world.set_event_enabled(OBJECT_INVALID, 7, false);
 }
 

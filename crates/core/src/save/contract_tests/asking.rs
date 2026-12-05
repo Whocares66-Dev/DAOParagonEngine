@@ -175,7 +175,7 @@ fn presave_world() -> (World, u32) {
     let a = w.add(ObjectType::Creature, "a", "", here, Vec3::ZERO);
     assert!(crate::game::party::selection::set_selection(&mut w, a, false));
     let module = w.module();
-    w.get_mut(module).unwrap().script = "module_core".into();
+    w.script_state_mut(module).unwrap().script = "module_core".into();
     (w, a)
 }
 

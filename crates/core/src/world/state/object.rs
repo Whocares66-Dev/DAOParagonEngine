@@ -8,7 +8,6 @@ use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::effect_pictures::ActivityChange;
 use crate::world::state::record;
-use crate::world::state::script_variables::Locals;
 use std::hash::Hash;
 
 pub mod place;
@@ -113,9 +112,6 @@ pub struct Object {
     /// An area's area list, the campaign's group of areas it is built with (`World::by_tag`); empty
     /// for none known and for every other object.
     pub list: String,
-    /// The script its events go to (`.ncs` without the extension); empty for none.
-    pub script: String,
-    pub locals: Locals,
     /// Its row of apr_base (a creature's appearance), 0 for none.
     pub appearance: i32,
     /// Its LOD class (`CCObject` +0x240, which `LodManager::UpdateObjectBand` 0x00618A90 files its distances under): 2 as
@@ -168,13 +164,6 @@ pub struct Object {
     pub loaded: crate::game::end_shared::LoadedShots,
     /// The abilities it holds, with their cooldowns ([`crate::game::abilities::held`]).
     pub abilities: crate::game::abilities::held::Abilities,
-    /// The event types its script is not sent (EnablevEvent).
-    pub disabled_events: std::collections::HashSet<i32>,
-    /// The event its script is handling now (`CCObject +0x2A8`, `currentScriptEvent`, which `GetCurrentEvent` 0x00658210 reads
-    /// for the object running the script; an area's is +0x3C4, the module's +0x390): `DeliverEventScript` (0x006985F0) sets it
-    /// before the script runs (0x00698669) and puts back what it was after (0x00698828), so a script run on another object
-    /// reads that object's own, none outside a delivery. Set by [`crate::vm::events::run_event`](crate::scripting::events::run_event).
-    pub current_event: Option<crate::scripting::events::EventData>,
     /// Its properties, one per row of properties.gda and of HeroicStats ([`crate::world::properties::set`]).
     pub properties: crate::world::properties::set::CreatureProperties,
     /// Its model as the app's performer last posed it, for every object posed: what the presentation reports back for the
@@ -223,7 +212,6 @@ pub struct Object {
     pub interaction: Interaction,
     /// Whether the area map marks it as one with a plot to give.
     pub map_marker: MapMarker,
-
     /// Its name (`CCObject` +0xD4, a `LocString`): what its template's LocName, SetLocName or SetName gave it.
     pub name: TlkString,
     /// Its purse and its backpack's size, where its items are kept in an `Inventory` or an `ItemRepository`.
@@ -509,7 +497,6 @@ impl Object {
             ("removal", R(view(&self.removal))),
             ("interaction", R(view(&self.interaction))),
             ("map_marker", R(view(&self.map_marker))),
-
             ("scene", R(view(&self.scene))),
             ("name", record::Value::Tlk(self.name.clone())),
             ("purse", R(view(&self.purse))),
@@ -584,7 +571,6 @@ impl Object {
             "removal" => record::set(&mut self.removal, rest, value),
             "interaction" => record::set(&mut self.interaction, rest, value),
             "map_marker" => record::set(&mut self.map_marker, rest, value),
-
             "scene" => record::set(&mut self.scene, rest, value),
             "name" => self.name.set(rest, value),
             "purse" => record::set(&mut self.purse, rest, value),
@@ -613,7 +599,6 @@ impl Object {
             "removal" => record::get(&self.removal, rest),
             "interaction" => record::get(&self.interaction, rest),
             "map_marker" => record::get(&self.map_marker, rest),
-
             "scene" => record::get(&self.scene, rest),
             "name" => self.name.get(rest),
             "purse" => record::get(&self.purse, rest),
@@ -733,13 +718,15 @@ impl World {
     /// `CCObject::SetEventEnabled` (0x00698C00, EnablevEvent's body): the event type is put in the object's switched-off set
     /// (+0x28C, a set insert, 0x00600E40) when `enable` is false and taken out of it (0x006010C0) when true; no range check
     /// on the type, nothing for an object that is not there. The set starts empty, so every event passes until a script
-    /// switches one off ([`Object::disabled_events`], read at each delivery by `CCObject::HandleEvent`'s gate 0x00698490).
+    /// switches one off
+    /// ([`ScriptState::disabled_events`](crate::world::state::script_variables::ScriptState::disabled_events), read at
+    /// each delivery by `CCObject::HandleEvent`'s gate 0x00698490).
     pub fn set_event_enabled(&mut self, object: u32, kind: i32, enable: bool) {
-        if let Some(o) = self.get_mut(object) {
+        if let Some(s) = self.script_state_mut(object) {
             if enable {
-                o.disabled_events.remove(&kind);
+                s.disabled_events.remove(&kind);
             } else {
-                o.disabled_events.insert(kind);
+                s.disabled_events.insert(kind);
             }
         }
     }

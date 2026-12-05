@@ -575,7 +575,7 @@ fn the_handler_finds_the_set_already_changed() {
     let mut scripts = Named([("seen".to_owned(), std::sync::Arc::new(Script::assemble("seen", ops)))].into());
     let (mut w, area) = world();
     let (me, foe) = perceiver_and(&mut w, area, HOSTILE, Vec3::new(5.0, 0.0, 0.0), RANGE);
-    w.get_mut(me).unwrap().script = "seen".into();
+    w.script_state_mut(me).unwrap().script = "seen".into();
     frames(&mut w, &Sight::default(), &FRAME);
     let done = crate::scripting::events::dispatch(&mut w, &mut scripts, None);
     assert_eq!(done.log, ["25", "1"]);

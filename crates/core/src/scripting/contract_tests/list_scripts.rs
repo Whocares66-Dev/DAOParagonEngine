@@ -192,12 +192,12 @@ fn a_new_list_runs_its_scripts_once_after_preloadexit_before_postloadexit() {
     let [a, b, c] = [("a", "list_one"), ("b", "list_one"), ("c", "list_two")].map(|(tag, list)| {
         let o = w.add(ObjectType::Area, tag, tag, 0, Vec3::ZERO);
         w.get_mut(o).unwrap().list = list.into();
-        w.get_mut(o).unwrap().script = "area_script".into();
+        w.script_state_mut(o).unwrap().script = "area_script".into();
         o
     });
     let stage = w.add(ObjectType::Area, SHARED_STAGE, SHARED_STAGE, 0, Vec3::ZERO);
     w.get_mut(stage).unwrap().list = SHARED_STAGE.into();
-    w.get_mut(stage).unwrap().script = "area_script".into();
+    w.script_state_mut(stage).unwrap().script = "area_script".into();
     let hero = w.hero();
     crate::game::party::membership::join_new_game(&mut w);
     let mut book = bare(&["area_script", MEMORY_BAND, "only_two"]);

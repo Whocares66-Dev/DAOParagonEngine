@@ -25,12 +25,7 @@ impl Functions<'_> {
         // The table (GETLOCALINT 0x00655FA0, the other three alike): an area's (type byte 4, slot 8's +0x260,
         // 0x00656056), the module's (3, slot 0x1C's +0x394, 0x0065606B), else slot 0x18's +0x2E0, which the party,
         // a world map and a pin do not answer (0x00656085): no table, the type's default whatever was stored.
-        let locals = self
-            .game
-            .world
-            .get(object)
-            .filter(|o| o.kind.has_script_state())
-            .map(|o| &o.locals);
+        let locals = self.game.world.kept_script_state(object).map(|o| &o.locals);
         m.push(match command {
             GET_LOCAL_INT => Value::Int(locals.and_then(|l| l.ints.get(&*name)).copied().unwrap_or(0)),
             GET_LOCAL_FLOAT => Value::Float(locals.and_then(|l| l.floats.get(&*name)).copied().unwrap_or(0.0)),
@@ -71,7 +66,7 @@ impl Functions<'_> {
         };
         // The table as the getters find it (0x006561E7-0x0065621F): an area's, the module's, else slot 0x18's,
         // which the party, a world map and a pin do not answer (`JZ` at 0x00656214): nothing is written.
-        if let Some(o) = self.game.world.get_mut(object).filter(|o| o.kind.has_script_state()) {
+        if let Some(o) = self.game.world.kept_script_state_mut(object) {
             let l = &mut o.locals;
             // The setters' flag argument is 1 (0x0065685C): the variable's changed byte is set, which every
             // write through `Vars` does.
@@ -97,13 +92,7 @@ impl Functions<'_> {
         // event, which GetEventInteger answers -1 for, not the default one.
         let object = m.pop_object()?;
         let name = m.pop_string()?;
-        let Some(locals) = self
-            .game
-            .world
-            .get(object)
-            .filter(|o| o.kind.has_script_state())
-            .map(|o| &o.locals)
-        else {
+        let Some(locals) = self.game.world.kept_script_state(object).map(|o| &o.locals) else {
             m.push(Value::Engine(Engine::null(EVENT)));
             return Ok(());
         };
@@ -128,7 +117,7 @@ impl Functions<'_> {
         // pointers, not the arrays, and the handler then frees the popped event (0x006574CA), so the exe's
         // stored event is left on freed memory; here the stored event is the value given.
         let declared_first = self.game.tables().locals_declared_first();
-        if let Some(o) = self.game.world.get_mut(object).filter(|o| o.kind.has_script_state()) {
+        if let Some(o) = self.game.world.kept_script_state_mut(object) {
             store(&mut o.locals.events, name, e, declared_first);
         }
         Ok(())

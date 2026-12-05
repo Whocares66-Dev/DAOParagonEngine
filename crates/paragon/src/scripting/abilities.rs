@@ -1164,12 +1164,12 @@ mod cast_end_tests {
         world.set_script_host(std::sync::Arc::new(KeepsEventInts(std::sync::Arc::new(
             Script::assemble("keeps", ops),
         ))));
-        world.get_mut(object).unwrap().script = "keeps".into();
+        world.script_state_mut(object).unwrap().script = "keeps".into();
     }
 
     /// The ints 0 and 1 of the event `object`'s script last handled ([`keep_event_ints`]).
     fn kept_event_ints(world: &World, object: u32) -> (Option<i32>, Option<i32>) {
-        let ints = &world.get(object).unwrap().locals.ints;
+        let ints = &world.script_state(object).unwrap().locals.ints;
         (ints.get("i0").copied(), ints.get("i1").copied())
     }
 

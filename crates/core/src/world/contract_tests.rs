@@ -760,7 +760,7 @@ pub(super) fn call_made(w: &mut World, caller: u32, command: u16, args: &[Value]
 
 /// `c`'s template declaring its local int `name` as `value`, as the template's load leaves it.
 pub(super) fn declared_int(w: &mut World, c: u32, name: &str, value: i32) {
-    w.get_mut(c)
+    w.script_state_mut(c)
         .expect("the object")
         .locals
         .ints
@@ -769,7 +769,7 @@ pub(super) fn declared_int(w: &mut World, c: u32, name: &str, value: i32) {
 
 /// `c`'s template declaring its local float `name` as `value`.
 pub(super) fn declared_float(w: &mut World, c: u32, name: &str, value: f32) {
-    w.get_mut(c)
+    w.script_state_mut(c)
         .expect("the object")
         .locals
         .floats
@@ -784,7 +784,7 @@ pub(super) fn declared_local(
     value: crate::world::state::script_variables::SavedVar,
 ) {
     use crate::world::state::script_variables::SavedVar;
-    let l = &mut w.get_mut(o).expect("the object").locals;
+    let l = &mut w.script_state_mut(o).expect("the object").locals;
     let name = name.to_owned();
     match value {
         SavedVar::Int(v) => l.ints.declare(name, v).map(drop),
@@ -797,7 +797,7 @@ pub(super) fn declared_local(
 
 /// `o`'s template declaring its local event `name`, holding the default event, as the template's load leaves it.
 pub(super) fn declared_event(w: &mut World, o: u32, name: &str) {
-    let events = &mut w.get_mut(o).expect("the object").locals.events;
+    let events = &mut w.script_state_mut(o).expect("the object").locals.events;
     events.insert(name.to_owned(), crate::scripting::events::EventData::new(0));
 }
 
@@ -881,12 +881,12 @@ pub(super) fn made_by_pool(w: &mut World, c: u32, pool: &str) {
 
 /// The variables a save writes of `c` (`ScriptVariableTable::WriteToSave` 0x00705A70).
 pub(super) fn saved_vars(w: &World, c: u32) -> Vec<(String, crate::world::state::script_variables::SavedVar)> {
-    w.get(c).expect("the object").locals.write_to_save()
+    w.script_state(c).expect("the object").locals.write_to_save()
 }
 
 /// The script of `c`'s events, as its template names it.
 pub(super) fn with_script(w: &mut World, c: u32, script: &str) {
-    w.get_mut(c).expect("the object").script = script.into();
+    w.script_state_mut(c).expect("the object").script = script.into();
 }
 
 /// `c`'s modal list (the stats' modes in force), as a save's load leaves it.
@@ -1501,7 +1501,8 @@ impl<'a> Made<'a> {
 /// `o`'s kind, tag, event script and appearance.
 pub(super) fn made_as(w: &World, o: u32) -> (ObjectType, String, String, i32) {
     let x = w.get(o).expect("the object");
-    (x.kind, x.tag.clone(), x.script.clone(), x.appearance)
+    let script = w.script_state(o).expect("the object").script.clone();
+    (x.kind, x.tag.clone(), script, x.appearance)
 }
 
 /// The number of objects the world holds.
@@ -1782,7 +1783,10 @@ pub(super) fn ambient_restored(w: &mut World, o: u32) {
 
 /// `o`'s locals as a load reads `name` from its save (`ScriptVariableTable::ReadFromSave` 0x00705E90).
 pub(super) fn local_loaded(w: &mut World, o: u32, name: &str, value: crate::world::state::script_variables::SavedVar) {
-    w.get_mut(o).expect("the object").locals.read_from_save(name, value);
+    w.script_state_mut(o)
+        .expect("the object")
+        .locals
+        .read_from_save(name, value);
 }
 
 /// The world's id pools' last ids, pool 0 to 2.
@@ -2148,7 +2152,7 @@ pub(super) fn read_area(w: &mut World, tag: &str, restored: bool) -> (u32, [u32;
     let placeable = w.add_waiting(None, ObjectType::Placeable, "p", "p", area, Vec3::new(2.0, 0.0, 0.0));
     let creature = w.add_waiting(None, ObjectType::Creature, "c", "c", area, Vec3::new(1.0, 0.0, 0.0));
     for id in [trigger, placeable, creature] {
-        w.get_mut(id).expect("the object").disabled_events.clear();
+        w.script_state_mut(id).expect("the object").disabled_events.clear();
         if restored {
             w.mark_spawned(id);
         }
@@ -2173,7 +2177,7 @@ pub(super) fn spawns(w: &mut World) -> Vec<u32> {
 /// An object of `kind` made in no area with its events all switched on, restored from a save (`restored`) or made fresh.
 pub(super) fn unplaced(w: &mut World, kind: ObjectType, restored: bool) -> u32 {
     let id = object(w, crate::scripting::value::OBJECT_INVALID, kind, "p", Vec3::ZERO);
-    w.get_mut(id).expect("the object").disabled_events.clear();
+    w.script_state_mut(id).expect("the object").disabled_events.clear();
     if restored {
         w.mark_spawned(id);
     }
@@ -2375,11 +2379,12 @@ pub(super) fn read_instance(w: &mut World, o: u32, block: &crate::world::area::I
 
 /// `o` as its template's load leaves it: its script, plot flag, group, a switched-off event and its dialog.
 pub(super) fn from_template(w: &mut World, o: u32, script: &str, group: i32, off: i32, dialog: &str) {
+    let state = w.script_state_mut(o).expect("the object");
+    state.script = script.into();
+    state.disabled_events.insert(off);
     let obj = w.get_mut(o).expect("the object");
-    obj.script = script.into();
     obj.protection.plot = true;
     obj.allegiance.group = group;
-    obj.disabled_events.insert(off);
     obj.dialog.conversation = dialog.into();
 }
 
@@ -2390,7 +2395,7 @@ pub(super) fn state_of(w: &World, o: u32, key: &str) -> Option<i32> {
 
 /// An object's event script.
 pub(super) fn script_of(w: &World, o: u32) -> String {
-    w.get(o).expect("the object").script.to_string()
+    w.script_state(o).expect("the object").script.to_string()
 }
 
 /// The ids listening to `o`'s events of `kind`, in their order.
@@ -2400,7 +2405,7 @@ pub(super) fn listeners(w: &World, o: u32, kind: i32) -> Vec<u32> {
 
 /// `o`'s events of `kind` switched off or on behind any script's back, as its template or a save leaves them.
 pub(super) fn switch_event(w: &mut World, o: u32, kind: i32, off: bool) {
-    let events = &mut w.get_mut(o).expect("the object").disabled_events;
+    let events = &mut w.script_state_mut(o).expect("the object").disabled_events;
     if off {
         events.insert(kind);
     } else {
@@ -2410,7 +2415,13 @@ pub(super) fn switch_event(w: &mut World, o: u32, kind: i32, off: bool) {
 
 /// The event types `o` has switched off, in ascending order.
 pub(super) fn events_switched_off(w: &World, o: u32) -> Vec<i32> {
-    let mut off: Vec<i32> = w.get(o).expect("the object").disabled_events.iter().copied().collect();
+    let mut off: Vec<i32> = w
+        .script_state(o)
+        .expect("the object")
+        .disabled_events
+        .iter()
+        .copied()
+        .collect();
     off.sort_unstable();
     off
 }
@@ -2446,7 +2457,7 @@ pub(super) fn resref_of(w: &World, o: u32) -> String {
 
 /// Whether `o` has events of `kind` switched off.
 pub(super) fn switched_off(w: &World, o: u32, kind: i32) -> bool {
-    w.get(o).expect("the object").disabled_events.contains(&kind)
+    w.script_state(o).expect("the object").disabled_events.contains(&kind)
 }
 
 /// `o`'s AI level, and whether it is locked.
@@ -2986,13 +2997,18 @@ pub(super) fn flagged(w: &mut World, c: u32, keys: &[&'static str], name: &str, 
     for &key in keys {
         o.set_field(key, crate::world::state::record::Value::Int(1));
     }
-    o.locals.ints.insert(name.into(), value);
+    w.script_state_mut(c)
+        .expect("the creature")
+        .locals
+        .ints
+        .insert(name.into(), value);
 }
 
 /// `c`'s state flag `key` and local int `name`.
 pub(super) fn flag_and_local(w: &World, c: u32, key: &str, name: &str) -> (Option<i32>, Option<i32>) {
     let o = w.get(c).expect("the creature");
-    (o.field(key).and_then(|v| v.word()), o.locals.ints.get(name).copied())
+    let local = w.script_state(c).expect("the creature").locals.ints.get(name).copied();
+    (o.field(key).and_then(|v| v.word()), local)
 }
 
 /// Whether the host was told to move `id`'s drawn body to its new place.
@@ -3128,7 +3144,7 @@ pub(super) fn hero_on_plate(at: Vec3) -> (World, u32) {
     w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Loading);
     let hero = w.hero();
     let trigger = object(&mut w, area, ObjectType::Trigger, "t", Vec3::ZERO);
-    w.get_mut(trigger).expect("the trigger").script = "plate".into();
+    w.script_state_mut(trigger).expect("the trigger").script = "plate".into();
     let square = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| Vec2::new(x, y));
     w.triggers = vec![(trigger, square.to_vec())];
     crate::test_support::set_health(&mut w, hero, 10.0);

@@ -98,13 +98,17 @@ const DEATH: i32 = death::KIND;
 pub fn raise_entry_events(world: &mut World, creature: u32) {
     let module = world.module();
     // No module: the exe's JZ at 0x0069DAA7 leaves the function, the DEATH check (0x0069DB27) with it.
-    let Some(module_object) = world.get(module) else {
+    let Some(module_object) = world.script_state(module) else {
         return;
     };
     if !module_object.disabled_events.contains(&ENTER) {
         world.add_event_delta_time_by(PLAYER_ID, module, 0, 0, enter::player_entry(creature), None);
     }
-    if world.creature_dead(creature) && world.get(creature).is_some_and(|c| !c.disabled_events.contains(&DEATH)) {
+    if world.creature_dead(creature)
+        && world
+            .script_state(creature)
+            .is_some_and(|c| !c.disabled_events.contains(&DEATH))
+    {
         let to = crate::game::party::selection::controlled(world);
         world.add_event_delta_time_by(OBJECT_INVALID, to, 0, 0, death::entrant_dead(), None);
     }

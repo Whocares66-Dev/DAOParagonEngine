@@ -2699,7 +2699,7 @@ fn on_mana_stamina_changed_0x006afb90_left_above_zero_raises_nothing() {
 #[test]
 fn on_mana_stamina_changed_0x006afb90_of_a_creature_with_the_event_off_raises_nothing() {
     let (mut w, c) = mana_world(true);
-    w.get_mut(c)
+    w.script_state_mut(c)
         .unwrap()
         .disabled_events
         .insert(crate::world::creature::life::MANA_STAM_DEPLETED);
@@ -4125,7 +4125,7 @@ fn on_health_changed_0x006bc4b0_puts_a_revived_creature_back_in_its_regions() {
     let (mut w, c) = health_handler_world();
     let area = w.place(c).unwrap().area;
     let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
-    w.get_mut(trigger).unwrap().script = "plate".into();
+    w.script_state_mut(trigger).unwrap().script = "plate".into();
     w.triggers = vec![(
         trigger,
         vec![
@@ -4158,16 +4158,28 @@ fn on_health_changed_0x006bc4b0_clears_spawn_dead_1_at_a_revive() {
     use crate::game::effects::death::SPAWN_DEAD;
     for (value, after) in [(1, 0), (2, 2), (-1, -1), (0, 0)] {
         let (mut w, c) = health_handler_world();
-        w.get_mut(c).unwrap().locals.set_int(SPAWN_DEAD, value);
+        w.script_state_mut(c).unwrap().locals.set_int(SPAWN_DEAD, value);
         write_health(&mut w, c, 0.0, false);
         assert_eq!(
-            w.get(c).unwrap().locals.ints.get(SPAWN_DEAD).copied().unwrap_or(0),
+            w.script_state(c)
+                .unwrap()
+                .locals
+                .ints
+                .get(SPAWN_DEAD)
+                .copied()
+                .unwrap_or(0),
             value,
             "death, {value}"
         );
         write_health(&mut w, c, 20.0, false);
         assert_eq!(
-            w.get(c).unwrap().locals.ints.get(SPAWN_DEAD).copied().unwrap_or(0),
+            w.script_state(c)
+                .unwrap()
+                .locals
+                .ints
+                .get(SPAWN_DEAD)
+                .copied()
+                .unwrap_or(0),
             after,
             "revive, {value}"
         );
@@ -4246,11 +4258,11 @@ fn on_health_changed_0x006bc4b0_a_simulate_death_skips_the_hooks_alone() {
 
     let o = w.get_mut(c).unwrap();
     crate::test_support::creature_data_mut(o).decay.dead_ms = 5000.0;
-    o.locals.set_int(SPAWN_DEAD, 1);
     w.orders_mut(c)
         .unwrap()
         .commands
         .push_back(crate::game::commands::CommandData::default());
+    w.script_state_mut(c).unwrap().locals.set_int(SPAWN_DEAD, 1);
     write_health(&mut w, c, 20.0, false);
     let o = w.get(c).unwrap();
     assert!(w.orders(c).unwrap().commands.is_empty(), "the revive's command clear");
@@ -4260,7 +4272,7 @@ fn on_health_changed_0x006bc4b0_a_simulate_death_skips_the_hooks_alone() {
         "the revive's dead time"
     );
     assert_eq!(
-        o.locals.ints.get(SPAWN_DEAD),
+        w.script_state(c).unwrap().locals.ints.get(SPAWN_DEAD),
         Some(&0),
         "the revive's CREATURE_SPAWN_DEAD"
     );

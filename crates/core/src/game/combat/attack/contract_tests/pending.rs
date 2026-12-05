@@ -16,7 +16,7 @@ const ATTACK_TYPE: i32 = ATTACK;
 
 /// The attacker's script's record of COMMAND_PENDING: its type, ints 0 and 1, creator, objects 0 and 1.
 fn recorded(w: &World, o: u32) -> (Option<i32>, Option<i32>, Option<i32>, [Option<u32>; 3]) {
-    let l = &w.get(o).unwrap().locals;
+    let l = &w.script_state(o).unwrap().locals;
     let object = |name: &str| l.objects.get(name).copied();
     (
         l.ints.get("kind").copied(),
@@ -76,7 +76,7 @@ fn command_pending_runs_at_once_on_the_attackers_script_with_its_fields() {
             (Some(COMMAND_PENDING), Some(1), Some(1), [Some(a), Some(a), Some(t)]),
             "ranged {ranged}"
         );
-        let l = &w.get(a).unwrap().locals;
+        let l = &w.script_state(a).unwrap().locals;
         assert_eq!(l.objects.get("target"), Some(&a), "ranged {ranged}: the event's target");
         assert!(!pending_ran(&w, t), "ranged {ranged}: the target's script is not run");
         let queued: Vec<i32> = w.take_due_for_test().into_iter().map(|(_, e)| e.kind).collect();
@@ -91,7 +91,7 @@ fn command_pending_runs_at_once_on_the_attackers_script_with_its_fields() {
         (s.seen(a, "kind"), s.seen(a, "i0"), s.seen(a, "i1")),
         (COMMAND_PENDING, 1, 1)
     );
-    let o = s.w.get(a).unwrap();
+    let o = s.w.script_state(a).unwrap();
     let object = |name: &str| o.locals.objects.get(name).copied();
     assert_eq!(
         (object("creator"), object("o0"), object("o1")),

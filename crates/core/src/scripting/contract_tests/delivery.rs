@@ -87,7 +87,7 @@ fn a_due_event_reaches_the_object_it_was_queued_to() {
             To::Map => object_in(&mut w, a, ObjectType::Map, "m", "rec"),
             To::Pin => object_in(&mut w, a, ObjectType::MapPatch, "pin", "rec"),
         };
-        w.get_mut(receiver).unwrap().script = "rec".into();
+        w.script_state_mut(receiver).unwrap().script = "rec".into();
         queue(&mut w, receiver, 0, event(SCRIPTS_OWN, creator, named));
         if matches!(to, To::Destroyed) {
             w.destroy(receiver);
@@ -132,7 +132,7 @@ fn an_event_for_an_unloaded_creature_reaches_the_rebuilt_one_unless_due_while_ab
     let a = w.add_as(Some(a), ObjectType::Area, "a", "a", 0, Vec3::ZERO);
     let again = w.add_as(Some(c), ObjectType::Creature, "c", "c", a, Vec3::ZERO);
     assert_eq!(again, c);
-    w.get_mut(again).unwrap().script = "rec".into();
+    w.script_state_mut(again).unwrap().script = "rec".into();
     w.clock_mut().now = 25.0;
     assert_eq!(
         ran(&drain(&mut w, &mut book)),
@@ -226,8 +226,8 @@ fn an_area_or_the_module_runs_its_own_script_alone() {
         let a = area(&mut w);
         let receiver = if module { w.module() } else { a };
         let listener = object_in(&mut w, a, ObjectType::Creature, "l", "heard");
-        w.get_mut(receiver).unwrap().script = "own".into();
-        w.get_mut(receiver).unwrap().disabled_events.insert(KIND);
+        w.script_state_mut(receiver).unwrap().script = "own".into();
+        w.script_state_mut(receiver).unwrap().disabled_events.insert(KIND);
         w.listen(receiver, listener, KIND);
         let mut book = reporters(&["rules", "named", "heard"]).with("own", target_printer());
         let table = engine_events(KIND, "rules");
@@ -480,7 +480,7 @@ fn an_event_delivered_now_runs_before_the_call_returns() {
             To::Module => w.module(),
             To::Party => w.party(),
         };
-        w.get_mut(receiver).unwrap().script = "rec".into();
+        w.script_state_mut(receiver).unwrap().script = "rec".into();
         if matches!(to, To::Destroyed) {
             w.destroy(receiver);
         }
@@ -517,7 +517,7 @@ fn an_event_delivered_now_runs_before_the_call_returns() {
     // Through the installed machine, the game paused.
     let mut w = world();
     let hero = w.hero();
-    w.get_mut(hero).unwrap().script = "rec".into();
+    w.script_state_mut(hero).unwrap().script = "rec".into();
     crate::test_support::install_scripts(&mut w, reporters(&["rec"]), None);
     assert!(w.set_paused(true));
     w.take_delivered_now();
@@ -570,7 +570,7 @@ fn an_area_or_the_module_runs_its_script_as_itself_with_the_event_current() {
         let mut w = world();
         let a = area(&mut w);
         let receiver = if module { w.module() } else { a };
-        w.get_mut(receiver).unwrap().current_event = before.map(EventData::new);
+        w.script_state_mut(receiver).unwrap().current_event = before.map(EventData::new);
         let me = [vec![i(0), Op::SelfObject, action(PRINT_OBJECT, 2)], reporter("m_self")].concat();
         let mut book = Book::default().with("m_self", me);
         let printed = handed(&mut w, &mut book, receiver, HANDLE_EVENT, "m_self");
@@ -644,8 +644,8 @@ fn a_handed_event_runs_the_named_script_before_the_callers_next_instruction() {
         let module = w.module();
         let a = area(&mut w);
         let c = object_in(&mut w, a, ObjectType::Creature, "c", "c_core");
-        w.get_mut(a).unwrap().script = "a_core".into();
-        w.get_mut(module).unwrap().script = "m_core".into();
+        w.script_state_mut(a).unwrap().script = "a_core".into();
+        w.script_state_mut(module).unwrap().script = "m_core".into();
         let mut book = reporters(&["c_core", "a_core", "m_core"]);
         let caller = match by {
             By::Creature => c,
@@ -737,7 +737,7 @@ fn an_event_handed_to_no_receiver_runs_nothing() {
         let map = w.add(ObjectType::Map, "m", "m", OBJECT_INVALID, Vec3::ZERO);
         let pin = object_in(&mut w, a, ObjectType::MapPatch, "p", "own_core");
         for o in [party, map] {
-            w.get_mut(o).unwrap().script = "own_core".into();
+            w.script_state_mut(o).unwrap().script = "own_core".into();
         }
         let mut book = reporters(&["x_core", "own_core"]);
         for (who, receiver) in [
@@ -840,9 +840,9 @@ fn set_event_script_stores_the_name_cut_at_its_first_dot() {
     for Row { case, who, name, after } in rows {
         let mut p = stage();
         let id = p.id(who);
-        p.w.get_mut(id).unwrap().script = "before".into();
+        p.w.script_state_mut(id).unwrap().script = "before".into();
         assert_eq!(p.cmd(SET_EVENT_SCRIPT, &[O(id), res(name)]), [], "{case}");
-        assert_eq!(p.w.get(id).unwrap().script, after, "{case}");
+        assert_eq!(p.w.script_state(id).unwrap().script, after, "{case}");
     }
 }
 
@@ -856,11 +856,11 @@ fn set_event_script_of_what_holds_no_script_changes_nothing() {
         let id = p.id(who);
         let holders = [p.party_object, p.map, p.pin, p.c];
         for o in holders {
-            p.w.get_mut(o).unwrap().script = "kept".into();
+            p.w.script_state_mut(o).unwrap().script = "kept".into();
         }
         assert_eq!(p.cmd(SET_EVENT_SCRIPT, &[O(id), res("other.ncs")]), [], "{who:?}");
         for o in holders {
-            assert_eq!(p.w.get(o).unwrap().script, "kept", "{who:?}: {o:#x}");
+            assert_eq!(p.w.script_state(o).unwrap().script, "kept", "{who:?}: {o:#x}");
         }
     }
 }

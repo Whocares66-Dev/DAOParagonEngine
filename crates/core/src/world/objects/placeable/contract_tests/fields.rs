@@ -221,8 +221,9 @@ fn a_placeable_made_from_its_template_holds_the_templates_fields() {
         crate::scripting::commands::NO_PERM_DEATH_CLEAR,
     );
     let o = seen(&w, made);
+    let script = w.script_state(made).unwrap().script.as_str();
     assert_eq!(
-        (o.kind, o.tag.as_str(), o.script.as_str(), o.appearance),
+        (o.kind, o.tag.as_str(), script, o.appearance),
         (ObjectType::Placeable, "the_lever", "lever_script", 12)
     );
     assert!(o.protection.plot);

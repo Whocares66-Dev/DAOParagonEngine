@@ -289,7 +289,7 @@ fn an_event_delivered_at_once_runs_before_the_ability_changes() {
         if in_pack {
             assert!(moved(&mut g, potion, party, NO_EVENTS | NO_ALERT | NO_NEW_MARK));
         }
-        g.w.get_mut(hero).unwrap().script = "has_ability".into();
+        g.w.script_state_mut(hero).unwrap().script = "has_ability".into();
         g.scripts.add("has_ability", has_ability_ops());
         // The ability's abi_base row, an item's ability, which HasAbility asks for (0x00669AB0).
         let rows =

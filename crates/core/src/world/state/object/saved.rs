@@ -113,7 +113,7 @@ pub fn load_from_struct(game: &mut Game<'_>, id: u32, s: &dyn Source, lists: &mu
     lists.variables(game, id);
     let world = &mut *game.world;
     if let Some(script) = EVENT_SCRIPT.read_save(s)
-        && let Some(o) = world.get_mut(id)
+        && let Some(o) = world.script_state_mut(id)
         && !script.is_empty()
         && script != o.script
     {
@@ -161,7 +161,9 @@ pub fn save_to_struct(world: &World, id: u32, s: &mut dyn Sink, lists: &mut dyn 
     record::write_save(&o.protection, s); // Immortal's low byte and Plot
     TEMPLATE_RES_REF.write_save(s, &o.resref);
     lists.variables(world, id, s);
-    EVENT_SCRIPT.write_save(s, &o.script);
+    if let Some(state) = world.script_state(id) {
+        EVENT_SCRIPT.write_save(s, &state.script);
+    }
     NAME.write_save(s, &o.name);
     // A tag equal to the template's resref is written "" (0x00698152).
     TAG.write_save(s, &crate::game::items::saved::tag_of(&o.tag, &o.resref));

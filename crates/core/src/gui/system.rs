@@ -976,7 +976,7 @@ mod tests {
     fn scene_world(training: Option<i32>) -> crate::world::World {
         let mut w = crate::world::World::default();
         let module = w.module();
-        w.get_mut(module).unwrap().script = MODULE_SCRIPT.into();
+        w.script_state_mut(module).unwrap().script = MODULE_SCRIPT.into();
         let hero = w.hero();
         crate::game::party::selection::set_selection(&mut w, hero, false);
         if let Some(kind) = training {

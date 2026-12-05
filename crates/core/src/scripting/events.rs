@@ -115,14 +115,14 @@ pub fn run_event(
     let held = functions
         .game
         .world
-        .get_mut(target)
+        .script_state_mut(target)
         .map(|o| o.current_event.replace(event.clone()));
     let previous = functions.event.replace(event);
     let mut machine = Machine::default();
     machine.caller = target;
     let result = machine.run(script, functions);
     functions.event = previous;
-    if let (Some(held), Some(o)) = (held, functions.game.world.get_mut(target)) {
+    if let (Some(held), Some(o)) = (held, functions.game.world.script_state_mut(target)) {
         o.current_event = held;
     }
     result
@@ -140,7 +140,9 @@ const ENGINE_EVENTS: i32 = 114;
 /// 0x005FFE90: enabled when the type is not in it; `SetEventEnabled` 0x00601610, whose second argument is `bEnable`, inserts the
 /// type when it is 0 and erases it otherwise, as 0x00600E40 and 0x006010C0 do for the object's).
 pub(crate) fn gated(world: &World, object: u32, kind: i32) -> bool {
-    world.get(object).is_some_and(|o| o.disabled_events.contains(&kind))
+    world
+        .script_state(object)
+        .is_some_and(|o| o.disabled_events.contains(&kind))
 }
 
 /// The script `RunEventScript` (0x00698960, events.md) runs an event with on an object:
@@ -159,7 +161,7 @@ pub(crate) fn event_script(
     data.and_then(|d| d.m2da_string(ENGINE_EVENTS, "Script", kind, ""))
         .filter(|s| !s.is_empty())
         .or_else(|| own.filter(|s| !s.is_empty()).map(str::to_owned))
-        .or_else(|| world.get(object).map(|o| o.script.clone()))
+        .or_else(|| world.script_state(object).map(|o| o.script.clone()))
         .unwrap_or_default()
 }
 
@@ -468,7 +470,7 @@ pub(crate) fn deliver(
         )
     });
     let name = if own_script_alone {
-        world.get(target).map(|o| o.script.clone()).unwrap_or_default()
+        world.script_state(target).map(|o| o.script.clone()).unwrap_or_default()
     } else {
         event_script(world, data, target, kind, queued.script.as_deref())
     };
@@ -540,7 +542,10 @@ fn tell_listeners(
         heard.creator = target;
         match world.get(listener).map(|o| o.kind) {
             Some(crate::world::state::object::ObjectType::Area | crate::world::state::object::ObjectType::Module) => {
-                let name = world.get(listener).map(|o| o.script.clone()).unwrap_or_default();
+                let name = world
+                    .script_state(listener)
+                    .map(|o| o.script.clone())
+                    .unwrap_or_default();
                 if !name.is_empty() {
                     run_logged(world, scripts, data, done, &name, listener, heard);
                 }
@@ -639,7 +644,7 @@ mod tests {
         assert!(world.area_hears_exit(hero, area));
         assert_eq!(crate::ai::ai_level::ai_level(&world, other), fresh);
         // EXIT switched off on the area: none is queued, but the area is still made not current (both ways reach 0x006880E0).
-        world.get_mut(area).unwrap().disabled_events.insert(EXIT);
+        world.script_state_mut(area).unwrap().disabled_events.insert(EXIT);
         world.activity_mut(other).unwrap().ai_level.level = STALE_LEVEL;
         assert!(!world.area_hears_exit(hero, area));
         assert_eq!(crate::ai::ai_level::ai_level(&world, other), fresh);
@@ -719,7 +724,7 @@ mod tests {
     fn the_controlled_creature_leaving_its_area_exits_the_area() {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
-        world.get_mut(area).unwrap().script = "rec".into();
+        world.script_state_mut(area).unwrap().script = "rec".into();
         let hero = world.hero();
         world.put_in_area(hero, area);
         assert_eq!(crate::game::party::selection::controlled(&world), hero);
@@ -730,7 +735,7 @@ mod tests {
             "the area's script is run with EXIT"
         );
         assert_eq!(world.waiting(), 0);
-        world.get_mut(area).unwrap().disabled_events.insert(9);
+        world.script_state_mut(area).unwrap().disabled_events.insert(9);
         assert!(controlled_exits_area(&mut world, &mut table(), None).ran.is_empty());
         // A hero in no area, as a new game's before its first transition, tells none.
         world.put_in_area(hero, crate::scripting::value::OBJECT_INVALID);
@@ -1141,7 +1146,7 @@ mod events_tests {
     #[test]
     fn remove_object_0x0068b050_sends_no_exit_for_a_dead_controlled_creature() {
         let (mut w, area) = world();
-        w.get_mut(area).unwrap().script = "rec".into();
+        w.script_state_mut(area).unwrap().script = "rec".into();
         let hero = w.hero();
         let mut scripts = Table::default().with("rec", Vec::new());
         let alive = crate::scripting::events::controlled_exits_area(&mut w, &mut scripts, None);

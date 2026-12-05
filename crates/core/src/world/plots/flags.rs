@@ -157,11 +157,15 @@ impl Functions<'_> {
         let stem = crate::scripting::commands::script_stem(name);
         let script = scripts.load(stem).ok_or_else(|| format!("no script {stem}"))?;
         let (result, answer) = crate::scripting::delivery::nested(&mut self.game, Some(event.clone()), |inner| {
-            let held = inner.game.world.get_mut(caller).map(|o| o.current_event.replace(event));
+            let held = inner
+                .game
+                .world
+                .script_state_mut(caller)
+                .map(|o| o.current_event.replace(event));
             let mut machine = Machine::default();
             machine.caller = caller;
             let result = machine.run(&script, inner);
-            if let (Some(held), Some(o)) = (held, inner.game.world.get_mut(caller)) {
+            if let (Some(held), Some(o)) = (held, inner.game.world.script_state_mut(caller)) {
                 o.current_event = held;
             }
             (result, machine.stack().first().and_then(Value::int).unwrap_or(-1))

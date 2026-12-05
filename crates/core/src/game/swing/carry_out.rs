@@ -1610,7 +1610,7 @@ mod tests {
         item(BOW, crate::game::items::SLOT_MAIN);
         let arrows = item(ARROWS, crate::game::items::SLOT_RANGEDAMMO);
         world
-            .get_mut(arrows)
+            .script_state_mut(arrows)
             .unwrap()
             .locals
             .ints
@@ -1638,7 +1638,7 @@ mod tests {
         );
         // The projectile keeps the crust its load stored at +0x4AC (0x006B7101), whatever the ammunition's local becomes.
         world
-            .get_mut(arrows)
+            .script_state_mut(arrows)
             .unwrap()
             .locals
             .ints

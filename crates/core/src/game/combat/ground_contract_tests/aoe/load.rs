@@ -104,7 +104,7 @@ fn a_loaded_area_effect_never_has_the_engines_heartbeat() {
         heartbeat_pending: true,
         ..AoeData::default()
     });
-    w.get_mut(id).unwrap().script = "plate".into();
+    w.script_state_mut(id).unwrap().script = "plate".into();
     assert!(!record(&w, id).heartbeat_pending);
     for _ in 0..2 {
         assert!(

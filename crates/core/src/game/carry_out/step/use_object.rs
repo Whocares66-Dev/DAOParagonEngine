@@ -276,7 +276,8 @@ fn ask_use_spot<N>(
                 crate::game::combat::attack::line_of_sight::DEFAULT_HEAD,
                 crate::game::combat::attack::line_of_sight::head_height,
             );
-            host.use_spot(g, t, t_place, here, personal_space, eye, false, &probe)
+            let locals = &cx.game.world.script_state(target)?.locals;
+            host.use_spot(g, t, t_place, locals, here, personal_space, eye, false, &probe)
                 .map(|s| s.extend(g.grid_height_at(s)))
         }
     }
@@ -382,6 +383,7 @@ fn respot_barred<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step
         && let Some(g) = cx.game.world.walk_grid_of(object)
         && let Some(t) = cx.game.world.get(target)
         && let Some(t_place) = cx.game.world.place(target)
+        && let Some(target_state) = cx.game.world.script_state(target)
     {
         // The blocker is a placeable (`CCCreature::PathBlocker` 0x006A7E10 answers no other object), so the spot asked
         // again is the placeable's own: the base slot (`CCObject::MeleeRingSpot` 0x0069A0E0) is never asked here.
@@ -390,7 +392,9 @@ fn respot_barred<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step
             crate::game::combat::attack::line_of_sight::DEFAULT_HEAD,
             crate::game::combat::attack::line_of_sight::head_height,
         );
-        let Some(spot) = host.use_spot(g, t, t_place, here, step.personal_space, eye, true, &probe) else {
+        let Some(spot) =
+            host.use_spot(g, t, t_place, &target_state.locals, here, step.personal_space, eye, true, &probe)
+        else {
             step.walk.let_go(host);
             return Answer::Failed(crate::game::swing::NO_SPACE);
         };

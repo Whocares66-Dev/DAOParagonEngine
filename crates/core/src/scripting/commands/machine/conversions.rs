@@ -73,7 +73,7 @@ mod tests {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let creature = world.add(ObjectType::Creature, "c", "c", area, Vec3::new(1.0, 2.0, 0.0));
-        world.get_mut(creature).unwrap().script = "creature_core".into();
+        world.script_state_mut(creature).unwrap().script = "creature_core".into();
         // AddCommand(OBJECT_SELF, CommandPlayAnimation(640, 1, 0, 1)); then
         // AddCommand(OBJECT_SELF, CommandWait(2.5)); then print the queue's size.
         let creature_core = Script::assemble(

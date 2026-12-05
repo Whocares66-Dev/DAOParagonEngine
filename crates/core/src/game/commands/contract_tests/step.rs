@@ -1414,7 +1414,7 @@ fn a_silent_end_at_the_steps_head_runs_no_earlier_event() {
         }
     }
     let (mut w, _, c) = owner();
-    w.get_mut(c).unwrap().script = "s".into();
+    w.script_state_mut(c).unwrap().script = "s".into();
     w.add_command(c, of(WAIT));
     w.start_next(c, &crate::game::NoTables);
     w.clear_all_commands(c);

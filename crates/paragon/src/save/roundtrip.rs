@@ -111,7 +111,7 @@ fn put_area(world: &mut World, saved: &SavedArea, install: &daolib_sys::Index) -
     let declared = crate::world::area::Area::read(install, &saved.tag)
         .map(|a| a.declared_locals())
         .unwrap_or_default();
-    if let Some(a) = world.get_mut(area) {
+    if let Some(a) = world.script_state_mut(area) {
         a.locals = declared.clone();
     }
     savegame::area_overlay::apply_area_state(world, area, &saved.vars, &saved.effects);

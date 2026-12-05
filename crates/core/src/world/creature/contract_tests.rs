@@ -377,7 +377,7 @@ pub(super) fn dead_for(w: &mut World, c: u32, ms: f64) {
 
 /// `c`'s local int `name` as a script's SetLocalInt leaves it.
 pub(super) fn local_int(w: &mut World, c: u32, name: &str, value: i32) {
-    w.get_mut(c).unwrap().locals.set_int(name, value);
+    w.script_state_mut(c).unwrap().locals.set_int(name, value);
 }
 
 /// An id that names no object: a creature made in `area` and destroyed, as a script holding its id after the
@@ -548,7 +548,7 @@ pub(super) fn template_field(w: &mut World, c: u32, key: &'static str, value: i3
 
 /// `c` with `event` switched off for its script (`CCObject::SetEventEnabled`, the gate 0x00698490 asks).
 pub(super) fn switch_off(w: &mut World, c: u32, event: i32) {
-    w.get_mut(c).unwrap().disabled_events.insert(event);
+    w.script_state_mut(c).unwrap().disabled_events.insert(event);
 }
 
 /// The install's tables perception and the party's tracking read: globals.gda's STEALTH_CHECK_INTERVAL_MS Value (row
@@ -1039,7 +1039,7 @@ pub(super) fn plate(at: Vec3) -> (World, u32, u32, u32) {
     w.put_in_area(hero, area);
     w.activity_mut(hero).unwrap().active = false;
     let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
-    w.get_mut(trigger).unwrap().script = "plate".into();
+    w.script_state_mut(trigger).unwrap().script = "plate".into();
     w.triggers = vec![(trigger, square(crate::math::Vec2::ZERO))];
     let c = w.add(ObjectType::Creature, "c", "c", area, at);
     w.activity_mut(c).unwrap().active = true;

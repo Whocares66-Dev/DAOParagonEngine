@@ -70,12 +70,15 @@ pub fn restore_ambient(world: &mut World, creature: u32, ambient: i32) -> bool {
     if ambient <= 0 {
         return false;
     }
-    let Some(o) = world.get_mut(creature).filter(|o| o.kind == ObjectType::Creature) else {
+    if world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
+        return false;
+    }
+    let Some(s) = world.script_state_mut(creature) else {
         return false;
     };
-    let state = o.locals.ints.get(AMBIENT_SYSTEM_STATE).copied().unwrap_or(0) | AMBIENT_ENABLED;
-    o.locals.set_int(AMBIENT_SYSTEM_STATE, state);
-    o.locals.set_int(AMBIENT_ANIM_PATTERN, ambient);
+    let state = s.locals.ints.get(AMBIENT_SYSTEM_STATE).copied().unwrap_or(0) | AMBIENT_ENABLED;
+    s.locals.set_int(AMBIENT_SYSTEM_STATE, state);
+    s.locals.set_int(AMBIENT_ANIM_PATTERN, ambient);
     true
 }
 
@@ -132,7 +135,13 @@ pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>)
     let o = game.world.get(creature).filter(|o| o.kind == ObjectType::Creature)?;
     let (place, state) = (
         game.world.place(creature)?.position,
-        o.locals.ints.get(AMBIENT_SYSTEM_STATE).copied().unwrap_or(0),
+        game.world
+            .script_state(creature)?
+            .locals
+            .ints
+            .get(AMBIENT_SYSTEM_STATE)
+            .copied()
+            .unwrap_or(0),
     );
     let Vec3 { x, y, z } = place;
     let pooled = membership::in_pool(game.world, creature);
