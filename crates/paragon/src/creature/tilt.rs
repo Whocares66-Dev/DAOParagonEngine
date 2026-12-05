@@ -193,7 +193,8 @@ fn tilt(
             // The marks the creature's setters make (0x006AA884, 0x006B60F1, 0x006A019C), taken as they are seen: a play of an
             // animation, a new place, a new facing. They are set as they happen, whether or not the update is a full one.
             let yaw = place.rotation.to_euler(EulerRot::ZXY).0;
-            if body.seen_at.is_some_and(|was| was != place.translation) || (body.seen_at.is_some() && body.seen_yaw != yaw)
+            if body.seen_at.is_some_and(|was| was != place.translation)
+                || (body.seen_at.is_some() && body.seen_yaw != yaw)
             {
                 body.tilt.mark_placement_dirty(false);
             }

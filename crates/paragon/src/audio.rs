@@ -388,7 +388,8 @@ impl Plugin for SoundPlugin {
 /// The paper creature, the hero (gui.rs's `GUI.TestSoundSet`), while character creation's paperdoll has its figure made:
 /// read from the rules' world for [`speak`].
 fn paper_creature(world: &World, paper: Query<(), With<crate::world::level::figures::Paperdoll>>) -> Option<u32> {
-    (crate::scripting::rules::has_rules(world) && !paper.is_empty()).then(|| crate::scripting::rules::rules(world).hero())
+    (crate::scripting::rules::has_rules(world) && !paper.is_empty())
+        .then(|| crate::scripting::rules::rules(world).hero())
 }
 
 pub(crate) fn speak(

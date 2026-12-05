@@ -667,8 +667,12 @@ pub(crate) fn update_look_at(world: &mut World, frame: &mut SystemState<LookFram
                 }
                 match cut.take_realign(entity) {
                     Some((realign, true)) => {
-                        let actor =
-                            get_model_placement(pose.as_ref(), Some(look.parts()), at.translation.core(), at.rotation.core());
+                        let actor = get_model_placement(
+                            pose.as_ref(),
+                            Some(look.parts()),
+                            at.translation.core(),
+                            at.rotation.core(),
+                        );
                         look.realign(&actor, realign);
                     }
                     Some((_, false)) => {}
