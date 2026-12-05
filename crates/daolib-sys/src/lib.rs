@@ -2061,7 +2061,14 @@ impl Index {
         if raw.is_null() {
             return Err(last_error());
         }
-        let bytes = unsafe { std::slice::from_raw_parts(ffi::dl_bytes_data(raw), ffi::dl_bytes_len(raw)) }.to_vec();
+        // A resource of no length has no data to point at (the shim hands back null), and a slice may not be made of a
+        // null pointer whatever its length.
+        let (data, len) = unsafe { (ffi::dl_bytes_data(raw), ffi::dl_bytes_len(raw)) };
+        let bytes = if data.is_null() || len == 0 {
+            Vec::new()
+        } else {
+            unsafe { std::slice::from_raw_parts(data, len) }.to_vec()
+        };
         unsafe { ffi::dl_bytes_free(raw) };
         Ok(bytes)
     }

@@ -182,7 +182,14 @@ fn same_gff4(
             if theirs.strref(label) != ours.tlk(label).map(|t| t.strref) {
                 return differs("a talk-table string's id");
             }
-            if theirs.tlk_text(label) != ours.tlk_text(label) {
+            // The bindings answer nothing for a field with no text of its own, the new reader an empty text: the same
+            // thing said two ways, so an empty text is compared as none. A text word of 0 is not compared: it means
+            // no text (DAOLib's core, its #106: the data's first bytes are the top struct, never a string), which
+            // the new reader follows, while the shim's own entry (dl_g4s_tlk_text) still reads 0 as an offset and
+            // gives the top struct's bytes as text.
+            let own = |text: Option<String>| text.filter(|t| !t.is_empty());
+            let has_own_text = ours.tlk(label).is_some_and(|t| t.text != 0);
+            if has_own_text && own(theirs.tlk_text(label)) != own(ours.tlk_text(label)) {
                 return differs("a talk-table string's own text");
             }
         }
