@@ -44,8 +44,8 @@
 //! `Functions`: a rule outside a script call (an update that ages an effect whose REMOVE_EFFECT prints) has no
 //! `Functions` to print into. Later, family 4 adds the frame's orders.
 //!
-//! The world stays a borrow, not owned by `Game`, for two reasons. The app keeps the world as its resource
-//! (`ScriptWorld`) and builds a `Game` for each call into core. A test keeps its own `w` and reads it after the call
+//! The world stays a borrow, not owned by `Game`, for two reasons. The rules' world is the app's own Bevy world (its
+//! `WorldState` and objects installed there) and the app builds a `Game` for each call into core. A test keeps its own `w` and reads it after the call
 //! (`w.get(c)`), so its assert lines stay as they are. Level 6 may make an owned `Game` the app's resource, once the
 //! frame function is core's; nothing here prevents it.
 //!
@@ -105,7 +105,7 @@
 //! event, own)` (today `World::deliver_now` with the installed machine), and `handle_event(game, caller, event, name)`.
 //! A rule raises an event now through them with its `game`. The installed machine leaves core: `World::script_host`,
 //! `set_script_host`, `with_script_host` and `with_tables` go, and the app's `InstallHost` becomes the way the app
-//! builds a `Game`: `ScriptWorld::game(|game| ...)` from its resources (the install's tables and talk table, the script
+//! builds a `Game`: the seam's `with_game(world, |functions| ...)` from its resources (the install's tables and talk table, the script
 //! cache), the one place the app makes one. Every function that today reaches the installed machine through the world
 //! alone takes `game` instead: in core, 69 functions that take the world and 40 methods of `World`; in the app, 145
 //! functions. That is the wide pass's last stage, after the `Functions` methods have gone, because most of the 758

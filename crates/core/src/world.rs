@@ -493,6 +493,23 @@ pub struct WorldState {
     pub(crate) game_load: Option<crate::save::game_load::GameLoad>,
 }
 
+impl WorldState {
+    /// The module's id: the object the world's module is.
+    pub fn module(&self) -> u32 {
+        self.module
+    }
+
+    /// The hero's id (the player's creature, tag "player").
+    pub fn hero(&self) -> u32 {
+        self.hero
+    }
+
+    /// The party's id.
+    pub fn party(&self) -> u32 {
+        self.party
+    }
+}
+
 impl Default for WorldState {
     /// The state of a world before anything is made in it: no module, no hero, no party ([`World::install`] makes them).
     fn default() -> Self {
@@ -711,6 +728,24 @@ impl World {
         world
     }
 
+    /// This world made the rules' world of `ecs`, whole: its objects moved in under their ids (with its id pools) and its
+    /// state put in, randoms and all, in place of the rules' world `ecs` held, whose objects are despawned with their
+    /// entities; `ecs`'s own entities and resources stay. A host's start takes the campaign's world it made beside so (the
+    /// exe's first module is made in place, no `UnloadModule`: [`World::unload_module`] is the change of module), and a
+    /// test the world it made.
+    pub fn move_into(mut self, ecs: &mut bevy_ecs::world::World) -> &mut World {
+        if !ecs.contains_resource::<crate::world::state::object_table::Objects>() {
+            ecs.insert_resource(crate::world::state::object_table::Objects::default());
+        }
+        if !ecs.contains_resource::<WorldState>() {
+            ecs.insert_resource(WorldState::default());
+        }
+        let world = Self::from_ecs_mut(ecs);
+        world.replace_objects(&mut self);
+        **world = std::mem::take(&mut *self);
+        world
+    }
+
     /// The Bevy world the rules' world is.
     pub fn ecs(&self) -> &bevy_ecs::world::World {
         &self.0
@@ -744,18 +779,6 @@ impl World {
         self.random.below(below)
     }
 
-    pub fn module(&self) -> u32 {
-        self.module
-    }
-
-    pub fn hero(&self) -> u32 {
-        self.hero
-    }
-
-    pub fn party(&self) -> u32 {
-        self.party
-    }
-
     /// `ScriptBackend::ForScript_LogStoryEvent` (0x00643BF0): an element appended to the save record's story-so-far list
     /// (0x00643C2F) with the id, the play time's whole seconds (`ForScript_GetPlayTime` at 0x00643C92), the UTC time
     /// (`_time64` at 0x00643C77) and the text, as given; no dedup.
@@ -781,6 +804,53 @@ impl World {
 mod tests {
     use super::*;
     use crate::gui::GameMode;
+
+    /// Fixture: the time the world made beside has reached, and its random streams' seeds.
+    const MADE_AT: f64 = 12.5;
+    const SEEDS: [u32; 4] = [11, 22, 33, 44];
+
+    /// A host's own resource and entity, beside the rules' world.
+    #[derive(bevy_ecs::resource::Resource)]
+    struct HostOwn;
+    #[derive(bevy_ecs::component::Component)]
+    struct Drawing;
+
+    /// When a world made beside (the campaign's at a host's start, a test's) is moved into the host's Bevy world, the
+    /// rules' world there shall be the one made: its objects under their ids, its state and its random streams whole, and
+    /// none of the objects the host's world held; the host's own entities and resources stay.
+    #[test]
+    fn the_world_moved_into_the_app_is_the_one_made() {
+        let mut made = World::default();
+        let thing = made.add(ObjectType::Placeable, "made_thing", "made", made.module(), Vec3::ZERO);
+        made.now = MADE_AT;
+        made.random.seed(SEEDS);
+        let (hero, module, randoms) = (made.hero(), made.module(), made.random);
+        let mut ecs = bevy_ecs::world::World::new();
+        let installed = World::install(&mut ecs);
+        let area = installed.module();
+        installed.add(ObjectType::Placeable, "old_thing", "old", area, Vec3::ZERO);
+        ecs.insert_resource(HostOwn);
+        let drawing = ecs.spawn(Drawing).id();
+        let ids = made.ids();
+        let world = made.move_into(&mut ecs);
+        assert_eq!(world.ids(), ids, "the objects made, under their ids");
+        assert_eq!(world.by_tag("made_thing", 0), Some(thing));
+        assert!(world.tagged("old_thing").is_empty(), "none of the objects the host's world held");
+        assert_eq!((world.hero(), world.module(), world.now), (hero, module, MADE_AT));
+        assert_eq!(world.random, randoms, "the random streams whole");
+        assert!(ecs.contains_resource::<HostOwn>(), "the host's resource stays");
+        assert!(ecs.get::<Drawing>(drawing).is_some(), "the host's entity stays");
+    }
+
+    /// A world moved into a Bevy world with no rules' world yet installs it there.
+    #[test]
+    fn a_world_moved_into_a_bare_bevy_world_is_its_rules_world() {
+        let made = World::default();
+        let ids = made.ids();
+        let mut ecs = bevy_ecs::world::World::new();
+        made.move_into(&mut ecs);
+        assert_eq!(World::from_ecs(&ecs).ids(), ids);
+    }
 
     /// `ReturnToStartMenu` (0x005DD310): with bShowCredits and a module, the module's name is what its credits are looked
     /// for under (`ForScript_GetName` at 0x005DD452); without credits (`JZ` at 0x005DD3FD) or without a module (`JZ` at
