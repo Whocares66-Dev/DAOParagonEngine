@@ -2,7 +2,7 @@
 //! object's Place 0x00A629F0, Lift 0x00A627D0 and the stamper 0x00A469C0; lib-agent-2's reading, DAOLib's
 //! dev/PATHFINDING.md section 12). This module is the one place the grid's creature bytes are written: kind 6 (kind 5 for
 //! a ghost) over the cells of the creature's footprint and the crowding ring (bits 6 and 7) about it. When a stamp is
-//! placed, lifted and by whom is the host's (`crate::ai::movement::creature_stamps`): the engine's life events (a position change, a stop, a
+//! placed, lifted and by whom is the stamps' sync's (`crate::ai::movement::creature_stamps`): the engine's life events (a position change, a stop, a
 //! death, a revive, activation, the ghost flag) come to the same two calls here, [`WalkGrid::place_creature`] and
 //! [`WalkGrid::lift_creature`].
 
@@ -253,7 +253,7 @@ impl WalkGrid {
     /// `LiftObstacle` before its search (0x00A627D0 at 0x0073ED63) and `PlaceObstacle` after it whatever the answer
     /// (0x006A3BC0 at 0x0073EF7B), and the away goal's the same about its candidates (0x007A553C, 0x007A596D, 0x007A59A3).
     /// The stamp written again is the one lifted: where the call moved the creature (RequestPath's NearestFree start), the
-    /// host's stamp sync moves it after (`crate::ai::movement::creature_stamps`), as the engine's SetPosition does.
+    /// stamps' sync moves it after (`crate::ai::movement::creature_stamps`), as the engine's SetPosition does.
     pub fn with_lifted<T>(&mut self, object: u32, f: impl FnOnce(&WalkGrid) -> T) -> T {
         let Some(stamp) = self.creatures.placed.get(&object).map(|p| p.stamp) else {
             return f(self);

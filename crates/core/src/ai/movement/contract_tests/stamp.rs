@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::ai::movement::Motion;
+use crate::ai::movement::creature_stamps::StampSync;
 use crate::ai::movement::path_search::{RECORD_MARGIN, get_stamp_record_size};
 use crate::ai::pathfinding::CreatureStamp;
 
@@ -691,4 +692,154 @@ fn a_start_inside_another_creatures_stamp_still_finds_the_whole_route() {
         "the whole route reaches the goal"
     );
     assert!(route.points.len() > 2 || direct, "{:?}", route.points);
+}
+
+// The stamps' sync: Paragon's once-a-frame stand-in for the life events (the open list's W3), whose rule is
+// `crate::ai::movement::creature_stamps`.
+
+/// A living creature's health.
+const ALIVE: f32 = 10.0;
+/// The DecayBehaviour whose corpse keeps its stamp (the death hook's test at 0x006B3647).
+const DECAY_KEPT: i32 = 2;
+/// Any other DecayBehaviour.
+const DECAYS: i32 = 0;
+
+/// apr_base's DecayBehaviour, the same for every appearance.
+struct Decay(i32);
+
+impl Data for Decay {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn decay_behaviour(&self, _: i32) -> Option<i32> {
+        Some(self.0)
+    }
+}
+
+/// A creature alive and active at (5, 5) in an area of its own whose walk grid is [`ones`], and the area.
+fn alive_in_its_area() -> (World, u32, u32) {
+    let mut w = World::default();
+    let c = in_area(&mut w, Vec3::new(5.0, 5.0, 0.0));
+    crate::test_support::set_health(&mut w, c, ALIVE);
+    let area = w.get(c).unwrap().area;
+    w.set_walk_grid(
+        area,
+        ones(),
+        Arc::new(crate::world::objects::walk_patch::test_types::OneType::default()),
+    );
+    (w, c, area)
+}
+
+/// One sync over the creatures `drawn`, none with a movement controller; how many stamps it placed.
+fn sync_drawn(sync: &mut StampSync, w: &mut World, area: u32, data: &dyn Data, drawn: &[u32]) -> u64 {
+    sync.sync(w, area, data, drawn.iter().map(|&id| (id, None::<&mut MovementController>)))
+}
+
+/// The stamp `area`'s grid holds for `c`.
+fn stamp_of(w: &World, area: u32, c: u32) -> Option<CreatureStamp> {
+    w.walk_grid(area).unwrap().creature_stamp(c).copied()
+}
+
+/// Open item W3: at the host's sync after the world's pass, the creature's movement shall stamp a drawn creature that is
+/// alive and active, hard where it stands, and lift the stamp of one that has died, been made inactive or is no longer
+/// drawn. [PlaceObstacle 0x006A3BC0: 0x006A3BCC, 0x006A3BD2; the death hook 0x006B3620; SetActive 0x006B5D90; a creature
+/// gone lifted, where the engine's Destroy never lifts (DAOLib dev/PATHFINDING.md section 12, :265)]
+#[test]
+fn open_item_w3_the_sync_stamps_a_drawn_living_active_creature_and_lifts_the_others() {
+    struct Case {
+        name: &'static str,
+        dead: bool,
+        active: bool,
+        drawn: bool,
+        stamped: bool,
+    }
+    #[rustfmt::skip]
+    let cases = [
+        Case { name: "alive, active and drawn", dead: false, active: true, drawn: true, stamped: true },
+        Case { name: "dead", dead: true, active: true, drawn: true, stamped: false },
+        Case { name: "made inactive", dead: false, active: false, drawn: true, stamped: false },
+        Case { name: "no longer drawn", dead: false, active: true, drawn: false, stamped: false },
+    ];
+    for case in cases {
+        let (mut w, c, area) = alive_in_its_area();
+        let mut sync = StampSync::default();
+        assert_eq!(sync_drawn(&mut sync, &mut w, area, &Decay(DECAYS), &[c]), 1, "{}", case.name);
+        assert_eq!(
+            stamp_of(&w, area, c).map(|s| (s.position, s.soft)),
+            Some((Vec2::new(5.0, 5.0), false)),
+            "{}: hard, where it stands",
+            case.name
+        );
+        if case.dead {
+            crate::test_support::set_health(&mut w, c, 0.0);
+        }
+        w.get_mut(c).unwrap().active = case.active;
+        let drawn: &[u32] = if case.drawn { std::slice::from_ref(&c) } else { &[] };
+        sync_drawn(&mut sync, &mut w, area, &Decay(DECAYS), drawn);
+        assert_eq!(stamp_of(&w, area, c).is_some(), case.stamped, "{}", case.name);
+    }
+}
+
+/// Open item W3: at the host's sync, the creature's movement shall place a drawn creature's stamp again where a stop was
+/// asked since the last sync, soft while its controller walks or runs and hard otherwise, and take the ask; with no ask
+/// and no move it shall leave the stamp as it was placed. [PlaceObstacle 0x006A3BC0 from StopMovement 0x006A9430 at
+/// 0x006A9455; the soft flag 0x006A3BDA; a change of the movement state alone places nothing]
+#[test]
+fn open_item_w3_the_sync_places_again_at_a_stop_asked_and_takes_the_ask() {
+    let (mut w, c, area) = alive_in_its_area();
+    let mut sync = StampSync::default();
+    let mut walking = MovementController::<()> {
+        motion: Motion::Moving,
+        ..Default::default()
+    };
+    sync.sync(&mut w, area, &Decay(DECAYS), [(c, Some(&mut walking))]);
+    assert_eq!(stamp_of(&w, area, c).map(|s| s.soft), Some(true), "first placed while walking: soft");
+    let mut stood = MovementController::<()>::default();
+    assert_eq!(sync.sync(&mut w, area, &Decay(DECAYS), [(c, Some(&mut stood))]), 0);
+    assert_eq!(
+        stamp_of(&w, area, c).map(|s| s.soft),
+        Some(true),
+        "a walk ended with no stop asked: kept soft"
+    );
+    stood.obstacle_due = true;
+    assert_eq!(sync.sync(&mut w, area, &Decay(DECAYS), [(c, Some(&mut stood))]), 1);
+    assert_eq!(stamp_of(&w, area, c).map(|s| s.soft), Some(false), "the stop's stamp: hard");
+    assert!(!stood.obstacle_due, "the ask is taken");
+}
+
+/// Open item W3: when a drawn creature has died, the creature's movement shall keep its stamp at the sync where its
+/// appearance's DecayBehaviour is 2 and it has not moved, and lift it otherwise. [the death hook 0x006B3620: DecayBehaviour
+/// 2 at 0x006B3647 skips LiftObstacle; a later move lifts, the IsDead gate 0x006A3BCC refusing the new stamp]
+#[test]
+fn open_item_w3_a_corpse_of_decay_behaviour_2_keeps_its_stamp_until_it_moves() {
+    struct Case {
+        name: &'static str,
+        decay: i32,
+        moved: bool,
+        kept: bool,
+    }
+    #[rustfmt::skip]
+    let cases = [
+        Case { name: "DecayBehaviour 2, where it fell", decay: DECAY_KEPT, moved: false, kept: true },
+        Case { name: "another DecayBehaviour", decay: DECAYS, moved: false, kept: false },
+        Case { name: "DecayBehaviour 2, moved", decay: DECAY_KEPT, moved: true, kept: false },
+    ];
+    for case in cases {
+        let (mut w, c, area) = alive_in_its_area();
+        let data = Decay(case.decay);
+        let mut sync = StampSync::default();
+        sync_drawn(&mut sync, &mut w, area, &data, &[c]);
+        crate::test_support::set_health(&mut w, c, 0.0);
+        if case.moved {
+            w.get_mut(c).unwrap().position = Vec3::new(6.0, 5.0, 0.0);
+        }
+        sync_drawn(&mut sync, &mut w, area, &data, &[c]);
+        assert_eq!(stamp_of(&w, area, c).is_some(), case.kept, "{}", case.name);
+    }
 }

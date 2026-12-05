@@ -67,8 +67,8 @@
 //!   put-back), where the exe places them anew from the state at that moment (`PlaceObstacle` 0x006A3BC0 at 0x0073EF7B):
 //!   a stamp left soft by a cancelled walk turns hard there in the exe and stays soft here. The requirement test
 //!   `walk::open_item_w2_the_movers_and_its_targets_stamps_are_put_back_as_they_were` states Paragon's side.
-//! - W3. A creature's stamp is placed by the app's once-a-frame sync (`creature_stamps::sync`,
-//!   crates/paragon/src/movement/creature_stamps.rs) from what changed, not inside the call that moves or stops it
+//! - W3. A creature's stamp is placed by the host's once-a-frame sync (`creature_stamps::StampSync::sync`,
+//!   ai/movement/creature_stamps.rs, run after the world's pass) from what changed, not inside the call that moves or stops it
 //!   (`OnPositionChanged` 0x006B5EF0; `StopMovement` 0x006A9430 calls `PlaceObstacle` 0x006A3BC0 at 0x006A9455): within
 //!   a frame the grid can be a change behind the exe's. A stop's stamp is asked of the host (`obstacle_due`), as the
 //!   controller is the app's (`Walker`) and the rule cannot reach the grid; stop.rs's sentences say "a stamp asked",

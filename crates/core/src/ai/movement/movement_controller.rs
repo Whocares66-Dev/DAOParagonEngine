@@ -117,7 +117,7 @@ pub struct MovementController<N = ()> {
     pub model_lod: Option<i32>,
     /// A stamp placement asked by [`Self::stop_movement`] (`CCCreature::StopMovement` 0x006A9430 calls
     /// `CCCreature::PlaceObstacle` 0x006A3BC0 at its end) and not yet carried out. Paragon's own: the exe places at once, the
-    /// app's stamp system (movement/creature_stamps.rs) once a frame, in the state the stop left
+    /// stamps' sync ([`crate::ai::movement::creature_stamps`]) once a frame, in the state the stop left
     /// ([`crate::ai::pathfinding::CreatureStamp::placed_again`]).
     pub obstacle_due: bool,
     /// One call of `SetDesiredFacing` (0x00A638B0) made from outside the update and not yet carried out: a script's SetFacing,

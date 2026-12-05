@@ -12,6 +12,7 @@ use crate::world::game::Data;
 use crate::world::placement;
 pub mod anim_controller;
 pub mod controller;
+pub mod creature_stamps;
 pub mod frame_step;
 pub mod frame_update;
 pub mod motion;
