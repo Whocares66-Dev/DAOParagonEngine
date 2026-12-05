@@ -128,3 +128,33 @@ fn a_saved_rotation_is_the_models_turn_or_without_a_model_its_vector_with_no_rol
         }
     }
 }
+
+/// When a save writes a waypoint a save loaded, the object shall immediately write the quaternion `FromYawPitchRoll`
+/// makes of its loaded quaternion's Y axis, not the bits it read: the exe's write of an object without a model is not
+/// its load's inverse, so a waypoint read at about -2.5 degrees is written a unit in the last place over in z, and one
+/// read just past a half turn is written with z negated, the near-zero x of its Y axis taking `ToAngle`'s other side of
+/// the half turn. The exe's own chain gives these bits (each of its roundings lies a tenth of a unit in the last place
+/// or more from a tie), so the original, loading a save of its own and saving it again, changes them as Paragon does
+/// (#545). [`CCObject::LoadFromStruct` 0x00698ED0: `Quaternion::GetYAxis` 0x004CBD30 at 0x00698F7C;
+/// `CCObject::SaveToStruct` 0x00697EE0: `Quaternion::FromYawPitchRoll` 0x004EE200 of `Vector3::ToAngle` 0x004EE570 and
+/// `Vector3::Elevation` 0x004EE5A0, 0x00697F5E..0x00697F81]
+#[test]
+fn a_loaded_waypoint_is_saved_through_its_y_axis_not_as_read() {
+    // A turn about z alone, of the float bits (z, w).
+    let about_z = |[sin, cos]: [u32; 2]| Quat::from_xyzw(0.0, 0.0, f32::from_bits(sin), f32::from_bits(cos));
+    #[rustfmt::skip]
+    let cases: [(&str, [u32; 2], [u32; 2]); 2] = [
+        // FromYawPitchRoll of -2.499995 degrees as read; its Y axis reads back -2.4999952.
+        ("a small turn moves a unit in z", [0xBCB2_B501, 0x3F7F_F067], [0xBCB2_B502, 0x3F7F_F067]),
+        // FromYawPitchRoll of -180.00015 degrees (-1, -1.6e-7) as read; its Y axis reads back 180.00012 (1, 7.5e-8).
+        ("a half turn is written negated in z", [0xBF80_0000, 0xB42E_EF4C], [0x3F80_0000, 0x33A2_2169]),
+    ];
+    for (name, read, written) in cases {
+        let (mut w, a) = world();
+        let wp = loaded_waypoint(&mut w, a, Vec3::ZERO, about_z(read));
+        let (held, saved) = rotations(&w, wp);
+        assert_eq!(held, about_z(read), "{name}: the file's quaternion held");
+        assert_eq!([saved.z.to_bits(), saved.w.to_bits()], written, "{name}: {saved:?}");
+        assert_eq!([saved.x, saved.y], [0.0, 0.0], "{name}: no tilt and no roll");
+    }
+}
