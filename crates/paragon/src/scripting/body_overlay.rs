@@ -25,8 +25,9 @@
 
 use super::install_data::InstallData;
 use super::performer::{Performer, clips::load_row};
-use super::{ScriptObject, ScriptWorld};
+use super::{ScriptObject, rules};
 use crate::creature::clipset::ClipSet;
+use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
 use paragon_core::animation::body_overlay::weights;
 use paragon_core::animation::body_overlay::{ChestItem, OverlayAsks, Step};
@@ -66,38 +67,63 @@ pub(super) fn attach(mut commands: Commands, creatures: Query<Entity, (With<Perf
     }
 }
 
-/// Works out each creature's slots, asks when they change, and makes the overlay clip; [`step_weight`] weighs it.
-pub(super) fn overlay(
-    install: Res<crate::world::level::Install>,
-    mut world: ResMut<ScriptWorld>,
-    mut graphs: ResMut<Assets<AnimationGraph>>,
-    mut clip_assets: crate::audio::creature_sound::NamedClips,
-    mut creatures: Query<
+/// What the overlay's making reads and writes of the app ([`overlay`]).
+#[derive(SystemParam)]
+pub(super) struct OverlayBodies<'w, 's> {
+    graphs: ResMut<'w, Assets<AnimationGraph>>,
+    clip_assets: crate::audio::creature_sound::NamedClips<'w>,
+    creatures: Query<
+        'w,
+        's,
         (
-            &ScriptObject,
-            &mut BodyOverlay,
-            &mut Performer,
-            &mut AnimationPlayer,
-            &AnimationGraphHandle,
-            &crate::world::level::ClipRest,
-            &crate::world::level::ClipTree,
+            Entity,
+            &'static ScriptObject,
+            &'static mut BodyOverlay,
+            &'static mut Performer,
+            &'static mut AnimationPlayer,
+            &'static AnimationGraphHandle,
+            &'static crate::world::level::ClipRest,
+            &'static crate::world::level::ClipTree,
         ),
         With<ClipSet>,
     >,
-) {
-    let data = InstallData::new(&install.0, None);
+}
+
+/// Works out each creature's slots, asks when they change, and makes the overlay clip; [`step_weight`] weighs it. Exclusive:
+/// the asks the equips left are taken from the rules (each creature's flag cleared where it is set), and each creature's
+/// look read, before the bodies are written; the rules read nothing of the bodies.
+pub(super) fn overlay(world: &mut World, bodies: &mut SystemState<OverlayBodies>) {
+    if !rules::has_rules(world) {
+        return;
+    }
+    let Some(install) = world
+        .get_resource::<crate::world::level::Install>()
+        .map(|i| i.0.clone())
+    else {
+        return;
+    };
+    let data = InstallData::new(&install, None);
     let (global_13, global_14) = (
         paragon_core::global_float(Some(&data), GLOBAL_SLOT0, GLOBAL_COLUMN, 0.1),
         paragon_core::global_float(Some(&data), GLOBAL_SLOT1, GLOBAL_COLUMN, 0.2),
     );
-    for (object, mut overlay, mut performer, mut player, graph, rest, tree) in &mut creatures {
+    let drawn: Vec<(Entity, u32)> = match bodies.get_mut(world) {
+        Ok(b) => b
+            .creatures
+            .iter()
+            .map(|(entity, object, ..)| (entity, object.0))
+            .collect(),
+        Err(_) => return,
+    };
+    let mut looks = Vec::with_capacity(drawn.len());
+    for &(entity, id) in &drawn {
         // The ask `ApplyWieldModelTrees` made at an equip, taken (the world is only written where there is one).
-        let wield = world.0.creature(object.0).is_some_and(|o| o.wield_overlay_ask);
-        if wield && let Some(c) = world.0.creature_mut(object.0) {
+        let wield = rules::rules(world).creature(id).is_some_and(|o| o.wield_overlay_ask);
+        if wield && let Some(c) = rules::rules_mut(world).creature_mut(id) {
             c.wield_overlay_ask = false;
         }
-        let w = &world.0;
-        let Some(o) = w.get(object.0) else { continue };
+        let w = rules::rules(world);
+        let Some(o) = w.get(id) else { continue };
         let chest = o
             .equipped
             .get(&CHEST)
@@ -105,7 +131,6 @@ pub(super) fn overlay(
             .and_then(|i| i.item.as_ref())
             .map(|item| {
                 let named = install
-                    .0
                     .worksheet_cell_hashed(BITM_BASE, item.base_item, WIELD_MODEL_OVERLAY)
                     .ok()
                     .and_then(|c| c.text().map(|t| !t.is_empty()))
@@ -116,13 +141,27 @@ pub(super) fn overlay(
                 }
             });
         let gender = paragon_core::world::creature::appearance::gender(o);
+        looks.push((entity, wield, o.appearance, gender, chest));
+    }
+    let Ok(OverlayBodies {
+        mut graphs,
+        mut clip_assets,
+        mut creatures,
+    }) = bodies.get_mut(world)
+    else {
+        return;
+    };
+    for (entity, wield, appearance, gender, chest) in looks {
+        let Ok((_, _, mut overlay, mut performer, mut player, graph, rest, tree)) = creatures.get_mut(entity) else {
+            continue;
+        };
         // `SetCombatTrees` sets the combat speed both slots give 0 under, asking them again (0x006A7F97, 0x006A6D90).
         let combat = performer.clips.combat_trees();
-        let (slot0, slot1) = weights(o.appearance, gender, chest, combat, global_13, global_14);
+        let (slot0, slot1) = weights(appearance, gender, chest, combat, global_13, global_14);
         let step = overlay.asks.ask(slot0, slot1, combat, wield);
         if let Step::Make { blend, .. } = step {
             let made = load_row(
-                &install.0,
+                &install,
                 &mut graphs,
                 &mut clip_assets,
                 graph,

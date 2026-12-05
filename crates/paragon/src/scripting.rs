@@ -39,7 +39,7 @@ use commands::{
     active_wanted, carry_out, carry_out_frame, clear_paths, hard_stops, setup_movement_paths, show_active, stance,
     test_move,
 };
-use death::{controller_off, death_hooks, die, fade_corpses};
+use death::{controller_off, corpse_fades, death_hooks, die, fade_corpses};
 use install_data::InstallData;
 use paragon_core::app::host_orders::HostOrders;
 use paragon_core::world::World;
@@ -801,7 +801,7 @@ impl Plugin for ScriptPlugin {
                         .after(world_pass::world_frame)
                         .before(crate::frame::ModeUpdateSet),
                     trace_clips.run_if(|| std::env::var_os("PARAGON_ANIM_TRACE").is_some()),
-                    fade_corpses,
+                    corpse_fades.pipe(fade_corpses),
                     // FrameUpdate's tail (0x005D7560), after the mode's update, whose clip events (the game speed) are read
                     // first: the scale of the frame, before `FrameStep`; and `LodManager::Update` (0x00619060) after the
                     // camera's update.
@@ -811,7 +811,7 @@ impl Plugin for ScriptPlugin {
                     lod_bands
                         .in_set(crate::frame::ModeUpdateSet)
                         .after(crate::camera::CameraUpdateSet),
-                    scene_model::scene_model,
+                    scene_model::scene_states.pipe(scene_model::scene_model),
                     #[cfg(feature = "gui")]
                     tutorial_option,
                 ),

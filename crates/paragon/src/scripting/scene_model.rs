@@ -8,7 +8,7 @@
 //! drawn at nothing (`show_active`, commands.rs, reads `in_scene`). Nothing here decides whether it is in the scene: that is
 //! the script world's, read each frame.
 
-use super::{ScriptObject, ScriptWorld};
+use super::{ScriptObject, rules};
 use crate::render::material_fade::{CameraFaded, FadeAssets, FadeMode};
 use crate::render::render_path::PathMaterials;
 use crate::world::doors::PlaceableRest;
@@ -49,12 +49,40 @@ fn release(player: &mut AnimationPlayer, held: &HashSet<AnimationNodeIndex>) {
     }
 }
 
+/// What the scene has of each drawn object now ([`scene_states`]): whether it is in the scene, and the alpha its model is
+/// drawn at where its materials are the scene's (none for an object gone or a corpse fading, whose fade is `fade_corpses`').
+pub(super) struct SceneState {
+    entity: Entity,
+    in_scene: bool,
+    alpha: Option<f32>,
+}
+
+/// [`scene_model`]'s reading of the rules.
+pub(super) fn scene_states(world: &World, objects: Query<(Entity, &ScriptObject)>) -> Vec<SceneState> {
+    if !rules::has_rules(world) {
+        return Vec::new();
+    }
+    let w = rules::rules(world);
+    objects
+        .iter()
+        .map(|(entity, object)| {
+            let o = object.0;
+            // A corpse's own fade (death.rs's `fade_corpses`) has its materials, as the camera's near fade lets it.
+            let alpha = (w.get(o).is_some() && paragon_core::game::combat::decay::corpse_fade(w, o).is_none())
+                .then(|| paragon_core::world::objects::scene::draw_alpha(w, o));
+            SceneState {
+                entity,
+                in_scene: paragon_core::world::objects::scene::in_scene(w, o),
+                alpha,
+            }
+        })
+        .collect()
+}
+
 pub(super) fn scene_model(
+    In(states): In<Vec<SceneState>>,
     mut commands: Commands,
-    world: Res<ScriptWorld>,
     mut creatures: Query<(
-        Entity,
-        &ScriptObject,
         Option<&mut AnimationPlayer>,
         Option<&mut SceneHeld>,
         Option<&SceneFaded>,
@@ -64,11 +92,15 @@ pub(super) fn scene_model(
     mut meshes: Query<(&mut PathMaterials, Option<&CameraFaded>)>,
     mut assets: FadeAssets,
 ) {
-    for (entity, object, player, held, faded, placeable) in &mut creatures {
-        let (o, in_scene) = (
-            object.0,
-            paragon_core::world::objects::scene::in_scene(&world.0, object.0),
-        );
+    for SceneState {
+        entity,
+        in_scene,
+        alpha,
+    } in states
+    {
+        let Ok((player, held, faded, placeable)) = creatures.get_mut(entity) else {
+            continue;
+        };
         match (in_scene, held) {
             (false, Some(mut held)) => {
                 if let Some(mut player) = player {
@@ -90,11 +122,7 @@ pub(super) fn scene_model(
         if placeable {
             continue;
         }
-        // A corpse's own fade (death.rs's `fade_corpses`) has its materials, as the camera's near fade lets it.
-        if world.0.get(o).is_none() || paragon_core::game::combat::decay::corpse_fade(&world.0, o).is_some() {
-            continue;
-        }
-        let alpha = paragon_core::world::objects::scene::draw_alpha(&world.0, o);
+        let Some(alpha) = alpha else { continue };
         let last = faded.map(|f| f.0);
         if !paragon_core::game::performing::scene_fade_needs_write(alpha, last) {
             continue;
