@@ -590,6 +590,23 @@ impl SubActionList {
     /// The steps let go at a command's end or clear (`CurrentActionQueue::ReleaseSubActions` 0x00745B10): every waiting
     /// one, and the running one marked so the runner does not put it back. The list is then empty, the running step
     /// counted out with it.
+    ///
+    /// Left: the exe's walk does not let go of the steps behind a running one. It moves on from an element only in
+    /// the branch that releases it (`CMP ESI, [EBP+8]; JE` at 0x00745B5C sets the byte +4 and loops with ESI as it
+    /// was), so once it meets the step whose handler runs, every later step is compared as that one and stays; the
+    /// runner then drops the running step (`RunCurrentCommand` 0x0073CB60 answers -2, which `ClearCurrentCommand`
+    /// 0x0073C730 finds no command for), and `StepCommands` (0x0073D320), whose start of the next command waits for an
+    /// empty list, runs the steps left with no command current until they are done. That needs a command ended from
+    /// inside a step's handler with steps behind it. The handlers run a script at once in four places
+    /// (`RunEventScript` in 0x007A3440, 0x007A6490 and 0x007A83F0 for COMMAND_PENDING, 0x007A3700 for DIALOGUE,
+    /// 0x007A9BD0 for REACHED_WAYPOINT, 0x007AAC10 for DEATH); the last three are the only step of their list or its
+    /// last (0x007452A0, 0x007457C0, 0x00742B70), so only a COMMAND_PENDING script that clears its creature's commands
+    /// leaves steps (a use's conjure and cast, added after the script by 0x007A83F0). Of the 2,766 scripts of the
+    /// install and the 1,106 of the add-ins, no case of event 35 reaches ClearAllCommands, RemoveCommand or
+    /// RemoveCommandByIndex, and the twelve that reach AddCommand or SetObjectActive are placeable and plot scripts,
+    /// which no pending step runs (rules_core's and ability_core's cases reach none of the five), so no shipped script
+    /// meets it. The steps here read their command, so they cannot run without one; a script that does this gets the
+    /// whole list let go.
     pub fn release(&mut self) {
         self.entries.clear();
         if self.running.take().is_some() {
