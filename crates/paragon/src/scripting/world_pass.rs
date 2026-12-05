@@ -19,7 +19,7 @@
 //! camera, the steering, the dialogue's update, the loading mode's routine) follows the system in `Update`
 //! (`crate::frame::ModeUpdateSet`), as the mode's slot +0x20 follows World_Update.
 
-use super::{Objects, ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, log_slice, trace_ran, with_functions};
+use super::{Objects, ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, log_slice, rules, trace_ran};
 use crate::scripting::performer::Performer;
 use bevy::ecs::schedule::ScheduleLabel;
 use bevy::ecs::system::{SystemParam, SystemState};
@@ -71,14 +71,18 @@ pub(crate) fn schedule(label: impl ScheduleLabel) -> Schedule {
 
 /// One of a creature's schedules run, its time kept for the slice's profile (`PARAGON_SLICE_PROFILE`) under the schedule's name.
 fn run_timed(world: &mut World, id: u32, part: &'static str, label: impl ScheduleLabel) {
-    let timed = world
-        .get_resource::<ScriptWorld>()
-        .and_then(|w| w.0.slice.time_part(id, part));
+    let timed = rules::has_rules(world)
+        .then(|| rules::rules(world).slice.time_part(id, part))
+        .flatten();
     world.run_schedule(label);
     drop(timed);
 }
 
 /// What the frame's head needs of the app: the clocks, the world, the install and the modes' parts the switch calls on.
+/// It holds the rules' world beside the modes' parts (conversation/mode_host.rs `ModeParts`: the dialogue, the barks,
+/// the cutscenes and the `Commands` the switch's leave and enter use), which the switch's host borrows across core's call:
+/// those become resources scoped out and a queue of their own with the conversation's step (plan-b2c step 5, CV) or the
+/// switch, and the head then reaches the rules through the seam as the rest of the frame does.
 #[derive(SystemParam)]
 pub(crate) struct Head<'w, 's> {
     time: Res<'w, Time>,
@@ -125,44 +129,48 @@ impl Head<'_, '_> {
     }
 }
 
-/// The bodies' query core's parts read the creatures' playing rows from.
-type Bodies<'w, 's> = Query<
-    'w,
-    's,
-    (
-        Entity,
-        &'static ScriptObject,
-        Option<&'static mut Performer>,
-        Option<&'static crate::creature::clipset::ClipSet>,
-    ),
->;
-
-/// What core's steps need of the app.
+/// What core's steps need of the app beside the rules: the clock, and the bodies whose playing rows core's parts read.
 #[derive(SystemParam)]
 pub(crate) struct Core<'w, 's> {
     time: Res<'w, Time>,
-    world: ResMut<'w, ScriptWorld>,
-    install: Res<'w, crate::world::level::Install>,
-    cache: ResMut<'w, ScriptCache>,
-    trace: ResMut<'w, ScriptTrace>,
-    talks: Option<Res<'w, crate::conversation::dialogue::talks::Talks>>,
-    ground: Option<Res<'w, crate::movement::ground::Ground>>,
-    placeables: Option<Res<'w, crate::movement::ground::PlaceablesOnly>>,
-    bodies: Bodies<'w, 's>,
+    bodies: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static ScriptObject,
+            &'static crate::creature::clipset::ClipSet,
+        ),
+        With<Performer>,
+    >,
     objects: Objects<'w>,
 }
 
+impl Core<'_, '_> {
+    /// Each drawn creature's playing animation row (`CCObject::GetPlayingAnimation` 0x006956B0, the recorded +0x13C at
+    /// 0x006956B8) by its object, for a body with a performer and its clips: read out of the app's world before core's
+    /// steps run over the whole world ([`CreatureHost::playing`]). Core's steps change no body, so the rows read are those
+    /// the steps would have read.
+    fn playing(&self) -> std::collections::HashMap<u32, i32> {
+        self.bodies
+            .iter()
+            .filter(|(entity, object, _)| self.objects.entity(object.0) == Some(*entity))
+            .map(|(_, object, clips)| (object.0, clips.row()))
+            .collect()
+    }
+}
+
 /// The level's rooms and sight, and the creatures' playing rows, as core's parts ask them.
-struct Host<'a, 'w, 's> {
+struct Host<'a> {
     ground: Option<&'a crate::movement::ground::Ground>,
     /// The placeables' scene where the level has no shapes (ground.rs `sight`).
     placeables: Option<&'a crate::movement::ground::Ground>,
     doors: &'a [paragon_core::world::rooms::Door],
-    bodies: &'a Bodies<'w, 's>,
-    objects: &'a Objects<'w>,
+    /// The bodies' playing rows ([`Core::playing`]).
+    playing: &'a std::collections::HashMap<u32, i32>,
 }
 
-impl CreatureHost for Host<'_, '_, '_> {
+impl CreatureHost for Host<'_> {
     // The perceiver's room sees the newcomer's (ground.rs `views`, asked of every newcomer); clear where the level has no
     // collision.
     fn views(&self, world: &paragon_core::world::World, a: u32, b: u32) -> bool {
@@ -188,83 +196,72 @@ impl CreatureHost for Host<'_, '_, '_> {
     }
     // The creature's playing animation row (`CCObject::GetPlayingAnimation` 0x006956B0), from its body.
     fn playing(&self, id: u32) -> Option<i32> {
-        let (_, _, performer, clips) = self.bodies.get(self.objects.entity(id)?).ok()?;
-        performer.and(Some(clips?.row())) // the recorded +0x13C, 0x006956B8
+        self.playing.get(&id).copied()
     }
 }
 
-impl Core<'_, '_> {
-    /// The doors registered in the hero's area, each as it stands, which the room walk of perception's sight passes
-    /// through (core's `World::area_doors`).
-    fn doors(&self) -> Vec<paragon_core::world::rooms::Door> {
-        let world = &self.world.0;
-        let Some(hero_area) = world.get(world.hero()).map(|h| h.area) else {
-            return Vec::new();
-        };
-        let data = crate::scripting::install_data::InstallData::new(&self.install.0, None);
-        world.area_doors(hero_area, &data)
-    }
+/// The doors registered in the hero's area, each as it stands, which the room walk of perception's sight passes through
+/// (core's `World::area_doors`).
+fn doors(world: &World) -> Vec<paragon_core::world::rooms::Door> {
+    let rules = rules::rules(world);
+    let Some(hero_area) = rules.get(rules.hero()).map(|h| h.area) else {
+        return Vec::new();
+    };
+    let Some(install) = world.get_resource::<crate::world::level::Install>() else {
+        return Vec::new();
+    };
+    let data = crate::scripting::install_data::InstallData::new(&install.0, None);
+    rules.area_doors(hero_area, &data)
+}
 
-    /// Core's steps of the frame up to its next host part ([`FrameRun::next`]), over the game with the install's scripts
-    /// and the level's rooms and sight; what they ran logged and traced, and a death they finished traced as the queued
-    /// events are.
-    fn next(&mut self, run: &mut FrameRun) -> Option<HostPart> {
-        let doors = self.doors();
-        let dying: Vec<u32> = self.world.0.dying.iter().map(|d| d.creature).collect();
-        let mut done = Dispatched::default();
-        let part = {
-            let Core {
-                world,
-                install,
-                cache,
-                talks,
-                ground,
-                placeables,
-                bodies,
-                objects,
-                ..
-            } = self;
-            let host = Host {
-                ground: ground.as_deref(),
-                placeables: placeables.as_deref().map(|p| &p.0),
-                doors: &doors,
-                bodies,
-                objects,
-            };
-            with_functions(world, &install.0, cache, talks.as_deref(), |f| {
-                run.next(f, &host, &mut done)
-            })
-        };
-        // A death the update finished is DEATH (4) delivered by the host, not through the queue: traced as the queued ones are.
-        let now = self.world.0.now;
-        for id in dying {
-            if !self.world.0.dying.iter().any(|d| d.creature == id) {
-                let script = self.world.0.get(id).map(|o| o.script.clone()).unwrap_or_default();
-                self.trace.push(format!("{now:.2} s: event 4 to {id}: {script}"));
-            }
-        }
-        for line in done.log {
-            info!("script: {line}");
-        }
-        trace_ran(&mut self.trace, now, done.ran);
-        part
+/// Core's steps of the frame up to its next host part ([`FrameRun::next`]), over the game with the install's scripts
+/// and the level's rooms and sight; what they ran logged and traced, and a death they finished traced as the queued
+/// events are.
+fn next(world: &mut World, core: &mut SystemState<Core>, run: &mut FrameRun) -> Option<HostPart> {
+    let playing = core.get_mut(world).expect("the world pass's resources").playing();
+    let doors = doors(world);
+    let dying: Vec<u32> = rules::rules(world).dying.iter().map(|d| d.creature).collect();
+    // The level's scenes, shared (`Arc`), held for the call.
+    let ground = world.get_resource::<crate::movement::ground::Ground>().cloned();
+    let placeables = world
+        .get_resource::<crate::movement::ground::PlaceablesOnly>()
+        .map(|p| p.0.clone());
+    let host = Host {
+        ground: ground.as_ref(),
+        placeables: placeables.as_ref(),
+        doors: &doors,
+        playing: &playing,
+    };
+    let mut done = Dispatched::default();
+    let part = rules::with_game(world, |f| run.next(f, &host, &mut done)).flatten();
+    // A death the update finished is DEATH (4) delivered by the host, not through the queue: traced as the queued ones are.
+    let rules = rules::rules(world);
+    let now = rules.now;
+    let finished: Vec<(u32, String)> = dying
+        .into_iter()
+        .filter(|&id| !rules.dying.iter().any(|d| d.creature == id))
+        .map(|id| (id, rules.get(id).map(|o| o.script.clone()).unwrap_or_default()))
+        .collect();
+    let Some(mut trace) = world.get_resource_mut::<ScriptTrace>() else {
+        return part;
+    };
+    for (id, script) in finished {
+        trace.push(format!("{now:.2} s: event 4 to {id}: {script}"));
     }
+    for line in done.log {
+        info!("script: {line}");
+    }
+    trace_ran(&mut trace, now, done.ran);
+    part
+}
 
-    /// CREATURE_SPAWN_DEAD for the creatures placed since the last frame (Functions::spawn_dead), read after their
-    /// instance and before their SPAWN is delivered.
-    fn spawn_dead(&mut self) {
-        let Core {
-            world,
-            install,
-            cache,
-            talks,
-            ..
-        } = self;
-        for object in std::mem::take(&mut world.0.spawn_dead_pending) {
-            with_functions(world, &install.0, cache, talks.as_deref(), |f| {
-                paragon_core::game::effects::death::spawn_dead(&mut f.game, object)
-            });
-        }
+/// CREATURE_SPAWN_DEAD for the creatures placed since the last frame (Functions::spawn_dead), read after their instance and
+/// before their SPAWN is delivered.
+fn spawn_dead(world: &mut World) {
+    for object in std::mem::take(&mut rules::rules_mut(world).spawn_dead_pending) {
+        rules::with_game(world, |f| {
+            paragon_core::game::effects::death::spawn_dead(&mut f.game, object)
+        });
     }
 }
 
@@ -295,36 +292,35 @@ fn host_part(world: &mut World, part: HostPart) {
 /// The world's frame, walked: the head (the clock, the switch, the gate), then core's steps and the app's parts in core's
 /// order until the frame is over (the module's head).
 pub(crate) fn world_frame(world: &mut World, head: &mut SystemState<Head>, core: &mut SystemState<Core>) {
-    if !world.contains_resource::<crate::world::level::Install>() || !world.contains_resource::<ScriptWorld>() {
+    if !world.contains_resource::<crate::world::level::Install>() || !rules::has_rules(world) {
         return;
     }
     let mut run = head.get_mut(world).expect("the frame head's resources").begin();
     head.apply(world);
-    {
-        let mut c = core.get_mut(world).expect("the world pass's resources");
-        // PARAGON_SLICE_PROFILE: each pass logged, per level and per creature, as measured against the budgets.
-        static SLICE_PROFILE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if *SLICE_PROFILE.get_or_init(|| std::env::var_os("PARAGON_SLICE_PROFILE").is_some()) {
-            c.world.0.slice.set_profiling(true);
-        }
-        c.spawn_dead();
+    // PARAGON_SLICE_PROFILE: each pass logged, per level and per creature, as measured against the budgets.
+    static SLICE_PROFILE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *SLICE_PROFILE.get_or_init(|| std::env::var_os("PARAGON_SLICE_PROFILE").is_some()) {
+        rules::rules_mut(world).slice.set_profiling(true);
     }
-    core.apply(world);
+    spawn_dead(world);
     world.init_resource::<PassCreature>();
     loop {
-        let part = core.get_mut(world).expect("the world pass's resources").next(&mut run);
-        core.apply(world);
-        let Some(part) = part else { break };
+        let Some(part) = next(world, core, &mut run) else {
+            break;
+        };
         if let (HostPart::Switched, Some(switch)) = (&part, run.switched()) {
             crate::modes::publish_switch(world, switch);
         }
         host_part(world, part);
     }
-    let c = core.get_mut(world).expect("the world pass's resources");
-    if let Some(report) = c.world.0.slice.report() {
-        log_slice(report, c.time.elapsed_secs());
+    let elapsed = core
+        .get_mut(world)
+        .expect("the world pass's resources")
+        .time
+        .elapsed_secs();
+    if let Some(report) = rules::rules(world).slice.report() {
+        log_slice(report, elapsed);
     }
-    core.apply(world);
 }
 
 #[cfg(test)]
