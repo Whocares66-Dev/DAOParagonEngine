@@ -216,15 +216,19 @@ impl<'a> Offers<'a> {
     /// `PartyTactics::ListTargets` (0x007B0A80): each target type of table 140 the follower AI may use and for which some
     /// command is offered (with no base condition), beside the follower it names. A plain one names none (the -1 the
     /// movie writes back, [`NamedFollower::NoFollower`]); the hero is not offered "Hero". The per-follower one
-    /// (`GeneratePerFollower`, "Follower") comes once for each follower but the creature itself, naming it.
+    /// (`GeneratePerFollower`, "Follower") comes once for each follower but the creature itself, naming it. A row either
+    /// of whose two cells does not read is passed over (`hasActive & hasPerMember`, the two reads at the loop's head).
     pub fn targets(&self, creature: u32) -> Vec<(i32, NamedFollower)> {
         let mut offered = Vec::new();
         for target in self.rows(TARGET_TYPES) {
             if self.cell(TARGET_TYPES, "FollowerAI", target).is_none_or(|ai| ai == 0) {
                 continue;
             }
+            let Some(per_follower) = self.cell(TARGET_TYPES, "GeneratePerFollower", target) else {
+                continue;
+            };
             let has_command = || !self.commands(creature, target, 0).is_empty();
-            if self.cell(TARGET_TYPES, "GeneratePerFollower", target).unwrap_or(0) == 0 {
+            if per_follower == 0 {
                 let hero_asking_for_hero = self.world.is_hero(creature) && target == TARGET_HERO;
                 if !hero_asking_for_hero && has_command() {
                     offered.push((target, NamedFollower::NoFollower));
@@ -438,6 +442,32 @@ mod tests {
         assert_eq!(offers.items(1), Vec::<u32>::new());
         assert_eq!(offers.items(2), Vec::<u32>::new());
         assert!(!offers.items(3).contains(&none));
+    }
+
+    /// When the tactics screen lists a follower's targets, the tactics shall offer a target type only where both its
+    /// follower-AI cell and its per-follower cell read. [`PartyTactics::ListTargets` 0x007B0A80: `hasActive & hasPerMember`]
+    #[test]
+    fn a_target_type_is_offered_only_where_both_its_cells_read() {
+        let (w, _, a, _) = party();
+        let data = crate::test_support::TableRows::default()
+            .int(140, "FollowerAI", 3, 1)
+            .int(140, "Type", 3, 4)
+            .int(140, "GeneratePerFollower", 3, 0)
+            .int(140, "FollowerAI", 8, 1)
+            .int(140, "Type", 8, 4)
+            .int(141, "FollowerAI", 2, 1)
+            .int(141, "ValidForTarget", 2, 4)
+            .int(141, "UseType", 2, 0)
+            .int(141, "UseItem", 2, 0)
+            .ids(140, &[3, 8])
+            .ids(141, &[2]);
+        let offers = Offers::new(&w, &data);
+        assert_eq!(
+            offers.commands(a, 8, 0),
+            [2],
+            "the row without the cell has a command to offer"
+        );
+        assert_eq!(offers.targets(a), [(3, NamedFollower::NoFollower)]);
     }
 
     /// `ListCommands` (0x007AFE80): a command whose cells do not all read is passed over; a `UseType` other than 0, 2 and 4
