@@ -15,6 +15,7 @@ use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::animation::clip_set::Sampling;
+use paragon_data::tables::Tables;
 
 /// The creature walked from clicks (spawn_character's), apart from the area's creatures, who
 /// walk as their commands say.

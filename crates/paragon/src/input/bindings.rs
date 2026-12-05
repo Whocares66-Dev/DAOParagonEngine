@@ -15,6 +15,7 @@ use paragon_core::input::bindings::{
     wheel_record_notches,
 };
 use paragon_core::input::tables::NumberedInput;
+use paragon_data::tables::Tables;
 
 /// Each action's two keys (core's [`paragon_core::input::bindings::ActionKeys`]).
 #[derive(Resource, Clone, Debug, Default, Deref, DerefMut)]

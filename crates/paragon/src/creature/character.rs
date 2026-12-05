@@ -14,6 +14,7 @@ use paragon_core::animation::character::{
     hero_preset, load_slot_tints,
 };
 use paragon_core::rendering::model_node::{LodUndrawn, model_file_for_level};
+use paragon_data::tables::Tables;
 
 /// What a character is drawn with.
 #[derive(Debug, Default)]

@@ -36,6 +36,7 @@ use paragon_core::audio::sound_manager::scale_after_cutscene;
 use paragon_core::audio::voice;
 use paragon_core::gui::GameMode;
 use paragon_formats::fev;
+use paragon_data::tables::Tables;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};

@@ -1,5 +1,6 @@
 //! The dialogue's depth of field's values from the install's conversation tables, as core's frame effects take them.
 
+use crate::tables::Tables;
 use paragon_core::rendering::frame_effects::dialogue_dof::{
     DOF_PARAMETER, DOF_PARAMETERS_TABLE, DOF_VALUES_TABLE, dialogue_dof_values,
 };

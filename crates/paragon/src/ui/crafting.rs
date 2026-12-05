@@ -27,6 +27,7 @@ use paragon_core::gui::full_screen::Screen;
 use paragon_core::gui::panels::crafting::{
     BITM_BASE_TABLE, ItemDisplay, RecipeView, TemplateFields, gui_crafting_on_show, read_display,
 };
+use paragon_data::tables::Tables;
 
 /// bitm_base's DefaultIcon of a base item: the fallback icon of `ItemTemplate::ReadDisplay` (0x00753475, 0x00A2CC40).
 fn default_icon(install: &daolib_sys::Index, base: i32) -> Option<String> {

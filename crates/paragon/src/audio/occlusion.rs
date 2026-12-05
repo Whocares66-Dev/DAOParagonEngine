@@ -30,6 +30,7 @@ use paragon_core::audio::occlusion::direct_occlusion;
 use paragon_core::audio::occlusion::occluder_reach;
 use paragon_core::audio::occlusion::occlusion_passes_gates as passes_gates;
 use paragon_core::audio::occlusion::occlusion_ray_ends;
+use paragon_data::tables::Tables;
 
 pub struct OcclusionPlugin;
 

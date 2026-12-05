@@ -24,6 +24,7 @@ use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use paragon_core::input::pick::{Hit, Met, Picked, Verdict, creature_verdict, pick};
+use paragon_data::tables::Tables;
 
 /// Which button acts and which selects.
 #[derive(Resource, Clone, Copy)]

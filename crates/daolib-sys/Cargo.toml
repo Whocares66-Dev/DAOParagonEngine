@@ -11,6 +11,8 @@ links = "daolib_shim"
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
+# The tests that read a table as a step read it through Paragon's own readers.
+paragon-formats.workspace = true
 serde_json = "1"
 
 [lints]

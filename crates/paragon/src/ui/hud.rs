@@ -15,6 +15,7 @@
 use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
 use paragon_core::gui::system::bar_value;
+use paragon_data::tables::Tables;
 
 /// The creature the player has selected, by its object.
 #[derive(Resource, Default)]

@@ -24,7 +24,7 @@ impl Functions<'_> {
     // (`CMP argc,2 / JLE` at 0x0065441F, the default `Functions::call` puts under them). The table is found by
     // its number (FindTable 0x004DF580, 0x00654468), or for -1 by the name (FindTableByName 0x004E0590,
     // 0x0065447D), the host's `m2da_row_id`; its int getter by row index (slot +0x48, `CALL EDX` at 0x006544A0)
-    // is asked the "ID" column (hash 0x66FBC936, crate daolib-sys's `gda_column_hash("ID")`). -1, the answer's
+    // is asked the "ID" column (hash 0x66FBC936, paragon-formats' `gda::ID`). -1, the answer's
     // start (0x00654484), where there is no table (`JZ` at 0x00654488) or the getter writes none (no such row).
     // Left: the error codes, -639 for a failed pop (0x0065444F) and -638 for a failed push (0x006544C3): a
     // failed pop is the pop's `Err` here, the script's failure as the VM reports it, and `Machine::push` cannot

@@ -15,6 +15,7 @@ use paragon_core::gui::full_screen::Screen;
 use paragon_core::gui::full_screen::Toggled;
 use paragon_core::gui::system::levelup_target;
 use paragon_core::gui::tree::Invoke;
+use paragon_data::tables::Tables;
 
 /// The party member a right click on a portrait is for: the portrait's rollover made it the cursor's target
 /// (`GameModeExplore.GUITargetedPlayer`), and the engine's primary action on another member of the party is to talk to it

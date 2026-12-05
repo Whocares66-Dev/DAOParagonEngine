@@ -41,6 +41,7 @@ use death::{controller_off, death_hooks, die, fade_corpses};
 use install_data::InstallData;
 use paragon_core::app::host_orders::HostOrders;
 use paragon_core::world::World;
+use paragon_data::tables::Tables;
 use performer::effects::effect_poses;
 use performer::{
     clips::fetch_clips, combat_moves::additive_animations, combat_moves::bound_to_cut,
@@ -304,7 +305,7 @@ fn seed_achievements(world: &mut World, install: &daolib_sys::Index) {
         let name = install.worksheet_cell(TABLE_ACHIEVEMENTS, id, "AchievementID").ok();
         if name
             .as_ref()
-            .and_then(daolib_sys::Cell::text)
+            .and_then(paragon_data::tables::Cell::text)
             .is_some_and(|n| !n.is_empty() && profile.unlocked.iter().any(|u| u == n))
         {
             ui.achievements.insert(id);

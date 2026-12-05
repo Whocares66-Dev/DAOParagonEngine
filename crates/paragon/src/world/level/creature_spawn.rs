@@ -10,6 +10,7 @@ use bevy::prelude::*;
 use daolib_sys::Index;
 use paragon_core::animation::character::tint_slot;
 use paragon_core::world::area::{height_from_apr_base, size_from_apr_base};
+use paragon_data::tables::Tables;
 
 /// A creature's size as its appearance object keeps it (CAppearance +0x68): `paragon_core::world::area::size_from_apr_base`
 /// (0x00748A40) of its apr_base row (the columns by their names' hashes: CRC-32 of the UTF-16 names; the appearance's byte

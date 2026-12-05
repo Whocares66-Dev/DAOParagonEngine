@@ -2,6 +2,7 @@
 //! (PARAGON_GAME names another).
 
 use daolib_sys::{Conversation, Index, Mao, Mesh, Model, Plot, PlotFlag, Room, Strings, Usage};
+use paragon_formats::gda;
 use std::path::PathBuf;
 
 fn game() -> Option<PathBuf> {
@@ -22,6 +23,32 @@ fn index() -> Option<&'static Index> {
             Some(Index::build(&game, None, Some(&cache)).expect("index"))
         })
         .as_ref()
+}
+
+/// A table file the game takes, read by paragon-formats (the tables left DAOLib's side in #565's tables stage).
+fn table_file(index: &Index, name: &str) -> Option<gda::Table> {
+    gda::Table::parse(index.read(name).ok()?).ok()
+}
+
+/// The IDs of a table file's rows in its order: each row's ID cell that is an int.
+fn table_ids(table: &gda::Table) -> Vec<i32> {
+    let Some(id) = table.find_column(gda::ID) else {
+        return Vec::new();
+    };
+    (0..table.row_count())
+        .filter_map(|row| match table.cell(row, id) {
+            Some(gda::Cell::Int(n)) => Some(n as i32),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A text cell of a table file by its row's ID and its column's name.
+fn table_text(table: &gda::Table, id: i32, column: &str) -> Option<String> {
+    match table.cell(table.find_row(id)?, table.find_column(gda::hash(column))?)? {
+        gda::Cell::Text(text) => Some(text),
+        _ => None,
+    }
 }
 
 #[test]
@@ -217,16 +244,6 @@ fn a_levels_trees() {
 }
 
 #[test]
-fn an_areas_colour_grade() {
-    let Some(index) = index() else { return };
-    // The mage origin's tower, AREA_ID 54 (lib-agent, 2026-10-17).
-    let grade = index.area_grade(54).expect("row 54");
-    println!("{grade:?}");
-    assert_eq!(grade.curve.to_ascii_lowercase(), "cc_bhm100");
-    assert!((grade.saturation - 0.8).abs() < 1e-3);
-}
-
-#[test]
 fn a_walk_cycle() {
     let Some(index) = index() else { return };
     let clip = daolib_sys::Clip::parse(&index.read("mov.walkf.ani").expect("ani")).expect("parse ani");
@@ -325,76 +342,6 @@ fn plots_their_guids_scripts_and_flags() {
             if plot.stored(flag.id) { " set" } else { "" }
         );
     }
-}
-
-/// A merged table's shape and a cell by its column's hash, as the scripts' GetM2DARows,
-/// GetM2DARowIdFromRowIndex, GetM2DAColumns and GetHashedM2DAInt ask them.
-#[test]
-fn a_merged_tables_rows_columns_and_hashed_cells() {
-    let Some(index) = index() else { return };
-
-    // ai_main_h_2's constants are the hashes of their names.
-    assert_eq!(daolib_sys::gda_column_hash("UseChance"), 0x36032F31);
-    assert_eq!(daolib_sys::gda_column_hash("ConditionBase"), 0x56BB2EC7);
-    // GetM2DARowIdFromRowIndex reads the "ID" column's hash (0x006543B0).
-    assert_eq!(daolib_sys::gda_column_hash("ID"), 0x66FBC936);
-
-    // aip_archer (10076), a single table: its own file's 12 rows, as the game counts them
-    // (DAOLib's dev/FILES.md), numbered from 1.
-    let archer = index.worksheet_rows(10076).expect("aip_archer");
-    assert_eq!(archer.len(), 12);
-    assert_eq!(archer[0], 1);
-    let columns = index.worksheet_columns(10076).expect("aip_archer's columns");
-    assert!(columns.contains(&0x36032F31));
-    for &row in &archer {
-        let by_name = index.worksheet_cell(10076, row, "UseChance").expect("by name");
-        let by_hash = index.worksheet_cell_hashed(10076, row, 0x36032F31).expect("by hash");
-        assert_eq!(by_name, by_hash);
-    }
-
-    // The abilities: their rows and columns, and a cell read both ways.
-    let abilities = index.worksheet_rows(1).expect("abilities");
-    let columns = index.worksheet_columns(1).expect("abilities' columns");
-    println!("abilities: {} rows, {} columns", abilities.len(), columns.len());
-    // The core's abi_base 551 (no Documents here, so no offers.xml: an unlisted offer's files are left out, as the game
-    // leaves them, DAOLib #249); 553 with Documents listing the dao_prc_drk_o offer; 697 with the enciphered add-ins
-    // (DAOLib's dev/LIBRARY.md). 51 columns.
-    assert!(abilities.len() >= 551 && columns.len() == 51);
-    assert_eq!(columns[0], 0x66FBC936);
-    let label = daolib_sys::gda_column_hash("Label");
-    assert_eq!(
-        index.worksheet_cell(1, abilities[10], "Label").expect("by name"),
-        index.worksheet_cell_hashed(1, abilities[10], label).expect("by hash")
-    );
-
-    // The rows in the engine's order, sorted by ID: the classes' index 2 is the Wizard (2) whatever file comes first (#160).
-    assert!(abilities.windows(2).all(|w| w[0] < w[1]));
-    let classes = index.worksheet_rows(3).expect("classes");
-    assert_eq!(&classes[..4], &[0, 1, 2, 3]);
-
-    assert!(index.worksheet_rows(-5).is_err());
-    assert!(index.worksheet_cell_hashed(1, abilities[0], 0x1234_5678).is_err());
-
-    // A row read whole gives each cell the cell reads give: of the merged abilities, every column of a row, and of a
-    // table file, a door's state controller's row (DAOLib #274; #93).
-    let row = index.worksheet_row(1, abilities[10]).expect("a row of the abilities");
-    for &column in &columns {
-        assert_eq!(
-            row.hashed(column),
-            index.worksheet_cell_hashed(1, abilities[10], column).ok().as_ref()
-        );
-    }
-    assert_eq!(row.get("label"), row.hashed(label));
-    let door = index.table_row("statecnt_door.gda", 1).expect("statecnt_door's row 1");
-    for column in ["Action0", "Success0", "BlockVis", "Label"] {
-        assert_eq!(
-            door.get(column),
-            index.table_cell("statecnt_door.gda", 1, column).ok().as_ref()
-        );
-    }
-    assert!(index.table_row("statecnt_door.gda", -12345).is_err());
-    assert!(index.worksheet_row(1, -12345).is_err());
-    assert!(index.worksheet_row(-5, 1).is_err());
 }
 
 /// sf-creatures (#18): an area's objects' own VarTables carry strings and floats as well as ints:
@@ -901,36 +848,19 @@ fn has_says_what_read_finds() {
     assert!(index.has("APR_Base.GDA"));
 }
 
-/// Table files and GFF lists are kept once on the index (issue #93): asked from several threads at once the answers are
-/// the ones asked in turn.
+/// GFF lists are kept once on the index (issue #93): asked from several threads at once the answers are the ones asked
+/// in turn.
 #[test]
-fn kept_tables_and_lists_answer_alike_from_threads() {
+fn kept_lists_answer_alike_from_threads() {
     let Some(index) = index() else { return };
     let template = index.read("gen00fl_alistair.utc").expect("utc");
     // One parsed file for every thread, so that its kept lists are asked at once.
     let file = daolib_sys::Creature::parse(&template).expect("utc");
-    let asked = |index: &Index| {
-        let names = file.vars();
-        let cells: Vec<_> = (1..40)
-            .map(|row| {
-                (
-                    index
-                        .table_cell("apr_base.gda", row, "ModelType")
-                        .ok()
-                        .and_then(|c| c.text().map(str::to_owned)),
-                    index
-                        .table_number("apr_base.gda", row, "Game_WalkSpeed")
-                        .ok()
-                        .map(f64::to_bits),
-                )
-            })
-            .collect();
-        (names, cells)
-    };
-    let alone = asked(index);
-    assert!(!alone.0.is_empty() && alone.1.iter().any(|c| c.0.is_some()));
+    let asked = || file.vars();
+    let alone = asked();
+    assert!(!alone.is_empty());
     std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..8).map(|_| scope.spawn(|| asked(index))).collect();
+        let workers: Vec<_> = (0..8).map(|_| scope.spawn(asked)).collect();
         for worker in workers {
             assert_eq!(worker.join().expect("thread"), alone);
         }
@@ -1104,8 +1034,9 @@ fn the_list_scripts_tables_parts_of_the_add_ins() {
     let wolf = "prcscr_promowolfcharm.gda";
     if index.whole("dao_prc_promo_2") {
         assert!(files.iter().any(|f| f == wolf), "{files:?}");
-        assert_eq!(index.table_rows(wolf).expect("rows"), [52]);
-        let cell = |c| index.table_cell(wolf, 52, c).expect("cell").text().map(str::to_owned);
+        let table = table_file(&index, wolf).expect("the table");
+        assert_eq!(table_ids(&table), [52]);
+        let cell = |c| table_text(&table, 52, c);
         assert_eq!(cell("AreaListName").as_deref(), Some("any"));
         assert_eq!(cell("Script").as_deref(), Some("prm000_add_wolfcharm"));
         assert!(
@@ -1286,8 +1217,9 @@ fn a_stop_clips_root_motion() {
 fn a_placeables_shape_gives_its_models_sound_material() {
     let Some(index) = index() else { return };
     let mut found = Vec::new();
+    let types = table_file(index, "placeable_types.gda").expect("placeable_types");
     for row in 0..3000 {
-        let Ok(daolib_sys::Cell::Text(name)) = index.table_cell("placeable_types.gda", row, "ModelName") else {
+        let Some(name) = table_text(&types, row, "ModelName") else {
             continue;
         };
         let name = name.trim().to_ascii_lowercase();
@@ -1510,13 +1442,13 @@ fn a_run_loops_and_an_appearance_takes_itself() {
 #[test]
 fn a_missing_row_plays_its_replacement_once() {
     let Some(index) = index() else { return };
-    let replacement = |row: i32| {
-        index
-            .worksheet_cell(0, row & 0xffff, "Replacement")
-            .ok()
-            .and_then(|c| c.number())
-            .unwrap_or(0.0) as i32
-    };
+    // anim_base, worksheet 0, merged as the game's table store merges it (paragon-formats).
+    let listing = index.listed_files(".gda").expect("the tables' listing");
+    let store = paragon_formats::m2da::Store::load(&listing, |name: &str| {
+        table_file(index, name).map(std::sync::Arc::new)
+    });
+    let anim_base = store.find_table(0).expect("anim_base");
+    let replacement = |row: i32| anim_base.int_by_id(row & 0xffff, gda::hash("Replacement")).unwrap_or(0);
     let mut fell_back = 0;
     for row in 1..1200 {
         let exact = index.anim_clip_exact(1, 1, row);

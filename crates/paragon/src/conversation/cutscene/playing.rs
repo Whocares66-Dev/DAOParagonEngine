@@ -16,6 +16,7 @@ use paragon_core::conversation::cutscene::follower_ani_hack::AniHacks;
 use paragon_core::conversation::cutscene::player::Started;
 use paragon_core::conversation::cutscene::step;
 use paragon_core::math::Quat as CoreQuat;
+use paragon_data::tables::Tables;
 
 /// The map 0x00C38E10 (core's [`AniHacks::load`]) from the install's table 289 and the list tables its rows name.
 pub(super) fn ani_hacks(install: &daolib_sys::Index) -> AniHacks {

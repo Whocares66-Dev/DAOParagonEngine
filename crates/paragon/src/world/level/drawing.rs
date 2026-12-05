@@ -16,6 +16,7 @@ use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::animation::clip_set::Sampling;
+use paragon_data::tables::Tables;
 
 /// What drawing a placed object takes: the loader, the commands and assets, the creatures' clips
 /// made so far, the level's lights and the root (spawn_area at an area's load, draw_made after).

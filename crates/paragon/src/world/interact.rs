@@ -8,6 +8,7 @@
 
 use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
+use paragon_data::tables::Tables;
 
 /// A placeable's place, for E.
 #[derive(Component)]

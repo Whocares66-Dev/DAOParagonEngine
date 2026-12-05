@@ -14,6 +14,7 @@ use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
 use paragon_core::gui::panels::saves::{hero_folders, kind_word, newest_first, original_folder, own_slot, stem};
 use paragon_core::gui::tree::{HeroEntry, SaveEntry};
+use paragon_data::tables::Tables;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 

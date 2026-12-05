@@ -5,6 +5,7 @@
 
 use crate::conversation::dialogue::talks::Talks;
 use daolib_sys::Index;
+use paragon_data::tables::Tables;
 
 /// Table 0xA2 `datetimelocalization` (pushed to `GdaStore::FindTable` at 0x0061FBF8).
 const TABLE: i32 = 162;

@@ -19,6 +19,7 @@ use crate::world::level::creature_spawn::ClipTree;
 use bevy::prelude::*;
 use daolib_sys::{Gad, Index};
 use paragon_core::ai::movement::movement_controller::MovementController;
+use paragon_data::tables::Tables;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
@@ -152,7 +153,7 @@ pub(crate) fn row_named(install: &Index, name: &str) -> i32 {
         let ids = install.worksheet_rows(TABLE_ANIMATIONS).ok()?;
         Some(ids.into_iter().map(|id| {
             let name = match install.worksheet_cell(TABLE_ANIMATIONS, id, "AnimName") {
-                Ok(daolib_sys::Cell::Text(t)) => Some(t),
+                Ok(paragon_data::tables::Cell::Text(t)) => Some(t),
                 _ => None,
             };
             (id, name)

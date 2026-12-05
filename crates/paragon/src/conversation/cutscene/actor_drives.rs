@@ -10,6 +10,7 @@ use paragon_core::conversation::cutscene::player::{
     Attachment, action_link_to_actor_unlink, attach_to_object_node, link_node,
 };
 use paragon_core::math::Quat as CoreQuat;
+use paragon_data::tables::Tables;
 
 /// SetGore (45; `ActionSetGore::Update` 0x007CFCA0, core's `action_set_gore_update`, which says what takes the level): a
 /// mapped creature's appearance through its setter (`Object::set_gore`, `CAppearance::SetGore` 0x00747C40, called at

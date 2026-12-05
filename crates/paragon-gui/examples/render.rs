@@ -9,7 +9,7 @@ use std::any::Any;
 use std::path::PathBuf;
 
 /// The talk table's strings for `GetTlkString`, as the game answers it.
-struct Tlk(daolib_sys::Talk);
+struct Tlk(paragon_formats::tlk::Table);
 
 impl Host for Tlk {
     fn fscommand(&mut self, name: &str, args: &str) -> Option<paragon_gui::player::Reply> {
@@ -17,7 +17,7 @@ impl Host for Tlk {
             return None;
         }
         let id: u32 = args.split_whitespace().next()?.parse().ok()?;
-        self.0.string(id).map(|s| ExternalValue::String(s).into())
+        self.0.find_string(id).map(|s| ExternalValue::String(s).into())
     }
 
     fn external(&mut self, _name: &str, _args: &[ExternalValue]) -> ExternalValue {
@@ -68,7 +68,7 @@ fn main() {
     )
     .expect("player");
     let tlk = std::fs::read(game.join("packages/core/data/talktables/core_en-us.tlk")).expect("talk table");
-    gui.set_host(Box::new(Tlk(daolib_sys::Talk::parse(&tlk).expect("talk table"))));
+    gui.set_host(Box::new(Tlk(paragon_formats::tlk::Table::parse(tlk).expect("talk table"))));
     gui.register_font(
         &["$BodyFont", "Dragon Text"],
         &index.read("nogard_text.ttf").expect("font"),

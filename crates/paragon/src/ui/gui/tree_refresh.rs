@@ -12,6 +12,7 @@ use paragon_core::gui::panels::item_list::NewlyAcquiredShown;
 use paragon_core::gui::system::handle_message_show_container_gui_message;
 use paragon_core::gui::tree::{Member, Slot, effect_icons};
 use paragon_data::item_views::{ItemCache, gone_item_view, item_view};
+use paragon_data::tables::Tables;
 
 /// A creature's name: the scripts' (SetName), else its template's (.utc LocName, a string reference), as GetName gives it
 /// (a follower hired by script, Ostagar's recruits, has no name of its own), else its tag; the templates' kept by resref.

@@ -49,6 +49,7 @@ use paragon_core::ai::movement::controller;
 use paragon_core::ai::pathfinding::placement::WALK_SEGMENT_LIFT;
 use paragon_core::ai::pathfinding::placement::walk_segment;
 use paragon_core::physics::physics_scene::raycast_all_segment_casts;
+use paragon_data::tables::Tables;
 
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;

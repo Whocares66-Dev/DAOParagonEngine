@@ -4,6 +4,7 @@
 //! The views are what `CCItem::RegisterDataTree` (0x007546F0) publishes of an item for the inventory, store, crafting and
 //! quickbar movies; the app hands them to the movies' data tree.
 
+use crate::tables::Tables;
 use crate::talk_tables::Talks;
 use daolib_sys::{Item, ItemLoc, ItemText};
 

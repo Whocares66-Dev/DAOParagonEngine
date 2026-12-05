@@ -6,7 +6,7 @@
 //! program as the others are (frame.rs); this is its row and its matrix. Where it sits in the frame: frame_space.rs.
 
 use bevy::prelude::*;
-pub(crate) use daolib_sys::AreaGrade;
+pub(crate) use paragon_data::tables::AreaGrade;
 use daolib_sys::Index;
 
 /// The matrix HSLMatrix.vsh makes of an area's values: brightness times contrast times the
@@ -40,8 +40,8 @@ pub(crate) fn matrix(grade: &AreaGrade) -> [Vec4; 3] {
 }
 
 /// The row of the area whose AREA_ID is given.
-pub fn of_area(install: &Index, area: i32) -> daolib_sys::Result<AreaGrade> {
-    let grade = install.area_grade(area)?;
+pub fn of_area(install: &Index, area: i32) -> paragon_data::tables::Result<AreaGrade> {
+    let grade = paragon_data::tables::area_grade(install, area)?;
     // Read before Bevy's logger starts, so to stderr.
     eprintln!(
         "area {area}'s grade: curve {:?}, brightness {}, contrast {}, hue {}, saturation {}",

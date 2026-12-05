@@ -36,6 +36,10 @@ tracing-subscriber = { version = "0.3", optional = true }
 async-channel = { version = "2", optional = true }
 image = { version = "0.25", default-features = false, features = ["png"], optional = true }
 
+[dev-dependencies]
+# The render example's talk table.
+paragon-formats.workspace = true
+
 [lints]
 workspace = true
 

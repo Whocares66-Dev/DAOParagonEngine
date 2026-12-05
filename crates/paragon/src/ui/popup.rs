@@ -49,6 +49,7 @@ use paragon_core::gui::panels::popup::{
     OWNER_ARG, PopupData, gui_dialog_result, handle_message_gui_dialog_result_message, script_dialog_result,
     show_popup, show_popup_buttons, show_popup_layer,
 };
+use paragon_data::tables::Tables;
 
 /// The `popups` table (m2da_base's ID).
 const POPUPS: i32 = 207;

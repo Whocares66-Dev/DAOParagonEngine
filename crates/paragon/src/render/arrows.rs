@@ -19,6 +19,7 @@ use crate::world::level::{Install, LevelRoot, ShownArea, drawing::DrawModel};
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use paragon_core::game::combat::projectile_manager::StuckRemoval;
+use paragon_data::tables::Tables;
 
 /// m2da_base's Projectiles, prj_base.
 const PROJECTILES: i32 = 1006;

@@ -60,6 +60,7 @@ use paragon_core::gui::portrait::Pose;
 use paragon_core::gui::portrait::{FAR, FOV, NEAR, framing};
 use paragon_core::rendering::model_node::CLONE_UNAVAILABLE_LEVELS;
 use paragon_core::rendering::model_node::lod_of_band_unavailable;
+use paragon_data::tables::Tables;
 use paragon_gui::player::wgpu;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

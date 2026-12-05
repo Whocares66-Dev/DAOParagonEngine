@@ -30,6 +30,7 @@ use crate::world::level::Install;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use paragon_core::gui::full_screen::Screen;
+use paragon_data::tables::Tables;
 
 use paragon_core::game_modes::screens::PARTYPICKER_INIT;
 use paragon_core::gui::GameMode;

@@ -18,6 +18,7 @@ use paragon_core::conversation::cutscene::follower_ani_hack::AniHacks;
 use paragon_core::conversation::cutscene::follower_ani_hack::apply_follower_ani_hack;
 use paragon_core::conversation::scene_objects;
 use paragon_core::game_modes::game_mode_controller::FrameHost;
+use paragon_data::tables::Tables;
 
 /// A cut resource read as `CutscenePlayer::CutscenePlayer` (0x007E26E0) reads it: `Resources::Find` of `<stem>.cut`
 /// (0x007E29CA), and only a GFF V4.0 file (core's [`loads`]) is parsed; the rest is an error, the player's state 6.

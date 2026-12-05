@@ -8,6 +8,7 @@ use crate::conversation::dialogue::text::CONTINUE;
 use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
 use paragon_core::conversation as rules;
+use paragon_data::tables::Tables;
 use std::sync::Arc;
 
 /// The game's talk tables as the app's resource: paragon-data's tables (`paragon_data::talk_tables::Talks`, which this

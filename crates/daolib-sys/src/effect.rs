@@ -24,7 +24,7 @@ pub struct EffectRow {
     pub sound_impact: String,
     pub sound_duration: String,
     pub sound_cessation: String,
-    /// SoundImpactVolume and SoundImpactPitch, each where the row loader read one ([`load_row`]): `None` for a row
+    /// SoundImpactVolume and SoundImpactPitch, each where the row loader read one (`load_row`): `None` for a row
     /// whose SoundImpact is empty, or with no such cell.
     pub sound_impact_volume: Option<f32>,
     pub sound_impact_pitch: Option<f32>,
@@ -88,7 +88,7 @@ const SOUND_CESSATION_COLUMNS: [u32; 3] = [0x896C_1D4F, 0xBB9B_D79B, 0x6697_4335
 /// six others (DAOLib dev/gda_schema.csv, table 8), so no row of it reaches that; here such a cell is skipped. It
 /// rests on `M2DA::GetStringByRowId` (0x004EBD80, slot +0x20) and `M2DA::GetFloatByIndices` (0x004EC370, called at
 /// 0x004EBE08), code the facts store does not hold.
-pub fn load_row(cells: &Row, out: &mut EffectRow) {
+pub(crate) fn load_row(cells: &Row, out: &mut EffectRow) {
     let levels = |[name, volume, pitch]: [u32; 3]| {
         let named = cells.hashed(name).and_then(Cell::text).is_some_and(|n| !n.is_empty());
         let number = |column: u32| {
@@ -140,7 +140,7 @@ impl Index {
         // The sounds' volumes and pitches by the row loader's rule (0x007E9E00), from the row's own cells.
         if let Some(cells) = i32::try_from(id)
             .ok()
-            .and_then(|id| self.worksheet_row(VISUAL_EFFECTS, id).ok())
+            .and_then(|id| self.worksheet_cells(VISUAL_EFFECTS, id).ok())
         {
             load_row(&cells, &mut row);
         }

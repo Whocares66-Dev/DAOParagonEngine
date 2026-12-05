@@ -1,8 +1,9 @@
 //! Prints, for an appearance row of apr_base (default 1, the humans), its combat movement tree, the clip each combat movement
 //! node names in it (the strafe set `walkf`, `walkfl`, `walkfr`, `walkb`, `walkbl`, `walkbr` and `runf`), and the speeds the
-//! controller picks from (`Game_CbtSpeed`, `Game_CbtStrFSpeed`, `Anim_CbtSpeed`, `Anim_CbtStrFSpeed`): `cargo run --example
-//! strafe_nodes [appearance]`. For DAOLib dev/ANIMATION.md, "Movement animation".
-use daolib_sys::{Cell, Index};
+//! controller picks from (`Game_CbtSpeed`, `Game_CbtStrFSpeed`, `Anim_CbtSpeed`, `Anim_CbtStrFSpeed`): `cargo run -p
+//! paragon-data --example strafe_nodes [appearance]`. For DAOLib dev/ANIMATION.md, "Movement animation".
+use daolib_sys::Index;
+use paragon_data::tables::{Cell, Tables};
 
 fn main() {
     let game = std::env::var("PARAGON_GAME").map_or_else(

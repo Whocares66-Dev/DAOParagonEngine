@@ -3,6 +3,7 @@
 //! from one state to another, the walk-grid patches of its model (`<model>_<appearance>.pwk`, one a state), and its
 //! base type (1 a door).
 
+use crate::tables::Tables;
 use daolib_sys::Index;
 use paragon_core::ai::pathfinding::placeable_patch::WalkPatch;
 use paragon_core::math::Vec2;

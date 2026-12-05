@@ -14,6 +14,7 @@ use paragon_core::scripting::machine::Script;
 use paragon_core::world::World;
 use paragon_core::world::game::Data;
 use paragon_core::world::state::object::ObjectType;
+use paragon_data::tables::Tables as _;
 use std::collections::HashMap;
 use std::sync::Arc;
 

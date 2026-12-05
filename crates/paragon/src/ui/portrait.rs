@@ -59,6 +59,7 @@ use paragon_core::gui::portrait::{
 };
 use paragon_core::gui::tree::Tree;
 use paragon_core::gui::views::Invoke;
+use paragon_data::tables::Tables;
 use paragon_gui::gfx::Image as Picture;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};

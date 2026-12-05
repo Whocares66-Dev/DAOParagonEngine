@@ -11,6 +11,7 @@ use crate::world::level::{AreaToShow, Install, LevelRoot, MaterialDefinitions, S
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::prelude::*;
 use daolib_sys::Index;
+use paragon_data::tables::Tables;
 
 /// What the area places, on its level: its placeables by their models and its active creatures
 /// assembled from their templates, each where the area puts it and turned as it says, in the

@@ -5,6 +5,7 @@ use crate::audio::mixer::Volumes;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 use paragon_core::gui::panels::options::{DisplayChange, DisplayMode, ListedMode, full_screen_mode};
+use paragon_data::tables::Tables;
 
 /// The client options' group of the Controls tab, whose save, read and restore are the key bindings' too
 /// (`SaveGroupToIni` 0x005DE5B0, `CopyTabFrom` 0x005E49C0, `RestoreTabDefaults` 0x005E5F40 each test it for 2).

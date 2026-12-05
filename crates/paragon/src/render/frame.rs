@@ -46,8 +46,7 @@ use bevy::prelude::*;
 use bevy::render::RenderApp;
 use bevy::render::extract_component::{ExtractComponent, ExtractComponentPlugin};
 use daolib_sys::{
-    AreaGrade, BindSubject, FrameEffect, FrameEffectEvent, FrameEffectFile, FrameEffectInstruction,
-    FrameEffectResourceKind, Index,
+    BindSubject, FrameEffect, FrameEffectEvent, FrameEffectFile, FrameEffectInstruction, FrameEffectResourceKind, Index,
 };
 use paragon_core::rendering::frame_effects::areas::{AreaRow, Grade};
 use paragon_core::rendering::frame_effects::effect_file::{
@@ -57,6 +56,7 @@ use paragon_core::rendering::frame_effects::effect_file::{
 use paragon_core::rendering::frame_effects::{FrameEffects, PlannedStep};
 use paragon_core::rendering::frame_target::{self, SharedTargets};
 use paragon_core::rendering::texture_manager::texture_manager_load_file;
+use paragon_data::tables::AreaGrade;
 use std::collections::HashMap;
 use std::sync::Arc;
 

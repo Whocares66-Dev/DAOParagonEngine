@@ -16,6 +16,7 @@ use paragon_core::audio::event::Repeat;
 use paragon_core::audio::event::{MODE_CUSTOM_ROLLOFF, MODE_HEAD_RELATIVE, fade_out_seconds};
 use paragon_core::audio::sound_set::{ProjectStep, disables_2da_probabilities};
 use paragon_core::gui::sound::SoundRequest;
+use paragon_data::tables::Tables;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -161,7 +162,7 @@ fn interface_sounds(
                 continue;
             }
             let cell = |row: i32| match install.0.table_cell("sound_gui.gda", row, column) {
-                Ok(daolib_sys::Cell::Text(t)) if !t.trim().is_empty() => Some(t.trim().to_owned()),
+                Ok(paragon_data::tables::Cell::Text(t)) if !t.trim().is_empty() => Some(t.trim().to_owned()),
                 _ => None,
             };
             let Some(path) = cell(row).or_else(|| cell(0)) else {
@@ -173,7 +174,7 @@ fn interface_sounds(
         }
         // `GUIManager::PlayGUISound` (0x00522C30): core's `play_gui_sound` finds the path.
         let cell = |row: i32, column: &str| match install.0.table_cell("sound_gui.gda", row, column) {
-            Ok(daolib_sys::Cell::Text(t)) => Some(t),
+            Ok(paragon_data::tables::Cell::Text(t)) => Some(t),
             _ => None,
         };
         let Some(path) = paragon_core::gui::sound::play_gui_sound(row, column, cell) else {

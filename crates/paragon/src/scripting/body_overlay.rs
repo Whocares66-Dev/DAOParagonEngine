@@ -30,6 +30,7 @@ use crate::creature::clipset::ClipSet;
 use bevy::prelude::*;
 use paragon_core::animation::body_overlay::weights;
 use paragon_core::animation::body_overlay::{ChestItem, OverlayAsks, Step};
+use paragon_data::tables::Tables;
 
 /// anim_base row 99, the overlay.
 pub const ROW: i32 = 99;

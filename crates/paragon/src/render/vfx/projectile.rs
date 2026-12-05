@@ -6,6 +6,7 @@ use crate::render::vfx::playing::{VisualEffect, stop};
 use bevy::math::Affine3A;
 use bevy::prelude::*;
 use paragon_core::rendering::visual_effect::phases::Phase;
+use paragon_data::tables::Tables;
 
 /// A projectile arrived (scripting/abilities.rs), as `CProjectile`'s states 3 and 4 run it (0x007E6C60,
 /// 0x007E6B40, 0x007E6CB0; lib-agent-2's reading): it stays where it stopped for prj_base's

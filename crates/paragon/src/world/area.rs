@@ -7,6 +7,7 @@
 
 use bevy::prelude::*;
 use daolib_sys::{Creature, CreatureText, Index, Placeable, PlaceableInt};
+use paragon_data::tables::Tables;
 
 /// Something an area places: its template (or a waypoint's tag), where, and turned how, in the
 /// game's space.

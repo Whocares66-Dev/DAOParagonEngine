@@ -35,6 +35,7 @@ use paragon_core::audio::movement_sounds::FOLEY_GAP_MS;
 use paragon_core::audio::movement_sounds::STEP_GAP_MS;
 use paragon_core::audio::movement_sounds::gap_passed;
 use paragon_core::audio::voice;
+use paragon_data::tables::Tables;
 use std::sync::Arc;
 
 /// The animation event ids that make a sound (events.gda; AUDIO.md 8.2).

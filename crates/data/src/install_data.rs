@@ -13,6 +13,7 @@
 //! played, the walk grid's free spots, the plots, the player's DragonAge.ini and a projectile model's box. The app's
 //! `InstallData` (crates/paragon/src/scripting/install_data.rs) wraps this one and adds them.
 
+use crate::tables::{Cell, Tables};
 use crate::talk_tables::Talks;
 use daolib_sys::{ItemInt, ItemText};
 use paragon_core::math::Vec3;
@@ -137,7 +138,7 @@ impl<'a> InstallData<'a> {
     }
 
     /// A cell of a table by its m2da_base number, or, for -1, of the table named ([`Self::named`]).
-    fn cell(&self, table: i32, column: &str, row: i32, file: &str) -> Option<daolib_sys::Cell> {
+    fn cell(&self, table: i32, column: &str, row: i32, file: &str) -> Option<Cell> {
         if table != -1 {
             return self.install.worksheet_cell(table, row, column).ok();
         }
@@ -259,14 +260,14 @@ impl paragon_core::world::game::Data for InstallData<'_> {
                 "Success1a",
                 "BlockVis",
             ]
-            .map(daolib_sys::gda_column_hash)
+            .map(paragon_formats::gda::hash)
         });
         let name = self.install.worksheet_cell(93, appearance, "StateController").ok()?;
         let table = format!("{}.gda", name.text()?.to_ascii_lowercase());
         let row = self.install.table_row(&table, state).ok()?;
         let cell = |at: usize| {
             row.hashed(COLUMNS[at])
-                .and_then(daolib_sys::Cell::number)
+                .and_then(Cell::number)
                 .map(|n| n as i32)
         };
         Some([
@@ -388,11 +389,13 @@ impl paragon_core::world::game::Data for InstallData<'_> {
     }
 
     /// How a number cell is kept, for the scripts' reads at another type (core's `tables::by_script`): in a merged
-    /// table a float or not (core's cell holds a float apart from every other number, the ints and the one-byte bools
-    /// together); in a table file named by a script, by its column's type there, a float, a 32-bit int, or
-    /// neither, which is not said. A cell that is not there, or is text, is no float.
+    /// table a float or not (`M2DA::GetCellTypeByIndices` tells a float apart from every other number, the ints and the
+    /// one-byte bools together); in a table file named by a script, by its column's type there, a float, a 32-bit int,
+    /// or neither, which is not said. A cell that is not there, or is text, is no float.
     fn m2da_cell_is_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<bool> {
-        let hash = daolib_sys::gda_column_hash(column);
+        const FLOAT: u16 = paragon_formats::gff4::Type::F32 as u16;
+        const INT: u16 = paragon_formats::gff4::Type::S32 as u16;
+        let hash = paragon_formats::gda::hash(column);
         let worksheet = match table {
             -1 => match self.named(file) {
                 Named::Worksheet(id) => id,
@@ -404,8 +407,8 @@ impl paragon_core::world::game::Data for InstallData<'_> {
                         .into_iter()
                         .find(|(column, _)| *column == hash)?;
                     return match kind {
-                        Some(daolib_sys::GFF4_F32) => Some(true),
-                        Some(daolib_sys::GFF4_S32) => Some(false),
+                        Some(FLOAT) => Some(true),
+                        Some(INT) => Some(false),
                         _ => None,
                     };
                 }
@@ -492,7 +495,7 @@ impl paragon_core::world::game::Data for InstallData<'_> {
     /// only while its own is 0, and merges a part only where its ID column, hash 0x66FBC936, is its first), so the
     /// columns a later part adds are not counted.
     fn m2da_columns(&self, table: i32) -> Option<i32> {
-        let id_column = daolib_sys::gda_column_hash("ID");
+        let id_column = paragon_formats::gda::ID;
         self.parts(table).iter().find_map(|file| {
             let columns = self.install.worksheet_column_types(file).ok()?;
             if columns.first().is_some_and(|(hash, _)| *hash == id_column) {

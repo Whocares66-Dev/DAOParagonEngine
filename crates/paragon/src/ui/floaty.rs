@@ -12,6 +12,7 @@ use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{Install, LevelRoot};
 use bevy::prelude::*;
 use paragon_core::gui::floaty::{Batch, BatchArray, Choices, FloatyLayer, FrameScene, edge_crossing};
+use paragon_data::tables::Tables;
 use paragon_gui::player::ExternalValue;
 use std::collections::{HashMap, HashSet};
 

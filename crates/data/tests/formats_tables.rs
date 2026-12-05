@@ -1,22 +1,19 @@
-//! The oracle for paragon-formats' table and talk-table readers: the install's own files read both ways, by DAOLib
-//! (through daolib-sys) and by `paragon_formats::gda`, `m2da`, `tlk` and `talk_tables`, and every value compared.
-//! While Paragon moves off DAOLib, a reader takes over only once this agrees over the install. Skipped where there is
-//! no install (PARAGON_GAME names another). The counts are printed (`-- --nocapture`).
+//! paragon-formats' table and talk-table readers over the install's own files: every data table and talk table reads,
+//! as the exe's getters read them; and the talk tables in the game's search order answer every id as DAOLib's list of
+//! them does, which still names the tables the game loads (`daolib_sys::Strings`, until the install's add-ins, offers
+//! and campaign packages are Paragon's own to read, issue #565). Skipped where there is no install (PARAGON_GAME names
+//! another). The counts are printed (`-- --nocapture`).
 //!
-//! Where the exe's rule differs from DAOLib's by design, the test states the exe's rule instead of comparing:
-//!
-//! - A merged table's column is found among its first part's columns alone (`M2DA::FindColumn` 0x004EC0E0), where
-//!   DAOLib finds every part's: a column DAOLib finds and the exe does not is counted.
-//! - A merged row's cell is read by the first part's ordinal of its column in the row's own part, where DAOLib reads
-//!   it by the column's hash: where the row's part has another column at that ordinal, the cell is checked to be the
-//!   part's own cell at the ordinal, and counted.
+//! Until #565's tables stage these files were read by DAOLib too and every value compared; they agreed but where the
+//! exe's rule differs from DAOLib's by design (`paragon_formats::m2da` says where), and the reads moved to
+//! paragon-formats.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use daolib_sys::{Cell as Theirs, Index, Strings, Talk};
-use paragon_formats::{gda, m2da, talk_tables, tlk};
+use daolib_sys::{Index, Strings};
+use paragon_formats::{gda, talk_tables, tlk};
 
 /// The install's folder; none where the game is not installed.
 fn game() -> Option<PathBuf> {
@@ -38,21 +35,12 @@ fn install() -> Option<Arc<Index>> {
         .clone()
 }
 
-/// A cell of ours as daolib-sys hands one back: every number a double.
-fn as_theirs(cell: gda::Cell) -> Theirs {
-    match cell {
-        gda::Cell::Int(n) => Theirs::Number(n as f64),
-        gda::Cell::Float(f) => Theirs::Number(f),
-        gda::Cell::Text(t) => Theirs::Text(t),
-    }
-}
-
 /// The GFF4 type of a column whose cell the exe's getters read, and which getter: an S32 by `int`, an F32 by
 /// `float`, a U8 by `bool`, a String by `string`.
-const S32: u16 = 5;
-const F32: u16 = 8;
-const U8: u16 = 0;
-const STRING: u16 = 14;
+const S32: u16 = paragon_formats::gff4::Type::S32 as u16;
+const F32: u16 = paragon_formats::gff4::Type::F32 as u16;
+const U8: u16 = paragon_formats::gff4::Type::U8 as u16;
+const STRING: u16 = paragon_formats::gff4::Type::String as u16;
 
 /// Whether the exe's getter for a field's type reads the same value as the field's own type does.
 fn getters_agree(table: &gda::Table, row: usize, column: usize, field_type: u16, cell: &gda::Cell) -> bool {
@@ -76,20 +64,8 @@ fn type_byte_fits(kind: gda::CellType, field_type: Option<u16>) -> bool {
     )
 }
 
-/// One table file read both ways; the error names the first value that differs.
-fn same_table(
-    index: &Index,
-    name: &str,
-    ours: &gda::Table,
-    tally: &mut BTreeMap<&'static str, usize>,
-) -> Result<(), String> {
-    let theirs = index
-        .worksheet_column_types(name)
-        .map_err(|e| format!("DAOLib's columns: {e:?}"))?;
-    let columns: Vec<(u32, Option<u16>)> = ours.columns().iter().map(|c| (c.hash, c.field_type)).collect();
-    if columns != theirs {
-        return Err(format!("columns {columns:?} against {theirs:?}"));
-    }
+/// One table file; the error names the first value that is wrong.
+fn table_reads(ours: &gda::Table, tally: &mut BTreeMap<&'static str, usize>) -> Result<(), String> {
     for (c, column) in ours.columns().iter().enumerate() {
         if let Some(kind) = ours.cell_type(0, c)
             && ours.row_count() > 0
@@ -103,48 +79,17 @@ fn same_table(
             ));
         }
     }
-    let Some(id_column) = ours.find_column(gda::ID) else {
+    if ours.find_column(gda::ID).is_none() {
         *tally.entry("tables with no ID column").or_default() += 1;
-        return match index.table_rows(name) {
-            Err(_) => Ok(()),
-            Ok(_) => Err("DAOLib finds an ID column, paragon-formats none".to_owned()),
-        };
-    };
-    let ids: Vec<(usize, i32)> = (0..ours.row_count())
-        .filter_map(|row| match ours.cell(row, id_column) {
-            Some(gda::Cell::Int(n)) => Some((row, n as i32)),
-            _ => None,
-        })
-        .collect();
-    let their_ids = index.table_rows(name).map_err(|e| format!("DAOLib's rows: {e:?}"))?;
-    if ids.iter().map(|(_, id)| *id).collect::<Vec<_>>() != their_ids {
-        return Err(format!("row ids differ ({} against {})", ids.len(), their_ids.len()));
     }
-    let mut seen = HashSet::new();
-    for &(row, id) in &ids {
-        if !seen.insert(id) {
-            continue;
-        }
-        let their_row = index.table_row(name, id).map_err(|e| format!("row {id}: {e:?}"))?;
+    for row in 0..ours.row_count() {
         for (c, column) in ours.columns().iter().enumerate() {
-            // A getter finds the first column of a hash: a later one of the same hash is reached by neither reader.
-            if ours.find_column(column.hash) != Some(c) {
-                continue;
-            }
-            let cell = ours.cell(row, c);
             *tally.entry("cells").or_default() += 1;
-            if cell.clone().map(as_theirs).as_ref() != their_row.hashed(column.hash) {
-                return Err(format!(
-                    "row {id}, column {c} ({:#010X}): {cell:?} against {:?}",
-                    column.hash,
-                    their_row.hashed(column.hash)
-                ));
-            }
-            if let (Some(field_type), Some(cell)) = (column.field_type, &cell)
-                && !getters_agree(ours, row, c, field_type, cell)
+            if let (Some(field_type), Some(cell)) = (column.field_type, ours.cell(row, c))
+                && !getters_agree(ours, row, c, field_type, &cell)
             {
                 return Err(format!(
-                    "row {id}, column {c}: the exe's getter reads otherwise than {cell:?}"
+                    "row {row}, column {c}: the exe's getter reads otherwise than {cell:?}"
                 ));
             }
         }
@@ -152,11 +97,10 @@ fn same_table(
     Ok(())
 }
 
-/// Every table file of the install shall read the same through paragon-formats as through DAOLib: the same files
-/// refused; the same columns, hashes and field types in order; the same row ids in order; and the same value in every
-/// cell of the first row of each id, which the exe's getter for the column's type reads alike.
+/// Every table file of the install shall read through paragon-formats: each V0.2 column's type byte names the type its
+/// field has, and the exe's getter for a field's type reads every cell as the field's own type does.
 #[test]
-fn every_table_file_reads_as_daolib_reads_it() {
+fn every_table_file_reads_as_the_exes_getters_read_it() {
     let Some(index) = install() else { return };
     let mut tally: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut wrong = Vec::new();
@@ -166,11 +110,9 @@ fn every_table_file_reads_as_daolib_reads_it() {
             continue;
         };
         *tally.entry("files").or_default() += 1;
-        let result = match (gda::Table::parse(bytes), index.worksheet_column_types(&name)) {
-            (Ok(ours), Ok(_)) => same_table(&index, &name, &ours, &mut tally),
-            (Err(_), Err(_)) => Ok(()),
-            (Err(e), Ok(_)) => Err(format!("DAOLib reads it, paragon-formats refuses it: {e}")),
-            (Ok(_), Err(_)) => Err("paragon-formats reads it, DAOLib refuses it".to_owned()),
+        let result = match gda::Table::parse(bytes) {
+            Ok(ours) => table_reads(&ours, &mut tally),
+            Err(e) => Err(format!("refused: {e}")),
         };
         if let Err(what) = result {
             wrong.push(format!("{name}: {what}"));
@@ -179,121 +121,11 @@ fn every_table_file_reads_as_daolib_reads_it() {
     println!("{tally:?}");
     assert!(
         wrong.is_empty(),
-        "{} files differ, the first: {:#?}",
+        "{} files are wrong, the first: {:#?}",
         wrong.len(),
         &wrong[..wrong.len().min(10)]
     );
     assert!(tally.get("files").is_some_and(|&n| n > 0), "the install has tables");
-}
-
-/// The merged tables shall be what DAOLib merges: every worksheet m2da_base names the same rows by id; and every cell
-/// of a column the exe finds (the first part's), in a row whose own part has that column at that ordinal, the same
-/// value DAOLib reads by the column's hash. Where the row's part has another column there, the exe's rule is checked
-/// instead: the cell is the part's own at the ordinal.
-#[test]
-fn every_merged_table_has_daolibs_rows_and_cells_by_the_exes_columns() {
-    let Some(index) = install() else { return };
-    let listing = index.listed_files(".gda").expect("the listing");
-    let mut opened: HashMap<String, Option<Arc<gda::Table>>> = HashMap::new();
-    let store = m2da::Store::load(&listing, |name: &str| {
-        let key = name.to_ascii_lowercase();
-        opened
-            .entry(key)
-            .or_insert_with_key(|key| {
-                let bytes = index.read(key).ok()?;
-                gda::Table::parse(bytes).ok().map(Arc::new)
-            })
-            .clone()
-    });
-    let base = store.base().expect("m2da_base");
-    let worksheet = base.find_column(m2da::WORKSHEET).expect("a Worksheet column");
-    let mut tally: BTreeMap<&'static str, usize> = BTreeMap::new();
-    let mut wrong = Vec::new();
-    for row in base.rows() {
-        let id = row.id;
-        let named = base
-            .find_row(id)
-            .and_then(|r| base.string(r, worksheet))
-            .is_some_and(|s| !s.is_empty());
-        let ours = store.find_table(id);
-        let theirs = index.worksheet_rows(id);
-        let (merged, their_ids) = match (ours, theirs) {
-            (Some(merged), Ok(ids)) => (merged, ids),
-            (None, Err(_)) => continue,
-            (Some(_), Err(e)) => {
-                wrong.push(format!("worksheet {id}: DAOLib has none ({e:?})"));
-                continue;
-            }
-            (None, Ok(_)) => {
-                wrong.push(format!("worksheet {id} (named: {named}): paragon-formats has none"));
-                continue;
-            }
-        };
-        *tally.entry("worksheets").or_default() += 1;
-        let ids: Vec<i32> = merged.rows().iter().map(|r| r.id).collect();
-        if ids != their_ids {
-            wrong.push(format!(
-                "worksheet {id}: rows {} against {}",
-                ids.len(),
-                their_ids.len()
-            ));
-            continue;
-        }
-        if let Ok(their_columns) = index.worksheet_columns(id) {
-            *tally.entry("columns DAOLib finds and the exe does not").or_default() += their_columns
-                .iter()
-                .filter(|h| merged.find_column(**h).is_none())
-                .count();
-        }
-        let Some(first) = merged.parts().first() else { continue };
-        'rows: for (r, found) in merged.rows().iter().enumerate() {
-            let Some(part) = merged.parts().get(found.part) else {
-                continue;
-            };
-            for (c, column) in first.columns().iter().enumerate() {
-                if first.find_column(column.hash) != Some(c) {
-                    continue;
-                }
-                if part.columns().get(c).map(|own| own.hash) == Some(column.hash) {
-                    *tally.entry("cells").or_default() += 1;
-                    let ours = merged.cell(r, c).map(as_theirs);
-                    let theirs = index.worksheet_cell_hashed(id, found.id, column.hash).ok();
-                    if ours != theirs {
-                        wrong.push(format!(
-                            "worksheet {id}, row {}, column {:#010X}: {ours:?} against {theirs:?}",
-                            found.id, column.hash
-                        ));
-                        break 'rows;
-                    }
-                } else {
-                    *tally
-                        .entry("cells read by the first part's ordinal in another column")
-                        .or_default() += 1;
-                    let own = (c < part.field_count(found.row).unwrap_or(0))
-                        .then(|| part.int(found.row, c))
-                        .flatten();
-                    if merged.int(r, c) != own {
-                        wrong.push(format!(
-                            "worksheet {id}, row {}: the cell at ordinal {c} is not its part's",
-                            found.id
-                        ));
-                        break 'rows;
-                    }
-                }
-            }
-        }
-    }
-    println!("{tally:?}");
-    assert!(
-        wrong.is_empty(),
-        "{} differ, the first: {:#?}",
-        wrong.len(),
-        &wrong[..wrong.len().min(10)]
-    );
-    assert!(
-        tally.get("worksheets").is_some_and(|&n| n > 0),
-        "m2da_base names worksheets"
-    );
 }
 
 /// Every `.tlk` under a folder, loose (every talk table of the install is a loose file).
@@ -309,10 +141,10 @@ fn talk_files(folder: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Every talk table of the install shall read the same through paragon-formats as through DAOLib: the same files
-/// refused, and every string id the file holds the same text, an id of no text with them.
+/// Every talk table of the install shall read through paragon-formats, and the exe's search find every string id the
+/// file holds.
 #[test]
-fn every_talk_table_gives_each_id_daolibs_text() {
+fn every_talk_table_finds_each_id_it_holds() {
     let Some(game) = game() else { return };
     let mut paths = Vec::new();
     talk_files(&game, &mut paths);
@@ -321,19 +153,16 @@ fn every_talk_table_gives_each_id_daolibs_text() {
     for path in &paths {
         let Ok(bytes) = std::fs::read(path) else { continue };
         *tally.entry("files").or_default() += 1;
-        let result = match (tlk::Table::parse(bytes.clone()), Talk::parse(&bytes)) {
-            (Ok(ours), Ok(mut theirs)) => ours
+        let result = match tlk::Table::parse(bytes) {
+            Ok(ours) => ours
                 .ids()
                 .filter(|&id| id != tlk::EMPTY)
                 .find_map(|id| {
                     *tally.entry("ids").or_default() += 1;
-                    let (a, b) = (ours.find_string(id), theirs.string(id));
-                    (a != b).then(|| format!("id {id}: {a:?} against {b:?}"))
+                    ours.find_string(id).is_none().then(|| format!("id {id} is not found"))
                 })
                 .map_or(Ok(()), Err),
-            (Err(_), Err(_)) => Ok(()),
-            (Err(e), Ok(_)) => Err(format!("DAOLib reads it, paragon-formats refuses it: {e}")),
-            (Ok(_), Err(_)) => Err("paragon-formats reads it, DAOLib refuses it".to_owned()),
+            Err(e) => Err(format!("refused: {e}")),
         };
         if let Err(what) = result {
             wrong.push(format!("{}: {what}", path.display()));
@@ -342,7 +171,7 @@ fn every_talk_table_gives_each_id_daolibs_text() {
     println!("{tally:?}");
     assert!(
         wrong.is_empty(),
-        "{} files differ, the first: {:#?}",
+        "{} files are wrong, the first: {:#?}",
         wrong.len(),
         &wrong[..wrong.len().min(10)]
     );
@@ -379,5 +208,27 @@ fn the_talk_tables_in_daolibs_order_answer_as_daolib_does() {
             assert_eq!(ours.get_string(id), strings.lookup(id), "id {id}, female {female}");
         }
         println!("female {female}: {} tables, {} ids", ours.entries().len(), ids.len());
+    }
+}
+
+/// paragon-data's talk tables shall answer every id as DAOLib's do for the same gender: the load order made of DAOLib's
+/// male order, with the gender then set on it, is DAOLib's order for either gender, a change of gender and back again.
+#[test]
+fn the_talk_tables_answer_as_daolibs_for_either_gender() {
+    let Some(index) = install() else { return };
+    let (talks, unread) = paragon_data::talk_tables::Talks::new(Arc::clone(&index));
+    assert!(unread.is_none(), "{unread:?}");
+    for female in [false, true, false] {
+        assert!(talks.set_female(female).is_none());
+        let strings = Strings::build(&index, female).expect("DAOLib's talk tables");
+        let mut checked = 0;
+        for (name, _) in strings.tables() {
+            let table = tlk::Table::parse(index.read(&name).expect("a table")).expect("a table");
+            for id in table.ids().filter(|&id| id != tlk::EMPTY) {
+                assert_eq!(talks.string(id), strings.lookup(id), "id {id}, female {female}");
+                checked += 1;
+            }
+        }
+        println!("female {female}: {checked} ids");
     }
 }

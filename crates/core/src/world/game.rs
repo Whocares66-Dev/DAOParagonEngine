@@ -2013,7 +2013,7 @@ mod tests {
     }
 
     /// 0x006542BF-0x006542CE: the column is lowered into the hash the getter takes; the host's column hash
-    /// (`dl_gda_column_hash`) does the lowering, so the command hands the column on in its case.
+    /// (paragon-formats' `gda::hash`) does the lowering, so the command hands the column on in its case.
     #[test]
     fn get_m2da_resource_0x00654150_hands_the_column_to_the_hosts_hash_in_its_case() {
         let host = OneCell::default();
@@ -2154,7 +2154,8 @@ mod tests {
     }
 
     /// 0x00654062: the column is lowered (`String::ToLowerAscii` 0x004C3970) into the hash (0x004C1150) the getter takes;
-    /// the host's column hash (`dl_gda_column_hash`) does the lowering, so the command hands the column on in its case.
+    /// the host's column hash (paragon-formats' `gda::hash`) does the lowering, so the command hands the column on in
+    /// its case.
     #[test]
     fn get_m2da_string_0x00653ef0_hands_the_column_to_the_hosts_hash_in_its_case() {
         let host = OneCell::default();

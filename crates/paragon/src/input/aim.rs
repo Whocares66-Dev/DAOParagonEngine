@@ -29,6 +29,7 @@ use bevy::prelude::*;
 use paragon_core::gui::explore_targeting::{CursorPick, Order, PerformAbility, handle_message_perform_ability_message};
 use paragon_core::input::aim::Aim;
 use paragon_core::scripting::value::OBJECT_INVALID;
+use paragon_data::tables::Tables;
 
 /// The aim's mark this frame (`UpdateAim`), for vfx.rs to draw: its row, where (the game's axes), the level direction
 /// a cone points along, the model's scale, and which aim it belongs to.

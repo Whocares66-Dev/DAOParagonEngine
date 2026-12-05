@@ -7,6 +7,7 @@ use crate::ui::gui::lend::Lend;
 use bevy::prelude::*;
 use paragon_core::gui::system::first_prereq_of;
 use paragon_core::gui::tree::{Invoke, Tree};
+use paragon_data::tables::{Cell, Tables};
 use paragon_gui::player::{ExternalValue, Host, Reply};
 use std::sync::{Arc, Mutex};
 
@@ -156,7 +157,7 @@ impl Host for Hook {
                         ask.row
                     };
                     let hash = match ask.column {
-                        paragon_core::gui::system::CellColumn::Name(name) => daolib_sys::gda_column_hash(name),
+                        paragon_core::gui::system::CellColumn::Name(name) => paragon_formats::gda::hash(name),
                         paragon_core::gui::system::CellColumn::Hash(hash) => hash,
                         // The column's place, the ID column counted (`Index::worksheet_columns` lists it first).
                         paragon_core::gui::system::CellColumn::Place(place) => *self
@@ -174,11 +175,11 @@ impl Host for Hook {
                     // an int's, with nothing to tell the two apart, so it is answered as the number 0 or 1; core's rule
                     // takes the bool once DAOLib gives a cell's column type.
                     let cell = found.as_ref().map(|(row, hash, cell)| match cell {
-                        daolib_sys::Cell::Number(v) if self.install.worksheet_cell_is_float(ask.table, *row, *hash) => {
+                        Cell::Number(v) if self.install.worksheet_cell_is_float(ask.table, *row, *hash) => {
                             paragon_core::gui::system::M2daCell::Float(*v as f32)
                         }
-                        daolib_sys::Cell::Number(v) => paragon_core::gui::system::M2daCell::Int(*v as i32),
-                        daolib_sys::Cell::Text(t) => paragon_core::gui::system::M2daCell::Text(t),
+                        Cell::Number(v) => paragon_core::gui::system::M2daCell::Int(*v as i32),
+                        Cell::Text(t) => paragon_core::gui::system::M2daCell::Text(t),
                     });
                     let value = match paragon_core::gui::system::gui_fs_command_get_m2da_value(cell) {
                         paragon_core::gui::system::M2daValue::Null => ExternalValue::Null,

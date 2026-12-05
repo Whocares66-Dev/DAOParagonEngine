@@ -35,6 +35,7 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use paragon_core::game::party::picker_stage::crust_step;
 use paragon_core::game::party::picker_stage::event_passed;
+use paragon_data::tables::Tables;
 
 /// Where the stage is in the game's frame, from the camp (the camp's areas are a few hundred metres across).
 const OFFSET: Vec3 = Vec3::new(3000.0, 0.0, 0.0);
@@ -55,7 +56,7 @@ pub(crate) struct PickerStage {
     /// The level root the stage's set was asked for under (the set is a child of it and goes with it).
     set_for: Option<Entity>,
     /// The stage area's colour grade: char_stage's row of areadata (by its AREA_ID), none where it has none.
-    grade: Option<daolib_sys::AreaGrade>,
+    grade: Option<paragon_data::tables::AreaGrade>,
     /// The area made current before the stage was (`CCArea::ActivateSavingPrevious` 0x00707040 keeps it at the stage's
     /// +0x6E8), made current again at the leave (`RestorePreviousActive` 0x00707020); some while the stage is current.
     previous: Option<Option<String>>,

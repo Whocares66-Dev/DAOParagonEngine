@@ -36,6 +36,7 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::animation::tilt as tilt_rules;
 use paragon_core::animation::tilt::{Params, Tilt, limits_of, rate};
+use paragon_data::tables::Tables;
 
 /// apr_base's worksheet.
 const APPEARANCES: i32 = 2;

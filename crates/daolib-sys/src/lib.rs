@@ -33,7 +33,7 @@ pub use frame_effect::{
 mod effect;
 pub use effect::{
     AgeKey, Attachment, ClipEvent, Effect, EffectExport, EffectItem, EffectLight, EffectRow, Emitter, RemoteMaterial,
-    SpawnVolume, Splat, clip_events, load_row,
+    SpawnVolume, Splat, clip_events,
 };
 mod physics;
 pub use physics::{PhysicsShape, ShapeKind, physics_object_get_groups_mask, physics_shapes};
@@ -1892,7 +1892,40 @@ macro_rules! handle {
     };
 }
 
-handle!(Index, ffi::Index, ffi::dl_index_free);
+/// An install's index (core's `install::Index`), and what Paragon's own readers keep of it ([`Index::kept`]).
+pub struct Index(*mut ffi::Index, Kept);
+// The index is immutable after it's made, and the core reads it without shared state; what is kept is behind a lock.
+unsafe impl Send for Index {}
+unsafe impl Sync for Index {}
+impl Drop for Index {
+    fn drop(&mut self) {
+        unsafe { ffi::dl_index_free(self.0) }
+    }
+}
+
+/// Values made of an install by Paragon's own readers (paragon-data's tables), one of a type, dropped with the index:
+/// while the install is still DAOLib's index, the readers that took a family over from it keep what they read on it, as
+/// core kept its own on the index (issue #565).
+#[derive(Default)]
+struct Kept(std::sync::Mutex<Vec<std::sync::Arc<dyn std::any::Any + Send + Sync>>>);
+
+impl Index {
+    /// The value of type `T` kept on this install, made by `make` the first time it is asked for and the same one after.
+    /// `make` runs under the lock that guards the kept values, so it asks for no other kept value.
+    pub fn kept<T: std::any::Any + Send + Sync>(&self, make: impl FnOnce() -> T) -> std::sync::Arc<T> {
+        let mut kept = self.1.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(found) = kept
+            .iter()
+            .find_map(|value| std::sync::Arc::clone(value).downcast::<T>().ok())
+        {
+            return found;
+        }
+        let made = std::sync::Arc::new(make());
+        kept.push(made.clone());
+        made
+    }
+}
+
 handle!(Mesh, ffi::Mesh, ffi::dl_mesh_free);
 handle!(Model, ffi::Model, ffi::dl_model_free);
 handle!(Room, ffi::Room, ffi::dl_room_free);
@@ -1971,7 +2004,7 @@ impl Index {
         if raw.is_null() {
             Err(last_error())
         } else {
-            Ok(Self(raw))
+            Ok(Self(raw, Kept::default()))
         }
     }
 
@@ -3744,57 +3777,6 @@ impl Gff4Editor<'_> {
     }
 }
 
-/// An area's colour grade, its row of areadata.gda: the curve texture the frame's last pass reads
-/// per channel, and the HSV values that pass's matrix takes.
-#[derive(Clone, Debug)]
-pub struct AreaGrade {
-    /// The curve texture's name (cc_bhm100), with no extension; empty where the row has none.
-    pub curve: String,
-    pub brightness: f32,
-    pub contrast: f32,
-    /// Degrees.
-    pub hue: f32,
-    pub saturation: f32,
-}
-
-impl Index {
-    /// A number of a data table: the cell of the row whose ID is `id` in the column named `column`,
-    /// from the table file the game takes ("apr_base.gda"); its base file only, not a merge.
-    pub fn table_number(&self, table: &str, id: i32, column: &str) -> Result<f64> {
-        let _phase = profile::phase("core table_number");
-        let (t, c) = (
-            CString::new(table).map_err(|_| Error("a name with a NUL".into()))?,
-            CString::new(column).map_err(|_| Error("a name with a NUL".into()))?,
-        );
-        let mut out = 0f64;
-        if unsafe { ffi::dl_table_number(self.0, t.as_ptr(), id, c.as_ptr(), &mut out) } == 0 {
-            return Err(last_error());
-        }
-        Ok(out)
-    }
-
-    /// The colour grade of the area whose AREA_ID is `area`.
-    pub fn area_grade(&self, area: i32) -> Result<AreaGrade> {
-        let mut raw = ffi::dl_area_grade {
-            curve: [0; 64],
-            brightness: 1.0,
-            contrast: 1.0,
-            hue: 0.0,
-            saturation: 1.0,
-        };
-        if unsafe { ffi::dl_area_grade_of(self.0, area, &mut raw) } == 0 {
-            return Err(last_error());
-        }
-        Ok(AreaGrade {
-            curve: text(raw.curve.as_ptr()),
-            brightness: raw.brightness,
-            contrast: raw.contrast,
-            hue: raw.hue,
-            saturation: raw.saturation,
-        })
-    }
-}
-
 /// An entrance of a block of the pathfinder's coarse grid: its cell, and its edges to entrances of
 /// neighbouring blocks, each (block, entrance).
 #[derive(Clone, Debug)]
@@ -4038,36 +4020,31 @@ fn c_text(text: &str) -> Result<CString> {
     CString::new(text).map_err(|_| Error("a name with a NUL".into()))
 }
 
-/// A data table's cell.
+/// A data table's cell, as effect.rs reads a VFX row (`Index::effect_row`) until the effects' stage of #565.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Cell {
+pub(crate) enum Cell {
     Number(f64),
     Text(String),
 }
 
 impl Cell {
-    pub fn number(&self) -> Option<f64> {
+    pub(crate) fn number(&self) -> Option<f64> {
         if let Cell::Number(n) = self { Some(*n) } else { None }
     }
 
-    pub fn text(&self) -> Option<&str> {
+    pub(crate) fn text(&self) -> Option<&str> {
         if let Cell::Text(t) = self { Some(t) } else { None }
     }
 }
 
-/// A data table's row read whole (`Index::table_row`, `Index::worksheet_row`): each cell with its column's hash, in the
-/// columns' order; a cell that is neither number nor text left out.
+/// A merged table's row read whole (`Index::worksheet_cells`): each cell with its column's hash, in the columns' order;
+/// a cell that is neither number nor text left out.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Row(Vec<(u32, Cell)>);
+pub(crate) struct Row(pub(crate) Vec<(u32, Cell)>);
 
 impl Row {
-    /// The cell of a column by its name, in any case.
-    pub fn get(&self, column: &str) -> Option<&Cell> {
-        self.hashed(gda_column_hash(column))
-    }
-
-    /// The cell of a column by its hash (`gda_column_hash`).
-    pub fn hashed(&self, column: u32) -> Option<&Cell> {
+    /// The cell of a column by its hash.
+    pub(crate) fn hashed(&self, column: u32) -> Option<&Cell> {
         self.0.iter().find(|(hash, _)| *hash == column).map(|(_, cell)| cell)
     }
 
@@ -4092,45 +4069,11 @@ impl Row {
     }
 }
 
-fn cell_of(kind: i32, number: f64, text_buffer: &[c_char]) -> Option<Cell> {
-    match kind {
-        1 => Some(Cell::Number(number)),
-        2 => Some(Cell::Text(text(text_buffer.as_ptr()))),
-        _ => None,
-    }
-}
-
 impl Index {
-    /// A cell of the table file the game takes ("apr_base.gda"), by its row's ID and the column's name.
-    pub fn table_cell(&self, table: &str, row: i32, column: &str) -> Result<Cell> {
-        let _phase = profile::phase("core table_cell");
-        let (t, c) = (c_text(table)?, c_text(column)?);
-        let (mut number, mut buffer) = (0f64, [0 as c_char; 256]);
-        let kind = unsafe {
-            ffi::dl_table_cell(
-                self.0,
-                t.as_ptr(),
-                row,
-                c.as_ptr(),
-                &mut number,
-                buffer.as_mut_ptr(),
-                buffer.len(),
-            )
-        };
-        cell_of(kind, number, &buffer).ok_or_else(last_error)
-    }
-
-    /// A row of the table file the game takes ("statecnt_door.gda") by its ID, every cell at once: for a caller that
-    /// wants several of a row's cells.
-    pub fn table_row(&self, table: &str, id: i32) -> Result<Row> {
-        let _phase = profile::phase("core table_row");
-        let t = c_text(table)?;
-        Row::take(unsafe { ffi::dl_table_row(self.0, t.as_ptr(), id) })
-    }
-
-    /// The row the game takes of a merged table by its m2da_base ID, by the row's ID, every cell at once.
-    pub fn worksheet_row(&self, worksheet: i32, id: i32) -> Result<Row> {
-        let _phase = profile::phase("core worksheet_row");
+    /// The row the game takes of a merged table by its m2da_base ID, by the row's ID, every cell at once: the VFX row
+    /// effect.rs reads its sounds' levels from, until the effects' stage of #565 (the tables are paragon-data's).
+    pub(crate) fn worksheet_cells(&self, worksheet: i32, id: i32) -> Result<Row> {
+        let _phase = profile::phase("core worksheet_cells");
         Row::take(unsafe { ffi::dl_worksheet_row(self.0, worksheet, id) })
     }
 
@@ -4215,25 +4158,6 @@ impl Index {
             taken => Some(taken != 0),
         }
     }
-
-    /// A cell of a merged table by its m2da_base ID, merged as the game merges it.
-    pub fn worksheet_cell(&self, worksheet: i32, row: i32, column: &str) -> Result<Cell> {
-        let _phase = profile::phase("core worksheet_cell");
-        let c = c_text(column)?;
-        let (mut number, mut buffer) = (0f64, [0 as c_char; 256]);
-        let kind = unsafe {
-            ffi::dl_worksheet_cell(
-                self.0,
-                worksheet,
-                row,
-                c.as_ptr(),
-                &mut number,
-                buffer.as_mut_ptr(),
-                buffer.len(),
-            )
-        };
-        cell_of(kind, number, &buffer).ok_or_else(last_error)
-    }
 }
 
 /// The wind a `.wnd` gives the trees (core's wind::WindOf; DAOLib dev/TREES.md 5): what the exe hands each tree
@@ -4278,22 +4202,6 @@ pub fn wind_cloth_read(bytes: &[u8]) -> Option<ClothWindBlock> {
     })
 }
 
-/// A data table's column as the game names it (core's GdaColumnHash): the CRC32 of the name in lower
-/// case as UTF-16LE, what a table stores and the scripts' `HASH_*` constants give.
-pub fn gda_column_hash(name: &str) -> u32 {
-    c_text(name).map_or(0, |n| unsafe { ffi::dl_gda_column_hash(n.as_ptr()) })
-}
-
-/// A table column's GFF4 type (DAOLib's `gff4::Type`) as [`Index::worksheet_column_types`] gives it: the byte a
-/// `GetBool` reads.
-pub const GFF4_U8: u16 = 0;
-/// The 32-bit integer a `GetInt` reads.
-pub const GFF4_S32: u16 = 5;
-/// The float a `GetFloat` reads.
-pub const GFF4_F32: u16 = 8;
-/// The text a `GetString` reads.
-pub const GFF4_STRING: u16 = 14;
-
 /// An effect type's script constant, "EFFECT_TYPE_STUN" (DAOLib's generated ScriptConstants.h, from script.ldf and
 /// effect_constants_h.nss, as Eluvian names them); none for a type no constant names.
 pub fn effect_type_name(kind: i32) -> Option<String> {
@@ -4301,18 +4209,6 @@ pub fn effect_type_name(kind: i32) -> Option<String> {
 }
 
 impl Index {
-    /// The IDs of a merged table's rows the game takes, by its m2da_base ID, sorted by ID as the engine's one row vector is
-    /// (DAOLib dev/FILES.md:96): a row index is a place in this list.
-    pub fn worksheet_rows(&self, worksheet: i32) -> Result<Vec<i32>> {
-        let count = unsafe { ffi::dl_worksheet_rows(self.0, worksheet, std::ptr::null_mut(), 0) };
-        let Ok(count) = usize::try_from(count) else {
-            return Err(last_error());
-        };
-        let mut ids = vec![0i32; count];
-        unsafe { ffi::dl_worksheet_rows(self.0, worksheet, ids.as_mut_ptr(), ids.len()) };
-        Ok(ids)
-    }
-
     /// The table files whose names start with `prefix` (any case), in the order the game lists them (their sources', then
     /// by name: core's `SortFiles`), each the copy the game takes: the parts of an M2DA the engine builds from a prefix
     /// alone, as `M2DA::M2DA(L"PRCSCR_")` (0x006FBA00) does. The names keep ".gda".
@@ -4340,74 +4236,6 @@ impl Index {
         let mut bytes = vec![0u8; size];
         unsafe { ffi::dl_listed_files(self.0, c.as_ptr(), bytes.as_mut_ptr().cast(), bytes.len()) };
         Ok(String::from_utf8_lossy(&bytes).lines().map(str::to_owned).collect())
-    }
-
-    /// The IDs of the rows of a table file the game takes (`ts_x.gda`), in the file's order.
-    pub fn table_rows(&self, table: &str) -> Result<Vec<i32>> {
-        let c = c_text(table)?;
-        let count = unsafe { ffi::dl_table_rows(self.0, c.as_ptr(), std::ptr::null_mut(), 0) };
-        let Ok(count) = usize::try_from(count) else {
-            return Err(last_error());
-        };
-        let mut ids = vec![0i32; count];
-        unsafe { ffi::dl_table_rows(self.0, c.as_ptr(), ids.as_mut_ptr(), ids.len()) };
-        Ok(ids)
-    }
-
-    /// The hashes of a merged table's columns (`gda_column_hash`), the ID column too, by its
-    /// m2da_base ID.
-    pub fn worksheet_columns(&self, worksheet: i32) -> Result<Vec<u32>> {
-        let count = unsafe { ffi::dl_worksheet_columns(self.0, worksheet, std::ptr::null_mut(), 0) };
-        let Ok(count) = usize::try_from(count) else {
-            return Err(last_error());
-        };
-        let mut hashes = vec![0u32; count];
-        unsafe { ffi::dl_worksheet_columns(self.0, worksheet, hashes.as_mut_ptr(), hashes.len()) };
-        Ok(hashes)
-    }
-
-    /// The columns of one table file as the game takes it (`bitm_base.gda`), in the file's order: each its hash
-    /// (`gda_column_hash`) and its GFF4 type as the rows' template holds it ([`GFF4_U8`], [`GFF4_S32`], [`GFF4_F32`],
-    /// [`GFF4_STRING`], ...), none where the template has no such field.
-    pub fn worksheet_column_types(&self, file: &str) -> Result<Vec<(u32, Option<u16>)>> {
-        let c = c_text(file)?;
-        let null = std::ptr::null_mut();
-        let count = unsafe { ffi::dl_worksheet_column_types(self.0, c.as_ptr(), null, null.cast(), 0) };
-        let Ok(count) = usize::try_from(count) else {
-            return Err(last_error());
-        };
-        let mut hashes = vec![0u32; count];
-        let mut types = vec![0i32; count];
-        unsafe { ffi::dl_worksheet_column_types(self.0, c.as_ptr(), hashes.as_mut_ptr(), types.as_mut_ptr(), count) };
-        Ok(hashes
-            .into_iter()
-            .zip(types)
-            .map(|(hash, kind)| (hash, u16::try_from(kind).ok()))
-            .collect())
-    }
-
-    /// Whether a cell of a merged table is a float, its column's type 2 (`Gui_Get2DACellAsString` 0x0051C580 reads those through
-    /// the M2DA's float slot, and writes them with `%f`); an int, a bool, a string or no cell is not.
-    pub fn worksheet_cell_is_float(&self, worksheet: i32, row: i32, column: u32) -> bool {
-        unsafe { ffi::dl_worksheet_cell_is_float(self.0, worksheet, row, column) == 1 }
-    }
-
-    /// A cell of a merged table by its m2da_base ID, its row's ID and its column's hash
-    /// (`gda_column_hash`).
-    pub fn worksheet_cell_hashed(&self, worksheet: i32, row: i32, column: u32) -> Result<Cell> {
-        let (mut number, mut buffer) = (0f64, [0 as c_char; 256]);
-        let kind = unsafe {
-            ffi::dl_worksheet_cell_hashed(
-                self.0,
-                worksheet,
-                row,
-                column,
-                &mut number,
-                buffer.as_mut_ptr(),
-                buffer.len(),
-            )
-        };
-        cell_of(kind, number, &buffer).ok_or_else(last_error)
     }
 }
 
@@ -5180,44 +5008,6 @@ fn cutscene_action(raw: *const ffi::Cutscene, actor: u32, at: u32) -> Option<Cut
             })
             .collect(),
     })
-}
-
-/// A talk table (core's TalkTableFile, a .tlk): its strings by reference.
-pub struct Talk(*mut ffi::Talk);
-
-// The table is read-only after parsing but for the shim's last-string buffer, used under &mut.
-unsafe impl Send for Talk {}
-unsafe impl Sync for Talk {}
-
-impl std::fmt::Debug for Talk {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Talk")
-    }
-}
-
-impl Talk {
-    pub fn parse(bytes: &[u8]) -> Result<Self> {
-        let _phase = profile::phase("core Talk::parse");
-        let raw = unsafe { ffi::dl_talk_parse(bytes.as_ptr(), bytes.len()) };
-        if raw.is_null() {
-            Err(last_error())
-        } else {
-            Ok(Self(raw))
-        }
-    }
-
-    /// The string of a reference, None where the table has none.
-    pub fn string(&mut self, id: u32) -> Option<String> {
-        let mut found = 0;
-        let s = text(unsafe { ffi::dl_talk_string(self.0, id, &mut found) });
-        (found != 0).then_some(s)
-    }
-}
-
-impl Drop for Talk {
-    fn drop(&mut self) {
-        unsafe { ffi::dl_talk_free(self.0) };
-    }
 }
 
 /// The talk tables of an install in the order the game searches them (core's `install::Strings`, DAOLib
