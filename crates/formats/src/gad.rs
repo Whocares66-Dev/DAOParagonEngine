@@ -74,10 +74,12 @@ pub struct Gad {
 /// hold them; a part key at the end left out.
 pub fn position_keys(floats: &[f32]) -> Vec<PositionKey> {
     floats
-        .chunks_exact(4)
-        .map(|k| PositionKey {
-            time: k[0],
-            position: [k[1], k[2], k[3]],
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&[time, x, y, z]| PositionKey {
+            time,
+            position: [x, y, z],
         })
         .collect()
 }
@@ -85,10 +87,12 @@ pub fn position_keys(floats: &[f32]) -> Vec<PositionKey> {
 /// A list of floats cut into keys of a time and a rotation's x, y, z and w; a part key at the end left out.
 pub fn orientation_keys(floats: &[f32]) -> Vec<OrientationKey> {
     floats
-        .chunks_exact(5)
-        .map(|k| OrientationKey {
-            time: k[0],
-            orientation: [k[1], k[2], k[3], k[4]],
+        .as_chunks::<5>()
+        .0
+        .iter()
+        .map(|&[time, x, y, z, w]| OrientationKey {
+            time,
+            orientation: [x, y, z, w],
         })
         .collect()
 }

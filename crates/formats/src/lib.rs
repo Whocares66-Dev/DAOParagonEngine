@@ -70,8 +70,8 @@ pub mod plot;
 pub mod resources;
 
 pub mod save;
-mod tags;
 pub mod stage;
+mod tags;
 pub mod talk_tables;
 pub mod template;
 pub mod tlk;
