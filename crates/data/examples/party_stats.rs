@@ -34,7 +34,9 @@ fn main() {
         }
     }
     for (name, path) in paths {
-        let Ok(save) = paragon_data::savegame::open(&path) else { continue };
+        let Ok(save) = paragon_data::savegame::open(&path) else {
+            continue;
+        };
         let mut line = String::new();
         let all: Vec<_> = std::iter::once(&save.hero).chain(save.party.pool.iter()).collect();
         for m in all {

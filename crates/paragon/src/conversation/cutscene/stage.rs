@@ -227,7 +227,12 @@ pub(super) fn apply_henchman_actions(cut: &mut Cutscene, henchman: usize) {
     let mut lists: Vec<Vec<TrackedAction>> = cut
         .actors
         .iter_mut()
-        .map(|a| std::mem::take(&mut a.actions).into_iter().map(TrackedAction::of).collect())
+        .map(|a| {
+            std::mem::take(&mut a.actions)
+                .into_iter()
+                .map(TrackedAction::of)
+                .collect()
+        })
         .collect();
     let template: Vec<TrackedAction> = cut.henchman_actions.iter().cloned().map(TrackedAction::of).collect();
     paragon_core::conversation::cutscene::actor_list::apply_henchman_actions(

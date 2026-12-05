@@ -478,9 +478,16 @@ fn a_lists_save_writes_its_most_slots_as_max_items() {
         g.w.set_max_slots(chest, slots);
         let mut save = Fields::template(&[MAX_ITEMS]);
         g.w.save_max_slots(chest, &mut save);
-        assert_eq!(save.values[&Label::Number(MAX_ITEMS)], Some(Field::Int(slots)), "{case}");
+        assert_eq!(
+            save.values[&Label::Number(MAX_ITEMS)],
+            Some(Field::Int(slots)),
+            "{case}"
+        );
     }
     let mut lacking = Fields::template(&[]);
     g.w.save_max_slots(chest, &mut lacking);
-    assert!(lacking.set.is_empty(), "a struct whose template lacks the field is left");
+    assert!(
+        lacking.set.is_empty(),
+        "a struct whose template lacks the field is left"
+    );
 }

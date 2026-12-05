@@ -264,7 +264,10 @@ pub(super) fn blank_kind(number: u8) -> Kind {
         ActionKind::TogglePhysics => Kind::TogglePhysics { cloth_physics: false },
         ActionKind::SnapToWalkmesh => Kind::SnapToWalkmesh,
         ActionKind::OrientationFollowsCurve => Kind::OrientationFollowsCurve,
-        ActionKind::DrawWeapon => Kind::DrawWeapon { main: false, off: false },
+        ActionKind::DrawWeapon => Kind::DrawWeapon {
+            main: false,
+            off: false,
+        },
         ActionKind::PlayMovie => Kind::PlayMovie { movie: String::new() },
         ActionKind::AutoAdjustHeight => Kind::AutoAdjustHeight,
         ActionKind::AnimateFace => Kind::AnimateFace(AnimateFace {

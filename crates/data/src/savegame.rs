@@ -606,11 +606,7 @@ fn campaign(c: read::campaign::SavedCampaign) -> model::SavedCampaign {
             })
             .collect(),
         world_map_flashing: c.world_map_flashing,
-        world_map_pin_names: c
-            .world_map_pin_names
-            .into_iter()
-            .filter(|p| p.2 != NO_STRREF)
-            .collect(),
+        world_map_pin_names: c.world_map_pin_names.into_iter().filter(|p| p.2 != NO_STRREF).collect(),
         world_map_pin_last_states: c.world_map_pin_last_states,
         world_map_last_pin: c.world_map_last_pin,
         plot_destinations: c.plot_destinations,

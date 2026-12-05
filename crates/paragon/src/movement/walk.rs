@@ -231,17 +231,17 @@ mod order_tests {
             crate::creature::root_motion::RootMotionPlugin,
             crate::creature::clip_events::ClipEventsPlugin,
         ));
-        let (tick_at, walk_at) = app
-            .world_mut()
-            .schedule_scope(crate::scripting::world_pass::ClientPass, |world, pass| {
-                pass.initialize(world).unwrap();
-                let tick = only_system(pass, crate::scripting::commands::carry_out_frame);
-                let walked = only_system(pass, walk);
-                // The built pass's systems in their run order: every system after each it is ordered after.
-                let order: Vec<_> = pass.systems().unwrap().map(|(key, _)| key).collect();
-                let at = |key: bevy::ecs::schedule::SystemKey| order.iter().position(|&k| k == key).unwrap();
-                (at(tick), at(walked))
-            });
+        let (tick_at, walk_at) =
+            app.world_mut()
+                .schedule_scope(crate::scripting::world_pass::ClientPass, |world, pass| {
+                    pass.initialize(world).unwrap();
+                    let tick = only_system(pass, crate::scripting::commands::carry_out_frame);
+                    let walked = only_system(pass, walk);
+                    // The built pass's systems in their run order: every system after each it is ordered after.
+                    let order: Vec<_> = pass.systems().unwrap().map(|(key, _)| key).collect();
+                    let at = |key: bevy::ecs::schedule::SystemKey| order.iter().position(|&k| k == key).unwrap();
+                    (at(tick), at(walked))
+                });
         assert!(
             tick_at < walk_at,
             "the in-the-way tick runs before the walk: {tick_at} against {walk_at}"

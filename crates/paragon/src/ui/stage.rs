@@ -536,9 +536,7 @@ mod tests {
         let root = world
             .spawn(Transform::from_rotation(Quat::from_rotation_x(-FRAC_PI_2)))
             .id();
-        let figure = world
-            .spawn((Transform::from_translation(MARK), ChildOf(root)))
-            .id();
+        let figure = world.spawn((Transform::from_translation(MARK), ChildOf(root))).id();
         let neck = world
             .spawn((Name::new("neck"), Transform::from_xyz(0.0, 0.0, NECK), ChildOf(figure)))
             .id();

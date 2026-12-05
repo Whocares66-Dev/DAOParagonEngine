@@ -858,7 +858,7 @@ fn prepare_save_structs_0x006fb3a0_adds_an_area_the_save_laid_over_lacks() {
     let first = save
         .write_original(&daolib_sys::save::blank().expect("blank"))
         .expect("written");
-    let mut travelled = Save::parse(&first.bytes).expect("reads");
+    let mut travelled = savegame::parse(&first.bytes).expect("reads");
     let before = travelled.area("tst100ar").expect("the file's area");
     let trigger = SavedTrigger {
         id: 4101,
@@ -878,7 +878,7 @@ fn prepare_save_structs_0x006fb3a0_adds_an_area_the_save_laid_over_lacks() {
         ..Default::default()
     });
     let second = travelled.write_original(&first.bytes).expect("written");
-    let back = Save::parse(&second.bytes).expect("reads");
+    let back = savegame::parse(&second.bytes).expect("reads");
     assert_eq!(back.area_tags, vec!["tst100ar".to_owned(), "tst200ar".to_owned()]);
     assert_eq!(back.area("tst100ar"), Some(before), "the file's area is as it was");
     let added = back.area("tst200ar").expect("the area travelled to is held");
@@ -1268,7 +1268,7 @@ fn a_placeables_changed_fields_are_written_over_its_struct() {
         return;
     };
     let original = std::fs::read(&path).expect("read");
-    let save = Save::parse(&original).expect("save");
+    let save = savegame::parse(&original).expect("save");
     let Some(area) = save
         .area_tags
         .iter()
@@ -1280,7 +1280,7 @@ fn a_placeables_changed_fields_are_written_over_its_struct() {
     };
     let tag = area.tag.clone();
 
-    let mut unchanged = Save::parse(&original).expect("save");
+    let mut unchanged = savegame::parse(&original).expect("save");
     unchanged.areas.push(area.clone());
     let same = unchanged.write_original(&original).expect("written");
     assert_eq!(
@@ -1307,10 +1307,10 @@ fn a_placeables_changed_fields_are_written_over_its_struct() {
     };
     p.event_script = "paragon_test_script".into();
     let wanted = p.clone();
-    let mut changed = Save::parse(&original).expect("save");
+    let mut changed = savegame::parse(&original).expect("save");
     changed.areas.push(changed_area);
     let written = changed.write_original(&original).expect("written");
-    let again = Save::parse(&written.bytes).expect("reads");
+    let again = savegame::parse(&written.bytes).expect("reads");
     let back = again.area(&tag).expect("the area");
     let got = back
         .placeables
@@ -1351,5 +1351,9 @@ fn a_placeables_changed_fields_are_written_over_its_struct() {
         f.remove(&i64::from(before.id));
         f
     };
-    assert_eq!(others(&written.bytes), others(&original), "the area's other placeables are as they were");
+    assert_eq!(
+        others(&written.bytes),
+        others(&original),
+        "the area's other placeables are as they were"
+    );
 }

@@ -35,7 +35,9 @@ use ambient::hero_at_camera;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use chargen::new_game;
-use commands::{active_wanted, carry_out, clear_paths, hard_stops, setup_movement_paths, show_active, stance, test_move};
+use commands::{
+    active_wanted, carry_out, clear_paths, hard_stops, setup_movement_paths, show_active, stance, test_move,
+};
 use death::{controller_off, corpse_fades, death_hooks, die, fade_corpses};
 use install_data::InstallData;
 use paragon_core::app::host_orders::HostOrders;

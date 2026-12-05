@@ -467,8 +467,9 @@ pub struct Headtrack {
 #[cfg(test)]
 mod tests {
     use crate::conversation::cutscene::tests_support::{
-        action_of, base, blank_action, blank_actor, blank_animation, blank_cut, blank_kind, curve, fog_cut, jump_to_camera,
-        jump_to_place, look_at, orientation_keys, position_keys, snap_to_walkmesh, vertex, wielded_world,
+        action_of, base, blank_action, blank_actor, blank_animation, blank_cut, blank_kind, curve, fog_cut,
+        jump_to_camera, jump_to_place, look_at, orientation_keys, position_keys, snap_to_walkmesh, vertex,
+        wielded_world,
     };
     use crate::vector::ToCore;
     use crate::vector::ToGlam;

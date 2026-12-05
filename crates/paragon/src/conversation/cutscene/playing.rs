@@ -96,13 +96,15 @@ fn keyed(curve: &Curve) -> impl Iterator<Item = (f32, f32, u8, [f32; 2], [f32; 2
 /// A curve's value at a time on the cut's clock (`Curve::ValueAt` 0x007D2440): DAOLib's sampler through the shim
 /// (`daolib_sys::curve_value_at`, DAOLib #184), the one part of the cut the shim still answers.
 pub(crate) fn value_at(curve: &Curve, time: f32) -> f32 {
-    let vertices = keyed(curve).map(|(time, value, transition, control1, control2)| daolib_sys::CurveVertex {
-        time,
-        value,
-        transition,
-        control1,
-        control2,
-    });
+    let vertices = keyed(curve).map(
+        |(time, value, transition, control1, control2)| daolib_sys::CurveVertex {
+            time,
+            value,
+            transition,
+            control1,
+            control2,
+        },
+    );
     daolib_sys::curve_value_at(curve.base, vertices, time)
 }
 
@@ -218,15 +220,15 @@ fn plain_action(x: &Action, kind_type: u8) -> step::Action {
             .iter()
             .map(|curve| {
                 keyed(curve)
-                    .map(
-                        |(time, value, transition, control1, control2)| paragon_core::conversation::cutscene::curve::Vertex {
+                    .map(|(time, value, transition, control1, control2)| {
+                        paragon_core::conversation::cutscene::curve::Vertex {
                             time,
                             value,
                             transition,
                             control1,
                             control2,
-                        },
-                    )
+                        }
+                    })
                     .collect()
             })
             .collect(),
@@ -665,8 +667,9 @@ impl Playing {
                     let (text, bank, no_vo) = spoken(&self.cut.actors[a].actions[n]).unwrap_or((NULL, "", false));
                     // An action with CutsceneActionSpeakLineNoVOIngame (5565, read into the action at 0x007DC2A7) skips the
                     // project load, the event and the face.
-                    let voice = paragon_core::conversation::cutscene::actions::action_speak_line_voice(text, bank, no_vo)
-                        .then(|| (bank.to_owned(), text, self.actors[a].object));
+                    let voice =
+                        paragon_core::conversation::cutscene::actions::action_speak_line_voice(text, bank, no_vo)
+                            .then(|| (bank.to_owned(), text, self.actors[a].object));
                     // The line's first run hands its text to the cutscene mode (SetSubtitle, CALL 0x007CFA94).
                     self.line_starts.push(LineStart {
                         text: paragon_core::conversation::cutscene::actions::action_speak_line_update(text),
@@ -870,7 +873,12 @@ impl Playing {
     /// [`CutsceneSound::StopAll`].
     fn stop_sounds(&mut self) {
         for (a, actor) in self.cut.actors.iter().enumerate() {
-            for (n, _) in actor.actions.iter().enumerate().filter(|(_, x)| x.kind.number() == SOUND) {
+            for (n, _) in actor
+                .actions
+                .iter()
+                .enumerate()
+                .filter(|(_, x)| x.kind.number() == SOUND)
+            {
                 paragon_core::conversation::cutscene::actions::action_sound_stop(&mut self.started, (a, n));
             }
         }
@@ -1914,11 +1922,23 @@ mod tests {
         };
         let near = |got: &[f32], want: &[f32]| got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-5);
         let (position, orientation) = travel_at(&x, START + 0.5);
-        assert!(near(&position.expect("position keys"), &[1.0, 2.0, 3.0]), "{position:?}");
-        assert!(near(&orientation.expect("orientation keys"), &eighth_about_y), "{orientation:?}");
+        assert!(
+            near(&position.expect("position keys"), &[1.0, 2.0, 3.0]),
+            "{position:?}"
+        );
+        assert!(
+            near(&orientation.expect("orientation keys"), &eighth_about_y),
+            "{orientation:?}"
+        );
         let (position, orientation) = travel_at(&x, START - 1.0);
-        assert!(near(&position.expect("position keys"), &[0.0, 0.0, 0.0]), "{position:?}");
-        assert!(near(&orientation.expect("orientation keys"), &[0.0, 0.0, 0.0, 1.0]), "{orientation:?}");
+        assert!(
+            near(&position.expect("position keys"), &[0.0, 0.0, 0.0]),
+            "{position:?}"
+        );
+        assert!(
+            near(&orientation.expect("orientation keys"), &[0.0, 0.0, 0.0, 1.0]),
+            "{orientation:?}"
+        );
         assert_eq!(travel_at(&action_of(POSITION), START), (None, None));
     }
 }

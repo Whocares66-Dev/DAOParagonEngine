@@ -95,11 +95,7 @@ impl Source for SaveFields<'_> {
                     text: self.0.tlk_text(number).filter(|t| !t.is_empty()),
                 }))
             }
-            Width::F32 => self
-                .0
-                .floats(number)
-                .and_then(|f| f.first().copied())
-                .map(Value::Float),
+            Width::F32 => self.0.floats(number).and_then(|f| f.first().copied()).map(Value::Float),
             Width::Vec3 | Width::Quat => {
                 let floats = self.0.floats(number)?;
                 (Some(floats.len()) == width.floats()).then(|| Value::Floats(floats.to_vec()))

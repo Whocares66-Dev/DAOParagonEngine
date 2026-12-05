@@ -678,9 +678,9 @@ mod tests {
         ACTION_START, ACTION_STOP, CUT_RUN_TIME, POSE_LENGTH, POSE_START, STEP_END, action_of, blank_actor, blank_cut,
     };
     use crate::conversation::cutscene::{Clip, Playing, SKIP_MARKER};
-    use paragon_formats::cutscene::{Action, Actor, Cutscene};
     use paragon_core::animation::clip_set::Sampling;
     use paragon_core::conversation::cutscene::actions::ActionKind;
+    use paragon_formats::cutscene::{Action, Actor, Cutscene};
 
     /// `Actor::UpdateFollowerAniHack` (0x007D6140, from `UpdateBetweenCategories` 0x007D8610 at 0x007D863B): the transition clip's
     /// length is 0 until the actor's first update, so its end is no step time before it and start + length after. The
