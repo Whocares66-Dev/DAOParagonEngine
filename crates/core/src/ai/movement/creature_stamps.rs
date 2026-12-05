@@ -74,16 +74,16 @@ impl StampSync {
         let mut placed_now = 0;
         self.seen.clear();
         for (id, mut walker) in creatures {
-            let (Some(o), Some(at)) = (world.get(id), world.place(id)) else {
+            let (Some(o), Some(at), Some(model)) = (world.get(id), world.place(id), world.model_state(id)) else {
                 continue;
             };
             if o.kind != ObjectType::Creature {
                 continue;
             }
             self.seen.insert(id);
-            let row = *self.rows.entry(o.appearance).or_insert_with(|| Row {
-                personal_space: crate::game::combat::attack::reach::per_space_of(data, o.appearance),
-                decay: data.decay_behaviour(o.appearance).unwrap_or(0),
+            let row = *self.rows.entry(model.appearance).or_insert_with(|| Row {
+                personal_space: crate::game::combat::attack::reach::per_space_of(data, model.appearance),
+                decay: data.decay_behaviour(model.appearance).unwrap_or(0),
             });
             let position = Vec2::new(at.position.x, at.position.y);
             let dead = world.creature_dead(id);

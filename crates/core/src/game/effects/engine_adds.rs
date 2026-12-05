@@ -81,7 +81,8 @@ pub fn on_anim_event_deathblow_damage(game: &mut Game<'_>, object: u32, text: &s
         .world
         .get(object)
         .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
-        .map(|o| o.appearance)
+        .and(game.world.model_state(object))
+        .map(|m| m.appearance)
     else {
         return;
     };
@@ -114,7 +115,8 @@ pub fn on_anim_event_decapitate_vfx(world: &mut World, tables: Option<&dyn Data>
     let Some(appearance) = world
         .get(object)
         .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
-        .map(|o| o.appearance)
+        .and(world.model_state(object))
+        .map(|m| m.appearance)
     else {
         return;
     };

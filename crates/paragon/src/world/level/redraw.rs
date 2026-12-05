@@ -7,14 +7,15 @@ use crate::world::level::creature_spawn::{ClipTree, DrawnAs};
 use crate::world::level::hero::{Player, Walker, spawn_character};
 use bevy::prelude::*;
 use paragon_core::world::state::object::Object;
+use paragon_core::world::state::object::model_state::ModelState;
 
 /// A creature whose appearance the scripts changed (a shape taken, SetAppearanceType) let go, for
 /// draw_made to draw again from its appearance; the hero is redrawn in place (redraw_hero). A frame in which no object
-/// changed is skipped.
+/// and no object's model state changed is skipped.
 pub fn redraw_changed(
     mut commands: Commands,
     rules: rules::Rules,
-    changed: Query<(), Changed<Object>>,
+    changed: Query<(), Or<(Changed<Object>, Changed<ModelState>)>>,
     creatures: Query<(Entity, &Draws, &DrawnAs), Without<Player>>,
 ) {
     if changed.is_empty() {
@@ -22,10 +23,11 @@ pub fn redraw_changed(
     }
     for (entity, object, drawn) in &creatures {
         if let Some(o) = rules.drawn(object)
-            && o.appearance > 0
-            && o.appearance != drawn.0
+            && let Some(m) = rules.drawn_model_state(object)
+            && m.appearance > 0
+            && m.appearance != drawn.0
         {
-            info!("{} changes shape: appearance {} to {}", o.tag, drawn.0, o.appearance);
+            info!("{} changes shape: appearance {} to {}", o.tag, drawn.0, m.appearance);
             commands.entity(entity).despawn();
         }
     }
@@ -50,13 +52,13 @@ pub struct Redress(pub(super) daolib_sys::Look);
 /// A creature other than the hero whose cut changed what it wears, drawn again in place where that changes its looks
 /// (Actor::Bind's IsDifferentFrom 0x00747EF0, then SetAppearance; a bareheaded creature in a cut that takes
 /// helmets off stays as it is). The hero's is `redraw_hero`. Its looks are core's read of the creature's equipment over the
-/// rules' world ([`crate::creature::character::worn_items`]); its writes are commands. A frame in which no object
-/// changed is skipped.
+/// rules' world ([`crate::creature::character::worn_items`]); its writes are commands. A frame in which no object and
+/// no object's model state changed is skipped.
 pub fn redraw_worn(
     mut commands: Commands,
     install: Res<Install>,
     world: &World,
-    changed: Query<(), Changed<Object>>,
+    changed: Query<(), Or<(Changed<Object>, Changed<ModelState>)>>,
     creatures: Query<(Entity, &Draws, Option<&DrawnWorn>, Option<&DrawnHands>), (With<DrawnAs>, Without<Player>)>,
 ) {
     use crate::creature::character::{template_look, worn_items};
@@ -66,7 +68,10 @@ pub fn redraw_worn(
     }
     let world = rules::rules(world);
     for (entity, object, drawn, hands) in &creatures {
-        let Some(o) = world.ecs().get::<Object>(object.0) else {
+        let (Some(o), Some(model)) = (
+            world.ecs().get::<Object>(object.0),
+            world.ecs().get::<ModelState>(object.0),
+        ) else {
             continue;
         };
         let (now, was) = (o.creature_data().and_then(|c| c.cut_worn), drawn.and_then(|d| d.0));
@@ -95,7 +100,7 @@ pub fn redraw_worn(
         let Some(mut look) = template_look(&install.0, &o.resref, worn_items(world, o.id)) else {
             continue;
         };
-        if o.appearance > 0 && o.appearance != look.appearance {
+        if model.appearance > 0 && model.appearance != look.appearance {
             continue;
         }
         if !rearmed && !wears_otherwise(look.equipment.iter().map(|item| item.slot), now, was) {
@@ -310,7 +315,8 @@ mod redraw_changed_tests {
     use crate::scripting::rules;
     use crate::world::level::creature_spawn::DrawnAs;
     use bevy::prelude::*;
-    use paragon_core::world::state::object::{Object, ObjectType};
+    use paragon_core::world::state::object::ObjectType;
+    use paragon_core::world::state::object::model_state::ModelState;
     use paragon_core::world::state::object_table::Objects;
 
     /// The appearance a creature was drawn as, and the one the scripts give it after.
@@ -326,7 +332,7 @@ mod redraw_changed_tests {
             let w = rules::rules_mut(app.world_mut());
             let here = w.place(w.hero()).unwrap().area;
             let id = w.add(ObjectType::Creature, "shifter", "", here, Default::default());
-            w.get_mut(id).unwrap().appearance = DRAWN;
+            w.model_state_mut(id).unwrap().appearance = DRAWN;
             id
         };
         let entity = crate::scripting::objects::spawn_drawing(app.world_mut(), object, DrawnAs(DRAWN));
@@ -345,7 +351,7 @@ mod redraw_changed_tests {
         // frame.
         let held = app.world().resource::<Objects>().entity(object).unwrap();
         app.world_mut()
-            .get_mut::<Object>(held)
+            .get_mut::<ModelState>(held)
             .unwrap()
             .bypass_change_detection()
             .appearance = TAKEN;
@@ -355,7 +361,10 @@ mod redraw_changed_tests {
             "a frame with no object changed lets none go"
         );
         // A script sets its appearance (SetAppearanceType's write through core): the object changed in this frame.
-        rules::rules_mut(app.world_mut()).get_mut(object).unwrap().appearance = TAKEN;
+        rules::rules_mut(app.world_mut())
+            .model_state_mut(object)
+            .unwrap()
+            .appearance = TAKEN;
         app.update();
         assert!(
             app.world().get_entity(entity).is_err(),

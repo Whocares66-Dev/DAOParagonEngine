@@ -104,7 +104,7 @@ impl Functions<'_> {
     /// Left: a use-point node below a node the state's animation moves is taken where the model file rests it; the code
     /// read does not settle the pose the model object holds when its transforms are updated here (0x0055DE32).
     pub(crate) fn collect_node_points(&mut self, o: u32) {
-        let Some(appearance) = self.game.world.get(o).map(|p| p.appearance) else {
+        let Some(appearance) = self.game.world.model_state(o).map(|p| p.appearance) else {
             return;
         };
         let nodes = self.game.tables.map(|d| d.use_points(appearance)).unwrap_or_default();
@@ -354,6 +354,7 @@ const TURN_DONE: f32 = 1e-6;
 /// is turning.
 pub fn placeable_update_turn(world: &mut World, data: Option<&dyn Data>, o: u32, dt: f32) {
     let facing = world.place(o).map_or(0.0, |at| at.facing());
+    let appearance = world.model_state(o).map_or(0, |m| m.appearance);
     let Some(p) = world.get_mut(o).filter(|p| p.kind == ObjectType::Placeable) else {
         return;
     };
@@ -365,7 +366,7 @@ pub fn placeable_update_turn(world: &mut World, data: Option<&dyn Data>, o: u32,
     else {
         return;
     };
-    let rate = turn_rate(data, p.appearance);
+    let rate = turn_rate(data, appearance);
     // `Angle::Wrap(target - facing, -180, 180)` (CALL 0x004EDD70 at 0x0074CEAE): into [-180, 180], both ends kept.
     use crate::math::angle::{HALF_TURN, wrap_degrees};
     let left = wrap_degrees(target - facing, -HALF_TURN, HALF_TURN);
@@ -676,10 +677,11 @@ pub fn covers(
     data: Option<&dyn Data>,
     placeable: &crate::world::state::object::Object,
     place: &crate::world::state::object::place::Place,
+    model: &crate::world::state::object::model_state::ModelState,
     point: Vec2,
 ) -> bool {
     let state = state_of(placeable);
-    let Some(patch) = data.and_then(|d| d.walk_patch(placeable.appearance, state)) else {
+    let Some(patch) = data.and_then(|d| d.walk_patch(model.appearance, state)) else {
         return false;
     };
     if patch.rows == 0 || patch.columns == 0 {

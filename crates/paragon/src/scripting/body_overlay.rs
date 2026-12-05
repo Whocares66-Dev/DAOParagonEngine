@@ -144,7 +144,8 @@ pub(super) fn overlay(world: &mut World, bodies: &mut SystemState<OverlayBodies>
                 }
             });
         let gender = paragon_core::world::creature::appearance::gender(o);
-        looks.push((entity, wield, o.appearance, gender, chest));
+        let appearance = w.model_state(id).map_or(0, |m| m.appearance);
+        looks.push((entity, wield, appearance, gender, chest));
     }
     let Ok(OverlayBodies {
         mut graphs,

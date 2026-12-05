@@ -366,8 +366,8 @@ fn a_tie_holds_the_creature_on_its_partner_until_a_command_unties_or_reverses_it
     let (mut w, area) = world();
     let owner = creature(&mut w, area, 0, Vec3::ZERO);
     let partner = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-    w.get_mut(partner).unwrap().posed.crust_nodes = vec![(HOOK_ID, Vec3::new(1.0, 0.0, 0.0))];
-    w.get_mut(owner).unwrap().posed.root_node = Some((Vec3::ZERO, Quat::IDENTITY));
+    w.model_state_mut(partner).unwrap().posed.crust_nodes = vec![(HOOK_ID, Vec3::new(1.0, 0.0, 0.0))];
+    w.model_state_mut(owner).unwrap().posed.root_node = Some((Vec3::ZERO, Quat::IDENTITY));
     w.sync_bind(owner, partner);
 
     sync_align::on_attach_point_event(&mut w, owner, VICTIM_ATTACH_EVENT, "100");

@@ -217,7 +217,7 @@ pub fn launch_projectile(game: &mut Game<'_>, id: u32) {
     if p.from_ammunition && game.world.get(p.owner).is_some_and(|o| o.kind == ObjectType::Creature) {
         crate::game::items::shot_fired(game, p.owner);
     }
-    let (Some(owner), Some(owner_place)) = (game.world.get(p.owner), game.world.place(p.owner)) else {
+    let (Some(owner), Some(owner_place)) = (game.world.model_state(p.owner), game.world.place(p.owner)) else {
         if let Some(p) = game.world.get_mut(id).and_then(|o| o.projectile.as_mut()) {
             p.phase = Phase::Flying;
         }
@@ -420,12 +420,13 @@ pub struct ProjectileArrival {
 /// result was; a row without the cell plays nothing (`JZ` 0x007E9131).
 pub fn arrival_on(data: &dyn Data, world: &World, row: i32, ended_on: u32) -> Option<ProjectileArrival> {
     let object = world.get(ended_on)?;
+    let model = world.model_state(ended_on)?;
     let stick = data
         .m2da_float(PROJECTILES_TABLE, "ImpactTimeout", row, "")
         .is_some_and(|timeout| timeout > 0.0);
     let impact_sound = data
         .m2da_int(PROJECTILES_TABLE, "SoundMatType", row, "")
-        .and_then(|material| crate::audio::materials::play_impact_sound(data, object, material));
+        .and_then(|material| crate::audio::materials::play_impact_sound(data, object, model, material));
     Some(ProjectileArrival { stick, impact_sound })
 }
 

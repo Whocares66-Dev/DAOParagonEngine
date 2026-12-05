@@ -226,7 +226,7 @@ const SPEED_ROW: i32 = 7;
 fn speed_creature() -> (World, u32) {
     let (mut w, area) = crate::test_support::world();
     let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
-    w.get_mut(c).unwrap().appearance = SPEED_ROW;
+    w.model_state_mut(c).unwrap().appearance = SPEED_ROW;
     (w, c)
 }
 

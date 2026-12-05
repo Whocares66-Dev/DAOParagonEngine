@@ -1131,8 +1131,7 @@ mod tests {
     /// target), its list past the approach; its command result 1, as `COMMAND_PENDING` leaves it for the side turn attack.
     fn in_reach(world: &mut World, appearance: i32) -> (u32, u32, AttackOrder) {
         let (attacker, target, order) = attacking(world, 1);
-        let a = world.get_mut(attacker).unwrap();
-        a.appearance = appearance;
+        world.model_state_mut(attacker).unwrap().appearance = appearance;
         world.orders_mut(attacker).unwrap().command_result = 1;
         crate::test_support::set_health(world, target, 10.0);
         approached(world, attacker, order);

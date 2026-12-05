@@ -101,11 +101,14 @@ pub(super) fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
                 continue;
             }
             // A field of the object's records by its path (`allegiance.group`), of the records of where it is
-            // (`placement.manual`) or of its activity's (`ai_level.level`), stored as it is; any other name is none of
-            // the object's.
+            // (`placement.manual`), of its model's (`scene.always_visible`) or of its activity's (`ai_level.level`),
+            // stored as it is; any other name is none of the object's.
             let Some(v) = value.as_i64() else { continue };
             let v = paragon_core::world::state::record::Value::Int(v as i32);
-            if o.set_field(name, v.clone()) || script.place_mut(id).is_some_and(|at| at.set_field(name, v.clone())) {
+            if o.set_field(name, v.clone())
+                || script.place_mut(id).is_some_and(|at| at.set_field(name, v.clone()))
+                || script.model_state_mut(id).is_some_and(|m| m.set_field(name, v.clone()))
+            {
                 continue;
             }
             if let Some(a) = script.activity_mut(id) {
@@ -123,9 +126,9 @@ pub(super) fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
     }
     // With `appearance`, its apr_base row is set first, as SetAppearanceType does (a shape taken).
     if let Some(appearance) = param(&params, "appearance").and_then(Value::as_i64)
-        && let Some(o) = rules::rules_mut(world).get_mut(id)
+        && let Some(m) = rules::rules_mut(world).model_state_mut(id)
     {
-        o.appearance = appearance as i32;
+        m.appearance = appearance as i32;
     }
     Ok(object_json(world, id))
 }
@@ -149,11 +152,12 @@ fn record_json(v: &paragon_core::world::state::record::Value) -> Value {
 
 pub(super) fn object_json(world: &World, id: u32) -> Value {
     let script = rules::rules(world);
-    let (Some(o), Some(listed), Some(place), Some(state)) = (
+    let (Some(o), Some(listed), Some(place), Some(state), Some(model)) = (
         script.get(id),
         script.effects(id),
         script.place(id),
         script.script_state(id),
+        script.model_state(id),
     ) else {
         return Value::Null;
     };
@@ -174,11 +178,13 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
     abilities.sort_unstable();
     // A creature's own fields; an object of another class has none, and answers null for each.
     let creature = o.creature_data();
-    // Its records, those of where it is and its activity's, each by its name, as their declarations give them.
+    // Its records, those of where it is, its model's and its activity's, each by its name, as their declarations give
+    // them.
     let records: Vec<_> = o
         .records()
         .into_iter()
         .chain(place.records())
+        .chain(model.records())
         .chain(script.activity(id).map(|a| a.records()).unwrap_or_default())
         .collect();
     json!({
@@ -187,7 +193,7 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
         "template": o.resref,
         "area": place.area,
         "position": place.position.to_array(),
-        "appearance": o.appearance,
+        "appearance": model.appearance,
         "active": script.activity(id).is_some_and(|a| a.active),
         "script": state.script,
         // A creature's combat record's words (the object's other fields are its records, below).

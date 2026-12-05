@@ -15,7 +15,11 @@ use std::sync::Arc;
 
 /// One of an object's fields by its state key, as the engine's readers take it.
 fn field(w: &World, o: u32, key: &str) -> Option<i32> {
-    w.get(o).unwrap().field(key).and_then(|v| v.word())
+    w.get(o)
+        .unwrap()
+        .field(key)
+        .or_else(|| w.model_state(o).unwrap().field(key))
+        .and_then(|v| v.word())
 }
 
 /// The object kinds a case names, made in the area at the origin.
@@ -102,7 +106,7 @@ fn a_new_race_rebuilds_the_creatures_model() {
             "{}",
             case.case
         );
-        assert_eq!(w.get(c).unwrap().lod_class, case.lod_class, "{}", case.case);
+        assert_eq!(w.model_state(c).unwrap().lod_class, case.lod_class, "{}", case.case);
         assert_eq!(
             field(&w, c, "creature.identity.race"),
             Some(case.given),
@@ -170,7 +174,7 @@ fn always_visible_on_no_object_is_stored_nowhere() {
             call(&mut w, caller, SET_OBJECT_ALWAYS_VISIBLE, &[O(o), I(1)]).is_empty(),
             "{kind:?}"
         );
-        if let Some(x) = w.get(o) {
+        if let Some(x) = w.model_state(o) {
             assert!(!x.scene.always_visible, "{kind:?}");
         }
         assert_eq!(

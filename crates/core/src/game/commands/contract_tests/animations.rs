@@ -944,7 +944,7 @@ fn start(
     let area = w.module();
     let creature = w.add(ObjectType::Creature, "c", "c", area, me);
     let partner = w.add(kind, "p", "p", area, at);
-    w.get_mut(creature).unwrap().appearance = APPEARANCE;
+    w.model_state_mut(creature).unwrap().appearance = APPEARANCE;
     w.place_mut(partner).unwrap().orientation = facing;
     let mut flags = vec![false; FLAG_PLAY_EXIT + 1];
     flags[FLAG_SKIP] = skip;

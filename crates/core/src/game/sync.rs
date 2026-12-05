@@ -415,10 +415,12 @@ pub fn creator_dwarf_offset(world: &mut World, data: &dyn Data, holder: u32, e: 
         r.dwarf_offset = 1.0;
     }
     let other = partner(holder, e);
-    let kind_three = world.get(other).is_some_and(|o| {
-        o.kind == crate::world::state::object::ObjectType::Creature
-            && o.appearance == crate::game::combat::deathblow::DWARF_APPEARANCE
-    });
+    let kind_three = world
+        .get(other)
+        .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
+        && world
+            .model_state(other)
+            .is_some_and(|m| m.appearance == crate::game::combat::deathblow::DWARF_APPEARANCE);
     let value = data
         .m2da_float(
             TABLE_SYNC_ABILITIES,
@@ -898,7 +900,7 @@ mod tests {
         let ogre = creature(&mut w, Vec3::ZERO, 0.0);
         let human = creature(&mut w, Vec3::new(1.0, 0.0, 0.0), 0.0);
         let dwarf = creature(&mut w, Vec3::new(2.0, 0.0, 0.0), 0.0);
-        w.get_mut(dwarf).unwrap().appearance = crate::game::combat::deathblow::DWARF_APPEARANCE;
+        w.model_state_mut(dwarf).unwrap().appearance = crate::game::combat::deathblow::DWARF_APPEARANCE;
         // The maker of a grab on a human: back to 1.0, no table value.
         *w.effects_mut(ogre).unwrap() = vec![effect(TYPE_GRABBING, ogre, 1, human)].into();
         w.sync_align_mut(ogre).set_dwarf_offset(HELD);
@@ -1254,7 +1256,7 @@ mod tests {
             OBJECT_INVALID,
             Vec3::new(1.0, 0.0, 0.0),
         );
-        w.get_mut(thing).unwrap().appearance = crate::game::combat::deathblow::DWARF_APPEARANCE;
+        w.model_state_mut(thing).unwrap().appearance = crate::game::combat::deathblow::DWARF_APPEARANCE;
         *w.effects_mut(ogre).unwrap() = vec![effect(TYPE_GRABBING, ogre, 1, thing)].into();
         w.sync_align_mut(ogre).set_dwarf_offset(HELD);
         sync_effect_record(&mut w, &dwarf_rows, ogre, TYPE_GRABBING);

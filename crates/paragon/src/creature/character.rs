@@ -233,13 +233,14 @@ pub fn worn_in_cut(o: &paragon_core::world::state::object::Object, equipment: &m
 pub fn hero_look(world: &paragon_core::world::World) -> Option<Look> {
     let hero = world.get(world.hero())?;
     let creature = hero.creature_data()?;
-    (hero.appearance > 0).then(|| Look {
-        appearance: hero.appearance,
+    let appearance = world.model_state(world.hero())?.appearance;
+    (appearance > 0).then(|| Look {
+        appearance,
         gender: paragon_core::world::creature::appearance::gender(hero),
         // The save's morph only in the hero's own appearance (core's `build_appearance_model_takes_player_morph`).
         head_morph: made_head()
             .or_else(|| {
-                build_appearance_model_takes_player_morph(hero.appearance, creature.original_appearance)
+                build_appearance_model_takes_player_morph(appearance, creature.original_appearance)
                     .then(embedded_morph)
                     .flatten()
             })
@@ -886,7 +887,7 @@ mod tests {
     fn world_with_hero() -> paragon_core::world::World {
         let mut world = paragon_core::world::World::default();
         let hero = paragon_core::game::party::player::create_hero(&mut world, |_, _| true).expect("a hero");
-        world.get_mut(hero).unwrap().appearance = 1;
+        world.model_state_mut(hero).unwrap().appearance = 1;
         world
     }
 

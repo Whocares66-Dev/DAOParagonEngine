@@ -241,14 +241,15 @@ pub struct ClipRest(pub bevy::platform::collections::HashMap<String, Vec3>, pub 
 pub fn creature_look(install: &Index, world: &paragon_core::world::World, id: u32) -> Option<daolib_sys::Look> {
     // Its appearance as the scripts set it, where that is not its template's (a shape
     // taken): drawn from it alone.
-    let look = world.get(id).filter(|o| o.appearance > 0).and_then(|o| {
+    let appearance = world.model_state(id).map_or(0, |m| m.appearance);
+    let look = world.get(id).filter(|_| appearance > 0).and_then(|o| {
         let template = install
             .read(&format!("{}.utc", o.resref))
             .and_then(|b| daolib_sys::Resolved::resolve(install, &b))
             .ok()
             .map(|r| r.appearance);
-        (template != Some(o.appearance)).then(|| daolib_sys::Look {
-            appearance: o.appearance,
+        (template != Some(appearance)).then(|| daolib_sys::Look {
+            appearance,
             gender: paragon_core::world::creature::appearance::gender(o),
             head_morph: String::new(),
             hair_color: 0,

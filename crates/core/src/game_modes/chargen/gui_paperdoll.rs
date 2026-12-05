@@ -521,12 +521,11 @@ pub fn commit_head_morph(
         *saved = file;
     }
     let Some((hero, row)) = hero.and_then(|id| {
-        let c = f
-            .game
+        f.game
             .world
             .get(id)
             .filter(|c| c.kind == crate::world::state::object::ObjectType::Creature)?;
-        Some((id, c.appearance))
+        Some((id, f.game.world.model_state(id)?.appearance))
     }) else {
         return true;
     };

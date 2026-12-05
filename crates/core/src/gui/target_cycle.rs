@@ -24,7 +24,8 @@ pub struct Candidate {
     pub is_creature: bool,
     /// `GetPrimaryActionKind` (0x0070CAD0) is not 0: a click on it does something.
     pub has_primary_action: bool,
-    /// The object's flag at `+0x23C`, shown in its room ([`crate::world::state::object::Object::shown_in_room`]).
+    /// The object's flag at `+0x23C`, shown in its room
+    /// ([`crate::world::state::object::model_state::ModelState::shown_in_room`]).
     pub flag_23c: bool,
     /// The slot 0x6C of its `+0x70` holder answers true: `CCObject::IsActive` (0x00699FA0,
     /// [`crate::world::state::activity::Activity::is_active`]).

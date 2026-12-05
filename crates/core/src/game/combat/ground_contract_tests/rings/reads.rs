@@ -46,7 +46,7 @@ fn get_melee_ring_position_answers_a_rings_stored_centre() {
     let human = creature(&mut world, HUMAN, at);
     let dragon = creature(&mut world, HANDS, Vec3::ZERO);
     let right = xyz(-3.0, 0.0, 0.0);
-    world.get_mut(dragon).unwrap().posed.crust_nodes = vec![(RIGHT, right)];
+    world.model_state_mut(dragon).unwrap().posed.crust_nodes = vec![(RIGHT, right)];
     let area = world.place(human).unwrap().area;
     let chest = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     // (case, the object, the ring, the answer)
@@ -226,7 +226,7 @@ fn get_creatures_in_melee_ring_pops_its_arguments_the_ring_last_and_optional() {
     const NODE: Vec3 = xyz(20.0, 0.0, 0.0);
     let mut world = World::default();
     let owner = creature(&mut world, SPARSE, Vec3::ZERO);
-    world.get_mut(owner).unwrap().posed.crust_nodes = vec![(LEFT, NODE)];
+    world.model_state_mut(owner).unwrap().posed.crust_nodes = vec![(LEFT, NODE)];
     // Ring 0 and ring 1 are both of ring 0's space, update-always.
     let r = radius(HALF_SPACE);
     let b0 = creature(&mut world, NARROW, at_bearing(Vec3::ZERO, middle(0), r));
@@ -371,7 +371,7 @@ fn a_creatures_strike_point_is_its_nearest_usable_rings_centre() {
     {
         let mut world = World::default();
         let c = creature(&mut world, row, at);
-        world.get_mut(c).unwrap().posed.crust_nodes = nodes.to_vec();
+        world.model_state_mut(c).unwrap().posed.crust_nodes = nodes.to_vec();
         let _ = centre(&mut world, c, 0);
         let got = striking_point(with_book(&mut world).game.world, c, from);
         assert!(near(got, want), "{case}: {got:?}");
@@ -398,7 +398,7 @@ fn an_object_of_another_kind_strikes_at_its_position() {
         let area = world.place(world.hero()).unwrap().area;
         let o = world.add(kind, "o", "o", area, at);
         // An appearance whose ring 0 would sit along the facing, were the object a creature.
-        world.get_mut(o).unwrap().appearance = FAR_FORWARD;
+        world.model_state_mut(o).unwrap().appearance = FAR_FORWARD;
         for from in [Vec3::ZERO, xyz(100.0, 0.0, 0.0), xyz(-5.0, 9.0, 3.0), at] {
             assert_eq!(
                 striking_point(with_book(&mut world).game.world, o, from),

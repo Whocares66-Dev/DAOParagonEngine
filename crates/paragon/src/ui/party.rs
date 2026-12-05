@@ -306,8 +306,8 @@ fn pointer_over(
             let mut met: Vec<(f32, StageHit)> = Vec::new();
             for (clone, o, at) in &clones {
                 let owner = Some(o.0);
-                if let Some(c) = w.get(o.0) {
-                    let (ps, height) = body_size(&install.0, c);
+                if let Some((c, model)) = w.get(o.0).zip(w.model_state(o.0)) {
+                    let (ps, height) = body_size(&install.0, c, model);
                     let (a, b, r) = selection_capsule(at.translation(), ps, height);
                     if let Some(t) = body_hit(ray, a, b, r) {
                         let groups = paragon_core::input::pick::SELECTION;

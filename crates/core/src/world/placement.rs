@@ -475,7 +475,7 @@ pub fn update_controller_extents(game: &mut crate::game::Game<'_>, creature: u32
 /// appearance's Height, Height_F for a woman, a found 0 kept, 1.8 with no cell) and its appearance's PerSpace: the
 /// extents `CreatePhysicsController` (0x006B1ED0) leaves in the creature's +0x77C and +0x780 for the capsule to grow to.
 pub fn controller_wanted(world: &World, tables: &dyn Data, object: u32) -> Controller {
-    let appearance = world.get(object).map_or(0, |o| o.appearance);
+    let appearance = world.model_state(object).map_or(0, |o| o.appearance);
     let height = get_controller_height(objects::get_height(world, tables, object, true));
     let space = crate::game::combat::attack::reach::per_space_of(tables, appearance);
     // The "big kind": a member of the active party has floors on both (0x006A2CE0 at 0x006B1FE5), each the exe's compare
@@ -526,7 +526,7 @@ pub fn safe_probe_at(world: &World, tables: &dyn Data, area: u32, half: f32, exc
 /// spot is also tested against the creatures' discs (0x0073D780, [`SafeProbe::discs`]); the snap, jumps and
 /// GETSAFELOCATION pass 0.
 pub fn safe_probe(world: &World, tables: &dyn Data, object: u32, creature_check: bool) -> SafeProbe {
-    let appearance = world.get(object).map_or(0, |o| o.appearance);
+    let appearance = world.model_state(object).map_or(0, |o| o.appearance);
     let half = (0.6 * crate::game::combat::attack::reach::per_space_of(tables, appearance)).max(0.1);
     let area = world.place(object).map_or(OBJECT_INVALID, |o| o.area);
     let SafeProbe { others, .. } = safe_probe_at(world, tables, area, half, Some(object));
@@ -550,7 +550,8 @@ pub fn safe_probe(world: &World, tables: &dyn Data, object: u32, creature_check:
                     && !world.creature_dead(id)
                     && room_visibility::shown_in_room(world, id))
                 .then(|| {
-                    let space = crate::game::combat::attack::reach::per_space_of(tables, o.appearance);
+                    let appearance = world.model_state(id).map_or(0, |m| m.appearance);
+                    let space = crate::game::combat::attack::reach::per_space_of(tables, appearance);
                     Disc {
                         id,
                         centre: Vec2::new(place.position.x, place.position.y),
@@ -1057,7 +1058,7 @@ mod tests {
             other
         ));
         drop(f);
-        world.get_mut(other).unwrap().appearance = 2;
+        world.model_state_mut(other).unwrap().appearance = 2;
         let mut f = crate::scripting::delivery::functions(&mut world);
         f.game.tables = Some(&Decays);
         assert!(crate::world::placement::has_controller(

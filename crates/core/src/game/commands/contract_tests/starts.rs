@@ -1098,7 +1098,7 @@ fn blow_stage(humanoid: bool) -> (Stage, u32, u32) {
     let attacker = s.creature(Vec3::ZERO);
     let target = s.creature(Vec3::X * VICTIM_AWAY);
     for c in [attacker, target] {
-        s.w.get_mut(c).unwrap().appearance = 1;
+        s.w.model_state_mut(c).unwrap().appearance = 1;
     }
     let body = s.bodies.get_mut(&attacker).unwrap();
     body.figures.built_wield = 1;

@@ -1,15 +1,13 @@
 //! `CCObject`, the base of every placed object: [`Object`], its kinds, and the methods asked of one object.
 
 use crate::game::commands::Location;
-use crate::rendering::model_lod_level::LEVEL_1_UNAVAILABLE;
-use crate::rendering::model_lod_level::NO_MODEL_LEVEL;
-use crate::rendering::model_lod_level::forced_unavailable_levels;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::effect_pictures::ActivityChange;
 use crate::world::state::record;
 use std::hash::Hash;
 
+pub mod model_state;
 pub mod place;
 pub mod saved;
 
@@ -103,8 +101,9 @@ impl ObjectType {
 /// become the ECS's (#532), as the effects it holds have ([`Effects`](crate::world::state::effects_holder::Effects)),
 /// where it is ([`Place`](crate::world::state::object::place::Place)), its activity
 /// ([`Activity`](crate::world::state::activity::Activity)), its commands
-/// ([`Orders`](crate::game::commands::queue::Orders)) and its script state
-/// ([`ScriptState`](crate::world::state::script_variables::ScriptState)).
+/// ([`Orders`](crate::game::commands::queue::Orders)), its script state
+/// ([`ScriptState`](crate::world::state::script_variables::ScriptState)) and its model's state
+/// ([`ModelState`](crate::world::state::object::model_state::ModelState)).
 #[derive(Clone, Debug, bevy_ecs::component::Component)]
 pub struct Object {
     pub id: u32,
@@ -115,49 +114,9 @@ pub struct Object {
     /// An area's area list, the campaign's group of areas it is built with (`World::by_tag`); empty
     /// for none known and for every other object.
     pub list: String,
-    /// Its row of apr_base (a creature's appearance), 0 for none.
-    pub appearance: i32,
-    /// Its LOD class (`CCObject` +0x240, which `LodManager::UpdateObjectBand` 0x00618A90 files its distances under): 2 as
-    /// constructed (0x00699AB2, [`LOD_CLASS_CONSTRUCTED`](crate::rendering::model_lod_level::LOD_CLASS_CONSTRUCTED)), 0 once in the party or the non-party followers (`CCParty::Add`
-    /// 0x00637760, `AddNonPartyFollower` 0x00634352), 1 once removed from either (`CCParty::Remove` 0x0063791A,
-    /// `RemoveNonPartyFollower` 0x00631E80) or given an appearance (`CCCreature::SetAppearance` 0x006C1551).
-    pub lod_class: i32,
-    /// Its model holder's unavailable levels (`AnimBase` +0x15C, written by `AnimBase::SetUnavailableLevels` 0x00A5CAE0): the
-    /// levels the band's choice passes over (0x00A5D5D0). 0 as made; [`forced_unavailable_levels`] at a cut's bind
-    /// (`ForceModelLevel` 0x007CD160); 0 again where it leaves the party or the non-party followers (`CCParty::Remove`
-    /// 0x00637913, `RemoveNonPartyFollower` 0x00631E79). Not saved: a load makes the holder anew.
-    pub unavailable_levels: u8,
-    /// The unavailable levels `CCObject::SaveLodState` (0x006952A0) kept at +0x424 for `RestoreLodState` (0x006952C0): what
-    /// `GetUnavailableLevels` answered, level 1 set.
-    pub saved_unavailable_levels: u8,
-    /// The model level `CCObject::SaveLodState` (0x006952A0) kept at +0x428 for `RestoreLodState` (0x006952C0): what
-    /// `GetModelLodLevel` (0x00695DE0) answered. [`NO_MODEL_LEVEL`] as constructed (0x006999A5) and once restored (0x006952EC).
-    pub saved_model_level: i32,
-    /// Whether its model is in the scene, and the fade between (the band pass's show and hide, `party::set_shown`): a
-    /// creature's and a placeable's alike (`CCObject::SetVisible` 0x0069A950 is the one body, 0x00695A90 the fade).
-    pub scene: crate::world::objects::scene::Scene,
     /// Where it roams about and how far.
     pub roam: Option<Location>,
     pub roam_radius: f32,
-    /// How bloodied it is (`SetCreatureGoreLevel`), 0 to 1.
-    pub gore: f32,
-    /// The alpha scale its alpha effects make (`SEffectsHolder::SetFadeScale` 0x00699F60, +0x94): 1.0 until one applies. Neither
-    /// `SEffectsHolder::SEffectsHolder` (0x0079F460) nor `CCObject::CCObject` (0x00699670) writes +0x94, so the exe starts it as
-    /// the allocation leaves it (the field is the effects holder's +0x94, the object's +0x104); 1.0 is what an alpha effect's
-    /// removal stores (`RemoveAlpha` 0x0079FA30, the product from 1.0) and what a door's state update stores while it blocks
-    /// (`UpdateDoorCollision` 0x0074E850: its slot 0x5C call on +0x70 is `SetFadeScale`, vtable 0x00B1BF5C).
-    pub fade_scale: f32,
-    /// `CCObject` +0x23C, the object's shown-in-room flag (`SetShownInRoom` 0x0069B640, read by `GetShownInRoom` 0x006951C0 and
-    /// `GETISVISIBLE`): the constructor's 0 (0x006998B3) until a creature's client update sets it from its room
-    /// ([`crate::world::creature::room_visibility::refresh_shown_in_room`]), or a placeable's from its rooms' state ([`crate::world::objects::placeables::placeable_ai_update`]).
-    pub shown_in_room: bool,
-    /// `CCObject` +0x23D: whether the client update keeps +0x23C from the room (the constructor's 1; a cut's suspension clears it
-    /// for the party and the release sets it again, `CCArea::SuspendForCutscene` 0x0067C980, `ResumeAfterCutscene` 0x0067CAD0).
-    pub shown_automatic: bool,
-    /// `CCObject` +0x42D, the highlighted byte (`CCObject::SetHighlighted` 0x00694E10, slot 0x1AC): set on the explore mode's
-    /// cursor object and a creature's body bag with it ([`crate::input::pick::update_highlighted_object`]), which the
-    /// interaction markers read (0x006A52D3, 0x0074CA80 to 0x0074CA91). Clear as made.
-    pub highlighted: bool,
     /// A creature's sub-action progress (`CCCreature` +0xB64, made on first use by `GetOrCreateSubActionProgress` 0x006AB440; a
     /// zeroed record is the same as none): the bar the action-bar floaty shows ([`crate::game::cast::SubActionProgress`]).
     pub progress: crate::game::cast::SubActionProgress,
@@ -169,9 +128,6 @@ pub struct Object {
     pub abilities: crate::game::abilities::held::Abilities,
     /// Its properties, one per row of properties.gda and of HeroicStats ([`crate::world::properties::set`]).
     pub properties: crate::world::properties::set::CreatureProperties,
-    /// Its model as the app's performer last posed it, for every object posed: what the presentation reports back for the
-    /// rules to read (where a hook is, how the model is turned; [`crate::world::state::posed`]).
-    pub posed: crate::world::state::posed::Posed,
     /// A creature's own fields (`CCCreature`'s): its threat table, cooldowns, perception list, tactics and heartbeat
     /// (combat.rs, party.rs). Some exactly for an object made as a creature; read it through [`Self::creature_data`] or
     /// `World::creature`.
@@ -491,7 +447,8 @@ crate::record! { Purse {
 
 impl Object {
     /// The object's records, each by its name and as its fields' view ([`record::view`]): what the remote control
-    /// prints, with its activity's ([`Activity::records`](crate::world::state::activity::Activity::records)).
+    /// prints, with its activity's ([`Activity::records`](crate::world::state::activity::Activity::records)) and its
+    /// model state's ([`ModelState::records`](crate::world::state::object::model_state::ModelState::records)).
     pub fn records(&self) -> Vec<(&'static str, record::Value)> {
         use record::{Value::Record as R, view};
         [
@@ -500,7 +457,6 @@ impl Object {
             ("removal", R(view(&self.removal))),
             ("interaction", R(view(&self.interaction))),
             ("map_marker", R(view(&self.map_marker))),
-            ("scene", R(view(&self.scene))),
             ("name", record::Value::Tlk(self.name.clone())),
             ("purse", R(view(&self.purse))),
             ("dialog", R(view(&self.dialog))),
@@ -574,7 +530,6 @@ impl Object {
             "removal" => record::set(&mut self.removal, rest, value),
             "interaction" => record::set(&mut self.interaction, rest, value),
             "map_marker" => record::set(&mut self.map_marker, rest, value),
-            "scene" => record::set(&mut self.scene, rest, value),
             "name" => self.name.set(rest, value),
             "purse" => record::set(&mut self.purse, rest, value),
             "dialog" => record::set(&mut self.dialog, rest, value),
@@ -602,7 +557,6 @@ impl Object {
             "removal" => record::get(&self.removal, rest),
             "interaction" => record::get(&self.interaction, rest),
             "map_marker" => record::get(&self.map_marker, rest),
-            "scene" => record::get(&self.scene, rest),
             "name" => self.name.get(rest),
             "purse" => record::get(&self.purse, rest),
             "dialog" => record::get(&self.dialog, rest),
@@ -613,56 +567,6 @@ impl Object {
             "waypoint" => self.waypoint.as_ref()?.field(rest),
             _ => None,
         }
-    }
-
-    /// `CAppearance::SetGore` (0x00747C40): a creature's gore, within 0 and 1, a NaN stored as 1.0 (its compare is unordered,
-    /// 0x0065D6AD). The script's `SetCreatureGoreLevel` and a cut's SetGore action and its reset go through it; anything but a
-    /// creature has no appearance to take it.
-    pub fn set_gore(&mut self, gore: f32) {
-        if self.kind == ObjectType::Creature {
-            self.gore = if gore.is_nan() { 1.0 } else { gore.clamp(0.0, 1.0) };
-        }
-    }
-
-    /// `CCObject::GetUnavailableLevels` (0x00695240): its model's unavailable levels (the holder's slot 0x60,
-    /// `CCObject::GetAnimation` 0x0069A000, answering the model, 0x00695250) as `AnimBase::UnavailableLevels` (0x00A5CB10)
-    /// answers them, level 1 always set.
-    ///
-    /// Left: the 0 it answers an object with no model (0x0069525A). Its one caller is `SaveLodState` (0x006952A0), whose one
-    /// caller is `Conversation::BindLookAt` (0x007F2460), and that cannot bind a placeable with no model ([`Placeable::no_model`](crate::world::objects::placeable::Placeable::no_model)): for
-    /// the object its slot 0x24 (`AsPlaceable`) answers it reads through `CCObject::GetModelObject` (0x006958D0), null
-    /// without a model, with no test (0x007F26A5..0x007F26AC). Any other kind without a model has no levels that anything
-    /// reads, and `SetUnavailableLevels` (0x00695220) stores none for it.
-    pub fn get_unavailable_levels(&self) -> u8 {
-        self.unavailable_levels | LEVEL_1_UNAVAILABLE
-    }
-
-    /// `CCObject::SaveLodState` (0x006952A0), called by `Conversation::BindLookAt` (0x007F24C9): the unavailable levels as
-    /// [`Object::get_unavailable_levels`] answers them (CALL 0x00695240 at 0x006952A3), kept at +0x424 (0x006952AB), and
-    /// `model_level`, what its slot 0x64 answers (`GetModelLodLevel` 0x00695DE0 at 0x006952B6,
-    /// [`World::get_model_lod_level`]), kept at +0x428 (0x006952B8).
-    pub fn save_lod_state(&mut self, model_level: i32) {
-        self.saved_unavailable_levels = self.get_unavailable_levels();
-        self.saved_model_level = model_level;
-    }
-
-    /// The object's own part of `CCObject::RestoreLodState` (0x006952C0, whole in [`World::restore_lod_state`]): the kept
-    /// levels set back (`SetUnavailableLevels` at 0x006952CA), +0x424 cleared to 0 (0x006952E2) and +0x428 to
-    /// [`NO_MODEL_LEVEL`] (0x006952EC). Answers the model level that was kept (+0x428, read at 0x006952D1), which the
-    /// function hands to slot 0x144.
-    pub fn restore_lod_state(&mut self) -> i32 {
-        let model_level = self.saved_model_level;
-        self.unavailable_levels = self.saved_unavailable_levels;
-        self.saved_unavailable_levels = 0;
-        self.saved_model_level = NO_MODEL_LEVEL;
-        model_level
-    }
-
-    /// `EC::Cutscene::Actor::ForceModelLevel` (0x007CD160) on the model `GetEntity` (0x007CF410) gives, here the bound creature's:
-    /// every level but the actor's `lod` made unavailable (`SetUnavailableLevels`, 0x00A5CAE0). Its slot 0x44 call with the
-    /// lod (the band's choice, 0x00A5D5D0, given the lod as a band) is the next band pass's choice in Paragon.
-    pub fn force_model_level(&mut self, lod: i32) {
-        self.unavailable_levels = forced_unavailable_levels(lod);
     }
 
     /// Whether a destroy event destroys it (+0x2BC): as `SetDestroyable` or the host (the
@@ -680,12 +584,12 @@ impl World {
         if let Some(a) = self.activity_mut(id) {
             a.active = active;
         }
-        if !active && let Some(o) = self.get_mut(id) {
+        if !active && let Some(m) = self.model_state_mut(id) {
             // The list's entry goes with the next frame's fade pass (`tick_scene`), which sees the two differ.
-            let (listed, always_visible) = (o.scene.listed(), o.scene.always_visible);
-            o.scene = crate::world::objects::scene::Scene::gone();
-            o.scene.set_listed(listed);
-            o.scene.always_visible = always_visible;
+            let (listed, always_visible) = (m.scene.listed(), m.scene.always_visible);
+            m.scene = crate::world::objects::scene::Scene::gone();
+            m.scene.set_listed(listed);
+            m.scene.always_visible = always_visible;
         }
     }
 
@@ -694,8 +598,8 @@ impl World {
     /// `SetVisible(1)` (0x0069A950) lists it (`AddObject` 0x00649BE0 at 0x0069A9A6), behind what was shown before it
     /// ([`Self::track_visible`]).
     pub(crate) fn make_unshown(&mut self, id: u32) {
-        let Some(o) = self.get_mut(id) else { return };
-        o.scene = crate::world::objects::scene::Scene::gone();
+        let Some(m) = self.model_state_mut(id) else { return };
+        m.scene = crate::world::objects::scene::Scene::gone();
         self.visible_order.retain(|&v| v != id);
     }
 
@@ -788,16 +692,20 @@ mod object_rule_tests {
     fn appearance_set_gore_0x00747c40_a_non_creature_takes_none() {
         let (mut w, area) = world();
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        w.get_mut(p).unwrap().set_gore(1.0);
-        assert_eq!(w.get(p).unwrap().gore, 0.0, "a placeable has no appearance to take it");
+        w.set_gore(p, 1.0);
+        assert_eq!(
+            w.model_state(p).unwrap().gore,
+            0.0,
+            "a placeable has no appearance to take it"
+        );
     }
 
     /// A creature's gore after `CAppearance::SetGore` (0x00747C40) is given `gore`.
     fn gore_after(gore: f32) -> f32 {
         let (mut w, area) = world();
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        w.get_mut(c).unwrap().set_gore(gore);
-        w.get(c).unwrap().gore
+        w.set_gore(c, gore);
+        w.model_state(c).unwrap().gore
     }
 
     /// `CAppearance::SetGore` (0x00747C40): a gore within 0 and 1 is kept as given (0x00747C93), and -0.0 stays -0.0: it compares

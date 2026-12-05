@@ -341,7 +341,7 @@ pub fn movement_disabled(world: &World, tables: &dyn Data, object: u32) -> bool 
 /// `==` read together, DAOLib 2920c1d), attacks with the side turn ([`attack_pending_turn`](crate::game::combat::attack::turn_toward::attack_pending_turn), sub-action 13) in place of the turn
 /// to face and the swing (39 and 1).
 pub fn turn_attack_wanted(world: &World, tables: &dyn Data, attacker: u32, target: u32) -> bool {
-    let (Some(a), Some(a_place), data) = (world.get(attacker), world.place(attacker), tables) else {
+    let (Some(a), Some(a_place), data) = (world.model_state(attacker), world.place(attacker), tables) else {
         return false;
     };
     // 0x007A62C4 `CALL GetAppearanceHasTurnAttacks`, 0x007A62CB `JZ 0x007a6348` (the turn and the swing).

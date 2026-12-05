@@ -130,12 +130,12 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
             if !script.is_empty() {
                 s.script = script.to_string();
             }
+            game.world.model_state_mut(id).expect("just added").appearance = t.appearance;
             let o = game.world.get_mut(id).expect("just added");
             for (key, v) in t.state {
                 o.set_field(key, crate::world::state::record::Value::Int(v));
             }
             let template_abilities = t.abilities;
-            o.appearance = t.appearance;
             if let Some(range) = t.perception_range
                 && let Some(c) = o.creature_data_mut()
             {

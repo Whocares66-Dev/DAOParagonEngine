@@ -205,7 +205,7 @@ fn an_attacks_approach_takes_its_spaces_at_the_start() {
         );
         // An appearance changed under the command changes nothing taken.
         for c in [me, foe] {
-            w.get_mut(c).unwrap().appearance = NARROW;
+            w.model_state_mut(c).unwrap().appearance = NARROW;
         }
         assert!((step.order.spaces - expected).abs() < TOLERANCE, "{case}: kept");
     }

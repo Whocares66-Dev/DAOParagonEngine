@@ -361,7 +361,7 @@ fn an_instant_animated_effect_becomes_temporary_for_its_clip() {
     {
         let mut w = World::default();
         let c = drawn(&mut w, "keeper");
-        w.get_mut(c).unwrap().appearance = appearance;
+        w.model_state_mut(c).unwrap().appearance = appearance;
         apply_by(&mut w, Some(&rows), c, c, kind, DURATION_INSTANT, seconds);
         let e = &list_of(&w, c)[0];
         assert_eq!(e.duration_type, duration_type, "{case}");
@@ -2190,7 +2190,7 @@ fn a_standing_sync_half_takes_its_holders_body_at_once() {
     // A holder that is no creature: its slot 0x70 does nothing.
     let mut w = World::default();
     let ogre = pair_creature(&mut w, Vec3::ZERO);
-    w.get_mut(ogre).unwrap().appearance = TREE_APPEARANCE;
+    w.model_state_mut(ogre).unwrap().appearance = TREE_APPEARANCE;
     let door = w.add(ObjectType::Placeable, "d", "", 0, Vec3::ZERO);
     let mut e = half(VICTIMS, TYPE_GRABBED, ogre, GRAB, door);
     rule(&mut w, Some(&PAIR_ROWS), |f| {
@@ -2248,17 +2248,17 @@ fn a_started_sync_half_marks_what_it_takes_of_its_holder() {
     {
         let mut w = World::default();
         let holder = pair_creature(&mut w, Vec3::ZERO);
-        w.get_mut(holder).unwrap().appearance = TREE_APPEARANCE;
+        w.model_state_mut(holder).unwrap().appearance = TREE_APPEARANCE;
         let other = pair_creature(&mut w, Vec3::ZERO);
         let creator = match maker {
             Maker::Creature(appearance) => {
-                w.get_mut(other).unwrap().appearance = appearance;
+                w.model_state_mut(other).unwrap().appearance = appearance;
                 other
             }
             Maker::Holder => holder,
             Maker::Placeable => {
                 let door = w.add(ObjectType::Placeable, "d", "", 0, Vec3::ZERO);
-                w.get_mut(door).unwrap().appearance = TREE_APPEARANCE;
+                w.model_state_mut(door).unwrap().appearance = TREE_APPEARANCE;
                 door
             }
         };
@@ -2370,7 +2370,7 @@ fn a_makers_unplaced_half_sets_its_dwarf_offset() {
         let holder = pair_creature(&mut w, Vec3::ZERO);
         let other = pair_creature(&mut w, Vec3::ZERO);
         if dwarf {
-            w.get_mut(other).unwrap().appearance = DWARF_APPEARANCE;
+            w.model_state_mut(other).unwrap().appearance = DWARF_APPEARANCE;
         }
         w.sync_align_mut(holder).set_dwarf_offset(HELD_OFFSET);
         let maker = if made_by_holder { holder } else { other };
@@ -2454,12 +2454,12 @@ fn a_removed_sync_half_gives_back_what_it_took_in_order() {
         sync_align::set_rate(&mut w, holder, 0.5);
         let creator = match lender {
             Lender::Creature(appearance) => {
-                w.get_mut(partner).unwrap().appearance = appearance;
+                w.model_state_mut(partner).unwrap().appearance = appearance;
                 partner
             }
             Lender::Placeable => {
                 let door = w.add(ObjectType::Placeable, "d", "", 0, Vec3::ZERO);
-                w.get_mut(door).unwrap().appearance = TREE_APPEARANCE;
+                w.model_state_mut(door).unwrap().appearance = TREE_APPEARANCE;
                 door
             }
             Lender::Gone => GONE,
@@ -2628,7 +2628,7 @@ fn the_execute_effect_takes_over_what_the_start_took() {
         let mut w = World::default();
         let holder = holder_of_a_started_effect(&mut w, TYPE_GRABBED);
         let ogre = pair_creature(&mut w, Vec3::ZERO);
-        w.get_mut(ogre).unwrap().appearance = TREE_APPEARANCE;
+        w.model_state_mut(ogre).unwrap().appearance = TREE_APPEARANCE;
         let e = &mut w.effects_mut(holder).unwrap().list[0];
         e.creator = ogre;
         e.engine.set_flags(vec![1, 1, 1]);

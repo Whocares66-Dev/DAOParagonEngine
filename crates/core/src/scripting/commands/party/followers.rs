@@ -755,7 +755,8 @@ mod tests {
     fn remove_non_party_follower_0x006613e0_removes_nothing_with_no_party() {
         let (mut w, _, dogs) = non_party_followers(1);
         let dog = dogs[0];
-        w.get_mut(dog).unwrap().unavailable_levels = crate::rendering::model_lod_level::forced_unavailable_levels(2);
+        w.model_state_mut(dog).unwrap().unavailable_levels =
+            crate::rendering::model_lod_level::forced_unavailable_levels(2);
         let party = w.party();
         w.destroy(party);
         assert_eq!(get_party(&w), None);
@@ -763,7 +764,7 @@ mod tests {
         assert_eq!(r, Ok(()));
         assert!(stack.is_empty());
         assert_eq!(w.party_state.membership.non_party(), [dog]);
-        let c = w.get(dog).unwrap();
+        let c = w.model_state(dog).unwrap();
         assert_eq!(c.lod_class, crate::rendering::model_lod_level::LOD_CLASS_PARTY);
         assert_eq!(
             c.unavailable_levels,
@@ -776,12 +777,12 @@ mod tests {
     fn remove_non_party_follower_0x006613e0_leaves_ids_not_listed() {
         let (mut w, hero, dogs) = non_party_followers(1);
         let thing = w.add(ObjectType::Placeable, "p", "", w.module(), Vec3::ZERO);
-        let class = w.get(hero).unwrap().lod_class;
+        let class = w.model_state(hero).unwrap().lod_class;
         for o in [hero, thing, OBJECT_INVALID, 9999] {
             assert!(call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(o)]).is_empty(), "{o}");
             assert_eq!(w.party_state.membership.non_party(), dogs, "{o}");
         }
-        assert_eq!(w.get(hero).unwrap().lod_class, class);
+        assert_eq!(w.model_state(hero).unwrap().lod_class, class);
     }
 
     /// AdjustFollowerApproval(bNotify) queues the notice for a pool member, record or not, with the raw amount; a creature

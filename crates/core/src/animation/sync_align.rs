@@ -400,10 +400,8 @@ pub fn reverse_if_positive(world: &mut crate::world::World, owner: u32) {
 
 /// A creature's model as the app last posed it; none for an object of another class (the sync-align binds creatures).
 fn posed(world: &crate::world::World, creature: u32) -> Option<&crate::world::state::posed::Posed> {
-    world
-        .get(creature)
-        .filter(|o| o.creature_data().is_some())
-        .map(|o| &o.posed)
+    world.creature(creature)?;
+    world.model_state(creature).map(|m| &m.posed)
 }
 
 /// `SyncAlign::UpdateRecord` (0x007C17C0) of a creature: a bound record takes the node of the bound creature's hook
@@ -1182,8 +1180,8 @@ mod tests {
             0,
             hook,
         );
-        w.get_mut(partner).unwrap().posed.crust_nodes = vec![(HOOK_ID, hook)];
-        w.get_mut(owner).unwrap().posed.root_node = Some((Vec3::ZERO, Quat::IDENTITY));
+        w.model_state_mut(partner).unwrap().posed.crust_nodes = vec![(HOOK_ID, hook)];
+        w.model_state_mut(owner).unwrap().posed.root_node = Some((Vec3::ZERO, Quat::IDENTITY));
         w.sync_bind(owner, partner);
         (w, owner, partner)
     }
@@ -1210,9 +1208,9 @@ mod tests {
             HOOK,
         );
         for c in [owner, partner] {
-            let o = w.get_mut(c).unwrap();
-            o.posed.crust_nodes = vec![(HOOK_ID, HOOK)];
-            o.posed.root_node = Some((Vec3::ZERO, Quat::IDENTITY));
+            let m = w.model_state_mut(c).unwrap();
+            m.posed.crust_nodes = vec![(HOOK_ID, HOOK)];
+            m.posed.root_node = Some((Vec3::ZERO, Quat::IDENTITY));
         }
         w.sync_align_mut(owner).record_mut().creature = Some(partner);
         (w, owner, partner)
@@ -1301,7 +1299,7 @@ mod tests {
             r.b = Some(B);
             r.reached = true;
             r.rate = RATE;
-            w.get_mut(owner).unwrap().posed.root_node = None;
+            w.model_state_mut(owner).unwrap().posed.root_node = None;
             attach_record(&mut w, owner, false);
             let r = w.sync_align(owner).unwrap().record().unwrap();
             assert!(!r.reached, "{bound_to_none}");
@@ -1546,7 +1544,7 @@ mod tests {
             0,
             Vec3::ZERO,
         );
-        w.get_mut(thing).unwrap().posed.root_node = Some((Vec3::ZERO, Quat::IDENTITY));
+        w.model_state_mut(thing).unwrap().posed.root_node = Some((Vec3::ZERO, Quat::IDENTITY));
         w.sync_align_mut(thing).record_mut().creature = Some(owner);
         w.sync_align_mut(owner).partner = Some(thing);
         refresh_with_partner(&mut w, owner);
@@ -1559,7 +1557,7 @@ mod tests {
     #[test]
     fn refresh_with_partner_fills_the_owners_record_from_its_nodes() {
         let (mut w, owner, _) = refresh_pair();
-        w.get_mut(owner).unwrap().posed.root_node = None;
+        w.model_state_mut(owner).unwrap().posed.root_node = None;
         refresh_with_partner(&mut w, owner);
         let r = w.sync_align(owner).unwrap().record().unwrap();
         assert_eq!(r.a, Some(HOOK_ID as u32));
@@ -1705,7 +1703,7 @@ mod tests {
     #[test]
     fn a_record_without_its_nodes_takes_no_rate() {
         let (mut w, owner, partner) = pair(HOOK);
-        w.get_mut(partner).unwrap().posed.crust_nodes.clear();
+        w.model_state_mut(partner).unwrap().posed.crust_nodes.clear();
         on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(RATE));
         assert!(!w.sync_rate_runs(owner));
     }
@@ -1776,8 +1774,8 @@ mod tests {
     #[test]
     fn stopping_a_creature_stops_its_partner_while_the_partner_is_bound_to_it() {
         let (mut w, a, b) = pair(HOOK);
-        w.get_mut(a).unwrap().posed.crust_nodes = vec![(HOOK_ID, Vec3::ZERO)];
-        w.get_mut(b).unwrap().posed.root_node = Some((Vec3::ZERO, Quat::IDENTITY));
+        w.model_state_mut(a).unwrap().posed.crust_nodes = vec![(HOOK_ID, Vec3::ZERO)];
+        w.model_state_mut(b).unwrap().posed.root_node = Some((Vec3::ZERO, Quat::IDENTITY));
         w.sync_bind(b, a);
         on_attach_point_event(&mut w, a, ATTACKER_ATTACH_EVENT, &text(RATE));
         on_attach_point_event(&mut w, b, VICTIM_ATTACH_EVENT, &text(RATE));
@@ -1803,8 +1801,8 @@ mod tests {
     /// Two creatures each bound to the other and both running; `a`'s link (+4) names `b`, whose record is bound back to `a`.
     fn both_running() -> (crate::world::World, u32, u32) {
         let (mut w, a, b) = pair(HOOK);
-        w.get_mut(a).unwrap().posed.crust_nodes = vec![(HOOK_ID, Vec3::ZERO)];
-        w.get_mut(b).unwrap().posed.root_node = Some((Vec3::ZERO, Quat::IDENTITY));
+        w.model_state_mut(a).unwrap().posed.crust_nodes = vec![(HOOK_ID, Vec3::ZERO)];
+        w.model_state_mut(b).unwrap().posed.root_node = Some((Vec3::ZERO, Quat::IDENTITY));
         w.sync_bind(b, a);
         on_attach_point_event(&mut w, a, ATTACKER_ATTACH_EVENT, &text(RATE));
         on_attach_point_event(&mut w, b, VICTIM_ATTACH_EVENT, &text(RATE));
@@ -2174,8 +2172,8 @@ mod tests {
     #[test]
     fn a_creature_made_inactive_lets_go_of_its_pair() {
         let (mut w, a, b) = pair(HOOK);
-        w.get_mut(a).unwrap().posed.crust_nodes = vec![(HOOK_ID, Vec3::ZERO)];
-        w.get_mut(b).unwrap().posed.root_node = Some((Vec3::ZERO, Quat::IDENTITY));
+        w.model_state_mut(a).unwrap().posed.crust_nodes = vec![(HOOK_ID, Vec3::ZERO)];
+        w.model_state_mut(b).unwrap().posed.root_node = Some((Vec3::ZERO, Quat::IDENTITY));
         w.sync_bind(b, a);
         on_attach_point_event(&mut w, a, ATTACKER_ATTACH_EVENT, &text(RATE));
         on_attach_point_event(&mut w, b, VICTIM_ATTACH_EVENT, &text(RATE));
@@ -2189,8 +2187,8 @@ mod tests {
     /// `a`'s link names `b`.
     fn running_pair() -> (crate::world::World, u32, u32) {
         let (mut w, a, b) = pair(HOOK);
-        w.get_mut(a).unwrap().posed.crust_nodes = vec![(HOOK_ID, Vec3::ZERO)];
-        w.get_mut(b).unwrap().posed.root_node = Some((Vec3::ZERO, Quat::IDENTITY));
+        w.model_state_mut(a).unwrap().posed.crust_nodes = vec![(HOOK_ID, Vec3::ZERO)];
+        w.model_state_mut(b).unwrap().posed.root_node = Some((Vec3::ZERO, Quat::IDENTITY));
         w.sync_bind(b, a);
         on_attach_point_event(&mut w, a, ATTACKER_ATTACH_EVENT, &text(RATE));
         on_attach_point_event(&mut w, b, VICTIM_ATTACH_EVENT, &text(RATE));
@@ -2637,7 +2635,7 @@ mod tests {
         let (mut w, owner, partner) = pair(Vec3::ZERO);
         attach_record(&mut w, owner, true);
         assert_eq!(w.sync_align(owner).unwrap().record().unwrap().a, Some(HOOK_ID as u32));
-        w.get_mut(partner).unwrap().posed.crust_nodes.clear();
+        w.model_state_mut(partner).unwrap().posed.crust_nodes.clear();
         update_record(&mut w, owner);
         assert_eq!(w.sync_align(owner).unwrap().record().unwrap().a, None);
     }
@@ -2655,7 +2653,7 @@ mod tests {
         let (mut w, owner, _) = pair(Vec3::ZERO);
         attach_record(&mut w, owner, true);
         assert!(w.sync_align(owner).unwrap().record().unwrap().b.is_some());
-        w.get_mut(owner).unwrap().posed.root_node = None;
+        w.model_state_mut(owner).unwrap().posed.root_node = None;
         update_record(&mut w, owner);
         assert_eq!(w.sync_align(owner).unwrap().record().unwrap().b, None);
     }

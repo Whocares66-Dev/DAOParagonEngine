@@ -538,10 +538,10 @@ fn ask(
             continue;
         }
         studio.asked.insert(id);
-        let appearance = paper
-            .iter()
-            .find(|_| id == PAPERDOLL)
-            .map_or_else(|| rules.get(id).map_or(0, |o| o.appearance), |(_, p)| p.appearance);
+        let appearance = paper.iter().find(|_| id == PAPERDOLL).map_or_else(
+            || rules.model_state(id).map_or(0, |o| o.appearance),
+            |(_, p)| p.appearance,
+        );
         // A static portrait needs no render.
         if let Some(name) = override_of(&install.0, appearance) {
             names.0.insert(id, name.to_ascii_lowercase());
@@ -617,7 +617,7 @@ fn subject(
         let o = world.get(member);
         (
             o.map_or_else(String::new, |o| o.tag.clone()),
-            o.map_or(0, |o| o.appearance),
+            world.model_state(member).map_or(0, |m| m.appearance),
             o.map_or(
                 paragon_core::world::creature::appearance::GENDER_CONSTRUCTED,
                 paragon_core::world::creature::appearance::gender,

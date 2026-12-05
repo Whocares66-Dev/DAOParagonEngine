@@ -191,7 +191,7 @@ pub(super) fn update_camera(
         let data = data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data);
         paragon_core::game::combat::attack::reach::per_space_of(
             data.unwrap_or(&paragon_core::game::NoTables),
-            world.get(id).map_or(0, |o| o.appearance),
+            world.model_state(id).map_or(0, |o| o.appearance),
         )
     };
     let target = followed.walkers.single().ok().map(|(walker, at, object, tree)| {
@@ -200,11 +200,12 @@ pub(super) fn update_camera(
         // appearance's; on it, or with no appearance, its `head` bone's height over its model, 1.75 with none.
         let o = object.and_then(|d| world.drawn(d));
         let on_list = o.is_some_and(|o| world.interface.camera_followed.contains(&o.id));
-        let appearance = o
-            .filter(|o| o.appearance > 0 && !on_list)
+        let appearance = object
+            .and_then(|d| world.drawn_model_state(d))
+            .filter(|m| m.appearance > 0 && !on_list)
             .zip(followed.install.as_ref())
-            .map(|(o, install)| {
-                let (appearance, gender) = tree.map_or((o.appearance, 0), |t| (t.appearance, t.gender));
+            .map(|(m, install)| {
+                let (appearance, gender) = tree.map_or((m.appearance, 0), |t| (t.appearance, t.gender));
                 *followed.heights.entry((appearance, gender)).or_insert_with(|| {
                     crate::world::level::creature_spawn::appearance_height(&install.0, appearance, gender)
                 })

@@ -153,7 +153,7 @@ pub enum DeathblowStarted {
 
 /// A creature's apr_base row: the world's, else the host's (a template with no Appearance field leaves the world's at 0).
 fn appearance_of(world: &World, id: u32, look: Option<i32>) -> Option<i32> {
-    world.get(id).map(|o| o.appearance).filter(|a| *a != 0).or(look)
+    world.model_state(id).map(|o| o.appearance).filter(|a| *a != 0).or(look)
 }
 
 /// `Commands::DeathblowStart` (0x00745E10) of `attacker`'s blow at `target` (the command's object 0), the script's type `kind`

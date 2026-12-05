@@ -2254,7 +2254,7 @@ mod tests {
                 .saved_heraldry(),
             [0xFF, 0xFF, 0xFF, 5, 0xFF, 0xFF, 0xFF]
         );
-        w.get_mut(c).unwrap().gore = 0.75;
+        w.model_state_mut(c).unwrap().gore = 0.75;
         assert_eq!(w.gore_level(c), 0.75);
         w.interface.show_gore = false;
         assert_eq!(w.gore_level(c), 0.0, "the option off: 0");

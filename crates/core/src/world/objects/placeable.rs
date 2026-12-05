@@ -570,7 +570,9 @@ impl StateRow {
 pub(crate) fn state_row(world: &World, data: Option<&dyn Data>, o: u32, state: Option<i32>) -> Option<StateRow> {
     let p = world.get(o)?;
     let state = state.unwrap_or_else(|| state_of(p));
-    data?.placeable_state(p.appearance, state).map(StateRow::from_cells)
+    data?
+        .placeable_state(world.model_state(o)?.appearance, state)
+        .map(StateRow::from_cells)
 }
 
 /// A placeable's state (+0x658), 0 for any other object.
@@ -613,10 +615,10 @@ pub fn base_type_is_door(world: &World, data: Option<&dyn Data>, o: u32) -> bool
         .get(o)
         .filter(|p| p.kind == ObjectType::Placeable)
         .is_some_and(|p| {
-            p.placeable
-                .as_ref()
-                .and_then(|h| h.base_type)
-                .map_or_else(|| is_door(data, p.appearance), |t| t & 0xFF == DOOR_BASE_TYPE)
+            p.placeable.as_ref().and_then(|h| h.base_type).map_or_else(
+                || is_door(data, world.model_state(o).map_or(0, |m| m.appearance)),
+                |t| t & 0xFF == DOOR_BASE_TYPE,
+            )
         })
 }
 
@@ -625,10 +627,10 @@ pub fn base_type_is_door(world: &World, data: Option<&dyn Data>, o: u32) -> bool
 /// from the end of its last transition. A destroy already pending keeps its own time. The host calls this where the clip
 /// ends.
 pub fn placeable_animation_done(world: &mut World, data: Option<&dyn Data>, o: u32) {
+    let appearance = world.model_state(o).map_or(0, |m| m.appearance);
     let Some(p) = world.get_mut(o).filter(|p| p.kind == ObjectType::Placeable) else {
         return;
     };
-    let appearance = p.appearance;
     if let Some(placeable) = p.placeable.as_mut() {
         placeable.transition_playing = false;
         // The same event in `OnAnimationEvent` (0x0074C360, case 13): a door's moving word cleared. Only a door's is
@@ -680,7 +682,7 @@ impl Functions<'_> {
         let Some(p) = self.game.world.get(o).filter(|p| p.placeable.is_some()) else {
             return;
         };
-        let appearance = p.appearance;
+        let appearance = self.game.world.model_state(o).map_or(0, |m| m.appearance);
         let old = state_of(p);
         // A host with rows but no count has a table with no rows to clamp against.
         let Some(count) = self

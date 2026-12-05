@@ -224,16 +224,21 @@ pub struct Door {
 /// of the controller with BlockVis (DAOLib dev/COMBAT.md), found by the walk over all the table's states (0x00750BE5 `index <
 /// [table + 0x20]`); it blocks while active and its state has BlockVis (0x0074BCC0). `blocks_in(appearance, state)` is that state's
 /// BlockVis, none past the table's last state (the app keeps each (appearance, state)'s from the install).
-pub fn door_of(o: &Object, activity: &Activity, mut blocks_in: impl FnMut(i32, i32) -> Option<bool>) -> Option<Door> {
+pub fn door_of(
+    o: &Object,
+    activity: &Activity,
+    model: &crate::world::state::object::model_state::ModelState,
+    mut blocks_in: impl FnMut(i32, i32) -> Option<bool>,
+) -> Option<Door> {
     let a = o.placeable.as_ref().map(|h| h.rooms.room_1).unwrap_or(-1);
     let b = o.placeable.as_ref().map(|h| h.rooms.room_2).unwrap_or(-1);
-    if (a == -1 && b == -1) || a == b || o.appearance <= 0 {
+    if (a == -1 && b == -1) || a == b || model.appearance <= 0 {
         return None;
     }
     let state = o.placeable.as_ref().map_or(0, |p| p.state());
     let mut registered = false;
     for s in 0.. {
-        match blocks_in(o.appearance, s) {
+        match blocks_in(model.appearance, s) {
             Some(true) => {
                 registered = true;
                 break;
@@ -244,7 +249,7 @@ pub fn door_of(o: &Object, activity: &Activity, mut blocks_in: impl FnMut(i32, i
     }
     registered.then(|| Door {
         pair: (a.min(b), a.max(b)),
-        blocks: activity.active && blocks_in(o.appearance, state) == Some(true),
+        blocks: activity.active && blocks_in(model.appearance, state) == Some(true),
     })
 }
 
@@ -592,9 +597,10 @@ impl World {
         let Some(door) = self
             .get(placeable)
             .zip(self.activity(placeable))
-            .and_then(|(o, activity)| {
-                let count = data.placeable_state_count(o.appearance).unwrap_or(0);
-                door_of(o, activity, |appearance, state| {
+            .zip(self.model_state(placeable))
+            .and_then(|((o, activity), model)| {
+                let count = data.placeable_state_count(model.appearance).unwrap_or(0);
+                door_of(o, activity, model, |appearance, state| {
                     (state < count).then(|| {
                         data.placeable_state(appearance, state).is_some_and(|cells| {
                             crate::world::objects::placeable::StateRow::from_cells(cells).blocks_sight()

@@ -316,9 +316,10 @@ const ENTER: i32 = 8;
 fn hero_at_row(row: i32) -> (World, u32) {
     let mut w = world();
     let hero = w.create_hero();
+    let m = w.model_state_mut(hero).unwrap();
+    m.appearance = row;
+    m.lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
     let h = w.get_mut(hero).unwrap();
-    h.appearance = row;
-    h.lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
     crate::test_support::creature_data_mut(h).voice.sound_set = "ss_other".into();
     crate::test_support::creature_data_mut(h).voice.default_sound_set = "ss_default".into();
     (w, hero)

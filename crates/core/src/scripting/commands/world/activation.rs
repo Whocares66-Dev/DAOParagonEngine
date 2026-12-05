@@ -26,12 +26,12 @@ impl Functions<'_> {
         let Some(object) = self.game.world.object(o) else {
             return Ok(());
         };
-        let Some(activity) = self.game.world.activity(o) else {
+        let (Some(activity), Some(model)) = (self.game.world.activity(o), self.game.world.model_state(o)) else {
             return Ok(());
         };
         let (kind, appearance, gender, is_active, pending) = (
             object.kind,
-            object.appearance,
+            model.appearance,
             appearance::gender(object),
             activity.is_active(), // slot 0x6C, called at 0x00661992 (activate) and 0x00661A91 (deactivate)
             activity.deactivating,

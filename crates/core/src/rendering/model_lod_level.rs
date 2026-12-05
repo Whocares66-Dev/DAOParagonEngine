@@ -1,7 +1,7 @@
 //! `CCObject`'s model level of detail: `GetModelLodLevel`, `RestoreLodState` and the levels a cutscene forces.
 
 use crate::world::World;
-use crate::world::state::object::Object;
+use crate::world::state::object::model_state::ModelState;
 
 /// The LOD class a `CCObject` is constructed with (+0x240, 0x00699AB2), and the two it is later given: a member of the party or the
 /// non-party followers (0x00637760, 0x00634352), and a former one or one given an appearance (0x0063791A, 0x00631E80, 0x006C1551).
@@ -35,19 +35,20 @@ impl World {
     }
 
     /// `CCObject::RestoreLodState` (0x006952C0), called by `Conversation::ReleaseLookAt` (0x007F2839): the object's kept levels
-    /// set back and its keeping cleared ([`Object::restore_lod_state`]), and between the two the kept model level handed to
-    /// slot 0x144 (CALL at 0x006952E0: `CCCreature::SetModelLodLevel` 0x0069F180 for a creature, which hands it to the model as
-    /// a band, [`crate::rendering::lod_band::set_band`], as the band pass does). The model level comes back on the restored levels; an
-    /// object with no model ([`crate::world::WorldState::model_levels`] without it) takes nothing (the null model at 0x00695E2B). A kept
-    /// [`NO_MODEL_LEVEL`] is handed as no band: the model's choice reads it as band 0's row (`LodManager::LevelOrderRow`
-    /// 0x00617024), as [`crate::rendering::model_node::lod_of_band`] reads no band.
+    /// set back and its keeping cleared ([`ModelState::restore_lod_state`]), and between the two the kept model level
+    /// handed to slot 0x144 (CALL at 0x006952E0: `CCCreature::SetModelLodLevel` 0x0069F180 for a creature, which hands
+    /// it to the model as a band, [`crate::rendering::lod_band::set_band`], as the band pass does). The model level
+    /// comes back on the restored levels; an object with no model ([`crate::world::WorldState::model_levels`] without
+    /// it) takes nothing (the null model at 0x00695E2B). A kept [`NO_MODEL_LEVEL`] is handed as no band: the model's
+    /// choice reads it as band 0's row (`LodManager::LevelOrderRow` 0x00617024), as
+    /// [`crate::rendering::model_node::lod_of_band`] reads no band.
     ///
     /// Left: slot 0x144 of an object that is not a creature (`CCObject::SetModelLodLevel` 0x00695E00, a bound placeable's),
     /// which sets its model's level with no AI level to choose. Paragon keeps no band for a placeable
     /// ([`crate::rendering::lod_band::set_band`] stores a creature's only, as in [`crate::world::objects::scene::active_changed`]) and draws its model at
     /// one level, so nothing would read it.
     pub fn restore_lod_state(&mut self, object: u32) {
-        let Some(model_level) = self.get_mut(object).map(Object::restore_lod_state) else {
+        let Some(model_level) = self.model_state_mut(object).map(ModelState::restore_lod_state) else {
             return;
         };
         if self.model_levels.contains_key(&object) {
@@ -90,7 +91,7 @@ mod lod_state_tests {
     fn save_lod_state_0x006952a0_after_the_force_keeps_the_cuts_levels_past_the_release() {
         let mut w = World::default();
         let hero = w.hero();
-        let o = w.get_mut(hero).unwrap();
+        let o = w.model_state_mut(hero).unwrap();
         assert_eq!(o.unavailable_levels, 0);
         o.force_model_level(-1);
         o.save_lod_state(NO_MODEL_LEVEL);
@@ -98,7 +99,7 @@ mod lod_state_tests {
         assert_eq!(o.unavailable_levels, MODEL_LEVELS);
         assert_eq!(o.saved_unavailable_levels, 0);
         // A save before any force keeps level 1's bit, as `GetUnavailableLevels` answers it (0x00A5CB10).
-        let mut fresh = w.get(hero).unwrap().clone();
+        let mut fresh = w.model_state(hero).unwrap().clone();
         fresh.unavailable_levels = 0;
         fresh.save_lod_state(NO_MODEL_LEVEL);
         fresh.restore_lod_state();
@@ -111,7 +112,7 @@ mod lod_state_tests {
     fn get_unavailable_levels_0x00695240_sets_level_1_on_a_models_levels() {
         let mut w = World::default();
         let hero = w.hero();
-        let o = w.get_mut(hero).unwrap();
+        let o = w.model_state_mut(hero).unwrap();
         assert_eq!(o.get_unavailable_levels(), LEVEL_1_UNAVAILABLE);
         o.force_model_level(0);
         assert_eq!(
@@ -128,7 +129,7 @@ mod lod_state_tests {
     fn get_unavailable_levels_0x00695240_passes_the_other_levels_through() {
         let mut w = World::default();
         let hero = w.hero();
-        let o = w.get_mut(hero).unwrap();
+        let o = w.model_state_mut(hero).unwrap();
         for levels in [0b0001, 0b0100, 0b1000, 0b1101, 0b0010, 0b1111] {
             o.unavailable_levels = levels;
             assert_eq!(o.get_unavailable_levels(), levels | LEVEL_1_UNAVAILABLE, "{levels:#b}");
@@ -143,7 +144,7 @@ mod lod_state_tests {
     fn get_unavailable_levels_0x00695240_is_what_save_lod_state_keeps() {
         let mut w = World::default();
         let placeable = w.add(ObjectType::Placeable, "q", "q", w.module(), Vec3::ZERO);
-        let o = w.get_mut(placeable).unwrap();
+        let o = w.model_state_mut(placeable).unwrap();
         // Forced to level 1, the one level the force leaves free and the answer takes away again.
         o.force_model_level(1);
         assert_eq!(o.unavailable_levels & LEVEL_1_UNAVAILABLE, 0);
@@ -160,8 +161,8 @@ mod lod_state_tests {
     fn save_lod_state_0x006952a0_keeps_the_levels_with_level_1() {
         let mut w = World::default();
         let hero = w.hero();
-        let o = w.get_mut(hero).unwrap();
-        o.unavailable_levels = 0b0101;
+        w.model_state_mut(hero).unwrap().unavailable_levels = 0b0101;
+        let o = w.model_state_mut(hero).unwrap();
         o.save_lod_state(NO_MODEL_LEVEL);
         assert_eq!(o.saved_unavailable_levels, 0b0101 | LEVEL_1_UNAVAILABLE);
     }
@@ -175,14 +176,14 @@ mod lod_state_tests {
         w.model_levels.insert(hero, 3);
         let level = w.get_model_lod_level(hero);
         assert_eq!(level, 3);
-        w.get_mut(hero).unwrap().save_lod_state(level);
-        assert_eq!(w.get(hero).unwrap().saved_model_level, 3);
+        w.model_state_mut(hero).unwrap().save_lod_state(level);
+        assert_eq!(w.model_state(hero).unwrap().saved_model_level, 3);
 
         let placeable = w.add(ObjectType::Placeable, "q", "q", w.module(), Vec3::ZERO);
         let none = w.get_model_lod_level(placeable);
         assert_eq!(none, NO_MODEL_LEVEL);
-        w.get_mut(placeable).unwrap().save_lod_state(none);
-        assert_eq!(w.get(placeable).unwrap().saved_model_level, NO_MODEL_LEVEL);
+        w.model_state_mut(placeable).unwrap().save_lod_state(none);
+        assert_eq!(w.model_state(placeable).unwrap().saved_model_level, NO_MODEL_LEVEL);
     }
 
     /// `SaveLodState` writes only +0x424 and +0x428: the model's stored levels and the level it is drawn at are read, not
@@ -193,8 +194,8 @@ mod lod_state_tests {
         let hero = w.hero();
         w.model_levels.insert(hero, 2);
         let level = w.get_model_lod_level(hero);
-        let o = w.get_mut(hero).unwrap();
-        o.unavailable_levels = 0b1000;
+        w.model_state_mut(hero).unwrap().unavailable_levels = 0b1000;
+        let o = w.model_state_mut(hero).unwrap();
         o.save_lod_state(level);
         assert_eq!(o.unavailable_levels, 0b1000);
         assert_eq!(w.model_levels.get(&hero), Some(&2));
@@ -205,8 +206,8 @@ mod lod_state_tests {
     fn save_lod_state_0x006952a0_a_second_save_replaces_the_first() {
         let mut w = World::default();
         let hero = w.hero();
-        let o = w.get_mut(hero).unwrap();
-        o.unavailable_levels = 0b1001;
+        w.model_state_mut(hero).unwrap().unavailable_levels = 0b1001;
+        let o = w.model_state_mut(hero).unwrap();
         o.save_lod_state(3);
         o.unavailable_levels = 0b0100;
         o.save_lod_state(0);
@@ -231,12 +232,15 @@ mod lod_state_tests {
     fn restore_lod_state_0x006952c0_puts_the_kept_levels_back() {
         let mut w = World::default();
         let c = modelled_creature(&mut w, 0);
-        let o = w.get_mut(c).unwrap();
-        o.unavailable_levels = 0b0100;
+        w.model_state_mut(c).unwrap().unavailable_levels = 0b0100;
+        let o = w.model_state_mut(c).unwrap();
         o.save_lod_state(0);
         o.unavailable_levels = MODEL_LEVELS;
         w.restore_lod_state(c);
-        assert_eq!(w.get(c).unwrap().unavailable_levels, 0b0100 | LEVEL_1_UNAVAILABLE);
+        assert_eq!(
+            w.model_state(c).unwrap().unavailable_levels,
+            0b0100 | LEVEL_1_UNAVAILABLE
+        );
     }
 
     /// The kept model level goes to slot 0x144 (0x006952E0, `CCCreature::SetModelLodLevel` 0x0069F180): the creature's band
@@ -247,7 +251,7 @@ mod lod_state_tests {
         for kept in [0, 2, 3] {
             let c = modelled_creature(&mut w, kept);
             let level = w.get_model_lod_level(c);
-            w.get_mut(c).unwrap().save_lod_state(level);
+            w.model_state_mut(c).unwrap().save_lod_state(level);
             crate::rendering::lod_band::set_band(&mut w, c, Some(if kept == 3 { 0 } else { 3 }));
             w.restore_lod_state(c);
             assert_eq!(crate::rendering::lod_band::band(&w, c), Some(kept), "kept {kept}");
@@ -262,7 +266,7 @@ mod lod_state_tests {
         let mut w = World::default();
         let c = modelled_creature(&mut w, 0);
         let level = w.get_model_lod_level(c);
-        w.get_mut(c).unwrap().save_lod_state(level);
+        w.model_state_mut(c).unwrap().save_lod_state(level);
         crate::rendering::lod_band::set_band(&mut w, c, Some(3));
         let far = crate::ai::ai_level::ai_level(&w, c);
         assert_eq!(far, 2);
@@ -280,13 +284,13 @@ mod lod_state_tests {
     fn restore_lod_state_0x006952c0_the_band_is_chosen_with_the_restored_levels() {
         let mut w = World::default();
         let c = modelled_creature(&mut w, 0);
-        let o = w.get_mut(c).unwrap();
+        let o = w.model_state_mut(c).unwrap();
         o.force_model_level(2);
         o.save_lod_state(0);
         // Held at level 3 alone during the conversation.
         o.force_model_level(3);
         w.restore_lod_state(c);
-        let o = w.get(c).unwrap();
+        let o = w.model_state(c).unwrap();
         let drawn = crate::rendering::model_node::lod_of_band_unavailable(
             crate::rendering::lod_band::band(&w, c),
             o.unavailable_levels,
@@ -300,11 +304,11 @@ mod lod_state_tests {
     fn restore_lod_state_0x006952c0_clears_what_it_kept() {
         let mut w = World::default();
         let c = modelled_creature(&mut w, 2);
-        let o = w.get_mut(c).unwrap();
-        o.unavailable_levels = 0b1000;
+        w.model_state_mut(c).unwrap().unavailable_levels = 0b1000;
+        let o = w.model_state_mut(c).unwrap();
         o.save_lod_state(2);
         w.restore_lod_state(c);
-        let o = w.get(c).unwrap();
+        let o = w.model_state(c).unwrap();
         assert_eq!(o.saved_unavailable_levels, 0);
         assert_eq!(o.saved_model_level, NO_MODEL_LEVEL);
         assert_eq!(o.unavailable_levels, 0b1000 | LEVEL_1_UNAVAILABLE);
@@ -323,12 +327,12 @@ mod lod_state_tests {
             .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         crate::rendering::lod_band::set_band(&mut w, c, Some(3));
         let ai = crate::ai::ai_level::ai_level(&w, c);
-        w.get_mut(c).unwrap().save_lod_state(0);
+        w.model_state_mut(c).unwrap().save_lod_state(0);
         w.restore_lod_state(c);
         assert_eq!(crate::rendering::lod_band::band(&w, c), Some(3));
         assert_eq!(crate::ai::ai_level::ai_level(&w, c), ai);
-        assert_eq!(w.get(c).unwrap().saved_model_level, NO_MODEL_LEVEL);
-        assert_eq!(w.get(c).unwrap().saved_unavailable_levels, 0);
+        assert_eq!(w.model_state(c).unwrap().saved_model_level, NO_MODEL_LEVEL);
+        assert_eq!(w.model_state(c).unwrap().saved_unavailable_levels, 0);
     }
 
     /// A kept -1 (+0x428 as constructed, 0x006999A5) is handed to slot 0x144 as the band -1, which the model's choice reads
@@ -339,7 +343,7 @@ mod lod_state_tests {
         let mut w = World::default();
         let c = modelled_creature(&mut w, 3);
         crate::rendering::lod_band::set_band(&mut w, c, Some(3));
-        assert_eq!(w.get(c).unwrap().saved_model_level, NO_MODEL_LEVEL);
+        assert_eq!(w.model_state(c).unwrap().saved_model_level, NO_MODEL_LEVEL);
         w.restore_lod_state(c);
         assert_eq!(crate::rendering::lod_band::band(&w, c), Some(0));
         assert_eq!(crate::ai::ai_level::ai_level(&w, c), 4);
@@ -351,7 +355,7 @@ mod lod_state_tests {
         let mut w = World::default();
         let c = modelled_creature(&mut w, 2);
         let level = w.get_model_lod_level(c);
-        w.get_mut(c).unwrap().save_lod_state(level);
+        w.model_state_mut(c).unwrap().save_lod_state(level);
         crate::rendering::lod_band::set_band(&mut w, c, Some(3));
         scene_objects::release_look_at(&mut crate::scripting::delivery::functions(&mut w).game, c, None);
         assert_eq!(crate::rendering::lod_band::band(&w, c), Some(2));
@@ -363,7 +367,7 @@ mod lod_state_tests {
     fn save_lod_state_0x006952a0_kept_level_is_minus_1_before_and_after() {
         let mut w = World::default();
         let hero = w.hero();
-        let o = w.get_mut(hero).unwrap();
+        let o = w.model_state_mut(hero).unwrap();
         assert_eq!(o.saved_model_level, NO_MODEL_LEVEL);
         o.save_lod_state(2);
         o.restore_lod_state();

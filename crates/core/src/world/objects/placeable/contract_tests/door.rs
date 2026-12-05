@@ -25,11 +25,11 @@ fn a_door_blocks_while_active_and_shut() {
 #[test]
 fn a_doors_fade_is_written_at_its_state_change_and_the_scenes_edges() {
     const EFFECT: f32 = 0.25;
-    let fade = |w: &World, p: u32| seen(w, p).fade_scale;
+    let fade = |w: &World, p: u32| w.model_state(p).unwrap().fade_scale;
     let (mut w, p, _) = stage(DOOR, CLOSED);
     set_state(&mut w, p, OPENED);
     assert_eq!(fade(&w, p), OPEN_DOOR_ALPHA);
-    object(&mut w, p).fade_scale = EFFECT;
+    w.model_state_mut(p).unwrap().fade_scale = EFFECT;
     assert_eq!(fade(&w, p), EFFECT, "nothing writes it between the calls");
     set_state(&mut w, p, CLOSED);
     assert_eq!(fade(&w, p), 1.0);
@@ -40,7 +40,7 @@ fn a_doors_fade_is_written_at_its_state_change_and_the_scenes_edges() {
     doors(&mut w).show_doors_for_scene(true);
     assert_eq!(fade(&w, p), OPEN_DOOR_ALPHA, "the scene's end");
     let (mut w, chest, _) = stage(CHEST, CLOSED);
-    object(&mut w, chest).fade_scale = EFFECT;
+    w.model_state_mut(chest).unwrap().fade_scale = EFFECT;
     set_state(&mut w, chest, OPENED);
     assert_eq!(fade(&w, chest), EFFECT, "not a door");
 }

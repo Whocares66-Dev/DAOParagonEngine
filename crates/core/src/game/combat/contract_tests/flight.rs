@@ -462,7 +462,7 @@ fn caster_world(appearance: i32) -> (World, u32, u32) {
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let caster = world.add(ObjectType::Creature, "caster", "caster", area, Vec3::ZERO);
-    world.get_mut(caster).unwrap().appearance = appearance;
+    world.model_state_mut(caster).unwrap().appearance = appearance;
     let door = world.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
     (world, caster, door)
 }
@@ -482,7 +482,7 @@ fn the_skip_is_the_casters_space_now_plus_1_2_m() {
     // The attack's appearance table: row 1's PerSpace 0.35, row 7's 0.7.
     let (mut w, caster, door) = caster_world(1);
     assert_eq!(skip_of(&mut w, caster), 0.35 + ARROW_SWEEP_BEYOND_SPACE, "row 1");
-    w.get_mut(caster).unwrap().appearance = 7;
+    w.model_state_mut(caster).unwrap().appearance = 7;
     assert_eq!(
         skip_of(&mut w, caster),
         0.7 + ARROW_SWEEP_BEYOND_SPACE,

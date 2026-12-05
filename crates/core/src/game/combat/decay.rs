@@ -105,7 +105,7 @@ pub fn corpse_fade(world: &World, creature: u32) -> Option<f32> {
 
 /// A creature's `DecayBehaviour` (0x006A3A80), 0 where the host cannot say.
 pub(crate) fn behaviour(world: &World, tables: &dyn Data, creature: u32) -> i32 {
-    let appearance = world.get(creature).map_or(0, |o| o.appearance & 0xFFFF);
+    let appearance = world.model_state(creature).map_or(0, |o| o.appearance & 0xFFFF);
     tables.decay_behaviour(appearance).unwrap_or(0)
 }
 
@@ -279,10 +279,8 @@ pub fn decay_corpses_shown(game: &mut Game<'_>, seconds: f32) {
 /// 0x006BE781 `CALL UpdateCorpseDecay` with `[ESP+0x1C]`, the ms): a hidden creature, its own update time (`ObjectTimer`
 /// +8), all the frames since its last update.
 pub fn decay_corpse_hidden(game: &mut Game<'_>, id: u32, seconds: f32) {
-    let hidden = game
-        .world
-        .get(id)
-        .is_some_and(|o| o.kind == ObjectType::Creature && !o.scene.shown());
+    let hidden = game.world.get(id).is_some_and(|o| o.kind == ObjectType::Creature)
+        && game.world.model_state(id).is_some_and(|m| !m.scene.shown());
     if hidden {
         // The update's own whole milliseconds, as they are (`PUSH [ESP+0x1C]`), not made seconds and back.
         let ms = game.world.update_ms(id, crate::ai::ai_slice::ms_of(seconds));
@@ -390,7 +388,7 @@ mod tests {
     fn corpse(w: &mut World, appearance: i32) -> u32 {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        w.get_mut(c).unwrap().appearance = appearance;
+        w.model_state_mut(c).unwrap().appearance = appearance;
         w.set_dead_for_test(c, true);
         // Its death effect, DEATH raised (flag 3): what `HasTopDeathEffect(true)` asks before any decay (0x006BC691).
         w.effects_mut(c).unwrap().push(crate::game::effects::EffectData {
@@ -550,7 +548,7 @@ mod tests {
         }
         crate::world::objects::placeables::set_is_body_bag(&mut w, bag, 1);
         // The test's data reads an appearance as its DecayBehaviour: 3 decays.
-        w.get_mut(c).unwrap().appearance = DECAYING_APPEARANCE;
+        w.model_state_mut(c).unwrap().appearance = DECAYING_APPEARANCE;
         run(&mut w, 1.0, 62);
         // The decay cleared the bag's flag (CALL 0x0075276D), so the creature's destructor left the bag (0x006BB17F) and
         // its link to the creature as it was.
@@ -1593,7 +1591,7 @@ mod tests {
         w.put_in_area(hero, area);
         let hidden = corpse(&mut w, 0);
         w.put_in_area(hidden, area);
-        w.get_mut(hidden).unwrap().scene = crate::world::objects::scene::Scene::gone();
+        w.model_state_mut(hidden).unwrap().scene = crate::world::objects::scene::Scene::gone();
         crate::ai::ai_level::update_all_ai_levels(&mut w);
         w.frozen.insert(shown);
         w.frozen.insert(hidden);
@@ -1790,7 +1788,7 @@ mod corpse_tests {
         const GONE: i32 = 0x7fff_0000;
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        w.get_mut(c).unwrap().appearance = MADE_AS;
+        w.model_state_mut(c).unwrap().appearance = MADE_AS;
         let bag = w.add(
             crate::world::state::object::ObjectType::Placeable,
             "bag",
@@ -1810,7 +1808,7 @@ mod corpse_tests {
             Some(0),
             "nothing is cached before an ask"
         );
-        w.get_mut(c).unwrap().appearance = AT_FIRST_ASK;
+        w.model_state_mut(c).unwrap().appearance = AT_FIRST_ASK;
         cache_body_bag_appearance_type(&mut w, bag, None);
         assert_eq!(
             w.get(bag)
@@ -1821,7 +1819,7 @@ mod corpse_tests {
                 .as_ref(),
             Some(&AT_FIRST_ASK)
         );
-        w.get_mut(c).unwrap().appearance = LATER;
+        w.model_state_mut(c).unwrap().appearance = LATER;
         cache_body_bag_appearance_type(&mut w, bag, None);
         assert_eq!(
             w.get(bag)
@@ -1869,8 +1867,8 @@ mod corpse_tests {
         let (mut w, area) = world();
         let held = creature(&mut w, area, 0, Vec3::ZERO);
         let passed = creature(&mut w, area, 0, Vec3::ZERO);
-        w.get_mut(held).unwrap().appearance = HELD;
-        w.get_mut(passed).unwrap().appearance = WIDE;
+        w.model_state_mut(held).unwrap().appearance = HELD;
+        w.model_state_mut(passed).unwrap().appearance = WIDE;
         let bag = w.add(
             crate::world::state::object::ObjectType::Placeable,
             "bag",

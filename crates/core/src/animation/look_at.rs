@@ -721,9 +721,9 @@ pub fn get_model_placement(
 /// Where another object's eyes are for the candidate slots (`GetObjectEyePlacement` with `aim`, outPos alone): its model's hook, else
 /// its own place.
 pub fn eyes_of(world: &crate::world::World, object: u32, aim: Option<&AimInfo>) -> Option<Vec3> {
-    let (o, at) = (world.get(object)?, world.place(object)?);
+    let (o, at, model) = (world.get(object)?, world.place(object)?, world.model_state(object)?);
     // An object of another class holds no model pose: its own place.
-    let pose = o.creature_data().map(|_| ModelPose::of(&o.posed));
+    let pose = o.creature_data().map(|_| ModelPose::of(&model.posed));
     // The flat unit direction of its facing (`Vector3::FromAngle` 0x004EAE30 of `ToAngle`'s degrees).
     let facing = Vec3::from_angle(at.facing());
     Some(object_eye_placement(pose.as_ref(), at.position, facing, None, aim).position)
@@ -3466,7 +3466,7 @@ mod tests {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let creature = world.add(ObjectType::Creature, "c", "", area, Vec3::new(9.0, 9.0, 0.0));
-        world.get_mut(creature).unwrap().posed.crust_nodes = vec![
+        world.model_state_mut(creature).unwrap().posed.crust_nodes = vec![
             (1, Vec3::new(1.0, 0.0, 0.0)),
             (5, Vec3::new(2.0, 0.0, 0.0)),
             (5, Vec3::new(3.0, 0.0, 0.0)),
@@ -3508,8 +3508,8 @@ mod tests {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let creature = world.add(ObjectType::Creature, "c", "", area, Vec3::new(9.0, 9.0, 0.0));
-        assert!(world.get(creature).unwrap().posed.crust_nodes.is_empty());
-        let empty = ModelPose::of(&world.get(creature).unwrap().posed);
+        assert!(world.model_state(creature).unwrap().posed.crust_nodes.is_empty());
+        let empty = ModelPose::of(&world.model_state(creature).unwrap().posed);
         assert_eq!(
             model_eye_placement(Some(&empty), None, Some(&AimInfo { hook: 5, point: None })),
             None

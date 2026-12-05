@@ -743,7 +743,9 @@ pub fn blocks_sight(world: &World, data: &dyn Data, door: u32) -> bool {
     let Some(o) = world.get(door) else { return false };
     let state = o.placeable.as_ref().map_or(0, |p| p.state());
     world.activity(door).is_some_and(|a| a.active)
-        && data.placeable_state(o.appearance, state).is_some_and(|r| r[6] != 0)
+        && world
+            .model_state(door)
+            .is_some_and(|m| data.placeable_state(m.appearance, state).is_some_and(|r| r[6] != 0))
 }
 
 /// Whether the party's tracking holds `o` (the newcomers' loop of `0x006B8540`, 0x006B87A2-0x006B8820): a Trackable

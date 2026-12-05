@@ -51,7 +51,7 @@ pub(in crate::game::carry_out) fn start_conversation_start(
         .unwrap_or(crate::scripting::value::OBJECT_INVALID);
     let talk = Entry::giving_way(SubAction::Talk { target, waited: false });
     let (Some(listener), Some(speaker), Some(speaker_place)) =
-        (world.place(target), world.get(object), world.place(object))
+        (world.place(target), world.model_state(object), world.place(object))
     else {
         return vec![talk];
     };

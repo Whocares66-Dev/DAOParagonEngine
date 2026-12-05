@@ -14,7 +14,7 @@ use paragon_core::math::Quat as CoreQuat;
 use paragon_data::tables::Tables;
 
 /// SetGore (45; `ActionSetGore::Update` 0x007CFCA0, core's `action_set_gore_update`, which says what takes the level): a
-/// mapped creature's appearance through its setter (`Object::set_gore`, `CAppearance::SetGore` 0x00747C40, called at
+/// mapped creature's appearance through its setter (`World::set_gore`, `CAppearance::SetGore` 0x00747C40, called at
 /// 0x007CFCC3: within 0 and 1), the creature's own level being what its model then draws (`CCCreature::ApplyGoreLevel`
 /// 0x006B73C0, `creature/gore.rs`); or, for an actor with no creature, the figure assembled from its creature template
 /// (the model `Actor::GetEntity` 0x007CF410 gives), its meshes straight (`SetModelGoreThreshold` 0x006B1BC0 at
@@ -78,14 +78,10 @@ pub(super) fn drive_gore(world: &mut World, scene: &mut SystemState<GoreScene>) 
     if !asked.is_empty() || !gone.is_empty() {
         let rules = seam::rules_mut(world);
         for (&object, &gore) in &asked {
-            if let Some(o) = rules.get_mut(object) {
-                o.set_gore(gore);
-            }
+            rules.set_gore(object, gore);
         }
         for object in gone {
-            if let Some(o) = rules.get_mut(object) {
-                o.set_gore(0.0);
-            }
+            rules.set_gore(object, 0.0);
         }
     }
     scene.apply(world);
@@ -366,7 +362,7 @@ mod tests {
             area,
             Vec3::ZERO.core(),
         );
-        world.get_mut(waiting).unwrap().gore = BEFORE;
+        world.model_state_mut(waiting).unwrap().gore = BEFORE;
         let mut app = App::new();
         seam::rules_into(app.world_mut(), world);
         app.init_resource::<Cutscenes>().add_systems(Update, drive_gore);
@@ -394,7 +390,7 @@ mod tests {
         playing.actors[1].object = Some(waiting);
         app.world_mut().resource_mut::<Cutscenes>().playing = Some(playing);
         app.update();
-        let gore_of = |app: &App, o: u32| seam::rules(app.world()).get(o).unwrap().gore;
+        let gore_of = |app: &App, o: u32| seam::rules(app.world()).model_state(o).unwrap().gore;
         assert_eq!(gore_of(&app, ran), 1.0, "clamped by the setter");
         assert_eq!(
             gore_of(&app, waiting),
@@ -427,8 +423,8 @@ mod tests {
             area,
             Vec3::ZERO.core(),
         );
-        world.get_mut(with).unwrap().gore = 0.4;
-        world.get_mut(without).unwrap().gore = 0.6;
+        world.model_state_mut(with).unwrap().gore = 0.4;
+        world.model_state_mut(without).unwrap().gore = 0.6;
         let mut app = App::new();
         seam::rules_into(app.world_mut(), world);
         app.init_resource::<Cutscenes>().add_systems(Update, drive_gore);
@@ -488,7 +484,7 @@ mod tests {
     }
 
     fn gore_of_object(app: &App, o: u32) -> f32 {
-        seam::rules(app.world()).get(o).unwrap().gore
+        seam::rules(app.world()).model_state(o).unwrap().gore
     }
 
     /// 0x007CFCA0 hands the action's level to `CAppearance::SetGore` (0x00747C40): one within 0 and 1 is stored as given,

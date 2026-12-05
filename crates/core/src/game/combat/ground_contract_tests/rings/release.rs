@@ -61,7 +61,7 @@ fn a_commands_end_releases_its_claim_on_that_targets_rings() {
         let dragon = matches!(ends, Ends::OnADragon);
         let target = creature(&mut world, if dragon { HANDS } else { HUMAN }, Vec3::ZERO);
         if dragon {
-            world.get_mut(target).unwrap().posed.crust_nodes =
+            world.model_state_mut(target).unwrap().posed.crust_nodes =
                 vec![(LEFT, xyz(3.0, 0.0, 0.0)), (RIGHT, xyz(-3.0, 0.0, 0.0))];
         }
         let a = creature(&mut world, HUMAN, xyz(8.0, 0.0, 0.0));

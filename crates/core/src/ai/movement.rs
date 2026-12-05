@@ -233,7 +233,7 @@ pub fn table_speed(tables: &dyn Data, appearance: i32, column: SpeedColumn) -> f
 pub fn get_speed(world: &World, tables: &dyn Data, creature: u32, column: SpeedColumn) -> f32 {
     // A creature of the world has its appearance row; an id of none has no row, and `GetFloat` leaves the preset.
     let table = world
-        .get(creature)
+        .model_state(creature)
         .map_or(GET_SPEED_PRESET, |o| table_speed(tables, o.appearance, column));
     let offset = world.party_state.catch_up.get(&creature).copied().unwrap_or(0.0);
     let multiplier = world
@@ -1156,11 +1156,9 @@ pub fn on_anim_event(world: &World, creature: u32) -> bool {
 /// `SetControllerInteractionCount` passes the count's low byte, `RefreshControllerInteraction` and
 /// `AdjustControllerInteractionCount` whether the count is above 0.
 pub fn apply_controller_interaction(world: &mut World, creature: u32, argument: u8) {
-    if let Some(o) = world.get_mut(creature) {
-        let include = argument != 0 && o.scene.shown();
-        if let Some(c) = o.creature_data_mut() {
-            c.controller.included = Some(include);
-        }
+    let shown = world.model_state(creature).is_some_and(|m| m.scene.shown());
+    if let Some(c) = world.creature_mut(creature) {
+        c.controller.included = Some(argument != 0 && shown);
     }
 }
 
@@ -1190,16 +1188,21 @@ pub fn interaction_count(o: &crate::world::state::object::Object) -> i32 {
 
 /// What the controller's creation applies (`RefreshControllerInteraction` 0x0069EBD0 at 0x006B21A4): the count above 0 and the
 /// creature shown (+0x1AC, 0x0069EB77).
-fn controller_included_now(o: &crate::world::state::object::Object) -> bool {
-    interaction_count(o) > 0 && o.scene.shown()
+fn controller_included_now(world: &World, creature: u32) -> bool {
+    world.get(creature).is_some_and(|o| interaction_count(o) > 0)
+        && world.model_state(creature).is_some_and(|m| m.scene.shown())
 }
 
 /// The controller's flag as last applied ([`Controller::included`](crate::world::creature::records::Controller::included)), or, before any call, what the controller's creation
 /// applies (`RefreshControllerInteraction` at 0x006B21A4).
 /// An object of another class has no controller: not included.
-pub fn controller_included(o: &crate::world::state::object::Object) -> bool {
-    let Some(c) = o.creature_data() else { return false };
-    c.controller.included.unwrap_or_else(|| controller_included_now(o))
+pub fn controller_included(world: &World, creature: u32) -> bool {
+    let Some(c) = world.creature(creature) else {
+        return false;
+    };
+    c.controller
+        .included
+        .unwrap_or_else(|| controller_included_now(world, creature))
 }
 
 impl World {
@@ -1312,6 +1315,7 @@ pub struct NoCapsuleWalk {
 /// ground under the target as its walk does.
 pub fn no_capsule_walk(world: &World, tables: &dyn Data, creature: u32) -> Option<NoCapsuleWalk> {
     let o = world.get(creature)?;
+    let model = world.model_state(creature)?;
     if o.kind != ObjectType::Creature
         || placement::controller_stands(world, tables, creature)
         || world.area(creature).is_none()
@@ -1319,7 +1323,7 @@ pub fn no_capsule_walk(world: &World, tables: &dyn Data, creature: u32) -> Optio
         return None;
     }
     Some(NoCapsuleWalk {
-        radius: crate::game::combat::attack::reach::per_space_of(tables, o.appearance),
+        radius: crate::game::combat::attack::reach::per_space_of(tables, model.appearance),
         height: crate::world::objects::get_height(world, tables, creature, true),
     })
 }
@@ -1371,7 +1375,7 @@ pub fn obstacles(
             let place = world.place(id)?;
             // The controller's flag as last applied (ApplyControllerInteraction 0x0069EB60), not the creature's state now: an
             // EXCLUDEd controller (a count with a low byte of 0, or hidden when applied) is met by no sweep.
-            if o.kind != ObjectType::Creature || place.area != area || !controller_included(o) {
+            if o.kind != ObjectType::Creature || place.area != area || !controller_included(world, id) {
                 return None;
             }
             // A creature with no physics controller has no capsule for a sweep to meet, whatever its count
@@ -2560,7 +2564,7 @@ mod controller_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         set_controller_interaction_count(&mut w, c, 2);
-        assert!(controller_included(w.get(c).unwrap()));
+        assert!(controller_included(&w, c));
         disable_controller_collision(&mut w, c);
         assert_eq!(
             crate::test_support::creature_data(w.get(c).unwrap())
@@ -2568,7 +2572,7 @@ mod controller_tests {
                 .interaction_count,
             0
         );
-        assert!(!controller_included(w.get(c).unwrap()));
+        assert!(!controller_included(&w, c));
     }
 
     /// `CCCreature::OnAnimationEvent` 0x006C0BF0, case 0x24 (CALL 0x006A0E10 at 0x006C0CCF): `SetControllerInteractionCount(1)`
@@ -2586,7 +2590,7 @@ mod controller_tests {
                 1,
                 "{before}"
             );
-            assert!(controller_included(o), "{before}");
+            assert!(controller_included(&w, c), "{before}");
         }
     }
 
@@ -2740,12 +2744,12 @@ mod controller_tests {
     fn shown_creature() -> (crate::world::World, u32) {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        assert!(w.get(c).unwrap().scene.shown());
+        assert!(w.model_state(c).unwrap().scene.shown());
         (w, c)
     }
 
     fn included(w: &crate::world::World, c: u32) -> bool {
-        crate::ai::movement::controller_included(w.get(c).unwrap())
+        crate::ai::movement::controller_included(w, c)
     }
 
     /// 0x0069EB70/0x0069EB84: a non-zero argument and the visible byte set call slot +0x2c with 0, INCLUDE.
@@ -3042,7 +3046,7 @@ mod controller_tests {
         for c in [corpse, kept, alive] {
             crate::test_support::set_health(&mut w, c, if c == alive { 10.0 } else { 0.0 });
         }
-        w.get_mut(kept).unwrap().appearance = 2;
+        w.model_state_mut(kept).unwrap().appearance = 2;
         let d = Decay;
         assert!(crate::ai::movement::plain_placed(&w, &d, corpse));
         assert!(

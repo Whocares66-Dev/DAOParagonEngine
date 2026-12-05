@@ -93,8 +93,8 @@ pub(super) fn recompute(world: &mut World, holder: u32, changed: &EffectData, ch
         Total::Fade => {
             let own = if applied { multiplier(changed) } else { 1.0 };
             let fade = product(others(), TYPE_ALPHA, own);
-            if let Some(object) = world.get_mut(holder) {
-                object.fade_scale = fade;
+            if let Some(model) = world.model_state_mut(holder) {
+                model.fade_scale = fade;
             }
         }
         Total::UpkeepCost => {

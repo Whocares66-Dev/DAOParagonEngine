@@ -144,7 +144,8 @@ impl Functions<'_> {
                 .world
                 .get(container)
                 .filter(|o| o.kind == ObjectType::Placeable)
-                .and_then(|o| placeables::open_container_sound(self.game.tables, o.appearance));
+                .and(self.game.world.model_state(container))
+                .and_then(|m| placeables::open_container_sound(self.game.tables, m.appearance));
             self.game.world.interface.open_container_sound = sound;
         }
         self.game.print("gui: inventory".to_owned());

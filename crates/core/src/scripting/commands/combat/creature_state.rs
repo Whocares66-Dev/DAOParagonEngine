@@ -43,11 +43,10 @@ impl Functions<'_> {
         // for a kind of 0), and no later call makes another for a creature: the kind mask it gives (+0x10) is that of
         // the first row, whatever the creature becomes after, and a creature whose first row has no kind has no base
         // and no test (0x00674DEB: the base's virtual 0x60, called at 0x00674DE7, answers none).
-        let Some(c) = self.game.world.get_mut(o) else {
+        let Some(appearance) = self.game.world.model_state(o).map(|m| m.appearance) else {
             return Ok(()); // GetCreatureById 0x005D58C0 at 0x00674D20
         };
-        let appearance = c.appearance;
-        let Some(cd) = c.creature_data_mut() else {
+        let Some(cd) = self.game.world.creature_mut(o) else {
             return Ok(()); // GetCreatureById 0x005D58C0 at 0x00674D20
         };
         let first = *cd.first_appearance.get_or_insert(appearance);
@@ -71,8 +70,8 @@ impl Functions<'_> {
         if !self.game.tables().model_takes_appearance(first, target).unwrap_or(true) {
             return Ok(());
         }
-        if let Some(c) = self.game.world.get_mut(o) {
-            c.appearance = target;
+        if let Some(m) = self.game.world.model_state_mut(o) {
+            m.appearance = target;
         }
         // `SetAppearance` (CALL 0x006C1400 at 0x00674E1B, unforced): a changed row has the modal check, the
         // stuck projectiles' removal and the visuals stopped, then the model built again with the change.

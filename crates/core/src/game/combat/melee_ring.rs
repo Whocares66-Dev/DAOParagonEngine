@@ -559,7 +559,7 @@ fn place_faces_away(centre: Vec3, radius: f32, place: usize, point: Vec3) -> boo
 
 /// Ring 0's row (`CreateMeleeRings` 0x006AC2A0): the creature's personal space and its appearance row's ring columns.
 fn ring_data(world: &World, tables: &dyn Data, object: u32) -> RingData {
-    let appearance = world.get(object).map_or(0, |o| o.appearance);
+    let appearance = world.model_state(object).map_or(0, |o| o.appearance);
     let float = |column: &str| tables.m2da_float(TABLE_APPEARANCE, column, appearance, "");
     // `CreateMeleeRings` (0x006AC2A0) reads ring 0's columns into zeroed locals (0x006AC2D8..0x006AC2F4), so a missing one is
     // 0; the offset is clamped to the limit either way (0x006AC346..0x006AC393), then scaled (0x006AC39E) and stored at +0x24.
@@ -588,7 +588,7 @@ fn ring_data(world: &World, tables: &dyn Data, object: u32) -> RingData {
 fn ring_datas(world: &World, tables: &dyn Data, object: u32) -> Vec<RingData> {
     let first = ring_data(world, tables, object);
     let mut out = vec![first];
-    let appearance = world.get(object).map_or(0, |o| o.appearance);
+    let appearance = world.model_state(object).map_or(0, |o| o.appearance);
     let data = tables;
     let mut last = RingData { offset: 0.0, ..first };
     for n in 1..=MOST_RINGS {
@@ -628,10 +628,10 @@ pub fn update_melee_ring_centre(world: &mut World, creature: u32) {
     else {
         return;
     };
-    let Some(o) = world.get_mut(creature) else { return };
-    let (crust_nodes, Some(c)) = (&o.posed.crust_nodes, o.creature.as_mut()) else {
+    let Some(crust_nodes) = world.model_state(creature).map(|m| m.posed.crust_nodes.clone()) else {
         return;
     };
+    let Some(c) = world.creature_mut(creature) else { return };
     let melee_rings = &mut c.melee_rings;
     for ring in &mut melee_rings.rings {
         let node = crust_nodes
@@ -659,7 +659,9 @@ pub fn striking_point(world: &World, target: u32, from: Vec3) -> Vec3 {
     };
     match t.kind {
         ObjectType::Creature => nearest_usable_ring(world, target, from).map_or(t_place.position, |(centre, _)| centre),
-        ObjectType::Placeable => line_of_sight::placeable_strike_point(t, t_place),
+        ObjectType::Placeable => world
+            .model_state(target)
+            .map_or(t_place.position, |m| line_of_sight::placeable_strike_point(m, t_place)),
         _ => t_place.position,
     }
 }
@@ -1163,7 +1165,7 @@ fn mark_near(ring: &mut Ring, walls: &RingWalls<'_>) {
 ///    creatures its owner perceives, every id of its set that is a creature, in ascending id up to the owner's own.
 pub fn refresh_melee_ring(world: &mut World, tables: &dyn Data, owner: u32, walls: Walls<'_>) {
     build_if_never_built(world, tables, owner);
-    if world.get(owner).is_some_and(|o| !o.scene.shown()) {
+    if world.model_state(owner).is_some_and(|o| !o.scene.shown()) {
         update_melee_ring_centre(world, owner); // CALL 0x006AC54C
     }
     let Some(mut rings) = rings_of_mut(world, owner).map(std::mem::take) else {

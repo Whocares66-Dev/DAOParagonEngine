@@ -149,8 +149,8 @@ fn put_area(world: &mut World, saved: &SavedArea, install: &daolib_sys::Index) -
         if let Some(o) = world.place_mut(id) {
             o.load_rotation(paragon_core::math::Quat::from_array(p.orientation));
         }
-        if let Some(o) = world.get_mut(id) {
-            o.appearance = appearance.unwrap_or(0);
+        if let Some(m) = world.model_state_mut(id) {
+            m.appearance = appearance.unwrap_or(0);
         }
         // With the install's tables, as the area's load restores one (area_contents.rs): the marker its state shows.
         crate::scripting::install_data::with_install_data(world, install, |f| {

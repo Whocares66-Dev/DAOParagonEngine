@@ -22,7 +22,7 @@ fn hidden(kind: ObjectType) -> (World, u32) {
     let (mut w, o) = world_with(kind, "o", Vec3::ZERO);
     w.game_mode_controller.set_mode_for_test(GameMode::Cutscene);
     w.set_active(o, false);
-    assert!(!w.get(o).unwrap().scene.shown(), "fixture: hidden");
+    assert!(!w.model_state(o).unwrap().scene.shown(), "fixture: hidden");
     w.game_mode_controller.set_mode_for_test(GameMode::Explore);
     (w, o)
 }
@@ -41,7 +41,7 @@ fn a_bound_object_is_made_active_and_shown() {
     let (mut alone, c) = hidden(ObjectType::Creature);
     alone.set_active(c, true);
     assert!(
-        !alone.get(c).unwrap().scene.shown(),
+        !alone.model_state(c).unwrap().scene.shown(),
         "fixture: SetActive alone shows nothing"
     );
     for (case, kind) in [
@@ -52,7 +52,7 @@ fn a_bound_object_is_made_active_and_shown() {
         let (mut w, o) = hidden(kind);
         bind_effects(&mut w, &mut Watch::default(), o);
         let active = w.activity(o).unwrap().active;
-        let o = w.get(o).unwrap();
+        let o = w.model_state(o).unwrap();
         assert!(active && o.scene.shown() && o.scene.listed(), "{case}");
     }
 }
@@ -66,7 +66,7 @@ fn a_bind_keeps_the_model_level_the_world_draws() {
     w.model_levels.insert(drawn, 2);
     for (case, o, level) in [("drawn at level 2", drawn, 2), ("no model", bare, NO_MODEL_LEVEL)] {
         bind_effects(&mut w, &mut Watch::default(), o);
-        assert_eq!(w.get(o).unwrap().saved_model_level, level, "{case}");
+        assert_eq!(w.model_state(o).unwrap().saved_model_level, level, "{case}");
     }
 }
 

@@ -241,7 +241,7 @@ fn only_a_creature_with_turn_attacks_strikes_to_the_side() {
     ];
     for (case, appearance, turned, side) in cases {
         let (mut w, _, a, t) = scripted(HIT, 0);
-        w.get_mut(a).unwrap().appearance = appearance;
+        w.model_state_mut(a).unwrap().appearance = appearance;
         let o = w.place_mut(a).unwrap();
         match turned {
             Turned::Facing(degrees) => o.set_facing(degrees),

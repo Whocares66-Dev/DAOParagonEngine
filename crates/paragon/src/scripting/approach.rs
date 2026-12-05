@@ -18,7 +18,7 @@ use paragon_core::game::approach::clamp_range;
 pub(super) fn clip_tree_of(world: &paragon_core::world::World, object: u32) -> Option<crate::world::level::ClipTree> {
     let o = world.get(object)?;
     Some(crate::world::level::ClipTree {
-        appearance: o.appearance,
+        appearance: world.model_state(object)?.appearance,
         gender: paragon_core::world::creature::appearance::gender(o),
     })
 }

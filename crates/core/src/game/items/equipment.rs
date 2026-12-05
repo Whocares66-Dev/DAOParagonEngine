@@ -85,10 +85,12 @@ const TRAINING_EQUIP: i32 = 0x42F;
 /// `BuildModel` (JZ at 0x006C1492 to 0x006C1693) and is [`build_model`] alone where they call it; the equip handlers' other
 /// slots pass 0 with the creature's own appearance and call this, unchanged.
 pub(crate) fn set_appearance(game: &mut Game<'_>, creature: u32, changed: bool) {
-    let Some(c) = game.world.get_mut(creature).filter(|o| o.kind == ObjectType::Creature) else {
+    if game.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
         return;
-    };
-    c.lod_class = crate::rendering::model_lod_level::LOD_CLASS_LEFT; // 0x006C1551
+    }
+    if let Some(m) = game.world.model_state_mut(creature) {
+        m.lod_class = crate::rendering::model_lod_level::LOD_CLASS_LEFT; // 0x006C1551
+    }
     if changed {
         modal::check_modal_abilities(game, creature, false, 0, true); // CALL 0x0071DEE0 at 0x006C1591
         remove_projectiles_stuck_in(game.world, creature); // CALL 0x00679A00 at 0x006C15AA
@@ -124,11 +126,11 @@ pub(crate) fn set_appearance(game: &mut Game<'_>, creature: u32, changed: bool) 
 /// past all of it (the JZ at 0x006BE008): the sound set and the style stay what they were.
 pub(crate) fn build_model(game: &mut Game<'_>, creature: u32, changed: bool) {
     let data = game.tables();
-    let humanoid = game.world.get(creature).is_some_and(|o| {
-        o.kind == ObjectType::Creature
-            && get_model_kind(data, o.appearance) != MODEL_KIND_S
-            && crate::animation::trees::AppearanceTrees::of(data, o.appearance).is_combat_humanoid()
-    });
+    let humanoid = game.world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature)
+        && game.world.model_state(creature).is_some_and(|m| {
+            get_model_kind(data, m.appearance) != MODEL_KIND_S
+                && crate::animation::trees::AppearanceTrees::of(data, m.appearance).is_combat_humanoid()
+        });
     if humanoid {
         hand_items::reapply_hand_item_effects(game, creature);
     }
@@ -136,7 +138,8 @@ pub(crate) fn build_model(game: &mut Game<'_>, creature: u32, changed: bool) {
         .world
         .get(creature)
         .filter(|_| changed)
-        .and_then(|o| Some(o.creature_data()?.original_appearance.unwrap_or(o.appearance)))
+        .zip(game.world.model_state(creature))
+        .and_then(|(o, m)| Some(o.creature_data()?.original_appearance.unwrap_or(m.appearance)))
     else {
         return;
     };
@@ -685,10 +688,14 @@ fn apply_equip_trees(
     let Some(base) = inventory::item(world, item).map(|i| i.base_item) else {
         return;
     };
-    let Some(o) = world.get(creature).filter(|o| o.kind == ObjectType::Creature) else {
+    let Some(m) = world
+        .get(creature)
+        .filter(|o| o.kind == ObjectType::Creature)
+        .and(world.model_state(creature))
+    else {
         return;
     };
-    let humanoid = AppearanceTrees::of(data, o.appearance).is_combat_humanoid();
+    let humanoid = AppearanceTrees::of(data, m.appearance).is_combat_humanoid();
     let chosen = weapon_record(world, creature);
     let applied = apply_wield_model_trees(humanoid, &WieldModel::of(data, base));
     let tree_kind = if kind == EVENT_EQUIP { APPLY } else { REMOVE };
@@ -856,10 +863,14 @@ pub(crate) fn weapon_style(world: &World, creature: u32) -> i32 {
 /// being looted). A creature whose appearance fails the gate keeps what it had. There is no other writer and no
 /// per-frame recompute.
 pub(crate) fn recompute_weapon_style(world: &mut World, tables: &dyn Data, creature: u32) {
-    let Some(o) = world.get(creature).filter(|o| o.kind == ObjectType::Creature) else {
+    let Some(m) = world
+        .get(creature)
+        .filter(|o| o.kind == ObjectType::Creature)
+        .and(world.model_state(creature))
+    else {
         return;
     };
-    let humanoid = apr_base::combat_model_tree(tables, o.appearance).contains("combat_humanoid");
+    let humanoid = apr_base::combat_model_tree(tables, m.appearance).contains("combat_humanoid");
     if !humanoid {
         return;
     }

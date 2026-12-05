@@ -147,7 +147,7 @@ fn the_interactive_marker_shows_for_an_interactive_holder_offering_unlock_or_0xb
     );
     let area = w.place(p).unwrap().area;
     let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-    object(&mut w, c).appearance = 300;
+    w.model_state_mut(c).unwrap().appearance = 300;
     object(&mut w, c).inventory.push(1);
     assert!(
         !placeable_should_show_interactive_effect(&w, Some(&Offers), c),
@@ -176,7 +176,7 @@ fn a_chest_given_items_carries_the_marker_exactly_when_it_shows_one() {
             let mut w = World::default();
             let hero = w.hero();
             let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), Vec3::ZERO);
-            object(&mut w, chest).appearance = appearance;
+            w.model_state_mut(chest).unwrap().appearance = appearance;
             if stale {
                 stale_marker(&mut w, chest);
             }
@@ -257,7 +257,7 @@ fn an_opened_container_plays_its_types_open_sound() {
     let hero = w.hero();
     let area = w.module();
     let chest = made_in(&mut w, area);
-    object(&mut w, chest).appearance = 7;
+    w.model_state_mut(chest).unwrap().appearance = 7;
     call_with(
         &mut w,
         Some(&SOUNDS),
@@ -281,7 +281,7 @@ fn a_body_bags_flag_hides_it_at_once_and_its_clearing_shows_it() {
     w.enter_mode(crate::gui::GameMode::Explore);
     let area = w.module();
     let bag = made_in(&mut w, area);
-    object(&mut w, bag).appearance = 1;
+    w.model_state_mut(bag).unwrap().appearance = 1;
     w.activity_mut(bag).unwrap().active = true;
     assert!(drawn(&w, bag));
     #[rustfmt::skip]
@@ -293,7 +293,11 @@ fn a_body_bags_flag_hides_it_at_once_and_its_clearing_shows_it() {
             Some(flag)
         );
         assert_eq!(
-            (drawn(&w, bag), seen(&w, bag).scene.shown(), scene_alpha(&w, bag)),
+            (
+                drawn(&w, bag),
+                w.model_state(bag).unwrap().scene.shown(),
+                scene_alpha(&w, bag)
+            ),
             (shown, shown, alpha),
             "flag {flag}"
         );

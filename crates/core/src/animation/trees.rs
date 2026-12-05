@@ -601,7 +601,7 @@ pub fn built_trees_of(
     let o = world.get(creature)?;
     // `BuildModel` is the creature's: an object of another class has no animation set from it.
     let c = o.creature_data()?;
-    let a = AppearanceTrees::of(data, o.appearance);
+    let a = AppearanceTrees::of(data, world.model_state(creature)?.appearance);
     let record = c.combat.weapon_set();
     Some(built_trees(
         &a,
@@ -2598,7 +2598,7 @@ mod weapon_tree_tests {
         use crate::game::items::{ItemData, ItemTemplate};
         let module = w.module();
         let c = w.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
-        w.get_mut(c).unwrap().appearance = appearance;
+        w.model_state_mut(c).unwrap().appearance = appearance;
         let item = w.add(ObjectType::Item, "i", "i", module, Vec3::ZERO);
         let mut data = ItemData::of(&ItemTemplate {
             base_item,

@@ -79,7 +79,7 @@ pub(crate) fn fight(result1: i32, result2: i32) -> (World, Table, u32, u32) {
     let attacker = world.add(ObjectType::Creature, "attacker", "attacker", area, Vec3::ZERO);
     let target = world.add(ObjectType::Creature, "target", "target", area, Vec3::new(2.0, 0.0, 0.0));
     world.script_state_mut(attacker).unwrap().script = "attacker_core".into();
-    world.get_mut(target).unwrap().appearance = 7;
+    world.model_state_mut(target).unwrap().appearance = 7;
     // The attack command under way, as the host has it while it swings.
     world.add_command(
         attacker,
@@ -293,7 +293,7 @@ pub(crate) const PLAIN: Tables = Tables { flags: 0 };
 /// A creature of `appearance` holding an item of `base_item` in its main hand (none for none), alive.
 pub(crate) fn armed(w: &mut World, area: u32, appearance: i32, base_item: Option<i32>) -> u32 {
     let c = creature(w, area, 0, Vec3::ZERO);
-    w.get_mut(c).unwrap().appearance = appearance;
+    w.model_state_mut(c).unwrap().appearance = appearance;
     set_health(w, c, 10.0);
     if let Some(base_item) = base_item {
         let item = w.add(

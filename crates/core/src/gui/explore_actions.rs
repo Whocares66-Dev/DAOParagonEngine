@@ -1538,7 +1538,7 @@ mod explore_mode_tests {
             area,
             Vec3::ZERO,
         );
-        w.get_mut(p).unwrap().appearance = a0 * 10 + a1;
+        w.model_state_mut(p).unwrap().appearance = a0 * 10 + a1;
         p
     }
 

@@ -75,13 +75,10 @@ pub fn rebuild_sound_set(
     creature: u32,
     original: i32,
 ) {
-    let Some(x) = world.get(creature) else {
+    let (Some(c), Some(model)) = (world.creature(creature), world.model_state(creature)) else {
         return;
     };
-    let Some(c) = x.creature_data() else {
-        return;
-    };
-    let row = x.appearance;
+    let row = model.appearance;
     let set = if row == original {
         Some(c.voice.default_sound_set.clone())
     } else {

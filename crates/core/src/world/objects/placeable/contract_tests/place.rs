@@ -52,7 +52,7 @@ fn a_placeable_is_the_door_between_two_different_rooms_when_a_state_blocks() {
         }
         let blocks = |_: i32, s: i32| (s < STATES_HELD).then_some(Some(s) == case.blocking);
         assert_eq!(
-            door_of(seen(&w, p), w.activity(p).unwrap(), blocks).is_some(),
+            door_of(seen(&w, p), w.activity(p).unwrap(), w.model_state(p).unwrap(), blocks).is_some(),
             case.door,
             "{}",
             case.name
@@ -66,7 +66,13 @@ fn a_placeable_is_the_door_between_two_different_rooms_when_a_state_blocks() {
         h.rooms.room_2 = 3;
     }
     assert!(
-        door_of(seen(&w, p), w.activity(p).unwrap(), |_, _| None).is_none(),
+        door_of(
+            seen(&w, p),
+            w.activity(p).unwrap(),
+            w.model_state(p).unwrap(),
+            |_, _| None
+        )
+        .is_none(),
         "no state table"
     );
 }
@@ -195,11 +201,11 @@ fn a_placeables_frame_update_stores_its_rooms_seen_state() {
         if let Some(h) = object(&mut w, p).placeable.as_mut() {
             h.rooms.room_2 = B;
         }
-        object(&mut w, p).shown_in_room = true;
+        w.model_state_mut(p).unwrap().shown_in_room = true;
         let vis = rooms(&[(A, InView), (B, InView)], &[(A, 0.5)]);
         assert_eq!(placeable_ai_update(&mut w, &vis, p, door, Some(A)), None);
         assert_eq!(
-            (room_seen_state(seen(&w, p)), seen(&w, p).shown_in_room),
+            (room_seen_state(seen(&w, p)), w.model_state(p).unwrap().shown_in_room),
             (NeverSeen, false),
             "door {door}"
         );
@@ -215,10 +221,10 @@ fn a_placeable_is_shown_for_rooms_in_view_or_seen_before() {
     for door in [true, false] {
         for (state, shown) in [(InView, true), (SeenBefore, true), (NeverSeen, false)] {
             let (mut w, p) = in_rooms([A, B]);
-            object(&mut w, p).shown_in_room = !shown;
+            w.model_state_mut(p).unwrap().shown_in_room = !shown;
             let vis = rooms(&[(A, state), (B, NeverSeen)], &[]);
             placeable_ai_update(&mut w, &vis, p, door, Some(A));
-            assert_eq!(seen(&w, p).shown_in_room, shown, "door {door}, {state:?}");
+            assert_eq!(w.model_state(p).unwrap().shown_in_room, shown, "door {door}, {state:?}");
             assert_eq!(
                 (shown_in_its_room(&w, &vis, p), holder_emits(&w, Some(p))),
                 (shown, shown),
@@ -228,22 +234,25 @@ fn a_placeable_is_shown_for_rooms_in_view_or_seen_before() {
         }
     }
     let (mut w, p) = in_rooms([-1, -1]);
-    object(&mut w, p).shown_in_room = true;
+    w.model_state_mut(p).unwrap().shown_in_room = true;
     placeable_ai_update(&mut w, &rooms(&[(A, InView)], &[]), p, false, None);
-    assert!(!seen(&w, p).shown_in_room, "no door and no room");
+    assert!(!w.model_state(p).unwrap().shown_in_room, "no door and no room");
     let (mut w, p) = in_rooms([A, B]);
     placeable_ai_update(&mut w, &rooms(&[(A, InView)], &[]), p, true, None);
-    assert!(seen(&w, p).shown_in_room, "a door needs no room of its own");
+    assert!(
+        w.model_state(p).unwrap().shown_in_room,
+        "a door needs no room of its own"
+    );
     // A cut's suspension is replaced by the next update.
     let (mut w, p) = in_rooms([A, B]);
     let area = w.place(p).unwrap().area;
     suspend_for_cutscene(&mut w, area, true);
-    assert!(seen(&w, p).shown_in_room);
+    assert!(w.model_state(p).unwrap().shown_in_room);
     placeable_ai_update(&mut w, &rooms(&[(A, NeverSeen), (B, NeverSeen)], &[]), p, true, None);
-    assert!(!seen(&w, p).shown_in_room);
+    assert!(!w.model_state(p).unwrap().shown_in_room);
     suspend_for_cutscene(&mut w, area, false);
     placeable_ai_update(&mut w, &rooms(&[(A, InView)], &[]), p, true, None);
-    assert!(seen(&w, p).shown_in_room);
+    assert!(w.model_state(p).unwrap().shown_in_room);
 }
 
 /// When a placeable that is no door has its frame update, the placeable shall immediately keep its room's darkness and

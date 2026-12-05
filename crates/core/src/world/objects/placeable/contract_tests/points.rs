@@ -186,9 +186,9 @@ fn a_placeables_strike_point_is_its_first_crust_hook_1_node() {
     for (case, nodes, point) in cases {
         let (mut w, area) = crate::test_support::world();
         let lever = w.add(ObjectType::Placeable, "lever", "lever", area, AT);
-        object(&mut w, lever).posed.crust_nodes = nodes;
+        w.model_state_mut(lever).unwrap().posed.crust_nodes = nodes;
         assert_eq!(
-            placeable_strike_point(seen(&w, lever), w.place(lever).unwrap()),
+            placeable_strike_point(w.model_state(lever).unwrap(), w.place(lever).unwrap()),
             point,
             "{case}"
         );
@@ -336,7 +336,7 @@ fn a_placeables_height_is_its_types_with_a_model_whatever_its_place() {
     for case in cases {
         let (mut w, area) = crate::test_support::world();
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(0.0, 0.0, case.z));
-        object(&mut w, p).appearance = case.appearance;
+        w.model_state_mut(p).unwrap().appearance = case.appearance;
         let data: &dyn Data = match case.tables {
             Some("heights") => &heights,
             Some(_) => &zero,

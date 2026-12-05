@@ -326,7 +326,7 @@ pub(super) fn walk_part<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
     // 0x7FFFFFFF, and listed for the mode's leave.
     let w = host.parts().1;
     if cx.game.world.game_mode_controller.mode() == crate::gui::GameMode::Dialog && w.path.get(w.next).is_some() {
-        let appearance = cx.game.world.get(object).map_or(0, |o| o.appearance);
+        let appearance = cx.game.world.model_state(object).map_or(0, |o| o.appearance);
         let space = reach::per_space_of(cx.game.tables(), appearance);
         let forward = host.forward();
         let c = host.parts().0;

@@ -412,7 +412,7 @@ mod tests {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let c = world.add(ObjectType::Creature, "morrigan", "morrigan", area, Vec3::ZERO);
-        world.get_mut(c).unwrap().appearance = HUMANOID;
+        world.model_state_mut(c).unwrap().appearance = HUMANOID;
         (world, c)
     }
 
@@ -465,7 +465,7 @@ mod tests {
         // The kind mask is the first appearance's (+0x10, written by the constructors alone), so a hero that took a bear's
         // row can take a humanoid's again, by SetAppearanceType(-1) or by a row (0x00674C80, DAOLib dev/CHARACTERS.md).
         let (mut world, c) = scene();
-        assert_eq!(world.get(c).unwrap().appearance, HUMANOID);
+        assert_eq!(world.model_state(c).unwrap().appearance, HUMANOID);
         let set = |world: &mut World, row| {
             let mut f = crate::scripting::delivery::functions(world);
             f.game.tables = Some(&Kinds);
@@ -485,12 +485,12 @@ mod tests {
             crate::scripting::events::run_event(&mut f, &script, c, EventData::new(0)).unwrap();
         };
         set(&mut world, BEAR);
-        assert_eq!(world.get(c).unwrap().appearance, BEAR);
+        assert_eq!(world.model_state(c).unwrap().appearance, BEAR);
         set(&mut world, OTHER_HUMANOID);
-        assert_eq!(world.get(c).unwrap().appearance, OTHER_HUMANOID);
+        assert_eq!(world.model_state(c).unwrap().appearance, OTHER_HUMANOID);
         set(&mut world, BEAR);
         set(&mut world, -1);
-        assert_eq!(world.get(c).unwrap().appearance, HUMANOID);
+        assert_eq!(world.model_state(c).unwrap().appearance, HUMANOID);
     }
 
     #[test]
@@ -498,7 +498,7 @@ mod tests {
         // Character creation's hero is made with the template's row 0, a kind of none: no animation base is made for it
         // (AnimBase::Create 0x00A61770), so SETAPPEARANCETYPE (0x00674C80) tests nothing and the script's row is taken.
         let (mut world, c) = scene();
-        world.get_mut(c).unwrap().appearance = 0;
+        world.model_state_mut(c).unwrap().appearance = 0;
         let mut f = crate::scripting::delivery::functions(&mut world);
         f.game.tables = Some(&Kinds);
         let script = Arc::new(Script::assemble(
@@ -515,7 +515,7 @@ mod tests {
             ],
         ));
         crate::scripting::events::run_event(&mut f, &script, c, EventData::new(0)).unwrap();
-        assert_eq!(world.get(c).unwrap().appearance, BEAR);
+        assert_eq!(world.model_state(c).unwrap().appearance, BEAR);
     }
 
     /// `ForScript_EnableWeaponTrail` (0x006A01B0): the flag is stored only for a creature with an animation base (0x006A01C0), which a
@@ -524,7 +524,7 @@ mod tests {
     fn enable_weapon_trail_is_kept_only_by_a_creature_with_a_base() {
         let (mut world, c) = scene();
         let trail = |world: &mut World, appearance: i32| {
-            world.get_mut(c).unwrap().appearance = appearance;
+            world.model_state_mut(c).unwrap().appearance = appearance;
             crate::test_support::creature_data_mut(world.get_mut(c).unwrap()).first_appearance = None;
             crate::test_support::creature_data_mut(world.get_mut(c).unwrap()).weapon_trail = false;
             let mut f = crate::scripting::delivery::functions(world);
@@ -568,6 +568,6 @@ mod tests {
         let mut f = crate::scripting::delivery::functions(&mut world);
         f.game.tables = Some(&Unfit);
         crate::scripting::events::run_event(&mut f, &script, c, EventData::new(0)).unwrap();
-        assert_eq!(world.get(c).unwrap().appearance, 3);
+        assert_eq!(world.model_state(c).unwrap().appearance, 3);
     }
 }

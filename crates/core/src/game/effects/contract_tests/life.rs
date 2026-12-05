@@ -1571,7 +1571,10 @@ fn a_placeables_movement_rate_effects_change_nothing() {
         });
         let o = object_of(&w, p);
         assert_eq!(
-            (o.creature_data().and_then(|c| c.speed_multiplier), o.fade_scale),
+            (
+                o.creature_data().and_then(|c| c.speed_multiplier),
+                w.model_state(p).unwrap().fade_scale
+            ),
             (None, fade),
             "{case}"
         );
@@ -2111,7 +2114,7 @@ fn the_walk_drops_each_match_its_step_is_done_with() {
         });
         let o = object_of(&w, c);
         assert_eq!(ids_valid(&w, c), after, "{case}");
-        assert_eq!(o.fade_scale, fade, "{case}: the fade");
+        assert_eq!(w.model_state(c).unwrap().fade_scale, fade, "{case}: the fade");
         if let Some(changed) = changed {
             assert_eq!(
                 crate::test_support::creature_data(o).timers.effects_dirty,

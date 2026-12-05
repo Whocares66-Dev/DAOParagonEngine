@@ -71,11 +71,13 @@ fn placeable_collisions(world: &mut World, mut state: Local<CollisionState>) {
         );
         let w = rules::rules(world);
         let wanted = |owner: u32| {
-            let Some(o) = w.get(owner) else { return false };
-            *enabled.borrow_mut().entry(o.appearance).or_insert_with(|| {
+            let Some(appearance) = w.model_state(owner).map(|m| m.appearance) else {
+                return false;
+            };
+            *enabled.borrow_mut().entry(appearance).or_insert_with(|| {
                 install
                     .0
-                    .table_cell("placeable_types.gda", o.appearance, "EnableCollisionEvent")
+                    .table_cell("placeable_types.gda", appearance, "EnableCollisionEvent")
                     .ok()
                     .and_then(|c| c.number())
                     .is_some_and(|n| n != 0.0)

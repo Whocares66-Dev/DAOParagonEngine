@@ -114,8 +114,8 @@ fn a_hand_items_effect_is_added_after_the_models_rebuild_and_starts_once() {
     );
     let c = g.stranger();
     g.w.activity_mut(c).unwrap().active = true;
+    g.w.model_state_mut(c).unwrap().appearance = OTHER_HUMANOID;
     let creature = g.w.get_mut(c).unwrap();
-    creature.appearance = OTHER_HUMANOID;
     crate::test_support::creature_data_mut(creature).controller.ghost = 1;
     let sword = g.loose("sword");
     assert!(g.equip_item(c, sword, MAIN, -1));

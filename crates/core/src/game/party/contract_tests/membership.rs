@@ -53,7 +53,7 @@ fn order(w: &World) -> Vec<String> {
 }
 
 fn lod(w: &World, o: u32) -> i32 {
-    w.get(o).unwrap().lod_class
+    w.model_state(o).unwrap().lod_class
 }
 
 /// A world whose active party is `f` alone: the hero made UNAVAILABLE (kept in the pool).
@@ -297,7 +297,7 @@ fn benching_a_member_takes_it_out_of_the_active_party_and_keeps_it_in_the_pool()
         let (mut w, hero, a, b) = hero_a_b();
         PartyTactics::restore(&mut w, a, &used_tactics());
         let kept = tactics_of(&w, a);
-        w.get_mut(a).unwrap().unavailable_levels = 3;
+        w.model_state_mut(a).unwrap().unavailable_levels = 3;
         w.forget_told::<crate::gui::LevelUpNotice>();
         assert_eq!(ai_level(&w, a), AI_MEMBER);
         set_state(&mut w, a, number);
@@ -314,7 +314,7 @@ fn benching_a_member_takes_it_out_of_the_active_party_and_keeps_it_in_the_pool()
         );
         assert_eq!(ai_level(&w, a), 1, "{case}: the area's base level");
         assert_eq!(
-            (lod(&w, a), w.get(a).unwrap().unavailable_levels),
+            (lod(&w, a), w.model_state(a).unwrap().unavailable_levels),
             (LOD_CLASS_LEFT, 0),
             "{case}"
         );
@@ -998,7 +998,7 @@ fn add_non_party_follower_lists_a_creature_outside_the_pool() {
     let (mut w, hero) = hero_alone();
     let [a, b] = ["a", "b"].map(|t| stranger(&mut w, t));
     w.activity_mut(a).unwrap().active = false;
-    w.get_mut(a).unwrap().lod_class = LOD_CLASS_LEFT;
+    w.model_state_mut(a).unwrap().lod_class = LOD_CLASS_LEFT;
     w.activity_mut(a).unwrap().ai_level.level = -1;
     w.band_pass_due = false;
     assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(b)]), [I(1)]);
@@ -1006,7 +1006,7 @@ fn add_non_party_follower_lists_a_creature_outside_the_pool() {
     assert!(add_non_party_follower(&mut w, a));
     assert_eq!(w.party_state.membership.non_party(), [b, a]);
     for o in [a, b] {
-        let (c, a) = (w.get(o).unwrap(), w.activity(o).unwrap());
+        let (c, a) = (w.model_state(o).unwrap(), w.activity(o).unwrap());
         assert!(
             a.is_active() && c.lod_class == LOD_CLASS_PARTY && (a.ai_level.level != -1),
             "{o}"
@@ -1049,7 +1049,8 @@ fn add_non_party_follower_lists_a_creature_outside_the_pool() {
 fn remove_non_party_follower_takes_a_listed_creature_out() {
     let (mut w, hero, dogs) = non_party_followers(3);
     let dog = dogs[1];
-    w.get_mut(dog).unwrap().unavailable_levels = crate::rendering::model_lod_level::forced_unavailable_levels(2);
+    w.model_state_mut(dog).unwrap().unavailable_levels =
+        crate::rendering::model_lod_level::forced_unavailable_levels(2);
     crate::test_support::creature_data_mut(w.get_mut(dog).unwrap())
         .combat
         .set_state(crate::game::combat::combat_data::CombatState::InCombat);
@@ -1057,7 +1058,7 @@ fn remove_non_party_follower_takes_a_listed_creature_out() {
     assert!(call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(dog)]).is_empty());
     assert_eq!(w.party_state.membership.non_party(), [dogs[0], dogs[2]]);
     assert!(!is_non_party_follower(&w, dog));
-    let c = w.get(dog).unwrap();
+    let c = w.model_state(dog).unwrap();
     assert_eq!(
         (c.lod_class, c.unavailable_levels, w.activity(dog).unwrap().is_active()),
         (LOD_CLASS_LEFT, 0, true)
@@ -1069,16 +1070,17 @@ fn remove_non_party_follower_takes_a_listed_creature_out() {
     let outsider = w.add(ObjectType::Creature, "outsider", "", w.module(), Vec3::ZERO);
     for o in [outsider, dog] {
         {
+            let m = w.model_state_mut(o).unwrap();
+            m.lod_class = LOD_CLASS_PARTY;
+            m.unavailable_levels = crate::rendering::model_lod_level::forced_unavailable_levels(2);
             let c = w.get_mut(o).unwrap();
-            c.lod_class = LOD_CLASS_PARTY;
-            c.unavailable_levels = crate::rendering::model_lod_level::forced_unavailable_levels(2);
             crate::test_support::creature_data_mut(c)
                 .combat
                 .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         }
         let held = ai_level(&w, o);
         assert!(call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(o)]).is_empty());
-        let c = w.get(o).unwrap();
+        let c = w.model_state(o).unwrap();
         let levels = crate::rendering::model_lod_level::forced_unavailable_levels(2);
         assert_eq!(
             (c.lod_class, c.unavailable_levels),

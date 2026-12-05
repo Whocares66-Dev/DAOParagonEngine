@@ -6,11 +6,11 @@ use crate::world::state::object::ObjectType;
 /// flag (`CCObject::GetShownInRoom`, +0x23C, [`refresh_shown_in_room`]) and, besides, either it is in the party (+0x4F8) or its
 /// stealth word (+0x7F0) is 0: a stealthed creature outside the party is not shown even in a room in view.
 pub fn shown_in_room(world: &crate::world::World, creature: u32) -> bool {
-    world.get(creature).is_some_and(|o| {
-        o.shown_in_room
-            && (crate::game::party::membership::in_party(world, creature)
-                || o.creature_data().is_none_or(|c| c.concealment.stealth_mode == 0))
-    })
+    world.model_state(creature).is_some_and(|m| m.shown_in_room)
+        && world.get(creature).is_some_and(|o| {
+            crate::game::party::membership::in_party(world, creature)
+                || o.creature_data().is_none_or(|c| c.concealment.stealth_mode == 0)
+        })
 }
 
 /// Whether an object's room lets its model be drawn:
@@ -32,7 +32,7 @@ pub fn shown_in_its_room(
 ) -> bool {
     match world.get(object).map(|o| o.kind) {
         Some(ObjectType::Creature) => shown_in_room(world, object),
-        Some(ObjectType::Placeable) => world.get(object).is_some_and(|o| o.shown_in_room),
+        Some(ObjectType::Placeable) => world.model_state(object).is_some_and(|o| o.shown_in_room),
         _ => !rooms.hidden.contains(&object),
     }
 }
@@ -50,7 +50,7 @@ pub fn shown_in_its_room(
 pub fn holder_emits(world: &crate::world::World, holder: Option<u32>) -> bool {
     match holder.and_then(|h| world.get(h).map(|o| (h, o))) {
         Some((h, o)) if o.kind == ObjectType::Creature => shown_in_room(world, h),
-        Some((_, o)) if o.kind == ObjectType::Placeable => o.shown_in_room,
+        Some((h, o)) if o.kind == ObjectType::Placeable => world.model_state(h).is_some_and(|m| m.shown_in_room),
         _ => true,
     }
 }
@@ -68,10 +68,11 @@ pub fn holder_emits(world: &crate::world::World, holder: Option<u32>) -> bool {
 /// rooms (`CCPlaceable::AIUpdate` 0x0074D8C0, its calls of this slot at 0x0074D9F7 and 0x0074DA10,
 /// [`crate::world::objects::placeables::placeable_ai_update`]), over what a cut wrote.
 pub fn set_shown_in_room(world: &mut crate::world::World, creature: u32, shown: bool) -> bool {
-    match world.get_mut(creature) {
-        Some(o) if o.shown_in_room != shown => {
-            o.shown_in_room = shown;
-            shown && o.kind == ObjectType::Creature
+    let is_creature = world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature);
+    match world.model_state_mut(creature) {
+        Some(m) if m.shown_in_room != shown => {
+            m.shown_in_room = shown;
+            shown && is_creature
         }
         _ => false,
     }
@@ -84,7 +85,7 @@ pub fn set_shown_in_room(world: &mut crate::world::World, creature: u32, shown: 
 /// and one never seen is at 1.0: what stands in them is not shown. `darkness` is the room's now, none for a creature with no room.
 /// Answers whether it was turned on (see [`set_shown_in_room`]).
 pub fn refresh_shown_in_room(world: &mut crate::world::World, creature: u32, darkness: Option<f32>) -> bool {
-    if !world.get(creature).is_some_and(|o| o.shown_automatic) {
+    if !world.model_state(creature).is_some_and(|o| o.shown_automatic) {
         return false;
     }
     set_shown_in_room(
@@ -112,8 +113,8 @@ pub fn suspend_for_cutscene(world: &mut crate::world::World, area: u32, emit: bo
         if set_shown_in_room(world, id, if party { false } else { emit }) {
             world.shown_on.push(id);
         }
-        if party && let Some(o) = world.get_mut(id) {
-            o.shown_automatic = false;
+        if party && let Some(m) = world.model_state_mut(id) {
+            m.shown_automatic = false;
         }
     }
 }
@@ -133,8 +134,8 @@ pub fn resume_after_cutscene(world: &mut crate::world::World, area: u32) {
         if set_shown_in_room(world, id, true) {
             world.shown_on.push(id);
         }
-        if let Some(o) = world.get_mut(id) {
-            o.shown_automatic = true;
+        if let Some(m) = world.model_state_mut(id) {
+            m.shown_automatic = true;
         }
     }
 }

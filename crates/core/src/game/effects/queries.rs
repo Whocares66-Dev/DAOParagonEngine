@@ -50,7 +50,8 @@ pub fn default_effect_flags(world: &World, data: Option<&dyn Data>, object: u32)
     world
         .get(object)
         .filter(|o| o.kind == ObjectType::Creature)
-        .and_then(|o| data.and_then(|d| d.m2da_int(TABLE_APPEARANCE, "DefaultEffectFlags", o.appearance, "")))
+        .and(world.model_state(object))
+        .and_then(|m| data.and_then(|d| d.m2da_int(TABLE_APPEARANCE, "DefaultEffectFlags", m.appearance, "")))
         .unwrap_or(0)
 }
 

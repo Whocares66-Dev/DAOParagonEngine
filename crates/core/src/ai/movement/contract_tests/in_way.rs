@@ -245,9 +245,9 @@ fn the_creatures_near_a_walker_are_those_its_room_sees_within_its_reach() {
 fn hero_and_member(w: &mut World, there: Vec3) -> (u32, u32) {
     let hero = w.hero();
     w.activity_mut(hero).unwrap().active = true;
-    w.get_mut(hero).unwrap().appearance = 1;
+    w.model_state_mut(hero).unwrap().appearance = 1;
     let one = member(w, there);
-    w.get_mut(one).unwrap().appearance = 2;
+    w.model_state_mut(one).unwrap().appearance = 2;
     crate::game::party::selection::restore_selected(w, hero, hero);
     crate::game::creature_update::refresh_party_byte(w, hero);
     (hero, one)
@@ -562,7 +562,7 @@ fn out_of_combat_party_bytes_and_bump_levels_choose_who_is_pushed() {
         let mut w = World::default();
         let hero = w.hero();
         w.activity_mut(hero).unwrap().active = true;
-        w.get_mut(hero).unwrap().appearance = 1;
+        w.model_state_mut(hero).unwrap().appearance = 1;
         crate::game::party::selection::restore_selected(&mut w, hero, hero);
         crate::game::creature_update::refresh_party_byte(&mut w, hero);
         let make = |w: &mut World, who: Who, at: Vec3| match who {
@@ -576,7 +576,7 @@ fn out_of_combat_party_bytes_and_bump_levels_choose_who_is_pushed() {
                 } else {
                     creature(w, at)
                 };
-                w.get_mut(c).unwrap().appearance = look;
+                w.model_state_mut(c).unwrap().appearance = look;
                 c
             }
             Who::Escort => {
@@ -616,7 +616,7 @@ fn out_of_combat_party_bytes_and_bump_levels_choose_who_is_pushed() {
     let hero = w.hero();
     let one = member(&mut w, Vec3::new(0.1, 0.5, 0.0));
     let ogre = creature(&mut w, Vec3::ZERO);
-    w.get_mut(ogre).unwrap().appearance = 2;
+    w.model_state_mut(ogre).unwrap().appearance = 2;
     let wolf = creature(&mut w, Vec3::ZERO);
     crate::game::party::selection::restore_selected(&mut w, hero, hero);
     let tables = PushTables::even();
@@ -682,9 +682,9 @@ fn a_bump_level_the_table_lacks_is_100() {
         let hero = w.hero();
         crate::game::party::selection::restore_selected(&mut w, hero, hero);
         let walker = creature(&mut w, Vec3::ZERO);
-        w.get_mut(walker).unwrap().appearance = 4;
+        w.model_state_mut(walker).unwrap().appearance = 4;
         let met = member(&mut w, Vec3::new(0.1, 0.5, 0.0));
-        w.get_mut(met).unwrap().appearance = case.met;
+        w.model_state_mut(met).unwrap().appearance = case.met;
         let tables = NoBumpFor4(PushTables::even());
         on_game(&mut w, Some(&tables), |f| {
             judged(f, walker, Vec3::ZERO, AHEAD, &[met], false)

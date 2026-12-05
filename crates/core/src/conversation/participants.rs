@@ -247,8 +247,8 @@ pub fn bind_effects(world: &mut World, scripts: &mut dyn crate::conversation::Sc
     crate::world::objects::scene::set_visible(world, object, true, 0.0, 0.0);
     // `CCObject::SaveLodState` (CALL 0x006952A0 at 0x007F24C9), before the module is told.
     let model_level = world.get_model_lod_level(object);
-    if let Some(o) = world.get_mut(object) {
-        o.save_lod_state(model_level);
+    if let Some(m) = world.model_state_mut(object) {
+        m.save_lod_state(model_level);
     }
     let kind = world.get(object).map(|o| o.kind);
     if kind == Some(crate::world::state::object::ObjectType::Creature) {

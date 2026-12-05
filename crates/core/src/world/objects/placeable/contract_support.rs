@@ -175,8 +175,8 @@ impl Data for Doors {
 /// A placeable of `appearance` in `state` in an area, active and alive.
 pub(crate) fn placeable(w: &mut World, area: u32, appearance: i32, state: i32) -> u32 {
     let p = w.add(ObjectType::Placeable, "p", "p", area, crate::math::Vec3::ZERO);
+    w.model_state_mut(p).unwrap().appearance = appearance;
     let o = w.get_mut(p).unwrap();
-    o.appearance = appearance;
     if let Some(h) = o.placeable.as_mut() {
         h.durability.health = 1;
     }
@@ -345,7 +345,7 @@ pub(crate) fn made() -> (World, u32) {
 /// A placeable as made with `appearance`, in an area of its own: (world, placeable).
 pub(crate) fn made_of(appearance: i32) -> (World, u32) {
     let (mut w, p) = made();
-    object(&mut w, p).appearance = appearance;
+    w.model_state_mut(p).unwrap().appearance = appearance;
     (w, p)
 }
 
@@ -354,8 +354,8 @@ pub(crate) fn standing(w: &mut World, appearance: i32, state: i32) -> u32 {
     let area = area_of(w);
     let p = made_in(w, area);
     w.activity_mut(p).expect("the placeable").active = true;
+    w.model_state_mut(p).unwrap().appearance = appearance;
     let o = object(w, p);
-    o.appearance = appearance;
     if let Some(h) = o.placeable.as_mut() {
         h.durability.health = 5;
     }
@@ -817,8 +817,8 @@ pub(crate) fn patched_area(door: bool, removed_when_dead: bool) -> (World, u32) 
 /// A living placeable of appearance 1 in `state` at [`PATCHED_AT`], made in no area.
 pub(crate) fn unplaced(w: &mut World, state: i32) -> u32 {
     let p = w.add(ObjectType::Placeable, "p", "p", OBJECT_INVALID, PATCHED_AT);
+    w.model_state_mut(p).unwrap().appearance = 1;
     let o = object(w, p);
-    o.appearance = 1;
     if let Some(h) = o.placeable.as_mut() {
         h.durability.health = 5;
     }

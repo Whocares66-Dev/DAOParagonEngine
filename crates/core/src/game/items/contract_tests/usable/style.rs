@@ -85,7 +85,7 @@ fn a_creature_that_is_no_humanoid_keeps_its_style() {
     let great = g.loose("greatsword");
     assert!(g.equip_item(c, great, MAIN, -1));
     assert_eq!(weapon_style_of(&mut g, c), 3);
-    g.w.get_mut(c).unwrap().appearance = DRAGON;
+    g.w.model_state_mut(c).unwrap().appearance = DRAGON;
     let sword = g.loose("sword");
     assert!(g.equip_item(c, sword, MAIN, -1));
     assert_eq!(weapon_style_of(&mut g, c), 3);
@@ -241,7 +241,7 @@ fn only_a_changed_appearance_works_the_style_out_again() {
             "combat_humanoid.anb".into(),
         );
         let (c, sword) = built(&mut g);
-        g.w.get_mut(c).unwrap().appearance = from;
+        g.w.model_state_mut(c).unwrap().appearance = from;
         crate::test_support::creature_data_mut(g.w.get_mut(c).unwrap())
             .combat
             .set_weapon_set(WeaponSet::None);

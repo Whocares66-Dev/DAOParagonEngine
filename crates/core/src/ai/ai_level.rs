@@ -641,7 +641,7 @@ mod tests {
                 .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         }
         if band.is_none() {
-            w.get_mut(c).unwrap().unavailable_levels = crate::rendering::model_lod_level::MODEL_LEVELS;
+            w.model_state_mut(c).unwrap().unavailable_levels = crate::rendering::model_lod_level::MODEL_LEVELS;
         }
         set_band(&mut w, c, band);
         chosen_ai_level(&w, c)

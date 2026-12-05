@@ -44,7 +44,7 @@ impl Functions<'_> {
     /// `in_scene` is set or the game is in neither a conversation nor a cutscene, else 1.0. The collision the same answer
     /// gives (`SetCollisionBlocking` 0x0074D350) is the host's physics.
     pub(crate) fn update_door_collision(&mut self, o: u32, in_scene: bool) {
-        let Some(appearance) = self.game.world.get(o).map(|p| p.appearance) else {
+        let Some(appearance) = self.game.world.model_state(o).map(|p| p.appearance) else {
             return;
         };
         if !is_door(self.game.tables, appearance) {
@@ -56,7 +56,7 @@ impl Functions<'_> {
             GameMode::Dialog | GameMode::Cutscene
         );
         let open = !blocks && (in_scene || !scene_mode);
-        if let Some(p) = self.game.world.get_mut(o) {
+        if let Some(p) = self.game.world.model_state_mut(o) {
             p.fade_scale = if open { OPEN_DOOR_ALPHA } else { 1.0 };
         }
     }

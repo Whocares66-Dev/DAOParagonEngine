@@ -274,7 +274,7 @@ pub(super) fn join_party(w: &mut World, c: u32) {
 
 /// `c`'s appearance, the apr_base row its template names (+0x7B0 +0x58).
 pub(super) fn of_appearance(w: &mut World, c: u32, row: i32) {
-    w.get_mut(c).unwrap().appearance = row;
+    w.model_state_mut(c).unwrap().appearance = row;
 }
 
 /// `c` seen by the party (`CCCreature` +0xB80), as the party's perception last left it.
@@ -365,7 +365,7 @@ pub(super) fn no_party(w: &mut World) {
 
 /// `c` drawn by the host at the LOD class `class` (the class its last model build filed).
 pub(super) fn drawn_at_lod(w: &mut World, c: u32, class: i32) {
-    w.get_mut(c).unwrap().lod_class = class;
+    w.model_state_mut(c).unwrap().lod_class = class;
 }
 
 /// `c`'s corpse as `ms` of decay leave it (the decay time `CCCreature` +0xC88).

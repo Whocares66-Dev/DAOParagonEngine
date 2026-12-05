@@ -12,6 +12,7 @@ use crate::world::World;
 use crate::world::game::Data;
 use crate::world::state::object::Object;
 use crate::world::state::object::ObjectType;
+use crate::world::state::object::model_state::ModelState;
 use crate::{SPACE_AND_TAB, trim};
 
 /// The table number [`Data`]'s reads take for a table named by its file (`GetM2DA*`'s -1).
@@ -121,8 +122,8 @@ fn get_slot_sound_mat_type(data: &dyn Data, base_item: u16, variation: u8) -> Op
 /// (`GetSlotSoundMatType` 0x007485D0). A value the sound tables have no row for is Flesh ([`clamp_armour`]).
 ///
 /// The function is `CCCreature`'s: none for an object of another class.
-pub fn set_sound_materials(data: &dyn Data, o: &Object) -> Option<Materials> {
-    let a = o.appearance;
+pub fn set_sound_materials(data: &dyn Data, o: &Object, model: &ModelState) -> Option<Materials> {
+    let a = model.appearance;
     let apr = "apr_base";
     let flag = |c: &str| cell_int(data, apr, a, c).unwrap_or(0) != 0;
     let unarmed = cell_int(data, apr, a, "Sound_Unarmed");
@@ -231,12 +232,12 @@ pub fn wall_impact(data: &dyn Data, material: Option<i32>, surface: i32) -> Opti
 /// material's own label in sound_item_materials (0x0074C1B0, 0x0074C229). None where the table has no such cell (the
 /// `JZ` after each read skips the play), and for any
 /// other object: the two are the slot's only implementations.
-pub fn play_impact_sound(data: &dyn Data, target: &Object, material: i32) -> Option<String> {
+pub fn play_impact_sound(data: &dyn Data, target: &Object, model: &ModelState, material: i32) -> Option<String> {
     match target.kind {
         ObjectType::Creature => {
             impact_armour_label(data, target).and_then(|l| cell_text(data, "sound_weapon_hits", material, &l))
         }
-        ObjectType::Placeable => play_impact_sound_placeable(data, target.appearance, material),
+        ObjectType::Placeable => play_impact_sound_placeable(data, model.appearance, material),
         _ => None,
     }
 }
@@ -350,8 +351,8 @@ fn hit_cell(data: &dyn Data, table: &str, row: i32, material: i32) -> Option<Str
 /// What a creature is made of for a blow's sound: its body's sound material (+0x930), the armour
 /// [`set_sound_materials`] keeps (the default armour of its appearance, its chest's material or variation over it,
 /// Flesh for a value the tables have no row for). An object that is no creature has none.
-fn body_sound_material(data: &dyn Data, o: &Object) -> Option<i32> {
-    set_sound_materials(data, o).map(|m| m.armour)
+fn body_sound_material(data: &dyn Data, world: &World, id: u32) -> Option<i32> {
+    set_sound_materials(data, world.get(id)?, world.model_state(id)?).map(|m| m.armour)
 }
 
 /// The event of an attack's impact ([`EVENT_IMPACT`], `CCCreature::BuildAttackImpactSoundKey` 0x006A04A0) or a cast's
@@ -393,7 +394,7 @@ pub fn hit(
         let struck = world
             .get(records.cast.target)
             .filter(|t| t.kind == ObjectType::Creature)
-            .and_then(|t| body_sound_material(data, t))
+            .and_then(|_| body_sound_material(data, world, records.cast.target))
             .unwrap_or(NO_BODY_MATERIAL);
         return Some(hit_cell(data, "sound_weapon_hits", weapon, struck));
     }
@@ -402,10 +403,11 @@ pub fn hit(
         return None;
     }
     Some(match world.get(record.target) {
-        Some(t) if t.kind == ObjectType::Creature => {
-            body_sound_material(data, t).and_then(|struck| hit_cell(data, "sound_weapon_hits", weapon, struck))
-        }
-        Some(t) if t.kind == ObjectType::Placeable => hit_cell(data, "placeable_types", t.appearance, weapon),
+        Some(t) if t.kind == ObjectType::Creature => body_sound_material(data, world, record.target)
+            .and_then(|struck| hit_cell(data, "sound_weapon_hits", weapon, struck)),
+        Some(t) if t.kind == ObjectType::Placeable => world
+            .model_state(record.target)
+            .and_then(|m| hit_cell(data, "placeable_types", m.appearance, weapon)),
         _ => None,
     })
 }
@@ -470,8 +472,8 @@ mod tests {
     /// variation.
     fn creature_in(world: &mut World, main: Option<u16>, chest_material: i32, chest_variation: u8) -> u32 {
         let id = world.add(ObjectType::Creature, "creature", "", 0, Vec3::ZERO);
+        world.model_state_mut(id).expect("the creature").appearance = APPEARANCE;
         let o = world.get_mut(id).expect("the creature");
-        o.appearance = APPEARANCE;
         let looks = &mut crate::test_support::creature_data_mut(o).slot_looks;
         if let Some(item) = main {
             looks.base_item[usize::from(slot_of_inventory_slot(SLOT_MAIN))] = item;
@@ -491,7 +493,15 @@ mod tests {
     /// A creature's materials (`CCCreature::SetSoundMaterials` 0x006A0910 makes them for a creature alone).
     #[track_caller]
     fn materials(data: &dyn Data, o: &Object) -> Materials {
-        set_sound_materials(data, o).expect("a creature's materials")
+        set_sound_materials(data, o, &fixture_model()).expect("a creature's materials")
+    }
+
+    /// The model state [`creature_in`] gives its creature: the fixture's appearance.
+    fn fixture_model() -> ModelState {
+        ModelState {
+            appearance: APPEARANCE,
+            ..ModelState::default()
+        }
     }
 
     fn tables() -> Cells {
@@ -799,7 +809,7 @@ mod tests {
     fn impact_on(t: &Cells, chest_material: i32) -> Option<String> {
         /// Fixture: the sword's row of sound_weapon_hits (its bitm_base InvSoundType in `tables`).
         const SWORD_SOUND: i32 = 1;
-        play_impact_sound(t, &creature(None, chest_material, 0xFF), SWORD_SOUND)
+        play_impact_sound(t, &creature(None, chest_material, 0xFF), &fixture_model(), SWORD_SOUND)
     }
 
     /// 0x006A026B: the material is the chest appearance slot's (slot 0), not another slot's.
@@ -1205,7 +1215,7 @@ mod tests {
         let armoured = creature_in(&mut world, None, CHAIN_MATERIAL, 0xFF);
         let beast = creature_in(&mut world, None, 0, 0xFF);
         let crate_ = world.add(ObjectType::Placeable, "crate", "", 0, Vec3::ZERO);
-        world.get_mut(crate_).expect("the crate").appearance = 40;
+        world.model_state_mut(crate_).expect("the crate").appearance = 40;
         let mut attacker = creature(Some(SWORD), 0, 0xFF);
         let m = materials(&t, &attacker);
         let mut struck = |target: u32, result: i32| {
@@ -1267,12 +1277,21 @@ mod tests {
     const CRATE: i32 = 40;
     const WOOD: i32 = 3;
 
-    /// An object of `kind` with the appearance [`CRATE`].
-    fn struck_object(kind: ObjectType) -> Object {
+    /// An object of `kind` with the appearance [`CRATE`], and its model state.
+    fn struck_object(kind: ObjectType) -> (Object, ModelState) {
         let mut world = World::default();
         let id = world.add(kind, "o", "", 0, Vec3::ZERO);
-        world.get_mut(id).expect("the object").appearance = CRATE;
-        world.get(id).expect("the object").clone()
+        world.model_state_mut(id).expect("the object").appearance = CRATE;
+        (
+            world.get(id).expect("the object").clone(),
+            world.model_state(id).expect("the object").clone(),
+        )
+    }
+
+    /// [`play_impact_sound`] of [`WOOD`] on an object of `kind` made by [`struck_object`].
+    fn impact_on_kind(t: &Cells, kind: ObjectType) -> Option<String> {
+        let (o, m) = struck_object(kind);
+        play_impact_sound(t, &o, &m, WOOD)
     }
 
     /// The placeable's sound for [`WOOD`] where sound_item_materials' Label is `label` and placeable_types' row [`CRATE`]
@@ -1282,7 +1301,7 @@ mod tests {
         if let Some(label) = label {
             t = t.text("sound_item_materials", WOOD, "Label", label);
         }
-        play_impact_sound(&t, &struck_object(ObjectType::Placeable), WOOD)
+        impact_on_kind(&t, ObjectType::Placeable)
     }
 
     /// `CCPlaceable::PlayImpactSound` (0x0074C110): the placeable_types cell at its appearance row (+0x4F0, 0x0074C15F)
@@ -1295,9 +1314,9 @@ mod tests {
             .text("placeable_types", CRATE, "Wood", "crate/wood")
             .text("placeable_types", CRATE, "Stone", "crate/stone")
             .text("placeable_types", 41, "Wood", "barrel/wood");
-        let o = struck_object(ObjectType::Placeable);
-        assert_eq!(play_impact_sound(&t, &o, WOOD).as_deref(), Some("crate/wood"));
-        assert_eq!(play_impact_sound(&t, &o, 4).as_deref(), Some("crate/stone"));
+        let (o, m) = struck_object(ObjectType::Placeable);
+        assert_eq!(play_impact_sound(&t, &o, &m, WOOD).as_deref(), Some("crate/wood"));
+        assert_eq!(play_impact_sound(&t, &o, &m, 4).as_deref(), Some("crate/stone"));
     }
 
     /// 0x0074C1DF..0x0074C1EE: the trimmed label is lowercased into the column's hash, so the column is found whatever
@@ -1351,7 +1370,7 @@ mod tests {
         let t = Cells::default()
             .text("sound_item_materials", WOOD, "Label", "Wood")
             .text("placeable_types", CRATE + 1, "Wood", "barrel/wood");
-        assert_eq!(play_impact_sound(&t, &struck_object(ObjectType::Placeable), WOOD), None);
+        assert_eq!(impact_on_kind(&t, ObjectType::Placeable), None);
     }
 
     /// 0x0074C23C: the cell is handed to `ForScript_PlaySound` as the table holds it, not trimmed; an empty one plays
@@ -1388,16 +1407,10 @@ mod tests {
             .text("sound_item_materials", WOOD, "Label", "Wood")
             .text("placeable_types", CRATE, "Wood", "crate/wood")
             .text("sound_weapon_hits", WOOD, "Wood", "hits/wood");
-        assert_eq!(
-            play_impact_sound(&t, &struck_object(ObjectType::Placeable), WOOD).as_deref(),
-            Some("crate/wood")
-        );
-        assert_ne!(
-            play_impact_sound(&t, &struck_object(ObjectType::Creature), WOOD).as_deref(),
-            Some("crate/wood")
-        );
+        assert_eq!(impact_on_kind(&t, ObjectType::Placeable).as_deref(), Some("crate/wood"));
+        assert_ne!(impact_on_kind(&t, ObjectType::Creature).as_deref(), Some("crate/wood"));
         for kind in [ObjectType::Waypoint, ObjectType::Item, ObjectType::Projectile] {
-            assert_eq!(play_impact_sound(&t, &struck_object(kind), WOOD), None, "{kind:?}");
+            assert_eq!(impact_on_kind(&t, kind), None, "{kind:?}");
         }
     }
 }

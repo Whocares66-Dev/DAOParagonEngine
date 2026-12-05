@@ -122,7 +122,7 @@ fn an_appearance_turns_to_attack_by_its_has_turn_attacks() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         of_appearance(&mut w, c, row.appearance);
-        let own = w.get(c).unwrap().appearance;
+        let own = w.model_state(c).unwrap().appearance;
         assert_eq!(appearance_has_turn_attacks(&TURN_ROWS, own), row.turns, "{}", row.case);
     }
 }

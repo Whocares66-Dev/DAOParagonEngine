@@ -34,7 +34,7 @@ impl World {
     /// is on it, appended when it first is (`SetVisible` 0x0069A950 -> `AddObject` 0x00649BE0, once: the registered byte),
     /// and taken off when its fade ends at nothing (`UpdateFade` 0x00695A90 -> `UnregisterObject`).
     pub(crate) fn track_visible(&mut self, id: u32) {
-        let Some(c) = self.get_mut(id) else { return };
+        let Some(c) = self.model_state_mut(id) else { return };
         let Some(on) = c.scene.relist() else { return };
         if on {
             self.visible_order.push(id);
@@ -58,7 +58,7 @@ impl World {
         if !self.world_runs() {
             return None;
         }
-        let listed = self.get(id).is_some_and(|o| o.scene.listed());
+        let listed = self.model_state(id).is_some_and(|o| o.scene.listed());
         self.slice.client_secs(id, listed, frame_secs)
     }
 }

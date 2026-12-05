@@ -234,6 +234,15 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         at.position = paragon_core::math::Vec3::from_array(c.position);
         at.load_rotation(paragon_core::math::Quat::from_array(c.orientation));
     }
+    // The appearance's row (`CAppearance::LoadFromStruct` 0x0074A890, the type 0x3FC1) and its gore:
+    // `CAppearance::SetGore` (0x00747C40) keeps the gore between 0 and 1, and not a number is 1: the FCOM against 1.0
+    // is unordered, so the JP at 0x00747C4D is taken.
+    if let Some(kind) = c.appearance.kind
+        && let Some(m) = f.game.world.model_state_mut(id)
+    {
+        m.appearance = kind;
+    }
+    f.game.world.set_gore(id, c.appearance.gore); // CALL 0x0074A9D1
     if let Some(o) = f.game.world.get_mut(id) {
         for (key, value) in [
             ("allegiance.group", c.group),
@@ -279,7 +288,6 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
             }
         }
         if let Some(kind) = c.appearance.kind {
-            o.appearance = kind;
             // 0x0074A8FC: with the type read, the original type is the Appearance column (0x052BEA01) of the races table (table 5)
             // at the appearance's +0x54, else 0 means the type itself (`SetOriginalType`, CALL 0x0074A8F7..0x0074A931). A saved original
             // type (below) replaces it.
@@ -303,9 +311,6 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         if let Some(name) = &c.name {
             o.name.text = Some(name.clone());
         }
-        // `CAppearance::SetGore` (0x00747C40) keeps the gore between 0 and 1, and not a number is 1: the FCOM against 1.0 is
-        // unordered, so the JP at 0x00747C4D is taken.
-        o.set_gore(c.appearance.gore); // CALL 0x0074A9D1
         if let Some(cd) = o.creature_data_mut() {
             // `CAppearance::LoadFromStruct` (0x0074A890): the decapitated byte (0x3FC5).
             cd.decapitated = c.appearance.decapitated;
@@ -1677,7 +1682,10 @@ mod tests {
         );
         let o = world.get(id).unwrap();
         assert_eq!(
-            (o.appearance, o.creature_data().unwrap().original_appearance),
+            (
+                world.model_state(id).unwrap().appearance,
+                o.creature_data().unwrap().original_appearance
+            ),
             (9, Some(3))
         );
     }
@@ -1710,7 +1718,7 @@ mod tests {
         };
         let (world, id) = appearance_loaded(&saved);
         let o = world.get(id).unwrap();
-        assert_eq!(o.appearance, 9);
+        assert_eq!(world.model_state(id).unwrap().appearance, 9);
         assert_eq!(o.creature_data().unwrap().original_appearance, Some(9));
     }
 
@@ -1754,7 +1762,7 @@ mod tests {
                 ..Default::default()
             };
             let (world, id) = appearance_loaded(&saved);
-            assert_eq!(world.get(id).unwrap().gore, kept, "{saved_gore}");
+            assert_eq!(world.model_state(id).unwrap().gore, kept, "{saved_gore}");
         }
     }
 

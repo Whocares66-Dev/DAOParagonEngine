@@ -58,7 +58,7 @@ fn a_creature_given_no_gender_holds_the_constructors_0() {
     assert_eq!(int(&mut w, it, GET_CREATURE_GENDER, &[O(it)]), 0);
     drawn_at_lod(&mut w, it, LOD_CLASS_PARTY);
     set_gender(&mut w, it, 1);
-    assert_eq!(w.get(it).unwrap().lod_class, LOD_CLASS_LEFT);
+    assert_eq!(w.model_state(it).unwrap().lod_class, LOD_CLASS_LEFT);
     assert_eq!(int(&mut w, it, GET_CREATURE_GENDER, &[O(it)]), 1);
 }
 
@@ -93,7 +93,7 @@ fn a_new_gender_rebuilds_the_model() {
         template_field(&mut w, it, "creature.identity.gender", c.held);
         drawn_at_lod(&mut w, it, LOD_CLASS_PARTY);
         set_gender(&mut w, it, c.value);
-        let rebuilt = w.get(it).unwrap().lod_class == LOD_CLASS_LEFT;
+        let rebuilt = w.model_state(it).unwrap().lod_class == LOD_CLASS_LEFT;
         assert_eq!(rebuilt, c.rebuilt, "{}", c.name);
         assert_eq!(
             crate::game::items::equipment::stuck_removals_told(&w).contains(&it),

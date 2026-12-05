@@ -223,7 +223,7 @@ fn a_placeable_made_from_its_template_holds_the_templates_fields() {
     let o = seen(&w, made);
     let script = w.script_state(made).unwrap().script.as_str();
     assert_eq!(
-        (o.kind, o.tag.as_str(), script, o.appearance),
+        (o.kind, o.tag.as_str(), script, w.model_state(made).unwrap().appearance),
         (ObjectType::Placeable, "the_lever", "lever_script", 12)
     );
     assert!(o.protection.plot);
@@ -436,7 +436,7 @@ fn get_placeable_base_type_answers_the_byte_or_its_types_low_8_bits() {
     );
     let area = w.place(p).unwrap().area;
     let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-    object(&mut w, c).appearance = 7;
+    w.model_state_mut(c).unwrap().appearance = 7;
     if let Some(h) = object(&mut w, c).placeable.as_mut() {
         h.base_type = Some(3);
     }

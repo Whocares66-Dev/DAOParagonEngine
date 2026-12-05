@@ -181,7 +181,7 @@ fn the_effect_flags_are_the_class_default_ored_with_every_valid_effects() {
     {
         let (mut w, area) = world();
         let o = w.add(class, "o", "o", area, Vec3::ZERO);
-        w.get_mut(o).unwrap().appearance = FLAGS_APPEARANCE;
+        w.model_state_mut(o).unwrap().appearance = FLAGS_APPEARANCE;
         *w.effects_mut(o).unwrap() = effects
             .iter()
             .zip(1..)
@@ -209,7 +209,7 @@ fn the_effect_flags_are_the_class_default_ored_with_every_valid_effects() {
         ..Tables::NONE
     };
     let (mut w, c) = holder("");
-    w.get_mut(c).unwrap().appearance = FLAGS_APPEARANCE;
+    w.model_state_mut(c).unwrap().appearance = FLAGS_APPEARANCE;
     apply_kind(&mut w, Some(&ROWS), c, SCRIPTED, DURATION_PERMANENT, 0.0);
     apply_kind(&mut w, Some(&ROWS), c, OTHER, DURATION_PERMANENT, 0.0);
     let e = made(&mut w, Some(&ROWS), c, TYPE_CAMERA_SHAKE);

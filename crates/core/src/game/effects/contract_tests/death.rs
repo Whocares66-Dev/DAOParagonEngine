@@ -994,7 +994,7 @@ fn death_releases_the_creatures_physics_body_unless_its_decay_keeps_it() {
     } in CASES
     {
         let (mut w, _, v) = victim();
-        w.get_mut(v).unwrap().appearance = appearance;
+        w.model_state_mut(v).unwrap().appearance = appearance;
         rule(&mut w, None, |f| {
             crate::game::effects::death::apply_death_effect(&mut f.game, v)
         });
@@ -1060,7 +1060,7 @@ fn a_deaths_first_tick_plays_its_row_by_loop_flag_sync_and_appearance() {
     {
         let mut w = World::default();
         let c = drawn(&mut w, "");
-        w.get_mut(c).unwrap().appearance = appearance;
+        w.model_state_mut(c).unwrap().appearance = appearance;
         w.effects_mut(c)
             .unwrap()
             .push(first_tick_death(animation, sync, flag, flags));
@@ -1123,7 +1123,7 @@ fn dying_shown() -> (World, u32) {
 /// As [`dying_shown`], the creature not shown.
 fn dying_hidden() -> (World, u32) {
     let (mut w, c) = dying_shown();
-    w.get_mut(c).unwrap().scene = crate::world::objects::scene::Scene::gone();
+    w.model_state_mut(c).unwrap().scene = crate::world::objects::scene::Scene::gone();
     (w, c)
 }
 
@@ -1150,7 +1150,7 @@ fn other_top() -> (World, u32) {
     };
     w.add_command(c, execute);
     w.start_next(c, &crate::game::NoTables);
-    w.get_mut(c).unwrap().scene = crate::world::objects::scene::Scene::gone();
+    w.model_state_mut(c).unwrap().scene = crate::world::objects::scene::Scene::gone();
     (w, c)
 }
 
@@ -1866,7 +1866,7 @@ fn a_decapitation_places_the_blood_on_a_creature_that_bleeds() {
     {
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-        w.get_mut(c).unwrap().appearance = appearance;
+        w.model_state_mut(c).unwrap().appearance = appearance;
         rule(&mut w, Some(&BLEEDING), |f| {
             crate::game::effects::engine_adds::on_anim_event_decapitate_vfx(f.game.world, f.game.tables, c)
         });
@@ -1943,7 +1943,7 @@ fn a_deathblows_blood_is_an_instant_visual_of_the_creatures_own() {
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         let other = w.add(ObjectType::Creature, "o", "o", w.module(), Vec3::ZERO);
-        w.get_mut(c).unwrap().appearance = appearance;
+        w.model_state_mut(c).unwrap().appearance = appearance;
         rule(&mut w, Some(&BLEEDING), |f| {
             crate::game::effects::engine_adds::on_anim_event_deathblow_damage(&mut f.game, c, text)
         });

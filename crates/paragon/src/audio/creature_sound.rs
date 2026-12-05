@@ -196,7 +196,10 @@ fn surface_byte(grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>, at
 /// A creature's sound materials (`CCCreature::SetSoundMaterials` 0x006A0910, core's `set_sound_materials`); none for no
 /// such object and for an object that is no creature.
 fn materials(data: &InstallData, world: &paragon_core::world::World, id: u32) -> Option<Materials> {
-    world.get(id).and_then(|o| set_sound_materials(data, o))
+    world
+        .get(id)
+        .zip(world.model_state(id))
+        .and_then(|(o, m)| set_sound_materials(data, o, m))
 }
 
 /// Plays an event once at a place, picking one wave of each of its parts. `at` is the game's
@@ -861,7 +864,7 @@ fn clip_rules(world: &World, mut events: MessageReader<ClipSound>, creatures: Qu
             let id = creatures.get(ev.entity).ok()?.id(world)?;
             let placeable = (ev.id == PLACEABLE_SOUND)
                 .then(|| {
-                    w.get(id)
+                    w.model_state(id)
                         .and_then(|o| sound_tables::placeable_sound(&data, o.appearance, &ev.text))
                 })
                 .flatten();
@@ -881,7 +884,7 @@ fn clip_rules(world: &World, mut events: MessageReader<ClipSound>, creatures: Qu
                 allowed,
                 party_controlled: id == paragon_core::game::party::selection::controlled(w),
                 stealthed: w.creature(id).is_some_and(|o| o.concealment.stealth_mode != 0),
-                appearance: w.get(id).map_or(0, |o| o.appearance),
+                appearance: w.model_state(id).map_or(0, |o| o.appearance),
                 hit,
                 materials,
             })
@@ -1616,7 +1619,7 @@ mod tests {
         };
         w.put_in_area(creature, area);
         w.place_mut(creature).unwrap().position = CoreVec3::new(10.0, 20.0, 0.0);
-        w.get_mut(creature).unwrap().appearance = 1;
+        w.model_state_mut(creature).unwrap().appearance = 1;
         let mut app = App::new();
         rules::rules_into(app.world_mut(), w);
         let entity = crate::scripting::objects::spawn_drawing(

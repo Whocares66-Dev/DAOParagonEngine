@@ -32,7 +32,7 @@ fn a_created_creature_has_its_templates_appearance_and_items() {
     });
     let w = &b.w;
     let o = w.get(c).unwrap();
-    assert_eq!(o.appearance, 12);
+    assert_eq!(w.model_state(c).unwrap().appearance, 12);
     assert_eq!(o.equipped.keys().copied().collect::<Vec<_>>(), [4, 6]);
     assert_eq!(w.get(o.equipped[&4]).unwrap().resref, "robe");
     assert_eq!(o.inventory.len(), 1);

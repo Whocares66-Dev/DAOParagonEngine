@@ -1913,7 +1913,7 @@ fn a_flight_effect_or_deathblow_end_gives_the_controller_back() {
         if given_back {
             if kind == FLY {
                 assert!(
-                    crate::ai::movement::controller_included(o),
+                    crate::ai::movement::controller_included(&w, c),
                     "{case}: counted in the others' sweeps"
                 );
             }

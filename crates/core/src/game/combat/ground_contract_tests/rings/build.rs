@@ -7,7 +7,7 @@ use crate::game::combat::melee_ring::update_melee_ring_centre;
 /// A creature of `row` at `at` with crust nodes `nodes`.
 fn with_nodes(world: &mut World, row: i32, at: Vec3, nodes: &[(i32, Vec3)]) -> u32 {
     let c = creature(world, row, at);
-    world.get_mut(c).unwrap().posed.crust_nodes = nodes.to_vec();
+    world.model_state_mut(c).unwrap().posed.crust_nodes = nodes.to_vec();
     c
 }
 
@@ -205,13 +205,13 @@ fn a_rings_centre_stays_until_it_is_made_again() {
         let o = world.place_mut(c).unwrap();
         o.position = new_at;
         o.orientation = Vec3::X;
-        world.get_mut(c).unwrap().posed.crust_nodes = vec![(LEFT, new_node)];
+        world.model_state_mut(c).unwrap().posed.crust_nodes = vec![(LEFT, new_node)];
         match remake {
             Remake::Nothing => {}
             Remake::ClientPass => update_melee_ring_centre(&mut world, c),
             Remake::RefreshShown => refresh_open(&mut world, c),
             Remake::RefreshHidden => {
-                world.get_mut(c).unwrap().scene = crate::world::objects::scene::Scene::gone();
+                world.model_state_mut(c).unwrap().scene = crate::world::objects::scene::Scene::gone();
                 refresh_open(&mut world, c);
             }
         }
@@ -253,7 +253,7 @@ fn a_model_built_for_a_new_appearance_or_loaded_drops_every_claim_and_body() {
         "a build of the same appearance keeps the claim"
     );
     assert_eq!(bodies_on(&world, target, 0, 20), [body], "and the body");
-    world.get_mut(target).unwrap().appearance = WIDE;
+    world.model_state_mut(target).unwrap().appearance = WIDE;
     crate::game::items::equipment::build_model(&mut with_book(&mut world).game, target, true);
     assert!(
         holders(&world, target, 0).is_empty(),
@@ -265,7 +265,7 @@ fn a_model_built_for_a_new_appearance_or_loaded_drops_every_claim_and_body() {
         (wide - radius(WIDE_SPACE)).abs() < RING_CLOSE,
         "the new appearance's ring: {wide}"
     );
-    world.get_mut(target).unwrap().appearance = ALWAYS;
+    world.model_state_mut(target).unwrap().appearance = ALWAYS;
     crate::game::items::equipment::build_model(&mut with_book(&mut world).game, target, true);
     held(&mut world);
     crate::world::creature::model_loaded::on_model_loaded(

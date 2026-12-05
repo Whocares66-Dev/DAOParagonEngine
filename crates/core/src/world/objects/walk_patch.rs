@@ -78,17 +78,19 @@ impl World {
         if self.is_waiting(placeable) {
             return;
         }
-        let (Some(o), Some(place)) = (self.get(placeable), self.place(placeable)) else {
+        let (Some(o), Some(place), Some(model)) =
+            (self.get(placeable), self.place(placeable), self.model_state(placeable))
+        else {
             return;
         };
         let Some(p) = o.placeable.as_ref() else { return };
-        if !types.is_door(o.appearance) && !mask_lets_stamp(p.collision_mask()) {
+        if !types.is_door(model.appearance) && !mask_lets_stamp(p.collision_mask()) {
             return;
         }
-        if dead(o) && types.removed_when_dead(o.appearance) {
+        if dead(o) && types.removed_when_dead(model.appearance) {
             return;
         }
-        let Some(patch) = state_patch(types.as_ref(), o.appearance, state) else {
+        let Some(patch) = state_patch(types.as_ref(), model.appearance, state) else {
             return;
         };
         let (at, facing, area) = (place.position.xy(), facing_direction(place.facing()), place.area);
@@ -134,11 +136,13 @@ impl World {
     /// the health is asked: a trap on a model that never stamps its kinds is counted all the same.
     pub(crate) fn count_trap_patch(&mut self, placeable: u32, write: PatchWrite) {
         let Some(types) = self.walk_grids.types() else { return };
-        let (Some(o), Some(place)) = (self.get(placeable), self.place(placeable)) else {
+        let (Some(o), Some(place), Some(model)) =
+            (self.get(placeable), self.place(placeable), self.model_state(placeable))
+        else {
             return;
         };
         let Some(p) = o.placeable.as_ref() else { return };
-        let Some(patch) = state_patch(types.as_ref(), o.appearance, p.state()) else {
+        let Some(patch) = state_patch(types.as_ref(), model.appearance, p.state()) else {
             return;
         };
         let (at, facing, area) = (place.position.xy(), facing_direction(place.facing()), place.area);
@@ -203,7 +207,8 @@ impl Functions<'_> {
             .world
             .get(o)
             .filter(|p| p.placeable.is_some())
-            .map(|p| p.appearance)
+            .and(self.game.world.model_state(o))
+            .map(|m| m.appearance)
         else {
             return;
         };
@@ -230,7 +235,8 @@ impl Functions<'_> {
             .world
             .get(o)
             .filter(|p| p.placeable.is_some())
-            .map(|p| p.appearance)
+            .and(self.game.world.model_state(o))
+            .map(|m| m.appearance)
         else {
             return;
         };

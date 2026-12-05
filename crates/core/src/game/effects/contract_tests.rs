@@ -296,8 +296,8 @@ fn alphas(valid: &[bool]) -> (World, u32) {
         })
         .collect::<Vec<_>>()
         .into();
+    w.model_state_mut(c).unwrap().fade_scale = 0.5;
     let o = w.get_mut(c).unwrap();
-    o.fade_scale = 0.5;
     crate::test_support::creature_data_mut(o).timers.effects_dirty = false;
     (w, c)
 }
@@ -575,7 +575,7 @@ fn active_of(w: &World, o: u32) -> bool {
 
 /// The object's fade, the product its alpha effects give.
 fn fade_of(w: &World, o: u32) -> f32 {
-    object_of(w, o).fade_scale
+    w.model_state(o).unwrap().fade_scale
 }
 
 /// The creature's speed multiplier, the product its movement rate effects give; none where none was given, and for an

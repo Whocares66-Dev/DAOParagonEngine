@@ -336,7 +336,7 @@ fn the_gore_option_off_answers_no_gore_and_the_read_changes_nothing() {
         assert_eq!(call(&mut w, c, GET_CREATURE_GORE_LEVEL, &[O(c)]), [F(0.0)]);
     }
     assert!(!w.interface.show_gore);
-    assert_eq!(w.get(c).unwrap().gore, 0.5, "the creature keeps its gore");
+    assert_eq!(w.model_state(c).unwrap().gore, 0.5, "the creature keeps its gore");
     w.interface.show_gore = true;
     assert_eq!(call(&mut w, c, GET_CREATURE_GORE_LEVEL, &[O(c)]), [F(0.5)]);
 }
@@ -373,7 +373,7 @@ fn getcreaturegorelevel_0x0065d5d0_answers_0_for_anything_but_a_creature() {
     let c = creature(&mut w);
     let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    w.get_mut(p).unwrap().gore = 0.5;
+    w.model_state_mut(p).unwrap().gore = 0.5;
     assert!(w.interface.show_gore);
     assert_eq!(call(&mut w, c, GET_CREATURE_GORE_LEVEL, &[O(p)]), [F(0.0)]);
     assert_eq!(call(&mut w, c, GET_CREATURE_GORE_LEVEL, &[O(OBJECT_INVALID)]), [F(0.0)]);
@@ -418,7 +418,7 @@ fn appearance_gender_race_gore_and_death_effect() {
     call(&mut w, c, SET_APPEARANCE_TYPE, &[O(c), I(-1), I(0)]);
     assert_eq!(call(&mut w, c, GET_APPEARANCE_TYPE, &[O(c)]), [I(7)]);
     // A placeable's row; -1 for a waypoint or nothing; no change but a creature's.
-    w.get_mut(p).unwrap().appearance = 3;
+    w.model_state_mut(p).unwrap().appearance = 3;
     call(&mut w, c, SET_APPEARANCE_TYPE, &[O(p), I(5), I(0)]);
     assert_eq!(call(&mut w, c, GET_APPEARANCE_TYPE, &[O(p)]), [I(3)]);
     assert_eq!(call(&mut w, c, GET_APPEARANCE_TYPE, &[O(wp)]), [I(-1)]);
@@ -4673,12 +4673,12 @@ fn set_appearance_type(w: &mut World, object: u32, row: i32, as_original: i32) -
 /// A creature first made with `row`.
 fn creature_of_row(w: &mut World, row: i32) -> u32 {
     let c = creature(w);
-    w.get_mut(c).unwrap().appearance = row;
+    w.model_state_mut(c).unwrap().appearance = row;
     c
 }
 
 fn row_of(w: &World, c: u32) -> i32 {
-    w.get(c).unwrap().appearance
+    w.model_state(c).unwrap().appearance
 }
 
 /// 0x00674D05 to 0x00674D0F: only -1 or a row above 0 goes on; 0 and -2 change neither the row nor, with bSetAsOriginal, the
@@ -4703,7 +4703,7 @@ fn set_appearance_type_0x00674c80_skips_an_object_not_a_creature() {
     let c = creature(&mut w);
     let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    w.get_mut(p).unwrap().appearance = 3;
+    w.model_state_mut(p).unwrap().appearance = 3;
     assert!(set_appearance_type(&mut w, p, 5, 1).is_empty());
     assert_eq!(row_of(&w, p), 3);
     assert!(set_appearance_type(&mut w, OBJECT_INVALID, 5, 0).is_empty());
@@ -4755,11 +4755,11 @@ fn set_appearance_type_0x00674c80_a_refused_row_set_as_original_is_still_the_ori
 fn set_appearance_type_0x00674c80_the_row_it_has_changes_nothing() {
     let mut w = World::default();
     let c = creature_of_row(&mut w, APR_HUMANOID);
-    w.get_mut(c).unwrap().lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
+    w.model_state_mut(c).unwrap().lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
     set_appearance_type(&mut w, c, APR_HUMANOID, 0);
     assert_eq!(row_of(&w, c), APR_HUMANOID);
     assert_eq!(
-        w.get(c).unwrap().lod_class,
+        w.model_state(c).unwrap().lod_class,
         crate::rendering::model_lod_level::LOD_CLASS_PARTY
     );
 }
@@ -4772,10 +4772,10 @@ fn set_appearance_type_0x00674c80_takes_the_low_16_bits_of_the_row() {
     let c = creature_of_row(&mut w, APR_HUMANOID);
     set_appearance_type(&mut w, c, 65536 + APR_OTHER_HUMANOID, 0);
     assert_eq!(row_of(&w, c), APR_OTHER_HUMANOID);
-    w.get_mut(c).unwrap().lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
+    w.model_state_mut(c).unwrap().lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
     set_appearance_type(&mut w, c, 65536 + APR_OTHER_HUMANOID, 0);
     assert_eq!(
-        w.get(c).unwrap().lod_class,
+        w.model_state(c).unwrap().lod_class,
         crate::rendering::model_lod_level::LOD_CLASS_PARTY
     );
 }
@@ -4796,11 +4796,11 @@ fn set_appearance_type_0x00674c80_minus_one_goes_back_to_the_original() {
 fn set_appearance_type_0x00674c80_a_row_the_first_model_cannot_take_is_refused() {
     let mut w = World::default();
     let c = creature_of_row(&mut w, APR_HUMANOID);
-    w.get_mut(c).unwrap().lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
+    w.model_state_mut(c).unwrap().lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
     set_appearance_type(&mut w, c, APR_UNFIT, 0);
     assert_eq!(row_of(&w, c), APR_HUMANOID);
     assert_eq!(
-        w.get(c).unwrap().lod_class,
+        w.model_state(c).unwrap().lod_class,
         crate::rendering::model_lod_level::LOD_CLASS_PARTY,
         "no SetAppearance"
     );
@@ -4832,18 +4832,18 @@ fn set_appearance_type_0x00674c80_a_creature_with_no_base_takes_any_row() {
 fn set_appearance_type_0x00674c80_a_taken_row_and_minus_one_call_set_appearance() {
     let mut w = World::default();
     let c = creature_of_row(&mut w, APR_HUMANOID);
-    w.get_mut(c).unwrap().lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
+    w.model_state_mut(c).unwrap().lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
     set_appearance_type(&mut w, c, APR_OTHER_HUMANOID, 0);
     assert_eq!(
-        w.get(c).unwrap().lod_class,
+        w.model_state(c).unwrap().lod_class,
         crate::rendering::model_lod_level::LOD_CLASS_LEFT
     );
     set_appearance_type(&mut w, c, -1, 0);
-    w.get_mut(c).unwrap().lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
+    w.model_state_mut(c).unwrap().lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
     set_appearance_type(&mut w, c, -1, 0);
     assert_eq!(row_of(&w, c), APR_HUMANOID);
     assert_eq!(
-        w.get(c).unwrap().lod_class,
+        w.model_state(c).unwrap().lod_class,
         crate::rendering::model_lod_level::LOD_CLASS_LEFT
     );
 }

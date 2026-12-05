@@ -31,7 +31,7 @@ const TOLERANCE: f32 = 1e-3;
 /// A placeable at (5, 6, 7) whose crust hook 1 is at (1, 2, 3): its strike point is not its place.
 fn hooked(w: &mut World, area: u32) -> u32 {
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(5.0, 6.0, 7.0));
-    w.get_mut(p).unwrap().posed.crust_nodes = vec![(1, Vec3::new(1.0, 2.0, 3.0))];
+    w.model_state_mut(p).unwrap().posed.crust_nodes = vec![(1, Vec3::new(1.0, 2.0, 3.0))];
     p
 }
 
@@ -239,7 +239,7 @@ fn an_attacks_pending_turn_plays_179_right_or_180_left() {
             Case::Door => {
                 let area = w.place(owner).unwrap().area;
                 target = w.add(ObjectType::Placeable, "door", "door", area, Vec3::new(2.0, 0.0, 0.0));
-                w.get_mut(target).unwrap().posed.crust_nodes = vec![(1, Vec3::new(-2.0, 2.0, 0.0))];
+                w.model_state_mut(target).unwrap().posed.crust_nodes = vec![(1, Vec3::new(-2.0, 2.0, 0.0))];
             }
             _ => {}
         }

@@ -143,8 +143,9 @@ pub fn lod_of_band_unavailable(band: Option<i32>, mask: u8) -> usize {
 /// every one but the actor's CutsceneActorLod ([`crate::rendering::model_lod_level::forced_unavailable_levels`], CALL 0x00A5CAE0 at 0x007CD18B), then
 /// the holder's band choice asked with that lod as the band (slot 0x44, the CALL at 0x007CD1A0). `Actor::Bind`
 /// (0x007E36B0, at 0x007E39C6) asks it of the model `GetEntity` (0x007CF410) gives. A mapped creature's holder is chosen
-/// again by its object's band at the next band pass ([`crate::world::state::object::Object::force_model_level`] keeps the levels for it); the
-/// figure of an actor's own template (+0x1E0) is no object of the area's and has no band pass, so it keeps this level.
+/// again by its object's band at the next band pass
+/// ([`crate::world::state::object::model_state::ModelState::force_model_level`] keeps the levels for it); the figure of
+/// an actor's own template (+0x1E0) is no object of the area's and has no band pass, so it keeps this level.
 pub fn force_model_level(lod: i32) -> usize {
     lod_of_band_unavailable(
         Some(lod),

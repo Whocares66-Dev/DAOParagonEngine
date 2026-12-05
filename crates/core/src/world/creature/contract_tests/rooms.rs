@@ -79,7 +79,7 @@ fn the_client_update_shows_a_creature_in_a_room_below_0_7_dark() {
             set_shown_in_room(&mut w, c, before);
             refresh_shown_in_room(&mut w, c, row.darkness);
             assert_eq!(
-                w.get(c).unwrap().shown_in_room,
+                w.model_state(c).unwrap().shown_in_room,
                 row.shown,
                 "{}, before {before}",
                 row.case
@@ -104,7 +104,11 @@ fn without_automatic_showing_the_client_update_leaves_the_flag() {
                 !refresh_shown_in_room(&mut w, hero, darkness),
                 "{flag}, {darkness:?}: no wake"
             );
-            assert_eq!(w.get(hero).unwrap().shown_in_room, flag, "{flag}, {darkness:?}: left");
+            assert_eq!(
+                w.model_state(hero).unwrap().shown_in_room,
+                flag,
+                "{flag}, {darkness:?}: left"
+            );
         }
     }
 }
@@ -155,7 +159,7 @@ fn a_creatures_turn_to_on_wakes_its_throttle() {
                 Write::Refresh(d) => refresh_shown_in_room(&mut w, o, Some(d)),
             };
             assert_eq!(wakes, row.wakes, "{}", row.case);
-            assert_eq!(w.get(o).unwrap().shown_in_room, row.flag, "{}", row.case);
+            assert_eq!(w.model_state(o).unwrap().shown_in_room, row.flag, "{}", row.case);
         }
     }
 }
@@ -274,10 +278,10 @@ fn a_cut_turns_the_party_off() {
         suspend_for_cutscene(&mut w, area, emit);
         assert!(!shown_in_room(&w, hero), "emit {emit}: the member's flag off");
         assert!(
-            !w.get(hero).unwrap().shown_automatic,
+            !w.model_state(hero).unwrap().shown_automatic,
             "emit {emit}: its automatic showing off"
         );
-        assert!(w.get(c).unwrap().shown_automatic, "emit {emit}: another's kept");
+        assert!(w.model_state(c).unwrap().shown_automatic, "emit {emit}: another's kept");
     }
 }
 
@@ -298,7 +302,7 @@ fn a_cut_gives_the_rest_of_its_area_the_emit_value() {
         }
         suspend_for_cutscene(&mut w, area, emit);
         assert_eq!(
-            [c, p].map(|o| w.get(o).unwrap().shown_in_room),
+            [c, p].map(|o| w.model_state(o).unwrap().shown_in_room),
             [emit, emit],
             "emit {emit}"
         );
@@ -307,7 +311,7 @@ fn a_cut_gives_the_rest_of_its_area_the_emit_value() {
             "emit {emit}: the placeable's effects"
         );
         assert!(
-            !w.get(far).unwrap().shown_in_room,
+            !w.model_state(far).unwrap().shown_in_room,
             "emit {emit}: another area untouched"
         );
     }
@@ -328,11 +332,11 @@ fn a_cuts_resume_shows_its_area_again() {
     suspend_for_cutscene(&mut w, area, false);
     resume_after_cutscene(&mut w, area);
     for o in [hero, c, p] {
-        let x = w.get(o).unwrap();
+        let x = w.model_state(o).unwrap();
         assert!(x.shown_in_room && x.shown_automatic, "{o}");
     }
     assert!(shown_in_room(&w, hero) && holder_emits(&w, Some(p)));
-    assert!(!w.get(far).unwrap().shown_in_room, "another area untouched");
+    assert!(!w.model_state(far).unwrap().shown_in_room, "another area untouched");
     set_shown_in_room(&mut w, hero, false);
     assert!(
         refresh_shown_in_room(&mut w, hero, Some(0.0)),
@@ -358,5 +362,5 @@ fn a_cut_files_the_creatures_it_turns_on() {
     w.shown_on.clear();
     resume_after_cutscene(&mut w, area);
     assert_eq!(w.shown_on, [hero], "the resume: the member it turned on");
-    assert!(w.get(p).unwrap().shown_in_room);
+    assert!(w.model_state(p).unwrap().shown_in_room);
 }

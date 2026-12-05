@@ -83,11 +83,11 @@ const ARMED: Before = Before { drawn: true, ..HUMAN };
 fn changed(before: Before, from: i32, to: i32) -> (World, u32) {
     let mut w = World::default();
     let c = in_area(&mut w, Vec3::ZERO);
+    w.model_state_mut(c).unwrap().appearance = look(before.humanoid);
     let x = w.get_mut(c).unwrap();
     crate::test_support::creature_data_mut(x)
         .combat
         .set_state(CombatState::from_script(from));
-    x.appearance = look(before.humanoid);
     crate::test_support::creature_data_mut(x)
         .combat
         .set_weapons_drawn(before.drawn, DrawnHand::Main);
@@ -253,8 +253,7 @@ fn each_change_runs_the_enter_or_the_leave_in_the_order_set() {
     let mut w = World::default();
     let c = in_area(&mut w, Vec3::ZERO);
     // A humanoid, sheathed, with a command under way: the enter asks the combat trees, each leave the explore trees.
-    let x = w.get_mut(c).unwrap();
-    x.appearance = HUMANOID_LOOK;
+    w.model_state_mut(c).unwrap().appearance = HUMANOID_LOOK;
     w.orders_mut(c).unwrap().current = Some(command(WAIT));
     for value in [1, 0, 0, OTHER] {
         set_combat_state(&mut w, c, c, value);
@@ -278,7 +277,7 @@ fn the_enter_plays_in_front_and_the_draw_waits_its_turn() {
     for (case, humanoid, waiting, kinds) in cases {
         let mut w = World::default();
         let c = in_area(&mut w, Vec3::ZERO);
-        w.get_mut(c).unwrap().appearance = look(humanoid);
+        w.model_state_mut(c).unwrap().appearance = look(humanoid);
         if waiting {
             let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
             call(&mut w, c, ADD_COMMAND, &[O(c), wait, I(0), I(0)]);
@@ -310,7 +309,7 @@ fn the_enter_plays_in_front_and_the_draw_waits_its_turn() {
 fn a_humanoid_busy_or_armed_queues_no_draw() {
     let mut w = World::default();
     let c = in_area(&mut w, Vec3::ZERO);
-    w.get_mut(c).unwrap().appearance = HUMANOID_LOOK;
+    w.model_state_mut(c).unwrap().appearance = HUMANOID_LOOK;
     let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
     call(&mut w, c, ADD_COMMAND, &[O(c), wait, I(0), I(0)]);
     assert!(
@@ -321,7 +320,7 @@ fn a_humanoid_busy_or_armed_queues_no_draw() {
     assert!(w.orders(c).unwrap().commands.is_empty(), "busy");
     assert_eq!(w.orders(c).unwrap().current.as_ref().map(|q| q.kind), Some(WAIT));
     let d = in_area(&mut w, Vec3::ZERO);
-    w.get_mut(d).unwrap().appearance = HUMANOID_LOOK;
+    w.model_state_mut(d).unwrap().appearance = HUMANOID_LOOK;
     crate::test_support::creature_data_mut(w.get_mut(d).unwrap())
         .combat
         .set_weapons_drawn(true, DrawnHand::Both);

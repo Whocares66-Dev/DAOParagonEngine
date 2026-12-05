@@ -84,17 +84,17 @@ pub const MAX_HEALTH: &str = "placeable.durability.max_health";
 ///
 /// `has_model` is whether the host built the object's model.
 pub fn get_height(world: &World, data: &dyn Data, id: u32, has_model: bool) -> f32 {
-    let (Some(o), Some(place)) = (world.get(id), world.place(id)) else {
+    let (Some(o), Some(place), Some(model)) = (world.get(id), world.place(id), world.model_state(id)) else {
         return 0.0;
     };
     match o.kind {
         crate::world::state::object::ObjectType::Creature => {
             let gender = crate::world::creature::appearance::gender(o);
-            area::apr_base_height(data, o.appearance, gender)
+            area::apr_base_height(data, model.appearance, gender)
         }
         crate::world::state::object::ObjectType::Placeable if has_model => {
             // 0x0074CCC6 `PUSH 0x5d`: placeable_types.
-            let table = crate::tables::placeable_types::height(data, o.appearance);
+            let table = crate::tables::placeable_types::height(data, model.appearance);
             placeables::model_top_height(table, None, place.position.z)
         }
         _ => 0.0,

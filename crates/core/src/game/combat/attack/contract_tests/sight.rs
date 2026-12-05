@@ -114,9 +114,9 @@ fn a_drawn_bow_or_staff_shifts_the_sight_to_the_right() {
 fn an_attacks_sight_at_a_creature_runs_head_to_head_under_0x24() {
     let (mut w, area) = world();
     let me = creature(&mut w, area, 0, Vec3::new(0.0, 0.0, 2.0));
-    w.get_mut(me).unwrap().posed.head = Some(2.4);
+    w.model_state_mut(me).unwrap().posed.head = Some(2.4);
     let ogre = creature(&mut w, area, 1, Vec3::new(0.0, 4.0, 1.0));
-    w.get_mut(ogre).unwrap().posed.head = Some(3.0);
+    w.model_state_mut(ogre).unwrap().posed.head = Some(3.0);
     let ray = attack_sight_ray(&mut crate::scripting::delivery::functions(&mut w).game, me, ogre).unwrap();
     assert!(
         close(ray.from, Vec3::new(0.0, 0.0, 4.4)),
@@ -130,8 +130,11 @@ fn an_attacks_sight_at_a_creature_runs_head_to_head_under_0x24() {
     assert_eq!(ray.mask, CREATURE_SIGHT_MASK);
     // A head with no model is 1.75 (0x00B0F44C); a head node's height is its own.
     let plain = creature(&mut w, area, 0, Vec3::ZERO);
-    assert_eq!(head_height(w.get(plain).unwrap()), DEFAULT_HEAD);
-    assert_eq!(head_height(w.get(ogre).unwrap()), 3.0);
+    assert_eq!(
+        head_height(w.get(plain).unwrap(), w.model_state(plain).unwrap()),
+        DEFAULT_HEAD
+    );
+    assert_eq!(head_height(w.get(ogre).unwrap(), w.model_state(ogre).unwrap()), 3.0);
     // The shift: along normalize(normalize(dir) x up), each Normalized giving +x for a way too short (0x00451A30).
     // (case, the target's place, the shift, the start)
     #[rustfmt::skip]
@@ -145,8 +148,10 @@ fn an_attacks_sight_at_a_creature_runs_head_to_head_under_0x24() {
         let ray = sight_ray(
             w.get(plain).unwrap(),
             w.place(plain).unwrap(),
+            w.model_state(plain).unwrap(),
             w.get(t).unwrap(),
             w.place(t).unwrap(),
+            w.model_state(t).unwrap(),
             &w.script_state(t).unwrap().locals,
             None,
             shift,
@@ -159,8 +164,10 @@ fn an_attacks_sight_at_a_creature_runs_head_to_head_under_0x24() {
         let given = sight_ray(
             w.get(plain).unwrap(),
             w.place(plain).unwrap(),
+            w.model_state(plain).unwrap(),
             w.get(t).unwrap(),
             w.place(t).unwrap(),
+            w.model_state(t).unwrap(),
             &w.script_state(t).unwrap().locals,
             Some(Vec3::new(7.0, 8.0, 0.5)),
             shift,
@@ -176,8 +183,10 @@ fn an_attacks_sight_at_a_creature_runs_head_to_head_under_0x24() {
     let unshifted = sight_ray(
         w.get(trap).unwrap(),
         w.place(trap).unwrap(),
+        w.model_state(trap).unwrap(),
         w.get(foe).unwrap(),
         w.place(foe).unwrap(),
+        w.model_state(foe).unwrap(),
         &w.script_state(foe).unwrap().locals,
         None,
         STAFF_OFFSET,
@@ -226,7 +235,7 @@ fn an_attacks_sight_at_a_creature_runs_head_to_head_under_0x24() {
 fn an_attacks_sight_at_a_placeable_runs_to_its_strike_point_unraised() {
     let (mut w, area) = world();
     let me = creature(&mut w, area, 0, Vec3::new(0.0, 0.0, 1.0));
-    w.get_mut(me).unwrap().posed.head = Some(1.6);
+    w.model_state_mut(me).unwrap().posed.head = Some(1.6);
     let plain = door(&mut w, area, Vec3::new(3.0, 0.0, 0.0), None);
     let ray = attack_sight_ray(&mut crate::scripting::delivery::functions(&mut w).game, me, plain).unwrap();
     assert!(close(ray.from, Vec3::new(0.0, 0.0, 2.6)), "{ray:?}");

@@ -304,7 +304,8 @@ fn clone_looks(
             |item: &daolib_sys::LookItem| item.slot,
             held.as_deref(),
             |row| install.0.effect_row(row).is_ok_and(|r| r.show_in_paper_doll),
-            look.as_ref().map_or(object.appearance, |l| l.appearance),
+            look.as_ref()
+                .map_or_else(|| world.model_state(id).map_or(0, |m| m.appearance), |l| l.appearance),
         );
         if let Some(look) = look.as_mut() {
             look.equipment = made.wears;
@@ -930,7 +931,7 @@ fn crust(
         );
         let mut placed = None;
         if step.place {
-            let appearance = rules.get(pose.id).map_or(0, |o| o.appearance);
+            let appearance = rules.model_state(pose.id).map_or(0, |o| o.appearance);
             let size = if appearance > 0 {
                 library.space_of(&install.0, appearance)
             } else {

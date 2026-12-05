@@ -234,10 +234,8 @@ pub(crate) fn class_set_location(game: &mut Game<'_>, object: u32, area: u32, po
             // area's scene, +0x62C, CALL at 0x0069702F): a creature joins the scene's creatures now, not at the frame's
             // rebuild.
             let shown = game.world.activity(object).is_some_and(|a| a.active)
-                && game
-                    .world
-                    .get(object)
-                    .is_some_and(|o| o.scene.shown() && o.kind == ObjectType::Creature);
+                && game.world.model_state(object).is_some_and(|m| m.scene.shown())
+                && game.world.get(object).is_some_and(|o| o.kind == ObjectType::Creature);
             if shown {
                 game.world.scene_creatures.join(area, object);
             }
@@ -277,7 +275,7 @@ fn creature_set_location_tail(game: &mut Game<'_>, object: u32, area: u32, posit
     // `CCObject::OnPositionChanged`'s linked objects; the flag leaves the trigger membership as it is (0x006B60FF). A
     // snap that moves the creature does so through its own `SetPosition(spot, 0)` (CALL 0x006B18FD), whose
     // OnPositionChanged has the flag 0: the linked objects and the trigger membership follow it there (0x006B610A).
-    let has_appearance = game.world.get(object).is_some_and(|o| o.appearance != 0);
+    let has_appearance = game.world.model_state(object).is_some_and(|o| o.appearance != 0);
     if game.world.area(object).is_some() && has_appearance {
         let loading = game.world.game_mode_controller.mode() == crate::gui::GameMode::Loading;
         let at = game.world.place(object).map_or(position, |o| o.position);

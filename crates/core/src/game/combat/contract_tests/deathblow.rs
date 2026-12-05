@@ -314,8 +314,7 @@ fn choose(busy: Busy, kind: i32, playing: Option<i32>, no_target: bool, main_ite
             .insert(crate::game::items::SLOT_MAIN, sword);
     }
     let t = w.add(ObjectType::Creature, "target", "target", 0, Vec3::new(1.0, 0.0, 0.0));
-    let o = w.get_mut(t).unwrap();
-    o.appearance = 1;
+    w.model_state_mut(t).unwrap().appearance = 1;
     let command = |kind, is_static| CommandData {
         id: 7,
         kind,
@@ -452,9 +451,9 @@ const KIT: Tables = Tables {
 /// An attacker of apr_base row `row` under a deathblow command, and a creature target of row `target_row` 3 m along x.
 fn pair(w: &mut World, row: i32, target_row: i32) -> (u32, u32) {
     let a = attacker(w);
-    w.get_mut(a).unwrap().appearance = row;
+    w.model_state_mut(a).unwrap().appearance = row;
     let t = w.add(ObjectType::Creature, "target", "target", 0, Vec3::new(3.0, 0.0, 0.0));
-    w.get_mut(t).unwrap().appearance = target_row;
+    w.model_state_mut(t).unwrap().appearance = target_row;
     (a, t)
 }
 
@@ -683,7 +682,7 @@ fn a_deathblow_kills_its_victim_with_the_row_or_the_plain_death() {
     s.show(a);
     s.give_open_ground();
     for c in [a, t] {
-        s.w.get_mut(c).unwrap().appearance = 1;
+        s.w.model_state_mut(c).unwrap().appearance = 1;
     }
     let blow = s
         .cmd(
@@ -745,7 +744,7 @@ fn a_deathblow_lends_the_victims_sync_tree_until_the_next_blow() {
         .tree_orders
         .clear();
     let other = w.add(ObjectType::Creature, "other", "other", 0, Vec3::new(0.0, 3.0, 0.0));
-    w.get_mut(other).unwrap().appearance = PLAIN;
+    w.model_state_mut(other).unwrap().appearance = PLAIN;
     begun(start(&mut w, a, other, SCRIPT_ROW, BLADE));
     let o = w.get(a).unwrap();
     assert_eq!(
@@ -943,7 +942,7 @@ fn a_humanoid_is_a_creature_whose_combat_tree_names_combat_humanoid() {
     let (mut w, area) = world();
     let c = creature(&mut w, area, 0, Vec3::ZERO);
     for (case, data, appearance, humanoid) in cases {
-        w.get_mut(c).unwrap().appearance = appearance;
+        w.model_state_mut(c).unwrap().appearance = appearance;
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = data;
         assert_eq!(combat_humanoid(f.game.world, f.game.tables(), c), humanoid, "{case}");
@@ -1282,9 +1281,9 @@ fn a_large_targets_sync_place_reads_its_row_and_the_attackers_space() {
     for (case, target_row, attacker_row, placement) in CASES {
         let mut w = World::default();
         let a = w.add(ObjectType::Creature, "a", "a", 0, Vec3::new(0.0, 2.0, 0.0));
-        w.get_mut(a).unwrap().appearance = attacker_row;
+        w.model_state_mut(a).unwrap().appearance = attacker_row;
         let t = w.add(ObjectType::Creature, "t", "t", 0, Vec3::ZERO);
-        w.get_mut(t).unwrap().appearance = target_row;
+        w.model_state_mut(t).unwrap().appearance = target_row;
         w.place_mut(t).unwrap().set_facing(0.0);
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&LARGE_TABLES);

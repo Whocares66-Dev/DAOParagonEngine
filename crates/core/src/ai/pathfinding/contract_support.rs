@@ -892,7 +892,7 @@ impl Data for Patches {
 /// A placeable of an appearance put in an area at `at`.
 pub(crate) fn placeable_at(w: &mut World, area: u32, appearance: i32, at: Vec3) -> u32 {
     let id = w.add(ObjectType::Placeable, "p", "p", area, at);
-    w.get_mut(id).unwrap().appearance = appearance;
+    w.model_state_mut(id).unwrap().appearance = appearance;
     id
 }
 

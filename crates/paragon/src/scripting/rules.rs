@@ -15,9 +15,9 @@
 //! - [`body_scope`] (and [`body_scope_or`] for a component with no default), one of a creature's components held across
 //!   a core call that needs the whole world; [`bodies_scope`], one component of many creatures.
 //!
-//! No reader waits on the state's change ticks (plan-b2c step C2): the redraws wait on an object's (`Changed<Object>`,
-//! world/level/redraw.rs), and every write marks the state as a `ResMut` written does. A reader that would wait on the
-//! state's says so here.
+//! No reader waits on the state's change ticks (plan-b2c step C2): the redraws wait on an object's (`Changed<Object>`
+//! or `Changed<ModelState>`, world/level/redraw.rs), and every write marks the state as a `ResMut` written does. A
+//! reader that would wait on the state's says so here.
 
 use super::{ScriptCache, with_world_functions};
 use crate::conversation::dialogue::talks::Talks;
@@ -28,6 +28,7 @@ use paragon_core::world::WorldState;
 use paragon_core::world::state::activity::Activity;
 use paragon_core::world::state::effects_holder::Effects;
 use paragon_core::world::state::object::Object;
+use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object::place::Place;
 use paragon_core::world::state::object_table::Objects;
 
@@ -75,6 +76,7 @@ pub(crate) struct Rules<'w, 's> {
     table: Res<'w, Objects>,
     objects: Query<'w, 's, &'static Object>,
     places: Query<'w, 's, &'static Place>,
+    models: Query<'w, 's, &'static ModelState>,
 }
 
 impl Rules<'_, '_> {
@@ -104,6 +106,17 @@ impl Rules<'_, '_> {
     /// [`Self::drawn`] reads the object.
     pub(crate) fn drawn_place(&self, draws: &super::objects::Draws) -> Option<&Place> {
         self.places.get(draws.0).ok()
+    }
+
+    /// The model state of the object of id `id`, whatever its kind (core's `World::model_state`).
+    pub(crate) fn model_state(&self, id: u32) -> Option<&ModelState> {
+        self.models.get(self.table.entity(id)?).ok()
+    }
+
+    /// The model state of the object a drawing draws, read off the object's entity its
+    /// [`Draws`](super::objects::Draws) names, as [`Self::drawn`] reads the object.
+    pub(crate) fn drawn_model_state(&self, draws: &super::objects::Draws) -> Option<&ModelState> {
+        self.models.get(draws.0).ok()
     }
 
     /// A creature's own fields by its id (core's `World::creature`).
@@ -137,7 +150,8 @@ pub(crate) fn has_rules(world: &World) -> bool {
 
 /// The components through which a system has access to the rules' world, for the frame's order check
 /// (`frame::unordered_world_writers`): the state, the clock, the object table, the objects and the components that have
-/// left them (the effects, the place, the activity, the orders, the script state); none before the rules' world is registered.
+/// left them (the effects, the place, the activity, the orders, the script state, the model state); none before the
+/// rules' world is registered.
 pub(crate) fn rules_components(world: &World) -> Vec<bevy::ecs::component::ComponentId> {
     [
         world.component_id::<WorldState>(),
@@ -149,6 +163,7 @@ pub(crate) fn rules_components(world: &World) -> Vec<bevy::ecs::component::Compo
         world.component_id::<Activity>(),
         world.component_id::<paragon_core::game::commands::queue::Orders>(),
         world.component_id::<paragon_core::world::state::script_variables::ScriptState>(),
+        world.component_id::<ModelState>(),
     ]
     .into_iter()
     .flatten()

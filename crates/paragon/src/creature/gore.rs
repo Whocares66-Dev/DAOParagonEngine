@@ -72,6 +72,7 @@ pub fn drive_gore(
         let Some(o) = rules
             .drawn(object)
             .filter(|o| o.kind == paragon_core::world::state::object::ObjectType::Creature)
+            .and(rules.drawn_model_state(object))
         else {
             continue;
         };

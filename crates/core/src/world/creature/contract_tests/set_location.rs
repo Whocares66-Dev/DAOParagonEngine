@@ -169,7 +169,7 @@ fn a_creature_set_at_a_place_is_listed_in_the_triggers_it_stands_in() {
         assert!(!crate::game::combat::aoe::listed(&p.w, c, trigger), "{case}");
         let mut f = crate::scripting::delivery::functions(&mut p.w);
         if snapped {
-            f.game.world.get_mut(c).unwrap().appearance = 1;
+            f.game.world.model_state_mut(c).unwrap().appearance = 1;
             f.game.tables = Some(&snap);
         }
         crate::game::commands::script_commands::class_set_location(&mut f.game, c, area, given, SET_LOCATION_MODE_MOVE);
@@ -316,7 +316,7 @@ fn a_creature_with_an_appearance_set_into_an_area_is_snapped_to_the_ground() {
     };
     for (case, appearance, z) in [("an appearance", 1, GROUND_Z), ("appearance 0", 0, 0.0)] {
         let (mut w, c, _, there) = creature_in_two_areas();
-        w.get_mut(c).unwrap().appearance = appearance;
+        w.model_state_mut(c).unwrap().appearance = appearance;
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&ground);
         crate::game::commands::script_commands::class_set_location(

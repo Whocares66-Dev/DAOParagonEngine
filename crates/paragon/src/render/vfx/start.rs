@@ -682,7 +682,8 @@ pub(crate) fn plan_effects(
             appearance: w
                 .get(object)
                 .filter(|o| o.kind == paragon_core::world::state::object::ObjectType::Creature)
-                .map_or(0, |o| o.appearance),
+                .and(w.model_state(object))
+                .map_or(0, |m| m.appearance),
             wearer: items.get(&object).copied(),
         })
         .collect();

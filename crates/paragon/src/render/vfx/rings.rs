@@ -246,7 +246,7 @@ pub(crate) fn ring_creatures(
             id,
             RingCreature {
                 inputs,
-                appearance: o.appearance,
+                appearance: w.model_state(id).map_or(0, |m| m.appearance),
                 not_combatant: c.profile.combatant == 0,
             },
         );

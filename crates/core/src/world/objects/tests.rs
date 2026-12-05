@@ -889,7 +889,11 @@ fn create_reads_its_template_and_spawns() {
     let s = world.script_state(demon).unwrap();
     assert_eq!((o.tag.as_str(), o.resref.as_str()), ("the_demon", "bhm600cr_demon"));
     assert_eq!(
-        (s.script.as_str(), o.appearance, world.activity(demon).unwrap().active),
+        (
+            s.script.as_str(),
+            world.model_state(demon).unwrap().appearance,
+            world.activity(demon).unwrap().active
+        ),
         ("bhm600cr_demon", 27, false)
     );
     assert_eq!(
@@ -2312,16 +2316,16 @@ fn update_room_starts_the_ray_at_the_objects_height() {
     use crate::test_support::{creature, world};
     let (mut w, area) = world();
     let man = creature(&mut w, area, 0, Vec3::ZERO);
-    w.get_mut(man).unwrap().appearance = 1;
+    w.model_state_mut(man).unwrap().appearance = 1;
     let woman = creature(&mut w, area, 0, Vec3::ZERO);
-    w.get_mut(woman).unwrap().appearance = 1;
+    w.model_state_mut(woman).unwrap().appearance = 1;
     crate::test_support::creature_data_mut(w.get_mut(woman).unwrap())
         .identity
         .gender = 2;
     let unknown = creature(&mut w, area, 0, Vec3::ZERO);
-    w.get_mut(unknown).unwrap().appearance = 99;
+    w.model_state_mut(unknown).unwrap().appearance = 99;
     let chest = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(0.0, 0.0, 3.0));
-    w.get_mut(chest).unwrap().appearance = 7;
+    w.model_state_mut(chest).unwrap().appearance = 7;
     let waypoint = w.add(ObjectType::Waypoint, "w", "w", area, Vec3::ZERO);
     let d: &dyn crate::world::game::Data = &HEIGHTS;
     assert_eq!(get_height(&w, d, man, true), 1.75);

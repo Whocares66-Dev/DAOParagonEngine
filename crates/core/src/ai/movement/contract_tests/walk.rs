@@ -359,7 +359,7 @@ fn the_path_blocker_is_the_first_covering_placeable_within_5_m() {
     let other = w.add(ObjectType::Area, "other", "other", w.module(), Vec3::ZERO);
     placeable_at(&mut w, other, BIG_PATCH, Vec3::ZERO);
     let bystander = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-    w.get_mut(bystander).unwrap().appearance = BIG_PATCH;
+    w.model_state_mut(bystander).unwrap().appearance = BIG_PATCH;
     assert_eq!(path_blocker(&w, &Patches, creature, Vec3::ZERO), OBJECT_INVALID);
     let here = placeable_at(&mut w, area, BIG_PATCH, Vec3::new(0.5, 0.0, 0.0));
     assert_eq!(path_blocker(&w, &Patches, creature, Vec3::ZERO), here);

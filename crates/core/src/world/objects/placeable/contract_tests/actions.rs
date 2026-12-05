@@ -336,7 +336,7 @@ fn the_scripts_answer_clears_the_action_in_use_either_way() {
     let (mut w, p) = made_of(1);
     let area = w.place(p).unwrap().area;
     let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-    object(&mut w, c).appearance = 1;
+    w.model_state_mut(c).unwrap().appearance = 1;
     for o in [c, area, OBJECT_INVALID] {
         let args = [Value::Object(o), Value::Int(1), Value::Int(1), Value::Int(0)];
         assert_eq!(
@@ -450,7 +450,7 @@ fn a_loaded_placeables_labels_follow_its_own_fields() {
     let (mut w, plot) = made_of(40);
     let area = w.place(plot).unwrap().area;
     let plain = made_in(&mut w, area);
-    object(&mut w, plain).appearance = 40;
+    w.model_state_mut(plain).unwrap().appearance = 40;
     let refresh = |w: &mut World, p: u32| {
         functions(w, &Interactions, None).refresh_action_labels(p, true);
         labels(w, p).0.unwrap()

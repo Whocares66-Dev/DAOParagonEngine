@@ -86,7 +86,7 @@ fn a_claim_answers_the_middle_of_the_place_under_the_attacker_at_the_stand_dista
     {
         let mut world = World::default();
         let target = creature(&mut world, target_row, T);
-        world.get_mut(target).unwrap().posed.crust_nodes = nodes.to_vec();
+        world.model_state_mut(target).unwrap().posed.crust_nodes = nodes.to_vec();
         let attacker = creature(&mut world, attacker_row, at);
         let p = claim(&mut world, attacker, target).expect(case);
         let (b, d) = polar(&mut world, target, ring, p);
@@ -293,7 +293,7 @@ fn a_find_answers_the_place_a_claim_would_give_and_changes_no_claim() {
     for row in [TWO, TWO_CLOSED_1] {
         let mut world = World::default();
         let t = creature(&mut world, row, Vec3::ZERO);
-        world.get_mut(t).unwrap().posed.crust_nodes = vec![(LEFT, xyz(20.0, 0.0, 0.0))];
+        world.model_state_mut(t).unwrap().posed.crust_nodes = vec![(LEFT, xyz(20.0, 0.0, 0.0))];
         let c = creature(&mut world, HUMAN, xyz(15.0, 0.0, 0.0));
         assert!(find(&mut world, c, t).is_some());
         assert!(
@@ -361,7 +361,7 @@ fn a_targets_rings_are_tried_nearest_edge_first() {
     {
         let mut world = World::default();
         let target = creature(&mut world, row, at);
-        world.get_mut(target).unwrap().posed.crust_nodes = nodes.to_vec();
+        world.model_state_mut(target).unwrap().posed.crust_nodes = nodes.to_vec();
         let attacker = creature(&mut world, HUMAN, from);
         claim(&mut world, attacker, target).expect(case);
         for ring in 0..3 {

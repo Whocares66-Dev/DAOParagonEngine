@@ -283,6 +283,7 @@ fn take_holder(world: &mut World, data: &dyn Data, holder: u32, e: &mut EffectDa
         && world
             .get(e.creator)
             .filter(|c| c.kind == ObjectType::Creature)
+            .and(world.model_state(e.creator))
             .and_then(|c| sync_tree_name(data, c.appearance))
             .is_some();
     if lends {
@@ -384,6 +385,7 @@ pub(super) fn release(world: &mut World, data: Option<&dyn Data>, holder: u32, e
         released.tree = world
             .get(e.creator)
             .filter(|c| c.kind == ObjectType::Creature)
+            .and(world.model_state(e.creator))
             .and_then(|c| sync_tree_name(data?, c.appearance));
         e.give_back(Taken::Tree);
     }

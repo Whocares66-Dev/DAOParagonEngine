@@ -91,7 +91,10 @@ fn placeable_looks(world: &mut World, looks: &mut SystemState<Looks>) {
     // The placeables whose animation ended this frame: `CCPlaceable::OnAnimEventAnimationDone` (0x0074D200) runs for each.
     let mut ended: Vec<u32> = Vec::new();
     for (entity, drawn, rest, shown, player) in &mut placeables {
-        let Some(o) = rules.drawn(drawn) else { continue };
+        let (Some(o), Some(appearance)) = (rules.drawn(drawn), rules.drawn_model_state(drawn).map(|m| m.appearance))
+        else {
+            continue;
+        };
         let object = o.id;
         let Some(placeable) = o.placeable.as_ref() else {
             continue;
@@ -115,8 +118,8 @@ fn placeable_looks(world: &mut World, looks: &mut SystemState<Looks>) {
             continue;
         }
         let Some((controller, tree)) = kinds
-            .entry(o.appearance)
-            .or_insert_with(|| paragon_data::placeable_types::controller_of(&install.0, o.appearance))
+            .entry(appearance)
+            .or_insert_with(|| paragon_data::placeable_types::controller_of(&install.0, appearance))
             .clone()
         else {
             continue;
@@ -206,13 +209,15 @@ struct Looks<'w, 's> {
 /// DAOLib dev/PLACEABLES.md (a)), from its patch for its state, its facing, the user's PersonalSpace, its InteractRadius,
 /// its circle where the patch gives no spot (`paragon_core::world::doors::use_circle_radius`) and, for a door, its extra and its
 /// line of sight to each spot (the level's collision `ground`, `Ground::attack_sight`; none where the area has no
-/// collision); `probe` is the user's, for IsLocationSafe's ray over `ground`; `target_locals` are the placeable's local
-/// variables. None where no spot is found (`COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`, -5).
+/// collision); `probe` is the user's, for IsLocationSafe's ray over `ground`; `target_model` and `target_locals` are
+/// the placeable's model state and local variables. None where no spot is found
+/// (`COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`, -5).
 pub fn use_spot(
     install: &daolib_sys::Index,
     grid: &paragon_core::ai::pathfinding::grid::WalkGrid,
     target: &paragon_core::world::state::object::Object,
     target_place: &paragon_core::world::state::object::place::Place,
+    target_model: &paragon_core::world::state::object::model_state::ModelState,
     target_locals: &paragon_core::world::state::script_variables::Locals,
     ground: Option<&crate::movement::ground::Ground>,
     user: Vec3,
@@ -226,7 +231,7 @@ pub fn use_spot(
     let interact = target_place.interaction_radius;
     // placeable_types.BaseType 1 is a door.
     let door = install
-        .table_number("placeable_types.gda", target.appearance, "BaseType")
+        .table_number("placeable_types.gda", target_model.appearance, "BaseType")
         .is_ok_and(|b| b as i32 == 1);
     let data = crate::scripting::install_data::InstallData::new(install, None);
     let ring = paragon_core::ai::pathfinding::UseRing {
@@ -250,6 +255,7 @@ pub fn use_spot(
             p.extend(grid.height(row, column) + eye),
             target,
             target_place,
+            target_model,
             target_locals,
         );
         ground.attack_sight(
@@ -260,7 +266,7 @@ pub fn use_spot(
             ray.mask,
         )
     };
-    let patch = paragon_data::placeable_types::patches_of(install, target.appearance)
+    let patch = paragon_data::placeable_types::patches_of(install, target_model.appearance)
         .and_then(|p| patch_index(state).and_then(|i| p.get(i).cloned()));
     let scene = crate::movement::walkgrid::SceneOf(ground);
     grid.melee_ring_spot(
@@ -406,9 +412,10 @@ mod tests {
             0,
             stairs.at.core(),
         );
-        world.get_mut(id).expect("object").appearance = appearance;
+        world.model_state_mut(id).expect("object").appearance = appearance;
         world.place_mut(id).expect("object").set_facing(z.to_degrees());
         let (object, place) = (world.get(id).expect("object"), world.place(id).expect("object"));
+        let model = world.model_state(id).expect("object");
         let locals = &world.script_state(id).expect("object").locals;
         let from = Vec2::new(16.0, -8.0);
         let spot = use_spot(
@@ -416,6 +423,7 @@ mod tests {
             &grid,
             object,
             place,
+            model,
             locals,
             None,
             from.extend(stairs.at.z),
@@ -530,9 +538,10 @@ mod tests {
             0,
             p.at.core(),
         );
-        world.get_mut(id).expect("object").appearance = appearance;
+        world.model_state_mut(id).expect("object").appearance = appearance;
         world.place_mut(id).expect("object").set_facing(z.to_degrees());
         let (object, place) = (world.get(id).expect("object"), world.place(id).expect("object"));
+        let model = world.model_state(id).expect("object");
         let locals = &world.script_state(id).expect("object").locals;
         let spot = |retry| {
             use_spot(
@@ -540,6 +549,7 @@ mod tests {
                 &grid,
                 object,
                 place,
+                model,
                 locals,
                 ground.as_ref(),
                 from.extend(0.0),
@@ -834,8 +844,9 @@ mod tests {
                 p.at.core(),
             );
             world.activity_mut(id).expect("object").active = p.active;
+            world.model_state_mut(id).unwrap().appearance =
+                crate::world::area::placeable_appearance(&install, &p.template).unwrap_or(0);
             let object = world.get_mut(id).expect("object");
-            object.appearance = crate::world::area::placeable_appearance(&install, &p.template).unwrap_or(0);
             object.placeable.as_mut().unwrap().load(p.state);
             world
                 .place_mut(id)
@@ -1004,7 +1015,7 @@ mod tests {
                 0,
                 p.at.core(),
             );
-            world.get_mut(id).expect("object").appearance = appearance;
+            world.model_state_mut(id).expect("object").appearance = appearance;
             world.place_mut(id).expect("object").set_facing(z.to_degrees());
             if let Some(patch) = grid_patches_of(&install, appearance).and_then(|v| v.get(p.state as usize).cloned()) {
                 grid.stamp(id, &patch, p.at.truncate().core(), Vec2::new(-z.sin(), z.cos()).core());
@@ -1036,6 +1047,7 @@ mod tests {
         }
         let door = door.expect("the tower door");
         let locals = &world.script_state(door).expect("object").locals;
+        let model = world.model_state(door).expect("object");
         let (door, door_place) = (world.get(door).expect("object"), world.place(door).expect("object"));
         let user = Vec3::new(648.0, 278.0, door_place.position.z);
         let spot = use_spot(
@@ -1043,6 +1055,7 @@ mod tests {
             &grid,
             door,
             door_place,
+            model,
             locals,
             ground.as_ref(),
             user,
@@ -1391,17 +1404,21 @@ mod haven_walk_tests {
         let ground = crate::movement::ground::Ground::read(install, &area.layout).expect("ground");
         // The placeables' shapes, as ground.rs's `placeable_shapes` puts them in: a door's by its state, the rest on.
         for id in world.ids() {
-            let (Some(o), Some(place)) = (world.get(id), world.place(id)) else {
+            let (Some(o), Some(place), Some(appearance)) = (
+                world.get(id),
+                world.place(id),
+                world.model_state(id).map(|m| m.appearance),
+            ) else {
                 continue;
             };
             if o.kind != paragon_core::world::state::object::ObjectType::Placeable
-                || o.appearance <= 0
+                || appearance <= 0
                 || !world.activity(id).is_some_and(|a| a.active)
             {
                 continue;
             }
             let Some((phy, mmh)) = install
-                .table_cell("placeable_types.gda", o.appearance, "ModelName")
+                .table_cell("placeable_types.gda", appearance, "ModelName")
                 .ok()
                 .and_then(|c| c.text().map(str::to_ascii_lowercase))
                 .and_then(|m| crate::movement::ground::model_shapes(install, &m))
@@ -1409,8 +1426,8 @@ mod haven_walk_tests {
                 continue;
             };
             let state = o.placeable.as_ref().map_or(0, |p| p.state());
-            let on = !crate::movement::ground::is_door(install, o.appearance)
-                || paragon_data::install_data::placeable_blocks(install, o.appearance, state) == Some(true);
+            let on = !crate::movement::ground::is_door(install, appearance)
+                || paragon_data::install_data::placeable_blocks(install, appearance, state) == Some(true);
             let half = place.facing().to_radians() * 0.5;
             ground.add_placeable(
                 id,

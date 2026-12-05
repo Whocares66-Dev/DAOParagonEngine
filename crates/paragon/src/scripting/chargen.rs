@@ -402,7 +402,7 @@ mod chargen_tests {
             name: o.name.text.clone().unwrap_or_default(),
             tag: o.tag.clone(),
             party: paragon_core::game::party::membership::members(w),
-            appearance: o.appearance,
+            appearance: w.model_state(hero).unwrap().appearance,
         }
     }
 

@@ -45,7 +45,10 @@ const NEAR_FOCUS_SQUARED: f32 = 2500.0;
 /// layout (0x007C4B2D, [`crate::world::WorldState::layout_origin`]); else whether the 2-D squared distance from the layout's point to the object is
 /// under 2500 (`DistanceSquaredXY`, CALL at 0x007C4B52; a NaN is not, 0x007C4B5A).
 pub fn is_object_near_camera_focus(world: &World, object: u32) -> bool {
-    let Some(o) = world.get(object).filter(|o| o.scene.shown()) else {
+    let Some(o) = world
+        .get(object)
+        .filter(|_| world.model_state(object).is_some_and(|m| m.scene.shown()))
+    else {
         return false;
     };
     if o.kind == ObjectType::Creature && !world.slice.is_flagged(object) {

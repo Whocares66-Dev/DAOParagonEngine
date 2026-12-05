@@ -207,6 +207,7 @@ pub(crate) fn quickslots_of(world: &World, id: u32) -> Vec<Quickslot> {
 pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) -> Option<SavedCreature> {
     let o = world.get(id)?;
     let place = world.place(id)?;
+    let appearance = world.model_state(id)?.appearance;
     // `CCCreature::SaveToStruct` (0x006B2470): a creature's record alone.
     let c = o.creature_data()?;
     let set = c.gear.active_weapon_set;
@@ -300,12 +301,12 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         module_names: String::new(),
         module_overrides: String::new(),
         appearance: SavedAppearance {
-            kind: (o.appearance > 0).then_some(o.appearance),
+            kind: (appearance > 0).then_some(appearance),
             gender: Some(c.identity.gender),
             // The appearance's original row (+0x5A, SavegameAppearanceOriginalType 16327, written always by
             // 0x00748E90): as SetAppearanceType last made it, else the row itself. [I] That +0x5A starts as the
             // template's row (the template load's write of it is not read).
-            original: c.original_appearance.or((o.appearance > 0).then_some(o.appearance)),
+            original: c.original_appearance.or((appearance > 0).then_some(appearance)),
             // `GetCreatureGoreLevel` (0x00748F24): 0 with the client's gore option off.
             gore: world.gore_level(id),
             // 0x00748F50: the appearance's +0x5D byte.
@@ -691,7 +692,7 @@ mod tests {
     /// `CAppearance::SaveToStruct` (0x00748E90): the appearance type (0x3FC1) is the appearance's row (+0x58, 0x00748EAC).
     #[test]
     fn appearance_save_to_struct_0x00748e90_writes_the_appearance_row() {
-        let saved = saved_appearance(|w, c| w.get_mut(c).unwrap().appearance = 27);
+        let saved = saved_appearance(|w, c| w.model_state_mut(c).unwrap().appearance = 27);
         assert_eq!(saved.kind, Some(27));
     }
 
@@ -700,12 +701,12 @@ mod tests {
     #[test]
     fn appearance_save_to_struct_0x00748e90_writes_the_original_row() {
         let changed = saved_appearance(|w, c| {
+            w.model_state_mut(c).unwrap().appearance = 40;
             let o = w.get_mut(c).unwrap();
-            o.appearance = 40;
             o.creature_data_mut().unwrap().original_appearance = Some(27);
         });
         assert_eq!((changed.kind, changed.original), (Some(40), Some(27)));
-        let own = saved_appearance(|w, c| w.get_mut(c).unwrap().appearance = 27);
+        let own = saved_appearance(|w, c| w.model_state_mut(c).unwrap().appearance = 27);
         assert_eq!(own.original, Some(27));
     }
 
@@ -722,12 +723,12 @@ mod tests {
     fn appearance_save_to_struct_0x00748e90_writes_the_gore_level() {
         let shown = saved_appearance(|w, c| {
             w.interface.show_gore = true;
-            w.get_mut(c).unwrap().set_gore(0.5);
+            w.set_gore(c, 0.5);
         });
         assert_eq!(shown.gore, 0.5);
         let off = saved_appearance(|w, c| {
             w.interface.show_gore = false;
-            w.get_mut(c).unwrap().set_gore(0.5);
+            w.set_gore(c, 0.5);
         });
         assert_eq!(off.gore, 0.0);
     }

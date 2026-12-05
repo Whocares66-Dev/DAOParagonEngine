@@ -414,7 +414,8 @@ impl World {
         let shown = self.interface.show_gore;
         self.get(object)
             .filter(|o| o.kind == ObjectType::Creature)
-            .map_or(0.0, |o| if shown { o.gore } else { 0.0 })
+            .and(self.model_state(object))
+            .map_or(0.0, |m| if shown { m.gore } else { 0.0 })
     }
 }
 
@@ -1030,7 +1031,7 @@ mod tests {
         let mut world = crate::world::World::default();
         let area = world.module();
         let o = world.add(kind, "o", "o", area, Vec3::ZERO);
-        world.get_mut(o).unwrap().appearance = appearance;
+        world.model_state_mut(o).unwrap().appearance = appearance;
         let (run, stack) = appearance_type_of(&mut world, Value::Object(o));
         assert!(run, "{kind:?}");
         assert_eq!(stack.len(), 2, "{kind:?}: {stack:?}");
@@ -1043,7 +1044,7 @@ mod tests {
         let mut world = crate::world::World::default();
         let area = world.module();
         let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        world.get_mut(c).unwrap().appearance = 3;
+        world.model_state_mut(c).unwrap().appearance = 3;
         let (run, stack) = appearance_type_of(&mut world, Value::Object(c));
         assert!(run);
         assert_eq!(stack, [Value::Int(7), Value::Int(3)]);
@@ -1117,8 +1118,8 @@ mod tests {
         let area = world.module();
         let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        world.get_mut(c).unwrap().gore = 0.25;
-        world.get_mut(p).unwrap().gore = 0.25;
+        world.model_state_mut(c).unwrap().gore = 0.25;
+        world.model_state_mut(p).unwrap().gore = 0.25;
         let mut ops = vec![Op::Const(Value::Int(7))];
         ops.extend(args(c, p).into_iter().map(Op::Const));
         ops.push(Op::Action {
@@ -1132,7 +1133,12 @@ mod tests {
             .run(&script, &mut crate::scripting::delivery::functions(&mut world))
             .is_ok();
         let stack = machine.stack().to_vec();
-        (run, stack, world.get(c).unwrap().gore, world.get(p).unwrap().gore)
+        (
+            run,
+            stack,
+            world.model_state(c).unwrap().gore,
+            world.model_state(p).unwrap().gore,
+        )
     }
 
     /// The creature's gore after SetCreatureGoreLevel(creature, gore), as a script calls it: the gore pushed first.

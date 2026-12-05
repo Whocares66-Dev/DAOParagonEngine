@@ -713,7 +713,7 @@ pub fn mark_aimed_area(
         crate::world::area::creature_tree::creatures_near(w, home, q, area.centre, reach)
     });
     for id in queried {
-        let (Some(o), Some(place)) = (w.get(id), w.place(id)) else {
+        let (Some(o), Some(place), Some(model)) = (w.get(id), w.place(id), w.model_state(id)) else {
             continue;
         };
         let interactive = crate::world::interact::interactive(o);
@@ -721,7 +721,10 @@ pub fn mark_aimed_area(
             && interactive
             && hit(
                 place,
-                crate::game::combat::attack::reach::per_space_of(data.unwrap_or(&crate::game::NoTables), o.appearance),
+                crate::game::combat::attack::reach::per_space_of(
+                    data.unwrap_or(&crate::game::NoTables),
+                    model.appearance,
+                ),
             )
             && !inside.contains(&id)
         {

@@ -228,8 +228,8 @@ fn a_door_a_script_opens_is_open_to_the_next_question_in_the_same_step() {
         crate::scripting::value::OBJECT_INVALID,
         at.extend(0.0),
     );
+    world.model_state_mut(door).unwrap().appearance = 1;
     let o = world.get_mut(door).unwrap();
-    o.appearance = 1;
     if let Some(h) = o.placeable.as_mut() {
         h.durability.health = 1;
     }

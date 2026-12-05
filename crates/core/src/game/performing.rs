@@ -2114,7 +2114,7 @@ mod tests {
         let mut w = World::default();
         let cs = creatures(&mut w, 3);
         let mut m = LodManager::default();
-        let shown = |w: &World, c: u32| w.get(c).unwrap().scene.shown();
+        let shown = |w: &World, c: u32| w.model_state(c).unwrap().scene.shown();
         m.put_in_band(&mut w, cs[0], 100.0, 3, pass());
         assert!(!shown(&w, cs[0]), "far: hidden");
         m.put_in_band(&mut w, cs[0], 5.0, 0, pass());
@@ -4073,10 +4073,10 @@ mod lod_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 1, Vec3::new(9.0, 0.0, 0.0));
         crate::test_support::set_health(&mut w, c, 0.0);
-        let before = (w.place(c).unwrap().position, w.get(c).unwrap().lod_class);
+        let before = (w.place(c).unwrap().position, w.model_state(c).unwrap().lod_class);
         let first = band_distance(&w, c, EYE, Some(MODEL), 1.0, false);
         assert_eq!(band_distance(&w, c, EYE, Some(MODEL), 1.0, false), first);
-        let o = w.get(c).unwrap();
+        let o = w.model_state(c).unwrap();
         let place = w.place(c).unwrap();
         assert_eq!((place.position, o.lod_class), before);
         assert_eq!(place.area, area);

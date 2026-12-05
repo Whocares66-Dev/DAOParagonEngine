@@ -151,11 +151,10 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let v = match self.game.world.get(o).filter(|_| !refused(self.game.world, o)) {
             None => 0,
-            Some(p) => p
-                .placeable
-                .as_ref()
-                .and_then(|h| h.base_type)
-                .unwrap_or_else(|| placeable_types::base_type(self.game.tables(), p.appearance) & 0xFF),
+            Some(p) => p.placeable.as_ref().and_then(|h| h.base_type).unwrap_or_else(|| {
+                let appearance = self.game.world.model_state(o).map_or(0, |m| m.appearance);
+                placeable_types::base_type(self.game.tables(), appearance) & 0xFF
+            }),
         };
         m.push(Value::Int(v));
         Ok(())

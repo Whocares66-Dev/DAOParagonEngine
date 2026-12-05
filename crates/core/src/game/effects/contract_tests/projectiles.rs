@@ -411,7 +411,7 @@ fn ended_on() -> (World, u32, u32, u32) {
         .slot_looks
         .material[0] = CHEST_MATERIAL;
     let placeable = w.add(ObjectType::Placeable, "p", "", area, Vec3::ZERO);
-    w.get_mut(placeable).unwrap().appearance = CRATE;
+    w.model_state_mut(placeable).unwrap().appearance = CRATE;
     let waypoint = w.add(ObjectType::Waypoint, "w", "", area, Vec3::ZERO);
     (w, creature, placeable, waypoint)
 }

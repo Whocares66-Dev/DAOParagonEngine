@@ -193,7 +193,7 @@ fn colour_of(
             // Slot 0x1B8, `placeable_set_glow` (0x0074BD00).
             Vec3::from_array(paragon_core::world::interact::placeable_set_glow(update_glow(
                 o,
-                can_glow(w, id, o.shown_in_room),
+                can_glow(w, id, w.model_state(id).is_some_and(|m| m.shown_in_room)),
                 in_view,
                 marks,
             )))
@@ -612,7 +612,7 @@ mod tests {
             1,
             paragon_core::math::Vec3::ZERO,
         );
-        w.get_mut(id).unwrap().shown_in_room = true;
+        w.model_state_mut(id).unwrap().shown_in_room = true;
         assert!(creature_can_glow(&w, None, id));
         let o = w.get(id).unwrap();
         let on = GlowMarks {

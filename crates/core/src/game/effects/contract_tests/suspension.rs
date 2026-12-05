@@ -609,7 +609,10 @@ fn a_kept_removal_runs_each_handler_and_keeps_the_effects() {
         let o = object_of(&w, c);
         assert_eq!(ids_valid(&w, c), after, "{case}");
         assert_eq!(
-            (o.fade_scale, crate::test_support::creature_data(o).timers.effects_dirty),
+            (
+                w.model_state(c).unwrap().fade_scale,
+                crate::test_support::creature_data(o).timers.effects_dirty
+            ),
             (fade, changed),
             "{case}"
         );

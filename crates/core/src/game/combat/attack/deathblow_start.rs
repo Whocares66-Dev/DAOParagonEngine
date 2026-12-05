@@ -18,7 +18,7 @@ const POSITIONAL_LAST: i32 = 23;
 /// Whether a creature is humanoid as combat has it (`IsHumanoid`, `0x00666450`): its apr_base `CombatModelTree` contains
 /// "combat_humanoid" (not its ModelType, so genlocks and hurlocks are).
 pub fn combat_humanoid(world: &World, tables: &dyn Data, creature: u32) -> bool {
-    combat_humanoid_look(tables, world.get(creature).map_or(0, |o| o.appearance))
+    combat_humanoid_look(tables, world.model_state(creature).map_or(0, |o| o.appearance))
 }
 
 /// [`combat_humanoid`] of an apr_base row.
@@ -110,7 +110,7 @@ pub fn deathblow_choice(
         (0, Some((_, wield))) => wield,
         (style, _) => style,
     };
-    let Some((t, o)) = victim.and_then(|t| Some((t, game.world.get(t)?))) else {
+    let Some((t, o)) = victim.and_then(|t| Some((t, game.world.model_state(t)?))) else {
         let (row, key) = sync_death_match(data, 0, piercing, 0, 0, style, rand);
         return choice(row, 0, None, format!("no target: {key}"));
     };

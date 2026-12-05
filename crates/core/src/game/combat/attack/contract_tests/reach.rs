@@ -77,7 +77,7 @@ fn a_creatures_personal_space_is_its_appearances_per_space() {
 #[test]
 fn two_objects_spaces_are_their_creatures_personal_spaces_summed() {
     let (mut w, _, a, t) = scripted(HIT, 0);
-    w.get_mut(t).unwrap().appearance = WOLF;
+    w.model_state_mut(t).unwrap().appearance = WOLF;
     let area = w.place(a).unwrap().area;
     let others: Vec<u32> = [
         ObjectType::Item,
@@ -88,7 +88,7 @@ fn two_objects_spaces_are_their_creatures_personal_spaces_summed() {
     .into_iter()
     .map(|kind| {
         let o = w.add(kind, "o", "o", area, Vec3::X);
-        w.get_mut(o).unwrap().appearance = WOLF;
+        w.model_state_mut(o).unwrap().appearance = WOLF;
         o
     })
     .collect();
@@ -128,7 +128,7 @@ fn a_melee_reach_is_both_spaces_and_1_2_m() {
     let (mut w, _, a, t) = scripted(HIT, 0);
     let area = w.place(a).unwrap().area;
     let chest = w.add(ObjectType::Placeable, "c", "c", area, Vec3::X);
-    w.get_mut(chest).unwrap().appearance = WOLF;
+    w.model_state_mut(chest).unwrap().appearance = WOLF;
     let mut f = crate::scripting::delivery::functions(&mut w);
     // (case, tables, attacker, target, the reach)
     assert!(
@@ -145,7 +145,7 @@ fn a_melee_reach_is_both_spaces_and_1_2_m() {
         (reach(f.game.world, f.game.tables(), a, chest) - (0.35 + MELEE_REACH)).abs() < TOLERANCE,
         "at a placeable"
     );
-    f.game.world.get_mut(t).unwrap().appearance = WOLF;
+    f.game.world.model_state_mut(t).unwrap().appearance = WOLF;
     assert!(
         (reach(f.game.world, f.game.tables(), a, t) - (0.35 + 0.45 + MELEE_REACH)).abs() < TOLERANCE,
         "at a wolf"
@@ -189,7 +189,7 @@ fn a_swings_striking_reach_is_the_melee_reach_and_a_metre_on_the_ground() {
     };
     for (case, appearance, at, expected) in cases {
         let (mut w, _, a, t) = scripted(HIT, 0);
-        w.get_mut(t).unwrap().appearance = appearance;
+        w.model_state_mut(t).unwrap().appearance = appearance;
         w.place_mut(t).unwrap().position = at;
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&WIDE);
@@ -201,9 +201,9 @@ fn a_swings_striking_reach_is_the_melee_reach_and_a_metre_on_the_ground() {
     }
     // The attacker's own space counts as the target's does.
     let (mut w, _, a, t) = scripted(HIT, 0);
-    w.get_mut(t).unwrap().appearance = HUMAN;
+    w.model_state_mut(t).unwrap().appearance = HUMAN;
     w.place_mut(t).unwrap().position = Vec3::new(2.95, 0.0, 0.0);
-    w.get_mut(a).unwrap().appearance = WOLF;
+    w.model_state_mut(a).unwrap().appearance = WOLF;
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.tables = Some(&WIDE);
     assert!(
@@ -256,7 +256,7 @@ fn a_swings_striking_reach_is_measured_to_the_rings_centre() {
     ];
     for (case, facing, all_closed, expected) in cases {
         let (mut w, _, a, t) = scripted(HIT, 0);
-        w.get_mut(t).unwrap().appearance = WOLF;
+        w.model_state_mut(t).unwrap().appearance = WOLF;
         let o = w.place_mut(t).unwrap();
         o.position = AT;
         o.set_facing(facing);
@@ -298,11 +298,11 @@ fn a_ranged_reach_is_a_band_on_the_ground() {
     }
     // A placeable's space is 0, whichever end it is.
     let (mut w, _, a, t) = scripted(HIT, 0);
-    w.get_mut(t).unwrap().appearance = WOLF;
+    w.model_state_mut(t).unwrap().appearance = WOLF;
     let area = w.place(a).unwrap().area;
     let at = w.place(t).unwrap().position;
     let lever = w.add(ObjectType::Placeable, "l", "l", area, Vec3::new(at.x + 0.6, at.y, at.z));
-    w.get_mut(lever).unwrap().appearance = WOLF;
+    w.model_state_mut(lever).unwrap().appearance = WOLF;
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.tables = Some(&WOLVES);
     assert!(

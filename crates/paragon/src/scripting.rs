@@ -95,13 +95,12 @@ pub fn lay_template_looks(world: &mut World, install: &daolib_sys::Index, creatu
     let race = paragon_formats::template::Template::parse(&bytes)
         .ok()
         .and_then(|g| g.creature().race());
-    let Some(c) = world.get_mut(creature) else {
-        return;
-    };
-    if let Some(r) = &resolved {
-        c.appearance = r.appearance;
+    if let Some(r) = &resolved
+        && let Some(m) = world.model_state_mut(creature)
+    {
+        m.appearance = r.appearance;
     }
-    let Some(c) = c.creature_data_mut() else {
+    let Some(c) = world.creature_mut(creature) else {
         return;
     };
     if let Some(r) = resolved {
@@ -1129,7 +1128,7 @@ mod hero_template_tests {
         let hero = world.hero();
         assert!(hero_template_script(&mut world, &install, hero, "default_player"));
         let h = world.get(hero).unwrap();
-        assert_eq!(h.appearance, DEFAULT_PLAYER_APPEARANCE);
+        assert_eq!(world.model_state(hero).unwrap().appearance, DEFAULT_PLAYER_APPEARANCE);
         assert_eq!(
             Some(h.creature_data().unwrap().identity.gender),
             Some(DEFAULT_PLAYER_GENDER)

@@ -124,7 +124,8 @@ pub fn ability_chains(f: &mut Functions<'_>, creature: u32, kind: i32, mode: i32
         .game
         .world
         .get(creature)
-        .map_or((Default::default(), 0), |o| (o.abilities.clone(), o.appearance));
+        .zip(f.game.world.model_state(creature))
+        .map_or((Default::default(), 0), |(o, m)| (o.abilities.clone(), m.appearance));
     let has = |id: i32| abilities.holds(id);
     let humanoid = d
         .m2da_string(APPEARANCE, "CombatModelTree", appearance, "")

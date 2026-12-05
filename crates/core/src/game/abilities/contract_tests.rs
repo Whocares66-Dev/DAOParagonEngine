@@ -308,7 +308,7 @@ pub(super) fn with_script(w: &mut World, c: u32, name: &str) {
 
 /// `c`'s appearance, the apr_base row its template names.
 pub(super) fn of_appearance(w: &mut World, c: u32, row: i32) {
-    w.get_mut(c).unwrap().appearance = row;
+    w.model_state_mut(c).unwrap().appearance = row;
 }
 
 /// An effect held by `c`, as its apply or a save's load leaves it.

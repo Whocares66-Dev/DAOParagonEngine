@@ -21,10 +21,15 @@ impl Functions<'_> {
         // creature's apr_base row, a placeable's placeable_types row, each a u16; -1 for
         // anything else and no object.
         let o = m.pop_object()?;
-        let v = self.game.world.get(o).map_or(-1, |o| match o.kind {
-            ObjectType::Creature | ObjectType::Placeable => o.appearance & 0xFFFF,
-            _ => -1,
-        });
+        let v = self
+            .game
+            .world
+            .get(o)
+            .zip(self.game.world.model_state(o))
+            .map_or(-1, |(o, m)| match o.kind {
+                ObjectType::Creature | ObjectType::Placeable => m.appearance & 0xFFFF,
+                _ => -1,
+            });
         m.push(Value::Int(v));
         Ok(())
     }
@@ -79,9 +84,7 @@ impl Functions<'_> {
         // blood is the host's to draw from it.
         let o = m.pop_object()?;
         let g = m.pop_float()?;
-        if let Some(o) = self.game.world.get_mut(o) {
-            o.set_gore(g); // CALL 0x00747C40 in 0x0065D650
-        }
+        self.game.world.set_gore(o, g); // CALL 0x00747C40 in 0x0065D650
         Ok(())
     }
 

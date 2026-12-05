@@ -22,6 +22,7 @@ use paragon_core::animation::{StepRows, animation_step_length};
 use paragon_core::game::effects::death::{DeathNotice, DeathPlay, DeathRestart};
 use paragon_core::game::performing::{row_loops, row_transition};
 use paragon_core::world::state::object::Object;
+use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object_table::ObjectId;
 
 /// A figure's mesh while its corpse fades (`fade_corpses`): its material made its own, and the pass's own state, which the
@@ -58,10 +59,11 @@ pub(super) fn corpse_fades(world: &World, creatures: Query<(Entity, &Draws)>) ->
         .iter()
         .filter_map(|(entity, draws)| {
             let object = world.get::<Object>(draws.0)?;
+            let model = world.get::<ModelState>(draws.0)?;
             // `ApplyFade` (0x00695080) gives the model the fade (`SetFade`'s alpha: 0 at the end, with its flag clear,
             // 0x006BC670) times the alpha scale of the object's alpha effects (+0x198).
             let alpha =
-                paragon_core::game::combat::decay::corpse_fade(rules, object.id).map(|f| f * object.fade_scale)?;
+                paragon_core::game::combat::decay::corpse_fade(rules, object.id).map(|f| f * model.fade_scale)?;
             Some((entity, alpha))
         })
         .collect()

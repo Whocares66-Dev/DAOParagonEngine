@@ -437,7 +437,7 @@ pub(crate) fn with_book(world: &mut World) -> Functions<'_> {
 pub(crate) fn creature(world: &mut World, row: i32, at: Vec3) -> u32 {
     let area = world.place(world.hero()).unwrap().area;
     let c = world.add(ObjectType::Creature, "c", "c", area, at);
-    world.get_mut(c).unwrap().appearance = row;
+    world.model_state_mut(c).unwrap().appearance = row;
     world.place_mut(c).unwrap().orientation = Vec3::Y;
     c
 }

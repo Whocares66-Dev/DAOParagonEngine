@@ -26,7 +26,7 @@ pub const RANGED_CAP: f32 = 60.0;
 /// [`APPEARANCE_RADIUS`] where the row has no cell. The record null (0x006A21A8 taken, `FLDZ`) is a creature not yet given an
 /// appearance, none in the script world.
 pub fn per_space(world: &World, tables: &dyn Data, object: u32) -> f32 {
-    let appearance = world.get(object).map_or(0, |o| o.appearance);
+    let appearance = world.model_state(object).map_or(0, |o| o.appearance);
     per_space_of(tables, appearance)
 }
 

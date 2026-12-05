@@ -413,9 +413,9 @@ pub fn action_change_visibility_reset(world: &crate::world::World, object: Optio
 /// What a SetGore action's level is put on ([`action_set_gore_update`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GoreTaker {
-    /// The mapped creature's appearance, through `CAppearance::SetGore` (0x00747C40, [`crate::world::state::object::Object::set_gore`]: within 0
-    /// and 1), which its model then draws as `CCCreature::ApplyGoreLevel` (0x006B73C0) reads it back: 0 with the
-    /// `ShowGore` option off ([`crate::world::creature::gore::threshold`]).
+    /// The mapped creature's appearance, through `CAppearance::SetGore` (0x00747C40, [`crate::world::World::set_gore`]:
+    /// within 0 and 1), which its model then draws as `CCCreature::ApplyGoreLevel` (0x006B73C0) reads it back: 0 with
+    /// the `ShowGore` option off ([`crate::world::creature::gore::threshold`]).
     Appearance(u32),
     /// The actor's own model, through `SetModelGoreThreshold` (0x006B1BC0): the level as given, unclamped, and whatever
     /// the `ShowGore` option says, for no appearance's getter is asked.
@@ -434,7 +434,7 @@ pub enum GoreTaker {
 /// drew one (the template's model not made leaves +0x1E0 null, 0x007E3947).
 ///
 /// Left: the creature with no appearance (+0x7B0 null, the JZ at 0x007CFCBA), whose model would take the level
-/// straight: every creature of the world has its appearance's gore ([`crate::world::state::object::Object::set_gore`]).
+/// straight: every creature of the world has its appearance's gore ([`crate::world::World::set_gore`]).
 pub fn action_set_gore_update(
     world: &crate::world::World,
     object: Option<u32>,
@@ -980,8 +980,8 @@ mod tests {
             let Some(GoreTaker::Appearance(taker)) = action_set_gore_update(&w, Some(c), "", "") else {
                 panic!("the mapped creature takes it");
             };
-            w.get_mut(taker).unwrap().set_gore(level);
-            assert_eq!(w.get(c).unwrap().gore, stored, "level {level}");
+            w.set_gore(taker, level);
+            assert_eq!(w.model_state(c).unwrap().gore, stored, "level {level}");
         }
     }
 

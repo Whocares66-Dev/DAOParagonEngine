@@ -2245,7 +2245,7 @@ fn a_jump_to_a_location_asks_its_safe_spot_within_20_m_as_its_flag_0_says() {
         let other = creature(&mut w, area, 0, Vec3::new(-3.0, -3.0, 0.0));
         set_health(&mut w, other, 10.0);
         w.activity_mut(other).unwrap().active = true;
-        w.get_mut(other).unwrap().shown_in_room = true;
+        w.model_state_mut(other).unwrap().shown_in_room = true;
         let mut host = Bare::default();
         step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
         let (at, reach, asked_reachable, discs) = host.jump_asked.take().expect("the safe spot asked");

@@ -66,9 +66,9 @@ fn a_change_of_appearance_files_the_creature_under_lod_class_1() {
     {
         let mut g = Bench::new();
         let (c, sword) = built(&mut g);
-        g.w.get_mut(c).unwrap().lod_class = LOD_CLASS_PARTY;
+        g.w.model_state_mut(c).unwrap().lod_class = LOD_CLASS_PARTY;
         make_change(&mut g, c, sword, change);
-        let class = g.w.get(c).unwrap().lod_class;
+        let class = g.w.model_state(c).unwrap().lod_class;
         assert_eq!(class, if filed { LOD_CLASS_LEFT } else { LOD_CLASS_PARTY }, "{case}");
     }
 }
@@ -132,7 +132,7 @@ fn an_equip_outside_the_weapon_slots_files_lod_class_1_and_a_weapon_does_not() {
     shown_visual(&mut g.w, c, VISUAL_ROW);
     g.w.visuals.forget_stops();
     for Step { case, step, filed } in STEPS {
-        g.w.get_mut(c).unwrap().lod_class = LOD_CLASS_PARTY;
+        g.w.model_state_mut(c).unwrap().lod_class = LOD_CLASS_PARTY;
         let done = match step {
             Do::UnequipSword => g.call(c, UNEQUIP_ITEM, &[O(c), O(sword)]),
             Do::EquipSword => g.call(c, EQUIP_ITEM, &[O(c), O(sword), I(MAIN), I(-1)]),
@@ -140,7 +140,7 @@ fn an_equip_outside_the_weapon_slots_files_lod_class_1_and_a_weapon_does_not() {
             Do::UnequipBoots => g.call(c, UNEQUIP_ITEM, &[O(c), O(boots)]),
         };
         assert_eq!(done, [I(1)], "{case}");
-        let class = g.w.get(c).unwrap().lod_class;
+        let class = g.w.model_state(c).unwrap().lod_class;
         assert_eq!(class, if filed { LOD_CLASS_LEFT } else { LOD_CLASS_PARTY }, "{case}");
     }
     assert!(!crate::game::items::equipment::stuck_removals_told(&g.w).contains(&c));
@@ -249,7 +249,7 @@ fn a_changed_rebuild_applies_the_items_effects_again_except_while_loading() {
     for Visuals { case, mode, made } in VISUALS {
         let mut g = Bench::new();
         let (c, sword) = built(&mut g);
-        g.w.get_mut(c).unwrap().appearance = DRAGON;
+        g.w.model_state_mut(c).unwrap().appearance = DRAGON;
         g.with(|f| {
             crate::game::effects::hand_items::apply_ghost_vfx_to_item(&mut f.game, sword);
             crate::game::effects::suspend::remove_all_effects_keep(&mut f.game, sword);
@@ -338,7 +338,7 @@ fn a_changed_appearance_at_another_row_takes_that_rows_default_sound_set() {
         );
         let (c, sword) = built(&mut g);
         crate::test_support::creature_data_mut(g.w.get_mut(c).unwrap()).original_appearance = Some(HUMANOID);
-        g.w.get_mut(c).unwrap().appearance = row;
+        g.w.model_state_mut(c).unwrap().appearance = row;
         make_change(&mut g, c, sword, Change::RebuildChanged);
         assert_eq!(sound_set(&g.w, c), want, "{case}");
         let default = Some(
@@ -367,7 +367,7 @@ fn a_heraldry_change_applies_the_hand_items_effects_again() {
     );
     let (c, sword) = built(&mut g);
     // The row 0's model kind has its hand items left alone: the wearer has another humanoid row.
-    g.w.get_mut(c).unwrap().appearance = OTHER_HUMANOID;
+    g.w.model_state_mut(c).unwrap().appearance = OTHER_HUMANOID;
     g.with(|f| crate::game::effects::hand_items::apply_ghost_vfx_to_item(&mut f.game, sword));
     g.w.visuals.forget_shown();
     make_change(&mut g, c, sword, Change::WornHeraldry);

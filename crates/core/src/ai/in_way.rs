@@ -331,7 +331,7 @@ fn ghost(world: &World, o: u32) -> bool {
 /// apr_base's `BumpLevel` of a creature's appearance (the appearance entry's +0xA4, filled at 0x00748443 from the column
 /// hash 0x744DFB70).
 fn bump_level(world: &World, tables: &dyn Data, o: u32) -> i32 {
-    apr_base::bump_level(tables, world.get(o).map_or(0, |o| o.appearance))
+    apr_base::bump_level(tables, world.model_state(o).map_or(0, |o| o.appearance))
 }
 
 /// Whether a creature can be pushed aside (0x006A8D10): one whose party byte is set (+0xC95, `creature_update::party_byte`:

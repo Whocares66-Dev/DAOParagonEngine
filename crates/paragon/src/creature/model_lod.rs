@@ -30,8 +30,9 @@
 //! party picker's stage (0x0076635C) and character creation's (0x007C0736); a creature leaving the party or the followers is set
 //! 0, none unavailable (`CCParty::Remove` 0x00637913, `ForScript_RemoveNonPartyFollower` 0x00631E79); `RestoreLodState`
 //! (0x006952CA) puts back +0x420. A cutscene's actor is pinned to one level by `EC::Cutscene::Actor::ForceModelLevel`
-//! (0x007CD160, from `Actor::Bind` 0x007E39C6): every level but its CutsceneActorLod unavailable (`Object::force_model_level`). A
-//! world creature's levels are its object's (`Object::unavailable_levels`), which [`show_lod`] reads.
+//! (0x007CD160, from `Actor::Bind` 0x007E39C6): every level but its CutsceneActorLod unavailable
+//! (`ModelState::force_model_level`). A world creature's levels are its object's (`ModelState::unavailable_levels`),
+//! which [`show_lod`] reads.
 
 use crate::scripting::{Draws, rules};
 use bevy::ecs::system::{SystemParam, SystemState};
@@ -135,7 +136,9 @@ fn show_lod(world: &mut World, frame: &mut SystemState<LodFrame>, writes: &mut S
             .map(|(figure, of)| {
                 let object = f.objects.get(of.0).ok().and_then(|d| d.id(world));
                 // The band's choice with the model's unavailable levels (slot 0x44, 0x00A5D5D0 reading `UnavailableLevels` 0x00A5CB10).
-                let unavailable = object.and_then(|o| w.get(o)).map_or(0, |o| o.unavailable_levels);
+                let unavailable = object
+                    .and_then(|o| w.model_state(o))
+                    .map_or(0, |o| o.unavailable_levels);
                 // A cut's own figure is no object and has no band: it keeps the level its actor's bind forced
                 // (`ForceModelLevel` 0x007CD160, core's `force_model_level`).
                 let forced = f.cut_figures.get(of.0).ok().and_then(|c| c.level);
@@ -285,7 +288,7 @@ mod tests {
 
         fn unavailable(&mut self, mask: u8) {
             let w = rules::rules_mut(self.app.world_mut());
-            w.get_mut(self.object).unwrap().unavailable_levels = mask;
+            w.model_state_mut(self.object).unwrap().unavailable_levels = mask;
         }
     }
 

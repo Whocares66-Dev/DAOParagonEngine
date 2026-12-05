@@ -104,14 +104,16 @@ pub(in crate::scripting) fn lod_bands(
     let began_at = std::time::Instant::now();
     let mut clock = || began_at.elapsed().as_millis() as u64;
     // `RebuildBands` over the list of scene-controlled objects (0x00618DC0): each creature's and placeable's `BandDistance`
-    // from the point `eye` (`UpdateOrigin` 0x006170B0) and LOD class (+0x240, `Object::lod_class`: 0 for the party and the non-party
-    // followers, 1 once removed from either or given an appearance, the constructor's 2 else).
+    // from the point `eye` (`UpdateOrigin` 0x006170B0) and LOD class (+0x240, `ModelState::lod_class`: 0 for the party
+    // and the non-party followers, 1 once removed from either or given an appearance, the constructor's 2 else).
     let mut gather = |w: &paragon_core::world::World, eye: Vec3| -> Vec<Candidate> {
         let mut list = Vec::new();
         // A placeable with no model drawn is not in the list (it is scene-controlled as its model loads), nor is an inactive
         // object, so the pass gives it no band and no AI level change while it is inactive.
         for id in paragon_core::world::objects::scene::scene_controlled_list(w, |id| shown.contains_key(&id)) {
-            let Some(o) = w.get(id) else { continue };
+            let (Some(o), Some(m)) = (w.get(id), w.model_state(id)) else {
+                continue;
+            };
             let creature = o.kind == paragon_core::world::state::object::ObjectType::Creature;
             let (look, model) = shown
                 .get(&id)
@@ -125,12 +127,12 @@ pub(in crate::scripting) fn lod_bands(
             };
             let door = !creature
                 && *doors
-                    .entry(o.appearance)
-                    .or_insert_with(|| crate::movement::ground::is_door(&install, o.appearance));
+                    .entry(m.appearance)
+                    .or_insert_with(|| crate::movement::ground::is_door(&install, m.appearance));
             list.push(Candidate {
                 id,
                 distance: paragon_core::game::performing::band_distance(w, id, eye.core(), model, size, door),
-                class: usize::try_from(o.lod_class).unwrap_or(0),
+                class: usize::try_from(m.lod_class).unwrap_or(0),
             });
         }
         list

@@ -127,8 +127,8 @@ pub(super) fn bind(
             // before BindObject (at 0x007E3A00), whose `SaveLodState` therefore keeps the forced levels: the release puts them
             // back, so the creature keeps the cut's levels after it (#467). `GetEntity` answers none for a placeable's actor
             // (the `JZ` at 0x007E39C1).
-            if mapped && let Some(o) = world.get_mut(object) {
-                o.force_model_level(actor.lod);
+            if mapped && let Some(m) = world.model_state_mut(object) {
+                m.force_model_level(actor.lod);
             }
             // BindObject (0x007CF390): through the conversation's participants for a line's cut, which bind a creature the
             // first time only (BindParticipant 0x007F1E90); BindLookAt (0x007F2460) direct for a script's. A participant is
@@ -142,7 +142,7 @@ pub(super) fn bind(
             // Whether its model is in the scene as bound: `Actor::SetVisible` tests the scene's list itself (its CALL at 0x007D4358,
             // 0x007D4363), so a creature still out of it is so here too. Read after the bind, whose `BindLookAt` shows it
             // (0x007F24C5); a participant bound again is not shown again.
-            acted.out_of_scene = !world.get(object).is_some_and(|o| o.scene.listed());
+            acted.out_of_scene = !world.model_state(object).is_some_and(|o| o.scene.listed());
             // The end of Actor::Bind (UpdatePoseTransition 0x007CE490, called at 0x007E3CF4, once per actor): the creature's
             // record takes the actor's ambient pattern for the release to restore (0x007F0790, the store at 0x007CE4DA), and the
             // pose before, the loop's offset and the transition come of its pose and loop time
@@ -425,8 +425,8 @@ pub(super) fn release(
         let Some(acted) = playing.actors.iter().find(|a| a.object == Some(record.object)) else {
             continue;
         };
-        if let Some(o) = world.get_mut(record.object) {
-            o.shown_automatic = true;
+        if let Some(m) = world.model_state_mut(record.object) {
+            m.shown_automatic = true;
         }
         let place = playing.player.end_place(world, &record);
         let at = |(p, facing): (paragon_core::math::Vec3, f32)| {
@@ -760,9 +760,9 @@ mod tests {
             &[paragon_core::world::state::object::ObjectType::Creature],
             None,
         );
-        world.get_mut(bound[0].1).unwrap().shown_automatic = false;
+        world.model_state_mut(bound[0].1).unwrap().shown_automatic = false;
         release_now(&mut ecs, playing, &mut world, None);
-        assert!(world.get(bound[0].1).unwrap().shown_automatic);
+        assert!(world.model_state(bound[0].1).unwrap().shown_automatic);
     }
 
     /// 0x007E1784: after the bound objects the player's area is resumed (`CCArea::ResumeAfterCutscene` 0x0067CAD0): an object
@@ -789,17 +789,17 @@ mod tests {
             Vec3::ZERO.core(),
         );
         for o in [here, away] {
-            let x = world.get_mut(o).unwrap();
-            x.shown_in_room = false;
-            x.shown_automatic = false;
+            let m = world.model_state_mut(o).unwrap();
+            m.shown_in_room = false;
+            m.shown_automatic = false;
         }
         world.shown_on.clear();
         let playing = Playing::new("t".into(), blank_cut(), (Vec3::ZERO, Quat::IDENTITY), None);
         release_now(&mut ecs, playing, &mut world, None);
-        let x = world.get(here).unwrap();
+        let x = world.model_state(here).unwrap();
         assert!(x.shown_in_room && x.shown_automatic);
         assert!(world.shown_on.contains(&here));
-        let y = world.get(away).unwrap();
+        let y = world.model_state(away).unwrap();
         assert!(!y.shown_in_room && !y.shown_automatic);
     }
 
@@ -949,15 +949,15 @@ mod tests {
             Vec3::ZERO.core(),
         );
         for o in [here, away] {
-            world.get_mut(o).unwrap().shown_in_room = false;
+            world.model_state_mut(o).unwrap().shown_in_room = false;
         }
         world.shown_on.clear();
         let playing = Playing::new("t".into(), blank_cut(), (Vec3::ZERO, Quat::IDENTITY), None);
         suspend_area(&mut world, &playing);
-        assert!(world.get(here).unwrap().shown_in_room);
+        assert!(world.model_state(here).unwrap().shown_in_room);
         assert!(world.shown_on.contains(&here));
         assert!(
-            !world.get(away).unwrap().shown_in_room,
+            !world.model_state(away).unwrap().shown_in_room,
             "another area's object is not the suspend's"
         );
     }
@@ -997,8 +997,8 @@ mod tests {
             elsewhere,
             Vec3::ZERO.core(),
         );
-        world.get_mut(hidden).unwrap().shown_in_room = false;
-        world.get_mut(shown).unwrap().shown_in_room = true;
+        world.model_state_mut(hidden).unwrap().shown_in_room = false;
+        world.model_state_mut(shown).unwrap().shown_in_room = true;
         world.shown_on.clear();
         let cut = Cutscene {
             actors: vec![blank_actor(), blank_actor()],
@@ -1008,8 +1008,8 @@ mod tests {
         playing.actors[0].object = Some(hidden);
         playing.actors[1].object = Some(shown);
         suspend_area(&mut world, &playing);
-        assert!(world.get(hidden).unwrap().shown_in_room);
-        assert!(world.get(shown).unwrap().shown_in_room);
+        assert!(world.model_state(hidden).unwrap().shown_in_room);
+        assert!(world.model_state(shown).unwrap().shown_in_room);
         assert_eq!(world.shown_on, vec![hidden]);
     }
 
@@ -1629,7 +1629,7 @@ mod tests {
             LOD,
             false,
         );
-        let o = crate::scripting::rules::rules(&world).get(guard).unwrap();
+        let o = crate::scripting::rules::rules(&world).model_state(guard).unwrap();
         assert_eq!(
             o.unavailable_levels,
             paragon_core::rendering::model_lod_level::forced_unavailable_levels(LOD)
@@ -1654,9 +1654,12 @@ mod tests {
             false,
         );
         assert_eq!(playing.actors[0].object, Some(chest));
-        let o = crate::scripting::rules::rules(&world).get(chest).unwrap();
-        assert_eq!(o.unavailable_levels, 0);
-        assert!(o.creature_data().is_none(), "a placeable has no look to keep");
+        let w = crate::scripting::rules::rules(&world);
+        assert_eq!(w.model_state(chest).unwrap().unavailable_levels, 0);
+        assert!(
+            w.get(chest).unwrap().creature_data().is_none(),
+            "a placeable has no look to keep"
+        );
     }
 
     /// `EC::Cutscene::Actor::Bind` (0x007E36B0, 0x007E3BD4..0x007E3C29): a mapped creature's look is cleared of the slots the

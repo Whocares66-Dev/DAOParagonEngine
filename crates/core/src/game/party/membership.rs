@@ -269,7 +269,7 @@ pub fn add_non_party_follower(world: &mut World, o: u32) -> bool {
         return false;
     }
     world.party_state.membership.non_party.push(o);
-    if let Some(c) = world.get_mut(o) {
+    if let Some(c) = world.model_state_mut(o) {
         c.lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY; // 0x00634352
     }
     update_ai_level(world, o); // 0x00634347
@@ -292,7 +292,7 @@ pub fn for_script_remove_non_party_follower(world: &mut World, o: u32) {
         return;
     };
     list.remove(at);
-    if let Some(c) = world.get_mut(o) {
+    if let Some(c) = world.model_state_mut(o) {
         c.lod_class = crate::rendering::model_lod_level::LOD_CLASS_LEFT; // 0x00631E80
         c.unavailable_levels = 0; // 0x00631E79
     }
@@ -515,7 +515,7 @@ fn add(game: &mut Game<'_>, o: u32) {
         set_selection(game.world, o, false);
     }
     update_ai_level(game.world, o);
-    if let Some(c) = game.world.get_mut(o) {
+    if let Some(c) = game.world.model_state_mut(o) {
         c.lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
     }
     if !game.world.activity(o).is_some_and(|c| c.is_active()) {
@@ -622,7 +622,7 @@ fn remove(world: &mut World, tables: &dyn Data, o: u32, why: Leaving) -> bool {
     }
     if world.get(o).is_some() {
         update_ai_level(world, o);
-        if let Some(c) = world.get_mut(o) {
+        if let Some(c) = world.model_state_mut(o) {
             c.unavailable_levels = 0;
             c.lod_class = crate::rendering::model_lod_level::LOD_CLASS_LEFT;
         }

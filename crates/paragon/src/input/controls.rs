@@ -517,7 +517,7 @@ impl HeldShapes {
                     .get(*id)
                     .filter(|c| c.kind == paragon_core::world::state::object::ObjectType::Creature)
                     .filter(|_| w.activity(*id).is_some_and(|a| a.active))?;
-                let (ps, height) = body_size(install, c);
+                let (ps, height) = body_size(install, c, w.model_state(*id)?);
                 // The creature's selection actor, posed by `UpdateCoarseSelectionActor` (0x006A6FF0, called at 0x006AA8CE).
                 let selection = (mask & paragon_core::input::pick::SELECTION != 0 && !w.creature_dead(*id))
                     .then(|| selection_capsule(*at, ps, height)); // posed by 0x006A6FF0 at 0x006AA8CE
@@ -575,10 +575,14 @@ impl PickScene<'_, '_> {
 }
 
 /// A creature's PerSpace and Height (Height_F for a woman), the appearance's: what its selection capsule is made of.
-pub(crate) fn body_size(install: &daolib_sys::Index, c: &paragon_core::world::state::object::Object) -> (f32, f32) {
+pub(crate) fn body_size(
+    install: &daolib_sys::Index,
+    c: &paragon_core::world::state::object::Object,
+    model: &paragon_core::world::state::object::model_state::ModelState,
+) -> (f32, f32) {
     let number = |column: &str| {
         install
-            .worksheet_cell(2, c.appearance, column)
+            .worksheet_cell(2, model.appearance, column)
             .ok()
             .and_then(|v| v.number())
             .map(|n| n as f32)
@@ -613,7 +617,10 @@ pub(crate) fn selection_capsule(feet: Vec3, ps: f32, h: f32) -> (Vec3, Vec3, f32
 /// and drawn creatures only.
 fn creature_bodies<'a>(
     w: &paragon_core::world::World,
-    size: impl Fn(&paragon_core::world::state::object::Object) -> (f32, f32),
+    size: impl Fn(
+        &paragon_core::world::state::object::Object,
+        &paragon_core::world::state::object::model_state::ModelState,
+    ) -> (f32, f32),
     body: impl Fn(Entity) -> Vec<(Vec3, Vec3, f32)>,
     faded: impl Fn(Entity) -> bool,
     ray: Ray3d,
@@ -632,7 +639,10 @@ fn creature_bodies<'a>(
                         .get::<paragon_core::world::state::activity::Activity>(drawn.0)
                         .is_some_and(|a| a.active)
                 })?;
-            let (ps, height) = size(c);
+            let model = w
+                .ecs()
+                .get::<paragon_core::world::state::object::model_state::ModelState>(drawn.0)?;
+            let (ps, height) = size(c, model);
             let id = c.id;
             let met = |(a, b, r): (Vec3, Vec3, f32)| body_hit(ray, a, b, r);
             let selection = (!w.creature_dead(id))
@@ -714,7 +724,10 @@ fn cursor_pick_traced(
             else {
                 continue;
             };
-            let (ps, height) = body_size(install, c);
+            let Some(model) = w.model_state(c.id) else {
+                continue;
+            };
+            let (ps, height) = body_size(install, c, model);
             let selection =
                 (!w.creature_dead(c.id)).then(|| ("selection", selection_capsule(at.translation(), ps, height)));
             let bodies = scene.body_capsules(entity).into_iter().map(|b| ("bone", b));
@@ -736,7 +749,7 @@ fn cursor_pick_traced(
     hits.extend(
         creature_bodies(
             w,
-            |c| body_size(install, c),
+            |c, model| body_size(install, c, model),
             |e| scene.body_capsules(e),
             |e| scene.is_faded_object(e), // CALL 0x006c37a0 at 0x0070ebf4
             ray,
@@ -806,7 +819,9 @@ fn object_verdict(
         }
         paragon_core::world::state::object::ObjectType::Placeable => {
             // Slot 0x190 (`IsPickable` 0x00750ED0).
-            if o.shown_in_room && paragon_core::world::objects::placeables::is_pickable(o) {
+            if w.model_state(id).is_some_and(|m| m.shown_in_room)
+                && paragon_core::world::objects::placeables::is_pickable(o)
+            {
                 // Slot 0x194 (`IsUsableNow` 0x00750F90) after slot 0x190: with the transition byte (+0x6CC) set it answers
                 // false and the walk ends with nothing picked.
                 let usable = paragon_core::world::objects::placeable::is_usable_now(o); // 0x00750F90, called at 0x0070ED90
@@ -1252,7 +1267,8 @@ mod tests {
             Vec3::new(2.0, 0.0, 0.0).core(),
         );
         let (object, place) = (drawing(&w, friend), GlobalTransform::from(Transform::IDENTITY));
-        let size = |_: &paragon_core::world::state::object::Object| (0.4, 1.8);
+        let size = |_: &paragon_core::world::state::object::Object,
+                    _: &paragon_core::world::state::object::model_state::ModelState| (0.4, 1.8);
         let ray = |x: f32| Ray3d::new(Vec3::new(x, 1.0, 10.0), Dir3::NEG_Z);
         let faded = Entity::from_raw_u32(FADED_CREATURE).unwrap();
         let pick = |ray: Ray3d, visible: Visibility| {
@@ -1295,7 +1311,7 @@ mod tests {
         );
         let met = creature_bodies(
             &w,
-            |_| (0.4, 1.8),
+            |_, _| (0.4, 1.8),
             |_| Vec::new(),
             |_| false,
             Ray3d::new(Vec3::new(0.0, 1.0, 10.0), Dir3::NEG_Z),
@@ -1373,7 +1389,7 @@ mod tests {
         let ray = Ray3d::new(Vec3::new(0.0, 1.0, 10.0), Dir3::NEG_Z);
         let met = creature_bodies(
             &w,
-            |_| (0.4, 1.8),
+            |_, _| (0.4, 1.8),
             |_| Vec::new(),
             |_| false,
             ray,
@@ -1403,7 +1419,7 @@ mod tests {
         let body = (Vec3::new(0.0, 0.5, 0.0), Vec3::new(0.0, 1.5, 0.0), 0.2);
         let met = creature_bodies(
             &w,
-            |_| (0.4, 1.8),
+            |_, _| (0.4, 1.8),
             |_| vec![body, body],
             |_| false,
             ray,

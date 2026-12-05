@@ -104,8 +104,9 @@ fn main() {
         paragon_core::math::Vec3::ZERO,
     );
     {
+        world.model_state_mut(creature).unwrap().appearance =
+            look.as_ref().and_then(|l| l.appearance_type()).unwrap_or(0);
         let o = world.get_mut(creature).unwrap();
-        o.appearance = look.as_ref().and_then(|l| l.appearance_type()).unwrap_or(0);
         let byte = |v: Option<u8>| v.map(i32::from);
         for (key, value) in [
             ("allegiance.group", utc.group_id().map(|v| v as i32)),

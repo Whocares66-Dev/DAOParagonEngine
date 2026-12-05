@@ -461,7 +461,9 @@ impl Functions<'_> {
     pub(crate) fn set_object_always_visible(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let v = i32::from(m.pop_int()? != 0);
-        if let Some(x) = self.game.world.get_mut(o).filter(|x| x.kind.is_object()) {
+        if self.game.world.object(o).is_some()
+            && let Some(x) = self.game.world.model_state_mut(o)
+        {
             x.scene.always_visible = v != 0;
         }
         Ok(())
@@ -1081,19 +1083,19 @@ mod tests {
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         call(&mut w, c, SET_CREATURE_RACIAL_TYPE, &[O(c), I(3)]);
-        w.get_mut(c).unwrap().lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
+        w.model_state_mut(c).unwrap().lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
         call(&mut w, c, SET_CREATURE_RACIAL_TYPE, &[O(c), I(3)]);
         assert_eq!(
-            w.get(c).unwrap().lod_class,
+            w.model_state(c).unwrap().lod_class,
             crate::rendering::model_lod_level::LOD_CLASS_PARTY
         );
         assert_eq!(call(&mut w, c, GET_CREATURE_RACIAL_TYPE, &[O(c)]), [I(3)]);
         // A creature never given a race answers 0 (`GetCreatureRacialType`), so 0 is no change either.
         let d = w.add(ObjectType::Creature, "d", "d", w.module(), Vec3::ZERO);
-        w.get_mut(d).unwrap().lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
+        w.model_state_mut(d).unwrap().lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
         call(&mut w, c, SET_CREATURE_RACIAL_TYPE, &[O(d), I(0)]);
         assert_eq!(
-            w.get(d).unwrap().lod_class,
+            w.model_state(d).unwrap().lod_class,
             crate::rendering::model_lod_level::LOD_CLASS_PARTY
         );
     }
@@ -1147,7 +1149,7 @@ mod tests {
         call(&mut w, c, SET_PLOT, &[O(p), I(9)]);
         assert_eq!(call(&mut w, c, IS_PLOT, &[O(p)]), [I(1)]);
         call(&mut w, c, SET_OBJECT_ALWAYS_VISIBLE, &[O(p), I(9)]);
-        assert_eq!(i32::from(w.get(p).unwrap().scene.always_visible), 1);
+        assert_eq!(i32::from(w.model_state(p).unwrap().scene.always_visible), 1);
     }
 
     /// `CreaturePropertyDepletable::SetMinimumCurrent` (0x0079C490): only the minimum is stored (`FSTP [ECX + 0x78]` at

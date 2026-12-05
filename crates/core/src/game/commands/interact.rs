@@ -440,7 +440,7 @@ pub fn begin(
     let Some(&partner) = command.objects.first() else {
         return Err(crate::game::commands::SUCCESSFUL);
     };
-    let (Some(p), Some(me)) = (world.get(partner), world.get(object)) else {
+    let (Some(p), Some(me)) = (world.get(partner), world.model_state(object)) else {
         return Err(crate::game::combat::attack::TARGET_DESTROYED);
     };
     let (Some(p_place), Some(me_place)) = (world.place(partner), world.place(object)) else {

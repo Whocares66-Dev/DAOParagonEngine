@@ -104,8 +104,12 @@ pub fn cache_body_bag_appearance_type(world: &mut crate::world::World, bag: u32,
                 .and_then(|h| h.container.lootable_object.map(|o| o as i32))
                 .map(|id| id as u32)
         })
-        .and_then(|id| world.get(id))
-        .filter(|c| c.kind == crate::world::state::object::ObjectType::Creature)
+        .filter(|&id| {
+            world
+                .get(id)
+                .is_some_and(|c| c.kind == crate::world::state::object::ObjectType::Creature)
+        })
+        .and_then(|id| world.model_state(id))
         // The appearance record's word (+0x58) stored as a word (`MOV DX, word ptr [ECX + 0x58]` at 0x0074CB61).
         .map_or(0, |c| i32::from(c.appearance as u16));
     if let Some(b) = world.get_mut(bag)

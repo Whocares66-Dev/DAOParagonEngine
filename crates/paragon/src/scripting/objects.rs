@@ -452,6 +452,42 @@ mod tests {
         assert_eq!(app.world().resource::<ActivityRead>().0, [false]);
     }
 
+    /// What a reader of the drawings read of their objects' model state in each frame: each one's appearance row.
+    #[derive(Resource, Default)]
+    struct ModelStatesRead(Vec<i32>);
+
+    /// When the rules give an object another appearance in a frame, a system after them in that frame shall read it
+    /// through the object's drawing (its `Draws`, to the model state on the object's entity), with no lookup by the
+    /// object's id.
+    #[test]
+    fn a_drawing_reads_its_objects_model_state_in_the_frame_it_changes() {
+        use paragon_core::world::state::object::model_state::ModelState;
+        /// Fixture: the appearance row the object is given.
+        const GIVEN: i32 = 7;
+        let mut app = app();
+        app.init_resource::<ModelStatesRead>();
+        let crate_ = placeable(&mut app, "crate");
+        spawn_drawing(app.world_mut(), crate_, ());
+        let give_once = move |world: &mut World, mut done: Local<bool>| {
+            if !*done {
+                *done = true;
+                if let Some(model) = rules::rules_mut(world).model_state_mut(crate_) {
+                    model.appearance = GIVEN;
+                }
+            }
+        };
+        let read = |drawings: Query<&Draws>, models: Query<&ModelState>, mut seen: ResMut<ModelStatesRead>| {
+            for draws in &drawings {
+                if let Ok(model) = models.get(draws.0) {
+                    seen.0.push(model.appearance);
+                }
+            }
+        };
+        app.add_systems(Update, (give_once, read).chain());
+        app.update();
+        assert_eq!(app.world().resource::<ModelStatesRead>().0, [GIVEN]);
+    }
+
     /// What a reader of the drawings read of their objects' queued commands in each frame: the types queued, a drawing
     /// at a time.
     #[derive(Resource, Default)]

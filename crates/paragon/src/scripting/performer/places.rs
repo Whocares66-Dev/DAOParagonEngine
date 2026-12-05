@@ -151,8 +151,8 @@ pub(in crate::scripting) fn places_to_world(
         } = nodes.remove(&entity).unwrap_or_default();
         // What the model's pose hands the rules, for every object it poses (a placeable's crust hooks too: a projectile aims
         // at them, `GetTargetHookNode` 0x007E6F00, and a strike lands on hook 1, `CCPlaceable::GetStrikePoint` 0x0074D580).
-        let Some(o) = w.get_mut(id) else { continue };
-        let c = &mut o.posed;
+        let Some(m) = w.model_state_mut(id) else { continue };
+        let c = &mut m.posed;
         c.root_node = root.map(|(at, turn)| (at.core(), turn.core()));
         // Its model's crust nodes, where the animation has them (the melee rings 1 to 9 are centred on them,
         // melee_ring.rs: the node's world place as the graphics last updated it, 0x0055DDF0), by id (each reader finds
@@ -396,7 +396,7 @@ mod acting_places {
         app.update();
         let w = rules::rules(app.world());
         assert_eq!(
-            w.get(id).unwrap().posed.crust_nodes,
+            w.model_state(id).unwrap().posed.crust_nodes,
             vec![(3, Vec3::new(5.0, 7.0, 9.0).core())]
         );
     }
@@ -440,7 +440,7 @@ mod acting_places {
             Vec3::ZERO
         );
         app.update();
-        let height = rules::rules(app.world()).get(id).unwrap().posed.head;
+        let height = rules::rules(app.world()).model_state(id).unwrap().posed.head;
         assert!(height.is_some_and(|h| (h - HEIGHT).abs() < 1e-5), "{height:?}");
     }
 }

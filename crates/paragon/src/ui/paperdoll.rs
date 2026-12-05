@@ -420,7 +420,7 @@ fn paperdoll(
         paragon_core::world::creature::appearance::GENDER_CONSTRUCTED,
         paragon_core::world::creature::appearance::gender,
     );
-    let appearance = who.map_or(0, |o| o.appearance);
+    let appearance = rules.model_state(member).map_or(0, |m| m.appearance);
     let apr_height = paragon_core::world::area::height_from_apr_base(
         |column| {
             install

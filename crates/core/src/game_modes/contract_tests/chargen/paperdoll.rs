@@ -30,7 +30,7 @@ struct Appearance {
 }
 
 fn appearance(w: &World, hero: u32) -> Appearance {
-    let h = w.get(hero).unwrap();
+    let h = w.model_state(hero).unwrap();
     let changed = crate::game::items::equipment::stuck_removals_told(w).contains(&hero);
     assert_eq!(
         changed,
@@ -206,7 +206,7 @@ fn a_committed_head_is_written_over_the_save_and_set_on_the_hero() {
         assert_eq!(field, saved_after, "{case}");
         assert_eq!(appearance(&w, hero), hero_after, "{case}");
         assert_eq!(
-            w.get(hero).unwrap().appearance,
+            w.model_state(hero).unwrap().appearance,
             hero_row.unwrap_or(5),
             "{case}: the row kept"
         );

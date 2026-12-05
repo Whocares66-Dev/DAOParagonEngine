@@ -147,7 +147,7 @@ fn a_model_build_resumes_a_combat_humanoids_hand_items_unless_its_model_type_is_
     ];
     for Case { case, row, resumed } in cases {
         let (mut w, creature, item) = armed();
-        w.get_mut(creature).unwrap().appearance = row;
+        w.model_state_mut(creature).unwrap().appearance = row;
         rule(&mut w, Some(&rows), |f| {
             crate::game::effects::hand_items::apply_ghost_vfx_to_item(&mut f.game, item)
         });

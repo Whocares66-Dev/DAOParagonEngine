@@ -1143,11 +1143,13 @@ pub(crate) fn placeable_shapes(
         }
     }
     for id in w.ids() {
-        let (Some(o), Some(place)) = (w.get(id), w.place(id)) else {
+        let (Some(o), Some(place), Some(appearance)) =
+            (w.get(id), w.place(id), w.model_state(id).map(|m| m.appearance))
+        else {
             continue;
         };
         if o.kind != paragon_core::world::state::object::ObjectType::Placeable
-            || o.appearance <= 0
+            || appearance <= 0
             || Some(place.area) != hero_area
         {
             continue;
@@ -1157,14 +1159,14 @@ pub(crate) fn placeable_shapes(
         let corpse = crate::world::level::drawing::corpse_model_of(&install.0, o);
         if let Some(model) = &corpse
             && added.get(&id).is_some_and(|a| a.0 == u32::MAX)
-            && !models.contains_key(&(o.appearance, model.clone()))
+            && !models.contains_key(&(appearance, model.clone()))
         {
             added.remove(&id);
         }
         let state = o.placeable.as_ref().map_or(0, |p| p.state());
         let is_door = *doors
-            .entry(o.appearance)
-            .or_insert_with(|| is_door(&install.0, o.appearance));
+            .entry(appearance)
+            .or_insert_with(|| is_door(&install.0, appearance));
         // A door's shapes follow `DoorBlocks` (0x0074BCC0: active, +0x2C5, and its state's BlockVis), which
         // 0x0074E850 hands to `SetCollisionBlocking` (0x0074D350) for a door alone (+0x638 == 1); any other placeable
         // keeps its `.phy` mask in every state (DAOLib dev/PLACEABLES.md, 4add0c9; dev/COLLISION.md section 2). An
@@ -1179,11 +1181,11 @@ pub(crate) fn placeable_shapes(
             o,
             activity,
             is_door,
-            paragon_data::install_data::placeable_blocks(&install.0, o.appearance, state) == Some(true),
+            paragon_data::install_data::placeable_blocks(&install.0, appearance, state) == Some(true),
             || {
                 install
                     .0
-                    .table_number("placeable_types.gda", o.appearance, "RemoveWhenDead")
+                    .table_number("placeable_types.gda", appearance, "RemoveWhenDead")
                     .is_ok_and(|n| n != 0.0)
             },
         );
@@ -1194,7 +1196,7 @@ pub(crate) fn placeable_shapes(
             Some((prop, _)) => {
                 // The model its shapes were made from, kept since.
                 let model = models
-                    .get(&(o.appearance, corpse.clone().unwrap_or_default()))
+                    .get(&(appearance, corpse.clone().unwrap_or_default()))
                     .and_then(|m| m.as_deref());
                 if let Ok(mut c) = ground.0.collision.write() {
                     apply_shapes(&mut c, prop, shapes, model);
@@ -1207,13 +1209,13 @@ pub(crate) fn placeable_shapes(
         // The model: the appearance's, or a decayed corpse's bag's, which the appearance leaves empty
         // (`level::corpse_model_of`, 0x0074CB80): its Items box (plc_corpsehmn_01_0, 0x81000001) is the bag's.
         let phy = models
-            .entry((o.appearance, corpse.clone().unwrap_or_default()))
+            .entry((appearance, corpse.clone().unwrap_or_default()))
             .or_insert_with(|| {
                 let model = match corpse {
                     Some(model) => model,
                     None => install
                         .0
-                        .table_cell("placeable_types.gda", o.appearance, "ModelName")
+                        .table_cell("placeable_types.gda", appearance, "ModelName")
                         .ok()?
                         .text()?
                         .to_owned(),
@@ -1232,7 +1234,7 @@ pub(crate) fn placeable_shapes(
         };
         // Its facing about z, as GetFacing has it (0 along +y).
         let turn = Quat::from_rotation_z(place.facing().to_radians()).to_array();
-        let blocks_sight = blocks_sight(&install.0, o.appearance);
+        let blocks_sight = blocks_sight(&install.0, appearance);
         match ground.add_placeable(
             id,
             &phy.0,
@@ -2514,7 +2516,7 @@ mod tests {
             area,
             paragon_core::math::Vec3::from_array(at),
         );
-        w.get_mut(creature).unwrap().appearance = 1;
+        w.model_state_mut(creature).unwrap().appearance = 1;
         let waypoint = w.add(
             ObjectType::Waypoint,
             "w",

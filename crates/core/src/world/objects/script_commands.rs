@@ -1569,8 +1569,8 @@ mod clear_type2_effect_visuals_in_area_tests {
     /// A placeable whose primary action is `action`, holding `items` items.
     fn chest(w: &mut World, area: u32, action: i32, items: usize) -> u32 {
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        w.model_state_mut(p).unwrap().appearance = action;
         let o = w.get_mut(p).unwrap();
-        o.appearance = action;
         o.inventory.extend((0..items).map(|i| 1000 + i as u32));
         p
     }

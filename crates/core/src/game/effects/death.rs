@@ -344,13 +344,13 @@ pub fn execute_effect_holds_dead(world: &mut World, data: &dyn Data, creature: u
     if !super::animation::executing_effect(world, creature) {
         return false;
     }
-    let (Some(o), Some(effects)) = (world.get(creature), world.effects(creature)) else {
+    let (Some(model), Some(effects)) = (world.model_state(creature), world.effects(creature)) else {
         return false;
     };
     if super::animation::top_animation_effect(effects).is_none_or(|top| top.duration_type != DURATION_DEATH) {
         return false;
     }
-    let shown = o.scene.shown();
+    let shown = model.scene.shown();
     let mut f = crate::scripting::delivery::functions(world);
     f.game.tables = Some(data);
     let looping_out_of_lying = super::animation::animation_loops(f.game.world, f.game.tables, creature, playing)
@@ -397,7 +397,7 @@ fn death_step_of(
         DeathPlay::Held
     } else if sync {
         DeathPlay::Sync
-    } else if world.get(creature)?.appearance == SHORT_BLEND_APPEARANCE {
+    } else if world.model_state(creature)?.appearance == SHORT_BLEND_APPEARANCE {
         DeathPlay::OnceShort
     } else {
         DeathPlay::Once

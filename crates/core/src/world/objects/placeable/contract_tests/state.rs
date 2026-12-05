@@ -14,10 +14,10 @@ fn set_placeable_state_takes_the_object_then_the_state_and_sets_a_placeable_alon
     let mut w = World::default();
     let area = area_of(&mut w);
     let (a, b) = (made_in(&mut w, area), made_in(&mut w, area));
-    object(&mut w, a).appearance = 1;
-    object(&mut w, b).appearance = 1;
+    w.model_state_mut(a).unwrap().appearance = 1;
+    w.model_state_mut(b).unwrap().appearance = 1;
     let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-    object(&mut w, c).appearance = 1;
+    w.model_state_mut(c).unwrap().appearance = 1;
     let module = w.module();
     let set = |w: &mut World, o: u32, s: i32| {
         call_with(
@@ -536,7 +536,7 @@ fn an_animations_end_clears_the_transition_and_removes_a_dead_placeable_3_s_on()
         super::super::placeable_animation_done(&mut w, Some(&Looping), p);
         assert!(!transition_playing(&w, p), "{case}");
         assert_eq!(destroy_due(&w, p), due, "{case}");
-        assert_eq!(seen(&w, p).scene.shown(), due.is_none(), "{case}: faded");
+        assert_eq!(w.model_state(p).unwrap().scene.shown(), due.is_none(), "{case}: faded");
         if due.is_some() {
             w.clock_mut().now = ENDED_AT + 1.0;
             super::super::placeable_animation_done(&mut w, Some(&Looping), p);

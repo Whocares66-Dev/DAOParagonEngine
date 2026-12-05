@@ -3,15 +3,13 @@
 //!
 //! Each object is an entity of the Bevy world under [`World`]: its [`ObjectId`], its [`Kind`], its [`Object`], and the
 //! groups that have left `Object` as components of their own: the [`Effects`] it holds, where it is ([`Place`]), its
-//! [`Activity`], its commands ([`Orders`]) and its script state ([`ScriptState`]). The id is the exe's (the pools of
-//! [`WorldIds`](crate::world::area_index::WorldIds)), the one a script, a save or a test sees; the entity is never seen
-//! outside. [`Objects`] finds an entity by its id, kept by the id's own hooks, in ascending id order, the order every
-//! pass over the objects takes.
+//! [`Activity`], its commands ([`Orders`]), its script state ([`ScriptState`]) and its model's ([`ModelState`]). The id
+//! is the exe's (the pools of [`WorldIds`](crate::world::area_index::WorldIds)), the one a script, a save or a test
+//! sees; the entity is never seen outside. [`Objects`] finds an entity by its id, kept by the id's own hooks, in
+//! ascending id order, the order every pass over the objects takes.
 
 use crate::game::commands::queue::Orders;
 use crate::math::Vec3;
-use crate::rendering::model_lod_level::LOD_CLASS_CONSTRUCTED;
-use crate::rendering::model_lod_level::NO_MODEL_LEVEL;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::activity::Activity;
@@ -19,6 +17,7 @@ use crate::world::state::effect_pictures::VfxRemoval;
 use crate::world::state::effects_holder::Effects;
 use crate::world::state::object::Object;
 use crate::world::state::object::ObjectType;
+use crate::world::state::object::model_state::ModelState;
 use crate::world::state::object::place::Place;
 use crate::world::state::script_variables::ScriptState;
 use bevy_ecs::change_detection::Mut;
@@ -136,24 +135,12 @@ impl World {
                 tag: tag.to_owned(),
                 resref: resref.to_owned(),
                 list,
-                appearance: 0,
-                lod_class: LOD_CLASS_CONSTRUCTED,
-                unavailable_levels: 0,
-                saved_unavailable_levels: 0,
-                saved_model_level: NO_MODEL_LEVEL,
-                scene: Default::default(),
                 roam: None,
                 roam_radius: 0.0,
-                gore: 0.0,
-                fade_scale: 1.0,
-                shown_in_room: false,
-                shown_automatic: true,
-                highlighted: false,
                 progress: Default::default(),
                 loaded: Default::default(),
                 abilities: Default::default(),
                 properties,
-                posed: Default::default(),
                 creature: (kind == ObjectType::Creature).then(Default::default),
                 item: None,
                 equipped: Default::default(),
@@ -185,6 +172,7 @@ impl World {
             Activity::default(),
             crate::game::commands::queue::Orders::default(),
             ScriptState::default(),
+            ModelState::default(),
         ));
         if kind.is_object() {
             self.visible_order.push(id);
@@ -333,9 +321,9 @@ impl World {
     }
 
     /// The objects of `made` moved into this world under their ids (each one's kind, object, effects, place, activity,
-    /// orders and script state), in place of this world's, which are despawned with their entities; `made`'s id pools with them. The Bevy world
-    /// itself is kept: a host's own entities and resources stay, and what it kept on an old object's entity goes with
-    /// that entity.
+    /// orders, script state and model state), in place of this world's, which are despawned with their entities;
+    /// `made`'s id pools with them. The Bevy world itself is kept: a host's own entities and resources stay, and what
+    /// it kept on an old object's entity goes with that entity.
     pub(crate) fn replace_objects(&mut self, made: &mut World) {
         let gone: Vec<Entity> = self.0.resource::<Objects>().by_id.values().copied().collect();
         for entity in gone {
@@ -345,10 +333,10 @@ impl World {
             let Some(entity) = made.entity_of(id) else {
                 continue;
             };
-            if let Some((kind, object, effects, place, activity, orders, script_state)) = made
+            if let Some((kind, object, effects, place, activity, orders, script_state, model_state)) = made
                 .0
                 .entity_mut(entity)
-                .take::<(Kind, Object, Effects, Place, Activity, Orders, ScriptState)>()
+                .take::<(Kind, Object, Effects, Place, Activity, Orders, ScriptState, ModelState)>()
             {
                 self.0.spawn((
                     ObjectId(id),
@@ -359,6 +347,7 @@ impl World {
                     activity,
                     orders,
                     script_state,
+                    model_state,
                 ));
             }
         }

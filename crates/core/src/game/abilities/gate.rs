@@ -241,7 +241,7 @@ pub(crate) fn use_conditions(
     }
     if mask & 0x100 != 0 {
         let group = world
-            .get(o)
+            .model_state(o)
             .map_or(0, |c| apr_base::appearance_restriction_group(tables, c.appearance));
         if abi_base::condition_app_group(tables, ability) & group == 0 {
             return (false, Some(REASON_APPEARANCE_GROUP));

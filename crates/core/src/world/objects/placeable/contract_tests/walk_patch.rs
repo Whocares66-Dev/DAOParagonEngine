@@ -223,8 +223,8 @@ fn a_dead_placeable_loaded_before_it_enters_its_area_leaves_the_grid() {
     w.add_object(standing, area, Entry::Arrival);
     assert_eq!(cell_under(&w, area).0, SHUT_KIND);
     let loaded = w.add_waiting(None, ObjectType::Placeable, "p", "p", area, PATCHED_AT);
+    w.model_state_mut(loaded).unwrap().appearance = 1;
     let o = object(&mut w, loaded);
-    o.appearance = 1;
     if let Some(h) = o.placeable.as_mut() {
         h.durability.health = 5;
     }
@@ -368,6 +368,7 @@ fn a_patch_covers_its_cells_and_margin_turned_with_the_placeable() {
                 Some(&Patches),
                 seen(&w, p),
                 w.place(p).unwrap(),
+                w.model_state(p).unwrap(),
                 Vec2::new(10.0, 10.0) + case.offset
             ),
             case.covered,
@@ -382,12 +383,19 @@ fn a_patch_covers_its_cells_and_margin_turned_with_the_placeable() {
             Some(&Patches),
             seen(&w, p),
             w.place(p).unwrap(),
+            w.model_state(p).unwrap(),
             Vec2::new(10.0, 10.0) + FAR_END
         ),
         "a state with no patch"
     );
     assert!(
-        !covers(None, seen(&w, p), w.place(p).unwrap(), Vec2::new(10.0, 10.0)),
+        !covers(
+            None,
+            seen(&w, p),
+            w.place(p).unwrap(),
+            w.model_state(p).unwrap(),
+            Vec2::new(10.0, 10.0)
+        ),
         "no rules"
     );
     let (mut w, p) = faced(1, NORTH);
@@ -397,6 +405,7 @@ fn a_patch_covers_its_cells_and_margin_turned_with_the_placeable() {
             Some(&Patches),
             seen(&w, p),
             w.place(p).unwrap(),
+            w.model_state(p).unwrap(),
             Vec2::new(10.0, 10.0) + FAR_END
         ),
         "height is not looked at"

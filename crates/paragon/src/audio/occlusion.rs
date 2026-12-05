@@ -118,7 +118,7 @@ fn occlude(
                     .map(|(hit, owner)| match hit.bits0 {
                         b if b & 0x4 != 0 => Occluder::Placeable(
                             owner
-                                .and_then(|o| world.get(o))
+                                .and_then(|o| world.model_state(o))
                                 .map_or(0.0, |o| placeable_factor(&install.0, &mut factors, o.appearance)),
                         ),
                         b if b & 0x1000 != 0 => Occluder::Tree { angle: hit.edge_angle },

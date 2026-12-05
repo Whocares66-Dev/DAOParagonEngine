@@ -794,16 +794,19 @@ fn make_area_contents(
             let _phase = daolib_sys::profile::phase("template_script utp");
             paragon_data::templates::template_script(install, &format!("{}.utp", placed.template))
         };
+        // Its Appearance, for its state controller (paragon-core's objects.rs).
+        let appearance = template.as_ref().map(|t| t.appearance.unwrap_or(0));
+        if let (Some(m), Some(appearance)) = (world.model_state_mut(object), appearance) {
+            m.appearance = appearance;
+        }
         if let (Some(o), Some(t)) = (world.get_mut(object), &template) {
             // sf-creatures: its conversation (the template's Conversation, the object's +0x3D8, in lower case:
             // `CCObject::ReadFields` 0x0069AAD0, `CopyLowered` at 0x0069B21F), which BeginConversation with none named plays
             // and HasConversation asks, which placeable_core asks before BeginConversation (the basement's talking statue).
             paragon_core::world::area::load_template_dialog(o, &t.dialog);
-            // Its Appearance, for its state controller (paragon-core's objects.rs).
-            o.appearance = t.appearance.unwrap_or(0);
             // Its BaseType, read at the template's load into the byte +0x638 (`GetPlaceableBaseType` 0x0065EFC0): the door test of
             // slot 33's arrival (0x0074D0A0's caller 0x007AA893) and of `HasLosMask` (0x0074D28E) read it.
-            if let Some(base) = paragon_data::placeable_types::base_type(install, o.appearance)
+            if let Some(base) = paragon_data::placeable_types::base_type(install, t.appearance.unwrap_or(0))
                 && let Some(h) = o.placeable.as_mut()
             {
                 h.base_type = Some(base);
@@ -981,6 +984,9 @@ fn make_area_contents(
             }
             placed.set_vars(&mut s.locals);
         }
+        if let Some(m) = world.model_state_mut(object) {
+            m.appearance = appearance.unwrap_or(0);
+        }
         if let Some(o) = world.get_mut(object) {
             // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at 0x00748CB9), a
             // save's laid over it below.
@@ -989,7 +995,6 @@ fn make_area_contents(
             {
                 c.morph_name = paragon_core::animation::character::set_morph_name(&t.head_morph).to_owned();
             }
-            o.appearance = appearance.unwrap_or(0);
             if let Some(t) = template {
                 // sf-creatures (#18): kept with the object, as CreateObject keeps a made one's, so that it is drawn
                 // with it in another area (draw_made): the camp's recruits in the Wilds, where

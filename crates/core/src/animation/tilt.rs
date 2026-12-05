@@ -407,7 +407,7 @@ mod tests {
         let data: &dyn crate::world::game::Data = &ROWS;
         let probes = |w: &World, id: u32| {
             let p = Params {
-                space: crate::game::combat::attack::reach::per_space_of(&ROWS, w.get(id).unwrap().appearance),
+                space: crate::game::combat::attack::reach::per_space_of(&ROWS, w.model_state(id).unwrap().appearance),
                 height: crate::world::objects::get_height(w, data, id, true),
                 ..Params::default()
             };
@@ -420,13 +420,13 @@ mod tests {
             asked.into_inner()
         };
         let man = w.add(ObjectType::Creature, "man", "man", area, Vec3::ZERO);
-        w.get_mut(man).unwrap().appearance = 1;
+        w.model_state_mut(man).unwrap().appearance = 1;
         assert_eq!(
             probes(&w, man),
             [Vec3::new(0.0, 0.25, 3.75), Vec3::new(0.0, -0.25, 3.75)]
         );
         let woman = w.add(ObjectType::Creature, "woman", "woman", area, Vec3::ZERO);
-        w.get_mut(woman).unwrap().appearance = 1;
+        w.model_state_mut(woman).unwrap().appearance = 1;
         crate::test_support::creature_data_mut(w.get_mut(woman).unwrap())
             .identity
             .gender = 2;
@@ -435,7 +435,7 @@ mod tests {
             [Vec3::new(0.0, 0.25, 3.5), Vec3::new(0.0, -0.25, 3.5)]
         );
         let bare = w.add(ObjectType::Creature, "bare", "bare", area, Vec3::ZERO);
-        w.get_mut(bare).unwrap().appearance = 99;
+        w.model_state_mut(bare).unwrap().appearance = 99;
         let r = crate::game::combat::attack::reach::APPEARANCE_RADIUS;
         assert_eq!(
             probes(&w, bare),

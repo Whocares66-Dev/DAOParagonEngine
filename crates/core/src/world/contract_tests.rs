@@ -1113,7 +1113,7 @@ pub(super) fn held_by_scene(w: &mut World, o: u32, mode: crate::gui::GameMode) {
 
 /// `o`'s alpha effects' scale (`SEffectsHolder::SetFadeScale` 0x00699F60, +0x94), as an alpha effect's apply leaves it.
 pub(super) fn alpha_effects_scale(w: &mut World, o: u32, scale: f32) {
-    w.get_mut(o).expect("the object").fade_scale = scale;
+    w.model_state_mut(o).expect("the object").fade_scale = scale;
 }
 
 /// The controlled creature (`CClientExoApp::GetControlledCreature` 0x005D5CC0).
@@ -1152,7 +1152,7 @@ pub(super) fn shown_list(w: &World, among: &[u32]) -> Vec<u32> {
 
 /// Whether `o` is asked shown (its visible byte, `CCObject` +0x1AC).
 pub(super) fn shown(w: &World, o: u32) -> bool {
-    w.get(o).expect("the object").scene.shown()
+    w.model_state(o).expect("the object").scene.shown()
 }
 
 /// Whether the host draws `o`'s model.
@@ -1502,7 +1502,8 @@ impl<'a> Made<'a> {
 pub(super) fn made_as(w: &World, o: u32) -> (ObjectType, String, String, i32) {
     let x = w.get(o).expect("the object");
     let script = w.script_state(o).expect("the object").script.clone();
-    (x.kind, x.tag.clone(), script, x.appearance)
+    let appearance = w.model_state(o).expect("the object").appearance;
+    (x.kind, x.tag.clone(), script, appearance)
 }
 
 /// The number of objects the world holds.
@@ -2779,8 +2780,8 @@ pub(super) const SHUT: i32 = 1;
 /// A door between rooms 2 and 3 of `area`, standing in `state`, made by the area's read and entered with its placeables.
 pub(super) fn door(w: &mut World, area: u32, state: i32) -> u32 {
     let id = w.add_waiting(None, ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
+    w.model_state_mut(id).unwrap().appearance = 1;
     let o = w.get_mut(id).expect("the door");
-    o.appearance = 1;
     if let Some(h) = o.placeable.as_mut() {
         h.rooms.room_1 = 2;
     }
@@ -3580,8 +3581,8 @@ pub(super) fn hide_object(rooms: &mut crate::world::rooms::RoomVisibility, objec
 /// placeables (`CCPlaceable::SetLocation` 0x00750B10's registration over [`Doors`]: state [`SHUT`] blocks sight).
 pub(super) fn door_in(w: &mut World, area: u32, pair: (i32, i32), state: i32) -> u32 {
     let id = w.add_waiting(None, ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
+    w.model_state_mut(id).unwrap().appearance = 1;
     let o = w.get_mut(id).expect("the door");
-    o.appearance = 1;
     if let Some(h) = o.placeable.as_mut() {
         h.rooms.room_1 = pair.0;
     }
@@ -3785,7 +3786,7 @@ pub(super) fn spaced(w: &mut World, area: u32, at: Vec3, space: f32) -> u32 {
         .map(|cell| cell.2)
         .expect("a PerSpace row of that space");
     let c = creature(w, area, "spaced", at);
-    w.get_mut(c).expect("the creature just made").appearance = row;
+    w.model_state_mut(c).expect("the creature just made").appearance = row;
     c
 }
 

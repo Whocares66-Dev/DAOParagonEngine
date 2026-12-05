@@ -290,13 +290,16 @@ pub fn update_highlighted_object(world: &mut crate::world::World, cursor: Option
 /// (`CCCreature::SetHighlighted` 0x0069FFB0) also gives the same to its recorded body bag (+0x790) where `GetPlaceableById`
 /// (0x005D5B40) finds it and it is still a body bag (+0x600, 0x0069FFD4).
 fn set_highlighted(world: &mut crate::world::World, id: u32, on: bool) {
-    let Some(o) = world.get_mut(id) else { return };
-    o.highlighted = on;
-    if o.kind != crate::world::state::object::ObjectType::Creature {
+    let Some(m) = world.model_state_mut(id) else { return };
+    m.highlighted = on;
+    let Some(o) = world
+        .get(id)
+        .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
+    else {
         return;
-    }
+    };
     let bag = crate::game::combat::body_bag::recorded_body_bag(o);
-    if let Some(b) = world.get_mut(bag).filter(|b| {
+    let is_bag = world.get(bag).is_some_and(|b| {
         b.kind == crate::world::state::object::ObjectType::Placeable
             && b.placeable
                 .as_ref()
@@ -305,7 +308,8 @@ fn set_highlighted(world: &mut crate::world::World, id: u32, on: bool) {
                 .copied()
                 .unwrap_or(0)
                 != 0
-    }) {
+    });
+    if is_bag && let Some(b) = world.model_state_mut(bag) {
         b.highlighted = on;
     }
 }
@@ -989,7 +993,7 @@ mod tests {
     }
 
     fn lit(w: &World, id: u32) -> bool {
-        w.get(id).is_some_and(|o| o.highlighted)
+        w.model_state(id).is_some_and(|o| o.highlighted)
     }
 
     /// A creature `c` with a body bag recorded (+0x790), the bag's body-bag flag (+0x600) as given.
@@ -1011,7 +1015,7 @@ mod tests {
         assert!(lit(&w, a));
         assert_eq!(w.interface.highlighted_object, Some(a));
         // A byte cleared by another hand is not set again: slot 0x1AC is not called for the same object.
-        w.get_mut(a).unwrap().highlighted = false;
+        w.model_state_mut(a).unwrap().highlighted = false;
         update_highlighted_object(&mut w, Some(a));
         assert!(!lit(&w, a));
         assert_eq!(w.interface.highlighted_object, Some(a));

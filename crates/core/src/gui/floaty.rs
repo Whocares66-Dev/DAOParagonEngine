@@ -810,7 +810,8 @@ pub fn height(f: &impl Frame, o: &Object) -> f32 {
     }
     let female = crate::world::area::is_female(crate::world::creature::appearance::gender(o));
     // 0x00748AAA: a found cell is stored as it is, even 0; only a missing one falls back.
-    creature_height(f.apr_base_height(o.appearance, female))
+    let appearance = f.world().model_state(o.id).map_or(0, |m| m.appearance);
+    creature_height(f.apr_base_height(appearance, female))
 }
 
 /// The object's visible byte (+0x1AC, which `CCObject::SetVisible` 0x0069A950 writes at 0x0069A985 and `UpdatePlotMarker`
@@ -818,7 +819,7 @@ pub fn height(f: &impl Frame, o: &Object) -> f32 {
 /// object of id `id`, none for one that is gone.
 pub fn in_world(f: &impl Frame, id: u32) -> bool {
     let w = f.world();
-    w.get(id).is_some_and(|o| o.scene.shown()) && w.place(id).is_some_and(|at| Some(at.area) == f.area())
+    w.model_state(id).is_some_and(|o| o.scene.shown()) && w.place(id).is_some_and(|at| Some(at.area) == f.area())
 }
 
 /// The owner's place raised by its height and 0.1 m (`Floaty::Update` 0x00764820); none where it is gone or out of the world.
@@ -1004,8 +1005,9 @@ impl FloatyLayer {
     }
 
     /// The markers, as the explore mode's update gives every object of the area its slot 106 each frame (0x0070D340, with
-    /// `HighlightObjects` held: `highlight_key`; the object's highlighted byte, +0x42D, [`crate::world::state::object::Object::highlighted`]),
-    /// the party's arrows as members join and leave, and the plot icons.
+    /// `HighlightObjects` held: `highlight_key`; the object's highlighted byte, +0x42D,
+    /// [`crate::world::state::object::model_state::ModelState::highlighted`]), the party's arrows as members join and
+    /// leave, and the plot icons.
     ///
     /// - A creature's stats floaty (0x006A52C0, [`crate::gui::floaty_stats`]) while Tab is held, the pointer is over it or the whole selection attacks it (the
     ///   party's target, +0xA10, 0x00712700), and it is active, alive, interactive or in the party, able to glow
@@ -1039,7 +1041,7 @@ impl FloatyLayer {
             self.plot.clear();
         }
         for id in w.ids() {
-            let (Some(o), Some(place)) = (w.get(id), w.place(id)) else {
+            let (Some(o), Some(place), Some(model)) = (w.get(id), w.place(id), w.model_state(id)) else {
                 continue;
             };
             if !matches!(o.kind, ObjectType::Creature | ObjectType::Placeable) || Some(place.area) != f.area() {
@@ -1048,7 +1050,7 @@ impl FloatyLayer {
             let in_world = in_world(f, id);
             let to_camera = place.position.distance(eye);
             let interactive = interact::interactive(o);
-            let lit = highlight_key || o.highlighted;
+            let lit = highlight_key || model.highlighted;
             if explore {
                 let stats = match o.kind {
                     ObjectType::Creature => {
@@ -1057,7 +1059,7 @@ impl FloatyLayer {
                         floaty_stats::creature_stats_floaty(crate::gui::floaty_stats::StatsInputs {
                             // +0xA10, 0x006A52CA: set by `UpdateSelectedTargetMarker` (0x00712700) before this pass.
                             target: o.creature_data().is_some_and(|c| c.cursor_targeted),
-                            hover: o.highlighted, // +0x42D, 0x006A52D3
+                            hover: model.highlighted, // +0x42D, 0x006A52D3
                             force: highlight_key, // the highlight key's `IsDown`, the call's argument (0x0070D340), 0x006A52DA
                             active: w.activity(id).is_some_and(|a| a.is_active()), // slot 0x6C and +0x421, 0x006A52EE
                             alive: !w.creature_dead(id), // slot 0x1D0, 0x006A530D
@@ -2650,8 +2652,7 @@ mod tests {
         let mut w = crate::world::World::default();
         let c = area_creatures(&mut w, 1)[0];
         crate::world::objects::scene::set_visible(&mut w, c, false, 0.1, 0.1);
-        let o = w.get(c).unwrap();
-        assert!(!o.scene.shown());
+        assert!(!w.model_state(c).unwrap().scene.shown());
         for party in [false, true] {
             for mode in MODES {
                 for tactical in [false, true] {
@@ -3313,8 +3314,8 @@ mod tests {
     /// cursor object; none set with none.
     fn hover(h: &mut Host, id: Option<u32>) {
         for o in h.w.ids() {
-            if let Some(o) = h.w.get_mut(o) {
-                o.highlighted = Some(o.id) == id;
+            if let Some(m) = h.w.model_state_mut(o) {
+                m.highlighted = Some(o) == id;
             }
         }
     }

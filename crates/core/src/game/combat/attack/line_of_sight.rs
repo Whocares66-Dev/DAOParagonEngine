@@ -4,6 +4,7 @@ use crate::game::Game;
 use crate::math::Vec3;
 use crate::world::World;
 use crate::world::doors;
+use crate::world::state::object::model_state::ModelState;
 use crate::world::state::object::place::Place;
 use crate::world::state::script_variables::Locals;
 
@@ -65,8 +66,10 @@ pub struct SightRay {
 pub fn sight_ray(
     attacker: &crate::world::state::object::Object,
     attacker_place: &Place,
+    attacker_model: &ModelState,
     target: &crate::world::state::object::Object,
     target_place: &Place,
+    target_model: &ModelState,
     target_locals: &Locals,
     start: Option<Vec3>,
     shift: f32,
@@ -82,8 +85,14 @@ pub fn sight_ray(
         let right = Vec3::new(d.y, -d.x, 0.0).normalized();
         a + right * shift
     });
-    let (Vec3 { x, y, z }, head) = (from, head_height(attacker));
-    sight_ray_from(Vec3::new(x, y, z + head), target, target_place, target_locals)
+    let (Vec3 { x, y, z }, head) = (from, head_height(attacker, attacker_model));
+    sight_ray_from(
+        Vec3::new(x, y, z + head),
+        target,
+        target_place,
+        target_model,
+        target_locals,
+    )
 }
 
 /// [`sight_ray`] from a start already raised by the attacker's `GetHeight(1)`: the target's end, its unraised end and the
@@ -92,6 +101,7 @@ pub fn sight_ray_from(
     from: Vec3,
     target: &crate::world::state::object::Object,
     target_place: &Place,
+    target_model: &ModelState,
     target_locals: &Locals,
 ) -> SightRay {
     use crate::world::state::object::ObjectType;
@@ -99,13 +109,13 @@ pub fn sight_ray_from(
         let Vec3 { x, y, z } = target_place.position;
         return SightRay {
             from,
-            to: Vec3::new(x, y, z + head_height(target)),
+            to: Vec3::new(x, y, z + head_height(target, target_model)),
             end: target_place.position,
             mask: CREATURE_SIGHT_MASK,
         };
     }
     let point = if target.kind == ObjectType::Placeable {
-        placeable_strike_point(target, target_place)
+        placeable_strike_point(target_model, target_place)
     } else {
         target_place.position
     };
@@ -126,16 +136,17 @@ pub fn sight_ray_from(
 /// [`DEFAULT_HEAD`] (no model, no animation base, no such node: 0x006A1A8F, 0x006A1A9D, 0x006A1AAE, 0x006A1AF6). An object that
 /// is no creature has no head (its own `GetHeight` ignores the argument; [`crate::world::objects::get_height`]): 0 here, as no
 /// caller asks it of one.
-pub fn head_height(o: &crate::world::state::object::Object) -> f32 {
-    o.creature_data().map_or(0.0, |_| o.posed.head.unwrap_or(DEFAULT_HEAD))
+pub fn head_height(o: &crate::world::state::object::Object, model: &ModelState) -> f32 {
+    o.creature_data()
+        .map_or(0.0, |_| model.posed.head.unwrap_or(DEFAULT_HEAD))
 }
 
 /// A placeable's slot 29 point (`CCPlaceable::GetStrikePoint` 0x0074D580): its place, unless its model has a node for crust
 /// hook 1 (`Object::FindCrustHookNode(1)`, slot 0x7C at 0x0074D5C2: the first node of the hook), whose world place then
 /// replaces it ([`crate::world::doors::aim_point`]). The nodes are the app's (`Posed::crust_nodes`, as it last posed
 /// the model, by hook id in the model's order); with no model there are none (0x0074D5AF, 0x0074D5B9).
-pub fn placeable_strike_point(o: &crate::world::state::object::Object, place: &Place) -> Vec3 {
-    let node = o
+pub fn placeable_strike_point(model: &ModelState, place: &Place) -> Vec3 {
+    let node = model
         .posed
         .crust_nodes
         .iter()
@@ -198,9 +209,12 @@ pub fn attack_sight_ray(game: &mut Game<'_>, attacker: u32, target: u32) -> Opti
     let offset = ranged_sight_offset(game, attacker);
     let (a, t) = (game.world.get(attacker)?, game.world.get(target)?);
     let (a_place, t_place) = (game.world.place(attacker)?, game.world.place(target)?);
+    let (a_model, t_model) = (game.world.model_state(attacker)?, game.world.model_state(target)?);
     game.world.get(a_place.area)?;
     let locals = &game.world.script_state(target)?.locals;
-    Some(sight_ray(a, a_place, t, t_place, locals, None, offset))
+    Some(sight_ray(
+        a, a_place, a_model, t, t_place, t_model, locals, None, offset,
+    ))
 }
 
 /// `Combat::LineOfSightToPoint` (0x0067C700, cdecl: creature, point, ignore id): the ray from the creature's place to a point,
