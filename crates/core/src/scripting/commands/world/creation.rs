@@ -131,7 +131,7 @@ mod destroy_object_tests {
         let wp = w.add(ObjectType::Waypoint, "w", "w", area, Vec3::ZERO);
         for (o, ms) in [(c, 0), (p, 1500), (wp, 250)] {
             assert_eq!(destroy_object(&mut w, o, ms), []);
-            let x = w.get(o).expect("not destroyed before its event");
+            let x = w.activity(o).expect("not destroyed before its event");
             assert!(x.destroy_pending);
             assert_eq!(destroys_queued(&w, o), 1);
             let due = due_at(&w, o).unwrap();
@@ -182,7 +182,7 @@ mod destroy_object_tests {
         assert!(!held(&w, chest, now));
         assert!(held(&w, chest_later, later));
         for item in [now, later] {
-            assert!(w.get(item).unwrap().destroy_pending);
+            assert!(w.activity(item).unwrap().destroy_pending);
             assert_eq!(destroys_queued(&w, item), 1);
         }
     }
@@ -239,7 +239,7 @@ mod destroy_object_tests {
         assert!(w.get(c).unwrap().equipped.is_empty(), "00752ca7: off its wearer");
         let x = w.get(item).expect("not destroyed before its event");
         assert_eq!(x.item.as_ref().unwrap().owner, OBJECT_INVALID);
-        assert!(x.destroy_pending);
+        assert!(w.activity(item).unwrap().destroy_pending);
         assert_eq!(destroys_queued(&w, item), 1);
     }
 
@@ -252,7 +252,7 @@ mod destroy_object_tests {
         let item = w.add(ObjectType::Item, "gem", "gem", area, Vec3::ZERO);
         w.get_mut(item).unwrap().item = Some(ItemData::of(&ItemTemplate::default()));
         destroy_object(&mut w, item, 0);
-        assert!(w.get(item).expect("there until its event").destroy_pending);
+        assert!(w.activity(item).expect("there until its event").destroy_pending);
         assert_eq!(destroys_queued(&w, item), 1);
         assert_eq!(due_at(&w, item), Some(crate::test_support::ms_at(&w, 4.0)));
         w.destroy_due();
@@ -284,7 +284,7 @@ mod destroy_object_tests {
         let party = w.add(ObjectType::Party, "party", "party", OBJECT_INVALID, Vec3::ZERO);
         for o in [area, module, party] {
             destroy_object(&mut w, o, 0);
-            assert!(!w.get(o).unwrap().destroy_pending, "{o}");
+            assert!(!w.activity(o).unwrap().destroy_pending, "{o}");
             assert_eq!(destroys_queued(&w, o), 0, "{o}");
         }
     }
@@ -297,7 +297,7 @@ mod destroy_object_tests {
         let before = w.pending_events().len();
         assert_eq!(destroy_object(&mut w, c + 1000, 0), []);
         assert_eq!(w.pending_events().len(), before);
-        assert!(!w.get(c).unwrap().destroy_pending);
+        assert!(!w.activity(c).unwrap().destroy_pending);
     }
 
     /// 0x006599ED, 0x00659A0C: the object popped first, then the delay, nothing pushed, the stack below left alone; with the
@@ -324,7 +324,7 @@ mod destroy_object_tests {
             ran.map(|_| machine.stack().to_vec())
         };
         assert!(run(&mut w, Value::Int(0), Value::Object(p)).is_err());
-        assert!(!w.get(p).unwrap().destroy_pending);
+        assert!(!w.activity(p).unwrap().destroy_pending);
         let stack = run(&mut w, Value::Object(p), Value::Int(2000)).unwrap();
         assert_eq!(stack, [Value::Int(5)]);
         assert_eq!(due_at(&w, p), Some(w.world_ms() + 2000));

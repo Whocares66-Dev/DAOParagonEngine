@@ -317,15 +317,14 @@ fn a_regions_event_carries_the_creature_and_the_regions_creator() {
             a.creator = k;
             a.ability = ABILITY;
         }
-        w.get_mut(trigger).unwrap().active = !inactive;
+        w.activity_mut(trigger).unwrap().active = !inactive;
         if exit_off {
             w.get_mut(trigger).unwrap().disabled_events.insert(EXIT);
         }
         let region = if trigger_kind { trigger } else { aoe };
         let untouched = |w: &World| {
-            w.get(aoe)
-                .zip(w.place(aoe))
-                .map(|(o, place)| (place.position, place.area, o.active))
+            w.place(aoe)
+                .map(|place| (place.position, place.area, w.activity(aoe).unwrap().active))
         };
         let before = untouched(&w);
         enter_regions(&mut w, c, vec![region]);
@@ -437,7 +436,7 @@ fn a_creatures_life_and_place_diff_its_regions_inside_the_call() {
         let trigger = square_trigger(&mut w, area);
         let c = crate::test_support::creature(&mut w, area, 0, xyz(x, 0.0, 0.0));
         crate::test_support::set_health(&mut w, c, 10.0);
-        w.get_mut(c).unwrap().active = active;
+        w.activity_mut(c).unwrap().active = active;
         if stale {
             list_on(&mut w, c, trigger);
         }
@@ -597,7 +596,7 @@ fn a_walk_into_or_out_of_a_region_is_heard_at_the_next_update() {
     // A trigger alike, whatever its activity; in a conversation an area effect's ENTER waits for its end.
     let (mut w, area) = scan_world();
     let trigger = square_trigger(&mut w, area);
-    w.get_mut(trigger).unwrap().active = false;
+    w.activity_mut(trigger).unwrap().active = false;
     let c = creature_at(&mut w, area, 5.0);
     let step = |w: &mut World| {
         crate::game::combat::aoe::creatures_moved(w);
@@ -774,7 +773,7 @@ fn a_creature_carries_its_attached_area_effects_where_it_moves() {
     assert_eq!(by_x(&w), [near, plate], "the area's list by x made again");
     // An inactive owner walking carries it all the same (every position change, active or not).
     let (mut w, _, owner, _, aoe) = linked(true);
-    w.get_mut(owner).unwrap().active = false;
+    w.activity_mut(owner).unwrap().active = false;
     w.place_mut(owner).unwrap().position = xyz(10.0, 0.0, 0.0);
     crate::game::combat::aoe::creatures_moved(&mut w);
     assert_eq!(
@@ -940,7 +939,7 @@ fn an_owners_placement_takes_its_area_effects_along_and_tells_those_inside_again
         ("dead: left where it was", true, true, Vec3::ZERO),
         ("active and alive: carried", true, false, xyz(10.0, 0.0, 0.0)),
     ] {
-        w.get_mut(owner).unwrap().active = active;
+        w.activity_mut(owner).unwrap().active = active;
         w.set_dead_for_test(owner, dead);
         with_scripts(&mut w, |f| crate::game::combat::aoe::carry_attached(&mut f.game, owner));
         assert_eq!(w.place(aoe).unwrap().position, at, "{case}");

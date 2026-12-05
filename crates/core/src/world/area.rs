@@ -229,7 +229,7 @@ impl World {
         }
         if let Some(level) = r.ai_level {
             crate::ai::ai_level::ccobject_set_ai_level(self, object, level); // CALL [EDX + 0x150] at 0x0069B18B
-            if let Some(o) = self.get_mut(object) {
+            if let Some(o) = self.activity_mut(object) {
                 o.ai_level.lock = true;
             }
         }
@@ -684,9 +684,11 @@ pub struct TriggerObject<'a> {
 /// an EventScript over the template's or region's script, and an EnabledEvents that switches SPAWN off sends it none.
 pub fn add_trigger(world: &mut World, area_object: u32, t: TriggerObject, vars: impl FnOnce(&mut Locals)) -> u32 {
     let id = world.add_as(None, ObjectType::Trigger, t.tag, t.template, area_object, t.at);
+    if let Some(a) = world.activity_mut(id) {
+        a.active = t.active;
+    }
     if let Some(o) = world.get_mut(id) {
         o.trigger = Some(crate::world::objects::trigger::Trigger::made(t.class));
-        o.active = t.active;
         match t.template_locals {
             Some(tt) => {
                 o.script = tt.script;
@@ -719,8 +721,8 @@ pub fn add_waypoint(
     turn: crate::math::Quat,
 ) -> u32 {
     let id = world.add_as(saved_id, ObjectType::Waypoint, tag, template, area_object, at);
-    if let Some(o) = world.get_mut(id) {
-        o.active = active;
+    if let Some(a) = world.activity_mut(id) {
+        a.active = active;
     }
     if let Some(o) = world.place_mut(id) {
         o.load_rotation(turn);
@@ -786,10 +788,10 @@ pub fn add_store(
         world.despawn_object(id);
         return None;
     };
+    world.activity_mut(id)?.active = active;
     let o = world.get_mut(id)?;
     o.script = tt.script;
     o.locals = tt.locals;
-    o.active = active;
     vars(&mut o.locals);
     Some(id)
 }
@@ -1437,7 +1439,7 @@ mod store_tests {
         let id = placed.expect("a store whose template loads is placed");
         let o = world.get(id).expect("the store is in the world");
         assert_eq!(o.kind, ObjectType::Store);
-        assert!(!o.active);
+        assert!(!world.activity(id).unwrap().active);
         assert_eq!(o.script, "store_core");
         assert_eq!(o.locals.ints.get("TEMPLATE_VAR"), Some(&1));
         assert_eq!(o.locals.ints.get("AREA_VAR"), Some(&2));
@@ -1483,7 +1485,7 @@ mod store_tests {
         let place = world.place(id).expect("thestoreisintheworld");
         assert_eq!((place.area, place.position), (area, at));
         assert_eq!((o.tag.as_str(), o.resref.as_str()), ("store_x", "store_tpl"));
-        assert!(o.active);
+        assert!(world.activity(id).unwrap().active);
     }
 
     /// 0x0067AC00: the stores are made one after another in the list's order (0x0067AD2C, 0x0067AE1C), each taking its id at

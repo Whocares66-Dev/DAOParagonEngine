@@ -613,7 +613,7 @@ fn leaving_a_conversation_reactivates_the_hostiles_then_deletes_it_under_mode_4(
     // hostiles; the mode's enter does not.
     w.deactivate_hostiles();
     assert!(
-        !w.get(c).unwrap().active,
+        !w.activity(c).unwrap().active,
         "fixture: the conversation's beginning deactivated it"
     );
     due_events(&mut w);
@@ -624,7 +624,7 @@ fn leaving_a_conversation_reactivates_the_hostiles_then_deletes_it_under_mode_4(
                 .iter()
                 .filter(|(_, q)| q.event.kind == GAMEMODE_CHANGE)
                 .count();
-            let active = w.get(HOSTILE.load(Ordering::Relaxed)).unwrap().active;
+            let active = w.activity(HOSTILE.load(Ordering::Relaxed)).unwrap().active;
             AT_DELETION.lock().unwrap().push((active, filed));
         }),
         ..Recorder::default()

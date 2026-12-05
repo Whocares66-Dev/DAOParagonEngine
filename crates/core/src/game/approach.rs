@@ -1915,7 +1915,7 @@ mod approach_tests {
         let me = crate::test_support::creature(&mut w, area, 1, Vec3::new(0.0, 0.0, 0.0));
         let east = crate::test_support::creature(&mut w, area, 1, Vec3::new(APART, 0.0, 0.0));
         for c in [west, me, east] {
-            w.get_mut(c).unwrap().active = true;
+            w.activity_mut(c).unwrap().active = true;
         }
         let see = |_: &crate::world::World, _: u32, _: u32| true;
         crate::world::area::creature_tree::rebuild_creature_trees(&mut w, &see, &|_, _| {

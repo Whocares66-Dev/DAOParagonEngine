@@ -17,7 +17,7 @@
 //! so they come from whatever writes a [`KeyMessage`] (the remote control, the interface's messages, a pad's binding).
 //!
 //! The primary action kind (0x0070CAD0) of an object is the core's, through [`creature_kind`]; the slot 0x6C of its +0x70
-//! holder is `CCObject::IsActive` (0x00699FA0, `Object::is_active`); +0x23C is its shown-in-room flag
+//! holder is `CCObject::IsActive` (0x00699FA0, `Activity::is_active`); +0x23C is its shown-in-room flag
 //! (`Object::shown_in_room`), a placeable's made by its update from its rooms (`CCPlaceable::AIUpdate` 0x0074D8C0,
 //! `paragon_core::world::objects::placeables::placeable_ai_update`).
 //! INFERRED (#169): the object's position taken as its origin. Not ported of
@@ -49,7 +49,7 @@ fn pending_can_glow(
         paragon_core::world::state::object::ObjectType::Creature => {
             crate::render::glow::creature_can_glow(w, install, id)
         }
-        _ => paragon_core::world::interact::can_glow(o, o.shown_in_room),
+        _ => paragon_core::world::interact::can_glow(w, id, o.shown_in_room),
     }
 }
 
@@ -134,7 +134,9 @@ pub fn cycle(
             // +0x23C (0x0070BFBB, 0x0070EF42, 0x0070EFC8): the shown-in-room flag.
             flag_23c: o.shown_in_room,
             // Slot 0x6C of the +0x70 holder (0x0070BFCD, 0x0070EF54, 0x0070EFDA): `CCObject::IsActive` (0x00699FA0).
-            selectable: o.is_active(),
+            selectable: world
+                .get::<paragon_core::world::state::activity::Activity>(drawn.0)
+                .is_some_and(|a| a.is_active()),
             distance_to_camera: eye.translation().distance(position),
             on_screen,
         });

@@ -677,7 +677,7 @@ fn remove_items_by_tag_destroys_each_match_by_an_event_due_now() {
     let sword = g.create("sword", chest, 1);
     g.call(c, REMOVE_ITEMS_BY_TAG, &[O(chest), s("sword"), I(-1)]);
     assert!(held(&g, chest).is_empty(), "out of the chest at once");
-    let o = g.w.get(sword).expect("not destroyed before its event");
+    let o = g.w.activity(sword).expect("not destroyed before its event");
     assert!(o.destroy_pending);
     assert_eq!(due_at(&g.w, sword), Some(g.w.world_ms()));
     g.w.destroy_due();

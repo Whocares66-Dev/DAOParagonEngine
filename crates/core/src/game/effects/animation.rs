@@ -559,7 +559,7 @@ pub fn executing_effect_subactions(world: &World, object: u32) -> Option<Vec<cra
     // An inactive creature's update and steps do not run (`CCCreature::Update` 0x006BE4B0 returns at once when +0x2C5 is 0,
     // 0x006BE4D9, before the effects' update that queues ExecuteEffect, 0x006BE6FF to 0x006BE70A, and before `StepCommands`): its 32
     // stands queued, as the game's file has it, and is not begun here.
-    if !world.get(object)?.active {
+    if !world.activity(object)?.active {
         return None;
     }
     let shown = execute_effect_subaction(world, object)?;

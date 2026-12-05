@@ -1275,12 +1275,13 @@ mod tests {
         }
     }
 
-    /// Fixture for `ActionChangeVisibility::Reset` (0x007D44D0), run by each ChangeVisibility action's destructor (0x007DBAE0)
-    /// as the cut is let go: one actor with `changes` ChangeVisibility actions, mapped to an object of `kind` that `set` shapes,
-    /// its model in the scene or out of it as `out`. Answers the effects asked of that object at the release.
+    /// Fixture for `ActionChangeVisibility::Reset` (0x007D44D0), run by each ChangeVisibility action's destructor
+    /// (0x007DBAE0) as the cut is let go: one actor with `changes` ChangeVisibility actions, mapped to an object of
+    /// `kind` whose activity `set` shapes, its model in the scene or out of it as `out`. Answers the effects asked of
+    /// that object at the release.
     fn reset_visibility(
         kind: paragon_core::world::state::object::ObjectType,
-        set: impl FnOnce(&mut paragon_core::world::state::object::Object),
+        set: impl FnOnce(&mut paragon_core::world::state::activity::Activity),
         out: bool,
         changes: usize,
     ) -> Vec<paragon_core::world::state::effects_holder::HolderEffects> {
@@ -1294,7 +1295,7 @@ mod tests {
             Vec3::ZERO.core(),
         );
         let object = world.add(kind, "c", "c", area, Vec3::ZERO.core());
-        set(world.get_mut(object).unwrap());
+        set(world.activity_mut(object).unwrap());
         let change = action_of(CHANGE_VISIBILITY);
         let cut = Cutscene {
             actors: vec![Actor {
@@ -1391,7 +1392,7 @@ mod tests {
     /// An actor with no ChangeVisibility action has no Reset of it.
     #[test]
     fn reset_0x007d44d0_once_for_each_action_changes_what_one_does() {
-        let inactive = |o: &mut paragon_core::world::state::object::Object| o.active = false;
+        let inactive = |o: &mut paragon_core::world::state::activity::Activity| o.active = false;
         let two = reset_visibility(
             paragon_core::world::state::object::ObjectType::Creature,
             inactive,

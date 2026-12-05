@@ -727,7 +727,7 @@ fn away(s: &Stage, c: u32, from: Vec3) -> f32 {
 fn stood_until_over(s: &mut Stage, c: u32) -> usize {
     let mut frames = 0;
     while s.current(c) != 0 || frames == 0 {
-        s.w.get_mut(c).unwrap().ai_level.level = COUNTED_LEVEL;
+        s.w.activity_mut(c).unwrap().ai_level.level = COUNTED_LEVEL;
         s.frame(FRAME_MS);
         frames += 1;
         assert!(frames < MOST_FRAMES, "the move never failed");
@@ -890,7 +890,7 @@ fn a_move_by_an_object_that_is_no_creature_ends_with_success_at_the_next_step() 
         let o = w.get(p).unwrap();
         let place = w.place(p).unwrap();
         assert_eq!(place.position, Vec3::ZERO, "{case}");
-        assert!(!o.deactivating, "{case}: flag 10 marks nothing");
+        assert!(!w.activity(p).unwrap().deactivating, "{case}: flag 10 marks nothing");
         assert!(!place.placement.manual, "{case}");
         assert!(ends(&mut w, p).is_empty(), "{case}: not ended in its own step");
         assert_eq!(ended(&mut w, p), [(kind, SUCCESSFUL)], "{case}");
@@ -1162,9 +1162,9 @@ fn a_move_with_its_deactivate_flag_marks_its_owners_deactivation_as_it_starts() 
     for (case, flag, before, after) in cases {
         let flags: &[usize] = if flag { &[FLAG_DEACTIVATE] } else { &[] };
         let (mut w, c) = mover(move_here(Vec3::X, 0, flags));
-        w.get_mut(c).unwrap().deactivating = before;
+        w.activity_mut(c).unwrap().deactivating = before;
         assert!(w.start_next(c, &crate::game::NoTables).is_some(), "{case}");
-        let o = w.get(c).unwrap();
+        let o = w.activity(c).unwrap();
         assert_eq!(o.deactivating, after, "{case}");
         if after {
             assert!(!o.is_active(), "{case}: inactive while it walks");
@@ -1405,7 +1405,7 @@ fn a_move_with_its_deactivate_flag_leaves_its_owner_inactive_once_it_has_arrived
         s.w.get_mut(c).unwrap().commands[0].set_flag(FLAG_DEACTIVATE, deactivate);
         until_over(&mut s, c);
         assert!(away(&s, c, GOAL) < ARRIVED_WITHIN, "{case}");
-        assert_eq!(s.w.get(c).unwrap().active, active_after, "{case}");
+        assert_eq!(s.w.activity(c).unwrap().active, active_after, "{case}");
         assert_eq!(s.completes(c), [(MOVE_TO_LOCATION, SUCCESSFUL)], "{case}");
     }
 }
@@ -1578,7 +1578,7 @@ fn a_moves_immediate_end_runs_its_handler_before_it_deactivates_the_owner() {
         s.w.get_mut(c).unwrap().commands[0].set_flag(FLAG_DEACTIVATE, true);
         let mut frames = 0;
         while s.ran(c, COMMAND_COMPLETE) == 0 {
-            s.w.get_mut(c).unwrap().ai_level.level = COUNTED_LEVEL;
+            s.w.activity_mut(c).unwrap().ai_level.level = COUNTED_LEVEL;
             s.frame(FRAME_MS);
             frames += 1;
             assert!(frames < MOST_FRAMES, "{case}: the move never ended");
@@ -1586,7 +1586,7 @@ fn a_moves_immediate_end_runs_its_handler_before_it_deactivates_the_owner() {
         assert_eq!((s.seen(c, "i0"), s.seen(c, "i1")), (MOVE_TO_LOCATION, result), "{case}");
         assert_eq!(s.seen(c, "held"), 1, "{case}: its Wait queued as the handler ran");
         assert_eq!(s.seen(c, "prev"), MOVE_TO_LOCATION, "{case}");
-        assert!(!s.w.get(c).unwrap().active, "{case}: inactive after it");
+        assert!(!s.w.activity(c).unwrap().active, "{case}: inactive after it");
         assert_eq!((s.current(c), s.waiting(c)), (0, vec![]), "{case}: the Wait dropped");
     }
 }
@@ -2243,8 +2243,8 @@ fn a_jump_to_a_location_asks_its_safe_spot_within_20_m_as_its_flag_0_says() {
         let area = w.place(c).unwrap().area;
         let other = creature(&mut w, area, 0, Vec3::new(-3.0, -3.0, 0.0));
         set_health(&mut w, other, 10.0);
-        let o = w.get_mut(other).unwrap();
-        (o.active, o.shown_in_room) = (true, true);
+        w.activity_mut(other).unwrap().active = true;
+        w.get_mut(other).unwrap().shown_in_room = true;
         let mut host = Bare::default();
         step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
         let (at, reach, asked_reachable, discs) = host.jump_asked.take().expect("the safe spot asked");
@@ -2338,7 +2338,7 @@ fn a_jump_to_a_location_that_lands_ends_its_owners_sync_effects() {
 fn a_jump_to_a_location_that_lands_carries_its_owners_areas_of_effect() {
     let there = Vec3::new(3.0, 0.0, 0.0);
     let (mut w, c) = jumping_to_location(there, Vec3::X, None);
-    w.get_mut(c).unwrap().active = true;
+    w.activity_mut(c).unwrap().active = true;
     let area = w.place(c).unwrap().area;
     let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, Vec3::ZERO);
     w.get_mut(aoe).unwrap().aoe = Some(crate::game::combat::aoe::AoeData {
@@ -3166,7 +3166,7 @@ fn out_of_time(regoals: bool) -> Vec<(i32, i32)> {
 /// The use's walker that stands until the move update's standing count ends it.
 fn stands() -> Vec<(i32, i32)> {
     let (mut w, c, _, mut host, mut grid, mut now) = use_walking();
-    w.get_mut(c).unwrap().ai_level.level = COUNTED_LEVEL;
+    w.activity_mut(c).unwrap().ai_level.level = COUNTED_LEVEL;
     while w.get(c).unwrap().current.is_some() {
         assert!(now < 10.0, "the standing count ends the walk");
         step_on(&mut w, &mut host, c, now, &mut grid);

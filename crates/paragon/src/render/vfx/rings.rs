@@ -226,11 +226,11 @@ pub(crate) fn ring_creatures(
         let inputs = selection_ring::RingInputs {
             mode_shows: shown,
             dead: w.is_dead(id),
-            active: o.is_active(),
+            active: w.activity(id).is_some_and(|a| a.is_active()),
             party: members.contains(&id),
             selected: selection.contains(&id),
             seen: c.seen_by_party,
-            interactive: crate::render::glow::interactive(o),
+            interactive: crate::render::glow::interactive(w, o),
             // The cached IsHostile byte (+0x4E8, 0x006AAD81): the relation (`GetGroupHostility` 0x0064B9A0, as RestoreState
             // 0x006A8AC0 calls it at 0x006A8BC8 and `OnGroupChanged` 0x006B8250) of the party's group (party+0x1E4) to the
             // creature's, read as 1, and 0 with no party (0x006A8BF1); a reaction override (0x0064B900) is not part of it.

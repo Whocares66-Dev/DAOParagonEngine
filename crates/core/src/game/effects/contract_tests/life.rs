@@ -673,7 +673,7 @@ fn every_effect_handed_is_listed_valid_only_if_its_apply_holds_it() {
         let (mut w, c) = holder(script);
         match state {
             Active => {}
-            Inactive => w.get_mut(c).unwrap().active = false,
+            Inactive => w.activity_mut(c).unwrap().active = false,
             Dead => *w.effects_mut(c).unwrap() = vec![fx(9, BARE, DURATION_DEATH)].into(),
         }
         let kind = handed.kind;
@@ -1529,7 +1529,7 @@ fn alpha_effects_multiply_the_holders_fade() {
         let (mut w, area) = world();
         let o = if placeable {
             let p = w.add(ObjectType::Placeable, "p", "", area, Vec3::ZERO);
-            w.get_mut(p).unwrap().active = true;
+            w.activity_mut(p).unwrap().active = true;
             p
         } else {
             creature(&mut w, area, 0, Vec3::ZERO)
@@ -1550,7 +1550,7 @@ fn alpha_effects_multiply_the_holders_fade() {
 fn a_placeables_movement_rate_effects_change_nothing() {
     let mut w = World::default();
     let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
-    w.get_mut(p).unwrap().active = true;
+    w.activity_mut(p).unwrap().active = true;
     let fade = fade_of(&w, p);
     let rate = |id: i32, kind: i32, by: f32| {
         let mut e = held(kind, DURATION_PERMANENT, 0, p, id);
@@ -1693,7 +1693,7 @@ fn an_effect_counts_its_holders_own_time() {
     // A placeable, whose own update takes its timer's step before its effects (`CCPlaceable::Update` 0x0074DA40).
     let (mut w, area) = world();
     let p = w.add(ObjectType::Placeable, "chest", "", area, Vec3::ZERO);
-    w.get_mut(p).unwrap().active = true;
+    w.activity_mut(p).unwrap().active = true;
     w.get_mut(p).unwrap().script = "keeper".into();
     update(&mut w, None, p);
     apply_kind(&mut w, None, p, TYPE_DAMAGE, DURATION_TEMPORARY, 5.0);

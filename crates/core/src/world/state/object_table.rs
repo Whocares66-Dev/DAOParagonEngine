@@ -1,16 +1,18 @@
 //! `WorldDatabase` with its `IdPool`s and `CGameObjectArray`: an object made, found by its id, given another id,
 //! destroyed.
 //!
-//! Each object is an entity of the Bevy world under [`World`]: its [`ObjectId`], its [`Kind`], its [`Object`] and the
-//! [`Effects`] it holds. The id is the exe's (the pools of [`WorldIds`](crate::world::area_index::WorldIds)), the one a
-//! script, a save or a test sees; the entity is never seen outside. [`Objects`] finds an entity by its id, kept by the
-//! id's own hooks, in ascending id order, the order every pass over the objects takes.
+//! Each object is an entity of the Bevy world under [`World`]: its [`ObjectId`], its [`Kind`], its [`Object`], the
+//! [`Effects`] it holds and its [`Activity`]. The id is the exe's (the pools of
+//! [`WorldIds`](crate::world::area_index::WorldIds)), the one a script, a save or a test sees; the entity is never seen
+//! outside. [`Objects`] finds an entity by its id, kept by the id's own hooks, in ascending id order, the order every
+//! pass over the objects takes.
 
 use crate::math::Vec3;
 use crate::rendering::model_lod_level::LOD_CLASS_CONSTRUCTED;
 use crate::rendering::model_lod_level::NO_MODEL_LEVEL;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
+use crate::world::state::activity::Activity;
 use crate::world::state::effect_pictures::VfxRemoval;
 use crate::world::state::effects_holder::Effects;
 use crate::world::state::object::Object;
@@ -132,8 +134,6 @@ impl World {
                 kind,
                 tag: tag.to_owned(),
                 resref: resref.to_owned(),
-                active: true,
-                deactivating: false,
                 sub_actions: Default::default(),
                 list,
                 script: String::new(),
@@ -158,11 +158,9 @@ impl World {
                 progress: Default::default(),
                 loaded: Default::default(),
                 abilities: Default::default(),
-                timer: Default::default(),
                 disabled_events: Default::default(),
                 current_event: None,
                 properties,
-                destroy_pending: false,
                 posed: Default::default(),
                 creature: (kind == ObjectType::Creature).then(Default::default),
                 item: None,
@@ -182,7 +180,7 @@ impl World {
                 removal: Default::default(),
                 interaction: Default::default(),
                 map_marker: Default::default(),
-                ai_level: Default::default(),
+
                 name: Default::default(),
                 dialog: Default::default(),
                 purse: if kind == ObjectType::Store {
@@ -193,6 +191,7 @@ impl World {
             },
             Effects::default(),
             Place::new(area, position),
+            Activity::default(),
         ));
         if kind.is_object() {
             self.visible_order.push(id);
@@ -209,7 +208,7 @@ impl World {
         ) {
             self.slice
                 .move_level(id, -1, crate::world::objects::placeables::INITIAL_AI_LEVEL);
-            if let Some(o) = self.get_mut(id) {
+            if let Some(o) = self.activity_mut(id) {
                 o.ai_level.level = crate::world::objects::placeables::INITIAL_AI_LEVEL;
             }
         }
@@ -340,9 +339,10 @@ impl World {
         self.0.get_mut::<Object>(entity).map(Mut::into_inner)
     }
 
-    /// The objects of `made` moved into this world under their ids (each one's kind, object and effects), in place of
-    /// this world's, which are despawned with their entities; `made`'s id pools with them. The Bevy world itself is
-    /// kept: a host's own entities and resources stay, and what it kept on an old object's entity goes with that entity.
+    /// The objects of `made` moved into this world under their ids (each one's kind, object, effects and activity), in
+    /// place of this world's, which are despawned with their entities; `made`'s id pools with them. The Bevy world
+    /// itself is kept: a host's own entities and resources stay, and what it kept on an old object's entity goes with
+    /// that entity.
     pub(crate) fn replace_objects(&mut self, made: &mut World) {
         let gone: Vec<Entity> = self.0.resource::<Objects>().by_id.values().copied().collect();
         for entity in gone {
@@ -352,10 +352,10 @@ impl World {
             let Some(entity) = made.entity_of(id) else {
                 continue;
             };
-            if let Some((kind, object, effects, place)) =
-                made.0.entity_mut(entity).take::<(Kind, Object, Effects, Place)>()
+            if let Some((kind, object, effects, place, activity)) =
+                made.0.entity_mut(entity).take::<(Kind, Object, Effects, Place, Activity)>()
             {
-                self.0.spawn((ObjectId(id), kind, object, effects, place));
+                self.0.spawn((ObjectId(id), kind, object, effects, place, activity));
             }
         }
         self.0.resource_mut::<Objects>().ids = made.0.resource::<Objects>().ids;

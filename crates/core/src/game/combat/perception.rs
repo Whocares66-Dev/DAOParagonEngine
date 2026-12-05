@@ -236,9 +236,9 @@ pub fn begin_perception(
         .ids()
         .into_iter()
         .filter(|&id| {
-            world
-                .get(id)
-                .is_some_and(|o| o.kind == ObjectType::Creature && o.active && !world.creature_dead(id))
+            world.get(id).is_some_and(|o| o.kind == ObjectType::Creature)
+                && world.activity(id).is_some_and(|a| a.active)
+                && !world.creature_dead(id)
         })
         .collect();
     candidates.sort_unstable();
@@ -481,7 +481,7 @@ fn still_perceived(
         || p.area != x_place.area
         || !view(world, perceiver, other)
         || world.creature_dead(perceiver)
-        || !x.active
+        || !world.activity(other).is_some_and(|a| a.active)
         || world.creature_dead(other)
     {
         return Err(Lost::Out);
@@ -742,7 +742,8 @@ pub(crate) fn group_changed(world: &mut World, creature: u32, old: i32) {
 pub fn blocks_sight(world: &World, data: &dyn Data, door: u32) -> bool {
     let Some(o) = world.get(door) else { return false };
     let state = o.placeable.as_ref().map_or(0, |p| p.state());
-    o.active && data.placeable_state(o.appearance, state).is_some_and(|r| r[6] != 0)
+    world.activity(door).is_some_and(|a| a.active)
+        && data.placeable_state(o.appearance, state).is_some_and(|r| r[6] != 0)
 }
 
 /// Whether the party's tracking holds `o` (the newcomers' loop of `0x006B8540`, 0x006B87A2-0x006B8820): a Trackable

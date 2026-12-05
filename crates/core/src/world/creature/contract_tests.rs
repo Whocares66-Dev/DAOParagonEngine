@@ -162,7 +162,7 @@ pub(super) fn world() -> (World, u32) {
 /// write them.
 pub(super) fn creature(w: &mut World, area: u32, group: i32, at: Vec3) -> u32 {
     let c = crate::test_support::creature(w, area, group, at);
-    w.get_mut(c).unwrap().active = true;
+    w.activity_mut(c).unwrap().active = true;
     crate::ai::ai_level::store_ai_level(w, c, 1);
     for (p, kind, v) in [
         (HEALTH, BASE, 100.0),
@@ -506,8 +506,8 @@ pub(super) fn frames_with(
 pub(super) fn leader(w: &mut World, at: Vec3) -> u32 {
     let hero = w.hero();
     w.place_mut(hero).unwrap().position = at;
+    w.activity_mut(hero).unwrap().active = true;
     let o = w.get_mut(hero).unwrap();
-    o.active = true;
     o.allegiance.group = crate::game::party::membership::PARTY_GROUP;
     crate::ai::ai_level::store_ai_level(w, hero, 1);
     for (p, kind, v) in [(HEALTH, BASE, 100.0), (HEALTH, CURRENT, 50.0)] {
@@ -1037,13 +1037,13 @@ pub(super) fn plate(at: Vec3) -> (World, u32, u32, u32) {
     let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
     let hero = w.hero();
     w.put_in_area(hero, area);
-    w.get_mut(hero).unwrap().active = false;
+    w.activity_mut(hero).unwrap().active = false;
     let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
     w.get_mut(trigger).unwrap().script = "plate".into();
     w.triggers = vec![(trigger, square(crate::math::Vec2::ZERO))];
     let c = w.add(ObjectType::Creature, "c", "c", area, at);
+    w.activity_mut(c).unwrap().active = true;
     let o = w.get_mut(c).unwrap();
-    o.active = true;
     o.properties
         .store(crate::game::combat::HEALTH, crate::world::properties::CURRENT, 10.0);
     (w, area, trigger, c)

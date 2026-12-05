@@ -312,14 +312,12 @@ pub fn scene_controlled_list(world: &World, model_loaded: impl Fn(u32) -> bool) 
         .ids()
         .into_iter()
         .filter(|&id| {
-            world.get(id).is_some_and(|o| {
-                o.active
-                    && match o.kind {
-                        ObjectType::Creature => true,
-                        ObjectType::Placeable => model_loaded(id),
-                        _ => false,
-                    }
-            })
+            world.activity(id).is_some_and(|a| a.active)
+                && world.get(id).is_some_and(|o| match o.kind {
+                    ObjectType::Creature => true,
+                    ObjectType::Placeable => model_loaded(id),
+                    _ => false,
+                })
         })
         .collect()
 }
@@ -355,9 +353,10 @@ pub fn active_changed(world: &mut World, o: u32, active: bool) {
 
 /// Whether an object's model is drawn: active (or hidden by a deactivation and still fading out) and in the scene.
 pub fn drawn(world: &World, o: u32) -> bool {
+    let active = world.activity(o).is_some_and(|a| a.active);
     world
         .get(o)
-        .is_some_and(|c| (c.active || !c.scene.shown) && (c.scene.shown || c.scene.alpha > 0.0))
+        .is_some_and(|c| (active || !c.scene.shown) && (c.scene.shown || c.scene.alpha > 0.0))
 }
 
 /// The half-second of a fade (`CCObject::UpdateFade` 0x00695A90: the frame's milliseconds over 500 each update).

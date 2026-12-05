@@ -1174,8 +1174,10 @@ pub(crate) fn placeable_shapes(
         // (0x0074F200, 0x00698CD0, 0x0069A950, 0x00696F50, 0x00695A90) touches the physics object, so how the shapes
         // leave is inferred (#169); the 0.5 s fade is not kept. A dead one, no door, of a type removed when dead has
         // Items alone (`SetCurrentHealth` 0x0074E8E0's `SetCollisionBlocking(0)`).
+        let Some(activity) = w.activity(id) else { continue };
         let shapes = paragon_core::world::objects::placeables::placeable_shapes(
             o,
+            activity,
             is_door,
             paragon_data::install_data::placeable_blocks(&install.0, o.appearance, state) == Some(true),
             || {

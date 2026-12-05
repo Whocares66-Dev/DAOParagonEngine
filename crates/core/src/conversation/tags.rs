@@ -31,7 +31,8 @@ pub fn find_nearest_by_tag(world: &World, reference: u32, tag: &str, include_ina
         .into_iter()
         .filter_map(|id| world.get(id).zip(world.place(id)))
     {
-        if o.tag != filtered || !(o.is_active() || include_inactive) {
+        let active = world.activity(o.id).is_some_and(|a| a.is_active());
+        if o.tag != filtered || !(active || include_inactive) {
             continue;
         }
         let d = at.position.distance(from.position);

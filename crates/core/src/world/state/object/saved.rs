@@ -96,10 +96,8 @@ pub fn load_from_struct(game: &mut Game<'_>, id: u32, s: &dyn Source, lists: &mu
     }
     lists.effects(game, id);
     let world = &mut *game.world;
-    if let Some(active) = ACTIVE.read_save(s)
-        && let Some(o) = world.get_mut(id)
-    {
-        o.set_loaded_active(active);
+    if let Some(active) = ACTIVE.read_save(s) {
+        world.set_loaded_active(id, active);
     }
     // The effects' visuals, made once the effects and the activity are back.
     if let Some(effects) = world.effects_mut(id) {
@@ -158,7 +156,8 @@ pub fn save_to_struct(world: &World, id: u32, s: &mut dyn Sink, lists: &mut dyn 
     ORIENTATION.write_save(s, &place.saved_rotation(o));
     lists.effects(world, id, s);
     // An object about to deactivate is written inactive (0x00697FF8 to 0x0069800E).
-    ACTIVE.write_save(s, &(o.active && !o.deactivating));
+    let active = world.activity(id).is_some_and(|a| a.active && !a.deactivating);
+    ACTIVE.write_save(s, &active);
     record::write_save(&o.protection, s); // Immortal's low byte and Plot
     TEMPLATE_RES_REF.write_save(s, &o.resref);
     lists.variables(world, id, s);

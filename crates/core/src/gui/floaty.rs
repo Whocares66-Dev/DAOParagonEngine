@@ -1057,9 +1057,9 @@ impl FloatyLayer {
                         floaty_stats::creature_stats_floaty(crate::gui::floaty_stats::StatsInputs {
                             // +0xA10, 0x006A52CA: set by `UpdateSelectedTargetMarker` (0x00712700) before this pass.
                             target: o.creature_data().is_some_and(|c| c.cursor_targeted),
-                            hover: o.highlighted,        // +0x42D, 0x006A52D3
+                            hover: o.highlighted, // +0x42D, 0x006A52D3
                             force: highlight_key, // the highlight key's `IsDown`, the call's argument (0x0070D340), 0x006A52DA
-                            active: o.is_active(), // slot 0x6C and +0x421, 0x006A52EE
+                            active: w.activity(id).is_some_and(|a| a.is_active()), // slot 0x6C and +0x421, 0x006A52EE
                             alive: !w.creature_dead(id), // slot 0x1D0, 0x006A530D
                             interactive,
                             stealthed: o.creature_data().is_some_and(|c| c.concealment.stealth_mode != 0), // +0x7F0 of 0x006BA810
@@ -1079,7 +1079,7 @@ impl FloatyLayer {
                             && interactive
                             // BaseType (+0x638) is not 1, a door (0x0074CAB6).
                             && !is_door(o.placeable.as_ref().and_then(|h| h.base_type))
-                            && o.is_active()
+                            && w.activity(id).is_some_and(|a| a.is_active())
                             && in_world
                             && to_camera <= CAMERA_RANGE
                             && to_camera <= PLACEABLE_RANGE
@@ -3345,8 +3345,8 @@ mod tests {
     #[test]
     fn update_interaction_marker_0x006a52c0_a_failed_test_destroys_the_plate() {
         let fails: [fn(&mut Host, u32); 4] = [
-            |h, c| h.w.get_mut(c).unwrap().active = false,
-            |h, c| h.w.get_mut(c).unwrap().deactivating = true,
+            |h, c| h.w.activity_mut(c).unwrap().active = false,
+            |h, c| h.w.activity_mut(c).unwrap().deactivating = true,
             |h, c| crate::test_support::set_health(&mut h.w, c, 0.0),
             |h, c| crate::test_support::creature_data_mut(h.w.get_mut(c).unwrap()).seen_by_party = false,
         ];
@@ -4450,13 +4450,13 @@ mod tests {
     #[test]
     fn update_interaction_marker_0x0074ca80_an_inactive_or_deactivating_placeable_has_none() {
         let (mut h, p) = placeable_marker_host();
-        h.w.get_mut(p).unwrap().active = false;
+        h.w.activity_mut(p).unwrap().active = false;
         assert!(
             !marked(&mut FloatyLayer::default(), &mut h, false, Some(p), p),
             "inactive"
         );
-        h.w.get_mut(p).unwrap().active = true;
-        h.w.get_mut(p).unwrap().deactivating = true;
+        h.w.activity_mut(p).unwrap().active = true;
+        h.w.activity_mut(p).unwrap().deactivating = true;
         assert!(
             !marked(&mut FloatyLayer::default(), &mut h, false, Some(p), p),
             "deactivating"

@@ -340,7 +340,10 @@ fn regions_among(world: &World, creature: u32, candidates: &[u32]) -> Vec<u32> {
     let (Some(c), Some(c_place)) = (world.get(creature), world.place(creature)) else {
         return Vec::new();
     };
-    if world.get(c_place.area).is_none() || !c.is_active() || world.creature_dead(creature) {
+    if world.get(c_place.area).is_none()
+        || !world.activity(creature).is_some_and(|a| a.is_active())
+        || world.creature_dead(creature)
+    {
         return Vec::new();
     }
     let at = c_place.position;
@@ -811,7 +814,7 @@ pub(crate) fn area_of_effect_destroy_event(game: &mut Game<'_>, aoe: u32) {
     };
     if effect >= 0 {
         // The pending flag (+0x2BD) is cleared before the owner is looked up (0x007E4A5C..0x007E4AA3).
-        if let Some(o) = game.world.get_mut(aoe) {
+        if let Some(o) = game.world.activity_mut(aoe) {
             o.destroy_pending = false;
         }
         if game.world.get(owner).is_some() {
@@ -822,7 +825,7 @@ pub(crate) fn area_of_effect_destroy_event(game: &mut Game<'_>, aoe: u32) {
     }
     if destroyable {
         destroy_area_of_effect(game, aoe);
-    } else if let Some(o) = game.world.get_mut(aoe) {
+    } else if let Some(o) = game.world.activity_mut(aoe) {
         o.destroy_pending = true;
     }
 }
@@ -948,7 +951,7 @@ pub(crate) fn scan_area_of_effect(world: &mut World, aoe: u32, from: Option<Vec3
         let Some(o) = world.get(id).filter(|o| o.kind.is_object()) else {
             continue;
         };
-        if !o.is_active() || world.is_dead(id) {
+        if !world.activity(id).is_some_and(|a| a.is_active()) || world.is_dead(id) {
             continue;
         }
         let creature = o.kind == ObjectType::Creature;
@@ -1174,7 +1177,7 @@ pub fn carry_attached(game: &mut Game<'_>, creature: u32) {
     // 0x006B3114) and not dead (slot 0x1D0, 0x006B3131); the carrying also not for one in a conversation
     // (`IsInConversation` 0x006A2960, 0x006B3150). `regions_at` is empty for one not active or dead.
     let carries = game.world.get(area).is_some() && !game.world.creature_dead(creature);
-    let carries = carries && game.world.get(creature).is_some_and(|c| c.active);
+    let carries = carries && game.world.activity(creature).is_some_and(|c| c.active);
     let had = game.world.creature(creature).is_some_and(|c| !c.regions.is_empty());
     let attached = if carries && !enter_withheld(game.world, creature) {
         owned_areas_of_effect(game.world, creature)

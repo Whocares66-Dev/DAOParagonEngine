@@ -545,7 +545,7 @@ pub(in crate::scripting) fn animation_requests(world: &mut World, bodies: &mut S
     let w = rules::rules_mut(world);
     let mut steps = Vec::new();
     for (entity, object, playing) in playing {
-        let active = w.get(object).is_some_and(|o| o.active);
+        let active = w.activity(object).is_some_and(|o| o.active);
         let Some(requests) = w.animation_requests.get_mut(&object) else {
             continue;
         };

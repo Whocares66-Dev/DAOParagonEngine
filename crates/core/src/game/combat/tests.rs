@@ -1346,7 +1346,7 @@ fn perception_and_appearance() {
     let edge = w.add(ObjectType::Creature, "e", "e", area, Vec3::new(61.0, 0.0, 0.0));
     assert_eq!(call(&mut w, c, TRIGGER_PERCEPTION, &[O(c), O(edge)]), [I(0)]);
     assert_eq!(call(&mut w, c, TRIGGER_PERCEPTION, &[O(c), O(high)]), [I(1)]);
-    w.get_mut(high).unwrap().active = false;
+    w.activity_mut(high).unwrap().active = false;
     call(&mut w, c, CLEAR_PERCEPTION_LIST, &[O(c)]);
     assert_eq!(call(&mut w, c, TRIGGER_PERCEPTION, &[O(c), O(high)]), [I(0)]);
     assert_eq!(call(&mut w, c, TRIGGER_PERCEPTION, &[O(c), O(near)]), [I(1)]);
@@ -1806,11 +1806,11 @@ fn a_reused_bag_keeps_its_area_and_activity() {
     let bag = spawn(&mut w, c, 0).unwrap();
     let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
     w.put_in_area(bag, elsewhere);
-    w.get_mut(bag).unwrap().active = false;
+    w.activity_mut(bag).unwrap().active = false;
     assert_eq!(spawn(&mut w, c, 0), Some(bag));
     let b = w.get(bag).unwrap();
     let b_place = w.place(bag).unwrap();
-    assert_eq!((b_place.area, b.active), (elsewhere, false));
+    assert_eq!((b_place.area, w.activity(bag).unwrap().active), (elsewhere, false));
 }
 
 /// `CCItem::IsDroppableByte` (0x006A4440) answers the item's byte +0x4B0: a creature with no money whose one item has it

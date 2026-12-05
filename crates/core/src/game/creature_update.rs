@@ -130,9 +130,8 @@ pub fn refresh_pool_member_state(world: &mut World, data: Option<&dyn crate::wor
 /// Whether `CCCreature::Update` runs for the creature at all: a creature in an AI level list (level 0 to 4), active,
 /// and not held by a conversation or a cut (`World::update_held`).
 pub(crate) fn updates(world: &World, id: u32) -> bool {
-    world
-        .get(id)
-        .is_some_and(|o| o.kind == ObjectType::Creature && o.active)
+    world.get(id).is_some_and(|o| o.kind == ObjectType::Creature)
+        && world.activity(id).is_some_and(|a| a.active)
         && crate::ai::ai_level::updated(world, id)
         && !world.update_skipped(id)
 }
@@ -143,7 +142,7 @@ pub(crate) fn updates(world: &World, id: u32) -> bool {
 pub(crate) fn object_updates(world: &World, id: u32) -> bool {
     match world.get(id) {
         Some(o) if o.kind == ObjectType::Creature => updates(world, id),
-        Some(o) => o.active && !world.update_skipped(id),
+        Some(_) => world.activity(id).is_some_and(|a| a.active) && !world.update_skipped(id),
         None => false,
     }
 }
@@ -626,7 +625,7 @@ mod tests {
     fn refresh_is_in_party_0x006bd4d0_member_block_tests_combatant_alone() {
         let mut w = World::default();
         let far = w.add(ObjectType::Creature, "f", "", 99_999, Vec3::ZERO);
-        w.get_mut(far).unwrap().active = false;
+        w.activity_mut(far).unwrap().active = false;
         assert!(!updates(&w, far), "CCCreature::Update would not run it");
         assert!(client_update_combatant_block(&w, far));
         let o = w.get_mut(far).unwrap();

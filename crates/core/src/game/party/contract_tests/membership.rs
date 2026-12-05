@@ -174,7 +174,7 @@ fn a_creature_joining_the_active_party_takes_the_partys_group_and_is_made_active
         set_state(&mut w, c, number);
         assert_eq!(members(&w), [hero, c], "{case}");
         assert_eq!(ask(&mut w, GET_GROUP_ID, c), 0, "{case}");
-        assert!(w.get(c).unwrap().is_active(), "{case}");
+        assert!(w.activity(c).unwrap().is_active(), "{case}");
         assert_eq!(ai_level(&w, c), AI_MEMBER, "{case}");
         assert_eq!(lod(&w, c), LOD_CLASS_PARTY, "{case}");
         assert!(w.band_pass_due, "{case}");
@@ -888,7 +888,7 @@ fn without_a_party_nothing_is_a_member() {
     let (mut w, hero, a, b) = hero_a_b();
     set_follower_state(&mut w, a, AVAILABLE);
     let dog = w.add(ObjectType::Creature, "dog", "", w.place(hero).unwrap().area, Vec3::ZERO);
-    w.get_mut(dog).unwrap().active = false;
+    w.activity_mut(dog).unwrap().active = false;
     set_selection(&mut w, b, false);
     assert_eq!(get_party(&w), Some(w.party()));
     let party = w.party();
@@ -900,7 +900,7 @@ fn without_a_party_nothing_is_a_member() {
         assert!(!is_active_party_member(&w, o), "{o}");
     }
     assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(dog)]), [I(0)]);
-    assert!(!is_non_party_follower(&w, dog) && !w.get(dog).unwrap().is_active());
+    assert!(!is_non_party_follower(&w, dog) && !w.activity(dog).unwrap().is_active());
     assert!(collect_active_party_members(&w).is_empty());
     w.forget_told::<crate::gui::LevelUpNotice>();
     w.destroy(b);
@@ -997,25 +997,25 @@ fn the_pool_keeps_the_order_of_first_states() {
 fn add_non_party_follower_lists_a_creature_outside_the_pool() {
     let (mut w, hero) = hero_alone();
     let [a, b] = ["a", "b"].map(|t| stranger(&mut w, t));
-    w.get_mut(a).unwrap().active = false;
+    w.activity_mut(a).unwrap().active = false;
     w.get_mut(a).unwrap().lod_class = LOD_CLASS_LEFT;
-    w.get_mut(a).unwrap().ai_level.level = -1;
+    w.activity_mut(a).unwrap().ai_level.level = -1;
     w.band_pass_due = false;
     assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(b)]), [I(1)]);
     assert!(w.band_pass_due);
     assert!(add_non_party_follower(&mut w, a));
     assert_eq!(w.party_state.membership.non_party(), [b, a]);
     for o in [a, b] {
-        let c = w.get(o).unwrap();
+        let (c, a) = (w.get(o).unwrap(), w.activity(o).unwrap());
         assert!(
-            c.is_active() && c.lod_class == LOD_CLASS_PARTY && (c.ai_level.level != -1),
+            a.is_active() && c.lod_class == LOD_CLASS_PARTY && (a.ai_level.level != -1),
             "{o}"
         );
         assert!(!pool(&w).contains(&o) && is_non_party_follower(&w, o));
     }
 
     let f = follower(&mut w, "f", AVAILABLE);
-    w.get_mut(f).unwrap().active = false;
+    w.activity_mut(f).unwrap().active = false;
     let class = lod(&w, f);
     let area = w.place(hero).unwrap().area;
     let thing = w.add(ObjectType::Placeable, "p", "", area, Vec3::ZERO);
@@ -1039,7 +1039,7 @@ fn add_non_party_follower_lists_a_creature_outside_the_pool() {
         assert!(!is_non_party_follower(&w, o), "{o}");
     }
     assert!(!w.band_pass_due);
-    assert!(!w.get(f).unwrap().is_active() && lod(&w, f) == class);
+    assert!(!w.activity(f).unwrap().is_active() && lod(&w, f) == class);
 }
 
 /// When RemoveNonPartyFollower names a listed creature, the party shall immediately take it out of the list, the others
@@ -1059,7 +1059,7 @@ fn remove_non_party_follower_takes_a_listed_creature_out() {
     assert!(!is_non_party_follower(&w, dog));
     let c = w.get(dog).unwrap();
     assert_eq!(
-        (c.lod_class, c.unavailable_levels, c.is_active()),
+        (c.lod_class, c.unavailable_levels, w.activity(dog).unwrap().is_active()),
         (LOD_CLASS_LEFT, 0, true)
     );
     let chosen = crate::ai::ai_level::chosen_ai_level(&w, dog);
@@ -1112,7 +1112,18 @@ fn a_destroyed_creature_leaves_the_party_by_force() {
     let (mut w, hero, a, b) = hero_a_b();
     set_selection(&mut w, a, false);
     w.forget_told::<crate::gui::LevelUpNotice>();
-    let gone = w.destroy(a).unwrap();
+    // The AI level the creature's activity holds as it goes with the creature.
+    #[derive(bevy_ecs::resource::Resource, Default)]
+    struct LevelAtEnd(Option<i32>);
+    w.ecs_mut().init_resource::<LevelAtEnd>();
+    w.ecs_mut().add_observer(
+        |gone: bevy_ecs::observer::On<bevy_ecs::lifecycle::Remove<crate::world::state::activity::Activity>>,
+         held: bevy_ecs::system::Query<&crate::world::state::activity::Activity>,
+         mut at_end: bevy_ecs::system::ResMut<LevelAtEnd>| {
+            at_end.0 = held.get(gone.entity).ok().map(|a| a.ai_level.level);
+        },
+    );
+    assert!(w.destroy(a).is_some());
     assert_eq!(
         (selection(&w), controlled(&w), members(&w)),
         (vec![hero], hero, vec![hero, b]),
@@ -1120,7 +1131,7 @@ fn a_destroyed_creature_leaves_the_party_by_force() {
     );
     assert!(!pool(&w).contains(&a));
     assert_eq!(crate::gui::interface_queues::level_up_notices_told(&w), [(a, false)]);
-    assert_eq!(gone.ai_level.level, -1);
+    assert_eq!(w.ecs().resource::<LevelAtEnd>().0, Some(-1));
     assert!((0..=4).all(|level| !w.slice.list(level).contains(&a)));
 
     let (mut w, hero, a, _) = hero_a_b();

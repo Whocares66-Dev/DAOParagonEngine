@@ -101,7 +101,7 @@ pub(crate) fn follower(w: &mut World, state: Option<i32>) -> u32 {
 pub(crate) fn party_of(n: usize, at: Vec3) -> (crate::world::World, Vec<u32>) {
     let (mut w, area) = world();
     let hero = w.hero();
-    w.get_mut(hero).unwrap().active = true;
+    w.activity_mut(hero).unwrap().active = true;
     w.place_mut(hero).unwrap().set_facing(0.0);
     set_follower_state(&mut w, hero, 1);
     let members = (0..n)

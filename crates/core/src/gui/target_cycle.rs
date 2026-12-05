@@ -27,7 +27,7 @@ pub struct Candidate {
     /// The object's flag at `+0x23C`, shown in its room ([`crate::world::state::object::Object::shown_in_room`]).
     pub flag_23c: bool,
     /// The slot 0x6C of its `+0x70` holder answers true: `CCObject::IsActive` (0x00699FA0,
-    /// [`crate::world::state::object::Object::is_active`]).
+    /// [`crate::world::state::activity::Activity::is_active`]).
     pub selectable: bool,
     /// `World::DistanceToCamera` (0x007C4E20).
     pub distance_to_camera: f32,
@@ -1794,16 +1794,16 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         let id = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         let candidate = |w: &crate::world::World| Candidate {
-            selectable: w.get(id).unwrap().is_active(),
+            selectable: w.activity(id).unwrap().is_active(),
             ..creature(id, 0)
         };
-        w.get_mut(id).unwrap().active = true;
-        w.get_mut(id).unwrap().deactivating = false;
+        w.activity_mut(id).unwrap().active = true;
+        w.activity_mut(id).unwrap().deactivating = false;
         assert!(candidate(&w).accepts(TargetRule::Hostile));
-        w.get_mut(id).unwrap().deactivating = true;
+        w.activity_mut(id).unwrap().deactivating = true;
         assert!(!candidate(&w).accepts(TargetRule::Hostile));
-        w.get_mut(id).unwrap().deactivating = false;
-        w.get_mut(id).unwrap().active = false;
+        w.activity_mut(id).unwrap().deactivating = false;
+        w.activity_mut(id).unwrap().active = false;
         assert!(!candidate(&w).accepts(TargetRule::Hostile));
     }
 

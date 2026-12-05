@@ -123,7 +123,7 @@ fn a_temporary_area_effect_counts_its_time_down_then_asks_its_destroy() {
         assert_eq!(record(&w, aoe).duration_ms, after, "{case}");
         let due = crate::world::destroy::due_at(&w, aoe);
         assert_eq!(
-            (w.get(aoe).unwrap().destroy_pending, due),
+            (w.activity(aoe).unwrap().destroy_pending, due),
             (asked, asked.then_some(w.world_ms())),
             "{case}"
         );
@@ -148,7 +148,7 @@ fn a_used_up_area_effect_is_placed_and_beats_before_it_ends() {
     let o = w.get(aoe).unwrap();
     let place = w.place(aoe).unwrap();
     assert_eq!(
-        (place.area, place.position, o.destroy_pending),
+        (place.area, place.position, w.activity(aoe).unwrap().destroy_pending),
         (area, xyz(4.0, 0.0, 0.0), true)
     );
 }
@@ -369,7 +369,7 @@ fn the_destroy_event_removes_a_standing_effect_before_the_area_effect() {
         let valid_now = w.effects(plate).unwrap().iter().any(|e| !e.invalid);
         assert_eq!(valid_now, valid, "{case:?}: the owner's effect after the event");
         frame(&mut w, 16);
-        let pending = w.get(aoe).map(|o| o.destroy_pending);
+        let pending = w.activity(aoe).map(|o| o.destroy_pending);
         assert_eq!(pending, later, "{case:?}: after the next update");
     }
 }
@@ -467,7 +467,7 @@ fn a_script_destroying_an_area_effect_ends_its_effect_then_it() {
     let dead = joined_at(&mut w, ObjectType::Creature, area, Vec3::ZERO);
     w.set_dead_for_test(dead, true);
     let asleep = joined_at(&mut w, ObjectType::Creature, area, v(0.5, 0.0, 0.0));
-    w.get_mut(asleep).unwrap().active = false;
+    w.activity_mut(asleep).unwrap().active = false;
     let l = crate::game::commands::script_commands::location_value(crate::game::commands::Location {
         area,
         position: Vec3::ZERO,

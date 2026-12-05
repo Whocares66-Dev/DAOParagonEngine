@@ -94,7 +94,7 @@ fn begin_conversation_asks_nothing_of_a_target_missing_inactive_or_dead() {
             Target::Area => area,
             Target::Module => world.module(),
             Target::Inactive => {
-                world.get_mut(live).unwrap().active = false;
+                world.activity_mut(live).unwrap().active = false;
                 live
             }
             Target::Dead => {
@@ -105,7 +105,7 @@ fn begin_conversation_asks_nothing_of_a_target_missing_inactive_or_dead() {
         if matches!(kind, Target::Area | Target::Module) {
             world.set_dead_for_test(target, false);
             assert!(
-                world.get(target).unwrap().is_active(),
+                world.activity(target).unwrap().is_active(),
                 "{case}: active, and still refused"
             );
         }
@@ -396,7 +396,7 @@ fn probe_world() -> (World, u32, u32, u32) {
     let (mut world, area, owner) = live_world();
     let a = world.add(ObjectType::Creature, "a", "a", area, Vec3::new(1.0, 0.0, 0.0));
     let b = world.add(ObjectType::Creature, "b", "b", area, Vec3::new(2.0, 0.0, 0.0));
-    world.get_mut(a).unwrap().active = false;
+    world.activity_mut(a).unwrap().active = false;
     (world, owner, a, b)
 }
 
@@ -442,7 +442,7 @@ fn the_probe_keeps_a_start_line_that_shows_undone() {
             said.used.is_empty() && book.calls.is_empty(),
             "{case}: not marked, no action"
         );
-        let actives: Vec<bool> = [a, b].iter().map(|&i| world.get(i).unwrap().active).collect();
+        let actives: Vec<bool> = [a, b].iter().map(|&i| world.activity(i).unwrap().active).collect();
         assert_eq!(actives, [false, true], "{case}: no switch");
     }
 }
@@ -510,7 +510,7 @@ fn the_probe_passes_over_a_start_that_does_not_show() {
         let mut marked: Vec<u32> = said.used.into_iter().collect();
         marked.sort_unstable();
         assert_eq!(marked, used, "{case}");
-        assert!(world.get(b).unwrap().active, "{case}: b not deactivated");
+        assert!(world.activity(b).unwrap().active, "{case}: b not deactivated");
     }
 }
 

@@ -348,13 +348,13 @@ impl World {
 
     /// `CCObject::SetActive` (0x00698CD0), every class's part.
     fn object_set_active(&mut self, data: Option<&dyn Data>, o: u32, active: bool) {
-        if active && let Some(x) = self.get_mut(o).filter(|x| x.active && x.deactivating) {
+        if active && let Some(x) = self.activity_mut(o).filter(|x| x.active && x.deactivating) {
             x.deactivating = false;
             return;
         }
         let kept = !active && membership::in_party(self, o);
         let mut changed = false;
-        if let Some(x) = self.get_mut(o) {
+        if let Some(x) = self.activity_mut(o) {
             x.deactivating = false;
         }
         if !kept {
@@ -471,7 +471,9 @@ impl World {
     pub(crate) fn deactivate_hostiles(&mut self) {
         for id in self.visible_order().to_vec() {
             let hostile = self.get(id).is_some_and(|o| {
-                o.creature_data().is_some_and(|c| c.hostility.is_hostile) && !self.creature_dead(id) && o.is_active()
+                o.creature_data().is_some_and(|c| c.hostility.is_hostile)
+                    && !self.creature_dead(id)
+                    && self.activity(id).is_some_and(|a| a.is_active())
             });
             if hostile {
                 self.set_active(id, false);
@@ -1031,9 +1033,10 @@ mod tests {
             .iter()
             .chain(o.commands.iter())
             .any(|q| q.kind == PLAY_ANIMATION);
-        assert_eq!(queued, o.deactivating);
+        let a = w.activity(c).unwrap();
+        assert_eq!(queued, a.deactivating);
         assert_eq!(
-            queued, o.active,
+            queued, a.active,
             "animated: still active until the clip ends; else inactive at once"
         );
         queued
@@ -1241,7 +1244,7 @@ mod reactivate_hostiles_tests {
     }
 
     fn active(w: &World, o: u32) -> bool {
-        w.get(o).unwrap().active
+        w.activity(o).unwrap().active
     }
 
     /// While the dialogue mode is entered and its conversation has shown no line, the hostiles shall stay active, and
@@ -1382,7 +1385,7 @@ mod deactivate_hostiles_tests {
     }
 
     fn active(w: &World, o: u32) -> bool {
-        w.get(o).unwrap().active
+        w.activity(o).unwrap().active
     }
 
     /// Alive (0x0068F734), cached hostile (0x0068F74C) and active (0x0068F75B): slot 0x140 with 0 (0x0068F769) and the id
@@ -1438,11 +1441,11 @@ mod deactivate_hostiles_tests {
         let inactive = grouped(&mut w, area, 1);
         let pending = grouped(&mut w, area, 1);
         w.set_active(inactive, false);
-        w.get_mut(pending).unwrap().deactivating = true;
+        w.activity_mut(pending).unwrap().deactivating = true;
         w.deactivate_hostiles();
         assert!(w.dialog_deactivated.is_empty());
         assert!(!active(&w, inactive));
-        let p = w.get(pending).unwrap();
+        let p = w.activity(pending).unwrap();
         assert!(p.active && p.deactivating);
     }
 
@@ -1842,13 +1845,14 @@ mod creature_set_active_tests {
     fn creature_set_active_0x006b5d90_an_activation_while_pending_only_clears_the_mark() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.activity_mut(c).unwrap().deactivating = true;
         let o = w.get_mut(c).unwrap();
-        o.deactivating = true;
         o.commands.push_back(wait());
         let host = Ground::default();
         set(&mut w, &host, c, true);
+        let a = w.activity(c).unwrap();
+        assert!(a.active && !a.deactivating);
         let o = w.get(c).unwrap();
-        assert!(o.active && !o.deactivating);
         assert_eq!(o.commands.len(), 1);
         assert_eq!(position(&w, c), Vec3::ZERO);
         assert_eq!(host.searches.get(), 0);
@@ -1861,16 +1865,17 @@ mod creature_set_active_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
+        w.activity_mut(c).unwrap().deactivating = true;
         let o = w.get_mut(c).unwrap();
-        o.deactivating = true;
         o.commands.push_back(wait());
         crate::test_support::creature_data_mut(o).pool = Some(crate::world::pool::PoolRef {
             name: "p".into(),
             available: false,
         });
         w.set_active(c, false);
+        let a = w.activity(c).unwrap();
+        assert!(a.active && !a.deactivating);
         let o = w.get(c).unwrap();
-        assert!(o.active && !o.deactivating);
         assert_eq!(o.commands.len(), 1);
         assert!(!w.get_pool_available(c));
     }
@@ -1881,12 +1886,13 @@ mod creature_set_active_tests {
     fn creature_set_active_0x006b5d90_otherwise_runs_the_objects_set_active() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.activity_mut(c).unwrap().deactivating = true;
         let o = w.get_mut(c).unwrap();
-        o.deactivating = true;
         o.commands.push_back(wait());
         w.set_active(c, false);
+        let a = w.activity(c).unwrap();
+        assert!(!a.active && !a.deactivating);
         let o = w.get(c).unwrap();
-        assert!(!o.active && !o.deactivating);
         assert!(o.commands.is_empty());
     }
 
@@ -1982,7 +1988,7 @@ mod creature_set_active_tests {
         w.game_mode_controller.set_mode_for_test(GameMode::Loading);
         let host = Ground::default();
         set(&mut w, &host, d, true);
-        assert!(w.get(d).unwrap().active);
+        assert!(w.activity(d).unwrap().active);
         assert_eq!(position(&w, d), Vec3::ZERO);
         assert_eq!(host.searches.get(), 0);
     }
@@ -1992,7 +1998,7 @@ mod creature_set_active_tests {
     fn creature_set_active_0x006b5d90_an_activation_of_an_active_creature_snaps_nothing() {
         let (mut w, area) = world();
         let c = alive(&mut w, area);
-        assert!(w.get(c).unwrap().active);
+        assert!(w.activity(c).unwrap().active);
         let host = Ground::default();
         set(&mut w, &host, c, true);
         assert_eq!(position(&w, c), Vec3::ZERO);
@@ -2053,7 +2059,7 @@ mod creature_set_active_tests {
         f.game.tables = Some(&host);
         machine.run(&script, &mut f).unwrap();
         drop(f);
-        assert!(w.get(c).unwrap().active);
+        assert!(w.activity(c).unwrap().active);
         assert_eq!(position(&w, c), FOUND);
         assert_eq!(host.searches.get(), 1);
     }

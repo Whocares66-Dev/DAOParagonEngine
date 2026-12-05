@@ -570,7 +570,7 @@ fn kind_of(w: &World, o: u32) -> ObjectType {
 
 /// Whether the object is active.
 fn active_of(w: &World, o: u32) -> bool {
-    object_of(w, o).active
+    w.activity(o).unwrap().active
 }
 
 /// The object's fade, the product its alpha effects give.

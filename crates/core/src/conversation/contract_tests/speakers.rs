@@ -94,7 +94,7 @@ fn a_lines_speaker_is_the_active_object_of_its_tag_or_the_owner() {
     for Case(case, tag, active, second, who) in CASES {
         let (mut world, area, owner, _) = talk_world();
         let guard = world.add(ObjectType::Creature, "guard", "g", area, Vec3::new(1.0, 0.0, 0.0));
-        world.get_mut(guard).unwrap().active = active;
+        world.activity_mut(guard).unwrap().active = active;
         let far = second.then(|| world.add(ObjectType::Creature, "guard", "g", area, Vec3::new(5.0, 0.0, 0.0)));
         // An object of an empty tag, which no tag names.
         world.add(ObjectType::Creature, "", "u", area, Vec3::new(0.5, 0.0, 0.0));
@@ -153,7 +153,7 @@ fn a_lines_listener_is_the_active_object_of_its_tag_or_the_other_party() {
     for Case(case, tag, active, has_other, who) in CASES {
         let (mut world, area, owner, other) = talk_world();
         let guard = world.add(ObjectType::Creature, "guard", "g", area, Vec3::new(1.0, 0.0, 0.0));
-        world.get_mut(guard).unwrap().active = active;
+        world.activity_mut(guard).unwrap().active = active;
         // Another active guard beside the other party, farther from the owner, where the near one is active.
         if active {
             world.add(ObjectType::Creature, "guard", "g", area, Vec3::new(9.0, 0.0, 0.0));
@@ -383,7 +383,7 @@ fn an_objects_tag_names_its_nearest_object_to_the_owner_or_the_leader() {
     let near = world.add(ObjectType::Creature, "guard", "g", here, Vec3::new(2.0, 0.0, 0.0));
     world.add(ObjectType::Creature, "guard", "g", there, Vec3::new(0.5, 0.0, 0.0));
     let sleeper = world.add(ObjectType::Creature, "sleeper", "s", here, Vec3::new(1.0, 0.0, 0.0));
-    world.get_mut(sleeper).unwrap().active = false;
+    world.activity_mut(sleeper).unwrap().active = false;
     let sign = world.add(ObjectType::Placeable, "sign", "sign", here, Vec3::new(9.0, 0.0, 0.0));
     let hero = leader(&world);
     world.put_in_area(hero, here);
@@ -451,7 +451,7 @@ fn the_nearest_search_considers_the_areas_objects_of_the_filtered_tag() {
     let door = w.add(ObjectType::Placeable, "door", "door", area, at(8.0));
     w.add(ObjectType::Placeable, "gate", "gate", other, at(1.0));
     let asleep = w.add(ObjectType::Placeable, "lamp", "l", area, at(1.0));
-    w.get_mut(asleep).unwrap().active = false;
+    w.activity_mut(asleep).unwrap().active = false;
     let awake = w.add(ObjectType::Placeable, "lamp", "l", area, at(5.0));
     w.add(ObjectType::Placeable, "barrel", "b", area, at(1.0));
     let seventy = "a".repeat(70);
@@ -471,7 +471,7 @@ fn the_nearest_search_considers_the_areas_objects_of_the_filtered_tag() {
     for (case, tag, inactive, found) in rows {
         assert_eq!(find_nearest_by_tag(&w, me, tag, inactive), found, "{case}");
     }
-    w.get_mut(awake).unwrap().active = false;
+    w.activity_mut(awake).unwrap().active = false;
     assert_eq!(find_nearest_by_tag(&w, me, "lamp", false), None, "every one inactive");
 }
 

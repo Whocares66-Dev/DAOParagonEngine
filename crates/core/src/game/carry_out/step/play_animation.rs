@@ -166,7 +166,7 @@ fn what_comes_now<N>(cx: &StepCx<'_, '_>, host: &dyn CommandHost<N>, playing: &m
             length: &|row| model_animation_tree_get_clip_length(host.clip_seconds(row)),
             step_length: &|row| host.step_seconds(world, object, row),
             loops: &|row| object_animation_loops(world, data, object, row),
-            deactivating: world.get(object).is_some_and(|o| o.deactivating),
+            deactivating: world.activity(object).is_some_and(|o| o.deactivating),
         },
     )
 }

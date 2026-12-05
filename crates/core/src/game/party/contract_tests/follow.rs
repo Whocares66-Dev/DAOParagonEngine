@@ -1605,7 +1605,7 @@ fn a_follower_sent_off_the_screen_catches_up() {
     );
     let (mut w, area) = world();
     let hero = w.hero();
-    w.get_mut(hero).unwrap().active = true;
+    w.activity_mut(hero).unwrap().active = true;
     set_follower_state(&mut w, hero, ACTIVE);
     let member = creature(&mut w, area, 0, Vec3::new(10.0, 0.0, 0.0));
     set_follower_state(&mut w, member, ACTIVE);
@@ -2206,7 +2206,7 @@ fn each_plan_serves_the_party_then_the_non_party_followers() {
     let hero = w.hero();
     let mouse = non_party(&mut w, "mouse", BEHIND);
     crate::game::party::follower_info::for_script_set_follow_party_leader(&mut w, mouse, false);
-    w.get_mut(f[1]).unwrap().active = false;
+    w.activity_mut(f[1]).unwrap().active = false;
     follow_update(&mut commands(&mut w).game, None);
     let spot = |s: usize| Some(Vec3::new(WALKING[s].0, WALKING[s].1, 0.0));
     // (case, the creature, its spot, or none)
@@ -2507,7 +2507,7 @@ fn a_followers_move_under_way_is_retargeted_in_place() {
     // Flag 3 set again for the same spot, once the move's update has taken it (0x007A9307).
     let (mut w, area) = world();
     let hero = w.hero();
-    w.get_mut(hero).unwrap().active = true;
+    w.activity_mut(hero).unwrap().active = true;
     set_follower_state(&mut w, hero, ACTIVE);
     let member = creature(&mut w, area, 0, Vec3::new(10.0, 0.0, 0.0));
     set_follower_state(&mut w, member, ACTIVE);

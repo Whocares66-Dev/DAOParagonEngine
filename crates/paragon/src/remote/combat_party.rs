@@ -406,7 +406,7 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
                 "queued": o.commands.len(),
                 "perceived": perceived.contains(&m),
                 "follow": paragon_core::game::party::follower_info::for_script_get_follow_party_leader(script, m),
-                "aiLevel": o.ai_level.level,
+                "aiLevel": script.activity(m).map(|a| a.ai_level.level),
             }))
         })
         .collect();

@@ -1,5 +1,6 @@
 //! The world's state as the exe's five holders keep it, each file an `impl World` block named for its class.
 
+pub mod activity;
 pub mod ai_master;
 pub mod cc_player;
 pub mod client_master;

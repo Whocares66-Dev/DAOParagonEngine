@@ -35,7 +35,7 @@ pub fn is_door(data: Option<&dyn Data>, appearance: i32) -> bool {
 /// `CCPlaceable::DoorBlocks` (0x0074BCC0): active (the byte, +0x2C5), with a state table, and its state's BlockVis set.
 /// What the rooms' sight asks live, and what the door's collision and fade follow.
 pub fn door_blocks(world: &World, data: Option<&dyn Data>, o: u32) -> bool {
-    world.get(o).is_some_and(|p| p.active) && state_row(world, data, o, None).is_some_and(|row| row.blocks_sight())
+    world.activity(o).is_some_and(|p| p.active) && state_row(world, data, o, None).is_some_and(|row| row.blocks_sight())
 }
 
 impl Functions<'_> {

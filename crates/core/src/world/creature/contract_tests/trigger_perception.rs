@@ -48,7 +48,7 @@ fn other_dead(w: &mut World, a: u32, b: u32, _: u32) -> (u32, u32) {
     (a, b)
 }
 fn other_inactive(w: &mut World, a: u32, b: u32, _: u32) -> (u32, u32) {
-    w.get_mut(b).unwrap().active = false;
+    w.activity_mut(b).unwrap().active = false;
     (a, b)
 }
 fn other_elsewhere(w: &mut World, a: u32, b: u32, _: u32) -> (u32, u32) {

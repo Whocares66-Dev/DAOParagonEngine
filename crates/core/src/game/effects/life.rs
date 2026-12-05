@@ -58,7 +58,7 @@ use crate::game::Game;
 use crate::scripting::events::EventData;
 use crate::world::World;
 use crate::world::game::Data;
-use crate::world::state::object::{Object, ObjectType};
+use crate::world::state::object::ObjectType;
 
 /// script.ldf's `EVENT_TYPE_APPLY_EFFECT` and `EVENT_TYPE_REMOVE_EFFECT`.
 pub(crate) const EVENT_APPLY: i32 = crate::scripting::event_types::apply_effect::KIND;
@@ -232,7 +232,7 @@ pub(super) fn apply_effect(
     follow_with_camera(game.world, game.tables, holder, e);
     let engine_type = EngineType::of(e.kind);
     let applied = match engine_type {
-        Some(_) if !game.world.get(holder).is_some_and(Object::runs_engine_effects) => return Applied::Waits,
+        Some(_) if !runs_engine_effects(game.world, holder) => return Applied::Waits,
         Some(engine_type) => apply_engine_type(game, engine_type, holder, e, notify, applying),
         None => apply_scripted_type(game, holder, e, notify),
     };
@@ -255,13 +255,12 @@ fn follow_with_camera(world: &mut World, tables: Option<&dyn Data>, holder: u32,
     }
 }
 
-impl Object {
-    /// Whether this holder is active, which an engine type's step waits for (the holder's slot 0x6C: `CCObject::IsActive`
-    /// 0x00699FA0 for every object class, the active byte set and no deactivation pending; always true for an area,
-    /// `Stub::ReturnTrue` 0x004137C0).
-    fn runs_engine_effects(&self) -> bool {
-        self.kind == ObjectType::Area || self.is_active()
-    }
+/// Whether the holder of id `holder` is active, which an engine type's step waits for (the holder's slot 0x6C:
+/// `CCObject::IsActive` 0x00699FA0 for every object class, the active byte set and no deactivation pending; always true
+/// for an area, `Stub::ReturnTrue` 0x004137C0). False for an id naming no object.
+fn runs_engine_effects(world: &crate::world::World, holder: u32) -> bool {
+    world.get(holder).is_some_and(|o| o.kind == ObjectType::Area)
+        || world.activity(holder).is_some_and(|a| a.is_active())
 }
 
 /// The engine's own step for an effect of one of its types, whose answer is the apply's (the call through the

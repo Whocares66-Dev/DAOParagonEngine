@@ -2375,7 +2375,7 @@ mod tests {
     fn gui_party() -> (World, u32, u32, u32) {
         let (mut w, area) = world();
         let hero = w.hero();
-        w.get_mut(hero).unwrap().active = true;
+        w.activity_mut(hero).unwrap().active = true;
         crate::game::party::membership::set_follower_state(&mut w, hero, crate::game::party::membership::ACTIVE);
         let member = w.add(ObjectType::Creature, "m", "m", area, Vec3::ZERO);
         crate::game::party::membership::set_follower_state(&mut w, member, crate::game::party::membership::ACTIVE);

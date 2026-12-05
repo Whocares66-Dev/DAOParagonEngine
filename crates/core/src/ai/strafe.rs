@@ -67,7 +67,7 @@ pub fn within_approach_range(
     let t_place = world.place(target)?;
     let here = o.position;
     // Slot 0x6C of the target's +0x70 (0x006A83D9) is `CCObject::IsActive` (0x00699FA0): active, no deactivation pending.
-    if !t.is_active() {
+    if !world.activity(target).is_some_and(|a| a.is_active()) {
         return None;
     }
     // The target's place and radius: its position and slot 39 (0x006A840B: a creature's `PersonalSpace`, any other object's
@@ -422,7 +422,7 @@ mod tests {
         );
         drop(f);
         // A target that is not active (0x006A83D9) is not taken.
-        w.get_mut(hero).unwrap().active = false;
+        w.activity_mut(hero).unwrap().active = false;
         let f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(
             within_approach_range(
@@ -772,21 +772,21 @@ mod tests {
     fn a_target_that_is_not_active_is_not_taken_0x006a83dd() {
         let point = Vec3::new(0.1, 0.0, 0.0);
         let (mut w, hero, foe) = fight(Vec3::new(1.0, 0.0, 0.0));
-        w.get_mut(foe).unwrap().deactivating = true;
+        w.activity_mut(foe).unwrap().deactivating = true;
         let f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(
             within_approach_range(f.game.world, f.game.tables(), hero, point, false, false),
             None
         );
         drop(f);
-        w.get_mut(foe).unwrap().deactivating = false;
+        w.activity_mut(foe).unwrap().deactivating = false;
         let f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(
             within_approach_range(f.game.world, f.game.tables(), hero, point, false, false),
             Some(foe)
         );
         drop(f);
-        w.get_mut(foe).unwrap().active = false;
+        w.activity_mut(foe).unwrap().active = false;
         let f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(
             within_approach_range(f.game.world, f.game.tables(), hero, point, false, false),

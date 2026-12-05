@@ -36,6 +36,7 @@ pub fn draw_figures(
     redressed: Query<(Entity, &Redress, &Transform, &crate::scripting::Draws)>,
     mut doing: Query<(&mut crate::scripting::performer::Performer, &mut Walker), With<Redress>>,
     rules: Option<crate::scripting::rules::Rules>,
+    activities: Query<&paragon_core::world::state::activity::Activity>,
 ) {
     let Ok(root) = roots.single() else { return };
     if figures.iter().all(|(_, f)| f.drawn) && paperdolls.iter().all(|(_, p)| p.drawn) && redressed.is_empty() {
@@ -140,7 +141,7 @@ pub fn draw_figures(
             tag: o.tag.clone(),
             at: at.translation,
             turn: at.rotation,
-            active: o.active,
+            active: activities.get(object.0).is_ok_and(|a| a.active),
             vars: Vec::new(),
             floats: Vec::new(),
             texts: Vec::new(),

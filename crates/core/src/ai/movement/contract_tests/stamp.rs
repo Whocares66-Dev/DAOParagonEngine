@@ -108,7 +108,7 @@ fn only_a_living_active_creature_places_its_stamp() {
     // The active byte alone, not IsActive: a pending deactivation places.
     let (mut w, area) = crate::test_support::world();
     let c = crate::test_support::creature(&mut w, area, 0, Vec3::new(5.0, 5.0, 0.0));
-    let o = w.get_mut(c).unwrap();
+    let o = w.activity_mut(c).unwrap();
     (o.active, o.deactivating) = (true, true);
     assert!(!o.is_active(), "IsActive answers false with the deactivation pending");
     let mut g = ones();
@@ -789,7 +789,7 @@ fn open_item_w3_the_sync_stamps_a_drawn_living_active_creature_and_lifts_the_oth
         if case.dead {
             crate::test_support::set_health(&mut w, c, 0.0);
         }
-        w.get_mut(c).unwrap().active = case.active;
+        w.activity_mut(c).unwrap().active = case.active;
         let drawn: &[u32] = if case.drawn { std::slice::from_ref(&c) } else { &[] };
         sync_drawn(&mut sync, &mut w, area, &Decay(DECAYS), drawn);
         assert_eq!(stamp_of(&w, area, c).is_some(), case.stamped, "{}", case.name);

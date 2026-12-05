@@ -1,10 +1,11 @@
 //! `DestroyObject`'s pending destroy as the exe keeps it, in two places that do not copy one another: the object's flag
-//! (`CCObject` +0x2BD, [`crate::world::state::object::Object::destroy_pending`]) and engine event 0xB in AIMaster's one queue, queued by
-//! `CCObject` slot 0x198 (0x00696A60) through `AddEventDeltaTime(0, ms, self, self, 0xB, null)` (0x0064ACE0) and delivered
-//! to the object by its id as `AIMaster::ProcessEvent` (0x0064A8C0) does: an event whose object is not there (an area let go,
-//! or destroyed since) is freed when due (0x0064A9B5), and one not yet due waits for the object rebuilt under that id. The
-//! save writes the event with the rest of the queue (`AIMaster::WriteEventQueue` 0x0064A9D0, `CAIEvent::WriteToSave`
-//! 0x0079BF10); the flag is no field of the save (`CCObject`'s load, 0x00698ED0, reads none), so a loaded object has it clear.
+//! (`CCObject` +0x2BD, [`crate::world::state::activity::Activity::destroy_pending`]) and engine event 0xB in AIMaster's
+//! one queue, queued by `CCObject` slot 0x198 (0x00696A60) through `AddEventDeltaTime(0, ms, self, self, 0xB, null)`
+//! (0x0064ACE0) and delivered to the object by its id as `AIMaster::ProcessEvent` (0x0064A8C0) does: an event whose
+//! object is not there (an area let go, or destroyed since) is freed when due (0x0064A9B5), and one not yet due waits
+//! for the object rebuilt under that id. The save writes the event with the rest of the queue
+//! (`AIMaster::WriteEventQueue` 0x0064A9D0, `CAIEvent::WriteToSave` 0x0079BF10); the flag is no field of the save
+//! (`CCObject`'s load, 0x00698ED0, reads none), so a loaded object has it clear.
 
 use crate::scripting::events::EventData;
 use crate::world::World;
@@ -16,7 +17,7 @@ pub const DESTROY_EVENT: i32 = 0xB;
 /// from itself, `delay_ms` milliseconds from now (`AddEventDeltaTime(0, ms, ..)`, [`World::add_event_delta_time`]). An
 /// object already pending, or none, is left (the first delay wins).
 pub fn queue(world: &mut World, id: u32, delay_ms: i32) {
-    let Some(o) = world.get_mut(id) else { return };
+    let Some(o) = world.activity_mut(id) else { return };
     if std::mem::replace(&mut o.destroy_pending, true) {
         return;
     }

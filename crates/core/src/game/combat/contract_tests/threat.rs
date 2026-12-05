@@ -431,7 +431,7 @@ fn the_creatures_own_milliseconds_cool_its_table() {
     let mut w = World::default();
     w.slice.set_clock(|| 0);
     let (c, e) = in_combat(&mut w, -1.0);
-    let o = w.get_mut(c).unwrap();
+    let o = w.activity_mut(c).unwrap();
     o.active = true;
     o.ai_level.level = 1;
     crate::ai::ai_slice::run_pass(&mut w, 16.0, false, &mut |_, _| {});

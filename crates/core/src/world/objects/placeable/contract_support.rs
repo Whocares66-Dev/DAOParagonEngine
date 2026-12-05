@@ -353,9 +353,9 @@ pub(crate) fn made_of(appearance: i32) -> (World, u32) {
 pub(crate) fn standing(w: &mut World, appearance: i32, state: i32) -> u32 {
     let area = area_of(w);
     let p = made_in(w, area);
+    w.activity_mut(p).expect("the placeable").active = true;
     let o = object(w, p);
     o.appearance = appearance;
-    o.active = true;
     if let Some(h) = o.placeable.as_mut() {
         h.durability.health = 5;
     }
@@ -406,7 +406,7 @@ pub(crate) fn destroy_due(w: &World, o: u32) -> Option<f64> {
 
 /// Whether `o` has a destroy pending (+0x2BD).
 pub(crate) fn destroy_pending(w: &World, o: u32) -> bool {
-    seen(w, o).destroy_pending
+    w.activity(o).expect("the placeable").destroy_pending
 }
 
 /// What GetPlaceableAction(o) answers, with no rules.

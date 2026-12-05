@@ -1331,7 +1331,7 @@ mod tests {
         // No owner: measured from the leader, at the origin.
         assert_eq!(resolve_tag(&world, "guard", &[], 0), Some(by_hero));
         // The nearest one inactive is passed over.
-        world.get_mut(by_owner).unwrap().active = false;
+        world.activity_mut(by_owner).unwrap().active = false;
         assert_eq!(resolve_tag(&world, "guard", &owned, 0), Some(by_hero));
     }
 

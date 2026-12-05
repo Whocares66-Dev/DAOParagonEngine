@@ -234,7 +234,7 @@ fn a_scan_enters_those_inside_and_exits_those_listed_outside() {
             xyz(x, if stands == 3 && before { 3.0 } else { 0.0 }, 0.0),
         );
         match stands {
-            1 => w.get_mut(c).unwrap().active = false,
+            1 => w.activity_mut(c).unwrap().active = false,
             2 => w.set_dead_for_test(c, true),
             _ => {}
         }

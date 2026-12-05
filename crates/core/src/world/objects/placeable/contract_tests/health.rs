@@ -148,10 +148,11 @@ fn a_dead_placeable_of_a_removed_type_loses_its_collision_and_a_door_keeps_its_s
     ];
     for case in cases {
         let (mut w, p) = alive();
-        object(&mut w, p).active = case.active;
+        w.activity_mut(p).unwrap().active = case.active;
         no_rules(&mut w).set_placeable_current_health(p, case.health);
         assert_eq!(
-            placeable_shapes(seen(&w, p), case.door, case.blocks, || case.removed),
+            placeable_shapes(seen(&w, p), w.activity(p).unwrap(), case.door, case.blocks, || case
+                .removed),
             case.shapes,
             "{}",
             case.name

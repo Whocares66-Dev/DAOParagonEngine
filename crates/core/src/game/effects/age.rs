@@ -170,7 +170,7 @@ fn add_holders_step(world: &mut World, holder: u32, id: i32, at: usize) -> Time 
     let Some(place) = place_of(world, holder, id, at) else {
         return Time::Left;
     };
-    let Some(step_ms) = world.get(holder).map(|o| o.timer.step_ms()) else {
+    let Some(step_ms) = world.activity(holder).map(|o| o.timer.step_ms()) else {
         return Time::Left;
     };
     let Some(effects) = world.effects_mut(holder) else {

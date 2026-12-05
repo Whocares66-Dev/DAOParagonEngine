@@ -430,10 +430,10 @@ fn a_models_arrival_applies_the_stored_state_at_once_then_the_activity() {
     for case in cases {
         let mut w = World::default();
         let p = standing(&mut w, case.appearance, case.state);
-        object(&mut w, p).active = case.active;
-        object(&mut w, p).deactivating = case.deactivating;
+        w.activity_mut(p).unwrap().active = case.active;
+        w.activity_mut(p).unwrap().deactivating = case.deactivating;
         arrive(&mut w, p, false);
-        let o = seen(&w, p);
+        let o = w.activity(p).unwrap();
         let after = Arrived(
             stored(&w, p),
             look(&w, p),
@@ -442,7 +442,11 @@ fn a_models_arrival_applies_the_stored_state_at_once_then_the_activity() {
             w.pictures.activity.len(),
         );
         assert_eq!(after, case.after, "{}", case.name);
-        assert!(!seen(&w, p).deactivating, "{}: the pending byte cleared", case.name);
+        assert!(
+            !w.activity(p).unwrap().deactivating,
+            "{}: the pending byte cleared",
+            case.name
+        );
     }
     // The labels are the enabled ones, "?" and the Label where the row has no StrRef.
     let mut w = World::default();

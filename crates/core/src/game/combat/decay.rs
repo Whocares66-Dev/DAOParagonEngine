@@ -221,7 +221,7 @@ fn init_body_bag_from_creature(game: &mut Game<'_>, bag: u32, creature: u32) {
         return;
     }
     loot::emptied(game, bag);
-    if game.world.get(bag).is_none_or(|b| b.destroy_pending) {
+    if game.world.activity(bag).is_none_or(|b| b.destroy_pending) {
         return;
     }
     doors::cache_body_bag_appearance_type(game.world, bag, Some(creature));
@@ -855,7 +855,7 @@ mod tests {
             area,
             Vec3::new(1.0, 0.0, 0.0),
         );
-        w.get_mut(bag).unwrap().active = true;
+        w.activity_mut(bag).unwrap().active = true;
         crate::world::objects::placeables::set_is_body_bag(&mut w, bag, 1);
         assert!(!crate::world::objects::scene::drawn(&w, bag));
         crate::world::objects::placeables::set_is_body_bag(&mut w, bag, 0);
@@ -1335,7 +1335,7 @@ mod tests {
             available: false,
         });
         for id in [c, pooled] {
-            w.get_mut(id).unwrap().active = true;
+            w.activity_mut(id).unwrap().active = true;
             update_corpse_decay(&mut w, id, 1.0);
         }
         assert_eq!(w.decay.pending, [c, pooled], "fixture: pending");
@@ -1351,10 +1351,10 @@ mod tests {
             crate::world::destroy::due_at(&w, c),
             Some(crate::test_support::ms_at(&w, 5.0))
         );
-        assert!(w.get(c).unwrap().active, "not pooled: left active");
+        assert!(w.activity(c).unwrap().active, "not pooled: left active");
         let p = w.get(pooled).unwrap();
         assert_eq!(crate::test_support::creature_data(p).decay.fade, Some(0.0));
-        assert!(!p.active);
+        assert!(!w.activity(pooled).unwrap().active);
         assert_eq!(
             crate::world::destroy::due_at(&w, pooled),
             None,
@@ -1370,7 +1370,7 @@ mod tests {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let p = w.add(ObjectType::Placeable, "box", "box", area, Vec3::ZERO);
-        w.get_mut(p).unwrap().active = true;
+        w.activity_mut(p).unwrap().active = true;
         assert!(crate::world::objects::scene::scene_controlled_list(&w, |id| id == p).contains(&p));
     }
 
@@ -1382,8 +1382,8 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let unloaded = w.add(ObjectType::Placeable, "box", "box", area, Vec3::ZERO);
         let inactive = w.add(ObjectType::Placeable, "box2", "box2", area, Vec3::ZERO);
-        w.get_mut(unloaded).unwrap().active = true;
-        w.get_mut(inactive).unwrap().active = false;
+        w.activity_mut(unloaded).unwrap().active = true;
+        w.activity_mut(inactive).unwrap().active = false;
         let list = crate::world::objects::scene::scene_controlled_list(&w, |id| id == inactive);
         assert!(!list.contains(&unloaded));
         assert!(!list.contains(&inactive));
@@ -1447,7 +1447,7 @@ mod tests {
         let mut w = World::default();
         let c = corpse(&mut w, 0);
         let bag = bagged(&mut w, c);
-        w.get_mut(bag).unwrap().active = true;
+        w.activity_mut(bag).unwrap().active = true;
         assert!(
             !crate::world::objects::scene::drawn(&w, bag),
             "fixture: a body bag is hidden"

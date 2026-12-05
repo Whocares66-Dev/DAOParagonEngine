@@ -27,8 +27,9 @@ pub fn begin_conversation_initiator(world: &World, initiator: u32, target: u32) 
     // `test al, al; jz push0`; 0x0065DAD5 `call 0x00695300` (IsDead), 0x0065DADA `test eax, eax; jnz push0`.
     // `GetObjectById` (0x005D5BE0, called at 0x0065DAB9) answers its slot 0x18, null for an area, the module or the
     // party: `World::object`.
-    let o = world.object(target)?;
-    (o.is_active() && !world.is_dead(target)).then_some(initiator)
+    world.object(target)?;
+    let active = world.activity(target).is_some_and(|a| a.is_active());
+    (active && !world.is_dead(target)).then_some(initiator)
 }
 
 /// An object's own conversation (`CCObject` +0x3D8, the template's `Conversation` lowered, `CCObject::ReadFields` 0x0069AAD0;

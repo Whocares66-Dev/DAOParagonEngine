@@ -497,7 +497,7 @@ pub fn save_original(
     let meta = meta_of(world, &save); // WriteMetadata's call, 0x006C699E
     with_current_module(world, &mut save);
     let script = crate::scripting::rules::rules(world);
-    let deactivating = |id: u32| script.get(id).is_some_and(|o| o.deactivating);
+    let deactivating = |id: u32| script.activity(id).is_some_and(|o| o.deactivating);
     write_slot(
         save,
         base.as_deref(),
@@ -534,7 +534,7 @@ pub fn save_own(world: &mut World, file: &str, name: &str, save_kind: i32) -> Re
     let meta = meta_of(world, &save); // WriteMetadata's call, 0x006C699E
     with_current_module(world, &mut save);
     let script = crate::scripting::rules::rules(world);
-    let deactivating = |id: u32| script.get(id).is_some_and(|o| o.deactivating);
+    let deactivating = |id: u32| script.activity(id).is_some_and(|o| o.deactivating);
     let root = daolib_sys::save::own_characters_dir();
     let mut known = world.resource::<HeroFolder>().0.clone().or_else(|| {
         // A game loaded from a save has that save's character folder (`<character>/<slot>`, `own:` for Paragon's own).

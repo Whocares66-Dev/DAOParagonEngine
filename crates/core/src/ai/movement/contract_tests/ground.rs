@@ -216,7 +216,7 @@ fn a_long_move_is_snapped_to_the_ground() {
         "manual placement"
     );
     w.place_mut(c).unwrap().placement.manual = false;
-    w.get_mut(c).unwrap().active = false;
+    w.activity_mut(c).unwrap().active = false;
     assert!(
         !on_position_changed(
             &w,
@@ -312,7 +312,7 @@ fn a_snap_takes_the_ground_and_on_an_overlap_the_searchs_spot() {
     for (name, in_area) in [("no controller", true), ("in no area", false)] {
         let mut w = World::default();
         let hero = if in_area { hero_in_an_area(&mut w) } else { w.hero() };
-        w.get_mut(hero).unwrap().active = !in_area;
+        w.activity_mut(hero).unwrap().active = !in_area;
         let host = SnapHost::new(true, Some(FOUND));
         let ends = on_game(&mut w, Some(&host), |g| {
             (

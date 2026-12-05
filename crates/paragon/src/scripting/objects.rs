@@ -221,6 +221,7 @@ mod tests {
     use super::*;
     use crate::scripting::rules;
     use paragon_core::math::Vec3;
+    use paragon_core::world::state::activity::Activity;
     use paragon_core::world::state::effects_holder::Effects;
     use paragon_core::world::state::object::ObjectType;
     use paragon_core::world::state::object::place::Place;
@@ -416,5 +417,38 @@ mod tests {
         app.add_systems(Update, (move_once, read).chain());
         app.update();
         assert_eq!(app.world().resource::<PlacesRead>().0, [MOVED]);
+    }
+
+    /// What a reader of the drawings read of their objects' activity in each frame: whether each is active.
+    #[derive(Resource, Default)]
+    struct ActivityRead(Vec<bool>);
+
+    /// When the rules make an object inactive in a frame, a system after them in that frame shall read it inactive
+    /// through the object's drawing (its `Draws`, to the activity on the object's entity), with no lookup by the
+    /// object's id.
+    #[test]
+    fn a_drawing_reads_its_objects_activity_in_the_frame_it_changes() {
+        let mut app = app();
+        app.init_resource::<ActivityRead>();
+        let lever = placeable(&mut app, "lever");
+        spawn_drawing(app.world_mut(), lever, ());
+        let switch_off_once = move |world: &mut World, mut done: Local<bool>| {
+            if !*done {
+                *done = true;
+                if let Some(activity) = rules::rules_mut(world).activity_mut(lever) {
+                    activity.active = false;
+                }
+            }
+        };
+        let read = |drawings: Query<&Draws>, activities: Query<&Activity>, mut seen: ResMut<ActivityRead>| {
+            for draws in &drawings {
+                if let Ok(activity) = activities.get(draws.0) {
+                    seen.0.push(activity.active);
+                }
+            }
+        };
+        app.add_systems(Update, (switch_off_once, read).chain());
+        app.update();
+        assert_eq!(app.world().resource::<ActivityRead>().0, [false]);
     }
 }

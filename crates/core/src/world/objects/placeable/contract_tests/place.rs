@@ -51,7 +51,12 @@ fn a_placeable_is_the_door_between_two_different_rooms_when_a_state_blocks() {
             h.rooms.room_2 = case.rooms[1];
         }
         let blocks = |_: i32, s: i32| (s < STATES_HELD).then_some(Some(s) == case.blocking);
-        assert_eq!(door_of(seen(&w, p), blocks).is_some(), case.door, "{}", case.name);
+        assert_eq!(
+            door_of(seen(&w, p), w.activity(p).unwrap(), blocks).is_some(),
+            case.door,
+            "{}",
+            case.name
+        );
     }
     let (mut w, p) = made_of(90);
     if let Some(h) = object(&mut w, p).placeable.as_mut() {
@@ -60,7 +65,10 @@ fn a_placeable_is_the_door_between_two_different_rooms_when_a_state_blocks() {
     if let Some(h) = object(&mut w, p).placeable.as_mut() {
         h.rooms.room_2 = 3;
     }
-    assert!(door_of(seen(&w, p), |_, _| None).is_none(), "no state table");
+    assert!(
+        door_of(seen(&w, p), w.activity(p).unwrap(), |_, _| None).is_none(),
+        "no state table"
+    );
 }
 
 /// When a placeable is first placed in an area, the placeable shall immediately mark its first entry and queue one

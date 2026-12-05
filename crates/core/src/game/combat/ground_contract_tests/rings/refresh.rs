@@ -340,7 +340,7 @@ fn a_body_stays_on_the_ring_until_the_owners_perception_loses_it() {
     let (mut world, _) = crate::test_support::world();
     let owner = creature(&mut world, ALWAYS, Vec3::ZERO);
     crate::test_support::set_health(&mut world, owner, 10.0);
-    world.get_mut(owner).unwrap().active = true;
+    world.activity_mut(owner).unwrap().active = true;
     let body = creature(&mut world, NARROW, at_bearing(Vec3::ZERO, middle(10), human_ring()));
     crate::test_support::set_health(&mut world, body, 10.0);
     perceive(&mut world, owner, &[body]);

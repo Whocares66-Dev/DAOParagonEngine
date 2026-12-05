@@ -934,7 +934,7 @@ impl<T: Data> Bench<T> {
 
     /// Whether the item is gone: destroyed, or its destruction pending.
     pub(crate) fn gone(&self, item: u32) -> bool {
-        self.w.get(item).is_none_or(|o| o.destroy_pending)
+        self.w.activity(item).is_none_or(|o| o.destroy_pending)
     }
 
     /// Whether the item is ammunition a launcher made.

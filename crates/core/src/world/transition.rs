@@ -397,7 +397,7 @@ pub fn place_party(
         let mut spot = arrival.at + arrival.right * x + arrival.ahead * y;
         // `GetSafeLocation` is run for a creature that `IsActive` (slot 0x6C, 0x006C762F).
         let mut moved = member != hero || member != controlled;
-        if world.get(member).is_some_and(|o| o.is_active())
+        if world.activity(member).is_some_and(|o| o.is_active())
             && let Some(found) = safe(world, member, spot)
         {
             spot = found;
@@ -410,9 +410,11 @@ pub fn place_party(
         if let Some(o) = world.get_mut(member) {
             o.commands.clear();
             o.current = None;
-            // A member's move ending clears its deactivation pending and no more (World::command_ended); this drop of its move is
-            // silent, so it is cleared here.
-            o.deactivating = false;
+        }
+        // A member's move ending clears its deactivation pending and no more (World::command_ended); this drop of its
+        // move is silent, so it is cleared here.
+        if let Some(a) = world.activity_mut(member) {
+            a.deactivating = false;
         }
         world.put_in_area(member, area);
         // sf-creatures (#18): placed, so that a member already drawn (one the area itself places, entered again: the camp's

@@ -402,9 +402,12 @@ pub fn action_sound_destructor<T>(kept: &mut Vec<T>, stop: bool, loops: impl Fn(
 /// actor bound to nothing has no id, and the app exists while a cut plays.
 pub fn action_change_visibility_reset(world: &crate::world::World, object: Option<u32>) -> bool {
     object
-        .and_then(|object| world.get(object))
-        .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
-        .is_none_or(|o| o.is_active())
+        .filter(|&object| {
+            world
+                .get(object)
+                .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
+        })
+        .is_none_or(|object| world.activity(object).is_some_and(|a| a.is_active()))
 }
 
 /// What a SetGore action's level is put on ([`action_set_gore_update`]).
@@ -919,7 +922,7 @@ mod tests {
             Vec3::ZERO,
         );
         let object = w.add(kind, "c", "c", area, Vec3::ZERO);
-        let o = w.get_mut(object).unwrap();
+        let o = w.activity_mut(object).unwrap();
         o.active = active;
         o.deactivating = deactivating;
         (w, object)
@@ -1052,7 +1055,7 @@ mod tests {
         let (w, c) = reset_world(crate::world::state::object::ObjectType::Creature, true, true);
         let asked = w.effects_requests.len();
         action_change_visibility_reset(&w, Some(c));
-        let o = w.get(c).unwrap();
+        let o = w.activity(c).unwrap();
         assert!(o.active && o.deactivating);
         assert_eq!(w.effects_requests.len(), asked);
     }

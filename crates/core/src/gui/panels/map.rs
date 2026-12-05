@@ -220,10 +220,7 @@ pub fn rebuild_plot_destinations(
         let root = |guid: &str| w.plots.root_plot(guid);
         let (tooltip, active) = destination_tip(guids, &w.journal.active_quest, &root, text);
         for id in w.tagged(tag) {
-            if w.get(id)
-                .zip(w.place(id))
-                .is_some_and(|(o, place)| place.area == area && o.is_active())
-            {
+            if w.place(id).is_some_and(|place| place.area == area) && w.activity(id).is_some_and(|a| a.is_active()) {
                 pins.push((id, tooltip.clone(), active));
             }
         }
@@ -1463,7 +1460,7 @@ mod tests {
         let (mut w, area) = plot_world();
         let door = w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
         w.journal.destinations = vec![("door".into(), guids(&["quest"]))];
-        w.get_mut(door).unwrap().active = false;
+        w.activity_mut(door).unwrap().active = false;
         assert!(rebuild(&w, true).is_empty());
     }
 
@@ -1512,7 +1509,7 @@ mod tests {
         let first = w.add(ObjectType::Placeable, "mark", "mark", area, Vec3::ZERO);
         let off = w.add(ObjectType::Creature, "mark", "mark", area, Vec3::ZERO);
         let last = w.add(ObjectType::Waypoint, "mark", "mark", area, Vec3::ZERO);
-        w.get_mut(off).unwrap().active = false;
+        w.activity_mut(off).unwrap().active = false;
         w.journal.destinations = vec![("mark".into(), guids(&["quest"]))];
         assert_eq!(
             rebuild(&w, true),
@@ -1532,7 +1529,7 @@ mod tests {
             rebuild(&w, true),
             [(chest, "t2".to_owned(), true), (door, "t2".to_owned(), true)]
         );
-        w.get_mut(chest).unwrap().active = false;
+        w.activity_mut(chest).unwrap().active = false;
         w.journal.active_quest = "other".to_owned();
         assert_eq!(rebuild(&w, true), [(door, "t2".to_owned(), false)]);
         w.journal.destinations.clear();

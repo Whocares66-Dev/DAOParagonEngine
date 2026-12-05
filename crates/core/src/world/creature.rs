@@ -89,7 +89,7 @@ pub(crate) fn get_nearest_objects(
         .map(|c| c.perception.perceived().collect::<Vec<_>>())
         .unwrap_or_default();
     let passes = |o: &crate::world::state::object::Object| {
-        (o.is_active() || !what.tag.is_empty())
+        (world.activity(o.id).is_some_and(|a| a.is_active()) || !what.tag.is_empty())
             && (kind == -1 || o.kind.bit() & kind != 0)
             && (what.tag.is_empty() || o.tag.eq_ignore_ascii_case(&what.tag))
             && (what.group == -1 || o.allegiance.group == what.group)

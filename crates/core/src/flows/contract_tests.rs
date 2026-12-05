@@ -217,7 +217,7 @@ pub(super) fn scene(role: Role) -> Scene {
     let mut stage = Stage::new();
     stage.give_open_ground();
     let hero = stage.w.hero();
-    stage.w.get_mut(hero).expect("the hero").active = true;
+    stage.w.activity_mut(hero).expect("the hero").active = true;
     stage.w.place_mut(hero).expect("the hero").position = START;
     stage.w.slice.object_timer_update(hero);
     crate::test_support::set_health(&mut stage.w, hero, HEALTH);

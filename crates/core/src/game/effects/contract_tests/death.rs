@@ -258,7 +258,7 @@ fn in_a_trigger(active: bool) -> (World, u32, u32) {
     w.triggers = vec![(trigger, square.map(|(x, y)| Vec2::new(x, y)).to_vec())];
     let c = creature(&mut w, area, 0, Vec3::new(0.5, 0.0, 0.0));
     w.set_dead_for_test(c, false);
-    w.get_mut(c).unwrap().active = active;
+    w.activity_mut(c).unwrap().active = active;
     refresh_trigger_membership(&mut w, c);
     update_ai_level(&mut w, c);
     events(&mut w);
@@ -1328,7 +1328,7 @@ fn ending_a_simulated_death_revives_only_its_last_with_no_death_on_top() {
     apply_kind(&mut w, None, c, TYPE_SIMULATE_DEATH, DURATION_PERMANENT, 0.0);
     apply_kind(&mut w, None, c, TYPE_SIMULATE_DEATH, DURATION_PERMANENT, 0.0);
     w.look_at_writes.clear();
-    w.get_mut(c).unwrap().ai_level.level = 7;
+    w.activity_mut(c).unwrap().ai_level.level = 7;
     let handles = get_effects(&mut w, c);
     assert_eq!(handles.len(), 2);
     remove_handle(&mut w, c, handles[0].clone());
@@ -1336,14 +1336,14 @@ fn ending_a_simulated_death_revives_only_its_last_with_no_death_on_top() {
         crate::test_support::switches_written(&w).is_empty(),
         "another simulated death is listed"
     );
-    assert_eq!(object_of(&w, c).ai_level.level, 7, "no AI level chosen");
+    assert_eq!(w.activity(c).unwrap().ai_level.level, 7, "no AI level chosen");
     remove_handle(&mut w, c, handles[1].clone());
     assert_eq!(
         crate::test_support::switches_written(&w),
         [(c, true)],
         "the last one's end revives"
     );
-    assert_ne!(object_of(&w, c).ai_level.level, 7, "the AI level chosen again");
+    assert_ne!(w.activity(c).unwrap().ai_level.level, 7, "the AI level chosen again");
 
     let (mut w, c) = holder("");
     apply_kind(&mut w, None, c, TYPE_SIMULATE_DEATH, DURATION_PERMANENT, 0.0);
@@ -1824,10 +1824,10 @@ fn a_spawn_dead_read_puts_the_active_bytes_back() {
         } in CASES
         {
             let (mut w, c) = spawned(value);
-            let o = w.get_mut(c).unwrap();
+            let o = w.activity_mut(c).unwrap();
             (o.active, o.deactivating) = (active, deactivating);
             spawn_dead(&mut w, c);
-            let o = object_of(&w, c);
+            let o = w.activity(c).unwrap();
             assert_eq!(
                 (o.active, o.deactivating),
                 (active, deactivating),

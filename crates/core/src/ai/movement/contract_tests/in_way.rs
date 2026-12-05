@@ -244,7 +244,7 @@ fn the_creatures_near_a_walker_are_those_its_room_sees_within_its_reach() {
 /// The controlled hero (appearance 1) and an idle member (appearance 2) at `there`, both with their party bytes.
 fn hero_and_member(w: &mut World, there: Vec3) -> (u32, u32) {
     let hero = w.hero();
-    w.get_mut(hero).unwrap().active = true;
+    w.activity_mut(hero).unwrap().active = true;
     w.get_mut(hero).unwrap().appearance = 1;
     let one = member(w, there);
     w.get_mut(one).unwrap().appearance = 2;
@@ -352,7 +352,7 @@ fn a_push_asks_a_spot_both_personal_spaces_off_the_walkers_line() {
     // With every space 0.35: 0.7 off P = (0, 0.5) along (1, 0) + the way from the walker.
     let mut w = World::default();
     let hero = w.hero();
-    w.get_mut(hero).unwrap().active = true;
+    w.activity_mut(hero).unwrap().active = true;
     let one = member(&mut w, Vec3::new(0.1, 0.5, 0.0));
     crate::game::party::selection::restore_selected(&mut w, hero, hero);
     let tables = PushTables::even();
@@ -553,7 +553,7 @@ fn out_of_combat_party_bytes_and_bump_levels_choose_who_is_pushed() {
     for case in cases {
         let mut w = World::default();
         let hero = w.hero();
-        w.get_mut(hero).unwrap().active = true;
+        w.activity_mut(hero).unwrap().active = true;
         w.get_mut(hero).unwrap().appearance = 1;
         crate::game::party::selection::restore_selected(&mut w, hero, hero);
         crate::game::creature_update::refresh_party_byte(&mut w, hero);

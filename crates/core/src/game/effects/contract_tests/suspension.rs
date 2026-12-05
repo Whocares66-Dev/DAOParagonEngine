@@ -544,7 +544,7 @@ fn an_objects_change_of_activity_is_handed_to_the_host() {
     let mut w = World::default();
     let c = drawn(&mut w, "");
     let other = drawn(&mut w, "");
-    w.get_mut(c).unwrap().active = true;
+    w.activity_mut(c).unwrap().active = true;
     w.set_active(c, true);
     assert!(w.pictures.activity.is_empty(), "set to what it is");
     w.set_active(c, false);

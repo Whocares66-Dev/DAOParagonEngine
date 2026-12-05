@@ -26,12 +26,15 @@ impl Functions<'_> {
         let Some(object) = self.game.world.object(o) else {
             return Ok(());
         };
+        let Some(activity) = self.game.world.activity(o) else {
+            return Ok(());
+        };
         let (kind, appearance, gender, is_active, pending) = (
             object.kind,
             object.appearance,
             appearance::gender(object),
-            object.is_active(), // slot 0x6C, called at 0x00661992 (activate) and 0x00661A91 (deactivate)
-            object.deactivating,
+            activity.is_active(), // slot 0x6C, called at 0x00661992 (activate) and 0x00661A91 (deactivate)
+            activity.deactivating,
         );
         // GetTopEffectAnimationPriority, called at 0x00661977.
         let priority = self
@@ -100,7 +103,7 @@ impl Functions<'_> {
                     ..crate::game::commands::CommandData::default()
                 };
                 queue::queue_new_command(&mut self.game, o, play, -1, true); // QueueCommand(play, 1, -1) called at 0x00661B16
-                if let Some(x) = self.game.world.get_mut(o) {
+                if let Some(x) = self.game.world.activity_mut(o) {
                     x.deactivating = true;
                 }
                 shimmer::set_object_interactive(&mut self.game, o, false); // SetObjectInteractive(0), 0x0069BA70
@@ -159,7 +162,7 @@ mod tests {
         ];
         crate::test_support::call(&mut w, c, SET_OBJECT_ACTIVE, &args);
         let o = w.get(c).unwrap();
-        assert!(o.deactivating, "the animation plays");
+        assert!(w.activity(c).unwrap().deactivating, "the animation plays");
         assert_eq!(i32::from(o.interaction.interactive), 0);
         assert!(
             w.effects(c).unwrap().iter().all(|e| e.kind != MARKER || e.invalid),

@@ -108,7 +108,7 @@ pub(crate) fn reapply_hand_item_effects(game: &mut Game<'_>, creature: u32) {
     for &item in &items {
         super::suspend::remove_all_effects_keep(game, item);
     }
-    if game.world.get(creature).is_some_and(|o| o.active) {
+    if game.world.activity(creature).is_some_and(|o| o.active) {
         for item in items {
             super::suspend::apply_all_effects(game, item, Notify::Quiet);
         }

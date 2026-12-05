@@ -279,7 +279,7 @@ fn held_creature() -> (World, u32) {
     w.slice.set_clock(|| 0);
     let area = w.place(w.hero()).unwrap().area;
     let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
-    let o = w.get_mut(c).unwrap();
+    let o = w.activity_mut(c).unwrap();
     o.active = true;
     o.ai_level.level = 1;
     for _ in 0..2 {
@@ -312,7 +312,7 @@ fn ambient_continue_updates_the_creature_with_the_time_it_was_held() {
                 perceives: true,
             }),
         ),
-        ("inactive", |w, c| w.get_mut(c).unwrap().active = false, None),
+        ("inactive", |w, c| w.activity_mut(c).unwrap().active = false, None),
         (
             "a dialogue's participant",
             |w, c| {
@@ -553,7 +553,7 @@ fn a_release_restarts_the_objects_timer() {
     let area = w.place(w.hero()).unwrap().area;
     let [released, held]: [u32; 2] = std::array::from_fn(|i| {
         let id = w.add(ObjectType::Creature, &format!("c{i}"), "", area, Vec3::ZERO);
-        let o = w.get_mut(id).unwrap();
+        let o = w.activity_mut(id).unwrap();
         o.active = true;
         o.ai_level.level = 1;
         id
@@ -584,7 +584,7 @@ fn a_release_restarts_the_objects_timer() {
     let area = w.place(w.hero()).unwrap().area;
     let [released, kept]: [u32; 2] = std::array::from_fn(|i| {
         let id = w.add(ObjectType::Placeable, &format!("p{i}"), "", area, Vec3::ZERO);
-        w.get_mut(id).unwrap().active = true;
+        w.activity_mut(id).unwrap().active = true;
         id
     });
     w.frozen.extend([released, kept]);

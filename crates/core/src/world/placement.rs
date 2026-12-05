@@ -546,7 +546,7 @@ pub fn safe_probe(world: &World, tables: &dyn Data, object: u32, creature_check:
                     && world.path_targets.get(&object) != Some(&id)
                     && o.kind == ObjectType::Creature
                     && place.area == area
-                    && o.is_active()
+                    && world.activity(id).is_some_and(|a| a.is_active())
                     && !world.creature_dead(id)
                     && room_visibility::shown_in_room(world, id))
                 .then(|| {
@@ -659,12 +659,14 @@ pub(crate) fn set_position(world: &mut World, tables: &dyn Data, object: u32, p:
 }
 
 /// Whether the creature has a physics controller, which is all the IsLocationSafe ray and the overlap test can hit
-/// (`CCCreature::CreatePhysicsController` 0x006B1ED0): it builds one for a creature that is active (slot 0x6C, the JZ at
-/// 0x006B1F13; +0x2C5 set and +0x421 clear: [`Object::is_active`](crate::world::state::object::Object::is_active)), not a corpse (`IsDead` slot 0x1D0 and a
-/// `DecayBehaviour` other than 2, 0x006B1F29..0x006B1F3E, the same test `DEATH` destroys it by: [`crate::game::effects::death::PhysicsReleased`]),
-/// not playing dead (`HasSimulateDeath` 0x006B1F49), with script local int 11 clear (0x006B1F6E), in an area (slot 0xA0
-/// and the area's slot 8, 0x006B1F94 and 0x006B1FB1: [`crate::world::World::area`]), and not a ghost (+0xC90, the JNZ at
-/// 0x006B1FC5 after `DestroyPhysicsController`: the `ghost` state SetCreatureIsGhost leaves).
+/// (`CCCreature::CreatePhysicsController` 0x006B1ED0): it builds one for a creature that is active (slot 0x6C, the JZ
+/// at 0x006B1F13; +0x2C5 set and +0x421 clear:
+/// [`Activity::is_active`](crate::world::state::activity::Activity::is_active)), not a corpse (`IsDead` slot 0x1D0 and
+/// a `DecayBehaviour` other than 2, 0x006B1F29..0x006B1F3E, the same test `DEATH` destroys it by:
+/// [`crate::game::effects::death::PhysicsReleased`]), not playing dead (`HasSimulateDeath` 0x006B1F49), with script
+/// local int 11 clear (0x006B1F6E), in an area (slot 0xA0 and the area's slot 8, 0x006B1F94 and 0x006B1FB1:
+/// [`crate::world::World::area`]), and not a ghost (+0xC90, the JNZ at 0x006B1FC5 after `DestroyPhysicsController`: the
+/// `ghost` state SetCreatureIsGhost leaves).
 pub fn has_controller(world: &World, tables: &dyn Data, object: u32) -> bool {
     if world.creature_dead(object) && decay::behaviour(world, tables, object) != 2 {
         return false;
@@ -677,7 +679,9 @@ fn has_controller_but_for_death(world: &World, object: u32) -> bool {
     let Some(o) = world.get(object) else {
         return false;
     };
-    if o.kind != ObjectType::Creature || !o.is_active() || world.effects(object).is_some_and(death::has_simulate_death)
+    if o.kind != ObjectType::Creature
+        || !world.activity(object).is_some_and(|a| a.is_active())
+        || world.effects(object).is_some_and(death::has_simulate_death)
     {
         return false;
     }
@@ -956,7 +960,7 @@ mod tests {
     fn other_in_an_area(world: &mut crate::world::World) -> (u32, u32) {
         let (hero, area) = hero_in_an_area(world);
         let other = world.add(ObjectType::Creature, "other", "other", area, Vec3::ZERO);
-        world.get_mut(other).unwrap().active = true;
+        world.activity_mut(other).unwrap().active = true;
         (hero, other)
     }
 
@@ -1000,7 +1004,7 @@ mod tests {
             hero,
             Vec3::ZERO
         ));
-        world.get_mut(other).unwrap().active = false;
+        world.activity_mut(other).unwrap().active = false;
         assert!(!crate::world::placement::has_controller(
             &world,
             &crate::game::NoTables,
@@ -1017,8 +1021,8 @@ mod tests {
             hero,
             Vec3::ZERO
         ));
-        world.get_mut(other).unwrap().active = true;
-        world.get_mut(other).unwrap().deactivating = true;
+        world.activity_mut(other).unwrap().active = true;
+        world.activity_mut(other).unwrap().deactivating = true;
         assert!(!crate::world::placement::has_controller(
             &world,
             &crate::game::NoTables,
@@ -1250,7 +1254,7 @@ mod tests {
         let hero = world.hero();
         let area = world.add(ObjectType::Area, "area", "area", world.module(), Vec3::ZERO);
         world.put_in_area(hero, area);
-        world.get_mut(hero).unwrap().active = true;
+        world.activity_mut(hero).unwrap().active = true;
         (hero, area)
     }
 
@@ -1264,7 +1268,7 @@ mod tests {
         let mut world = crate::world::World::default();
         let (hero, area) = hero_in_an_area(&mut world);
         let other = world.add(ObjectType::Creature, "other", "other", area, Vec3::ZERO);
-        world.get_mut(other).unwrap().active = true;
+        world.activity_mut(other).unwrap().active = true;
         {
             let mut f = crate::scripting::delivery::functions(&mut world);
             f.game.tables = Some(&EVERYTHING);
@@ -1275,7 +1279,7 @@ mod tests {
                 Vec3::ZERO
             ));
         }
-        world.get_mut(hero).unwrap().active = false;
+        world.activity_mut(hero).unwrap().active = false;
         {
             let mut f = crate::scripting::delivery::functions(&mut world);
             f.game.tables = Some(&EVERYTHING);
@@ -1293,7 +1297,7 @@ mod tests {
                 Vec3::ZERO
             ));
         }
-        world.get_mut(hero).unwrap().active = true;
+        world.activity_mut(hero).unwrap().active = true;
         world
             .get_mut(hero)
             .unwrap()
@@ -1316,9 +1320,9 @@ mod tests {
     fn a_creature_in_no_area_overlaps_nothing() {
         let mut world = crate::world::World::default();
         let hero = world.hero();
-        world.get_mut(hero).unwrap().active = true;
+        world.activity_mut(hero).unwrap().active = true;
         let other = world.add(ObjectType::Creature, "other", "other", OBJECT_INVALID, Vec3::ZERO);
-        world.get_mut(other).unwrap().active = true;
+        world.activity_mut(other).unwrap().active = true;
         {
             let mut f = crate::scripting::delivery::functions(&mut world);
             assert!(!crate::world::placement::placement_overlaps(
@@ -1432,9 +1436,9 @@ mod tests {
         let (hero, _) = hero_in_an_area(&mut world);
         let host = Walled::new(0.25);
         let old = grown(&mut world, &host, hero);
-        world.get_mut(hero).unwrap().active = false;
+        world.activity_mut(hero).unwrap().active = false;
         grown(&mut world, &host, hero);
-        world.get_mut(hero).unwrap().active = true;
+        world.activity_mut(hero).unwrap().active = true;
         // Now even the first tenth overlaps: the new controller cannot grow at all.
         *host.blocked_over.lock().unwrap() = 0.05;
         let new = grown(&mut world, &host, hero);
@@ -1501,7 +1505,7 @@ mod tests {
             elsewhere,
             Vec3::new(3.0, 0.0, 0.0),
         );
-        world.get_mut(other).unwrap().active = true;
+        world.activity_mut(other).unwrap().active = true;
         assert!(!crate::world::placement::placement_overlaps(
             &world,
             &crate::game::NoTables,
@@ -1515,7 +1519,7 @@ mod tests {
             hero,
             Vec3::new(3.0, 0.0, 0.0)
         ));
-        world.get_mut(other).unwrap().active = false;
+        world.activity_mut(other).unwrap().active = false;
         assert!(!crate::world::placement::placement_overlaps(
             &world,
             &crate::game::NoTables,
@@ -1556,7 +1560,7 @@ mod tests {
         let mut world = crate::world::World::default();
         let (hero, area) = hero_in_an_area(&mut world);
         let other = world.add(ObjectType::Creature, "other", "other", area, Vec3::new(3.0, 0.0, 0.0));
-        world.get_mut(other).unwrap().active = true;
+        world.activity_mut(other).unwrap().active = true;
         let f = crate::scripting::delivery::functions(&mut world);
         assert!(crate::world::placement::placement_overlaps(
             f.game.world,
@@ -1597,7 +1601,7 @@ mod tests {
         ));
         drop(f);
         let other = world.add(ObjectType::Creature, "other", "other", area, Vec3::ZERO);
-        world.get_mut(other).unwrap().active = true;
+        world.activity_mut(other).unwrap().active = true;
         let mut f = crate::scripting::delivery::functions(&mut world);
         f.game.tables = Some(&all);
         assert!(crate::world::placement::placement_overlaps(
@@ -1615,7 +1619,7 @@ mod tests {
         let mut world = crate::world::World::default();
         let (hero, area) = hero_in_an_area(&mut world);
         let other = world.add(ObjectType::Creature, "other", "other", area, Vec3::new(2.0, 0.0, 0.0));
-        world.get_mut(other).unwrap().active = true;
+        world.activity_mut(other).unwrap().active = true;
         let hero_at = world.place(hero).unwrap().position;
         let f = crate::scripting::delivery::functions(&mut world);
         let feet = |p: &SafeProbe| {
@@ -1655,7 +1659,7 @@ mod tests {
         let (hero, area) = hero_in_an_area(&mut world);
         world.place_mut(hero).unwrap().position = Vec3::new(5.0, 0.0, 0.0);
         let other = world.add(ObjectType::Creature, "other", "other", area, Vec3::new(5.0, 0.0, 0.0));
-        world.get_mut(other).unwrap().active = true;
+        world.activity_mut(other).unwrap().active = true;
         let f = crate::scripting::delivery::functions(&mut world);
         assert!(crate::world::placement::placement_overlaps(
             f.game.world,
@@ -1673,7 +1677,7 @@ mod tests {
         let (hero, area) = hero_in_an_area(&mut world);
         world.place_mut(hero).unwrap().position = Vec3::new(5.0, 0.0, 0.0);
         let far = world.add(ObjectType::Creature, "far", "far", area, Vec3::new(20.0, 0.0, 0.0));
-        world.get_mut(far).unwrap().active = true;
+        world.activity_mut(far).unwrap().active = true;
         let f = crate::scripting::delivery::functions(&mut world);
         assert!(!crate::world::placement::placement_overlaps(
             f.game.world,
@@ -1683,7 +1687,7 @@ mod tests {
         ));
         drop(f);
         let last = world.add(ObjectType::Creature, "last", "last", area, Vec3::new(5.0, 0.0, 0.0));
-        world.get_mut(last).unwrap().active = true;
+        world.activity_mut(last).unwrap().active = true;
         let f = crate::scripting::delivery::functions(&mut world);
         assert!(crate::world::placement::placement_overlaps(
             f.game.world,
@@ -1705,7 +1709,7 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let hero = w.hero();
         w.put_in_area(hero, area);
-        w.get_mut(hero).unwrap().active = false;
+        w.activity_mut(hero).unwrap().active = false;
         let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
         w.get_mut(trigger).unwrap().script = "plate".into();
         w.triggers = vec![(
@@ -1718,8 +1722,8 @@ mod tests {
             ],
         )];
         let c = w.add(ObjectType::Creature, "c", "c", area, at);
+        w.activity_mut(c).unwrap().active = true;
         let o = w.get_mut(c).unwrap();
-        o.active = true;
         o.properties
             .store(crate::game::combat::HEALTH, crate::world::properties::CURRENT, 10.0);
         if regions {

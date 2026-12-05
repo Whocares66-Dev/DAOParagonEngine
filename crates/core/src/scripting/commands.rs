@@ -758,7 +758,7 @@ mod tests {
         assert!(active(&mut world, walker));
         world.complete(walker, SUCCESSFUL);
         world.advance_step();
-        assert!(world.get(walker).unwrap().active);
+        assert!(world.activity(walker).unwrap().active);
         // Arrival, a failure (-4, no path) and a clear each deactivate.
         for end in [SUCCESSFUL, -4, CLEARED] {
             let c = world.add(ObjectType::Creature, "gossip", "", area, Vec3::ZERO);
@@ -767,15 +767,16 @@ mod tests {
             world.start_next(c, &crate::game::NoTables);
             // Inactive to the scripts while it walks, though still in the world.
             assert!(!active(&mut world, c), "{end}");
-            assert!(world.get(c).unwrap().active);
+            assert!(world.activity(c).unwrap().active);
             if end == CLEARED {
                 crate::game::combat::tests::call(&mut world, c, 540, &[Value::Object(c)]);
             } else {
                 world.complete(c, end);
                 world.advance_step();
             }
+            let a = world.activity(c).unwrap();
+            assert!(!a.active && !a.deactivating, "{end}");
             let o = world.get(c).unwrap();
-            assert!(!o.active && !o.deactivating, "{end}");
             assert!(o.commands.is_empty() && o.current.is_none(), "{end}");
             assert_eq!(
                 o.previous.as_ref().map(|p| p.kind),
@@ -805,8 +806,9 @@ mod tests {
         world.add_command(chest, leaving);
         assert!(world.start_next(chest, &crate::game::NoTables).is_none());
         world.advance_step();
+        let a = world.activity(chest).unwrap();
+        assert!(a.active && !a.deactivating);
         let o = world.get(chest).unwrap();
-        assert!(o.active && !o.deactivating);
         assert_eq!(
             o.previous.as_ref().map(|p| p.kind),
             Some(crate::game::commands::MOVE_TO_LOCATION)
@@ -862,7 +864,7 @@ mod tests {
         assert!(world.idle(gossip));
         // Once only: its next COMPLETE's handler keeps what it queues (made active again, as only an active object steps:
         // StepCommands' head tests its byte +0x2C5).
-        world.get_mut(gossip).unwrap().active = true;
+        world.activity_mut(gossip).unwrap().active = true;
         let plain = move_to(&mut world, false);
         world.add_command(gossip, plain);
         world.start_next(gossip, &crate::game::NoTables);
@@ -1227,30 +1229,31 @@ mod tests {
             let (mut w, area) = crate::test_support::world();
             let hero = w.hero();
             let c = crate::test_support::creature(&mut w, area, 1, Vec3::ZERO);
-            w.get_mut(c).unwrap().active = true;
+            w.activity_mut(c).unwrap().active = true;
             crate::test_support::call(
                 &mut w,
                 hero,
                 SET_OBJECT_ACTIVE,
                 &[Value::Object(c), Value::Int(0), Value::Int(5), Value::Int(0)],
             );
+            let a = w.activity(c).unwrap();
+            assert!(a.deactivating && a.active);
             let o = w.get(c).unwrap();
-            assert!(o.deactivating && o.active);
             assert!(!o.interaction.interactive);
             assert_eq!(
                 o.commands.front().map(|x| x.kind),
                 Some(crate::game::commands::PLAY_ANIMATION)
             );
-            assert!(!o.is_active());
+            assert!(!a.is_active());
             let d = crate::test_support::creature(&mut w, area, 1, Vec3::ZERO);
-            w.get_mut(d).unwrap().active = true;
+            w.activity_mut(d).unwrap().active = true;
             crate::test_support::call(
                 &mut w,
                 hero,
                 SET_OBJECT_ACTIVE,
                 &[Value::Object(d), Value::Int(0), Value::Int(0), Value::Int(0)],
             );
-            assert!(!w.get(d).unwrap().active);
+            assert!(!w.activity(d).unwrap().active);
         }
 
         /// ScriptCommand::EFFECTAREAOFEFFECT 0x00662610: the script's name is lower-cased before its ".ncs" is cut (0x0066271C); the

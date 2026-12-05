@@ -270,9 +270,8 @@ pub fn rebuild_creature_trees(world: &mut World, view: &dyn Fn(&World, u32, u32)
         .iter()
         .filter(|&&id| world.get(id).is_some_and(|o| o.kind == ObjectType::Creature) && view(world, id, id))
         .filter_map(|&id| {
-            let o = world.get(id)?;
-            let place = world.place(id)?;
-            Some((id, place.position, o.active && !world.creature_dead(id)))
+            let (place, a) = (world.place(id)?, world.activity(id)?);
+            Some((id, place.position, a.active && !world.creature_dead(id)))
         })
         .collect();
     let tree = CreatureTree::build(members, X, &|id| rooms(world, id));

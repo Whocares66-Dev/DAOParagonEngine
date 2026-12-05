@@ -82,7 +82,7 @@ pub fn clip_done(world: &mut World, object: u32, clip: EndedClip, playing: i32) 
     if clip.row != playing {
         return AnimationDone::Handled;
     }
-    let pending = world.get(object).is_some_and(|o| o.deactivating);
+    let pending = world.activity(object).is_some_and(|o| o.deactivating);
     if pending {
         world.set_active(object, false);
     }
@@ -129,9 +129,10 @@ mod tests {
         let mut w = World::default();
         let module = w.module();
         let c = w.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
+        let a = w.activity_mut(c).unwrap();
+        a.active = true;
+        a.deactivating = pending;
         let o = w.get_mut(c).unwrap();
-        o.active = true;
-        o.deactivating = pending;
         crate::test_support::creature_data_mut(o).root_motion.run_without_clip();
         (w, c)
     }
@@ -223,7 +224,7 @@ mod tests {
             assert_eq!(done, answer, "{case}");
             assert_eq!(done.clears_root_motion(), !lunging, "{case}");
             let o = w.get(c).unwrap();
-            assert_eq!(o.active, active, "{case}");
+            assert_eq!(w.activity(c).unwrap().active, active, "{case}");
             assert_eq!(
                 crate::test_support::creature_data(o).root_motion.is_lunging(),
                 lunging,
@@ -238,7 +239,7 @@ mod tests {
     fn a_party_member_stays_active_at_its_clips_end() {
         let (mut w, c) = creature(false);
         crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
-        w.get_mut(c).unwrap().deactivating = true;
+        w.activity_mut(c).unwrap().deactivating = true;
         let clip = EndedClip {
             row: ENDED,
             looping: false,
@@ -246,7 +247,8 @@ mod tests {
         };
         assert_eq!(clip_done(&mut w, c, clip, ENDED), AnimationDone::Deactivated);
         let o = w.get(c).unwrap();
-        assert!(o.active && !o.deactivating && !crate::test_support::creature_data(o).root_motion.is_lunging());
+        let a = w.activity(c).unwrap();
+        assert!(a.active && !a.deactivating && !crate::test_support::creature_data(o).root_motion.is_lunging());
     }
 
     /// A BlendStart fades a clip played over the body and is any other clip's Done.

@@ -281,7 +281,7 @@ fn control_in_another_area_makes_it_current() {
     if let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
         h.durability.health = 1;
     }
-    w.get_mut(p).unwrap().ai_level.level = 0;
+    w.activity_mut(p).unwrap().ai_level.level = 0;
     assert!(set_selection_list(&mut w, &[b], true));
     assert_eq!(controlled(&w), b);
     assert_eq!(ai_level(&w, p), 1);

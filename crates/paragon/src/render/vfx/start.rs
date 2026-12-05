@@ -568,7 +568,7 @@ pub(crate) fn plan_effects(
     let mut starts: Vec<(u32, Option<i32>, i64, Option<(paragon_core::math::Vec3, f32)>)> = Vec::new();
     let want =
         |starts: &mut Vec<_>, have: &mut std::collections::HashSet<(u32, i32)>, object: u32, id: i32, row: i64| {
-            let Some(o) = w.get(object) else { return };
+            let Some(o) = w.activity(object) else { return };
             // An inactive object draws none of its effects (issue #92). SetActive(false) (0x00698CD0) hides the object (slot
             // +0x13C, 0x0069A950) and calls slot +0x8C, which through 0x0079EC20 takes every client effect whose owner (+0x450)
             // or crust target (+0x454) it is off its owner at once (0x0079DF10: detached and pooled, no cessation); the hide's

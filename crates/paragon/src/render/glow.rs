@@ -152,8 +152,9 @@ fn set_hover(In(now): In<Option<u32>>, mut glow: ResMut<ObjectGlow>) {
     }
 }
 
-pub(crate) fn interactive(o: &paragon_core::world::state::object::Object) -> bool {
-    o.active && paragon_core::world::interact::interactive(o)
+/// Whether the object is active (its active byte) and interactive: what a ring is chosen by.
+pub(crate) fn interactive(w: &paragon_core::world::World, o: &paragon_core::world::state::object::Object) -> bool {
+    w.activity(o.id).is_some_and(|a| a.active) && paragon_core::world::interact::interactive(o)
 }
 
 /// A creature's slot 0x19C (`CCCreature::CanGlow` 0x006AD200, [`paragon_core::world::interact::creature_can_glow`]) with the
@@ -192,7 +193,7 @@ fn colour_of(
             // Slot 0x1B8, `placeable_set_glow` (0x0074BD00).
             Vec3::from_array(paragon_core::world::interact::placeable_set_glow(update_glow(
                 o,
-                can_glow(o, o.shown_in_room),
+                can_glow(w, id, o.shown_in_room),
                 in_view,
                 marks,
             )))
@@ -588,12 +589,12 @@ mod tests {
         let (mut w, here, _) = placeables(false);
         w.get_mut(here).unwrap().interaction.interactive = false;
         let o = w.get(here).unwrap();
-        assert!(!can_glow(o, true), "slot 0x19C answers false");
+        assert!(!can_glow(&w, here, true), "slot 0x19C answers false");
         let marks = GlowMarks {
             key: true,
             ..Default::default()
         };
-        let level = update_glow(o, can_glow(o, true), true, marks);
+        let level = update_glow(o, can_glow(&w, here, true), true, marks);
         assert_eq!(level, GlowLevel::None);
         assert_eq!(placeable_set_glow(level), [0.0; 3]);
     }

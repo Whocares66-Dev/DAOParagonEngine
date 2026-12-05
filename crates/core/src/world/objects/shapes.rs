@@ -76,8 +76,9 @@ pub(super) fn facing_along(x: f32, y: f32) -> f32 {
 /// Answers whether the object's orientation was written here, which the host is told as a placing; an active creature's is
 /// not (its controller turns it).
 pub(crate) fn apply_facing(world: &mut World, tables: &dyn Data, id: u32, d: Vec3) -> bool {
+    let active = world.activity(id).is_some_and(|a| a.is_active());
     let Some(o) = world.get_mut(id) else { return false };
-    if !o.is_active() {
+    if !active {
         if let Some(at) = world.place_mut(id) {
             at.orientation = d;
         }
@@ -206,10 +207,10 @@ pub(super) fn kind_of(bit: i32) -> Option<ObjectType> {
 /// (GetObjectsInShape), of the location's area's list (+0x690, in its x order, [`crate::world::World::objects_by_x`];
 /// none where the location's area is no area, `GetAreaById` 0x00671040) that are in the shape. An id is kept when it
 /// names an object (`GetObjectById` 0x006710B5), active (slot 0x6C of +0x70, 0x006710CD, `CCObject::IsActive`
-/// 0x00699FA0: active with no deactivation pending, [`crate::world::state::object::Object::is_active`]), of the type mask
-/// (`IsOfTypeMask` 0x006710DE), with `exclude_dead` not dead (`ForScript_IsDead` 0x00695300, any object whose health
-/// is at or below 0: [`crate::world::World::is_dead`]), and in the shape ([`in_shape`], the object's personal space its
-/// slot 39, 0x9C).
+/// 0x00699FA0: active with no deactivation pending, [`crate::world::state::activity::Activity::is_active`]), of the
+/// type mask (`IsOfTypeMask` 0x006710DE), with `exclude_dead` not dead (`ForScript_IsDead` 0x00695300, any object whose
+/// health is at or below 0: [`crate::world::World::is_dead`]), and in the shape ([`in_shape`], the object's personal
+/// space its slot 39, 0x9C).
 pub(crate) fn filter_or_get_objects_in_shape(
     world: &World,
     tables: &dyn Data,
@@ -227,7 +228,7 @@ pub(crate) fn filter_or_get_objects_in_shape(
     });
     ids.retain(|&id| {
         world.get(id).zip(world.place(id)).is_some_and(|(o, place)| {
-            o.is_active()
+            world.activity(id).is_some_and(|a| a.is_active())
                 && o.kind.bit() & kind != 0
                 && !(exclude_dead && world.is_dead(id))
                 && in_shape(

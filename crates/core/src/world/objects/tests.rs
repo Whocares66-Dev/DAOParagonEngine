@@ -332,7 +332,7 @@ fn pooled(w: &mut World) -> (u32, u32, u32) {
                 area,
                 crate::world::pool::PARKING,
             );
-            w.get_mut(id).unwrap().active = false;
+            w.activity_mut(id).unwrap().active = false;
             w.ensure_pool_ref(id, "hurlock");
             w.add_pooled_object(area, id);
             id
@@ -887,7 +887,7 @@ fn create_reads_its_template_and_spawns() {
     let o = world.get(demon).unwrap();
     assert_eq!((o.tag.as_str(), o.resref.as_str()), ("the_demon", "bhm600cr_demon"));
     assert_eq!(
-        (o.script.as_str(), o.appearance, o.active),
+        (o.script.as_str(), o.appearance, world.activity(demon).unwrap().active),
         ("bhm600cr_demon", 27, false)
     );
     assert_eq!(
@@ -1956,27 +1956,27 @@ fn dialogue_mode_deactivates_those_grouped_hostile_and_reactivates_exactly_them(
     world.switch_mode_at_once(GameMode::Dialog, true);
     // The conversation begins at its first shown line (`BeginConversation` 0x006913E0).
     world.deactivate_hostiles();
-    assert!(!world.get(hostile).unwrap().active);
-    assert!(!world.get(dying).unwrap().active);
-    assert!(world.get(dead).unwrap().active, "a dead one is left alone");
-    assert!(world.get(friend).unwrap().active);
+    assert!(!world.activity(hostile).unwrap().active);
+    assert!(!world.activity(dying).unwrap().active);
+    assert!(world.activity(dead).unwrap().active, "a dead one is left alone");
+    assert!(world.activity(friend).unwrap().active);
     assert!(
-        world.get(afar).unwrap().active,
+        world.activity(afar).unwrap().active,
         "a hostility set after its grouping is not the cache of a creature outside the controlled area"
     );
     assert!(
-        !world.get(later).unwrap().active,
+        !world.activity(later).unwrap().active,
         "the refresh of a hostility change rewrites the cache of the controlled area's creatures"
     );
-    assert!(world.get(ally).unwrap().active, "a party member stays active");
+    assert!(world.activity(ally).unwrap().active, "a party member stays active");
     world.set_dead_for_test(dying, true);
     world.switch_mode_at_once(GameMode::Explore, true);
-    assert!(world.get(hostile).unwrap().active);
+    assert!(world.activity(hostile).unwrap().active);
     assert!(
-        world.get(dying).unwrap().active,
+        world.activity(dying).unwrap().active,
         "one that died meanwhile is activated all the same"
     );
-    assert!(world.get(dead).unwrap().active);
+    assert!(world.activity(dead).unwrap().active);
 }
 
 /// `EnablevEvent` (`CCObject::SetEventEnabled` 0x00698C00) switches one event type off and on for one object; the others pass.
@@ -2122,7 +2122,7 @@ fn talker_and_initiator(world: &mut World) -> (u32, u32) {
 fn begin_conversation_0x006976b0_of_an_inactive_target_asks_nothing() {
     let mut world = World::default();
     let (talker, initiator) = talker_and_initiator(&mut world);
-    world.get_mut(talker).unwrap().active = false;
+    world.activity_mut(talker).unwrap().active = false;
     assert_eq!(
         begin_conversation(&mut world, &["own"], initiator, talker, ""),
         [Value::Int(0)]
@@ -2286,8 +2286,8 @@ fn begin_conversation_0x0065d9a0_a_name_that_is_no_resource_fails_the_script() {
 fn begin_conversation_0x0065d9a0_of_a_target_being_deactivated_answers_0() {
     let mut world = World::default();
     let (talker, initiator) = talker_and_initiator(&mut world);
-    world.get_mut(talker).unwrap().deactivating = true;
-    assert!(world.get(talker).unwrap().active);
+    world.activity_mut(talker).unwrap().deactivating = true;
+    assert!(world.activity(talker).unwrap().active);
     assert_eq!(
         begin_conversation(&mut world, &["own"], initiator, talker, ""),
         [Value::Int(0)]

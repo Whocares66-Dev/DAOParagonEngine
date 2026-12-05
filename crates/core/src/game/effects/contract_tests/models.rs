@@ -38,7 +38,7 @@ fn a_weapon_model_rebuild_suspends_the_hand_items_and_resumes_an_active_creature
             crate::game::effects::hand_items::apply_ghost_vfx_to_item(&mut f.game, worn);
             crate::game::effects::hand_items::apply_ghost_vfx_to_item(&mut f.game, creature);
         });
-        w.get_mut(creature).unwrap().active = active;
+        w.activity_mut(creature).unwrap().active = active;
         w.visuals.forget_shown();
         w.visuals.forget_stops();
         rule(&mut w, None, |f| {

@@ -1083,7 +1083,7 @@ impl LodManager {
         {
             crate::rendering::lod_band::set_band(world, id, Some(band));
         }
-        if world.get(id).is_some_and(|o| o.active) && !world.object_in_dialog_or_cutscene(id) {
+        if world.activity(id).is_some_and(|o| o.active) && !world.object_in_dialog_or_cutscene(id) {
             let shown = crate::world::objects::scene::shown_at(world, id, distance);
             crate::world::objects::scene::set_visible(world, id, shown, cx.dt, cx.game_dt);
         }
@@ -3125,7 +3125,7 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let hero = w.hero();
         w.put_in_area(hero, area);
-        w.get_mut(hero).unwrap().active = false;
+        w.activity_mut(hero).unwrap().active = false;
         let ids = (0..n)
             .map(|_| w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO))
             .collect();

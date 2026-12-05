@@ -24,7 +24,7 @@ pub struct RingInputs {
     pub mode_shows: bool,
     /// The creature's slot 0x1D0 answers 1 (dead).
     pub dead: bool,
-    /// The holder's slot 0x6C answers yes and the byte +0x421 is clear: `Object::is_active`.
+    /// The holder's slot 0x6C answers yes and the byte +0x421 is clear: `Activity::is_active`.
     pub active: bool,
     /// In the active party (+0x4F8).
     pub party: bool,

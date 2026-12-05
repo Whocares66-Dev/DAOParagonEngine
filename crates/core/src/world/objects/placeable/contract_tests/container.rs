@@ -282,7 +282,7 @@ fn a_body_bags_flag_hides_it_at_once_and_its_clearing_shows_it() {
     let area = w.module();
     let bag = made_in(&mut w, area);
     object(&mut w, bag).appearance = 1;
-    object(&mut w, bag).active = true;
+    w.activity_mut(bag).unwrap().active = true;
     assert!(drawn(&w, bag));
     #[rustfmt::skip]
     let steps = [(1, false, 0.0), (0, true, 1.0), (7, false, 0.0), (0, true, 1.0)];

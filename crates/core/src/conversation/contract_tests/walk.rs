@@ -39,7 +39,7 @@ impl Scripts for Log {
         let active = self
             .watched
             .iter()
-            .map(|&i| world.get(i).is_some_and(|o| o.active))
+            .map(|&i| world.activity(i).is_some_and(|o| o.active))
             .collect();
         self.steps.push(Step::Ran {
             name: name.into(),
@@ -53,7 +53,7 @@ impl Scripts for Log {
             "no" | "zero" => Ok(Some(0)),
             "revive" => {
                 for &i in &self.watched {
-                    world.get_mut(i).unwrap().active = true;
+                    world.activity_mut(i).unwrap().active = true;
                 }
                 Ok(Some(1))
             }
@@ -168,7 +168,7 @@ fn switch_world() -> (World, u32, u32, u32, u32) {
     let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
     let a = world.add(ObjectType::Creature, "a", "a", area, Vec3::new(1.0, 0.0, 0.0));
     let b = world.add(ObjectType::Creature, "b", "b", area, Vec3::new(2.0, 0.0, 0.0));
-    world.get_mut(a).unwrap().active = false;
+    world.activity_mut(a).unwrap().active = false;
     (world, area, owner, a, b)
 }
 
@@ -182,7 +182,7 @@ fn switching(switches: &[(&str, i32)]) -> FileLine {
 
 /// Whether each of `ids` is active.
 fn actives(world: &World, ids: &[u32]) -> Vec<bool> {
-    ids.iter().map(|&i| world.get(i).unwrap().active).collect()
+    ids.iter().map(|&i| world.activity(i).unwrap().active).collect()
 }
 
 /// The once-a-conversation lines recorded, in order.
@@ -896,7 +896,7 @@ fn a_switch_reaches_the_creature_its_tag_finds() {
     // The nearer of two inactive creatures of the tag.
     let (mut world, area, owner, a, _) = switch_world();
     let far = world.add(ObjectType::Creature, "a", "far", area, Vec3::new(9.0, 0.0, 0.0));
-    world.get_mut(far).unwrap().active = false;
+    world.activity_mut(far).unwrap().active = false;
     switch(&mut world, owner, &switching(&[("a", 1)]), true);
     assert_eq!(actives(&world, &[a, far]), [true, false], "the nearer inactive one");
 
@@ -938,12 +938,13 @@ fn a_switch_acts_through_the_creatures_set_active() {
 
     // An activation of a creature with a deactivation pending takes the mark back, its commands left.
     let (mut world, _, owner, _, b) = switch_world();
+    world.activity_mut(b).unwrap().deactivating = true;
     let o = world.get_mut(b).unwrap();
-    o.deactivating = true;
     o.commands.push_back(crate::game::commands::CommandData::default());
     switch(&mut world, owner, &switching(&[("b", 1)]), true);
+    let a = world.activity(b).unwrap();
+    assert!(a.active && !a.deactivating, "active, the pending deactivation gone");
     let o = world.get(b).unwrap();
-    assert!(o.active && !o.deactivating, "active, the pending deactivation gone");
     assert_eq!(o.commands.len(), 1, "its commands left");
 }
 
@@ -961,7 +962,7 @@ fn a_lines_switches_act_before_its_speaker_is_found() {
     s.ask();
     s.take();
     assert_eq!(s.mode.speaker(), Some(guard));
-    assert!(s.world.get(guard).unwrap().is_active());
+    assert!(s.world.activity(guard).unwrap().is_active());
 }
 
 /// When the walk leaves an NPC line, the conversation shall apply that line's phase-1 switches before the taken reply's
@@ -999,12 +1000,15 @@ fn a_lines_leaving_switches_act_before_the_replys_action() {
     s.world.set_active(guard, false);
     s.ask();
     s.take();
-    assert!(s.world.get(guard).unwrap().is_active(), "on as line 0 played");
+    assert!(s.world.activity(guard).unwrap().is_active(), "on as line 0 played");
     s.voice(None);
     s.update(1.0);
     assert!(s.select(0));
     s.update(0.0);
-    assert!(!s.world.get(guard).unwrap().is_active(), "off as the walk left line 0");
+    assert!(
+        !s.world.activity(guard).unwrap().is_active(),
+        "off as the walk left line 0"
+    );
     assert_eq!(s.mode.speaker(), Some(s.owner), "line 2's empty tag is the owner");
 }
 

@@ -57,7 +57,7 @@ fn frame(w: &mut World, host: &mut Passes, at_step: &mut dyn FnMut(&World, u32))
 /// The hero listed in the AI's level 0, active, so the objects' pass takes it.
 fn hero_listed(mut w: World) -> World {
     let hero = w.hero();
-    if let Some(o) = w.get_mut(hero) {
+    if let Some(o) = w.activity_mut(hero) {
         o.active = true;
     }
     crate::ai::ai_level::store_ai_level(&mut w, hero, 0);

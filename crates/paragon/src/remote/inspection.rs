@@ -53,7 +53,7 @@ pub(super) fn creatures(In(params): In<Option<Value>>, world: &mut World) -> Brp
             "tag": o.tag,
             "position": place.position.to_array(),
             "facing": script_facing(place.facing()),
-            "active": o.active,
+            "active": script.activity(id).is_some_and(|a| a.active),
             "script": o.script,
             "command": o.current.as_ref().map(|c| json!({ "kind": c.kind, "ints": c.ints, "floats": c.floats, "objects": c.objects })),
             "queued": o.commands.len(),
@@ -90,29 +90,26 @@ pub(super) fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
     }
     // With `state` ({name: int}), those of its state are set first (combat_state, for trying a
     // creature's stance); only the combat record's words and the records' paths.
-    if let Some(Value::Object(states)) = param(&params, "state")
-        && let Some(o) = rules::rules_mut(world).get_mut(id)
-    {
-        let mut placed = Vec::new();
+    if let Some(Value::Object(states)) = param(&params, "state") {
+        let script = rules::rules_mut(world);
         for (name, value) in states {
+            let Some(o) = script.get_mut(id) else { break };
             // The combat record's words (combat_state, drawn_main, ...) are its own, written as given.
             if let Some(v) = value.as_i64()
                 && o.creature_data_mut().is_some_and(|c| c.combat.set_word(name, v as i32))
             {
                 continue;
             }
-            // A field of the object's records by its path (`allegiance.group`), stored as it is; any other name is
-            // none of the object's.
-            if let Some(v) = value.as_i64()
-                && !o.set_field(name, paragon_core::world::state::record::Value::Int(v as i32))
-            {
-                placed.push((name, v));
+            // A field of the object's records by its path (`allegiance.group`), of the records of where it is
+            // (`placement.manual`) or of its activity's (`ai_level.level`), stored as it is; any other name is none of
+            // the object's.
+            let Some(v) = value.as_i64() else { continue };
+            let v = paragon_core::world::state::record::Value::Int(v as i32);
+            if o.set_field(name, v.clone()) || script.place_mut(id).is_some_and(|at| at.set_field(name, v.clone())) {
+                continue;
             }
-        }
-        // A field of the records of where it is (`placement.manual`), stored the same way.
-        if let Some(at) = rules::rules_mut(world).place_mut(id) {
-            for (name, v) in placed {
-                at.set_field(name, paragon_core::world::state::record::Value::Int(v as i32));
+            if let Some(a) = script.activity_mut(id) {
+                a.set_field(name, v);
             }
         }
     }
@@ -172,8 +169,13 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
     abilities.sort_unstable();
     // A creature's own fields; an object of another class has none, and answers null for each.
     let creature = o.creature_data();
-    // Its records and those of where it is, each by its name, as their declarations give them.
-    let records: Vec<_> = o.records().into_iter().chain(place.records()).collect();
+    // Its records, those of where it is and its activity's, each by its name, as their declarations give them.
+    let records: Vec<_> = o
+        .records()
+        .into_iter()
+        .chain(place.records())
+        .chain(script.activity(id).map(|a| a.records()).unwrap_or_default())
+        .collect();
     json!({
         "id": id,
         "tag": o.tag,
@@ -181,7 +183,7 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
         "area": place.area,
         "position": place.position.to_array(),
         "appearance": o.appearance,
-        "active": o.active,
+        "active": script.activity(id).is_some_and(|a| a.active),
         "script": o.script,
         // A creature's combat record's words (the object's other fields are its records, below).
         "state": creature
@@ -376,7 +378,7 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
                 "health": depletable(o.id, 7),
                 "stamina": depletable(o.id, 8),
                 "dead": script.is_dead(o.id),
-                "active": o.is_active(),
+                "active": script.activity(o.id).is_some_and(|a| a.is_active()),
                 "group": o.allegiance.group,
                 "combatState": c.combat.state().script_value(),
                 "attackTarget": c.combat.attack_target().map_or(Value::Null, key_of),

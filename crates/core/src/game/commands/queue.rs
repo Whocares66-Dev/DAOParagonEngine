@@ -169,7 +169,7 @@ impl World {
             }
             // A creature's move to a location with bDeactivateAtEnd: the deactivation pending from its
             // start (0x00745770, its byte +0x421 set after the sub-actions are added), so it answers
-            // inactive while it walks (Object::is_active).
+            // inactive while it walks (Activity::is_active).
             let pending = next.kind == MOVE_TO_LOCATION && next.flag(FLAG_DEACTIVATE);
             // An attack's start (0x00742FD0) writes its target at the creature's combat data +4 (GetAttackTarget)
             // before anything is queued; only for a creature, and a target that names an object.
@@ -181,7 +181,9 @@ impl World {
             {
                 c.combat.set_attack_target(Some(t));
             }
-            o.deactivating |= pending;
+            if let Some(a) = self.activity_mut(object) {
+                a.deactivating |= pending;
+            }
             let execute_effect = next.kind == crate::game::commands::EXECUTE_EFFECT;
             if next.kind == DRIVE {
                 drive::drive_start(self, object, &mut next);
@@ -231,11 +233,10 @@ impl World {
         if held || !self.finished(object) {
             return None;
         }
-        let o = self.get_mut(object)?;
-        if !o.active {
+        if !self.activity(object)?.active {
             return None;
         }
-        o.current.take()
+        self.get_mut(object)?.current.take()
     }
 
     /// `CCObject::QueueCommand`'s PLAYER_COMMAND_ADDED (0x0073CD10: `RunEventScript` 0x00698960 at 0x0073CDD1) for an
@@ -460,7 +461,7 @@ impl World {
         // PlayAnimation (`PlayAnimationEnd` 0x00746E80, the animated SetObjectActive(FALSE)'s command): each reads the byte
         // before `EndShared` and calls slot 0x140(0) after it.
         let pending = matches!(done.kind, MOVE_TO_LOCATION | MOVE_TO_POINTS | PLAY_ANIMATION)
-            && self.get(object).is_some_and(|o| o.deactivating);
+            && self.activity(object).is_some_and(|o| o.deactivating);
         self.command_completed(object, done, status, immediate);
         // `EndShared` (0x00746900): `SendCommandComplete` (0x00746A07; an immediate end's event run inside it, a clear's
         // queued, a silent command's not sent, 0x007469EE), then the creature's records reset (0x00746A0C onward).
@@ -469,8 +470,8 @@ impl World {
             return;
         }
         let member = membership::in_party(self, object);
-        let Some(o) = self.get_mut(object) else { return };
-        o.deactivating = false;
+        let Some(a) = self.activity_mut(object) else { return };
+        a.deactivating = false;
         if member {
             return;
         }

@@ -622,7 +622,7 @@ fn a_stack_size_set_by_a_script_is_held_within_the_stack_size() {
         (b.data(item).made, b.data(item).stack) = (made, stack);
         b.call(c, SET_ITEM_STACK_SIZE, &[O(item), I(asked)]);
         assert_eq!(b.data(item).stack, ends_with, "{case}");
-        assert!(!b.w.get(item).unwrap().destroy_pending, "{case}: not destroyed");
+        assert!(!b.w.activity(item).unwrap().destroy_pending, "{case}: not destroyed");
     }
 }
 
@@ -641,7 +641,7 @@ fn a_stack_size_of_zero_or_less_takes_the_item_out_and_queues_its_destruction() 
         for item in [loose, held] {
             b.call(c, SET_ITEM_STACK_SIZE, &[O(item), I(asked)]);
             let o = b.w.get(item).expect("still there until its event");
-            assert!(o.destroy_pending, "asked {asked}");
+            assert!(b.w.activity(item).unwrap().destroy_pending, "asked {asked}");
             assert_eq!(o.item.as_ref().unwrap().owner, OBJECT_INVALID, "asked {asked}");
         }
         assert!(!b.w.get(c).unwrap().inventory.contains(&held));
@@ -710,7 +710,7 @@ fn using_one_of_a_stack_lowers_it_and_the_last_one_leaves_its_holder() {
                     "{case}: out of its holder"
                 );
                 let o = b.w.get(item).expect("not destroyed before its event");
-                assert!(o.destroy_pending, "{case}");
+                assert!(b.w.activity(item).unwrap().destroy_pending, "{case}");
                 assert_eq!(
                     (o.item.as_ref().unwrap().owner, o.item.as_ref().unwrap().stack),
                     (OBJECT_INVALID, stack.max(0)),

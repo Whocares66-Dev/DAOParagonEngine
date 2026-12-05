@@ -21,7 +21,7 @@ pub(crate) fn world() -> (World, u32) {
     let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
     let hero = w.hero();
     w.put_in_area(hero, area);
-    w.get_mut(hero).unwrap().active = false;
+    w.activity_mut(hero).unwrap().active = false;
     (w, area)
 }
 

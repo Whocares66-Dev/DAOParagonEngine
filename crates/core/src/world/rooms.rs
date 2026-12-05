@@ -11,6 +11,7 @@
 use crate::math::ease::sine_ease;
 use crate::world::World;
 use crate::world::game::Data;
+use crate::world::state::activity::Activity;
 use crate::world::state::object::Object;
 use std::collections::{HashMap, HashSet};
 
@@ -223,7 +224,7 @@ pub struct Door {
 /// of the controller with BlockVis (DAOLib dev/COMBAT.md), found by the walk over all the table's states (0x00750BE5 `index <
 /// [table + 0x20]`); it blocks while active and its state has BlockVis (0x0074BCC0). `blocks_in(appearance, state)` is that state's
 /// BlockVis, none past the table's last state (the app keeps each (appearance, state)'s from the install).
-pub fn door_of(o: &Object, mut blocks_in: impl FnMut(i32, i32) -> Option<bool>) -> Option<Door> {
+pub fn door_of(o: &Object, activity: &Activity, mut blocks_in: impl FnMut(i32, i32) -> Option<bool>) -> Option<Door> {
     let a = o.placeable.as_ref().map(|h| h.rooms.room_1).unwrap_or(-1);
     let b = o.placeable.as_ref().map(|h| h.rooms.room_2).unwrap_or(-1);
     if (a == -1 && b == -1) || a == b || o.appearance <= 0 {
@@ -243,7 +244,7 @@ pub fn door_of(o: &Object, mut blocks_in: impl FnMut(i32, i32) -> Option<bool>) 
     }
     registered.then(|| Door {
         pair: (a.min(b), a.max(b)),
-        blocks: o.active && blocks_in(o.appearance, state) == Some(true),
+        blocks: activity.active && blocks_in(o.appearance, state) == Some(true),
     })
 }
 
@@ -588,16 +589,20 @@ impl World {
     /// with BlockVis (the walk over the table's states, 0x00750BE5) and whose RoomIDs are not both -1 and not equal
     /// (0x00750C19) is registered as a door between them ([`door_of`] says which). `data` answers the state table.
     pub fn register_placeable_door(&mut self, area: u32, placeable: u32, data: &dyn Data) {
-        let Some(door) = self.get(placeable).and_then(|o| {
-            let count = data.placeable_state_count(o.appearance).unwrap_or(0);
-            door_of(o, |appearance, state| {
-                (state < count).then(|| {
-                    data.placeable_state(appearance, state).is_some_and(|cells| {
-                        crate::world::objects::placeable::StateRow::from_cells(cells).blocks_sight()
+        let Some(door) = self
+            .get(placeable)
+            .zip(self.activity(placeable))
+            .and_then(|(o, activity)| {
+                let count = data.placeable_state_count(o.appearance).unwrap_or(0);
+                door_of(o, activity, |appearance, state| {
+                    (state < count).then(|| {
+                        data.placeable_state(appearance, state).is_some_and(|cells| {
+                            crate::world::objects::placeable::StateRow::from_cells(cells).blocks_sight()
+                        })
                     })
                 })
             })
-        }) else {
+        else {
             return;
         };
         self.area_entry(area)

@@ -827,9 +827,9 @@ mod tests {
                 paragon_core::scripting::value::OBJECT_INVALID,
                 p.at.core(),
             );
+            world.activity_mut(id).expect("object").active = p.active;
             let object = world.get_mut(id).expect("object");
             object.appearance = crate::world::area::placeable_appearance(&install, &p.template).unwrap_or(0);
-            object.active = p.active;
             object.placeable.as_mut().unwrap().load(p.state);
             world
                 .place_mut(id)
@@ -1386,7 +1386,10 @@ mod haven_walk_tests {
             let (Some(o), Some(place)) = (world.get(id), world.place(id)) else {
                 continue;
             };
-            if o.kind != paragon_core::world::state::object::ObjectType::Placeable || o.appearance <= 0 || !o.active {
+            if o.kind != paragon_core::world::state::object::ObjectType::Placeable
+                || o.appearance <= 0
+                || !world.activity(id).is_some_and(|a| a.active)
+            {
                 continue;
             }
             let Some((phy, mmh)) = install

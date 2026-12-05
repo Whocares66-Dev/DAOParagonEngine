@@ -122,7 +122,7 @@ fn get_nearest_objects_answers_what_its_filters_pass() {
     let item = object(&mut w, area, ObjectType::Item, "wolf", at(0.5));
     let friend = tagged(&mut w, area, "Wolf", 0, at(1.0));
     let bookcase = object(&mut w, area, ObjectType::Placeable, "bookcase_2", at(3.0));
-    w.get_mut(bookcase).unwrap().active = false;
+    w.activity_mut(bookcase).unwrap().active = false;
     let foe = tagged(&mut w, area, "wolf", 4, at(5.0));
     let far_foe = tagged(&mut w, area, "wolf", 4, at(9.0));
     call(&mut w, me, SET_GROUP_HOSTILITY, &[I(0), I(4), I(1)]);

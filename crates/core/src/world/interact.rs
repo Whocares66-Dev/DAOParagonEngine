@@ -93,14 +93,15 @@ pub fn interactive(o: &Object) -> bool {
 
 /// `CCObject::CanGlow` (0x00695640, the slot 0x19C of a placeable through `CCPlaceable::CanGlow` 0x0074BCF0 and the first
 /// test of `CCCreature::CanGlow` 0x006AD200): the shown-in-room byte (+0x23C) set, then the +0x70 holder's slot 0x6C
-/// (`CCObject::IsActive` 0x00699FA0, [`Object::is_active`]) true, then the interactive byte (+0x42C, [`interactive`]) set.
+/// (`CCObject::IsActive` 0x00699FA0, [`Activity::is_active`](crate::world::state::activity::Activity::is_active)) true,
+/// then the interactive byte (+0x42C, [`interactive`]) set. False for an id naming no object.
 /// `shown_in_room` is +0x23C as its owner keeps it: [`Object::shown_in_room`], which a creature's update makes from its room;
 /// a placeable's is made by `CCPlaceable::AIUpdate` (0x0074D8C0, through `SetShownInRoom` 0x0074BDC0,
 /// [`crate::world::objects::placeables::placeable_ai_update`]) from its rooms' state, set for a state in view or seen before. Its glow asks slot 0x1A4
 /// (in view, [`crate::world::rooms::placeable_room_in_view`]) besides, so only the pad's pending target (0x0070C7D0) can tell
 /// the two apart.
-pub fn can_glow(o: &Object, shown_in_room: bool) -> bool {
-    shown_in_room && o.is_active() && interactive(o)
+pub fn can_glow(world: &World, id: u32, shown_in_room: bool) -> bool {
+    shown_in_room && world.activity(id).is_some_and(|a| a.is_active()) && world.get(id).is_some_and(interactive)
 }
 
 /// `CCCreature::CanGlow` (0x006AD200), a creature's slot 0x19C: [`can_glow`] (0x00695640) of its own shown-in-room byte
@@ -115,7 +116,7 @@ pub fn can_glow(o: &Object, shown_in_room: bool) -> bool {
 /// having found both clear, nothing between them writes either, so that answer is never given.
 pub fn creature_can_glow(world: &World, data: Option<&dyn Data>, creature: u32) -> bool {
     let Some(o) = world.get(creature) else { return false };
-    if !can_glow(o, o.shown_in_room) {
+    if !can_glow(world, creature, o.shown_in_room) {
         return false;
     }
     if world.creature_dead(creature) {
@@ -134,16 +135,17 @@ pub fn creature_can_glow(world: &World, data: Option<&dyn Data>, creature: u32) 
 /// keeps), `cursor` the object under the cursor (the mode's +0xCC) and `over_gui` the interface's slot 0x11C (the pointer
 /// over it).
 ///
-/// While a target is selected (`g_selectedTarget` 0x00C06794 not -1, `selected`) it returns at once (0x0070D17A) and the
-/// hover stays as it was: the selected target as `SelectTarget` (0x0070D154) set it, or none once the mode's leave
+/// While a target is selected (`g_selectedTarget` 0x00C06794 not -1, `selected`) it returns at once (0x0070D17A) and
+/// the hover stays as it was: the selected target as `SelectTarget` (0x0070D154) set it, or none once the mode's leave
 /// (0x007115A8) has cleared it, the leave not clearing the selected target. Else `SetHoverObject` is handed, where the
 /// cursor object is a creature (`GetCreatureById` 0x005D58C0) and the pointer is not over the interface: the creature
 /// when its shown-in-room byte (+0x23C, [`Object::shown_in_room`]) is set, its +0x70 holder's slot 0x6C
-/// (`CCObject::IsActive` 0x00699FA0, [`Object::is_active`]) answers true, and it is alive (slot 0x1D0, `IsDead`) or has a
-/// lootable body bag (`HasLootableBodyBag` 0x006AB100, [`crate::game::items::loot::lootable_body_bag`]); else none (0x0070D29A), the
-/// placeable test not reached. Its interactive byte (+0x42C) is not asked. Where it is no creature, or the pointer is over
-/// the interface: a placeable (`GetPlaceableById` 0x005D5B40) with the pointer not over the interface, +0x23C set, active,
-/// and its interactive byte (+0x42C, [`interactive`]) set, as [`can_glow`]; else none.
+/// (`CCObject::IsActive` 0x00699FA0, [`Activity::is_active`](crate::world::state::activity::Activity::is_active))
+/// answers true, and it is alive (slot 0x1D0, `IsDead`) or has a lootable body bag (`HasLootableBodyBag` 0x006AB100,
+/// [`crate::game::items::loot::lootable_body_bag`]); else none (0x0070D29A), the placeable test not reached. Its
+/// interactive byte (+0x42C) is not asked. Where it is no creature, or the pointer is over the interface: a placeable
+/// (`GetPlaceableById` 0x005D5B40) with the pointer not over the interface, +0x23C set, active, and its interactive
+/// byte (+0x42C, [`interactive`]) set, as [`can_glow`]; else none.
 ///
 /// The creature's two tests are asked a second time at 0x0070D209 to choose between its own id (+0x4, 0x0070D224) for a
 /// corpse with a bag and the cursor id (0x0070D238): the creature was found by the cursor id, so both are the one id.
@@ -165,12 +167,12 @@ pub fn update_hover_object(
     }
     match o.kind {
         crate::world::state::object::ObjectType::Creature => (o.shown_in_room
-            && o.is_active()
+            && world.activity(id).is_some_and(|a| a.is_active())
             && (!world.creature_dead(id)
                 || crate::game::items::loot::lootable_body_bag(world, data.unwrap_or(&crate::game::NoTables), id)
                     .is_some()))
         .then_some(id),
-        crate::world::state::object::ObjectType::Placeable => can_glow(o, o.shown_in_room).then_some(id),
+        crate::world::state::object::ObjectType::Placeable => can_glow(world, id, o.shown_in_room).then_some(id),
         _ => None,
     }
 }
@@ -395,9 +397,9 @@ mod tests {
         w.get_mut(c).unwrap().shown_in_room = false;
         assert!(!creature_can_glow(&w, None, c), "not shown in its room");
         w.get_mut(c).unwrap().shown_in_room = true;
-        w.get_mut(c).unwrap().active = false;
+        w.activity_mut(c).unwrap().active = false;
         assert!(!creature_can_glow(&w, None, c), "not active");
-        w.get_mut(c).unwrap().active = true;
+        w.activity_mut(c).unwrap().active = true;
         w.get_mut(c).unwrap().interaction.interactive = false;
         assert!(!creature_can_glow(&w, None, c), "not interactive");
     }
@@ -431,9 +433,9 @@ mod tests {
         w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Explore);
         let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
         for id in [c, p] {
+            w.activity_mut(id).unwrap().active = true;
             let o = w.get_mut(id).unwrap();
             o.shown_in_room = true;
-            o.active = true;
             o.interaction.interactive = true;
         }
         (w, c, p)
@@ -543,14 +545,14 @@ mod tests {
             "not shown"
         );
         w.get_mut(c).unwrap().shown_in_room = true;
-        w.get_mut(c).unwrap().active = false;
+        w.activity_mut(c).unwrap().active = false;
         assert_eq!(
             update_hover_object(&w, None, None, None, Some(c), false),
             None,
             "not active"
         );
-        w.get_mut(c).unwrap().active = true;
-        w.get_mut(c).unwrap().deactivating = true;
+        w.activity_mut(c).unwrap().active = true;
+        w.activity_mut(c).unwrap().deactivating = true;
         assert_eq!(
             update_hover_object(&w, None, None, None, Some(c), false),
             None,
@@ -593,13 +595,13 @@ mod tests {
             "not shown"
         );
         w.get_mut(p).unwrap().shown_in_room = true;
-        w.get_mut(p).unwrap().active = false;
+        w.activity_mut(p).unwrap().active = false;
         assert_eq!(
             update_hover_object(&w, None, None, None, Some(p), false),
             None,
             "not active"
         );
-        w.get_mut(p).unwrap().active = true;
+        w.activity_mut(p).unwrap().active = true;
         w.get_mut(p).unwrap().interaction.interactive = false;
         assert_eq!(
             update_hover_object(&w, None, None, None, Some(p), false),
@@ -614,9 +616,9 @@ mod tests {
         let (mut w, _, _) = hover_world();
         for kind in [ObjectType::Item, ObjectType::Trigger] {
             let id = w.add(kind, "x", "x", w.module(), Vec3::ZERO);
+            w.activity_mut(id).unwrap().active = true;
             let o = w.get_mut(id).unwrap();
             o.shown_in_room = true;
-            o.active = true;
             assert_eq!(
                 update_hover_object(&w, None, None, None, Some(id), false),
                 None,
@@ -908,10 +910,11 @@ mod tests {
     /// A creature that is shown in its room, active and interactive, as `CCObject::CanGlow` (0x00695640) asks it.
     fn glowing_creature(world: &mut World) -> u32 {
         let id = world.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let a = world.activity_mut(id).unwrap();
+        a.active = true;
+        a.deactivating = false;
         let o = world.get_mut(id).unwrap();
         o.shown_in_room = true;
-        o.active = true;
-        o.deactivating = false;
         o.interaction.interactive = true;
         id
     }
@@ -922,7 +925,7 @@ mod tests {
         let mut world = World::default();
         let id = glowing_creature(&mut world);
         let o = world.get(id).unwrap();
-        assert!(can_glow(o, o.shown_in_room));
+        assert!(can_glow(&world, id, o.shown_in_room));
     }
 
     /// `CMP [ESI+0x23C], 0 / JZ 0x00695668` (0x00695643): not shown in its room, no glow.
@@ -932,7 +935,7 @@ mod tests {
         let id = glowing_creature(&mut world);
         world.get_mut(id).unwrap().shown_in_room = false;
         let o = world.get(id).unwrap();
-        assert!(!can_glow(o, o.shown_in_room));
+        assert!(!can_glow(&world, id, o.shown_in_room));
     }
 
     /// Slot 0x6C is `IsActive` (0x00699FA0: +0x2C5 set and +0x421 clear), `TEST AL, AL / JZ` (0x00695657): an object
@@ -941,12 +944,11 @@ mod tests {
     fn ccobject_can_glow_0x00695640_is_false_when_not_active_or_deactivating() {
         let mut world = World::default();
         let off = glowing_creature(&mut world);
-        world.get_mut(off).unwrap().active = false;
+        world.activity_mut(off).unwrap().active = false;
         let pending = glowing_creature(&mut world);
-        world.get_mut(pending).unwrap().deactivating = true;
+        world.activity_mut(pending).unwrap().deactivating = true;
         for id in [off, pending] {
-            let o = world.get(id).unwrap();
-            assert!(!can_glow(o, true), "object {id}");
+            assert!(!can_glow(&world, id, true), "object {id}");
         }
     }
 
@@ -957,9 +959,9 @@ mod tests {
         let mut world = World::default();
         let id = glowing_creature(&mut world);
         world.get_mut(id).unwrap().interaction.interactive = false;
-        assert!(!can_glow(world.get(id).unwrap(), true));
+        assert!(!can_glow(&world, id, true));
         world.get_mut(id).unwrap().interaction.interactive = true;
-        assert!(can_glow(world.get(id).unwrap(), true));
+        assert!(can_glow(&world, id, true));
     }
 
     /// `CCPlaceable::CanGlow` (0x0074BCF0) calls `CCObject::CanGlow` (0x00695640) and answers its byte as a bool: shown,
@@ -968,7 +970,7 @@ mod tests {
     fn ccplaceable_can_glow_0x0074bcf0_is_true_when_shown_active_and_interactive() {
         let mut world = World::default();
         let id = glowing_placeable(&mut world);
-        assert!(can_glow(world.get(id).unwrap(), true));
+        assert!(can_glow(&world, id, true));
     }
 
     /// 0x0074BCF0 through 0x00695643: a placeable not shown in its rooms does not glow, active and interactive though.
@@ -976,7 +978,7 @@ mod tests {
     fn ccplaceable_can_glow_0x0074bcf0_is_false_when_not_shown_in_room() {
         let mut world = World::default();
         let id = glowing_placeable(&mut world);
-        assert!(!can_glow(world.get(id).unwrap(), false));
+        assert!(!can_glow(&world, id, false));
     }
 
     /// 0x0074BCF0 through 0x0069565B: a placeable whose interactive byte (+0x42C) is clear does not glow.
@@ -985,7 +987,7 @@ mod tests {
         let mut world = World::default();
         let id = glowing_placeable(&mut world);
         world.get_mut(id).unwrap().interaction.interactive = false;
-        assert!(!can_glow(world.get(id).unwrap(), true));
+        assert!(!can_glow(&world, id, true));
     }
 
     /// 0x0074BCF0 through 0x00695657 (`IsActive` 0x00699FA0): a placeable switched off, or deactivating, does not glow.
@@ -993,11 +995,11 @@ mod tests {
     fn ccplaceable_can_glow_0x0074bcf0_is_false_when_not_active() {
         let mut world = World::default();
         let off = glowing_placeable(&mut world);
-        world.get_mut(off).unwrap().active = false;
+        world.activity_mut(off).unwrap().active = false;
         let pending = glowing_placeable(&mut world);
-        world.get_mut(pending).unwrap().deactivating = true;
+        world.activity_mut(pending).unwrap().deactivating = true;
         for id in [off, pending] {
-            assert!(!can_glow(world.get(id).unwrap(), true), "placeable {id}");
+            assert!(!can_glow(&world, id, true), "placeable {id}");
         }
     }
 
@@ -1658,10 +1660,11 @@ mod tests {
 
     fn glowing_placeable(world: &mut World) -> u32 {
         let id = world.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+        let a = world.activity_mut(id).unwrap();
+        a.active = true;
+        a.deactivating = false;
         let o = world.get_mut(id).unwrap();
         o.shown_in_room = true;
-        o.active = true;
-        o.deactivating = false;
         o.interaction.interactive = true;
         id
     }

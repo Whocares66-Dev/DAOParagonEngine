@@ -81,7 +81,7 @@ impl Functions<'_> {
         // 0x00752071 `PUSH 0x1`: at once.
         self.for_script_set_placeable_state(o, state, true);
         self.collect_node_points(o); // 0x0075207D
-        if let Some(active) = self.game.world.get(o).map(|p| p.is_active()) {
+        if let Some(active) = self.game.world.activity(o).map(|p| p.is_active()) {
             // 0x00752096: the whole `SetActive`, not the byte alone.
             script_commands::set_active(&mut self.game, o, active);
         }
@@ -567,7 +567,8 @@ pub fn update_ai_level(world: &mut World, o: u32) {
     let controlled = selection::controlled(world);
     let area = world.place(o).map(|at| at.area);
     let in_controlled_area = world.place(controlled).is_some_and(|c| Some(c.area) == area);
-    let level = chosen_ai_level(p.active, world.is_dead(o), in_controlled_area);
+    let active = world.activity(o).is_some_and(|a| a.active);
+    let level = chosen_ai_level(active, world.is_dead(o), in_controlled_area);
     ai_level::for_script_set_ai_level(world, o, level);
 }
 
@@ -753,11 +754,12 @@ pub fn shapes_of(active: bool, door: bool, door_blocks: bool) -> Shapes {
 /// removed when dead (DAOLib dev/PLACEABLES.md: every `StateCnt_Door` type has `RemoveWhenDead` 0).
 pub fn placeable_shapes(
     o: &crate::world::state::object::Object,
+    activity: &crate::world::state::activity::Activity,
     door: bool,
     door_blocks: bool,
     removed_when_dead: impl FnOnce() -> bool,
 ) -> Shapes {
-    match shapes_of(o.active, door, door_blocks) {
+    match shapes_of(activity.active, door, door_blocks) {
         Shapes::Own if doors::patch_lost_dead(o, removed_when_dead) => Shapes::Dead,
         shapes => shapes,
     }

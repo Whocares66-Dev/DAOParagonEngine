@@ -27,7 +27,7 @@ fn a_placeables_patch_is_on_the_grid_from_its_placing_to_its_removal() {
     w.remove_object(shut);
     assert_eq!(cell_under(&w, area).0, OPEN_KIND, "lifted as it leaves");
     let asleep = unplaced(&mut w, SHUT_STATE);
-    object(&mut w, asleep).active = false;
+    w.activity_mut(asleep).unwrap().active = false;
     w.add_object(asleep, area, Entry::Arrival);
     assert_eq!(
         cell_under(&w, area).0,

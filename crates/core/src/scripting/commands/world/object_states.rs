@@ -1757,7 +1757,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let c = creature_elsewhere(&mut w);
-        w.get_mut(c).unwrap().ai_level.level = 3;
+        w.activity_mut(c).unwrap().ai_level.level = 3;
         crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
             .combat
             .set_attack_target(Some(7));

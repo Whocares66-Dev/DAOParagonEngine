@@ -635,12 +635,12 @@ mod tests {
         let other = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
         crate::ai::ai_level::update_ai_level(&mut world, other);
         let fresh = crate::ai::ai_level::ai_level(&world, other);
-        world.get_mut(other).unwrap().ai_level.level = STALE_LEVEL;
+        world.activity_mut(other).unwrap().ai_level.level = STALE_LEVEL;
         assert!(world.area_hears_exit(hero, area));
         assert_eq!(crate::ai::ai_level::ai_level(&world, other), fresh);
         // EXIT switched off on the area: none is queued, but the area is still made not current (both ways reach 0x006880E0).
         world.get_mut(area).unwrap().disabled_events.insert(EXIT);
-        world.get_mut(other).unwrap().ai_level.level = STALE_LEVEL;
+        world.activity_mut(other).unwrap().ai_level.level = STALE_LEVEL;
         assert!(!world.area_hears_exit(hero, area));
         assert_eq!(crate::ai::ai_level::ai_level(&world, other), fresh);
     }
@@ -657,7 +657,7 @@ mod tests {
         world.put_in_area(hero, area);
         let other = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
         let placeable = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        world.get_mut(other).unwrap().ai_level.level = STALE_LEVEL;
+        world.activity_mut(other).unwrap().ai_level.level = STALE_LEVEL;
         assert!(!world.area_hears_exit(other, area));
         assert!(!world.area_hears_exit(placeable, area));
         assert!(!world.has_queued(EXIT));
@@ -679,7 +679,7 @@ mod tests {
         let hero = world.hero();
         world.put_in_area(hero, area);
         let other = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
-        world.get_mut(other).unwrap().ai_level.level = STALE_LEVEL;
+        world.activity_mut(other).unwrap().ai_level.level = STALE_LEVEL;
         world.set_dead_for_test(hero, true);
         assert!(!world.area_hears_exit(hero, area));
         assert!(!world.has_queued(EXIT));
@@ -750,7 +750,7 @@ mod tests {
         crate::ai::ai_level::update_ai_level(world, other);
         let fresh = crate::ai::ai_level::ai_level(world, other);
         assert_ne!(fresh, STALE_LEVEL);
-        world.get_mut(other).unwrap().ai_level.level = STALE_LEVEL;
+        world.activity_mut(other).unwrap().ai_level.level = STALE_LEVEL;
         (area, hero, other, fresh)
     }
 
@@ -1077,7 +1077,7 @@ mod tests {
         dispatch(&mut world, &mut table(), Some(&crate::test_support::EveryTemplate));
         let slots = world.pool(area, "arl101cr_undead.utc").unwrap().to_vec();
         assert_eq!(slots.len(), 4);
-        assert!(slots.iter().all(|&s| world.get(s).is_some_and(|o| !o.active)));
+        assert!(slots.iter().all(|&s| world.activity(s).is_some_and(|o| !o.active)));
         assert!(world.first_available_pooled(area, "arl101cr_undead.utc").is_some());
     }
 

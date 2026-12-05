@@ -1895,7 +1895,7 @@ mod tests {
             module,
             paragon_core::math::Vec3::ZERO,
         );
-        script.get_mut(object).unwrap().deactivating = true;
+        script.activity_mut(object).unwrap().deactivating = true;
         rules::rules_into(app.world_mut(), script);
         let mut clip = AnimationClip::default();
         clip.set_duration(ONE_SHOT_LENGTH);
@@ -1909,7 +1909,7 @@ mod tests {
             object,
             (set.set, set.rows, player, AnimationGraphHandle(graph)),
         );
-        let done = move |world: &paragon_core::world::World| world.get(object).is_some_and(|o| !o.deactivating);
+        let done = move |world: &paragon_core::world::World| world.activity(object).is_some_and(|o| !o.deactivating);
         app.add_systems(First, |mut frames: ResMut<DoneFrames>| frames.now += 1)
             .add_systems(Update, move |world: &mut World| {
                 let heard = done(rules::rules(world));

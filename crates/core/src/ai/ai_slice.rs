@@ -531,7 +531,7 @@ pub fn begin_frame(world: &mut crate::world::World, frame_ms: f32, loading: bool
     let now = state.clock_ms;
     state.last_ms.retain(|id, _| world.get(*id).is_some());
     for (id, last) in &mut state.last_ms {
-        if !world.get(*id).is_some_and(|o| o.active) {
+        if !world.activity(*id).is_some_and(|o| o.active) {
             *last = now;
         }
     }
@@ -587,7 +587,7 @@ pub fn next_creature(world: &mut crate::world::World) -> Option<u32> {
                 }
             },
         ) {
-            if world.get(o).is_some_and(|x| x.active) {
+            if world.activity(o).is_some_and(|x| x.active) {
                 taken = Some((o, walk.level));
                 break;
             }
@@ -932,7 +932,7 @@ mod tests {
         let mut w = crate::world::World::default();
         fake_clock(&mut w);
         let ids = creatures(&mut w, 2, 3);
-        w.get_mut(ids[1]).unwrap().active = false;
+        w.activity_mut(ids[1]).unwrap().active = false;
         let mut ran = Vec::new();
         run_pass(&mut w, 16.0, false, &mut |w, id| {
             if id != w.hero() {
@@ -1000,7 +1000,7 @@ mod tests {
                     area,
                     Vec3::ZERO,
                 );
-                w.get_mut(id).unwrap().active = true;
+                w.activity_mut(id).unwrap().active = true;
                 crate::ai::ai_level::store_ai_level(w, id, level);
                 id
             })
@@ -1200,7 +1200,7 @@ mod tests {
         let ids = unlevelled(&mut w, 1);
         crate::ai::ai_level::set_ai_level(&mut w, ids[0], 1);
         assert_eq!(w.slice.list(1), &[ids[0]]);
-        w.get_mut(ids[0]).unwrap().ai_level.lock = false;
+        w.activity_mut(ids[0]).unwrap().ai_level.lock = false;
         crate::ai::ai_level::set_ai_level(&mut w, ids[0], 2);
         assert!(w.slice.list(1).is_empty());
         assert_eq!(w.slice.list(2), &[ids[0]]);
@@ -1228,7 +1228,7 @@ mod tests {
         for id in &ids {
             crate::ai::ai_level::set_ai_level(&mut w, *id, 1);
         }
-        w.get_mut(ids[1]).unwrap().ai_level.lock = false;
+        w.activity_mut(ids[1]).unwrap().ai_level.lock = false;
         crate::ai::ai_level::set_ai_level(&mut w, ids[1], 2);
         assert_eq!(w.slice.list(1), &[ids[0], ids[2], ids[3]]);
     }
@@ -1259,7 +1259,7 @@ mod tests {
         crate::ai::ai_level::set_ai_level(&mut w, ids[2], 2);
         assert_eq!(w.slice.list(1), &[ids[0], ids[1]]);
         assert_eq!(w.slice.list(2), &[ids[2]]);
-        assert_eq!(w.get(ids[2]).unwrap().ai_level.level, 2);
+        assert_eq!(w.activity(ids[2]).unwrap().ai_level.level, 2);
     }
 
     /// `LevelList::AddUnique` (0x0064B2B0), reached through `SetAILevel` (0x0064B400): an object not in the level's list
@@ -1297,7 +1297,7 @@ mod tests {
         let (a, b) = (ids[0], ids[1]);
         w.slice.lists[2] = vec![a, b];
         crate::ai::ai_level::set_ai_level(&mut w, a, 2);
-        assert_eq!(w.get(a).unwrap().ai_level.level, 2);
+        assert_eq!(w.activity(a).unwrap().ai_level.level, 2);
         assert_eq!(w.slice.list(2), &[a, b]);
     }
 
@@ -1316,7 +1316,7 @@ mod tests {
         run_pass(&mut w, 16.0, false, &mut |_, _| {});
         assert!(ids.iter().all(|i| w.update_ms(*i, 16.0) == 16.0));
         crate::ai::ai_level::clear_ai_level(&mut w, away);
-        w.get_mut(asleep).unwrap().active = false;
+        w.activity_mut(asleep).unwrap().active = false;
         for _ in 0..3 {
             let mut ran = Vec::new();
             run_pass(&mut w, 16.0, false, &mut |w, id| {
@@ -1327,7 +1327,7 @@ mod tests {
             assert!(ran.is_empty() && w.update_skipped(away) && w.update_ms(asleep, 16.0) == 0.0);
         }
         crate::ai::ai_level::store_ai_level(&mut w, away, 1);
-        w.get_mut(asleep).unwrap().active = true;
+        w.activity_mut(asleep).unwrap().active = true;
         run_pass(&mut w, 16.0, false, &mut |_, _| {});
         assert_eq!(w.update_ms(away, 16.0), 64.0);
         assert_eq!(w.update_ms(asleep, 16.0), 16.0);

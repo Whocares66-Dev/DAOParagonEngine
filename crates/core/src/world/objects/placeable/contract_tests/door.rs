@@ -14,7 +14,7 @@ fn a_door_blocks_while_active_and_shut() {
     let cases = [("shut", CLOSED, true, true), ("locked", LOCKED, true, true), ("open", OPENED, true, false), ("shut and inactive", CLOSED, false, false)];
     for (case, s, active, blocks) in cases {
         let (mut w, p, _) = stage(DOOR, s);
-        object(&mut w, p).active = active;
+        w.activity_mut(p).unwrap().active = active;
         assert_eq!(door_blocks(&w, Some(&DOORS), p), blocks, "{case}");
     }
 }

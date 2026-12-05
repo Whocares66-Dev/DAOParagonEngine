@@ -1577,7 +1577,7 @@ mod tests {
         let out = w.add(ObjectType::Placeable, "o", "o", area, Vec3::new(2.1, 0.0, 0.0));
         let elsewhere = w.add(ObjectType::Placeable, "x", "x", w.module(), Vec3::ZERO);
         let asleep = w.add(ObjectType::Placeable, "s", "s", area, Vec3::new(1.0, 0.0, 0.0));
-        w.get_mut(asleep).unwrap().active = false;
+        w.activity_mut(asleep).unwrap().active = false;
         let m = marked(&w, true, &circle(), None, 0.5);
         assert!(m.contains(&edge) && m.contains(&high) && m.contains(&asleep));
         assert!(!m.contains(&out) && !m.contains(&elsewhere));

@@ -455,7 +455,7 @@ fn a_next_clip_with_a_lead_begins_the_lead_before_the_clips_end() {
 #[test]
 fn a_one_shot_ending_with_its_owners_deactivation_pending_takes_up_no_next_clip() {
     let (mut s, c) = player();
-    s.w.get_mut(c).unwrap().deactivating = true;
+    s.w.activity_mut(c).unwrap().deactivating = true;
     script_play(&mut s, c, KNEEL, 1, true, true);
     let shown = shown(&mut s, c);
     assert_eq!(rows(&shown), [(KNEEL, Blend::DEFAULT, false)]);

@@ -71,7 +71,7 @@ pub(crate) fn area_of(
                     tag: o.tag.clone(),
                     position: place.position.to_array(),
                     orientation: place.saved_rotation(o).to_array(),
-                    active: o.active,
+                    active: world.activity(id).is_some_and(|a| a.active),
                     event_script: o.script.clone(),
                     // Each point less the trigger's place, x, y and z, as the engine's writer keeps it (0x00799E10).
                     geometry: shape.map(|s| s.geometry.clone()).unwrap_or_default(),
@@ -92,7 +92,7 @@ pub(crate) fn area_of(
                 tag: o.tag.clone(),
                 position: place.position.to_array(),
                 orientation: place.saved_rotation(o).to_array(),
-                active: o.active,
+                active: world.activity(id).is_some_and(|a| a.active),
                 map_note: crate::ui::fog::map_note_of(o),
             }),
             _ => {}

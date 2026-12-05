@@ -211,7 +211,7 @@ pub(super) fn object(w: &mut World, area: u32, kind: ObjectType, tag: &str, at: 
 /// An active creature tagged `tag` at `at` in `area`.
 pub(super) fn creature(w: &mut World, area: u32, tag: &str, at: Vec3) -> u32 {
     let c = object(w, area, ObjectType::Creature, tag, at);
-    w.get_mut(c).expect("the creature just made").active = true;
+    w.activity_mut(c).expect("the creature just made").active = true;
     c
 }
 
@@ -403,7 +403,7 @@ pub(super) fn ask_conversation(w: &mut World) {
 /// milliseconds the step gave.
 pub(super) fn step_timer(w: &mut World, id: u32) -> u32 {
     w.update_object_timer(id);
-    w.get(id).expect("the object").timer.step_ms()
+    w.activity(id).expect("the object").timer.step_ms()
 }
 
 /// An event of `kind` from the hero to the hero, as an engine caller makes one.
@@ -1102,7 +1102,7 @@ pub(super) fn band_pass_taken(w: &mut World) {
 
 /// An object loaded inactive from its area's file (`CCObject::ReadFields` 0x0069AAD0's Active field).
 pub(super) fn loaded_inactive(w: &mut World, o: u32) {
-    w.get_mut(o).expect("the object").set_loaded_active(false);
+    w.set_loaded_active(o, false);
 }
 
 /// `o` held by the conversation running in the dialogue mode (`Conversation::HasParticipant`), or by a cutscene.
@@ -1227,8 +1227,9 @@ pub(super) fn activation_clips(w: &mut World) -> Vec<(u32, i32)> {
 
 /// Whether `o` is active, its deactivation pending, and interactive (+0x420, +0x421, the interactive byte).
 pub(super) fn activity(w: &World, o: u32) -> (bool, bool, bool) {
+    let a = w.activity(o).expect("the object");
     let x = w.get(o).expect("the object");
-    (x.active, x.deactivating, x.interaction.interactive)
+    (a.active, a.deactivating, x.interaction.interactive)
 }
 
 /// `o`'s commands, front first, as (kind, static).
@@ -1362,7 +1363,7 @@ pub(super) fn engine_set_active(w: &mut World, o: u32, on: bool, rows: Option<&c
 
 /// `o` with a deactivation pending (+0x421), as an animated SetObjectActive leaves it.
 pub(super) fn deactivation_pending(w: &mut World, o: u32) {
-    w.get_mut(o).expect("the object").deactivating = true;
+    w.activity_mut(o).expect("the object").deactivating = true;
 }
 
 /// `o`'s AI level as stored, and the level `UpdateAILevel` would choose now.
@@ -1375,7 +1376,7 @@ pub(super) fn ai_levels(w: &World, o: u32) -> (i32, i32) {
 
 /// `o`'s AI level stored as `level` by a script (`SetAILevel`), stale against what `UpdateAILevel` chooses.
 pub(super) fn stale_ai_level(w: &mut World, o: u32, level: i32) {
-    w.get_mut(o).expect("the object").ai_level.level = level;
+    w.activity_mut(o).expect("the object").ai_level.level = level;
 }
 
 /// The deaths under way the effects manager holds, as (creature, killer, due).
@@ -1654,7 +1655,7 @@ pub(super) fn set_destroyable_to(w: &mut World, o: u32, value: i32) {
 
 /// Whether `o`'s destroy is pending (`CCObject` +0x2BD).
 pub(super) fn destroy_pending(w: &World, o: u32) -> bool {
-    w.get(o).is_some_and(|x| x.destroy_pending)
+    w.activity(o).is_some_and(|x| x.destroy_pending)
 }
 
 /// An area of effect in `area`, attached to `owner` (its owner link, +0x118).
@@ -2431,7 +2432,7 @@ pub(super) fn destroyable(w: &World, o: u32) -> bool {
 
 /// `o`'s AI level held at `level`, locked or not, as its template or an earlier read left it.
 pub(super) fn ai_level_held(w: &mut World, o: u32, level: i32, locked: bool) {
-    let held = &mut w.get_mut(o).expect("the object").ai_level;
+    let held = &mut w.activity_mut(o).expect("the object").ai_level;
     held.level = level;
     if locked {
         held.lock = true;
@@ -2452,7 +2453,7 @@ pub(super) fn switched_off(w: &World, o: u32, kind: i32) -> bool {
 pub(super) fn ai_level(w: &World, o: u32) -> (i32, bool) {
     (
         crate::ai::ai_level::ai_level(w, o),
-        w.get(o).expect("the object").ai_level.lock,
+        w.activity(o).expect("the object").ai_level.lock,
     )
 }
 
@@ -2646,7 +2647,7 @@ pub(super) fn get_facing_of(v: Vec3, mirror: i32) -> f32 {
 pub(super) fn set_facing_stored(facing: f32, mirror: i32) -> Vec3 {
     let mut p = places();
     let c = p.c;
-    p.w.get_mut(c).unwrap().active = false;
+    p.w.activity_mut(c).unwrap().active = false;
     assert_eq!(p.cmd(SET_FACING, &[O(c), F(facing), I(mirror)]), [], "nothing pushed");
     p.w.place(c).unwrap().orientation
 }
@@ -2802,7 +2803,7 @@ pub(super) fn set_door_state(w: &mut World, door: u32, state: i32) {
 
 /// `id` active or not, set behind its area's back (no script command, no event).
 pub(super) fn active_byte(w: &mut World, id: u32, active: bool) {
-    w.get_mut(id).expect("the object").active = active;
+    w.activity_mut(id).expect("the object").active = active;
 }
 
 /// The campaign's area lists as the module reads them (`CSAreaList::ReadAreas` 0x006FBFF0): each entry (area tag, list,
@@ -2976,7 +2977,7 @@ pub(super) fn faces(w: &mut World, id: u32, facing: f32) {
 
 /// Whether `id` is active.
 pub(super) fn is_active(w: &World, id: u32) -> bool {
-    w.get(id).expect("the object").is_active()
+    w.activity(id).expect("the object").is_active()
 }
 
 /// `c`'s state flag `key` (immortal, plot) set to 1 and its local int `name` to `value`, as its template leaves them.
@@ -3131,6 +3132,7 @@ pub(super) fn hero_on_plate(at: Vec3) -> (World, u32) {
     let square = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| Vec2::new(x, y));
     w.triggers = vec![(trigger, square.to_vec())];
     crate::test_support::set_health(&mut w, hero, 10.0);
+    w.activity_mut(hero).expect("the hero").active = true;
     let h = w.place_mut(hero).expect("the hero");
     h.position = at;
     h.orientation = Vec3::new(1.0, 0.0, 0.0);
@@ -3291,7 +3293,7 @@ pub(super) fn list_read(w: &mut World, elements: &[(Option<String>, Option<u32>)
 /// parking place, inactive, its pool reference named `pool` and available, its id appended to the pool.
 pub(super) fn parked(w: &mut World, area: u32, tag: &str, pool: &str) -> u32 {
     let id = object(w, area, ObjectType::Creature, tag, crate::world::pool::PARKING);
-    w.get_mut(id).expect("the creature").active = false;
+    w.activity_mut(id).expect("the creature").active = false;
     w.ensure_pool_ref(id, pool);
     w.add_pooled_object(area, id);
     id
@@ -3632,7 +3634,7 @@ pub(super) fn tree_area() -> (World, u32, u32) {
 /// A creature alive and active at `at` in `area`.
 pub(super) fn alive_in(w: &mut World, area: u32, at: Vec3) -> u32 {
     let c = object(w, area, ObjectType::Creature, "c", at);
-    w.get_mut(c).expect("the creature").active = true;
+    w.activity_mut(c).expect("the creature").active = true;
     w.set_dead_for_test(c, false);
     c
 }

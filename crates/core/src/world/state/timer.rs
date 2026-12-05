@@ -527,7 +527,7 @@ impl World {
     /// an object spent inactive or held is not in the step of its next update.
     pub(crate) fn update_object_timer(&mut self, object: u32) {
         let now = self.world_timer();
-        if let Some(o) = self.get_mut(object) {
+        if let Some(o) = self.activity_mut(object) {
             o.timer.update(now);
         }
     }

@@ -225,16 +225,17 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         paragon_core::game::party::membership::add_non_party_follower(f.game.world, id); // CALL 0x006BEB09 in 0x006BE980
     }
     let data = f.game.tables;
+    // Its saved Active, which a follower saved ACTIVE or LOCKED_ACTIVE overrides (0x006BEA6D).
+    f.game.world.set_loaded_active(
+        id,
+        paragon_core::game::party::membership::load_from_struct_active(c.active, c.follower_state),
+    );
     if let Some(at) = f.game.world.place_mut(id) {
         at.position = paragon_core::math::Vec3::from_array(c.position);
         at.load_rotation(paragon_core::math::Quat::from_array(c.orientation));
     }
     if let Some(o) = f.game.world.get_mut(id) {
-        // Its saved Active, which a follower saved ACTIVE or LOCKED_ACTIVE overrides (0x006BEA6D).
-        o.set_loaded_active(paragon_core::game::party::membership::load_from_struct_active(
-            c.active,
-            c.follower_state,
-        ));
+
         for (key, value) in [
             ("allegiance.group", c.group),
             ("allegiance.team", c.team),
@@ -609,8 +610,10 @@ pub fn apply_saved(f: &mut Functions<'_>, id: u32, saved: &SavedObject) {
         SavedObject::Creature(c) => apply_creature(f, id, c),
         SavedObject::Placeable(p) => apply_placeable(f, id, p),
         SavedObject::Trigger(t) => {
+            if let Some(a) = f.game.world.activity_mut(id) {
+                a.active = t.active;
+            }
             if let Some(o) = f.game.world.get_mut(id) {
-                o.active = t.active;
                 set_vars(&mut o.locals, &t.vars);
                 // Its event script, where the save kept one: the common read `CCObject::LoadFromStruct` 0x00698ED0 reads
                 // 16221 (0x3f5d) and sets it over the template's only past 0x00699177 `CMP dword ptr [ESP + 0x48],0x0; JZ
@@ -628,8 +631,10 @@ pub fn apply_saved(f: &mut Functions<'_>, id: u32, saved: &SavedObject) {
             );
         }
         SavedObject::Waypoint(w) => {
+            if let Some(a) = f.game.world.activity_mut(id) {
+                a.active = w.active;
+            }
             if let Some(o) = f.game.world.get_mut(id) {
-                o.active = w.active;
                 crate::ui::fog::set_map_note(o, w.map_note);
             }
         }
@@ -818,7 +823,7 @@ mod tests {
         let mut world = World::default();
         let module = world.module();
         let id = world.add(ObjectType::Placeable, "p", "p", module, paragon_core::math::Vec3::ZERO);
-        world.get_mut(id).unwrap().active = true;
+        world.activity_mut(id).unwrap().active = true;
         (world, id)
     }
 
@@ -1093,13 +1098,13 @@ mod tests {
             useable: true,
             ..Default::default()
         });
-        let o = world.get(id).unwrap();
+        let (o, activity) = (world.get(id).unwrap(), world.activity(id).unwrap());
         assert_eq!(
-            paragon_core::world::objects::placeables::placeable_shapes(o, false, false, || true),
+            paragon_core::world::objects::placeables::placeable_shapes(o, activity, false, false, || true),
             paragon_core::world::objects::placeables::Shapes::Dead
         );
         assert_eq!(
-            paragon_core::world::objects::placeables::placeable_shapes(o, false, false, || false),
+            paragon_core::world::objects::placeables::placeable_shapes(o, activity, false, false, || false),
             paragon_core::world::objects::placeables::Shapes::Own
         );
         let (world, id) = placeable_loaded(SavedPlaceable {
@@ -1107,9 +1112,9 @@ mod tests {
             useable: true,
             ..Default::default()
         });
-        let o = world.get(id).unwrap();
+        let (o, activity) = (world.get(id).unwrap(), world.activity(id).unwrap());
         assert_eq!(
-            paragon_core::world::objects::placeables::placeable_shapes(o, false, false, || true),
+            paragon_core::world::objects::placeables::placeable_shapes(o, activity, false, false, || true),
             paragon_core::world::objects::placeables::Shapes::Own
         );
     }
@@ -1320,7 +1325,7 @@ mod tests {
                 id,
                 &saved,
             );
-            assert_eq!(world.get(id).unwrap().active, active, "state {state}");
+            assert_eq!(world.activity(id).unwrap().active, active, "state {state}");
         }
         let (mut world, id, _) = creature_in_area();
         let saved = SavedCreature {
@@ -1332,7 +1337,7 @@ mod tests {
             id,
             &saved,
         );
-        assert!(world.get(id).unwrap().active, "a saved Active stays");
+        assert!(world.activity(id).unwrap().active, "a saved Active stays");
     }
 
     /// 0x006BEB09: a set non-party byte (0x3F97) makes the creature a non-party follower (AddNonPartyFollower).

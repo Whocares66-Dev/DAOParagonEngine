@@ -277,7 +277,7 @@ fn stranger_and_item(g: &mut Bench, resref: &str) -> (u32, u32) {
 /// the creature and the sword.
 fn built(g: &mut Bench) -> (u32, u32) {
     let c = g.stranger();
-    g.w.get_mut(c).unwrap().active = true;
+    g.w.activity_mut(c).unwrap().active = true;
     let sword = g.create("sword", c, 1);
     assert!(g.equip_item(c, sword, MAIN, -1));
     crate::world::creature::set_sound_set::set_sound_set(&mut g.w, c, "ss_own", true);

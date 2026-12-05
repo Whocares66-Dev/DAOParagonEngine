@@ -262,7 +262,7 @@ fn a_probes_discs_are_the_active_creatures_shown_and_not_stealthed() {
         [a],
         "one in a room out of view is no disc"
     );
-    w.get_mut(a).unwrap().active = false;
+    w.activity_mut(a).unwrap().active = false;
     assert!(
         probe_discs(&mut w, hero, &[a, b]).is_empty(),
         "an inactive one is no disc"

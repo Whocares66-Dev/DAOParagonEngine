@@ -659,7 +659,7 @@ pub fn draw_made(
                         tag: o.tag.clone(),
                         at: place.position.glam(),
                         turn: Quat::from_rotation_z(place.facing().to_radians()),
-                        active: o.active,
+                        active: w.activity(id).is_some_and(|a| a.active),
                         vars: Vec::new(),
                         floats: Vec::new(),
                         texts: Vec::new(),

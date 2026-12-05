@@ -233,10 +233,11 @@ pub(crate) fn class_set_location(game: &mut Game<'_>, object: u32, area: u32, po
             // An object active (slot 0x6C) and visible (+0x1AC) is put in the area's scene at once (slot 0x104 with the
             // area's scene, +0x62C, CALL at 0x0069702F): a creature joins the scene's creatures now, not at the frame's
             // rebuild.
-            let shown = game
-                .world
-                .get(object)
-                .is_some_and(|o| o.active && o.scene.shown() && o.kind == ObjectType::Creature);
+            let shown = game.world.activity(object).is_some_and(|a| a.active)
+                && game
+                    .world
+                    .get(object)
+                    .is_some_and(|o| o.scene.shown() && o.kind == ObjectType::Creature);
             if shown {
                 game.world.scene_creatures.join(area, object);
             }

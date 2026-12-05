@@ -635,7 +635,7 @@ pub(crate) fn step_frame<'a>(c: &mut MovementController, mut f: Frame<'a>) -> (F
 pub(crate) fn in_area(w: &mut World, at: Vec3) -> u32 {
     let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
     let c = w.add(ObjectType::Creature, "c", "c", area, at);
-    w.get_mut(c).unwrap().active = true;
+    w.activity_mut(c).unwrap().active = true;
     c
 }
 
@@ -643,7 +643,7 @@ pub(crate) fn in_area(w: &mut World, at: Vec3) -> u32 {
 pub(crate) fn beside(w: &mut World, c: u32, at: Vec3) -> u32 {
     let area = w.place(c).unwrap().area;
     let o = w.add(ObjectType::Creature, "o", "o", area, at);
-    w.get_mut(o).unwrap().active = true;
+    w.activity_mut(o).unwrap().active = true;
     o
 }
 
@@ -674,7 +674,7 @@ pub(crate) fn on_game<'w, R>(
 /// A creature at `at` in the module's area (a default world's hero's), active.
 pub(crate) fn creature(w: &mut World, at: Vec3) -> u32 {
     let o = w.add(ObjectType::Creature, "c", "c", w.module(), at);
-    w.get_mut(o).unwrap().active = true;
+    w.activity_mut(o).unwrap().active = true;
     o
 }
 
@@ -1207,7 +1207,7 @@ pub(crate) fn hero_in_an_area(w: &mut World) -> u32 {
     let hero = w.hero();
     let area = w.add(ObjectType::Area, "area", "area", w.module(), Vec3::ZERO);
     w.put_in_area(hero, area);
-    w.get_mut(hero).unwrap().active = true;
+    w.activity_mut(hero).unwrap().active = true;
     hero
 }
 
@@ -1596,7 +1596,7 @@ pub(crate) fn segment_clear(from: Vec2, to: Vec2, discs: &[Disc], contact: &Cont
 /// 0x006BD591).
 pub(crate) fn in_room(w: &mut World, area: u32, at: Vec3) -> u32 {
     let c = w.add(ObjectType::Creature, "c", "c", area, at);
-    w.get_mut(c).unwrap().active = true;
+    w.activity_mut(c).unwrap().active = true;
     crate::world::creature::room_visibility::set_shown_in_room(w, c, true);
     c
 }

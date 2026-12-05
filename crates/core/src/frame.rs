@@ -532,7 +532,8 @@ pub fn update_out_of_turn(world: &mut World, id: u32) {
     use crate::gui::GameMode;
     if !world
         .get(id)
-        .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature && o.active)
+        .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
+        || !world.activity(id).is_some_and(|a| a.active)
     {
         return;
     }
@@ -701,7 +702,8 @@ fn owed_part(f: &mut Functions<'_>, frame: &Frame, owed: &Owed, done: &mut Dispa
         .game
         .world
         .get(id)
-        .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature && o.active)
+        .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
+        || !f.game.world.activity(id).is_some_and(|a| a.active)
     {
         return None;
     }
@@ -915,7 +917,7 @@ mod tests {
     fn creature(w: &mut World, tag: &str, level: i32) -> u32 {
         let area = w.place(w.hero()).unwrap().area;
         let id = w.add(ObjectType::Creature, tag, "", area, Vec3::ZERO);
-        w.get_mut(id).unwrap().active = true;
+        w.activity_mut(id).unwrap().active = true;
         crate::ai::ai_level::store_ai_level(w, id, level);
         id
     }
@@ -1054,7 +1056,7 @@ mod tests {
         let mut w = World::default();
         let area = w.place(w.hero()).unwrap().area;
         let p = w.add(ObjectType::Placeable, "lever", "", area, Vec3::ZERO);
-        w.get_mut(p).unwrap().active = true;
+        w.activity_mut(p).unwrap().active = true;
         w.get_mut(p)
             .unwrap()
             .commands
@@ -1078,7 +1080,7 @@ mod tests {
     fn placeable(w: &mut World) -> u32 {
         let area = w.place(w.hero()).unwrap().area;
         let p = w.add(ObjectType::Placeable, "chest", "", area, Vec3::ZERO);
-        w.get_mut(p).unwrap().active = true;
+        w.activity_mut(p).unwrap().active = true;
         p
     }
 
@@ -1272,7 +1274,7 @@ mod tests {
     fn item(w: &mut World, level: Option<i32>) -> u32 {
         let area = w.place(w.hero()).unwrap().area;
         let i = w.add(ObjectType::Item, "gem", "", area, Vec3::ZERO);
-        w.get_mut(i).unwrap().active = true;
+        w.activity_mut(i).unwrap().active = true;
         if let Some(level) = level {
             crate::ai::ai_level::set_ai_level(w, i, level);
         }
@@ -1435,7 +1437,7 @@ mod tests {
     fn finished_trigger(w: &mut World, active: bool) -> u32 {
         let area = w.place(w.hero()).unwrap().area;
         let t = w.add(ObjectType::Trigger, "trap", "", area, Vec3::ZERO);
-        w.get_mut(t).unwrap().active = true;
+        w.activity_mut(t).unwrap().active = true;
         w.add_command(
             t,
             crate::game::commands::CommandData {
@@ -1445,7 +1447,7 @@ mod tests {
         );
         w.start_next(t, &crate::game::NoTables);
         w.complete(t, crate::game::commands::SUCCESSFUL);
-        w.get_mut(t).unwrap().active = active;
+        w.activity_mut(t).unwrap().active = active;
         w.step += 1;
         t
     }
@@ -1481,7 +1483,7 @@ mod tests {
         let area = w.place(w.hero()).unwrap().area;
         let with_instant = |w: &mut World, kind: ObjectType| {
             let id = w.add(kind, "o", "", area, Vec3::ZERO);
-            w.get_mut(id).unwrap().active = true;
+            w.activity_mut(id).unwrap().active = true;
             w.effects_mut(id).unwrap().push(crate::game::effects::EffectData {
                 duration_type: crate::game::effects::DURATION_INSTANT,
                 ..Default::default()
@@ -1532,8 +1534,8 @@ mod tests {
         let aoe = |w: &mut World, duration_ms: u32| {
             let area = w.place(w.hero()).unwrap().area;
             let id = w.add(ObjectType::AreaOfEffect, "aoe", "", area, Vec3::ZERO);
+            w.activity_mut(id).unwrap().active = true;
             let o = w.get_mut(id).unwrap();
-            o.active = true;
             o.aoe = Some(crate::game::combat::aoe::AoeData {
                 row: 0,
                 shape: 0,
@@ -1586,8 +1588,8 @@ mod tests {
         let aoe = |w: &mut World, duration_ms: u32| {
             let area = w.place(w.hero()).unwrap().area;
             let id = w.add(ObjectType::AreaOfEffect, "aoe", "", area, Vec3::ZERO);
+            w.activity_mut(id).unwrap().active = true;
             let o = w.get_mut(id).unwrap();
-            o.active = true;
             o.aoe = Some(crate::game::combat::aoe::AoeData {
                 duration_ms,
                 duration_type: crate::game::effects::DURATION_TEMPORARY,
@@ -1614,7 +1616,7 @@ mod tests {
         update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
         assert!(w.get(lasting).unwrap().current.is_none(), "its finished command ended");
         assert!(w.finished(spent), "destroying itself, its step not run");
-        assert!(w.get(spent).unwrap().destroy_pending);
+        assert!(w.activity(spent).unwrap().destroy_pending);
     }
 
     /// The order is the slice's lists, never a hash map's: the same world updates its creatures in the same order every run.
@@ -1676,13 +1678,13 @@ mod tests {
         assert!(turn.twitch_in_ambient() && !turn.twitch_in_statue_block());
         // The controlled creature's statue block runs the party's update.
         let hero = w.hero();
-        w.get_mut(hero).unwrap().active = true;
+        w.activity_mut(hero).unwrap().active = true;
         /// Fixture: the controlled creature's AI level (`CSERVERAIMASTER_AI_LEVEL_VERY_HIGH`).
         const CONTROLLED_LEVEL: i32 = 4;
         crate::ai::ai_level::store_ai_level(&mut w, hero, CONTROLLED_LEVEL);
         assert!(turn_of(&w, hero).is_some_and(|t| t.controlled && t.party_update()));
         // Inactive: the update returns at its head, and nothing of it runs.
-        w.get_mut(c).unwrap().active = false;
+        w.activity_mut(c).unwrap().active = false;
         assert_eq!(turn_of(&w, c), None);
     }
 
@@ -1820,7 +1822,7 @@ mod tests {
         w.slice.set_clock(|| 0);
         let a = creature(&mut w, "a", 1);
         let b = creature(&mut w, "b", 1);
-        w.get_mut(b).unwrap().active = false;
+        w.activity_mut(b).unwrap().active = false;
         /// Fixture: one frame's milliseconds.
         const FRAME_MS: f32 = 16.0;
         let mut stepped = Vec::new();

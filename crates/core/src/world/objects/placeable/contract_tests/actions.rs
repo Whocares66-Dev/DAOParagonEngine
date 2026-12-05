@@ -380,9 +380,9 @@ fn a_door_opens_and_closes_by_its_state_table() {
     for (step, action, success, after) in steps {
         assert_eq!(answer(&mut w, action, success, 0), after, "{step}");
     }
-    assert!(seen(&w, door).active);
+    assert!(w.activity(door).unwrap().active);
     functions(&mut w, &data, None).set_placeable_state(door, 3);
-    assert!(seen(&w, door).active, "still drawn");
+    assert!(w.activity(door).unwrap().active, "still drawn");
     assert_eq!(interactive_byte(&w, door), Some(0));
 }
 

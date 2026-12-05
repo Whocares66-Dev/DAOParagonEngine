@@ -51,8 +51,9 @@ fn a_bound_object_is_made_active_and_shown() {
     ] {
         let (mut w, o) = hidden(kind);
         bind_effects(&mut w, &mut Watch::default(), o);
+        let active = w.activity(o).unwrap().active;
         let o = w.get(o).unwrap();
-        assert!(o.active && o.scene.shown() && o.scene.listed(), "{case}");
+        assert!(active && o.scene.shown() && o.scene.listed(), "{case}");
     }
 }
 
@@ -200,7 +201,7 @@ fn a_creature_is_bound_unless_its_conversation_holds_it_bound() {
         let mut watch = Watch::default();
         bind_object(&mut w, &mut watch, through.then_some(&mut list), c);
         between(&mut w, &mut list, c);
-        let active = w.get(c).unwrap().active;
+        let active = w.activity(c).unwrap().active;
         w.get_mut(c).unwrap().commands.push_back(command(false));
         w.bark_clears.clear();
         bind_object(&mut w, &mut watch, through.then_some(&mut list), c);
@@ -211,7 +212,7 @@ fn a_creature_is_bound_unless_its_conversation_holds_it_bound() {
         );
         assert_eq!(w.get(c).unwrap().commands.is_empty(), binds, "{case}: the clear");
         assert_eq!(w.bark_clears.is_empty(), !(binds && through), "{case}: the barks");
-        assert_eq!(w.get(c).unwrap().active, binds || active, "{case}: made active");
+        assert_eq!(w.activity(c).unwrap().active, binds || active, "{case}: made active");
         if through {
             assert_eq!(list.bound_ids(), [c], "{case}: bound");
             assert!(list.remove_marked().1.is_empty(), "{case}: unmarked");

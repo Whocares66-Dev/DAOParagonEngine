@@ -227,7 +227,7 @@ pub fn step_commands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) 
     // The step runs only for an active object (its byte +0x2C5, `CMP byte ptr [ESI + 0x2c5], 0x0 / JZ 0x0073d44f`): one made
     // inactive earlier in its own update (its heartbeat's SetObjectActive) neither runs its sub-action nor begins the next
     // command, as the head's end of a finished one (`World::take_finished`) does not.
-    if !cx.game.world.get(object).is_some_and(|o| o.active) {
+    if !cx.game.world.activity(object).is_some_and(|o| o.active) {
         return;
     }
     // In an effect's pose: nothing else is done until it ends.
@@ -255,7 +255,7 @@ pub fn step_commands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) 
 /// the starts that need a creature add nothing for it ([`crate::game::carry_out::sub_actions::adds_nothing`]), so their
 /// command ends with success at the next step.
 pub fn step_object_commands(world: &mut World, tables: &dyn Data, object: u32, update_ms: f32) {
-    if !world.get(object).is_some_and(|o| o.active) {
+    if !world.activity(object).is_some_and(|o| o.active) {
         return;
     }
     if world.get(object).is_some_and(|o| o.current.is_none()) {

@@ -17,7 +17,9 @@ impl Functions<'_> {
         // 0 the answer began as is pushed.
         let (object, _, _) = Self::pop_object_property(m, args)?;
         m.push(Value::Int(
-            self.game.world.object(object).is_some_and(|o| o.is_active()).into(),
+            (self.game.world.object(object).is_some()
+                && self.game.world.activity(object).is_some_and(|a| a.is_active()))
+            .into(),
         ));
         Ok(())
     }

@@ -105,7 +105,8 @@ impl StampSync {
             };
             // Its gates are `IsDead` and the active byte (+0x2C5) alone: a creature whose deactivation is pending (+0x421, on
             // its way out) is active still and places.
-            let want = CreatureStamp::place_obstacle(dead, o.active, stands).filter(|_| !playing_dead);
+            let want = CreatureStamp::place_obstacle(dead, world.activity(id).is_some_and(|a| a.active), stands)
+                .filter(|_| !playing_dead);
             let Some(grid) = world.walk_grid_mut(area) else {
                 return placed_now;
             };

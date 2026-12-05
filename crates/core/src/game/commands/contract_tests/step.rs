@@ -206,18 +206,18 @@ fn an_inactive_owner_starts_runs_and_ends_nothing() {
     let (mut s, c) = alone();
     let wait = s.wait(c, 0.1);
     s.give(c, &wait);
-    s.w.get_mut(c).unwrap().active = false;
+    s.w.activity_mut(c).unwrap().active = false;
     s.frames(3);
     assert_eq!((s.current(c), s.waiting(c)), (0, vec![WAIT]), "nothing starts");
-    s.w.get_mut(c).unwrap().active = true;
+    s.w.activity_mut(c).unwrap().active = true;
     s.frames(3);
     assert_eq!(s.current(c), WAIT);
     assert!(s.w.finished(c), "run out, waiting for the next step's head");
-    s.w.get_mut(c).unwrap().active = false;
+    s.w.activity_mut(c).unwrap().active = false;
     s.frames(3);
     assert_eq!(s.current(c), WAIT, "nothing ends");
     assert!(s.completes(c).is_empty());
-    s.w.get_mut(c).unwrap().active = true;
+    s.w.activity_mut(c).unwrap().active = true;
     s.frame(FRAME_MS);
     assert_eq!(s.completes(c), [(WAIT, SUCCESSFUL)]);
     // Nothing is run: a wait under way is not counted while its owner is inactive.
@@ -225,10 +225,10 @@ fn an_inactive_owner_starts_runs_and_ends_nothing() {
     let wait = s.wait(c, 0.1);
     s.give(c, &wait);
     s.frame(FRAME_MS);
-    s.w.get_mut(c).unwrap().active = false;
+    s.w.activity_mut(c).unwrap().active = false;
     s.frames(5);
     assert!(!s.w.finished(c), "the wait is not run");
-    s.w.get_mut(c).unwrap().active = true;
+    s.w.activity_mut(c).unwrap().active = true;
     s.frames(3);
     assert_eq!(s.completes(c), [(WAIT, SUCCESSFUL)], "it runs and ends once active");
 }
@@ -319,13 +319,13 @@ fn a_start_that_adds_no_sub_action_ends_with_success_at_the_next_step() {
     }
     fn object(s: &mut Stage, kind: ObjectType, command: CommandData) -> u32 {
         let o = s.w.add(kind, "o", "o", s.area, Vec3::ZERO);
-        s.w.get_mut(o).unwrap().active = true;
+        s.w.activity_mut(o).unwrap().active = true;
         s.w.add_command(o, command);
         o
     }
     fn placeables_move(s: &mut Stage) -> (u32, i32) {
         let chest = s.w.add(ObjectType::Placeable, "chest", "chest", s.area, Vec3::ZERO);
-        s.w.get_mut(chest).unwrap().active = true;
+        s.w.activity_mut(chest).unwrap().active = true;
         let here = crate::test_support::location_cell();
         let walk = s.cmd(chest, COMMAND_MOVE_TO_LOCATION, &[here, I(1), I(0)]).remove(0);
         s.give(chest, &walk);
@@ -1793,12 +1793,13 @@ fn a_move_or_animation_ending_with_a_pending_deactivation_deactivates_its_owner(
         for is_static in [false, true] {
             o.commands.push_back(CommandData { is_static, ..of(WAIT) });
         }
-        o.deactivating = marked;
+        w.activity_mut(c).unwrap().deactivating = marked;
         w.command_ended(c, &CommandData { silent, ..of(kind) }, status, status != CLEARED);
+        let a = w.activity(c).unwrap();
         let o = w.get(c).unwrap();
-        assert_eq!(o.active, !inactive, "{case}");
+        assert_eq!(a.active, !inactive, "{case}");
         if inactive {
-            assert!(!o.deactivating, "{case}: the mark cleared");
+            assert!(!a.deactivating, "{case}: the mark cleared");
             assert_eq!(
                 o.commands.iter().map(|q| q.is_static).collect::<Vec<_>>(),
                 [true],
@@ -1816,7 +1817,7 @@ fn a_move_or_animation_ending_with_a_pending_deactivation_deactivates_its_owner(
     s.frame(FRAME_MS);
     s.clear(c, true);
     assert_eq!((s.current(c), s.previous(c)), (0, MOVE_TO_LOCATION));
-    assert!(!s.w.get(c).unwrap().active);
+    assert!(!s.w.activity(c).unwrap().active);
     assert!(!active(&mut s, c), "GetObjectActive answers false");
     assert!(s.completes(c).iter().any(|&(kind, _)| kind == MOVE_TO_LOCATION));
 }
@@ -1828,12 +1829,13 @@ fn a_party_members_pending_deactivation_is_only_cleared() {
     for kind in [MOVE_TO_LOCATION, PLAY_ANIMATION] {
         let (mut w, _, c) = owner();
         crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
+        w.activity_mut(c).unwrap().deactivating = true;
         let o = w.get_mut(c).unwrap();
-        o.deactivating = true;
         o.commands.push_back(of(WAIT));
         w.command_ended(c, &of(kind), SUCCESSFUL, true);
+        let a = w.activity(c).unwrap();
+        assert!(a.active && !a.deactivating, "type {kind}");
         let o = w.get(c).unwrap();
-        assert!(o.active && !o.deactivating, "type {kind}");
         assert_eq!(o.commands.len(), 1, "type {kind}");
     }
 }
@@ -1844,8 +1846,8 @@ fn a_party_members_pending_deactivation_is_only_cleared() {
 fn a_mark_set_after_a_moves_end_is_not_carried_out_by_it() {
     let (mut w, _, c) = owner();
     failed(&mut w, c, of(MOVE_TO_LOCATION), -4);
-    w.get_mut(c).unwrap().deactivating = true;
-    let o = w.get(c).unwrap();
+    w.activity_mut(c).unwrap().deactivating = true;
+    let o = w.activity(c).unwrap();
     assert!(o.active && o.deactivating);
 }
 

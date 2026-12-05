@@ -110,12 +110,12 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
             if let Some(c) = o.creature_data_mut() {
                 c.morph_name = character::set_morph_name(&t.head_morph).to_owned();
             }
-            o.set_loaded_active(active);
             // The location's orientation vector as it is (`CCObject::SetOrientation` at 0x00669734), (0, 0, 0) for a
             // default location's.
             if let Some(at) = game.world.place_mut(id) {
                 at.orientation = l.vector();
             }
+            game.world.set_loaded_active(id, active);
             // A made object is out of the scene until something shows it: `CCObject`'s constructor (0x00699670) zeroes the
             // shown byte (+0x18C), the visibility target (+0x18D) and the fade's alpha (+0x190). `SetActive` (0x00698CD0)
             // then asks the band pass for its `SetVisible(1)` (0x0069A950), which fades it in over half a second in explore

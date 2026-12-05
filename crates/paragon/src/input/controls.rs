@@ -515,7 +515,8 @@ impl HeldShapes {
             .filter_map(|(id, at, capsules)| {
                 let c = w
                     .get(*id)
-                    .filter(|c| c.kind == paragon_core::world::state::object::ObjectType::Creature && c.active)?;
+                    .filter(|c| c.kind == paragon_core::world::state::object::ObjectType::Creature)
+                    .filter(|_| w.activity(*id).is_some_and(|a| a.active))?;
                 let (ps, height) = body_size(install, c);
                 // The creature's selection actor, posed by `UpdateCoarseSelectionActor` (0x006A6FF0, called at 0x006AA8CE).
                 let selection = (mask & paragon_core::input::pick::SELECTION != 0 && !w.creature_dead(*id))
@@ -625,7 +626,12 @@ fn creature_bodies<'a>(
             let c = w
                 .ecs()
                 .get::<paragon_core::world::state::object::Object>(drawn.0)
-                .filter(|c| c.kind == paragon_core::world::state::object::ObjectType::Creature && c.active)?;
+                .filter(|c| c.kind == paragon_core::world::state::object::ObjectType::Creature)
+                .filter(|_| {
+                    w.ecs()
+                        .get::<paragon_core::world::state::activity::Activity>(drawn.0)
+                        .is_some_and(|a| a.active)
+                })?;
             let (ps, height) = size(c);
             let id = c.id;
             let met = |(a, b, r): (Vec3, Vec3, f32)| body_hit(ray, a, b, r);
@@ -699,7 +705,12 @@ fn cursor_pick_traced(
             let Some(c) = w
                 .ecs()
                 .get::<paragon_core::world::state::object::Object>(drawn.0)
-                .filter(|c| c.kind == paragon_core::world::state::object::ObjectType::Creature && c.active)
+                .filter(|c| c.kind == paragon_core::world::state::object::ObjectType::Creature)
+                .filter(|_| {
+                    w.ecs()
+                        .get::<paragon_core::world::state::activity::Activity>(drawn.0)
+                        .is_some_and(|a| a.active)
+                })
             else {
                 continue;
             };
@@ -1185,7 +1196,7 @@ mod tests {
             area,
             Vec3::from_array(free).core(),
         );
-        w.get_mut(other).unwrap().active = true;
+        w.activity_mut(other).unwrap().active = true;
         assert!(
             paragon_core::world::placement::safe_probe(&w, &paragon_core::game::NoTables, hero, false)
                 .discs

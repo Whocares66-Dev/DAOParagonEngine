@@ -216,7 +216,7 @@ impl paragon_core::gui::floaty::Frame for Frame<'_> {
                 crate::render::glow::creature_can_glow(self.w, self.install, id)
             }
             // `CCPlaceable::CanGlow` 0x0074BCF0 (slot 0x19C at 0x0074CA9B) of its +0x23C.
-            _ => paragon_core::world::interact::can_glow(o, o.shown_in_room),
+            _ => paragon_core::world::interact::can_glow(self.w, id, o.shown_in_room),
         }
     }
 

@@ -1109,13 +1109,13 @@ mod tests {
         // active. Removed, it stays active.
         assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(f)]), [I(0)]);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(0)]);
-        w.get_mut(f).unwrap().active = false;
+        w.activity_mut(f).unwrap().active = false;
         assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(f)]), [I(1)]);
-        assert!(w.get(f).unwrap().active);
+        assert!(w.activity(f).unwrap().active);
         assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(f)]), [I(0)]);
         call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(f)]);
         assert!(w.party_state.membership.non_party().is_empty());
-        assert!(w.get(f).unwrap().active);
+        assert!(w.activity(f).unwrap().active);
         // The heartbeat is kept until ended.
         call(&mut w, hero, INIT_HEARTBEAT, &[O(f), Value::Float(2.0)]);
         assert_eq!(

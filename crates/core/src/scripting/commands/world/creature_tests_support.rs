@@ -49,7 +49,7 @@ pub(crate) mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let hero = w.hero();
         w.put_in_area(hero, area);
-        w.get_mut(hero).unwrap().active = false;
+        w.activity_mut(hero).unwrap().active = false;
         let me = w.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
         w.get_mut(me).unwrap().allegiance.group = GROUP_PC;
         let other = w.add(ObjectType::Creature, "o", "o", area, Vec3::new(5.0, 0.0, 0.0));

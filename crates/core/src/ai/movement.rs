@@ -2719,9 +2719,9 @@ mod controller_tests {
             .controller
             .ghost = 0;
         // An inactive creature.
-        w.get_mut(other).unwrap().active = false;
+        w.activity_mut(other).unwrap().active = false;
         assert!(!meets_other(&mut w));
-        w.get_mut(other).unwrap().active = true;
+        w.activity_mut(other).unwrap().active = true;
         assert!(meets_other(&mut w));
         // Dying, its DEATH not yet raised: the controller it had still stands.
         crate::test_support::set_health(&mut w, other, 0.0);

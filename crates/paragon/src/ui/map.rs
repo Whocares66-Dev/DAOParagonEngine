@@ -557,7 +557,7 @@ fn pins(
             };
             if matches!(o.kind, ObjectType::Creature | ObjectType::Placeable)
                 && place.area == plot_area
-                && o.is_active()
+                && w.activity(id).is_some_and(|a| a.is_active())
                 && o.map_marker.plot_giver
             {
                 givers.extend(object(id, names));

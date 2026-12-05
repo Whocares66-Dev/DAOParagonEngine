@@ -185,7 +185,7 @@ fn killed(w: &mut World, _: &mut Sight, _: u32, b: u32) {
     set(w, b, HEALTH, CURRENT, 0.0);
 }
 fn made_inactive(w: &mut World, _: &mut Sight, _: u32, b: u32) {
-    w.get_mut(b).unwrap().active = false;
+    w.activity_mut(b).unwrap().active = false;
 }
 fn sixty_on_the_ground(w: &mut World, _: &mut Sight, _: u32, b: u32) {
     w.place_mut(b).unwrap().position = Vec3::new(36.0, 48.0, 0.0);
@@ -696,7 +696,7 @@ fn a_door_blocks_sight_while_closed_and_active() {
         let door = placeable(&mut w, area, Vec3::ZERO);
         let o = w.get_mut(door).unwrap();
         o.placeable.as_mut().unwrap().load(state);
-        o.active = door_is == Door::Active;
+        w.activity_mut(door).unwrap().active = door_is == Door::Active;
         let seen = crate::game::combat::perception::blocks_sight(&w, &rows, door);
         assert_eq!(if seen { Blocks::Blocking } else { Blocks::Clear }, blocks, "{case}");
     }

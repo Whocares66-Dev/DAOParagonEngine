@@ -103,7 +103,8 @@ impl ObjectType {
 ///
 /// One component of the object's entity, beside its [`ObjectId`](crate::world::state::object_table::ObjectId) and
 /// [`Kind`](crate::world::state::object_table::Kind): its groups leave it as components of their own as their areas
-/// become the ECS's (#532), as the effects it holds have ([`Effects`](crate::world::state::effects_holder::Effects)).
+/// become the ECS's (#532), as the effects it holds have ([`Effects`](crate::world::state::effects_holder::Effects))
+/// and its activity ([`Activity`](crate::world::state::activity::Activity)).
 #[derive(Clone, Debug, bevy_ecs::component::Component)]
 pub struct Object {
     pub id: u32,
@@ -111,13 +112,6 @@ pub struct Object {
     pub tag: String,
     /// Its template's name (a `.utc`, `.utp`, ... without the extension).
     pub resref: String,
-    pub active: bool,
-    /// A deactivation pending: the exe's creature byte +0x421, set by a CommandMoveToLocation with
-    /// bDeactivateAtEnd when it starts (0x00745770, lib-agent-2's reading) and cleared by
-    /// SetActive. While set the object answers inactive (`is_active`); the move's end, however it
-    /// ends, deactivates it (commands.rs). The exe's animated SetObjectActive(FALSE) sets it too
-    /// (0x00661B1F); that animation is not played here, so nothing else sets it.
-    pub deactivating: bool,
     /// The steps of `current` still to run ([`crate::game::carry_out::SubActionList`], the exe's `CurrentActionQueue`
     /// at +0x2DC): a command under way whose list is empty is done and ends with success at the head of the object's
     /// next step (`StepCommands` 0x0073D320 at 0x0073D360), unless a clear takes it first.
@@ -194,13 +188,8 @@ pub struct Object {
     /// before the script runs (0x00698669) and puts back what it was after (0x00698828), so a script run on another object
     /// reads that object's own, none outside a delivery. Set by [`crate::vm::events::run_event`](crate::scripting::events::run_event).
     pub current_event: Option<crate::scripting::events::EventData>,
-    /// Its update timer (`CCObject` +0x2B8; an area's own): the world time of its last update and the step that update
-    /// took, which is the time its effects count ([`crate::world::World::update_object_timer`]).
-    pub timer: crate::world::state::timer::ObjectTimer,
     /// Its properties, one per row of properties.gda and of HeroicStats ([`crate::world::properties::set`]).
     pub properties: crate::world::properties::set::CreatureProperties,
-    /// The destroy-pending flag (+0x2BD), set by `DestroyObject` (0x00696A60) with its event 0xB in the queue ([`destroy`](crate::world::destroy)).
-    pub destroy_pending: bool,
     /// Its model as the app's performer last posed it, for every object posed: what the presentation reports back for the
     /// rules to read (where a hook is, how the model is turned; [`crate::world::state::posed`]).
     pub posed: crate::world::state::posed::Posed,
@@ -247,8 +236,7 @@ pub struct Object {
     pub interaction: Interaction,
     /// Whether the area map marks it as one with a plot to give.
     pub map_marker: MapMarker,
-    /// Its AI level and the script's pin on it.
-    pub ai_level: AiLevel,
+
     /// Its name (`CCObject` +0xD4, a `LocString`): what its template's LocName, SetLocName or SetName gave it.
     pub name: TlkString,
     /// Its purse and its backpack's size, where its items are kept in an `Inventory` or an `ItemRepository`.
@@ -524,7 +512,8 @@ crate::record! { Purse {
 } }
 
 impl Object {
-    /// The object's records, each by its name and as its fields' view ([`record::view`]): what the remote control prints.
+    /// The object's records, each by its name and as its fields' view ([`record::view`]): what the remote control
+    /// prints, with its activity's ([`Activity::records`](crate::world::state::activity::Activity::records)).
     pub fn records(&self) -> Vec<(&'static str, record::Value)> {
         use record::{Value::Record as R, view};
         [
@@ -533,7 +522,7 @@ impl Object {
             ("removal", R(view(&self.removal))),
             ("interaction", R(view(&self.interaction))),
             ("map_marker", R(view(&self.map_marker))),
-            ("ai_level", R(view(&self.ai_level))),
+
             ("scene", R(view(&self.scene))),
             ("name", record::Value::Tlk(self.name.clone())),
             ("purse", R(view(&self.purse))),
@@ -608,7 +597,7 @@ impl Object {
             "removal" => record::set(&mut self.removal, rest, value),
             "interaction" => record::set(&mut self.interaction, rest, value),
             "map_marker" => record::set(&mut self.map_marker, rest, value),
-            "ai_level" => record::set(&mut self.ai_level, rest, value),
+
             "scene" => record::set(&mut self.scene, rest, value),
             "name" => self.name.set(rest, value),
             "purse" => record::set(&mut self.purse, rest, value),
@@ -637,7 +626,7 @@ impl Object {
             "removal" => record::get(&self.removal, rest),
             "interaction" => record::get(&self.interaction, rest),
             "map_marker" => record::get(&self.map_marker, rest),
-            "ai_level" => record::get(&self.ai_level, rest),
+
             "scene" => record::get(&self.scene, rest),
             "name" => self.name.get(rest),
             "purse" => record::get(&self.purse, rest),
@@ -701,19 +690,6 @@ impl Object {
         self.unavailable_levels = forced_unavailable_levels(lod);
     }
 
-    /// Its activity as a load gives it: one loaded inactive is out of the scene at once (`SetActive(0)` at load is
-    /// `SetVisible(0)` in the loading mode, which does not fade).
-    pub fn set_loaded_active(&mut self, active: bool) {
-        self.active = active;
-        if !active {
-            // The list's entry goes with the next frame's fade pass (`tick_scene`), which sees the two differ.
-            let (listed, always_visible) = (self.scene.listed(), self.scene.always_visible);
-            self.scene = crate::world::objects::scene::Scene::gone();
-            self.scene.set_listed(listed);
-            self.scene.always_visible = always_visible;
-        }
-    }
-
     /// Whether a destroy event destroys it (+0x2BC): as `SetDestroyable` or the host (the
     /// template's IsDestroyable) set it, else TRUE, `CCObject`'s constructor's (0x00699AFD); never
     /// the module, an area, the party, a world map or a pin, which are not `CCObject`s.
@@ -723,6 +699,21 @@ impl Object {
 }
 
 impl World {
+    /// An object's activity as a load gives it: one loaded inactive is out of the scene at once (`SetActive(0)` at load
+    /// is `SetVisible(0)` in the loading mode, which does not fade).
+    pub fn set_loaded_active(&mut self, id: u32, active: bool) {
+        if let Some(a) = self.activity_mut(id) {
+            a.active = active;
+        }
+        if !active && let Some(o) = self.get_mut(id) {
+            // The list's entry goes with the next frame's fade pass (`tick_scene`), which sees the two differ.
+            let (listed, always_visible) = (o.scene.listed(), o.scene.always_visible);
+            o.scene = crate::world::objects::scene::Scene::gone();
+            o.scene.set_listed(listed);
+            o.scene.always_visible = always_visible;
+        }
+    }
+
     /// A made object put as `CCObject`'s constructor leaves it (0x00699670): the visible byte (+0x1AC) clear (0x00699841), so
     /// out of the scene, and the registered byte (+0x431) clear (0x006999CE), so not on `ClientAIMaster`'s id list. Its first
     /// `SetVisible(1)` (0x0069A950) lists it (`AddObject` 0x00649BE0 at 0x0069A9A6), behind what was shown before it
@@ -792,20 +783,11 @@ impl World {
     }
 }
 
-impl Object {
-    /// Whether it is active as the exe's test answers (0x00699FA0: +0x2C5 set and +0x421 clear,
-    /// dev/PARTY.md): active and no deactivation pending. `GetObjectActive` and the searches'
-    /// filter (0x0067FEC0) ask it.
-    pub fn is_active(&self) -> bool {
-        self.active && !self.deactivating
-    }
-}
-
 /// An object's activity set while the game runs: the byte's write of `CCObject::SetActive` (0x00698CD0; `CMP` at 0x00698CFC,
 /// `MOV` at 0x00698D02), and a change handed to the host's pictures (`Pictures::activity`). Whether it changed. The whole
 /// function is [`World::set_active`].
 pub fn set_object_active(world: &mut World, id: u32, active: bool) -> bool {
-    let Some(o) = world.get_mut(id) else {
+    let Some(o) = world.activity_mut(id) else {
         return false;
     };
     let changed = o.active != active;

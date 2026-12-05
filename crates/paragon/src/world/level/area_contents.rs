@@ -759,8 +759,8 @@ fn make_area_contents(
             area_object,
             placed.at.core(),
         );
-        if let Some(o) = world.get_mut(object) {
-            o.active = placed.active;
+        if let Some(a) = world.activity_mut(object) {
+            a.active = placed.active;
         }
         if let Some(o) = world.place_mut(object) {
             // Its facing from the area's orientation, as a waypoint's above, before anything reads it (#284). Its shapes
@@ -865,7 +865,7 @@ fn make_area_contents(
         finish.push(Finish::Placeable {
             entity,
             object,
-            hidden: !world.get(object).is_some_and(|o| o.active),
+            hidden: !world.activity(object).is_some_and(|o| o.active),
             usable: !bare,
         });
         if !bare {
@@ -969,6 +969,9 @@ fn make_area_contents(
         }
         let mut template_abilities = Vec::new();
         let mut start_row = None;
+        if let Some(a) = world.activity_mut(object) {
+            a.active = placed.active;
+        }
         if let Some(o) = world.get_mut(object) {
             // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at 0x00748CB9), a
             // save's laid over it below.
@@ -977,7 +980,6 @@ fn make_area_contents(
             {
                 c.morph_name = paragon_core::animation::character::set_morph_name(&t.head_morph).to_owned();
             }
-            o.active = placed.active;
             o.appearance = appearance.unwrap_or(0);
             if let Some(t) = template {
                 // sf-creatures (#18): kept with the object, as CreateObject keeps a made one's, so that it is drawn
