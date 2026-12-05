@@ -24,6 +24,8 @@
 //! - [`gda`]: a data table (`.gda`): its columns by hash, its rows, a cell read as the exe reads it or by its type.
 //! - [`m2da`]: the merged tables as the game's table store builds them from the `.gda` files, and its tables by id and
 //!   by name.
+//! - [`tlk`]: a talk table (`.tlk`): its slots and the exe's hashed search for a string id.
+//! - [`talk_tables`]: the game's list of talk tables: a name's tables loaded, the gender's reorder, an id's text.
 
 
 
@@ -40,4 +42,8 @@ pub mod gff4;
 pub mod m2da;
 pub mod plot;
 pub mod resources;
+
+
+pub mod talk_tables;
 pub mod template;
+pub mod tlk;
