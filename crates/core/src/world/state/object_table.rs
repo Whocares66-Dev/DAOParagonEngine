@@ -1,8 +1,9 @@
 //! `WorldDatabase` with its `IdPool`s and `CGameObjectArray`: an object made, found by its id, given another id,
 //! destroyed.
 //!
-//! Each object is an entity of the Bevy world under [`World`]: its [`ObjectId`], its [`Kind`], its [`Object`], the
-//! [`Effects`] it holds and its [`Activity`]. The id is the exe's (the pools of
+//! Each object is an entity of the Bevy world under [`World`]: its [`ObjectId`], its [`Kind`], its [`Object`], and the
+//! groups that have left `Object` as components of their own: the [`Effects`] it holds, where it is ([`Place`]), its
+//! [`Activity`], its commands ([`Orders`]) and its script state ([`ScriptState`]). The id is the exe's (the pools of
 //! [`WorldIds`](crate::world::area_index::WorldIds)), the one a script, a save or a test sees; the entity is never seen
 //! outside. [`Objects`] finds an entity by its id, kept by the id's own hooks, in ascending id order, the order every
 //! pass over the objects takes.
@@ -331,8 +332,8 @@ impl World {
         self.0.get_mut::<Object>(entity).map(Mut::into_inner)
     }
 
-    /// The objects of `made` moved into this world under their ids (each one's kind, object, effects and activity), in
-    /// place of this world's, which are despawned with their entities; `made`'s id pools with them. The Bevy world
+    /// The objects of `made` moved into this world under their ids (each one's kind, object, effects, place, activity,
+    /// orders and script state), in place of this world's, which are despawned with their entities; `made`'s id pools with them. The Bevy world
     /// itself is kept: a host's own entities and resources stay, and what it kept on an old object's entity goes with
     /// that entity.
     pub(crate) fn replace_objects(&mut self, made: &mut World) {
@@ -344,10 +345,21 @@ impl World {
             let Some(entity) = made.entity_of(id) else {
                 continue;
             };
-            if let Some((kind, object, effects, place, activity, orders, script_state)) =
-                made.0.entity_mut(entity).take::<(Kind, Object, Effects, Place, Activity, Orders, ScriptState)>()
+            if let Some((kind, object, effects, place, activity, orders, script_state)) = made
+                .0
+                .entity_mut(entity)
+                .take::<(Kind, Object, Effects, Place, Activity, Orders, ScriptState)>()
             {
-                self.0.spawn((ObjectId(id), kind, object, effects, place, activity, orders, script_state));
+                self.0.spawn((
+                    ObjectId(id),
+                    kind,
+                    object,
+                    effects,
+                    place,
+                    activity,
+                    orders,
+                    script_state,
+                ));
             }
         }
         self.0.resource_mut::<Objects>().ids = made.0.resource::<Objects>().ids;

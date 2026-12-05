@@ -777,7 +777,6 @@ mod tests {
             }
             let a = world.activity(c).unwrap();
             assert!(!a.active && !a.deactivating, "{end}");
-            let o = world.get(c).unwrap();
             assert!(
                 world.orders(c).unwrap().commands.is_empty() && world.orders(c).unwrap().current.is_none(),
                 "{end}"
@@ -812,7 +811,6 @@ mod tests {
         world.advance_step();
         let a = world.activity(chest).unwrap();
         assert!(a.active && !a.deactivating);
-        let o = world.get(chest).unwrap();
         assert_eq!(
             world.orders(chest).unwrap().previous.as_ref().map(|p| p.kind),
             Some(crate::game::commands::MOVE_TO_LOCATION)

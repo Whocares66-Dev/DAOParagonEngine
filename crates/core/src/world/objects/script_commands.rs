@@ -1027,7 +1027,6 @@ mod tests {
                 Value::Int(0),
             ],
         );
-        let o = w.get(c).unwrap();
         let queued = w
             .orders(c)
             .unwrap()
@@ -1848,13 +1847,11 @@ mod creature_set_active_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         w.activity_mut(c).unwrap().deactivating = true;
-        let o = w.get_mut(c).unwrap();
         w.orders_mut(c).unwrap().commands.push_back(wait());
         let host = Ground::default();
         set(&mut w, &host, c, true);
         let a = w.activity(c).unwrap();
         assert!(a.active && !a.deactivating);
-        let o = w.get(c).unwrap();
         assert_eq!(w.orders(c).unwrap().commands.len(), 1);
         assert_eq!(position(&w, c), Vec3::ZERO);
         assert_eq!(host.searches.get(), 0);
@@ -1877,7 +1874,6 @@ mod creature_set_active_tests {
         w.set_active(c, false);
         let a = w.activity(c).unwrap();
         assert!(a.active && !a.deactivating);
-        let o = w.get(c).unwrap();
         assert_eq!(w.orders(c).unwrap().commands.len(), 1);
         assert!(!w.get_pool_available(c));
     }
@@ -1889,12 +1885,10 @@ mod creature_set_active_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         w.activity_mut(c).unwrap().deactivating = true;
-        let o = w.get_mut(c).unwrap();
         w.orders_mut(c).unwrap().commands.push_back(wait());
         w.set_active(c, false);
         let a = w.activity(c).unwrap();
         assert!(!a.active && !a.deactivating);
-        let o = w.get(c).unwrap();
         assert!(w.orders(c).unwrap().commands.is_empty());
     }
 

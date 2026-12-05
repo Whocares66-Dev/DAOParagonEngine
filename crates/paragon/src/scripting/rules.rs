@@ -137,7 +137,7 @@ pub(crate) fn has_rules(world: &World) -> bool {
 
 /// The components through which a system has access to the rules' world, for the frame's order check
 /// (`frame::unordered_world_writers`): the state, the clock, the object table, the objects and the components that have
-/// left them (the effects, the activity); none before the rules' world is registered.
+/// left them (the effects, the place, the activity, the orders, the script state); none before the rules' world is registered.
 pub(crate) fn rules_components(world: &World) -> Vec<bevy::ecs::component::ComponentId> {
     [
         world.component_id::<WorldState>(),

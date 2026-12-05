@@ -100,8 +100,11 @@ impl ObjectType {
 ///
 /// One component of the object's entity, beside its [`ObjectId`](crate::world::state::object_table::ObjectId) and
 /// [`Kind`](crate::world::state::object_table::Kind): its groups leave it as components of their own as their areas
-/// become the ECS's (#532), as the effects it holds have ([`Effects`](crate::world::state::effects_holder::Effects))
-/// and its activity ([`Activity`](crate::world::state::activity::Activity)).
+/// become the ECS's (#532), as the effects it holds have ([`Effects`](crate::world::state::effects_holder::Effects)),
+/// where it is ([`Place`](crate::world::state::object::place::Place)), its activity
+/// ([`Activity`](crate::world::state::activity::Activity)), its commands
+/// ([`Orders`](crate::game::commands::queue::Orders)) and its script state
+/// ([`ScriptState`](crate::world::state::script_variables::ScriptState)).
 #[derive(Clone, Debug, bevy_ecs::component::Component)]
 pub struct Object {
     pub id: u32,

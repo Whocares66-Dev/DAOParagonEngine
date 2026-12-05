@@ -887,7 +887,6 @@ fn a_move_by_an_object_that_is_no_creature_ends_with_success_at_the_next_step() 
         step_on(&mut w, &mut Bare::default(), p, 0.0, &mut open_ground());
         assert!(steps(&w, p).is_empty(), "{case}: no sub-action");
         assert!(w.finished(p), "{case}");
-        let o = w.get(p).unwrap();
         let place = w.place(p).unwrap();
         assert_eq!(place.position, Vec3::ZERO, "{case}");
         assert!(!w.activity(p).unwrap().deactivating, "{case}: flag 10 marks nothing");
@@ -2168,7 +2167,6 @@ fn a_heros_jump_to_a_location_stays_under_way_while_it_is_in_no_area() {
     w.put_in_area(c, GONE);
     step(&mut w, &mut Bare::default(), c, 0.0);
     assert!(ended(&mut w, c).is_empty(), "not ended");
-    let o = w.get(c).unwrap();
     let place = w.place(c).unwrap();
     assert_eq!(
         w.orders(c).unwrap().current.as_ref().map(|q| q.kind),
@@ -2458,7 +2456,6 @@ fn a_creatures_flight_plays_its_clip_toward_its_point() {
     let (mut w, c) = flier(fly_to(Vec3::new(0.0, 5.0, 0.0), Vec3::Y, true));
     fly_step(&mut w, &mut fly_body(), c, 2.0);
     assert!(!w.finished(c), "the flight plays");
-    let o = w.get(c).unwrap();
     let place = w.place(c).unwrap();
     assert!(
         w.orders(c).unwrap().sub_actions.plays_animation(),

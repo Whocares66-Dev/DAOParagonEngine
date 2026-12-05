@@ -132,7 +132,7 @@ pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>)
         through_functions(game, |f| f.snap_to_current_state(creature)); // 0x007F2B57
         return None;
     }
-    let o = game.world.get(creature).filter(|o| o.kind == ObjectType::Creature)?;
+    game.world.get(creature).filter(|o| o.kind == ObjectType::Creature)?;
     let (place, state) = (
         game.world.place(creature)?.position,
         game.world

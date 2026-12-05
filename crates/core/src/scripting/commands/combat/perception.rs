@@ -74,7 +74,7 @@ impl Functions<'_> {
             w.get(id).filter(|o| o.kind == ObjectType::Creature).zip(w.place(id))
         };
         let seen = match (creature(a), creature(b)) {
-            (Some((x, x_place)), Some((y, y_place))) => {
+            (Some((x, x_place)), Some((_, y_place))) => {
                 let d = perception::distance_2d(x_place.position, y_place.position); // CALL 0x0067A000 at 0x006A2C88
                 a != b
                     && !x.creature_data().is_some_and(|c| c.perception.perceives(b))

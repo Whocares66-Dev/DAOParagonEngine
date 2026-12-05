@@ -1808,7 +1808,6 @@ fn a_reused_bag_keeps_its_area_and_activity() {
     w.put_in_area(bag, elsewhere);
     w.activity_mut(bag).unwrap().active = false;
     assert_eq!(spawn(&mut w, c, 0), Some(bag));
-    let b = w.get(bag).unwrap();
     let b_place = w.place(bag).unwrap();
     assert_eq!((b_place.area, w.activity(bag).unwrap().active), (elsewhere, false));
 }

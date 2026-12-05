@@ -433,7 +433,6 @@ fn a_creature_removed_from_its_area_has_its_commands_cleared_hard() {
     call(&mut w, c, ADD_COMMAND, &[O(c), play, I(0), I(0), I(0)]);
     w.start_next(c, &crate::game::NoTables);
     class_set_location(&mut w, c, OBJECT_INVALID, Vec3::ZERO, SET_LOCATION_MODE_MOVE);
-    let o = w.get(c).unwrap();
     let place = w.place(c).unwrap();
     assert!(w.orders(c).unwrap().current.is_none() && place.area == OBJECT_INVALID && w.has_queued(EXIT));
 }

@@ -303,7 +303,7 @@ pub fn near(world: &World, tables: &dyn Data, mover: u32, view: &dyn Fn(&World, 
         .into_iter()
         .filter(|&id| id != mover)
         .filter_map(|id| {
-            let o = world.get(id)?;
+            world.get(id)?;
             if world
                 .script_state(id)?
                 .locals

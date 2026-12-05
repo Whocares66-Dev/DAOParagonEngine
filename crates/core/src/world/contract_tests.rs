@@ -2388,9 +2388,15 @@ pub(super) fn from_template(w: &mut World, o: u32, script: &str, group: i32, off
     obj.dialog.conversation = dialog.into();
 }
 
-/// An object's state value under `key`, as the script command that reads it answers.
+/// An object's state value under `key` (its own records', else its activity's), as the script command that reads it
+/// answers.
 pub(super) fn state_of(w: &World, o: u32, key: &str) -> Option<i32> {
-    w.get(o).expect("the object").field(key).and_then(|v| v.word())
+    let activity = || w.activity(o).and_then(|a| a.field(key));
+    w.get(o)
+        .expect("the object")
+        .field(key)
+        .or_else(activity)
+        .and_then(|v| v.word())
 }
 
 /// An object's event script.
@@ -3153,7 +3159,6 @@ pub(super) fn hero_on_plate(at: Vec3) -> (World, u32) {
     h.position = at;
     h.orientation = Vec3::new(1.0, 0.0, 0.0);
     let h = w.get_mut(hero).expect("the hero");
-    h.active = true;
     crate::test_support::creature_data_mut(h).regions.push(trigger);
     (w, trigger)
 }

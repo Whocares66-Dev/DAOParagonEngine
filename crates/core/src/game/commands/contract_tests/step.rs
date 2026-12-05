@@ -1798,7 +1798,6 @@ fn a_move_or_animation_ending_with_a_pending_deactivation_deactivates_its_owner(
         w.activity_mut(c).unwrap().deactivating = marked;
         w.command_ended(c, &CommandData { silent, ..of(kind) }, status, status != CLEARED);
         let a = w.activity(c).unwrap();
-        let o = w.get(c).unwrap();
         assert_eq!(a.active, !inactive, "{case}");
         if inactive {
             assert!(!a.deactivating, "{case}: the mark cleared");

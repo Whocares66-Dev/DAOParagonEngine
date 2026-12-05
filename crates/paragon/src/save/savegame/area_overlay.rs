@@ -394,10 +394,8 @@ pub fn restore_aoe(
     paragon_core::game::combat::aoe::read_fields(functions.game.world, functions.game.tables(), id, saved);
     // Added to its area as the load builds it (slot 62, 0x007E60D0), its corners laid there.
     let facing = functions.game.world.place(id).map_or(0.0, |o| o.facing());
-    if let Some(o) = functions.game.world.get_mut(id) {
-        if let Some(a) = o.aoe.as_mut() {
-            a.place_corners(paragon_core::math::Vec3::from_array(s.position), facing);
-        }
+    if let Some(a) = functions.game.world.get_mut(id).and_then(|o| o.aoe.as_mut()) {
+        a.place_corners(paragon_core::math::Vec3::from_array(s.position), facing);
     }
     id
 }

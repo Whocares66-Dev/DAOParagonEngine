@@ -460,10 +460,10 @@ pub fn add_area_object(
         a.script = script.to_owned();
         a.locals = declared.clone();
     }
-    if let Some(a) = world.get_mut(id) {
-        if let Some(s) = name_strref {
-            a.name.strref = Some(s);
-        }
+    if let Some(a) = world.get_mut(id)
+        && let Some(s) = name_strref
+    {
+        a.name.strref = Some(s);
     }
     world.declared_vars.insert(id, declared);
     id
@@ -767,10 +767,8 @@ pub fn add_sound(world: &mut World, area_object: u32, s: SoundObject) -> u32 {
     if let Some(o) = world.place_mut(id) {
         o.load_rotation(s.turn);
     }
-    if let Some(o) = world.get_mut(id) {
-        if let Some(sound) = o.sound.as_mut() {
-            sound.active = s.active;
-        }
+    if let Some(sound) = world.get_mut(id).and_then(|o| o.sound.as_mut()) {
+        sound.active = s.active;
     }
     id
 }

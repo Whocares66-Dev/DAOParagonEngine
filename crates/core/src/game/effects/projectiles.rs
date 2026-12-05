@@ -242,15 +242,13 @@ pub fn launch_projectile(game: &mut Game<'_>, id: u32) {
     if let Some(o) = game.world.place_mut(id) {
         o.position = flying.at;
     }
-    if let Some(o) = game.world.get_mut(id) {
-        if let Some(p) = o.projectile.as_mut() {
-            p.phase = Phase::Flying;
-            p.flying = flying;
-            p.point = point;
-            p.target = target;
-            p.hook = hook;
-            p.last = now;
-        }
+    if let Some(p) = game.world.get_mut(id).and_then(|o| o.projectile.as_mut()) {
+        p.phase = Phase::Flying;
+        p.flying = flying;
+        p.point = point;
+        p.target = target;
+        p.hook = hook;
+        p.last = now;
     }
 }
 

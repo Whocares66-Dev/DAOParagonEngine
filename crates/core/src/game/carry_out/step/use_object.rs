@@ -392,9 +392,17 @@ fn respot_barred<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step
             crate::game::combat::attack::line_of_sight::DEFAULT_HEAD,
             crate::game::combat::attack::line_of_sight::head_height,
         );
-        let Some(spot) =
-            host.use_spot(g, t, t_place, &target_state.locals, here, step.personal_space, eye, true, &probe)
-        else {
+        let Some(spot) = host.use_spot(
+            g,
+            t,
+            t_place,
+            &target_state.locals,
+            here,
+            step.personal_space,
+            eye,
+            true,
+            &probe,
+        ) else {
             step.walk.let_go(host);
             return Answer::Failed(crate::game::swing::NO_SPACE);
         };

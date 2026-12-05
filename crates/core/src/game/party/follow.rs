@@ -1044,7 +1044,7 @@ const TRAINING_MOVE: i32 = 0x431;
 /// drag's list 0x007121E0, 0x006377E0 for a controlled creature leaving), whose slots are their party indices less one.
 pub fn group_move(game: &mut Game<'_>, point: Vec3, run: bool, ground: Option<Ground>) {
     let leader = controlled(game.world);
-    let (Some(l), Some(l_place)) = (game.world.get(leader), game.world.place(leader)) else {
+    let (Some(_), Some(l_place)) = (game.world.get(leader), game.world.place(leader)) else {
         return;
     };
     let (area, from, orientation) = (l_place.area, l_place.position, l_place.orientation);

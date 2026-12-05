@@ -650,8 +650,7 @@ pub fn play_miss_evade_reaction(
     // `HasRangedWeapon` (0x006A2AD0) asked before the target's object is borrowed: it reads and changes nothing, so the
     // swing's test below has the same answer.
     let ranged = crate::game::combat::attack::reach::has_ranged_weapon(&mut f.game, target);
-    let o = f
-        .game
+    f.game
         .world
         .get(target)
         .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)?;

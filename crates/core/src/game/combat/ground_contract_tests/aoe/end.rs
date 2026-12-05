@@ -145,7 +145,6 @@ fn a_used_up_area_effect_is_placed_and_beats_before_it_ends() {
     let (on, log) = update(&mut w, aoe, 16.0);
     assert!(!on);
     assert_eq!(log, printed(HEARTBEAT, owner, aoe, 0, aoe, WhileUnlisted));
-    let o = w.get(aoe).unwrap();
     let place = w.place(aoe).unwrap();
     assert_eq!(
         (place.area, place.position, w.activity(aoe).unwrap().destroy_pending),

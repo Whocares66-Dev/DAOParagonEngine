@@ -337,7 +337,7 @@ fn region_candidates(world: &World) -> Vec<u32> {
 
 /// [`regions_at`] among `candidates` only: those of the world that may be regions.
 fn regions_among(world: &World, creature: u32, candidates: &[u32]) -> Vec<u32> {
-    let (Some(c), Some(c_place)) = (world.get(creature), world.place(creature)) else {
+    let (Some(_), Some(c_place)) = (world.get(creature), world.place(creature)) else {
         return Vec::new();
     };
     if world.get(c_place.area).is_none()
@@ -1147,10 +1147,8 @@ fn join_area(game: &mut Game<'_>, aoe: u32, area: u32, at: Vec3) {
     game.world
         .add_object(aoe, area, crate::world::area_objects::Entry::Arrival);
     let facing = game.world.place(aoe).map_or(0.0, |o| o.facing());
-    if let Some(o) = game.world.get_mut(aoe) {
-        if let Some(a) = o.aoe.as_mut() {
-            a.place_corners(at, facing);
-        }
+    if let Some(a) = game.world.get_mut(aoe).and_then(|o| o.aoe.as_mut()) {
+        a.place_corners(at, facing);
     }
     count_on_walk_grid(game.world, aoe);
     scan_area_of_effect(game.world, aoe, None, None);

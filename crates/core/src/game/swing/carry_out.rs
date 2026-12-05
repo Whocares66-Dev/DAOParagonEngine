@@ -624,11 +624,9 @@ fn melee_swing(
         orientation,
         ..
     }) = f.game.world.place(object)
-        && let Some(o) = f.game.world.get_mut(object)
+        && let Some(c) = f.game.world.get_mut(object).and_then(|o| o.creature_data_mut())
     {
-        if let Some(c) = o.creature_data_mut() {
-            c.root_motion.play(None, place, orientation, speed);
-        }
+        c.root_motion.play(None, place, orientation, speed);
     }
     // The lunge, after the play (0x007A8A8E), only for a swing of some time (0x007A8A88 `JLE` past it): to the attacker's
     // ring place, fitted with the attacker's own personal space (the 0.0 the swing pushes is never read, 0x006A8F47).

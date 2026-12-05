@@ -561,7 +561,7 @@ pub fn jump_point_of_placeable(world: &World, target: u32) -> Option<(Vec3, Vec3
 /// 0x0074D87E) goes to `ForScript_SetAILevel` (0x0064B480, `CALL` at 0x0074D8AE), which honours the lock (+0x2B4). A placeable holds level 0
 /// from its making (`CCPlaceable::InitFields`, `SetAILevel(this, 0)` at 0x0074EF7A). Not a placeable: nothing.
 pub fn update_ai_level(world: &mut World, o: u32) {
-    let Some(p) = world.get(o).filter(|p| p.kind == ObjectType::Placeable) else {
+    let Some(_) = world.get(o).filter(|p| p.kind == ObjectType::Placeable) else {
         return;
     };
     let controlled = selection::controlled(world);
