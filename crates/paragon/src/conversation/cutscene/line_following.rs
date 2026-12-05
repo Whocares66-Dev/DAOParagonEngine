@@ -81,7 +81,11 @@ pub(super) fn follow_dialogue(
                 // The party leader (+0x1E8): the stage's nearest entry is measured from it, and a stage at the speaker's place faces it
                 // (SetStageByTag 0x007D2AA0).
                 let hero = place(paragon_core::game::party::membership::leader(&world.0)).unwrap_or(Vec3::ZERO);
-                let speaker = place(paragon_core::conversation::tags::speaker_of(&world.0, owner, speaker_tag));
+                let speaker = place(paragon_core::conversation::tags::speaker_of(
+                    &world.0,
+                    owner,
+                    speaker_tag,
+                ));
                 // `GameModeDialog::ShowLine`'s CALL to `SetStageByTag` (0x0068E584).
                 let set_stage = set_stage_by_tag(stage_name, at_speaker, shown.0.as_ref(), hero, speaker);
                 // The player's constructor leaves the identity where the stage was not set (0x007E27A7).

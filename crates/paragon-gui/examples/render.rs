@@ -68,7 +68,9 @@ fn main() {
     )
     .expect("player");
     let tlk = std::fs::read(game.join("packages/core/data/talktables/core_en-us.tlk")).expect("talk table");
-    gui.set_host(Box::new(Tlk(paragon_formats::tlk::Table::parse(tlk).expect("talk table"))));
+    gui.set_host(Box::new(Tlk(
+        paragon_formats::tlk::Table::parse(tlk).expect("talk table")
+    )));
     gui.register_font(
         &["$BodyFont", "Dragon Text"],
         &index.read("nogard_text.ttf").expect("font"),

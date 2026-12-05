@@ -99,6 +99,11 @@ fn alistairs_template_has_its_known_values() {
     assert_eq!(alistair.tag().as_deref(), Some("gen00fl_alistair"));
     assert!(alistair.loc_name().is_some_and(|l| l.strref != NO_STRREF));
     assert!(!alistair.var_table().is_empty());
-    assert!(alistair.equip_item_list().iter().all(|e| e.template_res_ref().is_some()));
+    assert!(
+        alistair
+            .equip_item_list()
+            .iter()
+            .all(|e| e.template_res_ref().is_some())
+    );
     assert!(alistair.appearance_data().and_then(|l| l.appearance_type()).is_some());
 }

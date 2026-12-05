@@ -266,8 +266,6 @@ fn a_walk_cycle() {
     }
 }
 
-}
-
 /// sf-creatures (#18): an area's objects' own VarTables carry strings and floats as well as ints:
 /// the king's camp's vet talk trigger (a gen00tr_talk) names its speaker, and the ambient trigger
 /// at Duncan's fire its target and its frequency.
@@ -737,14 +735,6 @@ fn has_says_what_read_finds() {
     }
     // Any case, as read takes.
     assert!(index.has("APR_Base.GDA"));
-}
-
-    std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..8).map(|_| scope.spawn(asked)).collect();
-        for worker in workers {
-            assert_eq!(worker.join().expect("thread"), alone);
-        }
-    });
 }
 
 /// A placed model's user params (DAOLib #212): the tower's second floor's (lak304d) fire bowls give their emitters "fire" = (1, 1, 1, 1),
@@ -1324,9 +1314,8 @@ fn a_missing_row_plays_its_replacement_once() {
     let Some(index) = index() else { return };
     // anim_base, worksheet 0, merged as the game's table store merges it (paragon-formats).
     let listing = index.listed_files(".gda").expect("the tables' listing");
-    let store = paragon_formats::m2da::Store::load(&listing, |name: &str| {
-        table_file(index, name).map(std::sync::Arc::new)
-    });
+    let store =
+        paragon_formats::m2da::Store::load(&listing, |name: &str| table_file(index, name).map(std::sync::Arc::new));
     let anim_base = store.find_table(0).expect("anim_base");
     let replacement = |row: i32| anim_base.int_by_id(row & 0xffff, gda::hash("Replacement")).unwrap_or(0);
     let mut fell_back = 0;

@@ -9,13 +9,13 @@
 
 use crate::scripting::install_data::InstallData;
 use daolib_sys::{Index, Look, LookItem, Morph, Resolved};
-use paragon_formats::template::Template;
 use paragon_core::animation::character::{
     apply_heraldry, build_appearance_model_takes_head, build_appearance_model_takes_player_morph, get_model_kind,
     hero_preset, load_slot_tints,
 };
 use paragon_core::rendering::model_node::{LodUndrawn, model_file_for_level};
 use paragon_data::tables::Tables;
+use paragon_formats::template::Template;
 
 /// What a character is drawn with.
 #[derive(Debug, Default)]

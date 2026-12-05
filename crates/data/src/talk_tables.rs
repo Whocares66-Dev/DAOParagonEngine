@@ -7,9 +7,9 @@
 //! for the caller to report.
 
 use daolib_sys::{Index, Strings};
+use paragon_formats::gff3::{LocString, NO_STRREF};
 use paragon_formats::talk_tables::{self, TalkTables};
 use paragon_formats::tlk;
-use paragon_formats::gff3::{LocString, NO_STRREF};
 use std::sync::{Arc, Mutex};
 
 /// The game's talk tables (`CTlkTable`, DAOLib #106, `dev/FILES.md` "Talk tables"), read through the install: the

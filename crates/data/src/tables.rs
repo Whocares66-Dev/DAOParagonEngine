@@ -288,7 +288,9 @@ impl Tables for Index {
         };
         match merged.cell(at, c) {
             Some(cell) => Ok(cell.into()),
-            None => missing(format!("worksheet {worksheet}'s row {row} has no cell of hash {column:#010X}")),
+            None => missing(format!(
+                "worksheet {worksheet}'s row {row} has no cell of hash {column:#010X}"
+            )),
         }
     }
 

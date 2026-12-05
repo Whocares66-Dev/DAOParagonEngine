@@ -97,7 +97,10 @@ fn base_item_of(install: &Index, equipment: &[daolib_sys::LookItem], slot: i32) 
     let bytes = install
         .read(&format!("{}.uti", item.template.to_ascii_lowercase()))
         .ok()?;
-    paragon_formats::template::Template::parse(&bytes).ok()?.item().base_item()
+    paragon_formats::template::Template::parse(&bytes)
+        .ok()?
+        .item()
+        .base_item()
 }
 
 /// The weapon set record a creature's equipment makes (`CCCombatData::ChooseWeaponSetRecord` 0x007C3500, from

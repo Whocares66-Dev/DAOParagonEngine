@@ -265,11 +265,7 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         let name = self.install.worksheet_cell(93, appearance, "StateController").ok()?;
         let table = format!("{}.gda", name.text()?.to_ascii_lowercase());
         let row = self.install.table_row(&table, state).ok()?;
-        let cell = |at: usize| {
-            row.hashed(COLUMNS[at])
-                .and_then(Cell::number)
-                .map(|n| n as i32)
-        };
+        let cell = |at: usize| row.hashed(COLUMNS[at]).and_then(Cell::number).map(|n| n as i32);
         Some([
             cell(0)?,
             cell(1)?,
@@ -660,10 +656,7 @@ impl paragon_core::world::game::Data for InstallData<'_> {
 /// creature or placeable template of the install has an InventoryRes); its slot its GFF3 struct ID, its StackSize,
 /// Droppable and Stealable, and an equipped item's set its SetNumber (`LoadEquipItemList` 0x006BCC30; -1 for a carried
 /// one).
-fn template_item_list(
-    entries: &[InventoryEntry<'_>],
-    equipped: bool,
-) -> Vec<paragon_core::game::items::TemplateItem> {
+fn template_item_list(entries: &[InventoryEntry<'_>], equipped: bool) -> Vec<paragon_core::game::items::TemplateItem> {
     entries
         .iter()
         .filter_map(|e| {

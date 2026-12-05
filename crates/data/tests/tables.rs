@@ -208,7 +208,9 @@ fn a_merged_tables_rows_columns_and_hashed_cells() {
     assert!(columns.contains(&hash("UseChance")));
     for &row in &archer {
         let by_name = index.worksheet_cell(10076, row, "UseChance").expect("by name");
-        let by_hash = index.worksheet_cell_hashed(10076, row, hash("UseChance")).expect("by hash");
+        let by_hash = index
+            .worksheet_cell_hashed(10076, row, hash("UseChance"))
+            .expect("by hash");
         assert_eq!(by_name, by_hash);
     }
 
@@ -221,7 +223,9 @@ fn a_merged_tables_rows_columns_and_hashed_cells() {
     assert_eq!(columns[0], paragon_formats::gda::ID);
     assert_eq!(
         index.worksheet_cell(1, abilities[10], "Label").expect("by name"),
-        index.worksheet_cell_hashed(1, abilities[10], hash("Label")).expect("by hash")
+        index
+            .worksheet_cell_hashed(1, abilities[10], hash("Label"))
+            .expect("by hash")
     );
 
     // The rows in the engine's order, sorted by ID: the classes' index 2 is the Wizard (2) whatever file comes first

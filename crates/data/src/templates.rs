@@ -69,7 +69,10 @@ pub fn template_script(install: &Index, template: &str) -> Option<TemplateScript
     match kind.as_str() {
         "utc" => Some(creature_script(&file.creature())),
         // An item's template carries a VarTable and nothing else of what the script world takes.
-        "uti" => Some(TemplateScript::of_script(String::new(), locals_of(&file.item().var_table()))),
+        "uti" => Some(TemplateScript::of_script(
+            String::new(),
+            locals_of(&file.item().var_table()),
+        )),
         "utp" => Some(placeable_script(&file.placeable())),
         "utm" => {
             // A store's template carries a script and a VarTable and nothing else of what the script world takes.

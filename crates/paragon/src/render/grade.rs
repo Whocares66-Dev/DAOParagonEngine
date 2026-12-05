@@ -6,8 +6,8 @@
 //! program as the others are (frame.rs); this is its row and its matrix. Where it sits in the frame: frame_space.rs.
 
 use bevy::prelude::*;
-pub(crate) use paragon_data::tables::AreaGrade;
 use daolib_sys::Index;
+pub(crate) use paragon_data::tables::AreaGrade;
 
 /// The matrix HSLMatrix.vsh makes of an area's values: brightness times contrast times the
 /// saturation matrix over Rec. 709's luma (its c4: 0.2125, 0.7154, 0.0721), turned about the grey
