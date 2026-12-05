@@ -10,10 +10,22 @@ use serde_json::{Value, json};
 
 /// The frame, the time, whether paused, the area, whether a conversation plays and the game mode.
 pub(super) fn status(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
-    Ok(status_of(world, false))
+    let shown = loading(world);
+    Ok(status_of(world, shown))
 }
 
-/// What `paragon/status` answers; `loading` while an area load holds the main thread (#207, [`LoadGate`]).
+/// Whether a load is under way as a player sees it (#570): the engine's load mode, then the load screen until it is
+/// down (the area ready to draw and the movie's Outro ended), so a driver waiting on it goes on when a player could.
+/// The mode alone ends while the screen is still drawn.
+fn loading(world: &World) -> bool {
+    crate::ui::loadscreen::load_mode(world.resource::<ScriptWorld>())
+        || world
+            .get_resource::<crate::ui::loadscreen::LoadScreen>()
+            .is_some_and(crate::ui::loadscreen::LoadScreen::shown)
+}
+
+/// What `paragon/status` answers; `loading` while an area load holds the main thread (#207, [`LoadGate`]) and after it,
+/// while the load is still shown ([`loading`]).
 fn status_of(world: &World, loading: bool) -> Value {
     let time = world.resource::<Time<Virtual>>();
     let (elapsed, paused) = (time.elapsed_secs_f64(), world.resource::<ScriptWorld>().0.paused());
@@ -124,6 +136,25 @@ impl LoadGate {
 
 #[cfg(test)]
 mod tests {
+
+    /// The status says a load is under way while the load screen is up, its Outro included, until the screen is down,
+    /// though the load mode is over (#570).
+    #[test]
+    fn the_status_is_loading_until_the_load_screen_is_down() {
+        use super::loading;
+        use crate::ui::loadscreen::LoadScreen;
+        let mut world = bevy::prelude::World::new();
+        world.init_resource::<crate::scripting::ScriptWorld>();
+        assert!(!loading(&world), "no load screen");
+        world.init_resource::<LoadScreen>();
+        assert!(!loading(&world), "the screen down");
+        world.resource_mut::<LoadScreen>().up = true;
+        assert!(loading(&world), "the screen up");
+        world.resource_mut::<LoadScreen>().outro = true;
+        assert!(loading(&world), "its Outro playing");
+        world.resource_mut::<LoadScreen>().up = false;
+        assert!(!loading(&world), "the screen down");
+    }
 
     /// The status says the main interface is up until the interface key takes it down, and down after (the constructor leaves
     /// +0x1F8 at 1, shown; 0x00606720 flips it on each press), for paragon_compare's picture without it (#84).

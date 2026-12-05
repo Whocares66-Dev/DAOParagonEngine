@@ -151,18 +151,19 @@ fn play_queued<T: Asset + Decodable>(
         if settings.paused {
             sink.pause();
         }
-        let mut entity = commands.entity(entity);
-        entity.insert(sink);
-        match settings.mode {
-            PlaybackMode::Despawn => {
-                entity.insert(DespawnWhenDone);
-            }
-            PlaybackMode::Remove => {
-                entity.insert(RemoveWhenDone);
-            }
-            _ => {}
-        }
+        start_sink(commands.entity(entity), sink, settings.mode);
     }
+}
+
+/// Gives a queued sound its sink and the mark its playback mode asks for, in one insert, unless its entity is gone by
+/// the time the insert is made: a load can despawn it in the frame its sound starts (#570), and the sound is then
+/// dropped unheard with its entity, as the failed insert dropped it before, but with nothing logged.
+fn start_sink(mut entity: EntityCommands, sink: AudioSink, mode: PlaybackMode) {
+    match mode {
+        PlaybackMode::Despawn => entity.try_insert((sink, DespawnWhenDone)),
+        PlaybackMode::Remove => entity.try_insert((sink, RemoveWhenDone)),
+        PlaybackMode::Once | PlaybackMode::Loop => entity.try_insert(sink),
+    };
 }
 
 fn cleanup_finished<T: Asset + Decodable>(
@@ -309,6 +310,23 @@ mod tests {
             .write_message(bevy::window::WindowFocused { window, focused: true });
         app.update();
         assert_eq!(*app.world().resource::<AppActive>(), AppActive(true));
+    }
+
+    /// A sound whose entity is despawned before its sink is given starts nothing and raises no error, whatever its
+    /// playback mode (#570): the sink and its mark are not inserted on an entity that is gone.
+    #[test]
+    fn a_sound_whose_entity_is_gone_starts_nothing_and_raises_no_error() {
+        let mut world = World::new();
+        world.insert_resource(bevy::ecs::error::FallbackErrorHandler(bevy::ecs::error::panic));
+        for mode in [PlaybackMode::Once, PlaybackMode::Loop, PlaybackMode::Despawn, PlaybackMode::Remove] {
+            let entity = world.spawn_empty().id();
+            let (player, _queue) = Player::new();
+            let mut commands = world.commands();
+            commands.entity(entity).despawn();
+            start_sink(commands.entity(entity), AudioSink::new(player), mode);
+            world.flush();
+            assert!(world.get_entity(entity).is_err(), "{mode:?}");
+        }
     }
 
     /// A lost device drops every sink (so each sound plays again on the new stream) and clears the flag. Only the drop is

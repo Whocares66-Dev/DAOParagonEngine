@@ -149,6 +149,17 @@ impl LoadScreen {
     pub fn world_hidden(&self) -> bool {
         self.up && paragon_core::gui::scenes::gui_scene_on_show(self.kind.b()).world_off && !(self.outro && self.movie)
     }
+
+    /// The screen is up, through its Outro until the scene is down, or a load has begun that puts it up next frame.
+    pub fn shown(&self) -> bool {
+        self.up || self.pending
+    }
+}
+
+/// The engine's load mode (9) is under way for a load, not a save: a save's loading mode (kind 3) shows the Saving
+/// scene, not this one (saving.rs).
+pub fn load_mode(script: &ScriptWorld) -> bool {
+    script.0.game_mode_controller.mode() == GameMode::Loading && script.0.interface.loading_kind != 3
 }
 
 fn show_backdrop(screen: Res<LoadScreen>, mut backdrop: Query<&mut Visibility, With<Backdrop>>) {
@@ -178,8 +189,7 @@ fn run(
     mut last_sent: Local<bool>,
 ) {
     let mode = script.0.game_mode_controller.mode();
-    // A save's loading mode (kind 3) shows the Saving scene, not this one (saving.rs).
-    let loading = mode == GameMode::Loading && script.0.interface.loading_kind != 3;
+    let loading = load_mode(&script);
     // Begun: the load mode is entered (a saved game, a transition), or the module's first area of a new game is made.
     if (loading && *last_mode != GameMode::Loading)
         || (module.sent && !*last_sent && !script.0.save_marks.loaded_from_save())
