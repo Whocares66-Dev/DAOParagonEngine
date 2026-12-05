@@ -18,9 +18,10 @@
 //! the appearance's Game_RunSpeed with its runf cycle (walk.rs, scripting/performer.rs's `runs`).
 
 use crate::input::KeyMessage;
-use crate::scripting::{ScriptObject, ScriptWorld};
+use crate::scripting::{ScriptObject, rules};
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{hero::Player, hero::Walker};
+use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
 
 /// A formation spot on free ground (`paragon_core::game::party::follow::Ground`): the engine's cleanup takes the spot if it is free (IsFree
@@ -88,12 +89,20 @@ impl Plugin for FollowPlugin {
 /// - the keypad's `/` (Divide), `ToggleRunWalk` (0x0062EC60): the party's run/walk toggle.
 ///
 /// The keys' messages (input.rs: `SelectPartyMember1Inclusive`, Shift+F1, sends `SelectPartyMemberIndexMessage 0 1`),
-/// let through by the modes that take them (`Input::RegisterInputMessages` 0x006DC900).
-fn party_keys(mut messages: MessageReader<KeyMessage>, mut world: ResMut<ScriptWorld>) {
-    for m in messages.read() {
+/// let through by the modes that take them (`Input::RegisterInputMessages` 0x006DC900). Exclusive: the selection and the
+/// party's options are rules over the whole world.
+fn party_keys(world: &mut World, messages: &mut SystemState<MessageReader<KeyMessage>>) {
+    if !rules::has_rules(world) {
+        return;
+    }
+    let keys: Vec<KeyMessage> = match messages.get_mut(world) {
+        Ok(mut reader) => reader.read().copied().collect(),
+        Err(_) => return,
+    };
+    for m in keys {
         // Borrowed to write only for a key's message: a frame with none leaves the world unchanged.
-        let w = &mut world.0;
-        match *m {
+        let w = rules::rules_mut(world);
+        match m {
             KeyMessage::SelectPartyMember { index, inclusive } => {
                 paragon_core::game::party::selection::handle_message_select_party_member_index_message(
                     &mut paragon_core::scripting::delivery::functions(w).game,
@@ -130,14 +139,14 @@ pub struct Controlled;
 
 pub(crate) fn mark_controlled(
     mut commands: Commands,
-    world: Res<ScriptWorld>,
+    state: rules::State,
     mut targets: MessageWriter<crate::camera::CameraTarget>,
     objects: crate::scripting::Objects,
     walkers: Query<(), With<Walker>>,
     players: Query<Entity, With<Player>>,
     mut marked: Query<(Entity, &Transform, &mut Walker), With<Controlled>>,
 ) {
-    let controlled = paragon_core::game::party::selection::controlled(&world.0);
+    let controlled = paragon_core::game::party::selection::controlled(&state);
     // Nobody controlled (the engine's -1: a load's saved none, SetControllable(false) leaving none):
     // nothing is the one the camera follows or the orders move.
     if controlled == paragon_core::scripting::value::OBJECT_INVALID {
@@ -208,74 +217,98 @@ pub(crate) fn leader_motion(walker: &Walker, at: Vec3) -> Option<paragon_core::g
 }
 
 /// What a conversation's end asks of the party (`paragon_core::game::party::follow::party_after_conversation`), the frame it ends.
-fn party_after_talk(
-    level: Option<Res<crate::movement::ground::Ground>>,
-    dialogue: Res<crate::conversation::dialogue::open_conversation::Dialogue>,
-    mut world: ResMut<ScriptWorld>,
-    mut talking: Local<bool>,
-) {
-    // The copy of the world's grid of the area shown ([`crate::movement::walk::current`]).
-    let grid = crate::movement::walk::current();
-    let ground =
-        |spot: paragon_core::math::Vec3, toward: paragon_core::math::Vec3| free_toward(grid.as_deref()?, spot, toward);
-    let ground: paragon_core::game::party::follow::Ground = &ground;
-    let playing = dialogue.is_playing();
+/// Exclusive: the party is placed by a rule over the whole world, the level's sight held apart for the call (a copy of
+/// its scene's handle).
+fn party_after_talk(world: &mut World, mut talking: Local<bool>) {
+    if !rules::has_rules(world) {
+        return;
+    }
+    let Some(playing) = world
+        .get_resource::<crate::conversation::dialogue::open_conversation::Dialogue>()
+        .map(|d| d.is_playing())
+    else {
+        return;
+    };
     if *talking && !playing {
+        let level = world.get_resource::<crate::movement::ground::Ground>().cloned();
+        // The copy of the world's grid of the area shown ([`crate::movement::walk::current`]).
+        let grid = crate::movement::walk::current();
+        let ground =
+            |spot: paragon_core::math::Vec3, toward: paragon_core::math::Vec3| free_toward(grid.as_deref()?, spot, toward);
+        let ground: paragon_core::game::party::follow::Ground = &ground;
         // `IsStillPerceived` (0x006A8D60) asks the rooms' view and the eye-to-eye ray alone, not the room walk.
         let view = |w: &paragon_core::world::World, a: u32, b: u32| level.as_ref().is_none_or(|g| g.views(w, a, b));
         let ray = |w: &paragon_core::world::World, a: u32, b: u32| level.as_ref().is_none_or(|g| g.sees(w, a, b));
-        paragon_core::game::party::follow::party_after_conversation(&mut world.0, Some(ground), &view, &ray); // Leave: 0x006911B2
+        let w = rules::rules_mut(world);
+        paragon_core::game::party::follow::party_after_conversation(w, Some(ground), &view, &ray); // Leave: 0x006911B2
     }
     *talking = playing;
 }
 
+/// What the party's update reads of the app: the clock, the creature whose turn it is, the walkers as they stand and the
+/// camera that shows them.
+#[derive(SystemParam)]
+struct FollowScene<'w, 's> {
+    time: Res<'w, Time>,
+    pass: Res<'w, crate::scripting::world_pass::PassCreature>,
+    walkers: Query<'w, 's, (&'static ScriptObject, &'static Transform, &'static Walker, &'static GlobalTransform)>,
+    camera: Query<'w, 's, (&'static Camera, &'static GlobalTransform), With<crate::render::render_path::PathCamera>>,
+}
+
 /// The party's update (`CCParty::Update` 0x00630F60), run by the controlled creature's at its turn in the world pass, with
-/// the walkers as they stand then.
-fn follow_party(
-    time: Res<Time>,
-    install: Res<crate::world::level::Install>,
-    mut cache: ResMut<crate::scripting::ScriptCache>,
-    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
-    mut world: ResMut<ScriptWorld>,
-    pass: Res<crate::scripting::world_pass::PassCreature>,
-    walkers: Query<(&ScriptObject, &Transform, &Walker, &GlobalTransform)>,
-    camera: Query<(&Camera, &GlobalTransform), With<crate::render::render_path::PathCamera>>,
-) {
-    // The controlled creature's statue block (its turn's `party_update`, CALL 0x006BE876).
-    if !pass.turn.party_update() {
+/// the walkers as they stand then. Exclusive: the follow is a rule over the whole world; what it reads of the walkers and the
+/// camera is taken first.
+fn follow_party(world: &mut World, scene: &mut SystemState<FollowScene>) {
+    if !rules::has_rules(world) {
         return;
     }
-    // `IsObjectOnScreen` (0x007C4D20), for the catch-up: `SetCatchUp` asks it of the creature's place itself, no offset or
-    // margins (0x007604DF-0x007604E6).
-    let view = camera
-        .iter()
-        .find(|(c, _)| c.is_active)
-        .and_then(|(c, eye)| Some((c, eye, c.physical_viewport_size()?.as_vec2())));
-    world.0.party_state.on_screen = walkers
-        .iter()
-        .filter(|(_, _, _, global)| {
-            view.is_some_and(|(c, eye, size)| {
-                crate::camera::projection::is_object_on_screen(c, eye, size, global.translation(), [0.0; 2])
-            })
-        })
-        .map(|(object, ..)| object.0)
-        .collect();
-    // The movement of each creature walking a path of more than one point: its end and the way to
-    // its next point.
-    let motion = &mut world.0.party_state.motion;
-    motion.clear();
-    for (object, at, walker, _) in &walkers {
-        if let Some(m) = leader_motion(walker, at.translation) {
-            motion.insert(object.0, m);
+    let (on_screen, motion, seconds) = {
+        let Ok(FollowScene {
+            time,
+            pass,
+            walkers,
+            camera,
+        }) = scene.get(world)
+        else {
+            return;
+        };
+        // The controlled creature's statue block (its turn's `party_update`, CALL 0x006BE876).
+        if !pass.turn.party_update() {
+            return;
         }
-    }
+        // `IsObjectOnScreen` (0x007C4D20), for the catch-up: `SetCatchUp` asks it of the creature's place itself, no offset or
+        // margins (0x007604DF-0x007604E6).
+        let view = camera
+            .iter()
+            .find(|(c, _)| c.is_active)
+            .and_then(|(c, eye)| Some((c, eye, c.physical_viewport_size()?.as_vec2())));
+        let on_screen: std::collections::HashSet<u32> = walkers
+            .iter()
+            .filter(|(_, _, _, global)| {
+                view.is_some_and(|(c, eye, size)| {
+                    crate::camera::projection::is_object_on_screen(c, eye, size, global.translation(), [0.0; 2])
+                })
+            })
+            .map(|(object, ..)| object.0)
+            .collect();
+        // The movement of each creature walking a path of more than one point: its end and the way to
+        // its next point.
+        let motion: Vec<(u32, paragon_core::game::party::follow::Motion)> = walkers
+            .iter()
+            .filter_map(|(object, at, walker, _)| leader_motion(walker, at.translation).map(|m| (object.0, m)))
+            .collect();
+        (on_screen, motion, time.delta_secs())
+    };
+    let party = &mut rules::rules_mut(world).party_state;
+    party.on_screen = on_screen;
+    party.motion.clear();
+    party.motion.extend(motion);
     // The copy of the world's grid of the area shown ([`crate::movement::walk::current`]).
     let grid = crate::movement::walk::current();
     let ground =
         |spot: paragon_core::math::Vec3, toward: paragon_core::math::Vec3| free_toward(grid.as_deref()?, spot, toward);
     let ground: paragon_core::game::party::follow::Ground = &ground;
-    let seconds = time.delta_secs();
-    crate::scripting::with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
+    rules::with_game(world, |f| {
         paragon_core::game::party::follow::party_follow(&mut f.game, seconds, Some(ground));
     });
 }
@@ -289,10 +322,10 @@ mod tests {
     #[test]
     fn the_mark_goes_to_the_drawing_seen() {
         let mut app = App::new();
-        app.init_resource::<ScriptWorld>()
-            .add_message::<crate::camera::CameraTarget>()
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        app.add_message::<crate::camera::CameraTarget>()
             .add_systems(Update, mark_controlled);
-        let hero = app.world().resource::<ScriptWorld>().0.hero();
+        let hero = rules::rules(app.world()).hero();
         let stale = app
             .world_mut()
             .spawn((
@@ -368,10 +401,10 @@ mod tests {
     fn control_leaving_a_creature_stops_its_drive() {
         use paragon_core::ai::movement::Motion;
         let mut app = App::new();
-        app.init_resource::<ScriptWorld>()
-            .add_message::<crate::camera::CameraTarget>()
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        app.add_message::<crate::camera::CameraTarget>()
             .add_systems(Update, mark_controlled);
-        let hero = app.world().resource::<ScriptWorld>().0.hero();
+        let hero = rules::rules(app.world()).hero();
         let walking = |driven| Walker {
             controller: paragon_core::ai::movement::movement_controller::MovementController {
                 motion: Motion::Moving,
