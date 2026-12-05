@@ -89,7 +89,7 @@ fn a_new_body_bag_is_a_hidden_plot_interactive_empty_placeable() {
         Some(1),
         "hidden: the corpse is drawn"
     );
-    assert!(b.interaction.interactive);
+    assert!(w.standing(bag).expect("a bag").interaction.interactive);
     assert!(w.backpack(bag).is_empty(), "nothing moved in yet");
     assert_eq!(int(&mut w, c, IS_PLOT, &[O(bag)]), 1);
     assert!(has_marker(&w, c), "the creature's marker");
@@ -158,7 +158,11 @@ fn an_emptied_bag_ends_the_corpses_interaction_and_starts_its_fade() {
     }
     crate::game::items::loot::emptied(&mut f.game, bag);
     let o = f.game.world.get(c).unwrap();
-    assert_eq!(i32::from(o.interaction.interactive), 0, "not interactive");
+    assert_eq!(
+        i32::from(f.game.world.standing(c).unwrap().interaction.interactive),
+        0,
+        "not interactive"
+    );
     assert!(
         crate::test_support::creature_data(o).decay.fade.is_none(),
         "no fade before the next decay update"

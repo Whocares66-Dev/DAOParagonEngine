@@ -588,7 +588,8 @@ pub(crate) fn for_script_remove_items_by_tag(game: &mut Game<'_>, moved: Vec<u32
 pub(crate) fn copy_from(game: &mut Game<'_>, source: u32) -> Option<u32> {
     let o = game.world.get(source)?;
     let mut data = o.item.clone()?;
-    let (tag, resref, name, plot) = (o.tag.clone(), o.resref.clone(), o.name.clone(), o.protection.plot);
+    let (tag, resref, name) = (o.tag.clone(), o.resref.clone(), o.name.clone());
+    let plot = game.world.standing(source)?.protection.plot;
     let script = game.world.script_state(source)?.script.clone();
     let effects: Vec<_> = game.world.effects(source)?.valid().cloned().collect();
     data.owner = OBJECT_INVALID;
@@ -607,7 +608,7 @@ pub(crate) fn copy_from(game: &mut Game<'_>, source: u32) -> Option<u32> {
     c.item = Some(data);
     c.name = name;
     // The plot byte (+0x2C4, copied at 0x00758A8C..0x00758A92); the object's other records are the new item's own.
-    c.protection.plot = plot;
+    game.world.standing_mut(id)?.protection.plot = plot;
     *game.world.effects_mut(id)? = effects.into();
     // `SetItemMaterialType` (0x00758C68): the copy's rune slots sized for it; its cost is the source's after.
     runes::fit_runes(game, id);

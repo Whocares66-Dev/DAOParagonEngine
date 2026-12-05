@@ -290,13 +290,14 @@ pub fn hostile_to(world: &World, a: u32, b: u32) -> bool {
     if x.kind != ObjectType::Creature || y.kind != ObjectType::Creature {
         return false;
     }
-    let group = |o: &crate::world::state::object::Object| o.allegiance.group;
-    let over = |o: &crate::world::state::object::Object| o.allegiance.reaction_override;
-    let (gx, gy) = (group(x), group(y));
-    if gx != gy && (over(x).is_some() || over(y).is_some()) {
-        return over(x) == Some(1) || over(y) == Some(1);
+    let (Some(x), Some(y)) = (world.standing(a), world.standing(b)) else {
+        return false;
+    };
+    let (x, y) = (&x.allegiance, &y.allegiance);
+    if x.group != y.group && (x.reaction_override.is_some() || y.reaction_override.is_some()) {
+        return x.reaction_override == Some(1) || y.reaction_override == Some(1);
     }
-    world.hostile(gx, gy)
+    world.hostile(x.group, y.group)
 }
 
 /// Whether a creature is hostile to a group, as `AIMaster::IsCreatureHostileToGroup` (0x0064B9E0) answers it: never to its
@@ -304,7 +305,9 @@ pub fn hostile_to(world: &World, a: u32, b: u32) -> bool {
 /// (hostile only for 1). Unlike [`hostile_to`], the override beats the matrix whichever the other side. Its one caller,
 /// `CCCreature::QueuePerceivedOfGroup` (0x006B8470's tail), writes the creature's cached IsHostile with it.
 pub fn hostile_to_group(world: &World, group: i32, creature: u32) -> bool {
-    let Some(c) = world.get(creature) else { return false };
+    let Some(c) = world.standing(creature) else {
+        return false;
+    };
     let own = c.allegiance.group;
     if group == own {
         return false;

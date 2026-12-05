@@ -27,8 +27,9 @@ use crate::game::Game;
 use crate::math::{Quat, Vec3};
 use crate::save::labels;
 use crate::world::World;
-use crate::world::state::object::{Protection, TlkString};
+use crate::world::state::object::TlkString;
 use crate::world::state::record::{self, Handle, Sink, Source, Width};
+use crate::world::state::standing::Protection;
 
 /// The object's id (field 23, written by `CGameObject::SaveToStruct` 0x00A582C0 with `SetInt32`; read by the area's
 /// load to make the object, `CCArea::ReadFromSave` 0x006882C0).
@@ -107,7 +108,7 @@ pub fn load_from_struct(game: &mut Game<'_>, id: u32, s: &dyn Source, lists: &mu
     if let Some(immortal) = Protection::IMMORTAL.read_save(s) {
         crate::world::creature::immortal::restore_immortal(world, id, i32::from(immortal != 0));
     }
-    if let Some(o) = world.get_mut(id) {
+    if let Some(o) = world.standing_mut(id) {
         record::read_save(&mut o.protection, s); // Plot
     }
     lists.variables(game, id);
@@ -133,7 +134,7 @@ pub fn load_from_struct(game: &mut Game<'_>, id: u32, s: &dyn Source, lists: &mu
     if world.get(id).is_some_and(|o| o.tag != tag) {
         world.retag(id, &tag);
     }
-    if let Some(o) = world.get_mut(id) {
+    if let Some(o) = world.standing_mut(id) {
         record::read_save(&mut o.allegiance, s); // TeamID, with the current team as the default
     }
     if let Some(o) = world.place_mut(id) {
@@ -148,7 +149,7 @@ pub fn load_from_struct(game: &mut Game<'_>, id: u32, s: &dyn Source, lists: &mu
 /// Left: the looping animation (0x3F80), in no struct a placeable has; the event script's set byte (+0x288), which the exe
 /// tests before writing the script: Paragon keeps no such byte, and writes the script the object has.
 pub fn save_to_struct(world: &World, id: u32, s: &mut dyn Sink, lists: &mut dyn SaveLists) {
-    let (Some(o), Some(place)) = (world.get(id), world.place(id)) else {
+    let (Some(o), Some(place), Some(standing)) = (world.get(id), world.place(id), world.standing(id)) else {
         return;
     };
     OBJECT_ID.write_save(s, &(id as i32));
@@ -158,7 +159,7 @@ pub fn save_to_struct(world: &World, id: u32, s: &mut dyn Sink, lists: &mut dyn 
     // An object about to deactivate is written inactive (0x00697FF8 to 0x0069800E).
     let active = world.activity(id).is_some_and(|a| a.active && !a.deactivating);
     ACTIVE.write_save(s, &active);
-    record::write_save(&o.protection, s); // Immortal's low byte and Plot
+    record::write_save(&standing.protection, s); // Immortal's low byte and Plot
     TEMPLATE_RES_REF.write_save(s, &o.resref);
     lists.variables(world, id, s);
     if let Some(state) = world.script_state(id) {
@@ -176,7 +177,7 @@ pub fn save_to_struct(world: &World, id: u32, s: &mut dyn Sink, lists: &mut dyn 
 /// value as the default.
 pub fn read_fields(world: &mut World, id: u32, s: &dyn Source) {
     let name = NAME.read_template(s);
-    let Some(o) = world.get_mut(id) else { return };
+    let Some(o) = world.standing_mut(id) else { return };
     record::read_template(&mut o.allegiance, s);
     record::read_template(&mut o.protection, s);
     record::read_template(&mut o.removal, s);

@@ -132,12 +132,12 @@ fn a_release_drops_the_cuts_worn_set() {
         if let Some(worn) = worn {
             crate::test_support::creature_data_mut(w.get_mut(c).unwrap()).cut_worn = Some(worn);
         }
-        let before = w.get(c).unwrap().records();
+        let before = w.object_records(c).unwrap();
         let_go(&mut w, &release);
         let o = w.get(c).unwrap();
         assert_eq!(crate::test_support::creature_data(o).cut_worn, None, "{case}");
         if worn.is_none() {
-            assert_eq!(o.records(), before, "{case}: nothing changes");
+            assert_eq!(w.object_records(c).unwrap(), before, "{case}: nothing changes");
         }
         let held = w.holdings(c).unwrap();
         assert_eq!(

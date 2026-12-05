@@ -507,8 +507,7 @@ pub(super) fn leader(w: &mut World, at: Vec3) -> u32 {
     let hero = w.hero();
     w.place_mut(hero).unwrap().position = at;
     w.activity_mut(hero).unwrap().active = true;
-    let o = w.get_mut(hero).unwrap();
-    o.allegiance.group = crate::game::party::membership::PARTY_GROUP;
+    w.standing_mut(hero).unwrap().allegiance.group = crate::game::party::membership::PARTY_GROUP;
     crate::ai::ai_level::store_ai_level(w, hero, 1);
     for (p, kind, v) in [(HEALTH, BASE, 100.0), (HEALTH, CURRENT, 50.0)] {
         set(w, hero, p, kind, v);
@@ -537,13 +536,11 @@ pub(super) fn perception_range(w: &mut World, c: u32, metres: f32) {
 }
 
 /// One of `c`'s fields as its template or a script's setter leaves it, by its record's path as a template's list names
-/// it ([`crate::world::state::object::Object::set_field`]): `creature.concealment.stealth_mode` (+0x7F0),
+/// it ([`crate::world::World::set_object_field`]): `creature.concealment.stealth_mode` (+0x7F0),
 /// `creature.profile.combatant` (+0xBD4), `creature.concealment.trackable` (+0xB94), `interaction.interactive` (+0x42C),
 /// `protection.immortal` (+0x2C0), `creature.profile.char_type` (+0x7D4), ...
 pub(super) fn template_field(w: &mut World, c: u32, key: &'static str, value: i32) {
-    w.get_mut(c)
-        .unwrap()
-        .set_field(key, crate::world::state::record::Value::Int(value));
+    w.set_object_field(c, key, crate::world::state::record::Value::Int(value));
 }
 
 /// `c` with `event` switched off for its script (`CCObject::SetEventEnabled`, the gate 0x00698490 asks).

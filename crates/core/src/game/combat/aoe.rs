@@ -809,10 +809,11 @@ fn exit_listed_inside(game: &mut Game<'_>, aoe: u32) {
 /// Delivered by the drain at the event's place in the queue (`AIMaster::ProcessEvent` 0x0064A8C0,
 /// `World::next_due_event`).
 pub(crate) fn area_of_effect_destroy_event(game: &mut Game<'_>, aoe: u32) {
-    let Some((owner, effect, destroyable)) = game
+    let destroyable = game.world.destroyable(aoe);
+    let Some((owner, effect)) = game
         .world
         .get(aoe)
-        .and_then(|o| o.aoe.as_ref().map(|a| (a.owner, a.effect, o.destroyable())))
+        .and_then(|o| o.aoe.as_ref().map(|a| (a.owner, a.effect)))
     else {
         return;
     };

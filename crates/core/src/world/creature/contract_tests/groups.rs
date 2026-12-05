@@ -463,7 +463,7 @@ fn set_override(w: &mut World, caller: u32, o: u32, value: i32) -> Vec<Value> {
 
 /// The reaction override an object holds (+0x3BC, which `IsObjectHostile` 0x0064B900 reads where +0x3B8 is set).
 fn override_of(w: &World, o: u32) -> Option<i32> {
-    w.get(o).unwrap().allegiance.reaction_override
+    w.standing(o).unwrap().allegiance.reaction_override
 }
 
 /// A case of an override: the other creature's group, the overrides given it in order, IsObjectHostile after.
@@ -596,5 +596,5 @@ fn a_team_set_on_no_object_changes_nothing() {
         assert!(call(&mut w, hero, SET_TEAM_ID, &[O(o), I(7)]).is_empty(), "{case}");
         assert!(team(&mut w, 7).is_empty(), "{case}");
     }
-    assert_eq!(w.get(area).unwrap().allegiance.team, -1, "the area holds no team");
+    assert_eq!(w.standing(area).unwrap().allegiance.team, -1, "the area holds no team");
 }

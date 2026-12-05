@@ -51,9 +51,9 @@ pub(crate) mod tests {
         w.put_in_area(hero, area);
         w.activity_mut(hero).unwrap().active = false;
         let me = w.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
-        w.get_mut(me).unwrap().allegiance.group = GROUP_PC;
+        w.standing_mut(me).unwrap().allegiance.group = GROUP_PC;
         let other = w.add(ObjectType::Creature, "o", "o", area, Vec3::new(5.0, 0.0, 0.0));
-        w.get_mut(other).unwrap().allegiance.group = group;
+        w.standing_mut(other).unwrap().allegiance.group = group;
         crate::test_support::creature_data_mut(w.get_mut(me).unwrap())
             .perception
             .replace([other]);
@@ -164,7 +164,7 @@ pub(crate) mod tests {
     pub(crate) fn creature_elsewhere(w: &mut World) -> u32 {
         let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "c", elsewhere, Vec3::ZERO);
-        w.get_mut(c).unwrap().allegiance.group = 0;
+        w.standing_mut(c).unwrap().allegiance.group = 0;
         c
     }
 }

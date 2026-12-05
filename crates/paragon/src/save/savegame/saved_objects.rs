@@ -234,6 +234,22 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         at.position = paragon_core::math::Vec3::from_array(c.position);
         at.load_rotation(paragon_core::math::Quat::from_array(c.orientation));
     }
+    for (key, value) in [
+        ("allegiance.group", c.group),
+        ("allegiance.team", c.team),
+        ("creature.profile.rank", c.rank),
+        ("creature.identity.race", c.race),
+        ("protection.plot", c.plot.into()),
+        ("map_marker.plot_giver", c.plot_giver.into()),
+        ("interaction.interactive", c.interactive.into()),
+        ("creature.concealment.trackable", c.trackable.into()),
+        ("creature.concealment.stealth_mode", c.stealth),
+        ("creature.gear.active_weapon_set", c.equipment_set),
+    ] {
+        f.game
+            .world
+            .set_object_field(id, key, paragon_core::world::state::record::Value::Int(value));
+    }
     // The appearance's row (`CAppearance::LoadFromStruct` 0x0074A890, the type 0x3FC1) and its gore:
     // `CAppearance::SetGore` (0x00747C40) keeps the gore between 0 and 1, and not a number is 1: the FCOM against 1.0
     // is unordered, so the JP at 0x00747C4D is taken.
@@ -244,20 +260,6 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     }
     f.game.world.set_gore(id, c.appearance.gore); // CALL 0x0074A9D1
     if let Some(o) = f.game.world.get_mut(id) {
-        for (key, value) in [
-            ("allegiance.group", c.group),
-            ("allegiance.team", c.team),
-            ("creature.profile.rank", c.rank),
-            ("creature.identity.race", c.race),
-            ("protection.plot", c.plot.into()),
-            ("map_marker.plot_giver", c.plot_giver.into()),
-            ("interaction.interactive", c.interactive.into()),
-            ("creature.concealment.trackable", c.trackable.into()),
-            ("creature.concealment.stealth_mode", c.stealth),
-            ("creature.gear.active_weapon_set", c.equipment_set),
-        ] {
-            o.set_field(key, paragon_core::world::state::record::Value::Int(value));
-        }
         // SavegameCreatureNoPermDeath (0x4060, +0xBD8, the store at 0x006BF699), which the decay reads: stored only where
         // the save's struct has the field (`HasField` and not `IsFieldUnset`, CCCreature.cpp:13541), else the
         // template's stands.
@@ -846,7 +848,7 @@ mod tests {
     }
 
     fn state_of(world: &World, id: u32, key: &str) -> Option<i32> {
-        world.get(id).unwrap().field(key).and_then(|v| v.word())
+        world.object_field(id, key).and_then(|v| v.word())
     }
 
     /// `CCPlaceable::LoadFromStruct` (0x0074FE30): a set body-bag flag (0x40D9) goes through `SetIsBodyBag(1)` (0x0074FF15),
@@ -1247,8 +1249,7 @@ mod tests {
             effects: vec![marker],
             ..Default::default()
         });
-        let o = world.get(id).unwrap();
-        assert!(!o.interaction.interactive);
+        assert!(!world.standing(id).unwrap().interaction.interactive);
         assert!(
             !world.effects(id).unwrap().valid().any(|e| e.kind == MARKER_TYPE),
             "the marker is taken away"
@@ -1308,10 +1309,10 @@ mod tests {
             id,
             &saved,
         );
-        let o = world.get(id).unwrap();
         let place = world.place(id).unwrap();
         assert_eq!(place.position, paragon_core::math::Vec3::new(1.0, 2.0, 3.0));
-        assert_eq!((o.protection.plot, o.allegiance.team), (true, 5));
+        let standing = world.standing(id).unwrap();
+        assert_eq!((standing.protection.plot, standing.allegiance.team), (true, 5));
         assert_eq!(world.script_state(id).unwrap().locals.ints.get("SAVED"), Some(&4));
     }
 
@@ -1488,7 +1489,10 @@ mod tests {
         );
         let o = world.get(id).unwrap();
         assert_eq!(
-            (o.creature_data().unwrap().identity.race, o.interaction.interactive),
+            (
+                o.creature_data().unwrap().identity.race,
+                world.standing(id).unwrap().interaction.interactive
+            ),
             (3, true)
         );
     }

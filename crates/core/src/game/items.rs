@@ -573,9 +573,9 @@ pub fn give_template_items(game: &mut Game<'_>, creature: u32, utc: &str) {
 /// resref, with or without ".utp". The interactive byte is as it was before the items (`CCPlaceable::ReadFields` 0x00750370
 /// keeps +0x42C around `LoadItemsFromTemplate`), though each item's add makes the placeable interactive.
 pub fn give_placeable_items(game: &mut Game<'_>, placeable: u32, utp: &str) {
-    let kept = game.world.get(placeable).map(|o| o.interaction.interactive);
+    let kept = game.world.standing(placeable).map(|o| o.interaction.interactive);
     crate::game::items::inventory::load_placeable_items(game, placeable, utp);
-    if let (Some(kept), Some(o)) = (kept, game.world.get_mut(placeable)) {
+    if let (Some(kept), Some(o)) = (kept, game.world.standing_mut(placeable)) {
         o.interaction.interactive = kept;
     }
 }

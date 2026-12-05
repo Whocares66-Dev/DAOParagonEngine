@@ -973,6 +973,8 @@ fn make_area_contents(
             paragon_core::world::creature::set_sound_set::load_sound_set(world, object, &t.sound_set);
         }
         let mut template_abilities = Vec::new();
+        let mut template_state = Vec::new();
+        let mut instance_state = Vec::new();
         let mut start_row = None;
         if let Some(a) = world.activity_mut(object) {
             a.active = placed.active;
@@ -1001,9 +1003,7 @@ fn make_area_contents(
                 // pre200pt_dying_soldier's UT_Talk(oJory, oPC) found none. With HasConversation's answer, as a
                 // placeable's, and in lower case (0x006C0B87).
                 paragon_core::world::area::load_template_dialog(o, &t.dialog);
-                for (key, v) in t.state {
-                    o.set_field(key, paragon_core::world::state::record::Value::Int(v));
-                }
+                template_state = t.state;
                 template_abilities = t.abilities;
                 // Its perception range: ranges.gda's PrimaryRange at its PerceptionClass (the
                 // script crate's default where it has none).
@@ -1016,10 +1016,8 @@ fn make_area_contents(
                 }
             }
             // Its own TeamId, Rank, TreasureCategory and IsSelectable over its template's, as CCCreature::ReadFields
-            // 0x006C06F0 reads the .are instance (area.rs's instance_state; #275).
-            for (key, v) in placed.instance_state(o.kind) {
-                o.set_field(key, paragon_core::world::state::record::Value::Int(v));
-            }
+            // 0x006C06F0 reads the .are instance (area.rs's instance_state; #275): stored with the template's below.
+            instance_state = placed.instance_state(o.kind);
             // Its Importance (+0xCF8): the instance's (`CCCreature::ReadFields` 0x006C06F0, 0x006C076A) or the save's
             // (`LoadFromStruct` 0x006BE980, 0x3F87), which its save writes again (`SaveToStruct` 0x006B2470).
             if let Some(importance) = placed.importance
@@ -1035,6 +1033,11 @@ fn make_area_contents(
             {
                 c.combat.set_keeps_weapons_drawn(true);
             }
+        }
+        // The template's state, then the instance's over it, each by its record's path (its standing's or its own):
+        // neither names the dialog, the perception range, the importance or the drawn weapons set above.
+        for (key, v) in template_state.into_iter().chain(instance_state) {
+            world.set_object_field(object, key, paragon_core::world::state::record::Value::Int(v));
         }
         // Its InteractRadius (+0x3CC, CCObject's part of the reader 0x0069AAD0): the instance's where it has one.
         if let Some(r) = placed.fields.interact_radius

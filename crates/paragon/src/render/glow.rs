@@ -154,7 +154,8 @@ fn set_hover(In(now): In<Option<u32>>, mut glow: ResMut<ObjectGlow>) {
 
 /// Whether the object is active (its active byte) and interactive: what a ring is chosen by.
 pub(crate) fn interactive(w: &paragon_core::world::World, o: &paragon_core::world::state::object::Object) -> bool {
-    w.activity(o.id).is_some_and(|a| a.active) && paragon_core::world::interact::interactive(o)
+    w.activity(o.id).is_some_and(|a| a.active)
+        && w.standing(o.id).is_some_and(paragon_core::world::interact::interactive)
 }
 
 /// A creature's slot 0x19C (`CCCreature::CanGlow` 0x006AD200, [`paragon_core::world::interact::creature_can_glow`]) with the
@@ -587,7 +588,7 @@ mod tests {
     fn refresh_object_glow_0x0070d2b0_does_not_light_an_object_that_cannot_glow() {
         use paragon_core::world::interact::{GlowLevel, GlowMarks, can_glow, placeable_set_glow, update_glow};
         let (mut w, here, _) = placeables(false);
-        w.get_mut(here).unwrap().interaction.interactive = false;
+        w.standing_mut(here).unwrap().interaction.interactive = false;
         let o = w.get(here).unwrap();
         assert!(!can_glow(&w, here, true), "slot 0x19C answers false");
         let marks = GlowMarks {

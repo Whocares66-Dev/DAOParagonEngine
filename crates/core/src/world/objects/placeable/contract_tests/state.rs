@@ -188,7 +188,7 @@ fn a_placeable_is_usable_now_only_interactive_and_out_of_a_transition() {
     let cases = [("interactive, no transition", 1, false, true), ("interactive, in a transition", 1, true, false), ("not interactive", 0, false, false), ("not interactive, in a transition", 0, true, false)];
     for (case, interactive, playing, usable) in cases {
         let (mut w, p) = made_of(1);
-        object(&mut w, p).interaction.interactive = interactive != 0;
+        standing_of(&mut w, p).interaction.interactive = interactive != 0;
         words(&mut w, p).set_transition_playing(playing);
         assert_eq!(usable_now(&w, p), usable, "{case}");
     }
@@ -223,7 +223,7 @@ fn a_state_with_no_action_clears_the_interactive_byte_and_one_with_an_action_lea
     // The raw row is read, not GetAction's plot rule: a plot placeable offering only Destroy stays interactive.
     let mut w = World::default();
     let plot = standing(&mut w, 1, 0);
-    object(&mut w, plot).protection.plot = true;
+    standing_of(&mut w, plot).protection.plot = true;
     functions(&mut w, &FourStates, None).for_script_set_placeable_state(plot, 3, false);
     assert_eq!(super::super::placeable_action(&w, Some(&FourStates), plot, 0), 0);
     assert_eq!(interactive_byte(&w, plot), Some(1));

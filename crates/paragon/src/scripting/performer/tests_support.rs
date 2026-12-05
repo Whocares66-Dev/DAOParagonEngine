@@ -49,7 +49,7 @@ pub(super) fn set(app: &mut App, id: u32, key: &'static str, value: i32) {
     // The combat record's other words as they are named, written as they are.
     let o = w.get_mut(id).unwrap();
     if !o.creature_data_mut().unwrap().combat.set_word(key, value) {
-        o.set_field(key, paragon_core::world::state::record::Value::Int(value));
+        w.set_object_field(id, key, paragon_core::world::state::record::Value::Int(value));
     }
 }
 

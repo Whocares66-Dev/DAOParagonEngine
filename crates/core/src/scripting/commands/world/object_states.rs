@@ -165,7 +165,7 @@ impl Functions<'_> {
     /// no object, an area, the module or the party.
     pub(crate) fn get_group_id(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        let v = self.game.world.object(o).map_or(-1, |x| x.allegiance.group);
+        let v = self.game.world.object_standing(o).map_or(-1, |x| x.allegiance.group);
         m.push(Value::Int(v));
         Ok(())
     }
@@ -177,7 +177,7 @@ impl Functions<'_> {
         let v = self
             .game
             .world
-            .object(o)
+            .object_standing(o)
             .map_or(-1, crate::world::area_objects::team_id);
         m.push(Value::Int(v));
         Ok(())
@@ -204,7 +204,7 @@ impl Functions<'_> {
         let v = self
             .game
             .world
-            .object(o)
+            .object_standing(o)
             .map_or(0, |x| i32::from(interact::interactive(x)));
         m.push(Value::Int(v));
         Ok(())
@@ -222,7 +222,11 @@ impl Functions<'_> {
     /// (0x005D5BE0) finds none.
     pub(crate) fn is_plot(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        let v = self.game.world.object(o).map_or(0, |x| i32::from(x.protection.plot));
+        let v = self
+            .game
+            .world
+            .object_standing(o)
+            .map_or(0, |x| i32::from(x.protection.plot));
         m.push(Value::Int(v));
         Ok(())
     }
@@ -325,11 +329,11 @@ impl Functions<'_> {
     pub(crate) fn set_plot(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let plot = i32::from(m.pop_int()? != 0);
-        if let Some(x) = self.game.world.get_mut(o).filter(|x| x.kind.is_object()) {
+        if let Some(x) = self.game.world.object_standing_mut(o) {
             x.protection.plot = plot != 0;
-            if x.kind == ObjectType::Creature {
-                x.properties.set_regenerates(crate::game::combat::HEALTH, plot == 0);
-            }
+        }
+        if let Some(x) = self.game.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) {
+            x.properties.set_regenerates(crate::game::combat::HEALTH, plot == 0);
         }
         Ok(())
     }
@@ -441,7 +445,7 @@ impl Functions<'_> {
     pub(crate) fn set_reaction_override(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let v = m.pop_int()?;
-        if let Some(x) = self.game.world.get_mut(o).filter(|x| x.kind.is_object()) {
+        if let Some(x) = self.game.world.object_standing_mut(o) {
             x.allegiance.reaction_override = Some(v);
         }
         Ok(())
@@ -560,7 +564,7 @@ mod tests {
         let party = w.party();
         w.put_in_area(party, area);
         assert!(call(&mut w, c, SET_TEAM_ID, &[O(party), I(4)]).is_empty());
-        assert_eq!(w.get(party).unwrap().allegiance.team, -1);
+        assert_eq!(w.standing(party).unwrap().allegiance.team, -1);
         assert_eq!(call(&mut w, c, GET_TEAM_ID, &[O(party)]), [I(-1)]);
     }
 
@@ -656,7 +660,7 @@ mod tests {
         let (mut w, area) = team_world();
         let inside = w.add(ObjectType::Creature, "in", "in", area, Vec3::ZERO);
         let outside = w.add(ObjectType::Creature, "out", "out", w.module(), Vec3::ZERO);
-        w.get_mut(outside).unwrap().allegiance.team = 3;
+        w.standing_mut(outside).unwrap().allegiance.team = 3;
         call(&mut w, inside, SET_TEAM_ID, &[O(inside), I(7)]);
         call(&mut w, outside, SET_TEAM_ID, &[O(outside), I(7)]);
         assert_eq!(call(&mut w, inside, GET_TEAM_ID, &[O(inside)]), [I(7)]);
@@ -681,16 +685,12 @@ mod tests {
             ..Default::default()
         };
         for (key, v) in crate::world::area::instance_state(&read, ObjectType::Creature) {
-            w.get_mut(c)
-                .unwrap()
-                .set_field(key, crate::world::state::record::Value::Int(v));
+            w.set_object_field(c, key, crate::world::state::record::Value::Int(v));
         }
-        assert_eq!(w.get(c).unwrap().allegiance.original_team, 3);
-        w.get_mut(c)
-            .unwrap()
-            .set_field("allegiance.team", crate::world::state::record::Value::Int(5));
+        assert_eq!(w.standing(c).unwrap().allegiance.original_team, 3);
+        w.set_object_field(c, "allegiance.team", crate::world::state::record::Value::Int(5));
         call(&mut w, c, SET_TEAM_ID, &[O(c), I(6)]);
-        let side = &w.get(c).unwrap().allegiance;
+        let side = &w.standing(c).unwrap().allegiance;
         assert_eq!((side.team, side.original_team), (6, 3));
     }
 
@@ -699,9 +699,9 @@ mod tests {
     fn get_team_id_answers_the_team_held() {
         let (mut w, area) = team_world();
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        w.get_mut(c).unwrap().allegiance.team = i32::MIN;
+        w.standing_mut(c).unwrap().allegiance.team = i32::MIN;
         assert_eq!(call(&mut w, c, GET_TEAM_ID, &[O(c)]), [I(i32::MIN)]);
-        w.get_mut(c).unwrap().allegiance.team = 0;
+        w.standing_mut(c).unwrap().allegiance.team = 0;
         assert_eq!(call(&mut w, c, GET_TEAM_ID, &[O(c)]), [I(0)]);
     }
 
@@ -723,7 +723,7 @@ mod tests {
         let (mut w, area) = team_world();
         let hero = w.hero();
         let gone = w.add(ObjectType::Creature, "gone", "gone", area, Vec3::ZERO);
-        w.get_mut(gone).unwrap().allegiance.team = 7;
+        w.standing_mut(gone).unwrap().allegiance.team = 7;
         w.destroy(gone);
         let module = w.module();
         for id in [area, module, gone] {
@@ -737,7 +737,7 @@ mod tests {
     fn get_team_id_answers_the_current_team_not_the_original() {
         let (mut w, area) = team_world();
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        w.get_mut(c).unwrap().allegiance.team = 3;
+        w.standing_mut(c).unwrap().allegiance.team = 3;
         call(&mut w, c, SET_TEAM_ID, &[O(c), I(7)]);
         call(&mut w, c, SET_TEAM_ID, &[O(c), I(8)]);
         assert_eq!(call(&mut w, c, GET_TEAM_ID, &[O(c)]), [I(8)]);
@@ -999,8 +999,8 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
         let i = w.add(ObjectType::Item, "i", "i", w.module(), Vec3::ZERO);
-        w.get_mut(p).unwrap().allegiance.group = 4;
-        w.get_mut(i).unwrap().allegiance.group = 6;
+        w.standing_mut(p).unwrap().allegiance.group = 4;
+        w.standing_mut(i).unwrap().allegiance.group = 6;
         assert_eq!(call(&mut w, c, GET_GROUP_ID, &[O(p)]), [I(4)]);
         assert_eq!(call(&mut w, c, GET_GROUP_ID, &[O(i)]), [I(6)]);
     }
@@ -1034,7 +1034,7 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         for id in [area, w.module(), w.party()] {
-            w.get_mut(id).unwrap().allegiance.group = 5;
+            w.standing_mut(id).unwrap().allegiance.group = 5;
             assert_eq!(call(&mut w, c, GET_GROUP_ID, &[O(id)]), [I(-1)], "{id}");
         }
     }
@@ -1138,13 +1138,13 @@ mod tests {
         });
         assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(1)]);
         for o in [area, w.module()] {
-            let before = w.get(o).unwrap().records();
+            let before = w.object_records(o).unwrap();
             call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(o), I(1)]);
             call(&mut w, c, SET_PLOT, &[O(o), I(1)]);
             call(&mut w, c, SET_OBJECT_ALWAYS_VISIBLE, &[O(o), I(1)]);
             assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(o)]), [I(0)]);
             assert_eq!(call(&mut w, c, IS_PLOT, &[O(o)]), [I(0)]);
-            assert_eq!(w.get(o).unwrap().records(), before);
+            assert_eq!(w.object_records(o).unwrap(), before);
         }
         call(&mut w, c, SET_PLOT, &[O(p), I(9)]);
         assert_eq!(call(&mut w, c, IS_PLOT, &[O(p)]), [I(1)]);
@@ -1187,7 +1187,7 @@ mod tests {
 
     /// The immortal int an object holds, 0 where none was stored.
     fn stored_immortal(w: &World, o: u32) -> i32 {
-        w.get(o).unwrap().protection.immortal
+        w.standing(o).unwrap().protection.immortal
     }
 
     /// `ScriptCommand::SETIMMORTAL` (0x00659C50) pops the object first (0x00659C5D) and the int second (0x00659C7C), so the
@@ -1246,9 +1246,9 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         let party = w.add(ObjectType::Party, "party", "party", w.module(), Vec3::ZERO);
         for o in [w.module(), area, party] {
-            let before = w.get(o).unwrap().records();
+            let before = w.object_records(o).unwrap();
             call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(o), I(1)]);
-            assert_eq!(w.get(o).unwrap().records(), before, "{o}");
+            assert_eq!(w.object_records(o).unwrap(), before, "{o}");
         }
         let gone = w.add(ObjectType::Placeable, "g", "g", area, Vec3::ZERO);
         w.destroy(gone);
@@ -1341,13 +1341,13 @@ mod tests {
         call(&mut w, c, SET_PLOT, &[O(p), I(1)]);
         // The records but the plot byte's own (the immortal word beside it asked on its own).
         let others = |w: &World| {
-            let o = w.get(p).unwrap();
-            let rest: Vec<_> = o
-                .records()
+            let rest: Vec<_> = w
+                .object_records(p)
+                .unwrap()
                 .into_iter()
                 .filter(|(name, _)| *name != "protection")
                 .collect();
-            (rest, o.protection.immortal)
+            (rest, w.standing(p).unwrap().protection.immortal)
         };
         let before = others(&w);
         call(&mut w, c, SET_PLOT, &[O(p), I(0)]);
@@ -1368,7 +1368,7 @@ mod tests {
             let o = w.add(kind, "o", "o", area, Vec3::ZERO);
             for (v, plot) in [(7, 1), (0, 0), (-1, 1), (256, 1), (0, 0)] {
                 call(&mut w, c, SET_PLOT, &[O(o), I(v)]);
-                assert_eq!(w.get(o).unwrap().protection.plot, plot != 0, "{v}");
+                assert_eq!(w.standing(o).unwrap().protection.plot, plot != 0, "{v}");
                 assert_eq!(call(&mut w, c, IS_PLOT, &[O(o)]), [I(plot)], "{v}");
             }
         }
@@ -1383,9 +1383,9 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         let party = w.add(ObjectType::Party, "party", "party", w.module(), Vec3::ZERO);
         for o in [w.module(), area, party] {
-            let before = w.get(o).unwrap().records();
+            let before = w.object_records(o).unwrap();
             call(&mut w, c, SET_PLOT, &[O(o), I(1)]);
-            assert_eq!(w.get(o).unwrap().records(), before, "{o}");
+            assert_eq!(w.object_records(o).unwrap(), before, "{o}");
             assert_eq!(call(&mut w, c, IS_PLOT, &[O(o)]), [I(0)], "{o}");
         }
     }
@@ -1398,7 +1398,7 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         let loaded = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        w.get_mut(loaded).unwrap().protection.plot = true;
+        w.standing_mut(loaded).unwrap().protection.plot = true;
         let plain = w.add(ObjectType::Placeable, "q", "q", area, Vec3::ZERO);
         assert_eq!(call(&mut w, c, IS_PLOT, &[O(loaded)]), [I(1)]);
         assert_eq!(call(&mut w, c, IS_PLOT, &[O(plain)]), [I(0)]);
@@ -1440,7 +1440,7 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         let party = w.add(ObjectType::Party, "party", "party", w.module(), Vec3::ZERO);
         for o in [w.module(), area, party] {
-            w.get_mut(o).unwrap().protection.plot = true;
+            w.standing_mut(o).unwrap().protection.plot = true;
             assert_eq!(call(&mut w, c, IS_PLOT, &[O(o)]), [I(0)], "{o}");
         }
     }
@@ -1473,7 +1473,7 @@ mod tests {
         call(&mut w, p, SET_OBJECT_INTERACTIVE, &[O(p), I(5)]);
         assert_eq!(call(&mut w, p, GET_OBJECT_INTERACTIVE, &[O(p)]), [I(1)]);
         call(&mut w, p, SET_OBJECT_INTERACTIVE, &[O(p), I(-3)]);
-        assert!(w.get(p).unwrap().interaction.interactive);
+        assert!(w.standing(p).unwrap().interaction.interactive);
     }
 
     /// An id `GetObjectById` (0x005D5BE0, `JZ` at 0x0066BEA9) does not answer, an area, the module or the party, is
@@ -1486,7 +1486,7 @@ mod tests {
         for o in [area, w.module(), w.party()] {
             call(&mut w, c, SET_OBJECT_INTERACTIVE, &[O(o), I(0)]);
             call(&mut w, c, SET_CREATURE_CAN_BE_TRACKED, &[O(o), I(0)]);
-            let held = |key: &str| w.get(o).and_then(|x| x.field(key).and_then(|v| v.word()));
+            let held = |key: &str| w.object_field(o, key).and_then(|v| v.word());
             assert_eq!(held("interaction.interactive"), Some(1), "{o}");
             assert_eq!(held("creature.concealment.trackable"), None, "{o}");
         }

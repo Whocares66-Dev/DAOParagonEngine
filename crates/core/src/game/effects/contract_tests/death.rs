@@ -678,7 +678,7 @@ fn a_death_makes_an_immortal_creature_mortal() {
             crate::world::creature::immortal::set_immortal(w, c, 1)
         }),
         ("by its immortal word", |w, c| {
-            w.get_mut(c).unwrap().protection.immortal = 1
+            w.standing_mut(c).unwrap().protection.immortal = 1
         }),
     ];
     for (case, immortal) in CASES {

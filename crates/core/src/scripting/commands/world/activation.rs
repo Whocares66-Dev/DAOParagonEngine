@@ -161,9 +161,8 @@ mod tests {
             Value::Int(0),
         ];
         crate::test_support::call(&mut w, c, SET_OBJECT_ACTIVE, &args);
-        let o = w.get(c).unwrap();
         assert!(w.activity(c).unwrap().deactivating, "the animation plays");
-        assert_eq!(i32::from(o.interaction.interactive), 0);
+        assert_eq!(i32::from(w.standing(c).unwrap().interaction.interactive), 0);
         assert!(
             w.effects(c).unwrap().iter().all(|e| e.kind != MARKER || e.invalid),
             "the marker ended"

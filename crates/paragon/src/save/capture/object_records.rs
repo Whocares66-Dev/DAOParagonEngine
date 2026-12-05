@@ -209,6 +209,7 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
     let place = world.place(id)?;
     let appearance = world.model_state(id)?.appearance;
     let held = world.holdings(id)?;
+    let standing = world.standing(id)?;
     // `CCCreature::SaveToStruct` (0x006B2470): a creature's record alone.
     let c = o.creature_data()?;
     let set = c.gear.active_weapon_set;
@@ -240,7 +241,7 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
     });
     let properties = paragon_core::world::properties::save::write_to_save(world, &written, hero);
     Some(SavedCreature {
-        plot_giver: o.map_marker.plot_giver,
+        plot_giver: standing.map_marker.plot_giver,
         id,
         template: c.pool.as_ref().map_or_else(|| o.resref.clone(), |p| p.name.clone()),
         tag: o.tag.clone(),
@@ -251,11 +252,11 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         event_script: world.script_state(id)?.script.clone(),
         name_strref: None,
         name: o.name.text.clone(),
-        immortal: o.protection.immortal != 0,
-        plot: o.protection.plot,
+        immortal: standing.protection.immortal != 0,
+        plot: standing.protection.plot,
         // A group not given is the constructor's -1 (0x00699670, +0x3C0), as the core reads it.
-        group: o.allegiance.group,
-        team: paragon_core::world::area_objects::team_id(o),
+        group: standing.allegiance.group,
+        team: paragon_core::world::area_objects::team_id(standing),
         race: c.identity.race,
         rank: c.profile.rank,
         // `CCCreature::SaveToStruct` (0x006B2470): the importance +0xCF8 as 0x3F87 (0x006B24CB), NoPermDeath +0xBD8 as
@@ -273,7 +274,7 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         can_level_up: 0,
         // The controllable byte +0x7F9 as 0x404A (0x006B28BC), as `ForScript_SetControllable` left it.
         controllable: c.control.controllable,
-        interactive: paragon_core::world::interact::interactive(o),
+        interactive: paragon_core::world::interact::interactive(standing),
         trackable: c.concealment.trackable != 0,
         non_party: paragon_core::game::party::membership::is_non_party_follower(world, id),
         // The record's fields, 0, 0 and 1 for a creature with none (0x006B2470).
@@ -355,19 +356,20 @@ pub(super) fn placeable_of(world: &World, id: u32, o: &Object, place: &Place, li
     // The model of the JSON writer and of DAOLib's typed writer, from the placeable's records (the constructor's where none
     // is held): a `.das`'s struct is then written over by the placeable's class (paragon-data's `write_placeables`).
     let h = o.placeable.clone().unwrap_or_default();
+    let standing = world.standing(id).cloned().unwrap_or_default();
     let (commands, current_command, current_subactions) = crate::save::savecommand::commands_of(world, id, live);
     SavedPlaceable {
-        plot_giver: o.map_marker.plot_giver,
+        plot_giver: standing.map_marker.plot_giver,
         id,
         template: o.resref.clone(),
         tag: o.tag.clone(),
         position: place.position.to_array(),
         orientation: place.saved_rotation(o).to_array(),
         state: paragon_core::world::objects::placeable::state_of(o),
-        useable: paragon_core::world::interact::interactive(o),
+        useable: paragon_core::world::interact::interactive(&standing),
         active: world.activity(id).is_some_and(|a| a.active),
-        immortal: o.protection.immortal != 0,
-        plot: o.protection.plot,
+        immortal: standing.protection.immortal != 0,
+        plot: standing.protection.plot,
         health: h.durability.health as f32,
         max_health: h.durability.max_health as f32,
         event_script: world.script_state(id).map(|s| s.script.clone()).unwrap_or_default(),
@@ -375,7 +377,7 @@ pub(super) fn placeable_of(world: &World, id: u32, o: &Object, place: &Place, li
         max_items: Some(world.max_slots(id)), // CALL 0x007CA82B
         treasure_group: h.container.treasure_category,
         rank: h.container.treasure_rank,
-        team: paragon_core::world::area_objects::team_id(o),
+        team: paragon_core::world::area_objects::team_id(&standing),
         pick_lock: h.lock.pick_lock,
         // SavegameObjectTrapDetected (16259), the byte at +0x5EC (DAOLib dev/SAVE_WRITER.md): kept as a flag, the
         // script's value (SetTrapDetected's, an int stored whole at +0x5EC, 0x0074FBD0) being any nonzero; the writer keeps its
@@ -1287,9 +1289,9 @@ mod tests {
     #[test]
     fn save_to_struct_0x006b2470_writes_the_group_and_team() {
         let saved = written(|w, c| {
-            let o = w.get_mut(c).unwrap();
-            o.allegiance.group = 5;
-            o.allegiance.team = 9;
+            let s = w.standing_mut(c).unwrap();
+            s.allegiance.group = 5;
+            s.allegiance.team = 9;
         });
         assert_eq!((saved.group, saved.team), (5, 9));
     }

@@ -83,9 +83,9 @@ impl Functions<'_> {
                 script_commands::set_health(&mut self.game, o, v)
             }
             (_, Some(key)) => {
-                if let Some(o) = self.game.world.get_mut(o) {
-                    o.set_field(key, crate::world::state::record::Value::Int(v));
-                }
+                self.game
+                    .world
+                    .set_object_field(o, key, crate::world::state::record::Value::Int(v));
             }
             (_, None) => {}
         }

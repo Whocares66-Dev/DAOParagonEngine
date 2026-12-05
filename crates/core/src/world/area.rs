@@ -195,7 +195,7 @@ impl World {
         if let Some(script) = r.event_script.as_ref().filter(|s| !s.is_empty()) {
             s.script = script.clone();
         }
-        let Some(o) = self.get_mut(object) else {
+        let Some(o) = self.standing_mut(object) else {
             return;
         };
         if let Some(destroyable) = r.is_destroyable {
@@ -215,22 +215,23 @@ impl World {
                 self.listen(object, listener, *kind);
             }
         }
-        let Some(o) = self.get_mut(object) else {
+        let Some(o) = self.standing_mut(object) else {
             return;
         };
+        let side = &mut o.allegiance;
         if let Some(actor) = r.last_hostile_actor {
-            o.allegiance.last_hostile_actor = Some(actor);
+            side.last_hostile_actor = Some(actor);
         }
-        let current = o.allegiance.reaction_override;
+        let current = side.reaction_override;
         let overridden = r.group_overridden.map_or(current.is_some(), |v| v != 0);
         let hostile = r.group_force_hostile.unwrap_or_else(|| current.unwrap_or(0));
         if overridden {
-            o.allegiance.reaction_override = Some(hostile);
+            side.reaction_override = Some(hostile);
         } else {
-            o.allegiance.reaction_override = None;
+            side.reaction_override = None;
         }
         if let Some(group) = r.group_id {
-            o.allegiance.group = group as i32;
+            side.group = group as i32;
         }
         if let Some(level) = r.ai_level {
             crate::ai::ai_level::ccobject_set_ai_level(self, object, level); // CALL [EDX + 0x150] at 0x0069B18B
@@ -1036,8 +1037,8 @@ mod tests {
         crate::world::objects::placeable::saved::read_fields(&mut f.game, p, &template);
         crate::world::objects::placeable::saved::read_fields(&mut f.game, p, &instance);
         let o = w.get(p).unwrap();
-        assert_eq!(o.allegiance.team, 134);
-        assert!(!o.interaction.interactive);
+        assert_eq!(w.standing(p).unwrap().allegiance.team, 134);
+        assert!(!w.standing(p).unwrap().interaction.interactive);
         assert_eq!(o.placeable.as_ref().map(|h| h.container.treasure_rank), Some(1));
         assert_eq!(o.placeable.as_ref().map(|h| h.lock.pick_lock).as_ref(), Some(&30));
     }
@@ -1065,9 +1066,9 @@ mod tests {
         );
         w.add_to_area(p);
         let o = w.get(p).unwrap();
-        assert_eq!(o.allegiance.team, 134);
+        assert_eq!(w.standing(p).unwrap().allegiance.team, 134);
         assert_eq!(o.placeable.as_ref().map(|h| h.lock.pick_lock).as_ref(), Some(&20));
-        assert!(o.protection.plot);
+        assert!(w.standing(p).unwrap().protection.plot);
         assert!(kinds_to(&mut w, p).contains(&SPAWN));
     }
 
@@ -1093,7 +1094,7 @@ mod tests {
         let mut w = World::default();
         let p = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
         w.script_state_mut(p).unwrap().script = "template_core".into();
-        w.get_mut(p).unwrap().protection.plot = false;
+        w.standing_mut(p).unwrap().protection.plot = false;
         w.read_instance_reactions(
             p,
             &InstanceReactions {
@@ -1103,7 +1104,7 @@ mod tests {
             },
         );
         assert_eq!(w.script_state(p).unwrap().script, "instance_core");
-        assert!(w.get(p).unwrap().protection.plot);
+        assert!(w.standing(p).unwrap().protection.plot);
         // An instance without the block keeps the template's.
         let q = w.add(ObjectType::Placeable, "q", "q", 0, Vec3::ZERO);
         w.script_state_mut(q).unwrap().script = "template_core".into();

@@ -253,8 +253,8 @@ pub fn explore_update_input_context(w: &crate::world::World, c: &ExploreCursor) 
                     Group::CursorOverFriendlyNPC
                 }
             }
-            Some((_, o)) if o.kind == crate::world::state::object::ObjectType::Placeable => {
-                if crate::world::interact::interactive(o) {
+            Some((id, o)) if o.kind == crate::world::state::object::ObjectType::Placeable => {
+                if w.standing(id).is_some_and(crate::world::interact::interactive) {
                     Group::CursorOverUsableObject
                 } else {
                     Group::CursorOverNull
@@ -302,7 +302,7 @@ mod tests {
         crate::game::party::membership::set_follower_state(&mut w, member, 1);
         let friend = w.add(Creature, "friend", "friend", area, at);
         let foe = w.add(Creature, "foe", "foe", area, at);
-        let foe_side = &mut w.get_mut(foe).unwrap().allegiance;
+        let foe_side = &mut w.standing_mut(foe).unwrap().allegiance;
         foe_side.group = 1;
         foe_side.reaction_override = Some(1);
         crate::test_support::creature_data_mut(w.get_mut(foe).unwrap())
@@ -594,7 +594,7 @@ mod tests {
     fn update_input_context_0x00710120_a_placeable_is_usable_by_its_interactive_byte() {
         let mut c = cast();
         assert_eq!(group(&c.w, over(c.placeable)), Group::CursorOverUsableObject);
-        c.w.get_mut(c.placeable).unwrap().interaction.interactive = false;
+        c.w.standing_mut(c.placeable).unwrap().interaction.interactive = false;
         assert_eq!(group(&c.w, over(c.placeable)), Group::CursorOverNull);
     }
 

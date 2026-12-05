@@ -103,8 +103,9 @@ impl ObjectType {
 /// ([`Activity`](crate::world::state::activity::Activity)), its commands
 /// ([`Orders`](crate::game::commands::queue::Orders)), its script state
 /// ([`ScriptState`](crate::world::state::script_variables::ScriptState)), its model's state
-/// ([`ModelState`](crate::world::state::object::model_state::ModelState)) and what it holds and wears
-/// ([`Holdings`](crate::game::items::list_item_location::Holdings)).
+/// ([`ModelState`](crate::world::state::object::model_state::ModelState)), what it holds and wears
+/// ([`Holdings`](crate::game::items::list_item_location::Holdings)) and its standing
+/// ([`Standing`](crate::world::state::standing::Standing)).
 #[derive(Clone, Debug, bevy_ecs::component::Component)]
 pub struct Object {
     pub id: u32,
@@ -149,16 +150,6 @@ pub struct Object {
     pub sound: Option<crate::world::objects::sound::Sound>,
     /// A waypoint's own fields ([`crate::world::objects::waypoint`]); none for any other object.
     pub waypoint: Option<crate::world::objects::waypoint::Waypoint>,
-    /// Who it sides with.
-    pub allegiance: Allegiance,
-    /// Whether it can be hurt.
-    pub protection: Protection,
-    /// Whether it can be removed.
-    pub removal: Removal,
-    /// Whether the player can act on it.
-    pub interaction: Interaction,
-    /// Whether the area map marks it as one with a plot to give.
-    pub map_marker: MapMarker,
     /// Its name (`CCObject` +0xD4, a `LocString`): what its template's LocName, SetLocName or SetName gave it.
     pub name: TlkString,
     /// Its own conversation.
@@ -197,128 +188,6 @@ impl TlkString {
 
 // `CCObject`'s records, each a concern of the fields `CCObject::CCObject` (0x00699670) makes: EBX is 0 from 0x006996B4 and
 // EAX -1 from 0x00699AFA, so a field stored from EBX is made 0 or off and one from EAX -1.
-
-/// Who an object sides with (`CCObject`): its group and team, a reaction set over its group's, and the last object hostile
-/// to it, read together by the hostility rules (`AIMaster::IsCreatureHostileToGroup` 0x0064B9E0, `IsObjectHostile`
-/// 0x0064B900) and the team lists.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Allegiance {
-    /// Its group (+0x3C0): -1 as made (0x00699B3A); SetGroupId and the instance's GroupId write it.
-    pub group: i32,
-    /// Its team (+0x3C4): the -1 at 0x00B0D948 as made (0x00699B45), [`crate::world::area_objects::NO_TEAM`]; SetTeamId
-    /// and the template's and instance's TeamId write it.
-    pub team: i32,
-    /// Its original team (+0x3C8), which a pooled creature's reset copies back into its team (0x006AB9FB): the -1 at
-    /// 0x00B0D948 as made (0x00699B53), and the TeamId a template's or an instance's read gives, which
-    /// `CCObject::ReadFields` (0x0069AAD0) writes into both teams (0x0069B154, 0x0069B15A). SetTeamId and the save's load
-    /// write the current team alone.
-    pub original_team: i32,
-    /// SetReactionOverride's int (+0x3BC) while its set flag (+0x3B8) is on, hostile only for 1: both 0 as made
-    /// (0x00699B2E, 0x00699B34), none; ResetReaction clears the flag.
-    pub reaction_override: Option<i32>,
-    /// The last object hostile to it (+0x3B4): OBJECT_INVALID as made (0x00699B16), none.
-    pub last_hostile_actor: Option<u32>,
-}
-
-impl Default for Allegiance {
-    fn default() -> Self {
-        Self {
-            group: -1,
-            team: crate::world::area_objects::NO_TEAM,
-            original_team: crate::world::area_objects::NO_TEAM,
-            reaction_override: None,
-            last_hostile_actor: None,
-        }
-    }
-}
-
-crate::record! { Allegiance {
-    // CCObject::ReadFields 0x0069AAD0 "GroupId"; not in PLC1 (a creature's GroupId is its class's).
-    group: Int, template "GroupId" U32;
-    // ReadFields reads TeamId into both teams (0x0069B154, 0x0069B15A); the save's TeamID into the current team alone
-    // (LoadFromStruct 0x00698ED0, written by SaveToStruct 0x0074D600 always).
-    team: Int, template "TeamId" I32, save TEAM_ID I32;
-    original_team: Int, template "TeamId" I32;
-    // GroupOverridden and GroupForceHsti read as one state, the instance's reader's code.
-    reaction_override: MaybeInt;
-    last_hostile_actor: Object, template "LastHostileActor" U32;
-} }
-
-/// Whether an object can be hurt (`CCObject`): its plot byte and its immortal word, read together by the damage and death
-/// rules.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Protection {
-    /// Plot (+0x2C4): off as made (0x00699B1C).
-    pub plot: bool,
-    /// Immortal (+0x2C0, an int stored as given: `ForScript_Engine_SetImmortal` 0x00699FE0): 0 as made (0x00699B59).
-    pub immortal: i32,
-}
-
-crate::record! { Protection {
-    // ReadFields 0x0069AAD0 "Plot"; the save's where the struct has it (0x00698ED0, written by 0x00697EE0).
-    plot: Flag, template "Plot" U8, save OBJECT_PLOT U8;
-    // The template's byte is stored as read (0x0069AE92), the save's as `!= 0` (0x00698ED0), and the write keeps the
-    // int's low byte (0x00697EE0): the class's code.
-    immortal: Int, template "Immortal" U8, save OBJECT_IMMORTAL U8, setter IMMORTAL;
-} }
-
-/// Whether an object can be removed (`CCObject`): what a destroy event asks.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Removal {
-    /// Destroyable (+0x2BC): on as made (0x00699AFD); SetDestroyable and the template's IsDestroyable write it.
-    pub destroyable: bool,
-}
-
-impl Default for Removal {
-    fn default() -> Self {
-        Self { destroyable: true }
-    }
-}
-
-crate::record! { Removal {
-    // ReadFields 0x0069AAD0 "IsDestroyable"; not in the save.
-    destroyable: Flag, template "IsDestroyable" U8;
-} }
-
-/// Whether the player can act on an object (`CCObject`): what picking, the cursor and the interactive shimmer ask.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Interaction {
-    /// Interactive (+0x42C): on as made (0x006999AF); SetObjectInteractive and the template's Useable or IsSelectable
-    /// write it.
-    pub interactive: bool,
-}
-
-impl Default for Interaction {
-    fn default() -> Self {
-        Self { interactive: true }
-    }
-}
-
-crate::record! { Interaction {
-    interactive: Flag;
-} }
-
-/// Whether the area map marks an object as one with a plot to give (`CCObject`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct MapMarker {
-    /// The plot giver byte (+0x25A): off as made (0x006998E8); SetPlotGiver and the template's IsPlotGiver write it.
-    pub plot_giver: bool,
-}
-
-crate::record! { MapMarker {
-    plot_giver: Flag;
-} }
-
-impl Object {
-    /// `CCObject::SetPlotGiver` (0x0074E6A0, slot 98 of a creature and a placeable; `CCObject`'s own slot does nothing):
-    /// the plot-giver byte (+0x25A). The journal's list of plot givers and the overhead icon, which the exe tells when the
-    /// byte changes, are drawn from the byte here.
-    pub fn set_plot_giver(&mut self, giver: bool) {
-        if matches!(self.kind, ObjectType::Creature | ObjectType::Placeable) {
-            self.map_marker.plot_giver = giver;
-        }
-    }
-}
 
 /// An object's AI level and a script's pin on it (`CCObject`): which of `AIMaster`'s level lists it is on.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -433,16 +302,12 @@ crate::record! { Purse {
 
 impl Object {
     /// The object's records, each by its name and as its fields' view ([`record::view`]): what the remote control
-    /// prints, with its activity's ([`Activity::records`](crate::world::state::activity::Activity::records)) and its
-    /// model state's ([`ModelState::records`](crate::world::state::object::model_state::ModelState::records)).
+    /// prints, with its standing's ([`Standing::records`](crate::world::state::standing::Standing::records)), its
+    /// activity's ([`Activity::records`](crate::world::state::activity::Activity::records)) and its model state's
+    /// ([`ModelState::records`](crate::world::state::object::model_state::ModelState::records)).
     pub fn records(&self) -> Vec<(&'static str, record::Value)> {
         use record::{Value::Record as R, view};
         [
-            ("allegiance", R(view(&self.allegiance))),
-            ("protection", R(view(&self.protection))),
-            ("removal", R(view(&self.removal))),
-            ("interaction", R(view(&self.interaction))),
-            ("map_marker", R(view(&self.map_marker))),
             ("name", record::Value::Tlk(self.name.clone())),
             ("dialog", R(view(&self.dialog))),
         ]
@@ -504,17 +369,14 @@ impl Object {
 
     /// One field of the object's records stored by its path, `record.field` ([`record::set`]): the remote control's
     /// setter, and the lists that still name an object's fields by a string (a template's, an area instance's, a save's),
-    /// whose walk family 5's declarations take over. False, with nothing stored, for a path no record of the object has.
+    /// whose walk family 5's declarations take over; those go through
+    /// [`World::set_object_field`](crate::world::World::set_object_field), which reaches the standing's records too.
+    /// False, with nothing stored, for a path no record of the object has.
     pub fn set_field(&mut self, path: &str, value: record::Value) -> bool {
         let Some((name, rest)) = path.split_once('.') else {
             return false;
         };
         match name {
-            "allegiance" => record::set(&mut self.allegiance, rest, value),
-            "protection" => record::set(&mut self.protection, rest, value),
-            "removal" => record::set(&mut self.removal, rest, value),
-            "interaction" => record::set(&mut self.interaction, rest, value),
-            "map_marker" => record::set(&mut self.map_marker, rest, value),
             "name" => self.name.set(rest, value),
             "dialog" => record::set(&mut self.dialog, rest, value),
             // A creature's records: nothing for an object that is not one, as `GetCreatureById` answers for it.
@@ -536,11 +398,6 @@ impl Object {
     pub fn field(&self, path: &str) -> Option<record::Value> {
         let (name, rest) = path.split_once('.')?;
         match name {
-            "allegiance" => record::get(&self.allegiance, rest),
-            "protection" => record::get(&self.protection, rest),
-            "removal" => record::get(&self.removal, rest),
-            "interaction" => record::get(&self.interaction, rest),
-            "map_marker" => record::get(&self.map_marker, rest),
             "name" => self.name.get(rest),
             "dialog" => record::get(&self.dialog, rest),
             "creature" => self.creature_data()?.field(rest),
@@ -550,13 +407,6 @@ impl Object {
             "waypoint" => self.waypoint.as_ref()?.field(rest),
             _ => None,
         }
-    }
-
-    /// Whether a destroy event destroys it (+0x2BC): as `SetDestroyable` or the host (the
-    /// template's IsDestroyable) set it, else TRUE, `CCObject`'s constructor's (0x00699AFD); never
-    /// the module, an area, the party, a world map or a pin, which are not `CCObject`s.
-    pub fn destroyable(&self) -> bool {
-        self.kind.is_object() && self.removal.destroyable
     }
 }
 

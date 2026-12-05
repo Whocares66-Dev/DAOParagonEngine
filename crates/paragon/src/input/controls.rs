@@ -809,7 +809,9 @@ fn object_verdict(
     aim_target_type: i32,
     id: u32,
 ) -> Verdict {
-    let Some(o) = w.get(id) else { return Verdict::Stop };
+    let (Some(o), Some(standing)) = (w.get(id), w.standing(id)) else {
+        return Verdict::Stop;
+    };
     match o.kind {
         paragon_core::world::state::object::ObjectType::Creature => {
             creature_verdict(w, id, skips, aim_target_type, || {
@@ -820,11 +822,11 @@ fn object_verdict(
         paragon_core::world::state::object::ObjectType::Placeable => {
             // Slot 0x190 (`IsPickable` 0x00750ED0).
             if w.model_state(id).is_some_and(|m| m.shown_in_room)
-                && paragon_core::world::objects::placeables::is_pickable(o)
+                && paragon_core::world::objects::placeables::is_pickable(o, standing)
             {
                 // Slot 0x194 (`IsUsableNow` 0x00750F90) after slot 0x190: with the transition byte (+0x6CC) set it answers
                 // false and the walk ends with nothing picked.
-                let usable = paragon_core::world::objects::placeable::is_usable_now(o); // 0x00750F90, called at 0x0070ED90
+                let usable = paragon_core::world::objects::placeable::is_usable_now(o, standing); // 0x00750F90, called at 0x0070ED90
                 if usable { Verdict::Take } else { Verdict::Stop }
             } else {
                 Verdict::Skip

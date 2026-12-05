@@ -566,9 +566,10 @@ fn cast() -> (World, u32, u32, u32, u32, u32) {
     crate::game::party::membership::set_follower_state(&mut w, member, 1);
     let friend = w.add(ObjectType::Creature, "friend", "friend", area, at);
     let foe = w.add(ObjectType::Creature, "foe", "foe", area, at);
+    let foe_side = &mut w.standing_mut(foe).unwrap().allegiance;
+    foe_side.group = 1;
+    foe_side.reaction_override = Some(1);
     let foe_o = w.get_mut(foe).unwrap();
-    foe_o.allegiance.group = 1;
-    foe_o.allegiance.reaction_override = Some(1);
     // The cached IsHostile byte (+0x4E8) the click's kind and `ValidTarget` read, as the group's refresh writes it.
     crate::test_support::creature_data_mut(foe_o).hostility.is_hostile = true;
     for living in [hero, member, friend, foe] {

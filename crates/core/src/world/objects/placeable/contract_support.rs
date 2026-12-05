@@ -253,7 +253,7 @@ pub(crate) fn look(w: &World, p: u32) -> Option<Look> {
 
 /// Whether `p` is interactive (the byte at `CCObject` +0x25C; 1 when never written).
 pub(crate) fn interactive(w: &World, p: u32) -> bool {
-    crate::world::interact::interactive(w.get(p).unwrap())
+    crate::world::interact::interactive(w.standing(p).unwrap())
 }
 
 /// The kinds the tables' patches write: a shut state's (locked, closed) and an open one's.
@@ -319,6 +319,16 @@ pub(crate) fn seen(w: &World, o: u32) -> &Object {
     w.get(o).unwrap()
 }
 
+/// The standing of `o`, to set a test's situation on it.
+pub(crate) fn standing_of(w: &mut World, o: u32) -> &mut crate::world::state::standing::Standing {
+    w.standing_mut(o).unwrap()
+}
+
+/// The standing of `o`, as a reader finds it.
+pub(crate) fn seen_standing(w: &World, o: u32) -> &crate::world::state::standing::Standing {
+    w.standing(o).unwrap()
+}
+
 /// The placeable's own words (`CCPlaceable`'s run-time state), to set a test's situation on them.
 pub(crate) fn words(w: &mut World, p: u32) -> &mut super::Placeable {
     w.get_mut(p).unwrap().placeable.as_mut().unwrap()
@@ -380,12 +390,12 @@ pub(crate) fn transition_playing(w: &World, o: u32) -> bool {
 
 /// What `IsUsableNow` (0x00750F90) answers of `p`.
 pub(crate) fn usable_now(w: &World, p: u32) -> bool {
-    super::is_usable_now(seen(w, p))
+    super::is_usable_now(seen(w, p), seen_standing(w, p))
 }
 
 /// The interactive byte (the constructor's 1 where nothing wrote it).
 pub(crate) fn interactive_byte(w: &World, o: u32) -> Option<i32> {
-    Some(i32::from(seen(w, o).interaction.interactive))
+    Some(i32::from(seen_standing(w, o).interaction.interactive))
 }
 
 /// The two action labels the pointer shows (`None`: never written).

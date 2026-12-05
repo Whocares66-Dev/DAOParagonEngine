@@ -360,7 +360,7 @@ fn the_destroy_event_removes_a_standing_effect_before_the_area_effect() {
             Destroy::NoEffect => a.effect = -1,
             Destroy::NotDestroyable => {
                 a.effect = -1;
-                o.removal.destroyable = false;
+                w.standing_mut(aoe).unwrap().removal.destroyable = false;
             }
         }
         crate::world::destroy::queue(&mut w, aoe, 0);

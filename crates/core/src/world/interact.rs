@@ -9,6 +9,7 @@ use crate::scripting::events::EventData;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::state::object::Object;
+use crate::world::state::standing::Standing;
 
 /// Whether a point is inside a trigger's outline (`CCTrigger::ContainsPoint` 0x00799130): the count of the outline's edges
 /// above the point, a ray along +y at the point's x, is odd. A trigger's height is not looked at. Each edge runs from vertex i
@@ -87,8 +88,8 @@ const POINT_IN_POLYGON_HALF_TURN: f64 = 3.141_592_741_012_573_2;
 /// a placeable's state with no actions does (a door's Dead row), but leaves it drawn (lib-agent-2,
 /// SetPlaceableState at 0x0074F9D0). The byte (+0x42C) is 1 as every object is made (`CCObject::CCObject` 0x00699670,
 /// `MOV byte ptr [ESI + 0x42c], 0x1` at 0x006999AF) until something clears it; every reader of it reads it here.
-pub fn interactive(o: &Object) -> bool {
-    o.interaction.interactive
+pub fn interactive(standing: &Standing) -> bool {
+    standing.interaction.interactive
 }
 
 /// `CCObject::CanGlow` (0x00695640, the slot 0x19C of a placeable through `CCPlaceable::CanGlow` 0x0074BCF0 and the first
@@ -103,7 +104,7 @@ pub fn interactive(o: &Object) -> bool {
 /// [`crate::world::rooms::placeable_room_in_view`]) besides, so only the pad's pending target (0x0070C7D0) can tell the
 /// two apart.
 pub fn can_glow(world: &World, id: u32, shown_in_room: bool) -> bool {
-    shown_in_room && world.activity(id).is_some_and(|a| a.is_active()) && world.get(id).is_some_and(interactive)
+    shown_in_room && world.activity(id).is_some_and(|a| a.is_active()) && world.standing(id).is_some_and(interactive)
 }
 
 /// `CCCreature::CanGlow` (0x006AD200), a creature's slot 0x19C: [`can_glow`] (0x00695640) of its own shown-in-room byte
@@ -409,7 +410,7 @@ mod tests {
         w.activity_mut(c).unwrap().active = false;
         assert!(!creature_can_glow(&w, None, c), "not active");
         w.activity_mut(c).unwrap().active = true;
-        w.get_mut(c).unwrap().interaction.interactive = false;
+        w.standing_mut(c).unwrap().interaction.interactive = false;
         assert!(!creature_can_glow(&w, None, c), "not interactive");
     }
 
@@ -444,8 +445,7 @@ mod tests {
         for id in [c, p] {
             w.activity_mut(id).unwrap().active = true;
             w.model_state_mut(id).unwrap().shown_in_room = true;
-            let o = w.get_mut(id).unwrap();
-            o.interaction.interactive = true;
+            w.standing_mut(id).unwrap().interaction.interactive = true;
         }
         (w, c, p)
     }
@@ -495,7 +495,7 @@ mod tests {
         let (mut w, c, p) = hover_world();
         assert_eq!(update_hover_object(&w, None, None, Some(p), Some(c), false), Some(c));
         assert_eq!(update_hover_object(&w, None, None, Some(c), Some(p), false), Some(p));
-        w.get_mut(p).unwrap().interaction.interactive = false;
+        w.standing_mut(p).unwrap().interaction.interactive = false;
         assert_eq!(update_hover_object(&w, None, None, Some(c), Some(p), false), None);
         assert_eq!(update_hover_object(&w, None, None, Some(c), Some(c), true), None);
     }
@@ -573,7 +573,7 @@ mod tests {
     #[test]
     fn update_hover_object_0x0070d170_a_creatures_interactive_byte_is_not_asked() {
         let (mut w, c, _) = hover_world();
-        w.get_mut(c).unwrap().interaction.interactive = false;
+        w.standing_mut(c).unwrap().interaction.interactive = false;
         assert_eq!(update_hover_object(&w, None, None, None, Some(c), false), Some(c));
     }
 
@@ -611,7 +611,7 @@ mod tests {
             "not active"
         );
         w.activity_mut(p).unwrap().active = true;
-        w.get_mut(p).unwrap().interaction.interactive = false;
+        w.standing_mut(p).unwrap().interaction.interactive = false;
         assert_eq!(
             update_hover_object(&w, None, None, None, Some(p), false),
             None,
@@ -910,9 +910,9 @@ mod tests {
     fn an_object_is_interactive_unless_the_script_turned_it_off() {
         let mut world = World::default();
         let id = world.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
-        assert!(interactive(world.get(id).unwrap()));
-        world.get_mut(id).unwrap().interaction.interactive = false;
-        assert!(!interactive(world.get(id).unwrap()));
+        assert!(interactive(world.standing(id).unwrap()));
+        world.standing_mut(id).unwrap().interaction.interactive = false;
+        assert!(!interactive(world.standing(id).unwrap()));
     }
 
     /// A creature that is shown in its room, active and interactive, as `CCObject::CanGlow` (0x00695640) asks it.
@@ -922,8 +922,7 @@ mod tests {
         a.active = true;
         a.deactivating = false;
         world.model_state_mut(id).unwrap().shown_in_room = true;
-        let o = world.get_mut(id).unwrap();
-        o.interaction.interactive = true;
+        world.standing_mut(id).unwrap().interaction.interactive = true;
         id
     }
 
@@ -966,9 +965,9 @@ mod tests {
     fn ccobject_can_glow_0x00695640_needs_the_interactive_byte() {
         let mut world = World::default();
         let id = glowing_creature(&mut world);
-        world.get_mut(id).unwrap().interaction.interactive = false;
+        world.standing_mut(id).unwrap().interaction.interactive = false;
         assert!(!can_glow(&world, id, true));
-        world.get_mut(id).unwrap().interaction.interactive = true;
+        world.standing_mut(id).unwrap().interaction.interactive = true;
         assert!(can_glow(&world, id, true));
     }
 
@@ -994,7 +993,7 @@ mod tests {
     fn ccplaceable_can_glow_0x0074bcf0_is_false_when_not_interactive() {
         let mut world = World::default();
         let id = glowing_placeable(&mut world);
-        world.get_mut(id).unwrap().interaction.interactive = false;
+        world.standing_mut(id).unwrap().interaction.interactive = false;
         assert!(!can_glow(&world, id, true));
     }
 
@@ -1672,8 +1671,7 @@ mod tests {
         a.active = true;
         a.deactivating = false;
         world.model_state_mut(id).unwrap().shown_in_room = true;
-        let o = world.get_mut(id).unwrap();
-        o.interaction.interactive = true;
+        world.standing_mut(id).unwrap().interaction.interactive = true;
         id
     }
 

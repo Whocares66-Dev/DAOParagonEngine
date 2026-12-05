@@ -11,14 +11,12 @@ impl Functions<'_> {
     pub(crate) fn set_plot_giver(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetPlotGiver (0x00663E90, the object's slot 98, 0x0074E6A0; DAOLib
         // dev/script_commands/plotman.md): any non-zero as 1, through the object's setter
-        // ([`Object::set_plot_giver`](crate::world::state::object::Object::set_plot_giver)). The overhead icon
+        // ([`World::set_plot_giver`](crate::world::World::set_plot_giver)). The overhead icon
         // (PlotGiver, or PlotDestination for one the party counts a destination, with the PlotAssist option on) is the
         // host's to draw from the flag.
         let o = m.pop_object()?;
         let giver = m.pop_int()? != 0;
-        if let Some(o) = self.game.world.get_mut(o) {
-            o.set_plot_giver(giver);
-        }
+        self.game.world.set_plot_giver(o, giver);
         Ok(())
     }
 

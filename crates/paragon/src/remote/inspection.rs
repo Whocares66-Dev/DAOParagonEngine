@@ -100,12 +100,13 @@ pub(super) fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
             {
                 continue;
             }
-            // A field of the object's records by its path (`allegiance.group`), of the records of where it is
-            // (`placement.manual`), of its model's (`scene.always_visible`), of its holdings' (`purse.money`) or of its
-            // activity's (`ai_level.level`), stored as it is; any other name is none of the object's.
+            // A field of the object's records by its path (its standing's `allegiance.group` or its own), of the
+            // records of where it is (`placement.manual`), of its model's (`scene.always_visible`), of its holdings'
+            // (`purse.money`) or of its activity's (`ai_level.level`), stored as it is; any other name is none of the
+            // object's.
             let Some(v) = value.as_i64() else { continue };
             let v = paragon_core::world::state::record::Value::Int(v as i32);
-            if o.set_field(name, v.clone())
+            if script.set_object_field(id, name, v.clone())
                 || script.place_mut(id).is_some_and(|at| at.set_field(name, v.clone()))
                 || script.model_state_mut(id).is_some_and(|m| m.set_field(name, v.clone()))
             {
@@ -184,11 +185,11 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
     abilities.sort_unstable();
     // A creature's own fields; an object of another class has none, and answers null for each.
     let creature = o.creature_data();
-    // Its records, those of where it is, its model's, its activity's and its holdings', each by its name, as their
-    // declarations give
-    // them.
-    let records: Vec<_> = o
-        .records()
+    // Its records (its standing's and its own), those of where it is, its model's, its activity's and its holdings',
+    // each by its name, as their declarations give them.
+    let records: Vec<_> = script
+        .object_records(id)
+        .unwrap_or_default()
         .into_iter()
         .chain(place.records())
         .chain(model.records())
@@ -398,7 +399,7 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
                 "stamina": depletable(o.id, 8),
                 "dead": script.is_dead(o.id),
                 "active": script.activity(o.id).is_some_and(|a| a.is_active()),
-                "group": o.allegiance.group,
+                "group": script.standing(o.id).map(|s| s.allegiance.group),
                 "combatState": c.combat.state().script_value(),
                 "attackTarget": c.combat.attack_target().map_or(Value::Null, key_of),
                 "command": script.orders(o.id).and_then(|q| q.current.as_ref()).map(|c| c.kind),

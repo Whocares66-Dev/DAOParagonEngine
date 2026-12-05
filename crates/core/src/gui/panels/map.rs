@@ -890,7 +890,7 @@ mod creature_list_tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let hero = w.hero();
         let foe = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(10.0, 0.0, 0.0));
-        w.get_mut(foe).unwrap().allegiance.group = 1;
+        w.standing_mut(foe).unwrap().allegiance.group = 1;
         assert_eq!(map_creatures(&w, &[hero], hero), [hero]);
         crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
             .perception
@@ -909,7 +909,7 @@ mod creature_list_tests {
         let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
         let foe = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(10.0, 0.0, 0.0));
         let friend = w.add(ObjectType::Creature, "g", "g", area, Vec3::new(10.0, 0.0, 0.0));
-        w.get_mut(foe).unwrap().allegiance.group = 1;
+        w.standing_mut(foe).unwrap().allegiance.group = 1;
         crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
             .perception
             .replace([foe, friend]);
@@ -932,7 +932,7 @@ mod creature_list_tests {
         let hero = w.hero();
         let far = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(40.0, 0.0, 0.0));
         let near = w.add(ObjectType::Creature, "n", "n", area, Vec3::new(10.0, 0.0, 0.0));
-        w.get_mut(near).unwrap().allegiance.group = 1;
+        w.standing_mut(near).unwrap().allegiance.group = 1;
         crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
             .perception
             .insert(near);
@@ -990,7 +990,7 @@ mod creature_list_tests {
         let hero = w.hero();
         let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
         let foe = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(10.0, 0.0, 0.0));
-        w.get_mut(foe).unwrap().allegiance.group = 1;
+        w.standing_mut(foe).unwrap().allegiance.group = 1;
         crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
             .perception
             .insert(foe);
@@ -1567,7 +1567,7 @@ mod tests {
         w.place_mut(hero).unwrap().position = Vec3::new(200.0, 200.0, 0.0);
         w.party_state.selection.put(&[hero]);
         let foe = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(300.0, 200.0, 0.0));
-        w.get_mut(foe).unwrap().allegiance.group = 1;
+        w.standing_mut(foe).unwrap().allegiance.group = 1;
         crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
             .perception
             .insert(foe);

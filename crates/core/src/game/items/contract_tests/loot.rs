@@ -862,7 +862,7 @@ fn an_emptied_body_bag_is_made_not_interactive() {
             s.b.with_printed(|f| crate::game::items::loot::close_container(&mut f.game, bag));
         }
         assert_eq!(
-            Some(i32::from(s.b.w.get(bag).unwrap().interaction.interactive)),
+            Some(i32::from(s.b.w.standing(bag).unwrap().interaction.interactive)),
             Some(interactive),
             "{case}"
         );
@@ -938,7 +938,7 @@ fn an_emptied_body_bags_creature_is_made_not_interactive() {
     ] {
         let mut s = scene();
         let (corpse, bag) = s.emptied_bag(false);
-        s.b.w.get_mut(corpse).unwrap().interaction.interactive = true;
+        s.b.w.standing_mut(corpse).unwrap().interaction.interactive = true;
         let hero = s.hero;
         match how {
             How::Emptied => {
@@ -955,7 +955,7 @@ fn an_emptied_body_bags_creature_is_made_not_interactive() {
             }
         }
         assert_eq!(
-            i32::from(s.b.w.get(corpse).unwrap().interaction.interactive),
+            i32::from(s.b.w.standing(corpse).unwrap().interaction.interactive),
             0,
             "{case}"
         );
@@ -1028,7 +1028,7 @@ fn an_emptied_body_bags_creature_starts_decaying_if_it_may() {
         assert_eq!(
             (
                 crate::test_support::creature_data(c).decay.delay_set,
-                i32::from(c.interaction.interactive)
+                i32::from(s.b.w.standing(corpse).unwrap().interaction.interactive)
             ),
             (decays, 0),
             "{case}"
@@ -1074,7 +1074,7 @@ fn a_creature_has_a_lootable_body_bag_while_dead_with_loot() {
     assert_eq!(s.lootable(corpse), None, "an item not droppable is no loot of its own");
     let in_bag = s.give(bag, "sword", 1);
     s.b.w.get_mut(in_bag).unwrap().item.as_mut().unwrap().droppable = false;
-    s.b.w.get_mut(bag).unwrap().interaction.interactive = false;
+    s.b.w.standing_mut(bag).unwrap().interaction.interactive = false;
     assert_eq!(
         s.lootable(corpse),
         Some(bag),
@@ -1106,7 +1106,7 @@ fn a_creature_has_a_lootable_body_bag_while_dead_with_loot() {
     // Through a fill and a take-all: the bag while it holds the loot, none once emptied.
     let mut s = scene();
     let (corpse, bag) = s.corpse_with_bag(true);
-    s.b.w.get_mut(bag).unwrap().interaction.interactive = true;
+    s.b.w.standing_mut(bag).unwrap().interaction.interactive = true;
     s.give(corpse, "sword", 1);
     s.b.with_printed(|f| fill_body_bag(&mut f.game, bag));
     assert_eq!(s.lootable(corpse), Some(bag), "the loot in the bag");

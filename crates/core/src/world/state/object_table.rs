@@ -3,10 +3,11 @@
 //!
 //! Each object is an entity of the Bevy world under [`World`]: its [`ObjectId`], its [`Kind`], its [`Object`], and the
 //! groups that have left `Object` as components of their own: the [`Effects`] it holds, where it is ([`Place`]), its
-//! [`Activity`], its commands ([`Orders`]), its script state ([`ScriptState`]), its model's ([`ModelState`]) and what it
-//! holds and wears ([`Holdings`]). The id is the exe's (the pools of [`WorldIds`](crate::world::area_index::WorldIds)),
-//! the one a script, a save or a test sees; the entity is never seen outside. [`Objects`] finds an entity by its id,
-//! kept by the id's own hooks, in ascending id order, the order every pass over the objects takes.
+//! [`Activity`], its commands ([`Orders`]), its script state ([`ScriptState`]), its model's ([`ModelState`]), what it
+//! holds and wears ([`Holdings`]) and its [`Standing`]. The id is the exe's (the pools of
+//! [`WorldIds`](crate::world::area_index::WorldIds)), the one a script, a save or a test sees; the entity is never seen
+//! outside. [`Objects`] finds an entity by its id, kept by the id's own hooks, in ascending id order, the order every
+//! pass over the objects takes.
 
 use crate::game::commands::queue::Orders;
 use crate::game::items::list_item_location::Holdings;
@@ -21,6 +22,7 @@ use crate::world::state::object::ObjectType;
 use crate::world::state::object::model_state::ModelState;
 use crate::world::state::object::place::Place;
 use crate::world::state::script_variables::ScriptState;
+use crate::world::state::standing::Standing;
 use bevy_ecs::change_detection::Mut;
 use bevy_ecs::entity::Entity;
 use bevy_ecs::lifecycle::HookContext;
@@ -151,11 +153,6 @@ impl World {
                 trigger: (kind == ObjectType::Trigger).then(Default::default),
                 sound: (kind == ObjectType::Sound).then(Default::default),
                 waypoint: (kind == ObjectType::Waypoint).then(Default::default),
-                allegiance: Default::default(),
-                protection: Default::default(),
-                removal: Default::default(),
-                interaction: Default::default(),
-                map_marker: Default::default(),
                 name: Default::default(),
                 dialog: Default::default(),
             },
@@ -166,6 +163,7 @@ impl World {
             ScriptState::default(),
             ModelState::default(),
             Holdings::made(kind),
+            Standing::default(),
         ));
         if kind.is_object() {
             self.visible_order.push(id);
@@ -314,9 +312,9 @@ impl World {
     }
 
     /// The objects of `made` moved into this world under their ids (each one's kind, object, effects, place, activity,
-    /// orders, script state, model state and holdings), in place of this world's, which are despawned with their
-    /// entities; `made`'s id pools with them. The Bevy world itself is kept: a host's own entities and resources stay,
-    /// and what it kept on an old object's entity goes with that entity.
+    /// orders, script state, model state, holdings and standing), in place of this world's, which are despawned with
+    /// their entities; `made`'s id pools with them. The Bevy world itself is kept: a host's own entities and resources
+    /// stay, and what it kept on an old object's entity goes with that entity.
     pub(crate) fn replace_objects(&mut self, made: &mut World) {
         let gone: Vec<Entity> = self.0.resource::<Objects>().by_id.values().copied().collect();
         for entity in gone {
@@ -326,10 +324,19 @@ impl World {
             let Some(entity) = made.entity_of(id) else {
                 continue;
             };
-            if let Some((kind, object, effects, place, activity, orders, script_state, model_state, holdings)) = made
-                .0
-                .entity_mut(entity)
-                .take::<(Kind, Object, Effects, Place, Activity, Orders, ScriptState, ModelState, Holdings)>()
+            if let Some((kind, object, effects, place, activity, orders, script_state, model_state, holdings, standing)) =
+                made.0.entity_mut(entity).take::<(
+                    Kind,
+                    Object,
+                    Effects,
+                    Place,
+                    Activity,
+                    Orders,
+                    ScriptState,
+                    ModelState,
+                    Holdings,
+                    Standing,
+                )>()
             {
                 self.0.spawn((
                     ObjectId(id),
@@ -342,6 +349,7 @@ impl World {
                     script_state,
                     model_state,
                     holdings,
+                    standing,
                 ));
             }
         }

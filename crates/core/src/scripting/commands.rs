@@ -1240,8 +1240,7 @@ mod tests {
             );
             let a = w.activity(c).unwrap();
             assert!(a.deactivating && a.active);
-            let o = w.get(c).unwrap();
-            assert!(!o.interaction.interactive);
+            assert!(!w.standing(c).unwrap().interaction.interactive);
             assert_eq!(
                 w.orders(c).unwrap().commands.front().map(|x| x.kind),
                 Some(crate::game::commands::PLAY_ANIMATION)

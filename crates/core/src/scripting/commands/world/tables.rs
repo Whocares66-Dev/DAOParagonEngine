@@ -352,7 +352,7 @@ mod get_m2da_rows_tests {
     }
 
     fn plot_giver(w: &World, o: u32) -> Option<i32> {
-        Some(i32::from(w.get(o).unwrap().map_marker.plot_giver))
+        Some(i32::from(w.standing(o).unwrap().map_marker.plot_giver))
     }
 
     /// 0x00663EE5 `SETNZ CL`: any non-zero flag, 2 or negative too, is stored as 1 (0x0074E6B0 writes the byte).
@@ -361,7 +361,7 @@ mod get_m2da_rows_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         for v in [1, 2, -5] {
-            w.get_mut(c).unwrap().map_marker.plot_giver = false;
+            w.standing_mut(c).unwrap().map_marker.plot_giver = false;
             assert!(set_plot_giver(&mut w, &[Value::Object(c), Value::Int(v)]).0);
             assert_eq!(plot_giver(&w, c), Some(1), "{v}");
         }

@@ -123,8 +123,8 @@ impl Functions<'_> {
     pub(crate) fn state_of(&self, o: u32, key: &str, default: i32) -> i32 {
         self.game
             .world
-            .get(o)
-            .and_then(|o| o.field(key).and_then(|v| v.word()))
+            .object_field(o, key)
+            .and_then(|v| v.word())
             .unwrap_or(default)
     }
 }
@@ -209,8 +209,11 @@ pub(crate) fn anim_type_has_flag(data: &dyn Data, row: i32, mask: i32) -> bool {
 /// `CCPlaceable::IsPickable` (slot 0x190, 0x00750ED0): the interactive byte (+0x42C) with its rooms' state (+0x6E4) in view
 /// ([`crate::world::rooms::placeable_room_in_view`]), which the pick asks of a placeable before slot 0x194 ([`super::placeable::is_usable_now`]). An
 /// absent interactive flag reads as interactive.
-pub fn is_pickable(o: &crate::world::state::object::Object) -> bool {
-    interact::interactive(o) && crate::world::rooms::placeable_room_in_view(o)
+pub fn is_pickable(
+    o: &crate::world::state::object::Object,
+    standing: &crate::world::state::standing::Standing,
+) -> bool {
+    interact::interactive(standing) && crate::world::rooms::placeable_room_in_view(o)
 }
 
 /// A placeable's treasure rank (+0x6BC, `CCPlaceable::ReadFields` 0x00750370 stores the field Rank there at 0x0075099B),
@@ -316,10 +319,10 @@ pub fn is_inventory_empty(p: &crate::game::items::list_item_location::Holdings) 
 /// (`GetAction(0)`, slot 0x100) is 3 or 0xB shows the interactive sparkle (`FinishLoad` 0x007528D0 adds it, or removes the innate
 /// effects, by this). Anything else does not.
 pub fn placeable_should_show_interactive_effect(world: &World, data: Option<&dyn Data>, o: u32) -> bool {
-    let Some(p) = world.get(o).filter(|p| p.kind == ObjectType::Placeable) else {
+    if world.get(o).is_none_or(|p| p.kind != ObjectType::Placeable) {
         return false;
-    };
-    interact::interactive(p)
+    }
+    world.standing(o).is_some_and(interact::interactive)
         && world.holdings(o).is_some_and(|h| !is_inventory_empty(h))
         && matches!(placeable_action(world, data, o, 0), 3 | 0xB)
 }

@@ -17,7 +17,9 @@ pub fn creature_should_show_interactive_effect(world: &crate::world::World, crea
         return false;
     };
     world.creature_dead(creature)
-        && crate::world::interact::interactive(o)
+        && world
+            .standing(creature)
+            .is_some_and(crate::world::interact::interactive)
         && crate::game::combat::body_bag::has_loot(world, o)
 }
 

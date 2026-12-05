@@ -626,7 +626,7 @@ pub(crate) fn trigger_perception(world: &mut World, perceiver: u32, other: u32) 
 
 /// An object's group (`GetGroupId`): -1 where none is given (`CCObject` constructor 0x00699670, +0x3C0).
 pub(crate) fn group(world: &World, id: u32) -> i32 {
-    world.get(id).map_or(-1, |o| o.allegiance.group)
+    world.standing(id).map_or(-1, |o| o.allegiance.group)
 }
 
 /// `other` put on `perceiver`'s pending list ([`Perception::announce_again`]).

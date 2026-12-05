@@ -10,7 +10,7 @@ use crate::world::objects::placeables::{DOOR_OPEN_MASK, Shapes, placeable_shapes
 fn alive() -> (World, u32) {
     let mut w = World::default();
     let p = standing(&mut w, 0, 0);
-    object(&mut w, p).interaction.interactive = true;
+    standing_of(&mut w, p).interaction.interactive = true;
     (w, p)
 }
 
@@ -87,7 +87,7 @@ fn an_empty_placeable_set_dead_is_not_interactive() {
         if case.items {
             held_item(&mut w, p, 1);
         }
-        object(&mut w, p).interaction.interactive = case.before != 0;
+        standing_of(&mut w, p).interaction.interactive = case.before != 0;
         no_rules(&mut w).set_placeable_current_health(p, case.health);
         assert_eq!(interactive_byte(&w, p), Some(case.after), "{}", case.name);
     }

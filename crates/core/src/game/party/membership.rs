@@ -534,7 +534,7 @@ pub(crate) fn join_party_group(world: &mut World, o: u32) {
     if old == PARTY_GROUP {
         return;
     }
-    if let Some(c) = world.get_mut(o) {
+    if let Some(c) = world.standing_mut(o) {
         c.allegiance.group = PARTY_GROUP;
     }
     perception::group_changed(world, o, old);

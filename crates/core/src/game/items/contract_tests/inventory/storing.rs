@@ -53,7 +53,7 @@ fn store_party_inventory_makes_the_placeable_interactive_though_nothing_moved() 
     let mut g = Bench::new();
     let (hero, chest) = (g.w.hero(), g.chest());
     g.call(hero, STORE_PARTY_INVENTORY, &[O(chest)]);
-    assert!(g.w.get(chest).unwrap().interaction.interactive);
+    assert!(g.w.standing(chest).unwrap().interaction.interactive);
     assert!(held(&g, chest).is_empty());
 }
 
@@ -73,7 +73,7 @@ fn store_party_inventory_given_no_placeable_does_nothing() {
         sorted(vec![p.sword, p.shield, p.plot])
     );
     assert!(p.g.w.party_state.stored_items.is_empty());
-    assert!(p.g.w.get(other).unwrap().interaction.interactive);
+    assert!(p.g.w.standing(other).unwrap().interaction.interactive);
 }
 
 /// When StoreFollowerInventory is run with a creature and a placeable, the item script commands shall immediately move
@@ -108,7 +108,7 @@ fn store_follower_inventory_makes_the_placeable_interactive_though_nothing_was_w
     let mut g = Bench::new();
     let (c, chest) = (g.stranger(), g.chest());
     g.call(c, STORE_FOLLOWER_INVENTORY, &[O(c), O(chest)]);
-    assert!(g.w.get(chest).unwrap().interaction.interactive);
+    assert!(g.w.standing(chest).unwrap().interaction.interactive);
     assert!(held(&g, chest).is_empty());
 }
 

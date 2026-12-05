@@ -15,6 +15,7 @@ pub mod object_table;
 pub mod posed;
 pub mod record;
 pub mod script_variables;
+pub mod standing;
 #[cfg(test)]
 pub(crate) mod tests_support;
 pub mod timer;

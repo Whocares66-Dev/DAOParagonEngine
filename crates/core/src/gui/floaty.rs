@@ -843,7 +843,7 @@ pub fn plot_icon_of(f: &impl Frame, o: &Object, id: u32, plot_assist: bool) -> &
         .destinations
         .iter()
         .any(|(tag, _)| tag.eq_ignore_ascii_case(&o.tag));
-    let giver = o.map_marker.plot_giver;
+    let giver = f.world().standing(id).is_some_and(|s| s.map_marker.plot_giver);
     plot_icon(
         in_world(f, id),
         plot_assist,
@@ -1049,7 +1049,7 @@ impl FloatyLayer {
             }
             let in_world = in_world(f, id);
             let to_camera = place.position.distance(eye);
-            let interactive = interact::interactive(o);
+            let interactive = w.standing(id).is_some_and(interact::interactive);
             let lit = highlight_key || model.highlighted;
             if explore {
                 let stats = match o.kind {
@@ -3474,7 +3474,7 @@ mod tests {
         let c = ids[0];
         let o = h.w.get_mut(c).unwrap();
         o.tag = "npc".into();
-        o.map_marker.plot_giver = true;
+        h.w.standing_mut(c).unwrap().map_marker.plot_giver = true;
         h.w.journal.destinations.push(("npc".into(), Vec::new()));
         (h, c)
     }
@@ -3524,7 +3524,7 @@ mod tests {
         let (mut h, c) = plot_host();
         h.w.journal.destinations.clear();
         assert_eq!(icon_now(&h, c, true), "PlotGiver");
-        h.w.get_mut(c).unwrap().map_marker.plot_giver = false;
+        h.w.standing_mut(c).unwrap().map_marker.plot_giver = false;
         assert_eq!(icon_now(&h, c, true), "");
     }
 
@@ -4178,7 +4178,7 @@ mod tests {
     #[test]
     fn signaldamage_0x00662310_the_damagers_cached_hostile_byte_decides() {
         let (mut h, target, damager) = signal_damage_host();
-        h.w.get_mut(damager).unwrap().allegiance.group = 1;
+        h.w.standing_mut(damager).unwrap().allegiance.group = 1;
         set_cached_hostile(&mut h, damager, false);
         assert!(crate::game::combat::hostile_to_group(
             &h.w,
@@ -4186,7 +4186,7 @@ mod tests {
             damager
         ));
         assert!(!signal(&mut h, damager, target), "byte clear");
-        h.w.get_mut(damager).unwrap().allegiance.group = crate::game::party::membership::PARTY_GROUP;
+        h.w.standing_mut(damager).unwrap().allegiance.group = crate::game::party::membership::PARTY_GROUP;
         set_cached_hostile(&mut h, damager, true);
         assert!(!crate::game::combat::hostile_to_group(
             &h.w,
@@ -4423,7 +4423,7 @@ mod tests {
     #[test]
     fn update_interaction_marker_0x0074ca80_a_placeable_not_interactive_has_none() {
         let (mut h, p) = placeable_marker_host();
-        h.w.get_mut(p).unwrap().interaction.interactive = false;
+        h.w.standing_mut(p).unwrap().interaction.interactive = false;
         assert!(!marked(&mut FloatyLayer::default(), &mut h, false, Some(p), p));
     }
 
@@ -4915,7 +4915,7 @@ mod tests {
     #[test]
     fn on_show_0x00725200_runs_once_as_the_scene_comes_up() {
         let (mut h, ids) = host(1);
-        h.w.get_mut(ids[0]).unwrap().map_marker.plot_giver = true;
+        h.w.standing_mut(ids[0]).unwrap().map_marker.plot_giver = true;
         let mut layer = FloatyLayer::default();
         layer.scene_shown(false, &h, true);
         assert!(icons_of(&layer, ids[0]).is_empty());

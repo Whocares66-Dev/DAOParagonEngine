@@ -584,13 +584,13 @@ pub fn state_of(o: &Object) -> i32 {
 /// state table. A Destroy (4) reads as none on a plot object (0x0074C744): a plot placeable cannot be destroyed by a click.
 pub fn placeable_action(world: &World, data: Option<&dyn Data>, o: u32, index: usize) -> i32 {
     let action = state_row(world, data, o, None).map_or(0, |row| row.action(index));
-    action_unless_plot(world.get(o), action)
+    action_unless_plot(world.standing(o), action)
 }
 
 /// The action that reaches a script for a click: a Destroy (4) on a plot object is none (0x0074C744).
-pub fn action_unless_plot(o: Option<&Object>, action: i32) -> i32 {
+pub fn action_unless_plot(standing: Option<&crate::world::state::standing::Standing>, action: i32) -> i32 {
     const DESTROY: i32 = 4;
-    let plot = o.is_some_and(|o| o.protection.plot);
+    let plot = standing.is_some_and(|s| s.protection.plot);
     if action == DESTROY && plot { 0 } else { action }
 }
 
@@ -603,8 +603,8 @@ pub(crate) fn removed_when_dead(data: Option<&dyn Data>, appearance: i32) -> boo
 
 /// `CCPlaceable::IsUsableNow` (slot 0x194, 0x00750F90): interactive (an absent byte reads as interactive) and no transition
 /// that does not loop playing.
-pub fn is_usable_now(o: &Object) -> bool {
-    !o.placeable.as_ref().is_some_and(Placeable::transition_playing) && crate::world::interact::interactive(o)
+pub fn is_usable_now(o: &Object, standing: &crate::world::state::standing::Standing) -> bool {
+    !o.placeable.as_ref().is_some_and(Placeable::transition_playing) && crate::world::interact::interactive(standing)
 }
 
 /// Whether a placeable's BaseType (+0x638, a byte) is a door's, as `ForScript_SetPlaceableState` (0x0074F9FD) and the

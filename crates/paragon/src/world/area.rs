@@ -496,7 +496,8 @@ mod tests {
             ),
             (10000, 3, 2)
         );
-        assert_eq!((o.allegiance.team, o.interaction.interactive), (4, false));
+        let standing = world.standing(p).unwrap();
+        assert_eq!((standing.allegiance.team, standing.interaction.interactive), (4, false));
         read(
             &mut world,
             daolib_sys::InstanceFields {
@@ -504,7 +505,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert!(world.get(p).unwrap().interaction.interactive, "Useable as `!= 0`");
+        assert!(world.standing(p).unwrap().interaction.interactive, "Useable as `!= 0`");
         assert!(
             instance_state_of(
                 &daolib_sys::InstanceFields {

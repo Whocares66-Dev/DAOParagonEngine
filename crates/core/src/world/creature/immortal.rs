@@ -8,8 +8,10 @@ use crate::world::state::object::ObjectType;
 /// counted) is a deathblow (COMMAND_TYPE_DEATHBLOW, 38), else
 /// 0. No object, an area, the module or the party: 0.
 pub(crate) fn is_immortal(world: &crate::world::World, o: u32) -> i32 {
-    let Some(x) = world.object(o) else { return 0 };
-    let stored = x.protection.immortal;
+    let (Some(x), Some(standing)) = (world.object(o), world.standing(o)) else {
+        return 0;
+    };
+    let stored = standing.protection.immortal;
     if x.kind != ObjectType::Creature {
         return stored;
     }
@@ -23,9 +25,11 @@ pub(crate) fn is_immortal(world: &crate::world::World, o: u32) -> i32 {
 /// (properties.rs). Nothing for no object, an area, the module or the party. The death effect
 /// calls it with 0 on an immortal creature before it is prepared (effects.rs).
 pub fn set_immortal(world: &mut crate::world::World, o: u32, v: i32) {
-    let Some(x) = world.object_mut(o) else { return };
-    x.protection.immortal = v;
-    if x.kind == ObjectType::Creature {
+    let Some(standing) = world.object_standing_mut(o) else {
+        return;
+    };
+    standing.protection.immortal = v;
+    if let Some(x) = world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) {
         let minimum = if v != 0 { 1.0 } else { 0.0 };
         x.properties.set_minimum_current(crate::game::combat::HEALTH, minimum);
     }
@@ -36,7 +40,7 @@ pub fn set_immortal(world: &mut crate::world::World, o: u32, v: i32) {
 /// follower the save has immortal keeps Health's minimum at 0, as seen in the original (`SetCreatureProperty` health 0
 /// took it to 0, dead with no death effect), where after `Engine_SetImmortal(1)` the same write stopped at 1.
 pub fn restore_immortal(world: &mut crate::world::World, o: u32, v: i32) {
-    if let Some(x) = world.object_mut(o) {
+    if let Some(x) = world.object_standing_mut(o) {
         x.protection.immortal = v;
     }
 }

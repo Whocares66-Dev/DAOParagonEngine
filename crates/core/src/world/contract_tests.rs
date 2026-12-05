@@ -1228,8 +1228,11 @@ pub(super) fn activation_clips(w: &mut World) -> Vec<(u32, i32)> {
 /// Whether `o` is active, its deactivation pending, and interactive (+0x420, +0x421, the interactive byte).
 pub(super) fn activity(w: &World, o: u32) -> (bool, bool, bool) {
     let a = w.activity(o).expect("the object");
-    let x = w.get(o).expect("the object");
-    (a.active, a.deactivating, x.interaction.interactive)
+    (
+        a.active,
+        a.deactivating,
+        w.standing(o).expect("the object").interaction.interactive,
+    )
 }
 
 /// `o`'s commands, front first, as (kind, static).
@@ -1733,7 +1736,7 @@ pub(super) fn group_of(w: &World, o: u32) -> i32 {
 
 /// `o` of `group` (its GroupId).
 pub(super) fn in_group(w: &mut World, o: u32, group: i32) {
-    w.get_mut(o).expect("the object").allegiance.group = group;
+    w.standing_mut(o).expect("the object").allegiance.group = group;
 }
 
 /// Whether `a` is hostile to `b`, and to the group `group`.
@@ -2383,21 +2386,18 @@ pub(super) fn from_template(w: &mut World, o: u32, script: &str, group: i32, off
     let state = w.script_state_mut(o).expect("the object");
     state.script = script.into();
     state.disabled_events.insert(off);
-    let obj = w.get_mut(o).expect("the object");
-    obj.protection.plot = true;
-    obj.allegiance.group = group;
-    obj.dialog.conversation = dialog.into();
+    let standing = w.standing_mut(o).expect("the object");
+    standing.protection.plot = true;
+    standing.allegiance.group = group;
+    w.get_mut(o).expect("the object").dialog.conversation = dialog.into();
 }
 
-/// An object's state value under `key` (its own records', else its activity's), as the script command that reads it
+/// An object's state value under `key` (its records', else its activity's), as the script command that reads it
 /// answers.
 pub(super) fn state_of(w: &World, o: u32, key: &str) -> Option<i32> {
+    assert!(w.get(o).is_some(), "the object");
     let activity = || w.activity(o).and_then(|a| a.field(key));
-    w.get(o)
-        .expect("the object")
-        .field(key)
-        .or_else(activity)
-        .and_then(|v| v.word())
+    w.object_field(o, key).or_else(activity).and_then(|v| v.word())
 }
 
 /// An object's event script.
@@ -2445,7 +2445,8 @@ pub(super) fn dialog_of(w: &World, o: u32) -> Option<String> {
 
 /// Whether `o` may be destroyed (its destroyable byte).
 pub(super) fn destroyable(w: &World, o: u32) -> bool {
-    w.get(o).expect("the object").destroyable()
+    assert!(w.get(o).is_some(), "the object");
+    w.destroyable(o)
 }
 
 /// `o`'s AI level held at `level`, locked or not, as its template or an earlier read left it.
@@ -3000,9 +3001,9 @@ pub(super) fn is_active(w: &World, id: u32) -> bool {
 
 /// `c`'s state flag `key` (immortal, plot) set to 1 and its local int `name` to `value`, as its template leaves them.
 pub(super) fn flagged(w: &mut World, c: u32, keys: &[&'static str], name: &str, value: i32) {
-    let o = w.get_mut(c).expect("the creature");
+    assert!(w.get(c).is_some(), "the creature");
     for &key in keys {
-        o.set_field(key, crate::world::state::record::Value::Int(1));
+        w.set_object_field(c, key, crate::world::state::record::Value::Int(1));
     }
     w.script_state_mut(c)
         .expect("the creature")
@@ -3013,9 +3014,8 @@ pub(super) fn flagged(w: &mut World, c: u32, keys: &[&'static str], name: &str, 
 
 /// `c`'s state flag `key` and local int `name`.
 pub(super) fn flag_and_local(w: &World, c: u32, key: &str, name: &str) -> (Option<i32>, Option<i32>) {
-    let o = w.get(c).expect("the creature");
     let local = w.script_state(c).expect("the creature").locals.ints.get(name).copied();
-    (o.field(key).and_then(|v| v.word()), local)
+    (w.object_field(c, key).and_then(|v| v.word()), local)
 }
 
 /// Whether the host was told to move `id`'s drawn body to its new place.
@@ -3458,9 +3458,9 @@ pub(super) fn health_row_only(w: &mut World) {
 
 /// `c`'s current team and the team it began with (`CCObject` +0x3C4, +0x3C8), as a team change leaves them.
 pub(super) fn teams(w: &mut World, c: u32, current: i32, original: i32) {
-    let o = w.get_mut(c).expect("the creature");
-    o.allegiance.team = current;
-    o.allegiance.original_team = original;
+    let side = &mut w.standing_mut(c).expect("the creature").allegiance;
+    side.team = current;
+    side.original_team = original;
 }
 
 /// `c`'s current team.

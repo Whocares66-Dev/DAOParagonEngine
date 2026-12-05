@@ -106,7 +106,6 @@ fn main() {
     {
         world.model_state_mut(creature).unwrap().appearance =
             look.as_ref().and_then(|l| l.appearance_type()).unwrap_or(0);
-        let o = world.get_mut(creature).unwrap();
         let byte = |v: Option<u8>| v.map(i32::from);
         for (key, value) in [
             ("allegiance.group", utc.group_id().map(|v| v as i32)),
@@ -121,7 +120,7 @@ fn main() {
             ("protection.immortal", byte(utc.immortal())),
         ] {
             if let Some(v) = value {
-                o.set_field(key, paragon_core::world::state::record::Value::Int(v));
+                world.set_object_field(creature, key, paragon_core::world::state::record::Value::Int(v));
             }
         }
         let s = world.script_state_mut(creature).unwrap();

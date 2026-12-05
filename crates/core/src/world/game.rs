@@ -1233,7 +1233,7 @@ mod tests {
         let hero = world.hero();
         world.put_in_area(hero, area);
         let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        world.get_mut(c).unwrap().allegiance.group = 0;
+        world.standing_mut(c).unwrap().allegiance.group = 0;
         let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         for o in [c, p] {
             let props = &mut world.get_mut(o).unwrap().properties;

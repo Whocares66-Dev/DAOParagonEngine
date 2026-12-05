@@ -2807,10 +2807,10 @@ fn plot_givers_names_stores_and_the_party_picker() {
         ],
     );
     let h = world.get(hero).unwrap();
-    assert!(h.map_marker.plot_giver);
+    assert!(world.standing(hero).unwrap().map_marker.plot_giver);
     assert_eq!(h.name.text.as_ref(), None);
     assert_eq!(h.name.strref.as_ref(), Some(&1234));
-    assert!(!world.get(wp).unwrap().map_marker.plot_giver);
+    assert!(!world.standing(wp).unwrap().map_marker.plot_giver);
     assert_eq!(log, ["gui: store"]);
     let ui = &world.interface;
     assert_eq!(ui.store, Some(store));
@@ -3687,12 +3687,12 @@ fn init_fields_0x0074ea90_cannot_add_is_cleared_only_by_open_inventory_with_can_
     open_inventory(&mut world, chest, hero, 1);
     assert_eq!(flag(&world, chest), Some(0));
     crate::game::items::loot::emptied(&mut crate::scripting::delivery::functions(&mut world).game, chest);
-    assert!(world.get(chest).unwrap().interaction.interactive);
+    assert!(world.standing(chest).unwrap().interaction.interactive);
     let other = world.add(ObjectType::Placeable, "other", "", OBJECT_INVALID, Vec3::ZERO);
     open_inventory(&mut world, other, hero, 0);
     assert_eq!(flag(&world, other), Some(1));
     crate::game::items::loot::emptied(&mut crate::scripting::delivery::functions(&mut world).game, other);
-    assert!(!world.get(other).unwrap().interaction.interactive);
+    assert!(!world.standing(other).unwrap().interaction.interactive);
 }
 
 #[test]

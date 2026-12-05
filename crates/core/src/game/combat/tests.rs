@@ -54,7 +54,7 @@ fn creature(world: &mut World) -> u32 {
     world.put_in_area(hero, area);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     // The player's group, as a template gives it (a creature with none has -1).
-    world.get_mut(c).unwrap().allegiance.group = 0;
+    world.standing_mut(c).unwrap().allegiance.group = 0;
     c
 }
 
@@ -1228,7 +1228,7 @@ fn perceiving_hostiles_alone_and_as_a_party() {
     w.put_in_area(hero, area);
     let foe = w.add(ObjectType::Creature, "foe", "foe", area, Vec3::new(5.0, 0.0, 0.0));
     let thing = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    w.get_mut(foe).unwrap().allegiance.group = 1;
+    w.standing_mut(foe).unwrap().allegiance.group = 1;
     w.set_dead_for_test(foe, true);
     crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
         .perception
@@ -1247,7 +1247,7 @@ fn perceiving_hostiles_alone_and_as_a_party() {
 fn of_group(w: &mut World, c: u32, group: i32, at: f32) -> u32 {
     let area = w.place(c).unwrap().area;
     let o = w.add(ObjectType::Creature, "g", "g", area, Vec3::new(at, 0.0, 0.0));
-    w.get_mut(o).unwrap().allegiance.group = group;
+    w.standing_mut(o).unwrap().allegiance.group = group;
     o
 }
 
@@ -1339,7 +1339,7 @@ fn perception_and_appearance() {
     let area = w.place(c).unwrap().area;
     let near = w.add(ObjectType::Creature, "n", "n", area, Vec3::new(10.0, 0.0, 0.0));
     let far = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(100.0, 0.0, 0.0));
-    w.get_mut(near).unwrap().allegiance.group = 1;
+    w.standing_mut(near).unwrap().allegiance.group = 1;
     assert_eq!(call(&mut w, c, TRIGGER_PERCEPTION, &[O(c), O(far)]), [I(0)]);
     // Flat distance: 59 m away and 100 m up is still seen; 61 m is not; one inactive is not.
     let high = w.add(ObjectType::Creature, "h", "h", area, Vec3::new(59.0, 0.0, 100.0));
@@ -1661,9 +1661,9 @@ fn spawn_body_bag_0x0065e3a0_ignores_an_object_not_a_creature() {
     let c = creature(&mut w);
     let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    let before = w.get(p).unwrap().records();
+    let before = w.object_records(p).unwrap();
     assert!(call(&mut w, c, SPAWN_BODY_BAG, &[O(p), I(1)]).is_empty());
-    assert_eq!(w.get(p).unwrap().records(), before);
+    assert_eq!(w.object_records(p).unwrap(), before);
     assert_eq!(bags(&w), 0);
 }
 
@@ -1718,8 +1718,8 @@ fn a_dead_creature_with_loot_gets_a_new_bag_linked_both_ways() {
             Vec3::new(0.0, 2.0, 0.0)
         )
     );
-    assert!(b.protection.plot);
-    assert!(b.interaction.interactive);
+    assert!(w.standing(bag).unwrap().protection.plot);
+    assert!(w.standing(bag).unwrap().interaction.interactive);
     assert_eq!(b.placeable.as_ref().map(|h| h.container.is_body_bag), Some(1));
     assert_eq!(
         b.placeable
@@ -1745,16 +1745,15 @@ fn a_recorded_bag_is_used_again_and_moved_to_the_creature() {
     let o = w.place_mut(c).unwrap();
     o.position = Vec3::new(7.0, 8.0, 9.0);
     o.orientation = Vec3::new(1.0, 0.0, 0.0);
-    w.get_mut(bag).unwrap().interaction.interactive = false;
+    w.standing_mut(bag).unwrap().interaction.interactive = false;
     assert_eq!(spawn(&mut w, c, 0), Some(bag));
     assert_eq!(bags(&w), 1);
-    let b = w.get(bag).unwrap();
     let b_place = w.place(bag).unwrap();
     assert_eq!(
         (b_place.position, b_place.orientation),
         (Vec3::new(7.0, 8.0, 9.0), Vec3::new(1.0, 0.0, 0.0))
     );
-    assert!(b.interaction.interactive);
+    assert!(w.standing(bag).unwrap().interaction.interactive);
 }
 
 /// +0x790 is read as it stands: a recorded bag since destroyed still passes the test, `GetPlaceableById` answers null and
@@ -2311,7 +2310,7 @@ fn get_can_die_permanently_changes_nothing() {
     crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
         .profile
         .no_permanent_death = true;
-    let states = |w: &World| [c, a].map(|o| w.get(o).unwrap().records());
+    let states = |w: &World| [c, a].map(|o| w.object_records(o).unwrap());
     let before = (states(&w), crate::game::party::membership::pool(&w));
     for o in [c, a, w.hero()] {
         can_die_permanently(&mut w, c, o);
@@ -2345,7 +2344,7 @@ fn tactics_slots_tell_the_party_when_asked() {
 /// A creature of group 5, as `IsCreatureHostileToGroup`'s tests use it.
 fn creature_of_group_5(w: &mut World) -> u32 {
     let c = creature(w);
-    w.get_mut(c).unwrap().allegiance.group = 5;
+    w.standing_mut(c).unwrap().allegiance.group = 5;
     c
 }
 
@@ -2454,7 +2453,7 @@ fn only_an_override_of_one_is_hostile() {
 /// A creature of `group`, for IsCreatureHostile's (0x0064B900) tests.
 fn creature_in_group(w: &mut World, group: i32) -> u32 {
     let c = creature(w);
-    w.get_mut(c).unwrap().allegiance.group = group;
+    w.standing_mut(c).unwrap().allegiance.group = group;
     c
 }
 
@@ -2467,7 +2466,7 @@ fn is_creature_hostile_needs_two_creatures() {
     assert!(crate::game::combat::hostile_to(&w, a, b));
     let area = w.place(a).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    w.get_mut(p).unwrap().allegiance.group = 1;
+    w.standing_mut(p).unwrap().allegiance.group = 1;
     assert!(!crate::game::combat::hostile_to(&w, a, p));
     assert!(!crate::game::combat::hostile_to(&w, p, a));
     assert!(!crate::game::combat::hostile_to(&w, a, b + 1000));
@@ -4382,7 +4381,7 @@ mod for_script_is_object_hostile_tests {
         w.set_hostile(5, 6, true);
         let a = creature(&mut w, area, 5, Vec3::ZERO);
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        w.get_mut(p).unwrap().allegiance.group = 6;
+        w.standing_mut(p).unwrap().allegiance.group = 6;
         set_override(&mut w, a, 1);
         let module = w.module();
         for other in [p, area, module, OBJECT_INVALID, 0x7777] {
@@ -4921,7 +4920,7 @@ fn get_perceived_creature_list_0x00670d40_filter_0_answers_the_whole_set_ascendi
     let a = w.add(ObjectType::Creature, "a", "a", area, Vec3::new(2.0, 0.0, 0.0));
     let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::new(3.0, 0.0, 0.0));
     let d = w.add(ObjectType::Creature, "d", "d", area, Vec3::new(4.0, 0.0, 0.0));
-    w.get_mut(b).unwrap().allegiance.group = 1;
+    w.standing_mut(b).unwrap().allegiance.group = 1;
     let mut ids = [a, b, d];
     ids.sort_unstable();
     crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
@@ -4938,11 +4937,11 @@ fn get_perceived_creature_list_0x00670d40_filter_1_answers_the_hostile_of_the_cr
     let c = creature(&mut w);
     let area = w.place(c).unwrap().area;
     let friend = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(2.0, 0.0, 0.0));
-    w.get_mut(friend).unwrap().allegiance.group = 0;
+    w.standing_mut(friend).unwrap().allegiance.group = 0;
     let foe1 = w.add(ObjectType::Creature, "x", "x", area, Vec3::new(3.0, 0.0, 0.0));
     let foe2 = w.add(ObjectType::Creature, "y", "y", area, Vec3::new(4.0, 0.0, 0.0));
     for f in [foe1, foe2] {
-        w.get_mut(f).unwrap().allegiance.group = 1;
+        w.standing_mut(f).unwrap().allegiance.group = 1;
     }
     crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
         .perception
@@ -4963,7 +4962,7 @@ fn get_perceived_creature_list_0x00670d40_other_filters_answer_an_empty_array() 
     let c = creature(&mut w);
     let area = w.place(c).unwrap().area;
     let foe = w.add(ObjectType::Creature, "x", "x", area, Vec3::new(3.0, 0.0, 0.0));
-    w.get_mut(foe).unwrap().allegiance.group = 1;
+    w.standing_mut(foe).unwrap().allegiance.group = 1;
     crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
         .perception
         .replace([foe]);
@@ -4996,7 +4995,7 @@ fn get_perceived_creature_list_0x006b3330_an_empty_set_answers_an_empty_array() 
     let c = creature(&mut w);
     let area = w.place(c).unwrap().area;
     let foe = w.add(ObjectType::Creature, "x", "x", area, Vec3::new(3.0, 0.0, 0.0));
-    w.get_mut(foe).unwrap().allegiance.group = 1;
+    w.standing_mut(foe).unwrap().allegiance.group = 1;
     assert!(
         crate::test_support::creature_data(w.get(c).unwrap())
             .perception
@@ -5133,7 +5132,7 @@ fn for_script_spawn_body_bag_0x006a91e0_makes_the_bag_interactive_through_set_ob
     let [O(bag)] = call(&mut w, c, GET_CREATURE_BODY_BAG, &[O(c)])[..] else {
         panic!()
     };
-    assert_eq!(i32::from(w.get(bag).unwrap().interaction.interactive), 1);
+    assert_eq!(i32::from(w.standing(bag).unwrap().interaction.interactive), 1);
     assert_eq!(interactive_markers(&w, bag), 0, "an empty bag shows none");
     *w.effects_mut(bag).unwrap() = vec![crate::game::effects::EffectData {
         id: 9001,

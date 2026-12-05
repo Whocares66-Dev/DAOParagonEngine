@@ -582,7 +582,7 @@ impl std::ops::DerefMut for World {
 
 impl std::fmt::Debug for World {
     /// The objects in id order with the effects each holds, its place, its activity, its orders, its script state and
-    /// its model state, its holdings, then the state and the clock.
+    /// its model state, its holdings, its standing, then the state and the clock.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let effects: Vec<_> = self.ids().into_iter().map(|id| (id, self.effects(id))).collect();
         let places: Vec<_> = self.ids().into_iter().map(|id| (id, self.place(id))).collect();
@@ -591,6 +591,7 @@ impl std::fmt::Debug for World {
         let script_states: Vec<_> = self.ids().into_iter().map(|id| (id, self.script_state(id))).collect();
         let model_states: Vec<_> = self.ids().into_iter().map(|id| (id, self.model_state(id))).collect();
         let holdings: Vec<_> = self.ids().into_iter().map(|id| (id, self.holdings(id))).collect();
+        let standings: Vec<_> = self.ids().into_iter().map(|id| (id, self.standing(id))).collect();
         f.debug_struct("World")
             .field("objects", &self.objects().collect::<Vec<_>>())
             .field("effects", &effects)
@@ -600,6 +601,7 @@ impl std::fmt::Debug for World {
             .field("script_states", &script_states)
             .field("model_states", &model_states)
             .field("holdings", &holdings)
+            .field("standings", &standings)
             .field("state", &**self)
             .field("clock", self.clock())
             .finish()

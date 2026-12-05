@@ -70,17 +70,15 @@ pub fn load_from_struct(game: &mut Game<'_>, id: u32, s: &dyn Source, lists: &mu
     // empty placeable is made not interactive, and the walk patch's lift finds no grid, the placeable not yet in its area.
     let health = Durability::HEALTH.read_save(s).unwrap_or(p.durability.health);
     through_functions(game, |f| f.set_placeable_current_health(id, health));
-    let interactive = game.world.get(id).is_some_and(|o| o.interaction.interactive);
+    let interactive = game.world.standing(id).is_some_and(|o| o.interaction.interactive);
     let useable = USEABLE.read_save(s).unwrap_or(interactive);
     crate::game::effects::shimmer::set_object_interactive(game, id, useable); // CALL 0x0069BA70 at 0x0074FEEB
     let bag = placeable_mut(game.world, id).map_or(0, |p| i32::from(p.container.is_body_bag != 0));
     let bag = BODY_BAG.read_save(s).unwrap_or(bag);
     crate::world::objects::placeables::set_is_body_bag(game.world, id, bag); // CALL 0x0074BD70 at 0x0074FF15
     let world = &mut *game.world;
-    if let Some(giver) = PLOT_GIVER.read_save(s)
-        && let Some(o) = world.get_mut(id)
-    {
-        o.set_plot_giver(giver);
+    if let Some(giver) = PLOT_GIVER.read_save(s) {
+        world.set_plot_giver(id, giver);
     }
     if let Some(p) = placeable_mut(world, id) {
         record::read_save(&mut p.container, s); // LootableObjectId, Rank, TreasureCategory, the corpse's appearance
@@ -92,9 +90,9 @@ pub fn load_from_struct(game: &mut Game<'_>, id: u32, s: &dyn Source, lists: &mu
     }
     // The items (16223, its inventory's slot 0x18 at 0x007500AB) with the interactive byte taken before them (0x0075008B)
     // and put back after (0x007500AD): each item's add makes the placeable interactive, the marker kept.
-    let interactive = game.world.get(id).is_some_and(|o| o.interaction.interactive);
+    let interactive = game.world.standing(id).is_some_and(|o| o.interaction.interactive);
     lists.items(game, id);
-    if let Some(o) = game.world.get_mut(id) {
+    if let Some(o) = game.world.standing_mut(id) {
         o.interaction.interactive = interactive;
     }
 }
@@ -102,20 +100,23 @@ pub fn load_from_struct(game: &mut Game<'_>, id: u32, s: &dyn Source, lists: &mu
 /// `CCPlaceable::SaveToStruct` (0x0074D600): a placeable's fields set into a save's struct, each where the struct's
 /// template has it; nothing for an object that is not a placeable.
 pub fn save_to_struct(world: &World, id: u32, s: &mut dyn Sink, lists: &mut dyn SaveLists) {
-    let Some(o) = world.get(id).filter(|o| o.kind == ObjectType::Placeable) else {
+    let (Some(o), Some(standing)) = (
+        world.get(id).filter(|o| o.kind == ObjectType::Placeable),
+        world.standing(id),
+    ) else {
         return;
     };
     let p = o.placeable.clone().unwrap_or_default();
     object::save_to_struct(world, id, s, lists); // CALL 0x0074D60F
     record::write_save(&p.durability, s); // MaxHealth, Health: GetMaxHealth, GetHealth
     STATE.write_save(s, &p.state());
-    USEABLE.write_save(s, &crate::world::interact::interactive(o));
+    USEABLE.write_save(s, &crate::world::interact::interactive(standing));
     BODY_BAG.write_save(s, &i32::from(p.container.is_body_bag != 0));
     record::write_save(&p.container, s); // LootableObjectId always; Rank, TreasureCategory, the appearance where it has them
     record::write_save(&p.lock, s); // PickLock where it has it
-    PLOT_GIVER.write_save(s, &o.map_marker.plot_giver);
+    PLOT_GIVER.write_save(s, &standing.map_marker.plot_giver);
     lists.items(world, id, s);
-    record::write_save(&o.allegiance, s); // TeamID always (+0x3C4)
+    record::write_save(&standing.allegiance, s); // TeamID always (+0x3C4)
     if let Some(at) = world.place(id) {
         object::INTERACTION_RADIUS.write_save(s, &at.interaction_radius);
     }
@@ -181,7 +182,7 @@ pub fn read_fields(game: &mut Game<'_>, id: u32, s: &dyn Source) {
             p.container.cannot_add_items = true; // 0x0075081B
         }
     }
-    let Some(o) = game.world.get_mut(id) else { return };
+    let Some(o) = game.world.standing_mut(id) else { return };
     o.interaction.interactive = USEABLE.read_template(s).unwrap_or(o.interaction.interactive);
     if STATIC.read_template(s) == Some(STATIC_MAKES_PLOT) {
         o.protection.plot = true;

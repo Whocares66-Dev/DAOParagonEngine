@@ -159,7 +159,7 @@ fn a_creature_joining_the_active_party_takes_the_partys_group_and_is_made_active
     for (case, number) in [("ACTIVE", ACTIVE), ("LOCKED_ACTIVE", LOCKED_ACTIVE)] {
         let (mut w, hero) = hero_alone();
         let c = stranger(&mut w, "c");
-        w.get_mut(c).unwrap().allegiance.group = OTHER_GROUP;
+        w.standing_mut(c).unwrap().allegiance.group = OTHER_GROUP;
         w.get_mut(c)
             .unwrap()
             .abilities
@@ -533,7 +533,7 @@ fn a_non_party_follower_given_active_is_in_the_pool_alone() {
     let (mut w, hero) = hero_alone();
     let c = stranger(&mut w, "c");
     assert!(add_non_party_follower(&mut w, c));
-    w.get_mut(c).unwrap().allegiance.group = OTHER_GROUP;
+    w.standing_mut(c).unwrap().allegiance.group = OTHER_GROUP;
     set_state(&mut w, c, ACTIVE);
     assert!(pool(&w).contains(&c) && !members(&w).contains(&c));
     assert_eq!(ask(&mut w, GET_FOLLOWER_STATE, c), ACTIVE);
@@ -651,7 +651,7 @@ fn members_join_in_the_order_of_their_rank() {
 
     let (mut w, hero) = hero_alone();
     let [a, b] = ["a", "b"].map(|t| follower(&mut w, t, ACTIVE));
-    w.get_mut(a).unwrap().allegiance.group = OTHER_GROUP;
+    w.standing_mut(a).unwrap().allegiance.group = OTHER_GROUP;
     set_state(&mut w, a, ACTIVE);
     assert_eq!(members(&w), [hero, a, b], "listed once, in its place");
     assert_eq!(ask(&mut w, GET_GROUP_ID, a), OTHER_GROUP, "refused before its group");

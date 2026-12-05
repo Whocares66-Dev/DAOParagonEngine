@@ -111,12 +111,12 @@ fn a_placeable_is_pickable_interactive_and_in_view() {
     let cases = [("in view", 1, Some(InView), true), ("seen before", 1, Some(SeenBefore), false), ("never seen", 1, Some(NeverSeen), false), ("never updated", 1, None, true), ("never updated, not interactive", 0, None, false), ("not interactive, in view", 0, Some(InView), false), ("not interactive, seen before", 0, Some(SeenBefore), false), ("not interactive, never seen", 0, Some(NeverSeen), false)];
     for (case, interactive, seen_state, pickable) in cases {
         let (mut w, p) = made_of(1);
-        object(&mut w, p).interaction.interactive = interactive != 0;
+        standing_of(&mut w, p).interaction.interactive = interactive != 0;
         // Never updated: the state as made, which `InitFields` (0x0074EA90) stores as 1, in view (0x0074EFB2).
         if let Some(state) = seen_state {
             object(&mut w, p).placeable.as_mut().unwrap().rooms.seen = state;
         }
-        assert_eq!(is_pickable(seen(&w, p)), pickable, "{case}");
+        assert_eq!(is_pickable(seen(&w, p), seen_standing(&w, p)), pickable, "{case}");
     }
 }
 

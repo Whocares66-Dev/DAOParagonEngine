@@ -47,7 +47,7 @@ pub fn due_at(world: &World, id: u32) -> Option<i64> {
 /// (`CCAreaOfEffectObject::EventHandler` 0x007E4A50, `Functions::area_of_effect_destroy_event`).
 pub fn deliver(world: &mut World, id: u32) {
     let hero = world.is_hero(id);
-    if world.get(id).is_some_and(|o| !hero && o.destroyable()) {
+    if !hero && world.destroyable(id) {
         crate::game::items::remove_before_destroy(world, id);
         _ = world.destroy(id);
     }

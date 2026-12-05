@@ -782,12 +782,12 @@ mod tests {
             (plain.immortal, plain.plot, plain.template.as_str()),
             (false, false, "plc_x")
         );
-        let immortal = captured_placeable(|o| {
-            o.protection.immortal = 1;
+        let immortal = captured_placed(|w, door| {
+            w.standing_mut(door).unwrap().protection.immortal = 1;
         });
         assert_eq!((immortal.immortal, immortal.plot), (true, false));
-        let plot = captured_placeable(|o| {
-            o.protection.plot = true;
+        let plot = captured_placed(|w, door| {
+            w.standing_mut(door).unwrap().protection.plot = true;
         });
         assert_eq!((plot.immortal, plot.plot), (false, true));
     }

@@ -32,7 +32,7 @@ fn in_melee_ring(world: &mut World, caller: u32, args: &[Value]) -> Result<Vec<u
 /// A creature of `row` and `group` at `at`, facing +Y.
 fn grouped(world: &mut World, row: i32, group: i32, at: Vec3) -> u32 {
     let c = creature(world, row, at);
-    world.get_mut(c).unwrap().allegiance.group = group;
+    world.standing_mut(c).unwrap().allegiance.group = group;
     c
 }
 

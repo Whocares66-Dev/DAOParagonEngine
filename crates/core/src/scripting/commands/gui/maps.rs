@@ -343,11 +343,11 @@ mod tests {
     fn get_map_pin_state_0x0065ee00_pops_the_object_alone_and_changes_nothing() {
         use crate::scripting::commands::names::GET_MAP_PIN_STATE;
         let (mut w, pin) = pin_world(1);
-        let before = w.get(pin).unwrap().records();
+        let before = w.object_records(pin).unwrap();
         let (result, stack) = run_in(&mut w, GET_MAP_PIN_STATE, 1, &[I(9), Value::Object(pin)]);
         assert!(result.is_ok());
         assert_eq!(stack, [I(9), I(1)]);
-        assert_eq!(w.get(pin).unwrap().records(), before);
+        assert_eq!(w.object_records(pin).unwrap(), before);
     }
 
     /// LinkAreaMiniMaps (0x0065F7C0): StackPopString (0x0065F817, 0x0065F84F) failing returns -639 (0x0065F83E): no pair

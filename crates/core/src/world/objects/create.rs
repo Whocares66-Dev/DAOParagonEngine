@@ -131,10 +131,11 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
                 s.script = script.to_string();
             }
             game.world.model_state_mut(id).expect("just added").appearance = t.appearance;
-            let o = game.world.get_mut(id).expect("just added");
             for (key, v) in t.state {
-                o.set_field(key, crate::world::state::record::Value::Int(v));
+                game.world
+                    .set_object_field(id, key, crate::world::state::record::Value::Int(v));
             }
+            let o = game.world.get_mut(id).expect("just added");
             let template_abilities = t.abilities;
             if let Some(range) = t.perception_range
                 && let Some(c) = o.creature_data_mut()
@@ -270,7 +271,7 @@ pub(crate) fn reset_pooled_creature(game: &mut Game<'_>, id: u32) {
     if game.world.area(id).is_some() {
         let original = game
             .world
-            .get(id)
+            .standing(id)
             .map_or(crate::world::area_objects::NO_TEAM, |o| o.allegiance.original_team);
         game.world.change_team(id, original);
     }

@@ -30,9 +30,9 @@ fn read_into(w: &mut World, p: u32, fields: &[(&'static str, i64)]) {
     read_fields(&mut crate::scripting::delivery::functions(w).game, p, &template);
 }
 
-/// A field of the placeable by its path, as its word (`Object::field`, then `Value::word`).
+/// A field of the placeable by its path, as its word (`World::object_field`, then `Value::word`).
 fn word(w: &World, p: u32, key: &str) -> i32 {
-    seen(w, p).field(key).and_then(|v| v.word()).unwrap_or(0)
+    w.object_field(p, key).and_then(|v| v.word()).unwrap_or(0)
 }
 
 /// When a placeable is made, the placeable shall immediately hold its constructor's fields: AutoRemoveKey 1, a lock of
@@ -116,12 +116,12 @@ fn a_templates_fields_are_kept_as_read_and_a_missing_one_left() {
     }
     let (w, p) = read(&[]);
     assert!(
-        !seen(&w, p).interaction.interactive,
+        !seen_standing(&w, p).interaction.interactive,
         "the health's call, with no health"
     );
     let (w, p) = read(&[("Health", 5), ("NotAField", 9)]);
     assert_eq!(word(&w, p, "placeable.durability.health"), 5);
-    assert!(seen(&w, p).interaction.interactive);
+    assert!(seen_standing(&w, p).interaction.interactive);
     let (w, p) = read(&[("Health", 1), ("PickLock", 25)]);
     let keys = [
         "placeable.trap.checks.disarm",
@@ -157,7 +157,7 @@ fn a_templates_fields_are_written_in_the_functions_order() {
     let cases = [("health 0", vec![("Health", 0)], false), ("health below 0", vec![("Health", -4)], false), ("no Health", vec![("MaxHealth", 9)], false), ("health 1", vec![("Health", 1)], true), ("Useable over a dead health", vec![("Health", 0), ("Useable", 1)], true), ("Useable 0 over a living one", vec![("Health", 9), ("Useable", 0)], false), ("Useable 7 is 1", vec![("Health", 9), ("Useable", 7)], true)];
     for (case, fields, interactive) in cases {
         let (w, p) = read(&fields);
-        assert_eq!(seen(&w, p).interaction.interactive, interactive, "{case}");
+        assert_eq!(seen_standing(&w, p).interaction.interactive, interactive, "{case}");
     }
     let (w, p) = read(&[("Useable", 1), ("Static", 1), ("Rank", 2), ("AutoRemoveKey", 1)]);
     assert_eq!(
@@ -226,7 +226,7 @@ fn a_placeable_made_from_its_template_holds_the_templates_fields() {
         (o.kind, o.tag.as_str(), script, w.model_state(made).unwrap().appearance),
         (ObjectType::Placeable, "the_lever", "lever_script", 12)
     );
-    assert!(o.protection.plot);
+    assert!(seen_standing(&w, made).protection.plot);
 }
 
 /// When a script sets a placeable's name, the placeable shall immediately hold the LocString's text and string reference
@@ -299,10 +299,10 @@ fn a_placeables_getters_answer_its_fields_and_nothing_else_has_them() {
         for o in [p, c, area] {
             match (case.field, &case.set) {
                 (Int(key), Value::Int(v)) => {
-                    _ = object(&mut w, o).set_field(key, crate::world::state::record::Value::Int(*v))
+                    _ = w.set_object_field(o, key, crate::world::state::record::Value::Int(*v))
                 }
                 (Text(key), Value::String(v)) => {
-                    _ = object(&mut w, o).set_field(key, crate::world::state::record::Value::Text(v.to_string()))
+                    _ = w.set_object_field(o, key, crate::world::state::record::Value::Text(v.to_string()))
                 }
                 _ => unreachable!(),
             }
@@ -372,7 +372,7 @@ fn a_rank_and_a_category_are_each_classs_own() {
     };
     read_into(&mut w, p, &[("Rank", 3), ("TreasureCategory", 13)]);
     for (key, v) in instance_state(&given(5, 7), ObjectType::Creature) {
-        object(&mut w, c).set_field(key, crate::world::state::record::Value::Int(v));
+        w.set_object_field(c, key, crate::world::state::record::Value::Int(v));
     }
     let mut ask = |command, o| call_with(&mut w, None, OBJECT_INVALID, command, &[Value::Object(o)]);
     assert_eq!(ask(GET_PLACEABLE_TREASURE_RANK, p), [Value::Int(3)]);

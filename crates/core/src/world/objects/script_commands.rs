@@ -1238,7 +1238,7 @@ mod reactivate_hostiles_tests {
     /// party's, group 2 not).
     fn grouped(w: &mut World, area: u32, group: i32) -> u32 {
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        w.get_mut(c).unwrap().allegiance.group = group;
+        w.standing_mut(c).unwrap().allegiance.group = group;
         crate::game::combat::perception::cache_hostility(w, c);
         w.set_dead_for_test(c, false);
         c
@@ -1379,7 +1379,7 @@ mod deactivate_hostiles_tests {
     /// party's, group 2 not).
     fn grouped(w: &mut World, area: u32, group: i32) -> u32 {
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        w.get_mut(c).unwrap().allegiance.group = group;
+        w.standing_mut(c).unwrap().allegiance.group = group;
         crate::game::combat::perception::cache_hostility(w, c);
         w.set_dead_for_test(c, false);
         c
@@ -1469,7 +1469,7 @@ mod deactivate_hostiles_tests {
         let ally = grouped(&mut w, area, 1);
         crate::game::party::membership::set_follower_state(&mut w, ally, crate::game::party::membership::ACTIVE);
         // Joining put it in the party's group; a script's SetGroupId after makes it hostile again.
-        w.get_mut(ally).unwrap().allegiance.group = 1;
+        w.standing_mut(ally).unwrap().allegiance.group = 1;
         crate::game::combat::perception::cache_hostility(&mut w, ally);
         w.deactivate_hostiles();
         assert!(active(&w, ally));
@@ -1645,7 +1645,7 @@ mod clear_type2_effect_visuals_in_area_tests {
         let (mut w, area) = world();
         let empty = chest(&mut w, area, 3, 0);
         let inert = chest(&mut w, area, 3, 1);
-        w.get_mut(inert).unwrap().interaction.interactive = false;
+        w.standing_mut(inert).unwrap().interaction.interactive = false;
         let door = chest(&mut w, area, 1, 1);
         for p in [empty, inert, door] {
             *w.effects_mut(p).unwrap() = vec![shimmer(1)].into();
@@ -2194,7 +2194,7 @@ mod set_health_tests {
                     .is_some_and(|v| v != 0),
                 "{o}"
             );
-            assert!(x.interaction.interactive, "{o}");
+            assert!(w.standing(o).unwrap().interaction.interactive, "{o}");
         }
     }
 

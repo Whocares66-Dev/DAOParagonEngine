@@ -43,7 +43,7 @@ pub(crate) const SHIMMER_ROW: i32 = 0x47B;
 /// (`CCObject::SetObjectInteractive` 0x0069BA70). Being interactive does not by itself mean a marker: the object's
 /// class decides ([`Self::shows_marker`](crate::game::effects::shimmer::shows_marker)), asked after the new state is stored.
 pub fn set_object_interactive(game: &mut Game<'_>, object: u32, on: bool) {
-    let Some(o) = game.world.get_mut(object) else {
+    let Some(o) = game.world.standing_mut(object) else {
         return;
     };
     o.interaction.interactive = on;

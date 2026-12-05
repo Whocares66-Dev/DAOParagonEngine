@@ -441,7 +441,7 @@ mod tests {
     fn stats_floaty_update_0x00764e40_hostile_is_the_cached_byte_as_it_stands() {
         let mut world = World::default();
         let id = creature(&mut world);
-        world.get_mut(id).unwrap().allegiance.group = 5;
+        world.standing_mut(id).unwrap().allegiance.group = 5;
         world.set_hostile(crate::game::party::membership::PARTY_GROUP, 5, true);
         assert!(crate::game::combat::hostile_to_group(
             &world,

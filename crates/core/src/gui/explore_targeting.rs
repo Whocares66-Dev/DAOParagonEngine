@@ -716,7 +716,7 @@ pub fn mark_aimed_area(
         let (Some(o), Some(place), Some(model)) = (w.get(id), w.place(id), w.model_state(id)) else {
             continue;
         };
-        let interactive = crate::world::interact::interactive(o);
+        let interactive = w.standing(id).is_some_and(crate::world::interact::interactive);
         if id != controlled
             && interactive
             && hit(
@@ -1174,8 +1174,8 @@ mod tests {
         w.party_state.selection.put(&[hero]);
         crate::test_support::set_health(&mut w, hero, 10.0);
         crate::test_support::set_health(&mut w, other, 10.0);
-        w.get_mut(hero).unwrap().allegiance.group = 0;
-        w.get_mut(other).unwrap().allegiance.group = 1;
+        w.standing_mut(hero).unwrap().allegiance.group = 0;
+        w.standing_mut(other).unwrap().allegiance.group = 1;
         assert_eq!(crate::game::party::selection::controlled(&w), hero);
         (w, hero, other)
     }
@@ -1676,7 +1676,7 @@ mod tests {
     fn game_mode_explore_mark_aimed_area_0x00710b90_a_creature_not_interactive_is_not_marked() {
         let (mut w, area, _) = aimed_world();
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        w.get_mut(c).unwrap().interaction.interactive = false;
+        w.standing_mut(c).unwrap().interaction.interactive = false;
         build_trees(&mut w);
         assert!(marked(&w, true, &circle(), Some(crate::world::rooms::RoomMask::ALL), 0.5).is_empty());
     }
