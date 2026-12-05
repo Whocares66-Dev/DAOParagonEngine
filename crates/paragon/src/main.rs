@@ -418,7 +418,7 @@ fn main() -> AppExit {
     })
     .insert_resource(bevy::ui::picking_backend::UiPickingSettings { require_markers: true })
     .insert_resource(Platform::from_options(&ui::options::load()))
-    .add_systems(First, (on_window_message, pump_messages).chain())
+    .add_systems(First, ((on_window_message, pump_messages).chain(), on_activate_app))
     .add_systems(Update, (make_window_position, start_device_window).chain())
     .add_plugins(render::distortion_mask::DistortionMaskPlugin)
     .add_plugins(render::dynamic_mesh::DynamicMeshPlugin)
@@ -771,7 +771,7 @@ pub(crate) fn set_device_window(
     device: Option<paragon_core::app::platform::DeviceWindow>,
     asked: paragon_core::gui::panels::options::DisplayMode,
 ) {
-    use bevy::window::{MonitorSelection, VideoMode, VideoModeSelection, WindowMode};
+    use bevy::window::WindowMode;
     use paragon_core::app::platform::DeviceWindow;
     match device {
         Some(DeviceWindow::Windowed { width, height }) => {
@@ -787,19 +787,80 @@ pub(crate) fn set_device_window(
                 "display: full screen {}x{} at {} mHz",
                 m.width, m.height, m.refresh_millihertz
             );
-            window.mode = WindowMode::Fullscreen(
-                MonitorSelection::Primary,
-                VideoModeSelection::Specific(VideoMode {
-                    physical_size: UVec2::new(m.width, m.height),
-                    bit_depth: m.bits,
-                    refresh_rate_millihertz: m.refresh_millihertz,
-                }),
-            );
+            window.mode = exclusive_window_mode(m);
         }
         None => warn!(
             "display: no full-screen mode of the format near {}x{}; the window kept",
             asked.width, asked.height
         ),
+    }
+}
+
+/// Bevy's exclusive full screen on the primary display at a listed mode.
+fn exclusive_window_mode(m: paragon_core::gui::panels::options::ListedMode) -> bevy::window::WindowMode {
+    use bevy::window::{MonitorSelection, VideoMode, VideoModeSelection, WindowMode};
+    WindowMode::Fullscreen(
+        MonitorSelection::Primary,
+        VideoModeSelection::Specific(VideoMode {
+            physical_size: UVec2::new(m.width, m.height),
+            bit_depth: m.bits,
+            refresh_rate_millihertz: m.refresh_millihertz,
+        }),
+    )
+}
+
+/// The listed mode of a window made exclusive by [`exclusive_window_mode`], None for any other window.
+fn exclusive_mode(mode: &bevy::window::WindowMode) -> Option<paragon_core::gui::panels::options::ListedMode> {
+    use bevy::window::{VideoModeSelection, WindowMode};
+    let WindowMode::Fullscreen(_, VideoModeSelection::Specific(v)) = mode else {
+        return None;
+    };
+    Some(paragon_core::gui::panels::options::ListedMode {
+        width: v.physical_size.x,
+        height: v.physical_size.y,
+        bits: v.bit_depth,
+        refresh_millihertz: v.refresh_rate_millihertz,
+    })
+}
+
+/// The Direct3D 9 runtime's part of an exclusive device across the app's focus (core's `ExclusiveDevice`, #576), which
+/// winit's exclusive full screen does not do: the primary window's focus lost with the device exclusive, the display is
+/// given back the desktop's mode (Bevy's `WindowMode::Windowed`, winit's `ChangeDisplaySettingsExW(NULL)`) and the window
+/// minimised; the focus regained with the device lost, the window is shown again (un-minimised, where the user's
+/// alt-tab or taskbar click has not already restored it) and made exclusive at the mode it was lost at, as
+/// `ResetDevice` (0x0086B030) resets it with the creation parameters kept and `ApplyWindowStyle` (0x00869BD0) shows it.
+/// Bevy's focus is winit's, from WM_SETFOCUS and WM_KILLFOCUS, for the one window the app has, which WM_ACTIVATEAPP's
+/// change of the active app comes with.
+///
+/// Left to Bevy: the device's resources lost and restored around the reset (`ResetDevice`'s resetables, the textures
+/// reloaded by `RecoverDevice` 0x00459400): wgpu's surface is reconfigured for the window's new size and nothing else is
+/// lost.
+fn on_activate_app(
+    mut focused: MessageReader<bevy::window::WindowFocused>,
+    mut device: Local<paragon_core::app::platform::ExclusiveDevice>,
+    mut primary: Query<(Entity, &mut Window), With<PrimaryWindow>>,
+) {
+    use paragon_core::app::platform::ExclusiveFocus;
+    let Ok((entity, mut window)) = primary.single_mut() else {
+        return;
+    };
+    for m in focused.read().filter(|m| m.window == entity) {
+        match device.on_activate_app(m.focused, exclusive_mode(&window.mode)) {
+            Some(ExclusiveFocus::Leave) => {
+                info!("display: focus lost in full screen, the desktop's mode given back");
+                window.mode = bevy::window::WindowMode::Windowed;
+                window.set_minimized(true);
+            }
+            Some(ExclusiveFocus::Restore(mode)) => {
+                info!(
+                    "display: focus regained, full screen {}x{} at {} mHz again",
+                    mode.width, mode.height, mode.refresh_millihertz
+                );
+                window.set_minimized(false);
+                window.mode = exclusive_window_mode(mode);
+            }
+            None => {}
+        }
     }
 }
 

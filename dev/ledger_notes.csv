@@ -13629,7 +13629,7 @@ gog,decision,note
 0x0086adf0,replaced,"D3DDriver::D3DGraphicsDriver::SetDisplayMode: the windowed byte and size into the device settings, the mode changed, the window re-centred: Bevy's WindowMode (exclusive full screen at full_screen_mode's pick) or a centred window of the size, ui/options_menu.rs apply_display_change (#497)."
 0x0086af30,not-needed,"D3DDriver::D3DGraphicsDriver::ReleaseResetables: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
 0x0086afb0,not-needed,"Direct3D 9 device plumbing (device, caps, state blocks, texture caches); wgpu and Bevy replace it"
-0x0086b030,not-needed,"Direct3D 9 device plumbing (device, caps, state blocks, texture caches); wgpu and Bevy replace it"
+0x0086b030,replaced,"D3DDriver::D3DGraphicsDriver::ResetDevice: a lost exclusive device reset at its kept mode once the app is active again: core's app::platform::ExclusiveDevice and main.rs on_activate_app (#576); the resetables' release and restore and the cooperative-level wait are wgpu's and winit's"
 0x0086b220,replaced,"GraphicsStructures::Array<GraphicsStructures::Array<Math::Vector4f>>::PushBack: Container (StringMap, hash_map, Array, SortVector): Vec, HashMap and slices replace it"
 0x0086b330,not-needed,"D3DDriver::D3DGraphicsDriver::UnregisterResetable: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
 0x0086b360,not-needed,D3DDriver::D3DStateCache::~D3DStateCache: destructor or scalar deleting destructor: Rust ownership

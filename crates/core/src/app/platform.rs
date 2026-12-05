@@ -1,6 +1,7 @@
 //! The platform's cursor clip (`Eclipse::PlatformWin32`): the window's cursor confined to the client area or let go, across
 //! the window's messages, and which edge of the window the cursor is at; where the main window is placed, and the window
-//! its device asks for (windowed, or exclusive full screen at a mode of the display). The host gives it the window's events
+//! its device asks for (windowed, or exclusive full screen at a mode of the display), and an exclusive device lost to the
+//! app's deactivation and reset at its reactivation. The host gives it the window's events
 //! and the display's modes and applies its answers.
 
 use crate::gui::panels::options::{DisplayMode, ListedMode, full_screen_mode};
@@ -262,6 +263,53 @@ pub fn device_window(
     })
 }
 
+/// What becomes of an exclusive device's window as the app loses and regains the focus
+/// ([`ExclusiveDevice::on_activate_app`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExclusiveFocus {
+    /// The device lost: the display given back the desktop's mode and the window minimised.
+    Leave,
+    /// The device reset at the mode it was lost at: the display switched back to it and the window shown over it.
+    Restore(ListedMode),
+}
+
+/// An exclusive full-screen device across the app's deactivation and reactivation: the mode of a device lost to the
+/// deactivation, kept for its reset.
+///
+/// The game's own code does nothing to the display or the window on a focus change: `OnWindowMessage` (0x00414970) only
+/// lets the cursor go on WM_ACTIVATE (inactive) and WM_KILLFOCUS ([`Platform::on_window_message`]) and marks the app
+/// inactive on WM_ACTIVATEAPP. The rest is the Direct3D 9 runtime's, for a device made without
+/// `D3DCREATE_NOWINDOWCHANGES` (`AcquireGraphicsDriver` 0x00865860 asks `ChooseBehaviorFlags` 0x00865610's vertex
+/// processing and `D3DCREATE_MULTITHREADED`, nothing more): an exclusive device's focus window deactivated is minimised
+/// and the desktop's display mode restored, and the device is lost. The game sees the loss as `Present` (0x00868400)
+/// failing with `D3DERR_DEVICELOST`, which `GraphicsDriver::PresentSurface` (0x0053A7B0) keeps as the graphics' +0xCB
+/// cleared; the next frame's `IGraphicsInternal::HandleDeviceEvents` (0x0052A210) then recovers it
+/// (`Renderer::RecoverDevice` 0x00459400 -> `D3DGraphicsDriver::ResetDevice` 0x0086B030): `TestCooperativeLevel` polled
+/// every 100 ms until the device can be reset, which is once the app is active again, then `Reset` with the creation
+/// parameters kept (`parameterCopy`: the same exclusive mode, the display switched back to it) and `ApplyWindowStyle`
+/// (0x00869BD0: the full-screen style, the window shown). A windowed device is not lost to a focus change.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct ExclusiveDevice {
+    /// The mode of the exclusive device lost to the app's deactivation, None while none is lost.
+    pub lost: Option<ListedMode>,
+}
+
+impl ExclusiveDevice {
+    /// The app deactivated (`active` false) or activated, the device exclusive at `exclusive` or windowed (None):
+    ///
+    /// - Deactivated with an exclusive device: it is lost at its mode, [`ExclusiveFocus::Leave`].
+    /// - Activated with a device lost: it is reset at the mode it was lost at, [`ExclusiveFocus::Restore`].
+    /// - Else nothing: a windowed device keeps its window, and an activation with no device lost has nothing to reset.
+    pub fn on_activate_app(&mut self, active: bool, exclusive: Option<ListedMode>) -> Option<ExclusiveFocus> {
+        if active {
+            return self.lost.take().map(ExclusiveFocus::Restore);
+        }
+        let mode = exclusive?;
+        self.lost = Some(mode);
+        Some(ExclusiveFocus::Leave)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -389,6 +437,63 @@ mod tests {
                 height: 900
             })
         );
+    }
+
+    /// When the app is deactivated with an exclusive full-screen device, the device shall be lost: the display given back
+    /// the desktop's mode and the window minimised (the Direct3D 9 runtime for a device without D3DCREATE_NOWINDOWCHANGES,
+    /// ChooseBehaviorFlags 0x00865610), its mode kept (#576).
+    #[test]
+    fn deactivation_loses_an_exclusive_device_at_its_mode() {
+        let mut device = ExclusiveDevice::default();
+        assert_eq!(device.on_activate_app(false, Some(display()[1])), Some(ExclusiveFocus::Leave));
+        assert_eq!(device.lost, Some(display()[1]));
+    }
+
+    /// When the app is activated with its exclusive device lost, the device shall be reset at the mode it was lost at
+    /// (ResetDevice 0x0086B030: Reset with the creation parameters kept), the display switched back to it, and no
+    /// longer be lost (#576).
+    #[test]
+    fn activation_resets_a_lost_device_at_the_mode_it_was_lost_at() {
+        let mut device = ExclusiveDevice::default();
+        device.on_activate_app(false, Some(display()[2]));
+        assert_eq!(
+            device.on_activate_app(true, None),
+            Some(ExclusiveFocus::Restore(display()[2])),
+            "the window is windowed while lost: the mode is the one kept"
+        );
+        assert_eq!(device.lost, None);
+        assert_eq!(device.on_activate_app(true, Some(display()[2])), None, "reset once");
+    }
+
+    /// A windowed device shall keep its window and the display its mode across a deactivation and an activation.
+    #[test]
+    fn a_windowed_device_is_not_lost_to_a_focus_change() {
+        let mut device = ExclusiveDevice::default();
+        assert_eq!(device.on_activate_app(false, None), None);
+        assert_eq!(device.on_activate_app(true, None), None);
+        assert_eq!(device, ExclusiveDevice::default());
+    }
+
+    /// While the exclusive device is lost, a further deactivation shall keep the mode it was lost at.
+    #[test]
+    fn a_deactivation_while_lost_keeps_the_lost_mode() {
+        let mut device = ExclusiveDevice::default();
+        device.on_activate_app(false, Some(display()[1]));
+        assert_eq!(device.on_activate_app(false, None), None);
+        assert_eq!(device.on_activate_app(true, None), Some(ExclusiveFocus::Restore(display()[1])));
+    }
+
+    /// A reactivation followed by a deactivation (both within one frame's messages, or apart) shall lose the device again
+    /// at the mode it was reset at.
+    #[test]
+    fn a_reactivation_then_a_deactivation_lose_the_device_again() {
+        let mut device = ExclusiveDevice::default();
+        device.on_activate_app(false, Some(display()[0]));
+        let Some(ExclusiveFocus::Restore(mode)) = device.on_activate_app(true, None) else {
+            panic!("a lost device is reset on activation");
+        };
+        assert_eq!(device.on_activate_app(false, Some(mode)), Some(ExclusiveFocus::Leave));
+        assert_eq!(device.lost, Some(display()[0]));
     }
 
     /// GetCursorEdge (0x004139C0): no client point (GetCursorPos or ScreenToClient failed) is false, no edge.
