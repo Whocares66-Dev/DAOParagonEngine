@@ -60,7 +60,10 @@ impl Plugin for AimPlugin {
             Update,
             (take_script_request, perform_on_selected, update_aim)
                 .chain()
-                .in_set(AimSystems),
+                .in_set(AimSystems)
+                // The aim is the explore mode's update's (`GameModeExplore::Update` 0x00712F90), after the world pass
+                // whose scripts ask for a target.
+                .in_set(crate::frame::ModeUpdateSet),
         );
     }
 }

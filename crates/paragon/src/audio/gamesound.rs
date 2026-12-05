@@ -49,7 +49,11 @@ impl Plugin for GameSoundPlugin {
         .init_resource::<CutsceneVoices>()
         .add_systems(
             Update,
-            ((script_requests, cutscene_sounds, interface_sounds), start_music).chain(),
+            // What the scripts asked of the sound in the world pass and what the movies asked in the interface's update,
+            // each in the frame it was asked, as the exe's calls play at once.
+            ((script_requests, cutscene_sounds, interface_sounds), start_music)
+                .chain()
+                .after(crate::frame::InterfaceUpdateSet),
         );
     }
 }

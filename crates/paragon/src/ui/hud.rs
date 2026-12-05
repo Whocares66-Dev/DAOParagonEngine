@@ -113,8 +113,9 @@ impl Plugin for HudPlugin {
                 (
                     drop_stale_selection.before(quickbar_keys),
                     center_on_party,
-                    quickbar_keys,
-                    update,
+                    // The quickslot keys' messages are handled as the input is dispatched (0x00412EB0).
+                    quickbar_keys.in_set(crate::frame::InputDispatchSet),
+                    update.in_set(crate::frame::InterfaceUpdateSet),
                 ),
             );
     }

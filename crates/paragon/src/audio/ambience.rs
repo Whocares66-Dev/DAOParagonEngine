@@ -342,7 +342,15 @@ impl Plugin for AmbiencePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Ambience>()
             .init_resource::<ListenerReverbState>()
-            .add_systems(Update, (area_sounds, play_sounds).chain());
+            // The area's sound objects follow the world pass that made or moved them (`UpdateSound`, after
+            // `GameModeController::Update` in `FrameUpdate` 0x005D7560).
+            .add_systems(
+                Update,
+                (area_sounds, play_sounds)
+                    .chain()
+                    .after(crate::frame::WorldPassSet)
+                    .before(crate::frame::ModeUpdateSet),
+            );
     }
 }
 

@@ -80,7 +80,12 @@ impl Plugin for FramePlugin {
         .init_resource::<AreaFrameEffects>()
         .init_resource::<ColourCurves>()
         .add_systems(Startup, frame_buffer_effects_startup)
-        .add_systems(Update, show_level_alone)
+        .add_systems(
+            Update,
+            show_level_alone
+                .after(crate::frame::WorldPassSet)
+                .before(crate::frame::ModeUpdateSet),
+        )
         .add_systems(PostUpdate, (cache_frame_parameters, tick, follow_curve));
     }
 }

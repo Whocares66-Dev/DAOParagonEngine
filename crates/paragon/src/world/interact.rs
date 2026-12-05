@@ -20,7 +20,8 @@ impl Plugin for InteractPlugin {
         app.add_systems(
             Update,
             (
-                cross_triggers,
+                // The crossings of the frame's moves (`UpdateTriggerSet` 0x006AE100, from each `OnPositionChanged`).
+                cross_triggers.after(crate::scripting::world_pass::world_frame),
                 placeable_collisions.after(crate::scripting::world_pass::world_frame),
             ),
         );

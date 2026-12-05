@@ -110,7 +110,10 @@ impl Plugin for LoadScreenPlugin {
         app.init_resource::<LoadScreen>()
             .insert_resource(compiling.clone())
             .add_systems(Startup, spawn_backdrop)
-            .add_systems(Update, (run, show_backdrop).chain());
+            .add_systems(
+                Update,
+                (run, show_backdrop).chain().in_set(crate::frame::InterfaceUpdateSet),
+            );
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
             render
                 .insert_resource(compiling)

@@ -270,7 +270,14 @@ impl Plugin for FloatyPlugin {
             .insert_resource(crate::ui::FloatyLayerPlayed)
             // The markers read what the explore update set (`UpdateSelectedTargetMarker` 0x00712700 at 0x007130B5, before
             // `UpdateInteractionMarkers` 0x0070D340 at 0x007130EC).
-            .add_systems(Update, update.in_set(FloatyUpdate).after(crate::frame::ModeUpdateSet));
+            // The floaty layer's update is the interface's (`FloatyLayer::Update` 0x0063E5B0, in `UpdateGUI`).
+            .add_systems(
+                Update,
+                update
+                    .in_set(FloatyUpdate)
+                    .in_set(crate::frame::InterfaceUpdateSet)
+                    .after(crate::frame::ModeUpdateSet),
+            );
     }
 }
 

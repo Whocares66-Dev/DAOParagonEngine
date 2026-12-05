@@ -20,7 +20,12 @@
 //!    `LodManager::Update` 0x00619060): [`ModeUpdateSet`].
 //! 4. FrameUpdate's tail: the fade's scale given to the world timer and to the animation manager (`SetTimeScale`, slot 0x18),
 //!    F4 `FrameStep` (0x004025C0) stepping the animation clock with it the same frame, F5 `UpdateGUI` before the scenes' tick:
-//!    the interface's update is after the mode's (`gui::drive` is `.after(ModeUpdateSet)`).
+//!    the interface's update is after the mode's ([`InterfaceUpdateSet`]).
+//!
+//! Every system of `Update` that writes the script world has its place in this order: before the world pass
+//! ([`InputDispatchSet`]), in it, or after it (`.after(WorldPassSet)` for what the app does with what the pass asked,
+//! [`ModeUpdateSet`], [`InterfaceUpdateSet`]). [`unordered_world_writers`] lists the pairs that have none
+//! (`PARAGON_ORDER_CHECK` logs them at start).
 //!
 //! The animation clock: `AnimationManager::Update` (0x0080E280) steps by `min(now - last, 0.1) x scale`, the scale being what
 //! `FrameUpdate` has just set from the fade, so a change of the scale is seen by the clips in the frame it is made; the world
@@ -63,6 +68,12 @@ pub struct WorldPassSet;
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ModeUpdateSet;
 
+/// The interface's update (F5, `UpdateGUI` 0x0052A470 in `UpdateFrame`, after `FrameUpdate` and `FrameStep`): the movies
+/// advanced, what they send handled as they send it, the screens' views made of the world the frame left. After the mode's
+/// update.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct InterfaceUpdateSet;
+
 /// The animation clock's step this frame, seconds (`AnimationManager::Update` 0x0080E280): set by the time scale's system
 /// ([`step_time_scale`]), read by the clip systems through `Time` between [`animation_time_in`] and [`animation_time_out`].
 #[derive(Resource, Default, Debug, Clone, Copy)]
@@ -78,7 +89,11 @@ impl Plugin for FrameOrderPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<AnimationStep>()
             .init_resource::<WorldTime>()
-            .configure_sets(Update, (InputDispatchSet, WorldPassSet, ModeUpdateSet).chain())
+            .configure_sets(
+                Update,
+                (InputDispatchSet, WorldPassSet, ModeUpdateSet, InterfaceUpdateSet).chain(),
+            )
+            .add_systems(Startup, log_unordered_world_writers.run_if(order_check_asked))
             // The clip events' readers come first in the client pass, before its gate and its walk.
             .configure_sets(
                 crate::scripting::world_pass::ClientPass,
@@ -94,6 +109,55 @@ impl Plugin for FrameOrderPlugin {
                 ),
             );
     }
+}
+
+/// The pairs of systems of a schedule that both use the script world, one at least writing it, with no order between
+/// them, by name: the frame of the exe is one chain of calls (`EclipseGame::Update` 0x00412EB0), so two such always have
+/// an order there, and a pair without one here runs in whichever order the schedule's build happens to give.
+pub fn unordered_world_writers(
+    world: &mut World,
+    label: impl bevy::ecs::schedule::ScheduleLabel,
+) -> Vec<(String, String)> {
+    use bevy::ecs::system::System;
+    world.schedule_scope(label, |world, schedule| {
+        if let Err(error) = schedule.initialize(world) {
+            panic!("the schedule does not build: {error}");
+        }
+        let Some(script_world) = world.component_id::<crate::scripting::ScriptWorld>() else {
+            return Vec::new();
+        };
+        let names: bevy::platform::collections::HashMap<_, String> = schedule
+            .systems()
+            .map(|systems| systems.map(|(key, system)| (key, system.name().to_string())).collect())
+            .unwrap_or_default();
+        schedule
+            .graph()
+            .conflicting_systems()
+            .0
+            .iter()
+            .filter(|(_, _, on)| on.contains(&script_world))
+            .map(|(a, b, _)| {
+                (
+                    names.get(a).cloned().unwrap_or_default(),
+                    names.get(b).cloned().unwrap_or_default(),
+                )
+            })
+            .collect()
+    })
+}
+
+/// Whether `PARAGON_ORDER_CHECK` asks for [`log_unordered_world_writers`].
+fn order_check_asked() -> bool {
+    std::env::var_os("PARAGON_ORDER_CHECK").is_some()
+}
+
+/// `Update`'s pairs of [`unordered_world_writers`], logged once every plugin has added its systems.
+fn log_unordered_world_writers(world: &mut World) {
+    let pairs = unordered_world_writers(world, Update);
+    for (a, b) in &pairs {
+        warn!("no order between two writers of the script world: {a} and {b}");
+    }
+    info!("{} unordered pairs of writers of the script world in Update", pairs.len());
 }
 
 /// Holds of the world's clock that are not the game's pause: the app's own, for what the exe gates otherwise.
@@ -215,6 +279,9 @@ fn animation_time_out(mut time: ResMut<Time>, mut kept: ResMut<WorldTime>) {
         *time = world;
     }
 }
+
+#[cfg(test)]
+mod order_tests;
 
 #[cfg(test)]
 mod tests {

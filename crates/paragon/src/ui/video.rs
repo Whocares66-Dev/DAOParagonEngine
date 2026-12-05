@@ -56,7 +56,11 @@ impl Plugin for VideoPlugin {
         app.init_resource::<Movies>()
             .add_device_audio::<MovieSound>()
             .add_systems(PreUpdate, keys.after(bevy::input::InputSystems))
-            .add_systems(Update, (take, play, present).chain())
+            // The movie mode's update (`GameModeMovie::Update` 0x006DC200) plays what was queued.
+            .add_systems(
+                Update,
+                (take, play, present).chain().in_set(crate::frame::ModeUpdateSet),
+            )
             .add_systems(Update, end_first_run);
     }
 }

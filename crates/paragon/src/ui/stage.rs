@@ -131,7 +131,8 @@ impl Plugin for StagePlugin {
                     twitch_figure,
                     tell_tree,
                 )
-                    .chain(),
+                    .chain()
+                    .in_set(crate::frame::InterfaceUpdateSet),
             )
             // The paperdoll's picture of its figure (`UpdateCharGenScreenshot` 0x007C0190), lit by the paperdoll's rig.
             .init_resource::<crate::ui::paperdoll::CharGenScreenshot>()
@@ -139,7 +140,8 @@ impl Plugin for StagePlugin {
                 Update,
                 (crate::ui::portrait::read_rig, crate::ui::paperdoll::char_gen_screenshot)
                     .chain()
-                    .after(hide_wielded),
+                    .after(hide_wielded)
+                    .in_set(crate::frame::InterfaceUpdateSet),
             )
             .add_systems(PostUpdate, camera.in_set(crate::camera::CameraSystems::Write));
     }

@@ -693,9 +693,17 @@ impl Plugin for ScriptPlugin {
             )
             .add_systems(Update, mark_named_nodes.before(places_to_world))
             .add_systems(Update, start_rows.before(play_rows).after(appear_clips))
-            .add_systems(Update, idle_plays.before(play_rows))
-            .add_systems(Update, pause_plays.before(play_rows))
-            .add_systems(Update, (statues.before(play_rows), freeze_statues.after(play_rows)))
+            // What the world pass asked to be played is played in its frame, as each `Play` call is made at once in the
+            // exe: after the pass, before the rows are played.
+            .add_systems(Update, idle_plays.after(world_pass::world_frame).before(play_rows))
+            .add_systems(Update, pause_plays.after(world_pass::world_frame).before(play_rows))
+            .add_systems(
+                Update,
+                (
+                    statues.after(world_pass::world_frame).before(play_rows),
+                    freeze_statues.after(play_rows),
+                ),
+            )
             .add_systems(
                 Update,
                 effect_animation_replays
@@ -703,7 +711,13 @@ impl Plugin for ScriptPlugin {
                     .before(play_rows),
             )
             // What the script world asked of the host: the modes' blend trees, a simulated death's hooks and the physics let go.
-            .add_systems(Update, (apply_mode_trees.before(play_rows), death_hooks.after(die)))
+            .add_systems(
+                Update,
+                (
+                    apply_mode_trees.after(world_pass::world_frame).before(play_rows),
+                    death_hooks.after(die),
+                ),
+            )
             .add_systems(
                 Update,
                 (controller_off, clear_paths, hard_stops, setup_movement_paths).after(die),
@@ -752,16 +766,29 @@ impl Plugin for ScriptPlugin {
                     new_game,
                     show_active,
                     // The pause's speed is drawn as the pause becomes the main clip (0x0069B478), the animation's.
-                    move_weapons,
-                    animation_requests,
+                    // A draw's or a sheathing's clip events are handed out at the head of the client pass
+                    // (`CCObject::DispatchAnimationEvents` 0x0069A600 to `OnEquipAnimationEvent` 0x006AAC00), before any
+                    // creature's update of the frame.
+                    move_weapons.before(world_pass::world_frame),
+                    // The requests the pass queued are run in its frame (`CCObject::UpdateMovement` 0x00697C90).
+                    animation_requests
+                        .after(world_pass::world_frame)
+                        .before(crate::frame::ModeUpdateSet),
                     hang_weapons.after(move_weapons),
-                    additive_animations,
-                    (body_overlay::attach, body_overlay::overlay).chain(),
+                    additive_animations
+                        .after(world_pass::world_frame)
+                        .before(crate::frame::ModeUpdateSet),
+                    (body_overlay::attach, body_overlay::overlay)
+                        .chain()
+                        .after(world_pass::world_frame)
+                        .before(crate::frame::ModeUpdateSet),
                     trace_clips.run_if(|| std::env::var_os("PARAGON_ANIM_TRACE").is_some()),
                     fade_corpses,
                     // FrameUpdate's tail (0x005D7560), after the mode's update, whose clip events (the game speed) are read
                     // first: the scale of the frame; and `LodManager::Update` (0x00619060) after the camera's update.
-                    game_time_scale.after(crate::frame::ModeUpdateSet),
+                    game_time_scale
+                        .after(crate::frame::ModeUpdateSet)
+                        .before(crate::frame::InterfaceUpdateSet),
                     lod_bands
                         .in_set(crate::frame::ModeUpdateSet)
                         .after(crate::camera::CameraUpdateSet),

@@ -39,7 +39,10 @@ impl Plugin for TransitionPlugin {
                     crate::world::level::figures::draw_sitters,
                     crate::world::level::redraw::redraw_hero,
                 )
-                    .chain(),
+                    .chain()
+                    // What the world pass made or changed is drawn in its frame.
+                    .after(crate::frame::WorldPassSet)
+                    .before(crate::frame::ModeUpdateSet),
             );
     }
 }

@@ -100,7 +100,9 @@ impl Plugin for PickerStagePlugin {
         app.init_resource::<PickerStage>()
             .add_systems(
                 Update,
-                (clones, activate, reveal, animate, poses, crust, lighting).chain(),
+                (clones, activate, reveal, animate, poses, crust, lighting)
+                    .chain()
+                    .in_set(crate::frame::InterfaceUpdateSet),
             )
             .add_systems(PostUpdate, camera.in_set(crate::camera::CameraSystems::Write))
             // After the clips are written and before the bones' places are made, as the creatures' look-at is.

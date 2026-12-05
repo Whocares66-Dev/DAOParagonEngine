@@ -83,7 +83,11 @@ impl Plugin for VfxPlugin {
                     advance_effects,
                     remote_materials,
                 )
-                    .chain(),
+                    .chain()
+                    // The effects the world pass put on or took off its objects are started and stopped in its frame
+                    // (`VfxManager::Update` is the client pass's own, `ClientAIMaster::Update` 0x0064A2D0).
+                    .after(crate::frame::WorldPassSet)
+                    .before(crate::frame::InterfaceUpdateSet),
             )
             .add_systems(PostUpdate, playing::follow_owners.before(TransformSystems::Propagate))
             .add_systems(

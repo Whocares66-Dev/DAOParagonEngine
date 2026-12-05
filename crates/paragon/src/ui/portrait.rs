@@ -178,9 +178,10 @@ impl Plugin for PortraitPlugin {
                     update_character_portrait,
                     write_hero_stats_xml,
                 )
-                    .chain(),
+                    .chain()
+                    .in_set(crate::frame::InterfaceUpdateSet),
             )
-            .add_systems(Update, script_messages);
+            .add_systems(Update, script_messages.in_set(crate::frame::InterfaceUpdateSet));
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             render_app
                 .insert_resource(compiling)

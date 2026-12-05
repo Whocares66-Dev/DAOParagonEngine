@@ -60,6 +60,8 @@ impl Plugin for InputPlugin {
                     target_cycle::perform_actions,
                 )
                     .chain()
+                    // The input's messages are handled before the world's frame (`DispatchInput`, 0x00412EB0).
+                    .in_set(crate::frame::InputDispatchSet)
                     .run_if(resource_exists::<crate::world::level::Install>),
             )
             // The order above: Read, then the mode's update (controls.rs runs it after Read), then Contexts. Read itself
@@ -97,7 +99,9 @@ impl Plugin for InputPlugin {
                     .in_set(crate::frame::ModeUpdateSet)
                     .before(crate::movement::steer::drive_leader),
             )
-            .add_systems(Update, user_pause);
+            // `UserTogglePauseMessage` is handled as the input is dispatched (0x00412EB0), so the frame's world timer and
+            // world pass already find the game paused (`FrameUpdate` 0x005D757E).
+            .add_systems(Update, user_pause.in_set(crate::frame::InputDispatchSet));
     }
 }
 

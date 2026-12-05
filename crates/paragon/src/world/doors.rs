@@ -21,7 +21,13 @@ pub struct DoorsPlugin;
 
 impl Plugin for DoorsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, placeable_looks);
+        // A state the world pass set is played in its frame (`ForScript_SetPlaceableState` 0x0074F9D0 plays at once).
+        app.add_systems(
+            Update,
+            placeable_looks
+                .after(crate::frame::WorldPassSet)
+                .before(crate::frame::ModeUpdateSet),
+        );
     }
 }
 

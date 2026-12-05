@@ -133,7 +133,8 @@ impl Plugin for GuiPlugin {
                         .after(crate::ui::floaty::FloatyUpdate),
                     crate::ui::party::pointer,
                 )
-                    .chain(),
+                    .chain()
+                    .in_set(crate::frame::InterfaceUpdateSet),
             )
             .init_resource::<TalkAsked>()
             .init_resource::<CharGenState>()
@@ -155,7 +156,8 @@ impl Plugin for GuiPlugin {
                     crate::ui::credits::pregame,
                     crate::ui::credits::show,
                 )
-                    .chain(),
+                    .chain()
+                    .in_set(crate::frame::InterfaceUpdateSet),
             )
             // A save or a load needs the whole world; it runs where an area transition does (transition.rs), after the frame.
             .add_systems(Last, crate::ui::saves::run_jobs)
@@ -200,7 +202,8 @@ impl Plugin for GuiPlugin {
                     quit_asked,
                     front_end,
                 )
-                    .chain(),
+                    .chain()
+                    .in_set(crate::frame::InterfaceUpdateSet),
             );
         // Where the front end starts: the start menu if it is played, else creation if that is, else the game.
         let front = if self.0.iter().any(|m| m == "startmenu2") {

@@ -475,7 +475,10 @@ impl Plugin for CreatureSoundPlugin {
                     clip_sounds,
                     stop_all_sounds,
                 )
-                    .chain(),
+                    .chain()
+                    // What the creatures' updates of the world pass asked of their emitters, in the frame they asked.
+                    .after(crate::frame::WorldPassSet)
+                    .before(crate::frame::ModeUpdateSet),
             )
             // In the frame the scripts launch or land a projectile (carry_out).
             .add_systems(
