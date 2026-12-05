@@ -41,20 +41,23 @@ fn restore_decay(world: &mut World, save: &Save) {
 ///
 /// `now` is the host's clock (the scripts' `World::now`, the app's elapsed seconds), set before anything
 /// is restored: what the save keeps as time left (effects, the queue's events) comes due from it, not
-/// from 0, which a load into a running game would put in the past. `talks` reads the journal's texts.
+/// from 0, which a load into a running game would put in the past. `frame_clock` is the frame clock's total where the
+/// app runs one (`EclipseGame` +0xB4), which the load's sample of the time played is taken on (`CCPlayer::LoadFromSave`);
+/// none before the app's first frame. `talks` reads the journal's texts.
 pub fn world_from_save(
     game: &std::path::Path,
     install: &daolib_sys::Index,
     talks: &crate::conversation::dialogue::talks::Talks,
     save: &Save,
     now: f64,
+    frame_clock: Option<f64>,
 ) -> World {
     world_from_save_running(
         game,
         install,
         talks,
         save,
-        now,
+        (now, frame_clock),
         &mut crate::scripting::ScriptCache::default(),
     )
 }
@@ -65,11 +68,11 @@ fn world_from_save_running(
     install: &daolib_sys::Index,
     talks: &crate::conversation::dialogue::talks::Talks,
     save: &Save,
-    now: f64,
+    clocks: (f64, Option<f64>),
     cache: &mut crate::scripting::ScriptCache,
 ) -> World {
     let _phase = daolib_sys::profile::phase("world_from_save");
-    let mut world = module_made(game, install, save, now);
+    let mut world = module_made(game, install, save, clocks);
     read_counters(&mut world, save);
     read_module_state(&mut world, install, talks, save);
     make_party(&mut world, save);
@@ -86,9 +89,13 @@ fn world_from_save_running(
 
 /// Step 7: the module made (`CCModule::CCModule` 0x00604410, the load request's module name into +0x230 at 0x006046DA)
 /// under its saved id, as a new game makes it, so the campaign world carries the same name.
-fn module_made(game: &std::path::Path, install: &daolib_sys::Index, save: &Save, now: f64) -> World {
+fn module_made(game: &std::path::Path, install: &daolib_sys::Index, save: &Save, clocks: (f64, Option<f64>)) -> World {
     let mut world = crate::scripting::world_of_campaign(game, install);
+    let (now, frame_clock) = clocks;
     world.now = now;
+    if let Some(total) = frame_clock {
+        world.set_frame_clock(total);
+    }
     world.restore_module_id(save.campaign.id); // CALL 0x006C7AB6
     world
 }
@@ -903,7 +910,7 @@ mod tests {
         };
         let save = Save::from_parts(campaign, hero, party, Vec::new(), Vec::new(), 0, 0);
         let talks = crate::conversation::dialogue::talks::Talks::new(install.clone());
-        let world = world_from_save_running(&game, &install, &talks, &save, 0.0, &mut cache);
+        let world = world_from_save_running(&game, &install, &talks, &save, (0.0, None), &mut cache);
         assert_eq!(
             world.get(HERO).and_then(|h| h.locals.ints.get(SEEN)).copied(),
             Some(1),

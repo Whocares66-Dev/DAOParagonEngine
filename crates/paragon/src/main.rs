@@ -324,7 +324,7 @@ fn main() -> AppExit {
         Some(l) => {
             // The saved game's load asked for (`LoadModule` 0x005D95C0), which the controller takes before the area is
             // built ([`take_the_load`]): the area's build is the load's routine, in the loading mode.
-            let mut world = save::savegame::world_restore::world_from_save(&game, &index, &talks, &l.save, 0.0);
+            let mut world = save::savegame::world_restore::world_from_save(&game, &index, &talks, &l.save, 0.0, None);
             world.ask_game_load();
             world
         }

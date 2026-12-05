@@ -64,8 +64,13 @@ pub struct World {
     /// The world timer's frozen reading, (day, milliseconds), while it is frozen (`WorldTimer::Freeze` 0x00A35DE0 saves
     /// `WorldTime` at +0x38/+0x3C and sets the flag; `SetWorldTime` 0x00A35A80 keeps it up to date while frozen).
     timer_frozen: Option<(i32, i32)>,
-    /// What `now` was when the play time read 0: a load puts the play time to the seconds played the save kept.
+    /// The frame clock's reading at which the play time read 0 (`CCPlayer` +0x84, the sample `ResetPlayTime` 0x0069D2B0 takes,
+    /// less +0x88, the total a load brings): a load puts the play time to the seconds played the save kept.
     pub play_zero: f64,
+    /// The frame clock's total seconds (`EclipseGame` +0xB4, `ITimer::GetTotalSeconds` 0x004CB250), as the host last gave it
+    /// ([`Self::set_frame_clock`]): never paused and never capped (`ITimer::Update` 0x004CB160). None where the host keeps
+    /// no frame clock (a test, a tool), whose own clock, the one [`Self::advance_clock`] follows, stands for it.
+    frame_clock: Option<f64>,
     /// The player's area-map settings: `CCPlayer` +0x64 MapZoom (a float) and +0x74 LegendVisible (a bool), which the map's
     /// movie reads and sets (`Player.MapZoom`, `Player.LegendVisible`, Map.as) and a save keeps with the player (16295,
     /// 16296). A new party sets them to 1.0 and false (`CreateParty` 0x0069D200).
@@ -526,6 +531,7 @@ impl Default for World {
             now: 0.0,
             timer_offset_ms: NEW_GAME_TIMER_MS,
             play_zero: 0.0,
+            frame_clock: None,
             map_zoom: 0.0,
             legend_visible: false,
             perceive_clock: 0.0,

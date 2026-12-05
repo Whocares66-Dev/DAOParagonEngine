@@ -231,7 +231,7 @@ fn captured(name: &str) -> Option<(Save, Vec<u8>, World)> {
     let (game, install) = install()?;
     let save = savegame::open(name).ok()?;
     let talks = crate::conversation::dialogue::talks::Talks::new(install.clone());
-    let mut world = savegame::world_restore::world_from_save(&game, &install, &talks, &save, 0.0);
+    let mut world = savegame::world_restore::world_from_save(&game, &install, &talks, &save, 0.0, None);
     let saved_area = savegame::read_area(&save, &save.campaign.entry_area).expect("the entry area");
     let area = put_area(&mut world, &saved_area, &install);
     paragon_core::game::party::membership::adopt_party(&mut world, area);

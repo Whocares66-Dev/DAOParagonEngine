@@ -190,8 +190,9 @@ fn start_from_save(world: &mut bevy::ecs::world::World, loaded: LoadedGame) -> R
         world.despawn(hero);
     }
     let now = world.resource::<Time>().elapsed_secs_f64();
+    let frame_clock = world.resource::<Time<crate::frame::Frame>>().elapsed_secs_f64();
     let talks = world.resource::<crate::conversation::dialogue::talks::Talks>().clone();
-    let script = world_from_save(&game, &install, &talks, &save, now);
+    let script = world_from_save(&game, &install, &talks, &save, now, Some(frame_clock));
     // The random streams and the achievements are the process's, not the save's: the unload carries them over.
     world
         .resource_mut::<crate::scripting::ScriptWorld>()

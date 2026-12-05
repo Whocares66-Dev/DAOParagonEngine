@@ -309,12 +309,22 @@ impl World {
     pub fn advance_clock(&mut self, elapsed: f64) {
         self.step += 1;
         if self.world_clocks_stopped() {
-            let behind = elapsed - self.now;
-            self.play_zero -= behind - self.held_for;
-            self.held_for = behind;
+            self.held_for = elapsed - self.now;
         } else {
             self.now = elapsed - self.held_for;
         }
+    }
+
+    /// The frame clock's total seconds as the host reads it at the frame's head (`EclipseGame` +0xB4, which `FrameStep`
+    /// 0x004025C0 steps after `FrameUpdate`): the clock the time played counts by ([`Self::play_time`]).
+    pub fn set_frame_clock(&mut self, total: f64) {
+        self.frame_clock = Some(total);
+    }
+
+    /// The frame clock's total seconds (`ITimer::GetTotalSeconds` 0x004CB250): the host's, or where it keeps none the host's
+    /// own clock, the world's time and the time its clocks have been stopped.
+    pub(crate) fn frame_clock(&self) -> f64 {
+        self.frame_clock.unwrap_or(self.now + self.held_for)
     }
 
     /// A frame of a world whose modes hold nothing outside it (no conversation, no cut's player: tests and tools): the
@@ -455,8 +465,7 @@ impl World {
     /// seconds the clock has moved past the sample, so the clock's fraction at the load is counted as [`Self::reset_play_time`] does.
     pub fn set_clocks(&mut self, day: i32, time_ms: i32, played: f64) {
         self.set_timer(day, time_ms);
-        let clock = self.now + self.held_for;
-        self.play_zero = self.now - played - clock.fract();
+        self.play_zero = self.frame_clock().trunc() - played;
     }
 
     /// `EC::WorldTimer::SetDateTime` (0x00A35E80): the world timer set to a calendar date and time, as `SetWorldTime`

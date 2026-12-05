@@ -502,7 +502,7 @@ mod tests {
             daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index"),
         );
         let talks = crate::conversation::dialogue::talks::Talks::new(install.clone());
-        let mut world = savegame::world_restore::world_from_save(&game, &install, &talks, &save, 0.0);
+        let mut world = savegame::world_restore::world_from_save(&game, &install, &talks, &save, 0.0, None);
         // The area as the host makes it: the hero in it, and the objects of the saved area as saved.
         let area = world.add(
             ObjectType::Area,

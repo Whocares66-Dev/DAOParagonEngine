@@ -81,6 +81,7 @@ fn run_timed(world: &mut World, id: u32, part: &'static str, label: impl Schedul
 #[derive(SystemParam)]
 pub(crate) struct Head<'w, 's> {
     time: Res<'w, Time>,
+    frame: Res<'w, Time<crate::frame::Frame>>,
     world: ResMut<'w, ScriptWorld>,
     install: Res<'w, crate::world::level::Install>,
     cache: ResMut<'w, ScriptCache>,
@@ -94,12 +95,15 @@ impl Head<'_, '_> {
     fn begin(&mut self) -> FrameRun {
         let Head {
             time,
+            frame,
             world,
             install,
             cache,
             talks,
             modes,
         } = self;
+        // The frame clock as `FrameUpdate` reads it, the step the last `FrameStep` left: the time played's clock.
+        world.0.set_frame_clock(frame.elapsed_secs_f64());
         modes.begin_frame(
             &mut world.0,
             &install.0,

@@ -6,9 +6,11 @@ use crate::world::World;
 use crate::world::state::object::ObjectType;
 
 impl World {
-    /// The seconds played in this playthrough (GetPlayTime, the saves' `SavegamePlayerTimePlayed`).
+    /// The seconds played in this playthrough (GetPlayTime, the saves' `SavegamePlayerTimePlayed`): counted on the frame
+    /// clock (`ForScript_GetPlayTime` 0x0069D340 reads `g_eclipseGame`+0xB4's total), which the game's pause does not stop
+    /// and no cap shortens, from the sample of the last reset or load.
     pub fn play_time(&self) -> f64 {
-        self.now - self.play_zero
+        self.frame_clock() - self.play_zero
     }
 
     /// `CCPlayer::ResetPlayTime` (0x0069D2B0): the total played back to 0 (+0x88)
@@ -17,8 +19,7 @@ impl World {
     /// GetPlayTime (0x0069D340) adds the whole seconds the clock has moved since its last sample, so what it reads after is
     /// the clock's whole seconds less the sample's: `play_zero` stands where the play time's truncation gives that.
     pub fn reset_play_time(&mut self) {
-        let clock = self.now + self.held_for;
-        self.play_zero = self.now - clock.fract();
+        self.play_zero = self.frame_clock().trunc();
     }
 
     /// `CCPlayer::CreateHero` (0x0069D910) as far as the world holds it, before its template is laid over: a new creature
@@ -138,6 +139,27 @@ mod clock_tests {
             3,
             "let go, the frame clock's 16 less the sample's 13"
         );
+    }
+
+    /// While the game is paused, the time played shall count on with the frame clock, and a long frame shall count whole:
+    /// GetPlayTime reads the frame clock's total (`g_eclipseGame`+0xB4), which nothing pauses and no cap shortens, not the
+    /// world timer. [`ForScript_GetPlayTime` 0x0069D340; `EclipseGame::FrameStep` 0x004025C0; `ITimer::Update` 0x004CB160]
+    #[test]
+    fn get_play_time_0x0069d340_counts_on_with_the_frame_clock_under_a_pause_and_a_long_frame() {
+        let mut w = World::default();
+        w.set_frame_clock(10.7);
+        w.tick(10.7);
+        w.reset_play_time();
+        assert!(w.set_paused(true));
+        // Paused: the host's world clock stands, its frame clock runs on.
+        w.set_frame_clock(13.1);
+        w.tick(10.7);
+        assert_eq!(w.play_time() as i32, 3);
+        assert!(w.set_paused(false));
+        // A stall of four seconds in one frame: the world's step is capped at a tenth, the frame clock's is not.
+        w.set_frame_clock(17.1);
+        w.tick(10.8);
+        assert_eq!(w.play_time() as i32, 7);
     }
 
     /// `ForScript_GetPlayTime` (0x0069D340) adds trunc(clock) less the last sample and keeps the new one (0x0069D35A..
