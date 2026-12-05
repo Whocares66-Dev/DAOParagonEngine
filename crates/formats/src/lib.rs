@@ -9,7 +9,13 @@
 //! - [`bytes`]: little-endian reads over a byte slice, each bounds-checked, with the error every reader returns.
 //! - [`erf`]: the resource archive (`.erf`, and `.rim`, the same file): its header, its directory, an entry's bytes.
 //! - [`resources`]: which copy of a resource the game takes: the resource manager's sources, their order and its walk.
+//! - [`fev`]: an FMOD Designer event project (`.fev`): categories, groups, events with their layers, parameters and
+//!   envelopes, sound definitions, reverb presets.
+//! - [`fsb`]: an FMOD sample bank's headers (`.fsb`): each sample's name, length, rate, codec and place, and IMA ADPCM
+//!   decoded.
 
 pub mod bytes;
 pub mod erf;
+pub mod fev;
+pub mod fsb;
 pub mod resources;
