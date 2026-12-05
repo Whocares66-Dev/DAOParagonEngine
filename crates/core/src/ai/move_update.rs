@@ -131,6 +131,23 @@ pub fn request_path(
                     .get(t)
                     .is_some_and(|t| t.kind == crate::world::state::object::ObjectType::Creature)
         });
+    // The path's walk target (+0x94) as the move update leaves it before the call: zeroed with the path's `Reset` where
+    // the walk settles a new search (0x00A628CB), then written from the sub-action's object 0 where that is not invalid
+    // (0x007A92BB-0x007A92DA), a creature or not. It stays through the walk's stop.
+    let walked_to = world
+        .get(object)
+        .and_then(|o| o.current.as_ref())
+        .and_then(|c| c.objects.first().copied())
+        .filter(|&t| t != crate::scripting::value::OBJECT_INVALID);
+    match walked_to {
+        Some(to) => {
+            world.path_targets.insert(object, to);
+        }
+        None if !search.as_ref().is_some_and(PathSearch::under_way) => {
+            world.path_targets.remove(&object);
+        }
+        None => {}
+    }
     let lift = world.slice.time_part(object, "lift");
     let lifted: Vec<(u32, CreatureStamp)> = {
         let Some(grid) = world.walk_grid_of_mut(object) else {

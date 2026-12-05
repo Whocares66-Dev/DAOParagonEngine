@@ -201,10 +201,9 @@ pub(crate) const MOVER_MARGIN: f64 = 0.01;
 /// the caller's candidates after the exe's filters (the mover, the dead, those not shown or not active:
 /// [`safe_probe`]); the exe's x-sorted +-6 m window is only a cull.
 ///
-/// Left: the exe also passes over the creature whose id the mover's path holds at +0x94 (0x0073DA4B), the walk target the
-/// move update wrote before its last RequestPath (0x007A92BB-0x007A92DA) and `MovementPath::Reset` zeroes (0x00A628CB).
-/// Paragon keeps no such field: [`crate::ai::move_update::request_path`] reads the target from the current command, which
-/// for this test's callers (a jump, the script SetPosition, party follow) is not what the path last walked to. The push
+/// The exe also passes over the creature whose id the mover's path holds at +0x94 (0x0073DA4B), the walk target the
+/// move update wrote before its last RequestPath (0x007A92BB-0x007A92DA) and `MovementPath::Reset` zeroes (0x00A628CB):
+/// [`safe_probe`] leaves that creature out of the candidates ([`World::path_targets`]). The push
 /// aside filter (0x0073DA90) and the id written for a clear segment (0x0073DDA2) are off in the only caller,
 /// IsLocationSafe (0x0073DE70), which pushes 0 for both (0x0073DF19-0x0073DF21).
 pub fn segment_clear_of_creatures(
@@ -540,7 +539,9 @@ pub fn safe_probe(world: &World, tables: &dyn Data, object: u32, creature_check:
             .into_iter()
             .filter_map(|id| {
                 let o = world.get(id)?;
+                // The mover's path's walk target is no disc (`id != target`, 0x0073DA4B).
                 (id != object
+                    && world.path_targets.get(&object) != Some(&id)
                     && o.kind == ObjectType::Creature
                     && o.area == area
                     && o.is_active()

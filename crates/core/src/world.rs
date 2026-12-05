@@ -190,6 +190,13 @@ pub struct World {
     /// path search barred (answer 6), set by the host when RequestPath answers 6; COMMAND_COMPLETE with status -9
     /// (`PATH_ACTION_REQUIRED`) carries it as object 2 (0x00743DD0, DAOLib dev/COMBAT.md).
     pub path_blockers: HashMap<u32, u32>,
+    /// Each creature's path's walk target (`MovementPath` +0x94): the object its last move update walked to, its
+    /// sub-action's object 0, which `CSSubActionHandler::MoveUpdate` (0x007A9130) writes before each `RequestPath` where
+    /// it is not invalid (0x007A92BB-0x007A92DA) and zeroes with the path's `Reset` (0x00A62890, at 0x00A628CB) as a walk
+    /// or a repath settles its search. A stop does not clear it (`MovementPath::Clear` 0x00A62F30 resets the inner path
+    /// alone), so it outlasts the walk. None is the exe's 0. `CCArea::IsSegmentClearOfCreatures` (0x0073D780) passes over
+    /// that creature (0x0073DA4B).
+    pub path_targets: HashMap<u32, u32>,
     /// The objects destroyed since the host last took them, so it removes what shows them.
     pub destroyed: Vec<u32>,
     /// The animations the scripts asked a creature to play over what it does (`PlayAdditiveAnimation`):
@@ -562,6 +569,7 @@ impl Default for World {
             triggers: Vec::new(),
             walk_grids: Default::default(),
             path_blockers: HashMap::new(),
+            path_targets: HashMap::new(),
             destroyed: Vec::new(),
             additive_animations: Vec::new(),
             death_notices: Vec::new(),

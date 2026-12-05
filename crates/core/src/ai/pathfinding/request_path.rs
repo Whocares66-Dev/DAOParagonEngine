@@ -396,7 +396,7 @@ impl PathSearch {
 
     /// `MovementPath::HasPathSearch` (0x0073D6E0): the driver's active byte set or its super route made; the ends are then
     /// kept.
-    fn under_way(&self) -> bool {
+    pub(crate) fn under_way(&self) -> bool {
         self.driver.active || !self.driver.supers.is_empty()
     }
 

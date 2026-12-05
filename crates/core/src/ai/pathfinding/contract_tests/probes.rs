@@ -217,6 +217,24 @@ fn the_contact_test_lets_through_the_start_within_reach_and_the_walk_target() {
     }
 }
 
+/// When a place's safety is tested with the creature check for a mover, the creature the mover's path last walked to
+/// shall not count as a blocker, during that walk and after it has stopped; every other creature there shall.
+/// [IsSegmentClearOfCreatures 0x0073D780: `id != target` at 0x0073DA4B, the path's +0x94; MoveUpdate 0x007A9130 writes
+/// it at 0x007A92BB-0x007A92DA; MovementPath::Clear 0x00A62F30 does not clear it]
+#[test]
+fn the_creature_a_mover_last_walked_to_is_no_blocker_of_its_safe_place() {
+    let mut w = World::default();
+    let hero = w.hero();
+    let area = w.get(hero).unwrap().area;
+    let walked_to = in_room(&mut w, area, Vec3::new(1.0, 0.0, 0.0));
+    let bystander = in_room(&mut w, area, Vec3::new(2.0, 0.0, 0.0));
+    assert_eq!(probe_discs(&mut w, hero, &[walked_to, bystander]), [walked_to, bystander]);
+    w.path_targets.insert(hero, walked_to);
+    assert_eq!(probe_discs(&mut w, hero, &[walked_to, bystander]), [bystander]);
+    // Another mover's walk target is nothing to this one.
+    assert_eq!(probe_discs(&mut w, bystander, &[walked_to]), [walked_to]);
+}
+
 /// When a mover's probe is gathered with the creature check, the area shall immediately list as discs only the active
 /// creatures shown in their rooms and not stealthed. [IsSegmentClearOfCreatures 0x0073D780's filters: IsDead +0x1D0,
 /// GetEffectsEmit +0x138, the member's IsActive +0x6C; the shown-in-room flag 0x006BD591]
