@@ -258,7 +258,9 @@ impl Plugin for GameCameraPlugin {
                     (explore::switch_mode, rig::resolve_driver, rig::keep_conversation_pose)
                         .chain()
                         .in_set(CameraSystems::Resolve),
-                    crate::conversation::line_camera::dialogue_view.in_set(CameraSystems::Write),
+                    crate::conversation::line_camera::shot_parties
+                        .pipe(crate::conversation::line_camera::dialogue_view)
+                        .in_set(CameraSystems::Write),
                     (explore::update_camera, explore::on_zoom_changed)
                         .chain()
                         .in_set(CameraSystems::Update),
@@ -314,10 +316,9 @@ impl Plugin for CameraFadePlugin {
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CameraFadeSystems;
 
-/// The script world and what says whether a conversation or a cutscene is on.
+/// What says whether a conversation or a cutscene is on.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct Scene<'w> {
-    pub(crate) world: Res<'w, crate::scripting::ScriptWorld>,
     dialogue: Res<'w, crate::conversation::dialogue::Dialogue>,
     cutscenes: Res<'w, crate::conversation::cutscene::Cutscenes>,
 }
@@ -325,7 +326,7 @@ pub(crate) struct Scene<'w> {
 impl Scene<'_> {
     /// Whether the game is in a mode the roofs show in: a conversation or a cutscene.
     pub(crate) fn on(&self) -> bool {
-        self.cutscenes.playing.is_some() || self.dialogue.speaker(&self.world).is_some()
+        self.cutscenes.playing.is_some() || self.dialogue.speaker().is_some()
     }
 }
 

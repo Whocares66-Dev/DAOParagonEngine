@@ -5,9 +5,10 @@ use crate::audio::{Hush, Speak, VoiceSlot, Voices};
 use crate::conversation::dialogue::DialogueInput;
 use crate::conversation::dialogue::barks::Barks;
 use crate::conversation::dialogue::open_conversation::{Dialogue, RepliesHeld};
-use crate::conversation::dialogue::rules_host::TalkWorld;
+use crate::conversation::dialogue::rules_host::{talk, talk_parts};
 use crate::conversation::dialogue::talks::voice_of;
-use crate::scripting::ScriptObject;
+use crate::scripting::{ScriptObject, rules as seam};
+use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
 use paragon_core::conversation::dialogue_mode::VoiceNow;
 
@@ -29,25 +30,59 @@ pub(super) fn voice_began(
     }
 }
 
+/// What the dialogue's frame reads of the app beside the rules: the clock, the keys and the remote control's choice,
+/// the cut's hold on the replies, the line's cut, the interface's tree.
+#[derive(SystemParam)]
+pub(super) struct ChooseFrame<'w, 's> {
+    time: Res<'w, Time>,
+    keys: MessageReader<'w, 's, crate::input::KeyMessage>,
+    input: ResMut<'w, DialogueInput>,
+    held: Res<'w, RepliesHeld>,
+    cutscenes: Option<Res<'w, crate::conversation::cutscene::Cutscenes>>,
+    tree: InterfaceTree<'w>,
+}
+
+/// Whether the speaker's face plays the conversation's voice: what the update is told of the line's voice.
+#[derive(SystemParam)]
+pub(super) struct SpeakerFace<'w, 's> {
+    faces: Query<'w, 's, (&'static ScriptObject, &'static crate::creature::face::FacePlay)>,
+    objects: crate::scripting::Objects<'w>,
+}
+
 /// The keys' messages through the conversation mode's group (input.rs; `Input::RegisterActions` 0x006E30D0's fixed
-/// bindings): 1 to 6 `SelectResponseMessage 0..5`, a reply chosen; Escape `SkipDialogMessage`, the line skipped. Each is
-/// handled as the message is, before the mode's update (`GameModeDialog::Update` 0x0068DDD0), which then runs.
+/// bindings): 1 to 6 `SelectResponseMessage 0..5`, a reply chosen; Escape `SkipDialogMessage`, the line skipped. Each
+/// is handled as the message is, before the mode's update (`GameModeDialog::Update` 0x0068DDD0), which then runs.
+/// Exclusive: the choice, the skip and the update run the conversation's rules (its scripts and plots) over the whole
+/// world.
 pub(super) fn choose(
-    time: Res<Time>,
-    mut keys: MessageReader<crate::input::KeyMessage>,
-    mut input: ResMut<DialogueInput>,
-    mut talk: TalkWorld,
-    mut dialogue: ResMut<Dialogue>,
-    mut barks: ResMut<Barks>,
-    held: Res<RepliesHeld>,
-    faces: Query<(&ScriptObject, &crate::creature::face::FacePlay)>,
-    objects: crate::scripting::Objects,
-    cutscenes: Option<Res<crate::conversation::cutscene::Cutscenes>>,
-    tree: InterfaceTree,
+    world: &mut World,
+    frame: &mut SystemState<ChooseFrame>,
+    face: &mut SystemState<SpeakerFace>,
 ) {
+    if !talk_parts(world) {
+        return;
+    }
+    world.try_resource_scope(|world, mut dialogue: Mut<Dialogue>| {
+        world.try_resource_scope(|world, mut barks: Mut<Barks>| {
+            choose_with(world, frame, face, &mut dialogue, &mut barks);
+        });
+    });
+}
+
+/// [`choose`] with the dialogue mode and the bark manager held out of the world.
+fn choose_with(
+    world: &mut World,
+    frame: &mut SystemState<ChooseFrame>,
+    face: &mut SystemState<SpeakerFace>,
+    dialogue: &mut Mut<Dialogue>,
+    barks: &mut Mut<Barks>,
+) {
+    let Ok(mut f) = frame.get_mut(world) else {
+        return;
+    };
     // This frame's keys, read whatever happens below: a message left unread would be taken a frame late.
     let (mut skipped, mut response) = (false, None);
-    for m in keys.read() {
+    for m in f.keys.read() {
         match *m {
             crate::input::KeyMessage::SkipDialog => skipped = true,
             crate::input::KeyMessage::SelectResponse(n) => response = Some(usize::from(n)),
@@ -57,106 +92,170 @@ pub(super) fn choose(
     if !dialogue.is_playing() {
         return;
     }
-    let (dt, now) = (time.delta_secs(), time.elapsed_secs());
+    let (dt, now) = (f.time.delta_secs(), f.time.elapsed_secs());
     let (mode, ambient) = (&mut dialogue.mode, &mut barks.0);
     // A line's cut holding its replies: nothing is chosen until they are offered (its skip is the cut's, cutscene.rs, and its
     // finish offers them); the lockout and the line's timer run down as the update has them on the cut's path (#436).
-    if held.0 {
-        talk.talk(|talk| mode.update(talk, ambient, dt, now, VoiceNow::default(), true));
+    if f.held.0 {
+        talk(world, |talk| mode.update(talk, ambient, dt, now, VoiceNow::default(), true));
         return;
     }
-    let given = input.0.take();
-    let playing_cut = cutscenes.as_ref().and_then(|c| c.playing.as_ref());
+    let given = f.input.0.take();
+    let playing_cut = f.cutscenes.as_ref().and_then(|c| c.playing.as_ref());
+    let (runs_on, line_cut) = (
+        playing_cut.is_some_and(|p| p.runs_on_past_voice()),
+        playing_cut.is_some_and(|p| p.is_line_cut()),
+    );
+    #[cfg(feature = "gui")]
+    let tree = f.tree.as_ref().map(|t| t.0.clone());
+    #[cfg(not(feature = "gui"))]
+    let _ = &f.tree;
     let selected = response.or_else(|| given.filter(|g| *g > 0).map(|g| g - 1));
     if let Some(index) = selected.filter(|_| mode.offered()) {
-        let waits = mode.continue_waits_for_click(playing_cut.is_some_and(|p| p.runs_on_past_voice()));
-        let call = talk.talk(|talk| mode.select(talk.files, waits, index));
+        let waits = mode.continue_waits_for_click(runs_on);
+        let call = talk(world, |talk| mode.select(talk.files, waits, index)).flatten();
         // The interface's reply list hears of the choice; a build without the interface has none to tell.
         #[cfg(feature = "gui")]
         if let (Some(call), Some(tree)) = (call, tree.as_ref()) {
-            tree.0.lock().unwrap().invokes.push(call);
+            tree.lock().unwrap().invokes.push(call);
         }
         #[cfg(not(feature = "gui"))]
-        let _ = (call, &tree);
+        let _ = call;
     }
     // While a line's cut plays a Skip is cutscene.rs's, which asks the cut for its next marker.
-    if !playing_cut.is_some_and(|p| p.is_line_cut()) && (skipped || given == Some(0)) {
-        talk.talk(|talk| mode.skip(talk, None));
+    if !line_cut && (skipped || given == Some(0)) {
+        talk(world, |talk| mode.skip(talk, None));
     }
+    let face_playing = face.get(world).is_ok_and(|f| {
+        mode.speaker()
+            .and_then(|s| f.faces.get(f.objects.entity(s)?).ok())
+            .is_some_and(|(_, p)| p.plays_conversation_voice())
+    });
     let voice = VoiceNow {
-        face_playing: mode
-            .speaker()
-            .and_then(|s| faces.get(objects.entity(s)?).ok())
-            .is_some_and(|(_, p)| p.plays_conversation_voice()),
+        face_playing,
         line_cut: mode.plays_cut(),
     };
-    talk.talk(|talk| mode.update(talk, ambient, dt, now, voice, false));
-    dialogue.follow_source(&talk.install.0);
+    talk(world, |talk| mode.update(talk, ambient, dt, now, voice, false));
+    dialogue.follow_source(&world.resource::<crate::world::level::Install>().0);
     if !dialogue.is_playing() {
         info!("conversation ends");
     }
 }
 
-/// The rest of `ShowLine` (0x0068E250) for the line shown, once a line: the last line's voice stopped and its speaker put
-/// back in its pause where it reverts (`TakeReply` 0x0068D98C); then, for a staged line with no cut whose speaker exists, its
-/// gesture (0x0068E973) and its voice (0x0068E8EF), and the line's length from it told to the mode; a line's cut has its own
-/// voice (cutscene.rs). The conversation's end stops its voice.
-pub(super) fn voice_line(
-    time: Res<Time>,
-    mut talk: TalkWorld,
-    voices: Res<Voices>,
-    faces: crate::creature::face::FaceLookup,
-    mut dialogue: ResMut<Dialogue>,
-    mut speak: MessageWriter<Speak>,
-    mut hush: MessageWriter<Hush>,
-    mut cancel: MessageWriter<crate::audio::CancelFadeOut>,
-    mut rows: MessageWriter<crate::scripting::performer::play_rows::PlayRow>,
-    mut was_playing: Local<bool>,
-    mut revert: Local<Option<u32>>,
-) {
+/// What the line's voice reads of the app: the clock, the voices, the speaker's face, and what it keeps between frames
+/// (whether a conversation played, the speaker to put back in its pause).
+#[derive(SystemParam)]
+pub(super) struct VoiceScene<'w, 's> {
+    time: Res<'w, Time>,
+    voices: Res<'w, Voices>,
+    faces: crate::creature::face::FaceLookup<'w, 's>,
+    was_playing: Local<'s, bool>,
+    revert: Local<'s, Option<u32>>,
+}
+
+/// What [`voice_line`] tells the audio and the performers, written once the line's rule has run.
+#[derive(Default)]
+struct VoiceOut {
+    rows: Vec<crate::scripting::performer::play_rows::PlayRow>,
+    cancel: bool,
+    hush: bool,
+    speak: Option<Speak>,
+}
+
+/// The line's voicing the mode is told of (`DialogueMode::line_voiced`).
+struct Voiced {
+    speaker: u32,
+    has_voice: bool,
+    length: Option<f32>,
+    by_cut: bool,
+    dt: f32,
+}
+
+/// The rest of `ShowLine` (0x0068E250) for the line shown, once a line: the last line's voice stopped and its speaker
+/// put back in its pause where it reverts (`TakeReply` 0x0068D98C); then, for a staged line with no cut whose speaker
+/// exists, its gesture (0x0068E973) and its voice (0x0068E8EF), and the line's length from it told to the mode; a
+/// line's cut has its own voice (cutscene.rs). The conversation's end stops its voice. Exclusive: the line's length is
+/// told to the conversation's rules over the whole world.
+pub(super) fn voice_line(world: &mut World, scene: &mut SystemState<VoiceScene>) {
+    if !talk_parts(world) {
+        return;
+    }
+    world.try_resource_scope(|world, mut dialogue: Mut<Dialogue>| {
+        let mut out = VoiceOut::default();
+        let voiced = scene
+            .get(world)
+            .ok()
+            .and_then(|mut s| voice_of_line(&mut s, seam::rules(world), &mut dialogue, &mut out));
+        if let Some(v) = voiced {
+            let mode = &mut dialogue.mode;
+            talk(world, |talk| {
+                mode.line_voiced(talk, Some(v.speaker), v.has_voice, v.length, v.by_cut, v.dt)
+            });
+        }
+        for row in out.rows {
+            world.write_message(row);
+        }
+        if out.cancel {
+            world.write_message(crate::audio::CancelFadeOut(VoiceSlot::Conversation));
+        }
+        if let Some(speak) = out.speak {
+            world.write_message(speak);
+        }
+        if out.hush {
+            world.write_message(Hush(VoiceSlot::Conversation));
+        }
+    });
+}
+
+/// [`voice_line`]'s reading of the line shown: what it plays put in `out`, and the voicing the mode is to be told of,
+/// none where no line is to be voiced.
+fn voice_of_line(
+    s: &mut VoiceScene,
+    world: &paragon_core::world::World,
+    dialogue: &mut Mut<Dialogue>,
+    out: &mut VoiceOut,
+) -> Option<Voiced> {
     // The previous voice's stop (`AnimBase::StopVoice` 0x00A5D360) resets its face at once where the skip's flag is set
     // (`CancelFadeOut` 0x0084E790), else the face eases to rest.
     let reset = dialogue.resets_face();
     if !dialogue.is_playing() {
-        if std::mem::take(&mut *was_playing) {
-            if reset {
-                cancel.write(crate::audio::CancelFadeOut(VoiceSlot::Conversation));
-            }
-            hush.write(Hush(VoiceSlot::Conversation));
+        if std::mem::take(&mut *s.was_playing) {
+            out.cancel = reset;
+            out.hush = true;
         }
-        if let Some(object) = revert.take() {
-            rows.write(crate::scripting::performer::play_rows::PlayRow { object, row: 1 });
+        if let Some(object) = s.revert.take() {
+            out.rows.push(crate::scripting::performer::play_rows::PlayRow { object, row: 1 });
         }
-        return;
+        return None;
     }
-    *was_playing = true;
+    *s.was_playing = true;
     let mode = &mut dialogue.mode;
     if !mode.take_line_to_voice() {
-        return;
+        return None;
     }
-    if let Some(object) = revert.take() {
-        rows.write(crate::scripting::performer::play_rows::PlayRow { object, row: 1 });
+    if let Some(object) = s.revert.take() {
+        out.rows.push(crate::scripting::performer::play_rows::PlayRow { object, row: 1 });
     }
     let (Some(line), Some(speaker), Some(file)) = (mode.shown_line(), mode.speaker(), mode.file()) else {
-        return;
+        return None;
     };
-    let Some(l) = file.line(line).cloned() else { return };
+    let l = file.line(line).cloned()?;
     let bank = file.voice_bank.clone();
-    let speaks = mode.stages_line() && !l.cutscene && talk.world.0.get(speaker).is_some();
+    let speaks = mode.stages_line() && !l.cutscene && world.get(speaker).is_some();
     if speaks {
         if let Some(row) = l.animation {
-            rows.write(crate::scripting::performer::play_rows::PlayRow {
+            out.rows.push(crate::scripting::performer::play_rows::PlayRow {
                 object: speaker,
                 row: row as i32,
             });
         }
         if l.revert_animation {
-            *revert = Some(speaker);
+            *s.revert = Some(speaker);
         }
     }
     let by_cut = mode.plays_cut();
     let voice = (by_cut || speaks)
-        .then(|| voice_of(&voices, &talk.world, &bank, l.text, l.no_vo_in_game))
+        .then(|| voice_of(&s.voices, world, &bank, l.text, l.no_vo_in_game))
         .flatten();
     // The speaker's face player starts the voice when its face's time passes 0 (`FacialAnimationPlayer::Update` 0x00850FB0),
     // a head with no face starting it at once; the line's length is the face's duration while the face plays, else the
@@ -164,7 +263,7 @@ pub(super) fn voice_line(
     let timing = voice
         .as_ref()
         .filter(|_| !by_cut)
-        .and_then(|v| faces.timing(speaker, &v.name));
+        .and_then(|v| s.faces.timing(speaker, &v.name));
     let length = speaks.then(|| {
         let voice = voice.as_ref().map_or(0.0, |v| {
             paragon_core::game_modes::staging::voice_length(timing.map(|t| t.duration), Some(v.seconds))
@@ -172,15 +271,11 @@ pub(super) fn voice_line(
         paragon_core::game_modes::staging::line_length(voice, l.no_vo_in_game)
     });
     let has_voice = voice.is_some();
-    let dt = time.delta_secs();
-    talk.talk(|talk| mode.line_voiced(talk, Some(speaker), has_voice, length, by_cut, dt));
-    if reset {
-        cancel.write(crate::audio::CancelFadeOut(VoiceSlot::Conversation));
-    }
+    out.cancel = reset;
     match voice.filter(|_| !by_cut) {
         Some(clip) => {
             info!("voice {} ({:.1} s)", clip.name, clip.seconds);
-            speak.write(Speak {
+            out.speak = Some(Speak {
                 slot: VoiceSlot::Conversation,
                 clip,
                 speaker: Some(speaker),
@@ -188,10 +283,15 @@ pub(super) fn voice_line(
                 keep_previous: Some(false), // the 0 pushed at 0x0068E8EF
             });
         }
-        None => {
-            hush.write(Hush(VoiceSlot::Conversation));
-        }
+        None => out.hush = true,
     }
+    Some(Voiced {
+        speaker,
+        has_voice,
+        length,
+        by_cut,
+        dt: s.time.delta_secs(),
+    })
 }
 
 #[cfg(test)]

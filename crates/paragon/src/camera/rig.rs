@@ -111,7 +111,6 @@ pub(super) fn resolve_driver(
     game: Res<GameCamera>,
     dialogue: Res<crate::conversation::dialogue::Dialogue>,
     cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
-    world: Res<crate::scripting::ScriptWorld>,
     #[cfg(feature = "gui")] tree: Option<Res<crate::ui::gui::SharedTree>>,
     mut driver: ResMut<CameraDriver>,
 ) {
@@ -123,7 +122,7 @@ pub(super) fn resolve_driver(
     #[cfg(not(feature = "gui"))]
     let (creation, picker) = (false, false);
     let cut = cutscenes.playing.as_ref().is_some_and(|p| p.camera.is_some());
-    let line = cutscenes.playing.is_none() && dialogue.speaker(&world).is_some();
+    let line = cutscenes.playing.is_none() && dialogue.speaker().is_some();
     let wanted = if creation {
         CameraDriver::Creation
     } else if picker {

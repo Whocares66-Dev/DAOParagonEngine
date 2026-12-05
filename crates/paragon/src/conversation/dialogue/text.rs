@@ -3,7 +3,7 @@
 use crate::conversation::dialogue::RealConversation;
 use crate::conversation::dialogue::open_conversation::{Dialogue, RepliesHeld};
 use crate::conversation::dialogue::talks::{Talks, dialog_tags};
-use crate::scripting::ScriptWorld;
+use crate::scripting::rules as seam;
 use bevy::prelude::*;
 use paragon_core::conversation as rules;
 
@@ -49,43 +49,36 @@ pub(super) fn setup_text(mut commands: Commands) {
     ));
 }
 
-pub(super) fn show(
+/// The placeholder's text for the line shown and its backing's colour, read from the rules (the speaker's tag, the
+/// line's markup); none where nothing is to change ([`show`] puts it on screen).
+pub(super) fn shown_text(
+    world: &World,
     dialogue: Res<Dialogue>,
     talks: Res<Talks>,
-    world: Res<ScriptWorld>,
     held: Res<RepliesHeld>,
     real: Option<Res<RealConversation>>,
-    mut text: Query<(&mut Text, &mut BackgroundColor), With<DialogueText>>,
     install: Res<crate::world::level::Install>,
     mut tags: Local<Vec<(String, String)>>,
-) {
-    if real.is_some() {
-        return;
+) -> Option<(String, Color)> {
+    if !seam::has_rules(world) || real.is_some() {
+        return None;
     }
     if tags.is_empty() {
         *tags = dialog_tags(&install.0);
     }
-    let Ok((mut text, mut back)) = text.single_mut() else {
-        return;
-    };
+    let world = seam::rules(world);
     let mode = &dialogue.mode;
     let (Some(line), Some(file), Some(owner)) = (mode.shown_line(), mode.file(), dialogue.owner()) else {
-        if !text.0.is_empty() {
-            text.0.clear();
-            back.0 = Color::srgba(0.0, 0.0, 0.0, 0.0);
-        }
-        return;
+        return Some((String::new(), Color::srgba(0.0, 0.0, 0.0, 0.0)));
     };
-    let Some(npc) = file.line(line) else {
-        return;
-    };
+    let npc = file.line(line)?;
     // Who speaks as resolved (an inactive speaker's line is the owner's).
     let speaker = mode
         .speaker()
-        .and_then(|s| world.0.get(s))
-        .or_else(|| world.0.get(owner));
+        .and_then(|s| world.get(s))
+        .or_else(|| world.get(owner));
     let speaker = speaker.map(|o| o.tag.clone()).unwrap_or_default();
-    let words = rules::text::plain_line(&tags, &world.0, &talks.text(npc.text));
+    let words = rules::text::plain_line(&tags, world, &talks.text(npc.text));
     let mut shown = if words.is_empty() {
         String::new()
     } else {
@@ -109,7 +102,7 @@ pub(super) fn show(
     }
     for (i, r) in mode.replies().iter().enumerate().filter(|_| offered) {
         let said = r.line().map_or(u32::MAX, |i| file.text(i));
-        let words = rules::text::plain_line(&tags, &world.0, &talks.text(said));
+        let words = rules::text::plain_line(&tags, world, &talks.text(said));
         let words = if words.is_empty() {
             "[Continue]".to_owned()
         } else {
@@ -121,8 +114,22 @@ pub(super) fn show(
             i + 1
         ));
     }
+    Some((shown, Color::srgba(0.0, 0.0, 0.0, 0.6)))
+}
+
+/// The placeholder's text [`shown_text`] read put on screen, and its backing, where it changed.
+pub(super) fn show(
+    In(shown): In<Option<(String, Color)>>,
+    mut text: Query<(&mut Text, &mut BackgroundColor), With<DialogueText>>,
+) {
+    let Some((shown, backing)) = shown else {
+        return;
+    };
+    let Ok((mut text, mut back)) = text.single_mut() else {
+        return;
+    };
     if text.0 != shown {
         text.0 = shown;
-        back.0 = Color::srgba(0.0, 0.0, 0.0, 0.6);
+        back.0 = backing;
     }
 }

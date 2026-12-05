@@ -5,7 +5,7 @@
 use crate::audio::{VoiceClip, Voices};
 #[cfg(feature = "gui")]
 use crate::conversation::dialogue::text::CONTINUE;
-use crate::scripting::ScriptWorld;
+use crate::scripting::rules as seam;
 use bevy::prelude::*;
 use paragon_core::conversation as rules;
 use paragon_data::tables::Tables;
@@ -115,7 +115,7 @@ pub fn dialog_tags(install: &daolib_sys::Index) -> Vec<(String, String)> {
 /// the text, the female variant first for a female party leader), none for a line marked to play without one in the game.
 pub(super) fn voice_of(
     voices: &Voices,
-    world: &ScriptWorld,
+    world: &paragon_core::world::World,
     bank: &str,
     text: u32,
     no_vo_in_game: bool,
@@ -123,20 +123,20 @@ pub(super) fn voice_of(
     if no_vo_in_game {
         return None;
     }
-    let female = rules::voice::voice_female(&world.0);
+    let female = rules::voice::voice_female(world);
     voices.voice(bank, text, female)
 }
 
 /// The talk tables' order follows the gender last set: the hero's, or the party leader's after `SetPartyLeader` (`Talks::set_female`).
-pub(super) fn talk_tables_follow_hero(world: Option<Res<ScriptWorld>>, talks: Res<Talks>) {
-    if let Some(world) = world {
+pub(super) fn talk_tables_follow_hero(world: &World, talks: Res<Talks>) {
+    if seam::has_rules(world) {
+        let world = seam::rules(world);
         // The gender `SetPartyLeader` last set (0x006361D5), the hero's until then.
         talks.set_female(
             world
-                .0
                 .party_state
                 .talk_female
-                .unwrap_or_else(|| rules::voice::hero_female(&world.0)),
+                .unwrap_or_else(|| rules::voice::hero_female(world)),
         );
     }
 }

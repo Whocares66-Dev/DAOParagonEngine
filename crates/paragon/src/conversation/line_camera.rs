@@ -23,6 +23,34 @@ pub struct LodOrigin(pub Option<(String, u32, Vec3)>);
 #[derive(Component)]
 pub struct ShotHidden;
 
+/// The rules' answers a line's shot reads ([`dialogue_view`]): the party member the shot is taken past
+/// (`GetCameraPartner` 0x0068D270: the controlled creature, or the hero when the controlled creature owns the
+/// conversation, `GetHeroCreature` 0x0068CFA0), and whether the speaker is a creature (the cast, slot 4). None where
+/// the app has no rules' world.
+pub(crate) fn shot_parties(
+    world: &World,
+    dialogue: Res<crate::conversation::dialogue::Dialogue>,
+) -> Option<(u32, bool)> {
+    if !crate::scripting::rules::has_rules(world) {
+        return None;
+    }
+    let world = crate::scripting::rules::rules(world);
+    let controlled = paragon_core::game::party::selection::controlled(world);
+    let partner = paragon_core::game_modes::staging::partner_is(
+        controlled,
+        dialogue
+            .owner()
+            .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID),
+        world.hero(),
+        paragon_core::scripting::value::OBJECT_INVALID,
+    );
+    let creature = dialogue
+        .speaker()
+        .and_then(|speaker| world.get(speaker))
+        .is_some_and(|o| o.kind == paragon_core::world::state::object::ObjectType::Creature);
+    Some((partner, creature))
+}
+
 /// A conversation's line without a cut, as the dialogue camera shows it (0x0068D4B0: lib-agent-2,
 /// 2026-10-18; DAOLib dev/CUTSCENES.md): a close-up of the speaker, snapped every frame (a new speaker a hard cut),
 /// `paragon_core::game_modes::staging::dialogue_shot` (with no partner, 0.9 m along the speaker's facing), its vertical field of view 40 degrees over the aspect; the other party hidden (alpha 0, 0x0068E0C2)
@@ -30,8 +58,8 @@ pub struct ShotHidden;
 /// (GetCameraPartner 0x0068D270, GetHeroCreature 0x0068CFA0). A placeable speaker's eyes are 1 m up (not a creature: the
 /// cast, slot 4).
 pub(crate) fn dialogue_view(
+    In(parties): In<Option<(u32, bool)>>,
     mut commands: Commands,
-    world: Res<crate::scripting::ScriptWorld>,
     dialogue: Res<crate::conversation::dialogue::Dialogue>,
     cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
     objects: Query<
@@ -46,6 +74,9 @@ pub(crate) fn dialogue_view(
     pillarbox: Res<crate::render::pillarbox::Pillarbox>,
     mut hidden: Local<Option<Entity>>,
 ) {
+    let Some((partner_id, creature)) = parties else {
+        return;
+    };
     let place = |id: u32| {
         objects
             .get(index.entity(id)?)
@@ -54,18 +85,9 @@ pub(crate) fn dialogue_view(
     };
     let partner_place = |id: u32| place(id).map(|(e, at, _)| (e, at));
     let speaking = (cutscenes.playing.is_none())
-        .then(|| dialogue.speaker(&world))
+        .then(|| dialogue.speaker())
         .flatten()
-        .and_then(|id| Some((id, place(id)?)));
-    let controlled = paragon_core::game::party::selection::controlled(&world.0);
-    let partner_id = paragon_core::game_modes::staging::partner_is(
-        controlled,
-        dialogue
-            .owner()
-            .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID),
-        world.0.hero(),
-        paragon_core::scripting::value::OBJECT_INVALID,
-    );
+        .and_then(&place);
     // No partner (none drawn): the close-up is 0.9 m along the speaker's facing (0x0068D4B0).
     let partner = partner_place(partner_id);
     // The partner is faded to 0 every frame of a line with no cut, before the camera is placed (`Update` 0x0068DDD0 at 0x0068E0C2),
@@ -87,14 +109,10 @@ pub(crate) fn dialogue_view(
         commands.entity(partner).insert(ShotHidden);
         *hidden = Some(partner);
     }
-    let Some((speaker, (speaker_entity, at, facing))) = speaking else {
+    let Some((speaker_entity, at, facing)) = speaking else {
         origin.0 = None;
         return;
     };
-    let creature = world
-        .0
-        .get(speaker)
-        .is_some_and(|o| o.kind == paragon_core::world::state::object::ObjectType::Creature);
     // A creature's eyes (its nodes' bind places in the model); anything else is given none (its (0, 0, 1)).
     let eyes = creature.then(|| eyes_from(binds.get(speaker_entity).unwrap_or(&Default::default())));
     let (from, look) = paragon_core::game_modes::staging::dialogue_shot(

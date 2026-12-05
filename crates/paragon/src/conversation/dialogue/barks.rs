@@ -2,9 +2,10 @@
 //! and what it tells the host played: each line's voice, its text over the speaker, its gesture; each entry's end.
 
 use crate::audio::{Hush, Speak, VoiceSlot, Voices};
-use crate::conversation::dialogue::rules_host::TalkWorld;
-use crate::conversation::dialogue::talks::{dialog_tags, voice_of};
-use crate::scripting::{ScriptObject, ScriptWorld};
+use crate::conversation::dialogue::rules_host::{talk, talk_parts};
+use crate::conversation::dialogue::talks::{Talks, dialog_tags, voice_of};
+use crate::scripting::{ScriptObject, rules as seam};
+use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
 use paragon_core::conversation::ambient::{AmbientDialogs, BarkEvent, BarkSave};
 
@@ -38,54 +39,102 @@ impl Bark {
     }
 }
 
-/// What the barks' host writes to: their voices, their gestures.
-#[derive(bevy::ecs::system::SystemParam)]
-pub(crate) struct BarkHost<'w> {
+/// What the bark manager's frame reads of the app beside the rules, and the commands it makes its lines' entities with.
+#[derive(SystemParam)]
+pub(super) struct BarkScene<'w, 's> {
+    commands: Commands<'w, 's>,
+    clock: Res<'w, Time<crate::frame::Frame>>,
     voices: Res<'w, Voices>,
-    speak: MessageWriter<'w, Speak>,
-    hush: MessageWriter<'w, Hush>,
-    cancel: MessageWriter<'w, crate::audio::CancelFadeOut>,
-    rows: MessageWriter<'w, crate::scripting::performer::play_rows::PlayRow>,
+    shown: Query<'w, 's, (Entity, &'static Bark)>,
+    speaking: Query<'w, 's, &'static crate::audio::Speaking>,
+    tags: Local<'s, Vec<(String, String)>>,
+}
+
+/// What the barks tell the audio and the performers: their voices, their gestures, written once their rules have run.
+#[derive(Default)]
+pub(crate) struct BarkOut {
+    speak: Vec<Speak>,
+    hush: Vec<Hush>,
+    cancel: Vec<crate::audio::CancelFadeOut>,
+    rows: Vec<crate::scripting::performer::play_rows::PlayRow>,
+}
+
+impl BarkOut {
+    fn write(self, world: &mut World) {
+        for m in self.speak {
+            world.write_message(m);
+        }
+        for m in self.hush {
+            world.write_message(m);
+        }
+        for m in self.cancel {
+            world.write_message(m);
+        }
+        for m in self.rows {
+            world.write_message(m);
+        }
+    }
 }
 
 /// The bark manager's frame (`CAmbientDialogManager::Update` 0x006FF570, from the mode's base update, after the dialogue's
 /// own): the clears the world asked for, then the entries run; and what it told the host, played. Its seconds are the
 /// mode's (`GameMode::Update` 0x00694640 hands its own `dt` on at 0x00694640's call of the manager), the frame clock's and
-/// not the world timer's: a line's 7 seconds do not stretch with the game's time scale.
-pub(super) fn bark_on(
-    mut commands: Commands,
-    clock: Res<Time<crate::frame::Frame>>,
-    mut talk: TalkWorld,
-    mut barks: ResMut<Barks>,
-    mut host: BarkHost,
-    shown: Query<(Entity, &Bark)>,
-    speaking: Query<&crate::audio::Speaking>,
-    mut tags: Local<Vec<(String, String)>>,
-) {
-    let entity_of = |owner: u32| shown.iter().find(|(_, b)| b.owner == owner).map(|(e, _)| e);
-    let voice_done = |owner: u32| {
-        let entity = entity_of(owner)?;
-        let voiced = barks.0.entry(owner).is_some_and(|e| e.voiced());
-        voiced.then(|| !speaking.iter().any(|s| s.0 == VoiceSlot::Bark(entity)))
-    };
-    let done: Vec<(u32, Option<bool>)> = barks
-        .0
-        .entries()
-        .iter()
-        .map(|e| (e.owner(), voice_done(e.owner())))
-        .collect();
-    let dt = clock.delta_secs();
-    let ambient = &mut barks.0;
-    talk.talk(|talk| {
-        ambient.clear_asked(talk);
-        ambient.update(talk, dt, &|owner| {
-            done.iter().find(|(o, _)| *o == owner).and_then(|(_, d)| *d)
-        });
-    });
-    if tags.is_empty() {
-        *tags = dialog_tags(&talk.install.0);
+/// not the world timer's: a line's 7 seconds do not stretch with the game's time scale. Exclusive: the entries run the
+/// conversation's rules over the whole world.
+pub(super) fn bark_on(world: &mut World, scene: &mut SystemState<BarkScene>) {
+    if !talk_parts(world) {
+        return;
     }
-    play_events(&mut commands, &mut talk, &mut barks.0, &mut host, &shown, &tags);
+    world.try_resource_scope(|world, mut barks: Mut<Barks>| {
+        let Ok(s) = scene.get(world) else {
+            return;
+        };
+        let entity_of = |owner: u32| s.shown.iter().find(|(_, b)| b.owner == owner).map(|(e, _)| e);
+        let voice_done = |owner: u32| {
+            let entity = entity_of(owner)?;
+            let voiced = barks.0.entry(owner).is_some_and(|e| e.voiced());
+            voiced.then(|| !s.speaking.iter().any(|sp| sp.0 == VoiceSlot::Bark(entity)))
+        };
+        let done: Vec<(u32, Option<bool>)> = barks
+            .0
+            .entries()
+            .iter()
+            .map(|e| (e.owner(), voice_done(e.owner())))
+            .collect();
+        let dt = s.clock.delta_secs();
+        let ambient = &mut barks.0;
+        talk(world, |talk| {
+            ambient.clear_asked(talk);
+            ambient.update(talk, dt, &|owner| {
+                done.iter().find(|(o, _)| *o == owner).and_then(|(_, d)| *d)
+            });
+        });
+        let mut out = BarkOut::default();
+        if let Ok(mut s) = scene.get(world) {
+            if s.tags.is_empty() {
+                *s.tags = dialog_tags(&world.resource::<crate::world::level::Install>().0);
+            }
+            let BarkScene {
+                commands,
+                voices,
+                shown,
+                tags,
+                ..
+            } = &mut s;
+            play_events(
+                commands,
+                seam::rules(world),
+                world.resource::<Talks>(),
+                &mut barks.0,
+                voices,
+                &mut out,
+                shown,
+                tags,
+            );
+        }
+        out.write(world);
+        scene.apply(world);
+    });
 }
 
 /// What the manager told the host, in order: a line played (its entity made where the entry has none, its voice asked for,
@@ -93,9 +142,11 @@ pub(super) fn bark_on(
 /// ended (its voice stopped, its face at rest at once with the end's flag, its entity gone).
 pub(super) fn play_events(
     commands: &mut Commands,
-    talk: &mut TalkWorld,
+    world: &paragon_core::world::World,
+    talks: &Talks,
     ambient: &mut AmbientDialogs,
-    host: &mut BarkHost,
+    voices: &Voices,
+    out: &mut BarkOut,
     shown: &Query<(Entity, &Bark)>,
     tags: &[(String, String)],
 ) {
@@ -119,21 +170,13 @@ pub(super) fn play_events(
                 // The voice and the floating text are a creature's (`GetCreatureById` in `PlayLine` 0x006FE4A0); a speaker
                 // of another kind plays the gesture alone.
                 let text = if play.speaks {
-                    paragon_core::conversation::text::plain_line(tags, &talk.world.0, &talk.talks.text(play.text))
+                    paragon_core::conversation::text::plain_line(tags, world, &talks.text(play.text))
                 } else {
                     String::new()
                 };
                 let voice = play
                     .speaks
-                    .then(|| {
-                        voice_of(
-                            &host.voices,
-                            &talk.world,
-                            &play.voice_bank,
-                            play.text,
-                            play.no_vo_in_game,
-                        )
-                    })
+                    .then(|| voice_of(voices, world, &play.voice_bank, play.text, play.no_vo_in_game))
                     .flatten();
                 let bark = Bark {
                     owner: play.owner,
@@ -153,7 +196,7 @@ pub(super) fn play_events(
                     }
                 };
                 if let Some(clip) = voice {
-                    host.speak.write(Speak {
+                    out.speak.push(Speak {
                         slot: VoiceSlot::Bark(entity),
                         clip,
                         speaker: Some(play.speaker),
@@ -163,7 +206,7 @@ pub(super) fn play_events(
                     ambient.voice_started(play.owner);
                 }
                 if let Some(row) = play.animation {
-                    host.rows.write(crate::scripting::performer::play_rows::PlayRow {
+                    out.rows.push(crate::scripting::performer::play_rows::PlayRow {
                         object: play.speaker,
                         row: row as i32,
                     });
@@ -174,7 +217,7 @@ pub(super) fn play_events(
                     commands.entity(entity).insert(Text::new(""));
                 }
                 if let Some(speaker) = revert {
-                    host.rows.write(crate::scripting::performer::play_rows::PlayRow {
+                    out.rows.push(crate::scripting::performer::play_rows::PlayRow {
                         object: speaker,
                         row: 1,
                     });
@@ -185,9 +228,9 @@ pub(super) fn play_events(
                     continue;
                 };
                 if cancel_fade {
-                    host.cancel.write(crate::audio::CancelFadeOut(VoiceSlot::Bark(entity)));
+                    out.cancel.push(crate::audio::CancelFadeOut(VoiceSlot::Bark(entity)));
                 }
-                host.hush.write(Hush(VoiceSlot::Bark(entity)));
+                out.hush.push(Hush(VoiceSlot::Bark(entity)));
                 commands.entity(entity).despawn();
                 made.retain(|(_, e)| *e != entity);
                 gone.push(entity);
@@ -263,25 +306,41 @@ pub(super) fn restore_barks(
     }
 }
 
-/// Each bark over its speaker's head, shown while the hero is within 35 m of the speaker: Paragon's own text, where the floaty
-/// layer's movie is not played (else its ambient message is the line's, floaty.rs).
+/// The barks whose speaker the hero is within 35 m of (core's `near_hero`), read from the rules for [`bark_place`].
+pub(super) fn barks_near(world: &World, barks: Query<(Entity, &Bark)>) -> Option<Vec<Entity>> {
+    if !seam::has_rules(world) {
+        return None;
+    }
+    let world = seam::rules(world);
+    Some(
+        barks
+            .iter()
+            .filter(|(_, bark)| paragon_core::conversation::ambient::near_hero(world, bark.speaker))
+            .map(|(entity, _)| entity)
+            .collect(),
+    )
+}
+
+/// Each bark over its speaker's head, shown while the hero is within 35 m of the speaker ([`barks_near`]): Paragon's
+/// own text, where the floaty layer's movie is not played (else its ambient message is the line's, floaty.rs).
 pub(super) fn bark_place(
+    In(near): In<Option<Vec<Entity>>>,
     floaty: Option<Res<crate::ui::FloatyLayerPlayed>>,
-    world: Res<ScriptWorld>,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::render::render_path::PathCamera>>,
     speakers: Query<(&ScriptObject, &GlobalTransform)>,
     objects: crate::scripting::Objects,
-    mut barks: Query<(&Bark, &mut Node, &mut Visibility, &ComputedNode)>,
+    mut barks: Query<(Entity, &Bark, &mut Node, &mut Visibility, &ComputedNode)>,
 ) {
+    let Some(near_hero) = near else { return };
     let Some((camera, eye)) = cameras.iter().find(|(c, _)| c.is_active) else {
         return;
     };
-    for (bark, mut node, mut visibility, computed) in &mut barks {
+    for (entity, bark, mut node, mut visibility, computed) in &mut barks {
         if floaty.is_some() {
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         }
-        let near = paragon_core::conversation::ambient::near_hero(&world.0, bark.speaker);
+        let near = near_hero.contains(&entity);
         // Over the head: the speaker's place two metres up, in Bevy's axes.
         let head = objects
             .entity(bark.speaker)

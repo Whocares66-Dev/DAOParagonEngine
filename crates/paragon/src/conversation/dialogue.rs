@@ -13,12 +13,14 @@
 //! T talks to the nearest creature with a conversation within 4 m of the camera; 1 to 9 choose a reply, Space goes on past a
 //! line with none; PARAGON_TALK="tag" opens one at the start.
 
-use crate::conversation::dialogue::barks::{Barks, bark_on, bark_place, restore_barks};
+use crate::conversation::dialogue::barks::{Barks, bark_on, bark_place, barks_near, restore_barks};
 use crate::conversation::dialogue::lines::{choose, voice_began, voice_line};
 use crate::conversation::dialogue::open_conversation::{OpenAt, RepliesHeld};
-use crate::conversation::dialogue::starting::{EntryAct, entry_acts, pass_on_entry_acts, start, talk_key, test_talk};
+use crate::conversation::dialogue::starting::{
+    EntryAct, ask_talk, entry_acts, pass_on_entry_acts, start, talk_key, test_talk,
+};
 use crate::conversation::dialogue::talks::talk_tables_follow_hero;
-use crate::conversation::dialogue::text::{setup_text, show};
+use crate::conversation::dialogue::text::{setup_text, show, shown_text};
 use bevy::prelude::*;
 
 pub(crate) mod barks;
@@ -91,7 +93,7 @@ impl Plugin for DialoguePlugin {
             .add_systems(PreUpdate, talk_tables_follow_hero)
             .add_systems(
                 Update,
-                (talk_key, test_talk, restore_barks, start)
+                (talk_key.pipe(ask_talk), test_talk.pipe(ask_talk), restore_barks, start)
                     .chain()
                     .in_set(DialogueSystems)
                     .in_set(DialogueEntry)
@@ -103,7 +105,14 @@ impl Plugin for DialoguePlugin {
             )
             .add_systems(
                 Update,
-                (choose, voice_began, voice_line, show, bark_on, bark_place)
+                (
+                    choose,
+                    voice_began,
+                    voice_line,
+                    shown_text.pipe(show),
+                    bark_on,
+                    barks_near.pipe(bark_place),
+                )
                     .chain()
                     .in_set(DialogueSystems)
                     .in_set(DialogueUpdate)

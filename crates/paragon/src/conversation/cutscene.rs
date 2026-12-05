@@ -85,6 +85,7 @@ use crate::conversation::cutscene::line_following::{follow_dialogue, hold_replie
 use crate::conversation::cutscene::loading::{load, prepare};
 use crate::conversation::cutscene::picture::{
     drive_camera, drive_frame_effects, drive_render_state, set_fog_override, setup_subtitle, show_subtitle,
+    subtitle_text,
 };
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -186,7 +187,7 @@ impl Plugin for CutscenePlugin {
                     drive_gore,
                     drive_cloth_physics,
                     hold_replies,
-                    show_subtitle,
+                    subtitle_text.pipe(show_subtitle),
                     set_fog_override,
                 )
                     .chain()

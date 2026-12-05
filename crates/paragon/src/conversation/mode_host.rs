@@ -127,8 +127,11 @@ impl FrameHost for ModeHost<'_, '_, '_> {
     }
 
     fn end_cutscene(&mut self, world: &mut World) {
+        // The teardown's writes to the app, queued beside the rule and handed to the frame's commands after it, in the
+        // order made.
+        let mut queue = bevy::ecs::world::CommandQueue::default();
         CutsceneEnd {
-            commands: &mut *self.commands,
+            queue: &mut queue,
             playing: self.cutscenes.finished.take(),
             install: self.install,
             cache: &mut *self.cache,
@@ -136,6 +139,7 @@ impl FrameHost for ModeHost<'_, '_, '_> {
             area_shown: self.area_shown,
         }
         .end_cutscene(world);
+        self.commands.append(&mut queue);
     }
 
     fn data(&self) -> Option<&dyn paragon_core::world::game::Data> {

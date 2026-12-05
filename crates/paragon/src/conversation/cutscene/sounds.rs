@@ -4,16 +4,24 @@ use crate::conversation::cutscene::{Acted, Clip};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 
-/// `EC::Cutscene::Actor::RemoveAnimation` (0x007CE290) of a clip the cut put on an actor's model, `name` the clip's tree node:
-/// stopped by the animation set, `AnimBase::StopAnimation` (0x00A606B0; the mapped creature's, through its holder's slot 0x60,
-/// CALL at 0x007CE2CD; an actor's own set's, at 0x007CE31E): its root motion reset where it holds the clip, the clip stopped,
-/// the sounds it kept let go ([`crate::creature::clipset::stop_animation`]). An actor with no creature has neither root motion
-/// nor kept sounds (only a mapped creature's clip sounds are dispatched, [`hear_clips`]), so for it only the stop acts.
-pub(super) fn stop_clip(commands: &mut Commands, entity: Entity, name: &str, node: AnimationNodeIndex) {
+/// `EC::Cutscene::Actor::RemoveAnimation` (0x007CE290) of a clip the cut put on an actor's model, `name` the clip's
+/// tree node: stopped by the animation set, `AnimBase::StopAnimation` (0x00A606B0; the mapped creature's, through its
+/// holder's slot 0x60, CALL at 0x007CE2CD; an actor's own set's, at 0x007CE31E): its root motion reset where it holds
+/// the clip, the clip stopped, the sounds it kept let go ([`crate::creature::clipset::stop_animation`]). An actor with
+/// no creature has neither root motion nor kept sounds (only a mapped creature's clip sounds are dispatched,
+/// [`hear_clips`]), so for it only the stop acts. The stop is a command, queued where the caller's other writes to the
+/// app are, and passed by where the entity is gone.
+pub(super) fn stop_clip(
+    entity: Entity,
+    name: &str,
+    node: AnimationNodeIndex,
+) -> impl FnOnce(&mut World) + Send + 'static {
     let name = name.to_owned();
-    commands.entity(entity).queue_silenced(move |mut e: EntityWorldMut| {
-        crate::creature::clipset::stop_animation(&mut e, &name, node);
-    });
+    move |world: &mut World| {
+        if let Ok(mut e) = world.get_entity_mut(entity) {
+            crate::creature::clipset::stop_animation(&mut e, &name, node);
+        }
+    }
 }
 
 /// A clip made for `acted`, with the sound events of its `file` kept where the actor drives an area's creature: only a

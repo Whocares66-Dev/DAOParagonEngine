@@ -79,31 +79,33 @@ impl rules::Files for InstallFiles<'_> {
     }
 }
 
-/// The conversation rules' world as a system holds it: the install, the script world and its cache, the talk tables.
-#[derive(bevy::ecs::system::SystemParam)]
-pub(crate) struct TalkWorld<'w> {
-    pub install: Res<'w, crate::world::level::Install>,
-    pub world: ResMut<'w, crate::scripting::ScriptWorld>,
-    pub cache: ResMut<'w, ScriptCache>,
-    pub talks: Res<'w, Talks>,
+/// Whether the app holds every part a conversation's rule runs with: the install, the script cache, the rules' world
+/// and the talk tables. An app without them (a test's) plays no conversation, and the systems that run the rules pass
+/// over.
+pub(crate) fn talk_parts(world: &World) -> bool {
+    crate::scripting::rules::has_rules(world)
+        && world.contains_resource::<crate::world::level::Install>()
+        && world.contains_resource::<ScriptCache>()
+        && world.contains_resource::<Talks>()
 }
 
-impl TalkWorld<'_> {
-    /// `rule` run with a [`rules::walk::Talk`] over this world.
-    pub fn talk<R>(&mut self, rule: impl FnOnce(&mut rules::walk::Talk<'_>) -> R) -> R {
+/// `rule` run with a [`rules::walk::Talk`] over the app's rules' world, with the install's scripts and files and the
+/// talk tables (the seam's [`crate::scripting::rules::with_scripts`]: an exclusive system's, the rules holding the
+/// whole world while they run). None where a part is missing ([`talk_parts`]).
+pub(crate) fn talk<R>(world: &mut World, rule: impl FnOnce(&mut rules::walk::Talk<'_>) -> R) -> Option<R> {
+    crate::scripting::rules::with_scripts(world, |world, install, cache, talks| {
+        let talks = talks?;
         let mut scripts = Installed {
-            install: &self.install.0,
-            cache: &mut self.cache,
-            talks: Some(&self.talks),
+            install,
+            cache,
+            talks: Some(talks),
         };
-        let files = InstallFiles {
-            install: &self.install.0,
-            talks: &self.talks,
-        };
-        rule(&mut rules::walk::Talk {
-            world: &mut self.world.0,
+        let files = InstallFiles { install, talks };
+        Some(rule(&mut rules::walk::Talk {
+            world,
             scripts: &mut scripts,
             files: &files,
-        })
-    }
+        }))
+    })
+    .flatten()
 }

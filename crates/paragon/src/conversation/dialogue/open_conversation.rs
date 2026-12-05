@@ -2,13 +2,12 @@
 //! install's own reading of its file, whose lines' cuts and pictures the cutscene and the movie read.
 
 use crate::conversation::dialogue::StartConversation;
-use crate::conversation::dialogue::rules_host::{InstallFiles, Installed};
+use crate::conversation::dialogue::rules_host::{InstallFiles, Installed, talk};
 use crate::conversation::dialogue::talks::Talks;
-use crate::scripting::ScriptWorld;
+use crate::scripting::rules as seam;
 use crate::vector::ToCore;
 use crate::vector::ToGlam;
 use bevy::prelude::*;
-use paragon_core::conversation as rules;
 use paragon_core::conversation::dialogue_mode::{DialogueMode, Reply, SkipDialog};
 use paragon_core::conversation::participants::{Participants, Released};
 use paragon_formats::conversation::{Conversation, Line};
@@ -73,8 +72,7 @@ impl Dialogue {
                 install: &install,
                 talks: &talks,
             };
-            self.mode
-                .stop(&mut world.resource_mut::<ScriptWorld>().0, &mut scripts, &files);
+            self.mode.stop(seam::rules_mut(world), &mut scripts, &files);
         });
         self.source = None;
     }
@@ -99,7 +97,7 @@ impl Dialogue {
     }
 
     /// The object speaking the line shown, as resolved.
-    pub fn speaker(&self, _world: &ScriptWorld) -> Option<u32> {
+    pub fn speaker(&self) -> Option<u32> {
         self.mode.speaker()
     }
 
@@ -109,13 +107,15 @@ impl Dialogue {
     }
 
     /// A Skip while a line's cut plays (cutscene.rs, whose player `seek` asks for its next skip marker; core's
-    /// `DialogueMode::skip`). None without a conversation.
-    pub fn cut_skipped(&mut self, offer: &mut ReplyWorld<'_>, seek: &mut dyn FnMut() -> bool) -> Option<SkipDialog> {
+    /// `DialogueMode::skip`), its replies offered over the app's rules' world (`OfferReplies` 0x007F1A40 asks each
+    /// reply's `IsLineAvailable`, whose conditions run scripts and read plots). None without a conversation, or without
+    /// the parts a conversation's rule runs with.
+    pub fn cut_skipped(&mut self, world: &mut World, seek: &mut dyn FnMut() -> bool) -> Option<SkipDialog> {
         if !self.mode.is_playing() {
             return None;
         }
         let mode = &mut self.mode;
-        offer.with(|talk| mode.skip(talk, Some(seek)))
+        talk(world, |talk| mode.skip(talk, Some(seek)))
     }
 
     /// Whether the line's cut holds its replies back.
@@ -145,10 +145,11 @@ impl Dialogue {
         self.mode.voice_speaking(now)
     }
 
-    /// The line's cut has finished (`CutscenePlayer::IsFinished` 0x007CD290), as `GameModeDialog::Update` sees it.
-    pub fn cut_finished(&mut self, offer: &mut ReplyWorld<'_>, shows_continue: bool) {
+    /// The line's cut has finished (`CutscenePlayer::IsFinished` 0x007CD290), as `GameModeDialog::Update` sees it: the
+    /// replies offered over the app's rules' world, as a Skip's are ([`Dialogue::cut_skipped`]).
+    pub fn cut_finished(&mut self, world: &mut World, shows_continue: bool) {
         let mode = &mut self.mode;
-        offer.with(|talk| mode.cut_finished(talk, shows_continue));
+        talk(world, |talk| mode.cut_finished(talk, shows_continue));
     }
 
     /// A line cut's voice started, for the line `file` `line`: it ends then.
@@ -314,53 +315,7 @@ pub struct OpenAt(pub Option<u32>);
 /// world loaded, its owner's id another object's there. That the engine's load drops the controller's waiting requests is
 /// inferred (#169): a request's owner is an object of the module the load replaces.
 pub fn let_go_requests(world: &mut World) {
-    world.resource_mut::<ScriptWorld>().0.drop_conversations();
+    seam::rules_mut(world).drop_conversations();
     world.resource_mut::<Messages<StartConversation>>().clear();
     world.resource_mut::<OpenAt>().0 = None;
-}
-
-/// The world an offer of the replies reads (`OfferReplies` 0x007F1A40 asks each reply's `IsLineAvailable`, whose conditions run
-/// scripts and read plots), for the systems outside this module that offer them (cutscene.rs: a line cut's Skip and its
-/// finish).
-#[derive(bevy::ecs::system::SystemParam)]
-pub(crate) struct ReplyWorld<'w> {
-    talk: Option<TalkWorldParts<'w>>,
-}
-
-/// [`crate::conversation::dialogue::rules_host::TalkWorld`]'s resources, each optional: an app with no install plays no conversation.
-#[derive(bevy::ecs::system::SystemParam)]
-pub(crate) struct TalkWorldParts<'w> {
-    install: Option<Res<'w, crate::world::level::Install>>,
-    world: Option<ResMut<'w, ScriptWorld>>,
-    cache: Option<ResMut<'w, crate::scripting::ScriptCache>>,
-    talks: Option<Res<'w, Talks>>,
-}
-
-impl ReplyWorld<'_> {
-    /// `rule` run with this world; none where a resource is missing.
-    fn with<R>(&mut self, rule: impl FnOnce(&mut rules::walk::Talk<'_>) -> R) -> Option<R> {
-        let parts = self.talk.as_mut()?;
-        let (Some(install), Some(world), Some(cache), Some(talks)) = (
-            parts.install.as_deref(),
-            parts.world.as_deref_mut(),
-            parts.cache.as_deref_mut(),
-            parts.talks.as_deref(),
-        ) else {
-            return None;
-        };
-        let mut scripts = Installed {
-            install: &install.0,
-            cache,
-            talks: Some(talks),
-        };
-        let files = InstallFiles {
-            install: &install.0,
-            talks,
-        };
-        Some(rule(&mut rules::walk::Talk {
-            world: &mut world.0,
-            scripts: &mut scripts,
-            files: &files,
-        }))
-    }
 }

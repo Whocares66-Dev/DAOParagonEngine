@@ -2,8 +2,9 @@
 
 use crate::conversation::dialogue::StartConversation;
 use crate::conversation::dialogue::open_conversation::Dialogue;
-use crate::conversation::dialogue::rules_host::TalkWorld;
-use crate::scripting::{ScriptObject, ScriptWorld};
+use crate::conversation::dialogue::rules_host::talk_parts;
+use crate::scripting::{ScriptObject, rules as seam};
+use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
 use paragon_core::conversation as rules;
 
@@ -65,18 +66,32 @@ pub(super) fn entry_acts(
 /// The dialogue mode's entry: the conversations asked for this frame filed with the game mode controller (`SetGameMode(4,
 /// 1, data)`, `World::ask_conversation`), a script's slideshow with them (`World::ask_slideshow`), for the controller's
 /// next update to take (`AcceptData` 0x0068FDA0 and `Enter` 0x0068FE40, the start line played under mode 4:
-/// [`crate::conversation::mode_host::ModeHost`]).
-pub(super) fn start(mut starts: MessageReader<StartConversation>, mut talk: TalkWorld) {
-    for s in starts.read() {
-        talk.world.0.ask_conversation(paragon_core::gui::ConversationRequest {
+/// [`crate::conversation::mode_host::ModeHost`]). Exclusive: the asks are core's over the whole world.
+pub(super) fn start(
+    world: &mut World,
+    starts: &mut SystemState<MessageReader<'static, 'static, StartConversation>>,
+) {
+    if !talk_parts(world) {
+        return;
+    }
+    let Ok(mut starts) = starts.get_mut(world) else {
+        return;
+    };
+    let asked: Vec<paragon_core::gui::ConversationRequest> = starts
+        .read()
+        .map(|s| paragon_core::gui::ConversationRequest {
             owner: s.owner,
             other: s.other,
             tag: s.tag.clone(),
             file: s.file.clone(),
             forced: s.forced,
-        });
+        })
+        .collect();
+    let rules = seam::rules_mut(world);
+    for request in asked {
+        rules.ask_conversation(request);
     }
-    talk.world.0.ask_slideshow();
+    rules.ask_slideshow();
 }
 
 /// The steps of `BeginConversation` (0x006913E0) that move creatures, which the switch's enter has just made
@@ -89,71 +104,78 @@ pub(super) fn pass_on_entry_acts(mut dialogue: ResMut<Dialogue>, mut entry: Mess
 }
 
 /// T: the nearest creature with a conversation within 4 m of the camera. Paragon's own key for trying conversations,
-/// not the game's.
+/// not the game's. The rules read for whom ([`ask_talk`] files the start).
 pub(super) fn talk_key(
     keys: Res<ButtonInput<KeyCode>>,
     dialogue: Res<Dialogue>,
     cameras: Query<&GlobalTransform, With<crate::render::render_path::PathCamera>>,
     creatures: Query<(&ScriptObject, &GlobalTransform), With<Name>>,
-    world: Res<ScriptWorld>,
-    mut starts: MessageWriter<StartConversation>,
-) {
-    if dialogue.is_playing() || !keys.just_pressed(KeyCode::KeyT) {
-        return;
+    world: &World,
+) -> Option<StartConversation> {
+    if !seam::has_rules(world) || dialogue.is_playing() || !keys.just_pressed(KeyCode::KeyT) {
+        return None;
     }
-    let Some(eye) = cameras.iter().next().map(GlobalTransform::translation) else {
-        return;
-    };
+    let world = seam::rules(world);
+    let eye = cameras.iter().next().map(GlobalTransform::translation)?;
     let nearest = creatures
         .iter()
         .filter_map(|(o, at)| {
-            let file = rules::asking::conversation_resref(&world.0, o.0)?;
+            let file = rules::asking::conversation_resref(world, o.0)?;
             Some((o, at.translation().distance(eye), file))
         })
         .filter(|(_, d, _)| *d < 4.0)
         .min_by(|a, b| a.1.total_cmp(&b.1));
     match nearest {
         Some((o, _, file)) => {
-            let tag = world.0.get(o.0).map(|o| o.tag.clone()).unwrap_or_default();
-            starts.write(StartConversation {
+            let tag = world.get(o.0).map(|o| o.tag.clone()).unwrap_or_default();
+            Some(StartConversation {
                 owner: o.0,
-                other: paragon_core::scripting::value::OBJECT_INVALID,
-                tag,
-                file: file.to_owned(),
-                forced: false,
-            });
-        }
-        None => info!("no one to talk to within 4 m"),
-    }
-}
-
-/// PARAGON_TALK="tag": that creature's conversation, 3 s in.
-pub(super) fn test_talk(
-    time: Res<Time>,
-    mut done: Local<bool>,
-    world: Res<ScriptWorld>,
-    mut starts: MessageWriter<StartConversation>,
-) {
-    if *done || time.elapsed_secs() < 3.0 {
-        return;
-    }
-    *done = true;
-    let Ok(tag) = std::env::var("PARAGON_TALK") else { return };
-    let Some(object) = world.0.by_tag(&tag, 0) else {
-        warn!("PARAGON_TALK: no object tagged {tag}");
-        return;
-    };
-    match rules::asking::conversation_resref(&world.0, object) {
-        Some(file) => {
-            _ = starts.write(StartConversation {
-                owner: object,
                 other: paragon_core::scripting::value::OBJECT_INVALID,
                 tag,
                 file: file.to_owned(),
                 forced: false,
             })
         }
-        None => warn!("PARAGON_TALK: {tag} has no conversation"),
+        None => {
+            info!("no one to talk to within 4 m");
+            None
+        }
+    }
+}
+
+/// PARAGON_TALK="tag": that creature's conversation, 3 s in, read from the rules ([`ask_talk`] files the start).
+pub(super) fn test_talk(time: Res<Time>, mut done: Local<bool>, world: &World) -> Option<StartConversation> {
+    if !seam::has_rules(world) || *done || time.elapsed_secs() < 3.0 {
+        return None;
+    }
+    *done = true;
+    let Ok(tag) = std::env::var("PARAGON_TALK") else {
+        return None;
+    };
+    let world = seam::rules(world);
+    let Some(object) = world.by_tag(&tag, 0) else {
+        warn!("PARAGON_TALK: no object tagged {tag}");
+        return None;
+    };
+    match rules::asking::conversation_resref(world, object) {
+        Some(file) => Some(StartConversation {
+            owner: object,
+            other: paragon_core::scripting::value::OBJECT_INVALID,
+            tag,
+            file: file.to_owned(),
+            forced: false,
+        }),
+        None => {
+            warn!("PARAGON_TALK: {tag} has no conversation");
+            None
+        }
+    }
+}
+
+/// A conversation [`talk_key`] or [`test_talk`] found, filed for [`start`].
+pub(super) fn ask_talk(In(asked): In<Option<StartConversation>>, mut starts: MessageWriter<StartConversation>) {
+    if let Some(start) = asked {
+        starts.write(start);
     }
 }
 

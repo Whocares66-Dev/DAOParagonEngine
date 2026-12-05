@@ -1,12 +1,14 @@
 //! A cutscene read, loaded, prepared to play and finished.
 
-use crate::conversation::cutscene::binding::{bind, release};
+use crate::conversation::cutscene::binding::{Drawings, bind, release};
 use crate::conversation::cutscene::playing::{ani_hacks, idle_clip};
 use crate::conversation::cutscene::sounds::with_sounds;
 use crate::conversation::cutscene::{ANIMATION, Clip, Cutscenes, Figure, Playing, STRIPPED};
 use crate::creature::anim::Layers;
 use crate::creature::clipset::ClipSet;
-use crate::scripting::{ScriptCache, ScriptObject, ScriptWorld};
+use crate::scripting::{ScriptCache, ScriptObject, rules as seam};
+use bevy::ecs::system::{SystemParam, SystemState};
+use bevy::ecs::world::CommandQueue;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use daolib_sys::Cutscene;
@@ -56,43 +58,71 @@ pub(crate) fn take_asked(world: &mut paragon_core::world::World, install: &daoli
     }
 }
 
-/// The cut a script asked for, taken by the cutscene mode as it is entered (`GameModeCutscene::Enter` 0x00692980, core's
-/// `CutsceneMode::take_request`): read and bound, LoadCutscene's pairs first, and started. A cut that no longer reads
-/// ends at once, its mode left as a finished cut's is.
-pub(crate) fn load(
-    mut commands: Commands,
-    install: Res<crate::world::level::Install>,
-    (mut cache, talks): (
-        ResMut<ScriptCache>,
-        Option<Res<crate::conversation::dialogue::talks::Talks>>,
-    ),
-    mut world: ResMut<ScriptWorld>,
-    mut cutscenes: ResMut<Cutscenes>,
-    shown: Res<crate::world::level::AreaToShow>,
-    creatures: Query<(Entity, &ScriptObject, &Transform)>,
-    objects: crate::scripting::Objects,
-    mut controlled: Query<(
-        Entity,
-        &ScriptObject,
-        &mut crate::scripting::performer::Performer,
-        &mut crate::world::level::Walker,
-    )>,
+/// What the cutscene mode's enter reads of the app beside the rules: the drawings its actors are bound to, the
+/// controlled creature's walker it stops, and the commands that stop it.
+#[derive(SystemParam)]
+pub(crate) struct EnterFrame<'w, 's> {
+    commands: Commands<'w, 's>,
+    drawings: Drawings<'w, 's>,
+    objects: crate::scripting::Objects<'w>,
+    controlled: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static ScriptObject,
+            &'static mut crate::scripting::performer::Performer,
+            &'static mut crate::world::level::Walker,
+        ),
+    >,
+}
+
+/// The cut a script asked for, taken by the cutscene mode as it is entered (`GameModeCutscene::Enter` 0x00692980,
+/// core's `CutsceneMode::take_request`): read and bound, LoadCutscene's pairs first, and started. A cut that no longer
+/// reads ends at once, its mode left as a finished cut's is. Exclusive: the take and the bind are rules over the whole
+/// world (a bind runs scripts); the app's writes are queued beside them and applied after, in the order made.
+pub(crate) fn load(world: &mut World, frame: &mut SystemState<EnterFrame>) {
+    if !seam::has_rules(world)
+        || !world.contains_resource::<crate::world::level::Install>()
+        || !world.contains_resource::<ScriptCache>()
+        || !world.contains_resource::<crate::world::level::AreaToShow>()
+    {
+        return;
+    }
+    let mut later = CommandQueue::default();
+    world.try_resource_scope(|world, mut cutscenes: Mut<Cutscenes>| {
+        load_with(world, frame, &mut cutscenes, &mut later);
+    });
+    frame.apply(world);
+    later.apply(world);
+}
+
+/// [`load`] with the cutscenes held out of the world; the release's writes and the bind's go to `later`, after the
+/// frame's.
+fn load_with(
+    world: &mut World,
+    frame: &mut SystemState<EnterFrame>,
+    cutscenes: &mut Mut<Cutscenes>,
+    later: &mut CommandQueue,
 ) {
-    take_asked(&mut world.0, &install.0, shown.0.is_some());
-    let Some(request) = world.0.cutscene_mode.take_request() else {
+    let install = world.resource::<crate::world::level::Install>().0.clone();
+    let area_shown = world.resource::<crate::world::level::AreaToShow>().0.is_some();
+    let state = seam::rules_mut(world);
+    take_asked(state, &install, area_shown);
+    let Some(request) = state.cutscene_mode.take_request() else {
         return;
     };
     let stem = request.name.strip_suffix(".cut").unwrap_or(&request.name).to_owned();
     // A line's cut still held by a conversation that has just ended is let go first. A script's cut is never playing here:
     // the take hands a cut over only once the one playing has finished (`World::mode_request_waits`).
     if let Some(old) = cutscenes.playing.take() {
-        release(&mut commands, old, &mut world.0, None, None);
+        release(later, old, seam::rules_mut(world), None, None);
     }
-    let cut = match read_cut(&install.0, &stem) {
+    let cut = match read_cut(&install, &stem) {
         Ok(c) => c,
         Err(e) => {
             warn!("cutscene {stem}: {e}");
-            world.0.mark_cutscene_finished();
+            seam::rules_mut(world).mark_cutscene_finished();
             return;
         }
     };
@@ -112,34 +142,32 @@ pub(crate) fn load(
     // 0x00A63AF0 on its +0xA30) before the player starts and binds its actors: a hero walking when the cut began stands
     // through it. HardStop stops the controller alone: its move command stays current (the world held through the cut,
     // its sub-action next runs at the creature's first update after it).
-    let hero = paragon_core::game::party::selection::controlled(&world.0);
-    if let Some((entity, _, _, mut walker)) = objects.entity(hero).and_then(|e| controlled.get_mut(e).ok()) {
-        crate::scripting::performer::stops::hard_stop(&mut commands, entity, &mut walker);
-    }
+    let hero = paragon_core::game::party::selection::controlled(seam::rules(world));
+    let drawn = {
+        let Ok(mut f) = frame.get_mut(world) else {
+            return;
+        };
+        // The release's writes come before the stop's, as they were made.
+        f.commands.append(later);
+        if let Some((entity, _, _, mut walker)) = f.objects.entity(hero).and_then(|e| f.controlled.get_mut(e).ok()) {
+            crate::scripting::performer::stops::hard_stop(&mut f.commands, entity, &mut walker);
+        }
+        f.drawings.places()
+    };
     let mut playing = Playing::new(stem.clone(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
     // LoadCutscene's pairs, each bound to the actor named by its tag (`BindObjectIdToActorByTag` 0x007E3390, the CALL at
     // 0x0066D4CC) once the player is built; a script's cut has no owner (-1, the constructors 0x007E26E0 and 0x007E2A70).
     let names: Vec<&str> = playing.cut.actors.iter().map(|a| a.name.as_str()).collect();
     let mut paired = vec![rules::player::Paired::default(); names.len()];
     for (tag, object) in &request.pairs {
-        rules::player::bind_object_id_to_actor_by_tag(&world.0, &names, tag, *object, &mut paired);
+        rules::player::bind_object_id_to_actor_by_tag(seam::rules(world), &names, tag, *object, &mut paired);
     }
     playing.paired = paired;
-    let mut scripts = crate::conversation::dialogue::rules_host::Installed {
-        install: &install.0,
-        cache: &mut cache,
-        talks: talks.as_deref(),
-    };
-    bind(
-        &mut commands,
-        &mut playing,
-        &mut world,
-        &mut scripts,
-        &[],
-        &creatures,
-        &objects,
-        None,
-    );
+    let ids = world.entity_allocator().build_remote_allocator();
+    seam::with_scripts(world, |state, install, cache, talks| {
+        let mut scripts = crate::conversation::dialogue::rules_host::Installed { install, cache, talks };
+        bind(later, &ids, &mut playing, state, &mut scripts, &[], &drawn, None);
+    });
     cutscenes.playing = Some(playing);
 }
 
@@ -148,37 +176,38 @@ pub(crate) fn load(
 /// leave runs [`CutsceneEnd`] ([`crate::conversation::mode_host::ModeHost`]). Where the mode is no longer 5 there is no
 /// leave to come, and the cut is ended now.
 pub(super) fn finish(
-    commands: &mut Commands,
+    queue: &mut CommandQueue,
     playing: Playing,
     finished: &mut Option<Playing>,
-    world: &mut ScriptWorld,
+    world: &mut paragon_core::world::World,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     area_shown: bool,
 ) {
-    if world.0.mark_cutscene_finished() {
+    if world.mark_cutscene_finished() {
         *finished = Some(playing);
         return;
     }
     CutsceneEnd {
-        commands,
+        queue,
         playing: Some(playing),
         install,
         cache,
         talks,
         area_shown,
     }
-    .end_cutscene(&mut world.0);
+    .end_cutscene(world);
 }
 
-/// `GameModeCutscene::Leave` (0x00692450) from the player's teardown to its end script, as the controller's switch calls it
-/// ([`FrameHost::end_cutscene`]): the mode still 5 and the world held, each bound creature placed and released in turn
-/// (`ReleaseObjectFromScene` 0x007F2800, core's `release_look_at`, its clip for `settle`), then the end script run on no
-/// object (`CVirtualMachine::RunScript(script, -1, 0, -1)` at 0x006925E9). A LoadCutscene the script makes is read now,
-/// so its request is on the queue for the switch's second take, with no explore between (one event 60).
-pub(crate) struct CutsceneEnd<'a, 'w, 's> {
-    pub commands: &'a mut Commands<'w, 's>,
+/// `GameModeCutscene::Leave` (0x00692450) from the player's teardown to its end script, as the controller's switch
+/// calls it ([`FrameHost::end_cutscene`]): the mode still 5 and the world held, each bound creature placed and released
+/// in turn (`ReleaseObjectFromScene` 0x007F2800, core's `release_look_at`, its clip for `settle`), then the end script
+/// run on no object (`CVirtualMachine::RunScript(script, -1, 0, -1)` at 0x006925E9). A LoadCutscene the script makes is
+/// read now, so its request is on the queue for the switch's second take, with no explore between (one event 60). Its
+/// writes to the app go to `queue`, applied after the rule.
+pub(crate) struct CutsceneEnd<'a> {
+    pub queue: &'a mut CommandQueue,
     pub playing: Option<Playing>,
     pub install: &'a daolib_sys::Index,
     pub cache: &'a mut ScriptCache,
@@ -186,7 +215,7 @@ pub(crate) struct CutsceneEnd<'a, 'w, 's> {
     pub area_shown: bool,
 }
 
-impl FrameHost for CutsceneEnd<'_, '_, '_> {
+impl FrameHost for CutsceneEnd<'_> {
     fn end_cutscene(&mut self, world: &mut paragon_core::world::World) {
         let Some(playing) = self.playing.take() else {
             return;
@@ -199,7 +228,7 @@ impl FrameHost for CutsceneEnd<'_, '_, '_> {
                 scene_objects::release_look_at(&mut f.game, object, row_before)
             });
         };
-        release(self.commands, playing, world, None, Some(&mut release_from_scene));
+        release(self.queue, playing, world, None, Some(&mut release_from_scene));
         let Some(script) = script else { return };
         if let Err(e) = crate::scripting::run_now_in(
             world,
@@ -217,12 +246,24 @@ impl FrameHost for CutsceneEnd<'_, '_, '_> {
 
 /// A conversation line's cut let go at once, for an area transition (transition.rs): the conversation
 /// stopped there would have it let go by `follow_dialogue` a frame later, after the party's arrival,
-/// whose places its release would then undo (#63).
-pub fn let_go_line(mut commands: Commands, mut cutscenes: ResMut<Cutscenes>, mut world: ResMut<ScriptWorld>) {
-    if cutscenes.playing.as_ref().is_some_and(|p| p.line.is_some())
-        && let Some(old) = cutscenes.playing.take()
-    {
-        release(&mut commands, old, &mut world.0, None, None);
+/// whose places its release would then undo (#63). Exclusive: the release is a rule over the whole world.
+pub fn let_go_line(world: &mut World) {
+    if !seam::has_rules(world) {
+        return;
+    }
+    let old = {
+        let Some(mut cutscenes) = world.get_resource_mut::<Cutscenes>() else {
+            return;
+        };
+        if !cutscenes.playing.as_ref().is_some_and(|p| p.line.is_some()) {
+            return;
+        }
+        cutscenes.playing.take()
+    };
+    if let Some(old) = old {
+        let mut later = CommandQueue::default();
+        release(&mut later, old, seam::rules_mut(world), None, None);
+        later.apply(world);
     }
 }
 
@@ -234,7 +275,7 @@ pub(super) fn prepare(
     mut commands: Commands,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut clip_assets: crate::audio::creature_sound::NamedClips,
-    world: Res<ScriptWorld>,
+    world: seam::Rules,
     mut dialogue: ResMut<crate::conversation::dialogue::open_conversation::Dialogue>,
     mut hacks: Local<Option<AniHacks>>,
     figures: Query<(&ScriptObject, &crate::world::level::ClipTree)>,
@@ -257,7 +298,7 @@ pub(super) fn prepare(
     let tree_name = playing.cut.blend_tree.clone();
     // AutoAdjustHeight's constructor reads the leader's height, once for the cut.
     if playing.auto_lift.is_none() {
-        let leader = paragon_core::game::party::membership::leader(&world.0);
+        let leader = paragon_core::game::party::membership::leader(&world);
         let figure = objects.entity(leader).and_then(|e| figures.get(e).ok());
         playing.auto_lift = Some(figure.map_or(0.0, |(_, t)| {
             crate::world::level::appearance_height(&install.0, t.appearance, t.gender) - DEFAULT_HEIGHT
@@ -298,7 +339,7 @@ pub(super) fn prepare(
         acted.height = tree.map(|t| crate::world::level::appearance_height(&install.0, t.appearance, t.gender));
         let hacks = hacks.get_or_insert_with(|| ani_hacks(&install.0));
         let entry =
-            hacks.find_follower_ani_hack_entry(acted.object.and_then(|o| world.0.get(o)).map(|o| o.tag.as_str()));
+            hacks.find_follower_ani_hack_entry(acted.object.and_then(|o| world.get(o)).map(|o| o.tag.as_str()));
         let plays_humanoid = tree.map(|t| {
             install
                 .0

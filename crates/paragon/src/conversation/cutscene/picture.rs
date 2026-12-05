@@ -1,6 +1,7 @@
 //! The cutscene's picture: the subtitle and letterbox, its camera, the render state, the frame effects, the fog.
 
 use crate::conversation::cutscene::Cutscenes;
+use crate::scripting::rules as seam;
 use crate::vector::ToCore;
 use bevy::prelude::*;
 use paragon_core::conversation::cutscene as rules;
@@ -81,21 +82,54 @@ pub(super) fn setup_subtitle(mut commands: Commands) {
     ));
 }
 
-/// A script's cutscene's subtitle: the line spoken last, until the next or the end; its bars while
+/// The script cutscene's subtitle text read from the rules, where the line shown changed: the cutscene mode's subtitle
+/// (`Cutscene.SubtitleText`), shown whatever the subtitles option says, as the cutscene screen's text field shows it,
+/// the talk table's markup taken (dialogue.rs's plain_line). Some(None) where it did not change ([`show_subtitle`] puts
+/// it on screen); none where the app has no rules' world.
+pub(super) fn subtitle_text(
+    world: &World,
+    cutscenes: Res<Cutscenes>,
+    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
+    real: Option<Res<crate::conversation::dialogue::RealConversation>>,
+    install: Res<crate::world::level::Install>,
+    mut shown: Local<Option<u32>>,
+    mut tags: Local<Vec<(String, String)>>,
+) -> Option<Option<String>> {
+    if !seam::has_rules(world) {
+        return None;
+    }
+    let world = seam::rules(world);
+    let script = cutscenes.playing.as_ref().filter(|p| p.line.is_none());
+    let wanted = script
+        .and_then(|_| world.cutscene_mode.subtitle().shown(1))
+        .filter(|_| real.is_none());
+    if *shown == wanted {
+        return Some(None);
+    }
+    *shown = wanted;
+    if tags.is_empty() {
+        *tags = crate::conversation::dialogue::talks::dialog_tags(&install.0);
+    }
+    Some(Some(
+        wanted
+            .and_then(|id| talks.as_ref().and_then(|t| t.string(id)))
+            .map(|line| paragon_core::conversation::text::plain_line(&tags, world, &line))
+            .unwrap_or_default(),
+    ))
+}
+
+/// A script's cutscene's subtitle: the line spoken last ([`subtitle_text`]), until the next or the end; its bars while
 /// it plays.
 pub(super) fn show_subtitle(
+    In(subtitle): In<Option<Option<String>>>,
     cutscenes: Res<Cutscenes>,
     dialogue: Res<crate::conversation::dialogue::open_conversation::Dialogue>,
-    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
     windows: Query<&Window>,
     mut text: Query<&mut Text, With<Subtitle>>,
     mut bars: Query<(&mut Visibility, &mut Node), With<Letterbox>>,
-    mut shown: Local<Option<u32>>,
     real: Option<Res<crate::conversation::dialogue::RealConversation>>,
-    install: Res<crate::world::level::Install>,
-    world: Res<crate::scripting::ScriptWorld>,
-    mut tags: Local<Vec<(String, String)>>,
 ) {
+    let Some(subtitle) = subtitle else { return };
     let script = cutscenes.playing.as_ref().filter(|p| p.line.is_none());
     // The conversation movie draws the bars and the subtitle itself (it reads `Cutscene.SubtitleText`).
     let barred = if real.is_none() && (script.is_some() || dialogue.is_playing()) {
@@ -117,23 +151,9 @@ pub(super) fn show_subtitle(
             node.height = height;
         }
     }
-    // The cutscene mode's subtitle (`Cutscene.SubtitleText`), shown whatever the subtitles option says.
-    let wanted = script
-        .and_then(|_| world.0.cutscene_mode.subtitle().shown(1))
-        .filter(|_| real.is_none());
-    if *shown == wanted {
-        return;
-    }
-    *shown = wanted;
+    let Some(line) = subtitle else { return };
     let Ok(mut text) = text.single_mut() else { return };
-    if tags.is_empty() {
-        *tags = crate::conversation::dialogue::talks::dialog_tags(&install.0);
-    }
-    // As the cutscene screen's text field shows it: the talk table's markup taken (dialogue.rs's plain_line).
-    text.0 = wanted
-        .and_then(|id| talks.as_ref().and_then(|t| t.string(id)))
-        .map(|line| paragon_core::conversation::text::plain_line(&tags, &world.0, &line))
-        .unwrap_or_default();
+    text.0 = line;
 }
 
 /// The cut's camera on the rig: its place, its orientation (a camera looking along its +y with +z up, as the rig's) and its
@@ -167,7 +187,7 @@ pub(super) fn drive_camera(
 pub(super) fn drive_render_state(
     mut cutscenes: ResMut<Cutscenes>,
     mut reach: ResMut<crate::render::shadow::Reach>,
-    mut world: ResMut<crate::scripting::ScriptWorld>,
+    mut state: seam::StateMut,
     mut lights: Option<ResMut<crate::world::level::lights::LevelLights>>,
     mut kept: Local<Option<f32>>,
 ) {
@@ -176,7 +196,7 @@ pub(super) fn drive_render_state(
         && let Some(old) = kept.take()
     {
         reach.0.end_cut(old);
-        world.0.frame_effects.set_level_effects(true);
+        state.frame_effects.set_level_effects(true);
         // The teardown sets the light-subset switch back on (0x007E1752) and changes the light layout (`CutscenePlayer::Teardown`,
         // CALL 0x00461F60 at 0x007E1759).
         if let Some(lights) = lights.as_mut() {
@@ -186,7 +206,7 @@ pub(super) fn drive_render_state(
     if let Some(playing) = cutscenes.playing.as_mut().filter(|p| !p.render_loaded) {
         playing.render_loaded = true;
         *kept = Some(reach.0.begin_cut(playing.cut.shadow_radius));
-        world.0.frame_effects.set_level_effects(playing.cut.enable_level_fbes);
+        state.frame_effects.set_level_effects(playing.cut.enable_level_fbes);
         // The cut's start of play sets the light-subset switch to its CutsceneLightOcclusion (0x007E4294, the player's +0x28 from
         // field 5021, `CutscenePlayer::Load` 0x007E21DC) and changes the light layout (`CutscenePlayer::Update`, CALL 0x00461F60 at
         // 0x007E429C).
@@ -203,11 +223,11 @@ pub(super) fn drive_frame_effects(
     cutscenes: Res<Cutscenes>,
     dialogue: Res<crate::conversation::dialogue::open_conversation::Dialogue>,
     install: Res<crate::world::level::Install>,
-    mut world: ResMut<crate::scripting::ScriptWorld>,
+    mut state: seam::StateMut,
 ) {
     // Every frame, and the frame effects are presentation's: no system waits on them by change detection (render/frame.rs
     // `tick`).
-    let effects = &mut world.bypass_change_detection().0.frame_effects;
+    let effects = &mut state.bypass_change_detection().frame_effects;
     let playing = cutscenes.playing.as_ref();
     let mut files = crate::render::frame::InstallFiles(&install.0);
     effects.update_cut_actions(playing.map_or(&[], |p| p.frame_effects.as_slice()), &mut files);
@@ -249,9 +269,9 @@ mod tests {
         /// Fixture: a cut's CutsceneShadowRadius.
         const RANGE: f32 = 12.0;
         let mut app = App::new();
+        seam::rules_into(app.world_mut(), area_current());
         app.init_resource::<Cutscenes>()
             .init_resource::<crate::render::shadow::Reach>()
-            .insert_resource(crate::scripting::ScriptWorld(area_current()))
             .insert_resource(crate::world::level::lights::LevelLights::of_fills(Vec::new(), 3))
             .add_systems(Update, drive_render_state);
         let layout = |app: &App| {
@@ -281,11 +301,7 @@ mod tests {
         loaded.begin_cut(RANGE);
         assert_eq!(app.world().resource::<crate::render::shadow::Reach>().0, loaded);
         assert!(
-            !app.world()
-                .resource::<crate::scripting::ScriptWorld>()
-                .0
-                .frame_effects
-                .level_effects_on()
+            !seam::rules(app.world()).frame_effects.level_effects_on()
         );
         app.world_mut().resource_mut::<Cutscenes>().playing = None;
         app.update();
@@ -297,11 +313,7 @@ mod tests {
             paragon_core::rendering::shadow_maps::ShadowReach::default()
         );
         assert!(
-            app.world()
-                .resource::<crate::scripting::ScriptWorld>()
-                .0
-                .frame_effects
-                .level_effects_on()
+            seam::rules(app.world()).frame_effects.level_effects_on()
         );
     }
 
