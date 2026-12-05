@@ -290,3 +290,60 @@ mod hero_redraw_tests {
         assert!(!hero_needs_redraw(None, None), "no scripts, no looks");
     }
 }
+
+#[cfg(test)]
+mod redraw_changed_tests {
+    use super::redraw_changed;
+    use crate::scripting::{ScriptObject, ScriptWorld};
+    use crate::world::level::creature_spawn::DrawnAs;
+    use bevy::prelude::*;
+    use paragon_core::world::state::object::ObjectType;
+
+    /// The appearance a creature was drawn as, and the one the scripts give it after.
+    const DRAWN: i32 = 1;
+    const TAKEN: i32 = 2;
+
+    /// A creature drawn as its appearance, and a first frame that saw it so.
+    fn drawn_creature() -> (App, u32, Entity) {
+        let mut app = App::new();
+        app.init_resource::<ScriptWorld>().add_systems(Update, redraw_changed);
+        let object = {
+            let w = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
+            let here = w.get(w.hero()).unwrap().area;
+            let id = w.add(ObjectType::Creature, "shifter", "", here, Default::default());
+            w.get_mut(id).unwrap().appearance = DRAWN;
+            id
+        };
+        let entity = app.world_mut().spawn((ScriptObject(object), DrawnAs(DRAWN))).id();
+        app.update();
+        assert!(app.world().get_entity(entity).is_ok(), "drawn as its appearance: kept");
+        (app, object, entity)
+    }
+
+    /// A creature whose appearance the scripts changed is let go in that frame, and none is let go in a frame the world
+    /// did not change.
+    #[test]
+    fn a_creature_whose_appearance_changed_is_let_go_in_the_frame_the_world_changed() {
+        let (mut app, object, entity) = drawn_creature();
+        // Its appearance differs from its figure's, but no frame has changed the world since the last: the frame skips.
+        app.world_mut()
+            .resource_mut::<ScriptWorld>()
+            .bypass_change_detection()
+            .0
+            .get_mut(object)
+            .unwrap()
+            .appearance = TAKEN;
+        app.update();
+        assert!(
+            app.world().get_entity(entity).is_ok(),
+            "a frame the world did not change lets none go"
+        );
+        // The scripts change the world: the creature drawn otherwise is let go in that frame.
+        app.world_mut().resource_mut::<ScriptWorld>().set_changed();
+        app.update();
+        assert!(
+            app.world().get_entity(entity).is_err(),
+            "let go in the frame the world changed"
+        );
+    }
+}

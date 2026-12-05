@@ -515,18 +515,25 @@ fn follow_curve(
 /// `Renderer::CacheFrameParameters` (0x00455D50), each frame: the scene camera's far plane (its slot +0x40, 0x00455D6F)
 /// to `scene_focalplane` (0x00BF2200), left as it was with no camera (0x00455D66). Its effect delta time
 /// (`g_graphics+0x3C` to 0x00C1E8B8) is the real frame time [`tick`] passes. Paragon also keeps the camera's near
-/// plane, which turns the depth buffer's depth into a distance (dof.rs).
+/// plane, which turns the depth buffer's depth into a distance (dof.rs). Written without marking the script world changed,
+/// as [`tick`] is.
 fn cache_frame_parameters(cameras: Query<&Projection, With<GameFrameEffects>>, mut world: ResMut<ScriptWorld>) {
+    let effects = &mut world.bypass_change_detection().0.frame_effects;
     for projection in &cameras {
         if let Projection::Perspective(p) = projection {
-            world.0.frame_effects.cache_camera(p.near, p.far);
+            effects.cache_camera(p.near, p.far);
         }
     }
 }
 
+/// The frame effects' clocks moved on by the frame's real seconds (`FrameEffects::begin_frame`). They are presentation's,
+/// read each frame by the frame's plan (frame_draw.rs `extract_plan`) and by no system through change detection, so the
+/// write leaves the script world unchanged: what waits on a change of the rules' state (world/level/redraw.rs) skips a
+/// frame in which none was made.
 fn tick(real: Res<Time<Real>>, mut world: ResMut<ScriptWorld>) {
-    let paused = world.0.paused();
-    world.0.frame_effects.begin_frame(real.delta_secs(), paused);
+    let world = &mut world.bypass_change_detection().0;
+    let paused = world.paused();
+    world.frame_effects.begin_frame(real.delta_secs(), paused);
 }
 
 #[cfg(test)]
@@ -534,6 +541,31 @@ mod tests {
     use super::*;
     use daolib_sys::read_frame_effects;
     use paragon_core::rendering::frame_effects::effect_file::{Runtime, parse_size};
+
+    /// The frame effects' clocks step each frame without marking the script world changed: a frame in which the rules
+    /// changed nothing leaves it unchanged, though the scene camera's planes and the effects' time were cached.
+    #[test]
+    fn stepping_the_frame_effects_clocks_leaves_the_script_world_unchanged() {
+        let mut app = App::new();
+        app.init_resource::<ScriptWorld>()
+            .init_resource::<Time<Real>>()
+            .add_systems(Update, (cache_frame_parameters, tick));
+        let far = 750.0;
+        app.world_mut().spawn((
+            GameFrameEffects,
+            Projection::Perspective(PerspectiveProjection { far, ..default() }),
+        ));
+        app.update();
+        let before = app.world().resource_ref::<ScriptWorld>().last_changed();
+        app.update();
+        let world = app.world().resource_ref::<ScriptWorld>();
+        assert_eq!(world.last_changed(), before, "the clocks' step marks nothing changed");
+        assert_eq!(
+            world.0.frame_effects.focal_plane(),
+            far,
+            "the camera's far plane was cached"
+        );
+    }
 
     /// Programs compiled from effect files' texts, given by name to core's lists.
     struct Compiled(Vec<Arc<Program>>);
