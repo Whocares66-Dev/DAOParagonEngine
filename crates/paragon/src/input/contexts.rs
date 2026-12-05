@@ -267,7 +267,6 @@ mod tests {
     #[test]
     fn a_movies_context_command_gates_from_the_next_frame() {
         use crate::input::KeyMessage;
-        use paragon_core::input::contexts::ContextCommand;
         let mut app = App::new();
         // The input's systems that need the install or the interface are passed over: the gate's read and the movies'
         // commands are asked.
