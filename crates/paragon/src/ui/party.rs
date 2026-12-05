@@ -24,9 +24,10 @@
 //! The scene: the engine shows the followers on the stage area (`char_stage`, their `char_<tag>` marks); gui_picker_stage.rs
 //! makes their figures and the camera, and the pointer here picks among them by a ray (DAOLib 403427d, 0x007675B0).
 
-use crate::scripting::ScriptWorld;
+use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
 use crate::world::level::Install;
+use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use paragon_core::gui::full_screen::Screen;
@@ -57,40 +58,47 @@ pub(crate) fn open(tree: Res<SharedTree>, left: Option<Res<PreviousState<GameMod
 
 /// The update's opening step (`GameModePartyPicker::Update` 0x0076C720, [`paragon_core::gui::mode_effects::PartyPickerPhase::update`]):
 /// once the cover is ready or 2 s have passed, the module's PARTYPICKER_INIT is run, the entries are built, scene 0x1B is shown
-/// and the cover 0x22 hidden. Run in mode 12 alone (its run condition, gui.rs).
-pub(crate) fn open_step(
-    tree: Res<SharedTree>,
-    mut world: ResMut<ScriptWorld>,
-    install: Res<Install>,
-    mut cache: ResMut<crate::scripting::ScriptCache>,
-    talks: Res<crate::conversation::dialogue::talks::Talks>,
-    time: Res<Time<Real>>,
-) {
+/// and the cover 0x22 hidden. Run in mode 12 alone (its run condition, gui.rs). Exclusive: PARTYPICKER_INIT runs the rules
+/// whole.
+pub(crate) fn open_step(world: &mut World) {
+    if !rules::has_rules(world) || !world.contains_resource::<crate::conversation::dialogue::talks::Talks>() {
+        return;
+    }
+    let (Some(tree), Some(install)) = (
+        world.get_resource::<SharedTree>().cloned(),
+        world.get_resource::<Install>().map(|i| i.0.clone()),
+    ) else {
+        return;
+    };
+    let delta = world.resource::<Time<Real>>().delta_secs();
     let mut t = tree.0.lock().unwrap();
     if !t.picker_phase.opening {
         return;
     }
     let ready = t.fade_complete;
-    if t.picker_phase.update(time.delta_secs(), ready) != paragon_core::gui::mode_effects::PickerStep::Open {
+    if t.picker_phase.update(delta, ready) != paragon_core::gui::mode_effects::PickerStep::Open {
         return;
     }
     t.picker_phase = Default::default();
     t.fade_complete = false;
     t.full_screens.hide_and_unstack(Screen::FadeToBlackLoading);
     drop(t);
-    let module = world.0.module();
+    let module = rules::rules(world).module();
     let mut e = paragon_core::scripting::events::EventData::new(PARTYPICKER_INIT);
     e.creator = module;
     e.target = module;
-    if let Err(err) = crate::scripting::event_now(&mut world, &install.0, &mut cache, Some(&talks), module, e) {
+    let ran = rules::with_scripts(world, |w, install, cache, talks| {
+        crate::scripting::event_now_with(w, install, cache, talks, module, e, None)
+    });
+    if let Some(Err(err)) = ran {
         warn!("party picker: PARTYPICKER_INIT: {err}");
     }
-    let w = &world.0;
+    let w = rules::rules(world);
     // `BuildEntries` (0x0076C170, core's `build_entries`), which `Update` (0x0076C720) runs after PARTYPICKER_INIT: the
     // entries, the slots and the locks; none where the module's picker table is missing.
     let built =
-        crate::ui::picker_stage::build_entries(&install.0, w, &w.interface.party_picker_table).unwrap_or_default();
-    let order = picker_order(&install.0, &w.interface.party_picker_table);
+        crate::ui::picker_stage::build_entries(&install, w, &w.interface.party_picker_table).unwrap_or_default();
+    let order = picker_order(&install, &w.interface.party_picker_table);
     info!(
         "party picker: open (status {}), chosen {:?}, locked {:?}, entries {:?}, offered {:?}",
         w.interface.party_picker,
@@ -153,31 +161,101 @@ const PICKER_TAG_COLUMN: usize = 2;
 
 /// The followers' names and portraits for the movie, and the one under the pointer (the area's own figures: the engine's
 /// stage is not made, #152); a left click the movie did not take chooses or unchooses it, as the scene's click does.
+/// Exclusive: the click chooses through the rules' world. The rules and the stage are read first ([`pointer_over`]), the
+/// interface's flags and the pointer's press after, then the click made.
 pub(crate) fn pointer(
-    tree: Res<SharedTree>,
-    mut world: ResMut<ScriptWorld>,
-    install: Res<Install>,
-    talks: Res<crate::conversation::dialogue::talks::Talks>,
-    portraits: Res<crate::ui::portrait::PortraitNames>,
-    mut gui: ResMut<crate::ui::hud::GuiTaken>,
-    mut remote: ResMut<crate::ui::gui::remote_hooks::GuiInput>,
-    mouse: Res<ButtonInput<MouseButton>>,
-    window: Query<&Window, With<PrimaryWindow>>,
-    cameras: Query<(&Camera, &GlobalTransform), With<crate::render::render_path::PathCamera>>,
-    clones: Query<(Entity, &crate::ui::picker_stage::PickerClone, &GlobalTransform)>,
-    figures: Query<&crate::creature::figure::HasFigure>,
-    shapes: Query<&crate::creature::body_shapes::BodyShapes>,
-    globals: Query<&GlobalTransform>,
+    world: &mut World,
+    read: &mut SystemState<PointerRead>,
+    write: &mut SystemState<(
+        ResMut<crate::ui::hud::GuiTaken>,
+        ResMut<crate::ui::gui::remote_hooks::GuiInput>,
+        Res<ButtonInput<MouseButton>>,
+    )>,
 ) {
-    let mut t = tree.0.lock().unwrap();
-    t.picker_status = world.0.interface.party_picker;
-    // The update picks only while the picker is open (0x0076C720, core's `runs`): a closing one keeps the entry it had.
-    let runs = t.picker_phase.runs();
-    let Some(picker) = t.picker.as_mut() else {
+    if !rules::has_rules(world) {
+        return;
+    }
+    let Ok((_, remote, _)) = write.get_mut(world) else {
+        return;
+    };
+    let remote_cursor = remote.cursor;
+    let Ok(read) = read.get(world) else {
+        return;
+    };
+    let tree = SharedTree::clone(&read.tree);
+    let over = pointer_over(read, rules::rules(world), remote_cursor);
+    let Ok((mut gui, mut remote, mouse)) = write.get_mut(world) else {
+        return;
+    };
+    let Some(over) = over else {
         remote.last_press = None;
         return;
     };
-    let w = &world.0;
+    // A click: SelectPartyMemberUnderCursorMessage (0x00768AE0), which picks its own entry under the cursor (`over`, the
+    // call at 0x00768B2F). The interface's slot 0x11C (the pointer over it) is what the movie took; the remote's press is
+    // over none.
+    let remote_click = remote.last_press.take().is_some();
+    let over_gui = gui.0 && !remote_click;
+    gui.0 = true;
+    if mouse.just_pressed(MouseButton::Left) || remote_click {
+        let mut t = tree.0.lock().unwrap();
+        let status = t.picker_status;
+        let phase = t.picker_phase;
+        let picker = t.picker.as_mut().unwrap();
+        // paragon-core's `handle_message_select_party_member_under_cursor_message`.
+        if paragon_core::game_modes::screens::handle_message_select_party_member_under_cursor_message(
+            rules::rules_mut(world),
+            &mut picker.chosen,
+            &phase,
+            status,
+            over_gui,
+            over,
+        ) {
+            info!("party picker: {over:?} toggled, chosen {:?}", picker.chosen);
+        }
+    }
+}
+
+/// What [`pointer`] reads of the app: the tree, the tables and the portraits' names, the window and the camera, and the
+/// stage's clones and their bodies.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct PointerRead<'w, 's> {
+    tree: Res<'w, SharedTree>,
+    install: Res<'w, Install>,
+    talks: Res<'w, crate::conversation::dialogue::talks::Talks>,
+    portraits: Res<'w, crate::ui::portrait::PortraitNames>,
+    window: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
+    cameras: Query<'w, 's, (&'static Camera, &'static GlobalTransform), With<crate::render::render_path::PathCamera>>,
+    clones: Query<'w, 's, (Entity, &'static crate::ui::picker_stage::PickerClone, &'static GlobalTransform)>,
+    figures: Query<'w, 's, &'static crate::creature::figure::HasFigure>,
+    shapes: Query<'w, 's, &'static crate::creature::body_shapes::BodyShapes>,
+    globals: Query<'w, 's, &'static GlobalTransform>,
+}
+
+/// The followers' names and portraits kept for the movie, and the entry under the pointer (the window's, or the remote
+/// control's `remote_cursor`): None where no picker is up, else the one the pointer is over.
+fn pointer_over(
+    read: PointerRead,
+    w: &paragon_core::world::World,
+    remote_cursor: Option<(f64, f64)>,
+) -> Option<Option<u32>> {
+    let PointerRead {
+        tree,
+        install,
+        talks,
+        portraits,
+        window,
+        cameras,
+        clones,
+        figures,
+        shapes,
+        globals,
+    } = read;
+    let mut t = tree.0.lock().unwrap();
+    t.picker_status = w.interface.party_picker;
+    // The update picks only while the picker is open (0x0076C720, core's `runs`): a closing one keeps the entry it had.
+    let runs = t.picker_phase.runs();
+    let picker = t.picker.as_mut()?;
     let offered = paragon_core::game_modes::screens::picker_offered(w, &picker.order);
     for &o in offered.iter().chain(&picker.chosen) {
         let Some(obj) = w.get(o) else { continue };
@@ -198,8 +276,7 @@ pub(crate) fn pointer(
             .insert(o, (name, obj.tag.clone(), portraits.0.get(&o).cloned(), tint));
     }
     // The pointer: the window's, or the remote control's.
-    let cursor = remote
-        .cursor
+    let cursor = remote_cursor
         .map(|(x, y)| Vec2::new(x as f32, y as f32))
         .or_else(|| window.single().ok().and_then(|w| w.physical_cursor_position()));
     let scale = window.single().map_or(1.0, |w| w.scale_factor());
@@ -272,28 +349,7 @@ pub(crate) fn pointer(
     if runs {
         picker.over = described;
     }
-    // A click: SelectPartyMemberUnderCursorMessage (0x00768AE0), which picks its own entry under the cursor (`over`, the
-    // call at 0x00768B2F). The interface's slot 0x11C (the pointer over it) is what the movie took; the remote's press is
-    // over none.
-    let remote_click = remote.last_press.take().is_some();
-    let over_gui = gui.0 && !remote_click;
-    gui.0 = true;
-    if mouse.just_pressed(MouseButton::Left) || remote_click {
-        let status = t.picker_status;
-        let phase = t.picker_phase;
-        let picker = t.picker.as_mut().unwrap();
-        // paragon-core's `handle_message_select_party_member_under_cursor_message`.
-        if paragon_core::game_modes::screens::handle_message_select_party_member_under_cursor_message(
-            &mut world.0,
-            &mut picker.chosen,
-            &phase,
-            status,
-            over_gui,
-            over,
-        ) {
-            info!("party picker: {over:?} toggled, chosen {:?}", picker.chosen);
-        }
-    }
+    Some(over)
 }
 
 pub(crate) mod scene {
@@ -314,9 +370,9 @@ pub(crate) mod scene {
 }
 
 /// The picker's messages (paragon-core's `panels::party::message`). True where it was one.
-pub(crate) fn message(message: &str, tree: &SharedTree, world: &mut ScriptWorld) -> bool {
+pub(crate) fn message(message: &str, tree: &SharedTree, world: &mut paragon_core::world::World) -> bool {
     let mut log = Vec::new();
-    let taken = paragon_core::gui::panels::party::message(message, &mut tree.0.lock().unwrap(), &mut world.0, &mut log);
+    let taken = paragon_core::gui::panels::party::message(message, &mut tree.0.lock().unwrap(), world, &mut log);
     for line in log {
         info!("{line}");
     }
@@ -331,13 +387,21 @@ pub(crate) fn fade_message(message: &str, tree: &SharedTree) -> bool {
 /// The update's closing step (`GameModePartyPicker::Update` 0x0076C720, [`paragon_core::gui::mode_effects::PartyPickerPhase::update`]): the mode
 /// waits for the cover, its byte or 2 s (0x00B1D0E4), then hides scene 0x1B and finishes; the controller's leave
 /// (0x0076BEC0) hides the cover 0x22 and destroys the clones. The wait runs on the real clock (the picker holds the game's).
-pub(crate) fn close_step(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, time: Res<Time<Real>>) {
+/// Exclusive: the mode's finish is the rules' world's.
+pub(crate) fn close_step(world: &mut World) {
+    if !rules::has_rules(world) {
+        return;
+    }
+    let Some(tree) = world.get_resource::<SharedTree>().cloned() else {
+        return;
+    };
+    let delta = world.resource::<Time<Real>>().delta_secs();
     let mut t = tree.0.lock().unwrap();
     if t.picker.is_none() || !t.picker_phase.closing {
         return;
     }
     let ready = t.fade_complete;
-    if t.picker_phase.update(time.delta_secs(), ready) != paragon_core::gui::mode_effects::PickerStep::Close {
+    if t.picker_phase.update(delta, ready) != paragon_core::gui::mode_effects::PickerStep::Close {
         return;
     }
     t.picker = None;
@@ -346,15 +410,14 @@ pub(crate) fn close_step(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, 
     t.full_screens.hide_and_unstack(Screen::FadeToBlackLoading);
     t.full_screens.hide_and_unstack(Screen::PartyPicker);
     drop(t);
-    close(&mut world);
+    close(rules::rules_mut(world));
 }
 
 /// The picker's mode finished (`IsFinished` 0x0076AAB0): the controller's take (0x00640C60) serves the stack first, a
 /// conversation or a cut a script asked for while the picker was up, and then the base slot (+0x8C), the standing explore or
 /// combat (DAOLib dev/CUTSCENES.md "Who takes it": the base slot is not cleared when taken, so a finished stack mode falls
 /// back to it), whatever mode the picker was asked from.
-fn close(world: &mut ScriptWorld) {
-    let w = &mut world.0;
+fn close(w: &mut paragon_core::world::World) {
     w.finish_party_picker();
     info!(
         "party picker: closed, the party {:?}",
@@ -375,10 +438,20 @@ pub(crate) fn hold(tree: Res<SharedTree>, holds: Option<ResMut<crate::frame::Clo
     }
 }
 
-/// Escape: ExitPartyPickerMessage (the picker's own binding), the picker closed with the party unchanged.
-pub(crate) fn keys(keys: Res<ButtonInput<KeyCode>>, tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>) {
+/// Escape: ExitPartyPickerMessage (the picker's own binding), the picker closed with the party unchanged. Exclusive: the
+/// message is the rules' world's.
+pub(crate) fn keys(world: &mut World) {
+    if !rules::has_rules(world) {
+        return;
+    }
+    let (Some(keys), Some(tree)) = (
+        world.get_resource::<ButtonInput<KeyCode>>(),
+        world.get_resource::<SharedTree>().cloned(),
+    ) else {
+        return;
+    };
     if keys.just_pressed(KeyCode::Escape) && tree.0.lock().unwrap().picker.is_some() {
-        message("ExitPartyPickerMessage", &tree, &mut world);
+        message("ExitPartyPickerMessage", &tree, rules::rules_mut(world));
     }
 }
 
@@ -391,10 +464,9 @@ mod scene_tests {
     #[test]
     fn the_pickers_enter_runs_after_the_controller_takes_the_request() {
         let mut app = App::new();
-        app.init_resource::<SharedTree>()
-            .init_resource::<crate::scripting::ScriptWorld>()
-            .init_resource::<Time<Virtual>>()
-            .add_plugins(crate::modes::ModesPlugin);
+        app.init_resource::<SharedTree>().init_resource::<Time<Virtual>>();
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        app.add_plugins(crate::modes::ModesPlugin);
         crate::ui::gui::add_mode_hooks(&mut app);
         let opened = |app: &App| {
             app.world()
@@ -406,24 +478,21 @@ mod scene_tests {
                 .opening
         };
         let tree = app.world().resource::<SharedTree>().clone();
-        let mut script = crate::scripting::ScriptWorld::default();
+        let mut script = paragon_core::world::World::default();
         assert!(message("ShowPartyPicker", &tree, &mut script));
-        *app.world_mut().resource_mut::<crate::scripting::ScriptWorld>() = script;
+        rules::rules_into(app.world_mut(), script);
         app.update();
-        let world = &app.world().resource::<crate::scripting::ScriptWorld>().0;
+        let world = rules::rules(app.world());
         assert_eq!(
             world.game_mode_controller.mode(),
             GameMode::Explore,
             "filed, not switched"
         );
         assert!(!opened(&app), "no enter before the take");
-        app.world_mut()
-            .resource_mut::<crate::scripting::ScriptWorld>()
-            .0
-            .advance_clock(1.0);
+        rules::rules_mut(app.world_mut()).advance_clock(1.0);
         crate::modes::update_for_test(app.world_mut());
         app.update();
-        let world = &app.world().resource::<crate::scripting::ScriptWorld>().0;
+        let world = rules::rules(app.world());
         assert_eq!(world.game_mode_controller.mode(), GameMode::PartyPicker);
         assert!(opened(&app), "the enter ran after the take");
     }
@@ -434,12 +503,12 @@ mod scene_tests {
     #[test]
     fn the_pickers_enter_from_the_gui_mode_pops_the_screens() {
         for (from, popped) in [(GameMode::Gui, true), (GameMode::Explore, false)] {
-            let mut world = crate::scripting::ScriptWorld::default();
-            world.0.game_mode_controller.set_mode_for_test(from);
+            let mut world = paragon_core::world::World::default();
+            world.game_mode_controller.set_mode_for_test(from);
             let mut app = App::new();
-            app.init_resource::<SharedTree>()
-                .insert_resource(world)
-                .add_plugins(crate::modes::ModesPlugin);
+            app.init_resource::<SharedTree>();
+            rules::rules_into(app.world_mut(), world);
+            app.add_plugins(crate::modes::ModesPlugin);
             crate::ui::gui::add_mode_hooks(&mut app);
             app.update();
             let tree = app.world().resource::<SharedTree>().clone();
