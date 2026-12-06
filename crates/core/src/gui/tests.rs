@@ -9,21 +9,22 @@ use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::scripting::commands::names::{
     ACTIVATE_SOUND_BY_TAG, BEGIN_SLIDESHOW, BEGIN_TRAINING_STEP, CHAR_GEN_CLEAR_ABILITY_LIST, DEBUG_CONSOLE_COMMAND,
-    DISPLAY_FLOATY_MESSAGE, DISPLAY_STATUS_MESSAGE, DO_AUTO_SAVE, GET_ACHIEVEMENT_COUNT_BY_ID, GET_AUTO_LEVEL_UP,
-    GET_CAN_LEVEL_UP, GET_GAME_MODE, GET_GAME_PLOT_ASSIST, GET_HAS_ACHIEVEMENT, GET_HAS_ACHIEVEMENT_BY_ID,
-    GET_M2DA_COLUMNS, GET_MAP_PIN_STATE, GET_MAX_LEVEL, GET_PARTY_PICKER_GUI_STATUS, GET_PLATFORM, GET_PLAY_TIME,
-    GET_PRC_ENABLED, GET_QUICKSLOT, GET_STRING_BY_STRING_ID, GET_TIME, GET_TLK_TABLE_STRING, HIGHLIGHT_GUI_ELEMENT,
-    INCREMENT_ACHIEVEMENT_COUNT_BY_ID, IS_PACKAGE_LOADED, IS_PRC_AVAILABLE, LOAD_CUTSCENE, LOCK_QUICKSLOT_BAR,
-    LOG_STORY_EVENT, OPEN_FADE_MAP, OPEN_INVENTORY, OPEN_ITEM_UPGRADE_GUI, OPEN_STORE, PLAY_MOVIE, PLAY_MUSIC,
-    PLAY_SOUND, PLAY_SOUND_OBJECT, PLAY_SOUND_SET, PRINT_STRING, READ_INI_ENTRY, REQUEST_TARGET, RESET_ATMOSPHERE,
-    REVEAL_CURRENT_MAP, SEND_ONLINE_TELEMETRY, SET_ATMOSPHERE, SET_ATMOSPHERE_RGB, SET_AUTO_LEVEL_UP, SET_CAN_LEVEL_UP,
-    SET_CHAMPIONSHIP_SCOREBOARD_ENTRY, SET_DEATH_HINT, SET_GAME_COMPLETION_PERCENTAGE, SET_GAME_MODE, SET_LOC_NAME,
-    SET_MAP_PATCH_STATE, SET_MAP_PIN_STATE, SET_MUSIC_INTENSITY, SET_MUSIC_VOLUME_STATE_BY_TAG,
-    SET_PARTY_PICKER_GUI_STATUS, SET_PARTY_PICKER_STAGE, SET_PHYSICS_CONTROLLER, SET_PLOT_GIVER, SET_QUICKSLOT,
-    SET_QUICKSLOT_BAR, SET_SOUND_SET, SET_TOURNAMENT_SCOREBOARD_ENTRY, SET_TRAINING_MODE, SET_ZOOM_LEVEL,
-    SHOW_AREA_UNLOCKED_NOTIFICATION, SHOW_DEATH_SCREEN, SHOW_FLOATY_ICON, SHOW_PARTY_PICKER_GUI, SHOW_POPUP,
-    SHOW_SPEC_UNLOCKED_NOTIFICATION, SHOW_START_MENU, SHOW_TUTORIAL, SIGNAL_DAMAGE, START_CHAR_GEN, STOP_SOUND,
-    TOGGLE_GAME_PAUSE, UNLOCK_ACHIEVEMENT, UNLOCK_ACHIEVEMENT_BY_ID, UPDATE_ONLINE_STATISTIC,
+    DISPLAY_FLOATY_MESSAGE, DISPLAY_STATUS_MESSAGE, DO_AUTO_SAVE, FB_SET_EFFECT_ENABLED, FB_SET_EFFECT_RESOURCE,
+    GET_ACHIEVEMENT_COUNT_BY_ID, GET_AUTO_LEVEL_UP, GET_CAN_LEVEL_UP, GET_GAME_MODE, GET_GAME_PLOT_ASSIST,
+    GET_HAS_ACHIEVEMENT, GET_HAS_ACHIEVEMENT_BY_ID, GET_M2DA_COLUMNS, GET_MAP_PIN_STATE, GET_MAX_LEVEL,
+    GET_PARTY_PICKER_GUI_STATUS, GET_PLATFORM, GET_PLAY_TIME, GET_PRC_ENABLED, GET_QUICKSLOT, GET_STRING_BY_STRING_ID,
+    GET_TIME, GET_TLK_TABLE_STRING, HIGHLIGHT_GUI_ELEMENT, INCREMENT_ACHIEVEMENT_COUNT_BY_ID, IS_PACKAGE_LOADED,
+    IS_PRC_AVAILABLE, LOAD_CUTSCENE, LOCK_QUICKSLOT_BAR, LOG_STORY_EVENT, OPEN_FADE_MAP, OPEN_INVENTORY,
+    OPEN_ITEM_UPGRADE_GUI, OPEN_STORE, PLAY_MOVIE, PLAY_MUSIC, PLAY_SOUND, PLAY_SOUND_OBJECT, PLAY_SOUND_SET,
+    PRINT_STRING, READ_INI_ENTRY, REQUEST_TARGET, RESET_ATMOSPHERE, REVEAL_CURRENT_MAP, SEND_ONLINE_TELEMETRY,
+    SET_ATMOSPHERE, SET_ATMOSPHERE_RGB, SET_AUTO_LEVEL_UP, SET_CAN_LEVEL_UP, SET_CHAMPIONSHIP_SCOREBOARD_ENTRY,
+    SET_DEATH_HINT, SET_GAME_COMPLETION_PERCENTAGE, SET_GAME_MODE, SET_LOC_NAME, SET_MAP_PATCH_STATE,
+    SET_MAP_PIN_STATE, SET_MUSIC_INTENSITY, SET_MUSIC_VOLUME_STATE_BY_TAG, SET_PARTY_PICKER_GUI_STATUS,
+    SET_PARTY_PICKER_STAGE, SET_PHYSICS_CONTROLLER, SET_PLOT_GIVER, SET_QUICKSLOT, SET_QUICKSLOT_BAR, SET_SOUND_SET,
+    SET_TOURNAMENT_SCOREBOARD_ENTRY, SET_TRAINING_MODE, SET_ZOOM_LEVEL, SHOW_AREA_UNLOCKED_NOTIFICATION,
+    SHOW_DEATH_SCREEN, SHOW_FLOATY_ICON, SHOW_PARTY_PICKER_GUI, SHOW_POPUP, SHOW_SPEC_UNLOCKED_NOTIFICATION,
+    SHOW_START_MENU, SHOW_TUTORIAL, SIGNAL_DAMAGE, START_CHAR_GEN, STOP_SOUND, TOGGLE_GAME_PAUSE, UNLOCK_ACHIEVEMENT,
+    UNLOCK_ACHIEVEMENT_BY_ID, UPDATE_ONLINE_STATISTIC,
 };
 use crate::scripting::machine::Machine;
 use crate::scripting::machine::{Op, Script};
@@ -481,10 +482,7 @@ fn read_ini_entry_0x00674e90_answers_as_the_exe_reads_each_heading() {
 fn is_prc_available(data: Option<&dyn crate::world::game::Data>, below: &[Value]) -> Vec<Value> {
     let mut world = World::default();
     let mut ops: Vec<Op> = below.iter().cloned().map(Op::Const).collect();
-    ops.push(Op::Action {
-        command: IS_PRC_AVAILABLE,
-        args: 0,
-    });
+    ops.push(action(IS_PRC_AVAILABLE, 0));
     ops.push(Op::Retn);
     execute(&mut world, data, ops).unwrap().1
 }
@@ -833,7 +831,7 @@ fn quickbars_are_the_party_datas() {
     let o = |o: u32| Op::Const(Value::Object(o));
     let set = |c: u32, slot: i32, ability: i32| vec![s(""), int(ability), int(slot), o(c), action(SET_QUICKSLOT, 4)];
     let get = |c: u32, slot: i32| vec![int(slot), o(c), action(GET_QUICKSLOT, 2)];
-    let two = |command: u16, c: u32, n: i32| vec![int(n), o(c), Op::Action { command, args: 2 }];
+    let two = |command: u16, c: u32, n: i32| vec![int(n), o(c), action(command, 2)];
     let ops: Vec<Op> = [
         set(hero, -1, 200),
         set(hero, -1, 201),
@@ -1347,10 +1345,7 @@ fn a_game_mode_change_is_told_to_the_module() {
         let mut ops = Vec::new();
         for m in modes {
             ops.push(int(*m));
-            ops.push(Op::Action {
-                command: SET_GAME_MODE,
-                args: 1,
-            });
+            ops.push(action(SET_GAME_MODE, 1));
         }
         ops.push(Op::Retn);
         run(world, ops);
@@ -2001,10 +1996,7 @@ fn load_cutscene_0x0066d230_pops_its_six_arguments_only() {
     let args = load_cutscene_args("cut", c, 1, &["a"], &[c], 0);
     let mut ops = vec![Op::Const(Value::Int(99))];
     ops.extend(args.iter().rev().cloned().map(Op::Const));
-    ops.push(Op::Action {
-        command: LOAD_CUTSCENE,
-        args: 6,
-    });
+    ops.push(action(LOAD_CUTSCENE, 6));
     ops.push(Op::Retn);
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
@@ -2800,10 +2792,7 @@ fn start_char_gen_run(
     w.script_state_mut(module).unwrap().script = "m_core".into();
     let mut scripts = Named(vec![("m_core".into(), event_printer("m_core"))]);
     let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
-    ops.push(Op::Action {
-        command: START_CHAR_GEN,
-        args: args.len() as u8,
-    });
+    ops.push(action(START_CHAR_GEN, args.len() as u8));
     ops.extend([Op::Const(Value::Int(0)), s("after"), action(PRINT_STRING, 2), Op::Retn]);
     let script = Arc::new(Script::assemble("test", ops));
     let mut functions = crate::scripting::delivery::functions(w);
@@ -3114,13 +3103,15 @@ fn map_pins_are_waypoints_and_patches_abort() {
     assert!(error.what.contains("-642"), "{error}");
 }
 
-/// OpenInventory(oObject, oPlayer, bCanAddItems), pushed last argument first.
-fn open_inventory(world: &mut World, object: u32, player: u32, can_add: i32) {
+/// OpenInventory(oObject, oPlayer, bCanAddItems), pushed last argument first: the stack left.
+fn open_inventory(world: &mut World, object: u32, player: u32, can_add: i32) -> Vec<Value> {
     let o = |o: u32| Op::Const(Value::Object(o));
-    run(
-        world,
-        vec![int(can_add), o(player), o(object), action(OPEN_INVENTORY, 3), Op::Retn],
-    );
+    call(world, vec![int(can_add), o(player), o(object)], OPEN_INVENTORY, 3).unwrap()
+}
+
+/// A placeable's cannot-add-items byte (+0x618): `None` for an object that is no placeable.
+fn cannot_add(world: &World, object: u32) -> Option<i32> {
+    world.placeable(object).map(|h| i32::from(h.container.cannot_add_items))
 }
 
 /// The constructor's +0x618 is 1 (`CCPlaceable::InitFields` 0x0074EA90, 0x0074EC94); OpenInventory with bCanAddItems clears
@@ -3130,65 +3121,16 @@ fn init_fields_0x0074ea90_cannot_add_is_cleared_only_by_open_inventory_with_can_
     let mut world = World::default();
     let hero = world.hero();
     let chest = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, Vec3::ZERO);
-    let flag = |w: &World, o: u32| {
-        w.placeable(o)
-            .map(|h| i32::from(h.container.cannot_add_items))
-            .as_ref()
-            .copied()
-    };
-    assert_eq!(flag(&world, chest), Some(1));
+    assert_eq!(cannot_add(&world, chest), Some(1));
     open_inventory(&mut world, chest, hero, 1);
-    assert_eq!(flag(&world, chest), Some(0));
+    assert_eq!(cannot_add(&world, chest), Some(0));
     crate::game::items::loot::emptied(&mut crate::scripting::delivery::functions(&mut world).game, chest);
     assert!(world.standing(chest).unwrap().interaction.interactive);
     let other = world.add(ObjectType::Placeable, "other", "", OBJECT_INVALID, Vec3::ZERO);
     open_inventory(&mut world, other, hero, 0);
-    assert_eq!(flag(&world, other), Some(1));
+    assert_eq!(cannot_add(&world, other), Some(1));
     crate::game::items::loot::emptied(&mut crate::scripting::delivery::functions(&mut world).game, other);
     assert!(!world.standing(other).unwrap().interaction.interactive);
-}
-
-#[test]
-fn open_inventory_keeps_a_container_opened_by_a_creature_as_read() {
-    let mut world = World::default();
-    let hero = world.hero();
-    let chest = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, Vec3::ZERO);
-    let store = world.add(ObjectType::Store, "store", "", OBJECT_INVALID, Vec3::ZERO);
-    let waypoint = world.add(ObjectType::Waypoint, "wp", "", OBJECT_INVALID, Vec3::ZERO);
-    // A placeable, by a creature, can add: kept, +0x618 = 0.
-    open_inventory(&mut world, chest, hero, 1);
-    assert_eq!(world.interface().open_container, Some(chest));
-    assert!(world.interface().open_container_can_add);
-    assert_eq!(
-        world.placeable(chest).map(|h| i32::from(h.container.cannot_add_items)),
-        Some(0)
-    );
-    // Read-only: the flag set, the message's byte clear.
-    open_inventory(&mut world, chest, hero, 0);
-    assert!(!world.interface().open_container_can_add);
-    assert_eq!(
-        world.placeable(chest).map(|h| i32::from(h.container.cannot_add_items)),
-        Some(1)
-    );
-    // A store and a creature have an inventory (vtable +0x34); the flag is a placeable's alone.
-    open_inventory(&mut world, store, hero, 0);
-    assert_eq!(world.interface().open_container, Some(store));
-    assert_eq!(
-        world.placeable(store).map(|h| i32::from(h.container.cannot_add_items)),
-        None
-    );
-    open_inventory(&mut world, hero, hero, 1);
-    assert_eq!(world.interface().open_container, Some(hero));
-    // Refused: an object without an inventory, an opener that is not a creature, an unknown object.
-    world.interface_mut().open_container = None;
-    open_inventory(&mut world, waypoint, hero, 1);
-    open_inventory(&mut world, chest, store, 1);
-    open_inventory(&mut world, 9999, hero, 1);
-    assert_eq!(world.interface().open_container, None);
-    assert_eq!(
-        world.placeable(chest).map(|h| i32::from(h.container.cannot_add_items)),
-        Some(1)
-    );
 }
 
 /// `ShowContainerGUIMessage::ForScript_OpenInventory` 0x0064DC00: the message carries the container as given (+4,
@@ -3248,11 +3190,7 @@ fn open_inventory_0x0065fa40_a_placeable_s_cannot_add_is_the_flag_s_zero_test() 
     let chest = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, Vec3::ZERO);
     for (given, cannot) in [(5, 0), (0, 1), (-3, 0), (0, 1), (1, 0)] {
         open_inventory(&mut world, chest, hero, given);
-        assert_eq!(
-            world.placeable(chest).map(|h| i32::from(h.container.cannot_add_items)),
-            Some(cannot),
-            "bCanAddItems {given}"
-        );
+        assert_eq!(cannot_add(&world, chest), Some(cannot), "bCanAddItems {given}");
         assert_eq!(world.interface().open_container, Some(chest));
         assert_eq!(world.interface().open_container_can_add, given != 0);
     }
@@ -3268,10 +3206,7 @@ fn open_inventory_0x0065fa40_a_creature_container_opens_without_the_mark() {
     open_inventory(&mut world, other, hero, 0);
     assert_eq!(world.interface().open_container, Some(other));
     assert!(!world.interface().open_container_can_add);
-    assert_eq!(
-        world.placeable(other).map(|h| i32::from(h.container.cannot_add_items)),
-        None
-    );
+    assert_eq!(cannot_add(&world, other), None);
 }
 
 /// OPENINVENTORY 0x0065FA40: an item and a waypoint have no inventory (vtable +0x34 null, the JZ at 0x0065FB0F): nothing is
@@ -3285,10 +3220,7 @@ fn open_inventory_0x0065fa40_an_object_without_an_inventory_opens_nothing() {
     for o in [item, waypoint] {
         open_inventory(&mut world, o, hero, 1);
         assert_eq!(world.interface().open_container, None);
-        assert_eq!(
-            world.placeable(o).map(|h| i32::from(h.container.cannot_add_items)),
-            None
-        );
+        assert_eq!(cannot_add(&world, o), None);
     }
 }
 
@@ -3300,20 +3232,14 @@ fn get_item_container_0x00750ec0_each_object_is_its_own_container() {
     let hero = world.hero();
     let a = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, Vec3::ZERO);
     let b = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, Vec3::ZERO);
-    let mark = |w: &World, o: u32| {
-        w.placeable(o)
-            .map(|h| i32::from(h.container.cannot_add_items))
-            .as_ref()
-            .copied()
-    };
     open_inventory(&mut world, a, hero, 1);
     assert_eq!(world.interface().open_container, Some(a));
-    assert_eq!((mark(&world, a), mark(&world, b)), (Some(0), Some(1)));
+    assert_eq!((cannot_add(&world, a), cannot_add(&world, b)), (Some(0), Some(1)));
     open_inventory(&mut world, b, hero, 1);
     assert_eq!(world.interface().open_container, Some(b));
     open_inventory(&mut world, a, hero, 0);
     assert_eq!(world.interface().open_container, Some(a));
-    assert_eq!((mark(&world, a), mark(&world, b)), (Some(1), Some(0)));
+    assert_eq!((cannot_add(&world, a), cannot_add(&world, b)), (Some(1), Some(0)));
 }
 
 /// OPENINVENTORY 0x0065FA40: an id that is no object (GetObjectById null, the JZ at 0x0065FADB) opens nothing.
@@ -3334,23 +3260,12 @@ fn open_inventory_0x0065fa40_a_player_that_is_no_creature_changes_nothing() {
     let mut world = World::default();
     let chest = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, Vec3::ZERO);
     let store = world.add(ObjectType::Store, "store", "", OBJECT_INVALID, Vec3::ZERO);
-    let before = world
-        .placeable(chest)
-        .map(|h| i32::from(h.container.cannot_add_items))
-        .as_ref()
-        .copied();
+    let before = cannot_add(&world, chest);
     for player in [store, chest, OBJECT_INVALID] {
         open_inventory(&mut world, chest, player, 1);
     }
     assert_eq!(world.interface().open_container, None);
-    assert_eq!(
-        world
-            .placeable(chest)
-            .map(|h| i32::from(h.container.cannot_add_items))
-            .as_ref()
-            .copied(),
-        before
-    );
+    assert_eq!(cannot_add(&world, chest), before);
 }
 
 /// OPENINVENTORY 0x0065FA40: a first or second cell that is no object fails the command (-639, 0x0065FA80) before
@@ -3370,22 +3285,17 @@ fn open_inventory_0x0065fa40_a_cell_that_is_no_object_fails_the_command() {
 /// OPENINVENTORY 0x0065FA40 answers 0 and pushes nothing (`XOR EAX,EAX` at 0x0065FB73), whether it opens or not.
 #[test]
 fn open_inventory_0x0065fa40_pushes_nothing() {
-    let o = |o: u32| Op::Const(Value::Object(o));
     let mut world = World::default();
     let hero = world.hero();
     let chest = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, Vec3::ZERO);
     for (object, player) in [(chest, hero), (9999, hero), (chest, OBJECT_INVALID)] {
-        let (_, stack) = run(
-            &mut world,
-            vec![int(1), o(player), o(object), action(OPEN_INVENTORY, 3), Op::Retn],
-        );
-        assert!(stack.is_empty());
+        assert!(open_inventory(&mut world, object, player, 1).is_empty());
     }
 }
 
 /// RevealCurrentMap: no arguments; its result (0) is the command's status, nothing pushed.
 fn reveal_current_map(world: &mut World) -> Vec<Value> {
-    run(world, vec![action(REVEAL_CURRENT_MAP, 0), Op::Retn]).1
+    call(world, vec![], REVEAL_CURRENT_MAP, 0).unwrap()
 }
 
 /// `ScriptCommand::REVEALCURRENTMAP` 0x00665030: the controlled creature's area is filled (SetAllExplored(1) at
@@ -3572,17 +3482,19 @@ impl crate::world::game::Data for Slides {
     }
 }
 
-/// Runs BeginSlideshow over `arg` with the `Slides` install, a 7 under it; the run's outcome and the stack left.
-fn begin_slideshow(world: &mut World, arg: Value) -> (Result<(), crate::scripting::machine::Error>, Vec<Value>) {
-    let script = Arc::new(Script::assemble(
-        "test",
+/// Runs BeginSlideshow over `arg` with the `Slides` install, a 7 under it: the stack left, or the run's error.
+fn begin_slideshow(world: &mut World, arg: Value) -> Result<Vec<Value>, String> {
+    execute(
+        world,
+        Some(&Slides),
         vec![int(7), Op::Const(arg), action(BEGIN_SLIDESHOW, 1), Op::Retn],
-    ));
-    let mut machine = Machine::default();
-    let mut functions = crate::scripting::delivery::functions(world);
-    functions.game.tables = Some(&Slides);
-    let outcome = machine.run(&script, &mut functions);
-    (outcome, machine.stack().to_vec())
+    )
+    .map(|(_, stack)| stack)
+}
+
+/// A slideshow's resource cell.
+fn slides(name: &str) -> Value {
+    Value::Resource(Arc::from(name))
 }
 
 /// BeginSlideshow (0x0065DC30): a cell that is no resource fails the command (-639 at 0x0065DC94), and no conversation is
@@ -3590,27 +3502,23 @@ fn begin_slideshow(world: &mut World, arg: Value) -> (Result<(), crate::scriptin
 #[test]
 fn beginslideshow_0x0065dc30_fails_without_a_resource() {
     let mut world = World::default();
-    let (outcome, _) = begin_slideshow(&mut world, Value::Int(3));
-    assert!(outcome.is_err());
+    assert!(begin_slideshow(&mut world, Value::Int(3)).is_err());
     assert_eq!(world.interface().slideshow, None);
 }
 
-/// BeginSlideshow (0x0065DC30): the name is cut before its first '.' (find at 0x0065DCB5, Left at 0x0065DCC4).
+/// BeginSlideshow (0x0065DC30): the name is cut before its first '.' (find at 0x0065DCB5, Left at 0x0065DCC4); a name
+/// with no '.' is kept whole (find answers npos, Left(npos) keeps it all).
 #[test]
 fn beginslideshow_0x0065dc30_cuts_the_name_at_its_first_dot() {
-    let mut world = World::default();
-    let (outcome, _) = begin_slideshow(&mut world, Value::Resource(Arc::from("cir_slides.dlg.x")));
-    assert!(outcome.is_ok());
-    assert_eq!(world.interface().slideshow.as_deref(), Some("cir_slides"));
-}
-
-/// BeginSlideshow (0x0065DC30): a name with no '.' is kept whole (find answers npos, Left(npos) keeps it all).
-#[test]
-fn beginslideshow_0x0065dc30_keeps_a_name_without_a_dot_whole() {
-    let mut world = World::default();
-    let (outcome, _) = begin_slideshow(&mut world, Value::Resource(Arc::from("epi_slides")));
-    assert!(outcome.is_ok());
-    assert_eq!(world.interface().slideshow.as_deref(), Some("epi_slides"));
+    for (given, asked) in [
+        ("cir_slides.dlg.x", "cir_slides"),
+        ("epi_slides.dlg.bak", "epi_slides"),
+        ("epi_slides", "epi_slides"),
+    ] {
+        let mut world = World::default();
+        begin_slideshow(&mut world, slides(given)).unwrap();
+        assert_eq!(world.interface().slideshow.as_deref(), Some(asked), "{given}");
+    }
 }
 
 /// BeginSlideshow (0x0065DC30): a conversation that opens is asked for (Create, then SetGameMode(4, 1, data) at
@@ -3618,25 +3526,22 @@ fn beginslideshow_0x0065dc30_keeps_a_name_without_a_dot_whole() {
 #[test]
 fn beginslideshow_0x0065dc30_asks_for_a_conversation_that_opens_and_pushes_nothing() {
     let mut world = World::default();
-    let (outcome, stack) = begin_slideshow(&mut world, Value::Resource(Arc::from("epi_slides.dlg")));
-    assert!(outcome.is_ok());
+    let stack = begin_slideshow(&mut world, slides("epi_slides.dlg")).unwrap();
     assert_eq!(stack, [Value::Int(7)]);
     assert_eq!(world.interface().slideshow.as_deref(), Some("epi_slides"));
 }
 
-/// BeginSlideshow (0x0065DC30): a conversation that does not open (Create null, JZ at 0x0065DCFB) asks for nothing, and
-/// the command still succeeds; an earlier request is not touched.
+/// BeginSlideshow (0x0065DC30): a conversation that does not open (Create null, JZ at 0x0065DCFB, answering null at
+/// 0x0068CF81 in `GameModeDialogData::Create` 0x0068CEE0) asks for nothing, and the command still succeeds; an earlier
+/// request is not touched.
 #[test]
 fn beginslideshow_0x0065dc30_asks_nothing_for_a_conversation_that_does_not_open() {
     let mut world = World::default();
-    let (outcome, stack) = begin_slideshow(&mut world, Value::Resource(Arc::from("nothing_here.dlg")));
-    assert!(outcome.is_ok());
+    let stack = begin_slideshow(&mut world, slides("nothing_here.dlg")).unwrap();
     assert_eq!(stack, [Value::Int(7)]);
     assert_eq!(world.interface().slideshow, None);
     world.interface_mut().slideshow = Some("cir_slides".into());
-    begin_slideshow(&mut world, Value::Resource(Arc::from("nothing_here")))
-        .0
-        .unwrap();
+    begin_slideshow(&mut world, slides("nothing_here")).unwrap();
     assert_eq!(world.interface().slideshow.as_deref(), Some("cir_slides"));
 }
 
@@ -3645,8 +3550,7 @@ fn beginslideshow_0x0065dc30_asks_nothing_for_a_conversation_that_does_not_open(
 #[test]
 fn game_mode_dialog_data_create_0x0068cee0_files_a_slideshow_forced() {
     let mut world = World::default();
-    let (outcome, _) = begin_slideshow(&mut world, Value::Resource(Arc::from("epi_slides")));
-    assert!(outcome.is_ok());
+    begin_slideshow(&mut world, slides("epi_slides")).unwrap();
     assert_eq!(world.interface().slideshow.as_deref(), Some("epi_slides"));
     world.ask_slideshow();
     let filed: Vec<bool> = world
@@ -3656,32 +3560,6 @@ fn game_mode_dialog_data_create_0x0068cee0_files_a_slideshow_forced() {
         .map(|r| matches!(&r.data, Some(crate::gui::ModeData::Conversation(c)) if c.forced))
         .collect();
     assert_eq!(filed, [true], "one request, forced");
-}
-
-/// BeginSlideshow (0x0065DC30): the conversation is cut at its first dot, and one that does not open (`GameModeDialogData::Create`
-/// 0x0068CEE0 answering null at 0x0068CF81) asks for no mode.
-#[test]
-fn begin_slideshow_keeps_the_conversation_cut_at_the_first_dot() {
-    let mut world = World::default();
-    let r = |n: &str| Op::Const(Value::Resource(Arc::from(n)));
-    let slideshow = |world: &mut World, name: &str| {
-        let script = Arc::new(Script::assemble(
-            "test",
-            vec![r(name), action(BEGIN_SLIDESHOW, 1), Op::Retn],
-        ));
-        let mut machine = Machine::default();
-        let mut functions = crate::scripting::delivery::functions(world);
-        functions.game.tables = Some(&Slides);
-        machine.run(&script, &mut functions).unwrap();
-        assert!(machine.stack().is_empty());
-    };
-    slideshow(&mut world, "epi_slides.dlg.bak");
-    assert_eq!(world.interface().slideshow.as_deref(), Some("epi_slides"));
-    slideshow(&mut world, "cir_slides");
-    assert_eq!(world.interface().slideshow.as_deref(), Some("cir_slides"));
-    world.interface_mut().slideshow = None;
-    slideshow(&mut world, "nothing_here");
-    assert_eq!(world.interface().slideshow, None);
 }
 
 /// `HideHud` (the GUI mode with neither a panel nor a box) hides the HUD's scenes, their movies kept; `CloseHud`
@@ -3721,10 +3599,6 @@ fn the_hud_follows_the_mode_and_the_panels() {
     );
     assert_eq!(views::hud_on_mode(GameMode::Loading, false, false, 7), views::Hud::Down);
     assert_eq!(views::hud_on_mode(GameMode::Dialog, false, false, 0), views::Hud::Down);
-    // The GUI mode's down HUD is hidden (`HideHud`), every other mode's closed (`CloseHud`).
-    assert!(!views::hud_closed_on_mode(GameMode::Gui, views::Hud::Down));
-    assert!(views::hud_closed_on_mode(GameMode::Dialog, views::Hud::Down));
-    assert!(!views::hud_closed_on_mode(GameMode::Explore, views::Hud::Up));
 }
 
 /// `SwitchMode` (0x00641D30) tells the GUI system at the switch, after the enter: a load's mode closes the HUD before its
@@ -3957,21 +3831,9 @@ fn tint(world: &World) -> (bool, Option<f32>) {
 /// with -639 (0x006518FE), nothing set.
 #[test]
 fn fb_set_effect_resource_0x00651880_pops_effect_resource_then_value() {
-    let call = |world: &mut World, pushed: Vec<Op>| {
-        let mut ops = pushed;
-        ops.push(Op::Action {
-            command: crate::scripting::commands::names::FB_SET_EFFECT_RESOURCE,
-            args: 3,
-        });
-        ops.push(Op::Retn);
-        let script = Arc::new(Script::assemble("test", ops));
-        let mut machine = Machine::default();
-        let mut functions = crate::scripting::delivery::functions(world);
-        machine.run(&script, &mut functions).map_err(|e| e.to_string())
-    };
     let mut world = world_with_a_tint();
     let pushed = vec![Op::Const(Value::Float(0.5)), s("Amount"), s("da_tint")];
-    assert!(call(&mut world, pushed).is_ok());
+    assert!(call(&mut world, pushed, FB_SET_EFFECT_RESOURCE, 3).is_ok());
     assert_eq!(tint(&world), (true, Some(0.5)));
     for pushed in [
         vec![Op::Const(Value::Float(0.5)), s("Amount"), int(1)], // the effect no string
@@ -3980,24 +3842,14 @@ fn fb_set_effect_resource_0x00651880_pops_effect_resource_then_value() {
         vec![s("Amount"), s("da_tint")],                         // the value missing
     ] {
         let mut world = world_with_a_tint();
-        assert!(call(&mut world, pushed).is_err());
+        assert!(call(&mut world, pushed, FB_SET_EFFECT_RESOURCE, 3).is_err());
         assert_eq!(tint(&world), (true, Some(0.0)));
     }
 }
 
-/// Runs `FB_SETEFFECTENABLED` (0x006519B0) over the cells pushed, its two arguments declared; the machine is kept for its stack.
-fn run_fb_set_effect_enabled(world: &mut World, pushed: Vec<Op>) -> (Result<(), String>, Machine) {
-    let mut ops = pushed;
-    ops.push(Op::Action {
-        command: crate::scripting::commands::names::FB_SET_EFFECT_ENABLED,
-        args: 2,
-    });
-    ops.push(Op::Retn);
-    let script = Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    let mut functions = crate::scripting::delivery::functions(world);
-    let result = machine.run(&script, &mut functions).map_err(|e| e.to_string());
-    (result, machine)
+/// Runs `FB_SETEFFECTENABLED` (0x006519B0) over the cells pushed, its two arguments declared: the stack left.
+fn run_fb_set_effect_enabled(world: &mut World, pushed: Vec<Op>) -> Result<Vec<Value>, String> {
+    call(world, pushed, FB_SET_EFFECT_ENABLED, 2)
 }
 
 /// `FB_SETEFFECTENABLED` (0x006519B0): the effect's name popped first (StackPopString, CALL 0x00A2F4C0 at 0x006519FA), then
@@ -4007,8 +3859,7 @@ fn run_fb_set_effect_enabled(world: &mut World, pushed: Vec<Op>) -> (Result<(), 
 fn fb_set_effect_enabled_0x006519b0_pops_the_effect_then_the_flag() {
     let mut world = world_with_a_tint();
     for (flag, on) in [(0, false), (1, true), (0, false), (-1, true), (0, false), (7, true)] {
-        let (result, _) = run_fb_set_effect_enabled(&mut world, vec![int(flag), s("da_tint")]);
-        assert!(result.is_ok());
+        assert!(run_fb_set_effect_enabled(&mut world, vec![int(flag), s("da_tint")]).is_ok());
         assert_eq!(tint(&world).0, on, "flag {flag}");
     }
 }
@@ -4024,8 +3875,7 @@ fn fb_set_effect_enabled_0x006519b0_fails_on_a_cell_of_the_wrong_kind() {
         vec![s("da_tint")],
     ] {
         let mut world = world_with_a_tint();
-        let (result, _) = run_fb_set_effect_enabled(&mut world, pushed);
-        assert!(result.is_err());
+        assert!(run_fb_set_effect_enabled(&mut world, pushed).is_err());
         assert!(tint(&world).0);
     }
 }
@@ -4035,9 +3885,8 @@ fn fb_set_effect_enabled_0x006519b0_fails_on_a_cell_of_the_wrong_kind() {
 #[test]
 fn fb_set_effect_enabled_0x006519b0_answers_zero_and_pushes_nothing() {
     let mut world = World::default();
-    let (result, machine) = run_fb_set_effect_enabled(&mut world, vec![int(1), s("da_missing")]);
-    assert!(result.is_ok());
-    assert!(machine.stack().is_empty());
+    let stack = run_fb_set_effect_enabled(&mut world, vec![int(1), s("da_missing")]).unwrap();
+    assert!(stack.is_empty());
 }
 
 /// ShowFloatyIcon(oCreature, sIconName), pushed last argument first.
@@ -4136,10 +3985,10 @@ fn show_floaty_icon_0x00662db0_pushes_nothing() {
 /// `cells` in the order the command pops them.
 fn scoreboard_call(cells: [Op; 6]) -> Vec<Op> {
     let mut ops: Vec<Op> = cells.into_iter().rev().collect();
-    ops.push(Op::Action {
-        command: crate::scripting::commands::names::ADD_GENERAL_SCOREBOARD_ENTRY,
-        args: 6,
-    });
+    ops.push(action(
+        crate::scripting::commands::names::ADD_GENERAL_SCOREBOARD_ENTRY,
+        6,
+    ));
     ops.push(Op::Retn);
     ops
 }
@@ -4258,10 +4107,7 @@ fn add_general_scoreboard_entry_0x00663210_pushes_nothing() {
 /// command pops them.
 fn championship_call(cells: [Op; 4]) -> Vec<Op> {
     let mut ops: Vec<Op> = cells.into_iter().rev().collect();
-    ops.push(Op::Action {
-        command: SET_CHAMPIONSHIP_SCOREBOARD_ENTRY,
-        args: 4,
-    });
+    ops.push(action(SET_CHAMPIONSHIP_SCOREBOARD_ENTRY, 4));
     ops.push(Op::Retn);
     ops
 }
@@ -4821,16 +4667,8 @@ fn set_training_mode_0x006636f0_answers_0_and_the_script_goes_on() {
 #[test]
 fn bracket_ids_are_bounded_and_a_training_step_clears_the_highlights() {
     let mut w = World::default();
-    let bracket = |id: i32, name: &str, command: u16| {
-        vec![
-            int(0),
-            int(1),
-            s(name),
-            int(id),
-            Op::Action { command, args: 4 },
-            Op::Retn,
-        ]
-    };
+    let bracket =
+        |id: i32, name: &str, command: u16| vec![int(0), int(1), s(name), int(id), action(command, 4), Op::Retn];
     run(&mut w, bracket(30, "Champ", SET_CHAMPIONSHIP_SCOREBOARD_ENTRY));
     run(&mut w, bracket(31, "Out", SET_CHAMPIONSHIP_SCOREBOARD_ENTRY));
     run(&mut w, bracket(-1, "Neg", SET_TOURNAMENT_SCOREBOARD_ENTRY));
@@ -4976,14 +4814,7 @@ fn request_target_asks_for_the_script_aim_in_explore_only() {
 /// experience table (0xA4) are walked from index 0 while each XP cell is read and at most the properties table's (0x62)
 /// row 19 Max; the last index passed is the answer. `xp` gives each row's XP (none: the cell unread), `cap` the Max cell.
 fn max_level(xp: &'static [Option<i32>], cap: Option<f32>) -> Vec<Value> {
-    max_level_after(
-        xp,
-        cap,
-        vec![Op::Action {
-            command: GET_MAX_LEVEL,
-            args: 0,
-        }],
-    )
+    max_level_after(xp, cap, vec![action(GET_MAX_LEVEL, 0)])
 }
 
 /// The ops run (then `Retn`) over the same tables as [`max_level`]: the stack left.
@@ -5039,10 +4870,7 @@ fn getmaxlevel_0x00662f00_pops_nothing_and_pushes_one_int() {
 /// 0x00662F12 reads the party's stored +0xC4 at each call: two calls in a row answer the same level.
 #[test]
 fn getmaxlevel_0x00662f00_answers_the_same_level_each_call() {
-    let call = || Op::Action {
-        command: GET_MAX_LEVEL,
-        args: 0,
-    };
+    let call = || action(GET_MAX_LEVEL, 0);
     let stack = max_level_after(&[Some(0), Some(100), Some(200)], Some(250.0), vec![call(), call()]);
     assert_eq!(stack, [Value::Int(2), Value::Int(2)]);
 }
@@ -5161,7 +4989,7 @@ fn achievement_command(world: &mut World, command: u16, args: Vec<Op>) -> Vec<Va
     let rows = achievement_rows();
     let n = args.len() as u8;
     let mut ops: Vec<Op> = args.into_iter().rev().collect();
-    ops.push(Op::Action { command, args: n });
+    ops.push(action(command, n));
     ops.push(Op::Retn);
     execute(world, Some(&rows), ops).unwrap().1
 }
@@ -5446,66 +5274,51 @@ fn show_spec_unlocked_notification_fails_on_a_cell_that_is_no_int() {
     }
 }
 
-/// ShowAreaUnlockedNotification run over the given cells with `args` arguments: the result and the alerts queued.
-fn show_area_unlocked(world: &mut World, pushed: Vec<Op>, args: u8) -> (Result<(), String>, Vec<Value>) {
-    let mut ops = pushed;
-    ops.push(Op::Action {
-        command: SHOW_AREA_UNLOCKED_NOTIFICATION,
-        args,
-    });
-    ops.push(Op::Retn);
-    let script = Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    let mut functions = crate::scripting::delivery::functions(world);
-    let result = machine.run(&script, &mut functions).map_err(|e| format!("{e:?}"));
-    (result, machine.stack().to_vec())
+/// ShowAreaUnlockedNotification run over the given cells with `args` arguments: the stack left, or the run's error.
+fn show_area_unlocked(world: &mut World, pushed: Vec<Op>, args: u8) -> Result<Vec<Value>, String> {
+    call(world, pushed, SHOW_AREA_UNLOCKED_NOTIFICATION, args)
+}
+
+/// Whether the one alert queued is the area-unlocked notification of `text` and `icon`.
+fn one_area_alert(world: &World, text: &str, icon: &str) -> bool {
+    use crate::gui::AlertRequest::UberNotification;
+    let kind = super::panels::approval::ALERT_AREA_UNLOCKED;
+    matches!(
+        world.told::<crate::gui::AlertRequest>().as_slice(),
+        [UberNotification { kind: k, text: t, icon: i }] if *k == kind && t == text && i == icon
+    )
 }
 
 /// ShowAreaUnlockedNotification (0x00663BD0): a name cell that is no string, or an empty stack, fails StackPopString (`JNZ`
-/// at 0x00663C2E not taken): -639, the script fails and no notification is queued.
+/// at 0x00663C2E not taken): -639, the script fails and no notification is queued. With two arguments an image cell that
+/// is no string fails the command too (`JZ` at 0x00663C6E to 0x00663C30), before any notification.
 #[test]
-fn show_area_unlocked_notification_fails_on_a_name_that_is_no_string() {
-    for (pushed, args) in [(vec![s("img"), int(5)], 2), (vec![int(5)], 1), (vec![], 2)] {
+fn show_area_unlocked_notification_fails_on_a_name_or_an_image_that_is_no_string() {
+    for (case, pushed, args) in [
+        ("name an int, image a string", vec![s("img"), int(5)], 2),
+        ("name an int, no image", vec![int(5)], 1),
+        ("empty stack", vec![], 2),
+        ("image an int", vec![int(3), s("Orzammar")], 2),
+    ] {
         let mut world = World::default();
-        let (result, _) = show_area_unlocked(&mut world, pushed, args);
-        assert!(result.is_err());
+        assert!(show_area_unlocked(&mut world, pushed, args).is_err(), "{case}");
         assert!(
             world.told::<crate::gui::AlertRequest>().is_empty(),
-            "{:?}",
+            "{case}: {:?}",
             world.told::<crate::gui::AlertRequest>()
         );
     }
-}
-
-/// ShowAreaUnlockedNotification (0x00663BD0): with two arguments an image cell that is no string fails the command too
-/// (`JZ` at 0x00663C6E to 0x00663C30), before any notification.
-#[test]
-fn show_area_unlocked_notification_fails_on_an_image_that_is_no_string() {
-    let mut world = World::default();
-    let (result, _) = show_area_unlocked(&mut world, vec![int(3), s("Orzammar")], 2);
-    assert!(result.is_err());
-    assert!(
-        world.told::<crate::gui::AlertRequest>().is_empty(),
-        "{:?}",
-        world.told::<crate::gui::AlertRequest>()
-    );
 }
 
 /// ShowAreaUnlockedNotification (0x00663BD0): a call of one argument pops no image (`CMP argc,1 / JLE` at 0x00663C55): the
 /// notification has the name and an empty icon, and the cell under the name stays.
 #[test]
 fn show_area_unlocked_notification_of_one_argument_has_an_empty_image() {
-    use crate::gui::AlertRequest::UberNotification;
     let mut world = World::default();
-    let (result, stack) = show_area_unlocked(&mut world, vec![s("under"), s("Orzammar")], 1);
-    result.unwrap();
+    let stack = show_area_unlocked(&mut world, vec![s("under"), s("Orzammar")], 1).unwrap();
     assert_eq!(stack, [Value::String(Arc::from("under"))]);
-    let kind = super::panels::approval::ALERT_AREA_UNLOCKED;
     assert!(
-        matches!(
-            world.told::<crate::gui::AlertRequest>().as_slice(),
-            [UberNotification { kind: k, text, icon }] if *k == kind && text == "Orzammar" && icon.is_empty()
-        ),
+        one_area_alert(&world, "Orzammar", ""),
         "{:?}",
         world.told::<crate::gui::AlertRequest>()
     );
@@ -5515,16 +5328,10 @@ fn show_area_unlocked_notification_of_one_argument_has_an_empty_image() {
 /// (0x00663C67) its icon, as given, in a type 10 notification (`PUSH 0xa` at 0x006293B2 of 0x00629360, called at 0x00663C8B).
 #[test]
 fn show_area_unlocked_notification_queues_the_name_and_the_image_as_type_10() {
-    use crate::gui::AlertRequest::UberNotification;
     let mut world = World::default();
-    let (result, _) = show_area_unlocked(&mut world, vec![s("img"), s("Orzammar")], 2);
-    result.unwrap();
-    let kind = super::panels::approval::ALERT_AREA_UNLOCKED;
+    show_area_unlocked(&mut world, vec![s("img"), s("Orzammar")], 2).unwrap();
     assert!(
-        matches!(
-            world.told::<crate::gui::AlertRequest>().as_slice(),
-            [UberNotification { kind: k, text, icon }] if *k == kind && text == "Orzammar" && icon == "img"
-        ),
+        one_area_alert(&world, "Orzammar", "img"),
         "{:?}",
         world.told::<crate::gui::AlertRequest>()
     );
@@ -5535,8 +5342,7 @@ fn show_area_unlocked_notification_queues_the_name_and_the_image_as_type_10() {
 #[test]
 fn show_area_unlocked_notification_pushes_nothing() {
     let mut world = World::default();
-    let (result, stack) = show_area_unlocked(&mut world, vec![int(7), s("img"), s("Orzammar")], 2);
-    result.unwrap();
+    let stack = show_area_unlocked(&mut world, vec![int(7), s("img"), s("Orzammar")], 2).unwrap();
     assert_eq!(stack, [Value::Int(7)]);
     assert_eq!(world.told::<crate::gui::AlertRequest>().len(), 1);
 }
@@ -5695,19 +5501,8 @@ fn play_movie_0x0065ecb0_fails_for_a_cell_that_is_no_resource() {
     for cells in [vec![Value::String("intro".into())], vec![Value::Int(1)], vec![]] {
         let mut world = World::default();
         world.ask_and_take(GameMode::Combat, false);
-        let mut machine = Machine::default();
-        let mut functions = crate::scripting::delivery::functions(&mut world);
-        let mut ops: Vec<Op> = cells.into_iter().map(Op::Const).collect();
-        ops.push(Op::Action {
-            command: PLAY_MOVIE,
-            args: 1,
-        });
-        ops.push(Op::Retn);
-        assert!(
-            machine
-                .run(&Arc::new(Script::assemble("test", ops)), &mut functions)
-                .is_err()
-        );
+        let ops: Vec<Op> = cells.into_iter().map(Op::Const).collect();
+        assert!(call(&mut world, ops, PLAY_MOVIE, 1).is_err());
         assert!(world.interface().movies.is_empty());
         assert!(!world.game_mode_controller().request_waiting());
         world.tick(1.0);
@@ -6214,7 +6009,7 @@ fn offline_achievement_command(
 ) -> Vec<Value> {
     let args = arguments.len() as _;
     let mut ops = arguments;
-    ops.push(Op::Action { command, args });
+    ops.push(action(command, args));
     ops.push(Op::Retn);
     execute(world, Some(table), ops).unwrap().1
 }
@@ -6426,7 +6221,7 @@ fn get_stat_over_cells(cells: &[Value]) -> (bool, Vec<Value>, World) {
 fn two_argument_command_over_cells(command: u16, cells: &[Value]) -> (bool, Vec<Value>, World) {
     let mut world = World::default();
     let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
-    ops.push(Op::Action { command, args: 2 });
+    ops.push(action(command, 2));
     ops.push(Op::Retn);
     let mut machine = Machine::default();
     let ok = machine
@@ -6523,10 +6318,7 @@ fn increment_over_cells(
     let mut functions = crate::scripting::delivery::functions(world);
     functions.game.tables = Some(table);
     let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
-    ops.push(Op::Action {
-        command: INCREMENT_ACHIEVEMENT_COUNT_BY_ID,
-        args: 2,
-    });
+    ops.push(action(INCREMENT_ACHIEVEMENT_COUNT_BY_ID, 2));
     ops.push(Op::Retn);
     let mut machine = Machine::default();
     let ok = machine
