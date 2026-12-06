@@ -129,16 +129,8 @@ mod tests {
     /// move neither.
     #[test]
     fn an_arrived_projectile_stays_fades_and_goes_on_the_world_clock_and_a_pause_holds_it() {
-        let mut ecs = World::new();
-        ecs.insert_resource(Time::<()>::default());
-        let arrow = ecs
-            .spawn(Landed {
-                timeout: 1.0,
-                alpha_fade: true,
-                t: 0.0,
-                ceasing: None,
-            })
-            .id();
+        let mut ecs = world();
+        let arrow = arrived(&mut ecs, 1.0);
         run(&mut ecs, STEP, 15);
         assert_eq!(ecs.get::<Landed>(arrow).expect("staying").ceasing, None);
         // Paused: the stay does not run out however long the pause.

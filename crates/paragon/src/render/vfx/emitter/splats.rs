@@ -122,17 +122,18 @@ mod tests {
         }
     }
 
-    /// The splats `records` of `emitter` drawn: each vertex's frame and colour.
-    fn drawn(emitter: &Emitter, records: Vec<SplatRecord>) -> (Vec<[f32; 2]>, Vec<[f32; 4]>) {
+    /// The splats `records` of `emitter` drawn into a mesh whose entity starts `shown`: the world, the entity and its
+    /// mesh.
+    fn draw(emitter: &Emitter, records: Vec<SplatRecord>, shown: Visibility) -> (World, Entity, Handle<Mesh>) {
         use bevy::asset::RenderAssetUsages;
         use bevy::ecs::system::SystemState;
-        use bevy::mesh::{PrimitiveTopology, VertexAttributeValues};
+        use bevy::mesh::PrimitiveTopology;
         let mut world = World::new();
         world.init_resource::<Assets<Mesh>>();
         let handle = world
             .resource_mut::<Assets<Mesh>>()
             .add(Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()));
-        let entity = world.spawn(Visibility::Hidden).id();
+        let entity = world.spawn(shown).id();
         let mesh = (entity, handle.clone());
         let mut state: SystemState<(ResMut<Assets<Mesh>>, Query<&mut Visibility>)> = SystemState::new(&mut world);
         let (mut meshes, mut visibility) = state.get_mut(&mut world).unwrap();
@@ -145,7 +146,14 @@ mod tests {
             &mut VertexWrites::default(),
             &mut visibility,
         );
-        let mesh = meshes.get(&handle).unwrap();
+        (world, entity, handle)
+    }
+
+    /// The splats `records` of `emitter` drawn: each vertex's frame and colour.
+    fn drawn(emitter: &Emitter, records: Vec<SplatRecord>) -> (Vec<[f32; 2]>, Vec<[f32; 4]>) {
+        use bevy::mesh::VertexAttributeValues;
+        let (world, _, handle) = draw(emitter, records, Visibility::Hidden);
+        let mesh = world.resource::<Assets<Mesh>>().get(&handle).unwrap();
         let Some(VertexAttributeValues::Float32x2(frames)) = mesh.attribute(ATTRIBUTE_VFX_FRAME) else {
             panic!("no frames")
         };
@@ -165,27 +173,7 @@ mod tests {
 
     /// Whether the splats' mesh, shown before, is still shown once `records` of `emitter` are drawn.
     fn shown_after(emitter: &Emitter, records: Vec<SplatRecord>) -> Visibility {
-        use bevy::asset::RenderAssetUsages;
-        use bevy::ecs::system::SystemState;
-        use bevy::mesh::PrimitiveTopology;
-        let mut world = World::new();
-        world.init_resource::<Assets<Mesh>>();
-        let handle = world
-            .resource_mut::<Assets<Mesh>>()
-            .add(Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()));
-        let entity = world.spawn(Visibility::Inherited).id();
-        let mesh = (entity, handle);
-        let mut state: SystemState<(ResMut<Assets<Mesh>>, Query<&mut Visibility>)> = SystemState::new(&mut world);
-        let (mut meshes, mut visibility) = state.get_mut(&mut world).unwrap();
-        draw_splats(
-            &records,
-            paragon_core::rendering::emitter::sim::Live::of(emitter).splat_colour,
-            Some(&mesh),
-            emitter,
-            &mut meshes,
-            &mut VertexWrites::default(),
-            &mut visibility,
-        );
+        let (world, entity, _) = draw(emitter, records, Visibility::Inherited);
         *world.get::<Visibility>(entity).unwrap()
     }
 
