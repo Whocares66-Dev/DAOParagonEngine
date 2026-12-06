@@ -82,31 +82,29 @@ pub enum Direction {
     Off,
 }
 
-/// What an ability's passive adds while its creature wields its weapons in `style`: each property and its amount, in
-/// the row's order (0x0071B600). No `Passive_ID`, or a row with none, adds nothing. A conditional row adds only for a
-/// style whose bit it has (the jump table at 0x0071B6CD). The pairs Prop1/Modifier1 to Prop3/Modifier3 are read in turn
-/// and the walk ends at the first Prop of 0 or the first Modifier the row lacks (0x0071B8FB); an amount of 0 changes
-/// nothing and is left out.
+/// What an ability's passive adds while its creature wields its weapons in `style`: each property and its amount times
+/// the style's factor, in the row's order (0x0071B600). No `Passive_ID`, or a row with none, adds nothing. The factor is
+/// 1 for an unconditional row, else 1 for a style whose bit the row has and 0 for any other (the jump table at
+/// 0x0071B6CD). The pairs Prop1/Modifier1 to Prop3/Modifier3 are read in turn and the walk ends at the first Prop of 0 or
+/// the first Modifier the row lacks (0x0071B8FB). Every pair the walk reaches is answered, an amount of 0 too: the exe
+/// adds each (`AddModifier` 0x0071B2D0 with flag 1), which puts a depletable's current back within its total (0x0079C8B0)
+/// and tells health, whatever the amount.
 pub fn passive_of(tables: &dyn Data, ability: i32, style: WeaponStyle) -> Vec<(i32, f32)> {
     let row = abi_base::passive_id(tables, ability);
     if row == 0 {
         return Vec::new();
     }
     let conditional = passive_abilities::conditional(tables, row);
-    if conditional != 0 && style.bit().is_none_or(|bit| conditional & bit == 0) {
-        return Vec::new();
-    }
-    let mut pairs = Vec::new();
-    for (property, amount) in passive_abilities::pairs(tables, row) {
+    let factor = if conditional == 0 || style.bit().is_some_and(|bit| conditional & bit != 0) {
+        1.0
+    } else {
+        0.0
+    };
+    passive_abilities::pairs(tables, row)
+        .into_iter()
         // 0x0071B8FB: a Prop of 0, or a Modifier the row lacks, ends the walk.
-        let Some(amount) = amount.filter(|_| property != 0) else {
-            break;
-        };
-        if amount != 0.0 {
-            pairs.push((property, amount));
-        }
-    }
-    pairs
+        .map_while(|(property, amount)| Some((property, amount.filter(|_| property != 0)? * factor)))
+        .collect()
 }
 
 /// Whether a health passive put on raises the current with it: the property is health, the maximum (health's total,

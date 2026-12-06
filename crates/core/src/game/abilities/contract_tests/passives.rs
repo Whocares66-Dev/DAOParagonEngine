@@ -9,13 +9,15 @@ use crate::scripting::commands::names::{CLEAR_CREATURE_PROPERTIES, DEPRECATED_GE
 
 /// A talent of passive 4 (Conditional 12, bits 4 and 8: the attack 3), one of passive 5 (Prop1 the attack with no
 /// Modifier1, Prop2 the defence +2), one of passive 6 (TRAIT_FRAGILE's: health -20, the defence -10, spellpower -5),
-/// one of passive 7 (health +20 alone), one whose Passive_ID is 0, and an item's ability of passive 2 (the attack 5 on
-/// dual weapons).
+/// one of passive 7 (health +20 alone), one whose Passive_ID is 0, one of passive 8 (health +0), one of passive 9
+/// (Conditional 8: health +20 on dual weapons), and an item's ability of passive 2 (the attack 5 on dual weapons).
 const TWO_BITS: i32 = 13;
 const NO_MODIFIER: i32 = 14;
 const FRAGILE: i32 = 15;
 const HEARTY: i32 = 16;
 const PASSIVE_ID_0: i32 = 17;
+const HEALTH_NOUGHT: i32 = 18;
+const DUAL_HEARTY: i32 = 19;
 const ITEM_FINESSE: i32 = 41;
 /// properties.gda's defence (10).
 const DEFENSE: i32 = 10;
@@ -36,6 +38,8 @@ fn passive_rows() -> TableRows {
         (FRAGILE, 1, 6),
         (HEARTY, 1, 7),
         (PASSIVE_ID_0, 1, 0),
+        (HEALTH_NOUGHT, 1, 8),
+        (DUAL_HEARTY, 1, 9),
         (ITEM_FINESSE, 4, 2),
     ] {
         rows = rows
@@ -58,6 +62,12 @@ fn passive_rows() -> TableRows {
         .int(passive_abilities::ID, "Conditional", 7, 0)
         .int(passive_abilities::ID, "Prop1", 7, HEALTH)
         .float(passive_abilities::ID, "Modifier1", 7, 20.0)
+        .int(passive_abilities::ID, "Conditional", 8, 0)
+        .int(passive_abilities::ID, "Prop1", 8, HEALTH)
+        .float(passive_abilities::ID, "Modifier1", 8, 0.0)
+        .int(passive_abilities::ID, "Conditional", 9, 8)
+        .int(passive_abilities::ID, "Prop1", 9, HEALTH)
+        .float(passive_abilities::ID, "Modifier1", 9, 20.0)
         .int(bitm_base::ID, "Type", BOW, 6)
         .int(bitm_base::ID, "Type", STAFF, 5)
         .int(bitm_base::ID, "Type", GREATSWORD, 2)
@@ -233,6 +243,40 @@ fn a_passives_pairs_end_at_the_first_empty_prop() {
         health(&mut w, cr, 100.0, 100.0);
         give_p(&mut w, cr, c.ability);
         assert_eq!(modifier(&w, cr, c.property), c.modifier, "{}", c.name);
+    }
+}
+
+/// When a passive goes on, the passives shall immediately add every pair its walk reaches, one worth 0 too (an amount of
+/// 0, or a conditional row's for a style it lacks), so a health current above its total is put back within it. [`ApplyPassive`
+/// 0x0071B600: the factor 0.0 or 1.0, 0x0071B6B5..0x0071B6E8, `AddModifier(id, modifier * factor, 1)` for each pair;
+/// `CCCreatureStats::AddModifier` 0x0071B2D0; `CreaturePropertyDepletable`'s current held within its total 0x0079C8B0]
+#[test]
+fn a_passives_pair_worth_0_still_holds_the_current_within_its_total() {
+    /// Fixture: a health current above its total, as a save's read may leave it (`ReadFromSave` 0x0079D230 stores the
+    /// saved current unclamped).
+    const ABOVE: f32 = 150.0;
+    struct Case {
+        name: &'static str,
+        ability: i32,
+        after: f32,
+    }
+    #[rustfmt::skip]
+    let cases = [
+        Case { name: "a pair of health +0", ability: HEALTH_NOUGHT, after: 100.0 },
+        Case { name: "a conditional pair at no style", ability: DUAL_HEARTY, after: 100.0 },
+        Case { name: "no Passive_ID: no pair, nothing added", ability: PLAIN_TALENT, after: ABOVE },
+    ];
+    for c in cases {
+        let (mut w, cr) = scene();
+        health(&mut w, cr, 100.0, 100.0);
+        w.properties_mut(cr).unwrap().store(HEALTH, CURRENT, ABOVE);
+        give_p(&mut w, cr, c.ability);
+        assert_eq!(
+            (total(&w, cr, HEALTH), current(&w, cr, HEALTH)),
+            (100.0, c.after),
+            "{}",
+            c.name
+        );
     }
 }
 
