@@ -66,8 +66,8 @@
 //!    `RestoreState` 0x007E6410 lists the object on its owner; Paragon finds it from the object's own update
 //!    (`attach_loaded`). `load.rs` asks Paragon's timing (at the next update); which of the exe's two steps comes first
 //!    is open.
-//! 8. An owned area effect whose shape does not hold its owner: the exe's reattach unlists the owner with EXIT and the
-//!    creature's diff lists it again with ENTER (0x006B319B); `carry_attached` leaves it unlisted with the EXIT alone.
+//! 8. Closed: an owned area effect whose shape does not hold its owner is entered again by the creature's diff, the
+//!    reattach's gather made first and each attached one appended (`carry_attached`, 0x006B3070).
 //! 9. A walk's region diff: Paragon's per-frame poll (`creatures_moved`) queues a walk's ENTER or EXIT at the next
 //!    update; in the exe a walk's step is a position set, which queues it inside that step (`UpdateTriggerSet`
 //!    0x006AE100). `regions.rs` states it at the update's granularity, where both agree; the exact step is open until

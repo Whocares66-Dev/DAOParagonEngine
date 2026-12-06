@@ -1144,6 +1144,14 @@ pub fn carry_attached(game: &mut Game<'_>, creature: u32) {
     let carries = game.world.get(area).is_some() && !game.world.creature_dead(creature);
     let carries = carries && game.world.activity(creature).is_some_and(|c| c.active);
     let had = game.world.creature(creature).is_some_and(|c| !c.regions.is_empty());
+    // The regions the place is in, gathered first (`CCArea::GetAreasOfEffectAffecting` at the head of 0x006B3070), the
+    // attached areas of effect where they stood.
+    let mut set = if carries {
+        regions_at(game.world, creature)
+    } else {
+        Vec::new()
+    };
+    let gathered = !set.is_empty();
     let attached = if carries && !enter_withheld(game.world, creature) {
         owned_areas_of_effect(game.world, creature)
     } else {
@@ -1152,28 +1160,26 @@ pub fn carry_attached(game: &mut Game<'_>, creature: u32) {
     for aoe in attached {
         join_area(game, aoe, area, at);
         // `ReattachToOwner` goes on only where the area of effect's area (slot 0xA0) is the area argument (`JNZ` 0x007E5DB0).
-        if game.world.place(aoe).is_none_or(|o| o.area != area) {
-            continue;
+        if game.world.place(aoe).is_some_and(|o| o.area == area) {
+            // The id is taken off the creature's list under a test (listed, or the creature not active, or dead: 0x007E5DDA);
+            // an id not listed is taken off a list that does not hold it, so the test changes no list and the removal is
+            // made whole.
+            list_in(game.world, creature, aoe, false);
+            exit_listed_inside(game, aoe);
+            set_position(game.world, aoe, at);
+            list_in(game.world, creature, aoe, true);
+            scan_area_of_effect(game.world, aoe, None, None);
         }
-        // The id is taken off the creature's list under a test (listed, or the creature not active, or dead: 0x007E5DDA); an id
-        // not listed is taken off a list that does not hold it, so the test changes no list and the removal is made whole.
-        list_in(game.world, creature, aoe, false);
-        exit_listed_inside(game, aoe);
-        set_position(game.world, aoe, at);
-        list_in(game.world, creature, aoe, true);
-        scan_area_of_effect(game.world, aoe, None, None);
+        // Each attached one found is in the set, carried or not (`local.FindOrAppend` after `ReattachToOwner`): the
+        // creature leaves none of its own, and one whose shape does not hold it is entered again.
+        if !set.contains(&aoe) {
+            set.push(aoe);
+        }
     }
-    // Then, when the old set was not empty or the gather found any (0x006B31AB), the set diffed with the old
-    // (`UpdateTriggerSet`, [`enter_regions`]: ENTER and EXIT now, the set stored where one was raised, 0x006B31C2).
-    // The gather is made here, after the carrying, not before it as the exe does: `regions` also holds the listing of
-    // the creature's own areas of effect (+0xB98 in the exe, a list apart from the trigger set +0xBA8), and a set
-    // gathered while they still stand where they were would have the creature leave them.
-    let set = if carries {
-        regions_at(game.world, creature)
-    } else {
-        Vec::new()
-    };
-    if had || !set.is_empty() {
+    // Then, when the old set was not empty or the gather found any (0x006B31AB, the gather's answer, before the appends),
+    // the set diffed with the old (`UpdateTriggerSet`, [`enter_regions`]: ENTER and EXIT now, the set stored where one was
+    // raised, 0x006B31C2).
+    if had || gathered {
         enter_regions(game.world, creature, set);
     }
 }

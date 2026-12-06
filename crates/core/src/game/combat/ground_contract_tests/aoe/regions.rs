@@ -946,6 +946,32 @@ fn an_owners_placement_takes_its_area_effects_along_and_tells_those_inside_again
     }
 }
 
+/// When an owner whose attached rectangle does not hold it at its new place is placed, the owner shall be entered in the
+/// rectangle again by its region diff, ENTER queued for it, and stay listed in it. [CCCreature::ReattachAreasOfEffect
+/// 0x006B3070: the gather first, `FindOrAppend` of each attached id after `ReattachToOwner` 0x007E5D80, then
+/// `UpdateTriggerSet` 0x006AE100]
+#[test]
+fn an_owner_its_carried_rectangle_does_not_hold_is_entered_again() {
+    let (mut w, _, owner, _, aoe) = linked(true);
+    {
+        let a = record_mut(&mut w, aoe);
+        (a.shape, a.width, a.length) = (b'R', 2.0, 4.0);
+        a.place_corners(Vec3::ZERO, 0.0);
+    }
+    scan_area_of_effect(&mut w, aoe, None, None);
+    drain(&mut w);
+    assert!(listed(&w, owner, aoe), "fixture: listed where it stands");
+    w.place_mut(owner).unwrap().position = xyz(10.0, 0.0, 0.0);
+    with_scripts(&mut w, |f| crate::game::combat::aoe::carry_attached(&mut f.game, owner));
+    let entered: Vec<u32> = crossings(&mut w)
+        .into_iter()
+        .filter(|e| e.1 == ENTER)
+        .map(|e| e.2)
+        .collect();
+    assert!(entered.contains(&owner), "{entered:?}");
+    assert!(listed(&w, owner, aoe), "listed again");
+}
+
 /// When a script puts a creature in another area, the creature shall immediately take its area effects out of the old
 /// area, running EXIT on each one's script for each creature listed in it and inside. [CCObject::SetLocation
 /// 0x00696FB4; CCCreature::RemoveFromArea 0x006B6E60, CALL EAX at 0x006B6F32; CCAreaOfEffectObject::RemoveFromArea
