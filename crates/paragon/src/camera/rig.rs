@@ -180,24 +180,19 @@ pub(super) fn apply_pose(
     }
     let rig = &game.rig;
     let [x, y, z, _] = rig.place;
-    // The rig's orientation looks along its y axis with its z axis up (`Quaternion::GetYAxis` 0x004CBD30 is the camera's
-    // forward in `TacticalStep` 0x00771060 and `ApplyPullInHit` 0x006C32C0).
+    // The view looks along its y axis with its z axis up (`Quaternion::GetYAxis` 0x004CBD30 is the camera's forward in
+    // `TacticalStep` 0x00771060 and `ApplyPullInHit` 0x006C32C0): the rig's orientation turned by the shake as
+    // `FrameUpdate` (0x005D7560) composes it after the mode's update, whichever mode holds the camera (core's
+    // `view_orientation`).
+    let view = rig.view_orientation();
     let shown = Transform::from_translation(crate::coords::to_bevy(Vec3::new(x, y, z))).looking_to(
-        crate::coords::to_bevy(rig.orientation.y_axis().glam()),
-        crate::coords::to_bevy(rig.orientation.z_axis().glam()),
+        crate::coords::to_bevy(view.y_axis().glam()),
+        crate::coords::to_bevy(view.z_axis().glam()),
     );
     // The field of view is the rig's degrees as radians (`FrameUpdate` 0x005D76EF: times 0.01745328).
     let fov = rig.fov.to_radians();
-    // The shake turns the view as `FrameUpdate` (0x005D7560) composes it after the mode's update, whichever mode holds the camera:
-    // orientation x FromYawPitchRoll(k x x, k x y, 0), a yaw about the camera's own up and a pitch about its right (Bevy's local Y
-    // and X, the game's local Z and X of the rig's frame, a proper rotation).
-    // The turn is the exe's degrees; Bevy's rotation takes radians, by `FromYawPitchRoll`'s own factor (0x004EE200).
-    let (yaw, pitch) = rig.shake.view_turn();
-    let radians = paragon_core::math::angle::degrees_to_radians;
-    let turned = Quat::from_rotation_y(radians(yaw)) * Quat::from_rotation_x(radians(pitch));
     for (mut at, mut projection) in &mut cameras {
         *at = shown;
-        at.rotation *= turned;
         if let Projection::Perspective(p) = projection.as_mut()
             && (p.fov - fov).abs() > 1e-6
         {

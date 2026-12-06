@@ -368,17 +368,15 @@ pub fn contains_point_with_margin(origin: [f32; 2], size: [f32; 2], p: [f32; 2],
         && p[1] < size[1] - margin[1] + origin[1]
 }
 
-/// `World::IsObjectOnScreen` (0x007C4D20) for the camera as the rig last placed it, which is the camera last drawn: the
-/// game's point `p` is at least the near plane away along the view (`ICameraInternal::ProjectToScreen` 0x00465BB0, its
-/// clip z at 0x00465C5A) and its pixel, each axis truncated toward zero (`ProjectToScreenInt` 0x00465700), is inside the
-/// client less the margins ([`contains_point_with_margin`]).
+/// `World::IsObjectOnScreen` (0x007C4D20) for the camera as the rig last placed it, which is the camera last drawn, turned
+/// by the shake as `FrameUpdate` (0x005D7560) turned it ([`CameraRig::view_orientation`]): the game's point `p` is at least
+/// the near plane away along the view (`ICameraInternal::ProjectToScreen` 0x00465BB0, its clip z at 0x00465C5A) and its
+/// pixel, each axis truncated toward zero (`ProjectToScreenInt` 0x00465700), is inside the client less the margins
+/// ([`contains_point_with_margin`]).
 pub fn on_screen(rig: &CameraRig, frame: &Frame, p: Vec3, margin: [f32; 2]) -> bool {
     let from_eye = p - Vec3::new(rig.place[0], rig.place[1], rig.place[2]);
-    let (right, forward, up) = (
-        rig.orientation.x_axis(),
-        rig.orientation.y_axis(),
-        rig.orientation.z_axis(),
-    );
+    let view = rig.view_orientation();
+    let (right, forward, up) = (view.x_axis(), view.y_axis(), view.z_axis());
     let (x, y, depth) = (from_eye.dot(right), from_eye.dot(up), from_eye.dot(forward));
     if depth.is_nan() || depth < frame.near {
         return false;
@@ -1305,6 +1303,44 @@ mod tests {
                 on_screen(&rig, &stage.frame(), Vec3::new(0.0, ahead, 0.0), [0.0; 2]),
                 want,
                 "{name}"
+            );
+        }
+    }
+
+    /// `IsObjectOnScreen` (0x007C4D20) projects with the scene camera, which `FrameUpdate` (0x005D7560) has turned by the
+    /// shake: a point at the centre of the unshaken view leaves the screen while a shake turns the view a quarter round,
+    /// and every answer is the one of a rig turned as the shake turns it.
+    #[test]
+    fn is_object_on_screen_0x007c4d20_sees_through_the_shaken_view() {
+        /// Fixture: a shake whose second step's x offset is sin(5 pi x 0.1) x 2 x (1 - 0.1) = 1.8, a yaw of 90 degrees.
+        const FREQUENCY: f32 = 5.0 * std::f32::consts::PI;
+        const AMPLITUDE: f32 = 2.0;
+        const STEP: f32 = 0.1;
+        let stage = Stage::default();
+        let ahead = Vec3::new(0.0, 30.0, 0.0);
+        let mut rig = CameraRig::default();
+        assert!(on_screen(&rig, &stage.frame(), ahead, [0.0; 2]));
+        assert!(rig.shake.start([FREQUENCY, 0.0], [AMPLITUDE, 0.0], 1.0));
+        rig.shake.update(STEP);
+        rig.shake.update(STEP);
+        assert!(
+            (rig.shake.view_turn().0 - 90.0).abs() < 1e-3,
+            "{:?}",
+            rig.shake.view_turn()
+        );
+        assert!(!on_screen(&rig, &stage.frame(), ahead, [0.0; 2]));
+        let mut turned = CameraRig::default();
+        turned.orientation = rig.view_orientation();
+        for p in [
+            ahead,
+            Vec3::new(-30.0, 0.0, 0.0),
+            Vec3::new(30.0, 0.0, 0.0),
+            Vec3::new(-30.0, 5.0, 3.0),
+        ] {
+            assert_eq!(
+                on_screen(&rig, &stage.frame(), p, [0.0; 2]),
+                on_screen(&turned, &stage.frame(), p, [0.0; 2]),
+                "{p:?}"
             );
         }
     }

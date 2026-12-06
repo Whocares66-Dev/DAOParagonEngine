@@ -638,6 +638,14 @@ impl CameraRig {
         self.pull_in
     }
 
+    /// The orientation the scene camera is given (`CClientExoApp::FrameUpdate` 0x005D7560): the rig's, turned by the
+    /// shake about its own up and right, `orientation x FromYawPitchRoll(yaw, pitch, 0)` ([`CameraShake::view_turn`]); the
+    /// exe's last factor, `FromYawPitchRoll(0, 90, 0)`, only changes into the scene camera's frame.
+    pub fn view_orientation(&self) -> Quat {
+        let (yaw, pitch) = self.shake.view_turn();
+        self.orientation * Quat::from_yaw_pitch_roll(yaw, pitch, 0.0)
+    }
+
     /// `GetOrbitCentre` (0x006C31A0): the orbit record's centre, the zero vector with no orbit.
     pub fn orbit_centre(&self, around: &Around) -> Vec3 {
         self.orbit().map_or(Vec3::ZERO, |orbit| centre_of(orbit, around))
