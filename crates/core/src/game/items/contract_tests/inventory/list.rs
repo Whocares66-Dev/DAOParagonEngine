@@ -183,8 +183,7 @@ fn a_stack_merges_only_within_the_creatures_own_list() {
     assert_eq!((g.stack(plot), g.stack(plain)), (5, 4));
 }
 
-const PARTIAL: [(&str, u32, bool, usize); 2] =
-    [("no flag", 0, REFUSED, 1), ("the flag 0x10", NO_CAN_ADD, TAKEN, 2)];
+const PARTIAL: [(&str, u32, bool, usize); 2] = [("no flag", 0, REFUSED, 1), ("the flag 0x10", NO_CAN_ADD, TAKEN, 2)];
 
 /// When a stack arrives in a list with room for none but a merge, the item location shall immediately fill the stack it
 /// can and refuse the rest, unless the flag 0x10 is held, which places the rest. [`ItemLocation::Add` 0x00762240 at

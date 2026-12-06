@@ -41,8 +41,7 @@ fn answer(d: &Sheets, item: &ItemView, creature: Option<(&Member, bool)>) -> Str
 /// Both lines of [`DEMANDING_BASE`], each met.
 const BOTH_MET: &str = "1;Requires: 12 Strength;1;Requires: 10 ?(Dex);";
 
-const PLAINS: [(&str, i32, &str); 2] =
-    [("two requirements", DEMANDING_BASE, BOTH_MET), ("none", PLAIN_BASE, "")];
+const PLAINS: [(&str, i32, &str); 2] = [("two requirements", DEMANDING_BASE, BOTH_MET), ("none", PLAIN_BASE, "")];
 
 /// When the interface asks GetItemRequirements for an item and no creature, the item shall immediately answer one line
 /// "1;Requires: <value> <name>;" for each requirement. [`GuiFSCommand:: GetItemRequirements` 0x00715440 at
