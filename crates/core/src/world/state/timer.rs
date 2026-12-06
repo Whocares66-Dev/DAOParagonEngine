@@ -304,7 +304,8 @@ pub struct WorldClock {
     pub now: f64,
     /// The world timer (`EC::WorldTimer`, DAOLib dev/SAVES.md "the world timer"): its total in milliseconds when `now`
     /// was 0, so that (day, ms) = the total divided by a day of [`DAY_MS`]. A load sets it (`SetTime`, 0xA35A80: the
-    /// offsets, the running total, which is the host's `now`, left alone). A new game's is the constructor's date.
+    /// offsets, the running total, which is the host's `now`, left alone). The first world's is the constructor's date
+    /// ([`world_timer`]); a new game's goes on from it, the unload keeping the application's ([`Self::keep_world_timer`]).
     pub timer_offset_ms: f64,
     /// The world timer's frozen reading, (day, milliseconds), while it is frozen (`WorldTimer::Freeze` 0x00A35DE0 saves
     /// `WorldTime` at +0x38/+0x3C and sets the flag; `SetWorldTime` 0x00A35A80 keeps it up to date while frozen).
@@ -403,6 +404,17 @@ impl WorldClock {
         if self.frame_clock.is_none() {
             self.frame_clock = gone.frame_clock;
         }
+    }
+
+    /// The world timer of `gone`, the clock of the world this one replaces: the application's (`CClientExoApp` +0xD4, made
+    /// once by `EC::WorldTimer::WorldTimer` 0x00A35F30), which `UnloadModule` (0x005D6A50) does not touch, so it reads on
+    /// from where it stood. This clock takes `gone`'s time (`now`, and how far it is behind the host's clock) and its reading,
+    /// set at that time as `SetWorldTime` (0x00A35A80) sets it, frozen or not as this clock's own stop says.
+    pub(crate) fn keep_world_timer(&mut self, gone: &WorldClock) {
+        self.now = gone.now;
+        self.held_for = gone.held_for;
+        let (day, ms) = gone.world_timer();
+        self.set_timer(day, ms);
     }
 
     /// The frame clock's total seconds (`ITimer::GetTotalSeconds` 0x004CB250): the host's, or where it keeps none the host's

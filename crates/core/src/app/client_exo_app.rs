@@ -43,6 +43,15 @@ impl World {
         self.take_resource::<crate::game::combat::perception::Tracking>(&mut made);
         // The frame clock is the application's (`EclipseGame` +0xB4): a made world with none goes on with the one it had.
         self.clock_mut().keep_frame_clock(&gone_clock);
+        // So is the world timer (+0xD4), which the unload does not touch and a saved game's load alone sets (step 5,
+        // `WorldTimer::Load` 0x00A36010, under the loading state's from-a-save byte +0x68 in `UpdateGameLoad` 0x006C76F0):
+        // the host makes a save's world, its timer loaded, before this unload, so the made world's timer is taken only
+        // while a saved game's load is under way; every other made world (a new game's under the start menu) goes on
+        // with the application's.
+        let saved_game_loading = self.interface().loading.active && self.save_marks().loaded_from_save();
+        if !saved_game_loading {
+            self.clock_mut().keep_world_timer(&gone_clock);
+        }
         // The random streams are the process's ([`crate::random::Randoms`]): this world's stay, the made world's are
         // dropped with it.
         // The frame effects are the application's, kept across a module; the module's areas, and their lists, are not.
@@ -277,6 +286,34 @@ mod tests {
         w.unload_module(made);
         assert_eq!(w.module_lists().module_name, "next");
         assert!(w.save_marks().loaded_from_save(), "the marks stand");
+    }
+
+    /// `UnloadModule` (0x005D6A50) leaves the world timer, the application's (+0xD4, made once by 0x00A35F30): the module
+    /// made next (a new game's under the start menu) reads on from the time the one let go had reached, whatever its own
+    /// clock was made at.
+    #[test]
+    fn unload_module_0x005d6a50_keeps_the_applications_world_timer() {
+        let mut w = World::default();
+        w.clock_mut().now = 50.0;
+        w.set_clocks(450_331, 1_234, 0.0);
+        let before = w.world_timer();
+        w.unload_module(World::default());
+        assert_eq!(w.world_timer(), before);
+        assert_eq!(w.clock().now, 50.0, "the time the timer runs by goes on");
+    }
+
+    /// Under a saved game's load (the loading state begun and its from-a-save byte +0x68 set) the made world's timer is the
+    /// one taken: its step 5 (`WorldTimer::Load` 0x00A36010, `UpdateGameLoad` 0x006C76F0) set it from the save.
+    #[test]
+    fn unload_module_0x005d6a50_takes_a_saved_games_loaded_timer() {
+        let mut w = World::default();
+        w.set_clocks(450_331, 1_234, 0.0);
+        w.interface_mut().loading.active = true;
+        w.save_marks_mut().saved_game_accepted();
+        let mut made = World::default();
+        made.set_clocks(12, 3_000, 0.0);
+        w.unload_module(made);
+        assert_eq!(w.world_timer(), (12, 3_000));
     }
 
     /// `ReturnToStartMenu` (0x005DD310): the game unpaused first (`SetPaused(0, 0)` at 0x005DD34A).
