@@ -586,16 +586,7 @@ fn the_stamp_radius_is_six_tenths_of_the_personal_space_and_at_least_a_tenth() {
     for case in cases {
         let r = at(0.0, 0.0, case.ps).radius();
         assert!((r - case.radius).abs() < 1e-6, "{}: {r}", case.name);
-        assert_eq!(
-            Mover {
-                size: case.ps,
-                ..Mover::default()
-            }
-            .stamp_radius(),
-            r,
-            "{}",
-            case.name
-        );
+        assert_eq!(mover(case.ps, 0).stamp_radius(), r, "{}", case.name);
     }
 }
 

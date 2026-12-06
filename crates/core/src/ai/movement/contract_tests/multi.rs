@@ -8,6 +8,7 @@ use crate::ai::multi_move::{
     EVENT_REACHED, LOOP_FLAG, MOVE_AHEAD, MOVE_WALK, Mover as Walks, MultiMove, MultiMoveWalker, PLACES_FIRST_VECTOR,
     PathSlots, Points, SlotPath, deliver_reached, first_goals, reached_event,
 };
+use crate::game::combat::melee_ring::Stall;
 use crate::game::commands::{CommandData, Location, MOVE_TO_POINTS, SUBACTION_MOVE_POINTS};
 
 /// A place on the x axis.
@@ -309,7 +310,7 @@ fn the_first_run_places_the_count_sets_its_flags_and_makes_the_goals() {
         MovementController::<()>::default(),
         PathSlots::new(SlotPath::default()),
     );
-    let mut stall = crate::game::combat::melee_ring::Stall::default();
+    let mut stall = Stall::default();
     stall.placed(Vec2::new(40.0, 0.0));
     let mut mover = MultiMoveWalker {
         game: &mut crate::scripting::delivery::functions(&mut w).game,
@@ -875,7 +876,7 @@ fn multi_update(walk: &mut MultiMove, here: Vec3, blocked: Blocked, flags: u32) 
         motion: Motion::Moving,
         ..on_path(&[Vec3::ZERO, Vec3::X])
     };
-    let mut stall = crate::game::combat::melee_ring::Stall::default();
+    let mut stall = Stall::default();
     let mut slots = PathSlots::new(SlotPath::default());
     slots.current().blocked = blocked;
     let mut mover = MultiMoveWalker {

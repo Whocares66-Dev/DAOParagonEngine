@@ -10,6 +10,7 @@ use crate::ai::move_update::{MoveCx, PathCall, PathContext, Walk, path_blocker, 
 use crate::ai::pathfinding::CreatureStamp;
 use crate::ai::pathfinding::request_path::Answer;
 use crate::game::approach::Approach;
+use crate::game::combat::melee_ring::Stall;
 use crate::scripting::value::OBJECT_INVALID;
 
 /// The walls' grid's start and goal: row 2, columns 1 and 23, either side of the wall at column 8.
@@ -680,31 +681,51 @@ fn a_walker_waiting_for_a_creature_in_its_way_does_nothing() {
     assert!(approach.search.is_none() && approach.goal.is_none());
 }
 
+/// A walk over the walls' grid with a gap: its approach, world, grid and walker.
+struct Walking {
+    approach: Approach,
+    w: World,
+    g: WalkGrid,
+    walker: MovementController,
+}
+
+impl Walking {
+    /// One [`walk_once`] from `a` to `b`, nothing in the way.
+    fn step(&mut self, a: Vec2, b: Vec2) -> Walk {
+        let blocked = &mut Blocked::default();
+        walk_once(
+            &mut self.approach,
+            &mut self.w,
+            Some(&mut self.g),
+            &mut self.walker,
+            blocked,
+            a,
+            b,
+        )
+    }
+}
+
 /// A begun walk given a new goal over a detour: the fresh call's 4, the walker on `path` at `next`.
-fn fresh_four(path: Vec<Vec3>, next: usize, begun: bool) -> (Approach, MovementController, WalkGrid, World) {
-    let mut g = walled(Some((8, 20)));
+fn fresh_four(path: Vec<Vec3>, next: usize, begun: bool) -> Walking {
+    let g = walled(Some((8, 20)));
     let (a, b) = ends(&g);
-    let mut w = World::default();
-    let mut walker = MovementController {
-        path,
-        next,
-        ..MovementController::<()>::default()
+    let mut walking = Walking {
+        approach: Approach {
+            begun,
+            goal: Some(b),
+            regoaled: true,
+            ..Approach::new(0.0, None)
+        },
+        w: World::default(),
+        g,
+        walker: MovementController {
+            path,
+            next,
+            ..MovementController::<()>::default()
+        },
     };
-    let mut approach = Approach::new(0.0, None);
-    approach.begun = begun;
-    approach.goal = Some(b);
-    approach.regoaled = true;
-    let step = walk_once(
-        &mut approach,
-        &mut w,
-        Some(&mut g),
-        &mut walker,
-        &mut Blocked::default(),
-        a,
-        b,
-    );
-    assert_eq!(step, Walk::Going(None), "the fresh call answers 4");
-    (approach, walker, g, w)
+    assert_eq!(walking.step(a, b), Walk::Going(None), "the fresh call answers 4");
+    walking
 }
 
 /// When a begun walk searches again and the call answers 4, the move update shall immediately make the waypoint walked
@@ -730,7 +751,7 @@ fn a_fresh_search_holds_the_waypoint_walked_to_as_the_whole_path() {
     let g = walled(Some((8, 20)));
     for case in cases {
         let path: Vec<Vec3> = case.path.iter().map(|&(r, c)| g.centre(r, c)).collect();
-        let (_, walker, _, _) = fresh_four(path, case.next, case.begun);
+        let walker = fresh_four(path, case.next, case.begun).walker;
         match case.held {
             Some((r, c)) => {
                 assert_eq!(walker.path, vec![g.centre(r, c), g.centre(r, c)], "{}", case.name);
@@ -755,21 +776,14 @@ fn the_held_pair_is_walked_until_the_path_comes_and_then_dropped_once() {
     let (a, b) = ends(&g);
     let held = g.centre(5, 2);
     let start = || fresh_four(vec![a.extend(0.0), held, g.centre(5, 5)], 1, true);
-    let (mut approach, mut walker, mut grid, mut w) = start();
+    let mut walking = start();
     assert_eq!(
-        (walker.path.clone(), walker.next),
+        (walking.walker.path.clone(), walking.walker.next),
         (vec![held, held], 1),
         "until the path comes: the pair"
     );
-    let step = walk_once(
-        &mut approach,
-        &mut w,
-        Some(&mut grid),
-        &mut walker,
-        &mut Blocked::default(),
-        a,
-        b,
-    );
+    let step = walking.step(a, b);
+    let walker = &walking.walker;
     assert!(
         matches!(step, Walk::Going(Some(_))),
         "the path comes on the second call: {step:?}"
@@ -785,17 +799,10 @@ fn the_held_pair_is_walked_until_the_path_comes_and_then_dropped_once() {
         walker.path
     );
     assert_eq!(walker.next, 1);
-    assert!(approach.growing, "the search grows the path it gave");
+    assert!(walking.approach.growing, "the search grows the path it gave");
     for _ in 0..3 {
-        walk_once(
-            &mut approach,
-            &mut w,
-            Some(&mut grid),
-            &mut walker,
-            &mut Blocked::default(),
-            a,
-            b,
-        );
+        walking.step(a, b);
+        let walker = &walking.walker;
         assert_eq!(
             walker.path.first().map(|p| p.xy()),
             Some(a),
@@ -805,22 +812,13 @@ fn the_held_pair_is_walked_until_the_path_comes_and_then_dropped_once() {
         assert!(walker.next >= 1, "the index not set back to 0");
     }
     // The hold acts once: a later call answering 4 again leaves the walker's path and index.
-    let (mut approach, mut walker, mut grid, mut w) = start();
+    let mut walking = start();
     let other = vec![g.centre(6, 6), g.centre(7, 7), g.centre(8, 6)];
-    walker.path = other.clone();
-    walker.next = 2;
-    walker.search = None;
-    let step = walk_once(
-        &mut approach,
-        &mut w,
-        Some(&mut grid),
-        &mut walker,
-        &mut Blocked::default(),
-        a,
-        b,
-    );
-    assert_eq!(step, Walk::Going(None), "the later call answers 4");
-    assert_eq!((walker.path, walker.next), (other, 2));
+    walking.walker.path = other.clone();
+    walking.walker.next = 2;
+    walking.walker.search = None;
+    assert_eq!(walking.step(a, b), Walk::Going(None), "the later call answers 4");
+    assert_eq!((walking.walker.path, walking.walker.next), (other, 2));
 }
 
 /// When the path request answers 4, the move update shall walk nothing that update and ask again at the next, making
@@ -1022,7 +1020,7 @@ fn within_the_band_the_walk_arrives_or_closes_in_for_a_sight() {
 
 /// A stall armed by its first update, then `n` standing updates of `ms`: the update it fails on, if any.
 fn stands_until(ms: f32, quick: bool, ai_level: i32, n: usize) -> Option<usize> {
-    let mut stall = crate::game::combat::melee_ring::Stall::default();
+    let mut stall = Stall::default();
     let here = Vec2::new(3.0, 3.0);
     assert!(!stall.stood(here, ms, quick, ai_level), "the first update is a step");
     (1..=n).find(|_| stall.stood(here, ms, quick, ai_level))
@@ -1059,7 +1057,7 @@ fn a_walker_standing_past_the_limit_fails() {
         );
     }
     // A step of 2 cm or more zeroes the count; a 1 cm step is standing.
-    let mut stall = crate::game::combat::melee_ring::Stall::default();
+    let mut stall = Stall::default();
     let mut here = Vec2::ZERO;
     for _ in 0..10 {
         assert!(!stall.stood(here, 100.0, true, 4));
@@ -1070,7 +1068,7 @@ fn a_walker_standing_past_the_limit_fails() {
         assert!(!stall.stood(here, 100.0, true, 4), "1000 ms is not past the limit");
     }
     assert!(stall.stood(here, 100.0, true, 4), "1100 ms is");
-    let mut short = crate::game::combat::melee_ring::Stall::default();
+    let mut short = Stall::default();
     let mut at = Vec2::ZERO;
     assert!(!short.stood(at, 100.0, true, 4));
     let failed = (0..20).find(|_| {
