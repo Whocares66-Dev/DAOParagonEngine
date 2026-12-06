@@ -314,10 +314,10 @@ mod tests {
     fn get_game_mode_0x005d5e70_answers_the_mode_the_last_switch_entered() {
         let mut world = crate::world::World::default();
         assert_eq!(i32::from(world.game_mode_controller().mode()), 0);
-        world.switch_mode_at_once(GameMode::Combat, false);
+        world.ask_and_take(GameMode::Combat, false);
         assert_eq!(world.game_mode_controller().mode(), GameMode::Combat);
         assert_eq!(i32::from(world.game_mode_controller().mode()), 1);
-        world.switch_mode_at_once(GameMode::Explore, false);
+        world.ask_and_take(GameMode::Explore, false);
         assert_eq!(world.game_mode_controller().mode(), GameMode::Explore);
         assert_eq!(i32::from(world.game_mode_controller().mode()), 0);
     }
@@ -371,7 +371,16 @@ mod tests {
                 GameMode::Fixed
             ]
         );
-        assert!(GameMode::Dialog.slots().takes_data && !GameMode::Explore.slots().takes_data);
+        let taking: Vec<_> = GameMode::ALL.into_iter().filter(|m| m.slots().takes_data).collect();
+        assert_eq!(
+            taking,
+            [
+                GameMode::Dialog,
+                GameMode::Cutscene,
+                GameMode::Pregame,
+                GameMode::Loading
+            ]
+        );
     }
 
     /// `Stub::ReturnFalse` (0x005C5E80) as Loading's slot 20 (vftable 0x00B108D4 + 0x50): its update does not reach
@@ -495,9 +504,9 @@ mod game_modes_tests {
     #[test]
     fn switch_mode_clears_the_stack_for_the_pregame_mode() {
         let mut world = World::default();
-        world.switch_mode_at_once(GameMode::Cutscene, true);
-        world.switch_mode_at_once(GameMode::Pregame, false);
-        world.switch_mode_at_once(GameMode::Movie, false);
+        world.ask_and_take(GameMode::Cutscene, true);
+        world.ask_and_take(GameMode::Pregame, false);
+        world.ask_and_take(GameMode::Movie, false);
         assert_eq!(world.game_mode_controller().requests().len(), 2);
         world.leave_cutscene();
         assert_eq!(world.game_mode_controller().mode(), GameMode::Pregame);
@@ -510,7 +519,7 @@ mod game_modes_tests {
     fn switch_mode_clears_the_stack_for_a_load_but_kind_3() {
         for (kind, kept) in [(3, 1), (7, 0)] {
             let mut world = World::default();
-            world.switch_mode_at_once(GameMode::Cutscene, true);
+            world.ask_and_take(GameMode::Cutscene, true);
             if kind == 3 {
                 world.ask_save(crate::save::ask::SaveAsked {
                     kind: crate::save::ask::SaveKind::PostCampaign,
@@ -520,7 +529,7 @@ mod game_modes_tests {
             } else {
                 world.ask_area_transition("a", "w", crate::scripting::value::OBJECT_INVALID);
             }
-            world.switch_mode_at_once(GameMode::Movie, false);
+            world.ask_and_take(GameMode::Movie, false);
             world.leave_cutscene();
             assert_eq!(world.game_mode_controller().mode(), GameMode::Loading);
             assert_eq!(world.game_mode_controller().requests().len(), kept, "kind {kind}");
@@ -532,10 +541,10 @@ mod game_modes_tests {
     #[test]
     fn switch_mode_takes_a_second_request_after_the_leave() {
         let mut world = World::default();
-        world.switch_mode_at_once(GameMode::Dialog, true);
-        world.switch_mode_at_once(GameMode::Explore, false);
+        world.ask_and_take(GameMode::Dialog, true);
+        world.ask_and_take(GameMode::Explore, false);
         assert!(world.game_mode_controller().requests().is_empty());
-        world.leave_dialogue_with(|w| w.switch_mode_at_once(GameMode::Movie, false));
+        world.leave_dialogue_with(|w| w.ask_mode(GameMode::Movie, false));
         assert_eq!(world.game_mode_controller().mode(), GameMode::Movie);
     }
 
@@ -544,10 +553,10 @@ mod game_modes_tests {
     #[test]
     fn set_game_mode_turns_saving_off_at_the_request_of_a_no_saving_base_mode() {
         let (mut w, _) = crate::test_support::world();
-        w.switch_mode_at_once(GameMode::Explore, true);
+        w.ask_and_take(GameMode::Explore, true);
         w.enter_gui_mode(false);
         assert!(saving_enabled(&w), "the screen leaves the flag on");
-        w.switch_mode_at_once(GameMode::Combat, false);
+        w.ask_and_take(GameMode::Combat, false);
         assert_eq!(
             w.game_mode_controller().mode(),
             GameMode::Gui,
@@ -589,8 +598,8 @@ mod game_modes_tests {
         w.set_money(prop, 5);
         w.effects_mut(live).unwrap().push(effect(false));
         w.effects_mut(prop).unwrap().extend([effect(false), effect(true)]);
-        w.switch_mode_at_once(GameMode::Explore, true);
-        w.switch_mode_at_once(GameMode::Dialog, true);
+        w.ask_and_take(GameMode::Explore, true);
+        w.ask_and_take(GameMode::Dialog, true);
         assert!(
             w.effects(live).unwrap()[0].visual.is_made(),
             "a live creature keeps its visual"
@@ -617,9 +626,9 @@ mod game_modes_tests {
             visual: crate::game::effects::Visual::Made,
             ..EffectData::default()
         });
-        w.switch_mode_at_once(GameMode::Explore, true);
+        w.ask_and_take(GameMode::Explore, true);
         assert!(w.effects(prop).unwrap()[0].visual.is_made());
-        w.switch_mode_at_once(GameMode::Cutscene, true);
+        w.ask_and_take(GameMode::Cutscene, true);
         assert!(!w.effects(prop).unwrap()[0].visual.is_made());
     }
 
@@ -696,7 +705,7 @@ mod game_modes_tests {
     #[test]
     fn take_request_waits_under_a_mode_that_takes_none() {
         let mut world = World::default();
-        world.switch_mode_at_once(GameMode::Cutscene, true);
+        world.ask_and_take(GameMode::Cutscene, true);
         world.set_game_mode(GameMode::Movie, false);
         world.tick(1.0);
         world.tick(2.0);
@@ -815,7 +824,7 @@ mod game_modes_tests {
         assert_eq!(world.game_mode_controller().previous_mode(), GameMode::Gui);
 
         let mut world = World::default();
-        world.switch_mode_at_once(GameMode::Dialog, true);
+        world.ask_and_take(GameMode::Dialog, true);
         world.set_game_mode(GameMode::PartyPicker, false);
         world.tick(1.0);
         assert_eq!(
@@ -826,7 +835,7 @@ mod game_modes_tests {
 
         // The start menu is interruptible (GameModePregame vftable 0x00B06CE4, slot 12 +0x30 = 0x004137C0, `MOV AL,1; RET`).
         let mut world = World::default();
-        world.switch_mode_at_once(GameMode::Pregame, true);
+        world.ask_and_take(GameMode::Pregame, true);
         world.set_game_mode(GameMode::PartyPicker, false);
         world.tick(1.0);
         assert_eq!(world.game_mode_controller().mode(), GameMode::PartyPicker);
@@ -855,7 +864,7 @@ mod game_modes_tests {
             GameMode::PartyPicker,
             "the take waits"
         );
-        assert!(world.mode_request_waits(GameMode::Gui));
+        assert!(!world.takes_request_now(), "the request still waits");
     }
 
     /// `GameModeGUI::IsFinished` 0x00718730 (`ADD ECX, 0x84`, then `MOV AL, [ECX + 0xC]` at 0x00838210) answers false while
@@ -999,7 +1008,6 @@ mod game_modes_tests {
             GameMode::Gui,
             "the stack's request is taken before the base slot's explore"
         );
-        assert!(!world.mode_request_waits(GameMode::Gui));
 
         let mut world = World::default();
         world.set_game_mode(GameMode::PartyPicker, false);

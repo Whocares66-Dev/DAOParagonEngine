@@ -79,7 +79,7 @@ impl Functions<'_> {
         // GameModePregame (0x0064CB50) tears the module down first (0x005D6A50). The music object's byte +0x94
         // (0x0066A61D) is set to bShowCredits: "end-of-game credits", which the credits' start (0x005BBA20) plays
         // `music/_EndOfGameCredits` for (`end_credits_music`). The pregame data's scene (+4) is 62, the credits, with
-        // bShowCredits, else -1 (`pregame_scene`). A pending module (g_eclipseGame+0xF0) would be loaded in
+        // bShowCredits, else -1 (`PregameData::scene`). A pending module (g_eclipseGame+0xF0) would be loaded in
         // PREGAME's place, but only `-autologin` or command.ini writes it (0x00404B10), so a normal game always
         // takes the PREGAME path (game_modes.md "Byte and pending module"); the telemetry is not sent. The
         // credits' scene and the main menu are the host's.
@@ -551,7 +551,7 @@ mod tests {
         use crate::gui::GameMode;
         for (status, mode) in [(0, GameMode::Explore), (1, GameMode::Explore), (2, GameMode::Combat)] {
             let mut w = crate::world::World::default();
-            w.switch_mode_at_once(mode, true);
+            w.ask_and_take(mode, true);
             w.game_mode_controller_mut().clear_requests();
             w.interface_mut().party_picker = status;
             let (ran, _, _) = show_party_picker_gui(&mut w, Vec::new());

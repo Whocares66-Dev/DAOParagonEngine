@@ -937,7 +937,15 @@ mod start_tests {
         {
             let world = rules::rules(app.world());
             assert!(!world.paused(), "unpaused before the request");
-            assert_eq!(world.interface().pregame_scene, -1);
+            let data = world
+                .game_mode_controller()
+                .requests()
+                .front()
+                .and_then(|r| match &r.data {
+                    Some(paragon_core::gui::ModeData::Pregame(data)) => Some(data.scene),
+                    _ => None,
+                });
+            assert_eq!(data, Some(-1), "the request carries the data, no scene");
             assert_eq!(
                 world.game_mode_controller().mode(),
                 before,

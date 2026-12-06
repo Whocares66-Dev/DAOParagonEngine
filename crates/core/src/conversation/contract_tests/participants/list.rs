@@ -748,7 +748,7 @@ fn a_dialogue_holds_a_participant_from_its_add_until_its_record_is_erased() {
         let (mut w, a) = world_with(ObjectType::Creature, "a", Vec3::ZERO);
         let b = w.add(ObjectType::Creature, "b", "b", w.module(), Vec3::ZERO);
         let other = w.add(ObjectType::Creature, "other", "other", w.module(), Vec3::ZERO);
-        w.switch_mode_at_once(GameMode::Dialog, true);
+        w.ask_and_take(GameMode::Dialog, true);
         let mut list = Participants::default();
         admit(&mut w, &mut list, a);
         admit(&mut w, &mut list, b);
@@ -765,8 +765,8 @@ fn a_dialogue_holds_a_participant_from_its_add_until_its_record_is_erased() {
 #[test]
 fn nothing_is_a_participant_while_the_mode_is_left_or_its_conversation_deleted() {
     let (mut w, a) = world_with(ObjectType::Creature, "a", Vec3::ZERO);
-    w.switch_mode_at_once(GameMode::Explore, true);
-    w.switch_mode_at_once(GameMode::Dialog, true);
+    w.ask_and_take(GameMode::Explore, true);
+    w.ask_and_take(GameMode::Dialog, true);
     w.insert_frozen(a);
     w.insert_scene_bound(a);
     w.conversation_state_mut().ending = true;
@@ -786,7 +786,7 @@ fn nothing_is_a_participant_while_the_mode_is_left_or_its_conversation_deleted()
 fn with_no_conversation_the_dialogues_cut_actors_are_its_participants() {
     let (mut w, a) = world_with(ObjectType::Creature, "a", Vec3::ZERO);
     let b = w.add(ObjectType::Creature, "b", "b", w.module(), Vec3::ZERO);
-    w.switch_mode_at_once(GameMode::Dialog, true);
+    w.ask_and_take(GameMode::Dialog, true);
     w.insert_scene_bound(a);
     assert!(w.is_participant(a) && w.object_in_dialog_or_cutscene(a));
     assert!(!w.is_participant(b));

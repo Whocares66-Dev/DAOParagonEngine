@@ -408,10 +408,10 @@ fn nothing_regenerates_in_a_cutscene() {
     let c = creature(&mut w, area, 0, Vec3::ZERO);
     rates(&mut w, c);
     frames(&mut w, &Sight::default(), &[16.0]);
-    w.switch_mode_at_once(GameMode::Cutscene, true);
+    w.ask_and_take(GameMode::Cutscene, true);
     frames(&mut w, &Sight::default(), &[6001.0, 6001.0]);
     assert_eq!(get(&mut w, c, HEALTH, CURRENT), 50.0);
-    w.switch_mode_at_once(GameMode::Explore, true);
+    w.leave_cutscene();
     frames(&mut w, &Sight::default(), &[3001.0]);
     assert_eq!(get(&mut w, c, HEALTH, CURRENT), 53.0, "after it, a step");
 }

@@ -107,7 +107,7 @@ pub(super) fn update(w: &mut World, now: f64) {
 
 /// `entered` made current as the game enters it, by its request and the controller's update: a conversation asked
 /// for (accepted), a cut loaded, a movie played, a full-screen panel opened, a saved game's load; any other mode by a
-/// forced request.
+/// forced request with the datum its mode takes (the start menu's).
 pub(super) fn enter(w: &mut World, entered: GameMode) {
     match entered {
         GameMode::Dialog => ask_conversation(w),
@@ -115,7 +115,7 @@ pub(super) fn enter(w: &mut World, entered: GameMode) {
         GameMode::Movie => w.play_movie(""),
         GameMode::Gui => w.ask_gui_mode(),
         GameMode::Loading => w.ask_game_load(),
-        other => w.set_game_mode(other, true),
+        other => w.ask_mode(other, true),
     }
     w.update_game_mode(&mut NoHost);
     assert_eq!(mode(w), entered, "fixture: {entered:?} entered");

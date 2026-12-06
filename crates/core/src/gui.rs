@@ -96,9 +96,8 @@ pub struct ModeRequest {
     pub data: Option<ModeData>,
 }
 
-/// What a request for a mode that takes data carries (`GameModeData` and its derived records). The front end's and the
-/// loading mode's records are not here: their popup and load kind are still fields of the interface, so a request for
-/// either is taken without a datum.
+/// What a request for a mode that takes data carries (`GameModeData` and its derived records): a request for one of
+/// the four modes whose slot 9 answers true ([`ModeSlots::takes_data`]) is dropped by the take where it carries none.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ModeData {
     /// `GameModeCutsceneData` (made by 0x00692150): the cut's name and LoadCutscene's replacements, which the host plays.
@@ -111,14 +110,37 @@ pub enum ModeData {
     /// `GameModeLoadingData`: the load's kind and what its routine needs, which the loading mode's `AcceptData`
     /// (0x006C6D90) takes.
     Loading(crate::game_modes::game_mode_loading::LoadingRequest),
+    /// `GameModePregameData`: what the start menu shows as it is entered, which its `AcceptData` (0x0064CA30) takes.
+    Pregame(PregameData),
 }
 
-impl GameMode {
-    /// Whether a request for the mode must carry the datum this record models (slot 0x24, `TakesData`, asked in
-    /// `TakeRequest` at 0x00640DA4): the conversation, the cutscene and the load. The front end takes data in the exe
-    /// too; its popup is not in the request here ([`ModeData`]).
-    pub fn takes_request_data(self) -> bool {
-        matches!(self, GameMode::Dialog | GameMode::Cutscene | GameMode::Loading)
+/// `GameModePregameData` (0x0C bytes: +4 the scene, +8 the box), which `GameModePregame::AcceptData` (0x0064CA30) copies into
+/// the mode (+0x84, +0x88) as the take hands it over, and the mode's enter (0x0064CB50) shows: the box where there is one
+/// (`ShowPopup` at 0x0064CCC4), then the scene where it is not [`screens::NO_PREGAME_SCENE`] (`ShowAndPushScene` at
+/// 0x0064CCD7). Only `ReturnToStartMenu` (0x005DD310: the credits' scene with bShowCredits, else none) and a failed load
+/// (`FailLoad` 0x006C5A60: no scene, the failure's box) make one. With them the name of the module whose own credits the
+/// scene is to show, which `ReturnToStartMenu` writes into the credits scene in its call (0x005DD440 to 0x005DD4CF); here
+/// it goes with the scene, and the host's enter names the file by it, having the resources
+/// ([`mode_effects::return_to_start_menu_credits_name`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PregameData {
+    /// The scene pushed (+4): 62, the credits, or none.
+    pub scene: i32,
+    /// The box shown (+8): a failed load's.
+    pub popup: Option<Popup>,
+    /// The module whose credits the scene shows: none without credits or without a module.
+    pub credits_module: Option<String>,
+}
+
+impl Default for PregameData {
+    /// No scene and no box: the box the mode's constructor (0x0064D520) clears; its scene it leaves unwritten, and no enter
+    /// comes before a request's data is taken.
+    fn default() -> Self {
+        PregameData {
+            scene: screens::NO_PREGAME_SCENE,
+            popup: None,
+            credits_module: None,
+        }
     }
 }
 
@@ -483,7 +505,7 @@ pub struct Interface {
     /// `LodManager::Update`, so no object gets a LOD band. See [`crate::world::World::set_loading_lod`].
     pub loading_lod: bool,
     /// The loading mode's small answers (`IsFinished` 0x006C51E0, `IsInterruptible` 0x006C58C0), which the controller's take reads
-    /// ([`crate::world::World::mode_request_waits`]): the load is under way from the take of its request
+    /// ([`crate::world::World::takes_request_now`]): the load is under way from the take of its request
     /// ([`crate::world::World::accept_loading`]) until its routine or its failure ends it.
     pub loading: crate::gui::mode_effects::LoadingFlags,
     /// The loading state's error code (the dword at +0 of the state `GameModeLoading` +0x130 points to): 0 for none, the
@@ -496,17 +518,10 @@ pub struct Interface {
     /// (0x005BBB00) puts `music/_menu` back and clears it (DAOLib dev/script_commands/game_modes.md). The host's music
     /// reads it.
     pub end_credits_music: bool,
-    /// The GUI scene ShowStartMenu's `GameModePregameData` (+4) has the pregame mode push: 62 (the credits) with
-    /// bShowCredits, else -1 for none (0x005DD310). The host's pregame mode takes it.
-    pub pregame_scene: i32,
-    /// The module's name `ReturnToStartMenu` (0x005DD310) looks for its own credits under with bShowCredits
-    /// (`GetModule` at 0x005DD442, `ForScript_GetName` at 0x005DD452), taken before the pregame mode's enter unloads the
-    /// module: none without credits or without a module. The host's enter names the credits file by it
-    /// ([`crate::gui::mode_effects::return_to_start_menu_credits_name`]).
-    pub pregame_credits_module: Option<String>,
-    /// The message box the pregame data (+8) has the pregame mode show as it is entered (`GameModePregame::Enter`
-    /// 0x0064CB50, `ShowPopup` at 0x0064CCC4): a failed load's ([`crate::world::World::fail_load`]), none otherwise.
-    pub pregame_popup: Option<Popup>,
+    /// The start menu's data as its mode holds it (`GameModePregame` +0x84 the scene, +0x88 the box): the data of the
+    /// request the take last handed it (`AcceptData` 0x0064CA30), which its enter shows (the box here,
+    /// [`crate::world::World::enter_game_mode`]; the scene the host's).
+    pub pregame: PregameData,
     /// The HUD's seven scenes as the last mode switch left them ([`Interface::on_game_mode_changed`]); the Escape menu's show
     /// hides them whatever the switch left (`GUIMainMenu::OnShow` 0x0072E130 → `HideHud`).
     pub hud: views::Hud,
@@ -745,9 +760,7 @@ impl Default for Interface {
             loading: Default::default(),
             loading_error: 0,
             end_credits_music: false,
-            pregame_scene: -1,
-            pregame_credits_module: None,
-            pregame_popup: None,
+            pregame: PregameData::default(),
             hud: Default::default(),
             hud_closed: false,
             full_screen_panel: false,

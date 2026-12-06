@@ -19,7 +19,7 @@ fn world_in(mode: GameMode) -> World {
     w.set_game_mode(GameMode::Explore, true);
     w.update_game_mode(&mut NoHost);
     if mode != GameMode::Explore {
-        w.set_game_mode(mode, true);
+        w.ask_mode(mode, true);
         w.update_game_mode(&mut NoHost);
     }
     w

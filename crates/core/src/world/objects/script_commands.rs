@@ -1238,10 +1238,10 @@ mod reactivate_hostiles_tests {
     fn a_dialogue_mode_whose_conversation_shows_no_line_deactivates_no_hostile() {
         let (mut w, area) = scene();
         let hostile = grouped(&mut w, area, 1);
-        w.switch_mode_at_once(GameMode::Dialog, true);
+        w.ask_and_take(GameMode::Dialog, true);
         assert!(active(&w, hostile));
         w.set_active(hostile, false);
-        w.switch_mode_at_once(GameMode::Explore, true);
+        w.leave_dialogue();
         assert!(
             !active(&w, hostile),
             "made inactive by another cause: the leave lists and activates none"
@@ -1255,11 +1255,11 @@ mod reactivate_hostiles_tests {
         let (mut w, area) = scene();
         let alive = grouped(&mut w, area, 1);
         let dying = grouped(&mut w, area, 1);
-        w.switch_mode_at_once(GameMode::Dialog, true);
+        w.ask_and_take(GameMode::Dialog, true);
         super::deactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
         assert!(!active(&w, alive) && !active(&w, dying));
         w.set_dead_for_test(dying, true);
-        w.switch_mode_at_once(GameMode::Explore, true);
+        w.leave_dialogue();
         assert!(active(&w, alive));
         assert!(active(&w, dying));
     }
@@ -1271,13 +1271,13 @@ mod reactivate_hostiles_tests {
         let (mut w, area) = scene();
         let gone = grouped(&mut w, area, 1);
         let kept = grouped(&mut w, area, 1);
-        w.switch_mode_at_once(GameMode::Dialog, true);
+        w.ask_and_take(GameMode::Dialog, true);
         super::deactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
         assert!(!active(&w, gone) && !active(&w, kept));
         crate::world::destroy::queue(&mut w, gone, 0);
         w.destroy_due();
         assert!(w.get(gone).is_none());
-        w.switch_mode_at_once(GameMode::Explore, true);
+        w.leave_dialogue();
         assert!(w.get(gone).is_none());
         assert!(active(&w, kept));
     }
@@ -1288,9 +1288,9 @@ mod reactivate_hostiles_tests {
     fn reactivate_hostiles_0x0068f7a0_empties_the_list() {
         let (mut w, area) = scene();
         let c = grouped(&mut w, area, 1);
-        w.switch_mode_at_once(GameMode::Dialog, true);
+        w.ask_and_take(GameMode::Dialog, true);
         super::deactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
-        w.switch_mode_at_once(GameMode::Explore, true);
+        w.leave_dialogue();
         assert!(active(&w, c));
         w.set_active(c, false);
         super::reactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
@@ -1308,11 +1308,11 @@ mod reactivate_hostiles_tests {
             grouped(&mut w, area, 1),
             grouped(&mut w, area, 1),
         ];
-        w.switch_mode_at_once(GameMode::Dialog, true);
+        w.ask_and_take(GameMode::Dialog, true);
         super::deactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
         assert!(listed.iter().all(|&c| !active(&w, c)));
         w.visuals_mut().take(|o| matches!(o, VisualOrder::Activity(_)));
-        w.switch_mode_at_once(GameMode::Explore, true);
+        w.leave_dialogue();
         let activated: Vec<u32> = w
             .visuals()
             .activity()
@@ -1330,11 +1330,11 @@ mod reactivate_hostiles_tests {
         let (mut w, area) = scene();
         let hostile = grouped(&mut w, area, 1);
         let friend = grouped(&mut w, area, 2);
-        w.switch_mode_at_once(GameMode::Dialog, true);
+        w.ask_and_take(GameMode::Dialog, true);
         super::deactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
         assert!(active(&w, friend), "a friend is not deactivated, so not listed");
         w.set_active(friend, false);
-        w.switch_mode_at_once(GameMode::Explore, true);
+        w.leave_dialogue();
         assert!(active(&w, hostile));
         assert!(!active(&w, friend));
     }
@@ -1379,7 +1379,7 @@ mod deactivate_hostiles_tests {
         let (mut w, area) = scene();
         let c = grouped(&mut w, area, 1);
         assert!(w.creature_data(c).hostility.is_hostile);
-        w.switch_mode_at_once(GameMode::Dialog, true);
+        w.ask_and_take(GameMode::Dialog, true);
         super::deactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
         assert!(!active(&w, c));
         assert_eq!(w.dialog_deactivated, [c]);
@@ -1562,7 +1562,7 @@ mod clear_type2_effect_visuals_in_area_tests {
 
     /// `mode` entered by the controller's switch, its host holding the tables.
     fn enter(w: &mut World, mode: GameMode) {
-        w.switch_mode_at_once_with(mode, true, &mut WithChests);
+        w.ask_and_take_with(mode, true, &mut WithChests);
     }
 
     fn stopped(w: &World, o: u32) -> Vec<bool> {

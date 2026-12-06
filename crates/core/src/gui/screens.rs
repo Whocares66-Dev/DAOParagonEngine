@@ -483,9 +483,11 @@ mod tests {
     fn game_mode_pregame_enter_0x0064cb50_pushes_the_credits_the_data_holds() {
         let mut w = World::default();
         w.return_to_start_menu(true);
-        assert_eq!(w.interface().pregame_scene, Screen::Credits.id());
+        // The controller's take hands the request's data to the mode (`AcceptData` 0x0064CA30).
+        w.update_game_mode(&mut crate::game_modes::game_mode_controller::NoHost);
+        assert_eq!(w.interface().pregame.scene, Screen::Credits.id());
         let mut t = Tree {
-            pregame_scene: w.interface().pregame_scene,
+            pregame_scene: w.interface().pregame.scene,
             ..Tree::default()
         };
         t.game_mode_pregame_enter("en-us", |_| false);
@@ -502,9 +504,11 @@ mod tests {
         let mut w = World::default();
         w.module_lists_mut().module_name = "Awakening".into();
         w.return_to_start_menu(true);
+        // The controller's take hands the request's data to the mode (`AcceptData` 0x0064CA30).
+        w.update_game_mode(&mut crate::game_modes::game_mode_controller::NoHost);
         let mut t = Tree {
-            pregame_scene: w.interface().pregame_scene,
-            pregame_credits_module: w.interface().pregame_credits_module.clone(),
+            pregame_scene: w.interface().pregame.scene,
+            pregame_credits_module: w.interface().pregame.credits_module.clone(),
             ..Tree::default()
         };
         t.game_mode_pregame_enter("en-us", |f| f == "awakening_en-us.cre");
@@ -519,9 +523,11 @@ mod tests {
         let mut w = World::default();
         w.module_lists_mut().module_name = "Single Player".into();
         w.return_to_start_menu(true);
+        // The controller's take hands the request's data to the mode (`AcceptData` 0x0064CA30).
+        w.update_game_mode(&mut crate::game_modes::game_mode_controller::NoHost);
         let mut t = Tree {
-            pregame_scene: w.interface().pregame_scene,
-            pregame_credits_module: w.interface().pregame_credits_module.clone(),
+            pregame_scene: w.interface().pregame.scene,
+            pregame_credits_module: w.interface().pregame.credits_module.clone(),
             ..Tree::default()
         };
         t.game_mode_pregame_enter("en-us", |f| f == "dao_en-us.cre");
@@ -535,9 +541,11 @@ mod tests {
         let mut w = World::default();
         w.module_lists_mut().module_name = "Awakening".into();
         w.return_to_start_menu(false);
+        // The controller's take hands the request's data to the mode (`AcceptData` 0x0064CA30).
+        w.update_game_mode(&mut crate::game_modes::game_mode_controller::NoHost);
         let mut t = Tree {
-            pregame_scene: w.interface().pregame_scene,
-            pregame_credits_module: w.interface().pregame_credits_module.clone(),
+            pregame_scene: w.interface().pregame.scene,
+            pregame_credits_module: w.interface().pregame.credits_module.clone(),
             credits_name: "earlier_en-us.cre".into(),
             ..Tree::default()
         };
@@ -552,9 +560,11 @@ mod tests {
     fn game_mode_pregame_enter_0x0064cb50_pushes_nothing_for_minus_one() {
         let mut w = World::default();
         w.return_to_start_menu(false);
-        assert_eq!(w.interface().pregame_scene, NO_PREGAME_SCENE);
+        // The controller's take hands the request's data to the mode (`AcceptData` 0x0064CA30).
+        w.update_game_mode(&mut crate::game_modes::game_mode_controller::NoHost);
+        assert_eq!(w.interface().pregame.scene, NO_PREGAME_SCENE);
         let mut t = Tree {
-            pregame_scene: w.interface().pregame_scene,
+            pregame_scene: w.interface().pregame.scene,
             ..Tree::default()
         };
         t.game_mode_pregame_enter("en-us", |_| false);
@@ -1722,7 +1732,7 @@ mod tests {
     #[test]
     fn handle_message_hide_full_screen_gui_message_0x0060b2e0_finishes_character_creation() {
         let mut world = World::default();
-        world.switch_mode_at_once(GameMode::Explore, true);
+        world.ask_and_take(GameMode::Explore, true);
         world.set_game_mode(GameMode::CharGen, false);
         world.tick(0.0);
         assert_eq!(world.game_mode_controller().mode(), GameMode::CharGen);
@@ -1738,7 +1748,7 @@ mod tests {
     #[test]
     fn handle_message_hide_full_screen_gui_message_0x0060b2e0_without_the_folder_only_pops() {
         let mut world = World::default();
-        world.switch_mode_at_once(GameMode::Explore, true);
+        world.ask_and_take(GameMode::Explore, true);
         world.set_game_mode(GameMode::CharGen, false);
         world.tick(0.0);
         assert_eq!(world.game_mode_controller().mode(), GameMode::CharGen);

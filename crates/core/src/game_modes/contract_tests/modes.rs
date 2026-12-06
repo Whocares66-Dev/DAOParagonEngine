@@ -337,7 +337,7 @@ fn only_the_dialogue_mode_is_marked_finished() {
     update(&mut w, 1.0);
     assert_eq!(mode(&w), GameMode::Movie, "the movie still plays");
     ask_conversation(&mut w);
-    assert!(!w.dialogue_finished());
+    assert!(!w.modes.dialog.finished);
 }
 
 /// The movie's ducking stop, as the movie mode asks it.
@@ -389,14 +389,13 @@ fn a_start_up_movie_returns_to_the_start_menu_once() {
         let mut w = world_in(GameMode::Movie);
         w.interface_mut().movie.return_to_start_menu = start_up;
         assert!(w.set_paused(true));
-        w.interface_mut().pregame_scene = 7;
         w.finish_movie();
         w.finish_movie();
         assert_eq!(w.paused(), paused_after, "{case}");
         assert_eq!(waiting(&w), filed, "{case}: filed once, not switched");
         assert!(w.game_mode_controller().requests().iter().all(|r| !r.force), "{case}");
         if start_up {
-            assert_eq!(w.interface().pregame_scene, -1, "{case}: no scene");
+            assert_eq!(w.pregame_asked().map(|d| d.scene), Some(-1), "{case}: no scene");
             update(&mut w, 1.0);
             assert_eq!(mode(&w), GameMode::Pregame, "{case}");
         }

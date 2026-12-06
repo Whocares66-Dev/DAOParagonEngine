@@ -908,7 +908,7 @@ mod tests {
             LoadKind::NewGame,
         ] {
             let mut world = crate::world::World::default();
-            world.switch_mode_at_once(GameMode::Explore, true);
+            world.ask_and_take(GameMode::Explore, true);
             let request = LoadRequest::for_kind(kind as i32, crate::save::ask::SaveKind::Manual.number());
             assert!(accepts_load_request(request, world.game_mode_controller()), "{kind:?}");
             world.begin_loading(kind as i32);

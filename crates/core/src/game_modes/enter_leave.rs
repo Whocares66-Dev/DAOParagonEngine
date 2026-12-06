@@ -203,10 +203,10 @@ impl World {
         }
     }
 
-    /// `GameModePregame::Enter` (0x0064CB50): the box its data holds shown (+0x88 not null, `ShowPopup` 0x00606BD0 at
-    /// 0x0064CCC4), a failed load's ([`Self::fail_load`]).
+    /// `GameModePregame::Enter` (0x0064CB50): the box of the data its `AcceptData` took shown (+0x88 not null, `ShowPopup`
+    /// 0x00606BD0 at 0x0064CCC4), a failed load's ([`Self::fail_load`]).
     fn pregame_mode_enter(&mut self) {
-        if let Some(popup) = self.interface_mut().pregame_popup.take() {
+        if let Some(popup) = self.interface_mut().pregame.popup.take() {
             self.interface_mut().popups.push(popup);
         }
     }

@@ -275,8 +275,8 @@ fn a_scan_lists_a_creature_in_conversation_without_its_enter() {
     let (mut w, area) = scan_world();
     let c = creature_at(&mut w, area, 0.5);
     let aoe = sphere_at(&mut w, area, 0.0, 1.0);
-    w.switch_mode_at_once(GameMode::Explore, true);
-    w.switch_mode_at_once(GameMode::Dialog, true);
+    w.ask_and_take(GameMode::Explore, true);
+    w.ask_and_take(GameMode::Dialog, true);
     w.insert_frozen(c);
     let mut got = Vec::new();
     w.leave_dialogue_with(|w| {

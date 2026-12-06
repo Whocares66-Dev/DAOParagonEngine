@@ -4,7 +4,7 @@
 //!
 //! - **ShowStartMenu** (362, 0x0066A5A0) sets the music object's +0x94, "end-of-game credits", to bShowCredits (the script
 //!   world's `end_credits_music`), and 0x005DD310 asks GM_PREGAME (8) with a `GameModePregameData` whose scene is 62 with
-//!   credits, else -1 (`pregame_scene`). With credits it names the credits `dao` (0x00AEB428), or the module's own where
+//!   credits, else -1 (`PregameData::scene`). With credits it names the credits `dao` (0x00AEB428), or the module's own where
 //!   that names a resource (0x0064CD70 makes `<name>_<language>.cre`, 0x00B06C38): the module's name is kept with the
 //!   scene (`pregame_credits_module`) and the enter names the file (`return_to_start_menu_credits_name`).
 //! - **GameModePregame's enter** (0x0064CB50) tears the module down (here `savegame::start_over`, the Escape menu's Quit),
@@ -82,11 +82,11 @@ pub(crate) fn pregame(
     if t.front_end == 2 && controller.mode() == GameMode::Pregame && !t.to_start_menu {
         info!(
             "front end: ShowStartMenu (credits music {}, scene {})",
-            i.end_credits_music, i.pregame_scene
+            i.end_credits_music, i.pregame.scene
         );
         t.end_credits = i.end_credits_music;
-        t.pregame_scene = i.pregame_scene;
-        t.pregame_credits_module = i.pregame_credits_module.clone();
+        t.pregame_scene = i.pregame.scene;
+        t.pregame_credits_module = i.pregame.credits_module.clone();
         t.to_start_menu = true;
         return;
     }

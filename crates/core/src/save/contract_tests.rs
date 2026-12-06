@@ -112,7 +112,7 @@ pub(super) fn world_in(setting: Setting) -> World {
                 GameMode::Dialog => crate::world::state::tests_support::ask_conversation(&mut w),
                 GameMode::Cutscene => w.load_cutscene("cut".to_owned(), Vec::new()),
                 GameMode::Movie => w.play_movie(""),
-                other => w.set_game_mode(other, true),
+                other => w.ask_mode(other, true),
             }
             w.update_game_mode(&mut crate::game_modes::game_mode_controller::NoHost);
             assert_eq!(w.game_mode_controller().mode(), mode, "fixture: {mode:?}");

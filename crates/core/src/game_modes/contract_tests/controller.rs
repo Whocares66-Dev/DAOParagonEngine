@@ -329,7 +329,7 @@ fn a_finished_holding_mode_gives_way_to_the_queue_then_the_base_request() {
         Ended { case: "a cut: the base request filed during it", start: Cutscene, during: |w| w.set_game_mode(Combat, false), entered: Combat },
         Ended { case: "a cut: a conversation asked during it", start: Cutscene, during: |w| { ask_conversation(w); w.set_game_mode(Combat, false) }, entered: Dialog },
         Ended { case: "a cut: the explore it was asked from", start: Cutscene, during: |_| {}, entered: Explore },
-        Ended { case: "a conversation: the front end asked during it", start: Dialog, during: |w| { w.set_game_mode(Pregame, false); w.set_game_mode(Combat, false) }, entered: Pregame },
+        Ended { case: "a conversation: the front end asked during it", start: Dialog, during: |w| { w.ask_mode(Pregame, false); w.set_game_mode(Combat, false) }, entered: Pregame },
     ];
     for Ended {
         case,
@@ -369,7 +369,7 @@ fn entering_the_front_end_or_a_load_discards_the_queue() {
     use GameMode::*;
     #[rustfmt::skip]
     let cases = [
-        Cleared { case: "the front end", ask: |w| w.set_game_mode(Pregame, false), entered: Pregame, kept: 0 },
+        Cleared { case: "the front end", ask: |w| w.ask_mode(Pregame, false), entered: Pregame, kept: 0 },
         Cleared { case: "an area transition", ask: |w| w.ask_area_transition("a", "w", OBJECT_INVALID), entered: Loading, kept: 0 },
         Cleared { case: "a post-campaign save", ask: |w| w.ask_save(SaveAsked { kind: SaveKind::PostCampaign, slot: 1, description: String::new() }), entered: Loading, kept: 1 },
         Cleared { case: "a panel", ask: |w| w.set_game_mode(Gui, false), entered: Gui, kept: 1 },
@@ -405,6 +405,23 @@ fn a_data_modes_request_with_no_data_is_dropped_and_ends_the_take() {
     );
     trace.never(&Shown::Mode(GameMode::Cutscene));
     trace.within_updates(2, 2, &Shown::Mode(GameMode::Movie));
+}
+
+/// If the start menu is asked for with no data, as a script's SetGameMode(GM_PREGAME) asks for it, then the controller
+/// shall drop the request at the next update and stay in the mode; asked with its data, as ReturnToStartMenu asks, it
+/// shall enter the start menu at the next update. [GameModePregame slot 9 `Stub::ReturnTrue`; TakeRequest 0x00640C60: the
+/// return 0 after slot 0x24; ScriptCommand::SETGAMEMODE 0x0065E4E0 `SetGameMode(mode, 0, 0)`; ReturnToStartMenu
+/// 0x005DD310 at 0x005DD51F]
+#[test]
+fn the_start_menu_asked_without_its_data_is_dropped() {
+    let mut w = world();
+    w.set_game_mode(GameMode::Pregame, false);
+    update(&mut w, 1.0);
+    assert_eq!(mode(&w), GameMode::Explore);
+    assert!(waiting(&w).is_empty(), "dropped by the take");
+    w.return_to_start_menu(false);
+    update(&mut w, 2.0);
+    assert_eq!(mode(&w), GameMode::Pregame);
 }
 
 /// If the dialogue mode refuses a conversation offered, then the controller shall at that update enter the next queued

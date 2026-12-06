@@ -114,10 +114,18 @@ impl World {
         self.set_paused(false);
         // `GetModule` (0x005D4FC0 at 0x005DD442, `JZ` at 0x005DD449), then its name (`ForScript_GetName`, CALL at 0x005DD452).
         let module = self.get(self.module()).map(|_| self.module_lists().module_name.clone());
-        self.interface_mut().pregame_credits_module = module.filter(|_| credits); // `TEST EDI` at 0x005DD3FB
-        self.interface_mut().pregame_scene = if credits { 62 } else { -1 };
-        // Filed, not switched (`SetGameMode(8, 0, data)`, the CALL at 0x005DD51F): the controller's update takes it.
-        self.set_game_mode(GameMode::Pregame, false);
+        let data = crate::gui::PregameData {
+            scene: if credits { 62 } else { -1 }, // 0x005DD4F4
+            popup: None,
+            credits_module: module.filter(|_| credits), // `TEST EDI` at 0x005DD3FB
+        };
+        // Filed with its data, not switched (`SetGameMode(8, 0, data)`, the CALL at 0x005DD51F): the controller's update
+        // takes it.
+        self.game_mode_controller_mut().set_game_mode(
+            GameMode::Pregame,
+            false,
+            Some(crate::gui::ModeData::Pregame(data)),
+        );
     }
 }
 
@@ -267,7 +275,7 @@ mod tests {
     #[test]
     fn unload_module_0x005d6a50_keeps_the_game_mode_controller() {
         let mut w = World::default();
-        w.switch_mode_at_once(GameMode::Pregame, true);
+        w.ask_and_take(GameMode::Pregame, true);
         w.set_game_mode(GameMode::Movie, false);
         let before = w.game_mode_controller().requests().len();
         w.unload_module(World::default());
@@ -334,7 +342,7 @@ mod tests {
     #[test]
     fn return_to_start_menu_0x005dd310_files_pregame_unforced() {
         let mut w = World::default();
-        w.switch_mode_at_once(GameMode::Explore, true);
+        w.ask_and_take(GameMode::Explore, true);
         w.return_to_start_menu(true);
         assert_eq!(w.game_mode_controller().mode(), GameMode::Explore);
         let request = w.game_mode_controller().requests().back().expect("a request filed");
@@ -351,8 +359,8 @@ mod tests {
         use crate::gui::{full_screen::Screen, screens::NO_PREGAME_SCENE};
         let mut w = World::default();
         w.return_to_start_menu(true);
-        assert_eq!(w.interface().pregame_scene, Screen::Credits.id());
+        assert_eq!(w.pregame_asked().map(|d| d.scene), Some(Screen::Credits.id()));
         w.return_to_start_menu(false);
-        assert_eq!(w.interface().pregame_scene, NO_PREGAME_SCENE);
+        assert_eq!(w.pregame_asked().map(|d| d.scene), Some(NO_PREGAME_SCENE));
     }
 }

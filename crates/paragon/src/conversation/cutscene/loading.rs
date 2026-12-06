@@ -122,7 +122,7 @@ fn load_with(
     };
     let stem = request.name.strip_suffix(".cut").unwrap_or(&request.name).to_owned();
     // A line's cut still held by a conversation that has just ended is let go first. A script's cut is never playing here:
-    // the take hands a cut over only once the one playing has finished (`World::mode_request_waits`).
+    // the take hands a cut over only once the one playing has finished (`World::takes_request_now`).
     if let Some(old) = cutscenes.playing.take() {
         release(later, old, seam::rules_mut(world), None, None);
     }

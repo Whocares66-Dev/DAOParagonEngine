@@ -49,7 +49,7 @@ fn the_host_parts_run_under_the_mode_the_switch_entered_and_the_frames_clock() {
 #[test]
 fn a_conversation_left_by_the_switch_is_left_at_the_switchs_host_part() {
     let mut w = World::default();
-    w.switch_mode_at_once(GameMode::Dialog, true);
+    w.ask_and_take(GameMode::Dialog, true);
     assert!(w.mark_dialogue_finished(), "fixture: the conversation finished");
     let mut seen = Vec::new();
     walk(&mut w, &mut |w, part| {

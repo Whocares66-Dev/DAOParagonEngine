@@ -370,9 +370,16 @@ pub(super) fn tutorial_paused(w: &World) -> bool {
     w.interface().tutorials.paused
 }
 
-/// The game mode switched to at once, as `GameModeController::SwitchMode` (0x00641D30) makes it.
+/// `mode` asked for and entered by the controller's update (`SetGameMode` 0x006414A0, `TakeRequest` 0x00640C60, `SwitchMode`
+/// 0x00641D30). A base mode asked for ends the mode under way first (a conversation's or a cut's `MarkFinished`, the picker's
+/// closing step): none of those gives way to a request before it is finished.
 pub(super) fn switch_mode(w: &mut World, mode: crate::gui::GameMode) {
-    w.switch_mode_at_once(mode, true);
+    if mode.is_base() {
+        w.mark_dialogue_finished();
+        w.mark_cutscene_finished();
+        w.finish_party_picker();
+    }
+    w.ask_and_take(mode, true);
 }
 
 /// The game mode as the controller holds it, with no switch made (a test's starting mode).

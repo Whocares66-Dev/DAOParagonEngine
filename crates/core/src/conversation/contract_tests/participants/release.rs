@@ -330,8 +330,8 @@ fn ambient_continue_updates_the_creature_with_the_time_it_was_held() {
         (
             "a dialogue's participant",
             |w, c| {
-                w.switch_mode_at_once(GameMode::Explore, true);
-                w.switch_mode_at_once(GameMode::Dialog, true);
+                w.ask_and_take(GameMode::Explore, true);
+                w.ask_and_take(GameMode::Dialog, true);
                 w.insert_frozen(c);
             },
             None,
@@ -339,8 +339,8 @@ fn ambient_continue_updates_the_creature_with_the_time_it_was_held() {
         (
             "its conversation deleted",
             |w, c| {
-                w.switch_mode_at_once(GameMode::Explore, true);
-                w.switch_mode_at_once(GameMode::Dialog, true);
+                w.ask_and_take(GameMode::Explore, true);
+                w.ask_and_take(GameMode::Dialog, true);
                 w.insert_frozen(c);
                 w.conversation_state_mut().ending = true;
             },

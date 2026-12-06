@@ -647,12 +647,13 @@ mod tests {
         let mut w = World::default();
         w.module_lists_mut().module_name = "My Campaign".into();
         w.return_to_start_menu(true);
-        assert_eq!(w.interface().pregame_credits_module.as_deref(), Some("My Campaign"));
+        let credits_module = |w: &World| w.pregame_asked().and_then(|d| d.credits_module.clone());
+        assert_eq!(credits_module(&w).as_deref(), Some("My Campaign"));
         w.return_to_start_menu(false);
-        assert_eq!(w.interface().pregame_credits_module, None);
+        assert_eq!(credits_module(&w), None);
         w.module = OBJECT_INVALID;
         w.return_to_start_menu(true);
-        assert_eq!(w.interface().pregame_credits_module, None);
+        assert_eq!(credits_module(&w), None, "no module");
     }
 
     fn unix_now() -> u64 {
@@ -753,7 +754,7 @@ mod tests {
         }
         let mut w = World::default().without_band_pass();
         loading_entered(&mut w);
-        w.switch_mode_at_once(GameMode::Loading, true);
+        w.ask_and_take(GameMode::Loading, true);
         assert_eq!(w.game_mode_controller().mode(), GameMode::Loading);
         assert!(w.band_pass_asked(), "the base enter asks the band pass");
         assert_eq!(
@@ -765,7 +766,7 @@ mod tests {
         w.forget_band_pass();
         w.interface_mut().loading.interruptible = true;
         w.set_loading_lod();
-        w.switch_mode_at_once(GameMode::Loading, true);
+        w.ask_and_take(GameMode::Loading, true);
         assert!(w.band_pass_asked(), "a forced re-entry enters again");
         assert_eq!(loading_entered(&mut w), 1, "a forced re-entry is a switch again");
         assert!(!w.interface().loading.interruptible);
@@ -777,14 +778,14 @@ mod tests {
     #[test]
     fn game_mode_enter_0x00694ae0_asks_the_band_pass_on_every_enter() {
         let mut w = World::default().without_band_pass();
-        w.switch_mode_at_once(GameMode::Combat, true);
+        w.ask_and_take(GameMode::Combat, true);
         assert!(w.band_pass_asked());
         w.forget_band_pass();
-        w.switch_mode_at_once(GameMode::Combat, true);
+        w.ask_and_take(GameMode::Combat, true);
         assert_eq!(w.game_mode_controller().mode(), GameMode::Combat);
         assert!(w.band_pass_asked(), "the same mode forced again is entered again");
         // A switch to no mode enters none (0x00641E50), so asks none.
-        w.switch_mode_at_once(GameMode::Dialog, true);
+        w.ask_and_take(GameMode::Dialog, true);
         w.set_game_mode(GameMode::Invalid, false);
         w.forget_band_pass();
         w.leave_dialogue();
@@ -803,7 +804,7 @@ mod explore_enter_tests {
     #[test]
     fn game_mode_explore_enter_0x0070e820_runs_game_mode_enter_which_asks_the_band_pass() {
         let mut w = World::default().without_band_pass();
-        w.switch_mode_at_once(GameMode::Combat, false);
+        w.ask_and_take(GameMode::Combat, false);
         assert!(w.band_pass_asked());
     }
 }

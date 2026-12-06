@@ -937,8 +937,8 @@ mod tests {
     fn world_update_0x0064b010_does_nothing_while_the_world_is_held() {
         let mut w = World::default();
         let c = creature(&mut w, "c", 1);
-        w.switch_mode_at_once(crate::gui::GameMode::Explore, true);
-        w.switch_mode_at_once(crate::gui::GameMode::Cutscene, true);
+        w.ask_and_take(crate::gui::GameMode::Explore, true);
+        w.ask_and_take(crate::gui::GameMode::Cutscene, true);
         // The hold byte alone: the mode put back to one that runs the world, the cut's hold kept.
         w.game_mode_controller_mut()
             .set_mode_for_test(crate::gui::GameMode::Explore);

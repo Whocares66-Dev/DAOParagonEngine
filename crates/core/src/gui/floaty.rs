@@ -3313,7 +3313,7 @@ mod tests {
         *h.w.layout_origin_mut() = Some(Vec3::ZERO);
         crate::test_support::set_health(&mut h.w, c, 5.0);
         h.w.creature_data_mut(c).seen_by_party = true;
-        h.w.switch_mode_at_once(GameMode::Explore, true);
+        h.w.ask_and_take(GameMode::Explore, true);
         (h, c)
     }
 
@@ -3471,7 +3471,7 @@ mod tests {
             crate::test_support::set_health(&mut h.w, id, 5.0);
             h.w.creature_data_mut(id).seen_by_party = true;
         }
-        h.w.switch_mode_at_once(GameMode::Explore, true);
+        h.w.ask_and_take(GameMode::Explore, true);
         h.w.destroy(ids[1]);
         let mut layer = FloatyLayer::default();
         layer.markers(&h, true, &Choices::default());
@@ -4405,7 +4405,7 @@ mod tests {
     fn placeable_marked_at(x: f32) -> bool {
         let (mut h, p, _, _) = placeable_host();
         h.w.place_mut(p).unwrap().position = Vec3::new(x, 0.0, 0.0);
-        h.w.switch_mode_at_once(GameMode::Explore, true);
+        h.w.ask_and_take(GameMode::Explore, true);
         let mut layer = FloatyLayer::default();
         hover(&mut h, Some(p));
         layer.markers(&h, false, &Choices::default());
@@ -4431,7 +4431,7 @@ mod tests {
     /// `CCPlaceable::UpdateInteractionMarker` (0x0074CA80) but the hover and the key.
     fn placeable_marker_host() -> (Host, u32) {
         let (mut h, p, _, _) = placeable_host();
-        h.w.switch_mode_at_once(GameMode::Explore, true);
+        h.w.ask_and_take(GameMode::Explore, true);
         (h, p)
     }
 

@@ -146,8 +146,8 @@ fn a_bark_line_of_a_dialogues_participant_is_refused() {
     // While the dialogue mode is left (its end action running) its participants are no longer named (0x0068CC32).
     let (mut w, area) = arm_world();
     let speaker = w.add(ObjectType::Creature, "s", "s", area, Vec3::ZERO);
-    w.switch_mode_at_once(GameMode::Explore, true);
-    w.switch_mode_at_once(GameMode::Dialog, true);
+    w.ask_and_take(GameMode::Explore, true);
+    w.ask_and_take(GameMode::Dialog, true);
     w.insert_frozen(speaker);
     assert!(speaker_in_dialogue(&w, speaker));
     let mut during = None;

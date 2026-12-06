@@ -722,10 +722,10 @@ impl AmbientDialogs {
     }
 }
 
-/// `Arm`'s first refusal (0x006FF1E4 to 0x006FF225): the game mode is 4, not finished, and `GameModeDialog::IsParticipant`
-/// (0x0068CC30, [`World::is_participant`]) names the speaker.
+/// `Arm`'s first refusal (0x006FF1E4 to 0x006FF225): the game mode is 4, not finished (its `IsFinished`,
+/// [`World::mode_finished`]), and `GameModeDialog::IsParticipant` (0x0068CC30, [`World::is_participant`]) names the speaker.
 pub fn speaker_in_dialogue(world: &World, speaker: u32) -> bool {
     world.game_mode_controller().mode() == crate::gui::GameMode::Dialog
-        && !world.dialogue_finished()
+        && !world.mode_finished()
         && world.is_participant(speaker)
 }

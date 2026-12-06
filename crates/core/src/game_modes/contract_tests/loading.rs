@@ -82,14 +82,17 @@ fn a_failures_code_is_the_loads_error_until_the_next_load() {
 #[test]
 fn a_failure_ends_the_load_and_files_the_front_end() {
     let mut w = loading(2);
-    w.interface_mut().pregame_scene = 62;
     w.fail_load(FAIL_BAD_SAVE);
     assert!(w.interface().loading.is_finished());
     assert_eq!(w.interface().loading_kind, 0);
     assert_eq!(mode(&w), GameMode::Loading, "filed, not switched");
     assert_eq!(waiting(&w), [GameMode::Pregame]);
     assert!(!w.game_mode_controller().requests()[0].force);
-    assert_eq!(w.interface().pregame_scene, -1);
+    assert_eq!(
+        w.pregame_asked().map(|d| d.scene),
+        Some(-1),
+        "the request carries the data"
+    );
     assert!(w.interface().popups.is_empty(), "the box is the front end's to show");
 }
 
@@ -130,7 +133,7 @@ fn the_front_end_shows_the_failures_box_once() {
         assert_eq!(mode(&w), GameMode::Pregame);
         update(&mut w, 2.0);
         assert_eq!(w.interface().popups.len(), usize::from(boxed), "kind {kind}: once");
-        assert_eq!(w.interface().pregame_popup, None, "handed to the GUI system");
+        assert_eq!(w.interface().pregame.popup, None, "handed to the GUI system");
     }
 }
 
@@ -140,7 +143,10 @@ fn the_front_end_shows_the_failures_box_once() {
 fn a_failures_box_has_its_text_and_one_button() {
     let mut w = loading(2);
     w.fail_load(FAIL_CHARACTER);
-    let popup = w.interface().pregame_popup.as_ref().expect("a string: a box");
+    let popup = w
+        .pregame_asked()
+        .and_then(|d| d.popup.as_ref())
+        .expect("a string: a box");
     assert_eq!(popup.message as u32, VERSION_FAILED);
     assert!(!popup.input);
     assert_eq!(popup.argument, None);

@@ -353,8 +353,8 @@ fn a_walker_about_to_step_into_the_box_is_held() {
 #[test]
 fn leaving_the_dialogue_lets_go_every_walker_ever_kept() {
     let mut w = World::default();
-    w.switch_mode_at_once(GameMode::Explore, true);
-    w.switch_mode_at_once(GameMode::Dialog, true);
+    w.ask_and_take(GameMode::Explore, true);
+    w.ask_and_take(GameMode::Dialog, true);
     w.conversation_state_mut()
         .keep_out
         .around(Vec3::ZERO, Vec3::new(4.0, 2.0, 0.0));
@@ -372,7 +372,7 @@ fn leaving_the_dialogue_lets_go_every_walker_ever_kept() {
         !w.conversation_state().keep_out.is_point_in_bounds(Vec2::new(1.0, 1.0)),
         "the box emptied"
     );
-    w.switch_mode_at_once(GameMode::Dialog, true);
+    w.ask_and_take(GameMode::Dialog, true);
     w.conversation_state_mut()
         .keep_out
         .around(Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0));

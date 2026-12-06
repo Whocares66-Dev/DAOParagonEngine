@@ -327,7 +327,7 @@ impl World {
     /// to 0 through slot +0x38 (`SetLoadKind` at 0x006C5B49), which ends the load, so the controller's next update takes
     /// what waits ([`crate::gui::World::takes_request_now`](crate::world::World::takes_request_now)); and GM_PREGAME (8) is filed unforced (`SetGameMode(8, 0, data)`
     /// at 0x006C5BD5) with a `GameModePregameData` of scene -1 (0x006C5BC0) and the box, or none where no string applies
-    /// (0x006C5BC3), which the pregame mode shows as it is entered ([`crate::gui::Interface::pregame_popup`]). Nothing switches in
+    /// (0x006C5BC3), which the pregame mode shows as it is entered ([`crate::gui::PregameData`]). Nothing switches in
     /// the call. Answers the failure, whose reason the exe only assigns to a local string it then destroys (0x006C5B22,
     /// 0x006C5BE2): the host may log it.
     ///
@@ -339,9 +339,17 @@ impl World {
         let failure = crate::gui::mode_effects::fail_load(self.interface().loading_kind, code);
         self.interface_mut().loading_error = code; // MOV dword ptr [EBP], EBX at 0x006C5B3D
         self.set_load_kind(0); // slot +0x38 with 0, the CALL at 0x006C5B49
-        self.interface_mut().pregame_scene = -1; // the data's +4, 0x006C5BC0
-        self.interface_mut().pregame_popup = failure.popup(); // the data's +8, 0x006C5BC3
-        self.set_game_mode(GameMode::Pregame, false); // CALL 0x005D5E90 at 0x006C5BD5
+        let data = crate::gui::PregameData {
+            scene: crate::gui::screens::NO_PREGAME_SCENE, // the data's +4, 0x006C5BC0
+            popup: failure.popup(),                       // the data's +8, 0x006C5BC3
+            credits_module: None,
+        };
+        // CALL 0x005D5E90 at 0x006C5BD5
+        self.game_mode_controller_mut().set_game_mode(
+            GameMode::Pregame,
+            false,
+            Some(crate::gui::ModeData::Pregame(data)),
+        );
         failure
     }
 

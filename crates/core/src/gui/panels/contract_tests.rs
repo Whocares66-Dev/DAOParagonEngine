@@ -105,7 +105,7 @@ fn a_panel_opened_closes_every_screen_up() {
 fn a_panel_asked_in_a_conversation_shows_when_it_ends() {
     let (mut w, store) = explore();
     let hero = w.hero();
-    w.switch_mode_at_once(GameMode::Dialog, true);
+    w.ask_and_take(GameMode::Dialog, true);
     call(&mut w, hero, OPEN_STORE, &[O(store)]);
     let mut t = in_game();
     assert!(

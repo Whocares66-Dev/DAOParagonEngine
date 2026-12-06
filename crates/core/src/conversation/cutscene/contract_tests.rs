@@ -52,7 +52,7 @@ fn exploring() -> (World, u32) {
     let mut w = World::default();
     let module = w.module();
     let area = w.add(ObjectType::Area, "area", "area", module, Vec3::ZERO);
-    w.switch_mode_at_once(GameMode::Explore, true);
+    w.ask_and_take(GameMode::Explore, true);
     while w.next_given_to().is_some() {}
     (w, area)
 }
@@ -359,7 +359,7 @@ fn mode_5_holds_the_world_turns_saving_off_and_takes_no_request() {
     w.set_game_mode(GameMode::Gui, false);
     w.update_game_mode(&mut NoHost);
     assert_eq!(w.game_mode_controller().mode(), GameMode::Cutscene, "the screen waits");
-    assert!(w.mode_request_waits(GameMode::Dialog));
+    assert!(!w.takes_request_now(), "nor any other request");
 }
 
 /// Property 8, the end's placement (0x007E13CB..0x007E1553, 0x007E36B0; exact): a script's cut puts each creature back where it was
