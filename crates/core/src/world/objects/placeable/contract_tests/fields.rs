@@ -407,7 +407,10 @@ fn get_placeable_base_type_answers_the_byte_or_its_types_low_8_bits() {
     let area = w.place(p).unwrap().area;
     let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     w.model_state_mut(c).unwrap().appearance = 7;
-    words(&mut w, c).base_type = Some(3);
+    // A creature holds no placeable's byte to set: whatever is asked of it, it answers 0.
+    if let Some(h) = w.placeable_mut(c) {
+        h.base_type = Some(3);
+    }
     for o in [c, area, OBJECT_INVALID] {
         assert_eq!(ask(&mut w, &base(220), o), [Value::Int(0)], "object {o}");
     }

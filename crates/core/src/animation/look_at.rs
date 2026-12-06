@@ -2306,7 +2306,7 @@ mod tests {
     /// 0x007F53E0 at 0x006CA192 with the dt): 1 degree in 0.1 s at 10 degrees a second, as the controller alone turns.
     #[test]
     fn apply_part_0x006ca150_turns_a_part_that_is_on_toward_its_target() {
-        let target = Quat::from_yaw_pitch(60f32.to_radians(), 0.0);
+        let target = Quat::from_yaw_pitch(30f32.to_radians(), 0.0);
         let mut p = body_alone(true, Quat::IDENTITY);
         p.apply(target, 0.1);
         let mut alone = controller_at(Quat::IDENTITY);
@@ -2319,7 +2319,7 @@ mod tests {
     /// is (`Quaternion::Multiply` 0x004CB640 at 0x006CA220, the target first), not of where it was.
     #[test]
     fn apply_part_0x006ca150_hands_on_the_target_times_the_conjugate_of_the_part() {
-        let target = Quat::from_yaw_pitch(60f32.to_radians(), 0.0);
+        let target = Quat::from_yaw_pitch(30f32.to_radians(), 10f32.to_radians());
         let start = Quat::from_yaw_pitch(5f32.to_radians(), 0.0);
         let mut p = body_alone(true, start);
         let rest = p.apply(target, 0.1);
@@ -2334,8 +2334,8 @@ mod tests {
     /// the target goes on unchanged.
     #[test]
     fn apply_part_0x006ca150_leaves_a_part_that_is_off_at_neutral() {
-        let near = Quat::from_yaw_pitch(12f32.to_radians(), 0.0);
-        let target = Quat::from_yaw_pitch(60f32.to_radians(), 0.0);
+        let near = Quat::from_yaw_pitch(1f32.to_radians(), 0.0);
+        let target = Quat::from_yaw_pitch(30f32.to_radians(), 10f32.to_radians());
         for at in [Quat::IDENTITY, near] {
             let mut p = body_alone(false, at);
             let before = p.body;
@@ -2350,8 +2350,8 @@ mod tests {
     /// 0x006CA203), and the target it was handed, not the identity, is then times the conjugate of where the part is.
     #[test]
     fn apply_part_0x006ca150_sends_a_part_that_is_off_back_and_takes_it_from_the_target() {
-        let start = Quat::from_yaw_pitch(5f32.to_radians(), 0.0);
-        let target = Quat::from_yaw_pitch(60f32.to_radians(), 0.0);
+        let start = Quat::from_yaw_pitch(30f32.to_radians(), 0.0);
+        let target = Quat::from_yaw_pitch(-20f32.to_radians(), 10f32.to_radians());
         let mut p = body_alone(false, start);
         let rest = p.apply(target, 0.1);
         let mut alone = controller_at(start);
@@ -2469,11 +2469,11 @@ mod tests {
         let pose = c.pose();
         assert_eq!(pose.weights, [1.0, 0.0, 0.0]);
         assert!((c.clip_time() - (0.5 * (6.0 - 1.0 / 30.0) + 1.0 / 30.0)).abs() < 1e-5);
-        c.update(10.0, Quat::from_yaw_pitch(0.0, 0.0));
+        c.update(10.0, Quat::from_yaw_pitch(0.0, 5f32.to_radians()));
         let pose = c.pose();
         assert!((pose.weights[1] - 5.0 / 45.0).abs() < 1e-3 && pose.weights[2] == 0.0);
         assert!((pose.weights.iter().sum::<f32>() - 1.0).abs() < 1e-5);
-        c.update(10.0, Quat::from_yaw_pitch(0.0, 0.0));
+        c.update(10.0, Quat::from_yaw_pitch(0.0, -5f32.to_radians()));
         assert!((c.pose().weights[2] - 5.0 / 45.0).abs() < 1e-3);
     }
 
@@ -2485,9 +2485,9 @@ mod tests {
         assert_eq!(c.pose().weights, [1.0, 0.0, 0.0], "StartClips' forced write");
         let held = c.pose();
         // A turn of a hundredth of a degree moves the time by 6 s x (0.01 / 90) = 0.0007 s: under the weights' 0.0001, over the time's.
-        c.update(10.0, Quat::from_yaw_pitch(0.0, 0.0));
+        c.update(10.0, Quat::from_yaw_pitch(0.001f32.to_radians(), 0.0));
         assert_eq!(c.pose(), held, "a time moved by less than 0.0001 is not written");
-        c.update(10.0, Quat::from_yaw_pitch(0.0, 0.0));
+        c.update(10.0, Quat::from_yaw_pitch(1.0f32.to_radians(), 0.0));
         assert_ne!(c.pose().time, held.time);
         assert_eq!(
             Controller::new(PartConfig::shipped()[HEAD], None).pose(),
@@ -4392,7 +4392,7 @@ mod tests {
         let mut c = Controller::new(PartConfig::shipped()[HEAD], Some(6.0));
         let held = c.pose();
         // A thousandth of a degree: the time moves less than 0.0001 s, so the update writes nothing.
-        c.update(10.0, Quat::from_yaw_pitch(0.0, 0.0));
+        c.update(10.0, Quat::from_yaw_pitch(0.001f32.to_radians(), 0.0));
         assert_eq!(c.pose(), held);
         let (yaw, pitch) = c.angles();
         c.start_clips();
@@ -4444,7 +4444,7 @@ mod tests {
     fn part_look_at_controller_0x007f5bc0_turns_at_the_settings_speeds() {
         let cfg = speed_config(10.0, 100.0);
         let far = Quat::from_yaw_pitch(60f32.to_radians(), 0.0);
-        let near = Quat::from_yaw_pitch(12f32.to_radians(), 0.0);
+        let near = Quat::from_yaw_pitch(5f32.to_radians(), 0.0);
         let mut c = Controller::new(cfg, Some(6.0));
         c.update(0.1, far);
         assert!((yaw_degrees(&c) - 10.0).abs() < 0.02, "{}", yaw_degrees(&c));
@@ -4560,7 +4560,7 @@ mod tests {
         assert!((back.yaw() + 45.0).abs() < 1e-2, "{back:?}");
         for inside in [
             Quat::from_yaw_pitch(40f32.to_radians(), 0.0),
-            Quat::from_yaw_pitch(40f32.to_radians(), 0.0),
+            Quat::from_yaw_pitch(0.0, 8f32.to_radians()),
             Quat::IDENTITY,
         ] {
             assert_eq!(limit_target(inside, &cfg), inside);
@@ -4589,7 +4589,7 @@ mod tests {
         let far = turned(Quat::from_yaw_pitch(60f32.to_radians(), 0.0));
         assert!((far - 10.0).abs() < 0.02, "{far}");
         // 17.5 degrees off, between the two: the dot with the identity is the target's w.
-        let target = Quat::from_yaw_pitch(60f32.to_radians(), 0.0);
+        let target = Quat::from_yaw_pitch(17.5f32.to_radians(), 0.0);
         let f = 1.0 - (target.w - cfg.cos_fast) / (cfg.cos_slow - cfg.cos_fast);
         assert!(f > 0.3 && f < 0.5, "{f}");
         let between = turned(target);
@@ -4607,7 +4607,7 @@ mod tests {
         let from = yaw_degrees(&fast);
         assert!((from - 10.0).abs() < 0.05, "{from}");
         // Then 2 degrees more: still 100 a second, so the step passes it and the part snaps there.
-        fast.update(0.1, Quat::from_yaw_pitch(60f32.to_radians(), 0.0));
+        fast.update(0.1, Quat::from_yaw_pitch((from + 2.0).to_radians(), 0.0));
         assert!(
             (yaw_degrees(&fast) - (from + 2.0)).abs() < 0.01,
             "{}",
@@ -4638,7 +4638,7 @@ mod tests {
         c.update(0.4, Quat::from_yaw_pitch(20f32.to_radians(), 0.0));
         assert!((yaw_degrees(&c) - 20.0).abs() < 1e-3, "{}", yaw_degrees(&c));
         // A small turn next begins at the slow speed, 1 degree in 0.1 s; the speed kept would have snapped it there.
-        c.update(0.1, Quat::from_yaw_pitch(2f32.to_radians(), 0.0));
+        c.update(0.1, Quat::from_yaw_pitch(23f32.to_radians(), 0.0));
         assert!((yaw_degrees(&c) - 21.0).abs() < 0.01, "{}", yaw_degrees(&c));
     }
 
@@ -4663,17 +4663,17 @@ mod tests {
     fn part_look_at_controller_update_0x007f53e0_a_short_step_turns_toward_the_target() {
         let cfg = speed_config(10.0, 10.0);
         let mut c = Controller::new(cfg, Some(6.0));
-        c.update(0.1, Quat::from_yaw_pitch(2f32.to_radians(), 0.0));
+        c.update(0.1, Quat::from_yaw_pitch(30f32.to_radians(), 0.0));
         let (yaw, pitch) = c.angles();
         assert!(
             (yaw.to_degrees() - 1.0).abs() < 0.01 && pitch.abs() < 1e-4,
             "{yaw} {pitch}"
         );
         // A second step goes on from where the first left it.
-        c.update(0.1, Quat::from_yaw_pitch(2f32.to_radians(), 0.0));
+        c.update(0.1, Quat::from_yaw_pitch(30f32.to_radians(), 0.0));
         assert!((yaw_degrees(&c) - 2.0).abs() < 0.01, "{}", yaw_degrees(&c));
         let mut c = Controller::new(cfg, Some(6.0));
-        c.update(0.1, Quat::from_yaw_pitch(2f32.to_radians(), 0.0));
+        c.update(0.1, Quat::from_yaw_pitch(0.0, 30f32.to_radians()));
         let (yaw, pitch) = c.angles();
         assert!(
             (pitch.to_degrees() - 1.0).abs() < 0.01 && yaw.abs() < 1e-4,
@@ -4715,7 +4715,7 @@ mod tests {
     fn part_look_at_controller_update_0x007f53e0_the_weights_are_the_pitch_over_its_end() {
         let cfg = speed_config(10.0, 10.0);
         let mut c = Controller::new(cfg, Some(6.0));
-        c.update(100.0, Quat::from_yaw_pitch(80f32.to_radians(), 0.0));
+        c.update(100.0, Quat::from_yaw_pitch(0.0, 30f32.to_radians()));
         let [centre, up, down] = c.pose().weights;
         let (_, pitch) = c.angles();
         assert!(
@@ -4724,7 +4724,7 @@ mod tests {
         );
         assert_eq!((centre, down), (1.0 - up, 0.0));
         let mut c = Controller::new(cfg, Some(6.0));
-        c.update(100.0, Quat::from_yaw_pitch(80f32.to_radians(), 0.0));
+        c.update(100.0, Quat::from_yaw_pitch(0.0, -45f32.to_radians()));
         let [centre, up, down] = c.pose().weights;
         let (_, pitch) = c.angles();
         assert!(
@@ -4766,10 +4766,13 @@ mod tests {
         let held = c.pose();
         assert_eq!(held.weights, [1.0, 0.0, 0.0]);
         // A thousandth of a degree each way: the time and the weights all move, by less than the threshold.
-        c.update(100.0, Quat::from_yaw_pitch(80f32.to_radians(), 0.0));
+        c.update(
+            100.0,
+            Quat::from_yaw_pitch(0.001f32.to_radians(), 0.001f32.to_radians()),
+        );
         assert_eq!(c.pose(), held);
         // A degree of yaw: the time moves 6 s / 180; the up weight, still under the threshold itself, is written with it.
-        c.update(100.0, Quat::from_yaw_pitch(80f32.to_radians(), 0.0));
+        c.update(100.0, Quat::from_yaw_pitch(1f32.to_radians(), 0.001f32.to_radians()));
         let written = c.pose();
         assert!(moved(written.time, held.time), "{written:?}");
         assert!(
@@ -4778,7 +4781,7 @@ mod tests {
         );
         assert_eq!(written.weights[0], 1.0 - written.weights[1]);
         // A weight alone: 5 degrees of pitch at the same yaw moves the up weight by 5 / 90.
-        c.update(100.0, Quat::from_yaw_pitch(80f32.to_radians(), 0.0));
+        c.update(100.0, Quat::from_yaw_pitch(1f32.to_radians(), 5f32.to_radians()));
         let pitched = c.pose();
         assert!(moved(pitched.weights[1], written.weights[1]), "{pitched:?}");
         assert!(!moved(pitched.time, written.time), "{pitched:?}");
@@ -4790,7 +4793,10 @@ mod tests {
     fn part_look_at_controller_update_0x007f53e0_a_forced_update_writes_whatever_the_change() {
         let mut c = Controller::new(speed_config(10.0, 10.0), Some(6.0));
         let held = c.pose();
-        c.update(100.0, Quat::from_yaw_pitch(80f32.to_radians(), 0.0));
+        c.update(
+            100.0,
+            Quat::from_yaw_pitch(0.001f32.to_radians(), 0.001f32.to_radians()),
+        );
         assert_eq!(c.pose(), held);
         c.start_clips();
         let forced = c.pose();
@@ -4807,7 +4813,10 @@ mod tests {
     fn part_look_at_controller_update_0x007f53e0_the_part_turns_though_the_pose_is_kept() {
         let mut c = Controller::new(speed_config(10.0, 10.0), Some(6.0));
         let held = c.pose();
-        c.update(100.0, Quat::from_yaw_pitch(80f32.to_radians(), 0.0));
+        c.update(
+            100.0,
+            Quat::from_yaw_pitch(0.001f32.to_radians(), 0.001f32.to_radians()),
+        );
         assert_eq!(c.pose(), held);
         assert_ne!(c.current(), Quat::IDENTITY);
         let (yaw, pitch) = c.angles();

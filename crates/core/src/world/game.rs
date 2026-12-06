@@ -1599,8 +1599,8 @@ mod tests {
             for bad in [
                 // A table that is no int.
                 [text(""), Value::Int(2), text("Label"), text("5")],
-                // A column that is no string.
-                [text(""), Value::Int(2), Value::Int(7), Value::Int(5)],
+                // A column that is no string (4, not an answer any getter's cell gives).
+                [text(""), Value::Int(2), Value::Int(4), Value::Int(5)],
                 // A row that is no int.
                 [text(""), Value::Float(2.0), text("Label"), Value::Int(5)],
                 // A file name that is no string.

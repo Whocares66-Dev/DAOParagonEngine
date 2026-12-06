@@ -287,6 +287,10 @@ mod tests {
         assert!(left.is_empty(), "{left:?}");
         assert_eq!(w.standing(other).unwrap().allegiance.reaction_override(), None);
         assert_eq!(w.standing(me).unwrap().allegiance.reaction_override(), Some(1));
+        // The flag and the value cleared, with the caller not overridden itself.
+        let (mut w, me, other) = hostility_fixture(GROUP_FRIENDLY);
+        call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(1)]);
+        call(&mut w, me, RESET_REACTION, &[O(other)]);
         assert!(!crate::game::combat::hostile_to(&w, me, other));
         assert!(!crate::game::combat::hostile_to_group(&w, GROUP_PC, other));
         call(&mut w, me, RESET_REACTION, &[O(other)]);

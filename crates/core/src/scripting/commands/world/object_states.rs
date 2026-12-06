@@ -751,7 +751,9 @@ mod tests {
     /// hold 0 from their making (`AIMaster::SetAILevel(this, 0)` in their constructors) and answer it.
     #[test]
     fn get_ai_level_0x00659de0_answers_the_level_an_object_is_made_with() {
-        let (mut w, area) = world();
+        // An area the hero does not stand in: its objects are not asked their level as they are added.
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         assert_eq!(answer(&mut w, GET_AI_LEVEL, c), -1);
         for kind in [ObjectType::Placeable, ObjectType::Trigger, ObjectType::AreaOfEffect] {
