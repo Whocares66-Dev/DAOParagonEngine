@@ -136,6 +136,11 @@ pub(super) fn run_on(w: &mut World, command: u16, stack: &[Value], args: u8) -> 
     (r, m.stack().to_vec())
 }
 
+/// The selection and the controlled creature.
+pub(super) fn control(w: &World) -> (Vec<u32>, u32) {
+    (selection(w), controlled(w.party_state()))
+}
+
 /// The ON_SELECT events given since the queue was emptied.
 pub(super) fn on_selects(w: &World) -> Vec<(u32, u32, u32)> {
     w.given_events()

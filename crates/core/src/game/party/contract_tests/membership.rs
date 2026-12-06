@@ -678,22 +678,14 @@ fn the_controlled_creature_leaving_gives_control_to_the_head_of_the_list() {
     let (mut w, hero, _, b) = hero_a_b();
     set_leader(&mut w, b);
     set_state(&mut w, hero, UNAVAILABLE);
-    assert_eq!(
-        (selection(&w), controlled(w.party_state())),
-        (vec![b], b),
-        "the list's head"
-    );
+    assert_eq!(control(&w), (vec![b], b), "the list's head");
 
     let (mut w, hero) = hero_alone();
     let a = follower(&mut w, "a", ACTIVE);
     set_selection(&mut w, a, false);
     w.set_dead_for_test(hero, true);
     set_state(&mut w, a, AVAILABLE);
-    assert_eq!(
-        (selection(&w), controlled(w.party_state())),
-        (vec![hero], hero),
-        "living or not"
-    );
+    assert_eq!(control(&w), (vec![hero], hero), "living or not");
 
     // (case, whether `a` is selected beside the hero)
     for (case, a_selected) in [("selected", true), ("not selected", false)] {
@@ -1133,11 +1125,7 @@ fn a_destroyed_creature_leaves_the_party_by_force() {
     let (mut w, hero, a, _) = hero_a_b();
     assert!(set_selection_list(&mut w, &[hero, a], true));
     w.destroy(a);
-    assert_eq!(
-        (selection(&w), controlled(w.party_state())),
-        (vec![hero], hero),
-        "a selected one"
-    );
+    assert_eq!(control(&w), (vec![hero], hero), "a selected one");
 
     let (mut w, _, f) = sole_follower();
     w.destroy(f);

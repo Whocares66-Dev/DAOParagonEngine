@@ -325,7 +325,7 @@ fn a_click_selects_the_creature_alone_and_runs_on_select_at_once() {
         assert!(set_selection_list(&mut w, &[hero, b], true));
         clicks(&mut w);
         assert!(entry(&mut w, a), "{case}: taken");
-        assert_eq!((selection(&w), controlled(w.party_state())), (vec![a], a), "{case}");
+        assert_eq!(control(&w), (vec![a], a), "{case}");
         assert_eq!(clicks(&mut w), 1, "{case}");
     }
 }
@@ -441,11 +441,7 @@ fn a_click_on_what_cannot_be_selected_changes_nothing() {
                 o,
                 add
             ));
-            assert_eq!(
-                (selection(&w), controlled(w.party_state())),
-                (vec![hero], hero),
-                "{case} add {add}"
-            );
+            assert_eq!(control(&w), (vec![hero], hero), "{case} add {add}");
         }
     }
     assert!(on_selects(&w).is_empty());
@@ -498,7 +494,7 @@ fn a_click_with_the_modifier_adds_or_takes_out() {
     ];
     for (case, o, after, now) in steps {
         assert!(click(&mut w, o, true), "{case}");
-        assert_eq!((selection(&w), controlled(w.party_state())), (after, now), "{case}");
+        assert_eq!(control(&w), (after, now), "{case}");
     }
     assert!(handle_message_select_party_member_under_cursor_message(
         &mut functions(&mut w).game,
@@ -545,18 +541,10 @@ fn a_slot_key_selects_the_bars_member() {
     assert!(set_selection_list(&mut w, &[hero, a], true));
     quiet(&mut w);
     slot(&mut w, 2, false);
-    assert_eq!(
-        (selection(&w), controlled(w.party_state())),
-        (vec![b], b),
-        "slot 2 alone"
-    );
+    assert_eq!(control(&w), (vec![b], b), "slot 2 alone");
     assert_eq!(on_selects(&w), [(b, b, b)]);
     slot(&mut w, 1, true);
-    assert_eq!(
-        (selection(&w), controlled(w.party_state())),
-        (vec![b, a], b),
-        "slot 1 added"
-    );
+    assert_eq!(control(&w), (vec![b, a], b), "slot 1 added");
     slot(&mut w, 1, true);
     assert_eq!(selection(&w), [b], "slot 1 taken out");
     quiet(&mut w);
@@ -571,20 +559,12 @@ fn a_slot_key_selects_the_bars_member() {
     slot(&mut w, 2, false);
     assert_eq!(selection(&w), [hero], "the bar one shorter with a summoned member");
     slot(&mut w, 1, false);
-    assert_eq!(
-        (selection(&w), controlled(w.party_state())),
-        (vec![b], b),
-        "the slot after the summoned"
-    );
+    assert_eq!(control(&w), (vec![b], b), "the slot after the summoned");
 
     let (mut w, hero, a, _) = three();
     w.set_dead_for_test(a, true);
     slot(&mut w, 1, false);
-    assert_eq!(
-        (selection(&w), controlled(w.party_state())),
-        (vec![hero], hero),
-        "a dead member's slot"
-    );
+    assert_eq!(control(&w), (vec![hero], hero), "a dead member's slot");
 }
 
 // SetSelection.
@@ -630,11 +610,7 @@ fn making_the_selection_one_creature() {
         assert_eq!(set_selection(&mut w, id, with_click), answer, "{case}");
         let after: Vec<u32> = after.iter().map(|&i| all[i]).collect();
         let refreshed: Vec<u32> = refreshed.iter().map(|&i| all[i]).collect();
-        assert_eq!(
-            (selection(&w), controlled(w.party_state())),
-            (after, all[now]),
-            "{case}"
-        );
+        assert_eq!(control(&w), (after, all[now]), "{case}");
         assert_eq!(take_input_group_refreshes(&mut w), refreshed, "{case}");
         assert_eq!(clicks(&mut w), played, "{case}");
         assert!(told(&mut w), "{case}");
@@ -763,11 +739,7 @@ fn cycling_walks_the_bar() {
         ("previous", CYCLE_PREVIOUS, m[0]),
     ] {
         select_next(&mut w, step);
-        assert_eq!(
-            (selection(&w), controlled(w.party_state())),
-            (vec![after], after),
-            "{case}"
-        );
+        assert_eq!(control(&w), (vec![after], after), "{case}");
         assert_eq!(clicks(&mut w), 1, "{case}");
     }
 
@@ -822,19 +794,11 @@ fn deselecting_one_of_several_takes_it_out() {
     assert!(set_selection_list(&mut w, &[hero, a, b], true));
     told(&mut w);
     deselect(&mut w, a);
-    assert_eq!(
-        (selection(&w), controlled(w.party_state())),
-        (vec![hero, b], hero),
-        "one not first"
-    );
+    assert_eq!(control(&w), (vec![hero, b], hero), "one not first");
     assert!(told(&mut w));
     w.set_dead_for_test(hero, true);
     on_death(&mut w, hero);
-    assert_eq!(
-        (selection(&w), controlled(w.party_state())),
-        (vec![b], b),
-        "the first dying"
-    );
+    assert_eq!(control(&w), (vec![b], b), "the first dying");
 
     let (mut w, hero, a, _) = three();
     told(&mut w);
@@ -878,27 +842,15 @@ fn deselecting_the_only_one_selected_passes_control_along_the_bar() {
     assert_eq!(leader(w.party_state()), hero);
     w.set_dead_for_test(hero, true);
     on_death(&mut w, hero);
-    assert_eq!(
-        (selection(&w), controlled(w.party_state())),
-        (vec![hero], hero),
-        "nobody to take it: the corpse stays"
-    );
+    assert_eq!(control(&w), (vec![hero], hero), "nobody to take it: the corpse stays");
     deselect(&mut w, hero);
     assert_eq!(controlled(w.party_state()), hero);
 
     let (mut w, hero, a, b) = three();
     deselect(&mut w, hero);
-    assert_eq!(
-        (selection(&w), controlled(w.party_state())),
-        (vec![a], a),
-        "the hero deselected"
-    );
+    assert_eq!(control(&w), (vec![a], a), "the hero deselected");
     call(&mut w, hero, SET_CONTROLLABLE, &[O(a), I(0)]);
-    assert_eq!(
-        (selection(&w), controlled(w.party_state())),
-        (vec![b], b),
-        "made uncontrollable"
-    );
+    assert_eq!(control(&w), (vec![b], b), "made uncontrollable");
 
     let (mut w, hero) = hero_alone();
     deselect(&mut w, hero);
@@ -914,7 +866,7 @@ fn the_controlled_creature_leaving_gives_control_to_the_first_member() {
     call(&mut w, hero, SET_PRIMARY_CONTROLLED, &[O(a)]);
     w.set_dead_for_test(hero, true);
     set_state(&mut w, a, AVAILABLE);
-    assert_eq!((selection(&w), controlled(w.party_state())), (vec![hero], hero));
+    assert_eq!(control(&w), (vec![hero], hero));
 }
 
 // The scripts' commands.
@@ -962,11 +914,7 @@ fn an_uncontrollable_creature_is_deselected() {
         told(&mut w);
         clicks(&mut w);
         call(&mut w, hero, SET_CONTROLLABLE, &[O(all[made]), I(0)]);
-        assert_eq!(
-            (selection(&w), controlled(w.party_state())),
-            (vec![all[chosen]], all[chosen]),
-            "{case}"
-        );
+        assert_eq!(control(&w), (vec![all[chosen]], all[chosen]), "{case}");
         assert!(told(&mut w), "{case}");
         assert_eq!(clicks(&mut w), 1, "{case}");
     }
@@ -998,17 +946,9 @@ fn set_primary_controlled_selects_a_living_creature_quietly() {
     quiet(&mut w);
     clicks(&mut w);
     call(&mut w, hero, SET_PRIMARY_CONTROLLED, &[O(m[0])]);
-    assert_eq!(
-        (selection(&w), controlled(w.party_state())),
-        (vec![m[0]], m[0]),
-        "alive"
-    );
+    assert_eq!(control(&w), (vec![m[0]], m[0]), "alive");
     call(&mut w, hero, SET_PRIMARY_CONTROLLED, &[O(m[1])]);
-    assert_eq!(
-        (selection(&w), controlled(w.party_state())),
-        (vec![m[0]], m[0]),
-        "dead: not selected"
-    );
+    assert_eq!(control(&w), (vec![m[0]], m[0]), "dead: not selected");
     assert_eq!(
         (controllable(&w, m[0]), controllable(&w, m[1])),
         (Some(1), Some(1)),
@@ -1185,20 +1125,12 @@ fn a_load_restores_the_saved_selection() {
     assert!(set_selection_list(&mut w, &[a, hero], true));
     let serial = w.party_state().selection.serial();
     restore_selected(&mut w, OBJECT_INVALID, hero);
-    assert_eq!(
-        (selection(&w), controlled(w.party_state())),
-        (vec![a, hero], a),
-        "a saved -1"
-    );
+    assert_eq!(control(&w), (vec![a, hero], a), "a saved -1");
     assert_eq!(w.party_state().selection.serial(), serial, "a saved -1");
     let s = stranger(&mut w, "s");
     clicks(&mut w);
     restore_selected(&mut w, s, hero);
-    assert_eq!(
-        (selection(&w), controlled(w.party_state())),
-        (vec![s], s),
-        "a creature outside the party"
-    );
+    assert_eq!(control(&w), (vec![s], s), "a creature outside the party");
     assert_eq!(clicks(&mut w), 0);
     let serial = w.party_state().selection.serial();
     restore_selected(&mut w, s, hero);
