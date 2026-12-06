@@ -122,14 +122,12 @@ mod tests {
         use crate::math::Vec3;
         use crate::scripting::commands::names::SET_PROJECTILE_IMPACT_EVENT;
         use crate::scripting::events::EventData;
-        use crate::scripting::machine::{Machine, Op, Script};
         use crate::scripting::value::OBJECT_INVALID;
         use crate::scripting::value::Value;
         use crate::scripting::value::Value::{Int as I, Object as O};
         use crate::test_support::{call, world};
         use crate::world::World;
         use crate::world::state::object::ObjectType;
-        use std::sync::Arc;
 
         fn projectile(w: &mut World, area: u32) -> u32 {
             crate::game::effects::projectiles::add_projectile(w, None, 1, area, Vec3::ZERO, |_| {})
@@ -154,26 +152,15 @@ mod tests {
             w.projectile(p).and_then(|p| p.impact.clone())
         }
 
-        /// 0x00661E87 then 0x00661EBD: the object, then the event; nothing pushed (0x00661F2B).
-        #[test]
-        fn setprojectileimpactevent_0x00661e50_pops_object_then_event_and_pushes_nothing() {
-            let (mut w, area) = world();
-            let p = projectile(&mut w, area);
-            let e = event(&mut w, sample(1066));
-            let hero = w.hero();
-            assert!(call(&mut w, hero, SET_PROJECTILE_IMPACT_EVENT, &[O(p), e]).is_empty());
-            assert_eq!(impact(&w, p).map(|e| e.kind), Some(1066));
-        }
-
-        /// CScriptEvent_copy (0x0069CB10) stored at +0x4F4 (0x00661F15): the event whole, its type, creator, target and
-        /// arguments.
+        /// 0x00661E87 then 0x00661EBD: the object, then the event; nothing pushed (0x00661F2B). CScriptEvent_copy
+        /// (0x0069CB10) stored at +0x4F4 (0x00661F15): the event whole, its type, creator, target and arguments.
         #[test]
         fn setprojectileimpactevent_0x00661e50_keeps_a_copy_of_the_event_on_the_projectile() {
             let (mut w, area) = world();
             let p = projectile(&mut w, area);
             let e = event(&mut w, sample(1066));
             let hero = w.hero();
-            call(&mut w, hero, SET_PROJECTILE_IMPACT_EVENT, &[O(p), e]);
+            assert!(call(&mut w, hero, SET_PROJECTILE_IMPACT_EVENT, &[O(p), e]).is_empty());
             assert_eq!(impact(&w, p), Some(sample(1066)));
         }
 
@@ -238,20 +225,9 @@ mod tests {
             let (mut w, area) = world();
             let p = projectile(&mut w, area);
             let e = event(&mut w, sample(1066));
-            let mut ops: Vec<Op> = [e, I(i32::try_from(p).unwrap())].into_iter().map(Op::Const).collect();
-            ops.push(Op::Action {
-                command: SET_PROJECTILE_IMPACT_EVENT,
-                args: 2,
-            });
-            ops.push(Op::Retn);
-            let script = Arc::new(Script::assemble("test", ops));
-            let mut machine = Machine::default();
-            machine.caller = w.hero();
-            assert!(
-                machine
-                    .run(&script, &mut crate::scripting::delivery::functions(&mut w))
-                    .is_err()
-            );
+            let hero = w.hero();
+            let cells = [I(i32::try_from(p).unwrap()), e];
+            assert!(!crate::scripting::contract_tests::call(&mut w, hero, SET_PROJECTILE_IMPACT_EVENT, &cells).ok());
             assert_eq!(impact(&w, p), None);
         }
     }
