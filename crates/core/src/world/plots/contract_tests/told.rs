@@ -5,7 +5,7 @@ use super::*;
 use crate::gui::GameMode;
 use crate::test_support::{ANY, Fixture, Strings, TableRows};
 use crate::world::codex::{Codex, CodexAlert};
-use crate::world::plots::plot::JOB_BOARD_TYPE;
+use crate::world::plots::plot::{JOB_BOARD_TYPE, QUEST_TYPE};
 
 /// `jobboardplots`, the table SetPlotFlag asks for a board quest's VisibleFlag (0x0075FD41).
 const JOB_BOARD_PLOTS: i32 = 116;
@@ -791,5 +791,37 @@ fn a_tutorial_flag_sets_the_next_while_the_plot_lists_it() {
         set_by(&mut w, &data, case.key, 0, true);
         let set: Vec<bool> = (0..5).map(|flag| read_by(&mut w, &data, case.key, flag)).collect();
         assert_eq!((pages(&w), set), (case.pages, case.set.to_vec()), "{}", case.name);
+    }
+}
+
+/// When a flag of a quest or a board quest whose plottypes row marks IsTutorial is set TRUE, the plot manager shall
+/// immediately file it the journal way and then also queue its tutorial page and set its next flag. [SetPlotFlag
+/// 0x0075F7E0: the tutorial step at 0x0076014A follows the journal/codex if/else (decomp PlotManager.cpp:857-864)]
+#[test]
+fn a_journal_way_plot_of_a_tutorial_type_still_queues_its_page() {
+    struct Case {
+        name: &'static str,
+        entry_type: i32,
+    }
+    #[rustfmt::skip]
+    let cases = [
+        Case { name: "a quest", entry_type: QUEST_TYPE },
+        Case { name: "a board quest", entry_type: JOB_BOARD_TYPE },
+    ];
+    for case in cases {
+        let rows = TableRows::default().int(PLOT_TYPES, "IsTutorial", case.entry_type, 1);
+        let data = Fixture::default()
+            .tables(rows)
+            .strings(Strings::default().string(FOUND_TEXT as i32, "Find the bandits."));
+        let flags = vec![quest_flag(0, FOUND_TEXT, false), quest_flag(1, FOUND_TEXT, false)];
+        let mut w = plot_world([PlotData {
+            entry_type: case.entry_type,
+            priority: 5,
+            ..quest_plot("Q", "q", u32::MAX, flags)
+        }]);
+        w.interface_mut().tutorials.show = true;
+        set_by(&mut w, &data, "q", 0, true);
+        let next = read_by(&mut w, &data, "q", 1);
+        assert_eq!((listed(&w), pages(&w), next), (vec!["q"], 2, true), "{}", case.name);
     }
 }

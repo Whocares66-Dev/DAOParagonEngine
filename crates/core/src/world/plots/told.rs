@@ -10,7 +10,8 @@
 //! 3. Only when the flag was not already TRUE, by the plot's type: a quest (and a board quest, but for the flag its board
 //!    row makes visible) goes the journal way ([`Functions::tell_journal`]): a banner for a new top quest, the entry filed or
 //!    updated, an "updated" alert, and the completion of an ending flag. Any other plot goes the codex way: a codex plot's
-//!    article is unlocked with the flag's text, and a tutorial plot queues its page and sets its next flag in the same call.
+//!    article is unlocked with the flag's text. Then, whichever way it went, a tutorial plot queues its page and sets its
+//!    next flag in the same call.
 //!
 //! It stands for the tail of `PlotManager::SetPlotFlag` 0x0075F7E0 (0x0075FA9B..0x0076020F) and the journal calls it makes
 //! that need the talk table or the module: `Journal::CompletePlot` 0x006F5380's event 98 and `Journal::UpdateCodexEntry`
@@ -59,8 +60,8 @@ impl Functions<'_> {
             self.tell_journal(plot, flag);
         } else {
             self.tell_codex(plot, flag);
-            self.tell_tutorial(key, plot, flag);
         }
+        self.tell_tutorial(key, plot, flag);
     }
 
     /// The flag's assist list given to the journal's destinations (0x0075FAB2..0x0075FB89): a tag whose entry advances the
