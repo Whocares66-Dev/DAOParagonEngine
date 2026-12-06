@@ -305,14 +305,76 @@ pub fn area_layout_load_sunlight_color_char(sunlight: [f32; 4], stored: Option<[
     stored.unwrap_or(sunlight)
 }
 
-/// The room a point's hits give (`IAreaLayout::RoomAt` 0x005D1E00): the first hit the room list holds (`GetRoomById`
-/// 0x005CFAF0), else the layout chunk (`GetLayoutChunk` 0x005CA100); a level with no room list (`known` none) takes its
-/// first hit.
-pub fn room_from_hits(hits: &[i32], known: Option<&dyn Fn(i32) -> bool>) -> i32 {
-    hits.iter()
-        .copied()
-        .find(|room| known.is_none_or(|known| known(*room)))
-        .unwrap_or(LAYOUT_CHUNK)
+/// The room a point's hits give (`IAreaLayout::RoomAt` 0x005D1E00): the first hit the area's room list holds
+/// (`GetRoomById` 0x005CFAF0 over the rooms or chunks its load made, [`build_room_masks`]' keys), else the layout chunk
+/// (`GetLayoutChunk` 0x005CA100). A level whose list is empty has every point in the layout chunk.
+pub fn room_from_hits(hits: &[i32], known: &dyn Fn(i32) -> bool) -> i32 {
+    hits.iter().copied().find(|room| known(*room)).unwrap_or(LAYOUT_CHUNK)
+}
+
+/// A room's two masks (`IRoomLayout` +0x278): its own room (the half `CRoom::SeesRoom` 0x00A285D0 tests of the room seen)
+/// and the rooms it sees (+0x288, the half a viewer's room tests with).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RoomMasks {
+    pub own: RoomMask,
+    pub seen: RoomMask,
+}
+
+impl RoomMasks {
+    /// What `IRoomLayout::BuildVisibilityMasks` (0x00A28FC0) writes with no layout to look a list up in: -1 over both
+    /// halves (0x00A29097), a terrain chunk's (`LoadExteriorChunks` 0x005C8E50, at 0x005C8EFE) and the layout chunk's
+    /// (`LoadLayoutChunk` 0x005C82C0).
+    pub const ALL: Self = Self {
+        own: RoomMask::ALL,
+        seen: RoomMask::ALL,
+    };
+
+    /// The layout chunk's masks, or a room's as `rooms` holds them ([`build_room_masks`]); none for a room the layout
+    /// does not hold.
+    pub fn of(rooms: &HashMap<i32, RoomMasks>, room: i32) -> Self {
+        if room == LAYOUT_CHUNK {
+            Self::ALL
+        } else {
+            rooms.get(&room).copied().unwrap_or_default()
+        }
+    }
+}
+
+/// The rooms an area's load makes from its layout's room list (`list`, the `.arl`'s numbers in file order), each with
+/// its masks, built once when every room is made:
+/// - a chunked area (`LoadExteriorChunks` 0x005C8E50): a chunk for each number that is not negative (its cell's room id tested at the loop's head), its
+///   masks every bit (`BuildVisibilityMasks(0)` at 0x005C8EFE, [`RoomMasks::ALL`]);
+/// - an interior (`LoadInteriorRooms` 0x005C8F90): a room for every number, its bit its place in the list
+///   ([`area_layout_load_room_places`]), whether or not its `.rml` was read; then `BuildRoomMasks` (0x005C87F0) gives
+///   each `BuildVisibilityMasks` (0x00A28FC0) with the layout: its own bit on both halves (`RoomMask::SetOwn`
+///   0x00A29030), and on the seen half the bit of each room of its visibility list (`sees`) that the layout holds
+///   (0x00A29050; one it does not hold is skipped).
+///
+/// Left: the exe makes chunks for the grid's cells alone (EnvAreaChunkRows by EnvAreaChunkColumns, 0xC33 and 0xC34),
+/// so a list longer than the grid would have numbers it never makes; the layout's reader here gives the list, not the
+/// grid.
+pub fn build_room_masks<'a>(
+    list: &[i32],
+    sees: impl Fn(i32) -> Option<&'a [i32]>,
+    chunked: bool,
+) -> HashMap<i32, RoomMasks> {
+    if chunked {
+        return list
+            .iter()
+            .filter(|&&number| number >= 0)
+            .map(|&number| (number, RoomMasks::ALL))
+            .collect();
+    }
+    let places = area_layout_load_room_places(list.iter().copied());
+    places
+        .iter()
+        .map(|(&number, &place)| {
+            let (own, seen) = RoomMask::set_own(place);
+            let listed = sees(number).unwrap_or_default().iter().filter_map(|n| places.get(n));
+            let seen = listed.fold(seen, |mask, &i| RoomMask(mask.0 | RoomMask::from_index(i).0));
+            (number, RoomMasks { own, seen })
+        })
+        .collect()
 }
 
 /// A level's room graph as two lists by room: the rooms each sees (its `.rml`'s EnvRoomVisibilityList) and the rooms each
@@ -792,23 +854,48 @@ mod room_mask_tests {
     #[test]
     fn room_at_0x0067b3a0_takes_the_first_hit_the_room_list_holds() {
         let known = |room: i32| [4, 5].contains(&room);
-        assert_eq!(super::room_from_hits(&[8, 5, 4], Some(&known)), 5);
-        assert_eq!(super::room_from_hits(&[4, 5], Some(&known)), 4);
+        assert_eq!(super::room_from_hits(&[8, 5, 4], &known), 5);
+        assert_eq!(super::room_from_hits(&[4, 5], &known), 4);
     }
 
     /// A layout always answers a room: no hit, or none the list holds, is the layout chunk, not none.
     #[test]
     fn room_at_0x0067b3a0_a_miss_is_the_layout_chunk() {
         let known = |room: i32| room == 4;
-        assert_eq!(super::room_from_hits(&[], Some(&known)), super::LAYOUT_CHUNK);
-        assert_eq!(super::room_from_hits(&[8, 9], Some(&known)), super::LAYOUT_CHUNK);
-        assert_eq!(super::room_from_hits(&[], None), super::LAYOUT_CHUNK);
+        assert_eq!(super::room_from_hits(&[], &known), super::LAYOUT_CHUNK);
+        assert_eq!(super::room_from_hits(&[8, 9], &known), super::LAYOUT_CHUNK);
     }
 
-    /// A level with no room list takes its first hit as it is.
+    /// A level whose room list is empty (`GetRoomById` 0x005CFAF0 walks no room) has every point in the layout chunk,
+    /// whatever its hits.
     #[test]
-    fn room_at_0x0067b3a0_no_room_list_takes_the_first_hit() {
-        assert_eq!(super::room_from_hits(&[8, 9], None), 8);
+    fn room_at_0x0067b3a0_an_empty_room_list_is_the_layout_chunk() {
+        let rooms = super::build_room_masks(&[], |_| None, false);
+        assert_eq!(
+            super::room_from_hits(&[8, 9], &|room| rooms.contains_key(&room)),
+            super::LAYOUT_CHUNK
+        );
+    }
+
+    /// `LoadExteriorChunks` 0x005C8E50: a chunked area's list makes a chunk of each number not negative,
+    /// each built with no layout (0x005C8EFE), every bit on both halves; `LoadInteriorRooms` 0x005C8F90 makes a room of
+    /// every number, a negative one too, its own bit its place.
+    #[test]
+    fn the_layouts_list_makes_the_chunks_and_rooms_room_at_finds() {
+        use super::{RoomMask, RoomMasks, build_room_masks};
+        let chunks = build_room_masks(&[65546, -2, 65547], |_| None, true);
+        assert_eq!(chunks.len(), 2);
+        assert_eq!(chunks[&65546], RoomMasks::ALL);
+        assert_eq!(chunks[&65547], RoomMasks::ALL);
+        assert!(!chunks.contains_key(&-2));
+        let rooms = build_room_masks(&[1101, -2], |_| None, false);
+        assert_eq!(rooms[&-2].own, RoomMask::from_index(1));
+        assert_eq!(RoomMasks::of(&rooms, super::LAYOUT_CHUNK), RoomMasks::ALL);
+        assert_eq!(
+            RoomMasks::of(&rooms, 1400),
+            RoomMasks::default(),
+            "a room the layout lacks"
+        );
     }
 
     /// `IAreaLayout::RoomAt` 0x005D1E00: the first hit the room list holds (`GetRoomById` 0x005CFAF0), else the layout chunk
@@ -817,17 +904,15 @@ mod room_mask_tests {
     fn area_layout_room_at_takes_the_first_known_hit_else_the_layout_chunk() {
         let known = |room: i32| [7, 9].contains(&room);
         assert_eq!(
-            super::room_from_hits(&[3, 9, 7], Some(&known)),
+            super::room_from_hits(&[3, 9, 7], &known),
             9,
             "3 is not in the list: the next hit"
         );
-        assert_eq!(super::room_from_hits(&[3], Some(&known)), super::LAYOUT_CHUNK);
+        assert_eq!(super::room_from_hits(&[3], &known), super::LAYOUT_CHUNK);
         assert_eq!(
-            super::room_from_hits(&[], Some(&known)),
+            super::room_from_hits(&[], &known),
             super::LAYOUT_CHUNK,
             "a miss answers the layout chunk, not none"
         );
-        // A level with no room list here takes its first hit.
-        assert_eq!(super::room_from_hits(&[3, 9], None), 3);
     }
 }

@@ -335,10 +335,9 @@ fn aim_area(
                 generation: aim.generation,
             };
             // The room at the centre (`RoomAt` 0x0067B3A0) and its mask (+0x278), the query core's `mark_aimed_area` makes.
-            let query = match ground.as_ref() {
-                Some(g) => g.room_at(mark.at.to_array()).map(|room| g.seen_from(room)),
-                None => Some(paragon_core::world::rooms::RoomMask::ALL),
-            };
+            let query = Some(ground.as_ref().map_or(paragon_core::world::rooms::RoomMask::ALL, |g| {
+                g.seen_from(g.room_at(mark.at.to_array()))
+            }));
             let aimed = paragon_core::gui::explore_targeting::AimedArea {
                 shape: aim.shape,
                 size: aim.size,

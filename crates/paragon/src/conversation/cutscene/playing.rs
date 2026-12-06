@@ -959,8 +959,7 @@ impl Playing {
             // The room pass (0x007DD770): each actor's room found again where it has none or the step moved it.
             for &a in host.order {
                 let drawn = actors[a].entity.is_some();
-                let room_at =
-                    |at: paragon_core::math::Vec3| host.ground.as_ref().and_then(|g| g.room_at(at.to_array()));
+                let room_at = |at: paragon_core::math::Vec3| host.ground.as_ref().map(|g| g.room_at(at.to_array()));
                 step::step_update_room(ctx, a, before[a], drawn, room_at, &mut actors[a].state);
             }
         });

@@ -28,8 +28,9 @@
 //!   (slot 0x1B0, added at 0x00695DA5: [`paragon_core::world::objects::get_height`]). [`Ground::room_of`] casts it
 //!   once for a creature and keeps it while the creature stands still. `IAreaLayout::RoomAt` (0x005D1E00) takes
 //!   the hits in the order the scene's RaycastAllRay (slot 0x20, 0x005D1EB7) lists them, where the shim takes the
-//!   nearest first; it passes over a hit whose flags (+0x20) have bit 2 (0x005D1F16), which the shim does not; and
-//!   with no room hit it answers the layout's slot 0x14 (0x005D1F7D), where the shim answers none.
+//!   nearest first (the SDK's report order, inferred); it passes over a hit whose flags (+0x20) have bit 2, a
+//!   placeable's shape (0x005D1F16), as the shim's room hits do; the first the area's room list holds is the room,
+//!   and with none it answers the layout chunk (the layout's slot 0x14, 0x005D1F7D; core's `room_from_hits`).
 //! - **The area query's room test** (0x00685B50, lib-agent-2's reading): [`Ground::views`], a
 //!   newcomer in the perceiver's room or in one its room sees; a perceiver in no room sees no one.
 //! - **A placeable's shapes** from its model's `.phy` placed by its place and facing; a door's stay
@@ -56,17 +57,6 @@ use bevy::prelude::*;
 use daolib_sys::{Collision, Index};
 use paragon_core::world::objects::placeables::Shapes;
 use std::sync::{Arc, Mutex, RwLock};
-
-use paragon_core::world::rooms::room_from_hits as core_room_from_hits;
-
-/// [`core_room_from_hits`] over the layout's room list: an empty list is a level with none.
-fn room_from_hits(hits: &[i32], known: &HashMap<i32, Vec<i32>>) -> i32 {
-    if known.is_empty() {
-        core_room_from_hits(hits, None)
-    } else {
-        core_room_from_hits(hits, Some(&|room| known.contains_key(&room)))
-    }
-}
 
 /// The mask of the eye-to-eye ray: placeables and static geometry.
 pub const SIGHT_MASK: u32 = 0x24;
@@ -123,18 +113,19 @@ pub struct GroundScene {
     static_physics: bool,
     /// A chunked (terrain) area: GroundHeight's ray is mask 0x24, else 0x02000000 (above).
     chunked: bool,
-    /// Each room's number and the numbers of the rooms it sees (its `.rml`'s EnvRoomVisibilityList); empty where
-    /// the layout could not be read, and then the room test passes everyone.
+    /// Each room's number and the numbers of the rooms it sees (its `.rml`'s EnvRoomVisibilityList), for the rooms whose
+    /// `.rml` was read.
     sees: HashMap<i32, Vec<i32>>,
-    /// Each room's index (`CRoom::GetIndex` 0x005D33D0, the bit it has in a room mask): its place in the `.arl`'s room list.
-    /// `IAreaLayout::Load` (0x005D1290) maps each element's place in the list (field 0xBC8) to its room number (0xBD7)
-    /// in the map at +0x448 (0x005D1899), and `EC::ChunkManager::LoadInteriorRooms` (0x005C8F90) makes room `key` with
-    /// the number that map holds for `key` (`GetRoomIdOfCell` 0x005D0E20, then `NewRoom` 0x005C8D10).
-    index: HashMap<i32, i32>,
+    /// The rooms (or a chunked area's chunks) the area's load made from the layout's room list, each with its masks as
+    /// built once they are all made ([`paragon_core::world::rooms::build_room_masks`]): the list `RoomAt` finds a room
+    /// in (`GetRoomById` 0x005CFAF0). `IAreaLayout::Load` (0x005D1290) maps each element's place in the `.arl`'s list
+    /// (field 0xBC8) to its room number (0xBD7) in the map at +0x448 (0x005D1899), and the load makes room `key` with the
+    /// number that map holds for `key` (`GetRoomIdOfCell` 0x005D0E20, then `NewRoom` 0x005C8D10).
+    room_masks: std::collections::HashMap<i32, paragon_core::world::rooms::RoomMasks>,
     /// Each room's EnvRoomConnectivityList, for the rooms that have one (rooms.rs).
     connects: HashMap<i32, Vec<i32>>,
     /// A creature's room as last cast, with the position it was cast at.
-    rooms: Mutex<HashMap<u32, (paragon_core::math::Vec3, Option<i32>)>>,
+    rooms: Mutex<HashMap<u32, (paragon_core::math::Vec3, i32)>>,
     /// The install, for the tables an object's `GetHeight` reads (its room's ray, [`Ground::room_of`]); none in a test.
     install: Option<Arc<Index>>,
     /// Each placeable in the scene by its prop: its owner, and what its actors hold for the trigger report ([`Prop`]).
@@ -362,23 +353,18 @@ impl Ground {
             .read(&format!("{level}.arl"))
             .and_then(|bytes| daolib_sys::LevelLayout::parse(&bytes))
             .ok();
-        let sees_connects = layout.as_ref().map(|l| room_visibility(install, l)).unwrap_or_default();
+        let (sees, connects) = layout.as_ref().map(|l| room_visibility(install, l)).unwrap_or_default();
+        let list: Vec<i32> = layout.iter().flat_map(|l| l.rooms.iter()).map(|(id, _)| *id).collect();
+        let chunked = layout.as_ref().is_some_and(|l| l.chunked);
         let scene = |collision, static_physics| {
-            Ground(Arc::new(GroundScene {
-                chunked: layout.as_ref().is_some_and(|l| l.chunked),
-                collision: RwLock::new(collision),
+            Self::of(
+                collision,
                 static_physics,
-                sees: sees_connects.0,
-                index: paragon_core::world::rooms::area_layout_load_room_places(
-                    layout.iter().flat_map(|l| l.rooms.iter()).map(|(id, _)| *id),
-                )
-                .into_iter()
-                .collect(),
-                connects: sees_connects.1,
-                rooms: Mutex::default(),
-                install: Some(install.clone()),
-                props: Mutex::default(),
-            }))
+                chunked,
+                &list,
+                (sees, connects),
+                Some(install.clone()),
+            )
         };
         match ground {
             Ok(collision) => (Some(scene(collision, true)), None),
@@ -389,20 +375,35 @@ impl Ground {
         }
     }
 
+    /// A scene of `collision` and the layout's rooms: `list` the room list's numbers in order, with each read room's
+    /// visibility and connectivity lists; the rooms' masks built once here, as the area's load builds them.
+    fn of(
+        collision: Collision,
+        static_physics: bool,
+        chunked: bool,
+        list: &[i32],
+        (sees, connects): RoomLists,
+        install: Option<Arc<Index>>,
+    ) -> Self {
+        let room_masks =
+            paragon_core::world::rooms::build_room_masks(list, |room| sees.get(&room).map(Vec::as_slice), chunked);
+        Ground(Arc::new(GroundScene {
+            collision: RwLock::new(collision),
+            static_physics,
+            chunked,
+            sees,
+            room_masks,
+            connects,
+            rooms: Mutex::default(),
+            install,
+            props: Mutex::default(),
+        }))
+    }
+
     /// An empty scene for a test to put its own shapes in: no level, no rooms, no install.
     #[cfg(test)]
     pub(crate) fn empty() -> Self {
-        Ground(Arc::new(GroundScene {
-            collision: RwLock::new(Collision::new()),
-            chunked: false,
-            static_physics: false,
-            sees: HashMap::default(),
-            index: HashMap::default(),
-            connects: HashMap::default(),
-            rooms: Mutex::default(),
-            install: None,
-            props: Mutex::default(),
-        }))
+        Self::of(Collision::new(), false, false, &[], RoomLists::default(), None)
     }
 
     /// The placeables' scene [`Ground::read`] made last, for a level with no static physics.
@@ -883,11 +884,11 @@ impl Ground {
             .is_ok_and(|c| c.cast(from, to, SIGHT_MASK).is_none())
     }
 
-    /// The room a creature stands in (see the module), cast once while it stays where it is; none for no room. The ray
-    /// starts the object's `GetHeight(0)` above it (`UpdateRoom` 0x00695DA5, [`paragon_core::world::objects::get_height`]: a placeable
-    /// has a model where its type names one, as the level draws it). `CCObject::UpdateRoom` (0x00695D70) casts it only for an
-    /// object in an area (its slot 0xA0, `CCObject::GetArea` 0x00695CD0: the object its +0x254 names, as an area); one in
-    /// none gets no room (0x00695D8E, `SetRoom(0)`).
+    /// The room a creature stands in (see the module), cast once while it stays where it is; none for an object in no area.
+    /// The ray starts the object's `GetHeight(0)` above it (`UpdateRoom` 0x00695DA5,
+    /// [`paragon_core::world::objects::get_height`]: a placeable has a model where its type names one, as the level draws
+    /// it). `CCObject::UpdateRoom` (0x00695D70) casts it only for an object in an area (its slot 0xA0, `CCObject::GetArea`
+    /// 0x00695CD0: the object its +0x254 names, as an area); one in none gets no room (0x00695D8E, `SetRoom(0)`).
     pub fn room_of(&self, world: &paragon_core::world::World, id: u32) -> Option<i32> {
         let o = world.get(id)?;
         let place = world.place(id)?;
@@ -897,10 +898,10 @@ impl Ground {
             .filter(|a| a.kind == paragon_core::world::state::object::ObjectType::Area)?;
         let at = place.position;
         let mut kept = self.0.rooms.lock().ok()?;
-        if let Some((was, room)) = kept.get(&id)
-            && *was == at
+        if let Some(&(was, room)) = kept.get(&id)
+            && was == at
         {
-            return *room;
+            return Some(room);
         }
         let height = self.0.install.as_deref().map_or(0.0, |install| {
             let data = crate::scripting::install_data::InstallData::new(install, None);
@@ -911,17 +912,17 @@ impl Ground {
         let paragon_core::math::Vec3 { x, y, z } = at;
         let room = self.room_at([x, y, z + height]);
         kept.insert(id, (at, room));
-        room
+        Some(room)
     }
 
     /// The room of a point (as [`Ground::room_of`] casts it for a creature), uncached: for a figure with no script
     /// object. `IAreaLayout::RoomAt` (0x005D1E00): the first hit of the ray (a placeable's shape skipped) whose room id the
-    /// area's room list holds (`GetRoomById` 0x005CFAF0), else the layout chunk (`GetLayoutChunk` 0x005CA100), whose id is
-    /// [`paragon_core::world::rooms::LAYOUT_CHUNK`]. A level with no room list here (a chunked area's terrain chunks are its
-    /// rooms) takes the first hit as it is, INFERRED: its list of chunks is not read into `sees`.
-    pub fn room_at(&self, at: [f32; 3]) -> Option<i32> {
-        let hits = self.0.collision.read().ok()?.room_hits(at);
-        Some(room_from_hits(&hits, &self.0.sees))
+    /// area's room list holds (`GetRoomById` 0x005CFAF0: the rooms, or a chunked area's chunks, its load made from the
+    /// layout's list, whether or not a room's `.rml` was read), else the layout chunk (`GetLayoutChunk` 0x005CA100), whose
+    /// id is [`paragon_core::world::rooms::LAYOUT_CHUNK`]. Always a room.
+    pub fn room_at(&self, at: [f32; 3]) -> i32 {
+        let hits = self.0.collision.read().map(|c| c.room_hits(at)).unwrap_or_default();
+        paragon_core::world::rooms::room_from_hits(&hits, &|room| self.0.room_masks.contains_key(&room))
     }
 
     /// Each room's `sees` and `connects` (rooms.rs).
@@ -935,20 +936,14 @@ impl Ground {
     }
 
     /// The room test of the area query (0x00685B50): the second creature stands in the first's room or one it
-    /// sees; the first in no room sees no one. True where the level has no room list.
+    /// sees; the first in no room sees no one.
     ///
-    /// In a chunked (terrain) area every room is a terrain chunk whose masks are all ones, so any two creatures that
-    /// each stand in a chunk pass (#240). The query tests the candidate's own bits (room +0x278) against the
-    /// perceiver room's visible mask (+0x288) through 0x0067A3C0, and a candidate in no room (+0x41C null) never passes
-    /// (0x00685B50). The exterior layout's load (0x005C8E50, taken when the ChunkManager's +0x7C is 1, 0x005C9729) makes
-    /// each chunk (`CExteriorChunk`, 0x005C8210) and calls 0x00A28FC0 with no layout on it (0x005C8EFE), which writes -1
-    /// over both masks; the pass that fills the masks from the layout's visibility lists (0x005C87F0) is called by the
-    /// interior load (0x005C8F90) alone. The hostile's room walk (0x00687EC0) also passes between chunks: a chunk has
-    /// no connectivity list, and the origin's slot 0x54 is `mov al, 1` for a chunk (0x00722AE0).
+    /// The query tests the candidate's own bits (room +0x278) against the perceiver room's visible mask (+0x288) through
+    /// 0x0067A3C0, and a candidate in no room (+0x41C null) never passes (0x00685B50). In a chunked (terrain) area every
+    /// room is a terrain chunk whose masks are all ones, so any two creatures that each stand in a chunk pass (#240); a
+    /// level whose list has no rooms has everyone in the layout chunk, whose masks are all ones too. The masks are the
+    /// ones the load built ([`paragon_core::world::rooms::build_room_masks`]).
     pub fn views(&self, world: &paragon_core::world::World, a: u32, b: u32) -> bool {
-        if self.0.sees.is_empty() {
-            return true;
-        }
         let Some(from) = self.room_of(world, a) else {
             return false;
         };
@@ -956,45 +951,22 @@ impl Ground {
         self.seen_from(from).intersects(self.own_of(to))
     }
 
-    /// A room's own mask (room +0x278, the half `CRoom::SeesRoom` 0x00A285D0 tests of the room seen): its own bit
-    /// (`RoomMask::SetOwn` of its index, 0x00A29030), none for a room the layout gives no index; every bit for a terrain
-    /// chunk, the layout chunk and where the level has no room list, which `IRoomLayout::BuildVisibilityMasks`
-    /// (0x00A28FC0) builds with no layout (-1 over both halves, 0x00A29097), as [`Ground::seen_from`].
+    /// A room's own mask (room +0x278, the half `CRoom::SeesRoom` 0x00A285D0 tests of the room seen), as the load built it
+    /// ([`paragon_core::world::rooms::RoomMasks::of`]): none for a room the layout does not hold.
     pub fn own_of(&self, room: i32) -> paragon_core::world::rooms::RoomMask {
-        use paragon_core::world::rooms::RoomMask;
-        if self.0.sees.is_empty() || self.0.chunked || room == paragon_core::world::rooms::LAYOUT_CHUNK {
-            return RoomMask::ALL;
-        }
-        self.0
-            .index
-            .get(&room)
-            .map_or(RoomMask::default(), |&i| RoomMask::set_own(i).0)
+        paragon_core::world::rooms::RoomMasks::of(&self.0.room_masks, room).own
     }
 
     /// The rooms a room sees, as its mask holds them (room +0x288, the half `KDCreatureBranch::Set` 0x0067F960 keeps of
     /// what `KDCreatureBranch::GetNodeMasks` 0x0067E420 hands it, and the half a query of the creature tree is made
-    /// with): `IRoomLayout::BuildVisibilityMasks` (0x00A28FC0) gives a room its own bit (`RoomMask::SetOwn` of its index,
-    /// 0x00A29030) and the bit of each room of its visibility list that the layout holds (0x00A29050: one it does not
-    /// hold is skipped). Every bit for a terrain chunk and for the layout chunk, which are built with no layout to look
-    /// a list up in (0x00A29097, from 0x005C8EFE and `LoadLayoutChunk` 0x005C82C0), and where the level has no room list
-    /// (as [`Ground::views`] passes everyone there).
+    /// with), as the load built it ([`paragon_core::world::rooms::RoomMasks::of`]).
     pub fn seen_from(&self, room: i32) -> paragon_core::world::rooms::RoomMask {
-        use paragon_core::world::rooms::RoomMask;
-        if self.0.sees.is_empty() || self.0.chunked || room == paragon_core::world::rooms::LAYOUT_CHUNK {
-            return RoomMask::ALL;
-        }
-        let index = |id: &i32| self.0.index.get(id).copied();
-        let own = index(&room).map_or(RoomMask::default(), |i| RoomMask::set_own(i).1);
-        let listed = self.0.sees.get(&room).into_iter().flatten().filter_map(index);
-        RoomMask(listed.fold(own.0, |mask, i| mask | RoomMask::from_index(i).0))
+        paragon_core::world::rooms::RoomMasks::of(&self.0.room_masks, room).seen
     }
 
     /// [`Ground::seen_from`] a creature's room as it stands now ([`paragon_core::world::area::creature_tree::RoomsSeen`]); no room for a creature in
     /// none (`GetNodeMasks` 0x0067E499).
     pub fn rooms_seen(&self, world: &paragon_core::world::World, id: u32) -> paragon_core::world::rooms::RoomMask {
-        if self.0.sees.is_empty() {
-            return paragon_core::world::rooms::RoomMask::ALL;
-        }
         self.room_of(world, id)
             .map_or_else(Default::default, |room| self.seen_from(room))
     }
@@ -1002,9 +974,9 @@ impl Ground {
     /// The room walk the newcomer scan asks of a hostile candidate (0x006B8540, at 0x006B88B5-0x006B88C8): where the
     /// perceiver's room number (room +0x14) differs from the candidate's (+0x150), 0x00687EC0(perceiver's room, the
     /// candidate's number) must pass ([`crate::world::rooms::room_test`], `blocked` saying the registered doors between two
-    /// rooms all block sight), or the candidate is skipped (unless the party's tracking has it). True where the level has
-    /// no room list, in a chunked area (a chunk's slot 0x54 is `mov al, 1`, 0x00722AE0) and in one room. A creature in
-    /// no room is [`Ground::views`]' to refuse.
+    /// rooms all block sight), or the candidate is skipped (unless the party's tracking has it). True in a chunked area (a
+    /// chunk's slot 0x54 is `mov al, 1`, 0x00722AE0) and in one room (a level whose list has no rooms has everyone in the
+    /// layout chunk). A creature in no room is [`Ground::views`]' to refuse.
     pub fn walks(
         &self,
         world: &paragon_core::world::World,
@@ -1012,7 +984,7 @@ impl Ground {
         b: u32,
         blocked: &dyn Fn(i32, i32) -> bool,
     ) -> bool {
-        if self.0.sees.is_empty() || self.0.chunked {
+        if self.0.chunked {
             return true;
         }
         let (Some(from), Some(to)) = (self.room_of(world, a), self.room_of(world, b)) else {
@@ -1515,18 +1487,17 @@ mod tests {
         scene_of(true, sees)
     }
 
+    /// A scene whose layout lists the rooms of `sees` in its order, each with its visibility list read.
     fn scene_of(chunked: bool, sees: &[(i32, &[i32])]) -> Ground {
-        Ground(Arc::new(GroundScene {
-            collision: RwLock::new(Collision::new()),
-            static_physics: false,
-            chunked,
-            sees: sees.iter().map(|(r, s)| (*r, s.to_vec())).collect(),
-            index: sees.iter().zip(0..).map(|((r, _), i)| (*r, i)).collect(),
-            connects: HashMap::default(),
-            rooms: Mutex::default(),
-            install: None,
-            props: Mutex::default(),
-        }))
+        let list: Vec<i32> = sees.iter().map(|(r, _)| *r).collect();
+        layout(chunked, &list, sees)
+    }
+
+    /// A scene as the area's load leaves it: `list` the layout's room list in order, `read` the visibility list of each
+    /// room whose `.rml` was read.
+    fn layout(chunked: bool, list: &[i32], read: &[(i32, &[i32])]) -> Ground {
+        let sees = read.iter().map(|(r, s)| (*r, s.to_vec())).collect();
+        Ground::of(Collision::new(), false, chunked, list, (sees, HashMap::default()), None)
     }
 
     /// An empty scene whose static physics is loaded or not (the exe's +0x18B, `IsStaticPhysicsLoaded` 0x0082D7E0).
@@ -1863,7 +1834,7 @@ mod tests {
     }
 
     /// Puts each creature in a room, as [`Ground::room_of`] would have cast it at its place.
-    fn put(g: &Ground, w: &World, rooms: &[(u32, Option<i32>)]) {
+    fn put(g: &Ground, w: &World, rooms: &[(u32, i32)]) {
         let mut kept = g.0.rooms.lock().unwrap();
         for &(id, room) in rooms {
             kept.insert(id, (w.place(id).unwrap().position, room));
@@ -1871,15 +1842,15 @@ mod tests {
     }
 
     /// #240: in a chunked area every chunk's masks are all ones (0x005C8EFE), so a creature in one chunk views a creature
-    /// in any other, though a chunk's `.rml` lists no room it sees; one in no chunk is not viewed.
+    /// in any other, though a chunk's `.rml` lists no room it sees; one in no room (out of every area) is not viewed.
     #[test]
     fn a_chunk_views_every_chunk() {
-        let (w, a, b) = two();
+        let (mut w, a, b) = two();
         let g = scene_of(true, &[(65546, &[]), (65547, &[])]);
-        put(&g, &w, &[(a, Some(65546)), (b, Some(65547))]);
+        put(&g, &w, &[(a, 65546), (b, 65547)]);
         assert!(g.views(&w, a, b));
         assert!(g.views(&w, b, a));
-        put(&g, &w, &[(b, None)]);
+        w.put_in_area(b, paragon_core::scripting::value::OBJECT_INVALID);
         assert!(!g.views(&w, a, b), "a candidate in no room");
         assert!(!g.views(&w, b, a), "a perceiver in no room");
     }
@@ -1888,17 +1859,15 @@ mod tests {
     /// creature in no room is viewed by no one, not even from the layout chunk, whose seen half is every bit.
     #[test]
     fn sees_room_answers_false_for_no_other_room() {
-        let (w, a, b) = two();
+        let (mut w, a, b) = two();
+        let area = w.place(b).unwrap().area;
         let g = scene_of(false, &[(1101, &[1103]), (1103, &[])]);
-        put(
-            &g,
-            &w,
-            &[(a, Some(paragon_core::world::rooms::LAYOUT_CHUNK)), (b, None)],
-        );
+        put(&g, &w, &[(a, paragon_core::world::rooms::LAYOUT_CHUNK), (b, 1103)]);
+        w.put_in_area(b, paragon_core::scripting::value::OBJECT_INVALID);
         assert!(!g.views(&w, a, b));
-        put(&g, &w, &[(a, Some(1101))]);
+        put(&g, &w, &[(a, 1101)]);
         assert!(!g.views(&w, a, b));
-        put(&g, &w, &[(b, Some(1103))]);
+        w.put_in_area(b, area);
         assert!(g.views(&w, a, b), "the same pair with the other in a listed room");
     }
 
@@ -1907,12 +1876,12 @@ mod tests {
     fn a_room_views_its_own_and_those_it_lists() {
         let (w, a, b) = two();
         let g = scene_of(false, &[(1101, &[1103]), (1103, &[]), (1325, &[])]);
-        put(&g, &w, &[(a, Some(1101)), (b, Some(1325))]);
+        put(&g, &w, &[(a, 1101), (b, 1325)]);
         assert!(!g.views(&w, a, b));
-        put(&g, &w, &[(b, Some(1103))]);
+        put(&g, &w, &[(b, 1103)]);
         assert!(g.views(&w, a, b));
         assert!(!g.views(&w, b, a), "1103 lists no room");
-        put(&g, &w, &[(b, Some(1101))]);
+        put(&g, &w, &[(b, 1101)]);
         assert!(g.views(&w, b, a));
     }
 
@@ -1968,10 +1937,7 @@ mod tests {
     /// An indoor scene as `LoadInteriorRooms` 0x005C8F90 leaves it: `rooms` the layout's list in order, `read` the
     /// visibility list of each room whose `.rml` was read.
     fn interior(rooms: &[i32], read: &[(i32, &[i32])]) -> Ground {
-        let mut ground = scene_of(false, read);
-        Arc::get_mut(&mut ground.0).expect("the scene's only holder").index =
-            rooms.iter().zip(0..).map(|(r, i)| (*r, i)).collect();
-        ground
+        layout(false, rooms, read)
     }
 
     /// A layout of no rooms makes none and builds no masks (0x005C9018): no room has a bit, and the area query lets
@@ -2011,10 +1977,10 @@ mod tests {
             RoomMask::from_index(2),
             "the next room's place is unchanged"
         );
-        put(&g, &w, &[(a, Some(1101)), (b, Some(1200))]);
+        put(&g, &w, &[(a, 1101), (b, 1200)]);
         assert!(g.views(&w, a, b), "1101 lists it");
         assert!(!g.views(&w, b, a), "it lists no room");
-        put(&g, &w, &[(a, Some(1200))]);
+        put(&g, &w, &[(a, 1200)]);
         assert!(g.views(&w, a, b), "two in the room view each other");
     }
 
@@ -2037,11 +2003,11 @@ mod tests {
         let (w, a, b) = two();
         let blocked = |_: i32, _: i32| true;
         let chunks = scene_of(true, &[(65546, &[]), (65547, &[])]);
-        put(&chunks, &w, &[(a, Some(65546)), (b, Some(65547))]);
+        put(&chunks, &w, &[(a, 65546), (b, 65547)]);
         assert!(chunks.walks(&w, a, b, &blocked));
         assert!(chunks.walks(&w, b, a, &blocked));
         let rooms = scene_of(false, &[(65546, &[]), (65547, &[])]);
-        put(&rooms, &w, &[(a, Some(65546)), (b, Some(65547))]);
+        put(&rooms, &w, &[(a, 65546), (b, 65547)]);
         assert!(!rooms.walks(&w, a, b, &blocked), "indoors the walk finds no way");
     }
 
@@ -2061,10 +2027,10 @@ mod tests {
     fn a_listed_room_is_viewed_by_its_own_bit() {
         let (w, a, b) = two();
         let g = scene_of(false, &[(1101, &[1103, 1200]), (1103, &[])]);
-        put(&g, &w, &[(a, Some(1101)), (b, Some(1103))]);
+        put(&g, &w, &[(a, 1101), (b, 1103)]);
         assert!(g.views(&w, a, b));
         assert!(g.seen_from(1101).intersects(g.own_of(1103)));
-        put(&g, &w, &[(b, Some(1200))]);
+        put(&g, &w, &[(b, 1200)]);
         assert!(!g.views(&w, a, b), "1200 is listed but holds no index");
     }
 
@@ -2075,7 +2041,7 @@ mod tests {
         let (w, a, b) = two();
         let g = scene_of(false, &[(1101, &[]), (1103, &[])]);
         let chunk = paragon_core::world::rooms::LAYOUT_CHUNK;
-        put(&g, &w, &[(a, Some(chunk)), (b, Some(1103))]);
+        put(&g, &w, &[(a, chunk), (b, 1103)]);
         assert!(g.views(&w, a, b));
         assert!(g.views(&w, b, a));
         assert_eq!(g.own_of(chunk), paragon_core::world::rooms::RoomMask::ALL);
@@ -2087,10 +2053,10 @@ mod tests {
     fn a_room_with_no_index_is_viewed_by_no_one() {
         let (w, a, b) = two();
         let g = scene_of(false, &[(1101, &[1400])]);
-        put(&g, &w, &[(a, Some(1400)), (b, Some(1400))]);
+        put(&g, &w, &[(a, 1400), (b, 1400)]);
         assert_eq!(g.own_of(1400), paragon_core::world::rooms::RoomMask::default());
         assert!(!g.views(&w, a, b));
-        put(&g, &w, &[(a, Some(1101))]);
+        put(&g, &w, &[(a, 1101)]);
         assert!(!g.views(&w, a, b), "1101 lists 1400, which has no bit");
     }
 
@@ -2107,8 +2073,16 @@ mod tests {
         assert_eq!(rooms.own_of(chunk), RoomMask::ALL);
         assert_eq!(rooms.seen_from(chunk), RoomMask::ALL);
         let none = scene_of(false, &[]);
-        assert_eq!(none.own_of(1101), RoomMask::ALL);
-        assert_eq!(none.seen_from(1101), RoomMask::ALL);
+        assert_eq!(
+            none.room_at([0.0; 3]),
+            chunk,
+            "a level whose list has no rooms: the layout chunk"
+        );
+        assert_eq!(
+            none.own_of(1101),
+            RoomMask::default(),
+            "a room the layout does not hold"
+        );
     }
 
     /// 0x00A2902B-0x00A29030: the own half (+0x278) is `RoomMask::SetOwn` of the room's index, its one bit; a room the
@@ -2720,14 +2694,14 @@ mod tests {
             "the two places are in different rooms"
         );
         let (mut w, _, waypoint) = creature_and_waypoint(here);
-        assert_eq!(g.room_of(&w, waypoint), g.room_at(here));
+        assert_eq!(g.room_of(&w, waypoint), Some(g.room_at(here)));
         assert_ne!(
             g.room_of(&w, waypoint),
             Some(paragon_core::world::rooms::LAYOUT_CHUNK),
             "a room of the tower"
         );
         w.place_mut(waypoint).unwrap().position = paragon_core::math::Vec3::from_array(away);
-        assert_eq!(g.room_of(&w, waypoint), g.room_at(away));
+        assert_eq!(g.room_of(&w, waypoint), Some(g.room_at(away)));
     }
 
     /// 0x00695DA5-0x00695DBB: the point is raised by the object's `GetHeight(0)`, by class: a creature's appearance height
@@ -2755,13 +2729,13 @@ mod tests {
         );
         assert_eq!(
             g.room_of(&w, creature),
-            g.room_at([x, y, z + h]),
+            Some(g.room_at([x, y, z + h])),
             "the creature: raised by {h}"
         );
-        assert_eq!(g.room_of(&w, waypoint), g.room_at(at), "the waypoint: not raised");
+        assert_eq!(g.room_of(&w, waypoint), Some(g.room_at(at)), "the waypoint: not raised");
         assert_eq!(
             g.room_of(&w, placeable),
-            g.room_at(at),
+            Some(g.room_at(at)),
             "a placeable with no model: not raised"
         );
     }
@@ -2777,12 +2751,12 @@ mod tests {
         let (mut w, creature, _) = creature_and_waypoint([x, y, floor]);
         let h = creature_height(&install, &w, creature);
         let on = g.room_of(&w, creature);
-        assert_eq!(on, g.room_at([x, y, floor + h]));
+        assert_eq!(on, Some(g.room_at([x, y, floor + h])));
         // Far enough under the floor that even the raised point is under it.
         let deep = floor - 30.0;
         w.place_mut(creature).unwrap().position = Vec3::new(x, y, deep).core();
         let under = g.room_of(&w, creature);
-        assert_eq!(under, g.room_at([x, y, deep + h]));
+        assert_eq!(under, Some(g.room_at([x, y, deep + h])));
         assert_ne!(under, on, "under the floor is not the floor's room");
         w.place_mut(creature).unwrap().position = Vec3::new(x, y, floor).core();
         assert_eq!(g.room_of(&w, creature), on);
