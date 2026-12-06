@@ -30,6 +30,12 @@ pub(super) fn tree_has(install: &daolib_sys::Index, tree: &str, row: i32) -> boo
 /// tree order is carried out as it starts or ends (`paragon_core::game::performing::animation_tree_order`); a direct one, and an
 /// ability's, is applied at once. A creature with no figure has nothing to show and its orders are dropped.
 ///
+/// A figure whose trees' list was built anew since the last run (a creature's first drawing, its drawing again for a new
+/// appearance, the hero's figure of another appearance: `Performer::trees_built`) is asked, after its waiting orders, each
+/// tree its held abilities ask for (core's `reapply_animation_trees`, `ReapplyAnimationTrees` 0x0071C990, which
+/// `BuildModel` 0x006BDC70 calls once a rebuilt model has its appearance's trees): the orders the abilities gave were
+/// taken by the figure it replaces.
+///
 /// After each of `ApplyAnimationTree`'s orders with a name the figure's look-at begins its part clips again
 /// (`LookAt::StartPartClips` 0x006C9EF0, CALL at 0x006B5CD8); `UpdateWeaponTrees`' moves are not that function's and begin none.
 ///
@@ -43,15 +49,24 @@ pub(in crate::scripting) fn apply_mode_trees(world: &mut World, trees: &mut Syst
     let install = world
         .get_resource::<crate::world::level::Install>()
         .map(|i| i.0.clone());
-    // Each creature drawn, in the order the figures are walked.
-    let creatures: Vec<(Entity, u32)> = {
-        let Ok(t) = trees.get_mut(world) else {
+    // Each creature drawn, in the order the figures are walked, and whether its trees' list was built anew (the mark taken).
+    let (creatures, fresh): (Vec<(Entity, u32)>, Vec<bool>) = {
+        let Ok(mut t) = trees.get_mut(world) else {
             return;
         };
-        t.creatures
-            .iter()
-            .filter_map(|(entity, draws, ..)| Some((entity, t.ids.get(draws.0).ok()?.0)))
-            .collect()
+        let ids = &t.ids;
+        let mut drawn = Vec::new();
+        for (entity, draws, mut performer, ..) in t.creatures.iter_mut() {
+            let Ok(id) = ids.get(draws.0) else {
+                continue;
+            };
+            let built = performer.trees_built;
+            if built {
+                performer.trees_built = false;
+            }
+            drawn.push(((entity, id.0), built));
+        }
+        drawn.into_iter().unzip()
     };
     let drawn: std::collections::HashSet<u32> = creatures.iter().map(|&(_, id)| id).collect();
     let data = install.as_deref().map(|i| InstallData::new(i, None));
@@ -60,7 +75,7 @@ pub(in crate::scripting) fn apply_mode_trees(world: &mut World, trees: &mut Syst
     let asked: Vec<Option<Vec<(TreeOrder, Option<paragon_core::animation::trees::WieldTrees>)>>> = {
         let w = rules::rules_mut(world);
         let mut asked = Vec::with_capacity(creatures.len());
-        for &(_, id) in &creatures {
+        for (&(_, id), &new_figure) in creatures.iter().zip(&fresh) {
             if w.get(id).is_none() {
                 asked.push(None);
                 continue;
@@ -69,6 +84,9 @@ pub(in crate::scripting) fn apply_mode_trees(world: &mut World, trees: &mut Syst
                 .creature_mut(id)
                 .map(paragon_core::game::performing::due_tree_orders)
                 .unwrap_or_default();
+            if new_figure {
+                orders.extend(paragon_core::game::abilities::held::reapply_animation_trees(w, id));
+            }
             orders.extend(
                 w.creature_mut(id)
                     .map(paragon_core::game::performing::due_blend_tree_changes)

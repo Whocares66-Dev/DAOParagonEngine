@@ -7425,7 +7425,7 @@ Game,0x0071c660,16529,CooldownManager::CooldownManager,not-needed,crates/core/sr
 Game,0x0071c6c0,16530,CooldownManager::~CooldownManager,not-needed,,yes,C++ destructor: Rust drops the value. (CooldownManager::~CooldownManager)
 Game,0x0071c7e0,16531,CooldownManager::Remove,ported,crates/core/src/game/abilities/cooldowns.rs,yes,"Remove: the cooldown entry stays readable while it cools, as the kept end time does (world/creature.rs RemoveAbility)."
 Game,0x0071c840,16532,CooldownManager::Tick,ported,crates/core/src/game/abilities/contract_tests.rs,,
-Game,0x0071c990,16533,CCCreatureStats::ReapplyAnimationTrees,not-needed,,yes,ReapplyAnimationTrees: the host's animation
+Game,0x0071c990,16533,CCCreatureStats::ReapplyAnimationTrees,cited,crates/core/src/game/abilities/held.rs,yes,
 Game,0x0071ca00,16534,CCCreatureStats::Cooldowns,replaced,,,CCCreatureStats::Cooldowns: accessor; cooldowns live on the creature data
 Game,0x0071ca70,16535,CCCreatureStats::TickCooldowns,ported,crates/core/src/world/properties.rs,yes,TickCooldowns: remaining times are end times that the properties pass moves on for a creature not ticked
 Game,0x0071ccd0,16537,CCCreatureStats::EnsureCreatureAbilities,ported,crates/core/src/game/combat.rs,,

@@ -94,6 +94,9 @@ pub struct Performer {
     pub wield: i32,
     /// The pose of an effect it stands under (`performer::effects::effect_poses`).
     pub(super) pose: Option<Pose>,
+    /// Its trees' list built anew (a new figure, or one of another appearance: [`Self::refigure`]) and not yet given the
+    /// trees its held abilities ask for (`mode_trees::apply_mode_trees`, `ReapplyAnimationTrees` 0x0071C990).
+    pub(super) trees_built: bool,
 }
 
 /// A stance's idle, its move cycle at its rate, and the move's ground speed and its cycle's; and
@@ -143,6 +146,7 @@ impl Performer {
             evade_for: None,
             wield: 1,
             pose: None,
+            trees_built: true,
         }
     }
 
@@ -167,7 +171,9 @@ impl Performer {
         let (combat_trees, trees) = (self.clips.combat_trees(), self.clips.trees().clone());
         self.clips = figure.clips;
         self.clips.set_combat_flag(combat_trees);
-        if !changed {
+        if changed {
+            self.trees_built = true;
+        } else {
             self.clips.replace_trees(trees, file_of);
         }
         self.walk = figure.walk;

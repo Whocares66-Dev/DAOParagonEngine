@@ -327,6 +327,40 @@ fn a_shared_tree_is_applied_with_the_first_and_removed_with_the_last() {
     assert_eq!(tree_orders(&w, c), [tree(0)], "given again while held: not asked again");
 }
 
+/// When a creature's model is built anew, the abilities shall immediately ask each tree its held abilities ask for
+/// applied (kind 0), once each and in name order, none for an ability of no tree and none the last holder took off.
+/// [`ReapplyAnimationTrees` 0x0071C990: the walk 0x0071C9B0..0x0071C9F6, `ApplyAnimationTree(0, name, 0)` at 0x0071C9CE;
+/// `BuildModel` 0x006BDC70; an empty name 0x006B5B3E]
+#[test]
+fn a_new_model_asks_each_held_tree_again() {
+    use crate::game::abilities::held::reapply_animation_trees;
+    use crate::world::properties::TreeOrder::Apply;
+    let apply = |name: &str| Apply {
+        kind: crate::animation::trees::APPLY,
+        name: name.to_owned(),
+    };
+    let rows = tree_rows()
+        .int(abi_base::ID, "GUIType", SKILL, 6)
+        .text(111, "BlendTree", 6, "tree_0");
+    let (mut w, c) = scene();
+    for ability in [TOUGH, SPELL, SKILL, PLAIN_TALENT] {
+        run_with(&mut w, &rows, OBJECT_INVALID, ADD_ABILITY, &[O(c), I(ability)]);
+    }
+    assert_eq!(reapply_animation_trees(&w, c), [apply("tree_0"), apply("tree_a")]);
+    run_with(&mut w, &rows, OBJECT_INVALID, REMOVE_ABILITY, &[O(c), I(TOUGH)]);
+    assert_eq!(
+        reapply_animation_trees(&w, c),
+        [apply("tree_0"), apply("tree_a")],
+        "one still wants tree_a"
+    );
+    run_with(&mut w, &rows, OBJECT_INVALID, REMOVE_ABILITY, &[O(c), I(SPELL)]);
+    assert_eq!(
+        reapply_animation_trees(&w, c),
+        [apply("tree_0")],
+        "the last holder took it off"
+    );
+}
+
 /// When character creation clears a kind of list (1 to 3, or 0 for all three), the abilities shall immediately take
 /// every ability of those lists, the item abilities kept; another kind takes none. [`CharGen_ClearAbilityList`
 /// 0x0066A0D0; `ForScript_CharGen_ClearAbilityList` 0x0071F160: 0x0071F18B, `RemoveAbility` at 0x0071F1D0]

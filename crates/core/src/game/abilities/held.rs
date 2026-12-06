@@ -17,7 +17,7 @@ use super::passives::WeaponStyle;
 use crate::tables::abi_base;
 use crate::world::World;
 use crate::world::game::Data;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 /// The numbers a script and the interface see for the types (script.ldf's `ABILITY_TYPE_TALENT`, `_SPELL`, `_SKILL`,
 /// `_ITEM`).
@@ -91,8 +91,30 @@ pub struct Abilities {
     /// The weapon style the passives stand put on for (stats +0x1B8; the constructor's 0xFF, no style, at 0x0071EA8F).
     pub(super) style: WeaponStyle,
     /// How many held abilities ask for each animation tree, by the tree's name, an empty name counted like any other
-    /// (stats +0x108).
-    pub(super) trees: HashMap<String, i32>,
+    /// (stats +0x108, a hash map; kept here in name order, [`reapply_animation_trees`]).
+    pub(super) trees: BTreeMap<String, i32>,
+}
+
+/// `CCCreatureStats::ReapplyAnimationTrees` (0x0071C990): each tree the creature's held abilities ask for (stats +0x108,
+/// its element list walked 0x0071C9B0..0x0071C9F6) asked applied again, `ApplyAnimationTree(0, name, 0)` (CALL 0x006B5B30
+/// at 0x0071C9CE), as `CCCreature::BuildModel` (0x006BDC70) does once a rebuilt model has loaded its appearance's trees
+/// (`LoadAppearanceTree` four times, then this call, CCCreature.cpp:13061). The exe's rebuild keeps the abilities' trees
+/// in the set it changes in place, so there the asks change nothing; Paragon's host builds each figure's set anew
+/// ([`crate::animation::trees::built_trees`]) and asks these of every new figure, without which a creature drawn again
+/// for a new appearance lost its abilities' trees. Answered as orders, in name order: the exe walks the hash map's
+/// element list, whose order follows the names' hashes and is not reproduced; kind 0 keeps a tree the set has where it
+/// is, so the order counts only among the trees a new set lacks. An empty name asks nothing (0x006B5B3E).
+pub fn reapply_animation_trees(world: &World, creature: u32) -> Vec<crate::world::properties::TreeOrder> {
+    world.abilities(creature).map_or_else(Vec::new, |o| {
+        o.trees
+            .keys()
+            .filter(|name| !name.is_empty())
+            .map(|name| crate::world::properties::TreeOrder::Apply {
+                kind: crate::animation::trees::APPLY,
+                name: name.clone(),
+            })
+            .collect()
+    })
 }
 
 impl Abilities {

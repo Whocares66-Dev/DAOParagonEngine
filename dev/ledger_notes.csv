@@ -9108,7 +9108,6 @@ gog,decision,note
 0x0071c660,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CooldownManager::CooldownManager)
 0x0071c6c0,not-needed,C++ destructor: Rust drops the value. (CooldownManager::~CooldownManager)
 0x0071c7e0,replaced,"Remove: the cooldown entry stays readable while it cools, as the kept end time does (world/creature.rs RemoveAbility)."
-0x0071c990,not-needed,ReapplyAnimationTrees: the host's animation
 0x0071ca00,replaced,CCCreatureStats::Cooldowns: accessor; cooldowns live on the creature data
 0x0071ca70,replaced,TickCooldowns: remaining times are end times that the properties pass moves on for a creature not ticked
 0x0071d2b0,not-needed,PublishQuickslotReasons: quickbar UI
