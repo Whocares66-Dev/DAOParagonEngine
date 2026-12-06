@@ -150,6 +150,33 @@ struct Prop {
     written: Option<u32>,
     /// Whether its shapes are in the scene ([`paragon_core::world::objects::placeables::Shapes::in_scene`]).
     on: bool,
+    /// Its kinematic actors' nodes ([`KinematicNode`]), which [`kinematic_shapes`] binds the drawn model's nodes to.
+    kinematic: Vec<KinematicNode>,
+}
+
+/// A node a placeable's kinematic shapes hang under: its name as the `.phy` gives it, the actor's name
+/// `PhysicsObject::FindActorByLooseName` (0x008398F0) compares a model node's with, and the collision scene's key for
+/// it, lower case (`Collision::prop_nodes`, [`Ground::set_node_pose`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct KinematicNode {
+    pub(crate) actor: String,
+    pub(crate) key: String,
+}
+
+/// The kinematic nodes of a placeable's `.phy` for the collision scene's keys `keys` (lower case): each key with the
+/// node name the file gives the shapes under it, the first of the file's order; a key no shape's node gives is its own
+/// name.
+fn kinematic_nodes_of(phy: &[u8], keys: &[String]) -> Vec<KinematicNode> {
+    let shapes = daolib_sys::physics_shapes(phy);
+    keys.iter()
+        .map(|key| KinematicNode {
+            actor: shapes
+                .iter()
+                .find(|s| s.node.to_ascii_lowercase() == *key)
+                .map_or_else(|| key.clone(), |s| s.node.clone()),
+            key: key.clone(),
+        })
+        .collect()
 }
 
 /// A box of a placeable's `.phy` as its actor holds it.
@@ -987,7 +1014,8 @@ impl Ground {
         let mut c = self.0.collision.write().ok()?;
         let prop = c.add_prop(phy, mmh, position, turn)?;
         c.set_prop_enabled(prop, on);
-        let boxes = prop_boxes(phy, mmh, &c.prop_nodes(prop));
+        let keys = c.prop_nodes(prop);
+        let boxes = prop_boxes(phy, mmh, &keys);
         if let Ok(mut props) = self.0.props.lock() {
             props.insert(
                 prop,
@@ -998,6 +1026,7 @@ impl Ground {
                     boxes,
                     written: None,
                     on,
+                    kinematic: kinematic_nodes_of(phy, &keys),
                 },
             );
         }
@@ -1038,9 +1067,15 @@ impl Ground {
         self.0.collision.write().map_or(0, |mut c| c.add_trees(trees))
     }
 
-    /// The model nodes a placeable's kinematic shapes hang under, lower case (`Collision::prop_nodes`).
-    pub fn prop_nodes(&self, prop: u32) -> Vec<String> {
-        self.0.collision.read().map(|c| c.prop_nodes(prop)).unwrap_or_default()
+    /// The nodes a placeable's kinematic shapes hang under, each by its `.phy` name and its scene key
+    /// ([`KinematicNode`]).
+    pub(crate) fn kinematic_nodes(&self, prop: u32) -> Vec<KinematicNode> {
+        self.0
+            .props
+            .lock()
+            .ok()
+            .and_then(|props| props.get(&prop).map(|p| p.kinematic.clone()))
+            .unwrap_or_default()
     }
 
     /// A placeable's kinematic shapes under `node` (lower case) put where the node now is in the model
@@ -1201,29 +1236,9 @@ pub(crate) fn placeable_shapes(
         {
             added.remove(&id);
         }
-        let is_door = paragon_core::world::objects::door::is_door(w, None, id);
-        // A door's shapes follow `DoorBlocks` (0x0074BCC0: active, +0x2C5, and its state's BlockVis), which
-        // 0x0074E850 hands to `SetCollisionBlocking` (0x0074D350) for a door alone (+0x638 == 1); any other placeable
-        // keeps its `.phy` mask in every state (DAOLib dev/PLACEABLES.md, 4add0c9; dev/COLLISION.md section 2). An
-        // inactive placeable of any kind is out of the walkers' way: seen in vanilla (#242, Eluvian, Ostagar's
-        // pre100ip_tower_gate_closed, BaseType 5: the hero walks through it inactive, both from a save and after
-        // SetObjectActive(FALSE) at run time, and stops at it active). Nothing on SetActive's path read so far
-        // (0x0074F200, 0x00698CD0, 0x0069A950, 0x00696F50, 0x00695A90) touches the physics object, so how the shapes
-        // leave is inferred (#169); the 0.5 s fade is not kept. A dead one, no door, of a type removed when dead has
-        // Items alone (`SetCurrentHealth` 0x0074E8E0's `SetCollisionBlocking(0)`).
-        let Some(activity) = w.activity(id) else { continue };
-        let shapes = paragon_core::world::objects::placeables::placeable_shapes(
-            w.placeable(id),
-            activity,
-            is_door,
-            paragon_core::world::objects::door::door_blocks(w, Some(&data), id),
-            || {
-                install
-                    .0
-                    .table_number("placeable_types.gda", appearance, "RemoveWhenDead")
-                    .is_ok_and(|n| n != 0.0)
-            },
-        );
+        let Some(shapes) = shapes_now(w, &data, &install.0, id, appearance) else {
+            continue;
+        };
         // Where its state's animation puts a kinematic shape (a door's leaf, a secret doorway's sliding wall) is
         // `kinematic_shapes`' to follow.
         match added.get(&id).copied() {
@@ -1286,6 +1301,45 @@ pub(crate) fn placeable_shapes(
     }
 }
 
+/// A placeable's shapes in the scene as its state has them now (core's
+/// [`placeable_shapes`](paragon_core::world::objects::placeables::placeable_shapes)); none for an object with no
+/// activity.
+///
+/// A door's shapes follow `DoorBlocks` (0x0074BCC0: active, +0x2C5, and its state's BlockVis), which 0x0074E850
+/// hands to `SetCollisionBlocking` (0x0074D350) for a door alone (+0x638 == 1); any other placeable keeps its `.phy`
+/// mask in every state (DAOLib dev/PLACEABLES.md, 4add0c9; dev/COLLISION.md section 2). Whether it is a door is core's
+/// one door test with the tables, as `UpdateDoorCollision` (0x0074E850) and the trigger report (0x007E979A) ask it:
+/// the byte the host read at the template's load, else `placeable_types`' (`GetPlaceableBaseType` 0x0065EFC0); asked
+/// without the tables, a door whose byte was not given kept its `.phy` mask open or shut, and its leaf held the walk at
+/// its doorway (#580).
+///
+/// An inactive placeable of any kind is out of the walkers' way: seen in vanilla (#242, Eluvian, Ostagar's
+/// pre100ip_tower_gate_closed, BaseType 5: the hero walks through it inactive, both from a save and after
+/// SetObjectActive(FALSE) at run time, and stops at it active). Nothing on SetActive's path read so far (0x0074F200,
+/// 0x00698CD0, 0x0069A950, 0x00696F50, 0x00695A90) touches the physics object, so how the shapes leave is inferred
+/// (#169); the 0.5 s fade is not kept. A dead one, no door, of a type removed when dead has Items alone
+/// (`SetCurrentHealth` 0x0074E8E0's `SetCollisionBlocking(0)`).
+pub(crate) fn shapes_now(
+    w: &paragon_core::world::World,
+    data: &InstallData<'_>,
+    install: &Index,
+    id: u32,
+    appearance: i32,
+) -> Option<Shapes> {
+    let activity = w.activity(id)?;
+    Some(paragon_core::world::objects::placeables::placeable_shapes(
+        w.placeable(id),
+        activity,
+        paragon_core::world::objects::door::is_door(w, Some(data), id),
+        paragon_core::world::objects::door::door_blocks(w, Some(data), id),
+        || {
+            install
+                .table_number("placeable_types.gda", appearance, "RemoveWhenDead")
+                .is_ok_and(|n| n != 0.0)
+        },
+    ))
+}
+
 /// Each placeable's kinematic shapes (a `.phy` cobj's `MMHNodeCollisionObjType` 1: a door's leaf, Haven's sliding
 /// wall) where their model nodes now are. The engine sets a kinematic actor to its node's world matrix, scale divided
 /// out, on every node update (`ObjectNode::UpdateWorldTransform` 0x0055E9D0 -> `PhysicsActor::SetGlobalPose`
@@ -1300,7 +1354,7 @@ pub(crate) fn kinematic_shapes(
     ids: Query<&paragon_core::world::state::object_table::ObjectId>,
     children: Query<&Children>,
     nodes: Query<(&Name, &GlobalTransform)>,
-    mut props: Local<HashMap<u32, Vec<String>>>,
+    mut props: Local<HashMap<u32, Vec<KinematicNode>>>,
     mut sent: Local<HashMap<(u32, String), (Quat, Vec3)>>,
 ) {
     // The area's one scene, whatever static physics it holds.
@@ -1319,21 +1373,18 @@ pub(crate) fn kinematic_shapes(
         let Some(&prop) = ids.get(object.0).ok().and_then(|id| owned.get(&id.0)) else {
             continue;
         };
-        let names = props.entry(prop).or_insert_with(|| ground.prop_nodes(prop));
-        if names.is_empty() {
+        let actors = props.entry(prop).or_insert_with(|| ground.kinematic_nodes(prop));
+        if actors.is_empty() {
             continue;
         }
         let from = place.affine().inverse();
         for node in children.iter_descendants(entity) {
             let Ok((name, at)) = nodes.get(node) else { continue };
-            let Some(key) = names
-                .iter()
-                .find(|n| paragon_core::physics::physics_actor::loose_name_match(name.as_str(), n))
-            else {
+            let Some(key) = bound_actor(name.as_str(), actors) else {
                 continue;
             };
             let (_, turn, offset) = (from * at.affine()).to_scale_rotation_translation();
-            let entry = (prop, key.clone());
+            let entry = (prop, key.to_owned());
             if sent
                 .get(&entry)
                 .is_some_and(|(t, o)| t.dot(turn).abs() > 0.999_999 && o.distance(offset) < 1e-4)
@@ -1344,6 +1395,18 @@ pub(crate) fn kinematic_shapes(
             sent.insert(entry, (turn, offset));
         }
     }
+}
+
+/// The scene key of the kinematic actor a drawn model node named `node` moves: the first of `actors` whose `.phy` name
+/// the node's answers to (`PhysicsObject::FindActorByLooseName` 0x008398F0,
+/// [`loose_name_match`](paragon_core::physics::physics_actor::loose_name_match)). Both names are the files' own, the
+/// `.mmh`'s node and the `.phy`'s, as the exe compares them: the scene's lower-case key is no name to compare (#580: no
+/// node with a capital, "DoorLow" among them, was bound by it, and no leaf moved).
+fn bound_actor<'a>(node: &str, actors: &'a [KinematicNode]) -> Option<&'a str> {
+    actors
+        .iter()
+        .find(|a| paragon_core::physics::physics_actor::loose_name_match(node, &a.actor))
+        .map(|a| a.key.as_str())
 }
 
 /// A model's `.phy` and `.mmh`: the shapes, and the hierarchy whose nodes they hang under (empty where it has none).
@@ -1779,6 +1842,151 @@ mod tests {
         assert!(meets(&mmh, -0.7) && meets(&mmh, 0.0) && meets(&mmh, 0.7));
         // The file's own position alone puts the leaf on the +x side only.
         assert!(!meets(&[], -0.7) && meets(&[], 0.7));
+    }
+
+    /// `PhysicsObject::FindActorByLooseName` (0x008398F0) binds a model node to the kinematic actor of the same name as
+    /// the files give both, letter case and all: the drawn "DoorLow" moves the actor the `.phy` names "DoorLow", sent
+    /// to the scene under its key; a name the files do not share binds nothing. #580: matched against the scene's
+    /// lower-case key, no node with a capital was bound and no door's leaf followed its node.
+    #[test]
+    fn a_drawn_node_binds_the_kinematic_actor_of_its_files_name() {
+        let actors = [KinematicNode {
+            actor: "DoorLow".to_owned(),
+            key: "doorlow".to_owned(),
+        }];
+        assert_eq!(bound_actor("DoorLow", &actors), Some("doorlow"));
+        assert_eq!(
+            bound_actor("doorlow", &actors),
+            None,
+            "the names are compared as they are"
+        );
+        assert_eq!(bound_actor("DoorHigh", &actors), None);
+        let numbered = [KinematicNode {
+            actor: "Leaf2.0".to_owned(),
+            key: "leaf2.0".to_owned(),
+        }];
+        assert_eq!(
+            bound_actor("Leaf1.0", &numbered),
+            Some("leaf2.0"),
+            "0x008399BA's loose digit"
+        );
+    }
+
+    /// The tag of the estate's kitchen door (#580), `genip_door_fer_lrg` (appearance 7, `PLC_LrgFerDrB_01_0`), and the
+    /// estate it stands in (layout den401d).
+    const KITCHEN_DOOR: &str = "genip_door_fer_lrg2";
+    const ESTATE: &str = "den211ar_arl_eamon_estate_1";
+
+    /// The kitchen door's one shape, `CollisionBox01`, hangs under its leaf node `DoorLow` in a kinematic cobj
+    /// (`MMHNodeCollisionObjType` 1): the scene keeps the node by the `.phy`'s name, which the drawn model's node
+    /// binds to, and by its lower-case key.
+    #[test]
+    fn the_kitchen_doors_leaf_is_kept_by_its_files_node_name() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let (phy, mmh) = model_shapes(&install, "plc_lrgferdrb_01_0").expect("the door's shapes");
+        let g = scene(&[]);
+        let prop = add(&g, 7, &phy, &mmh, [0.0; 3], true);
+        let leaf = KinematicNode {
+            actor: "DoorLow".to_owned(),
+            key: "doorlow".to_owned(),
+        };
+        assert_eq!(g.kinematic_nodes(prop), [leaf]);
+        assert_eq!(bound_actor("DoorLow", &g.kinematic_nodes(prop)), Some("doorlow"));
+    }
+
+    /// #580: the estate's kitchen door, a door to the tables (placeable_types' BaseType 1) whose byte the world was not
+    /// given, holds a capsule walked at its doorway shut (state 0, Closed_Unlocked: `SetCollisionBlocking` 0x0074D350
+    /// writes the object's own mask) and lets it through opened (state 2, Open: mask 1, Items, out of the walkers'
+    /// 0x02011134), its leaf where its node rests either way. The walk is the stuck one's: along y -7.941 from the hall
+    /// toward the kitchen, the leaf's plane at x 2.006, where the hero was held at x 2.470 (its radius 0.35 and the
+    /// contact offset 0.1 off the leaf's face).
+    #[test]
+    fn the_kitchen_door_opened_lets_the_walker_through_its_doorway() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        /// StateCnt_Door's rows: 0 Closed_Unlocked (BlockVis 1), 2 Open (BlockVis 0).
+        const SHUT: i32 = 0;
+        const OPEN: i32 = 2;
+        /// The walk: from the hall, along the stuck hero's line, to well inside the kitchen.
+        const LINE_Y: f32 = -7.941;
+        const FROM_X: f32 = 3.1;
+        const TO_X: f32 = 0.5;
+        /// How near the walk's end the walker is to have arrived.
+        const ARRIVED: f32 = 0.1;
+        /// The leaf's plane, the door's x.
+        const LEAF_X: f32 = 2.006;
+        /// A run's frame, a thirtieth of a second, the step it takes at 6 m/s, and frames enough for the walk twice.
+        const FRAME: f32 = 1.0 / 30.0;
+        const RUN_STEP: f32 = 0.2;
+        const FRAMES: usize = 60;
+        /// The hero's controller: 1.8 m tall, the party's 0.35 m radius.
+        const HEIGHT: f32 = 1.8;
+        const RADIUS: f32 = 0.35;
+        let area = crate::world::area::Area::read(&install, ESTATE).expect("the estate");
+        let door = area
+            .placeables
+            .iter()
+            .find(|p| p.tag == KITCHEN_DOOR)
+            .expect("the kitchen door");
+        let appearance = crate::world::area::placeable_appearance(&install, &door.template).expect("its appearance");
+        let mut w = World::default();
+        let id = w.add(
+            ObjectType::Placeable,
+            &door.tag,
+            &door.template,
+            OBJECT_INVALID,
+            door.at.core(),
+        );
+        w.model_state_mut(id).unwrap().appearance = appearance;
+        w.activity_mut(id).unwrap().active = true;
+        let facing = door.turn.to_euler(EulerRot::XYZ).2.to_degrees();
+        w.place_mut(id).unwrap().set_facing(facing);
+        assert_eq!(w.placeable(id).unwrap().base_type, None, "no byte given");
+        let model = model_shapes(&install, "plc_lrgferdrb_01_0").expect("the door's shapes");
+        let mut walk = |state: i32| {
+            w.placeable_mut(id).unwrap().load(state);
+            let data = InstallData::new(&install, None);
+            let shapes = shapes_now(&w, &data, &install, id, appearance).expect("its shapes");
+            let ground = Ground::read(&install, &area.layout);
+            let turn = Quat::from_rotation_z(facing.to_radians()).to_array();
+            let prop = ground
+                .add_placeable(
+                    id,
+                    &model.0,
+                    &model.1,
+                    door.at.to_array(),
+                    turn,
+                    shapes.in_scene(),
+                    true,
+                )
+                .expect("the door's prop");
+            ground.apply_shapes(prop, shapes, Some(&model));
+            let floor = ground.height([FROM_X, LINE_Y, door.at.z + 1.0]);
+            let mut feet = [FROM_X, LINE_Y, floor];
+            let mut slide = controller::Slide(0.0);
+            for _ in 0..FRAMES {
+                let here = Vec2::new(feet[0], feet[1]);
+                let step = here + (Vec2::new(TO_X, LINE_Y) - here).clamp_length_max(RUN_STEP);
+                let capsule = Controller::new(HEIGHT, RADIUS);
+                feet = ground
+                    .controller_step(feet, step.to_array(), capsule, &[], &mut slide, FRAME)
+                    .feet
+                    .to_array();
+            }
+            (shapes, feet[0])
+        };
+        let (shapes, x) = walk(SHUT);
+        assert_eq!(shapes, Shapes::Door { blocks: true });
+        assert!(x > LEAF_X, "the shut leaf holds the walker in the hall: x {x}");
+        let (shapes, x) = walk(OPEN);
+        assert_eq!(shapes, Shapes::Door { blocks: false });
+        assert!(
+            x < TO_X + ARRIVED,
+            "the opened door lets the walker into the kitchen: x {x}"
+        );
     }
 
     /// A .phy capsule is posed as the engine hands it to PhysX: the file's pose with the capsule's own frame inside it
@@ -2474,9 +2682,9 @@ mod tests {
         let (phy, mmh) = model_shapes(&install, "plc_pressure01_0").expect("the plate");
         let plate = add(&ground, 9999, &phy, &mmh, (feet + Vec3::X * 3.0).to_array(), false);
         let node = ground
-            .prop_nodes(plate)
+            .kinematic_nodes(plate)
             .first()
-            .cloned()
+            .map(|n| n.key.clone())
             .expect("the plate is kinematic");
         let capsule = Controller::new(1.8, 0.35);
         let step = |ground: &Ground| {

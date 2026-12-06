@@ -1233,3 +1233,107 @@ fn make_area_contents(
     }
     (made, finish)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paragon_core::world::state::object::ObjectType;
+
+    /// The estate of #580, whose kitchen door (`genip_door_fer_lrg2`, a `genip_door_fer_lrg` of appearance 7) a
+    /// restored game's hero could not walk through once opened.
+    const ESTATE: &str = "den211ar_arl_eamon_estate_1";
+    const KITCHEN_DOOR: &str = "genip_door_fer_lrg2";
+    /// The id the restored kitchen door is saved under in these tests: any id the area's own objects do not take.
+    const SAVED_DOOR_ID: u32 = 0x0007_0001;
+    /// StateCnt_Door's row 2, Open (BlockVis 0), the state the door is saved in.
+    const DOOR_OPEN: i32 = 2;
+    /// The door's health as saved: placeable_types' Health of its type (row 7), whole.
+    const DOOR_HEALTH: f32 = 100.0;
+
+    /// The ids of `area`'s placeables, made in a world of their own as the area's load makes them
+    /// ([`make_area_contents`], none drawn), whose type is a door (`placeable_types` BaseType 1).
+    fn doors_made(install: &Arc<Index>, area: &crate::world::area::Area) -> (paragon_core::world::World, Vec<u32>) {
+        let mut world = paragon_core::world::World::default();
+        let area_object = make_area_object(&mut world, area);
+        let looks = creature_looks_of(install, area);
+        let models = placeable_models(install, area);
+        let mut cache = crate::scripting::ScriptCache::default();
+        make_area_contents(
+            &mut world,
+            install,
+            &mut cache,
+            area,
+            area_object,
+            &looks,
+            &models,
+            None,
+        );
+        let doors = world
+            .ids()
+            .into_iter()
+            .filter(|&id| {
+                world.get(id).is_some_and(|o| o.kind == ObjectType::Placeable)
+                    && world.model_state(id).is_some_and(|m| {
+                        paragon_data::placeable_types::base_type(install, m.appearance)
+                            == Some(paragon_core::world::objects::door::DOOR_BASE_TYPE)
+                    })
+            })
+            .collect();
+        (world, doors)
+    }
+
+    /// `CCPlaceable::ReadFields` (0x00750370) writes the BaseType byte (+0x638) at the template's load, the area's
+    /// placeables and a save's restored ones alike (`LoadFromAreaInstance` 0x0074EFE0 loads the template before the
+    /// save's struct), so every door of the area answers the door test on the byte alone, with no tables
+    /// (`door::is_door` with none, as the walk grid's `ApplyWalkPatch` 0x0074DBA0 asks it). #580: an opened door that
+    /// was no door to a test without the tables kept its `.phy` mask and held the walk at its doorway; a byte lost on
+    /// the load fails here, not in a play.
+    #[test]
+    fn an_areas_doors_and_its_restored_doors_hold_their_base_type_byte() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let area = crate::world::area::Area::read(&install, ESTATE).expect("the estate");
+        let (world, doors) = doors_made(&install, &area);
+        assert!(!doors.is_empty(), "the estate has doors");
+        for id in &doors {
+            assert!(
+                paragon_core::world::objects::door::is_door(&world, None, *id),
+                "the area's door {} holds its byte",
+                world.get(*id).map_or("?", |o| o.tag.as_str())
+            );
+        }
+        // The kitchen door restored from a save, opened (state 2), as a save's area struct gives it.
+        let door = area
+            .placeables
+            .iter()
+            .find(|p| p.tag == KITCHEN_DOOR)
+            .expect("the kitchen door");
+        let mut restored = area.clone();
+        let saved = daolib_sys::save::SavedArea {
+            tag: area.tag.clone(),
+            placeables: vec![daolib_sys::save::SavedPlaceable {
+                id: SAVED_DOOR_ID,
+                template: format!("{}.utp", door.template),
+                tag: door.tag.clone(),
+                position: door.at.to_array(),
+                orientation: door.turn.to_array(),
+                state: DOOR_OPEN,
+                useable: true,
+                active: true,
+                health: DOOR_HEALTH,
+                max_health: DOOR_HEALTH,
+                event_script: "placeable_core".to_owned(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::save::savegame::area_overlay::overlay_area(&mut restored, &saved, 0);
+        let (world, doors) = doors_made(&install, &restored);
+        assert_eq!(doors, [SAVED_DOOR_ID], "the restored kitchen door, under its saved id");
+        assert!(
+            paragon_core::world::objects::door::is_door(&world, None, SAVED_DOOR_ID),
+            "the restored kitchen door holds its byte"
+        );
+    }
+}

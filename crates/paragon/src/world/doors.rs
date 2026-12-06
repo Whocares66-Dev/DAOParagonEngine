@@ -1314,11 +1314,8 @@ mod tests {
             let prop = ground
                 .add_placeable(1, &phy, &mmh, placed.at.to_array(), turn.to_array(), true, false)
                 .expect("the wall's prop");
-            assert_eq!(
-                ground.prop_nodes(prop),
-                ["plc_bdoor01_m"],
-                "the wall's box is kinematic"
-            );
+            let keys: Vec<String> = ground.kinematic_nodes(prop).into_iter().map(|n| n.key).collect();
+            assert_eq!(keys, ["plc_bdoor01_m"], "the wall's box is kinematic");
             let mut slide = Slide(0.0);
             // The controller scene built first, with the wall closed: the slide then moves the wall's kinematic actor
             // in it, as the node's update does in the game, not a scene built again.
