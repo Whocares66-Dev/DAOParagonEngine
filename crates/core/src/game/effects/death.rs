@@ -253,18 +253,15 @@ pub(crate) const ENGINE_INT_UNSYNC: Int = Int::at(3);
 /// engine int 3, which the type-7 handler sets to 1 exactly when script int 1 is 0; both are read, so a death effect
 /// kept from before the handler set it (a save made by an older Paragon) is still told apart.
 pub fn death_shown(world: &World, creature: u32) -> Option<(i32, bool)> {
-    death_effect(world.effects(creature)?).map(shown)
+    death_effect(world.effects(creature)?).map(|e| {
+        let unsync = e.engine.get(ENGINE_INT_UNSYNC) == 1 || e.script.get(DEATH_SYNC) == 0;
+        (e.animation, !unsync)
+    })
 }
 
 /// The first valid death effect (type 7) of a holder's list: the one sub-action 51 and the death's readers take.
 fn death_effect(effects: &EffectList) -> Option<&EffectData> {
     effects.valid().find(|e| e.kind == TYPE_DEATH)
-}
-
-/// [`death_shown`] of the death effect itself.
-fn shown(e: &EffectData) -> (i32, bool) {
-    let unsync = e.engine.get(ENGINE_INT_UNSYNC) == 1 || e.script.get(DEATH_SYNC) == 0;
-    (e.animation, !unsync)
 }
 
 /// Where a sync death puts its creature as its clip begins: `PlayEffectOneShotPlaced` (0x007A7290) fills the record
@@ -377,7 +374,7 @@ pub fn execute_effect_holds_dead(world: &World, data: &dyn Data, creature: u32, 
 
 fn death_step_of(world: &World, data: &dyn Data, creature: u32, current: i32) -> Option<(i32, DeathPlay)> {
     let e = death_effect(world.effects(creature)?)?;
-    let (animation, sync) = shown(e);
+    let (animation, sync) = death_shown(world, creature)?;
     let held = e.engine.get(DEATH_HELD_MARK) != 0;
     let mut row = super::animation::first_tick_row(world, data, creature, e, animation, current);
     if super::animation::shows_dead(world, data, creature, e, current) {
