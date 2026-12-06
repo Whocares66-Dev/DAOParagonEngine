@@ -834,21 +834,23 @@ mod tests {
         assert_eq!(gui_external_id(f64::NAN), 0);
     }
 
-    /// 0x0051D155: with no arguments the exe does not call `GuiAbilityRecords::Find` and answers 0.
+    /// `GuiExternal AbilityExists`. 0x0051D155: with no arguments the exe does not call `GuiAbilityRecords::Find` and
+    /// answers 0. 0x0051D16C, 0x0051D17D: Find is asked about the first argument truncated toward zero, its low 32 bits.
+    /// 0x0051D190, 0x0051D1A3: a record found answers 1, none answers 0. 0x0051D1A7: the answer is a number (GFx type 3),
+    /// exactly 1 or 0 whatever the id.
     #[test]
-    fn ability_exists_without_arguments_answers_zero_unasked() {
+    fn ability_exists_asks_find_with_the_truncated_argument_and_answers_one_or_zero() {
         let mut asked = false;
-        let answer = gui_external_ability_exists(None, |_| {
-            asked = true;
-            true
-        });
-        assert_eq!(answer, 0.0);
-        assert!(!asked);
-    }
+        assert_eq!(
+            gui_external_ability_exists(None, |_| {
+                asked = true;
+                true
+            }),
+            0.0,
+            "no arguments"
+        );
+        assert!(!asked, "no arguments: Find is not asked");
 
-    /// 0x0051D16C, 0x0051D17D: Find is asked about the first argument truncated toward zero, its low 32 bits.
-    #[test]
-    fn ability_exists_asks_the_first_argument_truncated() {
         let mut asked = Vec::new();
         for n in [410000.9, -1.0, -0.5, 7.0] {
             gui_external_ability_exists(Some(n), |id| {
@@ -856,46 +858,41 @@ mod tests {
                 false
             });
         }
-        assert_eq!(asked, vec![410000, -1, 0, 7]);
-    }
+        assert_eq!(asked, vec![410000, -1, 0, 7], "the argument truncated");
 
-    /// 0x0051D190, 0x0051D1A3: a record found answers 1, none answers 0.
-    #[test]
-    fn ability_exists_answers_whether_find_holds_the_ability() {
-        assert_eq!(gui_external_ability_exists(Some(410000.0), |id| id == 410000), 1.0);
-        assert_eq!(gui_external_ability_exists(Some(410001.0), |id| id == 410000), 0.0);
-    }
-
-    /// 0x0051D1A7: the answer is a number (GFx type 3), exactly 1 or 0 whatever the id.
-    #[test]
-    fn ability_exists_answers_the_number_one_or_zero() {
+        assert_eq!(
+            gui_external_ability_exists(Some(410000.0), |id| id == 410000),
+            1.0,
+            "found"
+        );
+        assert_eq!(
+            gui_external_ability_exists(Some(410001.0), |id| id == 410000),
+            0.0,
+            "not found"
+        );
         for n in [None, Some(0.0), Some(-3.2), Some(f64::NAN), Some(1e30)] {
             let yes = gui_external_ability_exists(n, |_| true);
             let no = gui_external_ability_exists(n, |_| false);
-            assert_eq!(no, 0.0);
-            assert_eq!(yes, if n.is_some() { 1.0 } else { 0.0 });
+            assert_eq!(no, 0.0, "{n:?}");
+            assert_eq!(yes, if n.is_some() { 1.0 } else { 0.0 }, "{n:?}");
         }
     }
 
-    /// 0x0051EE10: with a module (0x0051EE46) the answer is its name (`ForScript_GetName` 0x0051B370, module +0x230),
-    /// a string (type 5, 0x0051EE84).
+    /// `GetCurrentModuleName` 0x0051EE10: with a module (0x0051EE46) the answer is its name (`ForScript_GetName`
+    /// 0x0051B370, module +0x230), a string (type 5, 0x0051EE84). An empty name is still a string, not null: nothing tests
+    /// the name between 0x0051EE60 and the type-5 store at 0x0051EE84. The name is copied as the module holds it
+    /// (`ForScript_GetName` 0x0051B370's copy, 0x004C2510), its case and spaces kept; nothing folds or trims it.
     #[test]
-    fn get_current_module_name_answers_the_modules_name() {
-        let mut w = crate::world::World::default();
-        w.module_lists_mut().module_name = "single player".into();
-        assert_eq!(
-            gui_external_get_current_module_name(&w),
-            Some("single player".to_owned())
-        );
-    }
-
-    /// 0x0051EE10: an empty name is still a string, not null: nothing tests the name between 0x0051EE60 and the type-5
-    /// store at 0x0051EE84.
-    #[test]
-    fn get_current_module_name_answers_an_empty_name_as_a_string() {
-        let mut w = crate::world::World::default();
-        w.module_lists_mut().module_name = String::new();
-        assert_eq!(gui_external_get_current_module_name(&w), Some(String::new()));
+    fn get_current_module_name_answers_the_modules_name_as_a_string() {
+        for name in ["single player", "", " Single Player "] {
+            let mut w = crate::world::World::default();
+            w.module_lists_mut().module_name = name.into();
+            assert_eq!(
+                gui_external_get_current_module_name(&w),
+                Some(name.to_owned()),
+                "{name:?}"
+            );
+        }
     }
 
     /// 0x0051EE10: with no module (`GetModule` 0x005D4FC0 null, the jump at 0x0051EE48) the answer is null (type 1,
@@ -907,18 +904,6 @@ mod tests {
         let module = w.module();
         w.destroy(module);
         assert_eq!(gui_external_get_current_module_name(&w), None);
-    }
-
-    /// 0x0051EE10: the name is copied as the module holds it (`ForScript_GetName` 0x0051B370's copy, 0x004C2510), its
-    /// case and spaces kept; nothing folds or trims it.
-    #[test]
-    fn get_current_module_name_keeps_the_names_text() {
-        let mut w = crate::world::World::default();
-        w.module_lists_mut().module_name = " Single Player ".into();
-        assert_eq!(
-            gui_external_get_current_module_name(&w),
-            Some(" Single Player ".to_owned())
-        );
     }
 
     /// The script the tests' module runs its events with.
@@ -1749,7 +1734,8 @@ mod tests {
     /// `GuiFSCommand::SetValueUnicode` 0x0051F6E0 cuts its UTF-8 argument at the first space (`find(" ", 0, 1)`,
     /// 0x0051F76E): the path before it (`substr(0, pos)`, 0x0051F780), the value all after (`substr(pos + 1)`, 0x0051F79C),
     /// later spaces and all. Nothing is trimmed: a leading space gives an empty path, a second space starts the value, a
-    /// trailing one leaves it empty; a tab is not the cut.
+    /// trailing one leaves it empty; a tab is not the cut. With no space find answers npos, the path is `substr(0, npos)`
+    /// and npos + 1 wraps to 0 (0x0051F787), so both are the whole argument; an empty argument gives both empty.
     #[test]
     fn set_value_unicode_0x0051f6e0_cuts_at_the_first_space() {
         assert_eq!(gui_fs_command_set_value_unicode("GUI.X 1"), ("GUI.X", "1".into()));
@@ -1767,12 +1753,6 @@ mod tests {
             gui_fs_command_set_value_unicode("GUI.X\t1"),
             ("GUI.X\t1", "GUI.X\t1".into())
         );
-    }
-
-    /// 0x0051F6E0 with no space: find answers npos, the path is `substr(0, npos)` and npos + 1 wraps to 0 (0x0051F787), so
-    /// both are the whole argument; an empty argument gives both empty.
-    #[test]
-    fn set_value_unicode_0x0051f6e0_with_no_space_both_are_the_whole_argument() {
         assert_eq!(gui_fs_command_set_value_unicode("GUI.X"), ("GUI.X", "GUI.X".into()));
         assert_eq!(gui_fs_command_set_value_unicode(""), ("", "".into()));
     }
@@ -1791,8 +1771,12 @@ mod tests {
 
     /// 0x0051F6E0 cuts the UTF-8 bytes before the value is decoded (`DecodeString` 0x0090ED00 at 0x0051F811): a multi-byte
     /// character is never split, a no-break space is not the cut, and every code point under U+FFFE is kept as it is.
+    /// U+FFFE and U+FFFF (the decoder's 0x0090E877 and 0x0090E87F) and every code point beyond the basic plane
+    /// (`CMP EAX, 0xffff` at 0x0090ED20) are each stored as one U+FFFD (0x0090ED27). Only the value is decoded: the path
+    /// is made the token as it is (0x0051F829); with no space the value is the whole argument decoded, the path the
+    /// argument untouched.
     #[test]
-    fn set_value_unicode_0x0051f6e0_keeps_code_points_under_u_fffe() {
+    fn set_value_unicode_0x0051f6e0_decodes_the_value_only() {
         assert_eq!(
             gui_fs_command_set_value_unicode("GUI.Name Ça ß 日本 \u{FFFD}"),
             ("GUI.Name", "Ça ß 日本 \u{FFFD}".into())
@@ -1805,12 +1789,6 @@ mod tests {
             gui_fs_command_set_value_unicode("GUI.A\u{A0}b"),
             ("GUI.A\u{A0}b", "GUI.A\u{A0}b".into())
         );
-    }
-
-    /// In 0x0051F6E0's value U+FFFE and U+FFFF (the decoder's 0x0090E877 and 0x0090E87F) and every code point beyond the
-    /// basic plane (`CMP EAX, 0xffff` at 0x0090ED20) are each stored as one U+FFFD (0x0090ED27).
-    #[test]
-    fn set_value_unicode_0x0051f6e0_replaces_code_points_from_u_fffe() {
         let r = DECODE_STRING_REPLACEMENT;
         assert_eq!(
             gui_fs_command_set_value_unicode("GUI.X a\u{FFFE}b\u{FFFF}c\u{10000}\u{1F600}\u{10FFFF}"),
@@ -1820,19 +1798,13 @@ mod tests {
             gui_fs_command_set_value_unicode(&format!("GUI.X {DECODE_STRING_FIRST_UNSTORED}")),
             ("GUI.X", r.to_string().into())
         );
-    }
-
-    /// 0x0051F6E0 decodes only the value: the path is made the token as it is (0x0051F829). With no space the value is
-    /// the whole argument decoded, the path the argument untouched.
-    #[test]
-    fn set_value_unicode_0x0051f6e0_leaves_the_path_undecoded() {
         assert_eq!(
             gui_fs_command_set_value_unicode("GUI.\u{1F600} x"),
             ("GUI.\u{1F600}", "x".into())
         );
         assert_eq!(
             gui_fs_command_set_value_unicode("GUI.\u{1F600}"),
-            ("GUI.\u{1F600}", format!("GUI.{DECODE_STRING_REPLACEMENT}").into())
+            ("GUI.\u{1F600}", format!("GUI.{r}").into())
         );
     }
 
@@ -1851,7 +1823,7 @@ mod tests {
 
     /// `GuiFSCommand::SetTimeScale` 0x0051BEE0 reads the whole argument as `wcstod` does (0x0051BF2D): blanks skipped, the
     /// number as far as it goes, junk after it ignored, nothing cut at a space. Its only effect is the scale it sets: the
-    /// movie is given no answer.
+    /// movie is given no answer. No number in the argument: wcstod gives 0, and 0 is the scale set.
     #[test]
     fn set_time_scale_0x0051bee0_reads_the_whole_argument_as_wcstod_does() {
         assert_eq!(gui_fs_command_set_time_scale("2.5"), 2.5);
@@ -1859,20 +1831,16 @@ mod tests {
         assert_eq!(gui_fs_command_set_time_scale(" 0.5 1"), 0.5);
         assert_eq!(gui_fs_command_set_time_scale("\t3"), 3.0);
         assert_eq!(gui_fs_command_set_time_scale("-1"), -1.0);
-    }
-
-    /// No number in the argument: wcstod gives 0, and 0 is the scale set.
-    #[test]
-    fn set_time_scale_0x0051bee0_without_a_number_sets_0() {
         for args in ["", "fast", " "] {
             assert_eq!(gui_fs_command_set_time_scale(args), 0.0, "{args:?}");
         }
     }
 
     /// `GuiMovie::SetTimeScale` 0x005184E0: a scale above the limit (0x00AE7308) is set to the limit, also through the
-    /// fscommand's argument.
+    /// fscommand's argument. At the limit or under it the scale stays as given (the jump at 0x005184F6 taken unless C0
+    /// alone): the limit itself, 0, negatives, and a NaN (unordered).
     #[test]
-    fn gui_movie_set_time_scale_0x005184e0_caps_above_the_limit() {
+    fn gui_movie_set_time_scale_0x005184e0_caps_above_the_limit_and_keeps_the_rest() {
         assert_eq!(
             gui_movie_set_time_scale(GUI_MOVIE_MAX_TIME_SCALE + 0.5),
             GUI_MOVIE_MAX_TIME_SCALE
@@ -1881,12 +1849,6 @@ mod tests {
         assert_eq!(gui_movie_set_time_scale(f32::INFINITY), GUI_MOVIE_MAX_TIME_SCALE);
         assert_eq!(gui_fs_command_set_time_scale("9"), GUI_MOVIE_MAX_TIME_SCALE);
         assert_eq!(gui_fs_command_set_time_scale("1e3"), GUI_MOVIE_MAX_TIME_SCALE);
-    }
-
-    /// At the limit or under it the scale stays as given (the jump at 0x005184F6 taken unless C0 alone): the limit itself,
-    /// 0, negatives, and a NaN (unordered).
-    #[test]
-    fn gui_movie_set_time_scale_0x005184e0_keeps_the_limit_and_under() {
         assert_eq!(
             gui_movie_set_time_scale(GUI_MOVIE_MAX_TIME_SCALE),
             GUI_MOVIE_MAX_TIME_SCALE
@@ -1923,9 +1885,11 @@ mod tests {
     }
 
     /// `StopMovie` 0x0051CBF0: a non-empty argument is the name posted, whole (0x0051CC2C, copied by 0x0051B130):
-    /// blanks, case, an extension and inner spaces all kept.
+    /// blanks, case, an extension and inner spaces all kept. With an empty argument (length 0, 0x0051CC31) the sending
+    /// movie's own name is assigned (0x0051CC45). The length alone is checked (0x0051CC31): blanks are a name, not the
+    /// sender's.
     #[test]
-    fn stop_movie_posts_the_argument_whole() {
+    fn stop_movie_posts_the_argument_whole_or_the_sender_for_none() {
         for name in [
             "load_town",
             "LoadScreen",
@@ -1934,24 +1898,15 @@ mod tests {
             " load_town",
             "load_town ",
             "a b",
+            " ",
+            "  ",
+            "\t",
+            "\n",
         ] {
-            assert_eq!(gui_fs_command_stop_movie("sender", name), name);
+            assert_eq!(gui_fs_command_stop_movie("sender", name), name, "{name:?}");
         }
-    }
-
-    /// 0x0051CBF0 with an empty argument (length 0, 0x0051CC31): the sending movie's own name is assigned (0x0051CC45).
-    #[test]
-    fn stop_movie_with_no_name_stops_the_sender() {
         assert_eq!(gui_fs_command_stop_movie("load_town", ""), "load_town");
         assert_eq!(gui_fs_command_stop_movie("LoadScreen.gfx", ""), "LoadScreen.gfx");
-    }
-
-    /// 0x0051CBF0 checks the length alone (0x0051CC31): blanks are a name, not the sender's.
-    #[test]
-    fn stop_movie_blanks_are_not_empty() {
-        for blanks in [" ", "  ", "\t", "\n"] {
-            assert_eq!(gui_fs_command_stop_movie("load_town", blanks), blanks);
-        }
     }
 
     /// 0x0051CBF0 always posts (0x0051CC7E), and the handler `HandleMessage_StopMovieMessage` 0x00511A50 finds the movie
@@ -1996,9 +1951,11 @@ mod tests {
     }
 
     /// `AdvanceFrame` 0x0051CCC0 below a count of 2: a step by no time (`FLDZ` 0x0051CCFA), the count up by one
-    /// (0x0051CD2F). The rule reads the movie's count alone: the command's argument is never read.
+    /// (0x0051CD2F). The rule reads the movie's count alone: the command's argument is never read. From the third on, no
+    /// step and the count left as it is (`JGE` 0x0051CCEC to the epilogue). A movie made again starts at 0
+    /// (`GuiMovie::GuiMovie` 0x0051A186): two steps again, whatever the last one had.
     #[test]
-    fn advance_frame_steps_by_no_time_and_counts_below_two() {
+    fn advance_frame_steps_by_no_time_twice_and_then_never() {
         let mut advanced = 0;
         assert_eq!(
             gui_fs_command_advance_frame(&mut advanced),
@@ -2007,14 +1964,6 @@ mod tests {
         assert_eq!(advanced, 1);
         assert_eq!(gui_fs_command_advance_frame(&mut advanced), Some(0.0));
         assert_eq!(advanced, 2);
-    }
-
-    /// From the third on, no step and the count left as it is (`JGE` 0x0051CCEC to the epilogue).
-    #[test]
-    fn advance_frame_does_nothing_after_two() {
-        let mut advanced = 0;
-        gui_fs_command_advance_frame(&mut advanced);
-        gui_fs_command_advance_frame(&mut advanced);
         for _ in 0..3 {
             assert_eq!(gui_fs_command_advance_frame(&mut advanced), None);
             assert_eq!(advanced, 2);
@@ -2022,19 +1971,11 @@ mod tests {
         let mut past = 7;
         assert_eq!(gui_fs_command_advance_frame(&mut past), None);
         assert_eq!(past, 7);
-    }
-
-    /// A movie made again starts at 0 (`GuiMovie::GuiMovie` 0x0051A186): two steps again, whatever the last one had.
-    #[test]
-    fn advance_frame_a_new_movie_steps_twice_again() {
-        let mut old = 0;
-        while gui_fs_command_advance_frame(&mut old).is_some() {}
-        assert_eq!(old, 2);
         let mut new = 0;
         let steps = (0..5)
             .filter(|_| gui_fs_command_advance_frame(&mut new).is_some())
             .count();
-        assert_eq!(steps, 2);
+        assert_eq!(steps, 2, "a new movie");
     }
 
     /// The tests' `replace`, two of the replacements `ReplaceDesignerTags` 0x0051F110 makes: a dialog_tags row's tag
@@ -2099,21 +2040,20 @@ mod tests {
         }
     }
 
-    /// 0x0060C670 sets the container flag (0x0060C6B3): the inventory opens as the view of the message's object.
+    /// `HandleMessage_ShowContainerGuiMessage` 0x0060C670 sets the container flag (0x0060C6B3): the inventory opens as the
+    /// view of the message's object. The panel's canAdd is the message's byte (+8 to +0xC, 0x0060C6BC) for a creature or
+    /// a store too, not only a placeable: a store or the hero opened read-only shows read-only. The byte is the
+    /// message's, not the placeable's +0x618: a chest marked cannot-add (a body bag's decay) opened with canAdd 1 shows
+    /// can-add, and one marked can-add opened with 0 shows read-only. A later message replaces the earlier one: the same
+    /// container opened again with another canAdd shows the latest.
     #[test]
-    fn handle_message_show_container_gui_message_0x0060c670_shows_the_messages_container() {
-        let (mut w, _, chest, _) = containers();
+    fn handle_message_show_container_gui_message_0x0060c670_shows_the_messages_container_and_can_add() {
+        let (mut w, hero, chest, store) = containers();
         assert_eq!(handle_message_show_container_gui_message(&w), None);
         w.interface_mut().open_container = Some(chest);
         w.interface_mut().open_container_can_add = true;
         assert_eq!(handle_message_show_container_gui_message(&w), Some((chest, true)));
-    }
 
-    /// The panel's canAdd is the message's byte (+8 to +0xC, 0x0060C6BC) for a creature or a store too, not only a
-    /// placeable: a store or the hero opened read-only shows read-only.
-    #[test]
-    fn handle_message_show_container_gui_message_0x0060c670_hands_the_messages_can_add_for_any_container() {
-        let (mut w, hero, _, store) = containers();
         for c in [store, hero] {
             w.interface_mut().open_container = Some(c);
             w.interface_mut().open_container_can_add = false;
@@ -2121,27 +2061,15 @@ mod tests {
             w.interface_mut().open_container_can_add = true;
             assert_eq!(handle_message_show_container_gui_message(&w), Some((c, true)));
         }
-    }
 
-    /// The byte is the message's, not the placeable's +0x618: a chest marked cannot-add (a body bag's decay) opened with
-    /// canAdd 1 shows can-add, and one marked can-add opened with 0 shows read-only.
-    #[test]
-    fn handle_message_show_container_gui_message_0x0060c670_ignores_the_placeables_own_flag() {
-        let (mut w, _, chest, _) = containers();
-        w.placeable_mut(chest).unwrap().container.cannot_add_items = true;
         w.interface_mut().open_container = Some(chest);
+        w.placeable_mut(chest).unwrap().container.cannot_add_items = true;
         w.interface_mut().open_container_can_add = true;
         assert_eq!(handle_message_show_container_gui_message(&w), Some((chest, true)));
         w.placeable_mut(chest).unwrap().container.cannot_add_items = false;
         w.interface_mut().open_container_can_add = false;
         assert_eq!(handle_message_show_container_gui_message(&w), Some((chest, false)));
-    }
 
-    /// A later message replaces the earlier one: the same container opened again with another canAdd shows the latest.
-    #[test]
-    fn handle_message_show_container_gui_message_0x0060c670_takes_the_latest_can_add() {
-        let (mut w, _, chest, store) = containers();
-        w.interface_mut().open_container = Some(chest);
         w.interface_mut().open_container_can_add = true;
         assert_eq!(handle_message_show_container_gui_message(&w), Some((chest, true)));
         w.interface_mut().open_container_can_add = false;
@@ -2173,45 +2101,34 @@ mod tests {
         assert_eq!(levelup_target(1, false, false, None, yes), None);
     }
 
-    /// 0x00715F70: the root of the ability's prerequisite line.
+    /// `FirstPrereqOf` 0x00715F70: the root of the ability's prerequisite line. 0x00716029: at most 20 steps up the line.
+    /// 0x00716018: an argument with no number leaves the id 0, so 0's line is answered, whatever follows. 0x00454190:
+    /// blanks skipped, the digits up to the first other character. 0x0071603A..0x00716040: the answer is unsigned; an id
+    /// past 2^31 (or "-1", read as 0xFFFFFFFF) is answered as it is.
     #[test]
     fn first_prereq_of_0x00715f70_answers_the_root_of_the_line() {
         let d = line(100, 103);
         assert_eq!(first_prereq_of(&d, "103"), 100);
         assert_eq!(first_prereq_of(&d, "101"), 100);
         assert_eq!(first_prereq_of(&d, "100"), 100);
-    }
 
-    /// 0x00716029: at most 20 steps up the line.
-    #[test]
-    fn first_prereq_of_0x00715f70_walks_at_most_twenty_steps() {
         let d = line(100, 130);
-        assert_eq!(first_prereq_of(&d, "130"), 130 - FIRST_PREREQ_OF_STEPS as u32);
+        assert_eq!(
+            first_prereq_of(&d, "130"),
+            130 - FIRST_PREREQ_OF_STEPS as u32,
+            "twenty steps"
+        );
         assert_eq!(first_prereq_of(&d, "120"), 100);
-    }
 
-    /// 0x00716018: an argument with no number leaves the id 0, so 0's line is answered, whatever follows.
-    #[test]
-    fn first_prereq_of_0x00715f70_unread_id_answers_zeros_line() {
         let d = line(0, 3);
-        assert_eq!(first_prereq_of(&d, ""), 0);
-        assert_eq!(first_prereq_of(&d, "abc 3"), 0);
+        assert_eq!(first_prereq_of(&d, ""), 0, "no number");
+        assert_eq!(first_prereq_of(&d, "abc 3"), 0, "no number");
         let d = line(100, 103);
-        assert_eq!(first_prereq_of(&d, "abc 103"), 0);
-    }
+        assert_eq!(first_prereq_of(&d, "abc 103"), 0, "no number");
 
-    /// 0x00454190: blanks skipped, the digits up to the first other character.
-    #[test]
-    fn first_prereq_of_0x00715f70_reads_the_id_as_a_stream() {
-        let d = line(100, 103);
-        assert_eq!(first_prereq_of(&d, "  103"), 100);
-        assert_eq!(first_prereq_of(&d, "103xyz"), 100);
-    }
+        assert_eq!(first_prereq_of(&d, "  103"), 100, "blanks skipped");
+        assert_eq!(first_prereq_of(&d, "103xyz"), 100, "digits only");
 
-    /// 0x0071603A..0x00716040: the answer is unsigned; an id past 2^31 (or "-1", read as 0xFFFFFFFF) is answered as it is.
-    #[test]
-    fn first_prereq_of_0x00715f70_answers_unsigned() {
-        let d = line(100, 103);
         assert_eq!(first_prereq_of(&d, "2147483648"), 2_147_483_648);
         assert_eq!(first_prereq_of(&d, "-1"), u32::MAX);
     }
