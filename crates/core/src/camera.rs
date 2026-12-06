@@ -1047,35 +1047,17 @@ mod tests {
     /// `Rect::ContainsPointWithMargin` (0x0070A9B0, JL at 0x0070A9C4): x at left + marginX is inside, one short of it is not.
     #[test]
     fn a_point_on_the_low_x_bound_is_inside() {
-        assert!(contains_point_with_margin(
-            [0.0; 2],
-            [800.0, 400.0],
-            [10.0, 200.0],
-            [10.0, 0.0]
-        ));
-        assert!(!contains_point_with_margin(
-            [0.0; 2],
-            [800.0, 400.0],
-            [9.0, 200.0],
-            [10.0, 0.0]
-        ));
+        let inside = |x: f32| contains_point_with_margin([0.0; 2], [800.0, 400.0], [x, 200.0], [10.0, 0.0]);
+        assert!(inside(10.0));
+        assert!(!inside(9.0));
     }
 
     /// 0x0070A9B0 (JGE at 0x0070A9CF): x at left + width - marginX is outside, one short of it is inside.
     #[test]
     fn a_point_on_the_high_x_bound_is_outside() {
-        assert!(!contains_point_with_margin(
-            [0.0; 2],
-            [800.0, 400.0],
-            [790.0, 200.0],
-            [10.0, 0.0]
-        ));
-        assert!(contains_point_with_margin(
-            [0.0; 2],
-            [800.0, 400.0],
-            [789.0, 200.0],
-            [10.0, 0.0]
-        ));
+        let inside = |x: f32| contains_point_with_margin([0.0; 2], [800.0, 400.0], [x, 200.0], [10.0, 0.0]);
+        assert!(!inside(790.0));
+        assert!(inside(789.0));
     }
 
     /// 0x0070A9B0 (JL at 0x0070A9E0, JGE at 0x0070A9EB): y at top + marginY is inside, at top + height - marginY outside.

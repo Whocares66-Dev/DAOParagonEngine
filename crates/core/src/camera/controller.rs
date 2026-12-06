@@ -1294,21 +1294,13 @@ mod tests {
         }
 
         /// `OnTargetChanged` (0x007709B0), tactical: the kept offset becomes the focus less the new creature's place,
-        /// x and y exactly.
+        /// x and y exactly, and its height is written 0, whatever the focus's and the creature's heights and the height
+        /// it had.
         #[test]
-        fn on_target_changed_0x007709b0_tactical_pan_is_focus_less_creature() {
+        fn on_target_changed_0x007709b0_tactical_pan_is_focus_less_creature_at_height_0() {
             let mut c = tactical_focused();
             c.target_changed(&target_at(Vec3::new(4.0, 6.0, 1.0)), Some(Vec3::ZERO));
-            assert_eq!((c.pan.x, c.pan.y), (6.0, 4.0));
-        }
-
-        /// `OnTargetChanged` (0x007709B0), tactical: the kept offset's height is written 0, whatever the focus's and
-        /// the creature's heights and the height it had.
-        #[test]
-        fn on_target_changed_0x007709b0_tactical_zeroes_the_pan_height() {
-            let mut c = tactical_focused();
-            c.target_changed(&target_at(Vec3::new(4.0, 6.0, 1.0)), Some(Vec3::ZERO));
-            assert_eq!(c.pan.z, 0.0);
+            assert_eq!(c.pan, Vec3::new(6.0, 4.0, 0.0));
         }
 
         /// `OnTargetChanged` (0x007709B0), tactical: only the kept offset (+0x100) is written; a drag under way

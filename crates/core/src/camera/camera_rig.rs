@@ -1163,48 +1163,42 @@ mod tests {
         ((1.0 - (std::f64::consts::PI * i as f64 / TABLE_STEPS as f64).cos()) / 2.0) as f32
     }
 
-    /// Math::SineEaseLookup 0x004EDF40: the entry read is trunc(t x 1000) (0x004EDF44 the double 1000, 0x004EDF4E the
-    /// truncating `CVTTSS2SI`, 0x004EDF73 the read), so a t between two steps reads the lower one.
+    /// Math::SineEaseLookup 0x004EDF40, by its index trunc(t x 1000) (0x004EDF44 the double 1000, 0x004EDF4E the
+    /// truncating `CVTTSS2SI`, 0x004EDF73 the read):
+    /// - a t between two steps reads the lower one;
+    /// - a negative index is masked to 0, entry 0 (0x004EDF59, 0x004EDF5B-65);
+    /// - an index above 1000 is entry 1000, which is 1 (0x004EDF67-6E);
+    /// - `CVTTSS2SI` of a NaN or of a value past the int range is 0x80000000, a negative index, so entry 0
+    ///   (0x004EDF5B), not entry 1000.
     #[test]
-    fn math_sine_ease_lookup_0x004edf40_reads_the_entry_at_the_truncated_index() {
-        assert_eq!(sine_ease_lookup(0.0015), entry(1));
-        assert_eq!(sine_ease_lookup(0.0019), entry(1));
-        assert_eq!(sine_ease_lookup(0.5), 0.5);
-        assert_eq!(sine_ease_lookup(0.5009), 0.5);
-        assert_eq!(sine_ease_lookup(0.9995), entry(999));
+    fn math_sine_ease_lookup_0x004edf40_reads_the_entry_at_the_truncated_clamped_index() {
+        let (lower, zero, top, indefinite) = ("the lower step", "entry 0", "entry 1000", "the indefinite index");
+        for (name, t, want) in [
+            (lower, 0.0015, entry(1)),
+            (lower, 0.0019, entry(1)),
+            (lower, 0.5, 0.5),
+            (lower, 0.5009, 0.5),
+            (lower, 0.9995, entry(999)),
+            (zero, -0.002, 0.0),
+            (zero, -0.5, 0.0),
+            (zero, -3.0, 0.0),
+            (zero, -1000.0, 0.0),
+            (top, 1.0, 1.0),
+            (top, 1.5, 1.0),
+            (top, 7.0, 1.0),
+            (top, 1000.0, 1.0),
+            // An index of 2e9, still inside the int range.
+            (top, 2.0e6, 1.0),
+            (indefinite, f32::NAN, 0.0),
+            (indefinite, 2.2e6, 0.0),
+            (indefinite, 3.0e6, 0.0),
+            (indefinite, -3.0e6, 0.0),
+            (indefinite, f32::INFINITY, 0.0),
+            (indefinite, f32::NEG_INFINITY, 0.0),
+        ] {
+            assert_eq!(sine_ease_lookup(t), want, "{name}: {t}");
+        }
         assert!(sine_ease_lookup(0.9995) < 1.0);
-    }
-
-    /// Math::SineEaseLookup 0x004EDF59, 0x004EDF5B-65: a negative index is masked to 0, entry 0.
-    #[test]
-    fn math_sine_ease_lookup_0x004edf5b_a_negative_index_is_entry_zero() {
-        assert_eq!(sine_ease_lookup(-0.002), 0.0);
-        assert_eq!(sine_ease_lookup(-0.5), 0.0);
-        assert_eq!(sine_ease_lookup(-3.0), 0.0);
-        assert_eq!(sine_ease_lookup(-1000.0), 0.0);
-    }
-
-    /// Math::SineEaseLookup 0x004EDF67-6E: an index above 1000 is entry 1000, which is 1.
-    #[test]
-    fn math_sine_ease_lookup_0x004edf6c_an_index_above_1000_is_entry_1000() {
-        assert_eq!(sine_ease_lookup(1.0), 1.0);
-        assert_eq!(sine_ease_lookup(1.5), 1.0);
-        assert_eq!(sine_ease_lookup(7.0), 1.0);
-        assert_eq!(sine_ease_lookup(1000.0), 1.0);
-        // An index of 2e9, still inside the int range.
-        assert_eq!(sine_ease_lookup(2.0e6), 1.0);
-    }
-
-    /// Math::SineEaseLookup 0x004EDF4E: `CVTTSS2SI` of a NaN or of a value past the int range is 0x80000000, a negative index,
-    /// so entry 0 (0x004EDF5B), not entry 1000.
-    #[test]
-    fn math_sine_ease_lookup_0x004edf4e_a_nan_or_int_overflow_is_entry_zero() {
-        assert_eq!(sine_ease_lookup(f32::NAN), 0.0);
-        assert_eq!(sine_ease_lookup(2.2e6), 0.0);
-        assert_eq!(sine_ease_lookup(3.0e6), 0.0);
-        assert_eq!(sine_ease_lookup(-3.0e6), 0.0);
-        assert_eq!(sine_ease_lookup(f32::INFINITY), 0.0);
-        assert_eq!(sine_ease_lookup(f32::NEG_INFINITY), 0.0);
     }
 
     /// Math::SineEaseLookup 0x004EDF73: the table at 0x00AF16A8 rises from 0 to 1 as (1 - cos(pi i / 1000)) / 2, within 3e-8
