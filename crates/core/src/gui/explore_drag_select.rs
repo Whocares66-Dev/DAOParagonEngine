@@ -166,18 +166,14 @@ mod tests {
     use super::*;
     use crate::game::party::tests_support::party_of_three;
 
-    /// 0x00712589: the box begins once twice the horizontal distance exceeds 7, 4 pixels either way across.
+    /// 0x00712589: the box begins once twice the horizontal distance exceeds 7, 4 pixels either way across. 0x0071258C:
+    /// three pixels across (twice is 6) is no drag, and the vertical distance is never read (0x0071257A).
     #[test]
-    fn begin_drag_select_0x0070bdb0_begins_four_pixels_across() {
+    fn begin_drag_select_0x0070bdb0_begins_four_pixels_across_and_not_up_or_down() {
         assert_eq!(DRAG_SELECT_BEGIN, 7);
         assert!(begin_drag_select([100, 50], [104, 50]));
         assert!(begin_drag_select([100, 50], [96, 50]));
         assert!(begin_drag_select([100, 50], [140, 90]));
-    }
-
-    /// 0x0071258C: three pixels across (twice is 6) is no drag, and the vertical distance is never read (0x0071257A).
-    #[test]
-    fn begin_drag_select_0x0070bdb0_not_under_four_pixels_nor_up_or_down() {
         assert!(!begin_drag_select([100, 50], [100, 50]));
         assert!(!begin_drag_select([100, 50], [103, 50]));
         assert!(!begin_drag_select([100, 50], [97, 50]));
