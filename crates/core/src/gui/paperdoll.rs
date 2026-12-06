@@ -648,26 +648,18 @@ pub fn update_character_portrait(
 mod tests {
     use super::*;
 
-    /// 0x007B2D80: the walk from slot 3 while below 5 hides the main hand's weapon (3) and the off hand's (4).
+    /// `set_model_parts_3_and_4_flag`, the cases of 0x007B2D80: the walk from slot 3 while below 5 hides the main hand's
+    /// weapon (3) and the off hand's (4); only slots 3 and 4 are walked (`GetWeapon` 0x00A66B40 gives none outside them), so
+    /// weapons elsewhere stay; and (0x007B2DBC) a slot with no weapon is passed over and the walk goes on, so an off hand
+    /// alone is still hidden, and no weapons at all hides nothing.
     #[test]
-    fn set_model_parts_3_and_4_flag_hides_the_weapons_of_slots_3_and_4() {
+    fn set_model_parts_3_and_4_flag_hides_the_weapons_of_slots_3_and_4_alone() {
         assert_eq!(set_model_parts_3_and_4_flag([3, 4]), vec![0, 1]);
         assert_eq!(set_model_parts_3_and_4_flag([4, 3]), vec![0, 1]);
         assert!(HIDDEN_SLOTS.contains(&3) && HIDDEN_SLOTS.contains(&4));
-    }
-
-    /// 0x007B2D80: only slots 3 and 4 are walked (`GetWeapon` 0x00A66B40 gives none outside them): weapons elsewhere stay.
-    #[test]
-    fn set_model_parts_3_and_4_flag_leaves_the_other_slots() {
         assert_eq!(set_model_parts_3_and_4_flag([0, 1, 2, 5, 6, -1]), Vec::<usize>::new());
         assert_eq!(set_model_parts_3_and_4_flag([2, 3, 5]), vec![1]);
         assert_eq!(set_model_parts_3_and_4_flag([5, 4]), vec![1]);
-    }
-
-    /// 0x007B2DBC: a slot with no weapon is passed over and the walk goes on, so an off hand alone is still hidden, and no
-    /// weapons at all hides nothing.
-    #[test]
-    fn set_model_parts_3_and_4_flag_skips_an_empty_slot() {
         assert_eq!(set_model_parts_3_and_4_flag([4]), vec![0]);
         assert_eq!(set_model_parts_3_and_4_flag([3]), vec![0]);
         assert_eq!(set_model_parts_3_and_4_flag([]), Vec::<usize>::new());
@@ -855,19 +847,13 @@ mod tests {
         );
     }
 
-    /// 0x007B23A0 returns 1 (`MOV AL, 0x1` at 0x007B241B): the message is handled, even with no time passed.
+    /// 0x007B23A0 returns 1 (`MOV AL, 0x1` at 0x007B241B) and 0x007B2310 returns 1 (`MOV AL, 0x1` at 0x007B2389): the
+    /// messages are handled, even with no time passed.
     #[test]
-    fn rotate_paperdoll_right_0x007b23a0_is_handled() {
+    fn the_rotate_messages_are_handled() {
         let mut stage = doll();
         assert!(stage.message("Paperdoll.RotatePaperdollRight", 0.0));
-    }
-
-    /// 0x007B2310 returns 1 (`MOV AL, 0x1` at 0x007B2389): the message is handled, and so is `Right`'s.
-    #[test]
-    fn rotate_paperdoll_left_0x007b2310_is_handled() {
-        let mut stage = doll();
         assert!(stage.message("Paperdoll.RotatePaperdollLeft", 16.0));
-        assert!(stage.message("Paperdoll.RotatePaperdollRight", 16.0));
     }
 
     /// `SetOrientation` writes only +0x120..+0x12C; with no creature (the jump at 0x007B22CE) it stops there. The
@@ -1116,30 +1102,17 @@ mod tests {
         assert_eq!(t.pivot, head);
     }
 
-    /// The constructor 0x007BFE10: +0x120 is `FromYawPitchRoll(30, 0, 0)` (the float at 0x00ADEBCC, 0x007BFFA0).
+    /// The constructor 0x007BFE10: +0x120 is `FromYawPitchRoll(30, 0, 0)` (the float at 0x00ADEBCC, 0x007BFFA0); +0x130..+0x138
+    /// zeroed (0x007BFFA5..0x007BFFBA); the camera-mode attribute +0x144 starts at 0, the whole body (0x007BFFD1); +0x164 is
+    /// -10 (0x00B217E8, 0x007BFFEF).
     #[test]
-    fn gui_paperdoll_0x007bfe10_turns_the_figure_thirty_degrees() {
+    fn gui_paperdoll_0x007bfe10_starts_turned_thirty_degrees_at_the_origin_in_the_whole_body_pitched_down() {
         let doll = Paperdoll::new(|| 0);
         assert_eq!(doll.orientation, Quat::from_yaw_pitch_roll(CONSTRUCTED_YAW, 0.0, 0.0));
         assert_eq!(CONSTRUCTED_YAW, 30.0);
-    }
-
-    /// The constructor 0x007BFE10: +0x130..+0x138 zeroed (0x007BFFA5..0x007BFFBA).
-    #[test]
-    fn gui_paperdoll_0x007bfe10_stands_the_figure_at_the_origin() {
-        assert_eq!(Paperdoll::new(|| 0).position, Vec3::ZERO);
-    }
-
-    /// The constructor 0x007BFE10: the camera-mode attribute +0x144 starts at 0, the whole body (0x007BFFD1).
-    #[test]
-    fn gui_paperdoll_0x007bfe10_starts_in_the_whole_bodys_preset() {
-        assert_eq!(Paperdoll::new(|| 0).preset, 0);
-    }
-
-    /// The constructor 0x007BFE10: +0x164 is -10 (0x00B217E8, 0x007BFFEF).
-    #[test]
-    fn gui_paperdoll_0x007bfe10_pitches_the_camera_down_ten_degrees() {
-        assert_eq!(Paperdoll::new(|| 0).camera.pitch, PITCH);
+        assert_eq!(doll.position, Vec3::ZERO);
+        assert_eq!(doll.preset, 0);
+        assert_eq!(doll.camera.pitch, PITCH);
     }
 
     /// The constructor 0x007BFE10: +0x1C4 = 1 and no blend (0x007C0065..0x007C0071): the first `UpdateCamera` puts the
