@@ -1,13 +1,12 @@
 //! Test helpers the object-state command tests of several files share.
 
 pub(crate) mod tests {
-    use crate::game::combat::tests::call;
     use crate::math::Vec3;
     use crate::scripting::commands::names::GET_TEAM;
     use crate::scripting::value::Value;
-    use crate::scripting::value::Value::{Int as I, Object as O};
+    use crate::scripting::value::Value::Int as I;
+    use crate::test_support::call;
     use crate::world::World;
-    use crate::world::creature::tests_support::GROUP_PC;
     use crate::world::state::object::ObjectType;
 
     /// A world whose hero (the controlled creature) stands in a new area, so GetTeam reads that area's teams; the area.
@@ -28,45 +27,10 @@ pub(crate) mod tests {
         }
     }
 
-    /// Fixture: script.ldf's GROUP_FRIENDLY.
-    pub(crate) const GROUP_FRIENDLY: i32 = 2;
-
-    /// GetGroupHostility as a script calls it: the groups `a` and `b`; what it left on the stack.
-    pub(crate) fn group_hostility(w: &mut World, a: i32, b: i32) -> Vec<Value> {
-        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-        call(
-            w,
-            c,
-            crate::scripting::commands::names::GET_GROUP_HOSTILITY,
-            &[I(a), I(b)],
-        )
-    }
-
-    /// An area the controlled hero stands in (inactive: it perceives no one), and two creatures in it, `me` of the player's
-    /// group and `other` of `group`, each perceiving the other.
-    pub(crate) fn hostility_fixture(group: i32) -> (World, u32, u32) {
-        let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let hero = w.hero();
-        w.put_in_area(hero, area);
-        w.activity_mut(hero).unwrap().active = false;
-        let me = w.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
-        w.standing_mut(me).unwrap().allegiance.group = GROUP_PC;
-        let other = w.add(ObjectType::Creature, "o", "o", area, Vec3::new(5.0, 0.0, 0.0));
-        w.standing_mut(other).unwrap().allegiance.group = group;
-        w.creature_data_mut(me).perception.replace([other]);
-        w.creature_data_mut(other).perception.replace([me]);
-        (w, me, other)
-    }
-
-    pub(crate) fn pending_of(w: &World, id: u32) -> Vec<u32> {
-        w.creature_data(id).perception.pending().to_vec()
-    }
-
     /// Fixture: the attribute Health regenerates by out of combat (properties.gda's NonCombatEffect).
-    pub(crate) const HEALTH_REGEN: i32 = 14;
+    const HEALTH_REGEN: i32 = 14;
     /// Fixture: the attribute mana or stamina regenerates by out of combat.
-    pub(crate) const MANA_REGEN: i32 = 15;
+    const MANA_REGEN: i32 = 15;
 
     /// A world whose properties table has Health and mana or stamina as depletables (0 to 1000, no engine link) regenerating
     /// out of combat by HEALTH_REGEN and MANA_REGEN, and a creature in the hero's area with Health 10 of 50, mana 5 of 30,
@@ -103,37 +67,6 @@ pub(crate) mod tests {
         crate::world::creature::life::set_property(&mut f.game, c, HEALTH_REGEN, BASE, 4.0);
         crate::world::creature::life::set_property(&mut f.game, c, MANA_REGEN, BASE, 2.0);
         (w, c)
-    }
-
-    /// The location a GetRoamLocation (0x006668D0) of `o` pushes, the stack holding that one value.
-    pub(crate) fn get_roam_location(w: &mut World, o: u32) -> crate::game::commands::Location {
-        let hero = w.hero();
-        let got = call(w, hero, crate::scripting::commands::names::GET_ROAM_LOCATION, &[O(o)]);
-        let [Value::Engine(crate::scripting::value::Engine { kind, data: id })] = &got[..] else {
-            panic!("{got:?}")
-        };
-        assert_eq!(*kind, crate::game::commands::LOCATION);
-        let Some(crate::world::state::engine_structures::EngineData::Location(l)) = id.as_deref() else {
-            panic!("no location")
-        };
-        *l
-    }
-
-    /// A world with an area and a creature in it whose roam location names another area, at (3, 4, 5) facing up the y axis.
-    pub(crate) fn roaming_world() -> (World, u32, u32, u32) {
-        let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
-        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::new(10.0, 0.0, 0.0));
-        w.creature_mut(c).unwrap().roam = Some(
-            crate::game::commands::Location {
-                area: elsewhere,
-                position: Vec3::new(3.0, 4.0, 5.0),
-                ..crate::game::commands::Location::default()
-            }
-            .with_vector(Vec3::new(0.0, 1.0, 0.0)),
-        );
-        (w, area, elsewhere, c)
     }
 
     /// A location value kept in `w`: in `area`, at `position`, its orientation along x.

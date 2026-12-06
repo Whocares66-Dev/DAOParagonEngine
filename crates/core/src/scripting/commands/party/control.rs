@@ -116,41 +116,26 @@ impl Functions<'_> {
 
 #[cfg(test)]
 mod tests {
-
-    use crate::game::combat::tests::call;
-    use crate::game::party::membership::leader;
-    use crate::game::party::membership::members;
-    use crate::game::party::membership::{ACTIVE, get_party};
-    use crate::game::party::selection::selection;
-    use crate::game::party::selection::{controlled, set_selection};
-    use crate::game::party::tests_support::hero_and_follower;
-    use crate::game::party::tests_support::tagged_follower;
+    use crate::game::party::membership::{ACTIVE, get_party, leader, members};
+    use crate::game::party::selection::{controlled, selection, set_selection};
+    use crate::game::party::tests_support::{hero_and_follower, tagged_follower};
+    use crate::gui::portrait::GENDER_FEMALE;
     use crate::math::Vec3;
-    use crate::scripting::commands::names::GET_PARTY_LEADER;
     use crate::scripting::commands::names::{
-        END_HEARTBEAT, GET_AUTO_LEVEL_FOLLOWERS, GET_MAIN_CONTROLLED, INIT_HEARTBEAT, IS_PARTY_AI_ENABLED,
-        SET_CONTROLLABLE, SET_FOLLOWER_STATE, SET_PARTY_LEADER, SET_PRIMARY_CONTROLLED,
+        END_HEARTBEAT, GET_AUTO_LEVEL_FOLLOWERS, GET_MAIN_CONTROLLED, GET_PARTY_LEADER, INIT_HEARTBEAT,
+        IS_PARTY_AI_ENABLED, SET_CONTROLLABLE, SET_FOLLOWER_STATE, SET_PARTY_LEADER, SET_PRIMARY_CONTROLLED,
     };
-    use crate::scripting::machine::Machine;
-    use crate::scripting::value::Value::Int as I;
-    use crate::scripting::value::Value::Object as O;
-    use crate::scripting::value::{OBJECT_INVALID, Value};
+    use crate::scripting::contract_tests::{Ran, call_counted};
+    use crate::scripting::value::OBJECT_INVALID;
+    use crate::scripting::value::Value::{Float as F, Int as I, Object as O};
+    use crate::test_support::call;
     use crate::world::World;
     use crate::world::state::object::ObjectType;
 
-    /// Runs SetPartyLeader on a machine holding `stack` (its last cell on top), as the exe's handler is entered.
-    fn set_party_leader_on(w: &mut World, stack: &[Value]) -> (Result<(), String>, Vec<Value>) {
-        let mut m = Machine::default();
-        for v in stack {
-            m.push(v.clone());
-        }
-        let r = crate::scripting::machine::Host::call(
-            &mut crate::scripting::delivery::functions(w),
-            &mut m,
-            SET_PARTY_LEADER,
-            1,
-        );
-        (r, m.stack().to_vec())
+    /// SetPartyLeader run by the hero over `cells` (the first on top), with one argument.
+    fn set_party_leader_on(w: &mut World, cells: &[crate::scripting::value::Value]) -> Ran {
+        let hero = w.hero();
+        call_counted(w, hero, SET_PARTY_LEADER, 1, cells)
     }
 
     /// 0x00661333: one object is popped and nothing pushed; the cell beneath stays.
@@ -159,9 +144,9 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let a = tagged_follower(&mut w, "a", ACTIVE);
-        let (r, stack) = set_party_leader_on(&mut w, &[I(7), O(a)]);
-        assert_eq!(r, Ok(()));
-        assert_eq!(stack, [I(7)]);
+        let ran = set_party_leader_on(&mut w, &[O(a), I(7)]);
+        assert!(ran.ok(), "{:?}", ran.result);
+        assert_eq!(ran.stack, [I(7)]);
         assert_eq!(leader(w.party_state()), a);
         assert_eq!(members(&w), [a, hero]);
     }
@@ -172,10 +157,8 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let a = tagged_follower(&mut w, "a", ACTIVE);
-        let (r, _) = set_party_leader_on(&mut w, &[]);
-        assert!(r.is_err());
-        let (r, _) = set_party_leader_on(&mut w, &[I(a as i32)]);
-        assert!(r.is_err());
+        assert!(!set_party_leader_on(&mut w, &[]).ok());
+        assert!(!set_party_leader_on(&mut w, &[I(a as i32)]).ok());
         assert_eq!(leader(w.party_state()), hero);
         assert_eq!(members(&w), [hero, a]);
         assert_eq!(w.party_state().talk_female, None);
@@ -184,7 +167,6 @@ mod tests {
     /// 0x0066134B-0x00661352: with no party ForScript_SetPartyLeader is not called: leader, order and talk gender stay.
     #[test]
     fn set_party_leader_0x00661320_does_nothing_with_no_party() {
-        use crate::gui::portrait::GENDER_FEMALE;
         let mut w = World::default();
         let hero = w.hero();
         let a = tagged_follower(&mut w, "a", ACTIVE);
@@ -192,9 +174,9 @@ mod tests {
         let party = w.party();
         w.destroy(party);
         assert_eq!(get_party(&w), None);
-        let (r, stack) = set_party_leader_on(&mut w, &[O(a)]);
-        assert_eq!(r, Ok(()));
-        assert!(stack.is_empty());
+        let ran = set_party_leader_on(&mut w, &[O(a)]);
+        assert!(ran.ok(), "{:?}", ran.result);
+        assert!(ran.stack.is_empty());
         assert_eq!(leader(w.party_state()), hero);
         assert_eq!(members(&w), [hero, a]);
         assert_eq!(w.party_state().talk_female, None);
@@ -216,7 +198,6 @@ mod tests {
     /// The talk gender follows each new leader: female for GENDER_FEMALE, else male.
     #[test]
     fn set_party_leader_0x00661320_sets_the_talk_gender_from_the_leader() {
-        use crate::gui::portrait::GENDER_FEMALE;
         let mut w = World::default();
         let hero = w.hero();
         let a = tagged_follower(&mut w, "a", ACTIVE);
@@ -238,70 +219,48 @@ mod tests {
         let a = tagged_follower(&mut w, "a", ACTIVE);
         let thing = w.add(ObjectType::Placeable, "p", "", w.module(), Vec3::ZERO);
         for o in [thing, OBJECT_INVALID, 9999] {
-            let (r, _) = set_party_leader_on(&mut w, &[O(o)]);
-            assert_eq!(r, Ok(()), "{o}");
+            assert!(set_party_leader_on(&mut w, &[O(o)]).ok(), "{o}");
             assert_eq!(leader(w.party_state()), hero, "{o}");
             assert_eq!(members(&w), [hero, a], "{o}");
             assert_eq!(w.party_state().talk_female, None, "{o}");
         }
     }
 
-    /// Runs GetAutoLevelFollowers on a machine holding `stack` (its last cell on top), as the exe's handler is entered.
-    fn auto_level_on(w: &mut World, stack: &[Value]) -> (Result<(), String>, Vec<Value>) {
-        let mut m = Machine::default();
-        for v in stack {
-            m.push(v.clone());
-        }
-        let r = crate::scripting::machine::Host::call(
-            &mut crate::scripting::delivery::functions(w),
-            &mut m,
-            GET_AUTO_LEVEL_FOLLOWERS,
-            0,
-        );
-        (r, m.stack().to_vec())
-    }
-
-    /// 0x00666322: nothing is popped; one int is pushed over what the stack holds.
-    #[test]
-    fn get_auto_level_followers_0x00666300_pops_nothing_and_pushes_one_int() {
-        let mut w = World::default();
-        let (r, stack) = auto_level_on(&mut w, &[I(7), I(8)]);
-        assert_eq!(r, Ok(()));
-        assert_eq!(stack, [I(7), I(8), I(0)]);
-    }
-
-    /// 0x00666313, 0x0066631E: the party's AutoLevelDefault byte (+0x84), zero-extended: 1 set, 0 clear.
+    /// 0x00666313, 0x0066631E: the party's AutoLevelDefault byte (+0x84), zero-extended: 1 set, 0 clear. Nothing is
+    /// popped (0x00666322) and one int pushed over what the stack holds; each call reads the byte then, so a change
+    /// between calls is answered by the next, and a call changes nothing.
     #[test]
     fn get_auto_level_followers_0x00666300_pushes_the_auto_level_default() {
         let mut w = World::default();
-        w.party_state_mut().auto_level_default = false;
-        assert_eq!(auto_level_on(&mut w, &[]).1, [I(0)]);
-        w.party_state_mut().auto_level_default = true;
-        assert_eq!(auto_level_on(&mut w, &[]).1, [I(1)]);
-    }
-
-    /// Each call reads the byte then: a change between calls is answered by the next, and a call changes nothing.
-    #[test]
-    fn get_auto_level_followers_0x00666300_follows_each_change() {
-        let mut w = World::default();
         let hero = w.hero();
-        for on in [true, false, true] {
+        for on in [false, true, false, true] {
             w.party_state_mut().auto_level_default = on;
-            assert_eq!(call(&mut w, hero, GET_AUTO_LEVEL_FOLLOWERS, &[]), [I(on.into())]);
-            assert_eq!(call(&mut w, hero, GET_AUTO_LEVEL_FOLLOWERS, &[]), [I(on.into())]);
+            for _ in 0..2 {
+                let ran = call_counted(&mut w, hero, GET_AUTO_LEVEL_FOLLOWERS, 0, &[I(8), I(7)]);
+                assert_eq!(ran.stack, [I(7), I(8), I(on.into())]);
+            }
             assert_eq!(w.party_state().auto_level_default, on);
         }
     }
 
     /// GetControlled (0x00660AE0) with a client party: the controlled creature (GetControlledCreatureId 0x005D5CA0 at
-    /// 0x00660AF9), the selection's first, the one selected last.
+    /// 0x00660AF9), the selection's first, the one selected last. It pops nothing and pushes one object (StackPushObject
+    /// at 0x00660B05) over the cells beneath; it only reads: asked twice it answers the same, and the selection, the
+    /// leader and the active party stay.
     #[test]
     fn get_controlled_0x00660ae0_answers_the_controlled_creature() {
         let (mut w, hero, f) = hero_and_follower();
-        assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(hero)]);
+        assert_eq!(
+            call_counted(&mut w, hero, GET_MAIN_CONTROLLED, 0, &[I(6), I(5)]).stack,
+            [I(5), I(6), O(hero)]
+        );
         set_selection(&mut w, f, false);
         assert_eq!(controlled(w.party_state()), f);
-        assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(f)]);
+        let before = (selection(&w), leader(w.party_state()), members(&w));
+        for _ in 0..2 {
+            assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(f)]);
+        }
+        assert_eq!((selection(&w), leader(w.party_state()), members(&w)), before);
         set_selection(&mut w, hero, false);
         assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(hero)]);
     }
@@ -328,40 +287,6 @@ mod tests {
         assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(OBJECT_INVALID)]);
     }
 
-    /// 0x00660AE0 pops nothing and pushes one object (StackPushObject at 0x00660B05) over the cells beneath.
-    #[test]
-    fn get_controlled_0x00660ae0_pops_nothing_and_pushes_one_object() {
-        let (mut w, hero, _) = hero_and_follower();
-        let ops = vec![
-            crate::scripting::machine::Op::Const(I(5)),
-            crate::scripting::machine::Op::Const(I(6)),
-            crate::scripting::machine::Op::Action {
-                command: GET_MAIN_CONTROLLED,
-                args: 0,
-            },
-            crate::scripting::machine::Op::Retn,
-        ];
-        let script = std::sync::Arc::new(crate::scripting::machine::Script::assemble("test", ops));
-        let mut machine = crate::scripting::machine::Machine::default();
-        machine.caller = hero;
-        machine
-            .run(&script, &mut crate::scripting::delivery::functions(&mut w))
-            .unwrap();
-        assert_eq!(machine.stack(), [I(5), I(6), O(hero)]);
-    }
-
-    /// 0x00660AE0 only reads: asked twice it answers the same, and the selection, the leader and the active party stay.
-    #[test]
-    fn get_controlled_0x00660ae0_changes_nothing() {
-        let (mut w, hero, f) = hero_and_follower();
-        set_selection(&mut w, f, false);
-        let before = (selection(&w), leader(w.party_state()), members(&w));
-        for _ in 0..2 {
-            assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(f)]);
-        }
-        assert_eq!((selection(&w), leader(w.party_state()), members(&w)), before);
-    }
-
     /// ISPARTYAIENABLED (0x0066AC60): the pushed int is the tactics' Enabled as it stands: 0 once the AI is switched off,
     /// 1 again once it is back on.
     #[test]
@@ -370,14 +295,15 @@ mod tests {
         let hero = w.hero();
         let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(ACTIVE)]);
-        crate::ai::tactics::party_tactics::PartyTactics::of_mut(&mut w, f)
-            .unwrap()
-            .set_party_ai(false);
+        let set_party_ai = |w: &mut World, on| {
+            crate::ai::tactics::party_tactics::PartyTactics::of_mut(w, f)
+                .unwrap()
+                .set_party_ai(on)
+        };
+        set_party_ai(&mut w, false);
         assert_eq!(call(&mut w, hero, IS_PARTY_AI_ENABLED, &[O(f)]), [I(0)]);
         assert_eq!(call(&mut w, hero, IS_PARTY_AI_ENABLED, &[O(hero)]), [I(1)]);
-        crate::ai::tactics::party_tactics::PartyTactics::of_mut(&mut w, f)
-            .unwrap()
-            .set_party_ai(true);
+        set_party_ai(&mut w, true);
         assert_eq!(call(&mut w, hero, IS_PARTY_AI_ENABLED, &[O(f)]), [I(1)]);
     }
 
@@ -394,167 +320,82 @@ mod tests {
         }
     }
 
-    #[test]
-    fn init_heartbeat_keeps_the_interval_as_given() {
-        // ForScript_InitHeartbeat (0x0069F440): FLD/FSTP of the float to +0xC98, with no clamp or rounding.
+    /// A world, its hero, a creature `c` and a placeable `chest` in the module.
+    fn heartbeat_world() -> (World, u32, u32, u32) {
         let mut w = World::default();
         let hero = w.hero();
         let c = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
+        let chest = w.add(ObjectType::Placeable, "chest", "", w.module(), Vec3::ZERO);
+        (w, hero, c, chest)
+    }
+
+    /// ForScript_InitHeartbeat (0x0069F440): FLD/FSTP of the float to +0xC98, with no clamp or rounding, and FLDZ/FSTP to
+    /// +0xC9C: the sum toward an earlier heartbeat is discarded, so the update's heartbeat (0x006BE889) counts from 0:
+    /// half an interval later the sum is that half, not past the interval, where 0.9 + 0.5 would have fired and reset it.
+    #[test]
+    fn init_heartbeat_0x00666380_keeps_the_interval_and_resets_the_running_sum() {
+        let (mut w, hero, c, _) = heartbeat_world();
         for interval in [2.5, 0.0, -3.0, 0.1] {
-            call(&mut w, hero, INIT_HEARTBEAT, &[O(c), Value::Float(interval)]);
+            call(&mut w, hero, INIT_HEARTBEAT, &[O(c), F(interval)]);
             assert_eq!(w.creature_data(c).heartbeat, Some(interval));
         }
-    }
-
-    #[test]
-    fn init_heartbeat_resets_the_running_sum() {
-        // FLDZ/FSTP to +0xC9C: the sum toward an earlier heartbeat is discarded.
-        let mut w = World::default();
-        let hero = w.hero();
-        let c = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
         w.creature_data_mut(c).heartbeat = Some(1.0);
         w.creature_data_mut(c).timers.heartbeat_s = 0.9;
-        call(&mut w, hero, INIT_HEARTBEAT, &[O(c), Value::Float(1.0)]);
+        call(&mut w, hero, INIT_HEARTBEAT, &[O(c), F(1.0)]);
         assert_eq!(w.creature_data(c).timers.heartbeat_s, 0.0);
-    }
-
-    #[test]
-    fn init_heartbeat_makes_the_next_heartbeat_wait_a_whole_interval() {
-        // With the sum reset, the update's heartbeat (0x006BE889) counts from 0: half an interval later the sum is
-        // that half, not past the interval, where 0.9 + 0.5 would have fired and reset it.
-        let mut w = World::default();
-        let hero = w.hero();
-        let c = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
-        w.creature_data_mut(c).heartbeat = Some(1.0);
-        w.creature_data_mut(c).timers.heartbeat_s = 0.9;
-        call(&mut w, hero, INIT_HEARTBEAT, &[O(c), Value::Float(1.0)]);
         crate::game::creature_update::heartbeat(&mut w, c, 500.0);
         assert_eq!(w.creature_data(c).timers.heartbeat_s, 0.5);
     }
 
-    /// InitHeartbeat (0x00666380) looks the id up with `GetCreatureById` (0x005D58C0 at 0x006663B4): a placeable, the
-    /// module, OBJECT_INVALID and an id with no object find no creature, and the JZ at 0x006663E3 skips 0x0069F440.
+    /// EndHeartbeat (0x00666400) on a creature: ForScript_EndHeartbeat (0x0069F460) makes the interval 0, which the
+    /// update's heartbeat (0x006BE889, `> 0` only) never counts toward: however long the update, no sum gathers. Its
+    /// FSTP to +0xC9C makes the sum gathered toward the next heartbeat 0, so a heartbeat begun again counts from 0 (half
+    /// an interval later the sum is that half).
     #[test]
-    fn init_heartbeat_0x00666380_does_nothing_on_what_is_not_a_creature() {
-        let mut w = World::default();
-        let hero = w.hero();
-        let chest = w.add(ObjectType::Placeable, "chest", "", w.module(), Vec3::ZERO);
+    fn end_heartbeat_0x00666400_stops_the_heartbeat_and_resets_the_running_sum() {
+        let (mut w, hero, c, _) = heartbeat_world();
+        call(&mut w, hero, INIT_HEARTBEAT, &[O(c), F(1.0)]);
+        w.creature_data_mut(c).timers.heartbeat_s = 0.9;
+        call(&mut w, hero, END_HEARTBEAT, &[O(c)]);
+        assert!(w.creature_data(c).heartbeat.is_none_or(|i| i == 0.0));
+        assert_eq!(w.creature_data(c).timers.heartbeat_s, 0.0);
+        crate::game::creature_update::heartbeat(&mut w, c, 5000.0);
+        assert_eq!(w.creature_data(c).timers.heartbeat_s, 0.0);
+        call(&mut w, hero, INIT_HEARTBEAT, &[O(c), F(1.0)]);
+        crate::game::creature_update::heartbeat(&mut w, c, 500.0);
+        assert_eq!(w.creature_data(c).timers.heartbeat_s, 0.5);
+    }
+
+    /// InitHeartbeat (0x00666380) and EndHeartbeat (0x00666400) look the id up with `GetCreatureById` (0x005D58C0 at
+    /// 0x006663B4 and 0x0066642F): a placeable, the module, OBJECT_INVALID and an id with no object find no creature, and
+    /// the JZ at 0x006663E3 skips 0x0069F440, the one at 0x00666436 skips 0x0069F460.
+    #[test]
+    fn heartbeat_commands_do_nothing_on_what_is_not_a_creature() {
+        let (mut w, hero, _, chest) = heartbeat_world();
         let module = w.module();
         for o in [chest, module, OBJECT_INVALID, 9999] {
-            call(&mut w, hero, INIT_HEARTBEAT, &[O(o), Value::Float(2.0)]);
+            call(&mut w, hero, INIT_HEARTBEAT, &[O(o), F(2.0)]);
+            call(&mut w, hero, END_HEARTBEAT, &[O(o)]);
         }
         assert!(w.creature(chest).is_none() && w.creature(module).is_none());
     }
 
-    /// EndHeartbeat (0x00666400) on a creature: ForScript_EndHeartbeat (0x0069F460) makes the interval 0, which the
-    /// update's heartbeat (0x006BE889, `> 0` only) never counts toward: however long the update, no sum gathers.
+    /// InitHeartbeat (0x00666380) pops the object (0x00666395) and then the float (0x006663CC) and EndHeartbeat
+    /// (0x00666400) one object (0x00666413); neither pushes anything (they return 0 at 0x006663F4 and 0x0066643F): a
+    /// value beneath the arguments stays on the stack, for a creature and for anything else.
     #[test]
-    fn end_heartbeat_0x00666400_stops_the_creatures_heartbeat() {
-        let mut w = World::default();
-        let hero = w.hero();
-        let c = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
-        call(&mut w, hero, INIT_HEARTBEAT, &[O(c), Value::Float(1.0)]);
-        call(&mut w, hero, END_HEARTBEAT, &[O(c)]);
-        assert!(w.creature_data(c).heartbeat.is_none_or(|i| i == 0.0));
-        crate::game::creature_update::heartbeat(&mut w, c, 5000.0);
-        assert_eq!(w.creature_data(c).timers.heartbeat_s, 0.0);
-    }
-
-    /// 0x0069F460's FSTP to +0xC9C: the sum gathered toward the next heartbeat is 0 after EndHeartbeat, so a heartbeat
-    /// begun again counts from 0 (half an interval later the sum is that half).
-    #[test]
-    fn end_heartbeat_0x00666400_resets_the_running_sum() {
-        let mut w = World::default();
-        let hero = w.hero();
-        let c = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
-        call(&mut w, hero, INIT_HEARTBEAT, &[O(c), Value::Float(1.0)]);
-        w.creature_data_mut(c).timers.heartbeat_s = 0.9;
-        call(&mut w, hero, END_HEARTBEAT, &[O(c)]);
-        assert_eq!(w.creature_data(c).timers.heartbeat_s, 0.0);
-        call(&mut w, hero, INIT_HEARTBEAT, &[O(c), Value::Float(1.0)]);
-        crate::game::creature_update::heartbeat(&mut w, c, 500.0);
-        assert_eq!(w.creature_data(c).timers.heartbeat_s, 0.5);
-    }
-
-    /// 0x00666400 looks the id up with `GetCreatureById` (0x005D58C0 at 0x0066642F): a placeable, OBJECT_INVALID and an
-    /// id with no object find no creature, and the JZ at 0x00666436 skips 0x0069F460.
-    #[test]
-    fn end_heartbeat_0x00666400_does_nothing_on_what_is_not_a_creature() {
-        let mut w = World::default();
-        let hero = w.hero();
-        let chest = w.add(ObjectType::Placeable, "chest", "", w.module(), Vec3::ZERO);
-        for o in [chest, OBJECT_INVALID, 9999] {
-            call(&mut w, hero, END_HEARTBEAT, &[O(o)]);
-        }
-        assert!(w.creature(chest).is_none());
-    }
-
-    /// 0x00666400 pops one object (0x00666413) and pushes nothing (it returns 0 at 0x0066643F): a value beneath its
-    /// argument stays on the stack, for a creature and for anything else.
-    #[test]
-    fn end_heartbeat_0x00666400_pops_one_object_and_pushes_nothing() {
-        let run = |w: &mut World, hero: u32, cells: &[Value]| {
-            let mut ops: Vec<crate::scripting::machine::Op> = cells
-                .iter()
-                .rev()
-                .cloned()
-                .map(crate::scripting::machine::Op::Const)
-                .collect();
-            ops.push(crate::scripting::machine::Op::Action {
-                command: END_HEARTBEAT,
-                args: 1,
-            });
-            ops.push(crate::scripting::machine::Op::Retn);
-            let script = std::sync::Arc::new(crate::scripting::machine::Script::assemble("test", ops));
-            let mut machine = crate::scripting::machine::Machine::default();
-            machine.caller = hero;
-            let result = machine.run(&script, &mut crate::scripting::delivery::functions(w));
-            (result, machine.stack().to_vec())
-        };
-        let mut w = World::default();
-        let hero = w.hero();
-        let c = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
-        let chest = w.add(ObjectType::Placeable, "chest", "", w.module(), Vec3::ZERO);
+    fn heartbeat_commands_pop_their_arguments_and_push_nothing() {
+        let (mut w, hero, c, chest) = heartbeat_world();
         for o in [c, chest] {
-            let (result, stack) = run(&mut w, hero, &[O(o), I(5)]);
-            assert!(result.is_ok());
-            assert_eq!(stack, [I(5)]);
+            let ran = call_counted(&mut w, hero, INIT_HEARTBEAT, 2, &[O(o), F(3.0), I(5)]);
+            assert!(ran.ok(), "{:?}", ran.result);
+            assert_eq!(ran.stack, [I(5)]);
+            let ran = call_counted(&mut w, hero, END_HEARTBEAT, 1, &[O(o), I(5)]);
+            assert!(ran.ok(), "{:?}", ran.result);
+            assert_eq!(ran.stack, [I(5)]);
         }
-    }
-
-    /// 0x00666380 pops the object (0x00666395) and then the float (0x006663CC) and pushes nothing (it returns 0 at
-    /// 0x006663F4): a value beneath its two arguments stays on the stack, for a creature and for anything else.
-    #[test]
-    fn init_heartbeat_0x00666380_pops_object_then_float_and_pushes_nothing() {
-        let run = |w: &mut World, hero: u32, cells: &[Value]| {
-            let mut ops: Vec<crate::scripting::machine::Op> = cells
-                .iter()
-                .rev()
-                .cloned()
-                .map(crate::scripting::machine::Op::Const)
-                .collect();
-            ops.push(crate::scripting::machine::Op::Action {
-                command: INIT_HEARTBEAT,
-                args: 2,
-            });
-            ops.push(crate::scripting::machine::Op::Retn);
-            let script = std::sync::Arc::new(crate::scripting::machine::Script::assemble("test", ops));
-            let mut machine = crate::scripting::machine::Machine::default();
-            machine.caller = hero;
-            let result = machine.run(&script, &mut crate::scripting::delivery::functions(w));
-            (result, machine.stack().to_vec())
-        };
-        let mut w = World::default();
-        let hero = w.hero();
-        let c = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
-        let chest = w.add(ObjectType::Placeable, "chest", "", w.module(), Vec3::ZERO);
-        let (result, stack) = run(&mut w, hero, &[O(c), Value::Float(3.0), I(5)]);
-        assert!(result.is_ok());
-        assert_eq!(stack, [I(5)]);
+        call(&mut w, hero, INIT_HEARTBEAT, &[O(c), F(3.0)]);
         assert_eq!(w.creature_data(c).heartbeat, Some(3.0));
-        let (result, stack) = run(&mut w, hero, &[O(chest), Value::Float(3.0), I(5)]);
-        assert!(result.is_ok());
-        assert_eq!(stack, [I(5)]);
     }
 
     #[test]

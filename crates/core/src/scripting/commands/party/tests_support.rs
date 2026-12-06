@@ -1,7 +1,6 @@
 //! Test helpers the party command tests of several files share.
 
 pub(crate) mod tests {
-    use crate::game::combat::tests::call;
     use crate::game::party::membership::AVAILABLE;
     use crate::math::Vec3;
     use crate::scripting::commands::names::{
@@ -11,6 +10,7 @@ pub(crate) mod tests {
     use crate::scripting::value::Value;
     use crate::scripting::value::Value::Int as I;
     use crate::scripting::value::Value::Object as O;
+    use crate::test_support::call;
     use crate::world::World;
     use crate::world::state::object::ObjectType;
 

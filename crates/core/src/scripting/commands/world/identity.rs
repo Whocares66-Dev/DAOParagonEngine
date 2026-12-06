@@ -123,15 +123,12 @@ impl Functions<'_> {
 mod is_object_hostile_tests {
     use crate::math::Vec3;
     use crate::scripting::commands::names::{IS_OBJECT_HOSTILE, SET_REACTION_OVERRIDE};
-    use crate::scripting::machine::Machine;
-    use crate::scripting::machine::Op;
-    use crate::scripting::machine::Script;
+    use crate::scripting::contract_tests::call_counted;
     use crate::scripting::value::OBJECT_INVALID;
     use crate::scripting::value::Value;
     use crate::test_support::{call, creature, world};
     use crate::world::World;
     use crate::world::state::object::ObjectType;
-    use std::sync::Arc;
 
     fn hostile(w: &mut World, a: u32, b: u32) -> Vec<Value> {
         let hero = w.hero();
@@ -212,22 +209,6 @@ mod is_object_hostile_tests {
         assert_eq!(hostile(&mut w, friend, a), [Value::Int(1)]);
     }
 
-    /// IsObjectHostile over the cells given (the first popped first), above an int 5; the stack left, none where it fails.
-    fn over(w: &mut World, cells: Vec<Value>) -> Option<Vec<Value>> {
-        let mut ops = vec![Op::Const(Value::Int(5))];
-        ops.extend(cells.into_iter().rev().map(Op::Const));
-        ops.push(Op::Action {
-            command: IS_OBJECT_HOSTILE,
-            args: 2,
-        });
-        ops.push(Op::Retn);
-        let script = Arc::new(Script::assemble("test", ops));
-        let mut machine = Machine::default();
-        machine.caller = w.hero();
-        let ran = machine.run(&script, &mut crate::scripting::delivery::functions(w));
-        ran.ok().map(|()| machine.stack().to_vec())
-    }
-
     /// 0x0065BA31 then 0x0065BA51: two objects popped and one int pushed above what was there; a value not an object in
     /// either place fails the call (0x0065BA38, 0x0065BA58).
     #[test]
@@ -236,9 +217,13 @@ mod is_object_hostile_tests {
         w.set_group_hostility(5, 6, 1);
         let a = creature(&mut w, area, 5, Vec3::ZERO);
         let b = creature(&mut w, area, 6, Vec3::ZERO);
-        let stack = over(&mut w, vec![Value::Object(a), Value::Object(b)]).unwrap();
-        assert_eq!(stack, [Value::Int(5), Value::Int(1)]);
-        assert!(over(&mut w, vec![Value::Int(1), Value::Object(b)]).is_none());
-        assert!(over(&mut w, vec![Value::Object(a), Value::Int(1)]).is_none());
+        let hero = w.hero();
+        let mut over =
+            |first, second| call_counted(&mut w, hero, IS_OBJECT_HOSTILE, 2, &[first, second, Value::Int(5)]);
+        let ran = over(Value::Object(a), Value::Object(b));
+        assert!(ran.ok(), "{:?}", ran.result);
+        assert_eq!(ran.stack, [Value::Int(5), Value::Int(1)]);
+        assert!(!over(Value::Int(1), Value::Object(b)).ok());
+        assert!(!over(Value::Object(a), Value::Int(1)).ok());
     }
 }

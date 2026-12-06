@@ -63,66 +63,41 @@ impl Functions<'_> {
 
 #[cfg(test)]
 mod tests {
-    use crate::game::combat::tests::call;
     use crate::math::Vec3;
-    use crate::scripting::commands::world::creature_tests_support::tests::{get_roam_location, place, roaming_world};
-    use crate::scripting::value::Value;
-    use crate::scripting::value::Value::{Int as I, Object as O};
+    use crate::scripting::commands::names::{GET_ROAM_LOCATION, SET_ROAM_LOCATION, SET_ROAM_RADIUS};
+    use crate::scripting::commands::world::creature_tests_support::tests::place;
+    use crate::scripting::value::Value::{Float as F, Int as I, Object as O};
+    use crate::scripting::value::{Engine, Value};
+    use crate::test_support::{call, call_counted};
     use crate::world::World;
+    use crate::world::state::engine_structures::EngineData;
     use crate::world::state::object::ObjectType;
 
     /// GetRoamLocation (0x006668D0) pops one object (0x00666934) and pushes one location (`StackPushEngineStructure` type 1,
-    /// 0x006669B8), leaving the stack under it.
-    #[test]
-    fn getroamlocation_0x006668d0_pops_one_object_and_pushes_one_location() {
-        let (mut w, _, _, c) = roaming_world();
-        let hero = w.hero();
-        let stack = crate::test_support::call_counted(
-            &mut w,
-            hero,
-            crate::scripting::commands::names::GET_ROAM_LOCATION,
-            &[O(c), I(77)],
-            1,
-        );
-        assert_eq!(stack.len(), 2);
-        assert_eq!(stack[0], I(77));
-        assert!(matches!(
-            stack[1],
-            Value::Engine(crate::scripting::value::Engine {
-                kind: crate::game::commands::LOCATION,
-                ..
-            })
-        ));
-    }
-
-    /// GetRoamLocation (0x006668D0) after SetRoamLocation (0x00666A10): the position a script set comes back, in the
-    /// creature's own area and with no orientation.
+    /// 0x006669B8), leaving the stack under it; after SetRoamLocation (0x00666A10) the position a script set comes back,
+    /// in the creature's own area and with no orientation.
     #[test]
     fn getroamlocation_0x006668d0_reads_what_setroamlocation_wrote() {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        let id = crate::world::state::engine_structures::EngineData::Location(
-            crate::game::commands::Location {
-                area: elsewhere,
-                position: Vec3::new(6.0, 2.0, 1.0),
-                ..crate::game::commands::Location::default()
-            }
-            .with_vector(Vec3::new(1.0, 0.0, 0.0)),
-        );
-        let place = Value::Engine(crate::scripting::value::Engine::new(
-            crate::game::commands::LOCATION,
-            id,
-        ));
         let hero = w.hero();
         call(
             &mut w,
             hero,
-            crate::scripting::commands::names::SET_ROAM_LOCATION,
-            &[O(c), place],
+            SET_ROAM_LOCATION,
+            &[O(c), place(elsewhere, Vec3::new(6.0, 2.0, 1.0))],
         );
-        let l = get_roam_location(&mut w, c);
+        let stack = call_counted(&mut w, hero, GET_ROAM_LOCATION, &[O(c), I(77)], 1);
+        let [under, Value::Engine(Engine { kind, data })] = &stack[..] else {
+            panic!("{stack:?}")
+        };
+        assert_eq!(*under, I(77));
+        assert_eq!(*kind, crate::game::commands::LOCATION);
+        let Some(EngineData::Location(l)) = data.as_deref() else {
+            panic!("no location")
+        };
         assert_eq!(
             (l.area, l.position, l.orientation),
             (area, Vec3::new(6.0, 2.0, 1.0), Some(Vec3::ZERO))
@@ -138,13 +113,7 @@ mod tests {
         let hero = w.hero();
         let d = w.add(ObjectType::Creature, "d", "d", area, Vec3::ZERO);
         let l = place(area, Vec3::new(2.0, 2.0, 0.0));
-        let stack = crate::test_support::call_counted(
-            &mut w,
-            hero,
-            crate::scripting::commands::names::SET_ROAM_LOCATION,
-            &[O(d), l, I(77)],
-            2,
-        );
+        let stack = call_counted(&mut w, hero, SET_ROAM_LOCATION, &[O(d), l, I(77)], 2);
         assert_eq!(stack, [I(77)]);
         assert_eq!(
             w.creature(d).unwrap().roam.map(|r| r.position),
@@ -161,13 +130,7 @@ mod tests {
         let hero = w.hero();
         let d = w.add(ObjectType::Creature, "d", "d", w.module(), Vec3::ZERO);
         let before = w.creature(hero).unwrap().roam_radius;
-        let stack = crate::test_support::call_counted(
-            &mut w,
-            hero,
-            crate::scripting::commands::names::SET_ROAM_RADIUS,
-            &[O(d), Value::Float(6.0), I(77)],
-            2,
-        );
+        let stack = call_counted(&mut w, hero, SET_ROAM_RADIUS, &[O(d), F(6.0), I(77)], 2);
         assert_eq!(stack, [I(77)]);
         assert_eq!(w.creature(d).unwrap().roam_radius, 6.0);
         assert_eq!(w.creature(hero).unwrap().roam_radius, before);

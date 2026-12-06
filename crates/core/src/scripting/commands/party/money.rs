@@ -61,90 +61,87 @@ impl Functions<'_> {
 
 #[cfg(test)]
 mod tests {
-
-    use crate::game::combat::tests::call;
-    use crate::game::party::membership::ACTIVE;
-    use crate::game::party::membership::AVAILABLE;
-    use crate::game::party::membership::set_follower_state;
+    use crate::game::party::membership::{ACTIVE, AVAILABLE, set_follower_state};
+    use crate::gui::AlertRequest::Money;
     use crate::gui::interface_queues::take_alert_requests;
     use crate::math::Vec3;
     use crate::scripting::commands::names::{
         ADD_CREATURE_MONEY, GET_CREATURE_MONEY, SET_CREATURE_MONEY, SET_FOLLOWER_STATE,
     };
-    use crate::scripting::value::Value::Int as I;
-    use crate::scripting::value::Value::Object as O;
-    use crate::scripting::value::{OBJECT_INVALID, Value};
+    use crate::scripting::contract_tests::call_counted;
+    use crate::scripting::value::OBJECT_INVALID;
+    use crate::scripting::value::Value::{Int as I, Object as O};
+    use crate::test_support::call;
     use crate::world::World;
     use crate::world::state::object::ObjectType;
 
-    #[test]
-    fn money() {
-        let mut w = World::default();
+    /// The party's purse as the hero reads it.
+    fn purse(w: &mut World) -> i32 {
         let hero = w.hero();
-        call(&mut w, hero, ADD_CREATURE_MONEY, &[I(150), O(hero), I(1)]);
-        call(&mut w, hero, ADD_CREATURE_MONEY, &[I(-50), O(hero), I(1)]);
-        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(hero)]), [I(100)]);
-        // Money::Add (0x007C9FE0) does not clamp: a debit may take the purse below 0. No notice with bNotify 0.
-        let _ = take_alert_requests(&mut w);
-        call(&mut w, hero, ADD_CREATURE_MONEY, &[I(-500), O(hero), I(0)]);
-        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(hero)]), [I(-400)]);
-        assert!(take_alert_requests(&mut w).is_empty());
-        call(&mut w, hero, SET_CREATURE_MONEY, &[I(7), O(hero), I(0)]);
-        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(hero)]), [I(7)]);
-        // SetCreatureMoney does not clamp (inventory.md, 0x0066AA00).
-        call(&mut w, hero, SET_CREATURE_MONEY, &[I(-5), O(hero), I(0)]);
-        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(hero)]), [I(-5)]);
-        // The party pool's purse is one; a creature outside it has its own; a placeable none.
-        let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
+        money_of(w, hero)
+    }
+
+    /// GetCreatureMoney of `o`, the hero running it.
+    fn money_of(w: &mut World, o: u32) -> i32 {
+        let hero = w.hero();
+        match call(w, hero, GET_CREATURE_MONEY, &[O(o)])[..] {
+            [I(coppers)] => coppers,
+            ref other => panic!("GetCreatureMoney pushed {other:?}"),
+        }
+    }
+
+    /// SetCreatureMoney or AddCreatureMoney (`command`) of `coppers` on `o`, bNotify `notify`, the hero running it.
+    fn give(w: &mut World, command: u16, coppers: i32, o: u32, notify: i32) {
+        let hero = w.hero();
+        assert!(call(w, hero, command, &[I(coppers), O(o), I(notify)]).is_empty());
+    }
+
+    /// A world whose pool holds the hero, an ACTIVE member and a member at camp (AVAILABLE), the purse at `coppers` and
+    /// the alerts taken; with a stranger outside the pool: (world, active, camp, stranger).
+    fn pool_of_three(coppers: i32) -> (World, u32, u32, u32) {
+        let mut w = World::default();
+        let active = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
+        let camp = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
         let stranger = w.add(ObjectType::Creature, "s", "", w.module(), Vec3::ZERO);
-        let chest = w.add(ObjectType::Placeable, "chest", "", w.module(), Vec3::ZERO);
-        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(AVAILABLE)]);
-        call(&mut w, hero, SET_CREATURE_MONEY, &[I(40), O(f), I(0)]);
-        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(hero)]), [I(40)]);
-        call(&mut w, hero, SET_CREATURE_MONEY, &[I(3), O(stranger), I(0)]);
-        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(stranger)]), [I(3)]);
-        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(f)]), [I(40)]);
-        call(&mut w, hero, SET_CREATURE_MONEY, &[I(9), O(chest), I(0)]);
-        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(chest)]), [I(0)]);
-        // Joining the pool, a creature's own money goes into the party's purse.
+        set_follower_state(&mut w, active, ACTIVE);
+        set_follower_state(&mut w, camp, AVAILABLE);
+        let hero = w.hero();
+        give(&mut w, SET_CREATURE_MONEY, coppers, hero, 0);
+        let _ = take_alert_requests(&mut w);
+        (w, active, camp, stranger)
+    }
+
+    /// Joining the pool, a creature's own money goes into the party's purse; changing state within the pool moves
+    /// nothing more.
+    #[test]
+    fn joining_the_pool_moves_a_creatures_money_into_the_purse() {
+        let (mut w, _, _, stranger) = pool_of_three(40);
+        give(&mut w, SET_CREATURE_MONEY, 3, stranger, 0);
+        let hero = w.hero();
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(stranger), I(ACTIVE)]);
-        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(hero)]), [I(43)]);
-        // Changing state within the pool moves nothing more.
+        assert_eq!(purse(&mut w), 43);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(stranger), I(AVAILABLE)]);
-        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(stranger)]), [I(43)]);
+        assert_eq!(money_of(&mut w, stranger), 43);
     }
 
     /// GETGOLD (0x0066A980) on a creature outside the pool: its own purse (+0xBF0 -> +0x28 -> +0x90) as stored, pushed at
-    /// 0x0066A9E1, a negative total too.
+    /// 0x0066A9E1, a negative total too. On a member of the party pool its inventory (+0x28) is the party's, so the hero
+    /// and every pool member, active or parked, answer the one shared total.
     #[test]
-    fn getgold_0x0066a980_pushes_a_creatures_own_purse() {
-        let mut w = World::default();
-        let hero = w.hero();
-        let stranger = w.add(ObjectType::Creature, "s", "", w.module(), Vec3::ZERO);
-        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(stranger)]), [I(0)]);
+    fn getgold_0x0066a980_pushes_the_creatures_purse() {
+        let (mut w, active, camp, stranger) = pool_of_three(0);
+        assert_eq!(money_of(&mut w, stranger), 0);
         for coppers in [12, -7, i32::MAX] {
             w.set_money(stranger, coppers);
-            assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(stranger)]), [I(coppers)]);
+            assert_eq!(money_of(&mut w, stranger), coppers);
         }
-    }
-
-    /// 0x0066A980 on a member of the party pool: its inventory (+0x28) is the party's, so the hero and every pool member,
-    /// active or parked, answer the one shared total; a creature outside the pool keeps its own.
-    #[test]
-    fn getgold_0x0066a980_a_pool_member_pushes_the_partys_purse() {
-        let mut w = World::default();
         let hero = w.hero();
-        let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
-        let g = w.add(ObjectType::Creature, "g", "", w.module(), Vec3::ZERO);
-        let stranger = w.add(ObjectType::Creature, "s", "", w.module(), Vec3::ZERO);
-        set_follower_state(&mut w, f, ACTIVE);
-        set_follower_state(&mut w, g, AVAILABLE);
         w.set_money(stranger, 3);
         w.set_money(hero, 75);
-        for o in [hero, f, g] {
-            assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(o)]), [I(75)]);
+        for o in [hero, active, camp] {
+            assert_eq!(money_of(&mut w, o), 75);
         }
-        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(stranger)]), [I(3)]);
+        assert_eq!(money_of(&mut w, stranger), 3);
     }
 
     /// 0x0066A980 on what is no creature: `GetCreatureById` (0x005D58C0) finds none, the JZ at 0x0066A9B4 skips the reads,
@@ -152,13 +149,12 @@ mod tests {
     #[test]
     fn getgold_0x0066a980_pushes_0_for_what_is_not_a_creature() {
         let mut w = World::default();
-        let hero = w.hero();
         let chest = w.add(ObjectType::Placeable, "chest", "", w.module(), Vec3::ZERO);
         w.set_money(chest, 9);
         assert_eq!(w.money(chest), 9);
         let module = w.module();
         for o in [chest, module, OBJECT_INVALID, 9999] {
-            assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(o)]), [I(0)]);
+            assert_eq!(money_of(&mut w, o), 0);
         }
     }
 
@@ -166,34 +162,15 @@ mod tests {
     /// the answer, for a creature and for anything else.
     #[test]
     fn getgold_0x0066a980_pops_one_object_and_pushes_one_int() {
-        let run = |w: &mut World, hero: u32, cells: &[Value]| {
-            let mut ops: Vec<crate::scripting::machine::Op> = cells
-                .iter()
-                .rev()
-                .cloned()
-                .map(crate::scripting::machine::Op::Const)
-                .collect();
-            ops.push(crate::scripting::machine::Op::Action {
-                command: GET_CREATURE_MONEY,
-                args: 1,
-            });
-            ops.push(crate::scripting::machine::Op::Retn);
-            let script = std::sync::Arc::new(crate::scripting::machine::Script::assemble("test", ops));
-            let mut machine = crate::scripting::machine::Machine::default();
-            machine.caller = hero;
-            let result = machine.run(&script, &mut crate::scripting::delivery::functions(w));
-            (result, machine.stack().to_vec())
-        };
         let mut w = World::default();
         let hero = w.hero();
         let chest = w.add(ObjectType::Placeable, "chest", "", w.module(), Vec3::ZERO);
         w.set_money(hero, 40);
-        let (result, stack) = run(&mut w, hero, &[O(hero), I(5)]);
-        assert!(result.is_ok());
-        assert_eq!(stack, [I(5), I(40)]);
-        let (result, stack) = run(&mut w, hero, &[O(chest), I(5)]);
-        assert!(result.is_ok());
-        assert_eq!(stack, [I(5), I(0)]);
+        for (o, coppers) in [(hero, 40), (chest, 0)] {
+            let ran = call_counted(&mut w, hero, GET_CREATURE_MONEY, 1, &[O(o), I(5)]);
+            assert!(ran.ok(), "{:?}", ran.result);
+            assert_eq!(ran.stack, [I(5), I(coppers)]);
+        }
     }
 
     /// 0x0066A980 only reads the attribute (`SmartData::Attribute::Get` 0x0053CC40): the total, the attribute's changed
@@ -206,7 +183,7 @@ mod tests {
         w.party_state_mut().money_changed.clear();
         let _ = take_alert_requests(&mut w);
         for _ in 0..2 {
-            assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(hero)]), [I(40)]);
+            assert_eq!(purse(&mut w), 40);
         }
         assert_eq!(w.money(hero), 40);
         assert!(w.party_state().money_changed.is_empty());
@@ -214,267 +191,126 @@ mod tests {
     }
 
     /// SETGOLD (0x0066AA00): `Money::Subtract(old)` then `Money::Add(new)` (0x0066AAB0, 0x0066AACD) leave the total
-    /// exactly the amount given, with no clamp, whatever it held before.
+    /// exactly the amount given, with no clamp, whatever it held before. ADDGOLD (0x0066AB30): `Money::Add` (0x007C9FE0 at
+    /// 0x0066ABBC) adds the amount to the total with no clamp: a debit takes the purse below 0; its sum is a 32-bit ADD
+    /// (0x007C9FF8): i32::MAX plus 1 is i32::MIN.
     #[test]
-    fn setgold_0x0066aa00_sets_the_total_as_given() {
+    fn setgold_0x0066aa00_and_addgold_0x0066ab30_set_and_add_with_no_clamp() {
         let mut w = World::default();
         let hero = w.hero();
-        call(&mut w, hero, SET_CREATURE_MONEY, &[I(250), O(hero), I(0)]);
-        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(hero)]), [I(250)]);
-        call(&mut w, hero, SET_CREATURE_MONEY, &[I(-30), O(hero), I(0)]);
-        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(hero)]), [I(-30)]);
-        call(&mut w, hero, SET_CREATURE_MONEY, &[I(0), O(hero), I(0)]);
-        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(hero)]), [I(0)]);
-        call(&mut w, hero, SET_CREATURE_MONEY, &[I(i32::MAX), O(hero), I(0)]);
-        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(hero)]), [I(i32::MAX)]);
-    }
-
-    /// SETGOLD (0x0066AA00): a party pool member's inventory (+0xBF0) is the party's, so setting a member's money sets
-    /// the purse the hero and every member read, an active member's or one at camp.
-    #[test]
-    fn setgold_0x0066aa00_on_a_pool_member_sets_the_party_purse() {
-        let mut w = World::default();
-        let hero = w.hero();
-        let active = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
-        let camp = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
-        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(active), I(ACTIVE)]);
-        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(camp), I(AVAILABLE)]);
-        call(&mut w, hero, SET_CREATURE_MONEY, &[I(60), O(active), I(0)]);
-        for o in [hero, active, camp] {
-            assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(o)]), [I(60)]);
-        }
-        call(&mut w, hero, SET_CREATURE_MONEY, &[I(15), O(camp), I(0)]);
-        for o in [hero, active, camp] {
-            assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(o)]), [I(15)]);
+        for (command, coppers, total) in [
+            (SET_CREATURE_MONEY, 250, 250),
+            (SET_CREATURE_MONEY, -30, -30),
+            (SET_CREATURE_MONEY, 0, 0),
+            (SET_CREATURE_MONEY, i32::MAX, i32::MAX),
+            (SET_CREATURE_MONEY, 30, 30),
+            (ADD_CREATURE_MONEY, 25, 55),
+            (ADD_CREATURE_MONEY, -80, -25),
+            (SET_CREATURE_MONEY, i32::MAX, i32::MAX),
+            (ADD_CREATURE_MONEY, 1, i32::MIN),
+        ] {
+            give(&mut w, command, coppers, hero, 0);
+            assert_eq!(purse(&mut w), total, "{command} {coppers}");
         }
     }
 
-    /// SETGOLD (0x0066AA00): a creature outside the pool has an inventory, and money, of its own; setting it leaves the
-    /// party's purse as it was.
+    /// A party pool member's inventory (+0xBF0) is the party's, so SETGOLD (0x0066AA00) and ADDGOLD (0x0066AB30) on a
+    /// member, an active one or one at camp, set or raise the one purse the hero and every member read. A creature
+    /// outside the pool has an inventory, and money, of its own; setting or adding to it leaves the party's purse as it
+    /// was.
     #[test]
-    fn setgold_0x0066aa00_on_a_stranger_leaves_the_party_purse() {
-        let mut w = World::default();
+    fn setgold_0x0066aa00_and_addgold_0x0066ab30_on_a_pool_member_change_the_party_purse() {
+        let (mut w, active, camp, stranger) = pool_of_three(0);
         let hero = w.hero();
-        let stranger = w.add(ObjectType::Creature, "s", "", w.module(), Vec3::ZERO);
-        call(&mut w, hero, SET_CREATURE_MONEY, &[I(80), O(hero), I(0)]);
-        call(&mut w, hero, SET_CREATURE_MONEY, &[I(5), O(stranger), I(0)]);
-        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(stranger)]), [I(5)]);
-        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(hero)]), [I(80)]);
+        for (command, coppers, o, total) in [
+            (SET_CREATURE_MONEY, 60, active, 60),
+            (SET_CREATURE_MONEY, 15, camp, 15),
+            (SET_CREATURE_MONEY, 10, hero, 10),
+            (ADD_CREATURE_MONEY, 5, active, 15),
+            (ADD_CREATURE_MONEY, 7, camp, 22),
+        ] {
+            give(&mut w, command, coppers, o, 0);
+            for member in [hero, active, camp] {
+                assert_eq!(money_of(&mut w, member), total, "{command} {coppers}");
+            }
+        }
+        give(&mut w, SET_CREATURE_MONEY, 5, stranger, 0);
+        give(&mut w, ADD_CREATURE_MONEY, 4, stranger, 0);
+        assert_eq!(money_of(&mut w, stranger), 9);
+        assert_eq!(purse(&mut w), 22);
     }
 
-    /// SETGOLD (0x0066AA00): `GetCreatureById` (0x005D58C0) finds no creature for a placeable or OBJECT_INVALID, and
-    /// the JZ at 0x0066AA6E skips everything: no purse changes and no notice, bNotify set or not.
+    /// `GetCreatureById` (0x005D58C0) finds no creature for a placeable or OBJECT_INVALID, and the JZ skips everything,
+    /// SETGOLD's at 0x0066AA6E and ADDGOLD's at 0x0066AB9E: no purse changes and no notice, bNotify set or not.
     #[test]
-    fn setgold_0x0066aa00_on_a_non_creature_does_nothing() {
-        let mut w = World::default();
-        let hero = w.hero();
+    fn setgold_0x0066aa00_and_addgold_0x0066ab30_on_a_non_creature_do_nothing() {
+        let (mut w, ..) = pool_of_three(20);
         let chest = w.add(ObjectType::Placeable, "chest", "", w.module(), Vec3::ZERO);
-        call(&mut w, hero, SET_CREATURE_MONEY, &[I(20), O(hero), I(0)]);
-        let _ = take_alert_requests(&mut w);
         for o in [chest, OBJECT_INVALID] {
-            assert!(call(&mut w, hero, SET_CREATURE_MONEY, &[I(99), O(o), I(1)]).is_empty());
-            assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(o)]), [I(0)]);
+            give(&mut w, SET_CREATURE_MONEY, 99, o, 1);
+            give(&mut w, ADD_CREATURE_MONEY, 9, o, 1);
+            assert_eq!(money_of(&mut w, o), 0);
         }
-        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(hero)]), [I(20)]);
+        assert_eq!(purse(&mut w), 20);
         assert!(take_alert_requests(&mut w).is_empty());
     }
 
-    /// SETGOLD (0x0066AA00): for an active party member with bNotify set and a changed total, one
-    /// `Notifications::AddMoney(new - old)` (0x0066AB09 to 0x0066AB16): a fall is a negative change.
+    /// SETGOLD (0x0066AA00) pops the amount (0x0066AA1D), the object (0x0066AA3C), then bNotify (0x0066AA50): for an
+    /// active party member with bNotify set and a changed total, one `Notifications::AddMoney(new - old)` (0x0066AB09 to
+    /// 0x0066AB16): a fall is a negative change. The change is a 32-bit `SUB EDX,EBX` (0x0066AB0D): from i32::MIN to
+    /// i32::MAX it wraps to -1.
     #[test]
     fn setgold_0x0066aa00_notifies_the_change_for_an_active_member() {
-        use crate::gui::AlertRequest::Money;
-        let mut w = World::default();
+        let (mut w, active, ..) = pool_of_three(100);
         let hero = w.hero();
-        let member = w.add(ObjectType::Creature, "m", "", w.module(), Vec3::ZERO);
-        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(member), I(ACTIVE)]);
-        call(&mut w, hero, SET_CREATURE_MONEY, &[I(100), O(hero), I(0)]);
-        let _ = take_alert_requests(&mut w);
-        call(&mut w, hero, SET_CREATURE_MONEY, &[I(130), O(hero), I(1)]);
+        give(&mut w, SET_CREATURE_MONEY, 130, hero, 1);
         assert_eq!(take_alert_requests(&mut w), [Money(30)]);
-        call(&mut w, hero, SET_CREATURE_MONEY, &[I(40), O(member), I(1)]);
+        give(&mut w, SET_CREATURE_MONEY, 40, active, 1);
         assert_eq!(take_alert_requests(&mut w), [Money(-90)]);
-    }
-
-    /// SETGOLD (0x0066AA00): no notice with bNotify 0 (0x0066AAF6), with the total unchanged (0x0066AAFC), or for a
-    /// creature `IsInParty` (0x00631830 at 0x0066AAE8) does not answer for: a stranger, or a pool member at camp; the
-    /// money is still set.
-    #[test]
-    fn setgold_0x0066aa00_gives_no_notice_without_notify_change_or_active_member() {
-        let mut w = World::default();
-        let hero = w.hero();
-        let stranger = w.add(ObjectType::Creature, "s", "", w.module(), Vec3::ZERO);
-        let camp = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
-        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(camp), I(AVAILABLE)]);
-        call(&mut w, hero, SET_CREATURE_MONEY, &[I(50), O(hero), I(0)]);
-        let _ = take_alert_requests(&mut w);
-        call(&mut w, hero, SET_CREATURE_MONEY, &[I(70), O(hero), I(0)]);
-        assert!(take_alert_requests(&mut w).is_empty());
-        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(hero)]), [I(70)]);
-        call(&mut w, hero, SET_CREATURE_MONEY, &[I(70), O(hero), I(1)]);
-        assert!(take_alert_requests(&mut w).is_empty());
-        call(&mut w, hero, SET_CREATURE_MONEY, &[I(9), O(stranger), I(1)]);
-        assert!(take_alert_requests(&mut w).is_empty());
-        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(stranger)]), [I(9)]);
-        call(&mut w, hero, SET_CREATURE_MONEY, &[I(12), O(camp), I(1)]);
-        assert!(take_alert_requests(&mut w).is_empty());
-        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(hero)]), [I(12)]);
-    }
-
-    /// SETGOLD (0x0066AA00): the notice's change is a 32-bit `SUB EDX,EBX` (0x0066AB0D): from i32::MIN to i32::MAX it
-    /// wraps to -1.
-    #[test]
-    fn setgold_0x0066aa00_change_wraps_in_32_bits() {
-        use crate::gui::AlertRequest::Money;
-        let mut w = World::default();
-        let hero = w.hero();
-        call(&mut w, hero, SET_CREATURE_MONEY, &[I(i32::MIN), O(hero), I(0)]);
-        let _ = take_alert_requests(&mut w);
-        call(&mut w, hero, SET_CREATURE_MONEY, &[I(i32::MAX), O(hero), I(1)]);
+        give(&mut w, SET_CREATURE_MONEY, i32::MIN, hero, 0);
+        give(&mut w, SET_CREATURE_MONEY, i32::MAX, hero, 1);
         assert_eq!(take_alert_requests(&mut w), [Money(-1)]);
-        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(hero)]), [I(i32::MAX)]);
+        assert_eq!(purse(&mut w), i32::MAX);
     }
 
-    /// ADDGOLD (0x0066AB30): `Money::Add` (0x007C9FE0 at 0x0066ABBC) adds the amount to the total with no clamp: a debit
-    /// takes the purse below 0.
-    #[test]
-    fn addgold_0x0066ab30_adds_with_no_clamp() {
-        let mut w = World::default();
-        let hero = w.hero();
-        call(&mut w, hero, SET_CREATURE_MONEY, &[I(30), O(hero), I(0)]);
-        call(&mut w, hero, ADD_CREATURE_MONEY, &[I(25), O(hero), I(0)]);
-        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(hero)]), [I(55)]);
-        call(&mut w, hero, ADD_CREATURE_MONEY, &[I(-80), O(hero), I(0)]);
-        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(hero)]), [I(-25)]);
-    }
-
-    /// ADDGOLD (0x0066AB30): `Money::Add`'s sum is a 32-bit ADD (0x007C9FF8): i32::MAX plus 1 is i32::MIN.
-    #[test]
-    fn addgold_0x0066ab30_sum_wraps_in_32_bits() {
-        let mut w = World::default();
-        let hero = w.hero();
-        call(&mut w, hero, SET_CREATURE_MONEY, &[I(i32::MAX), O(hero), I(0)]);
-        call(&mut w, hero, ADD_CREATURE_MONEY, &[I(1), O(hero), I(0)]);
-        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(hero)]), [I(i32::MIN)]);
-    }
-
-    /// ADDGOLD (0x0066AB30): a pool member's inventory (+0xBF0) is the party's: an add to an active member or one at
-    /// camp raises the one purse every member and the hero read.
-    #[test]
-    fn addgold_0x0066ab30_on_a_pool_member_adds_to_the_party_purse() {
-        let mut w = World::default();
-        let hero = w.hero();
-        let active = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
-        let camp = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
-        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(active), I(ACTIVE)]);
-        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(camp), I(AVAILABLE)]);
-        call(&mut w, hero, SET_CREATURE_MONEY, &[I(10), O(hero), I(0)]);
-        call(&mut w, hero, ADD_CREATURE_MONEY, &[I(5), O(active), I(0)]);
-        call(&mut w, hero, ADD_CREATURE_MONEY, &[I(7), O(camp), I(0)]);
-        for o in [hero, active, camp] {
-            assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(o)]), [I(22)]);
-        }
-    }
-
-    /// ADDGOLD (0x0066AB30): a creature outside the pool has a purse of its own; an add to it leaves the party's.
-    #[test]
-    fn addgold_0x0066ab30_on_a_stranger_leaves_the_party_purse() {
-        let mut w = World::default();
-        let hero = w.hero();
-        let stranger = w.add(ObjectType::Creature, "s", "", w.module(), Vec3::ZERO);
-        call(&mut w, hero, SET_CREATURE_MONEY, &[I(40), O(hero), I(0)]);
-        call(&mut w, hero, ADD_CREATURE_MONEY, &[I(6), O(stranger), I(0)]);
-        call(&mut w, hero, ADD_CREATURE_MONEY, &[I(4), O(stranger), I(0)]);
-        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(stranger)]), [I(10)]);
-        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(hero)]), [I(40)]);
-    }
-
-    /// ADDGOLD (0x0066AB30): `GetCreatureById` (0x005D58C0) finds no creature for a placeable or OBJECT_INVALID; the
-    /// JZ at 0x0066AB9E skips the add and the notice.
-    #[test]
-    fn addgold_0x0066ab30_on_a_non_creature_does_nothing() {
-        let mut w = World::default();
-        let hero = w.hero();
-        let chest = w.add(ObjectType::Placeable, "chest", "", w.module(), Vec3::ZERO);
-        call(&mut w, hero, SET_CREATURE_MONEY, &[I(20), O(hero), I(0)]);
-        let _ = take_alert_requests(&mut w);
-        for o in [chest, OBJECT_INVALID] {
-            assert!(call(&mut w, hero, ADD_CREATURE_MONEY, &[I(9), O(o), I(1)]).is_empty());
-            assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(o)]), [I(0)]);
-        }
-        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(hero)]), [I(20)]);
-        assert!(take_alert_requests(&mut w).is_empty());
-    }
-
-    /// ADDGOLD (0x0066AB30): an active member, bNotify set and an amount not 0: one `Notifications::AddMoney(amount)`
-    /// (0x0066ABF9 to 0x0066AC04), the amount as given, a debit's negative; not the change of the total.
+    /// ADDGOLD (0x0066AB30) pops the amount (0x0066AB4D), the object (0x0066AB6C), then bNotify (0x0066AB80): an active
+    /// member, bNotify set and an amount not 0: one `Notifications::AddMoney(amount)` (0x0066ABF9 to 0x0066AC04), the
+    /// amount as given, a debit's negative; not the change of the total.
     #[test]
     fn addgold_0x0066ab30_notifies_the_amount_for_an_active_member() {
-        use crate::gui::AlertRequest::Money;
-        let mut w = World::default();
+        let (mut w, active, ..) = pool_of_three(100);
         let hero = w.hero();
-        let member = w.add(ObjectType::Creature, "m", "", w.module(), Vec3::ZERO);
-        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(member), I(ACTIVE)]);
-        call(&mut w, hero, SET_CREATURE_MONEY, &[I(100), O(hero), I(0)]);
-        let _ = take_alert_requests(&mut w);
-        call(&mut w, hero, ADD_CREATURE_MONEY, &[I(12), O(hero), I(1)]);
+        give(&mut w, ADD_CREATURE_MONEY, 12, hero, 1);
         assert_eq!(take_alert_requests(&mut w), [Money(12)]);
-        call(&mut w, hero, ADD_CREATURE_MONEY, &[I(-30), O(member), I(1)]);
+        assert_eq!(purse(&mut w), 112);
+        give(&mut w, ADD_CREATURE_MONEY, -30, active, 1);
         assert_eq!(take_alert_requests(&mut w), [Money(-30)]);
         // From i32::MAX the total wraps, the notice is still the amount.
-        call(&mut w, hero, SET_CREATURE_MONEY, &[I(i32::MAX), O(hero), I(0)]);
-        call(&mut w, hero, ADD_CREATURE_MONEY, &[I(2), O(hero), I(1)]);
+        give(&mut w, SET_CREATURE_MONEY, i32::MAX, hero, 0);
+        give(&mut w, ADD_CREATURE_MONEY, 2, hero, 1);
         assert_eq!(take_alert_requests(&mut w), [Money(2)]);
     }
 
-    /// ADDGOLD (0x0066AB30): no notice with bNotify 0 (0x0066ABE5), an amount of 0 (0x0066ABEC), or a creature
-    /// `IsInParty` (0x00631830, the JZ at 0x0066ABDE) does not answer for: a stranger, a pool member at camp. The money
-    /// is still added.
+    /// No notice, the money still set or added, with bNotify 0 (SETGOLD 0x0066AAF6, ADDGOLD 0x0066ABE5), with the total
+    /// unchanged (SETGOLD 0x0066AAFC) or an amount of 0 (ADDGOLD 0x0066ABEC), or for a creature `IsInParty` (0x00631830 at
+    /// 0x0066AAE8, the JZ at 0x0066ABDE) does not answer for: a stranger, or a pool member at camp.
     #[test]
-    fn addgold_0x0066ab30_gives_no_notice_without_notify_amount_or_active_member() {
-        let mut w = World::default();
+    fn setgold_0x0066aa00_and_addgold_0x0066ab30_give_no_notice_without_notify_change_or_active_member() {
+        let (mut w, _, camp, stranger) = pool_of_three(50);
         let hero = w.hero();
-        let stranger = w.add(ObjectType::Creature, "s", "", w.module(), Vec3::ZERO);
-        let camp = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
-        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(camp), I(AVAILABLE)]);
-        call(&mut w, hero, SET_CREATURE_MONEY, &[I(50), O(hero), I(0)]);
-        let _ = take_alert_requests(&mut w);
-        call(&mut w, hero, ADD_CREATURE_MONEY, &[I(5), O(hero), I(0)]);
-        assert!(take_alert_requests(&mut w).is_empty());
-        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(hero)]), [I(55)]);
-        call(&mut w, hero, ADD_CREATURE_MONEY, &[I(0), O(hero), I(1)]);
-        assert!(take_alert_requests(&mut w).is_empty());
-        call(&mut w, hero, ADD_CREATURE_MONEY, &[I(3), O(stranger), I(1)]);
-        assert!(take_alert_requests(&mut w).is_empty());
-        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(stranger)]), [I(3)]);
-        call(&mut w, hero, ADD_CREATURE_MONEY, &[I(4), O(camp), I(1)]);
-        assert!(take_alert_requests(&mut w).is_empty());
-        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(hero)]), [I(59)]);
-    }
-
-    /// ADDGOLD (0x0066AB30) pops the amount (0x0066AB4D), the object (0x0066AB6C), then bNotify (0x0066AB80).
-    #[test]
-    fn addgold_0x0066ab30_pops_amount_object_then_notify() {
-        use crate::gui::AlertRequest::Money;
-        let mut w = World::default();
-        let hero = w.hero();
-        call(&mut w, hero, SET_CREATURE_MONEY, &[I(0), O(hero), I(0)]);
-        let _ = take_alert_requests(&mut w);
-        call(&mut w, hero, ADD_CREATURE_MONEY, &[I(8), O(hero), I(1)]);
-        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(hero)]), [I(8)]);
-        assert_eq!(take_alert_requests(&mut w), [Money(8)]);
-    }
-
-    /// SETGOLD (0x0066AA00) pops the amount (0x0066AA1D), the object (0x0066AA3C), then bNotify (0x0066AA50).
-    #[test]
-    fn setgold_0x0066aa00_pops_amount_object_then_notify() {
-        use crate::gui::AlertRequest::Money;
-        let mut w = World::default();
-        let hero = w.hero();
-        call(&mut w, hero, SET_CREATURE_MONEY, &[I(0), O(hero), I(0)]);
-        let _ = take_alert_requests(&mut w);
-        call(&mut w, hero, SET_CREATURE_MONEY, &[I(7), O(hero), I(1)]);
-        assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(hero)]), [I(7)]);
-        assert_eq!(take_alert_requests(&mut w), [Money(7)]);
+        for (command, coppers, o, notify, (holder, total)) in [
+            (SET_CREATURE_MONEY, 70, hero, 0, (hero, 70)),
+            (SET_CREATURE_MONEY, 70, hero, 1, (hero, 70)),
+            (SET_CREATURE_MONEY, 9, stranger, 1, (stranger, 9)),
+            (SET_CREATURE_MONEY, 12, camp, 1, (hero, 12)),
+            (ADD_CREATURE_MONEY, 5, hero, 0, (hero, 17)),
+            (ADD_CREATURE_MONEY, 0, hero, 1, (hero, 17)),
+            (ADD_CREATURE_MONEY, 3, stranger, 1, (stranger, 12)),
+            (ADD_CREATURE_MONEY, 4, camp, 1, (hero, 21)),
+        ] {
+            give(&mut w, command, coppers, o, notify);
+            assert!(take_alert_requests(&mut w).is_empty(), "{command} {coppers} {o}");
+            assert_eq!(money_of(&mut w, holder), total, "{command} {coppers} {o}");
+        }
     }
 }

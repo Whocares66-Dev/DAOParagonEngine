@@ -12,6 +12,11 @@ use crate::world::objects::shapes;
 use crate::world::state::object::ObjectType;
 use std::sync::Arc;
 
+/// A ground point raised by `EYE_HEIGHT` (the float at 0x00B0F264), the ends of a line-of-sight command's ray.
+fn eye(p: Vec3) -> Vec3 {
+    Vec3::new(p.x, p.y, p.z + crate::game::combat::perception::EYE_HEIGHT)
+}
+
 impl Functions<'_> {
     // Objects.
     // UT_GetNearestObjectByTag 0x0066DB20: handler (DAOLib dev/script_commands)
@@ -66,8 +71,8 @@ impl Functions<'_> {
     // GetObjectsInArea (command 0x2C3 of 0x00672CC0; its branch at 0x00672D1E): the area's objects, the tag optional (scripting/commands.rs).
     pub(crate) fn get_objects_in_area(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let area = m.pop_object()?;
-        // GetObjectsInArea 707 (0x00672CC0, command 0x2C3): the tag is popped for more than 1 argument alone (`00672D3A`), else empty.
-        let tag = if args > 1 { m.pop_string()? } else { Arc::from("") }; // 0x00672D3A, only for more than 1 argument (scripting/commands.rs gives the empty default)
+        // The tag is popped for more than 1 argument alone (`JLE` at 0x00672D3A), else empty.
+        let tag = if args > 1 { m.pop_string()? } else { Arc::from("") };
         // `GetAreaById` (0x005D5960, called at 0x00672D7B): an id that is no area (the module, any other object,
         // none at all) answers null and the empty vector is pushed (`JZ` at 0x00672D82, then 0x00672DC0).
         let is_area = self.game.world.get(area).is_some_and(|o| o.kind == ObjectType::Area);
@@ -156,13 +161,11 @@ impl Functions<'_> {
         let source_area = self.game.world.area(a);
         let w = &self.game.world;
         let seen = match (w.object(a).and(w.place(a)), w.object(b).and(w.place(b)), source_area) {
-            (Some(a), Some(b), Some(area)) if b.area == area => {
-                let eye = |p: Vec3| Vec3::new(p.x, p.y, p.z + crate::game::combat::perception::EYE_HEIGHT);
-                self.game
-                    .tables()
-                    .line_of_sight(eye(a.position), eye(b.position))
-                    .unwrap_or(true)
-            }
+            (Some(a), Some(b), Some(area)) if b.area == area => self
+                .game
+                .tables()
+                .line_of_sight(eye(a.position), eye(b.position))
+                .unwrap_or(true),
             _ => false,
         };
         m.push(Value::Int(seen.into()));
@@ -178,7 +181,6 @@ impl Functions<'_> {
         // (`CCObject::Area` 0x00695180, the `JZ` at 0x00655D32: `World::area`).
         let from = m.pop_vector()?;
         let to = m.pop_vector()?;
-        let eye = |p: Vec3| Vec3::new(p.x, p.y, p.z + crate::game::combat::perception::EYE_HEIGHT);
         let in_area = self.game.world.object(m.caller).is_some() && self.game.world.area(m.caller).is_some();
         let seen = in_area && self.game.tables().line_of_sight(eye(from), eye(to)).unwrap_or(true);
         m.push(Value::Int(seen.into()));
@@ -207,19 +209,15 @@ mod tests {
 
     use crate::math::Vec3;
     use crate::scripting::commands::names::CHECK_LINE_OF_SIGHT_OBJECT;
-
     use crate::scripting::commands::world::tests_support::tests::Sight;
-    use crate::scripting::machine::Machine;
+    use crate::scripting::contract_tests::{Given, Ran, calling, run_given};
     use crate::scripting::machine::Op;
-    use crate::scripting::machine::Script;
     use crate::scripting::value::OBJECT_INVALID;
     use crate::scripting::value::Value;
+    use crate::scripting::value::Value::{Int as I, Object as O};
     use crate::test_support::{creature, world};
     use crate::world::World;
-    use crate::world::game::Data;
-
     use crate::world::state::object::ObjectType;
-    use std::sync::Arc;
 
     // `ScriptCommand::GetObjectsInAreaOrAOE` (0x00672CC0): GetObjectsInArea (707, 0x2C3) and GetCreaturesInAOE (337).
     mod get_objects_in_area_or_aoe {
@@ -346,43 +344,20 @@ mod tests {
         }
     }
 
-    /// `CHECKLINEOFSIGHTOBJECT` (0x00668DB0): a source that is in no area (`CCObject::Area` null) is not tried for sight, the
-    /// answer staying false (0x00668F0B pushes it).
-    #[test]
-    fn check_line_of_sight_object_0x00668db0_is_false_for_a_source_in_no_area() {
-        let (mut w, area) = crate::test_support::world();
-        let a = w.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
-        let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::new(1.0, 0.0, 0.0));
-        w.put_in_area(a, OBJECT_INVALID);
-        w.put_in_area(b, OBJECT_INVALID);
-        let out = crate::test_support::call(
-            &mut w,
-            a,
-            CHECK_LINE_OF_SIGHT_OBJECT,
-            &[Value::Object(a), Value::Object(b)],
-        );
-        assert_eq!(out, vec![Value::Int(0)]);
-    }
-
-    /// CheckLineOfSightObject with `pushed` on the stack (the last on top, popped first: the source) run by the hero over
-    /// `host`: the stack it leaves, or None where the call fails.
-    fn check_line_of_sight_object(w: &mut World, pushed: &[Value], host: Option<&dyn Data>) -> Option<Vec<Value>> {
-        let mut ops: Vec<Op> = pushed.iter().cloned().map(Op::Const).collect();
-        ops.push(Op::Action {
-            command: CHECK_LINE_OF_SIGHT_OBJECT,
-            args: 2,
-        });
+    /// CheckLineOfSightObject of `cells` (the source first, on top) run by the hero over `host`.
+    fn sight(w: &mut World, cells: &[Value], host: &Sight) -> Ran {
+        let hero = w.hero();
+        let mut ops = calling(CHECK_LINE_OF_SIGHT_OBJECT, 2, cells);
         ops.push(Op::Retn);
-        let script = Arc::new(Script::assemble("test", ops));
-        let mut machine = Machine::default();
-        machine.caller = w.hero();
-        let mut f = crate::scripting::delivery::functions(w);
-        f.game.tables = host;
-        machine.run(&script, &mut f).ok()?;
-        Some(machine.stack().to_vec())
+        let given = Given {
+            tables: Some(host),
+            ..Given::default()
+        };
+        run_given(w, hero, ops, given)
     }
 
-    /// 0x00668EF7: two objects in one area answer the level's line of sight, 1 clear and 0 blocked.
+    /// 0x00668EF7: two objects in one area answer the level's line of sight, 1 clear and 0 blocked, one int pushed
+    /// (0x00668F11) over the stack below, kept.
     #[test]
     fn check_line_of_sight_object_0x00668db0_answers_the_levels_sight() {
         let (mut w, area) = world();
@@ -390,8 +365,8 @@ mod tests {
         let b = creature(&mut w, area, 0, Vec3::new(4.0, 0.0, 0.0));
         for (clear, want) in [(true, 1), (false, 0)] {
             let host = Sight::new(clear);
-            let out = check_line_of_sight_object(&mut w, &[Value::Object(b), Value::Object(a)], Some(&host));
-            assert_eq!(out, Some(vec![Value::Int(want)]), "{clear}");
+            let ran = sight(&mut w, &[O(a), O(b), I(7)], &host);
+            assert_eq!(ran.stack, [I(7), I(want)], "{clear}");
             assert_eq!(host.rays.borrow().len(), 1);
         }
     }
@@ -404,7 +379,7 @@ mod tests {
         let a = creature(&mut w, area, 0, Vec3::new(1.0, 2.0, 0.5));
         let b = creature(&mut w, area, 0, Vec3::new(3.0, 4.0, -1.0));
         let host = Sight::new(true);
-        check_line_of_sight_object(&mut w, &[Value::Object(b), Value::Object(a)], Some(&host));
+        sight(&mut w, &[O(a), O(b)], &host);
         let eye = crate::game::combat::perception::EYE_HEIGHT;
         assert_eq!(
             *host.rays.borrow(),
@@ -412,85 +387,40 @@ mod tests {
         );
     }
 
-    /// 0x00668EA8..0x00668EB0: a target whose area id is not the source's area is FALSE, no ray cast.
+    /// FALSE, no ray cast, as source or target: an id naming no object (0x00668E3A and 0x00668E53); an area, the module
+    /// or the party, found but whose slot 0x18 (AsCCObject) is null (0x00668E4B and 0x00668E64), though an area in the
+    /// module's area would otherwise share it; and a target whose area id is not the source's area (0x00668EA8..0x00668EB0).
     #[test]
-    fn check_line_of_sight_object_0x00668db0_is_false_across_areas() {
+    fn check_line_of_sight_object_0x00668db0_is_false_for_no_object_or_another_area() {
         let (mut w, area) = world();
         let other = w.add(ObjectType::Area, "o", "o", w.module(), Vec3::ZERO);
         let a = creature(&mut w, area, 0, Vec3::ZERO);
-        let b = creature(&mut w, other, 0, Vec3::new(1.0, 0.0, 0.0));
+        let elsewhere = creature(&mut w, other, 0, Vec3::new(1.0, 0.0, 0.0));
         let host = Sight::new(true);
-        let out = check_line_of_sight_object(&mut w, &[Value::Object(b), Value::Object(a)], Some(&host));
-        assert_eq!(out, Some(vec![Value::Int(0)]));
-        let out = check_line_of_sight_object(&mut w, &[Value::Object(a), Value::Object(b)], Some(&host));
-        assert_eq!(out, Some(vec![Value::Int(0)]));
-        assert!(host.rays.borrow().is_empty());
-    }
-
-    /// 0x00668E3A and 0x00668E53: an id naming no object, as source or target, is FALSE, no ray cast.
-    #[test]
-    fn check_line_of_sight_object_0x00668db0_is_false_for_an_object_not_there() {
-        let (mut w, area) = world();
-        let a = creature(&mut w, area, 0, Vec3::ZERO);
-        let host = Sight::new(true);
-        for gone in [a + 1000, OBJECT_INVALID] {
-            for pair in [[gone, a], [a, gone]] {
-                let out =
-                    check_line_of_sight_object(&mut w, &[Value::Object(pair[1]), Value::Object(pair[0])], Some(&host));
-                assert_eq!(out, Some(vec![Value::Int(0)]), "{pair:?}");
+        for x in [a + 1000, OBJECT_INVALID, area, w.module(), w.party(), elsewhere] {
+            for (source, target) in [(x, a), (a, x)] {
+                let ran = sight(&mut w, &[O(source), O(target)], &host);
+                assert_eq!(ran.stack, [I(0)], "{source} {target}");
             }
         }
         assert!(host.rays.borrow().is_empty());
     }
 
-    /// 0x00668E4B and 0x00668E64: an area, the module or the party is found but its slot 0x18 (AsCCObject) is null:
-    /// FALSE as source or target, no ray cast, though an area in the module's area would otherwise share it.
-    #[test]
-    fn check_line_of_sight_object_0x00668db0_is_false_for_an_area_the_module_or_the_party() {
-        let (mut w, area) = world();
-        let a = creature(&mut w, area, 0, Vec3::ZERO);
-        let host = Sight::new(true);
-        for x in [area, w.module(), w.party()] {
-            for pair in [[x, a], [a, x]] {
-                let out =
-                    check_line_of_sight_object(&mut w, &[Value::Object(pair[1]), Value::Object(pair[0])], Some(&host));
-                assert_eq!(out, Some(vec![Value::Int(0)]), "{pair:?}");
-            }
-        }
-        assert!(host.rays.borrow().is_empty());
-    }
-
-    /// 0x00668E75 and 0x00668ECB: a source whose area id names nothing or an object that is no area has no area
-    /// (`CCObject::Area` null): FALSE, no ray cast, even with the target's area id the same.
+    /// 0x00668E75 and 0x00668ECB: a source whose area id names nothing, an object that is no area or no id at all has no
+    /// area (`CCObject::Area` null): FALSE, no ray cast, even with the target's area id the same.
     #[test]
     fn check_line_of_sight_object_0x00668db0_is_false_for_a_source_whose_area_is_no_area() {
         let (mut w, area) = world();
         let other = creature(&mut w, area, 0, Vec3::ZERO);
         let host = Sight::new(true);
-        for id in [other + 1000, other] {
+        for id in [other + 1000, other, OBJECT_INVALID] {
             let a = creature(&mut w, area, 0, Vec3::ZERO);
             let b = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
             w.put_in_area(a, id);
             w.put_in_area(b, id);
-            let out = check_line_of_sight_object(&mut w, &[Value::Object(b), Value::Object(a)], Some(&host));
-            assert_eq!(out, Some(vec![Value::Int(0)]), "area id {id}");
+            assert_eq!(sight(&mut w, &[O(a), O(b)], &host).stack, [I(0)], "area id {id}");
         }
         assert!(host.rays.borrow().is_empty());
-    }
-
-    /// 0x00668F11: one int pushed, the stack below kept.
-    #[test]
-    fn check_line_of_sight_object_0x00668db0_pushes_one_int() {
-        let (mut w, area) = world();
-        let a = creature(&mut w, area, 0, Vec3::ZERO);
-        let b = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-        let host = Sight::new(true);
-        let out = check_line_of_sight_object(
-            &mut w,
-            &[Value::Int(7), Value::Object(b), Value::Object(a)],
-            Some(&host),
-        );
-        assert_eq!(out, Some(vec![Value::Int(7), Value::Int(1)]));
     }
 
     /// 0x00668DF2 and 0x00668E12: a non-object, first or second, fails the call, no ray cast.
@@ -499,14 +429,8 @@ mod tests {
         let (mut w, area) = world();
         let a = creature(&mut w, area, 0, Vec3::ZERO);
         let host = Sight::new(true);
-        assert_eq!(
-            check_line_of_sight_object(&mut w, &[Value::Object(a), Value::Int(1)], Some(&host)),
-            None
-        );
-        assert_eq!(
-            check_line_of_sight_object(&mut w, &[Value::Int(1), Value::Object(a)], Some(&host)),
-            None
-        );
+        assert!(!sight(&mut w, &[I(1), O(a)], &host).ok());
+        assert!(!sight(&mut w, &[O(a), I(1)], &host).ok());
         assert!(host.rays.borrow().is_empty());
     }
 }

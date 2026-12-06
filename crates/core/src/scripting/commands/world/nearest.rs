@@ -130,7 +130,7 @@ impl Functions<'_> {
 
 #[cfg(test)]
 mod tests {
-    use crate::game::combat::tests::call;
+    use crate::game::combat::OBJECTS;
     use crate::math::Vec3;
     use crate::scripting::commands::names::{
         GET_NEAREST_OBJECT, GET_NEAREST_OBJECT_BY_GROUP, GET_NEAREST_OBJECT_BY_HOSTILITY, GET_NEAREST_OBJECT_BY_TAG,
@@ -138,6 +138,7 @@ mod tests {
     use crate::scripting::commands::world::creature_tests_support::tests::place;
     use crate::scripting::value::Value;
     use crate::scripting::value::Value::{Int as I, Object as O};
+    use crate::test_support::{call, objects_cell};
     use crate::world::World;
     use crate::world::state::object::ObjectType;
 
@@ -165,57 +166,34 @@ mod tests {
     }
 
     /// 0x00655B18..0x00655B38: two objects found give the magnitude of the difference of their positions (+0x120), in
-    /// three dimensions, z counted.
+    /// three dimensions, z counted; only its squares count (`Magnitude` 0x00451990), so either order gives the same. The
+    /// handler has no area test: an object in another area gives the plain distance between the coordinates.
     #[test]
     fn get_distance_between_0x00655a50_is_the_3d_distance_of_two_objects() {
         let (mut w, _, a, b) = pair(Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 6.0, 15.0));
         assert_eq!(distance_between(&mut w, a, b), 13.0);
-        let (mut w, _, a, b) = pair(Vec3::new(1.0, 1.0, 0.0), Vec3::new(1.0, 1.0, 0.0));
-        assert_eq!(distance_between(&mut w, a, b), 0.0, "one place: 0, not -1");
-        assert_eq!(distance_between(&mut w, a, a), 0.0, "an object and itself");
-    }
-
-    /// The handler has no area test: an object in another area gives the plain distance between the coordinates.
-    #[test]
-    fn get_distance_between_0x00655a50_ignores_the_areas() {
-        let (mut w, _, a, _) = pair(Vec3::ZERO, Vec3::ZERO);
+        assert_eq!(distance_between(&mut w, b, a), 13.0, "either way round");
+        assert_eq!(distance_between(&mut w, a, a), 0.0, "an object and itself: 0, not -1");
         let other = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
-        let far = w.add(ObjectType::Placeable, "p", "p", other, Vec3::new(3.0, 4.0, 0.0));
-        assert_eq!(distance_between(&mut w, a, far), 5.0);
+        let far = w.add(ObjectType::Placeable, "p", "p", other, Vec3::new(4.0, 6.0, 3.0));
+        assert_eq!(distance_between(&mut w, a, far), 5.0, "in another area");
     }
 
-    /// Only the squares of the difference count (`Magnitude` 0x00451990): either order gives the same distance.
+    /// The handler starts with -1 (0x00655A59) and keeps it where either id, first or second, is no object: one
+    /// `GetGameObjectById` finds nothing for (0x00655AC0/0x00655AD1: the invalid id or one never made), or the module,
+    /// an area or the party, which slot +0x18 (0x00655AC9, 0x00655ADA, the step `GetObjectById` 0x005D5BE0 takes)
+    /// answers no object for though it exists.
     #[test]
-    fn get_distance_between_0x00655a50_is_the_same_either_way_round() {
-        let (mut w, _, a, b) = pair(Vec3::new(-2.5, 7.0, 1.0), Vec3::new(3.0, -1.0, 4.5));
-        let ab = distance_between(&mut w, a, b);
-        assert_eq!(ab, distance_between(&mut w, b, a));
-        assert!(ab > 0.0);
-    }
-
-    /// 0x00655AC0/0x00655AD1: an id `GetGameObjectById` finds nothing for, first or second (the invalid id or one never
-    /// made), leaves the -1 the handler started with (0x00655A59).
-    #[test]
-    fn get_distance_between_0x00655a50_is_minus_1_for_an_id_naming_nothing() {
-        let (mut w, _, a, b) = pair(Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0));
-        let gone = b + 100;
-        for (x, y) in [
-            (a, gone),
-            (gone, a),
-            (a, crate::scripting::value::OBJECT_INVALID),
-            (crate::scripting::value::OBJECT_INVALID, a),
-        ] {
-            assert_eq!(distance_between(&mut w, x, y), -1.0, "{x} {y}");
-        }
-    }
-
-    /// Slot +0x18 (0x00655AC9, 0x00655ADA, the step `GetObjectById` 0x005D5BE0 takes) answers no object for the module, an
-    /// area or the party: either one, first or second, gives -1 though it exists.
-    #[test]
-    fn get_distance_between_0x00655a50_is_minus_1_for_the_module_an_area_or_the_party() {
-        let (mut w, area, a, _) = pair(Vec3::ZERO, Vec3::ZERO);
+    fn get_distance_between_0x00655a50_is_minus_1_for_an_id_naming_no_object() {
+        let (mut w, area, a, b) = pair(Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0));
         let party = w.add(ObjectType::Party, "party", "party", w.module(), Vec3::ZERO);
-        for none in [w.module(), area, party] {
+        for none in [
+            b + 100,
+            crate::scripting::value::OBJECT_INVALID,
+            w.module(),
+            area,
+            party,
+        ] {
             assert_eq!(distance_between(&mut w, a, none), -1.0, "second {none}");
             assert_eq!(distance_between(&mut w, none, a), -1.0, "first {none}");
         }
@@ -238,7 +216,7 @@ mod tests {
 
     fn nearest_ids(v: Vec<Value>) -> Vec<Value> {
         match v.as_slice() {
-            [Value::Array(0x43, items)] => items.to_vec(),
+            [Value::Array(OBJECTS, items)] => items.to_vec(),
             other => panic!("{other:?}"),
         }
     }
@@ -268,27 +246,20 @@ mod tests {
         );
     }
 
-    /// A count of 0 or less is 1 (0x006716A7 to 0x006716AD).
+    /// The ids are cut to the count (0x00671843 to 0x00671856), the nearest kept; a count of 0 or less is 1 (0x006716A7 to
+    /// 0x006716AD).
     #[test]
-    fn get_nearest_objects_count_below_one_is_one() {
-        let (mut w, _, me, [near, ..]) = nearest_scene();
-        for count in [0, -3] {
+    fn get_nearest_objects_cuts_to_the_count_of_at_least_one() {
+        let (mut w, _, me, [near, mid, _]) = nearest_scene();
+        for (count, found) in [(2, vec![O(near), O(mid)]), (0, vec![O(near)]), (-3, vec![O(near)])] {
             let got = call(
                 &mut w,
                 me,
                 GET_NEAREST_OBJECT,
                 &[O(me), I(-1), I(count), I(0), I(0), I(0)],
             );
-            assert_eq!(nearest_ids(got), [O(near)], "count {count}");
+            assert_eq!(nearest_ids(got), found, "count {count}");
         }
-    }
-
-    /// The ids are cut to the count (0x00671843 to 0x00671856): two of three, the nearest.
-    #[test]
-    fn get_nearest_objects_cuts_to_the_count() {
-        let (mut w, _, me, [near, mid, _]) = nearest_scene();
-        let got = call(&mut w, me, GET_NEAREST_OBJECT, &[O(me), I(-1), I(2), I(0), I(0), I(0)]);
-        assert_eq!(nearest_ids(got), [O(near), O(mid)]);
     }
 
     /// The source is found by `GetObjectById` (0x006717B7): an area is none, and the empty array is pushed (`JZ` at
@@ -303,7 +274,7 @@ mod tests {
             GET_NEAREST_OBJECT,
             &[O(area), I(-1), I(5), I(0), I(0), I(0)],
         );
-        assert_eq!(got, [Value::array(0x43, vec![])]);
+        assert_eq!(got, [objects_cell()]);
     }
 
     /// A source whose area id names no area (`CCObject::Area` 0x00695180 at 0x006717C4, `JZ` at 0x006717CB) finds nothing,
@@ -314,7 +285,7 @@ mod tests {
         let me = w.add(ObjectType::Creature, "me", "", w.module(), Vec3::ZERO);
         w.add(ObjectType::Creature, "other", "", w.module(), Vec3::new(1.0, 0.0, 0.0));
         let got = call(&mut w, me, GET_NEAREST_OBJECT, &[O(me), I(-1), I(5), I(0), I(0), I(0)]);
-        assert_eq!(got, [Value::array(0x43, vec![])]);
+        assert_eq!(got, [objects_cell()]);
     }
 
     /// 434 pops a location (0x006715DC), then the type mask and the count, and searches the location's area from the
@@ -353,7 +324,7 @@ mod tests {
         let l = place(nowhere, Vec3::new(0.5, 0.0, 0.0));
         let command = crate::scripting::commands::names::GET_NEAREST_OBJECT_TO_LOCATION;
         let got = call(&mut w, me, command, &[l, I(-1), I(5)]);
-        assert_eq!(got, [Value::array(0x43, vec![])]);
+        assert_eq!(got, [objects_cell()]);
     }
 
     /// `ObjectPassesSearchFilter` (0x0067FEC0, 0x0067FEEC to 0x0067FEFE): the candidate's type bit must be in the mask; -1 holds

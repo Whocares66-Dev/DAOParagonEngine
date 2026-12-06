@@ -79,56 +79,99 @@ impl Functions<'_> {
 
 #[cfg(test)]
 mod tests {
-    use crate::game::combat::tests::call;
     use crate::math::Vec3;
-    use crate::scripting::commands::names::{GET_GROUP_ID, RESET_REACTION, SET_GROUP_ID, SET_REACTION_OVERRIDE};
-    use crate::scripting::value::Value;
-    use crate::scripting::value::Value::{Int as I, Object as O};
+    use crate::scripting::commands::names::{
+        GET_GROUP_HOSTILITY, GET_GROUP_ID, RESET_REACTION, SET_GROUP_HOSTILITY, SET_GROUP_ID, SET_REACTION_OVERRIDE,
+    };
+    use crate::scripting::value::Value::{Float as F, Int as I, Object as O};
+    use crate::test_support::{call, creature, world};
     use crate::world::World;
-    use crate::world::creature::tests_support::GROUP_HOSTILE;
-    use crate::world::creature::tests_support::GROUP_PC;
-    use crate::world::creature::tests_support::set_group_hostility;
+    use crate::world::creature::tests_support::{GROUP_HOSTILE, GROUP_PC, set_group_hostility};
     use crate::world::state::object::ObjectType;
 
-    use crate::scripting::commands::world::creature_tests_support::tests::{
-        GROUP_FRIENDLY, group_hostility, hostility_fixture, pending_of,
-    };
+    /// Fixture: script.ldf's GROUP_FRIENDLY.
+    const GROUP_FRIENDLY: i32 = 2;
+
+    /// An area the hero stands in (inactive: it perceives no one), and two creatures in it, `me` of the player's group and
+    /// `other` of `group`, each perceiving the other.
+    fn hostility_fixture(group: i32) -> (World, u32, u32) {
+        let (mut w, area) = world();
+        let me = creature(&mut w, area, GROUP_PC, Vec3::ZERO);
+        let other = creature(&mut w, area, group, Vec3::new(5.0, 0.0, 0.0));
+        w.creature_data_mut(me).perception.replace([other]);
+        w.creature_data_mut(other).perception.replace([me]);
+        (w, me, other)
+    }
+
+    fn pending_of(w: &World, id: u32) -> Vec<u32> {
+        w.creature_data(id).perception.pending().to_vec()
+    }
+
+    /// A creature of the module, for a command's caller.
+    fn caller(w: &mut World) -> u32 {
+        w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO)
+    }
 
     /// `ScriptCommand::GETGROUPHOSTILITY` (0x0065B920) reads what SetGroupHostility last set: hostile answers 1, set back to not
     /// hostile answers 0, a default pair turned off answers 0.
     #[test]
     fn getgrouphostility_0x0065b920_follows_set_group_hostility() {
         let mut w = World::default();
-        set_group_hostility(&mut w, 3, 6, 1);
-        assert_eq!(group_hostility(&mut w, 3, 6), [I(1)]);
-        set_group_hostility(&mut w, 3, 6, 0);
-        assert_eq!(group_hostility(&mut w, 3, 6), [I(0)]);
-        set_group_hostility(&mut w, GROUP_PC, GROUP_HOSTILE, 0);
-        assert_eq!(group_hostility(&mut w, GROUP_PC, GROUP_HOSTILE), [I(0)]);
+        let c = caller(&mut w);
+        for (a, b, value) in [(3, 6, 1), (3, 6, 0), (GROUP_PC, GROUP_HOSTILE, 0)] {
+            set_group_hostility(&mut w, a, b, value);
+            assert_eq!(
+                call(&mut w, c, GET_GROUP_HOSTILITY, &[I(a), I(b)]),
+                [I(value)],
+                "{a} {b}"
+            );
+        }
     }
 
-    /// `ScriptCommand::GETGROUPHOSTILITY` (0x0065B920): a failed pop of the first group (`JNZ` 0x0065B938 not taken) or of the
-    /// second (`JZ` 0x0065B958) fails the command (-0x27F, 0x0065B93A).
+    /// A failed pop fails the command (-0x27F) and changes nothing: `ScriptCommand::GETGROUPHOSTILITY` (0x0065B920) of
+    /// the first group (`JNZ` 0x0065B938 not taken, 0x0065B93A) or the second (`JZ` 0x0065B958);
+    /// `ScriptCommand::SETGROUPHOSTILITY` (0x0065B9A0, 0x0065B9B7) of the first group, the second or the value;
+    /// `ScriptCommand::SETGROUPID` (0x0065BB00, 0x0065BB16) of the object or the group; `ScriptCommand::RESETREACTION`
+    /// (0x0065BBE0, 0x0065BBF4) of the object.
     #[test]
-    fn getgrouphostility_0x0065b920_a_failed_pop_fails() {
-        use crate::scripting::machine::{Machine, Op, Script};
+    fn group_commands_a_failed_pop_fails_and_changes_nothing() {
         let mut w = World::default();
-        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-        for args in [[O(c), I(1)], [I(1), Value::Float(1.0)]] {
-            let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
-            ops.push(Op::Action {
-                command: crate::scripting::commands::names::GET_GROUP_HOSTILITY,
-                args: 2,
-            });
-            ops.push(Op::Retn);
-            let script = std::sync::Arc::new(Script::assemble("test", ops));
-            let mut machine = Machine::default();
-            machine.caller = c;
+        let c = caller(&mut w);
+        call(&mut w, c, SET_REACTION_OVERRIDE, &[O(c), I(1)]);
+        let hostility = w.saved_hostility_rows();
+        for (case, command, cells) in [
+            ("GetGroupHostility's first group", GET_GROUP_HOSTILITY, vec![O(c), I(1)]),
+            (
+                "GetGroupHostility's second group",
+                GET_GROUP_HOSTILITY,
+                vec![I(1), F(1.0)],
+            ),
+            (
+                "SetGroupHostility's first group",
+                SET_GROUP_HOSTILITY,
+                vec![F(3.0), I(6), I(1)],
+            ),
+            (
+                "SetGroupHostility's second group",
+                SET_GROUP_HOSTILITY,
+                vec![I(3), F(6.0), I(1)],
+            ),
+            (
+                "SetGroupHostility's value",
+                SET_GROUP_HOSTILITY,
+                vec![I(3), I(6), F(1.0)],
+            ),
+            ("SetGroupId's object", SET_GROUP_ID, vec![I(1), I(5)]),
+            ("SetGroupId's group", SET_GROUP_ID, vec![O(c), F(5.0)]),
+            ("ResetReaction's object", RESET_REACTION, vec![I(1)]),
+        ] {
             assert!(
-                machine
-                    .run(&script, &mut crate::scripting::delivery::functions(&mut w))
-                    .is_err()
+                !crate::scripting::contract_tests::call(&mut w, c, command, &cells).ok(),
+                "{case}"
             );
+            assert_eq!(w.saved_hostility_rows(), hostility, "{case}");
+            assert_eq!(w.standing(c).unwrap().allegiance.group, -1, "{case}");
+            assert_eq!(w.standing(c).unwrap().allegiance.reaction_override(), Some(1), "{case}");
         }
     }
 
@@ -137,99 +180,36 @@ mod tests {
     #[test]
     fn setgrouphostility_0x0065b9a0_pops_the_groups_then_the_value() {
         let mut w = World::default();
-        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-        let left = call(
-            &mut w,
-            c,
-            crate::scripting::commands::names::SET_GROUP_HOSTILITY,
-            &[I(4), I(9), I(1)],
-        );
+        let c = caller(&mut w);
+        let left = call(&mut w, c, SET_GROUP_HOSTILITY, &[I(4), I(9), I(1)]);
         assert!(left.is_empty(), "{left:?}");
         assert!(w.hostile(4, 9));
         assert!(!w.hostile(9, 1));
         assert!(!w.hostile(4, 1));
     }
 
-    /// `ScriptCommand::SETGROUPHOSTILITY` (0x0065B9A0): a failed pop of the first group, the second or the value fails the
-    /// command (-0x27F, 0x0065B9B7) and sets nothing.
-    #[test]
-    fn setgrouphostility_0x0065b9a0_a_failed_pop_fails_and_sets_nothing() {
-        use crate::scripting::machine::{Machine, Op, Script};
-        let mut w = World::default();
-        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-        let before = w.saved_hostility_rows();
-        for args in [
-            [Value::Float(3.0), I(6), I(1)],
-            [I(3), Value::Float(6.0), I(1)],
-            [I(3), I(6), Value::Float(1.0)],
-        ] {
-            let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
-            ops.push(Op::Action {
-                command: crate::scripting::commands::names::SET_GROUP_HOSTILITY,
-                args: 3,
-            });
-            ops.push(Op::Retn);
-            let script = std::sync::Arc::new(Script::assemble("test", ops));
-            let mut machine = Machine::default();
-            machine.caller = c;
-            assert!(
-                machine
-                    .run(&script, &mut crate::scripting::delivery::functions(&mut w))
-                    .is_err()
-            );
-            assert!(!w.hostile(3, 6));
-            assert_eq!(w.saved_hostility_rows(), before);
-        }
-    }
-
-    /// `ScriptCommand::GETGROUPID` (0x0065BAA0) pops one object (0x0065BAAB) and pushes one int (0x0065BAE1): the group
-    /// SetGroupId last gave the creature named, not the caller's.
-    #[test]
-    fn getgroupid_0x0065baa0_pushes_the_named_creatures_group() {
-        let mut w = World::default();
-        let caller = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-        let named = w.add(ObjectType::Creature, "n", "n", w.module(), Vec3::ZERO);
-        call(&mut w, caller, SET_GROUP_ID, &[O(caller), I(3)]);
-        call(&mut w, caller, SET_GROUP_ID, &[O(named), I(7)]);
-        assert_eq!(call(&mut w, caller, GET_GROUP_ID, &[O(named)]), [I(7)]);
-        call(&mut w, caller, SET_GROUP_ID, &[O(named), I(8)]);
-        assert_eq!(call(&mut w, caller, GET_GROUP_ID, &[O(named)]), [I(8)]);
-    }
-
-    /// `ScriptCommand::GETGROUPID` (0x0065BAA0) only reads: asking twice answers the same and the group stays.
-    #[test]
-    fn getgroupid_0x0065baa0_reads_without_changing() {
-        let mut w = World::default();
-        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-        call(&mut w, c, SET_GROUP_ID, &[O(c), I(9)]);
-        for _ in 0..2 {
-            assert_eq!(call(&mut w, c, GET_GROUP_ID, &[O(c)]), [I(9)]);
-        }
-        assert_eq!(w.standing(c).unwrap().allegiance.group, 9);
-    }
-
     /// `ScriptCommand::SETGROUPID` (0x0065BB00) pops the object (0x0065BB0D), then the group (0x0065BB2C): the group goes to
-    /// the object named, not to the caller, and nothing is pushed.
+    /// the object named, not to the caller, and nothing is pushed; `CCCreature::ForScript_SetGroupId` (0x006B8450) stores a
+    /// different group (+0x3C0, 0x006B8460). `ScriptCommand::GETGROUPID` (0x0065BAA0) pops one object (0x0065BAAB) and
+    /// pushes one int (0x0065BAE1): the group SetGroupId last gave the creature named, not the caller's; it only reads,
+    /// so asking twice answers the same.
     #[test]
-    fn setgroupid_0x0065bb00_pops_the_object_then_the_group() {
+    fn setgroupid_0x0065bb00_and_getgroupid_0x0065baa0_the_named_creatures_group() {
         let mut w = World::default();
-        let caller = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        let caller = caller(&mut w);
         let named = w.add(ObjectType::Creature, "n", "n", w.module(), Vec3::ZERO);
         let left = call(&mut w, caller, SET_GROUP_ID, &[O(named), I(6)]);
         assert!(left.is_empty(), "{left:?}");
         assert_eq!(w.standing(named).unwrap().allegiance.group, 6);
         assert_eq!(w.standing(caller).unwrap().allegiance.group, -1);
-    }
-
-    /// `CCCreature::ForScript_SetGroupId` (0x006B8450) stores a different group (+0x3C0, 0x006B8460), which GetGroupId reads.
-    #[test]
-    fn setgroupid_0x0065bb00_a_creature_takes_a_new_group() {
-        let mut w = World::default();
-        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-        call(&mut w, c, SET_GROUP_ID, &[O(c), I(4)]);
-        assert_eq!(call(&mut w, c, GET_GROUP_ID, &[O(c)]), [I(4)]);
-        call(&mut w, c, SET_GROUP_ID, &[O(c), I(GROUP_FRIENDLY)]);
-        assert_eq!(call(&mut w, c, GET_GROUP_ID, &[O(c)]), [I(GROUP_FRIENDLY)]);
+        call(&mut w, caller, SET_GROUP_ID, &[O(caller), I(3)]);
+        for group in [7, 8, GROUP_FRIENDLY] {
+            call(&mut w, caller, SET_GROUP_ID, &[O(named), I(group)]);
+            for _ in 0..2 {
+                assert_eq!(call(&mut w, caller, GET_GROUP_ID, &[O(named)]), [I(group)]);
+            }
+            assert_eq!(w.standing(named).unwrap().allegiance.group, group);
+        }
     }
 
     /// A creature's change runs `OnGroupChanged` (CALL 0x006B8250 at 0x006B8466): its cached IsHostile is the party group's
@@ -266,59 +246,38 @@ mod tests {
         let area = w.place(me).unwrap().area;
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         w.creature_data_mut(me).perception.insert(p);
-        for g in [GROUP_HOSTILE, GROUP_HOSTILE] {
-            call(&mut w, me, SET_GROUP_ID, &[O(p), I(g)]);
-            assert_eq!(call(&mut w, me, GET_GROUP_ID, &[O(p)]), [I(g)]);
+        for _ in 0..2 {
+            call(&mut w, me, SET_GROUP_ID, &[O(p), I(GROUP_HOSTILE)]);
+            assert_eq!(call(&mut w, me, GET_GROUP_ID, &[O(p)]), [I(GROUP_HOSTILE)]);
         }
         assert!(w.creature(p).is_none_or(|c| !c.hostility.is_hostile));
         assert!(pending_of(&w, me).is_empty());
     }
 
-    /// An id naming nothing, an area, the module or the party (none an object to `GetObjectById` 0x005D5BE0) is left be
-    /// (`JZ` at 0x0065BB46), and the command succeeds.
+    /// An id naming nothing, an area, the module or the party (none an object to `GetObjectById` 0x005D5BE0) is left be,
+    /// and the command succeeds: SetGroupId (`JZ` at 0x0065BB46) writes no group, ResetReaction (`JZ` at 0x0065BC10)
+    /// clears no override, and an object's override elsewhere stays.
     #[test]
-    fn setgroupid_0x0065bb00_no_object_found_changes_nothing() {
+    fn setgroupid_0x0065bb00_and_resetreaction_0x0065bbe0_no_object_found_changes_nothing() {
         let mut w = World::default();
-        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        let c = caller(&mut w);
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        for id in [area, w.module(), w.party()] {
-            assert!(call(&mut w, c, SET_GROUP_ID, &[O(id), I(5)]).is_empty());
-            assert_eq!(w.standing(id).unwrap().allegiance.group, -1, "{id}");
+        call(&mut w, c, SET_REACTION_OVERRIDE, &[O(c), I(1)]);
+        for id in [area, w.module(), w.party(), 0x7777_7777] {
+            assert!(call(&mut w, c, SET_GROUP_ID, &[O(id), I(5)]).is_empty(), "{id}");
+            assert!(w.standing(id).is_none_or(|s| s.allegiance.group == -1), "{id}");
+            assert!(call(&mut w, c, RESET_REACTION, &[O(id)]).is_empty(), "{id}");
         }
-        assert!(call(&mut w, c, SET_GROUP_ID, &[O(0x7777_7777), I(5)]).is_empty());
         assert_eq!(w.standing(c).unwrap().allegiance.group, -1);
-    }
-
-    /// `ScriptCommand::SETGROUPID` (0x0065BB00): a failed pop of the object or of the group fails the command (-0x27F,
-    /// 0x0065BB16) and writes nothing.
-    #[test]
-    fn setgroupid_0x0065bb00_a_failed_pop_fails_and_writes_nothing() {
-        use crate::scripting::machine::{Machine, Op, Script};
-        let mut w = World::default();
-        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-        for args in [[I(1), I(5)], [O(c), Value::Float(5.0)]] {
-            let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
-            ops.push(Op::Action {
-                command: SET_GROUP_ID,
-                args: 2,
-            });
-            ops.push(Op::Retn);
-            let script = std::sync::Arc::new(Script::assemble("test", ops));
-            let mut machine = Machine::default();
-            machine.caller = c;
-            assert!(
-                machine
-                    .run(&script, &mut crate::scripting::delivery::functions(&mut w))
-                    .is_err()
-            );
-            assert_eq!(w.standing(c).unwrap().allegiance.group, -1);
-        }
+        assert_eq!(w.standing(c).unwrap().allegiance.reaction_override(), Some(1));
     }
 
     /// `ScriptCommand::RESETREACTION` (0x0065BBE0) pops one object (0x0065BBEB) and pushes nothing: the override cleared is
-    /// the named object's, not the caller's.
+    /// the named object's, not the caller's. Both the flag and the value go (0x0065BC12, 0x0065BC18): a creature of a
+    /// group not hostile, overridden hostile, is not hostile; a later override is set afresh, and a reset of an object
+    /// with none changes nothing.
     #[test]
-    fn resetreaction_0x0065bbe0_resets_the_named_object() {
+    fn resetreaction_0x0065bbe0_clears_the_named_objects_flag_and_value() {
         let (mut w, me, other) = hostility_fixture(GROUP_FRIENDLY);
         call(&mut w, me, SET_REACTION_OVERRIDE, &[O(me), I(1)]);
         call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(1)]);
@@ -326,62 +285,24 @@ mod tests {
         assert!(left.is_empty(), "{left:?}");
         assert_eq!(w.standing(other).unwrap().allegiance.reaction_override(), None);
         assert_eq!(w.standing(me).unwrap().allegiance.reaction_override(), Some(1));
-    }
-
-    /// The flag cleared (+0x3B8 = 0 at 0x0065BC12): a creature of a group not hostile, overridden hostile, is not hostile.
-    #[test]
-    fn resetreaction_0x0065bbe0_an_override_of_one_is_undone() {
-        let (mut w, me, other) = hostility_fixture(GROUP_FRIENDLY);
-        call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(1)]);
-        call(&mut w, me, RESET_REACTION, &[O(other)]);
         assert!(!crate::game::combat::hostile_to(&w, me, other));
         assert!(!crate::game::combat::hostile_to_group(&w, GROUP_PC, other));
+        call(&mut w, me, RESET_REACTION, &[O(other)]);
+        assert_eq!(w.standing(other).unwrap().allegiance.reaction_override(), None);
+        call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(1)]);
+        assert!(crate::game::combat::hostile_to(&w, me, other));
     }
 
-    /// A creature of a hostile group, overridden not hostile, is hostile again: to the creature and to the group.
+    /// A creature of a hostile group, overridden not hostile, is hostile again: to the creature and to the group. Nothing
+    /// is called after the stores (0x0065BC1E): no one is queued and no cached IsHostile is written.
     #[test]
-    fn resetreaction_0x0065bbe0_an_override_of_zero_is_undone() {
+    fn resetreaction_0x0065bbe0_an_override_of_zero_is_undone_telling_no_one() {
         let (mut w, me, other) = hostility_fixture(GROUP_HOSTILE);
         call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(0)]);
         assert!(!crate::game::combat::hostile_to(&w, me, other), "fixture: overridden");
         call(&mut w, me, RESET_REACTION, &[O(other)]);
         assert!(crate::game::combat::hostile_to(&w, me, other));
         assert!(crate::game::combat::hostile_to_group(&w, GROUP_PC, other));
-    }
-
-    /// Both the flag and the value go (0x0065BC12, 0x0065BC18): a later override is set afresh, and a reset of an object with
-    /// none changes nothing.
-    #[test]
-    fn resetreaction_0x0065bbe0_clears_flag_and_value() {
-        let (mut w, me, other) = hostility_fixture(GROUP_FRIENDLY);
-        call(&mut w, me, RESET_REACTION, &[O(other)]);
-        assert_eq!(w.standing(other).unwrap().allegiance.reaction_override(), None);
-        assert!(!crate::game::combat::hostile_to(&w, me, other));
-        call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(1)]);
-        call(&mut w, me, RESET_REACTION, &[O(other)]);
-        call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(1)]);
-        assert!(crate::game::combat::hostile_to(&w, me, other));
-        call(&mut w, me, RESET_REACTION, &[O(other)]);
-        assert_eq!(w.standing(other).unwrap().allegiance.reaction_override(), None);
-    }
-
-    /// Whatever `GetObjectById` finds is reset, a placeable as a creature.
-    #[test]
-    fn resetreaction_0x0065bbe0_any_object_is_reset() {
-        let mut w = World::default();
-        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
-        call(&mut w, c, SET_REACTION_OVERRIDE, &[O(p), I(1)]);
-        call(&mut w, c, RESET_REACTION, &[O(p)]);
-        assert_eq!(w.standing(p).unwrap().allegiance.reaction_override(), None);
-    }
-
-    /// Nothing is called after the stores (0x0065BC1E): no one is queued and no cached IsHostile is written.
-    #[test]
-    fn resetreaction_0x0065bbe0_tells_no_one() {
-        let (mut w, me, other) = hostility_fixture(GROUP_HOSTILE);
-        call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(0)]);
-        call(&mut w, me, RESET_REACTION, &[O(other)]);
         assert!(pending_of(&w, me).is_empty());
         assert!(pending_of(&w, other).is_empty());
         for id in [me, other] {
@@ -389,44 +310,14 @@ mod tests {
         }
     }
 
-    /// An id naming nothing, an area, the module or the party is left be (`JZ` at 0x0065BC10) and the command succeeds;
-    /// an object's override elsewhere stays.
+    /// Whatever `GetObjectById` finds is reset, a placeable as a creature.
     #[test]
-    fn resetreaction_0x0065bbe0_no_object_found_changes_nothing() {
+    fn resetreaction_0x0065bbe0_any_object_is_reset() {
         let mut w = World::default();
-        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        call(&mut w, c, SET_REACTION_OVERRIDE, &[O(c), I(1)]);
-        for id in [area, w.module(), w.party(), 0x7777_7777] {
-            assert!(call(&mut w, c, RESET_REACTION, &[O(id)]).is_empty(), "{id}");
-        }
-        assert_eq!(w.standing(c).unwrap().allegiance.reaction_override(), Some(1));
-    }
-
-    /// `ScriptCommand::RESETREACTION` (0x0065BBE0): a failed object pop fails the command (-0x27F, 0x0065BBF4) and clears
-    /// nothing.
-    #[test]
-    fn resetreaction_0x0065bbe0_a_failed_pop_fails_and_clears_nothing() {
-        use crate::scripting::machine::{Machine, Op, Script};
-        let mut w = World::default();
-        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-        call(&mut w, c, SET_REACTION_OVERRIDE, &[O(c), I(1)]);
-        let ops = vec![
-            Op::Const(I(1)),
-            Op::Action {
-                command: RESET_REACTION,
-                args: 1,
-            },
-            Op::Retn,
-        ];
-        let script = std::sync::Arc::new(Script::assemble("test", ops));
-        let mut machine = Machine::default();
-        machine.caller = c;
-        assert!(
-            machine
-                .run(&script, &mut crate::scripting::delivery::functions(&mut w))
-                .is_err()
-        );
-        assert_eq!(w.standing(c).unwrap().allegiance.reaction_override(), Some(1));
+        let c = caller(&mut w);
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+        call(&mut w, c, SET_REACTION_OVERRIDE, &[O(p), I(1)]);
+        call(&mut w, c, RESET_REACTION, &[O(p)]);
+        assert_eq!(w.standing(p).unwrap().allegiance.reaction_override(), None);
     }
 }
