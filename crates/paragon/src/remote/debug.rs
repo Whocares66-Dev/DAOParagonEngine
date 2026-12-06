@@ -278,7 +278,7 @@ pub(super) fn tutorials(In(params): In<Option<Value>>, world: &mut World) -> Brp
     // The interface's tutorial box consumes it; without the interface (no-default-features) there is no box to consume.
     #[cfg(feature = "gui")]
     if let Some(what) = consume {
-        crate::ui::tutorials::consume_what(rules::rules_mut(world), what);
+        rules::rules_mut(world).consume_tutorial(what);
     }
     #[cfg(not(feature = "gui"))]
     let _ = consume;
