@@ -151,8 +151,9 @@ fn a_stored_read_runs_the_script_first_only_when_asked() {
 }
 
 /// When a defined flag (128 and up) is read, the plot manager shall immediately answer the integer its plot's script
-/// returns, not 0, TRUE when it returns none, FALSE for a plot with no script. [GetPlotFlag 0x0075EA60 at 0x0075EBE2;
-/// RunPlotScript 0x0075BEA0, 0x0075BFD9; GetReturnInteger 0x00A2D1B0]
+/// returns, not 0, TRUE when it returns none or leaves more than one cell, FALSE for a plot with no script. [GetPlotFlag
+/// 0x0075EA60 at 0x0075EBE2; RunPlotScript 0x0075BEA0, 0x0075BFD9; GetReturnInteger 0x00A2D1B0; RunScript 0x00A31E70:
+/// the return value is set only for exactly one int cell more than at entry]
 #[test]
 fn a_defined_flag_reads_the_integer_its_script_returns() {
     struct Case {
@@ -171,12 +172,13 @@ fn a_defined_flag_reads_the_integer_its_script_returns() {
         Case { name: "5 returned", key: "ret5", flag: 256, asked: false, answer: true },
         Case { name: "nothing returned", key: SILENT, flag: 256, asked: false, answer: true },
         Case { name: "a float returned", key: "retfloat", flag: 256, asked: false, answer: true },
+        Case { name: "two cells left, the first 0", key: "ret0twice", flag: 256, asked: false, answer: true },
         Case { name: "a script the install lacks", key: "missing", flag: 256, asked: false, answer: true },
         Case { name: "a plot with no script", key: PLAIN, flag: 200, asked: true, answer: false },
         Case { name: "the first defined flag", key: "ret0", flag: FIRST_DEFINED, asked: false, answer: false },
     ];
     let (mut w, mut scripts) = game();
-    let answering = ["ret0", "ret5", "retfloat", "missing"];
+    let answering = ["ret0", "ret5", "retfloat", "ret0twice", "missing"];
     w.plots_mut()
         .manager
         .load_plot_resources(answering.map(|name| PlotFile {
@@ -197,6 +199,10 @@ fn a_defined_flag_reads_the_integer_its_script_returns() {
             Arc::new(Script::assemble(name, vec![Op::Const(value), Op::Retn])),
         );
     }
+    let two = vec![Op::Const(Value::Int(0)), Op::Const(Value::Int(0)), Op::Retn];
+    scripts
+        .0
+        .insert("ret0twice".to_owned(), Arc::new(Script::assemble("ret0twice", two)));
     for case in cases {
         let answer = plot_game(&mut w, Some(&mut scripts)).plot_flag(case.key, case.flag, OBJECT_INVALID, case.asked);
         assert_eq!(answer, case.answer, "{}", case.name);

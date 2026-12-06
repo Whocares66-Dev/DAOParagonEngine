@@ -25,7 +25,6 @@ use std::sync::Arc;
 use crate::scripting::commands::Functions;
 use crate::scripting::events::EventData;
 use crate::scripting::machine::Machine;
-use crate::scripting::value::Value;
 use crate::world::plots::plot::{FlagKind, PlotData};
 
 /// script.ldf's `EVENT_TYPE_SET_PLOT`: what a plot script hears for a set.
@@ -37,6 +36,10 @@ pub const GET_PLOT: i32 = 28;
 /// called would overflow the stack (script.ldf warns of it). Past this depth a plot script is not run and answers true, as
 /// one not run does.
 const DEPTH: u32 = 16;
+
+/// A script's answer where its run set no return value: `RunPlotScript`'s (0x0075BEA0) `result = -1`, kept where
+/// `GetReturnInteger` (0x00A2D1B0) has no int to give, which lets the flag be.
+const NO_ANSWER: i32 = -1;
 
 impl Functions<'_> {
     /// The file of the plot a key names (GUID or resref, exactly), from the party's plot manager; none for an unknown plot or
@@ -149,9 +152,11 @@ impl Functions<'_> {
         }
     }
 
-    /// A script run at once on an event for `caller`, answering what it returns (-1 for nothing), as the engine's
-    /// `RunScriptWithEvent` (0x00697310) and `CVirtualMachine::GetReturnInteger` (0x00A2D1B0) do. The event is the caller's
-    /// current one for the run, where `GetCurrentEvent` reads it.
+    /// A script run at once on an event for `caller`, answering what it returns, as the engine's `RunScriptWithEvent`
+    /// (0x00697310) and `CVirtualMachine::GetReturnInteger` (0x00A2D1B0) do: the return value is set only where the run
+    /// leaves exactly one cell more on the stack than it began with and that cell is an int (`RunScript` 0x00A31E70,
+    /// `after == count + 1` and the cell's tag Int; more cells are cut with no value), else [`NO_ANSWER`]. The event is
+    /// the caller's current one for the run, where `GetCurrentEvent` reads it.
     pub(crate) fn run_for_answer(&mut self, name: &str, caller: u32, event: EventData) -> Result<i32, String> {
         let scripts = self.game.scripts.as_deref_mut().ok_or("no scripts to run")?;
         let stem = crate::scripting::commands::script_stem(name);
@@ -168,7 +173,11 @@ impl Functions<'_> {
             if let (Some(held), Some(o)) = (held, inner.game.world.script_state_mut(caller)) {
                 o.current_event = held;
             }
-            (result, machine.stack().first().and_then(Value::int).unwrap_or(-1))
+            let answer = match machine.stack() {
+                [cell] => cell.int().unwrap_or(NO_ANSWER),
+                _ => NO_ANSWER,
+            };
+            (result, answer)
         });
         result.map_err(|e| e.to_string())?;
         Ok(answer)
