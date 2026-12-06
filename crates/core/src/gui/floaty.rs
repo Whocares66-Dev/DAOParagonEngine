@@ -1,42 +1,47 @@
 //! The floaty layer (#356): the game's `floatylayer.gfx` given what the engine gives it, the names and health bars over
-//! heads, the damage numbers and floaty text, the barks' lines, the plot icons and the arrows at the screen's edge. Read in
-//! the GOG exe, two readings reconciled each: the layer's update (`GUI::GUIFloatyLayer::Update` 0x0063E5B0) and where the
-//! floaties come from (the six floaty classes, the script commands, the creatures' and placeables' markers, the barks).
+//! heads, the damage numbers and floaty text, the barks' lines, the plot icons and the arrows at the screen's edge.
+//! Read in the GOG exe, two readings reconciled each: the layer's update (`GUI::GUIFloatyLayer::Update` 0x0063E5B0) and
+//! where the floaties come from (the six floaty classes, the script commands, the creatures' and placeables' markers,
+//! the barks).
 //!
-//! - **A floaty** is the layer's object with an owner, an id the movie knows and a kind (+0x28): 1 stats (a name plate with
-//!   its health bar), 2 message, 3 icon, 4 action bar, 5 off-screen arrow, 6 debug text; the movie's symbol is the kind less
-//!   one (`Floaty::Init`, 0x00764A40 to 0x00764C60). Ids come from one counter that only goes up (`AddFloaty` 0x0063E530,
-//!   0x00C343C4). Making one queues its create (`QueueCreate` 0x007647B0); removing one queues its hide, then its destroy
-//!   (`RemoveFloaty` 0x0063DD00, `ReleaseFloaty` 0x0063CDE0). [`FloatyLayer`] holds them.
-//! - **Each frame** a floaty's update (slot 4) counts its lifetime down (none at -1), projects its owner's place raised by its
-//!   height and 0.1 m (or the place it was fixed at), and shows it while on screen in the explore, combat or party picker
-//!   mode, an icon or an action bar only with its owner's room in view and the ray from the camera to the place clear; its
-//!   stage place and distance, when they change, mark it dirty (`Floaty::Update` 0x00764820). The stats floaty
-//!   then sends its flags, name, health and rank when one of the numbers changed (0x00764E40); the arrow sends its type and
-//!   the place where the line from the camera crosses the view's edge (0x00765210, 0x006960C0).
-//! - **The layer's pass** (0x0063E5B0) counts each owner's messages, updates every floaty not made this frame, removes the
+//! - **A floaty** is the layer's object with an owner, an id the movie knows and a kind (+0x28): 1 stats (a name plate
+//!   with
+//!   its health bar), 2 message, 3 icon, 4 action bar, 5 off-screen arrow, 6 debug text; the movie's symbol is the kind
+//!   less one (`Floaty::Init`, 0x00764A40 to 0x00764C60). Ids come from one counter that only goes up (`AddFloaty`
+//!   0x0063E530, 0x00C343C4). Making one queues its create (`QueueCreate` 0x007647B0); removing one queues its hide,
+//!   then its destroy (`RemoveFloaty` 0x0063DD00, `ReleaseFloaty` 0x0063CDE0). [`FloatyLayer`] holds them.
+//! - **Each frame** a floaty's update (slot 4) counts its lifetime down (none at -1), projects its owner's place raised
+//!   by its
+//!   height and 0.1 m (or the place it was fixed at), and shows it while on screen in the explore, combat or party
+//!   picker mode, an icon or an action bar only with its owner's room in view and the ray from the camera to the place
+//!   clear; its stage place and distance, when they change, mark it dirty (`Floaty::Update` 0x00764820). The stats
+//!   floaty then sends its flags, name, health and rank when one of the numbers changed (0x00764E40); the arrow sends
+//!   its type and the place where the line from the camera crosses the view's edge (0x00765210, 0x006960C0).
+//! - **The layer's pass** (0x0063E5B0) counts each owner's messages, updates every floaty not made this frame, removes
+//!   the
 //!   expired, and re-sends a floaty's place, scale and alpha when it is dirty or its stack offset changed: an owner's N
-//!   messages stack N (the oldest) down to 1 (the newest). The scale is 1 to 5 m and two thirds from 30 m; the alpha 1. The
-//!   lists are then given to the movie as its `FloatyLayer.Batch*` arrays, a group only when its first list has something,
-//!   and `FloatyLayer.ProcessBatchUpdates()` once (the host's delivery of [`Batch::arrays`]).
-//! - **Who makes them**: the scripts' `DisplayFloatyMessage`, `ShowFloatyIcon`, `SignalDamage` and `DisplayStatusMessage`
-//!   ([`FloatyLayer::requests_taken`]); each creature's and placeable's interaction marker, every explore frame (slot 106,
-//!   `CCCreature::UpdateInteractionMarker` 0x006A52C0, `CCPlaceable::UpdateInteractionMarker` 0x0074CA80); the party's
-//!   arrows (`CCParty::Add` 0x00637560); the plot icons (`CCObject::UpdatePlotMarker` 0x006979A0); the barks
+//!   messages stack N (the oldest) down to 1 (the newest). The scale is 1 to 5 m and two thirds from 30 m; the alpha 1.
+//!   The lists are then given to the movie as its `FloatyLayer.Batch*` arrays, a group only when its first list has
+//!   something, and `FloatyLayer.ProcessBatchUpdates()` once (the host's delivery of [`Batch::arrays`]).
+//! - **Who makes them**: the scripts' `DisplayFloatyMessage`, `ShowFloatyIcon`, `SignalDamage` and
+//!   `DisplayStatusMessage`
+//!   ([`FloatyLayer::requests_taken`]); each creature's and placeable's interaction marker, every explore frame (slot
+//!   106, `CCCreature::UpdateInteractionMarker` 0x006A52C0, `CCPlaceable::UpdateInteractionMarker` 0x0074CA80); the
+//!   party's arrows (`CCParty::Add` 0x00637560); the plot icons (`CCObject::UpdatePlotMarker` 0x006979A0); the barks
 //!   (`CAmbientDialogManager::PlayLine` 0x006FE4A0) ([`FloatyLayer::markers`], [`FloatyLayer::play_line`]).
 //!
 //! Read in the exe: the hover (+0x42D, `SetHighlighted`) is the cursor object and a creature's body bag with it
 //! (`UpdateHighlightedObject` 0x0070D6E0, explore +0xCC, [`crate::input::pick::update_highlighted_object`]), not the
-//! glow's mouse-over (+0x42F, `SetHoverObject` 0x0070C040); the object's "in the world" byte (+0x1AC) is its visible byte
-//! (`CCObject::SetVisible` 0x0069A950 at 0x0069A985; `UpdatePlotMarker` 0x006979A0 tests it), its going out the removal
-//! of its floaties (`~CCObject` 0x0069A1C3); a placeable's +0x638 is its BaseType, 1 for a door, which has no marker (0x0074CABA); a placeable's height (+0x6C8, `GetHeight` 0x00750F80) is written by `InitFields`, `OnModelReady`,
-//! `FinishLoad` and the copy (`crate::world::objects::get_height` says how, and where the model's box is not at hand); the area's
-//! floaty point (layout +0x550) is the ChunkManager's origin (`World::layout_origin`, `crate::gui::floaty_stats::is_object_near_camera_focus`); `IsInCombat` is
-//! `[[+0xC60]] == 1`, the combat word `GetCombatState` (0x0065DDD0) returns, the creature's `combat_state`; the arrow's
-//! start is the explore controller's focus plus its pivot offset (0x006960C0: slots 0x30 and 0x34). Not
-//! ported: a placeable's room
-//! test on a room level (`CCParty::IsObjectInMemberRoom`), the action bar (kind 4: what writes its record, +0xB64, is not
-//! read).
+//! glow's mouse-over (+0x42F, `SetHoverObject` 0x0070C040); the object's "in the world" byte (+0x1AC) is its visible
+//! byte (`CCObject::SetVisible` 0x0069A950 at 0x0069A985; `UpdatePlotMarker` 0x006979A0 tests it), its going out the
+//! removal of its floaties (`~CCObject` 0x0069A1C3); a placeable's +0x638 is its BaseType, 1 for a door, which has no
+//! marker (0x0074CABA); a placeable's height (+0x6C8, `GetHeight` 0x00750F80) is written by `InitFields`,
+//! `OnModelReady`, `FinishLoad` and the copy (`crate::world::objects::get_height` says how, and where the model's box
+//! is not at hand); the area's floaty point (layout +0x550) is the ChunkManager's origin (`World::layout_origin`,
+//! `crate::gui::floaty_stats::is_object_near_camera_focus`); `IsInCombat` is `[[+0xC60]] == 1`, the combat word
+//! `GetCombatState` (0x0065DDD0) returns, the creature's `combat_state`; the arrow's start is the explore controller's
+//! focus plus its pivot offset (0x006960C0: slots 0x30 and 0x34). Not ported: a placeable's room test on a room level
+//! (`CCParty::IsObjectInMemberRoom`), the action bar (kind 4: what writes its record, +0xB64, is not read).
 
 use super::tree::Tree;
 use crate::game::cast::{ActionBarSent, SubActionProgress, wants_action_bar};
@@ -94,7 +99,8 @@ const SIGNAL_SECONDS: f32 = 2.0;
 const ABOVE: f32 = 0.1;
 /// `Floaty::Update`: the mask of the ray from the camera to an icon's or an action bar's place (pushed at 0x0076496D).
 const SIGHT_MASK: u32 = 0x3024;
-/// `CCObject::IsWithinCameraRange` (0x00694DF0, 0x00B03BF8), and a placeable's own camera distance (0x0074CA20, 0x00C0CBC0).
+/// `CCObject::IsWithinCameraRange` (0x00694DF0, 0x00B03BF8), and a placeable's own camera distance (0x0074CA20,
+/// 0x00C0CBC0).
 const CAMERA_RANGE: f32 = 60.0;
 const PLACEABLE_RANGE: f32 = 50.0;
 
@@ -102,7 +108,8 @@ const PLACEABLE_RANGE: f32 = 50.0;
 const WHITE: u32 = 0x00FF_FFFF;
 
 /// What the stats floaty shows (`StatsFloaty::Update` 0x00764E40): the flags (`Floaty.FLOATY_STATS_*`), the name, the
-/// health's current and total, the rank. Sent when the flags, either health or the rank changed; never for the name alone.
+/// health's current and total, the rank. Sent when the flags, either health or the rank changed; never for the name
+/// alone.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Stats {
     pub flags: i32,
@@ -123,15 +130,16 @@ pub trait Scene {
     fn distance(&self, at: Vec3) -> f32;
     /// The mode lets a floaty show (0x00764983: explore, combat, party picker).
     fn mode_shows(&self) -> bool;
-    /// An icon's or an action bar's sight of its place (`Floaty::Update` 0x00764922-0x0076497F): the owner in no room or in a
-    /// room in view (+0x41C, its +0x100 at 1), and the ray from the camera to the place clear.
+    /// An icon's or an action bar's sight of its place (`Floaty::Update` 0x00764922-0x0076497F): the owner in no room
+    /// or in a room in view (+0x41C, its +0x100 at 1), and the ray from the camera to the place clear.
     fn in_sight(&self, owner: u32, at: Vec3) -> bool;
     /// The owner's stats for its stats floaty.
     fn stats(&self, owner: u32) -> Stats;
     /// The owner's arrow (0x00765210): none for an owner not a creature; else its type (0 a party member, 1 another),
     /// whether it shows and its screen place.
     fn arrow(&self, owner: u32) -> Option<(i32, bool, (i32, i32))>;
-    /// The owner's sub-action progress (creature +0xB64); none for an owner that is gone (`ActionBarFloaty::Update` 0x00764B42).
+    /// The owner's sub-action progress (creature +0xB64); none for an owner that is gone (`ActionBarFloaty::Update`
+    /// 0x00764B42).
     fn progress(&self, owner: u32) -> Option<SubActionProgress>;
 }
 
@@ -164,9 +172,9 @@ struct Floaty {
 }
 
 impl Floaty {
-    /// `Floaty::Init` (0x00764580) leaves the lifetime at -1.0 (never); `MessageFloaty::Init` (0x00764A80) then makes it 4.0 s
-    /// until `SetMessage` gives its own, and `IconFloaty::Init` (0x00764AB0) and `OffscreenIndicatorFloaty::Init` (0x00764C30)
-    /// add nothing but the create's queueing (`FloatyLayer::add_floaty`).
+    /// `Floaty::Init` (0x00764580) leaves the lifetime at -1.0 (never); `MessageFloaty::Init` (0x00764A80) then makes
+    /// it 4.0 s until `SetMessage` gives its own, and `IconFloaty::Init` (0x00764AB0) and
+    /// `OffscreenIndicatorFloaty::Init` (0x00764C30) add nothing but the create's queueing (`FloatyLayer::add_floaty`).
     fn new(owner: u32, kind: Kind) -> Self {
         Self {
             owner,
@@ -198,7 +206,8 @@ impl Floaty {
 }
 
 /// The frame's lists for the movie, in the engine's set order (0x0063E96A-0x0063F820) and with its types: the creates,
-/// destroys, shows and hides; the places; then each kind's data. The status lines are `DisplayStatusMessage`'s direct calls.
+/// destroys, shows and hides; the places; then each kind's data. The status lines are `DisplayStatusMessage`'s direct
+/// calls.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Batch {
     create_ids: Vec<u32>,
@@ -229,8 +238,8 @@ pub struct Batch {
     offscreen_ys: Vec<i32>,
     /// `FloatyLayer.DisplayStatusMessage(text, colour)` (0x0063C260), in order.
     pub status: Vec<(String, u32)>,
-    /// `FloatyLayer.UpdateActionBarFloatyData(id, value, held)` (`ActionBarFloaty::Update` 0x00764B20): a direct call from the
-    /// floaty's own update, so made before the frame's arrays are set.
+    /// `FloatyLayer.UpdateActionBarFloatyData(id, value, held)` (`ActionBarFloaty::Update` 0x00764B20): a direct call
+    /// from the floaty's own update, so made before the frame's arrays are set.
     pub bars: Vec<(u32, f32, bool)>,
 }
 
@@ -275,9 +284,9 @@ impl Batch {
         );
     }
 
-    /// The arrays as the movie is given them (`SetArray` through the movie view's +0x34), each group only when its first list
-    /// has something, in the engine's order. The host gives each to the movie, then `FloatyLayer.ProcessBatchUpdates()` once
-    /// if any was set (0x0063F96B).
+    /// The arrays as the movie is given them (`SetArray` through the movie view's +0x34), each group only when its
+    /// first list has something, in the engine's order. The host gives each to the movie, then
+    /// `FloatyLayer.ProcessBatchUpdates()` once if any was set (0x0063F96B).
     pub fn arrays(&self) -> Vec<(&'static str, BatchArray)> {
         fn ints<T: Copy + Into<f64>>(v: &[T]) -> BatchArray {
             BatchArray::Numbers(v.iter().map(|&x| x.into()).collect())
@@ -362,9 +371,9 @@ impl Batch {
     }
 }
 
-/// The floaty layer (`GUI::GUIFloatyLayer`, made by `FloatyLayer::Get` 0x00523880): its floaties by id, the id counter, the
-/// lists queued for the movie, and what keeps a floaty's id (a creature's stats +0xC64 and arrow +0xC6C, a placeable's
-/// stats +0x6C4, a bark's entry +0x20).
+/// The floaty layer (`GUI::GUIFloatyLayer`, made by `FloatyLayer::Get` 0x00523880): its floaties by id, the id counter,
+/// the lists queued for the movie, and what keeps a floaty's id (a creature's stats +0xC64 and arrow +0xC6C, a
+/// placeable's stats +0x6C4, a bark's entry +0x20).
 #[derive(Default)]
 pub struct FloatyLayer {
     floaties: BTreeMap<u32, Floaty>,
@@ -385,10 +394,10 @@ pub struct FloatyLayer {
 }
 
 impl FloatyLayer {
-    /// `AddFloaty` (0x0063E530): the next id, the floaty made (`GUIFloatyLayer::CreateFloaty` 0x0063E4A0: the pool of its kind,
-    /// 1 to 6, the kind stored at +0x28; any other kind makes none) and its create queued (`Init(1, owner, id)`), then filed
-    /// by its id (0x004DB640). An owner whose id (+0x4) is OBJECT_INVALID gets none and 0, the counter left as it was
-    /// (0x0063E547).
+    /// `AddFloaty` (0x0063E530): the next id, the floaty made (`GUIFloatyLayer::CreateFloaty` 0x0063E4A0: the pool of
+    /// its kind, 1 to 6, the kind stored at +0x28; any other kind makes none) and its create queued (`Init(1, owner,
+    /// id)`), then filed by its id (0x004DB640). An owner whose id (+0x4) is OBJECT_INVALID gets none and 0, the
+    /// counter left as it was (0x0063E547).
     fn add_floaty(&mut self, owner: u32, kind: Kind) -> u32 {
         if owner == crate::scripting::value::OBJECT_INVALID {
             return 0;
@@ -401,8 +410,8 @@ impl FloatyLayer {
         id
     }
 
-    /// `RemoveFloaty` (0x0063DD00): hidden whatever it was (0x0063DD48), then destroyed (`ReleaseFloaty`; `Floaty::QueueDestroy`
-    /// 0x007647D0 files its id in the destroy batch).
+    /// `RemoveFloaty` (0x0063DD00): hidden whatever it was (0x0063DD48), then destroyed (`ReleaseFloaty`;
+    /// `Floaty::QueueDestroy` 0x007647D0 files its id in the destroy batch).
     fn remove_floaty(&mut self, id: u32) {
         if self.floaties.remove(&id).is_some() {
             self.batch.hide_ids.push(id);
@@ -436,8 +445,8 @@ impl FloatyLayer {
 
     /// `AddMessageFloaty` (0x0063FAF0): refused for a description while the owner has one (`HasDescriptionFloaty`
     /// 0x0063C320) and for a seventh message (`CountFloatiesOfKind` 0x0063C3F0); else made and set (`SetMessage`
-    /// 0x00765120): a hit or a critical hit lives 1.25 s fixed at `at`, an ambient line until removed (sent with 2^31), the
-    /// rest their duration and 2 s. `at` is the owner's raised place.
+    /// 0x00765120): a hit or a critical hit lives 1.25 s fixed at `at`, an ambient line until removed (sent with 2^31),
+    /// the rest their duration and 2 s. `at` is the owner's raised place.
     pub fn add_message_floaty(
         &mut self,
         owner: u32,
@@ -483,14 +492,13 @@ impl FloatyLayer {
         Some(id)
     }
 
-    /// `SignalDamage` (0x0063FB80): the damager's arrow found or made, and `OnSignalDamage` (0x00764760) gives a hostile
-    /// one 2 s, again at each signal: `hostile` is the damager's cached IsHostile byte (+0x4E8, 0x00764767), and a damager
-    /// without it keeps its arrow's lifetime as it was.
+    /// `SignalDamage` (0x0063FB80): the damager's arrow found or made, and `OnSignalDamage` (0x00764760) gives a
+    /// hostile one 2 s, again at each signal: `hostile` is the damager's cached IsHostile byte (+0x4E8, 0x00764767),
+    /// and a damager without it keeps its arrow's lifetime as it was.
     pub fn signal_damage(&mut self, damager: u32, hostile: bool) {
-        let id = match self.find(damager, Kind::Offscreen) {
-            Some(id) => id,
-            None => self.add_floaty(damager, Kind::Offscreen),
-        };
+        let id = self
+            .find(damager, Kind::Offscreen)
+            .unwrap_or_else(|| self.add_floaty(damager, Kind::Offscreen));
         if hostile && let Some(f) = self.floaties.get_mut(&id) {
             f.lifetime = SIGNAL_SECONDS;
         }
@@ -514,7 +522,8 @@ impl FloatyLayer {
         }
     }
 
-    /// Part of `CCCreature::CreateStatsFloaty`: `CreateStatsFloaty` / `DestroyStatsFloaty` (0x0069E4F0, 0x0069E520; a placeable's in its 0x0074CA80).
+    /// Part of `CCCreature::CreateStatsFloaty`: `CreateStatsFloaty` / `DestroyStatsFloaty` (0x0069E4F0, 0x0069E520; a
+    /// placeable's in its 0x0074CA80).
     fn set_stats_floaty(&mut self, owner: u32, on: bool) {
         match (on, self.stats.get(&owner).copied()) {
             (true, None) => {
@@ -529,8 +538,8 @@ impl FloatyLayer {
         }
     }
 
-    /// The action bar floaty `UpdateInteractionMarker` (0x006A52C0) adds once a creature's progress shows (`wants_action_bar`),
-    /// +0xC68, kept till the creature goes (`~CCCreature` 0x006BB4B5).
+    /// The action bar floaty `UpdateInteractionMarker` (0x006A52C0) adds once a creature's progress shows
+    /// (`wants_action_bar`), +0xC68, kept till the creature goes (`~CCCreature` 0x006BB4B5).
     fn ensure_bar(&mut self, owner: u32) {
         if !self.bars.contains_key(&owner) {
             let id = self.add_floaty(owner, Kind::ActionBar);
@@ -538,8 +547,8 @@ impl FloatyLayer {
         }
     }
 
-    /// Part of `CCCreature::CreateOffscreenIndicatorFloaty`: `CreateOffscreenIndicatorFloaty` / `DestroyOffscreenIndicatorFloaty` (0x0069E490, 0x0069E4C0), from `CCParty::Add`
-    /// and `Remove`.
+    /// Part of `CCCreature::CreateOffscreenIndicatorFloaty`: `CreateOffscreenIndicatorFloaty` /
+    /// `DestroyOffscreenIndicatorFloaty` (0x0069E490, 0x0069E4C0), from `CCParty::Add` and `Remove`.
     fn set_offscreen_indicator_floaty(&mut self, owner: u32, on: bool) {
         match (on, self.arrows.get(&owner).copied()) {
             (true, None) => {
@@ -555,8 +564,8 @@ impl FloatyLayer {
     }
 
     /// One floaty's update (slot 4): the base's (0x00764820) for stats, messages and icons, the stats' sending after it
-    /// (0x00764E40), the arrow's own (0x00765210). A show or a hide is queued as it changes (`Floaty::QueueShow` 0x007647E0,
-    /// `QueueHide` 0x00764800).
+    /// (0x00764E40), the arrow's own (0x00765210). A show or a hide is queued as it changes (`Floaty::QueueShow`
+    /// 0x007647E0, `QueueHide` 0x00764800).
     fn update_one(id: u32, f: &mut Floaty, dt: f32, scene: &impl Scene, batch: &mut Batch) {
         if f.kind == Kind::Offscreen {
             if f.age(dt) {
@@ -590,10 +599,11 @@ impl FloatyLayer {
             return;
         }
         let at = f.fixed.or_else(|| scene.place(f.owner));
-        // `WorldToStage`, called at 0x007648F9: its flag says whether the place is in front, and only then is the floaty shown.
+        // `WorldToStage`, called at 0x007648F9: its flag says whether the place is in front, and only then is the
+        // floaty shown.
         let on = at.and_then(|at| scene.world_to_stage(at).map(|s| (at, s)));
-        // Slot 2 (`IsKind`, 0x0076490D and 0x0076491C): a stats plate or a message shows wherever it is in front; an icon or
-        // an action bar only in sight of the camera (0x00764922-0x0076497F).
+        // Slot 2 (`IsKind`, 0x0076490D and 0x0076491C): a stats plate or a message shows wherever it is in front; an
+        // icon or an action bar only in sight of the camera (0x00764922-0x0076497F).
         let seen = |at: Vec3| matches!(f.kind, Kind::Stats | Kind::Message) || scene.in_sight(f.owner, at);
         if let Some((at, (x, y, _))) = on
             .filter(|&(_, (_, _, front))| front)
@@ -613,7 +623,8 @@ impl FloatyLayer {
             f.shown = false;
             batch.hide_ids.push(id);
         }
-        // `ActionBarFloaty::Update` (0x00764B20) after the base's: an owner that is gone neither sends nor is remembered.
+        // `ActionBarFloaty::Update` (0x00764B20) after the base's: an owner that is gone neither sends nor is
+        // remembered.
         if f.kind == Kind::ActionBar
             && let Some(progress) = scene.progress(f.owner)
             && let Some((value, held)) = f.bar.update(&progress)
@@ -635,11 +646,11 @@ impl FloatyLayer {
         }
     }
 
-    /// The layer's update (0x0063E5B0), once a frame while its movie plays: each owner's messages counted, every floaty but
-    /// those made this frame updated in ascending ids, the expired removed, a place sent where it is dirty or its stack
-    /// offset changed (the count read before it is taken down: the oldest of N gets N, the newest 1); then the frame's lists,
-    /// handed over and emptied. An expired floaty is removed as the walk reaches it (`RemoveFloaty` at 0x0063E84B), so its
-    /// hide and destroy come in the lists among the later floaties' own, in id order.
+    /// The layer's update (0x0063E5B0), once a frame while its movie plays: each owner's messages counted, every floaty
+    /// but those made this frame updated in ascending ids, the expired removed, a place sent where it is dirty or its
+    /// stack offset changed (the count read before it is taken down: the oldest of N gets N, the newest 1); then the
+    /// frame's lists, handed over and emptied. An expired floaty is removed as the walk reaches it (`RemoveFloaty` at
+    /// 0x0063E84B), so its hide and destroy come in the lists among the later floaties' own, in id order.
     pub fn pass(&mut self, dt: f32, scene: &impl Scene) -> Batch {
         let mut per_owner: HashMap<u32, i32> = HashMap::new();
         for f in self.floaties.values().filter(|f| f.kind == Kind::Message) {
@@ -694,13 +705,13 @@ pub enum BatchArray {
 }
 
 /// Where the line from `from` to `to` first crosses one of the view's side planes, nearest `from`
-/// (`CCObject::GetOffscreenIndicatorPosition` 0x006960C0: each plane's `Math::Plane::IntersectSegment` 0x004D4300 with its
-/// clamp on, the hit kept where its `DistanceSquared` from `from` is below the least so far); none where it crosses none. A
-/// plane is a normal and a distance: n.p + d = 0.
+/// (`CCObject::GetOffscreenIndicatorPosition` 0x006960C0: each plane's `Math::Plane::IntersectSegment` 0x004D4300 with
+/// its clamp on, the hit kept where its `DistanceSquared` from `from` is below the least so far); none where it crosses
+/// none. A plane is a normal and a distance: n.p + d = 0.
 ///
-/// `IntersectSegment`: the segment's direction against the normal; a dot of exactly 0 crosses nowhere (the compare at the
-/// function's head); else the crossing is at -(n.from + d) / dot along the segment, and with the clamp on one outside the
-/// segment's ends is none.
+/// `IntersectSegment`: the segment's direction against the normal; a dot of exactly 0 crosses nowhere (the compare at
+/// the function's head); else the crossing is at -(n.from + d) / dot along the segment, and with the clamp on one
+/// outside the segment's ends is none.
 pub fn edge_crossing(from: Vec3, to: Vec3, planes: &[(Vec3, f32)]) -> Option<Vec3> {
     let along = to - from;
     let mut nearest: Option<(f32, Vec3)> = None;
@@ -722,8 +733,8 @@ pub fn edge_crossing(from: Vec3, to: Vec3, planes: &[(Vec3, f32)]) -> Option<Vec
     nearest.map(|(_, hit)| hit)
 }
 
-/// The options the floaties read: the damage numbers' (ClientOptions +0xD8, +0xE8), PlotAssist (+0xA8) and the subtitles
-/// (+0x78).
+/// The options the floaties read: the damage numbers' (ClientOptions +0xD8, +0xE8), PlotAssist (+0xA8) and the
+/// subtitles (+0x78).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Choices {
     pub party_numbers: bool,
@@ -732,8 +743,8 @@ pub struct Choices {
     pub subtitles: i32,
 }
 
-/// What the frame's floaties ask of the host: the world as it is this frame, the party, the camera's projection and tests,
-/// and what the install says of an object. Places are in the game's axes.
+/// What the frame's floaties ask of the host: the world as it is this frame, the party, the camera's projection and
+/// tests, and what the install says of an object. Places are in the game's axes.
 pub trait Frame {
     fn world(&self) -> &World;
     /// The party's members.
@@ -753,8 +764,8 @@ pub trait Frame {
     fn distance(&self, at: Vec3) -> f32;
     /// `IsObjectOnScreen` (0x007C4D20) of a place, no offset or margins.
     fn on_screen(&self, at: Vec3) -> bool;
-    /// `GetOffscreenIndicatorPosition` (0x006960C0) of a place: its pixel, or the pixel of where the line to it from the
-    /// camera's pivot crosses a side of the view ([`edge_crossing`]).
+    /// `GetOffscreenIndicatorPosition` (0x006960C0) of a place: its pixel, or the pixel of where the line to it from
+    /// the camera's pivot crosses a side of the view ([`edge_crossing`]).
     fn offscreen_indicator_position(&self, at: Vec3) -> (i32, i32);
     /// The camera's place.
     fn eye(&self) -> Vec3;
@@ -765,8 +776,8 @@ pub trait Frame {
     fn room_level(&self) -> bool;
     /// The room an object stands in (+0x150); none where it has none.
     fn room_of(&self, object: u32) -> Option<i32>;
-    /// A room's state (its +0x100: [`crate::world::rooms::RoomSeen::NeverSeen`], `InView` or `SeenBefore`); none where the area
-    /// hides no rooms.
+    /// A room's state (its +0x100: [`crate::world::rooms::RoomSeen::NeverSeen`], `InView` or `SeenBefore`); none where
+    /// the area hides no rooms.
     fn room_state(&self, room: i32) -> Option<crate::world::rooms::RoomSeen>;
     /// `World::IsRayClear` (0x00648DA0) with no radius: the ray between two places meets nothing under `mask`; false
     /// where there is no world to cast in (`g_clientExoApp` +0x10C null, 0x00764961).
@@ -776,10 +787,10 @@ pub trait Frame {
 }
 
 /// `CCPlaceable::IsWithinCameraRange` (0x0074CA20)'s last test, after its two distances: outside a room-level area
-/// (`IsCurrentAreaRoomLevel`, 0x0074CA48) true; in one, false with no party (`GetParty`), else `CCParty::IsObjectInMemberRoom`
-/// (0x00637460): the placeable's own room (+0x150), or either of its RoomIDs (+0x6A8, +0x6AC, through its slot 0x24
-/// `AsPlaceable`, which answers the placeable itself), is among the rooms the members stand in (`GatherMemberRooms`
-/// 0x00635FD0, none of -1, so a RoomID of -1 matches none).
+/// (`IsCurrentAreaRoomLevel`, 0x0074CA48) true; in one, false with no party (`GetParty`), else
+/// `CCParty::IsObjectInMemberRoom` (0x00637460): the placeable's own room (+0x150), or either of its RoomIDs (+0x6A8,
+/// +0x6AC, through its slot 0x24 `AsPlaceable`, which answers the placeable itself), is among the rooms the members
+/// stand in (`GatherMemberRooms` 0x00635FD0, none of -1, so a RoomID of -1 matches none).
 pub fn is_within_camera_range(f: &impl Frame, placeable: u32) -> bool {
     if !f.room_level() {
         return true;
@@ -800,11 +811,12 @@ pub fn is_within_camera_range(f: &impl Frame, placeable: u32) -> bool {
 
 /// Slot 0x1B0 with 0 (`CCCreature` 0x006A1A30): the appearance object's +0x64 (+0x7B0), as its sizing stored it
 /// ([`crate::world::creature::appearance::height`]): its apr_base row's Height, Height_F where it was a woman's at that
-/// call (`CAppearance::SizeFromAprBase` 0x00748A40); a creature never sized reads its row's at its gender now. Measured in the running game from the message
-/// clips' places and the arrow's: an elf woman 1.55, a human man 1.75, an ogre 3.03 (`SetHeight` 0x007484E0 is the only writer
-/// of +0x64 but the copy 0x0074A610, and `SizeFromAprBase` its only other source). Without a row, 1.8. A placeable's is its +0x6C8 (`CCPlaceable::GetHeight` 0x00750F80), the top height its
-/// model loaded with (`crate::world::objects::get_height`: placeable_types' Height; a type with none reads 0, the model's bounding
-/// box not being at hand here).
+/// call (`CAppearance::SizeFromAprBase` 0x00748A40); a creature never sized reads its row's at its gender now. Measured
+/// in the running game from the message clips' places and the arrow's: an elf woman 1.55, a human man 1.75, an ogre
+/// 3.03 (`SetHeight` 0x007484E0 is the only writer of +0x64 but the copy 0x0074A610, and `SizeFromAprBase` its only
+/// other source). Without a row, 1.8. A placeable's is its +0x6C8 (`CCPlaceable::GetHeight` 0x00750F80), the top height
+/// its model loaded with (`crate::world::objects::get_height`: placeable_types' Height; a type with none reads 0, the
+/// model's bounding box not being at hand here).
 pub fn height(f: &impl Frame, o: &Object) -> f32 {
     if o.kind != ObjectType::Creature {
         return objects::get_height(f.world(), f.data().unwrap_or(&crate::game::NoTables), o.id, true);
@@ -818,22 +830,23 @@ pub fn height(f: &impl Frame, o: &Object) -> f32 {
     creature_height(f.apr_base_height(appearance, female))
 }
 
-/// The object's visible byte (+0x1AC, which `CCObject::SetVisible` 0x0069A950 writes at 0x0069A985 and `UpdatePlotMarker`
-/// 0x006979A0 tests first), in the controlled creature's area (the area whose objects the explore update walks): the
-/// object of id `id`, none for one that is gone.
+/// The object's visible byte (+0x1AC, which `CCObject::SetVisible` 0x0069A950 writes at 0x0069A985 and
+/// `UpdatePlotMarker` 0x006979A0 tests first), in the controlled creature's area (the area whose objects the explore
+/// update walks): the object of id `id`, none for one that is gone.
 pub fn in_world(f: &impl Frame, id: u32) -> bool {
     let w = f.world();
     w.model_state(id).is_some_and(|o| o.scene.shown()) && w.place(id).is_some_and(|at| Some(at.area) == f.area())
 }
 
-/// The owner's place raised by its height and 0.1 m (`Floaty::Update` 0x00764820); none where it is gone or out of the world.
+/// The owner's place raised by its height and 0.1 m (`Floaty::Update` 0x00764820); none where it is gone or out of the
+/// world.
 pub fn raised(f: &impl Frame, owner: u32) -> Option<Vec3> {
     let (o, at) = (f.world().get(owner)?, f.world().place(owner)?);
     in_world(f, owner).then(|| at.position + Vec3::Z * (height(f, o) + ABOVE))
 }
 
-/// [`plot_icon`] of an object as this frame has it: a destination by its tag in the journal's plot destinations, a giver
-/// by its `plot_giver`.
+/// [`plot_icon`] of an object as this frame has it: a destination by its tag in the journal's plot destinations, a
+/// giver by its `plot_giver`.
 pub fn plot_icon_of(f: &impl Frame, o: &Object, id: u32, plot_assist: bool) -> &'static str {
     let destination = f
         .world()
@@ -875,10 +888,10 @@ impl<F: Frame> Scene for FrameScene<'_, F> {
         )
     }
 
-    /// 0x00764922-0x0076497F: a room not in view (+0x100 other than 1, 0x0076492F) gives no sight; with no room, or in one
-    /// in view, the ray from the camera's place (slot 0x38, 0x00764952) to the floaty's place decides (0x00764978). A room
-    /// with no state kept is in view: a terrain or layout chunk's +0x100 is 1 from its making (`CExteriorChunk` 0x005CF84D)
-    /// and nothing hides it.
+    /// 0x00764922-0x0076497F: a room not in view (+0x100 other than 1, 0x0076492F) gives no sight; with no room, or in
+    /// one in view, the ray from the camera's place (slot 0x38, 0x00764952) to the floaty's place decides (0x00764978).
+    /// A room with no state kept is in view: a terrain or layout chunk's +0x100 is 1 from its making (`CExteriorChunk`
+    /// 0x005CF84D) and nothing hides it.
     fn in_sight(&self, owner: u32, at: Vec3) -> bool {
         let f = self.0;
         let room_in_view = f
@@ -930,8 +943,8 @@ impl FloatyLayer {
         self.stats.keys().copied()
     }
 
-    /// The layer's scene up or down this frame (`ShowScene(0x2F)` by `ShowHud` 0x00606CA0, or its open): as it comes up, its
-    /// `OnShow` ([`FloatyLayer::on_show`] 0x00725200), once.
+    /// The layer's scene up or down this frame (`ShowScene(0x2F)` by `ShowHud` 0x00606CA0, or its open): as it comes
+    /// up, its `OnShow` ([`FloatyLayer::on_show`] 0x00725200), once.
     pub fn scene_shown(&mut self, up: bool, f: &impl Frame, plot_assist: bool) {
         if up && !self.scene_up {
             self.on_show(f.world(), f.area(), |o, id| plot_icon_of(f, o, id, plot_assist));
@@ -942,11 +955,12 @@ impl FloatyLayer {
     /// The scripts' requests, as their handlers take them.
     ///
     /// - A message (`DisplayFloatyMessage` 0x00662180): only for an object in the world within 50 m (2-D) of the area's
-    ///   floaty point (`IsObjectInFloatyRange` 0x007C4AE0). A creature's (0x006A73E0) hit or critical hit only for a party
-    ///   member with ShowPartyDamageNumbers or a hostile with ShowHostileDamageNumbers; a placeable's (0x0074BE30) always a
-    ///   description; anything else has no handler.
+    ///   floaty point (`IsObjectInFloatyRange` 0x007C4AE0). A creature's (0x006A73E0) hit or critical hit only for a
+    ///   party member with ShowPartyDamageNumbers or a hostile with ShowHostileDamageNumbers; a placeable's
+    ///   (0x0074BE30) always a description; anything else has no handler.
     /// - An icon (`ShowFloatyIcon`), the status line.
-    /// - A damage signal (0x00662310): the target in the party, the damager hostile, the target on screen and the damager
+    /// - A damage signal (0x00662310): the target in the party, the damager hostile, the target on screen and the
+    ///   damager
     ///   not: the damager's arrow.
     pub fn requests_taken(&mut self, f: &impl Frame, options: &Choices, requests: Vec<FloatyRequest>) {
         let w = f.world();
@@ -960,15 +974,16 @@ impl FloatyLayer {
                     duration,
                 } => {
                     let Some(o) = w.get(object) else { continue };
-                    // `DisplayFloatyMessage` (0x00662180) asks `IsObjectNearCameraFocus` (0x007C4AE0): the object's visible byte (+0x1AC), a
-                    // creature's +0xCFC (0x007C4B14) and its 2-D range from the area layout's point (0x007C4B2F).
+                    // `DisplayFloatyMessage` (0x00662180) asks `IsObjectNearCameraFocus` (0x007C4AE0): the object's
+                    // visible byte (+0x1AC), a creature's +0xCFC (0x007C4B14) and its 2-D range from the area layout's
+                    // point (0x007C4B2F).
                     if !floaty_stats::is_object_near_camera_focus(w, object) {
                         continue;
                     }
                     let style = match o.kind {
-                        // `CCCreature::HandleMessage_DisplayFloatyMessage` (0x006A73E0): a hit or a critical is shown for a
-                        // party member with the party's numbers on, else for a creature whose cached IsHostile byte (+0x4E8,
-                        // [`explore_actions::is_hostile`]) is set with the hostiles' numbers on.
+                        // `CCCreature::HandleMessage_DisplayFloatyMessage` (0x006A73E0): a hit or a critical is shown
+                        // for a party member with the party's numbers on, else for a creature whose cached IsHostile
+                        // byte (+0x4E8, [`explore_actions::is_hostile`]) is set with the hostiles' numbers on.
                         ObjectType::Creature => {
                             let party = f.members().contains(&object);
                             let damage = matches!(style, STYLE_HIT | STYLE_CRITICAL);
@@ -989,36 +1004,39 @@ impl FloatyLayer {
                     let (Some(d), Some(t)) = (w.place(damager), w.place(target)) else {
                         continue;
                     };
-                    // `ScriptCommand::SIGNALDAMAGE` (0x00662310): the target's in-party byte (+0x4F8, 0x0066237C), the damager's
-                    // cached IsHostile byte (+0x4E8, 0x0066238B: [`crate::gui::explore_actions::is_hostile`], as the layer's `OnSignalDamage` reads
-                    // it, not the group hostility worked out now), the target on screen (0x006623A1) and the damager not
-                    // (0x006623B4).
+                    // `ScriptCommand::SIGNALDAMAGE` (0x00662310): the target's in-party byte (+0x4F8, 0x0066237C), the
+                    // damager's cached IsHostile byte (+0x4E8, 0x0066238B: [`crate::gui::explore_actions::is_hostile`],
+                    // as the layer's `OnSignalDamage` reads it, not the group hostility worked out now), the target on
+                    // screen (0x006623A1) and the damager not (0x006623B4).
                     if f.members().contains(&target)
                         && explore_actions::is_hostile(w, damager)
                         && f.on_screen(t.position)
                         && !f.on_screen(d.position)
                     {
-                        self.signal_damage(damager, explore_actions::is_hostile(w, damager));
+                        self.signal_damage(damager, true);
                     }
                 }
             }
         }
     }
 
-    /// The markers, as the explore mode's update gives every object of the area its slot 106 each frame (0x0070D340, with
-    /// `HighlightObjects` held: `highlight_key`; the object's highlighted byte, +0x42D,
+    /// The markers, as the explore mode's update gives every object of the area its slot 106 each frame (0x0070D340,
+    /// with `HighlightObjects` held: `highlight_key`; the object's highlighted byte, +0x42D,
     /// [`crate::world::state::object::model_state::ModelState::highlighted`]), the party's arrows as members join and
     /// leave, and the plot icons.
     ///
-    /// - A creature's stats floaty (0x006A52C0, [`crate::gui::floaty_stats`]) while Tab is held, the pointer is over it or the whole selection attacks it (the
+    /// - A creature's stats floaty (0x006A52C0, [`crate::gui::floaty_stats`]) while Tab is held, the pointer is over it
+    ///   or the whole selection attacks it (the
     ///   party's target, +0xA10, 0x00712700), and it is active, alive, interactive or in the party, able to glow
     ///   (0x006AD200), in the world, within 60 m of the camera and in floaty range.
-    /// - A placeable's (0x0074CA80) while Tab is held or the pointer is over it, and it can glow, is interactive and active, in
+    /// - A placeable's (0x0074CA80) while Tab is held or the pointer is over it, and it can glow, is interactive and
+    ///   active, in
     ///   the world, within 60 m and 50 m of the camera (0x0074CA20).
     /// - Each party member's arrow (0x00637793, 0x0063793D).
-    /// - A plot icon (0x006979A0) for an object in the world, with PlotAssist on, not in the party: `PlotDestination` for a
-    ///   destination, else `PlotGiver` for a giver, else none ([`plot_icon`]); given again where it changes, and to all as the
-    ///   area does and as the layer is shown ([`FloatyLayer::on_show`] 0x00725200).
+    /// - A plot icon (0x006979A0) for an object in the world, with PlotAssist on, not in the party: `PlotDestination`
+    ///   for a
+    ///   destination, else `PlotGiver` for a giver, else none ([`plot_icon`]); given again where it changes, and to all
+    ///   as the area does and as the layer is shown ([`FloatyLayer::on_show`] 0x00725200).
     pub fn markers(&mut self, f: &impl Frame, highlight_key: bool, options: &Choices) {
         let w = f.world();
         // Gone, or out of the world: its floaties go (`~CCObject`).
@@ -1029,10 +1047,10 @@ impl FloatyLayer {
             }
         }
         // `UpdateInteractionMarkers` (0x0070D340) walks the objects only for a controlled creature in an area
-        // (`GetControlledCreature` 0x0070D343, `CCObject::Area` 0x0070D352): with none, no object has its marker's call. The
-        // frame's area may stand on the hero's where none is controlled; the markers do not. The exe's second exit, a
-        // controlled creature whose area is no object (0x0070D357), is not ported: the explore update (0x00712F90) runs only
-        // with the area loaded and the controlled creature in it.
+        // (`GetControlledCreature` 0x0070D343, `CCObject::Area` 0x0070D352): with none, no object has its marker's
+        // call. The frame's area may stand on the hero's where none is controlled; the markers do not. The exe's second
+        // exit, a controlled creature whose area is no object (0x0070D357), is not ported: the explore update
+        // (0x00712F90) runs only with the area loaded and the controlled creature in it.
         let controlled_area = w.place(selection::controlled(w.party_state())).map(|c| c.area);
         let explore = w.game_mode_controller().mode().is_explore_or_combat() && controlled_area.is_some();
         let eye = f.eye();
@@ -1057,7 +1075,7 @@ impl FloatyLayer {
                     ObjectType::Creature => {
                         // `CCCreature::UpdateInteractionMarker` (0x006A52C0): its tests, which core holds.
                         let party = f.members().contains(&id);
-                        floaty_stats::creature_stats_floaty(crate::gui::floaty_stats::StatsInputs {
+                        floaty_stats::creature_stats_floaty(floaty_stats::StatsInputs {
                             // +0xA10, 0x006A52CA: set by `UpdateSelectedTargetMarker` (0x00712700) before this pass.
                             target: w.creature(id).is_some_and(|c| c.cursor_targeted),
                             hover: model.highlighted, // +0x42D, 0x006A52D3
@@ -1125,8 +1143,8 @@ impl FloatyLayer {
         }
     }
 
-    /// A bark's line (`CAmbientDialogManager::PlayLine` 0x006FE4A0): its speaker's white ambient message, the entry's line
-    /// before it removed; a voiced line's only with the subtitles above 1. A line the entry already shows is left.
+    /// A bark's line (`CAmbientDialogManager::PlayLine` 0x006FE4A0): its speaker's white ambient message, the entry's
+    /// line before it removed; a voiced line's only with the subtitles above 1. A line the entry already shows is left.
     pub fn play_line(
         &mut self,
         f: &impl Frame,
@@ -1153,18 +1171,19 @@ impl FloatyLayer {
 
 /// `OffscreenIndicatorFloaty::Update` (0x00765210): a creature owner's arrow type and whether it shows, by
 /// [`arrow_kind_and_shows`]. No visible byte (+0x1AC) is read from 0x00765255 to 0x007652E6, nor in
-/// `GetOffscreenIndicatorPosition` (0x006960C0): a hidden creature's arrow shows by the same rules. Only an owner in the
-/// controlled creature's area, the one whose objects the exe has, shows.
+/// `GetOffscreenIndicatorPosition` (0x006960C0): a hidden creature's arrow shows by the same rules. Only an owner in
+/// the controlled creature's area, the one whose objects the exe has, shows.
 fn creature_arrow(o: &Place, area: Option<u32>, party: bool, mode: GameMode, tactical: bool) -> (i32, bool) {
     let (kind, shows) = arrow_kind_and_shows(party, mode, tactical);
     (kind, shows && Some(o.area) == area)
 }
 
 impl FloatyLayer {
-    /// `GUI::GUIFloatyLayer::OnShow` (0x00725200): as the layer's scene is shown, every object of the controlled creature's
-    /// area (its list +0x690, `GetControlledCreatureArea` 0x005D6B30) is given its plot marker again (slot 0x18C,
-    /// `UpdatePlotMarker` 0x006979A0 into `ShowFloatyIcon`): its icon removed and, where `icon` gives it one, made anew. The
-    /// objects are the creatures and placeables of the area, the ones [`FloatyLayer::markers`] gives icons.
+    /// `GUI::GUIFloatyLayer::OnShow` (0x00725200): as the layer's scene is shown, every object of the controlled
+    /// creature's area (its list +0x690, `GetControlledCreatureArea` 0x005D6B30) is given its plot marker again (slot
+    /// 0x18C, `UpdatePlotMarker` 0x006979A0 into `ShowFloatyIcon`): its icon removed and, where `icon` gives it one,
+    /// made anew. The objects are the creatures and placeables of the area, the ones [`FloatyLayer::markers`] gives
+    /// icons.
     pub fn on_show(&mut self, w: &World, area: Option<u32>, icon: impl Fn(&Object, u32) -> &'static str) {
         for id in w.ids() {
             let (Some(o), Some(place)) = (w.get(id), w.place(id)) else {
@@ -1181,8 +1200,9 @@ impl FloatyLayer {
     }
 }
 
-/// `GUI.UpdateFloatyLayerStageSize <width> <height>`, the movie's own message (FloatyLayer.as `StartScene`, its layout's
-/// update): the stage the layer's places are scaled to (`HandleMessage_UpdateFloatyLayerStageSizeMessage` 0x00606840).
+/// `GUI.UpdateFloatyLayerStageSize <width> <height>`, the movie's own message (FloatyLayer.as `StartScene`, its
+/// layout's update): the stage the layer's places are scaled to (`HandleMessage_UpdateFloatyLayerStageSizeMessage`
+/// 0x00606840).
 pub fn stage_size(tree: &mut Tree, message: &str) {
     let mut p = message.split_whitespace();
     if p.next() != Some("GUI.UpdateFloatyLayerStageSize") {
@@ -1276,8 +1296,8 @@ mod tests {
         }
     }
 
-    /// A scene as [`Still`]'s but for what a test sets: the owners' stats, the arrow they point (none: not a creature), the
-    /// sub-action progress (none: the owner is gone) and whether there is a camera.
+    /// A scene as [`Still`]'s but for what a test sets: the owners' stats, the arrow they point (none: not a creature),
+    /// the sub-action progress (none: the owner is gone) and whether there is a camera.
     struct Scripted {
         still: Still,
         camera: bool,
@@ -1388,7 +1408,7 @@ mod tests {
         assert!(layer.pass(0.1, &scene).stats_ids.is_empty(), "the name alone");
         let changes: [fn(&mut Stats); 4] = [|s| s.flags = 3, |s| s.current = 29, |s| s.total = 61, |s| s.rank = 2];
         for change in changes {
-            scene.set_arrow(change);
+            scene.set_stats(change);
             assert_eq!(layer.pass(0.1, &scene).stats_ids, [id]);
             assert!(layer.pass(0.1, &scene).stats_ids.is_empty(), "stored once sent");
         }
@@ -1402,8 +1422,8 @@ mod tests {
 
     /// 0x0076507B-0x007650DB: a send fills the six lists in step: the id, the flags, the name, the healths, the rank.
     ///
-    /// 0x00764E81-0x00764E9B: the name is read at each update, so a send carries the name as it is now, even one changed
-    /// while nothing was sent.
+    /// 0x00764E81-0x00764E9B: the name is read at each update, so a send carries the name as it is now, even one
+    /// changed while nothing was sent.
     #[test]
     fn stats_floaty_update_0x00764e40_a_send_fills_the_six_lists_in_step() {
         {
@@ -1430,8 +1450,8 @@ mod tests {
         }
     }
 
-    /// 0x00764E7C: the stats are sent after the base update whether or not the plate shows: a hidden plate whose numbers
-    /// change still sends them, and stays hidden.
+    /// 0x00764E7C: the stats are sent after the base update whether or not the plate shows: a hidden plate whose
+    /// numbers change still sends them, and stays hidden.
     #[test]
     fn stats_floaty_update_0x00764e40_a_hidden_plate_still_sends() {
         let mut layer = FloatyLayer::default();
@@ -1446,8 +1466,8 @@ mod tests {
         assert!(b.show_ids.is_empty());
     }
 
-    /// 0x00764A55-0x00764A62: a new plate's last-sent flags, healths and rank (+0x50..+0x5C) start at 0, so its first update
-    /// sends nothing for an owner whose numbers are all 0, and sends for one with any of them not 0.
+    /// 0x00764A55-0x00764A62: a new plate's last-sent flags, healths and rank (+0x50..+0x5C) start at 0, so its first
+    /// update sends nothing for an owner whose numbers are all 0, and sends for one with any of them not 0.
     #[test]
     fn stats_floaty_init_0x00764a40_the_last_sent_numbers_start_at_0() {
         let mut layer = FloatyLayer::default();
@@ -1470,14 +1490,14 @@ mod tests {
                 s.total = 0;
                 s.rank = 0;
             });
-            scene.set_arrow(change);
+            scene.set_stats(change);
             let id = plate(&mut layer, &scene);
             assert_eq!(layer.pass(0.1, &scene).stats_ids, [id], "number {i} not 0: sent");
         }
     }
 
-    /// 0x00764A95 and `SetMessage` 0x00765195: Init's 4 s never stands, as AddMessageFloaty sets the message straight after
-    /// (0x0063FB5E): a message of 0.5 s lives 0.5 s and 2 s, so runs out well before 4 s.
+    /// 0x00764A95 and `SetMessage` 0x00765195: Init's 4 s never stands, as AddMessageFloaty sets the message straight
+    /// after (0x0063FB5E): a message of 0.5 s lives 0.5 s and 2 s, so runs out well before 4 s.
     #[test]
     fn message_floaty_init_0x00764a80_set_message_replaces_the_lifetime() {
         let mut layer = FloatyLayer::default();
@@ -1489,17 +1509,19 @@ mod tests {
         assert!(!layer.floaties.contains_key(&id));
     }
 
-    /// 0x00764C45-0x00764C4C: a new arrow's last place sent starts at (0, 0), so its first update sends nothing for a place
-    /// of (0, 0), and sends a place with either coordinate not 0.
+    /// 0x00764C45-0x00764C4C: a new arrow's last place sent starts at (0, 0), so its first update sends nothing for a
+    /// place of (0, 0), and sends a place with either coordinate not 0.
+    ///
+    /// `OffscreenIndicatorFloaty::Init` (0x00764C30) and 0x007652F5: an arrow first shown at (0, 0) is shown all the
+    /// same.
     #[test]
     fn offscreen_indicator_floaty_init_0x00764c30_the_last_place_sent_starts_at_0_0() {
         let scene = Scripted::pointing(Some((ARROW_PARTY, true, (0, 0))));
         let mut layer = FloatyLayer::default();
-        party_arrow(&mut layer, &scene);
-        assert!(
-            layer.pass(0.1, &scene).offscreen_ids.is_empty(),
-            "(0, 0): nothing to send"
-        );
+        let id = party_arrow(&mut layer, &scene);
+        let b = layer.pass(0.1, &scene);
+        assert!(b.offscreen_ids.is_empty(), "(0, 0): nothing to send");
+        assert_eq!(b.show_ids, [id], "shown all the same");
         for at in [(1, 0), (0, 1)] {
             let scene = Scripted::pointing(Some((ARROW_PARTY, true, at)));
             let mut layer = FloatyLayer::default();
@@ -1510,9 +1532,9 @@ mod tests {
         }
     }
 
-    /// 0x0063E5B0: a floaty is not placed the frame it is made; then an owner's messages stack from N (the oldest) to 1 (the
-    /// newest), sent with their place, scale and alpha; nothing again until something changes; an expired one goes (hidden,
-    /// destroyed) and the others' offsets follow.
+    /// 0x0063E5B0: a floaty is not placed the frame it is made; then an owner's messages stack from N (the oldest) to 1
+    /// (the newest), sent with their place, scale and alpha; nothing again until something changes; an expired one goes
+    /// (hidden, destroyed) and the others' offsets follow.
     #[test]
     fn messages_stack_oldest_highest_and_the_layer_sends_only_changes() {
         let mut layer = FloatyLayer::default();
@@ -1571,8 +1593,8 @@ mod tests {
         }
     }
 
-    /// 0x00765160-0x00765187: a hit whose owner exists stays at the place it is given (the owner's raised place), not at
-    /// the owner's place as it is at each update.
+    /// 0x00765160-0x00765187: a hit whose owner exists stays at the place it is given (the owner's raised place), not
+    /// at the owner's place as it is at each update.
     ///
     /// 0x0076515E: a hit with no owner is not pinned, so it follows the owner's place.
     ///
@@ -1613,61 +1635,56 @@ mod tests {
     }
 
     /// 0x00765140: an ambient line's lifetime is 0, so it never runs out.
+    #[test]
+    fn set_message_0x00765120_an_ambient_line_never_runs_out() {
+        let mut layer = FloatyLayer::default();
+        let scene = Still { shows: true };
+        let id = layer
+            .add_message_floaty(1, "Hm.", STYLE_AMBIENT, WHITE, 3.0, None)
+            .unwrap();
+        layer.pass(0.1, &scene);
+        layer.pass(1.0e6, &scene);
+        assert!(layer.floaties.contains_key(&id));
+    }
+
+    /// 0x00765134, 0x0076518C-0x00765195: every style but 1, 2 and 3 (0, a description, any above, and a negative one,
+    /// the comparisons being unsigned) lives its duration and 2 s; a hit lives its 1.25 s (0x00765153-0x0076515B) and
+    /// an ambient line none (0x00765140).
+    ///
+    /// 0x007651D0-0x007651D9: every style but an ambient line sends the duration it is given, a hit's too.
     ///
     /// 0x00765145-0x0076514B: an ambient line is sent with 2^31 for its duration, not the one it is given.
     #[test]
-    fn set_message_0x00765120_an_ambient_line_never_runs_out_and_is_sent_with_2_to_the_31() {
-        {
-            let mut layer = FloatyLayer::default();
-            let scene = Still { shows: true };
-            let id = layer
-                .add_message_floaty(1, "Hm.", STYLE_AMBIENT, WHITE, 3.0, None)
-                .unwrap();
-            assert_eq!(layer.floaties[&id].lifetime, 0.0);
-            layer.pass(0.1, &scene);
-            layer.pass(1.0e6, &scene);
-            assert!(layer.floaties.contains_key(&id));
-        }
-        {
-            let mut layer = FloatyLayer::default();
-            layer
-                .add_message_floaty(1, "Hm.", STYLE_AMBIENT, WHITE, 3.0, None)
-                .unwrap();
-            assert_eq!(
-                layer.pass(0.1, &Still { shows: true }).message_durations,
-                [AMBIENT_DURATION]
-            );
-        }
-    }
-
-    /// 0x00765134, 0x0076518C-0x00765195: every style but 1, 2 and 3 (0, a description, any above, and a negative one, the
-    /// comparisons being unsigned) lives its duration and 2 s.
-    #[test]
-    fn set_message_0x00765120_other_styles_live_their_duration_and_2_s() {
+    fn set_message_0x00765120_lifetime_and_sent_duration_by_style() {
+        const GIVEN: f32 = 1.5;
+        // (style, the lifetime made, the duration sent)
+        let rows = [
+            (0, GIVEN + MESSAGE_EXTRA, GIVEN),
+            (STYLE_HIT, HIT_SECONDS, GIVEN),
+            (STYLE_CRITICAL, HIT_SECONDS, GIVEN),
+            (STYLE_AMBIENT, 0.0, AMBIENT_DURATION),
+            (STYLE_DESCRIPTION, GIVEN + MESSAGE_EXTRA, GIVEN),
+            (7, GIVEN + MESSAGE_EXTRA, GIVEN),
+            (-1, GIVEN + MESSAGE_EXTRA, GIVEN),
+        ];
         let mut layer = FloatyLayer::default();
-        for (owner, style) in [0, STYLE_DESCRIPTION, 7, -1].into_iter().enumerate() {
+        for (owner, (style, lifetime, _)) in rows.into_iter().enumerate() {
             let id = layer
-                .add_message_floaty(owner as u32 + 1, "a", style, WHITE, 1.5, None)
+                .add_message_floaty(owner as u32 + 1, "a", style, WHITE, GIVEN, None)
                 .unwrap();
-            assert_eq!(layer.floaties[&id].lifetime, 1.5 + MESSAGE_EXTRA, "style {style}");
+            assert_eq!(layer.floaties[&id].lifetime, lifetime, "style {style}");
         }
-    }
-
-    /// 0x007651D0-0x007651D9: every style but an ambient line sends the duration it is given, a hit's too.
-    #[test]
-    fn set_message_0x00765120_a_non_ambient_duration_is_sent_as_given() {
-        let mut layer = FloatyLayer::default();
-        let styles = [0, STYLE_HIT, STYLE_CRITICAL, STYLE_DESCRIPTION, -1];
-        for (owner, style) in styles.into_iter().enumerate() {
-            layer
-                .add_message_floaty(owner as u32 + 1, "a", style, WHITE, 1.5, None)
-                .unwrap();
-        }
-        assert_eq!(layer.pass(0.1, &Still { shows: true }).message_durations, [1.5; 5]);
+        assert_eq!(
+            layer.pass(0.1, &Still { shows: true }).message_durations,
+            rows.map(|(_, _, sent)| sent)
+        );
     }
 
     /// 0x00765198-0x007651D9: a message is added to the end of each of the five lists in step: the floaty's own id, the
     /// text, the style, the colour, the duration.
+    ///
+    /// 0x0063FB46-0x0063FB5E: `AddMessageFloaty` sets the message with the text, style, colour and duration passed,
+    /// queued under its id.
     #[test]
     fn set_message_0x00765120_a_message_fills_the_five_lists_in_step() {
         let mut layer = FloatyLayer::default();
@@ -1684,40 +1701,8 @@ mod tests {
         assert_eq!(batch.message_durations, [0.5, AMBIENT_DURATION, 2.5]);
     }
 
-    /// 0x0063FAF0: six messages an object, a seventh refused; one description at a time. 0x00765120: an ambient line never
-    /// runs out and is sent with 2^31.
-    #[test]
-    fn an_object_has_six_messages_and_one_description() {
-        let mut layer = FloatyLayer::default();
-        for i in 0..6 {
-            assert!(
-                layer
-                    .add_message_floaty(1, &i.to_string(), 0, WHITE, 0.5, None)
-                    .is_some()
-            );
-        }
-        assert!(layer.add_message_floaty(1, "7", 0, WHITE, 0.5, None).is_none());
-        assert!(
-            layer
-                .add_message_floaty(2, "a", STYLE_DESCRIPTION, WHITE, 0.5, None)
-                .is_some()
-        );
-        assert!(
-            layer
-                .add_message_floaty(2, "b", STYLE_DESCRIPTION, WHITE, 0.5, None)
-                .is_none()
-        );
-        let bark = layer
-            .add_message_floaty(3, "Hm.", STYLE_AMBIENT, WHITE, 0.0, None)
-            .unwrap();
-        let batch = layer.pass(0.1, &Still { shows: true });
-        assert_eq!(batch.message_durations.last(), Some(&AMBIENT_DURATION));
-        layer.pass(100.0, &Still { shows: true });
-        assert!(layer.floaties.contains_key(&bark));
-        assert!(!layer.floaties.values().any(|f| f.owner == 1), "the timed ones ran out");
-    }
-
-    /// Whether `AddMessageFloaty` (0x0063FAF0) refuses `owner` a description: what `HasDescriptionFloaty` 0x0063C320 says.
+    /// Whether `AddMessageFloaty` (0x0063FAF0) refuses `owner` a description: what `HasDescriptionFloaty` 0x0063C320
+    /// says.
     fn has_description_floaty(layer: &mut FloatyLayer, owner: u32) -> bool {
         let made = layer.add_message_floaty(owner, "d", STYLE_DESCRIPTION, WHITE, 0.5, None);
         if let Some(id) = made {
@@ -1732,62 +1717,54 @@ mod tests {
     ///
     /// 0x0063C37A: another object's description does not count.
     ///
-    /// 0x0063C384-0x0063C38C: a floaty of the object that is not a message (IsKind 2 fails) does not count, whatever its
-    /// style.
+    /// 0x0063C384-0x0063C38C: a floaty of the object that is not a message (IsKind 2 fails) does not count, whatever
+    /// its style.
     ///
     /// 0x0063C329-0x0063C336: a layer with no floaties has no description.
     ///
     /// 0x0063C3A8-0x0063C3C7: every floaty is walked, so a description after others' floaties is found.
     #[test]
     fn has_description_floaty_0x0063c320_finds_the_objects_description_only() {
-        {
+        // (case, the messages made as (owner, style), the owner asked about, whether it has a description)
+        let rows: [(&str, &[(u32, i32)], u32, bool); 6] = [
+            ("its own description", &[(1, STYLE_DESCRIPTION)], 1, true),
+            (
+                "messages of other styles",
+                &[(1, 0), (1, STYLE_HIT), (1, STYLE_CRITICAL), (1, STYLE_AMBIENT)],
+                1,
+                false,
+            ),
+            ("another object's description", &[(2, STYLE_DESCRIPTION)], 1, false),
+            ("the other object's own", &[(2, STYLE_DESCRIPTION)], 2, true),
+            ("an empty layer", &[], 1, false),
+            (
+                "every floaty walked",
+                &[
+                    (2, STYLE_DESCRIPTION),
+                    (3, STYLE_DESCRIPTION),
+                    (4, STYLE_DESCRIPTION),
+                    (5, STYLE_DESCRIPTION),
+                    (1, 0),
+                    (1, STYLE_DESCRIPTION),
+                    (6, 0),
+                ],
+                1,
+                true,
+            ),
+        ];
+        for (name, messages, owner, want) in rows {
             let mut layer = FloatyLayer::default();
-            layer
-                .add_message_floaty(1, "a", STYLE_DESCRIPTION, WHITE, 0.5, None)
-                .unwrap();
-            assert!(has_description_floaty(&mut layer, 1));
-        }
-        {
-            let mut layer = FloatyLayer::default();
-            for style in [0, STYLE_HIT, STYLE_CRITICAL, STYLE_AMBIENT] {
-                layer.add_message_floaty(1, "a", style, WHITE, 0.5, None).unwrap();
+            for &(of, style) in messages {
+                layer.add_message_floaty(of, "a", style, WHITE, 0.5, None).unwrap();
             }
-            assert!(!has_description_floaty(&mut layer, 1));
+            assert_eq!(has_description_floaty(&mut layer, owner), want, "{name}");
         }
-        {
-            let mut layer = FloatyLayer::default();
-            layer
-                .add_message_floaty(2, "a", STYLE_DESCRIPTION, WHITE, 0.5, None)
-                .unwrap();
-            assert!(!has_description_floaty(&mut layer, 1));
-            assert!(has_description_floaty(&mut layer, 2));
-        }
-        {
-            let mut layer = FloatyLayer::default();
-            layer.show_floaty_icon(1, "PlotGiver");
-            let icon = layer.find(1, Kind::Icon).unwrap();
-            layer.floaties.get_mut(&icon).unwrap().style = STYLE_DESCRIPTION;
-            assert!(!has_description_floaty(&mut layer, 1));
-        }
-        {
-            let mut layer = FloatyLayer::default();
-            assert!(!has_description_floaty(&mut layer, 1));
-            assert!(layer.floaties.is_empty());
-        }
-        {
-            let mut layer = FloatyLayer::default();
-            for owner in 2..6 {
-                layer
-                    .add_message_floaty(owner, "a", STYLE_DESCRIPTION, WHITE, 0.5, None)
-                    .unwrap();
-            }
-            layer.add_message_floaty(1, "b", 0, WHITE, 0.5, None).unwrap();
-            layer
-                .add_message_floaty(1, "c", STYLE_DESCRIPTION, WHITE, 0.5, None)
-                .unwrap();
-            layer.add_message_floaty(6, "e", 0, WHITE, 0.5, None).unwrap();
-            assert!(has_description_floaty(&mut layer, 1));
-        }
+        // A floaty that is no message, whatever its style.
+        let mut layer = FloatyLayer::default();
+        layer.show_floaty_icon(1, "PlotGiver");
+        let icon = layer.find(1, Kind::Icon).unwrap();
+        layer.floaties.get_mut(&icon).unwrap().style = STYLE_DESCRIPTION;
+        assert!(!has_description_floaty(&mut layer, 1));
     }
 
     const KINDS: [Kind; 5] = [Kind::Stats, Kind::Message, Kind::Icon, Kind::ActionBar, Kind::Offscreen];
@@ -1831,11 +1808,11 @@ mod tests {
         ]
     }
 
-    /// `AddFloaty`'s `Init(1, owner, id)` (announce set) of each kind queues its create once, with its id and the kind's
-    /// symbol, the kind less one: stats 0x00764A60-0x00764A69, message 0x00764A9B-0x00764AA5, icon 0x00764AC5-0x00764ACC,
-    /// action bar 0x00764B05-0x00764B09, arrow 0x00764C47-0x00764C54. The jump table at 0x0063E50C makes kinds 1 to 5 each
-    /// its own floaty, each created in the movie as its own symbol; the debug text's symbol 5 (0x00764C7A), its kind 6
-    /// (0x0063E4A8, 0x0063E505, 0x007646E2-0x007646E7), is none of these.
+    /// `AddFloaty`'s `Init(1, owner, id)` (announce set) of each kind queues its create once, with its id and the
+    /// kind's symbol, the kind less one: stats 0x00764A60-0x00764A69, message 0x00764A9B-0x00764AA5, icon
+    /// 0x00764AC5-0x00764ACC, action bar 0x00764B05-0x00764B09, arrow 0x00764C47-0x00764C54. The jump table at
+    /// 0x0063E50C makes kinds 1 to 5 each its own floaty, each created in the movie as its own symbol; the debug text's
+    /// symbol 5 (0x00764C7A), its kind 6 (0x0063E4A8, 0x0063E505, 0x007646E2-0x007646E7), is none of these.
     #[test]
     fn floaty_init_queues_its_create_with_the_kinds_symbol() {
         let mut ids = Vec::new();
@@ -1860,9 +1837,9 @@ mod tests {
         );
     }
 
-    /// `Floaty::Init` (0x00764580, called by each kind's Init: 0x00764A50, 0x00764A90, 0x00764AC0, 0x00764AF0, 0x00764C40): a
-    /// floaty has the owner it was given, is not shown until its own update shows it, and, but for a message (which
-    /// `SetMessage` gives a lifetime), never runs out.
+    /// `Floaty::Init` (0x00764580, called by each kind's Init: 0x00764A50, 0x00764A90, 0x00764AC0, 0x00764AF0,
+    /// 0x00764C40): a floaty has the owner it was given, is not shown until its own update shows it, and, but for a
+    /// message (which `SetMessage` gives a lifetime), never runs out.
     #[test]
     fn floaty_init_starts_as_a_base_floaty_of_every_kind() {
         for (kind, _, owner, make) in each_kind() {
@@ -1888,9 +1865,10 @@ mod tests {
     }
 
     /// `IsKind` (stats 0x007645D2-0x007645D7, message 0x007645F2-0x007645F7, icon 0x00764622-0x00764627, action bar
-    /// 0x00764642-0x00764647, arrow 0x00764662-0x00764667): a floaty is of its kind, and a lookup by that kind finds it,
-    /// and of no other: no lookup by another kind finds it, it counts as none of the owner's messages (but a message), and a
-    /// damage signal does not take it for the owner's arrow (but an arrow, which it takes rather than making another).
+    /// 0x00764642-0x00764647, arrow 0x00764662-0x00764667): a floaty is of its kind, and a lookup by that kind finds
+    /// it, and of no other: no lookup by another kind finds it, it counts as none of the owner's messages (but a
+    /// message), and a damage signal does not take it for the owner's arrow (but an arrow, which it takes rather than
+    /// making another).
     #[test]
     fn a_floaty_is_of_its_kind_and_no_other() {
         for (kind, _, owner, make) in each_kind() {
@@ -1960,12 +1938,13 @@ mod tests {
         }
     }
 
-    /// 0x0063E550, 0x0063E566: ids come from one pre-incremented counter, the first 1, each one above the last, never reused
-    /// once a floaty goes.
+    /// 0x0063E550, 0x0063E566: ids come from one pre-incremented counter, the first 1, each one above the last, never
+    /// reused once a floaty goes.
     ///
     /// 0x0063E571, 0x0063E578-0x0063E591: the floaty is filed under the id given back, carrying its owner and kind.
     ///
-    /// 0x0063E570-0x0063E576: `Init(1, owner, id)` queues the create with the id and the kind's symbol, the kind less one.
+    /// 0x0063E570-0x0063E576: `Init(1, owner, id)` queues the create with the id and the kind's symbol, the kind less
+    /// one.
     #[test]
     fn add_floaty_0x0063e530_files_each_floaty_under_the_next_id() {
         {
@@ -2000,8 +1979,8 @@ mod tests {
     ///
     /// 0x007647BE-0x007647C8: the symbol given is queued beside the id: each kind's, the kind less one.
     ///
-    /// 0x006F1340 (`push_back`) on both lists: the creates of one frame go in the order made, each id at its own symbol's
-    /// place, after those already queued.
+    /// 0x006F1340 (`push_back`) on both lists: the creates of one frame go in the order made, each id at its own
+    /// symbol's place, after those already queued.
     #[test]
     fn queue_create_0x007647b0_queues_the_id_and_symbol_in_order() {
         {
@@ -2044,10 +2023,12 @@ mod tests {
         }
     }
 
-    /// 0x007647E0: a show marks the floaty shown (+0x18): staying on screen it is not shown again, and leaving the screen
-    /// it is hidden once (`Floaty::Update` 0x00764820's checks of +0x18).
+    /// 0x007647E0: a show marks the floaty shown (+0x18): staying on screen it is not shown again
+    /// (0x007649B1-0x007649B9: `Floaty::Update` 0x00764820 shows a floaty that should show once), and leaving the
+    /// screen it is hidden once (its checks of +0x18).
     ///
-    /// `OffscreenIndicatorFloaty::Update` (0x00765210) shows through the same mark: an arrow that keeps showing is shown once.
+    /// `OffscreenIndicatorFloaty::Update` (0x00765210) shows through the same mark: an arrow that keeps showing is
+    /// shown once.
     ///
     /// 0x007647E4-0x007647ED: each show queues the floaty's own id (+0x14), after those already queued, once a show: a
     /// floaty hidden and shown again is queued again.
@@ -2097,12 +2078,13 @@ mod tests {
         }
     }
 
-    /// 0x0063C44C-0x0063C461, through `AddMessageFloaty`'s `CMP EAX, 6` (0x0063FB1F): each of the object's messages counts
-    /// once, so one short of six still takes a message and six take none.
+    /// 0x0063C44C-0x0063C461, through `AddMessageFloaty`'s `CMP EAX, 6` (0x0063FB1F): each of the object's messages
+    /// counts once, so one short of six still takes a message and six take none.
     ///
     /// 0x0063C44C: another object's messages are not counted.
     ///
-    /// 0x0063C45B-0x0063C45F with kind 2 (0x0063FB15): the object's floaties of other kinds are not messages and do not count.
+    /// 0x0063C45B-0x0063C45F with kind 2 (0x0063FB15): the object's floaties of other kinds are not messages and do not
+    /// count.
     ///
     /// 0x0063C3F8-0x0063C407: with no floaties the count is 0, and a message is taken.
     ///
@@ -2182,8 +2164,8 @@ mod tests {
         }
     }
 
-    /// 0x0063FB15-0x0063FB22: six of the owner's messages refuse a seventh of any style, a description too; another owner
-    /// is still given one.
+    /// 0x0063FB15-0x0063FB22: six of the owner's messages refuse a seventh of any style, a description too; another
+    /// owner is still given one.
     #[test]
     fn add_message_floaty_0x0063faf0_a_seventh_message_is_refused() {
         let mut layer = FloatyLayer::default();
@@ -2217,7 +2199,8 @@ mod tests {
         assert_eq!(next, a + MESSAGES_PER_OWNER as u32);
     }
 
-    /// 0x0063FB24-0x0063FB29, 0x0063FB60: the message made is a message floaty of its owner, filed under the id returned.
+    /// 0x0063FB24-0x0063FB29, 0x0063FB60: the message made is a message floaty of its owner, filed under the id
+    /// returned.
     #[test]
     fn add_message_floaty_0x0063faf0_the_message_is_the_owners_message_floaty() {
         let mut layer = FloatyLayer::default();
@@ -2231,22 +2214,8 @@ mod tests {
         assert_eq!(layer.batch.create_symbols.last(), Some(&Kind::Message.symbol()));
     }
 
-    /// 0x0063FB46-0x0063FB5E: the message is set with the text, style, colour and duration passed, queued under its id.
-    #[test]
-    fn add_message_floaty_0x0063faf0_the_message_is_set_with_what_was_passed() {
-        let mut layer = FloatyLayer::default();
-        let id = layer.add_message_floaty(3, "Hello", 0, 0x12_3456, 1.5, None).unwrap();
-        let b = &layer.batch;
-        assert_eq!(b.message_ids, [id]);
-        assert_eq!(b.message_strings, ["Hello"]);
-        assert_eq!(b.message_styles, [0]);
-        assert_eq!(b.message_colours, [0x12_3456]);
-        assert_eq!(b.message_durations, [1.5]);
-        assert_eq!(layer.floaties[&id].style, 0);
-    }
-
-    /// 0x006A52C0, 0x00764B20: a creature's action bar is one floaty for its life, and its movie is told the progress when the
-    /// frame's update finds it changed, not the frame the floaty is made.
+    /// 0x006A52C0, 0x00764B20: a creature's action bar is one floaty for its life, and its movie is told the progress
+    /// when the frame's update finds it changed, not the frame the floaty is made.
     #[test]
     fn an_action_bar_is_one_floaty_and_sends_its_progress_once() {
         let mut layer = FloatyLayer::default();
@@ -2277,8 +2246,8 @@ mod tests {
         layer.bars[&7]
     }
 
-    /// 0x00764B2F: the base update runs first and whatever follows: the bar is shown and its data sent in one update, and
-    /// hidden off screen with its data still sent.
+    /// 0x00764B2F: the base update runs first and whatever follows: the bar is shown and its data sent in one update,
+    /// and hidden off screen with its data still sent.
     #[test]
     fn the_base_update_runs_and_the_bar_data_follows_on_or_off_screen() {
         let mut layer = FloatyLayer::default();
@@ -2301,8 +2270,8 @@ mod tests {
         assert_eq!(off.bars, [(id, 0.5, false)], "sent though hidden");
     }
 
-    /// 0x00764B42: an owner that is gone sends nothing and leaves the last sent as it was (Init's -1.0, so a zero progress
-    /// after it still sends).
+    /// 0x00764B42: an owner that is gone sends nothing and leaves the last sent as it was (Init's -1.0, so a zero
+    /// progress after it still sends).
     #[test]
     fn a_gone_owner_sends_nothing_and_is_not_remembered() {
         let mut layer = FloatyLayer::default();
@@ -2313,8 +2282,8 @@ mod tests {
         assert_eq!(layer.pass(0.1, &bar_scene(0.0, false)).bars, [(id, 0.0, false)]);
     }
 
-    /// 0x00764B5D: while the movie is not there no bar is updated, so nothing is remembered: the first update with it sends
-    /// what the progress is then, compared with what was last sent before.
+    /// 0x00764B5D: while the movie is not there no bar is updated, so nothing is remembered: the first update with it
+    /// sends what the progress is then, compared with what was last sent before.
     #[test]
     fn no_movie_no_update_and_the_next_compares_with_the_last_sent() {
         let mut layer = FloatyLayer::default();
@@ -2340,47 +2309,46 @@ mod tests {
     /// 0x00764C1A, 0x00764C1D: what was read is remembered, so a value back to an earlier one is a change again.
     #[test]
     fn action_bar_update_0x00764b20_sends_on_a_changed_value_or_held_byte_only() {
-        {
+        // (case, the progress read at each update as (value, held) and whether that update sends it)
+        type Updates = &'static [((f32, bool), bool)];
+        let rows: [(&str, Updates); 5] = [
+            ("a changed value", &[((0.25, false), true), ((0.5, false), true)]),
+            (
+                "the value and the held byte as last sent",
+                &[((0.25, true), true), ((0.25, true), false), ((0.25, true), false)],
+            ),
+            (
+                "the held byte alone, either way",
+                &[((0.25, false), true), ((0.25, true), true), ((0.25, false), true)],
+            ),
+            (
+                "a NaN, every update",
+                &[((f32::NAN, false), true), ((f32::NAN, false), true)],
+            ),
+            (
+                "a value back to an earlier one",
+                &[
+                    ((0.25, false), true),
+                    ((0.5, false), true),
+                    ((0.5, false), false),
+                    ((0.25, false), true),
+                ],
+            ),
+        ];
+        for (name, updates) in rows {
             let mut layer = FloatyLayer::default();
             let id = made_bar(&mut layer);
-            assert_eq!(layer.pass(0.1, &bar_scene(0.25, false)).bars, [(id, 0.25, false)]);
-            assert_eq!(layer.pass(0.1, &bar_scene(0.5, false)).bars, [(id, 0.5, false)]);
-        }
-        {
-            let mut layer = FloatyLayer::default();
-            made_bar(&mut layer);
-            layer.pass(0.1, &bar_scene(0.25, true));
-            assert!(layer.pass(0.1, &bar_scene(0.25, true)).bars.is_empty());
-            assert!(layer.pass(0.1, &bar_scene(0.25, true)).bars.is_empty());
-        }
-        {
-            let mut layer = FloatyLayer::default();
-            let id = made_bar(&mut layer);
-            layer.pass(0.1, &bar_scene(0.25, false));
-            assert_eq!(layer.pass(0.1, &bar_scene(0.25, true)).bars, [(id, 0.25, true)]);
-            assert_eq!(layer.pass(0.1, &bar_scene(0.25, false)).bars, [(id, 0.25, false)]);
-        }
-        {
-            let mut layer = FloatyLayer::default();
-            made_bar(&mut layer);
-            for _ in 0..2 {
-                let sent = layer.pass(0.1, &bar_scene(f32::NAN, false)).bars;
-                assert_eq!(sent.len(), 1);
-                assert!(sent[0].1.is_nan());
+            for (i, &((value, held), sends)) in updates.iter().enumerate() {
+                let sent = layer.pass(0.1, &bar_scene(value, held)).bars;
+                let got: Vec<_> = sent.iter().map(|&(id, v, held)| (id, v.to_bits(), held)).collect();
+                let want: Vec<_> = sends.then_some((id, value.to_bits(), held)).into_iter().collect();
+                assert_eq!(got, want, "{name}: update {i}");
             }
-        }
-        {
-            let mut layer = FloatyLayer::default();
-            let id = made_bar(&mut layer);
-            layer.pass(0.1, &bar_scene(0.25, false));
-            layer.pass(0.1, &bar_scene(0.5, false));
-            assert!(layer.pass(0.1, &bar_scene(0.5, false)).bars.is_empty());
-            assert_eq!(layer.pass(0.1, &bar_scene(0.25, false)).bars, [(id, 0.25, false)]);
         }
     }
 
-    /// 0x00764AF5-0x00764B00: a new bar's last sent is the value -1.0 and the held byte 0, so its first update sends even a
-    /// zero progress not held, and a held one; only a progress of exactly -1.0 not held is not sent.
+    /// 0x00764AF5-0x00764B00: a new bar's last sent is the value -1.0 and the held byte 0, so its first update sends
+    /// even a zero progress not held, and a held one; only a progress of exactly -1.0 not held is not sent.
     #[test]
     fn action_bar_floaty_init_0x00764ae0_the_last_sent_starts_at_minus_1_not_held() {
         let mut layer = FloatyLayer::default();
@@ -2392,21 +2360,18 @@ mod tests {
                 held: false
             }
         );
-        assert_eq!(
-            layer
-                .pass(0.1, &Scripted::bar(true, Some(SubActionProgress::default())))
-                .bars,
-            [(id, 0.0, false)]
-        );
-        let mut layer = FloatyLayer::default();
-        let id = made_bar(&mut layer);
-        assert_eq!(layer.pass(0.1, &bar_scene(-1.0, true)).bars, [(id, -1.0, true)]);
-        let mut layer = FloatyLayer::default();
-        made_bar(&mut layer);
-        assert!(
-            layer.pass(0.1, &bar_scene(-1.0, false)).bars.is_empty(),
-            "the same as Init's: nothing"
-        );
+        // (case, the first progress read as (value, held), whether it is sent)
+        let rows = [
+            ("zero, not held", (0.0, false), true),
+            ("-1.0, held", (-1.0, true), true),
+            ("the same as Init's", (-1.0, false), false),
+        ];
+        for (name, (value, held), sends) in rows {
+            let mut layer = FloatyLayer::default();
+            let id = made_bar(&mut layer);
+            let want: Vec<_> = sends.then_some((id, value, held)).into_iter().collect();
+            assert_eq!(layer.pass(0.1, &bar_scene(value, held)).bars, want, "{name}");
+        }
     }
 
     /// 0x00764BB6-0x00764BC8: the id is sent as an unsigned number, one past 2^31 included.
@@ -2423,8 +2388,8 @@ mod tests {
         assert_eq!(f64::from(sent[0].0), 2_147_483_649.0);
     }
 
-    /// 0x00764C0D: the bar's call is the movie's own, not one of the batch's arrays: a frame with only it sets no array and
-    /// so no `ProcessBatchUpdates`.
+    /// 0x00764C0D: the bar's call is the movie's own, not one of the batch's arrays: a frame with only it sets no array
+    /// and so no `ProcessBatchUpdates`.
     #[test]
     fn the_bar_call_is_no_batch_array() {
         let mut layer = FloatyLayer::default();
@@ -2461,8 +2426,8 @@ mod tests {
         id
     }
 
-    /// 0x00765218-0x00765245: a lifetime run below 0 marks the arrow expired and ends its update: no show and no send, even
-    /// for a place that changed.
+    /// 0x00765218-0x00765245: a lifetime run below 0 marks the arrow expired and ends its update: no show and no send,
+    /// even for a place that changed.
     #[test]
     fn offscreen_indicator_floaty_update_0x00765210_an_arrow_running_out_does_nothing_more() {
         let mut layer = FloatyLayer::default();
@@ -2491,7 +2456,8 @@ mod tests {
             assert!(!layer.floaties[&id].expired);
             assert_eq!(b.offscreen_ids, [id]);
         }
-        // 0x0076523B: a lifetime counted down to exactly 0 is not below it: not expired, updated, and never counted again.
+        // 0x0076523B: a lifetime counted down to exactly 0 is not below it: not expired, updated, and never counted
+        // again.
         let mut layer = FloatyLayer::default();
         let scene = Scripted::pointing(Some((ARROW_OTHER, true, (1, 2))));
         layer.signal_damage(9, true);
@@ -2505,8 +2471,8 @@ mod tests {
     }
 
     /// 0x00765255-0x007652E6 read the party byte, the mode and the tactical view, no visible byte (+0x1AC): a hidden
-    /// creature's arrow shows by the same rules as a visible one's. An owner outside the controlled creature's area, which
-    /// the exe would not have, does not show.
+    /// creature's arrow shows by the same rules as a visible one's. An owner outside the controlled creature's area,
+    /// which the exe would not have, does not show.
     #[test]
     fn offscreen_indicator_floaty_update_0x00765210_a_hidden_creatures_arrow_still_shows() {
         let mut w = crate::world::World::default();
@@ -2564,8 +2530,8 @@ mod tests {
     ///
     /// 0x007652E8-0x007652F0: an arrow that shows is shown once if it was hidden.
     ///
-    /// 0x007652C0-0x007652D3: a hidden arrow neither sends nor stores its place, so shown again it sends only a place that
-    /// differs from the one last sent.
+    /// 0x007652C0-0x007652D3: a hidden arrow neither sends nor stores its place, so shown again it sends only a place
+    /// that differs from the one last sent.
     #[test]
     fn offscreen_indicator_floaty_update_0x00765210_shows_hides_and_stores_the_place() {
         {
@@ -2646,18 +2612,6 @@ mod tests {
         assert_eq!(b.offscreen_ys, [300, 300]);
     }
 
-    /// `OffscreenIndicatorFloaty::Init` (0x00764C30) and 0x007652F5: the last place sent starts at (0, 0), so an arrow
-    /// first shown there is shown but sends nothing.
-    #[test]
-    fn offscreen_indicator_floaty_update_0x00765210_a_first_place_of_0_0_is_not_sent() {
-        let mut layer = FloatyLayer::default();
-        let scene = Scripted::pointing(Some((ARROW_PARTY, true, (0, 0))));
-        let id = party_arrow(&mut layer, &scene);
-        let b = layer.pass(0.1, &scene);
-        assert_eq!(b.show_ids, [id]);
-        assert!(b.offscreen_ids.is_empty());
-    }
-
     /// 0x0063FB80 / 0x00764760 / 0x00765210: a damage signal makes the damager's arrow for 2 s, renewed by the next; it
     /// sends its type and place, never a position triple.
     #[test]
@@ -2684,8 +2638,8 @@ mod tests {
     ///
     /// 0x0063FBD9-0x0063FC73: a damager's arrow is found again: no second one, no id spent, no create queued.
     ///
-    /// 0x0063FBD9 (the owner) and 0x0063FC0A (`IsKind(5)`): another owner's arrow and the damager's other floaties are not
-    /// its arrow, so one is made.
+    /// 0x0063FBD9 (the owner) and 0x0063FC0A (`IsKind(5)`): another owner's arrow and the damager's other floaties are
+    /// not its arrow, so one is made.
     #[test]
     fn signal_damage_0x0063fb80_finds_or_makes_the_damagers_own_arrow() {
         {
@@ -2726,21 +2680,7 @@ mod tests {
 
     /// 0x0076476D-0x0076477C: a hostile damager's arrow is given SIGNAL_SECONDS of life, so it lasts that long from the
     /// signal and is then removed.
-    #[test]
-    fn offscreen_indicator_floaty_on_signal_damage_0x00764760_a_hostiles_arrow_lasts_two_seconds() {
-        let mut layer = FloatyLayer::default();
-        let scene = Still { shows: true };
-        layer.signal_damage(9, true);
-        let id = layer.find(9, Kind::Offscreen).unwrap();
-        assert_eq!(layer.floaties[&id].lifetime, SIGNAL_SECONDS);
-        layer.pass(0.0, &scene);
-        layer.pass(SIGNAL_SECONDS - 0.25, &scene);
-        assert!(layer.floaties.contains_key(&id), "still within its 2 s");
-        let gone = layer.pass(0.5, &scene);
-        assert_eq!(gone.destroy_ids, [id]);
-        assert!(!layer.floaties.contains_key(&id));
-    }
-
+    ///
     /// 0x00764776-0x0076477C: the lifetime is set, not added to: whatever was left (a little, more than 2 s, or none at
     /// -1, a party member's arrow) becomes exactly SIGNAL_SECONDS, and the untimed arrow then runs out.
     #[test]
@@ -2749,6 +2689,7 @@ mod tests {
         let scene = Still { shows: true };
         layer.signal_damage(9, true);
         let id = layer.find(9, Kind::Offscreen).unwrap();
+        assert_eq!(layer.floaties[&id].lifetime, SIGNAL_SECONDS, "a new arrow");
         for left in [0.3, 1.0, 7.0] {
             layer.floaties.get_mut(&id).unwrap().lifetime = left;
             layer.signal_damage(9, true);
@@ -2764,8 +2705,8 @@ mod tests {
         assert!(gone.destroy_ids.contains(&member));
     }
 
-    /// 0x00764774: a damager whose IsHostile byte is clear leaves its arrow's lifetime alone: an untimed one stays untimed
-    /// and outlives any wait, and a timed one keeps what it had left.
+    /// 0x00764774: a damager whose IsHostile byte is clear leaves its arrow's lifetime alone: an untimed one stays
+    /// untimed and outlives any wait, and a timed one keeps what it had left.
     #[test]
     fn offscreen_indicator_floaty_on_signal_damage_0x00764760_a_non_hostile_leaves_the_lifetime() {
         let mut layer = FloatyLayer::default();
@@ -2831,8 +2772,8 @@ mod tests {
     }
 
     /// `~CCObject` (0x0069A140) erases every floaty a destroyed object owns from the floaty layer
-    /// (`ObjectMap::EraseAllWithValue` 0x0063DD70, the call at 0x0069A1C3). Each one is hidden and destroyed, and another
-    /// object's floaty stays.
+    /// (`ObjectMap::EraseAllWithValue` 0x0063DD70, the call at 0x0069A1C3). Each one is hidden and destroyed, and
+    /// another object's floaty stays.
     #[test]
     fn ccobject_destructor_0x0069a140_erases_the_destroyed_objects_floaties() {
         let (mut h, ids) = host(2);
@@ -2909,8 +2850,8 @@ mod tests {
         assert_eq!(layer.batch.icon_names, ["PlotGiver"]);
     }
 
-    /// UpdatePlotMarker's empty string (0x006979EF-0x00697A2C) into `ShowFloatyIcon`: an object that should have none loses
-    /// the icon it had and is given none.
+    /// UpdatePlotMarker's empty string (0x006979EF-0x00697A2C) into `ShowFloatyIcon`: an object that should have none
+    /// loses the icon it had and is given none.
     #[test]
     fn on_show_0x00725200_an_object_without_an_icon_loses_its_own() {
         let mut w = crate::world::World::default();
@@ -2925,9 +2866,9 @@ mod tests {
         assert!(layer.batch.create_ids.is_empty());
     }
 
-    /// A host in the explore mode whose one creature of area 1 passes every test of `CCCreature::UpdateInteractionMarker`
-    /// (0x006A52C0) but the first: shown, active, alive, seen by the party, at the camera and at the layout's point, with the
-    /// hero (the controlled creature) in that area.
+    /// A host in the explore mode whose one creature of area 1 passes every test of
+    /// `CCCreature::UpdateInteractionMarker` (0x006A52C0) but the first: shown, active, alive, seen by the party, at
+    /// the camera and at the layout's point, with the hero (the controlled creature) in that area.
     fn marker_host() -> (Host, u32) {
         let (mut h, ids) = host(1);
         let c = ids[0];
@@ -2940,8 +2881,8 @@ mod tests {
         (h, c)
     }
 
-    /// The highlighted byte (+0x42D) set on `id` alone, as `UpdateHighlightedObject` (0x0070D6E0) leaves it with `id` the
-    /// cursor object; none set with none.
+    /// The highlighted byte (+0x42D) set on `id` alone, as `UpdateHighlightedObject` (0x0070D6E0) leaves it with `id`
+    /// the cursor object; none set with none.
     fn hover(h: &mut Host, id: Option<u32>) {
         for o in h.w.ids() {
             if let Some(m) = h.w.model_state_mut(o) {
@@ -2950,8 +2891,9 @@ mod tests {
         }
     }
 
-    /// 0x006A52C0: with the tests passed the plate is made (`CreateStatsFloaty` 0x0069E4F0), and only where there is none
-    /// (+0xC64), so the next update keeps the same one; when a test fails it is removed (`DestroyStatsFloaty` 0x0069E520).
+    /// 0x006A52C0: with the tests passed the plate is made (`CreateStatsFloaty` 0x0069E4F0), and only where there is
+    /// none (+0xC64), so the next update keeps the same one; when a test fails it is removed (`DestroyStatsFloaty`
+    /// 0x0069E520).
     #[test]
     fn update_interaction_marker_0x006a52c0_makes_the_plate_once_and_destroys_it() {
         let (mut h, c) = marker_host();
@@ -2971,8 +2913,8 @@ mod tests {
         assert!(layer.find(c, Kind::Stats).is_some(), "force alone makes it");
     }
 
-    /// 0x006A52C0: a plate the creature has goes when it becomes inactive or has a deactivation pending (0x006A52F0), dies
-    /// (0x006A530D) or is no longer seen by the party (slot 0x1A0, 0x006A5355), though it is still hovered.
+    /// 0x006A52C0: a plate the creature has goes when it becomes inactive or has a deactivation pending (0x006A52F0),
+    /// dies (0x006A530D) or is no longer seen by the party (slot 0x1A0, 0x006A5355), though it is still hovered.
     #[test]
     fn update_interaction_marker_0x006a52c0_a_failed_test_destroys_the_plate() {
         let fails: [fn(&mut Host, u32); 4] = [
@@ -3033,8 +2975,8 @@ mod tests {
         }
     }
 
-    /// 0x0070D343-0x0070D34A: with no controlled creature (`GetControlledCreature` null) no object's marker is called: the
-    /// key held gives no plate, and a creature's progress no action bar.
+    /// 0x0070D343-0x0070D34A: with no controlled creature (`GetControlledCreature` null) no object's marker is called:
+    /// the key held gives no plate, and a creature's progress no action bar.
     #[test]
     fn update_interaction_markers_0x0070d340_no_controlled_creature_no_markers() {
         let (mut h, c) = marker_host();
@@ -3050,8 +2992,8 @@ mod tests {
         assert_eq!(layer.find(c, Kind::ActionBar), None);
     }
 
-    /// 0x0070D360, 0x0070D3B5: the walk is over the controlled creature's area's list (+0x690): a creature of another area,
-    /// passing every other test, has no marker call.
+    /// 0x0070D360, 0x0070D3B5: the walk is over the controlled creature's area's list (+0x690): a creature of another
+    /// area, passing every other test, has no marker call.
     #[test]
     fn update_interaction_markers_0x0070d340_walks_only_the_controlled_creatures_area() {
         let (mut h, c) = marker_host();
@@ -3065,8 +3007,8 @@ mod tests {
         assert_eq!(layer.find(other, Kind::Stats), None, "another area's");
     }
 
-    /// 0x0070D36B-0x0070D395 into slot 0x1A8 (0x0070D3E8-0x0070D3F2): the highlight key's `IsDown` is the marker's force
-    /// argument: held, an unhovered, untargeted creature has its plate; released, it has none.
+    /// 0x0070D36B-0x0070D395 into slot 0x1A8 (0x0070D3E8-0x0070D3F2): the highlight key's `IsDown` is the marker's
+    /// force argument: held, an unhovered, untargeted creature has its plate; released, it has none.
     #[test]
     fn update_interaction_markers_0x0070d340_the_highlight_key_forces_the_creatures_plate() {
         let (h, c) = marker_host();
@@ -3097,8 +3039,8 @@ mod tests {
         assert!(layer.find(ids[2], Kind::Stats).is_some(), "the walk goes on");
     }
 
-    /// A host with one shown creature of area 1, tagged "npc", made a plot giver (+0x25A) and, by its tag in the journal's
-    /// destinations, a plot destination (+0x259).
+    /// A host with one shown creature of area 1, tagged "npc", made a plot giver (+0x25A) and, by its tag in the
+    /// journal's destinations, a plot destination (+0x259).
     fn plot_host() -> (Host, u32) {
         let (mut h, ids) = host(1);
         let c = ids[0];
@@ -3113,13 +3055,13 @@ mod tests {
         plot_icon_of(h, h.w.get(c).unwrap(), c, plot_assist)
     }
 
-    /// `CCObject::UpdatePlotMarker` (0x006979A0): an object whose visible byte (+0x1AC) is clear gets the empty icon (the CMP
-    /// at 0x006979E0), a destination and a giver though it is.
+    /// `CCObject::UpdatePlotMarker` (0x006979A0): an object whose visible byte (+0x1AC) is clear gets the empty icon
+    /// (the CMP at 0x006979E0), a destination and a giver though it is.
     ///
     /// 0x006979A0: with PlotAssist off (ClientOptions +0xA8, `JZ` at 0x00697A07) no object gets an icon.
     ///
-    /// 0x006979A0: a party member (`CCParty::IsInParty` 0x00631830, `JNZ` at 0x00697A2C) gets the empty icon, a destination
-    /// and a giver though it is.
+    /// 0x006979A0: a party member (`CCParty::IsInParty` 0x00631830, `JNZ` at 0x00697A2C) gets the empty icon, a
+    /// destination and a giver though it is.
     ///
     /// 0x006979A0: the destination byte (+0x259) is tested first (0x00697A2E): a destination that is also a giver gets
     /// `PlotDestination`.
@@ -3128,37 +3070,38 @@ mod tests {
     /// the empty icon (`JZ` at 0x00697A44).
     #[test]
     fn update_plot_marker_0x006979a0_picks_the_icon() {
-        {
+        // (case, PlotAssist, what is done to the plot host, the icon)
+        let rows: [(&str, bool, fn(&mut Host, u32), &str); 6] = [
+            ("a giver that is also a destination", true, |_, _| {}, "PlotDestination"),
+            ("an object not shown", true, |h, c| show(&mut h.w, c, false), ""),
+            ("PlotAssist off", false, |_, _| {}, ""),
+            ("a party member", true, |h, c| h.members = vec![c], ""),
+            (
+                "a giver, no destination",
+                true,
+                |h, _| h.w.plots_mut().journal.destinations.clear(),
+                "PlotGiver",
+            ),
+            (
+                "neither",
+                true,
+                |h, c| {
+                    h.w.plots_mut().journal.destinations.clear();
+                    h.w.standing_mut(c).unwrap().map_marker.plot_giver = false;
+                },
+                "",
+            ),
+        ];
+        for (name, plot_assist, change, want) in rows {
             let (mut h, c) = plot_host();
-            assert_eq!(icon_now(&h, c, true), "PlotDestination");
-            show(&mut h.w, c, false);
-            assert_eq!(icon_now(&h, c, true), "");
-        }
-        {
-            let (h, c) = plot_host();
-            assert_eq!(icon_now(&h, c, false), "");
-        }
-        {
-            let (mut h, c) = plot_host();
-            h.members = vec![c];
-            assert_eq!(icon_now(&h, c, true), "");
-        }
-        {
-            let (h, c) = plot_host();
-            assert_eq!(icon_now(&h, c, true), "PlotDestination");
-        }
-        {
-            let (mut h, c) = plot_host();
-            h.w.plots_mut().journal.destinations.clear();
-            assert_eq!(icon_now(&h, c, true), "PlotGiver");
-            h.w.standing_mut(c).unwrap().map_marker.plot_giver = false;
-            assert_eq!(icon_now(&h, c, true), "");
+            change(&mut h, c);
+            assert_eq!(icon_now(&h, c, plot_assist), want, "{name}");
         }
     }
 
-    /// 0x006979A0 hands its icon to `ShowFloatyIcon` (0x0063FCF0, called at 0x00697A61) whatever it is, the empty string
-    /// too: an object given `PlotGiver` loses it when its marker is updated with PlotAssist off, both at the layer's show
-    /// and through the markers.
+    /// 0x006979A0 hands its icon to `ShowFloatyIcon` (0x0063FCF0, called at 0x00697A61) whatever it is, the empty
+    /// string too: an object given `PlotGiver` loses it when its marker is updated with PlotAssist off, both at the
+    /// layer's show and through the markers.
     #[test]
     fn update_plot_marker_0x006979a0_the_empty_icon_takes_the_old_one_away() {
         let (mut h, c) = plot_host();
@@ -3181,13 +3124,14 @@ mod tests {
         assert!(icons_of(&layer, c).is_empty(), "through the markers");
     }
 
-    /// 0x0072522F-0x00725239: only the controlled creature's area's objects are given their markers: another area's keep
-    /// their icons and are given none.
+    /// 0x0072522F-0x00725239: only the controlled creature's area's objects are given their markers: another area's
+    /// keep their icons and are given none.
     ///
-    /// 0x00725250-0x00725289: the walk goes to the list's end, so every object of the area is given its marker at one show.
+    /// 0x00725250-0x00725289: the walk goes to the list's end, so every object of the area is given its marker at one
+    /// show.
     ///
-    /// The show leaves the markers' record as it gave it: the next frame's markers find each icon unchanged and do not make
-    /// it a second time.
+    /// The show leaves the markers' record as it gave it: the next frame's markers find each icon unchanged and do not
+    /// make it a second time.
     #[test]
     fn on_show_0x00725200_gives_every_object_of_the_area_its_marker_and_records_it() {
         {
@@ -3224,11 +3168,11 @@ mod tests {
 
     /// 0x0063FCF0: the owner's icon is removed first (RemoveFloaty 0x0063DD00 at 0x0063FDE4): hidden and destroyed.
     ///
-    /// 0x0063FCF0 stops at the first icon of the owner in id order (the jump to 0x0063FDE9 after the removal): of two, the
-    /// lower id goes and the higher stays.
+    /// 0x0063FCF0 stops at the first icon of the owner in id order (the jump to 0x0063FDE9 after the removal): of two,
+    /// the lower id goes and the higher stays.
     ///
-    /// Only an icon (IsKind 3 at 0x0063FD7A) of this owner (the compare at 0x0063FD49) is removed: the owner's message and
-    /// another owner's icon stay.
+    /// Only an icon (IsKind 3 at 0x0063FD7A) of this owner (the compare at 0x0063FD49) is removed: the owner's message
+    /// and another owner's icon stay.
     #[test]
     fn show_floaty_icon_0x0063fcf0_removes_the_lowest_id_icon_of_the_owner_first() {
         {
@@ -3341,8 +3285,8 @@ mod tests {
         }
     }
 
-    /// 0x006960C0: the line from inside the view to a point beyond its right side crosses that side; a point inside crosses
-    /// none.
+    /// 0x006960C0: the line from inside the view to a point beyond its right side crosses that side; a point inside
+    /// crosses none.
     #[test]
     fn the_arrow_sits_where_the_line_crosses_the_view() {
         // A view looking down -z with 90° sides: x = -z and x = z, y likewise; normals inward.
@@ -3368,71 +3312,69 @@ mod tests {
     /// 0x00606853, 0x00606856: a later message overwrites the stage an earlier one set.
     #[test]
     fn update_floaty_layer_stage_size_0x00606840_the_message_sets_the_stage() {
-        {
+        // (case, the sizes told in turn, the stage after them)
+        let rows: [(&str, &[&str], (f32, f32)); 3] = [
+            ("as told", &["1920 1080"], (1920.0, 1080.0)),
+            ("moved as they are", &["1280.5 720.25"], (1280.5, 720.25)),
+            (
+                "a later message overwrites",
+                &["1920 1080", "1024 768"],
+                (1024.0, 768.0),
+            ),
+        ];
+        for (name, sizes, (width, height)) in rows {
             let mut tree = Tree::default();
-            stage_size(&mut tree, "GUI.UpdateFloatyLayerStageSize 1920 1080");
-            assert_eq!(tree.floaty_stage, Some((1920.0, 1080.0)));
-        }
-        {
-            let mut tree = Tree::default();
-            stage_size(&mut tree, "GUI.UpdateFloatyLayerStageSize 1280.5 720.25");
+            for size in sizes {
+                stage_size(&mut tree, &format!("GUI.UpdateFloatyLayerStageSize {size}"));
+            }
             let (w, h) = tree.floaty_stage.unwrap();
-            assert_eq!(w.to_bits(), 1280.5f32.to_bits());
-            assert_eq!(h.to_bits(), 720.25f32.to_bits());
-            stage_size(&mut tree, "GUI.UpdateFloatyLayerStageSize 600 800");
-            assert_eq!(tree.floaty_stage, Some((600.0, 800.0)));
-        }
-        {
-            let mut tree = Tree::default();
-            stage_size(&mut tree, "GUI.UpdateFloatyLayerStageSize 1920 1080");
-            stage_size(&mut tree, "GUI.UpdateFloatyLayerStageSize 1024 768");
-            assert_eq!(tree.floaty_stage, Some((1024.0, 768.0)));
+            assert_eq!(
+                (w.to_bits(), h.to_bits()),
+                (width.to_bits(), height.to_bits()),
+                "{name}"
+            );
         }
     }
 
-    /// `Math::Plane::IntersectSegment` (0x004D4300): only a dot of exactly 0 crosses nowhere. A segment that leans across the
-    /// plane by less than a billionth still crosses it, at the place the division gives.
+    /// `Math::Plane::IntersectSegment` (0x004D4300): only a dot of exactly 0 crosses nowhere. A segment that leans
+    /// across the plane by less than a billionth still crosses it, at the place the division gives.
     ///
-    /// `IntersectSegment` (0x004D4300) with the clamp on (PUSH 1 at 0x006963C8): a crossing at either end of the segment
-    /// (t of 0 or 1) counts; one past either end (the clamped t unequal to t, 0x004D43E7) does not.
+    /// `IntersectSegment` (0x004D4300) with the clamp on (PUSH 1 at 0x006963C8): a crossing at either end of the
+    /// segment (t of 0 or 1) counts; one past either end (the clamped t unequal to t, 0x004D43E7) does not.
     #[test]
     fn intersect_segment_0x004d4300_crosses_by_the_clamped_division() {
-        {
-            let planes = [(Vec3::Z, 0.0)];
-            let hit = edge_crossing(Vec3::new(0.0, 0.0, -2.5e-10), Vec3::new(1.0, 0.0, 2.5e-10), &planes).unwrap();
-            assert!((hit.x - 0.5).abs() < 1e-6, "{hit:?}");
-            assert_eq!(
-                edge_crossing(Vec3::new(0.0, 0.0, 1.0), Vec3::new(1.0, 0.0, 1.0), &planes),
+        let floor = [(Vec3::Z, 0.0)];
+        let hit = edge_crossing(Vec3::new(0.0, 0.0, -2.5e-10), Vec3::new(1.0, 0.0, 2.5e-10), &floor).unwrap();
+        assert!((hit.x - 0.5).abs() < 1e-6, "{hit:?}");
+        let wall = [(Vec3::X, -1.0)];
+        let x = |x: f32| Vec3::new(x, 0.0, 0.0);
+        // (case, from, to, the plane, the crossing)
+        let rows = [
+            (
+                "along the plane",
+                Vec3::new(0.0, 0.0, 1.0),
+                Vec3::new(1.0, 0.0, 1.0),
+                floor,
                 None,
-                "along the plane"
-            );
-        }
-        {
-            let wall = [(Vec3::X, -1.0)];
-            let to_the_wall = edge_crossing(Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), &wall);
-            assert_eq!(to_the_wall, Some(Vec3::new(1.0, 0.0, 0.0)), "t = 1");
-            let from_the_wall = edge_crossing(Vec3::new(1.0, 0.0, 0.0), Vec3::new(3.0, 0.0, 0.0), &wall);
-            assert_eq!(from_the_wall, Some(Vec3::new(1.0, 0.0, 0.0)), "t = 0");
-            assert_eq!(
-                edge_crossing(Vec3::new(2.0, 0.0, 0.0), Vec3::new(3.0, 0.0, 0.0), &wall),
-                None,
-                "t < 0"
-            );
-            assert_eq!(
-                edge_crossing(Vec3::ZERO, Vec3::new(0.5, 0.0, 0.0), &wall),
-                None,
-                "t > 1"
-            );
+            ),
+            ("t = 1", Vec3::ZERO, x(1.0), wall, Some(x(1.0))),
+            ("t = 0", x(1.0), x(3.0), wall, Some(x(1.0))),
+            ("t < 0", x(2.0), x(3.0), wall, None),
+            ("t > 1", Vec3::ZERO, x(0.5), wall, None),
+        ];
+        for (name, from, to, plane, want) in rows {
+            assert_eq!(edge_crossing(from, to, &plane), want, "{name}");
         }
     }
 
-    /// `GetOffscreenIndicatorPosition` (0x006960C0): of the planes a line crosses, the crossing nearest its start is kept.
+    /// `GetOffscreenIndicatorPosition` (0x006960C0): of the planes a line crosses, the crossing nearest its start is
+    /// kept.
     ///
     /// 0x006960C0: a line from the pivot to a point inside the view crosses none of its sides (best still FLT_MAX at
     /// 0x00696448), so no crossing is given and the first projection, the point's own, stays the answer.
     ///
-    /// 0x006960C0: the crossing is measured from the line's start, the pivot (slots 0x30 + 0x34), not its end: of two walls
-    /// a line from x = 10 back to 0 crosses, the one at 5 is kept.
+    /// 0x006960C0: the crossing is measured from the line's start, the pivot (slots 0x30 + 0x34), not its end: of two
+    /// walls a line from x = 10 back to 0 crosses, the one at 5 is kept.
     ///
     /// 0x006960C0 keeps the nearest crossing whatever the planes' order (each replaced only by a strictly nearer one,
     /// 0x00696425): the near wall listed first or last.
@@ -3441,38 +3383,56 @@ mod tests {
     /// point on the segment itself, which 0x0069648E projects. A side the line leaves by is found with its y and z.
     #[test]
     fn get_offscreen_indicator_position_0x006960c0_keeps_the_nearest_crossing_from_the_pivot() {
-        {
-            // Two walls ahead along x, at 2 and at 5.
-            let planes = [(Vec3::X, -5.0), (Vec3::X, -2.0)];
-            let hit = edge_crossing(Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0), &planes).unwrap();
-            assert_eq!(hit, Vec3::new(2.0, 0.0, 0.0));
-            // The clamp: a wall past the line's end is not crossed.
-            assert_eq!(edge_crossing(Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), &planes), None);
-        }
-        {
-            assert_eq!(edge_crossing(Vec3::ZERO, Vec3::new(1.0, -1.5, 30.0), &sides()), None);
-        }
-        {
-            let planes = [(Vec3::X, -2.0), (Vec3::X, -5.0)];
-            let hit = edge_crossing(Vec3::new(10.0, 0.0, 0.0), Vec3::ZERO, &planes).unwrap();
-            assert_eq!(hit, Vec3::new(5.0, 0.0, 0.0));
-        }
-        {
-            let near = (Vec3::X, -2.0);
-            let far = (Vec3::X, -5.0);
-            let to = Vec3::new(10.0, 0.0, 0.0);
-            assert_eq!(
-                edge_crossing(Vec3::ZERO, to, &[near, far]),
-                Some(Vec3::new(2.0, 0.0, 0.0))
-            );
-            assert_eq!(
-                edge_crossing(Vec3::ZERO, to, &[far, near]),
-                Some(Vec3::new(2.0, 0.0, 0.0))
-            );
-        }
-        {
-            let hit = edge_crossing(Vec3::ZERO, Vec3::new(4.0, 1.0, 8.0), &sides()).unwrap();
-            assert_eq!(hit, Vec3::new(2.0, 0.5, 4.0));
+        // Two walls ahead along x, at 2 and at 5.
+        let (near, far) = ((Vec3::X, -2.0), (Vec3::X, -5.0));
+        let x = |x: f32| Vec3::new(x, 0.0, 0.0);
+        // (case, from, to, the planes in order, the crossing kept)
+        let rows = [
+            (
+                "the near wall listed last",
+                Vec3::ZERO,
+                x(10.0),
+                vec![far, near],
+                Some(x(2.0)),
+            ),
+            (
+                "the near wall listed first",
+                Vec3::ZERO,
+                x(10.0),
+                vec![near, far],
+                Some(x(2.0)),
+            ),
+            (
+                "the clamp: a wall past the line's end",
+                Vec3::ZERO,
+                x(1.0),
+                vec![far, near],
+                None,
+            ),
+            (
+                "a point inside the view",
+                Vec3::ZERO,
+                Vec3::new(1.0, -1.5, 30.0),
+                sides().to_vec(),
+                None,
+            ),
+            (
+                "measured from the start, not the end",
+                x(10.0),
+                Vec3::ZERO,
+                vec![near, far],
+                Some(x(5.0)),
+            ),
+            (
+                "the point on the segment itself",
+                Vec3::ZERO,
+                Vec3::new(4.0, 1.0, 8.0),
+                sides().to_vec(),
+                Some(Vec3::new(2.0, 0.5, 4.0)),
+            ),
+        ];
+        for (name, from, to, planes, want) in rows {
+            assert_eq!(edge_crossing(from, to, &planes), want, "{name}");
         }
     }
 
@@ -3486,7 +3446,8 @@ mod tests {
         ]
     }
 
-    /// A frame over a world: the party and the rooms the test gives, every place on the stage at its own x and y, 10 m away.
+    /// A frame over a world: the party and the rooms the test gives, every place on the stage at its own x and y, 10 m
+    /// away.
     #[derive(Default)]
     struct Host {
         w: World,
@@ -3571,8 +3532,8 @@ mod tests {
         (h, ids)
     }
 
-    /// A host whose controlled creature (the hero) stands in an area with a layout at the origin, and a shown creature of
-    /// that area at the layout's point.
+    /// A host whose controlled creature (the hero) stands in an area with a layout at the origin, and a shown creature
+    /// of that area at the layout's point.
     fn near_focus_host() -> (Host, u32) {
         let mut h = Host::default();
         let hero = h.w.hero();
@@ -3620,8 +3581,8 @@ mod tests {
         layer
     }
 
-    /// 0x00662180: an object near the camera focus (0x007C4AE0 true) is sent the message built of the arguments as given
-    /// (0x0064F5D0 at 0x006622B9, `Messages::Send` at 0x006622C8), which a creature shows as a message floaty.
+    /// 0x00662180: an object near the camera focus (0x007C4AE0 true) is sent the message built of the arguments as
+    /// given (0x0064F5D0 at 0x006622B9, `Messages::Send` at 0x006622C8), which a creature shows as a message floaty.
     #[test]
     fn display_floaty_message_0x00662180_an_object_near_the_focus_shows_the_message() {
         let (mut h, c) = near_focus_host();
@@ -3633,8 +3594,8 @@ mod tests {
         assert_eq!(layer.batch.message_durations, [3.0]);
     }
 
-    /// 0x00662180: no object of the id (`GetObjectById` null, `JZ` at 0x0066228A) sends nothing, and the command does not
-    /// fail (0 at 0x006622EB: the script runs to its end).
+    /// 0x00662180: no object of the id (`GetObjectById` null, `JZ` at 0x0066228A) sends nothing, and the command does
+    /// not fail (0 at 0x006622EB: the script runs to its end).
     #[test]
     fn display_floaty_message_0x00662180_no_object_sends_nothing() {
         let (mut h, _) = near_focus_host();
@@ -3643,8 +3604,8 @@ mod tests {
         assert!(layer.floaties.is_empty());
     }
 
-    /// 0x00662180: an object `IsObjectNearCameraFocus` (0x007C4AE0) refuses (`JZ` at 0x00662297), 50 m from the layout's
-    /// point in 2-D or not shown, is sent nothing.
+    /// 0x00662180: an object `IsObjectNearCameraFocus` (0x007C4AE0) refuses (`JZ` at 0x00662297), 50 m from the
+    /// layout's point in 2-D or not shown, is sent nothing.
     #[test]
     fn display_floaty_message_0x00662180_an_object_away_from_the_focus_is_sent_nothing() {
         let (mut h, c) = near_focus_host();
@@ -3667,35 +3628,29 @@ mod tests {
         (h, p)
     }
 
-    /// `CCPlaceable::HandleMessage_DisplayFloatyMessage` (0x0074BE30, `PUSH 0x4` at 0x0074BE3F): whatever style the message
-    /// carries, the placeable's floaty is a description.
+    /// `CCPlaceable::HandleMessage_DisplayFloatyMessage` (0x0074BE30, `PUSH 0x4` at 0x0074BE3F): whatever style the
+    /// message carries, the placeable's floaty is a description.
+    ///
+    /// 0x0074BE30: the message's text (+8, 0x0074BE41), colour (+0x28, 0x0074BE37) and duration (+0x2C, 0x0074BE34) are
+    /// passed on as they are, with the placeable as the owner (`PUSH ECX` at 0x0074BE45).
     #[test]
     fn handle_message_display_floaty_message_0x0074be30_a_placeables_message_is_a_description() {
         for style in [0, STYLE_HIT, STYLE_CRITICAL, STYLE_AMBIENT, STYLE_DESCRIPTION] {
             let (mut h, p) = near_focus_placeable();
-            let layer = display_floaty_message(&mut h, p, "Locked", style, 7, 3.0);
+            let layer = display_floaty_message(&mut h, p, "Locked", style, 0x00AB_CDEF, 4.5);
             let id = layer.find(p, Kind::Message).expect("the placeable's floaty");
             assert_eq!(layer.floaties[&id].style, STYLE_DESCRIPTION, "sent as {style}");
+            assert_eq!(layer.floaties[&id].owner, p);
             assert_eq!(layer.batch.message_styles, [STYLE_DESCRIPTION], "sent as {style}");
+            assert_eq!(layer.batch.message_strings, ["Locked"]);
+            assert_eq!(layer.batch.message_colours, [0x00AB_CDEF]);
+            assert_eq!(layer.batch.message_durations, [4.5]);
         }
     }
 
-    /// 0x0074BE30: the message's text (+8, 0x0074BE41), colour (+0x28, 0x0074BE37) and duration (+0x2C, 0x0074BE34) are
-    /// passed on as they are, with the placeable as the owner (`PUSH ECX` at 0x0074BE45).
-    #[test]
-    fn handle_message_display_floaty_message_0x0074be30_passes_the_text_colour_and_duration() {
-        let (mut h, p) = near_focus_placeable();
-        let layer = display_floaty_message(&mut h, p, "Locked", 0, 0x00AB_CDEF, 4.5);
-        let id = layer.find(p, Kind::Message).expect("the placeable's floaty");
-        assert_eq!(layer.floaties[&id].owner, p);
-        assert_eq!(layer.batch.message_strings, ["Locked"]);
-        assert_eq!(layer.batch.message_colours, [0x00AB_CDEF]);
-        assert_eq!(layer.batch.message_durations, [4.5]);
-    }
-
-    /// 0x0074BE30 has no test before its `AddMessageFloaty` (0x0063FAF0): a hit sent to a placeable is shown with both damage
-    /// number options off, where a creature's (0x006A73E0) is dropped. Being a description, a second while the first stands
-    /// is refused (`HasDescriptionFloaty` 0x0063C320).
+    /// 0x0074BE30 has no test before its `AddMessageFloaty` (0x0063FAF0): a hit sent to a placeable is shown with both
+    /// damage number options off, where a creature's (0x006A73E0) is dropped. Being a description, a second while the
+    /// first stands is refused (`HasDescriptionFloaty` 0x0063C320).
     #[test]
     fn handle_message_display_floaty_message_0x0074be30_no_option_filters_a_placeables_message() {
         let (mut h, p) = near_focus_placeable();
@@ -3729,10 +3684,10 @@ mod tests {
         assert_eq!(mine, 1, "one description at a time");
     }
 
-    /// `CCCreature::HandleMessage_DisplayFloatyMessage` (0x006A73E0): with the hostiles' damage numbers on, a creature's hit
-    /// is shown by its cached IsHostile byte (+0x4E8, `if (!isHostile.Get()) return true;`), not by its group's hostility
-    /// worked out now: of a group hostile to the party's with the byte clear it is dropped, of the party's group with the
-    /// byte set it is shown.
+    /// `CCCreature::HandleMessage_DisplayFloatyMessage` (0x006A73E0): with the hostiles' damage numbers on, a
+    /// creature's hit is shown by its cached IsHostile byte (+0x4E8, `if (!isHostile.Get()) return true;`), not by its
+    /// group's hostility worked out now: of a group hostile to the party's with the byte clear it is dropped, of the
+    /// party's group with the byte set it is shown.
     #[test]
     fn handle_message_display_floaty_message_0x006a73e0_the_cached_hostile_byte_decides() {
         use crate::game::party::membership::PARTY_GROUP;
@@ -3782,8 +3737,8 @@ mod tests {
         h.w.creature_data_mut(c).hostility.is_hostile = hostile;
     }
 
-    /// SignalDamage (oDamager, oTarget) run by the hero's script and the layer taking what it asked: whether the damager's
-    /// arrow is there after.
+    /// SignalDamage (oDamager, oTarget) run by the hero's script and the layer taking what it asked: whether the
+    /// damager's arrow is there after.
     fn signal(h: &mut Host, damager: u32, target: u32) -> bool {
         use crate::scripting::value::Value;
         let hero = h.w.hero();
@@ -3799,26 +3754,38 @@ mod tests {
         layer.find(damager, Kind::Offscreen).is_some()
     }
 
-    /// 0x006623C8: with every gate passed, the layer's SignalDamage (0x0063FB80) is given the damager, whose arrow is made.
+    /// 0x006623C8: with every gate passed, the layer's SignalDamage (0x0063FB80) is given the damager, whose arrow is
+    /// made.
     ///
     /// `JZ` at 0x00662389: a target whose in-party byte (+0x4F8) is clear gives no arrow.
     ///
-    /// `JZ` at 0x00662398: the damager's cached IsHostile byte (+0x4E8) decides, not its group's hostility now: a damager of
-    /// a group hostile to the party's with the byte clear gives none, one of the party's group with it set gives the arrow.
+    /// `JZ` at 0x00662398: the damager's cached IsHostile byte (+0x4E8) decides, not its group's hostility now: a
+    /// damager of a group hostile to the party's with the byte clear gives none, one of the party's group with it set
+    /// gives the arrow.
     ///
     /// `JZ` at 0x006623AB: a target that is not on the screen (IsObjectOnScreen 0x007C4D20) gives no arrow.
     ///
     /// `JNZ` at 0x006623BE: a damager on the screen gives no arrow.
     #[test]
     fn signaldamage_0x00662310_gives_the_damagers_arrow_only_with_every_gate_passed() {
-        {
+        // (case, what is done to the host given the target and the damager, whether the damager gets its arrow)
+        let rows: [(&str, fn(&mut Host, u32, u32), bool); 4] = [
+            ("every gate passed", |_, _, _| {}, true),
+            ("the target not in the party", |h, _, _| h.members.clear(), false),
+            (
+                "the target off the screen",
+                |h, target, _| {
+                    let at = h.w.place(target).unwrap().position;
+                    h.off_screen.push(at);
+                },
+                false,
+            ),
+            ("the damager on the screen", |h, _, _| h.off_screen.clear(), false),
+        ];
+        for (name, change, gives) in rows {
             let (mut h, target, damager) = signal_damage_host();
-            assert!(signal(&mut h, damager, target));
-        }
-        {
-            let (mut h, target, damager) = signal_damage_host();
-            h.members.clear();
-            assert!(!signal(&mut h, damager, target));
+            change(&mut h, target, damager);
+            assert_eq!(signal(&mut h, damager, target), gives, "{name}");
         }
         {
             let (mut h, target, damager) = signal_damage_host();
@@ -3839,21 +3806,10 @@ mod tests {
             ));
             assert!(signal(&mut h, damager, target), "byte set");
         }
-        {
-            let (mut h, target, damager) = signal_damage_host();
-            let at = h.w.place(target).unwrap().position;
-            h.off_screen.push(at);
-            assert!(!signal(&mut h, damager, target));
-        }
-        {
-            let (mut h, target, damager) = signal_damage_host();
-            h.off_screen.clear();
-            assert!(!signal(&mut h, damager, target));
-        }
     }
 
-    /// `CCParty::Remove` (0x006377E0) destroys the removed member's offscreen-indicator floaty (`RemoveFloaty` 0x0069E4C0 at
-    /// 0x0063793D); the members left keep theirs.
+    /// `CCParty::Remove` (0x006377E0) destroys the removed member's offscreen-indicator floaty (`RemoveFloaty`
+    /// 0x0069E4C0 at 0x0063793D); the members left keep theirs.
     #[test]
     fn remove_0x006377e0_takes_the_members_arrow_away() {
         let (mut h, ids) = host(2);
@@ -3885,8 +3841,8 @@ mod tests {
     /// 0x0074CA5E: on a level of rooms, no party is not in range; nor is a party whose members stand in no room
     /// (`GatherMemberRooms` 0x00635FD0 gathers none).
     ///
-    /// `IsObjectInMemberRoom` (0x00637460, 0x006374D7): the placeable's own room (+0x150) among the members' is in range;
-    /// another room, or none, is not.
+    /// `IsObjectInMemberRoom` (0x00637460, 0x006374D7): the placeable's own room (+0x150) among the members' is in
+    /// range; another room, or none, is not.
     ///
     /// `IsObjectInMemberRoom` (0x006374DF-0x00637527): through slot 0x24 (`AsPlaceable`, the placeable itself) its
     /// RoomID1 (+0x6A8) or RoomID2 (+0x6AC) among the members' rooms is in range, its own room none of theirs or none.
@@ -3958,7 +3914,8 @@ mod tests {
         }
     }
 
-    /// A placeable at `x` metres from the camera, hovered, in the explore mode; whether its marker (0x0074CA80) is made.
+    /// A placeable at `x` metres from the camera, hovered, in the explore mode; whether its marker (0x0074CA80) is
+    /// made.
     fn placeable_marked_at(x: f32) -> bool {
         let (mut h, p, _, _) = placeable_host();
         h.w.place_mut(p).unwrap().position = Vec3::new(x, 0.0, 0.0);
@@ -3972,7 +3929,8 @@ mod tests {
     /// 0x0074CA3C-0x0074CA46 (`s_range` 0x00C0CBC0): a placeable is in range to 50 m from the camera, that distance
     /// included, and not past it.
     ///
-    /// 0x0074CA23 (`CCObject::IsWithinCameraRange` 0x00694DF0, 60 m at 0x00B03BF8): past 60 m a placeable is not in range.
+    /// 0x0074CA23 (`CCObject::IsWithinCameraRange` 0x00694DF0, 60 m at 0x00B03BF8): past 60 m a placeable is not in
+    /// range.
     #[test]
     fn is_within_camera_range_0x0074ca20_a_placeable_is_in_range_to_50_m() {
         {
@@ -3993,16 +3951,16 @@ mod tests {
         (h, p)
     }
 
-    /// One marker pass over the host, with the key and the hover (the highlighted byte, +0x42D) given; whether the placeable
-    /// then has its stats floaty.
+    /// One marker pass over the host, with the key and the hover (the highlighted byte, +0x42D) given; whether the
+    /// placeable then has its stats floaty.
     fn marked(layer: &mut FloatyLayer, h: &mut Host, key: bool, hovered: Option<u32>, p: u32) -> bool {
         hover(h, hovered);
         layer.markers(h, key, &Choices::default());
         layer.find(p, Kind::Stats).is_some()
     }
 
-    /// 0x0074CA80-0x0074CA91: the highlight key held or the pointer over it (+0x42D) lets the rest be tested; neither, no
-    /// floaty.
+    /// 0x0074CA80-0x0074CA91: the highlight key held or the pointer over it (+0x42D) lets the rest be tested; neither,
+    /// no floaty.
     #[test]
     fn update_interaction_marker_0x0074ca80_needs_the_key_or_the_hover() {
         let (mut h, p) = placeable_marker_host();
@@ -4014,9 +3972,9 @@ mod tests {
         );
     }
 
-    /// The hover the placeable's marker reads (+0x42D, 0x0074CA80-0x0074CA91) is what `UpdateHighlightedObject` (0x0070D6E0)
-    /// leaves: its floaty while it is the cursor object, none once the cursor is on nothing, and again none with the
-    /// cursor on another object.
+    /// The hover the placeable's marker reads (+0x42D, 0x0074CA80-0x0074CA91) is what `UpdateHighlightedObject`
+    /// (0x0070D6E0) leaves: its floaty while it is the cursor object, none once the cursor is on nothing, and again
+    /// none with the cursor on another object.
     #[test]
     fn update_interaction_marker_0x0074ca80_reads_the_byte_update_highlighted_object_sets() {
         let (mut h, p) = placeable_marker_host();
@@ -4034,7 +3992,8 @@ mod tests {
         assert_eq!(layer.find(p, Kind::Stats), None, "another object");
     }
 
-    /// 0x0074CA9B-0x0074CA9F: slot 0x19C (`CCPlaceable::CanGlow` 0x0074BCF0) answering false gives no floaty, hovered though.
+    /// 0x0074CA9B-0x0074CA9F: slot 0x19C (`CCPlaceable::CanGlow` 0x0074BCF0) answering false gives no floaty, hovered
+    /// though.
     ///
     /// 0x0074CAAB-0x0074CAAF: out of camera range (slot 0x1A0, 0x0074CA20: here a room level the placeable's room is no
     /// member's) gives no floaty.
@@ -4043,66 +4002,47 @@ mod tests {
     ///
     /// 0x0074CABA-0x0074CAC1: a door (BaseType +0x638 of 1) has no floaty; another BaseType has.
     ///
-    /// 0x0074CACC-0x0074CAD9: an inactive placeable (slot 0x6C), or one whose deactivation is pending (+0x421), has none.
+    /// 0x0074CACC-0x0074CAD9: an inactive placeable (slot 0x6C), or one whose deactivation is pending (+0x421), has
+    /// none.
     ///
     /// 0x0074CADB-0x0074CAE2: a placeable not shown in the world (+0x1AC) has none.
     #[test]
     fn update_interaction_marker_0x0074ca80_a_placeable_failing_a_test_has_none() {
-        {
-            let (mut h, p) = placeable_marker_host();
-            h.unlit = vec![p];
-            assert!(!marked(&mut FloatyLayer::default(), &mut h, true, Some(p), p));
-        }
-        {
+        // (case, the highlight key, what makes the test fail)
+        let fails: [(&str, bool, fn(&mut Host, u32)); 7] = [
+            ("cannot glow", true, |h, p| h.unlit = vec![p]),
+            ("out of camera range", false, |h, _| h.room_level = true),
+            ("not interactive", false, |h, p| {
+                h.w.standing_mut(p).unwrap().interaction.interactive = false;
+            }),
+            ("a door", false, |h, p| {
+                if let Some(placeable) = h.w.placeable_mut(p) {
+                    placeable.base_type = Some(crate::world::objects::door::DOOR_BASE_TYPE);
+                }
+            }),
+            ("inactive", false, |h, p| h.w.activity_mut(p).unwrap().active = false),
+            ("deactivating", false, |h, p| {
+                h.w.activity_mut(p).unwrap().deactivating = true
+            }),
+            ("not shown", false, |h, p| show(&mut h.w, p, false)),
+        ];
+        for (name, key, fail) in fails {
             let (mut h, p) = placeable_marker_host();
             assert!(
-                marked(&mut FloatyLayer::default(), &mut h, false, Some(p), p),
-                "fixture"
+                marked(&mut FloatyLayer::default(), &mut h, key, Some(p), p),
+                "{name}: fixture"
             );
-            h.room_level = true;
-            assert!(!marked(&mut FloatyLayer::default(), &mut h, false, Some(p), p));
+            fail(&mut h, p);
+            assert!(!marked(&mut FloatyLayer::default(), &mut h, key, Some(p), p), "{name}");
         }
-        {
-            let (mut h, p) = placeable_marker_host();
-            h.w.standing_mut(p).unwrap().interaction.interactive = false;
-            assert!(!marked(&mut FloatyLayer::default(), &mut h, false, Some(p), p));
+        let (mut h, p) = placeable_marker_host();
+        if let Some(placeable) = h.w.placeable_mut(p) {
+            placeable.base_type = Some(2);
         }
-        {
-            let (mut h, p) = placeable_marker_host();
-            if let Some(h) = h.w.placeable_mut(p) {
-                h.base_type = Some(crate::world::objects::door::DOOR_BASE_TYPE);
-            }
-            assert!(
-                !marked(&mut FloatyLayer::default(), &mut h, false, Some(p), p),
-                "a door"
-            );
-            if let Some(h) = h.w.placeable_mut(p) {
-                h.base_type = Some(2);
-            }
-            assert!(
-                marked(&mut FloatyLayer::default(), &mut h, false, Some(p), p),
-                "another BaseType"
-            );
-        }
-        {
-            let (mut h, p) = placeable_marker_host();
-            h.w.activity_mut(p).unwrap().active = false;
-            assert!(
-                !marked(&mut FloatyLayer::default(), &mut h, false, Some(p), p),
-                "inactive"
-            );
-            h.w.activity_mut(p).unwrap().active = true;
-            h.w.activity_mut(p).unwrap().deactivating = true;
-            assert!(
-                !marked(&mut FloatyLayer::default(), &mut h, false, Some(p), p),
-                "deactivating"
-            );
-        }
-        {
-            let (mut h, p) = placeable_marker_host();
-            show(&mut h.w, p, false);
-            assert!(!marked(&mut FloatyLayer::default(), &mut h, false, Some(p), p));
-        }
+        assert!(
+            marked(&mut FloatyLayer::default(), &mut h, false, Some(p), p),
+            "another BaseType"
+        );
     }
 
     /// 0x0074CAE4-0x0074CAEB: with its floaty made (+0x6C4), the next pass keeps the same one and adds none.
@@ -4135,8 +4075,8 @@ mod tests {
         }
     }
 
-    /// `Floaty::Update` (0x00764820) raises the owner's place by its height and 0.1 m (0x00AE7D70); a creature's height is its
-    /// apr_base cell as found, a 0 too (0x00748AAA), and the preset where the row has none.
+    /// `Floaty::Update` (0x00764820) raises the owner's place by its height and 0.1 m (0x00AE7D70); a creature's height
+    /// is its apr_base cell as found, a 0 too (0x00748AAA), and the preset where the row has none.
     #[test]
     fn update_0x00764820_raises_the_place_by_the_height_and_a_tenth() {
         let (mut h, ids) = host(1);
@@ -4222,7 +4162,8 @@ mod tests {
         Some((v[0], v[1], v[2]))
     }
 
-    /// 0x00764833: each update starts with the dirty byte (+0x21) cleared, so a stage place sent once is not sent again.
+    /// 0x00764833: each update starts with the dirty byte (+0x21) cleared, so a stage place sent once is not sent
+    /// again.
     #[test]
     fn update_0x00764820_clears_the_dirty_mark_each_update() {
         let scene = Sight::new();
@@ -4266,7 +4207,8 @@ mod tests {
         }
     }
 
-    /// 0x00764877-0x007648AB: a floaty fixed at a place (+0x22, a hit's) is put on the stage there; any other at its owner's place.
+    /// 0x00764877-0x007648AB: a floaty fixed at a place (+0x22, a hit's) is put on the stage there; any other at its
+    /// owner's place.
     #[test]
     fn update_0x00764820_a_fixed_floaty_stays_at_its_place() {
         let scene = Sight::new();
@@ -4285,7 +4227,8 @@ mod tests {
     ///
     /// 0x00764922-0x0076497F: an icon out of sight is not shown, and one shown is hidden as it goes out of sight.
     ///
-    /// 0x00764983-0x007649A0: only the explore, combat and party picker modes show a floaty; in another a shown one is hidden.
+    /// 0x00764983-0x007649A0: only the explore, combat and party picker modes show a floaty; in another a shown one is
+    /// hidden.
     ///
     /// 0x007649C8-0x007649D0: a floaty that should not show is hidden only if it was shown, once.
     #[test]
@@ -4299,29 +4242,25 @@ mod tests {
             assert_eq!(layer.pass(0.1, &scene).hide_ids, [id]);
             assert!(!layer.floaties[&id].shown);
         }
-        {
+        // The sight and the mode each: off, nothing shows; on, the icon shows; off again, it is hidden.
+        type Switch = fn(&Sight, bool);
+        let switches: [(&str, Switch); 2] = [
+            ("sight", |scene, on| scene.sight.set(on)),
+            ("mode", |scene, on| scene.mode.set(on)),
+        ];
+        for (name, switch) in switches {
             let scene = Sight::new();
-            scene.sight.set(false);
+            switch(&scene, false);
             let mut layer = FloatyLayer::default();
             let id = sight_icon(&mut layer, &scene);
-            let b = layer.pass(0.1, &scene);
-            assert!(b.show_ids.is_empty());
-            assert_eq!(*scene.asked.borrow(), [5], "the icon's owner asked");
-            scene.sight.set(true);
-            assert_eq!(layer.pass(0.1, &scene).show_ids, [id]);
-            scene.sight.set(false);
-            assert_eq!(layer.pass(0.1, &scene).hide_ids, [id]);
-        }
-        {
-            let scene = Sight::new();
-            scene.mode.set(false);
-            let mut layer = FloatyLayer::default();
-            let id = sight_icon(&mut layer, &scene);
-            assert!(layer.pass(0.1, &scene).show_ids.is_empty());
-            scene.mode.set(true);
-            assert_eq!(layer.pass(0.1, &scene).show_ids, [id]);
-            scene.mode.set(false);
-            assert_eq!(layer.pass(0.1, &scene).hide_ids, [id]);
+            assert!(layer.pass(0.1, &scene).show_ids.is_empty(), "{name} off");
+            if name == "sight" {
+                assert_eq!(*scene.asked.borrow(), [5], "the icon's owner asked");
+            }
+            switch(&scene, true);
+            assert_eq!(layer.pass(0.1, &scene).show_ids, [id], "{name} on");
+            switch(&scene, false);
+            assert_eq!(layer.pass(0.1, &scene).hide_ids, [id], "{name} off again");
         }
         {
             let scene = Sight::new();
@@ -4353,7 +4292,8 @@ mod tests {
         assert!(scene.asked.borrow().is_empty());
     }
 
-    /// The sight test is the icon's and the action bar's alike (`ActionBarFloaty::Update` 0x00764B20 runs the base's first).
+    /// The sight test is the icon's and the action bar's alike (`ActionBarFloaty::Update` 0x00764B20 runs the base's
+    /// first).
     #[test]
     fn update_0x00764820_an_action_bar_needs_sight() {
         let scene = Sight::new();
@@ -4368,8 +4308,8 @@ mod tests {
         assert_eq!(layer.pass(0.1, &scene).show_ids, [id]);
     }
 
-    /// 0x0076492F: an owner in a room not in view (+0x100 other than [`crate::world::rooms::RoomSeen::InView`]) is out of sight with no
-    /// ray cast.
+    /// 0x0076492F: an owner in a room not in view (+0x100 other than [`crate::world::rooms::RoomSeen::InView`]) is out
+    /// of sight with no ray cast.
     #[test]
     fn update_0x00764820_a_room_not_in_view_gives_no_sight() {
         use crate::world::rooms::{RoomSeen::InView, RoomSeen::NeverSeen, RoomSeen::SeenBefore};
@@ -4406,22 +4346,11 @@ mod tests {
         assert!(FrameScene(&h).in_sight(ids[0], at), "in view, a clear ray");
     }
 
-    /// 0x007649B1-0x007649B9: a floaty that should show is shown once (`Show` 0x007647E0), not again while it stays shown.
-    #[test]
-    fn update_0x00764820_shows_once() {
-        let scene = Sight::new();
-        let mut layer = FloatyLayer::default();
-        let id = sight_icon(&mut layer, &scene);
-        assert_eq!(layer.pass(0.1, &scene).show_ids, [id]);
-        assert!(layer.pass(0.1, &scene).show_ids.is_empty());
-        assert!(layer.floaties[&id].shown);
-    }
-
-    /// 0x00764A10-0x00764A32 (`Vector3::NotEquals3` 0x00764500): a shown floaty's x, y and distance from the camera are kept
-    /// and it is marked dirty when any of them changed; unchanged, it is not.
+    /// 0x00764A10-0x00764A32 (`Vector3::NotEquals3` 0x00764500): a shown floaty's x, y and distance from the camera are
+    /// kept and it is marked dirty when any of them changed; unchanged, it is not.
     ///
-    /// 0x007649D5: the stage place is taken only while shown, after the hide: a floaty hidden this update keeps the place it
-    /// had and is not dirty, so the place it comes back at is sent.
+    /// 0x007649D5: the stage place is taken only while shown, after the hide: a floaty hidden this update keeps the
+    /// place it had and is not dirty, so the place it comes back at is sent.
     #[test]
     fn update_0x00764820_keeps_the_stage_place_and_marks_dirty_by_its_change() {
         {
@@ -4452,8 +4381,9 @@ mod tests {
         }
     }
 
-    /// `CAmbientDialogManager::PlayLine` (0x006FE4A0): a line is its speaker's ambient message, the entry's line before it
-    /// removed; a voiced line shows only with the subtitles above 1; `EndEntry` (0x006FF020) removes the line's floaty.
+    /// `CAmbientDialogManager::PlayLine` (0x006FE4A0): a line is its speaker's ambient message, the entry's line before
+    /// it removed; a voiced line shows only with the subtitles above 1; `EndEntry` (0x006FF020) removes the line's
+    /// floaty.
     #[test]
     fn play_line_0x006fe4a0_replaces_the_entrys_line_and_end_entry_removes_it() {
         const ENTRY: u64 = 77;
@@ -4496,8 +4426,9 @@ mod tests {
     /// `CAmbientDialogManager::EndEntry` (0x006FF020): an ended entry's line floaty (+0x20 not -1) is removed
     /// (`RemoveFloaty` at 0x006FF080), and the other entries' lines, still playing, stay.
     ///
-    /// `EndEntry` (0x006FF020) of an entry with no floaty (+0x20 is -1: a voiced line with the subtitles at 1 shows none,
-    /// 0x006FF076 `JZ`) removes no floaty; and with no entry ended (the id held by none, 0x006FF059 `JZ`) nothing changes.
+    /// `EndEntry` (0x006FF020) of an entry with no floaty (+0x20 is -1: a voiced line with the subtitles at 1 shows
+    /// none, 0x006FF076 `JZ`) removes no floaty; and with no entry ended (the id held by none, 0x006FF059 `JZ`) nothing
+    /// changes.
     #[test]
     fn end_entry_0x006ff020_removes_only_the_ended_entrys_floaty() {
         {
@@ -4552,8 +4483,8 @@ mod tests {
         assert_eq!(scene.stats(ids[0]).name, format!("name {}", ids[0]));
     }
 
-    /// The layer's scene coming up runs its `OnShow` (0x00725200) once: each object of the area is given its plot icon then,
-    /// and not again while the scene stays up.
+    /// The layer's scene coming up runs its `OnShow` (0x00725200) once: each object of the area is given its plot icon
+    /// then, and not again while the scene stays up.
     #[test]
     fn on_show_0x00725200_runs_once_as_the_scene_comes_up() {
         let (mut h, ids) = host(1);
@@ -4594,55 +4525,39 @@ mod tests {
 
     /// 0x0063C11A-0x0063C12E: with a stage told, the pixel is over the screen's size and times the stage's.
     ///
-    /// 0x0063C0FD: the scaling follows the projection with no test of its flag: a place behind the camera is scaled too,
-    /// and the flag goes back as the projection gave it.
+    /// 0x0063C0FD: the scaling follows the projection with no test of its flag: a place behind the camera is scaled
+    /// too, and the flag goes back as the projection gave it.
     ///
     /// 0x0063C0FD, 0x0063C103: no stage told, or a width or a height at 0 or below, each on its own, leaves the pixel.
     #[test]
     fn world_to_stage_0x0063c0a0_scales_by_the_stage_over_the_screen() {
-        {
-            let screen = (1920.0, 1080.0);
-            let stage = Some((1024.0, 768.0));
-            assert_eq!(
-                world_to_stage((960.0, 540.0), true, stage, screen),
-                (512.0, 384.0, true)
-            );
-            assert_eq!(
-                world_to_stage((1920.0, 1080.0), true, stage, screen),
-                (1024.0, 768.0, true)
-            );
-            assert_eq!(world_to_stage((0.0, 0.0), true, stage, screen), (0.0, 0.0, true));
+        let screen = (1920.0, 1080.0);
+        let told = Some((1024.0, 768.0));
+        let centre = (960.0, 540.0);
+        // (case, pixel, the projection's flag, the stage told, the place given back)
+        let rows = [
+            ("centre", centre, true, told, (512.0, 384.0, true)),
+            ("far corner", (1920.0, 1080.0), true, told, (1024.0, 768.0, true)),
+            ("origin", (0.0, 0.0), true, told, (0.0, 0.0, true)),
+            ("behind the camera", centre, false, told, (512.0, 384.0, false)),
+            ("no stage told", centre, true, None, (960.0, 540.0, true)),
+            ("no stage told, behind", centre, false, None, (960.0, 540.0, false)),
+        ];
+        for (name, pixel, front, stage, want) in rows {
+            assert_eq!(world_to_stage(pixel, front, stage, screen), want, "{name}");
         }
-        {
-            let screen = (1920.0, 1080.0);
-            let stage = Some((1024.0, 768.0));
+        for stage in [
+            (0.0, 768.0),
+            (1024.0, 0.0),
+            (-1024.0, 768.0),
+            (1024.0, -768.0),
+            (0.0, 0.0),
+        ] {
             assert_eq!(
-                world_to_stage((960.0, 540.0), false, stage, screen),
-                (512.0, 384.0, false)
+                world_to_stage(centre, true, Some(stage), screen),
+                (960.0, 540.0, true),
+                "stage {stage:?}"
             );
-            assert_eq!(world_to_stage((960.0, 540.0), true, None, screen), (960.0, 540.0, true));
-            assert_eq!(
-                world_to_stage((960.0, 540.0), false, None, screen),
-                (960.0, 540.0, false)
-            );
-        }
-        {
-            let screen = (1920.0, 1080.0);
-            let px = (960.0, 540.0);
-            assert_eq!(world_to_stage(px, true, None, screen), (960.0, 540.0, true));
-            for stage in [
-                (0.0, 768.0),
-                (1024.0, 0.0),
-                (-1024.0, 768.0),
-                (1024.0, -768.0),
-                (0.0, 0.0),
-            ] {
-                assert_eq!(
-                    world_to_stage(px, true, Some(stage), screen),
-                    (960.0, 540.0, true),
-                    "stage {stage:?}"
-                );
-            }
         }
     }
 
@@ -4662,8 +4577,8 @@ mod tests {
         }
     }
 
-    /// 0x0063C0C4: with no camera nothing is written, so the floaty has no place and is not shown, where the same floaty
-    /// with a camera is.
+    /// 0x0063C0C4: with no camera nothing is written, so the floaty has no place and is not shown, where the same
+    /// floaty with a camera is.
     #[test]
     fn world_to_stage_0x0063c0a0_no_camera_gives_no_place() {
         let mut layer = FloatyLayer::default();
@@ -4692,32 +4607,24 @@ mod tests {
     /// 0x0063CDEF: the release queues the floaty's destroy (`QueueDestroy` 0x007647D0), once, after RemoveFloaty's hide
     /// (0x0063DD48).
     ///
-    /// 0x0063CE01: the re-Init is given announce 0, so it queues no create (0x00764A66, 0x00764B05, 0x00764C78); the release
-    /// sends nothing for the id but its hide and destroy.
+    /// 0x0063CE01: the re-Init is given announce 0, so it queues no create (0x00764A66, 0x00764B05, 0x00764C78); the
+    /// release sends nothing for the id but its hide and destroy.
     #[test]
     fn release_floaty_0x0063cde0_queues_the_destroy_once_and_nothing_else() {
-        {
-            let mut layer = FloatyLayer::default();
-            let id = shown_icon(&mut layer);
-            layer.show_floaty_icon(5, "");
-            let b = layer.pass(0.1, &Still { shows: true });
-            assert_eq!(b.hide_ids, [id]);
-            assert_eq!(b.destroy_ids, [id]);
-        }
-        {
-            let mut layer = FloatyLayer::default();
-            let id = shown_icon(&mut layer);
-            layer.show_floaty_icon(5, "");
-            let b = layer.pass(0.1, &Still { shows: true });
-            assert!(!b.create_ids.contains(&id));
-            assert!(!b.show_ids.contains(&id));
-            assert!(!b.update_ids.contains(&id));
-            assert!(!b.icon_ids.contains(&id));
-        }
+        let mut layer = FloatyLayer::default();
+        let id = shown_icon(&mut layer);
+        layer.show_floaty_icon(5, "");
+        let b = layer.pass(0.1, &Still { shows: true });
+        assert_eq!(b.hide_ids, [id]);
+        assert_eq!(b.destroy_ids, [id]);
+        assert!(!b.create_ids.contains(&id));
+        assert!(!b.show_ids.contains(&id));
+        assert!(!b.update_ids.contains(&id));
+        assert!(!b.icon_ids.contains(&id));
     }
 
-    /// The released floaty is out of the layer: no later frame updates, shows or hides it, a second removal finds nothing
-    /// to release (0x0063DD2D), and its id is never given again (the counter 0x00C343C4 only goes up).
+    /// The released floaty is out of the layer: no later frame updates, shows or hides it, a second removal finds
+    /// nothing to release (0x0063DD2D), and its id is never given again (the counter 0x00C343C4 only goes up).
     #[test]
     fn release_floaty_0x0063cde0_the_floaty_is_gone_for_good() {
         let mut layer = FloatyLayer::default();
@@ -4736,8 +4643,8 @@ mod tests {
         assert_ne!(b.create_ids[0], id, "the id is not given again");
     }
 
-    /// 0x0063CE01 and `Floaty::Init` 0x00764580: nothing of a released floaty is carried into the next one, even the owner's
-    /// next of the same kind: it is not shown until its own update shows it, and its place is sent afresh.
+    /// 0x0063CE01 and `Floaty::Init` 0x00764580: nothing of a released floaty is carried into the next one, even the
+    /// owner's next of the same kind: it is not shown until its own update shows it, and its place is sent afresh.
     #[test]
     fn release_floaty_0x0063cde0_the_next_floaty_starts_fresh() {
         let mut layer = FloatyLayer::default();
@@ -4787,8 +4694,8 @@ mod tests {
         }
     }
 
-    /// 0x00764591, 0x00764596: each floaty is its owner's (+0x10) and filed under its own id (+0x14): the place sent for
-    /// each id is its own owner's.
+    /// 0x00764591, 0x00764596: each floaty is its owner's (+0x10) and filed under its own id (+0x14): the place sent
+    /// for each id is its own owner's.
     #[test]
     fn floaty_init_0x00764580_owned_by_its_object_under_its_own_id() {
         let mut layer = FloatyLayer::default();
@@ -4805,14 +4712,14 @@ mod tests {
         assert_eq!(b.update_values[5], 700.0, "owner 7's place");
     }
 
-    /// 0x00764599: a floaty starts not shown: nothing in the frame it is made, a show at its first update, and one that its
-    /// update never shows is never hidden.
+    /// 0x00764599: a floaty starts not shown: nothing in the frame it is made, a show at its first update, and one that
+    /// its update never shows is never hidden.
     ///
     /// 0x00764584-0x0076458E: the lifetime starts at -1.0 (0x00AE2E00), never running out: a floaty whose kind gives it
     /// none (an icon, a stats floaty) is kept however long the frames.
     ///
-    /// 0x0076459C, 0x0076459F: a floaty starts neither expired nor dirty: in the frame it is made it is not removed and no
-    /// place is sent for it.
+    /// 0x0076459C, 0x0076459F: a floaty starts neither expired nor dirty: in the frame it is made it is not removed and
+    /// no place is sent for it.
     #[test]
     fn floaty_init_0x00764580_starts_unshown_unexpired_clean_and_untimed() {
         {
@@ -4897,7 +4804,8 @@ mod tests {
         assert_eq!(b.update_offsets, [1]);
     }
 
-    /// `Floaty::Hide` (0x00764800) clears the shown byte (+0x18): a floaty hidden and then back on screen is shown again.
+    /// `Floaty::Hide` (0x00764800) clears the shown byte (+0x18): a floaty hidden and then back on screen is shown
+    /// again.
     ///
     /// `Floaty::Hide` (0x00764800) files the id (+0x14) in the hide batch on the pass the floaty goes off screen.
     #[test]
@@ -4981,8 +4889,8 @@ mod tests {
         assert_eq!(b.hide_ids, [message, icon6], "the rest still update");
     }
 
-    /// 0x0063E7C9: a floaty still in the create list is passed over: not shown, not placed, its lifetime not counted down
-    /// even by a long frame; the next update places it.
+    /// 0x0063E7C9: a floaty still in the create list is passed over: not shown, not placed, its lifetime not counted
+    /// down even by a long frame; the next update places it.
     #[test]
     fn update_0x0063e5b0_skips_a_floaty_made_this_frame() {
         let mut layer = FloatyLayer::default();
@@ -5013,8 +4921,8 @@ mod tests {
         assert_eq!(b.update_ids, [1, 2, 3]);
     }
 
-    /// 0x0063E6B4-0x0063E6D7 and 0x0063E93F-0x0063E95C: each owner's messages stack from N (the oldest) to 1 (the newest),
-    /// each owner on its own; a floaty that is no message has offset 0.
+    /// 0x0063E6B4-0x0063E6D7 and 0x0063E93F-0x0063E95C: each owner's messages stack from N (the oldest) to 1 (the
+    /// newest), each owner on its own; a floaty that is no message has offset 0.
     #[test]
     fn update_0x0063e5b0_stacks_each_owners_messages_oldest_highest() {
         let mut layer = FloatyLayer::default();
@@ -5066,8 +4974,8 @@ mod tests {
         assert_eq!(b.destroy_ids, [hit]);
     }
 
-    /// 0x0063E841: an expired message takes its owner's count down as it goes, so the newer messages keep the offset counted
-    /// without it in that update; the older ones were counted with it and drop at the next.
+    /// 0x0063E841: an expired message takes its owner's count down as it goes, so the newer messages keep the offset
+    /// counted without it in that update; the older ones were counted with it and drop at the next.
     #[test]
     fn update_0x0063e5b0_an_expired_message_leaves_the_stack() {
         let mut layer = FloatyLayer::default();
@@ -5125,8 +5033,8 @@ mod tests {
         );
     }
 
-    /// 0x0063F967: `ProcessBatchUpdates` follows when any array was set; with no array (nothing queued, or only the direct
-    /// calls: a status line, an action bar) there is none to set and no call.
+    /// 0x0063F967: `ProcessBatchUpdates` follows when any array was set; with no array (nothing queued, or only the
+    /// direct calls: a status line, an action bar) there is none to set and no call.
     #[test]
     fn update_0x0063e5b0_no_arrays_no_process_call() {
         let mut layer = FloatyLayer::default();
@@ -5143,8 +5051,9 @@ mod tests {
 
     /// 0x0063F97D-0x0063FAA1: the lists are emptied after the update: each entry is sent once.
     ///
-    /// 0x0063E5FA: until the movie is found nothing is updated and nothing emptied: what was queued meanwhile (a create, a
-    /// message, a removal) comes whole in the first update, and a batch not yet taken keeps the next ones after it.
+    /// 0x0063E5FA: until the movie is found nothing is updated and nothing emptied: what was queued meanwhile (a
+    /// create, a message, a removal) comes whole in the first update, and a batch not yet taken keeps the next ones
+    /// after it.
     #[test]
     fn update_0x0063e5b0_empties_the_lists_after_sending_and_keeps_them_until_the_movie_takes_them() {
         {
