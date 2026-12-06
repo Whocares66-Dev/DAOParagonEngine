@@ -154,20 +154,9 @@ fn the_tracking_range_is_rounded_to_a_float_once() {
 /// A script command run by `caller` with [`tables`] at hand, as the game always has them: the party's tracking reads them
 /// at each working out (`UpdateSurvival` 0x00631F30, 0x006320F2..0x006321B3).
 fn call_with_tables(w: &mut World, caller: u32, command: u16, args: &[Value]) {
-    use crate::scripting::machine::{Machine, Op, Script};
-    let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
-    ops.push(Op::Action {
-        command,
-        args: args.len() as u8,
-    });
-    ops.push(Op::Retn);
-    let script = std::sync::Arc::new(Script::assemble("t", ops));
     let data = tables(None);
-    let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = Some(&data);
-    let mut m = Machine::default();
-    m.caller = caller;
-    m.run(&script, &mut f).unwrap();
+    let (ran, _) = crate::test_support::call_with_data(w, Some(&data), caller, command, args, args.len() as u8);
+    ran.unwrap();
 }
 
 /// AddAbility (253) run by a script with [`tables`].

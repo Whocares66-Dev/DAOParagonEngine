@@ -151,19 +151,9 @@ fn trigger_perception_takes_the_perceiver_first() {
 /// TriggerPerception run in a script with `args` (the first on top) and `data` as the install's: the stack it leaves,
 /// or none where the script aborted.
 fn run(w: &mut World, data: Option<&dyn crate::world::game::Data>, args: &[Value]) -> Option<Vec<Value>> {
-    use crate::scripting::machine::{Machine, Op, Script};
-    let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
-    ops.push(Op::Action {
-        command: TRIGGER_PERCEPTION,
-        args: args.len() as u8,
-    });
-    ops.push(Op::Retn);
-    let script = std::sync::Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = data;
-    machine.run(&script, &mut f).ok()?;
-    Some(machine.stack().to_vec())
+    let (ran, stack) =
+        crate::test_support::call_with_data(w, data, OBJECT_INVALID, TRIGGER_PERCEPTION, args, args.len() as u8);
+    ran.ok().map(|()| stack)
 }
 
 /// If a script calls TriggerPerception with an argument that is no object, then perception shall immediately take no

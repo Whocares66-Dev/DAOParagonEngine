@@ -955,3 +955,24 @@ impl crate::world::state::record::Sink for Fields {
 pub(crate) fn ms_at(w: &crate::world::World, seconds: f64) -> i64 {
     w.world_ms() + ((seconds - w.clock().now) * 1000.0).round() as i64
 }
+
+/// [`call_counted`] with the tables `data` where given, the run's failure kept: how the run ended and the stack it left.
+pub(crate) fn call_with_data(
+    w: &mut World,
+    data: Option<&dyn crate::world::game::Data>,
+    caller: u32,
+    command: u16,
+    cells: &[Value],
+    args: u8,
+) -> (Result<(), crate::scripting::machine::Error>, Vec<Value>) {
+    let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
+    ops.push(Op::Action { command, args });
+    ops.push(Op::Retn);
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.caller = caller;
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.tables = data;
+    let ran = machine.run(&script, &mut f);
+    (ran, machine.stack().to_vec())
+}

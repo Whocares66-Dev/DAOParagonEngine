@@ -708,20 +708,10 @@ pub(super) fn call_declared(w: &mut World, command: u16, args: &[Value]) -> Vec<
 /// A script command run by `caller` over an install whose every template loads ([`crate::test_support::EveryTemplate`]),
 /// as CreateObject needs one; what it leaves on the stack.
 pub(super) fn call_made(w: &mut World, caller: u32, command: u16, args: &[Value]) -> Vec<Value> {
-    use crate::scripting::machine::{Machine, Op};
-    let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
-    ops.push(Op::Action {
-        command,
-        args: args.len() as u8,
-    });
-    ops.push(Op::Retn);
-    let script = Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    machine.caller = caller;
-    let mut f = functions(w);
-    f.game.tables = Some(&crate::test_support::EveryTemplate);
-    machine.run(&script, &mut f).expect("the command runs");
-    machine.stack().to_vec()
+    let data = Some(&crate::test_support::EveryTemplate as &dyn crate::world::game::Data);
+    let (ran, stack) = crate::test_support::call_with_data(w, data, caller, command, args, args.len() as u8);
+    ran.expect("the command runs");
+    stack
 }
 
 /// `c`'s template declaring its local int `name` as `value`, as the template's load leaves it.
@@ -3741,19 +3731,11 @@ pub(super) fn in_shape_asked(w: &mut World, among: Option<&[u32]>, shape: &Shape
     } else {
         GET_OBJECTS_IN_SHAPE
     };
-    let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
-    ops.push(Op::Action {
-        command,
-        args: cells.len() as u8,
-    });
-    ops.push(Op::Retn);
-    let script = Arc::new(Script::assemble("shape", ops));
-    let mut machine = Machine::default();
-    machine.caller = w.module();
-    let mut f = functions(w);
-    f.game.tables = Some(&SPACES);
-    machine.run(&script, &mut f).expect("the shape's command runs");
-    match machine.stack() {
+    let module = w.module();
+    let (ran, stack) =
+        crate::test_support::call_with_data(w, Some(&SPACES), module, command, &cells, cells.len() as u8);
+    ran.expect("the shape's command runs");
+    match stack.as_slice() {
         [Value::Array(kind, ids)] if *kind == crate::world::objects::script_commands::OBJECTS => {
             ids.to_vec().iter().filter_map(Value::object).collect()
         }

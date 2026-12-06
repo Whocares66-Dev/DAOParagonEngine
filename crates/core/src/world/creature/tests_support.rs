@@ -46,20 +46,9 @@ impl crate::world::game::Data for AddRows {
 /// One of the abilities' script commands (HasAbility 252, AddAbility 253, RemoveAbility 254: the native 0x00669AB0)
 /// run with `args` and [`AddRows`]; what it left on the stack, or its failure.
 pub(crate) fn ability_command(w: &mut World, command: u16, args: &[Value]) -> Result<Vec<Value>, String> {
-    use crate::scripting::machine::{Machine, Op, Script};
-    let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
-    ops.push(Op::Action {
-        command,
-        args: args.len() as u8,
-    });
-    ops.push(Op::Retn);
-    let script = std::sync::Arc::new(Script::assemble("t", ops));
-    let mut machine = Machine::default();
-    machine.caller = w.hero();
-    let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = Some(&AddRows);
-    machine.run(&script, &mut f).map_err(|e| format!("{e:?}"))?;
-    Ok(machine.stack().to_vec())
+    let hero = w.hero();
+    let (ran, stack) = crate::test_support::call_with_data(w, Some(&AddRows), hero, command, args, args.len() as u8);
+    ran.map(|()| stack).map_err(|e| format!("{e:?}"))
 }
 
 /// A creature outside the party, in the hero's area.

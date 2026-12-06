@@ -9,7 +9,6 @@ use crate::scripting::commands::names::{
     SET_CREATURE_RACIAL_TYPE, SET_CREATURE_RANK, SET_LOC_NAME, SET_OBJECT_ALWAYS_VISIBLE, SET_REACTION_OVERRIDE,
     SET_STEALTH_ENABLED, SHOW_AS_ALLY_ON_MAP,
 };
-use crate::scripting::machine::{Machine, Op, Script};
 use crate::test_support::trace::Trace;
 use std::sync::Arc;
 
@@ -60,19 +59,8 @@ fn run(
     args: &[Value],
     data: Option<&dyn crate::world::game::Data>,
 ) -> Result<Vec<Value>, String> {
-    let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
-    ops.push(Op::Action {
-        command,
-        args: args.len() as u8,
-    });
-    ops.push(Op::Retn);
-    let script = Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    machine.caller = caller;
-    let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = data;
-    machine.run(&script, &mut f).map_err(|e| format!("{e:?}"))?;
-    Ok(machine.stack().to_vec())
+    let (ran, stack) = crate::test_support::call_with_data(w, data, caller, command, args, args.len() as u8);
+    ran.map(|()| stack).map_err(|e| format!("{e:?}"))
 }
 
 /// A case of a new race: the race the creature holds, the race given, the LOD class it is filed under after.
