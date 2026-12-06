@@ -41,7 +41,6 @@ use crate::game::commands::animation::PlayRows;
 use crate::game::commands::animation::PlayingAnimation;
 use crate::game::effects::animation::object_animation_loops;
 use crate::game::performing::PAUSE_ROW;
-use crate::game::performing::row_loops;
 use crate::math::Vec3;
 use crate::world::properties::TreeOrder;
 
@@ -133,7 +132,11 @@ pub(super) fn run<N>(
     match next {
         AnimationStep::Run { play, seconds, blend } => {
             if let Some(row) = play {
-                host.play_row(row, blend, row_loops(cx.game.tables(), row));
+                host.play_row(
+                    row,
+                    blend,
+                    object_animation_loops(cx.game.world, cx.game.tables(), object, row),
+                );
             }
             if setting_up {
                 place(cx, host, &step.playing);

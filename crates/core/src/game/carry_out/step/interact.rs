@@ -46,7 +46,7 @@ use crate::game::commands::interact;
 pub use crate::game::commands::interact::Interacting;
 use crate::game::commands::interact::Step;
 use crate::game::commands::interact::Turn;
-use crate::game::performing::row_loops;
+use crate::game::effects::animation::object_animation_loops;
 use crate::game::sync::Placement;
 use crate::game::sync::clip_placement;
 use crate::game::sync::placed_clip_fades;
@@ -169,7 +169,7 @@ fn play_phase<N>(
         host.playing_row(),
     )?;
     let row = clips.row;
-    let looping = row_loops(data, row);
+    let looping = object_animation_loops(cx.game.world, data, object, row);
     let length = host.played_clip_seconds(row);
     let step_length = if looping {
         length.unwrap_or(0.0)
@@ -196,7 +196,7 @@ fn play_phase<N>(
             st.partner,
             other.row,
             placed_blend(placement.as_ref()),
-            row_loops(data, other.row),
+            object_animation_loops(cx.game.world, data, st.partner, other.row),
             placement,
         );
     }

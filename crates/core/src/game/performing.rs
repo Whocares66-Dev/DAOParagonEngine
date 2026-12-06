@@ -235,9 +235,17 @@ pub fn disables_look_at(data: &dyn Data, row: i32) -> bool {
             .is_some_and(|v| v != 0)
 }
 
-/// Whether a row's clip loops: the tree node's flag decides (`AnimBase::IsAnimationLooping` 0x00A5E940, asked by 0x00695390),
-/// the animation table's Type bit 0 only for a clip no tree has. The two agree on every row of humanoid.anb (lib-agent-2,
-/// the review of #385); monster trees were not compared. Row 1, the pause, loops.
+/// Whether a row's clip loops by the animation table alone: its Type bit 0, and row 1, the pause. This is not the exe's rule
+/// for an object with a model: `AnimBase::IsAnimationLooping` (0x00A5E940, asked by `CCObject::IsAnimationLooping`
+/// 0x00695390) takes the tree node's flag where a tree of the creature's has the clip, the Type bit only where none has
+/// ([`crate::game::effects::animation::object_animation_loops`], which a caller holding the object asks). The two differ: of
+/// the 4,252 pairs of a creature tree's clip node (anims.erf with the patches over it, 1,113 trees) and the Animations row
+/// of its AnimName, 76 in 49 trees disagree, among them every monster dialogue tree's comm_v1 to comm_v3 (Type 5, looping;
+/// the node plays once), humanoid_overlay.anb's look rows and noble.anb's greetings.
+///
+/// Left: its callers that do not yet ask the model, the body's next row (`PlayingRows::play`, which `SetCurrentAnimation`
+/// 0x00A5FCC0 works out by `IsAnimationLooping`) and the app's performer (play_rows.rs, mode_trees.rs, stepping.rs, death.rs,
+/// area_contents.rs), each to be handed the object's [`crate::world::game::Data::clip_loops`] answer.
 pub fn row_loops(data: &dyn Data, row: i32) -> bool {
     row == 1 || row_type_loops(data, row)
 }

@@ -206,7 +206,9 @@ pub fn play(
         blend = 1000.0 / fade as f32;
     }
     if is_request_row(data, row) {
-        let looping = crate::game::performing::row_loops(data, row);
+        // `CCObject::IsAnimationLooping` (0x00695390), which `Play` asks of a request row: the model's tree before the
+        // table's Type bit.
+        let looping = crate::game::effects::animation::object_animation_loops(world, data, object, row);
         if let Some(requests) = world.made_part(object, Requests::default) {
             requests.queue_play_request(row, looping, speed);
         }
@@ -390,6 +392,55 @@ mod tests {
         let rows = anim_base(vec![(150, 0, 160), (160, 0, 60)]);
         assert_eq!(play_on(&mut w, &rows, c, 150, -1.0, &|r| r < 100), None);
         assert_eq!(crate::test_support::look_at_resumes(&w, c), 0);
+    }
+
+    /// `CCObject::Play` (0x0069B3D0) queues a request row (Type bit 2) held where `CCObject::IsAnimationLooping` (0x00695390)
+    /// says it loops, else once; that asks the creature's tree before the Type bit (`AnimBase::IsAnimationLooping`
+    /// 0x00A5E940). humanoid_overlay.anb's lookcenter (row 4, Type 2) loops by its node though its Type bit 0 is clear, so it
+    /// is held; a node that plays once, or no tree with the clip and the bit clear, is queued once.
+    #[test]
+    fn ccobject_play_queues_a_request_by_the_trees_loop_flag() {
+        struct Tree(crate::test_support::TableRows, Option<bool>);
+        impl Data for Tree {
+            fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
+                self.0.m2da_int(table, column, row, file)
+            }
+            fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32> {
+                self.0.m2da_float(table, column, row, file)
+            }
+            fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String> {
+                self.0.m2da_string(table, column, row, file)
+            }
+            fn clip_loops(&self, _: i32, _: i32, _: i32) -> crate::animation::ClipNodeLoops {
+                Some(self.1)
+            }
+        }
+        /// Fixture: the Animations row of lookcenter, and its Type (bit 2 alone: a request row that does not loop by the table).
+        const LOOK_CENTER: i32 = 4;
+        const REQUEST_TYPE: i32 = 2;
+        let rows = anim_base(vec![(LOOK_CENTER, REQUEST_TYPE, 0)]).text(
+            crate::test_support::ANY,
+            "AnimName",
+            LOOK_CENTER,
+            "lookcenter",
+        );
+        for (node, held) in [(Some(true), true), (Some(false), false), (None, false)] {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            let data = Tree(rows.clone(), node);
+            let animation = Animation {
+                base: true,
+                has: &|_| true,
+                step_ms: &|_| 1000,
+            };
+            assert_eq!(play(&mut w, &data, c, LOOK_CENTER, 1.0, -1.0, &animation), None);
+            let r = w.animation_requests(c).unwrap();
+            assert_eq!(
+                (r.held.len(), r.once.len()),
+                (usize::from(held), usize::from(!held)),
+                "{node:?}"
+            );
+        }
     }
 
     /// `QueueAnimationRequest` (0x0069A6E0) pushes onto the end of the held queue (+0x178, 0x0069A734); the once-queue

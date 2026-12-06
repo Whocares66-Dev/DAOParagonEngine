@@ -334,7 +334,7 @@ fn top_shown(world: &World, object: u32) -> Option<&EffectData> {
 /// `SkipToStateLoop` (0x00696060, [`crate::animation::skip_to_state_loop`]) from the creature's current row `current`, so a
 /// creature already in the row's state goes straight to its loop. None where no effect is shown.
 pub fn effect_start_row(world: &World, object: u32, data: &dyn Data, current: i32) -> Option<i32> {
-    use crate::game::performing::{row_loops, row_transition};
+    use crate::game::performing::row_transition;
     let e = top_shown(world, object)?;
     let animation = if e.kind == EFFECT_PARALYZE { 0 } else { e.animation };
     // `GetAnimState` answers -1 for a row or a cell that is missing, not 0 (`SkipToStateLoop` 0x00696060, 0x0069607E, the compare and the
@@ -345,7 +345,7 @@ pub fn effect_start_row(world: &World, object: u32, data: &dyn Data, current: i3
     } else {
         let rows = crate::animation::StateRows {
             state: &state,
-            loops: &|r| row_loops(data, r),
+            loops: &|r| object_animation_loops(world, data, object, r),
             transition_to: &|r| row_transition(data, r),
         };
         crate::animation::skip_to_state_loop(&rows, current, animation)
