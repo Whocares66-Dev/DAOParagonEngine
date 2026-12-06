@@ -45,9 +45,9 @@ use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 use daolib_sys::Cloth;
 use paragon_core::physics::cloth::{Attachment, external_acceleration, held};
-use paragon_core::physics::cloth_wind::ClothWindBlock;
-use paragon_core::physics::cloth_wind::GustTrain;
-use paragon_core::physics::cloth_wind::{bounding_sphere_centre, bounding_sphere_radius, cloth_runs, is_near};
+use paragon_core::physics::cloth_wind::{
+    ClothWindBlock, GustTrain, bounding_sphere_centre, bounding_sphere_radius, cloth_runs, is_near,
+};
 use paragon_core::physics::physics_scene::MAX_TIMESTEP;
 
 /// The physics scene's gravity along z, which a cloth with the gravity flag falls by: -9.8 (`g_physicsGravityZ`, the
@@ -114,7 +114,10 @@ pub struct Sheet {
 /// (left, see the module).
 pub fn top_row(rest: &[Vec3]) -> Vec<usize> {
     let top = rest.iter().map(|p| p.z).fold(f32::MIN, f32::max);
-    (0..rest.len()).filter(|&i| rest[i].z >= top - HELD_BAND).collect()
+    rest.iter()
+        .enumerate()
+        .filter_map(|(i, p)| (p.z >= top - HELD_BAND).then_some(i))
+        .collect()
 }
 
 /// The vertices a cloth at `rest` is held at (`PhysicsCloth::AttachToShapes` 0x008304F0, core's
@@ -159,7 +162,11 @@ impl Sheet {
         Self {
             places: rest.to_vec(),
             before: rest.to_vec(),
-            held: (0..rest.len()).map(|i| held.contains(&i).then_some(rest[i])).collect(),
+            held: rest
+                .iter()
+                .enumerate()
+                .map(|(i, p)| held.contains(&i).then_some(*p))
+                .collect(),
             stretch,
             bend,
             indices: indices.to_vec(),
@@ -188,15 +195,15 @@ impl Sheet {
             accel += Vec3::new(0.0, 0.0, SCENE_GRAVITY_Z);
         }
         let keep = if solver.damped { 1.0 - solver.damping } else { 1.0 };
-        for i in 0..self.places.len() {
-            if let Some(at) = self.held[i] {
-                self.places[i] = at;
-                self.before[i] = at;
+        for ((place, before), held) in self.places.iter_mut().zip(&mut self.before).zip(&self.held) {
+            if let Some(at) = *held {
+                *place = at;
+                *before = at;
                 continue;
             }
-            let now = self.places[i];
-            self.places[i] = now + (now - self.before[i]) * keep + accel * dt * dt;
-            self.before[i] = now;
+            let now = *place;
+            *place = now + (now - *before) * keep + accel * dt * dt;
+            *before = now;
         }
         for _ in 0..solver.iterations {
             self.relax(solver.stretch, false);
@@ -207,22 +214,29 @@ impl Sheet {
     }
 
     fn relax(&mut self, stiffness: f32, bending: bool) {
-        let list = if bending { &self.bend } else { &self.stretch };
-        for &(a, b, length) in list.clone().iter() {
-            let delta = self.places[b] - self.places[a];
+        let Self {
+            places,
+            held,
+            stretch,
+            bend,
+            ..
+        } = self;
+        let list = if bending { bend } else { stretch };
+        for &(a, b, length) in list.iter() {
+            let delta = places[b] - places[a];
             let distance = delta.length();
             if distance < 1e-6 {
                 continue;
             }
             let correction = delta * ((distance - length) / distance * stiffness);
-            let (wa, wb) = (self.held[a].is_none(), self.held[b].is_none());
+            let (wa, wb) = (held[a].is_none(), held[b].is_none());
             match (wa, wb) {
                 (true, true) => {
-                    self.places[a] += correction * 0.5;
-                    self.places[b] -= correction * 0.5;
+                    places[a] += correction * 0.5;
+                    places[b] -= correction * 0.5;
                 }
-                (true, false) => self.places[a] += correction,
-                (false, true) => self.places[b] -= correction,
+                (true, false) => places[a] += correction,
+                (false, true) => places[b] -= correction,
                 (false, false) => {}
             }
         }
@@ -323,17 +337,15 @@ impl ClothNode {
 /// The cloth's mesh at rest, in the node's frame: positions, normals, texture coordinates twice (the second the
 /// lightmap set the shaders' layout has) and a tangent frame the Cloth1 shader does not read (the game leaves it zero).
 pub fn rest_mesh(cloth: &Cloth) -> Mesh {
-    let places: Vec<[f32; 3]> = cloth.positions.clone();
-    let rest: Vec<Vec3> = places.iter().map(|p| Vec3::from_array(*p)).collect();
-    let sheet = Sheet::new(&rest, &cloth.indices, &[]);
-    let normals: Vec<[f32; 3]> = sheet.normals().iter().map(|n| n.to_array()).collect();
-    let tangents: Vec<[f32; 4]> = sheet
-        .normals()
+    let rest: Vec<Vec3> = cloth.positions.iter().map(|p| Vec3::from_array(*p)).collect();
+    let normals = Sheet::new(&rest, &cloth.indices, &[]).normals();
+    let tangents: Vec<[f32; 4]> = normals
         .iter()
         .map(|n| n.any_orthonormal_vector().extend(1.0).to_array())
         .collect();
+    let normals: Vec<[f32; 3]> = normals.iter().map(|n| n.to_array()).collect();
     Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, places)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, cloth.positions.clone())
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
         .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, tangents)
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, cloth.uvs.clone())
@@ -377,7 +389,7 @@ fn simulate_cloth(
                 .map(|p| world_from_node.transform_point3(*p))
                 .collect();
             let held = held_vertices(&rest, &cloth.attachments);
-            cloth.sheet = Some(Sheet::new(&rest, &cloth.indices.clone(), &held));
+            cloth.sheet = Some(Sheet::new(&rest, &cloth.indices, &held));
             cloth.wind = wind.0.map(GustTrain::new);
         }
         // The camera in the game's frame against the sheet's centre (0x00563A3A-0x00563A73), and the sheet's bounding
@@ -642,20 +654,7 @@ mod tests {
     /// A cloth node, the banner, at the root.
     fn spawn_cloth(app: &mut App) -> Entity {
         let (places, indices) = banner();
-        let cloth = Cloth {
-            material: String::new(),
-            stretching_stiffness: 1.0,
-            bending_stiffness: 0.1,
-            damping: 0.0,
-            density: 1.0,
-            solver_iterations: 5,
-            external_acceleration: [0.0; 3],
-            flags: Cloth::GRAVITY,
-            positions: places.iter().map(|p| p.to_array()).collect(),
-            uvs: vec![[0.0, 0.0]; places.len()],
-            indices,
-            attachments: read_to_object(),
-        };
+        let cloth = cloth_of(&places, indices);
         app.world_mut()
             .spawn((
                 ClothNode::new(&cloth, Handle::default()),
@@ -663,6 +662,16 @@ mod tests {
                 InheritedVisibility::VISIBLE,
             ))
             .id()
+    }
+
+    /// The cloth's wind as it stands.
+    fn wind(app: &App, cloth: Entity) -> GustTrain {
+        app.world()
+            .get::<ClothNode>(cloth)
+            .expect("cloth")
+            .wind
+            .clone()
+            .expect("wind")
     }
 
     fn taken(app: &App, cloth: Entity) -> Option<ClothWindBlock> {
@@ -725,10 +734,9 @@ mod tests {
 
     /// The cloth's mesh positions, in its node's frame.
     fn drawn(app: &App, cloth: Entity) -> Vec<Vec3> {
-        let handle = &app.world().get::<ClothNode>(cloth).expect("cloth").mesh;
-        let mesh = app.world().resource::<Assets<Mesh>>().get(handle).expect("mesh");
-        let places = mesh.attribute(Mesh::ATTRIBUTE_POSITION).expect("positions");
-        places
+        mesh_of(app, cloth)
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .expect("positions")
             .as_float3()
             .expect("float3")
             .iter()
@@ -867,14 +875,8 @@ mod tests {
     /// 0x00563A5E: an unordered compare (a NaN distance) sets C0, C2 and C3 and is taken as near.
     #[test]
     fn a_nan_distance_runs() {
-        let mut app = App::new();
-        app.add_plugins(ClothPlugin)
-            .init_resource::<Time>()
-            .init_resource::<Assets<Mesh>>()
-            .insert_resource(LevelClothWind(Some(block())));
-        app.world_mut().spawn((LevelRoot, GlobalTransform::IDENTITY));
-        app.world_mut()
-            .spawn((Camera3d::default(), GlobalTransform::from_translation(Vec3::NAN)));
+        let mut app = world_with(Some(block()));
+        put_eye(&mut app, Vec3::NAN);
         banner_at(&mut app, Vec3::new(500.0, 0.0, 0.0));
         frame(&mut app, 0.05);
         assert!(wind_ran(&app));
@@ -928,14 +930,7 @@ mod tests {
         let mut once = GustTrain::new(block());
         let mut random = paragon_core::physics::cloth_wind::ClothRandom::default();
         once.update(0.05, &mut random);
-        let train = app
-            .world()
-            .get::<ClothNode>(cloth)
-            .expect("cloth")
-            .wind
-            .clone()
-            .expect("wind");
-        assert_eq!(train.get_wind_vector(), once.get_wind_vector());
+        assert_eq!(wind(&app, cloth).get_wind_vector(), once.get_wind_vector());
         // The scene's substep, which the sheet is solved by, would have advanced it differently.
         let mut stepped = GustTrain::new(block());
         let mut random = paragon_core::physics::cloth_wind::ClothRandom::default();
@@ -949,13 +944,7 @@ mod tests {
         let mut app = world_with(Some(block()));
         let cloth = banner_at(&mut app, Vec3::ZERO);
         frame(&mut app, 0.05);
-        let before = app
-            .world()
-            .get::<ClothNode>(cloth)
-            .expect("cloth")
-            .wind
-            .clone()
-            .expect("wind");
+        let before = wind(&app, cloth);
         let drawn_before = format!("{:?}", app.world().resource::<ClothRandom>());
         // The camera walks away: the sheet stays where it was born.
         let eye = app
@@ -968,14 +957,7 @@ mod tests {
             .entity_mut(eye)
             .insert(GlobalTransform::from_translation(Vec3::new(500.0, 0.0, 0.0)));
         frame(&mut app, 0.05);
-        let after = app
-            .world()
-            .get::<ClothNode>(cloth)
-            .expect("cloth")
-            .wind
-            .clone()
-            .expect("wind");
-        assert_eq!(format!("{:?}", after), format!("{:?}", before));
+        assert_eq!(wind_of(&app, cloth), format!("{before:?}"));
         assert_eq!(format!("{:?}", app.world().resource::<ClothRandom>()), drawn_before);
     }
 
@@ -997,7 +979,7 @@ mod tests {
 
     /// The cloth's wind as it stands, every field.
     fn wind_of(app: &App, cloth: Entity) -> String {
-        format!("{:?}", app.world().get::<ClothNode>(cloth).expect("cloth").wind)
+        format!("{:?}", wind(app, cloth))
     }
 
     /// 0x00563A2E-0x00563A56: the squares are summed above float precision and only the sum is rounded to a float.
@@ -1100,7 +1082,7 @@ mod tests {
             ))
             .id();
         frame(&mut app, 0.05);
-        let untouched = format!("{:?}", Some(GustTrain::new(block())));
+        let untouched = format!("{:?}", GustTrain::new(block()));
         assert_eq!(wind_of(&app, cloth), untouched);
         assert!(!wind_ran(&app));
     }
