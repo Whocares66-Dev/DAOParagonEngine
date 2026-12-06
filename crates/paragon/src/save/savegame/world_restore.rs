@@ -131,7 +131,9 @@ fn read_module_state(
     if let Some(m) = world.script_state_mut(module) {
         set_vars(&mut m.locals, &save.campaign.vars);
     }
-    // The journal, and the plot actions' states and counts.
+    // The journal, and the plot actions' states and counts. Every saved quest is filed as the save lists it, its Updated
+    // false where the save lacks the field (`Journal::ReadFromSave` 0x006F7290: `bool updated = false`, read only where
+    // `HasField(0x409C)`); the read tests no plot's flags.
     let entry = |q: &daolib_sys::save::SavedQuest| paragon_core::world::plots::journal::JournalEntry {
         resref: q.resref.clone(),
         parent: q.parent.clone(),
@@ -142,28 +144,6 @@ fn read_module_state(
         updated: q.updated.unwrap_or(false),
         area: q.area.clone().unwrap_or_default(),
         offer_id: q.offer_id.clone().unwrap_or_default(),
-    };
-    // A save's journal does not say what the player has read: what was active is offered as new (as the game showed a save of
-    // the original), what was finished is not.
-    // A save that does keep the flag (the original's, and Paragon's since) restores it.
-    let fresh = |q: &daolib_sys::save::SavedQuest| paragon_core::world::plots::journal::JournalEntry {
-        updated: q.updated.unwrap_or(true),
-        ..entry(q)
-    };
-    // The engine files a quest only on a flag whose journal text is a string, not empty (paragon-core's
-    // `journal_flag`, LocString::HasText's gate, 0x004D1ED0, in the plot-flag set 0x0075F7E0), so a plot none of whose
-    // flags has one is never in its journal. Paragon's own saves from before #317 kept such plots
-    // (`gen00pt_generic_actions`, the `*_talked_to` ones, the promotional items' states), on which the journal's movie
-    // made a group for each and froze: they are left out. An original save has none. The test is the plot's flags, not
-    // the entry's saved text, which those saves also let an empty one replace; a plot the install does not have (an
-    // add-in's not read) is kept, as an add-in's items are.
-    let texted = |t: u32| t != u32::MAX && talks.string(t).is_some_and(|s| !s.is_empty());
-    let filed = |q: &&daolib_sys::save::SavedQuest| {
-        world
-            .plots()
-            .manager
-            .plot(&q.resref)
-            .is_none_or(|p| p.flags.iter().any(|f| texted(f.journal)))
     };
     // The journal as the save keeps it, replayed through the journal's own rules (`Journal::ReadFromSave` 0x006F7290, which
     // `CCModule::ReadFromSave` calls at 0x005FFAD4), then the plot manager's load (`CCParty::Load` at 0x006C817E, a later step
@@ -180,14 +160,8 @@ fn read_module_state(
                 open_in_completed: g.open_in_completed,
             })
             .collect(),
-        in_progress: save.campaign.journal_active.iter().filter(filed).map(fresh).collect(),
-        completed: save
-            .campaign
-            .journal_completed
-            .iter()
-            .filter(filed)
-            .map(entry)
-            .collect(),
+        in_progress: save.campaign.journal_active.iter().map(entry).collect(),
+        completed: save.campaign.journal_completed.iter().map(entry).collect(),
         orphans: save.campaign.journal_bare.iter().map(entry).collect(),
         destinations: save.campaign.plot_destinations.clone(),
         conversations: save.campaign.journal_conversations.clone(),

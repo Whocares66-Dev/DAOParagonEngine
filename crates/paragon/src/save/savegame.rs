@@ -231,7 +231,7 @@ mod tests {
     /// The add-ins' quests still file with the text gate (#317): with the player's install, its AddIns.xml and the
     /// plain copies of the add-ins (PARAGON_ADDINS), Warden's Keep's main plot (dao_prc_nrx_1) and the Stone Prisoner's
     /// (Shale's offer) are read, have a flag whose journal text is a string of the add-in's table, and setting it files
-    /// the quest; the load's filter keeps them. Skipped without the install or the copies.
+    /// the quest. Skipped without the install or the copies.
     #[test]
     fn an_addins_quest_files_with_its_tables() {
         let game = std::env::var_os("PARAGON_GAME").map_or_else(
