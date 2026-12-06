@@ -28,6 +28,15 @@ impl Plugin for DoorsPlugin {
             placeable_looks
                 .after(crate::frame::WorldPassSet)
                 .before(crate::frame::ModeUpdateSet),
+        )
+        // The doors shown for the scene and the placeables' fades, among the camera's fades once the frame's transforms
+        // are propagated.
+        .add_systems(
+            PostUpdate,
+            (show_doors_for_scene, placeable_alphas.pipe(fade_placeables))
+                .chain()
+                .in_set(crate::camera::CameraFadeSystems)
+                .after(TransformSystems::Propagate),
         );
     }
 }

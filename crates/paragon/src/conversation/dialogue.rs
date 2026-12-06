@@ -87,6 +87,7 @@ impl Plugin for DialoguePlugin {
             .init_resource::<DialogueInput>()
             .init_resource::<RepliesHeld>()
             .init_resource::<OpenAt>()
+            .init_resource::<crate::conversation::line_camera::LodOrigin>()
             .add_message::<StartConversation>()
             .add_message::<EntryAct>()
             .add_systems(Startup, setup_text)
@@ -118,6 +119,13 @@ impl Plugin for DialoguePlugin {
                     .in_set(DialogueUpdate)
                     .after(DialogueEntry)
                     .after(crate::scripting::world_pass::world_frame),
+            )
+            // A line without a cut is shot by the line camera, a mode's placing of the rig in the frame's camera work.
+            .add_systems(
+                PostUpdate,
+                crate::conversation::line_camera::shot_parties
+                    .pipe(crate::conversation::line_camera::dialogue_view)
+                    .in_set(crate::camera::CameraSystems::Write),
             );
     }
 }

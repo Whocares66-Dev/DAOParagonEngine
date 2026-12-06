@@ -242,28 +242,20 @@ impl Plugin for GameCameraPlugin {
                     .chain()
                     .before(TransformSystems::Propagate),
             )
-            .init_resource::<crate::conversation::line_camera::LodOrigin>()
             // The effects' shakes are started in the mode's update (`CCObject::ApplyCameraShake` 0x00695FE0), where the
             // player's steering runs too (`GameModeExplore::Update` 0x00712F90).
             .configure_sets(Update, CameraUpdateSet.in_set(crate::frame::ModeUpdateSet))
             .add_systems(Update, apply_camera_shake.in_set(CameraUpdateSet))
-            .add_systems(
-                Update,
-                crate::movement::steer::drive_leader.in_set(crate::frame::ModeUpdateSet),
-            )
             // The frame's camera, once the frame's creatures are where they are drawn: a switch of mode clears the rig, the
-            // mode that drives it is resolved and a conversation's pose kept or put back; the modes that place the rig themselves do; the rig is
-            // updated, with the explore controller before it in the explore and combat modes; the scene's camera takes
-            // the rig's pose.
+            // mode that drives it is resolved and a conversation's pose kept or put back; the modes that place the rig
+            // themselves do ([`CameraSystems::Write`], the conversation's line camera among them); the rig is updated, with
+            // the explore controller before it in the explore and combat modes; the scene's camera takes the rig's pose.
             .add_systems(
                 PostUpdate,
                 (
                     (explore::switch_mode, rig::resolve_driver, rig::keep_conversation_pose)
                         .chain()
                         .in_set(CameraSystems::Resolve),
-                    crate::conversation::line_camera::shot_parties
-                        .pipe(crate::conversation::line_camera::dialogue_view)
-                        .in_set(CameraSystems::Write),
                     (
                         explore::take_script_zoom
                             .pipe(explore::camera_rules)
@@ -305,22 +297,15 @@ impl Plugin for CameraFadePlugin {
             .init_resource::<near_fade::NearFade>()
             .add_systems(
                 PostUpdate,
-                (
-                    near_fade::fade_near,
-                    cutoff::fade_roofs,
-                    (
-                        crate::world::doors::show_doors_for_scene,
-                        crate::world::doors::placeable_alphas.pipe(crate::world::doors::fade_placeables),
-                    )
-                        .chain(),
-                )
+                (near_fade::fade_near, cutoff::fade_roofs)
                     .in_set(CameraFadeSystems)
                     .after(TransformSystems::Propagate),
             );
     }
 }
 
-/// The fades' systems, which what reads [`cutoff::SceneCutoff`] runs after.
+/// The fades' systems, which what reads [`cutoff::SceneCutoff`] runs after: the near fade, the roofs', and the doors' and
+/// placeables' (world/doors.rs).
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CameraFadeSystems;
 

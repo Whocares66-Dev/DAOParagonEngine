@@ -90,6 +90,11 @@ impl Plugin for WalkPlugin {
                         .in_set(crate::frame::ClipEventSet),
                 ),
             )
+            // The player's steering gives its orders in the mode's update (`GameModeExplore::Update` 0x00712F90).
+            .add_systems(
+                Update,
+                crate::movement::steer::drive_leader.in_set(crate::frame::ModeUpdateSet),
+            )
             // After the placeables' clips have posed their nodes and the transforms are propagated.
             .add_systems(
                 PostUpdate,
