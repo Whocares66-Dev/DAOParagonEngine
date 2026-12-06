@@ -160,7 +160,7 @@ pub fn unset(name: &str) -> Option<String> {
 ///
 /// Left: the gender flag Resolve copies to the table before the lookup (0x004D1DA8) chooses the text's variant, not
 /// whether the id is found; `Talks` orders its tables by the hero's gender instead.
-fn resolves(id: i32, string: impl Fn(u32) -> Option<String>) -> bool {
+pub fn resolves(id: i32, string: impl Fn(u32) -> Option<String>) -> bool {
     string(id as u32).is_some()
 }
 

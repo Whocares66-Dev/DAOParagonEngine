@@ -17,7 +17,7 @@ const ALERT_CODEX: i32 = 2;
 pub const ALERT_APPROVAL: i32 = 8;
 
 /// The alert type of a level-up mark (`Notifications::SetLevelUp` 0x00629770: `FindByType(4)`).
-const ALERT_LEVEL_UP: i32 = 4;
+pub const ALERT_LEVEL_UP: i32 = 4;
 
 /// The alert type of items received (Alert.as's 3: notifications.gfx shows LOC_ITEMS_RECEIVED itself), raised as the
 /// add-ins' list scripts hand their items over (DAOLib dev/LOAD_EVENTS.md "The add-ins' list scripts (PRCSCR)").
