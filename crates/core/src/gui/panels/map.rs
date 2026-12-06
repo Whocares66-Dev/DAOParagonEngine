@@ -729,86 +729,96 @@ mod minimap_scale_tests {
 mod rim_tests {
     use super::*;
 
-    /// `ClampToMapRadius` (0x0060BDE0).
+    /// 0x0060BE08-0x0060BE10: unless 0 < radius (0, below 0, NaN: the full map passes 0), the place stays, inside, heading 0.
     #[test]
-    fn clamp_to_map_radius_0x0060bde0_puts_a_far_place_on_the_rim() {
-        // 0x0060BE08-0x0060BE10: unless 0 < radius (0, below 0, NaN: the full map passes 0), the place stays, inside, heading 0.
-        {
-            for radius in [0.0, -73.0, f32::NAN] {
-                assert_eq!(
-                    clamp_to_map_radius((900.0, 30.0), (0.0, 0.0), 7.0, radius),
-                    ((900.0, 30.0, 0.0), true)
-                );
-            }
-        }
-        // 0x0060BE97-0x0060BEA8: a scaled distance under the radius plus 5 keeps the place, inside, heading 0.
-        {
-            // 10 map pixels at 7 screen pixels each is 70, under 73 + 5.
+    fn no_radius_keeps_everything_where_it_is_and_inside() {
+        for radius in [0.0, -73.0, f32::NAN] {
             assert_eq!(
-                clamp_to_map_radius((10.0, 0.0), (0.0, 0.0), 7.0, MINIMAP_RADIUS),
-                ((10.0, 0.0, 0.0), true)
-            );
-            assert_eq!(
-                clamp_to_map_radius((77.9, 0.0), (0.0, 0.0), 1.0, MINIMAP_RADIUS),
-                ((77.9, 0.0, 0.0), true)
-            );
-            // Under the margin, past the radius itself: still inside.
-            assert!(clamp_to_map_radius((13.0, 17.0), (10.0, 10.0), 10.0, MINIMAP_RADIUS).1);
-        }
-        // TEST AH,0x41 at 0x0060BEA3: radius + 5 equal to the distance clamps.
-        {
-            let ((x, y, heading), inside) = clamp_to_map_radius((78.0, 0.0), (0.0, 0.0), 1.0, 73.0);
-            assert!(!inside);
-            assert_eq!((x, y), (73.0, 0.0));
-            assert!((heading - 90.0).abs() < 1e-3);
-        }
-        // 0x0060BE9D: radius + 5 is not rounded to a float before the compare. 2^24 + 5 as a float is 2^24 + 4, the distance; the
-        // exe compares 2^24 + 5 and keeps the place inside.
-        {
-            let p = (16_777_220.0, 0.0);
-            assert_eq!(
-                clamp_to_map_radius(p, (0.0, 0.0), 1.0, 16_777_216.0),
-                ((p.0, p.1, 0.0), true)
+                clamp_to_map_radius((900.0, 30.0), (0.0, 0.0), 7.0, radius),
+                ((900.0, 30.0, 0.0), true)
             );
         }
-        // 0x0060BEAC-0x0060BEDC: a clamped place is c + (p - c) / distance * radius, the distance being the scaled one.
-        {
-            // (6, 8) from the centre is 10 at scale 1; radius 2 puts it 2 along the line.
-            let ((x, y, _), inside) = clamp_to_map_radius((16.0, 18.0), (10.0, 10.0), 1.0, 2.0);
-            assert!(!inside);
-            assert!((x - 11.2).abs() < 1e-5 && (y - 11.6).abs() < 1e-5);
-            // 20 map pixels at 7 screen pixels each is 140: 73 / 140 of the way.
-            let ((x, y, _), inside) = clamp_to_map_radius((0.0, 20.0), (0.0, 0.0), 7.0, MINIMAP_RADIUS);
-            assert!(!inside);
-            assert!(x.abs() < 1e-6 && (y - 20.0 * 73.0 / 140.0).abs() < 1e-5);
-        }
-        // 0x0060BEE0-0x0060BF13: the heading is atan2(dy, dx) times the degrees factor (0x00B02CC8) plus 90 (0x00B02CC0).
-        {
-            let heading = |p| clamp_to_map_radius(p, (0.0, 0.0), 1.0, MINIMAP_RADIUS).0.2;
-            assert!((heading((200.0, 0.0)) - 90.0).abs() < 1e-3);
-            assert!((heading((0.0, 200.0)) - 180.0).abs() < 1e-3);
-            assert!((heading((-200.0, 0.0)) - 270.0).abs() < 1e-3);
-            assert!(heading((0.0, -200.0)).abs() < 1e-3);
-            // The factor is the double at 0x00B02CC8, 180 over the float pi, each step rounded to a float.
-            assert_eq!(MAP_RIM_DEGREES_PER_RADIAN.to_bits(), 0x404C_A5DC_0D03_CF26);
-            let angle = std::f32::consts::FRAC_PI_4;
-            let expected =
-                ((f64::from(angle) * MAP_RIM_DEGREES_PER_RADIAN) as f32 as f64 + MAP_RIM_HEADING_TURN) as f32;
-            assert_eq!(heading((200.0, 200.0)), expected);
-        }
-        // SUBPS 0x0060BE4B and the float stores at 0x0060BE71-0x0060BE8C: the distance is taken from float differences.
-        // x - cx = 2^24 + 3 is the float 2^24 + 4, so the distance is 2^24 + 4, which a radius of 2^24 - 1 plus 5 reaches: clamped.
-        // The rim's own x - cx (0x0060BEB6) is unrounded: 16777215 * (2^24 + 3) / (2^24 + 4) - 1 is the float 16777213.
-        {
-            let ((x, y, heading), inside) = clamp_to_map_radius((16_777_218.0, 0.0), (-1.0, 0.0), 1.0, 16_777_215.0);
-            assert!(!inside);
-            assert_eq!((x, y), (16_777_213.0, 0.0));
-            assert!((heading - 90.0).abs() < 1e-3);
-        }
-        // An unordered compare at 0x0060BE9F sets C0 and C3: a NaN distance (a NaN scale) takes the clamp, not inside.
-        {
-            assert!(!clamp_to_map_radius((10.0, 0.0), (0.0, 0.0), f32::NAN, MINIMAP_RADIUS).1);
-        }
+    }
+
+    /// 0x0060BE97-0x0060BEA8: a scaled distance under the radius plus 5 keeps the place, inside, heading 0.
+    #[test]
+    fn a_creature_within_the_radius_and_its_margin_is_where_it_is() {
+        // 10 map pixels at 7 screen pixels each is 70, under 73 + 5.
+        assert_eq!(
+            clamp_to_map_radius((10.0, 0.0), (0.0, 0.0), 7.0, MINIMAP_RADIUS),
+            ((10.0, 0.0, 0.0), true)
+        );
+        assert_eq!(
+            clamp_to_map_radius((77.9, 0.0), (0.0, 0.0), 1.0, MINIMAP_RADIUS),
+            ((77.9, 0.0, 0.0), true)
+        );
+        // Under the margin, past the radius itself: still inside.
+        assert!(clamp_to_map_radius((13.0, 17.0), (10.0, 10.0), 10.0, MINIMAP_RADIUS).1);
+    }
+
+    /// TEST AH,0x41 at 0x0060BEA3: radius + 5 equal to the distance clamps.
+    #[test]
+    fn a_distance_of_exactly_the_radius_plus_five_is_clamped() {
+        let ((x, y, heading), inside) = clamp_to_map_radius((78.0, 0.0), (0.0, 0.0), 1.0, 73.0);
+        assert!(!inside);
+        assert_eq!((x, y), (73.0, 0.0));
+        assert!((heading - 90.0).abs() < 1e-3);
+    }
+
+    /// 0x0060BE9D: radius + 5 is not rounded to a float before the compare. 2^24 + 5 as a float is 2^24 + 4, the distance; the
+    /// exe compares 2^24 + 5 and keeps the place inside.
+    #[test]
+    fn the_radius_plus_five_is_compared_unrounded() {
+        let p = (16_777_220.0, 0.0);
+        assert_eq!(
+            clamp_to_map_radius(p, (0.0, 0.0), 1.0, 16_777_216.0),
+            ((p.0, p.1, 0.0), true)
+        );
+    }
+
+    /// 0x0060BEAC-0x0060BEDC: a clamped place is c + (p - c) / distance * radius, the distance being the scaled one.
+    #[test]
+    fn a_clamped_place_goes_onto_the_rim_along_its_line_from_the_centre() {
+        // (6, 8) from the centre is 10 at scale 1; radius 2 puts it 2 along the line.
+        let ((x, y, _), inside) = clamp_to_map_radius((16.0, 18.0), (10.0, 10.0), 1.0, 2.0);
+        assert!(!inside);
+        assert!((x - 11.2).abs() < 1e-5 && (y - 11.6).abs() < 1e-5);
+        // 20 map pixels at 7 screen pixels each is 140: 73 / 140 of the way.
+        let ((x, y, _), inside) = clamp_to_map_radius((0.0, 20.0), (0.0, 0.0), 7.0, MINIMAP_RADIUS);
+        assert!(!inside);
+        assert!(x.abs() < 1e-6 && (y - 20.0 * 73.0 / 140.0).abs() < 1e-5);
+    }
+
+    /// 0x0060BEE0-0x0060BF13: the heading is atan2(dy, dx) times the degrees factor (0x00B02CC8) plus 90 (0x00B02CC0).
+    #[test]
+    fn a_clamped_places_heading_is_its_angle_in_degrees_plus_ninety() {
+        let heading = |p| clamp_to_map_radius(p, (0.0, 0.0), 1.0, MINIMAP_RADIUS).0.2;
+        assert!((heading((200.0, 0.0)) - 90.0).abs() < 1e-3);
+        assert!((heading((0.0, 200.0)) - 180.0).abs() < 1e-3);
+        assert!((heading((-200.0, 0.0)) - 270.0).abs() < 1e-3);
+        assert!(heading((0.0, -200.0)).abs() < 1e-3);
+        // The factor is the double at 0x00B02CC8, 180 over the float pi, each step rounded to a float.
+        assert_eq!(MAP_RIM_DEGREES_PER_RADIAN.to_bits(), 0x404C_A5DC_0D03_CF26);
+        let angle = std::f32::consts::FRAC_PI_4;
+        let expected = ((f64::from(angle) * MAP_RIM_DEGREES_PER_RADIAN) as f32 as f64 + MAP_RIM_HEADING_TURN) as f32;
+        assert_eq!(heading((200.0, 200.0)), expected);
+    }
+
+    /// SUBPS 0x0060BE4B and the float stores at 0x0060BE71-0x0060BE8C: the distance is taken from float differences.
+    /// x - cx = 2^24 + 3 is the float 2^24 + 4, so the distance is 2^24 + 4, which a radius of 2^24 - 1 plus 5 reaches: clamped.
+    /// The rim's own x - cx (0x0060BEB6) is unrounded: 16777215 * (2^24 + 3) / (2^24 + 4) - 1 is the float 16777213.
+    #[test]
+    fn the_distance_is_taken_from_float_differences() {
+        let ((x, y, heading), inside) = clamp_to_map_radius((16_777_218.0, 0.0), (-1.0, 0.0), 1.0, 16_777_215.0);
+        assert!(!inside);
+        assert_eq!((x, y), (16_777_213.0, 0.0));
+        assert!((heading - 90.0).abs() < 1e-3);
+    }
+
+    /// An unordered compare at 0x0060BE9F sets C0 and C3: a NaN distance (a NaN scale) takes the clamp, not inside.
+    #[test]
+    fn a_nan_distance_is_clamped() {
+        assert!(!clamp_to_map_radius((10.0, 0.0), (0.0, 0.0), f32::NAN, MINIMAP_RADIUS).1);
     }
 }
 
@@ -819,29 +829,28 @@ mod batch_clock_tests {
     /// A frame's time, the game at 60 frames a second.
     const FRAME: f32 = 1.0 / 60.0;
 
-    /// The minimap's batch clock.
+    /// 0x00610E70-0x00610E97: the minimap's call adds the frame's time and goes on once 1/15 s has gathered, then the sum is zeroed
+    /// (0x006114C6), so at 60 frames a second every fourth frame sends.
     #[test]
-    fn the_minimap_batch_is_due_each_fifteenth_of_a_second() {
-        // 0x00610E70-0x00610E97: the minimap's call adds the frame's time and goes on once 1/15 s has gathered, then the sum is zeroed
-        // (0x006114C6), so at 60 frames a second every fourth frame sends.
-        {
-            let mut since = 0.0;
-            let sent: Vec<bool> = (0..8)
-                .map(|_| shared_map_batch_due(&mut since, FRAME, true).is_some())
-                .collect();
-            assert_eq!(sent, [false, false, false, true, false, false, false, true]);
+    fn minimap_sends_once_a_fifteenth_of_a_second_has_gathered() {
+        let mut since = 0.0;
+        let sent: Vec<bool> = (0..8)
+            .map(|_| shared_map_batch_due(&mut since, FRAME, true).is_some())
+            .collect();
+        assert_eq!(sent, [false, false, false, true, false, false, false, true]);
+    }
+
+    /// The sum is the GUI system's, not the movie's: a minimap made again after a load (its own clock back at zero after
+    /// minutes of play) is sent the batch within 1/15 s, as the first one was. With the send's time taken against the new
+    /// movie's clock, it waited as long as the old movie had run, the disc black meanwhile.
+    #[test]
+    fn a_minimap_made_again_is_sent_the_batch_within_the_period() {
+        let mut since = 0.0;
+        for _ in 0..(300.0 / FRAME) as usize {
+            shared_map_batch_due(&mut since, FRAME, true);
         }
-        // The sum is the GUI system's, not the movie's: a minimap made again after a load (its own clock back at zero after
-        // minutes of play) is sent the batch within 1/15 s, as the first one was. With the send's time taken against the new
-        // movie's clock, it waited as long as the old movie had run, the disc black meanwhile.
-        {
-            let mut since = 0.0;
-            for _ in 0..(300.0 / FRAME) as usize {
-                shared_map_batch_due(&mut since, FRAME, true);
-            }
-            let first = (1..=8).find(|_| shared_map_batch_due(&mut since, FRAME, true).is_some());
-            assert!(first.is_some_and(|n| n as f32 * FRAME <= MINIMAP_PERIOD + FRAME));
-        }
+        let first = (1..=8).find(|_| shared_map_batch_due(&mut since, FRAME, true).is_some());
+        assert!(first.is_some_and(|n| n as f32 * FRAME <= MINIMAP_PERIOD + FRAME));
     }
 }
 
@@ -861,89 +870,98 @@ mod creature_list_tests {
         (w, area, hero)
     }
 
-    /// `CCParty::UpdateHostileIndicators` (0x00633E10).
+    /// The maps list what the party perceives, not what is merely hostile and near: a hostile no member has perceived
+    /// (asleep out of sight) shows no dot, the same one once perceived does, and the controlled creature is last
+    /// (`CCParty::UpdateHostileIndicators` 0x00633E10).
     #[test]
-    fn update_hostile_indicators_0x00633e10_lists_the_creatures_the_maps_show() {
-        // The maps list what the party perceives, not what is merely hostile and near: a hostile no member has perceived
-        // (asleep out of sight) shows no dot, the same one once perceived does, and the controlled creature is last
-        // (`CCParty::UpdateHostileIndicators` 0x00633E10).
-        {
-            let (mut w, area, hero) = world();
-            let foe = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(10.0, 0.0, 0.0));
-            w.standing_mut(foe).unwrap().allegiance.group = 1;
-            assert_eq!(map_creatures(&w, &[hero], hero), [hero]);
-            w.creature_data_mut(hero).perception.insert(foe);
-            assert_eq!(map_creatures(&w, &[hero], hero), [foe, hero]);
-        }
-        // A member's listing comes before the creatures it perceives, and a creature a script showed as an ally on the map is
-        // listed though it is not hostile (`ShowAsAllyOnMap` 364 sets +0xCB4; 0x00633FC5).
-        {
-            use crate::scripting::value::Value;
-            let (mut w, area, hero) = world();
-            let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
-            let foe = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(10.0, 0.0, 0.0));
-            let friend = w.add(ObjectType::Creature, "g", "g", area, Vec3::new(10.0, 0.0, 0.0));
-            w.standing_mut(foe).unwrap().allegiance.group = 1;
-            w.creature_data_mut(hero).perception.replace([foe, friend]);
-            assert_eq!(map_creatures(&w, &[hero, b], b), [hero, foe, b]);
-            crate::game::combat::tests::call(
-                &mut w,
-                hero,
-                SHOW_AS_ALLY_ON_MAP,
-                &[Value::Object(friend), Value::Int(1)],
-            );
-            assert_eq!(map_creatures(&w, &[hero, b], b), [hero, foe, friend, b]);
-        }
-        // What the party's Survival tracks is listed though no member perceives it, after the perceived hostiles and before
-        // the controlled creature (0x00634076), once each.
-        {
-            let (mut w, area, hero) = world();
-            let far = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(40.0, 0.0, 0.0));
-            let near = w.add(ObjectType::Creature, "n", "n", area, Vec3::new(10.0, 0.0, 0.0));
-            w.standing_mut(near).unwrap().allegiance.group = 1;
-            w.creature_data_mut(hero).perception.insert(near);
-            w.tracking_mut().tracked = vec![far, near];
-            assert_eq!(map_creatures(&w, &[hero], hero), [near, far, hero]);
-        }
-        // The tracked set is walked in ascending id order, whatever order it was filled in, and a neutral in it is listed
-        // though the perception pass left it out (DefaultSet Begin/Next 0x00634094..0x0063411D).
-        {
-            let (mut w, area, hero) = world();
-            let low = w.add(ObjectType::Creature, "l", "l", area, Vec3::new(10.0, 0.0, 0.0));
-            let high = w.add(ObjectType::Creature, "h", "h", area, Vec3::new(20.0, 0.0, 0.0));
-            assert!(low < high);
-            w.creature_data_mut(hero).perception.replace([low, high]);
-            assert_eq!(map_creatures(&w, &[hero], hero), [hero]);
-            w.tracking_mut().tracked = vec![high, low];
-            assert_eq!(map_creatures(&w, &[hero], hero), [low, high, hero]);
-        }
-        // The controlled creature is not listed in its party place; it comes last, after the other members (0x00633EFC).
-        {
-            let (mut w, area, hero) = world();
-            let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
-            let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-            assert_eq!(map_creatures(&w, &[hero, b, c], hero), [b, c, hero]);
-            assert_eq!(map_creatures(&w, &[hero, b, c], b), [hero, c, b]);
-        }
-        // A member the world has no creature for is skipped (GetCreatureById null, 0x00633EED); the rest are listed.
-        {
-            let (mut w, area, hero) = world();
-            let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
-            let ghost = 0x7777;
-            assert!(w.get(ghost).is_none());
-            assert_eq!(map_creatures(&w, &[ghost, b], hero), [b, hero]);
-        }
-        // A hostile two members perceive is listed once, after the first member that perceives it (VectorIndexOf 0x00633FFA).
-        {
-            let (mut w, area, hero) = world();
-            let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
-            let foe = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(10.0, 0.0, 0.0));
-            w.standing_mut(foe).unwrap().allegiance.group = 1;
-            w.creature_data_mut(hero).perception.insert(foe);
-            w.creature_data_mut(b).perception.insert(foe);
-            assert_eq!(map_creatures(&w, &[hero, b], hero), [foe, b, hero]);
-            assert_eq!(map_creatures(&w, &[hero, b], b), [hero, foe, b]);
-        }
+    fn a_hostile_is_listed_only_once_a_member_perceives_it() {
+        let (mut w, area, hero) = world();
+        let foe = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(10.0, 0.0, 0.0));
+        w.standing_mut(foe).unwrap().allegiance.group = 1;
+        assert_eq!(map_creatures(&w, &[hero], hero), [hero]);
+        w.creature_data_mut(hero).perception.insert(foe);
+        assert_eq!(map_creatures(&w, &[hero], hero), [foe, hero]);
+    }
+
+    /// A member's listing comes before the creatures it perceives, and a creature a script showed as an ally on the map is
+    /// listed though it is not hostile (`ShowAsAllyOnMap` 364 sets +0xCB4; 0x00633FC5).
+    #[test]
+    fn each_member_is_followed_by_what_it_perceives_and_an_ally_flag_lists_a_friend() {
+        use crate::scripting::value::Value;
+        let (mut w, area, hero) = world();
+        let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
+        let foe = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(10.0, 0.0, 0.0));
+        let friend = w.add(ObjectType::Creature, "g", "g", area, Vec3::new(10.0, 0.0, 0.0));
+        w.standing_mut(foe).unwrap().allegiance.group = 1;
+        w.creature_data_mut(hero).perception.replace([foe, friend]);
+        assert_eq!(map_creatures(&w, &[hero, b], b), [hero, foe, b]);
+        crate::game::combat::tests::call(
+            &mut w,
+            hero,
+            SHOW_AS_ALLY_ON_MAP,
+            &[Value::Object(friend), Value::Int(1)],
+        );
+        assert_eq!(map_creatures(&w, &[hero, b], b), [hero, foe, friend, b]);
+    }
+
+    /// What the party's Survival tracks is listed though no member perceives it, after the perceived hostiles and before
+    /// the controlled creature (0x00634076), once each.
+    #[test]
+    fn a_creature_the_party_tracks_is_listed_without_being_perceived() {
+        let (mut w, area, hero) = world();
+        let far = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(40.0, 0.0, 0.0));
+        let near = w.add(ObjectType::Creature, "n", "n", area, Vec3::new(10.0, 0.0, 0.0));
+        w.standing_mut(near).unwrap().allegiance.group = 1;
+        w.creature_data_mut(hero).perception.insert(near);
+        w.tracking_mut().tracked = vec![far, near];
+        assert_eq!(map_creatures(&w, &[hero], hero), [near, far, hero]);
+    }
+
+    /// The tracked set is walked in ascending id order, whatever order it was filled in, and a neutral in it is listed
+    /// though the perception pass left it out (DefaultSet Begin/Next 0x00634094..0x0063411D).
+    #[test]
+    fn the_tracked_set_is_listed_in_ascending_id_order() {
+        let (mut w, area, hero) = world();
+        let low = w.add(ObjectType::Creature, "l", "l", area, Vec3::new(10.0, 0.0, 0.0));
+        let high = w.add(ObjectType::Creature, "h", "h", area, Vec3::new(20.0, 0.0, 0.0));
+        assert!(low < high);
+        w.creature_data_mut(hero).perception.replace([low, high]);
+        assert_eq!(map_creatures(&w, &[hero], hero), [hero]);
+        w.tracking_mut().tracked = vec![high, low];
+        assert_eq!(map_creatures(&w, &[hero], hero), [low, high, hero]);
+    }
+
+    /// The controlled creature is not listed in its party place; it comes last, after the other members (0x00633EFC).
+    #[test]
+    fn the_controlled_member_is_listed_last_not_in_party_order() {
+        let (mut w, area, hero) = world();
+        let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        assert_eq!(map_creatures(&w, &[hero, b, c], hero), [b, c, hero]);
+        assert_eq!(map_creatures(&w, &[hero, b, c], b), [hero, c, b]);
+    }
+
+    /// A member the world has no creature for is skipped (GetCreatureById null, 0x00633EED); the rest are listed.
+    #[test]
+    fn a_member_with_no_creature_is_skipped() {
+        let (mut w, area, hero) = world();
+        let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
+        let ghost = 0x7777;
+        assert!(w.get(ghost).is_none());
+        assert_eq!(map_creatures(&w, &[ghost, b], hero), [b, hero]);
+    }
+
+    /// A hostile two members perceive is listed once, after the first member that perceives it (VectorIndexOf 0x00633FFA).
+    #[test]
+    fn a_hostile_two_members_perceive_is_listed_once() {
+        let (mut w, area, hero) = world();
+        let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
+        let foe = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(10.0, 0.0, 0.0));
+        w.standing_mut(foe).unwrap().allegiance.group = 1;
+        w.creature_data_mut(hero).perception.insert(foe);
+        w.creature_data_mut(b).perception.insert(foe);
+        assert_eq!(map_creatures(&w, &[hero, b], hero), [foe, b, hero]);
+        assert_eq!(map_creatures(&w, &[hero, b], b), [hero, foe, b]);
     }
 }
 
@@ -965,52 +983,55 @@ mod framing_tests {
         }
     }
 
-    /// `GUI::WorldToMapPosition` (0x0060CA10).
+    /// 0x0060CA9A-0x0060CABD: x is (x - Left) / (Right - Left) times the map's width in pixels (+0x578).
     #[test]
-    fn world_to_map_position_0x0060ca10_lays_a_place_out_in_pixels() {
-        // 0x0060CA9A-0x0060CABD: x is (x - Left) / (Right - Left) times the map's width in pixels (+0x578).
-        {
-            let m = AreaMap {
-                pixels: (400.0, 900.0),
-                ..map()
-            };
-            assert_eq!(m.world_to_map_position(100.0, 150.0).0, 0.0);
-            assert_eq!(m.world_to_map_position(300.0, 150.0).0, 400.0);
-            assert_eq!(m.world_to_map_position(150.0, 150.0).0, 100.0);
-        }
-        // 0x0060CABF-0x0060CADF: y is (y - Top) / (Bottom - Top) times the map's height (+0x57C): Top at pixel 0, north up the picture.
-        {
-            let m = AreaMap {
-                pixels: (900.0, 400.0),
-                ..map()
-            };
-            assert_eq!(m.world_to_map_position(200.0, 250.0).1, 0.0);
-            assert_eq!(m.world_to_map_position(200.0, 50.0).1, 400.0);
-            assert_eq!(m.world_to_map_position(200.0, 200.0).1, 100.0);
-        }
-        // FSTP float at 0x0060CAB1 and 0x0060CAD1: the fraction is a float before the size multiplies it. 1/3 as a float times 5
-        // is the float above 5/3, where 5/3 itself rounds to the float below.
-        {
-            let m = AreaMap {
-                left: 0.0,
-                right: 3.0,
-                top: 0.0,
-                bottom: 3.0,
-                pixels: (5.0, 5.0),
-                ..map()
-            };
-            let (x, y) = m.world_to_map_position(1.0, 1.0);
-            assert_eq!(x, (1.0f32 / 3.0) * 5.0);
-            assert_eq!(x, 1.666_666_7);
-            assert_ne!(x, 5.0f32 / 3.0);
-            assert_eq!(y, x);
-        }
-        // No branch in 0x0060CA10: places outside the rectangle go on past the picture's edges, not clamped.
-        {
-            let m = map();
-            assert_eq!(m.world_to_map_position(-100.0, 450.0), (-400.0, -400.0));
-            assert_eq!(m.world_to_map_position(500.0, -150.0), (800.0, 800.0));
-        }
+    fn x_runs_from_left_to_right_across_the_maps_width() {
+        let m = AreaMap {
+            pixels: (400.0, 900.0),
+            ..map()
+        };
+        assert_eq!(m.world_to_map_position(100.0, 150.0).0, 0.0);
+        assert_eq!(m.world_to_map_position(300.0, 150.0).0, 400.0);
+        assert_eq!(m.world_to_map_position(150.0, 150.0).0, 100.0);
+    }
+
+    /// 0x0060CABF-0x0060CADF: y is (y - Top) / (Bottom - Top) times the map's height (+0x57C): Top at pixel 0, north up the picture.
+    #[test]
+    fn y_runs_down_from_the_top_across_the_maps_height() {
+        let m = AreaMap {
+            pixels: (900.0, 400.0),
+            ..map()
+        };
+        assert_eq!(m.world_to_map_position(200.0, 250.0).1, 0.0);
+        assert_eq!(m.world_to_map_position(200.0, 50.0).1, 400.0);
+        assert_eq!(m.world_to_map_position(200.0, 200.0).1, 100.0);
+    }
+
+    /// FSTP float at 0x0060CAB1 and 0x0060CAD1: the fraction is a float before the size multiplies it. 1/3 as a float times 5
+    /// is the float above 5/3, where 5/3 itself rounds to the float below.
+    #[test]
+    fn the_fraction_is_rounded_to_a_float_before_the_size() {
+        let m = AreaMap {
+            left: 0.0,
+            right: 3.0,
+            top: 0.0,
+            bottom: 3.0,
+            pixels: (5.0, 5.0),
+            ..map()
+        };
+        let (x, y) = m.world_to_map_position(1.0, 1.0);
+        assert_eq!(x, (1.0f32 / 3.0) * 5.0);
+        assert_eq!(x, 1.666_666_7);
+        assert_ne!(x, 5.0f32 / 3.0);
+        assert_eq!(y, x);
+    }
+
+    /// No branch in 0x0060CA10: places outside the rectangle go on past the picture's edges, not clamped.
+    #[test]
+    fn places_outside_the_rectangle_are_not_clamped() {
+        let m = map();
+        assert_eq!(m.world_to_map_position(-100.0, 450.0), (-400.0, -400.0));
+        assert_eq!(m.world_to_map_position(500.0, -150.0), (800.0, 800.0));
     }
 
     /// The camera icon turns by the way the camera looks (read in the running game: looking along -x gives 90, along +x -90,
@@ -1058,69 +1079,37 @@ mod tests {
     use crate::world::state::object::ObjectType;
     use std::collections::HashMap;
 
-    /// `CCCreature::UpdateMapIconPosition` (0x006A9480).
+    /// 0x006A948B-0x006A9494 and 0x006A95B3: a negative or NaN dt answers the real place and leaves the stored one as it was.
     #[test]
-    fn update_map_icon_position_0x006a9480_follows_the_real_place() {
-        // 0x006A948B-0x006A9494 and 0x006A95B3: a negative or NaN dt answers the real place and leaves the stored one as it was.
-        {
-            for dt in [-1.0, f32::NAN] {
-                let mut shown = Some((1.0, 0.0));
-                assert_eq!(update_map_icon_position(&mut shown, (3.0, 0.0), dt, false), (3.0, 0.0));
-                assert_eq!(shown, Some((1.0, 0.0)));
-            }
-        }
-        // TEST AH,0x41 at 0x006A9491: dt 0 is not the negative path. The share is 0 and the icon stays; with the icon already
-        // there, 0/0 is NaN and is taken as 0 (0x006A9574), so the place stays a number.
-        {
+    fn a_negative_or_nan_dt_gives_the_real_place_and_keeps_the_stored_one() {
+        for dt in [-1.0, f32::NAN] {
             let mut shown = Some((1.0, 0.0));
-            assert_eq!(update_map_icon_position(&mut shown, (2.0, 0.0), 0.0, false), (1.0, 0.0));
+            assert_eq!(update_map_icon_position(&mut shown, (3.0, 0.0), dt, false), (3.0, 0.0));
             assert_eq!(shown, Some((1.0, 0.0)));
-            let mut shown = Some((2.0, 0.0));
-            assert_eq!(update_map_icon_position(&mut shown, (2.0, 0.0), 0.0, false), (2.0, 0.0));
-            assert_eq!(shown, Some((2.0, 0.0)));
         }
-        // 0x006A94F8-0x006A9510: more than 10 m away the icon snaps to the real place, and that is stored.
-        {
-            let mut shown = Some((0.0, 0.0));
-            assert_eq!(
-                update_map_icon_position(&mut shown, (MAP_ICON_SNAP_DISTANCE, 0.5), 0.01, false),
-                (MAP_ICON_SNAP_DISTANCE, 0.5)
-            );
-            assert_eq!(shown, Some((MAP_ICON_SNAP_DISTANCE, 0.5)));
-        }
-        // 0x006A9565-0x006A9581: the share is at most 1, so a long wait lands on the real place exactly, not past it.
-        {
-            let mut shown = Some((1000.1, -3.7));
-            assert_eq!(
-                update_map_icon_position(&mut shown, (1003.3, 2.9), 5.0, false),
-                (1003.3, 2.9)
-            );
-            assert_eq!(shown, Some((1003.3, 2.9)));
-            // A zero distance with dt above 0: the share is infinite, taken as 1, and the icon stays on the real place.
-            assert_eq!(
-                update_map_icon_position(&mut shown, (1003.3, 2.9), 0.1, true),
-                (1003.3, 2.9)
-            );
-            assert_eq!(shown, Some((1003.3, 2.9)));
-        }
-        // 0x006A959C: the step is `Vector3::Lerp`, a*(1-t) + b*t with the share rounded to a float, not a + (b-a)*t.
-        {
-            let (from, to) = ((1000.1f32, 0.0f32), (1003.3f32, 0.0f32));
-            let mut shown = Some(from);
-            let got = update_map_icon_position(&mut shown, to, 0.1, true);
-            let d = ((f64::from(from.0 - to.0)).powi(2) as f32).sqrt();
-            let t = (f64::from(MAP_ICON_PAUSED_SPEED) * f64::from(0.1f32) / f64::from(d)) as f32;
-            let want = Vec3::new(from.0, from.1, 0.0).lerp(Vec3::new(to.0, to.1, 0.0), t);
-            assert_eq!(got, (want.x, want.y));
-        }
-        // The distance is on the ground, x and y (FLDZ squared for z at 0x006A94D9): (6, 8) is 10 m, so it does not snap, and
-        // paused it is a tenth of the way in 0.1 s.
-        {
-            let mut shown = Some((0.0, 0.0));
-            let (x, y) = update_map_icon_position(&mut shown, (6.0, 8.0), 0.1, true);
-            assert!((x - 0.6).abs() < 1e-5 && (y - 0.8).abs() < 1e-5);
-            assert_eq!(shown, Some((x, y)));
-        }
+    }
+
+    /// TEST AH,0x41 at 0x006A9491: dt 0 is not the negative path. The share is 0 and the icon stays; with the icon already
+    /// there, 0/0 is NaN and is taken as 0 (0x006A9574), so the place stays a number.
+    #[test]
+    fn a_zero_dt_keeps_the_icon_where_it_is() {
+        let mut shown = Some((1.0, 0.0));
+        assert_eq!(update_map_icon_position(&mut shown, (2.0, 0.0), 0.0, false), (1.0, 0.0));
+        assert_eq!(shown, Some((1.0, 0.0)));
+        let mut shown = Some((2.0, 0.0));
+        assert_eq!(update_map_icon_position(&mut shown, (2.0, 0.0), 0.0, false), (2.0, 0.0));
+        assert_eq!(shown, Some((2.0, 0.0)));
+    }
+
+    /// 0x006A94F8-0x006A9510: more than 10 m away the icon snaps to the real place, and that is stored.
+    #[test]
+    fn an_icon_past_ten_metres_snaps_and_stores_the_place() {
+        let mut shown = Some((0.0, 0.0));
+        assert_eq!(
+            update_map_icon_position(&mut shown, (MAP_ICON_SNAP_DISTANCE, 0.5), 0.01, false),
+            (MAP_ICON_SNAP_DISTANCE, 0.5)
+        );
+        assert_eq!(shown, Some((MAP_ICON_SNAP_DISTANCE, 0.5)));
     }
 
     /// The icon's speed in m/s, its step the share `speed * dt / distance` of the way:
@@ -1142,6 +1131,45 @@ mod tests {
             assert_eq!(shown, Some((x, y)), "{case}");
         }
     }
+    /// 0x006A9565-0x006A9581: the share is at most 1, so a long wait lands on the real place exactly, not past it.
+    #[test]
+    fn a_step_that_would_overshoot_lands_on_the_real_place() {
+        let mut shown = Some((1000.1, -3.7));
+        assert_eq!(
+            update_map_icon_position(&mut shown, (1003.3, 2.9), 5.0, false),
+            (1003.3, 2.9)
+        );
+        assert_eq!(shown, Some((1003.3, 2.9)));
+        // A zero distance with dt above 0: the share is infinite, taken as 1, and the icon stays on the real place.
+        assert_eq!(
+            update_map_icon_position(&mut shown, (1003.3, 2.9), 0.1, true),
+            (1003.3, 2.9)
+        );
+        assert_eq!(shown, Some((1003.3, 2.9)));
+    }
+
+    /// 0x006A959C: the step is `Vector3::Lerp`, a*(1-t) + b*t with the share rounded to a float, not a + (b-a)*t.
+    #[test]
+    fn the_step_is_vector3_lerp_by_the_share() {
+        let (from, to) = ((1000.1f32, 0.0f32), (1003.3f32, 0.0f32));
+        let mut shown = Some(from);
+        let got = update_map_icon_position(&mut shown, to, 0.1, true);
+        let d = ((f64::from(from.0 - to.0)).powi(2) as f32).sqrt();
+        let t = (f64::from(MAP_ICON_PAUSED_SPEED) * f64::from(0.1f32) / f64::from(d)) as f32;
+        let want = Vec3::new(from.0, from.1, 0.0).lerp(Vec3::new(to.0, to.1, 0.0), t);
+        assert_eq!(got, (want.x, want.y));
+    }
+
+    /// The distance is on the ground, x and y (FLDZ squared for z at 0x006A94D9): (6, 8) is 10 m, so it does not snap, and
+    /// paused it is a tenth of the way in 0.1 s.
+    #[test]
+    fn the_distance_is_taken_on_the_ground() {
+        let mut shown = Some((0.0, 0.0));
+        let (x, y) = update_map_icon_position(&mut shown, (6.0, 8.0), 0.1, true);
+        assert!((x - 0.6).abs() < 1e-5 && (y - 0.8).abs() < 1e-5);
+        assert_eq!(shown, Some((x, y)));
+    }
+
     /// Fixture: the controlled creature's area id.
     const AREA: u32 = 77;
 
@@ -1191,47 +1219,50 @@ mod tests {
         g.iter().map(|s| (*s).to_owned()).collect()
     }
 
-    /// `Journal::RebuildPlotDestinations` (0x006F20E0), a tag's tooltip and mark.
+    /// 0x006F22A7: a sub-plot's pins are active by, and named for, its topmost non-group ancestor.
     #[test]
-    fn destination_tip_0x006f20e0_names_and_marks_a_tags_pins() {
-        // 0x006F22A7: a sub-plot's pins are active by, and named for, its topmost non-group ancestor.
-        {
-            assert_eq!(
-                destination_tip(&guids(&["sub"]), "quest", &root, &text),
-                ("t2".into(), true)
-            );
-            assert_eq!(
-                destination_tip(&guids(&["sub"]), "sub", &root, &text),
-                ("t2".into(), false)
-            );
-        }
-        // 0x006F22B6: the first GUID sets the tooltip even where it has no plot.
-        {
-            assert_eq!(
-                destination_tip(&guids(&["none"]), "quest", &root, &text),
-                (text(u32::MAX), false)
-            );
-        }
-        // 0x006F2339: the walk stops at the first match.
-        {
-            assert_eq!(
-                destination_tip(&guids(&["quest", "sub"]), "quest", &root, &text),
-                ("t2".into(), true)
-            );
-            assert_eq!(
-                destination_tip(&guids(&["other", "quest", "sub"]), "quest", &root, &text),
-                ("t2".into(), true)
-            );
-        }
-        // 0x006F2332: the compare is exact, and an empty active name matches a GUID with no root (0x006F2339).
-        {
-            assert!(!destination_tip(&guids(&["quest"]), "QUEST", &root, &text).1);
-            assert_eq!(
-                destination_tip(&guids(&["none"]), "", &root, &text),
-                (text(u32::MAX), true)
-            );
-            assert!(!destination_tip(&guids(&["quest"]), "", &root, &text).1);
-        }
+    fn rebuild_plot_destinations_uses_the_root_plot() {
+        assert_eq!(
+            destination_tip(&guids(&["sub"]), "quest", &root, &text),
+            ("t2".into(), true)
+        );
+        assert_eq!(
+            destination_tip(&guids(&["sub"]), "sub", &root, &text),
+            ("t2".into(), false)
+        );
+    }
+
+    /// 0x006F22B6: the first GUID sets the tooltip even where it has no plot.
+    #[test]
+    fn rebuild_plot_destinations_names_the_first_guid_even_unfound() {
+        assert_eq!(
+            destination_tip(&guids(&["none"]), "quest", &root, &text),
+            (text(u32::MAX), false)
+        );
+    }
+
+    /// 0x006F2339: the walk stops at the first match.
+    #[test]
+    fn rebuild_plot_destinations_stops_at_the_first_match() {
+        assert_eq!(
+            destination_tip(&guids(&["quest", "sub"]), "quest", &root, &text),
+            ("t2".into(), true)
+        );
+        assert_eq!(
+            destination_tip(&guids(&["other", "quest", "sub"]), "quest", &root, &text),
+            ("t2".into(), true)
+        );
+    }
+
+    /// 0x006F2332: the compare is exact, and an empty active name matches a GUID with no root (0x006F2339).
+    #[test]
+    fn rebuild_plot_destinations_compares_exactly_and_empty_matches_empty() {
+        assert!(!destination_tip(&guids(&["quest"]), "QUEST", &root, &text).1);
+        assert_eq!(
+            destination_tip(&guids(&["none"]), "", &root, &text),
+            (text(u32::MAX), true)
+        );
+        assert!(!destination_tip(&guids(&["quest"]), "", &root, &text).1);
     }
 
     /// A world whose hero (the controlled creature) stands in an area, and the journal's active plot "quest".
@@ -1253,178 +1284,194 @@ mod tests {
         id
     }
 
-    /// `CCWayPoint::UpdateMapNoteList` (0x007C4370).
+    /// 0x007C4374-0x007C439F, then the push at 0x007C43CB: a noted, enabled waypoint in the controlled creature's area is
+    /// listed; no map note (JZ at 0x007C437C) is no listing, whatever the enabled flag says, and a disabled note (JZ at
+    /// 0x007C4385) is not listed.
     #[test]
-    fn update_map_note_list_0x007c4370_lists_the_noted_waypoints_of_the_controlled_area() {
-        // 0x007C4374-0x007C439F, then the push at 0x007C43CB: a noted, enabled waypoint in the controlled creature's area is
-        // listed; no map note (JZ at 0x007C437C) is no listing, whatever the enabled flag says, and a disabled note (JZ at
-        // 0x007C4385) is not listed.
-        {
-            let (mut w, area) = plot_world();
-            for (case, has, enabled, listed) in [
-                ("noted, enabled", 1, 1, true),
-                ("no note", 0, 1, false),
-                ("disabled", 1, 0, false),
-            ] {
-                let wp = waypoint(&mut w, area, has, enabled);
-                assert_eq!(update_map_note_list(&w, wp), listed, "{case}");
-            }
+    fn update_map_note_list_lists_an_enabled_note_in_the_controlled_area() {
+        let (mut w, area) = plot_world();
+        for (case, has, enabled, listed) in [
+            ("noted, enabled", 1, 1, true),
+            ("no note", 0, 1, false),
+            ("disabled", 1, 0, false),
+        ] {
+            let wp = waypoint(&mut w, area, has, enabled);
+            assert_eq!(update_map_note_list(&w, wp), listed, "{case}");
         }
-        // JNZ at 0x007C439F: a note in another area than the controlled creature's is not listed.
-        {
-            let (mut w, _) = plot_world();
-            let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
-            let wp = waypoint(&mut w, elsewhere, 1, 1);
-            assert!(!update_map_note_list(&w, wp));
-        }
-        // 0x007C438D-0x007C4390: a waypoint whose area is -1 is not listed, even with nothing controlled (the controlled area
-        // -1 too, `GetControlledCreatureAreaId` 0x005D5CD0).
-        {
-            let (mut w, _) = plot_world();
-            w.party_state_mut().selection.put(&[]);
-            assert_eq!(crate::game::party::player::controlled_area(&w), OBJECT_INVALID);
-            let wp = waypoint(&mut w, OBJECT_INVALID, 1, 1);
-            assert!(!update_map_note_list(&w, wp));
-        }
-        // 0x005D5CD0: the area compared is the controlled creature's, not the hero's: with a companion in another area
-        // selected, the notes of that area are listed and the hero's are not.
-        {
-            let (mut w, area) = plot_world();
-            let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
-            let companion = w.add(ObjectType::Creature, "c", "c", elsewhere, Vec3::ZERO);
-            w.party_state_mut().selection.put(&[companion]);
-            assert_eq!(crate::game::party::player::controlled_area(&w), elsewhere);
-            let there = waypoint(&mut w, elsewhere, 1, 1);
-            let here = waypoint(&mut w, area, 1, 1);
-            assert!(update_map_note_list(&w, there));
-            assert!(!update_map_note_list(&w, here));
-        }
-        // The list holds CCWayPoints alone: a placeable carrying the same flags in the controlled area is not a map note.
-        {
-            let (mut w, area) = plot_world();
-            let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-            assert!(w.waypoint(p).is_none(), "a placeable has no map note");
-            assert!(!update_map_note_list(&w, p));
-        }
-        // 0x007C43BF-0x007C43C2: pushed only where VectorIndexOf gives -1, so the list read over the world holds each waypoint
-        // once, however often it was updated.
-        {
-            let (mut w, area) = plot_world();
-            let wp = waypoint(&mut w, area, 1, 1);
-            assert!(update_map_note_list(&w, wp) && update_map_note_list(&w, wp));
-            let listed: Vec<u32> = w.ids().into_iter().filter(|&id| update_map_note_list(&w, id)).collect();
-            assert_eq!(listed, [wp]);
-        }
+    }
+    /// JNZ at 0x007C439F: a note in another area than the controlled creature's is not listed.
+    #[test]
+    fn update_map_note_list_drops_a_note_in_another_area() {
+        let (mut w, _) = plot_world();
+        let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let wp = waypoint(&mut w, elsewhere, 1, 1);
+        assert!(!update_map_note_list(&w, wp));
+    }
+
+    /// 0x007C438D-0x007C4390: a waypoint whose area is -1 is not listed, even with nothing controlled (the controlled area
+    /// -1 too, `GetControlledCreatureAreaId` 0x005D5CD0).
+    #[test]
+    fn update_map_note_list_drops_a_note_in_area_minus_one_with_none_controlled() {
+        let (mut w, _) = plot_world();
+        w.party_state_mut().selection.put(&[]);
+        assert_eq!(crate::game::party::player::controlled_area(&w), OBJECT_INVALID);
+        let wp = waypoint(&mut w, OBJECT_INVALID, 1, 1);
+        assert!(!update_map_note_list(&w, wp));
+    }
+
+    /// 0x005D5CD0: the area compared is the controlled creature's, not the hero's: with a companion in another area
+    /// selected, the notes of that area are listed and the hero's are not.
+    #[test]
+    fn update_map_note_list_follows_the_controlled_creature_not_the_hero() {
+        let (mut w, area) = plot_world();
+        let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let companion = w.add(ObjectType::Creature, "c", "c", elsewhere, Vec3::ZERO);
+        w.party_state_mut().selection.put(&[companion]);
+        assert_eq!(crate::game::party::player::controlled_area(&w), elsewhere);
+        let there = waypoint(&mut w, elsewhere, 1, 1);
+        let here = waypoint(&mut w, area, 1, 1);
+        assert!(update_map_note_list(&w, there));
+        assert!(!update_map_note_list(&w, here));
+    }
+
+    /// The list holds CCWayPoints alone: a placeable carrying the same flags in the controlled area is not a map note.
+    #[test]
+    fn update_map_note_list_holds_waypoints_alone() {
+        let (mut w, area) = plot_world();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        assert!(w.waypoint(p).is_none(), "a placeable has no map note");
+        assert!(!update_map_note_list(&w, p));
+    }
+
+    /// 0x007C43BF-0x007C43C2: pushed only where VectorIndexOf gives -1, so the list read over the world holds each waypoint
+    /// once, however often it was updated.
+    #[test]
+    fn update_map_note_list_lists_a_waypoint_once() {
+        let (mut w, area) = plot_world();
+        let wp = waypoint(&mut w, area, 1, 1);
+        assert!(update_map_note_list(&w, wp) && update_map_note_list(&w, wp));
+        let listed: Vec<u32> = w.ids().into_iter().filter(|&id| update_map_note_list(&w, id)).collect();
+        assert_eq!(listed, [wp]);
     }
 
     fn rebuild(w: &World, plot_assist: bool) -> Vec<(u32, String, bool)> {
         rebuild_plot_destinations(w, plot_assist, &text)
     }
 
-    /// `Journal::RebuildPlotDestinations` (0x006F20E0).
+    /// 0x006F2153: with the PlotAssist option off there are no destination pins.
     #[test]
-    fn rebuild_plot_destinations_0x006f20e0_pins_the_objects_of_the_journals_tags() {
-        // 0x006F2153: with the PlotAssist option off there are no destination pins.
-        {
-            let (mut w, area) = plot_world();
-            let door = w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
-            w.plots_mut().journal.destinations = vec![("door".into(), guids(&["quest"]))];
-            assert_eq!(rebuild(&w, true), [(door, "t2".to_owned(), true)]);
-            assert!(rebuild(&w, false).is_empty());
-        }
-        // 0x006F219E: without a player there are no destination pins.
-        {
-            let (mut w, area) = plot_world();
-            w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
-            w.plots_mut().journal.destinations = vec![("door".into(), guids(&["quest"]))];
-            let hero = w.hero();
-            w.get_mut(hero).unwrap().kind = ObjectType::Placeable;
-            w.remove_part::<crate::game::combat::CreatureData>(hero);
-            assert!(rebuild(&w, true).is_empty());
-        }
-        // 0x006F2453: an object is pinned only in the controlled creature's area; one with the tag elsewhere is not.
-        {
-            let (mut w, area) = plot_world();
-            let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
-            let here = w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
-            w.add(ObjectType::Placeable, "door", "door", elsewhere, Vec3::ZERO);
-            w.plots_mut().journal.destinations = vec![("door".into(), guids(&["quest"]))];
-            assert_eq!(rebuild(&w, true), [(here, "t2".to_owned(), true)]);
-        }
-        // 0x006F2449: an inactive object with the tag gets no pin.
-        {
-            let (mut w, area) = plot_world();
-            let door = w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
-            w.plots_mut().journal.destinations = vec![("door".into(), guids(&["quest"]))];
-            w.activity_mut(door).unwrap().active = false;
-            assert!(rebuild(&w, true).is_empty());
-        }
-        // 0x006F2482: every pinned object of a tag carries that tag's tooltip and mark; a tag no GUID of which is the active
-        // plot's root keeps the first GUID's name, unmarked.
-        {
-            let (mut w, area) = plot_world();
-            let a = w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
-            let b = w.add(ObjectType::Creature, "door", "door", area, Vec3::ZERO);
-            let c = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
-            w.plots_mut().journal.destinations = vec![
-                ("chest".into(), guids(&["other"])),
-                ("door".into(), guids(&["other", "sub"])),
-            ];
-            assert_eq!(
-                rebuild(&w, true),
-                [
-                    (c, "t4".to_owned(), false),
-                    // The tag index's order (`World::tagged`): the last registered first.
-                    (b, "t2".to_owned(), true),
-                    (a, "t2".to_owned(), true),
-                ]
-            );
-        }
-        // 0x006F24E1: the tags are walked in the map's order, each tag's objects in the tag index's order, and an object of
-        // any kind with the tag is pinned (a waypoint as well as a placeable).
-        {
-            let (mut w, area) = plot_world();
-            let way = w.add(ObjectType::Waypoint, "wp", "wp", area, Vec3::ZERO);
-            let door = w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
-            w.plots_mut().journal.destinations =
-                vec![("door".into(), guids(&["quest"])), ("wp".into(), guids(&["other"]))];
-            assert_eq!(
-                rebuild(&w, true),
-                [(door, "t2".to_owned(), true), (way, "t4".to_owned(), false)]
-            );
-        }
-        // 0x006F23F5 to 0x006F24CC: every object with the tag is pinned, whatever its kind, in the tag index's order (the
-        // newest registration of a tag first), one that fails a test skipped without ending the walk.
-        {
-            let (mut w, area) = plot_world();
-            let first = w.add(ObjectType::Placeable, "mark", "mark", area, Vec3::ZERO);
-            let off = w.add(ObjectType::Creature, "mark", "mark", area, Vec3::ZERO);
-            let last = w.add(ObjectType::Waypoint, "mark", "mark", area, Vec3::ZERO);
-            w.activity_mut(off).unwrap().active = false;
-            w.plots_mut().journal.destinations = vec![("mark".into(), guids(&["quest"]))];
-            assert_eq!(
-                rebuild(&w, true),
-                [(last, "t2".to_owned(), true), (first, "t2".to_owned(), true)]
-            );
-        }
-        // 0x006F213B: the list is emptied and built anew at each call, so a pin whose object went inactive or whose tag left
-        // the map is gone at the next, and the active mark follows the journal's active plot.
-        {
-            let (mut w, area) = plot_world();
-            let door = w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
-            let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
-            w.plots_mut().journal.destinations =
-                vec![("chest".into(), guids(&["quest"])), ("door".into(), guids(&["quest"]))];
-            assert_eq!(
-                rebuild(&w, true),
-                [(chest, "t2".to_owned(), true), (door, "t2".to_owned(), true)]
-            );
-            w.activity_mut(chest).unwrap().active = false;
-            w.plots_mut().journal.active_quest = "other".to_owned();
-            assert_eq!(rebuild(&w, true), [(door, "t2".to_owned(), false)]);
-            w.plots_mut().journal.destinations.clear();
-            assert!(rebuild(&w, true).is_empty());
-        }
+    fn rebuild_plot_destinations_is_empty_with_plot_assist_off() {
+        let (mut w, area) = plot_world();
+        let door = w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
+        w.plots_mut().journal.destinations = vec![("door".into(), guids(&["quest"]))];
+        assert_eq!(rebuild(&w, true), [(door, "t2".to_owned(), true)]);
+        assert!(rebuild(&w, false).is_empty());
+    }
+
+    /// 0x006F219E: without a player there are no destination pins.
+    #[test]
+    fn rebuild_plot_destinations_is_empty_without_a_player() {
+        let (mut w, area) = plot_world();
+        w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
+        w.plots_mut().journal.destinations = vec![("door".into(), guids(&["quest"]))];
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().kind = ObjectType::Placeable;
+        w.remove_part::<crate::game::combat::CreatureData>(hero);
+        assert!(rebuild(&w, true).is_empty());
+    }
+
+    /// 0x006F2453: an object is pinned only in the controlled creature's area; one with the tag elsewhere is not.
+    #[test]
+    fn rebuild_plot_destinations_pins_only_the_controlled_area() {
+        let (mut w, area) = plot_world();
+        let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let here = w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
+        w.add(ObjectType::Placeable, "door", "door", elsewhere, Vec3::ZERO);
+        w.plots_mut().journal.destinations = vec![("door".into(), guids(&["quest"]))];
+        assert_eq!(rebuild(&w, true), [(here, "t2".to_owned(), true)]);
+    }
+
+    /// 0x006F2449: an inactive object with the tag gets no pin.
+    #[test]
+    fn rebuild_plot_destinations_skips_an_inactive_object() {
+        let (mut w, area) = plot_world();
+        let door = w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
+        w.plots_mut().journal.destinations = vec![("door".into(), guids(&["quest"]))];
+        w.activity_mut(door).unwrap().active = false;
+        assert!(rebuild(&w, true).is_empty());
+    }
+
+    /// 0x006F2482: every pinned object of a tag carries that tag's tooltip and mark; a tag no GUID of which is the active
+    /// plot's root keeps the first GUID's name, unmarked.
+    #[test]
+    fn rebuild_plot_destinations_gives_each_pin_its_tags_tooltip_and_mark() {
+        let (mut w, area) = plot_world();
+        let a = w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
+        let b = w.add(ObjectType::Creature, "door", "door", area, Vec3::ZERO);
+        let c = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+        w.plots_mut().journal.destinations = vec![
+            ("chest".into(), guids(&["other"])),
+            ("door".into(), guids(&["other", "sub"])),
+        ];
+        assert_eq!(
+            rebuild(&w, true),
+            [
+                (c, "t4".to_owned(), false),
+                // The tag index's order (`World::tagged`): the last registered first.
+                (b, "t2".to_owned(), true),
+                (a, "t2".to_owned(), true),
+            ]
+        );
+    }
+
+    /// 0x006F24E1: the tags are walked in the map's order, each tag's objects in the tag index's order, and an object of
+    /// any kind with the tag is pinned (a waypoint as well as a placeable).
+    #[test]
+    fn rebuild_plot_destinations_walks_the_map_then_each_tags_objects() {
+        let (mut w, area) = plot_world();
+        let way = w.add(ObjectType::Waypoint, "wp", "wp", area, Vec3::ZERO);
+        let door = w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
+        w.plots_mut().journal.destinations = vec![("door".into(), guids(&["quest"])), ("wp".into(), guids(&["other"]))];
+        assert_eq!(
+            rebuild(&w, true),
+            [(door, "t2".to_owned(), true), (way, "t4".to_owned(), false)]
+        );
+    }
+
+    /// 0x006F23F5 to 0x006F24CC: every object with the tag is pinned, whatever its kind, in the tag index's order (the
+    /// newest registration of a tag first), one that fails a test skipped without ending the walk.
+    #[test]
+    fn rebuild_plot_destinations_pins_every_object_of_a_tag_in_the_index_order() {
+        let (mut w, area) = plot_world();
+        let first = w.add(ObjectType::Placeable, "mark", "mark", area, Vec3::ZERO);
+        let off = w.add(ObjectType::Creature, "mark", "mark", area, Vec3::ZERO);
+        let last = w.add(ObjectType::Waypoint, "mark", "mark", area, Vec3::ZERO);
+        w.activity_mut(off).unwrap().active = false;
+        w.plots_mut().journal.destinations = vec![("mark".into(), guids(&["quest"]))];
+        assert_eq!(
+            rebuild(&w, true),
+            [(last, "t2".to_owned(), true), (first, "t2".to_owned(), true)]
+        );
+    }
+
+    /// 0x006F213B: the list is emptied and built anew at each call, so a pin whose object went inactive or whose tag left
+    /// the map is gone at the next, and the active mark follows the journal's active plot.
+    #[test]
+    fn rebuild_plot_destinations_builds_the_list_anew_each_call() {
+        let (mut w, area) = plot_world();
+        let door = w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
+        let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+        w.plots_mut().journal.destinations =
+            vec![("chest".into(), guids(&["quest"])), ("door".into(), guids(&["quest"]))];
+        assert_eq!(
+            rebuild(&w, true),
+            [(chest, "t2".to_owned(), true), (door, "t2".to_owned(), true)]
+        );
+        w.activity_mut(chest).unwrap().active = false;
+        w.plots_mut().journal.active_quest = "other".to_owned();
+        assert_eq!(rebuild(&w, true), [(door, "t2".to_owned(), false)]);
+        w.plots_mut().journal.destinations.clear();
+        assert!(rebuild(&w, true).is_empty());
     }
 
     /// A 400 by 400 map, one world unit a pixel: x as it is, y from the top (400) down.
@@ -1464,152 +1511,151 @@ mod tests {
         update_shared_map_creatures(w, &batch_map(), (PIVOT, 37.0), dt, 1.0, minimap, shown)
     }
 
-    /// `UpdateSharedMapCreatures` (0x00610D50), the batch's accumulator.
+    /// 0x00610E70-0x00610E81: each call adds its dt to the accumulator as a float sum and stores it, so calls that send
+    /// nothing gather, and the next send's step is all of them with its own dt.
     #[test]
-    fn update_shared_map_creatures_0x00610d50_the_accumulator_gates_the_minimap_and_a_send_zeroes_it() {
-        // 0x00610E70-0x00610E81: each call adds its dt to the accumulator as a float sum and stores it, so calls that send
-        // nothing gather, and the next send's step is all of them with its own dt.
-        {
-            let mut sum = 0.0_f32;
-            assert_eq!(shared_map_batch_due(&mut sum, 0.02, true), None);
-            assert_eq!(sum, 0.02);
-            assert_eq!(shared_map_batch_due(&mut sum, 0.03, true), None);
-            assert_eq!(sum, 0.02_f32 + 0.03);
-            assert_eq!(
-                shared_map_batch_due(&mut sum, 0.25, false),
-                Some(0.02_f32 + 0.03 + 0.25)
-            );
-        }
-        // 0x00610E70-0x00610E97: the Minimap scene's call adds its dt and goes on only at a sum of at least 1/15 s; below it, or
-        // with a NaN sum, nothing is sent and the sum is kept.
-        {
-            let mut sum = 0.0;
-            assert_eq!(shared_map_batch_due(&mut sum, 0.05, true), None);
-            assert_eq!(sum, 0.05);
-            assert_eq!(
-                shared_map_batch_due(&mut sum, MINIMAP_PERIOD, true),
-                Some(0.05 + MINIMAP_PERIOD)
-            );
-            assert_eq!(sum, 0.0);
-            let mut nan = f32::NAN;
-            assert_eq!(shared_map_batch_due(&mut nan, 1.0, true), None);
-            assert!(nan.is_nan());
-            let mut at = 0.0;
-            assert_eq!(
-                shared_map_batch_due(&mut at, MINIMAP_PERIOD, true),
-                Some(MINIMAP_PERIOD)
-            );
-        }
-        // 0x00610E94: any scene but the Minimap goes on at every call, whatever the sum: the full map's show with -1 s too.
-        {
-            let mut sum = 0.0;
-            assert_eq!(shared_map_batch_due(&mut sum, 0.001, false), Some(0.001));
-            assert_eq!(shared_map_batch_due(&mut sum, MAP_ON_SHOW_DT, false), Some(-1.0));
-            let mut nan = f32::NAN;
-            assert!(shared_map_batch_due(&mut nan, 0.0, false).is_some());
-        }
-        // 0x006114C6: the sum is zeroed after a send whichever scene sent, so a full map's send restarts the minimap's wait.
-        {
-            let mut sum = 0.0;
-            assert_eq!(shared_map_batch_due(&mut sum, 0.05, true), None);
-            assert!(shared_map_batch_due(&mut sum, MAP_ON_SHOW_DT, false).is_some());
-            assert_eq!(sum, 0.0);
-            assert_eq!(shared_map_batch_due(&mut sum, 0.05, true), None);
-            let mut sum = 0.0;
-            assert!(shared_map_batch_due(&mut sum, 0.1, true).is_some());
-            assert_eq!(sum, 0.0);
+    fn update_shared_map_creatures_0x00610d50_each_call_adds_its_dt_to_the_accumulator() {
+        let mut sum = 0.0_f32;
+        assert_eq!(shared_map_batch_due(&mut sum, 0.02, true), None);
+        assert_eq!(sum, 0.02);
+        assert_eq!(shared_map_batch_due(&mut sum, 0.03, true), None);
+        assert_eq!(sum, 0.02_f32 + 0.03);
+        assert_eq!(
+            shared_map_batch_due(&mut sum, 0.25, false),
+            Some(0.02_f32 + 0.03 + 0.25)
+        );
+    }
+
+    /// 0x00610E70-0x00610E97: the Minimap scene's call adds its dt and goes on only at a sum of at least 1/15 s; below it, or
+    /// with a NaN sum, nothing is sent and the sum is kept.
+    #[test]
+    fn update_shared_map_creatures_0x00610d50_minimap_waits_for_its_period_and_keeps_the_sum() {
+        let mut sum = 0.0;
+        assert_eq!(shared_map_batch_due(&mut sum, 0.05, true), None);
+        assert_eq!(sum, 0.05);
+        assert_eq!(
+            shared_map_batch_due(&mut sum, MINIMAP_PERIOD, true),
+            Some(0.05 + MINIMAP_PERIOD)
+        );
+        assert_eq!(sum, 0.0);
+        let mut nan = f32::NAN;
+        assert_eq!(shared_map_batch_due(&mut nan, 1.0, true), None);
+        assert!(nan.is_nan());
+        let mut at = 0.0;
+        assert_eq!(
+            shared_map_batch_due(&mut at, MINIMAP_PERIOD, true),
+            Some(MINIMAP_PERIOD)
+        );
+    }
+
+    /// 0x00610E94: any scene but the Minimap goes on at every call, whatever the sum: the full map's show with -1 s too.
+    #[test]
+    fn update_shared_map_creatures_0x00610d50_the_full_map_goes_on_at_every_call() {
+        let mut sum = 0.0;
+        assert_eq!(shared_map_batch_due(&mut sum, 0.001, false), Some(0.001));
+        assert_eq!(shared_map_batch_due(&mut sum, MAP_ON_SHOW_DT, false), Some(-1.0));
+        let mut nan = f32::NAN;
+        assert!(shared_map_batch_due(&mut nan, 0.0, false).is_some());
+    }
+
+    /// 0x006114C6: the sum is zeroed after a send whichever scene sent, so a full map's send restarts the minimap's wait.
+    #[test]
+    fn update_shared_map_creatures_0x00610d50_a_send_zeroes_the_shared_sum() {
+        let mut sum = 0.0;
+        assert_eq!(shared_map_batch_due(&mut sum, 0.05, true), None);
+        assert!(shared_map_batch_due(&mut sum, MAP_ON_SHOW_DT, false).is_some());
+        assert_eq!(sum, 0.0);
+        assert_eq!(shared_map_batch_due(&mut sum, 0.05, true), None);
+        let mut sum = 0.0;
+        assert!(shared_map_batch_due(&mut sum, 0.1, true).is_some());
+        assert_eq!(sum, 0.0);
+    }
+
+    /// 0x0061108F: the icons step by +0x158 with this call's dt in it. The full map's show passes -1, a negative step: the
+    /// icon is drawn at the creature's own place and its followed place is left as it was.
+    #[test]
+    fn update_shared_map_creatures_0x00610d50_icons_step_by_the_sum_and_the_shows_minus_one_leaves_them() {
+        let (w, _, foe) = batch_world();
+        let mut sum = 0.03;
+        let step = shared_map_batch_due(&mut sum, MAP_ON_SHOW_DT, false).unwrap();
+        assert_eq!(step, 0.03 + MAP_ON_SHOW_DT);
+        let mut shown = HashMap::from([(foe, Some((299.0, 200.0)))]);
+        let b = build(&w, false, step, &mut shown);
+        assert_eq!(&b.positions[3..5], &[300.0, 200.0]);
+        assert_eq!(shown[&foe], Some((299.0, 200.0)));
+        // A positive step moves the icon from its followed place toward the real one, not onto it.
+        let b = build(&w, false, 0.01, &mut shown);
+        assert!(b.positions[3] > 299.0 && b.positions[3] < 300.0);
+        assert_eq!(shown[&foe], Some((b.positions[3], 200.0)));
+    }
+
+    /// 0x00610F29-0x00611022: element 0 is the camera: id 0, flags 0 (no inside flag), the pivot's map place and the
+    /// orientation given, on either scene.
+    #[test]
+    fn update_shared_map_creatures_0x00610d50_element_zero_is_the_camera() {
+        let (w, _, _) = batch_world();
+        for minimap in [true, false] {
+            let b = build(&w, minimap, 0.0, &mut HashMap::new());
+            assert_eq!(b.ids[0], 0);
+            assert_eq!(b.flags[0], 0);
+            assert_eq!(&b.positions[..3], &[200.0, 200.0, 37.0]);
         }
     }
 
-    /// `UpdateSharedMapCreatures` (0x00610D50) and the full map's show (`GUIMap::OnShow` 0x0072F410), the batch built.
+    /// 0x006110BB-0x0061110A: the Minimap scene clamps with radius 73, so a creature 100 pixels out is put on the rim with its
+    /// arrow's heading; any other scene passes 0, so the same creature stays where it is with turn 0.
     #[test]
-    fn update_shared_map_creatures_0x00610d50_builds_the_camera_and_one_element_per_creature() {
-        // 0x0061108F: the icons step by +0x158 with this call's dt in it. The full map's show passes -1, a negative step: the
-        // icon is drawn at the creature's own place and its followed place is left as it was.
-        {
-            let (w, _, foe) = batch_world();
-            let mut sum = 0.03;
-            let step = shared_map_batch_due(&mut sum, MAP_ON_SHOW_DT, false).unwrap();
-            assert_eq!(step, 0.03 + MAP_ON_SHOW_DT);
-            let mut shown = HashMap::from([(foe, Some((299.0, 200.0)))]);
-            let b = build(&w, false, step, &mut shown);
-            assert_eq!(&b.positions[3..5], &[300.0, 200.0]);
-            assert_eq!(shown[&foe], Some((299.0, 200.0)));
-            // A positive step moves the icon from its followed place toward the real one, not onto it.
-            let b = build(&w, false, 0.01, &mut shown);
-            assert!(b.positions[3] > 299.0 && b.positions[3] < 300.0);
-            assert_eq!(shown[&foe], Some((b.positions[3], 200.0)));
-        }
-        // 0x00610F29-0x00611022: element 0 is the camera: id 0, flags 0 (no inside flag), the pivot's map place and the
-        // orientation given, on either scene.
-        {
-            let (w, _, _) = batch_world();
-            for minimap in [true, false] {
-                let b = build(&w, minimap, 0.0, &mut HashMap::new());
-                assert_eq!(b.ids[0], 0);
-                assert_eq!(b.flags[0], 0);
-                assert_eq!(&b.positions[..3], &[200.0, 200.0, 37.0]);
-            }
-        }
-        // 0x006110BB-0x0061110A: the Minimap scene clamps with radius 73, so a creature 100 pixels out is put on the rim with its
-        // arrow's heading; any other scene passes 0, so the same creature stays where it is with turn 0.
-        {
-            let (w, _, _) = batch_world();
-            let mini = build(&w, true, 0.0, &mut HashMap::new());
-            let ((rx, ry, heading), inside) = clamp_to_map_radius((300.0, 200.0), PIVOT, 1.0, MINIMAP_RADIUS);
-            assert!(!inside);
-            assert_eq!(&mini.positions[3..6], &[rx, ry, heading]);
-            assert_eq!(rx, 200.0 + MINIMAP_RADIUS);
-            assert!((heading - 90.0).abs() < 1e-4);
-            let full = build(&w, false, 0.0, &mut HashMap::new());
-            assert_eq!(&full.positions[3..6], &[300.0, 200.0, 0.0]);
-        }
-        // 0x00611201-0x00611234: a creature's flags are `GetMinimapFlags`, plus 0x10 when it is inside the rim: the hostile on
-        // the minimap's rim gets none, on the full map it does, and the hero at the pivot gets it on both.
-        {
-            let (w, hero, foe) = batch_world();
-            let (foe_flags, hero_flags) = (
-                crate::world::creature::minimap::get_minimap_flags(&w, foe, hero),
-                crate::world::creature::minimap::get_minimap_flags(&w, hero, hero),
-            );
-            let mini = build(&w, true, 0.0, &mut HashMap::new());
-            assert_eq!(mini.ids[1..], [foe as i32, hero as i32]);
-            assert_eq!(mini.flags[1..], [foe_flags, hero_flags + MINIMAP_INSIDE]);
-            let full = build(&w, false, 0.0, &mut HashMap::new());
-            assert_eq!(
-                full.flags[1..],
-                [foe_flags + MINIMAP_INSIDE, hero_flags + MINIMAP_INSIDE]
-            );
-        }
-        // 0x006112B2: one element per listed creature plus the camera, three floats each, in the list's order.
-        {
-            let (w, hero, foe) = batch_world();
-            let b = build(&w, true, 0.0, &mut HashMap::new());
-            assert_eq!(b.ids, [0, foe as i32, hero as i32]);
-            assert_eq!(b.flags.len(), b.ids.len());
-            assert_eq!(b.positions.len(), 3 * b.ids.len());
-            assert_eq!(&b.positions[6..8], &[200.0, 200.0]);
-        }
-        // 0x0072F49C-0x0072F4AF: the show builds the full map's batch with -1.0 (0x00AE2E00). The full map is always due, so
-        // whatever the minimap had gathered is spent and the sum ends at 0; the step is negative, so each icon is at its
-        // creature's own place, inside (no rim on the full map), and its followed place is left as it was.
-        {
-            let (w, hero, foe) = batch_world();
-            let mut sum = 0.0;
-            assert_eq!(shared_map_batch_due(&mut sum, 0.05, true), None);
-            let step = shared_map_batch_due(&mut sum, MAP_ON_SHOW_DT, false).expect("the full map is always due");
-            assert_eq!(sum, 0.0);
-            assert!(step < 0.0);
-            let mut shown = HashMap::from([(foe, Some((250.0, 200.0)))]);
-            let b = build(&w, false, step, &mut shown);
-            assert_eq!(b.ids, [0, foe as i32, hero as i32]);
-            assert_eq!(&b.positions[3..6], &[300.0, 200.0, 0.0]);
-            assert_eq!(shown[&foe], Some((250.0, 200.0)));
-            assert_eq!(
-                b.flags[1],
-                crate::world::creature::minimap::get_minimap_flags(&w, foe, hero) + MINIMAP_INSIDE
-            );
-        }
+    fn update_shared_map_creatures_0x00610d50_only_the_minimap_puts_creatures_on_its_rim() {
+        let (w, _, _) = batch_world();
+        let mini = build(&w, true, 0.0, &mut HashMap::new());
+        let ((rx, ry, heading), inside) = clamp_to_map_radius((300.0, 200.0), PIVOT, 1.0, MINIMAP_RADIUS);
+        assert!(!inside);
+        assert_eq!(&mini.positions[3..6], &[rx, ry, heading]);
+        assert_eq!(rx, 200.0 + MINIMAP_RADIUS);
+        assert!((heading - 90.0).abs() < 1e-4);
+        let full = build(&w, false, 0.0, &mut HashMap::new());
+        assert_eq!(&full.positions[3..6], &[300.0, 200.0, 0.0]);
+    }
+
+    /// 0x00611201-0x00611234: a creature's flags are `GetMinimapFlags`, plus 0x10 when it is inside the rim: the hostile on
+    /// the minimap's rim gets none, on the full map it does, and the hero at the pivot gets it on both.
+    #[test]
+    fn update_shared_map_creatures_0x00610d50_flags_add_the_inside_bit_inside_the_rim() {
+        let (w, hero, foe) = batch_world();
+        let (foe_flags, hero_flags) = (
+            crate::world::creature::minimap::get_minimap_flags(&w, foe, hero),
+            crate::world::creature::minimap::get_minimap_flags(&w, hero, hero),
+        );
+        let mini = build(&w, true, 0.0, &mut HashMap::new());
+        assert_eq!(mini.ids[1..], [foe as i32, hero as i32]);
+        assert_eq!(mini.flags[1..], [foe_flags, hero_flags + MINIMAP_INSIDE]);
+        let full = build(&w, false, 0.0, &mut HashMap::new());
+        assert_eq!(
+            full.flags[1..],
+            [foe_flags + MINIMAP_INSIDE, hero_flags + MINIMAP_INSIDE]
+        );
+    }
+
+    /// 0x0072F49C-0x0072F4AF: the show builds the full map's batch with -1.0 (0x00AE2E00). The full map is always due, so
+    /// whatever the minimap had gathered is spent and the sum ends at 0; the step is negative, so each icon is at its
+    /// creature's own place, inside (no rim on the full map), and its followed place is left as it was.
+    #[test]
+    fn gui_map_on_show_0x0072f410_sends_the_full_map_once_with_minus_one() {
+        let (w, hero, foe) = batch_world();
+        let mut sum = 0.0;
+        assert_eq!(shared_map_batch_due(&mut sum, 0.05, true), None);
+        let step = shared_map_batch_due(&mut sum, MAP_ON_SHOW_DT, false).expect("the full map is always due");
+        assert_eq!(sum, 0.0);
+        assert!(step < 0.0);
+        let mut shown = HashMap::from([(foe, Some((250.0, 200.0)))]);
+        let b = build(&w, false, step, &mut shown);
+        assert_eq!(b.ids, [0, foe as i32, hero as i32]);
+        assert_eq!(&b.positions[3..6], &[300.0, 200.0, 0.0]);
+        assert_eq!(shown[&foe], Some((250.0, 200.0)));
+        assert_eq!(
+            b.flags[1],
+            crate::world::creature::minimap::get_minimap_flags(&w, foe, hero) + MINIMAP_INSIDE
+        );
     }
 
     /// 0x0072F4C4: the show sets each pinned object's `MapNoteVisible` from the explored cells (`UpdateMapNoteVisibility`
@@ -1629,6 +1675,17 @@ mod tests {
         assert!(!v[&far]);
         let v = grid.update_map_note_visibility(&w, &[], &[], &[far], PLOT_ASSIST_DESTINATIONS_SHOWN + 1);
         assert!(v[&far]);
+    }
+
+    /// 0x006112B2: one element per listed creature plus the camera, three floats each, in the list's order.
+    #[test]
+    fn update_shared_map_creatures_0x00610d50_one_element_per_creature_and_the_camera() {
+        let (w, hero, foe) = batch_world();
+        let b = build(&w, true, 0.0, &mut HashMap::new());
+        assert_eq!(b.ids, [0, foe as i32, hero as i32]);
+        assert_eq!(b.flags.len(), b.ids.len());
+        assert_eq!(b.positions.len(), 3 * b.ids.len());
+        assert_eq!(&b.positions[6..8], &[200.0, 200.0]);
     }
 }
 
@@ -1654,119 +1711,131 @@ mod area_load_minimap_tests {
         area_load_minimap(layout, "area01", Some(mmi), |_| has, || Some((1.0, 2.0, 3.0, 4.0))).unwrap()
     }
 
-    /// `CCArea::Load` (0x0068B1B0) with a `_mmi.gff`.
+    /// 0x0068B6B0 / 0x0068B702, set at 0x0068B788 to 0x0068B7E0: the corners are 0xC42 (left, bottom) and 0xC43
+    /// (right, top).
     #[test]
-    fn load_0x0068b1b0_with_the_mmi_takes_its_corners_coords_and_picture() {
-        // 0x0068B6B0 / 0x0068B702, set at 0x0068B788 to 0x0068B7E0: the corners are 0xC42 (left, bottom) and 0xC43
-        // (right, top).
-        {
-            let m = with_file("lvl", info(&COORDS, &LOWER_LEFT, &UPPER_RIGHT), true);
-            assert_eq!((m.left, m.bottom, m.right, m.top), (-8.0, 32.0, 256.0, 249.0));
-        }
-        // The FLDZ defaults (0x0068B680, 0x0068B6DE): an absent corner field reads 0, and the file is still taken: the
-        // layout's bounds are not asked for.
-        {
-            let asked = Cell::new(false);
-            let m = area_load_minimap(
-                "lvl",
-                "area01",
-                Some(info(&COORDS, &[], &UPPER_RIGHT)),
-                |_| true,
-                || {
-                    asked.set(true);
-                    Some((1.0, 2.0, 3.0, 4.0))
-                },
-            )
-            .unwrap();
-            assert_eq!((m.left, m.bottom), (0.0, 0.0));
-            assert_eq!((m.right, m.top), (256.0, 249.0));
-            assert!(
-                !asked.get(),
-                "0x0068B664 jumps to the bounds at 0x0068B94E only without the file"
-            );
-            let m = with_file("lvl", info(&COORDS, &LOWER_LEFT, &[]), true);
-            assert_eq!((m.right, m.top), (0.0, 0.0));
-        }
-        // 0x0068B7E8 / 0x0068B804: the part of the picture filled is 0xC41; FLD1 (0x0068B733) where it is absent.
-        {
-            let m = with_file("lvl", info(&COORDS, &LOWER_LEFT, &UPPER_RIGHT), true);
-            assert_eq!((m.width, m.height), (0.75, 0.5));
-            let m = with_file("lvl", info(&[], &LOWER_LEFT, &UPPER_RIGHT), true);
-            assert_eq!((m.width, m.height), (1.0, 1.0));
-        }
-        // 0x0068B822 to 0x0068B8BA: the lowered layout with `_mmap_ph`, asked as `<that>.dds` of the resources.
-        {
-            let asked = Cell::new(String::new());
-            let m = area_load_minimap(
-                "Lvl_A",
-                "area01",
-                Some(info(&COORDS, &LOWER_LEFT, &UPPER_RIGHT)),
-                |name| {
-                    asked.set(name.to_owned());
-                    name == "lvl_a_mmap_ph.dds"
-                },
-                || None,
-            )
-            .unwrap();
-            assert_eq!(m.texture, "lvl_a_mmap_ph");
-            assert_eq!(asked.take(), "lvl_a_mmap_ph.dds");
-        }
-        // 0x0068B8DF to 0x0068B92C: with no `_mmap_ph.dds`, the lowered layout with `_mmap`, not tested for itself.
-        {
-            let m = with_file("Lvl_A", info(&COORDS, &LOWER_LEFT, &UPPER_RIGHT), false);
-            assert_eq!(m.texture, "lvl_a_mmap");
-        }
-        // The store at 0x0068BA14 is the only one of +0x480, on the path without the file: with the file it stays empty.
-        {
-            let m = with_file("lvl", info(&COORDS, &LOWER_LEFT, &UPPER_RIGHT), true);
-            assert_eq!(m.resref, "");
-            let m = with_file("lvl", info(&COORDS, &LOWER_LEFT, &UPPER_RIGHT), false);
-            assert_eq!(m.resref, "");
-        }
+    fn load_0x0068b1b0_takes_the_corners_from_the_mmi() {
+        let m = with_file("lvl", info(&COORDS, &LOWER_LEFT, &UPPER_RIGHT), true);
+        assert_eq!((m.left, m.bottom, m.right, m.top), (-8.0, 32.0, 256.0, 249.0));
     }
 
-    /// `CCArea::Load` (0x0068B1B0) without a `_mmi.gff`.
+    /// The FLDZ defaults (0x0068B680, 0x0068B6DE): an absent corner field reads 0, and the file is still taken: the
+    /// layout's bounds are not asked for.
     #[test]
-    fn load_0x0068b1b0_without_the_mmi_takes_the_layouts_bounds_and_the_resref() {
-        // 0x0068B94E to 0x0068B9DB: with no `_mmi.gff` the corners are the layout's bounds, the whole picture filled (the 1s
-        // of 0x0068B5EE / 0x0068B605).
-        {
-            let m = area_load_minimap("lvl", "area01", None, |_| true, || Some((1.0, 2.0, 3.0, 4.0))).unwrap();
-            assert_eq!((m.left, m.bottom, m.right, m.top), (1.0, 2.0, 3.0, 4.0));
-            assert_eq!((m.width, m.height), (1.0, 1.0));
-        }
-        // 0x0068BA42 to 0x0068BA91: with no `_mmi.gff` the picture is `minimap_` and the resref's first six characters
-        // (`Left(6)`); a shorter resref whole.
-        {
-            let bounds = || Some((1.0, 2.0, 3.0, 4.0));
-            let m = area_load_minimap("lvl", "den02ar_market", None, |_| true, bounds).unwrap();
-            assert_eq!(m.texture, "minimap_den02a");
-            assert_eq!(m.texture.len(), "minimap_".len() + MINIMAP_RESREF_CHARS);
-            let m = area_load_minimap("lvl", "ab", None, |_| true, bounds).unwrap();
-            assert_eq!(m.texture, "minimap_ab");
-        }
-        // 0x0068B9DD to 0x0068BA14: with no `_mmi.gff`, Area.ResRef (+0x480) is the area's resref, whole.
-        {
-            let m = area_load_minimap("lvl", "den02ar_market", None, |_| true, || Some((1.0, 2.0, 3.0, 4.0))).unwrap();
-            assert_eq!(m.resref, "den02ar_market");
-        }
-        // `ResRef::ToCString` (0x00A29F40, called at 0x0068B9E3 and 0x0068BA30) gives the CResRef's text: lower case, at
-        // most `RESREF_LEN` characters, for the picture's name and for Area.ResRef both.
-        {
-            let bounds = || Some((1.0, 2.0, 3.0, 4.0));
-            let m = area_load_minimap("lvl", "Den02AR_Market", None, |_| true, bounds).unwrap();
-            assert_eq!(m.texture, "minimap_den02a");
-            assert_eq!(m.resref, "den02ar_market");
-            let long = "A".repeat(RESREF_LEN + 5);
-            let m = area_load_minimap("lvl", &long, None, |_| true, bounds).unwrap();
-            assert_eq!(m.resref, "a".repeat(RESREF_LEN));
-        }
-        // The movies read the load's attributes through the tree: `Area.ResRef` and `Area.Minimap` are the map's own.
-        {
-            let mut t = crate::gui::tree::Tree::default();
-            t.mapview.map = area_load_minimap("lvl", "area01", None, |_| true, || Some((1.0, 2.0, 3.0, 4.0))).unwrap();
-            assert_eq!(t.get("Area.ResRef").as_deref(), Some("area01"));
-            assert_eq!(t.get("Area.Minimap").as_deref(), Some("minimap_area01"));
-        }
+    fn load_0x0068b1b0_an_absent_corner_reads_zero() {
+        let asked = Cell::new(false);
+        let m = area_load_minimap(
+            "lvl",
+            "area01",
+            Some(info(&COORDS, &[], &UPPER_RIGHT)),
+            |_| true,
+            || {
+                asked.set(true);
+                Some((1.0, 2.0, 3.0, 4.0))
+            },
+        )
+        .unwrap();
+        assert_eq!((m.left, m.bottom), (0.0, 0.0));
+        assert_eq!((m.right, m.top), (256.0, 249.0));
+        assert!(
+            !asked.get(),
+            "0x0068B664 jumps to the bounds at 0x0068B94E only without the file"
+        );
+        let m = with_file("lvl", info(&COORDS, &LOWER_LEFT, &[]), true);
+        assert_eq!((m.right, m.top), (0.0, 0.0));
+    }
+
+    /// 0x0068B7E8 / 0x0068B804: the part of the picture filled is 0xC41; FLD1 (0x0068B733) where it is absent.
+    #[test]
+    fn load_0x0068b1b0_takes_the_texture_coords_or_one() {
+        let m = with_file("lvl", info(&COORDS, &LOWER_LEFT, &UPPER_RIGHT), true);
+        assert_eq!((m.width, m.height), (0.75, 0.5));
+        let m = with_file("lvl", info(&[], &LOWER_LEFT, &UPPER_RIGHT), true);
+        assert_eq!((m.width, m.height), (1.0, 1.0));
+    }
+
+    /// 0x0068B822 to 0x0068B8BA: the lowered layout with `_mmap_ph`, asked as `<that>.dds` of the resources.
+    #[test]
+    fn load_0x0068b1b0_takes_the_placeholder_picture_where_it_is() {
+        let asked = Cell::new(String::new());
+        let m = area_load_minimap(
+            "Lvl_A",
+            "area01",
+            Some(info(&COORDS, &LOWER_LEFT, &UPPER_RIGHT)),
+            |name| {
+                asked.set(name.to_owned());
+                name == "lvl_a_mmap_ph.dds"
+            },
+            || None,
+        )
+        .unwrap();
+        assert_eq!(m.texture, "lvl_a_mmap_ph");
+        assert_eq!(asked.take(), "lvl_a_mmap_ph.dds");
+    }
+
+    /// 0x0068B8DF to 0x0068B92C: with no `_mmap_ph.dds`, the lowered layout with `_mmap`, not tested for itself.
+    #[test]
+    fn load_0x0068b1b0_falls_back_to_the_mmap_picture() {
+        let m = with_file("Lvl_A", info(&COORDS, &LOWER_LEFT, &UPPER_RIGHT), false);
+        assert_eq!(m.texture, "lvl_a_mmap");
+    }
+
+    /// 0x0068B94E to 0x0068B9DB: with no `_mmi.gff` the corners are the layout's bounds, the whole picture filled (the 1s
+    /// of 0x0068B5EE / 0x0068B605).
+    #[test]
+    fn load_0x0068b1b0_without_the_mmi_takes_the_layouts_bounds() {
+        let m = area_load_minimap("lvl", "area01", None, |_| true, || Some((1.0, 2.0, 3.0, 4.0))).unwrap();
+        assert_eq!((m.left, m.bottom, m.right, m.top), (1.0, 2.0, 3.0, 4.0));
+        assert_eq!((m.width, m.height), (1.0, 1.0));
+    }
+
+    /// 0x0068BA42 to 0x0068BA91: with no `_mmi.gff` the picture is `minimap_` and the resref's first six characters
+    /// (`Left(6)`); a shorter resref whole.
+    #[test]
+    fn load_0x0068b1b0_without_the_mmi_names_minimap_and_six_of_the_resref() {
+        let bounds = || Some((1.0, 2.0, 3.0, 4.0));
+        let m = area_load_minimap("lvl", "den02ar_market", None, |_| true, bounds).unwrap();
+        assert_eq!(m.texture, "minimap_den02a");
+        assert_eq!(m.texture.len(), "minimap_".len() + MINIMAP_RESREF_CHARS);
+        let m = area_load_minimap("lvl", "ab", None, |_| true, bounds).unwrap();
+        assert_eq!(m.texture, "minimap_ab");
+    }
+
+    /// 0x0068B9DD to 0x0068BA14: with no `_mmi.gff`, Area.ResRef (+0x480) is the area's resref, whole.
+    #[test]
+    fn load_0x0068b1b0_without_the_mmi_sets_the_resref() {
+        let m = area_load_minimap("lvl", "den02ar_market", None, |_| true, || Some((1.0, 2.0, 3.0, 4.0))).unwrap();
+        assert_eq!(m.resref, "den02ar_market");
+    }
+
+    /// The store at 0x0068BA14 is the only one of +0x480, on the path without the file: with the file it stays empty.
+    #[test]
+    fn load_0x0068b1b0_with_the_mmi_leaves_the_resref_empty() {
+        let m = with_file("lvl", info(&COORDS, &LOWER_LEFT, &UPPER_RIGHT), true);
+        assert_eq!(m.resref, "");
+        let m = with_file("lvl", info(&COORDS, &LOWER_LEFT, &UPPER_RIGHT), false);
+        assert_eq!(m.resref, "");
+    }
+
+    /// `ResRef::ToCString` (0x00A29F40, called at 0x0068B9E3 and 0x0068BA30) gives the CResRef's text: lower case, at
+    /// most `RESREF_LEN` characters, for the picture's name and for Area.ResRef both.
+    #[test]
+    fn load_0x0068b1b0_reads_the_resref_as_a_cresref() {
+        let bounds = || Some((1.0, 2.0, 3.0, 4.0));
+        let m = area_load_minimap("lvl", "Den02AR_Market", None, |_| true, bounds).unwrap();
+        assert_eq!(m.texture, "minimap_den02a");
+        assert_eq!(m.resref, "den02ar_market");
+        let long = "A".repeat(RESREF_LEN + 5);
+        let m = area_load_minimap("lvl", &long, None, |_| true, bounds).unwrap();
+        assert_eq!(m.resref, "a".repeat(RESREF_LEN));
+    }
+
+    /// The movies read the load's attributes through the tree: `Area.ResRef` and `Area.Minimap` are the map's own.
+    #[test]
+    fn load_0x0068b1b0_the_tree_answers_the_resref_and_picture() {
+        let mut t = crate::gui::tree::Tree::default();
+        t.mapview.map = area_load_minimap("lvl", "area01", None, |_| true, || Some((1.0, 2.0, 3.0, 4.0))).unwrap();
+        assert_eq!(t.get("Area.ResRef").as_deref(), Some("area01"));
+        assert_eq!(t.get("Area.Minimap").as_deref(), Some("minimap_area01"));
     }
 }
