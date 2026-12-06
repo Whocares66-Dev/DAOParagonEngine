@@ -116,6 +116,30 @@ impl WeaponSet {
         }
     }
 
+    /// `CCCreature::RefreshWeaponStyleTrees` (0x006B8D40)'s choice for a creature of apr_base row `appearance` whose hands
+    /// hold items of base items `main` and `off`: none where the appearance is no combat humanoid (the gate
+    /// `ForScript_IsHumanoid` 0x006A25A0, `CAppearance::IsCombatHumanoid` 0x0069F030, case-sensitive:
+    /// [`crate::animation::trees::AppearanceTrees::is_combat_humanoid`]), which leaves the record as it was; else
+    /// [`Self::choose`] of each hand's bitm_base `Type` and whether its `EquippableSlots` is 1 (0x00A664C0). The one rule for
+    /// the creature's update and for a figure built from a look before any creature holds the items.
+    pub fn of_hands(
+        data: &dyn crate::world::game::Data,
+        appearance: i32,
+        main: Option<i32>,
+        off: Option<i32>,
+    ) -> Option<Self> {
+        if !crate::animation::trees::AppearanceTrees::of(data, appearance).is_combat_humanoid() {
+            return None;
+        }
+        let hand = |base: i32| {
+            (
+                crate::tables::bitm_base::type_(data, base),
+                crate::tables::bitm_base::equippable_slots(data, base) == 1,
+            )
+        };
+        Some(Self::choose(main.map(hand), off.map(hand)))
+    }
+
     /// The record's id (`WeaponSetRecord` +0), the key the animation tables are read by.
     pub fn id(self) -> i32 {
         match self {
@@ -445,6 +469,63 @@ pub(crate) fn clear_targets_if_gone(world: &mut World) {
     for id in world.update_order() {
         if crate::frame::turn_of(world, id).is_some_and(|t| t.statue_block) {
             clear_creatures_target_if_gone(world, id);
+        }
+    }
+}
+
+#[cfg(test)]
+mod weapon_set_tests {
+    use super::WeaponSet;
+    use crate::test_support::TableRows;
+
+    /// Fixture: the apr_base rows of a combat humanoid, of one whose tree names it in capitals, and of a beast.
+    const HUMANOID: i32 = 1;
+    const CAPITALS: i32 = 2;
+    const BEAST: i32 = 3;
+    /// Fixture: bitm_base rows of a one-handed sword, a two-handed sword, a shield and a bow.
+    const SWORD: i32 = 10;
+    const GREATSWORD: i32 = 11;
+    const SHIELD_ITEM: i32 = 12;
+    const BOW: i32 = 13;
+
+    fn tables() -> TableRows {
+        let bitm = crate::tables::bitm_base::ID;
+        TableRows::default()
+            .text(crate::TABLE_APPEARANCE, "CombatModelTree", HUMANOID, "combat_humanoid")
+            .text(crate::TABLE_APPEARANCE, "CombatModelTree", CAPITALS, "Combat_Humanoid")
+            .text(crate::TABLE_APPEARANCE, "CombatModelTree", BEAST, "c_wolf_combat")
+            .int(bitm, "Type", SWORD, MELEE)
+            .int(bitm, "EquippableSlots", SWORD, 3)
+            .int(bitm, "Type", GREATSWORD, MELEE)
+            .int(bitm, "EquippableSlots", GREATSWORD, 1)
+            .int(bitm, "Type", SHIELD_ITEM, SHIELD)
+            .int(bitm, "Type", BOW, 5)
+    }
+
+    /// The bitm_base `Type` of a melee weapon and of a shield (`ChooseWeaponSetRecord` 0x007C3500).
+    const MELEE: i32 = 2;
+    const SHIELD: i32 = 3;
+
+    /// The weapon set record of a creature's hands is chosen only behind the combat-humanoid gate, read with its case, and
+    /// then by each hand's Type and whether its EquippableSlots is 1; a figure built from a look takes the same rule.
+    /// [`RefreshWeaponStyleTrees` 0x006B8D40: the gate `ForScript_IsHumanoid` 0x006A25A0 / `IsCombatHumanoid` 0x0069F030,
+    /// `ChooseWeaponSetRecord` 0x007C3500]
+    #[test]
+    fn a_weapon_set_is_chosen_by_the_hands_behind_the_humanoid_gate() {
+        let t = tables();
+        #[rustfmt::skip]
+        let cases = [
+            ("a beast keeps what it had", BEAST, Some(SWORD), None, None),
+            ("the gate reads with its case", CAPITALS, Some(SWORD), None, None),
+            ("one sword", HUMANOID, Some(SWORD), None, Some(WeaponSet::OneWeapon)),
+            ("sword and shield", HUMANOID, Some(SWORD), Some(SHIELD_ITEM), Some(WeaponSet::WeaponAndShield)),
+            ("two swords", HUMANOID, Some(SWORD), Some(SWORD), Some(WeaponSet::DualWield)),
+            ("a two-handed sword", HUMANOID, Some(GREATSWORD), Some(SHIELD_ITEM), Some(WeaponSet::TwoHanded)),
+            ("a bow", HUMANOID, Some(BOW), None, Some(WeaponSet::None)),
+            ("empty hands", HUMANOID, None, None, Some(WeaponSet::None)),
+        ];
+        for (case, appearance, main, off, want) in cases {
+            assert_eq!(WeaponSet::of_hands(&t, appearance, main, off), want, "{case}");
         }
     }
 }

@@ -107,11 +107,11 @@ fn base_item_of(install: &Index, equipment: &[daolib_sys::LookItem], slot: i32) 
         .base_item()
 }
 
-/// The weapon set record a creature's equipment makes (`CCCombatData::ChooseWeaponSetRecord` 0x007C3500, from
-/// `RefreshWeaponStyleTrees` 0x006B8D40; lib-agent-2, wstyle.md): only a creature whose apr_base CombatModelTree is
-/// `combat_humanoid` has one, chosen by the base items of its main and off hand (bitm_base's Type and whether its
-/// EquippableSlots is 1, two-handed): `paragon_core::game::combat::combat_data::WeaponSet::choose`. A staff, bow or crossbow makes the none
-/// record, its trees the item's own WieldModel (`WieldTrees`).
+/// The weapon set record a figure's equipment makes, the creature's own rule (core's `WeaponSet::of_hands`,
+/// `RefreshWeaponStyleTrees` 0x006B8D40): the figure is built from its look, whose items no creature of the rules may hold
+/// yet, so the record is worked from the look's main and off hand (their templates' base items) rather than read from a
+/// creature's combat data. None for a figure with no appearance row or one that is no combat humanoid, the record a
+/// creature is made with.
 fn weapon_record(
     install: &Index,
     appearance: Option<i32>,
@@ -119,29 +119,17 @@ fn weapon_record(
 ) -> paragon_core::game::combat::combat_data::WeaponSet {
     const MAIN: i32 = 0;
     const OFFHAND: i32 = 1;
-    let humanoid = appearance
-        .and_then(|a| install.table_cell("apr_base.gda", a, "CombatModelTree").ok())
-        .is_some_and(|c| {
-            c.text()
-                .is_some_and(|t| t.to_ascii_lowercase().contains("combat_humanoid"))
-        });
-    if !humanoid {
-        return paragon_core::game::combat::combat_data::WeaponSet::None;
-    }
-    let number = |row: i32, column: &str| {
-        install
-            .table_number("bitm_base.gda", row, column)
-            .ok()
-            .map(|v| v as i32)
-    };
-    let hand = |slot: i32| {
-        let base = base_item_of(install, equipment, slot)?;
-        Some((
-            number(base, "Type").unwrap_or(-1),
-            number(base, "EquippableSlots") == Some(1),
-        ))
-    };
-    paragon_core::game::combat::combat_data::WeaponSet::choose(hand(MAIN), hand(OFFHAND))
+    let data = crate::scripting::install_data::InstallData::new(install, None);
+    appearance
+        .and_then(|a| {
+            paragon_core::game::combat::combat_data::WeaponSet::of_hands(
+                &data,
+                a,
+                base_item_of(install, equipment, MAIN),
+                base_item_of(install, equipment, OFFHAND),
+            )
+        })
+        .unwrap_or(paragon_core::game::combat::combat_data::WeaponSet::None)
 }
 
 /// The trees of a creature's animation set as `BuildModel` builds it (`paragon_core::animation::trees::built_trees`), for its

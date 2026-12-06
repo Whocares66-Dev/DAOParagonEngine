@@ -5,7 +5,7 @@ use super::stacking::Merge;
 use super::{
     EQUIP_EVENT_FLAG, EVENT_EQUIP, EVENT_UNEQUIP, ItemData, ItemTemplate, NO_AMMO, NO_CAN_ADD, NO_EVENTS, NO_MERGE,
     NO_NEW_MARK, NO_WRAPPER_CHECK, SLOT_BITE, SLOT_INVALID, SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO, WEAPON_SLOTS,
-    active_set, hands_of, in_slot, resolve_set, stat_of, stats_of,
+    active_set, in_slot, resolve_set, stat_of, stats_of,
 };
 use crate::animation::character::{MODEL_KIND_S, get_model_kind};
 use crate::game::Game;
@@ -13,7 +13,7 @@ use crate::game::combat::attack::reach::RANGED_CAP;
 use crate::math::Vec3;
 use crate::scripting::commands::names::{GET_WEAPON_ATTACK_RATING, GET_WEAPON_BASE_DAMAGE};
 use crate::scripting::delivery::through_functions;
-use crate::tables::{apr_base, areadata, bitm_base, item_variations, ts_material};
+use crate::tables::{areadata, bitm_base, item_variations, ts_material};
 use crate::world::World;
 use crate::world::game::Data;
 
@@ -828,15 +828,6 @@ pub(crate) fn find_location_for(game: &mut Game<'_>, creature: u32, item: u32) -
     None
 }
 
-/// The hands' weapons as the exe reads them for a choice by weapon (the active set's main and
-/// off hand, `0x007F4EA0`, set -1, the active one: the lookup `0x00797C00` replaces a set not
-/// below the count by the active): each as its bitm_base `Type` and
-/// whether its `EquippableSlots` is 1, the main hand's bit alone (`0x00A664C0`); none for an
-/// empty hand.
-pub(crate) fn hands(world: &World, tables: &dyn Data, creature: u32) -> (Option<(i32, bool)>, Option<(i32, bool)>) {
-    hands_of(world, tables, creature)
-}
-
 /// A creature's weapon style (`GetWeaponStyle`, `0x006A3C30`: its combat data's `+0x5C`),
 /// read in the exe by lib-agent-2 (2026-10-18, lib-agent-2-wstyle.md): chosen only for a
 /// creature whose apr_base `CombatModelTree` contains "combat_humanoid" (the gate `0x006A25A0`
@@ -861,20 +852,28 @@ pub(crate) fn weapon_style(world: &World, creature: u32) -> i32 {
 /// being looted). A creature whose appearance fails the gate keeps what it had. There is no other writer and no
 /// per-frame recompute.
 pub(crate) fn recompute_weapon_style(world: &mut World, tables: &dyn Data, creature: u32) {
-    let Some(m) = world
+    let Some(appearance) = world
         .get(creature)
         .filter(|o| o.kind == ObjectType::Creature)
         .and(world.model_state(creature))
+        .map(|m| m.appearance)
     else {
         return;
     };
-    let humanoid = apr_base::combat_model_tree(tables, m.appearance).contains("combat_humanoid");
-    if !humanoid {
-        return;
-    }
+    // The hands' items as the exe reads them for a choice by weapon (the active set's main and off hand, `0x007F4EA0`, set
+    // -1, the active one: the lookup `0x00797C00` replaces a set not below the count by the active).
+    let set = active_set(world, creature);
+    let base = |slot| {
+        in_slot(world, creature, slot, set)
+            .and_then(|i| world.item(i))
+            .map(|i| i.base_item)
+    };
     // `ChooseWeaponSetRecord` (0x007C3500): the record's id, and the style `SetWeaponSetRecord` (0x007C3600) makes of it.
-    let (main, off) = hands(world, tables, creature);
-    let record = crate::game::combat::combat_data::WeaponSet::choose(main, off);
+    let Some(record) =
+        crate::game::combat::combat_data::WeaponSet::of_hands(tables, appearance, base(SLOT_MAIN), base(SLOT_OFFHAND))
+    else {
+        return;
+    };
     if let Some(o) = world.creature_mut(creature) {
         o.combat.set_weapon_set(record);
     }
