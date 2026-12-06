@@ -166,12 +166,6 @@ pub trait Data {
     fn rooms_seen(&self, _world: &World, _id: u32) -> Option<crate::world::rooms::RoomMask> {
         None
     }
-    /// The rooms an object counts in for the party's room tests (`CCParty::IsObjectInMemberRoom` 0x00637460): its own
-    /// room (+0x150) first, then the two (+0x6A8, +0x6AC) of the object its slot 0x24 (`AsPlaceable`) answers, the
-    /// placeable itself; empty where the host has no rooms.
-    fn object_rooms(&self, _world: &World, _o: u32) -> Vec<i32> {
-        Vec::new()
-    }
     /// `CCArea::IsLocationSafe` (0x0073DE70) for the script command `ISLOCATIONSAFE` (0x0065AF40), which has no mover:
     /// the walk grid's `IsFree` at `at` with the radius 0.25 (the path's 0.5 halved) and the one ray over the level's
     /// shapes and the probe's controllers ([`crate::world::placement::SafeProbe::half`] 0.5). None where the host has

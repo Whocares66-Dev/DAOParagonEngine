@@ -252,7 +252,7 @@ impl EffectLibrary {
             .iter()
             .map(|blueprint| {
                 let emitter = blueprint.as_ref().filter(|e| e.is_physics_emitter)?;
-                let splat = emitter.splat.as_ref().filter(|s| s.width > 0.0)?;
+                let splat = emitter.made_splat()?;
                 // A contact sheet's from the splat's flipbook, where it has a type; else its material's own.
                 let sheet = splat
                     .contact_sheet()

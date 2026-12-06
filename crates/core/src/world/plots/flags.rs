@@ -174,10 +174,7 @@ impl Functions<'_> {
             if let (Some(held), Some(o)) = (held, inner.game.world.script_state_mut(caller)) {
                 o.current_event = held;
             }
-            let answer = match machine.stack() {
-                [cell] => cell.int().unwrap_or(NO_ANSWER),
-                _ => NO_ANSWER,
-            };
+            let answer = machine.return_integer().unwrap_or(NO_ANSWER); // GetReturnInteger 0x00A2D1B0
             (result, answer)
         });
         result.map_err(|e| e.to_string())?;

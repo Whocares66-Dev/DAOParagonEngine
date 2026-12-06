@@ -502,10 +502,7 @@ pub(crate) fn run_now_in(
             machine.stack().len()
         ));
     }
-    Ok(machine
-        .stack()
-        .first()
-        .and_then(paragon_core::scripting::value::Value::int))
+    Ok(machine.return_integer()) // GetReturnInteger 0x00A2D1B0
 }
 
 /// Runs an object's script on an event at once (not queued), as the engine does for the character

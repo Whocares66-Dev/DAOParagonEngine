@@ -135,7 +135,8 @@ impl World {
 
     /// `MoveCharacterToLocationMessage` (0x0070C9A0): with the pressed byte clear only the interface's "Click" plays;
     /// armed, the byte is cleared and the controlled creature, where there is one and it lives (slot 0x1D0 `IsDead`
-    /// answering 0), walks to `ground`, the cursor's ground record (+0xD0) where its walkable byte (+0xD4) is set.
+    /// answering 0), walks to `ground`, the cursor's ground record (+0xD0) where its walkable byte (+0xD4) is set
+    /// ([`crate::game::party::follow::move_destination`]).
     pub fn move_character_to_location(&mut self, ground: Option<([f32; 3], bool)>) -> MoveClick {
         if !self.input_mut().explore.move_pressed.release() {
             return MoveClick::Click;
@@ -144,10 +145,9 @@ impl World {
         if self.get(controlled).is_none() || self.creature_dead(controlled) {
             return MoveClick::Nothing;
         }
-        match ground {
-            Some((at, true)) => MoveClick::Walk(at),
-            _ => MoveClick::Nothing,
-        }
+        ground
+            .and_then(|(at, walkable)| crate::game::party::follow::move_destination(at, walkable))
+            .map_or(MoveClick::Nothing, MoveClick::Walk)
     }
 }
 

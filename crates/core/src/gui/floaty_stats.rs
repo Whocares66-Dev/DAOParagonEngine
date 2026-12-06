@@ -27,11 +27,9 @@ pub struct StatsInputs {
     pub can_glow: bool,
     /// In the world (+0x1AC, 0x006A5345).
     pub in_world: bool,
-    /// `CCObject::IsWithinCameraRange` (0x00694DF0, 60 m), a party present (`CCCreature::GetParty` 0x006A2CC0) and the byte +0xB80
-    /// (seen by the party): slot 0x1A0 (`CCCreature::IsWithinCameraRange` 0x006A3E80, 0x006A3E9B).
+    /// Slot 0x1A0 (`CCCreature::IsWithinCameraRange` 0x006A3E80) true (0x006A5351):
+    /// [`crate::world::creature::effect_queries::within_camera_range`].
     pub camera_range: bool,
-    pub party_present: bool,
-    pub seen_by_party: bool,
     /// `IsObjectNearCameraFocus` (0x007C4AE0) true (0x006A5362).
     pub near_focus: bool,
 }
@@ -80,9 +78,7 @@ pub fn creature_stats_floaty(i: StatsInputs) -> bool {
         && is_pickable(i.interactive, i.stealthed, i.in_party) // 0x006A531D
         && i.can_glow // 0x006A532D
         && i.in_world // 0x006A5345
-        && i.camera_range
-        && i.party_present
-        && i.seen_by_party // 0x006A5355
+        && i.camera_range // 0x006A5351
         && i.near_focus // 0x006A5362
 }
 
@@ -629,8 +625,6 @@ mod floaty_stats_tests {
             can_glow: true,
             in_world: true,
             camera_range: true,
-            party_present: true,
-            seen_by_party: true,
             near_focus: true,
             ..StatsInputs::default()
         }
@@ -700,7 +694,7 @@ mod floaty_stats_tests {
 
     /// 0x006A530D: a dead creature has none.
     ///
-    /// 0x006A5351 (`CCCreature::IsWithinCameraRange` 0x006A3E80): the byte +0xB80 and a party are needed with the camera range.
+    /// 0x006A5351 (`CCCreature::IsWithinCameraRange` 0x006A3E80): out of the camera's range, none.
     ///
     /// 0x006A52EA-0x006A52F7: slot 0x6C (`CCObject::IsActive` 0x00699FA0) false or the pending deactivation byte (+0x421) set,
     /// none, though targeted, hovered and forced.
@@ -719,14 +713,6 @@ mod floaty_stats_tests {
             }));
         }
         {
-            assert!(!creature_stats_floaty(StatsInputs {
-                seen_by_party: false,
-                ..shown()
-            }));
-            assert!(!creature_stats_floaty(StatsInputs {
-                party_present: false,
-                ..shown()
-            }));
             assert!(!creature_stats_floaty(StatsInputs {
                 camera_range: false,
                 ..shown()

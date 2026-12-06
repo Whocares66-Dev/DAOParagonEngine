@@ -209,7 +209,7 @@ pub(super) fn show_line(
     let partner = staging::partner_is(controlled, owner, talk.world.hero(), OBJECT_INVALID);
     let partner = is_creature(talk.world, partner).then_some(partner);
     conversation.stage_without_cut(talk, speaker, partner);
-    if is_creature(talk.world, speaker) {
+    if staging::sends_enters_dialogue(has_cut, is_creature(talk.world, speaker)) {
         super::participants::enters_dialogue(talk.world, talk.scripts, speaker);
     }
 }
@@ -632,7 +632,7 @@ impl DialogueMode {
         if self.screen.timer.offer() {
             self.offer_shown(talk);
         }
-        let took = !self.screen.replies.is_empty() && self.first_reply_empty(talk.files);
+        let took = staging::skip_takes_reply(self.screen.replies.len(), self.first_reply_empty(talk.files));
         if took {
             self.screen.queued.get_or_insert(0);
         } else {

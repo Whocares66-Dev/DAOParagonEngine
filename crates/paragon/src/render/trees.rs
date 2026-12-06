@@ -1210,9 +1210,10 @@ pub fn spawn(
         );
         let (at, q) = (at.glam(), q.glam());
         let heading = (-2.0 * (q.x * q.y - q.w * q.z)).atan2(1.0 - 2.0 * (q.x * q.x + q.z * q.z));
+        // The instance's turn (`SpeedTreeInstance::UpdateRenderTransform` 0x005317A0): its yaw alone.
         let transform = Transform {
             translation: at,
-            rotation: Quat::from_rotation_z(heading),
+            rotation: paragon_core::math::Quat::from_yaw_pitch_roll_radians(0.0, 0.0, heading).glam(),
             scale: Vec3::splat(tree.scale),
         };
         // g_vColorMultiplier is the instance's EnvTreeColorTint alone (DAOLib dev/TREES.md, 4: 0x5CBFD5 copies the .rml

@@ -1339,44 +1339,26 @@ fn the_purses_event_names_no_target_and_is_queued_by_the_module() {
 /// 0x00635FD0, AsPlaceable slot 0x24]
 #[test]
 fn an_object_is_in_a_members_room_by_its_rooms() {
-    struct Rooms(Vec<(u32, Vec<i32>)>);
-    impl crate::world::game::Data for Rooms {
-        fn object_rooms(&self, _: &World, o: u32) -> Vec<i32> {
-            self.0
-                .iter()
-                .find(|r| r.0 == o)
-                .map(|r| r.1.clone())
-                .unwrap_or_default()
-        }
-    }
-    let (w, hero, a, b) = party_of_three();
-    let (creature, placeable) = (900, 901);
-    // (case, the rooms the host gives, the object, in)
+    let (mut w, hero, a, b) = party_of_three();
+    let here = w.place(hero).unwrap().area;
+    let creature = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
+    let placeable = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
+    let members = [hero, a, b];
+    // (case, the rooms the host gives (+0x150), the placeable's RoomIDs, the object, in)
     #[rustfmt::skip]
     let cases = [
-        (
-            "a creature by another room",
-            vec![(hero, vec![1]), (a, vec![2]), (b, vec![-1]), (creature, vec![9])],
-            creature,
-            false,
-        ),
-        (
-            "a placeable by its second room",
-            vec![(hero, vec![1]), (a, vec![2]), (placeable, vec![9, 5, 2])],
-            placeable,
-            true,
-        ),
-        (
-            "a placeable by its first room",
-            vec![(hero, vec![1]), (a, vec![2]), (placeable, vec![9, 1, 5])],
-            placeable,
-            true,
-        ),
-        ("a creature by its own room", vec![(hero, vec![1]), (a, vec![2]), (creature, vec![2])], creature, true),
-        ("room -1 is none", vec![(hero, vec![1]), (b, vec![-1]), (creature, vec![-1])], creature, false),
+        ("a creature by another room", vec![(hero, 1), (a, 2), (b, -1), (creature, 9)], [-1, -1], creature, false),
+        ("a placeable by its second room", vec![(hero, 1), (a, 2), (placeable, 9)], [5, 2], placeable, true),
+        ("a placeable by its first room", vec![(hero, 1), (a, 2), (placeable, 9)], [1, 5], placeable, true),
+        ("a creature by its own room", vec![(hero, 1), (a, 2), (creature, 2)], [-1, -1], creature, true),
+        ("room -1 is none", vec![(hero, 1), (b, -1), (creature, -1)], [-1, -1], creature, false),
+        ("a RoomID of -1 is none", vec![(hero, 1), (b, -1)], [-1, -1], placeable, false),
     ];
-    for (case, rooms, o, inside) in cases {
-        assert_eq!(is_object_in_member_room(&w, &Rooms(rooms), o), inside, "{case}");
+    for (case, rooms, [one, two], o, inside) in cases {
+        let p = w.placeable_mut(placeable).unwrap();
+        (p.rooms.room_1, p.rooms.room_2) = (one, two);
+        let room_of = |o| rooms.iter().find(|r| r.0 == o).map(|r| r.1);
+        assert_eq!(is_object_in_member_room(&w, &members, room_of, o), inside, "{case}");
     }
 }
 

@@ -576,7 +576,7 @@ impl Tree {
     /// (`ShowInventoryGUIMessage` 0x0060C530 sets "Inventory" full screen).
     pub fn follow_gui_mode(&mut self, world: &mut World, follow: &mut GuiModeFollow) {
         let mode = world.game_mode_controller().mode();
-        follow.over_death = self.any_screen() && (follow.over_death || mode == GameMode::Dead);
+        follow.over_death = crate::game_modes::screens::pushed_over_death(follow.over_death, mode, self.any_screen());
         let asks = self.front_end == super::tree::IN_GAME
             && (self.up(Screen::PopupLayer)
                 || (!matches!(self.full_screens.base(), Screen::PartyPicker | Screen::LevelUp)

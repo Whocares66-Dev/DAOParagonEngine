@@ -45,7 +45,6 @@
 
 use super::tree::Tree;
 use crate::game::cast::{ActionBarSent, SubActionProgress, wants_action_bar};
-use crate::game::party::membership;
 use crate::game::party::selection;
 use crate::gui::FloatyRequest;
 use crate::gui::GameMode;
@@ -54,6 +53,7 @@ use crate::gui::floaty_stats;
 use crate::gui::floaty_stats::{arrow_kind_and_shows, creature_height, distance_scale, near_alpha, plot_icon};
 use crate::math::Vec3;
 use crate::world::World;
+use crate::world::creature::effect_queries;
 use crate::world::game::Data;
 use crate::world::interact;
 use crate::world::objects;
@@ -788,9 +788,7 @@ pub trait Frame {
 
 /// `CCPlaceable::IsWithinCameraRange` (0x0074CA20)'s last test, after its two distances: outside a room-level area
 /// (`IsCurrentAreaRoomLevel`, 0x0074CA48) true; in one, false with no party (`GetParty`), else
-/// `CCParty::IsObjectInMemberRoom` (0x00637460): the placeable's own room (+0x150), or either of its RoomIDs (+0x6A8,
-/// +0x6AC, through its slot 0x24 `AsPlaceable`, which answers the placeable itself), is among the rooms the members
-/// stand in (`GatherMemberRooms` 0x00635FD0, none of -1, so a RoomID of -1 matches none).
+/// `CCParty::IsObjectInMemberRoom` (0x00637460, [`selection::is_object_in_member_room`]).
 pub fn is_within_camera_range(f: &impl Frame, placeable: u32) -> bool {
     if !f.room_level() {
         return true;
@@ -798,15 +796,7 @@ pub fn is_within_camera_range(f: &impl Frame, placeable: u32) -> bool {
     if f.members().is_empty() {
         return false;
     }
-    let rooms = crate::world::rooms::gather_member_rooms(f.members(), |m| f.room_of(m));
-    let ids = f.world().get(placeable).map_or([None, None], |_| {
-        [crate::world::rooms::ROOM_1, crate::world::rooms::ROOM_2]
-            .map(|k| f.world().object_field(placeable, k).and_then(|v| v.word()))
-    });
-    std::iter::once(f.room_of(placeable))
-        .chain(ids)
-        .flatten()
-        .any(|r| r != -1 && rooms.contains(&r))
+    selection::is_object_in_member_room(f.world(), f.members(), |o| f.room_of(o), placeable)
 }
 
 /// Slot 0x1B0 with 0 (`CCCreature` 0x006A1A30): the appearance object's +0x64 (+0x7B0), as its sizing stored it
@@ -1087,9 +1077,8 @@ impl FloatyLayer {
                             in_party: party,
                             can_glow: f.can_glow(id), // slot 0x19C, 0x006A532D
                             in_world,
-                            camera_range: to_camera <= CAMERA_RANGE, // `CCObject::IsWithinCameraRange` 0x00694DF0, in slot 0x1A0
-                            party_present: membership::get_party(w).is_some(), // `CCCreature::GetParty` 0x006A2CC0
-                            seen_by_party: w.creature(id).is_some_and(|c| c.seen_by_party), // +0xB80, 0x006A3E9B
+                            // Slot 0x1A0, its object test `CCObject::IsWithinCameraRange` 0x00694DF0.
+                            camera_range: effect_queries::within_camera_range(w, id, to_camera <= CAMERA_RANGE),
                             // CALL `IsObjectNearCameraFocus` (0x007C4AE0) at 0x006A5362.
                             near_focus: floaty_stats::is_object_near_camera_focus(w, id),
                         })

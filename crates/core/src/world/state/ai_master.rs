@@ -549,13 +549,17 @@ impl World {
                 event: EventData::new(0),
                 script: None,
             });
-            let mut queued = Queued { at, event, script };
+            let queued = Queued { at, event, script };
             if record.id == LOCATION_EVENT {
-                queued.event.plain = Some(LOCATION_EVENT); // as `restore_location_event` marks it
+                self.restore_location_event(record.target, queued);
+            } else {
+                self.queue_restored(record.target, queued);
             }
             // The record's caller (field 0x40F9, which `CAIEvent::ReadBaseFromSave` 0x0079BF60 reads into the
             // node's +0xC for every id), and its day where its milliseconds are outside a day.
-            self.queue.push((record.target, queued, record.caller, off)); // AIEventList::PushBack, CALL 0x0064ABD9
+            if let Some(last) = self.queue.last_mut() {
+                (last.2, last.3) = (record.caller, off);
+            }
             kept += 1;
         }
         kept

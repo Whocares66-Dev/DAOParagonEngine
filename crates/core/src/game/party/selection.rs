@@ -433,22 +433,22 @@ pub fn selection_filtered(world: &World, tables: &dyn Data, mask: i32) -> Vec<u3
         .collect()
 }
 
-/// The rooms the active members stand in, each once and none of -1 (`CCParty::GatherMemberRooms` 0x00635FD0; with its
-/// flag the exe first refreshes each member's room, the host's to do before asking). The room of an object is the
-/// host's ([`Data::object_rooms`]); the member's own is the first it answers.
-fn member_rooms(world: &World, data: &dyn Data) -> Vec<i32> {
-    crate::world::rooms::gather_member_rooms(&members(world), |o| {
-        data.object_rooms(world, o).first().copied().filter(|&r| r != -1)
-    })
-}
-
-/// Whether an object is in a room an active member stands in (`CCParty::IsObjectInMemberRoom` 0x00637460): its own room
-/// (+0x150) is one of theirs, or, for a placeable (the only class whose slot 0x24 `AsPlaceable` answers itself), either
-/// of its two rooms (+0x6A8, +0x6AC). [`Data::object_rooms`] answers the object's own room first and those two after
-/// it.
-pub fn is_object_in_member_room(world: &World, data: &dyn Data, o: u32) -> bool {
-    let rooms = member_rooms(world, data);
-    data.object_rooms(world, o).iter().any(|r| rooms.contains(r))
+/// Whether an object is in a room a member stands in (`CCParty::IsObjectInMemberRoom` 0x00637460, called by
+/// `CCPlaceable::IsWithinCameraRange` 0x0074CA20 alone): the rooms of `members` (`GatherMemberRooms` 0x00635FD0, none of
+/// -1; with its flag the exe first refreshes each member's room, the host's to do before asking), and the object's own
+/// room (+0x150) is one of them, or, for a placeable (the only class whose slot 0x24 `AsPlaceable` answers itself),
+/// either of its RoomIDs (+0x6A8, +0x6AC, [`crate::world::rooms::ROOM_1`] and `ROOM_2`), so a RoomID of -1 matches none.
+/// `room_of` is the host's room of an object (+0x150), none where it stands in none.
+pub fn is_object_in_member_room(world: &World, members: &[u32], room_of: impl Fn(u32) -> Option<i32>, o: u32) -> bool {
+    let rooms = crate::world::rooms::gather_member_rooms(members, &room_of);
+    let ids = world.get(o).map_or([None, None], |_| {
+        [crate::world::rooms::ROOM_1, crate::world::rooms::ROOM_2]
+            .map(|k| world.object_field(o, k).and_then(|v| v.word()))
+    });
+    std::iter::once(room_of(o))
+        .chain(ids)
+        .flatten()
+        .any(|r| r != -1 && rooms.contains(&r))
 }
 
 /// `CCModule::CurrentArea` (0x005FE470): the module's shared character stage while it is switched to
