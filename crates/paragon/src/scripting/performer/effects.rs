@@ -101,6 +101,7 @@ pub(in crate::scripting) fn clip_step_seconds(
     install: &daolib_sys::Index,
     data: &InstallData,
     tree: &crate::world::level::ClipTree,
+    trees: &paragon_core::animation::trees::TreeSet,
     performer: &Performer,
     killer: Option<(i32, i32)>,
     row: i32,
@@ -118,7 +119,7 @@ pub(in crate::scripting) fn clip_step_seconds(
         &paragon_core::animation::StepRows {
             length_ms: &|r| lengths.get(&r).copied().unwrap_or(0),
             has_node: &|r| lengths.contains_key(&r),
-            loops: &|r| paragon_core::animation::body_animation_loops(data, Some(tree.model()), r),
+            loops: &|r| paragon_core::animation::body_animation_loops(data, Some(trees), r),
             transition_to: &|r| paragon_core::game::performing::row_transition(data, r),
             event_ms: &event_ms,
             killer,
@@ -221,7 +222,7 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
     let mut traced = Vec::new();
     let (removed, creatures): (
         Vec<paragon_core::game::effects::sync_pair::Released>,
-        Vec<(Entity, u32, paragon_core::animation::BodyModel)>,
+        Vec<(Entity, u32, paragon_core::animation::trees::TreeSet)>,
     ) = {
         let Ok(mut p) = poses.get_mut(world) else {
             return;
@@ -232,15 +233,22 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
         let creatures = p
             .creatures
             .iter()
-            .filter_map(|(entity, draws, .., tree, _)| Some((entity, p.ids.get(draws.0).ok()?.0, tree.model())))
+            .filter_map(|(entity, draws, ..)| {
+                // The body's trees (its rows' own), shared, not copied.
+                let trees = p.rows.of(entity).map_or_else(
+                    || paragon_core::animation::trees::TreeSet::clone(&paragon_core::animation::trees::NO_TREES),
+                    |r| r.trees().clone(),
+                );
+                Some((entity, p.ids.get(draws.0).ok()?.0, trees))
+            })
             .collect();
         (removed, creatures)
     };
     let bodied: std::collections::HashSet<u32> = creatures.iter().map(|&(_, object, _)| object).collect();
-    'creatures: for (entity, object, model) in creatures {
-        // Whether a row loops is the holder's (`CCObject::IsAnimationLooping` 0x00695390: its model's trees before the
+    'creatures: for (entity, object, trees) in creatures {
+        // Whether a row loops is the holder's (`CCObject::IsAnimationLooping` 0x00695390: its body's trees before the
         // table), as `ExecuteEffect` (0x007AAC10) and `ApplyAnimationTree`'s kind 2 (0x006B5C3F) ask it.
-        let looping = |row: i32| paragon_core::animation::body_animation_loops(&data, Some(model), row);
+        let looping = |row: i32| paragon_core::animation::body_animation_loops(&data, Some(&trees), row);
         // What its sync effects' removals left to do (`SEffectsHolder_OnSyncEffectRemoved` 0x006B9330, core's
         // `sync_pair::release`), whatever the pose is doing, in order: the lent tree taken off
         // (`ApplyAnimationTree` kind 2 at 0x006B93BF), a clip playing from it played again, its row if it loops, else the
@@ -611,7 +619,7 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                         });
                         let step_seconds = clip_step_seconds(
                             // 0x007A72E8
-                            &install, &data, tree, &performer, killer, animation, &lengths,
+                            &install, &data, tree, &trees, &performer, killer, animation, &lengths,
                         );
                         Some(Some((node, length, step_seconds)))
                     }
@@ -815,7 +823,8 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                         )
                         .map(|c| c.1)
                     });
-                    let step_seconds = clip_step_seconds(&install, &data, tree, &performer, killer, end, &lengths);
+                    let step_seconds =
+                        clip_step_seconds(&install, &data, tree, &trees, &performer, killer, end, &lengths);
                     let blend = if once.fades { TRANSITION_BLEND } else { Duration::ZERO };
                     transitions.play(&mut recorded, &mut player, end, node, blend);
                     p.commands.queue(start_motion(

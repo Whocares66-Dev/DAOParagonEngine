@@ -438,7 +438,7 @@ impl Data for TreeLoops {
     fn animation_length(&self, a: i32, g: i32, row: i32) -> Option<f32> {
         Data::animation_length(&overwhelm_rows(), a, g, row)
     }
-    fn clip_loops(&self, _: i32, _: i32, _: i32) -> crate::animation::ClipNodeLoops {
+    fn clip_loops(&self, _: &crate::animation::trees::TreeSet, _: i32) -> crate::animation::ClipNodeLoops {
         Some(Some(true))
     }
 }
@@ -1180,7 +1180,7 @@ fn a_pose_ends_on_its_transition_past_a_loop_or_the_pause() {
         fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
             (table == crate::tables::anim_base::ID && column == "AnimName").then(|| format!("anim{row}"))
         }
-        fn clip_loops(&self, _: i32, _: i32, row: i32) -> crate::animation::ClipNodeLoops {
+        fn clip_loops(&self, _: &crate::animation::trees::TreeSet, row: i32) -> crate::animation::ClipNodeLoops {
             Some(Some(row != 21))
         }
     }
@@ -1346,7 +1346,7 @@ impl Data for ChainRows {
     fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
         (table == crate::tables::anim_base::ID && column == "AnimName").then(|| format!("anim{row}"))
     }
-    fn clip_loops(&self, _: i32, _: i32, _: i32) -> crate::animation::ClipNodeLoops {
+    fn clip_loops(&self, _: &crate::animation::trees::TreeSet, _: i32) -> crate::animation::ClipNodeLoops {
         self.tree.map(Some)
     }
 }

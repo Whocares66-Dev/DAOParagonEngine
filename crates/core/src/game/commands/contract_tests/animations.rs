@@ -84,7 +84,7 @@ impl Data for Model {
     fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String> {
         self.rows.m2da_string(table, column, row, file)
     }
-    fn clip_loops(&self, _appearance: i32, _gender: i32, row: i32) -> crate::animation::ClipNodeLoops {
+    fn clip_loops(&self, _trees: &crate::animation::trees::TreeSet, row: i32) -> crate::animation::ClipNodeLoops {
         (row == BOW).then_some(Some(true))
     }
 }

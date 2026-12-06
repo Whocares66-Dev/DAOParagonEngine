@@ -76,43 +76,72 @@ fn a_string_id_is_its_text_in_the_talk_tables() {
 
 /// Animations row 4, lookcenter: Type 2, a request row that does not loop by the table.
 const LOOK_CENTER: i32 = 4;
-/// Animations row 633, comm_v1: Type 5, a loop by the table.
+/// Animations row 7, lookbodycenter: Type 2 too.
+const LOOK_BODY_CENTER: i32 = 7;
+/// Animations row 633, comm_v1: Type 5, a loop by the table; its Replacement the pause.
 const COMM_V1: i32 = 633;
+/// Animations row 1, the pause.
+const PAUSE: i32 = 1;
 /// apr_base row 1, the blank humanoid, whose OverlayTree is humanoid_overlay.anb.
 const HUMANOID: i32 = 1;
-/// A male body's gender.
-const MALE: i32 = 1;
+/// apr_base row 34, the mabari.
+const MABARI: i32 = 34;
+/// The bow's overlay tree, which the weapon style puts in a wielder's set.
+const BOW_OVERLAY: &str = "bowoverlay.anb";
 /// The mabari's dialogue tree, whose comm_v1 node plays once.
 const DOG_DIALOGUE_TREE: &str = "c_doga_dlg.anb";
 
 /// Whether a row's clip loops is the body's: `AnimBase::IsAnimationLooping` (0x00A5E940) takes the node's flag in the
-/// first of its model's trees that has the clip, the Animations table's Type bit 0 only with no model or where no tree
-/// has it. They disagree in the shipped files: humanoid_overlay.anb's lookcenter loops where the table says once, and a
-/// monster dialogue tree's comm_v1 plays once where the table says it loops.
+/// first tree of its current set that has the clip, the Animations table's Type bit 0 only with no model or where no
+/// tree has it. They disagree in the shipped files: humanoid_overlay.anb's lookcenter loops where the table says once,
+/// and lookbodycenter, which no tree of a humanoid's appearance has, loops once a bow's overlay is in the set. A
+/// monster's comm_v1 is in no tree of its set (no function of the exe and no file of the game names a `_dlg.anb` tree,
+/// #579): the table's loop answers, and `CCObject::Play` (0x0069B3D0) shows its Replacement, the pause; the dialogue
+/// tree's own node, never loaded, plays once.
 #[test]
-fn is_animation_looping_0x00a5e940_takes_the_trees_node_before_the_table() {
-    use paragon_core::animation::{BodyModel, body_animation_loops, trees};
+fn is_animation_looping_0x00a5e940_takes_the_sets_node_before_the_table() {
+    use paragon_core::animation::body_animation_loops;
+    use paragon_core::animation::trees::{APPLY, AppearanceTrees, TreeSet, is_looping};
     let Some(index) = install() else { return };
     let data = InstallData::new(&index, None);
-    let humanoid = BodyModel {
-        appearance: HUMANOID,
-        gender: MALE,
-    };
+    let has_resource = |name: &str| index.read(name).is_ok();
+    let set_of = |appearance| TreeSet::for_appearance(&AppearanceTrees::of(&data, appearance), false, &has_resource);
+    let humanoid = set_of(HUMANOID);
     assert!(
-        body_animation_loops(&data, Some(humanoid), LOOK_CENTER),
+        body_animation_loops(&data, Some(&humanoid), LOOK_CENTER),
         "the overlay's node loops"
     );
     assert!(
         !body_animation_loops(&data, None, LOOK_CENTER),
         "the table's Type 2: once"
     );
+    assert!(
+        !body_animation_loops(&data, Some(&humanoid), LOOK_BODY_CENTER),
+        "no tree of the appearance has it: the table's once"
+    );
+    let mut with_bow = humanoid.clone();
+    with_bow.apply(APPLY, BOW_OVERLAY, None);
+    assert!(
+        body_animation_loops(&data, Some(&with_bow), LOOK_BODY_CENTER),
+        "the bow's overlay node loops"
+    );
+    let dog = set_of(MABARI);
+    assert_eq!(
+        data.clip_loops(&dog, COMM_V1),
+        Some(None),
+        "no tree of the mabari's set has comm_v1"
+    );
+    assert!(
+        body_animation_loops(&data, Some(&dog), COMM_V1),
+        "the table's Type 5: a loop"
+    );
+    assert_eq!(
+        paragon_core::animation::rows::get_anim_replacement(&data, COMM_V1),
+        PAUSE,
+        "Play shows the pause in its place"
+    );
     let comm = index
         .anim_clip_flags_in_tree(DOG_DIALOGUE_TREE, COMM_V1)
         .expect("the dog's dialogue tree");
-    assert_eq!(
-        trees::is_looping(comm),
-        Some(false),
-        "the dialogue tree's node plays once"
-    );
-    assert!(body_animation_loops(&data, None, COMM_V1), "the table's Type 5: a loop");
+    assert_eq!(is_looping(comm), Some(false), "the dialogue tree's node plays once");
 }

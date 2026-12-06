@@ -7,7 +7,10 @@
 //!
 //! What this holds: [`PlayingRows`], one per body, a component of the entity of the object the body draws, written by
 //! every play and read by everyone: the rules read it off the object ([`World::playing`]) as the exe reads the base the
-//! object holds, and the body's clip set records each play in it.
+//! object holds, and the body's clip set records each play in it. With the rows it holds the base's other record a play
+//! reads, its trees' list (+0x64, [`PlayingRows::trees`]): the set the exe's functions compose (`BuildModel`
+//! 0x006BDC70, `ApplyAnimationTree` 0x006B5B30, `SetCombatTrees` 0x006A7F30, `UpdateWeaponTrees` 0x006A56B0), in which
+//! `IsAnimationLooping` (0x00A5E940) finds a row's node.
 //!
 //! What happens, in order, at each play of a row (`AnimBase::SetCurrentAnimation` 0x00A5FCC0):
 //! 1. A looping row becomes its own next row (`IsAnimationLooping` 0x00A5E940, then the store).
@@ -20,7 +23,8 @@
 //! is now that row too. Which clip the body starts, and how its weight moves, is the host's (crates/paragon's
 //! creature/clipset.rs); the rows are the game's.
 
-use crate::animation::{BodyModel, body_animation_loops};
+use crate::animation::body_animation_loops;
+use crate::animation::trees::TreeSet;
 use crate::game::performing::row_transition;
 use crate::world::World;
 use crate::world::game::Data;
@@ -34,9 +38,10 @@ pub const MOVEMENT_TREE: i32 = 0;
 /// 0x00A60B50), and the row a body at rest plays.
 pub const PAUSE: i32 = 1;
 
-/// The rows a body is playing, has played and will play next: on the entity of the object whose body plays them, there
-/// while the object has a body (the host puts it there with the body and takes it with it).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::component::Component)]
+/// The rows a body is playing, has played and will play next, and the trees it finds their clips in: on the entity of
+/// the object whose body plays them, there while the object has a body (the host puts it there with the body and takes
+/// it with it).
+#[derive(Clone, Debug, PartialEq, Eq, bevy_ecs::component::Component)]
 pub struct PlayingRows {
     /// The row playing now (+0x13C, `CCObject::GetPlayingAnimation` 0x006956B0).
     current: i32,
@@ -47,6 +52,9 @@ pub struct PlayingRows {
     /// How many plays have been recorded: Paragon's own count, by which a reader tells a new play of the same row
     /// (the body tilt marks a play by it).
     plays: u32,
+    /// The base's trees, in their order (`AnimBase` +0x64): what the body's clips are found in, and what
+    /// `IsAnimationLooping` (0x00A5E940) asks of a row before the table.
+    trees: TreeSet,
 }
 
 impl Default for PlayingRows {
@@ -56,6 +64,7 @@ impl Default for PlayingRows {
             previous: MOVEMENT_TREE,
             next: PAUSE,
             plays: 0,
+            trees: TreeSet::default(),
         }
     }
 }
@@ -81,16 +90,40 @@ impl PlayingRows {
         self.plays
     }
 
+    /// The body's trees, in their order.
+    pub fn trees(&self) -> &TreeSet {
+        &self.trees
+    }
+
+    /// The body's trees to change, as the exe's functions change the base's list.
+    pub fn trees_mut(&mut self) -> &mut TreeSet {
+        &mut self.trees
+    }
+
+    /// What is left in the rows' place while the host holds them out of the world for a call over it: a body's first
+    /// rows with its trees, so that the rules' loop answers for the object ([`body_animation_loops`]) stay its own.
+    pub fn held_out(&self) -> Self {
+        Self {
+            trees: self.trees.clone(),
+            ..Self::default()
+        }
+    }
+
     /// A play of `row` recorded (`AnimBase::SetCurrentAnimation` 0x00A5FCC0), the next row worked out from the
-    /// Animations table in `data` and the body's loaded `model` (`IsAnimationLooping` 0x00A5E940 asks its trees before
-    /// the table: [`body_animation_loops`]); with no table (a body made without the install) the next row stays as it
-    /// was.
-    pub fn play(&mut self, row: i32, data: Option<&dyn Data>, model: Option<BodyModel>) {
+    /// Animations table in `data` and the body's trees (`IsAnimationLooping` 0x00A5E940 asks them before the table:
+    /// [`body_animation_loops`]); with no table (a body made without the install) the next row stays as it was.
+    pub fn play(&mut self, row: i32, data: Option<&dyn Data>) {
+        let loops = data.map(|data| body_animation_loops(data, Some(&self.trees), row));
+        self.record(row, data, loops);
+    }
+
+    /// The play recorded, `loops` whether the row loops where there is a table to read.
+    fn record(&mut self, row: i32, data: Option<&dyn Data>, loops: Option<bool>) {
         self.previous = self.current;
         self.current = row;
         self.plays = self.plays.wrapping_add(1);
-        if let Some(data) = data {
-            self.next = next_after(self.next, row, body_animation_loops(data, model, row), data);
+        if let (Some(data), Some(loops)) = (data, loops) {
+            self.next = next_after(self.next, row, loops, data);
         }
     }
 
@@ -112,7 +145,8 @@ impl PlayingRows {
     /// (0x00A5E947).
     pub fn load_saved(&mut self, row: i32, data: Option<&dyn Data>) {
         self.set_next(row);
-        self.play(row, data, None);
+        let loops = data.map(|data| body_animation_loops(data, None, row));
+        self.record(row, data, loops);
     }
 }
 
@@ -228,7 +262,7 @@ mod tests {
             (ENTER, ENTER, GESTURE, LOOP),
             (WIDE, WIDE, ENTER, LOOP),
         ] {
-            rows.play(row, Some(&ROWS), None);
+            rows.play(row, Some(&ROWS));
             assert_eq!(
                 (rows.current(), rows.previous(), rows.next()),
                 (current, previous, next),
@@ -292,9 +326,9 @@ mod tests {
             crate::math::Vec3::ZERO,
         );
         let mut rows = PlayingRows::default();
-        rows.play(GESTURE, Some(&ROWS), None);
+        rows.play(GESTURE, Some(&ROWS));
         let entity = w.entity_of(drawn).expect("the creature's entity");
-        w.ecs_mut().entity_mut(entity).insert(rows);
+        w.ecs_mut().entity_mut(entity).insert(rows.clone());
         assert_eq!(w.playing(drawn), Some(GESTURE));
         assert_eq!(w.playing_rows(drawn), Some(&rows));
         assert_eq!(w.playing(undrawn), None);
@@ -304,25 +338,23 @@ mod tests {
     #[test]
     fn a_loop_asked_again_is_its_own_previous() {
         let mut rows = PlayingRows::default();
-        rows.play(LOOP, Some(&ROWS), None);
-        rows.play(LOOP, Some(&ROWS), None);
+        rows.play(LOOP, Some(&ROWS));
+        rows.play(LOOP, Some(&ROWS));
         assert_eq!((rows.current(), rows.previous(), rows.plays()), (LOOP, LOOP, 2));
     }
 
     /// Whether a played row loops is the body's (`SetCurrentAnimation` 0x00A5FCC0 and `SetNextAnimationIfNotLooping`
-    /// 0x00A5F480 ask `AnimBase::IsAnimationLooping` 0x00A5E940): with a model, the clip's node in its trees before the
-    /// table. A comm_v1 (Type 5, a loop by the table) whose node plays once hands to its TransitionTo; with no model,
-    /// and in a restore from a save (the model not yet built), the table makes it its own next.
+    /// 0x00A5F480 ask `AnimBase::IsAnimationLooping` 0x00A5E940): the clip's node in its trees before the table. A row
+    /// of Type 5 (a loop by the table) whose node in the body's trees plays once hands to its TransitionTo; in a
+    /// restore from a save (the model not yet built), the table makes it its own next.
     #[test]
     fn set_current_animation_0x00a5fcc0_asks_the_bodys_trees_before_the_table() {
-        /// Fixture: a comm_v1 row, its Type (bit 0, a loop, and bit 2), the row it hands to, and a model.
+        /// Fixture: a row of Type 5 (bit 0, a loop, and bit 2), the row it hands to, and the tree whose node of it
+        /// plays once.
         const COMM: i32 = 20;
         const COMM_TYPE: i32 = 5;
         const AFTER: i32 = 21;
-        const MODEL: BodyModel = BodyModel {
-            appearance: 3,
-            gender: 1,
-        };
+        const ONCE_TREE: &str = "once";
         struct OnceNode;
         impl Data for OnceNode {
             fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
@@ -338,18 +370,72 @@ mod tests {
             fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
                 (table == crate::tables::anim_base::ID && column == "AnimName" && row == COMM).then(|| "comm_v1".into())
             }
-            fn clip_loops(&self, _: i32, _: i32, _: i32) -> crate::animation::ClipNodeLoops {
-                Some(Some(false))
+            fn clip_loops(&self, trees: &TreeSet, _: i32) -> crate::animation::ClipNodeLoops {
+                trees.index_of(ONCE_TREE).is_some().then_some(Some(false))
             }
         }
         let mut rows = PlayingRows::default();
-        rows.play(COMM, Some(&OnceNode), Some(MODEL));
+        rows.trees_mut().add(ONCE_TREE);
+        rows.play(COMM, Some(&OnceNode));
         assert_eq!(rows.next(), AFTER, "the node plays once");
         let mut rows = PlayingRows::default();
-        rows.play(COMM, Some(&OnceNode), None);
-        assert_eq!(rows.next(), COMM, "no model: the table's loop");
+        rows.play(COMM, Some(&OnceNode));
+        assert_eq!(rows.next(), COMM, "no trees: the table's loop");
         let mut rows = PlayingRows::default();
+        rows.trees_mut().add(ONCE_TREE);
         rows.load_saved(COMM, Some(&OnceNode));
         assert_eq!(rows.next(), COMM, "restored before its model: the table's loop");
+    }
+
+    /// The rules ask whether a row of an object loops of its body's trees (`CCObject::IsAnimationLooping` 0x00695390
+    /// over `AnimBase::IsAnimationLooping` 0x00A5E940): a creature whose body's set has a tree whose node of the row
+    /// plays once does not loop it; the rows the host holds out of the world for a call leave the trees in their place
+    /// ([`PlayingRows::held_out`]), so the answer is the same; a creature with no body (no model loaded) has the
+    /// table's.
+    #[test]
+    fn is_animation_looping_0x00695390_asks_the_bodys_trees_and_the_held_out_rows_keep_them() {
+        use crate::game::effects::animation::object_animation_loops;
+        /// Fixture: a row the table loops, and the tree whose node of it plays once.
+        const ROW: i32 = 30;
+        const ONCE_TREE: &str = "once";
+        struct Trees;
+        impl Data for Trees {
+            fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+                (table == crate::tables::anim_base::ID && column == "Type" && row == ROW).then_some(1)
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+                (table == crate::tables::anim_base::ID && column == "AnimName" && row == ROW).then(|| "row".into())
+            }
+            fn clip_loops(&self, trees: &TreeSet, _: i32) -> crate::animation::ClipNodeLoops {
+                trees.names().next()?;
+                Some(trees.index_of(ONCE_TREE).map(|_| false))
+            }
+        }
+        let mut w = World::default();
+        let area = w.module();
+        let c = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "c",
+            "",
+            area,
+            crate::math::Vec3::ZERO,
+        );
+        assert!(object_animation_loops(&w, &Trees, c, ROW), "no body: the table's loop");
+        let mut rows = PlayingRows::default();
+        rows.trees_mut().add(ONCE_TREE);
+        let entity = w.entity_of(c).expect("the creature's entity");
+        w.ecs_mut().entity_mut(entity).insert(rows.held_out());
+        assert!(
+            !object_animation_loops(&w, &Trees, c, ROW),
+            "held out: the body's trees still answer"
+        );
+        w.ecs_mut().entity_mut(entity).insert(rows);
+        assert!(
+            !object_animation_loops(&w, &Trees, c, ROW),
+            "the body's node plays once"
+        );
     }
 }

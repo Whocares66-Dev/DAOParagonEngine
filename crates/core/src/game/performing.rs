@@ -71,12 +71,14 @@ pub const DEAD: i32 = 3;
 pub const DEATHBLOW_DEFAULT_CAST: i32 = 107;
 
 /// A creature's clips by animation row, as its animation set finds them: the set's trees are one list in an order
-/// ([`TreeSet`], the creature's only record of it), which the exe's functions change (`CCCreature::SetCombatTrees` 0x006A7F30,
-/// `UpdateWeaponTrees` 0x006A56B0, `ApplyAnimationTree` 0x006B5B30), and with it the clip a row names. A row's clip is kept for
-/// the list's arrangement it was found in ([`TreeSet::stamp`]), so the cache cannot answer for an order the list is no longer
-/// in; after a change [`ClipCache::arrange`] finds again each row the cache knows, among the clips it has made. The exe's other
-/// half of `SetCombatTrees` is the movement controller's combat-speed flag (`SetCombatSpeed`, the controller's +0xF9), kept
-/// here as [`ClipCache::combat_trees`]. `N` is the host's handle for a clip, which the rules never look into.
+/// ([`TreeSet`], the body's [`crate::animation::playing::PlayingRows::trees`], the only record of it), which the exe's
+/// functions change (`CCCreature::SetCombatTrees` 0x006A7F30, `UpdateWeaponTrees` 0x006A56B0, `ApplyAnimationTree`
+/// 0x006B5B30), and with it the clip a row names. A row's clip is kept for the list's arrangement it was found in
+/// ([`TreeSet::stamp`]), so the cache cannot answer for an order the list is no longer in. The cache keeps the
+/// arrangement its rows answer for and changes it only by following the body's list ([`ClipCache::follow`]), after
+/// which it finds again each row it knows, among the clips it has made. The exe's other half of `SetCombatTrees` is the
+/// movement controller's combat-speed flag (`SetCombatSpeed`, the controller's +0xF9), kept here as
+/// [`ClipCache::combat_trees`]. `N` is the host's handle for a clip, which the rules never look into.
 #[derive(Clone, Debug)]
 pub struct ClipCache<N> {
     trees: TreeSet,
@@ -109,14 +111,9 @@ impl<N: Copy> ClipCache<N> {
         cache
     }
 
-    /// The creature's animation set's trees, in their order.
+    /// The arrangement the cache's rows answer for: the body's trees as last followed.
     pub fn trees(&self) -> &TreeSet {
         &self.trees
-    }
-
-    /// The list given a figure at its making (its rows are inserted after, for its arrangement).
-    pub fn set_trees(&mut self, trees: TreeSet) {
-        self.trees = trees;
     }
 
     /// Whether the combat trees are on: the combat flag `SetCombatTrees` last set (`CCCreature` +0xB29, the controller's +0xF9).
@@ -129,22 +126,16 @@ impl<N: Copy> ClipCache<N> {
         self.combat_trees = on;
     }
 
-    /// A change of the list (`change`), after which each row the cache knows that has no clip for the new arrangement takes
-    /// the clip of the file `file_of` finds for it in the new list, where that clip has been made; a row whose file has not been
-    /// made waits for its first load.
-    pub fn arrange(&mut self, change: impl FnOnce(&mut TreeSet), file_of: impl Fn(&TreeSet, i32) -> Option<String>) {
-        let before = self.trees.stamp();
-        self.learn_files(&file_of);
-        change(&mut self.trees);
-        if self.trees.stamp() != before {
-            self.find_rows(&file_of);
+    /// The body's list followed where it changed (its making, an order of the exe's functions, a figure drawn again
+    /// keeping the set it had), after which each row the cache knows that has no clip for the new arrangement takes the
+    /// clip of the file `file_of` finds for it in the new list, where that clip has been made; a row whose file has not
+    /// been made waits for its first load.
+    pub fn follow(&mut self, trees: &TreeSet, file_of: impl Fn(&TreeSet, i32) -> Option<String>) {
+        if *trees == self.trees {
+            return;
         }
-    }
-
-    /// The list replaced by another (a creature's figure drawn again keeps the animation set it had), the rows found again.
-    pub fn replace_trees(&mut self, trees: TreeSet, file_of: impl Fn(&TreeSet, i32) -> Option<String>) {
         self.learn_files(&file_of);
-        self.trees = trees;
+        self.trees = trees.clone();
         self.find_rows(&file_of);
     }
 
@@ -2475,10 +2466,10 @@ mod tests {
     fn the_transition_cell_is_masked_by_its_caller_not_by_get_anim_transition_to() {
         assert_eq!(row_transition(&TransitionRows, 13), 0x10005);
         let mut rows = crate::animation::playing::PlayingRows::default();
-        rows.play(13, Some(&TransitionRows), None);
+        rows.play(13, Some(&TransitionRows));
         assert_eq!(rows.next(), 5);
         // A 0 cell keeps the next the caller found.
-        rows.play(30, Some(&TransitionRows), None);
+        rows.play(30, Some(&TransitionRows));
         assert_eq!(rows.next(), 5);
     }
 
@@ -2558,20 +2549,21 @@ mod tests {
     #[test]
     fn a_row_loaded_for_one_arrangement_is_not_anothers() {
         let mut cache = ClipCache::new([]);
-        cache.arrange(|t| t.add("a"), |_, _| None);
+        let mut trees = TreeSet::default();
+        trees.add("a");
+        cache.follow(&trees, |_, _| None);
         cache.insert_loaded(250, (5u32, 2.1));
         cache.insert_file("a.250.ani", (5, 2.1));
         assert_eq!(cache.get(&250), Some(&(5, 2.1)));
-        cache.arrange(|t| t.add("b"), |_, _| None);
+        trees.add("b");
+        cache.follow(&trees, |_, _| None);
         assert_eq!(
             cache.get(&250),
             None,
             "the list changed and the row's file is not known"
         );
-        cache.arrange(
-            |t| t.move_tree("b", 0),
-            |_, row| (row == 250).then(|| "a.250.ani".to_owned()),
-        );
+        trees.move_tree("b", 0);
+        cache.follow(&trees, |_, row| (row == 250).then(|| "a.250.ani".to_owned()));
         assert_eq!(
             cache.get(&250),
             Some(&(5, 2.1)),
@@ -2586,17 +2578,19 @@ mod tests {
     fn a_replaced_list_finds_the_known_rows_by_their_files() {
         let file_of = |set: &TreeSet, row: i32| set.ask("", |t| (row == 7).then(|| format!("{t}.7.ani")));
         let mut cache = ClipCache::new([]);
-        cache.arrange(|t| t.add("a"), file_of);
+        let mut first_a = TreeSet::default();
+        first_a.add("a");
+        cache.follow(&first_a, file_of);
         cache.insert(7, (3u32, 1.5));
         let mut other = TreeSet::default();
         other.add("a");
         other.add("b");
         // The new list's first tree is the same: the row's clip is its own; a list with a new first tree has none made.
-        cache.replace_trees(other, file_of);
+        cache.follow(&other, file_of);
         assert_eq!(cache.get(&7), Some(&(3, 1.5)));
         let mut first_b = TreeSet::default();
         first_b.add("b");
-        cache.replace_trees(first_b, file_of);
+        cache.follow(&first_b, file_of);
         assert_eq!(cache.get(&7), None);
     }
 
@@ -3706,11 +3700,13 @@ mod tests {
             ..AppearanceTrees::default()
         };
         let mut cache = ClipCache::<u32>::default();
-        cache.set_trees(TreeSet::for_appearance(&a, false, &|_| false));
+        let mut trees = TreeSet::for_appearance(&a, false, &|_| false);
+        cache.follow(&trees, |_, _| None);
         let before: Vec<String> = cache.trees().names().map(str::to_owned).collect();
         cache.set_combat_flag(true);
         assert_eq!(cache.trees().names().map(str::to_owned).collect::<Vec<_>>(), before);
-        cache.arrange(|t| t.set_combat_trees(true, &a, &[]), |_, _| None);
+        trees.set_combat_trees(true, &a, &[]);
+        cache.follow(&trees, |_, _| None);
         assert!(cache.combat_trees());
     }
 

@@ -79,10 +79,9 @@ pub(in crate::scripting) fn step_seconds(
             .is_some_and(|n| !n.is_empty());
         paragon_core::animation::get_node_length_by_id(r, seconds, named)
     };
-    // `AnimationStepLength` (0x006957A0) asks `CCObject::IsAnimationLooping` (0x00695390): the model's trees before the
+    // `AnimationStepLength` (0x006957A0) asks `CCObject::IsAnimationLooping` (0x00695390): the body's trees before the
     // table.
-    let model = tree.as_ref().map(crate::world::level::ClipTree::model);
-    let looping = |r: i32| paragon_core::animation::body_animation_loops(&data, model, r);
+    let looping = |r: i32| paragon_core::game::effects::animation::object_animation_loops(world, &data, object, r);
     let next = |r: i32| data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", r, "").unwrap_or(0);
     let file = |r: i32| tree.as_ref().and_then(|t| tree_file(install, t, clips.trees(), r));
     paragon_core::ai::movement::ms_seconds(paragon_core::animation::animation_step_length(
@@ -150,6 +149,7 @@ pub(crate) fn let_clip_run_out(
     performer: &Performer,
     transitions: &mut ClipSet,
     player: &AnimationPlayer,
+    trees: &paragon_core::animation::trees::TreeSet,
     data: &InstallData,
     row: i32,
 ) {
@@ -158,13 +158,12 @@ pub(crate) fn let_clip_run_out(
         .and_then(|m| player.animation(m))
         .is_some_and(|a| a.repeat_mode() == bevy::animation::RepeatAnimation::Never);
     if ends {
-        // Whether a row loops is the body's (`AnimBase::IsAnimationLooping` 0x00A5E940: its trees before the table).
-        let model = transitions.model();
+        // Whether a row loops is the body's (`AnimBase::IsAnimationLooping` 0x00A5E940: its `trees` before the table).
         transitions.follow(
             row,
             performer.pause,
             |r| row_transition(data, r),
-            |r| paragon_core::animation::body_animation_loops(data, model, r),
+            |r| paragon_core::animation::body_animation_loops(data, Some(trees), r),
             |r| performer.clip(r).map(|c| c.0),
         );
     }

@@ -572,25 +572,30 @@ pub(super) fn walk(world: &mut World, walkers: &mut SystemState<DrawnWalkers>) {
         rules::bodies_scope(world, &entities, |world, walkers: &mut [Option<Walker>]| {
             rules::bodies_scope(world, &entities, |world, players: &mut [Option<AnimationPlayer>]| {
                 rules::bodies_scope(world, &entities, |world, sets: &mut [Option<ClipSet>]| {
-                    rules::bodies_scope(world, &holders, |world, rows: &mut [Option<PlayingRows>]| {
-                        let bodies = walkers
-                            .iter_mut()
-                            .zip(players.iter_mut())
-                            .zip(sets.iter_mut().zip(rows.iter_mut()));
-                        for (&(entity, object), ((walker, player), (set, rows))) in order.iter().zip(bodies) {
-                            if let Some(walker) = walker.as_mut() {
-                                let body = WalkerBody {
-                                    entity,
-                                    object,
-                                    walker,
-                                    player: player.as_mut(),
-                                    transitions: set.as_mut(),
-                                    rows: rows.as_mut(),
-                                };
-                                walk_one(world, &mut queue, &mut motions, &frame, &mut positions, body);
+                    rules::bodies_scope_leaving(
+                        world,
+                        &holders,
+                        PlayingRows::held_out,
+                        |world, rows: &mut [Option<PlayingRows>]| {
+                            let bodies = walkers
+                                .iter_mut()
+                                .zip(players.iter_mut())
+                                .zip(sets.iter_mut().zip(rows.iter_mut()));
+                            for (&(entity, object), ((walker, player), (set, rows))) in order.iter().zip(bodies) {
+                                if let Some(walker) = walker.as_mut() {
+                                    let body = WalkerBody {
+                                        entity,
+                                        object,
+                                        walker,
+                                        player: player.as_mut(),
+                                        transitions: set.as_mut(),
+                                        rows: rows.as_mut(),
+                                    };
+                                    walk_one(world, &mut queue, &mut motions, &frame, &mut positions, body);
+                                }
                             }
-                        }
-                    });
+                        },
+                    );
                 });
             });
         });

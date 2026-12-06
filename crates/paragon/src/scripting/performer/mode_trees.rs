@@ -16,14 +16,16 @@ pub(super) fn tree_has(install: &daolib_sys::Index, tree: &str, row: i32) -> boo
     install.anim_clip_in_tree(&format!("{tree}.anb"), row).is_some()
 }
 
-/// What the script world asked of a creature's animation set, in order: the trees its abilities hold, its wielded items's and
-/// its weapon set's (`creature.tree_orders`, as `ApplyAnimationTree` 0x006B5B30 is called by `AddAbility`, `RemoveAbility`,
-/// `OnItemEquipped` and `OnItemUnequipped`), the moves `UpdateWeaponTrees` 0x006A56B0 makes at a draw and a sheathe, and the blend
-/// trees its switched-off modes lose at once (`creature.blend_tree_changes`, `paragon_core::game::combat::modal::BlendTreeChange`: kind 2,
-/// `due_blend_tree_changes`). The set's effect is
-/// `TreeSet::apply`, which also says when the removed tree was the playing clip's: that clip is played again (kind 2's tail,
-/// `CCCreature::Play` at speed 1.0, blend -2.0), the same row if it loops, else the pause, by a [`PlayRow`] (the playing row is
-/// `GetPlayingAnimation` 0x006956B0, AnimBase +0x13C, read at the head of kind 2: the body's `PlayingRows`).
+/// What the script world asked of a creature's animation set, in order: the trees its abilities hold, its wielded
+/// items's and its weapon set's (`creature.tree_orders`, as `ApplyAnimationTree` 0x006B5B30 is called by `AddAbility`,
+/// `RemoveAbility`, `OnItemEquipped` and `OnItemUnequipped`), the moves `UpdateWeaponTrees` 0x006A56B0 makes at a draw
+/// and a sheathe, and the blend trees its switched-off modes lose at once (`creature.blend_tree_changes`,
+/// `paragon_core::game::combat::modal::BlendTreeChange`: kind 2, `due_blend_tree_changes`). The set is the body's
+/// (core's `PlayingRows::trees`, the base's list +0x64, which the rules ask whether a row loops); the performer's clips
+/// follow it. The set's effect is `TreeSet::apply`, which also says when the removed tree was the playing clip's: that
+/// clip is played again (kind 2's tail, `CCCreature::Play` at speed 1.0, blend -2.0), the same row if it loops, else
+/// the pause, by a [`PlayRow`] (the playing row is `GetPlayingAnimation` 0x006956B0, AnimBase +0x13C, read at the head
+/// of kind 2: the body's `PlayingRows`).
 ///
 /// A mode's change through the queue is a PlayAnimation command of the creature's own (`queue_blend_tree`, 0x0073D150), whose
 /// tree order is carried out as it starts or ends (`paragon_core::game::performing::animation_tree_order`); a direct one, and an
@@ -118,33 +120,33 @@ pub(in crate::scripting) fn apply_mode_trees(world: &mut World, trees: &mut Syst
         let Ok((_, _, mut performer, tree, set)) = t.creatures.get_mut(entity) else {
             continue;
         };
-        // The playing animation (AnimBase +0x13C, `GetPlayingAnimation` 0x006956B0) the trees' order replays.
-        let playing = set
-            .and_then(|_| t.bodies.of(entity))
-            .map(paragon_core::animation::playing::PlayingRows::current);
+        // The body's rows: the playing animation (AnimBase +0x13C, `GetPlayingAnimation` 0x006956B0) the trees' order
+        // replays, and the trees' list (+0x64) the orders change. A creature with no body has no list to change.
+        let Some(mut body) = set.and_then(|_| t.bodies.of_mut(entity)) else {
+            continue;
+        };
         for (order, wield) in orders {
             // The join of every kind at 0x006B5CCF; an empty name has skipped it (0x006B5B6F).
             let restart_look_at = matches!(&order, TreeOrder::Apply { name, .. }
                 if paragon_core::animation::trees::apply_animation_tree_restarts_look_at(name));
-            let replay = match (order, install.as_deref(), tree, wield) {
-                (TreeOrder::Apply { kind, name }, Some(install), Some(tree), _) => {
-                    apply_tree(install, tree, &mut performer, playing, kind, &name)
-                }
-                (TreeOrder::Apply { kind, name }, ..) => {
-                    performer.clips.arrange(|t| _ = t.apply(kind, &name, None), |_, _| None);
+            let replay = match order {
+                TreeOrder::Apply { kind, name } => apply_tree(install.as_deref(), &mut body, kind, &name),
+                TreeOrder::WeaponTrees { equip } => {
+                    if let (Some(install), Some(tree), Some(wield)) = (install.as_deref(), tree, wield) {
+                        let data = InstallData::new(install, None);
+                        let appearance = paragon_core::animation::trees::AppearanceTrees::of(&data, tree.appearance);
+                        body.trees_mut().update_weapon_trees(equip, &appearance, &wield);
+                    }
                     None
                 }
-                (TreeOrder::WeaponTrees { equip }, Some(install), Some(tree), Some(wield)) => {
-                    let data = InstallData::new(install, None);
-                    let appearance = paragon_core::animation::trees::AppearanceTrees::of(&data, tree.appearance);
-                    performer.clips.arrange(
-                        |t| t.update_weapon_trees(equip, &appearance, &wield),
-                        |set, row| tree_file(install, tree, set, row),
-                    );
-                    None
-                }
-                (TreeOrder::WeaponTrees { .. }, ..) => None,
             };
+            // The clips follow the body's list.
+            match (install.as_deref(), tree) {
+                (Some(install), Some(tree)) => performer
+                    .clips
+                    .follow(body.trees(), |set, row| tree_file(install, tree, set, row)),
+                _ => performer.clips.follow(body.trees(), |_, _| None),
+            }
             if let Some(row) = replay {
                 t.rows.write(PlayRow { object: id, row });
             }
@@ -176,8 +178,8 @@ pub(in crate::scripting) struct ModeTrees<'w, 's> {
     >,
     /// The ids of the objects the creatures draw.
     ids: Query<'w, 's, &'static ObjectId>,
-    /// The bodies' recorded rows ([`crate::creature::clipset::Rows`]).
-    bodies: crate::creature::clipset::Rows<'w, 's>,
+    /// The bodies' rows and trees ([`crate::creature::clipset::RowsMut`]).
+    bodies: crate::creature::clipset::RowsMut<'w, 's>,
     figures: Query<
         'w,
         's,
@@ -188,31 +190,30 @@ pub(in crate::scripting) struct ModeTrees<'w, 's> {
     >,
 }
 
-/// `ApplyAnimationTree`'s kind and name applied to the performer's set, the row to play again.
+/// `ApplyAnimationTree`'s kind and name applied to the body's list (`body`'s trees, the base's +0x64), the row to play
+/// again. With no install the list changes and nothing is played.
 fn apply_tree(
-    install: &daolib_sys::Index,
-    tree: &crate::world::level::ClipTree,
-    performer: &mut Performer,
-    row: Option<i32>,
+    install: Option<&daolib_sys::Index>,
+    body: &mut paragon_core::animation::playing::PlayingRows,
     kind: i32,
     name: &str,
 ) -> Option<i32> {
+    let Some(install) = install else {
+        body.trees_mut().apply(kind, name, None);
+        return None;
+    };
     let data = InstallData::new(install, None);
     let has = |tree: &str, row: i32| tree_has(install, tree, row);
+    let row = body.current();
     // Kind 2 asks `CCObject::IsAnimationLooping` (0x00695390) of the creature once the tree is gone (0x006B5C3F): the
-    // clip's node in its trees before the table. Asked here of the appearance's trees (`Data::clip_loops`), not of the
-    // set the removal leaves.
-    let playing = row.map(|row| paragon_core::animation::trees::Playing {
-        row,
-        loops: paragon_core::animation::body_animation_loops(&data, Some(tree.model()), row),
-        has: &has,
-    });
-    let mut replay = None;
-    performer.clips.arrange(
-        |t| replay = t.apply(kind, name, playing),
-        |set, row| tree_file(install, tree, set, row),
-    );
-    replay
+    // clip's node in the list the removal leaves, before the table. The other kinds play nothing again.
+    let loops = kind == paragon_core::animation::trees::REMOVE && {
+        let mut left = body.trees().clone();
+        left.apply(kind, name, None);
+        paragon_core::animation::body_animation_loops(&data, Some(&left), row)
+    };
+    let playing = paragon_core::animation::trees::Playing { row, loops, has: &has };
+    body.trees_mut().apply(kind, name, Some(playing))
 }
 
 /// A creature made active with an animation (SetObjectActive's nAnimation: the wisps' 1, the rage demon's 648 by

@@ -117,11 +117,12 @@ pub trait Data {
     fn animation_length(&self, _appearance: i32, _gender: i32, _row: i32) -> Option<f32> {
         None
     }
-    /// What a creature's model says of the row's own clip, for `AnimBase::IsAnimationLooping` (0x00A5E940,
-    /// [`crate::animation::is_animation_looping`]): none where the host has no trees (no model), `Some(None)` where no tree of
-    /// the creature's has the row's own clip (its Replacement is not followed), else the node's flag (`ModelAnimationTree::IsLooping`
-    /// 0x00813CA0: `~flags & 1` of the node `FindTreeNameForClip` 0x00A5E730 finds).
-    fn clip_loops(&self, _appearance: i32, _gender: i32, _row: i32) -> crate::animation::ClipNodeLoops {
+    /// What a body's trees `trees` say of the row's own clip, for `AnimBase::IsAnimationLooping` (0x00A5E940,
+    /// [`crate::animation::is_animation_looping`]): none where the host has no trees' files or the set is empty (no
+    /// model loaded), `Some(None)` where no tree of the set has the row's own clip (its Replacement is not followed),
+    /// else the flag of the node in the first tree, in the set's order, that has it (`FindTreeNameForClip` 0x00A5E730,
+    /// then `ModelAnimationTree::IsLooping` 0x00813CA0: `~flags & 1`).
+    fn clip_loops(&self, _trees: &crate::animation::trees::TreeSet, _row: i32) -> crate::animation::ClipNodeLoops {
         None
     }
     /// The lengths in seconds of the clips the visual of a row of the visual effects table plays, one for each phase

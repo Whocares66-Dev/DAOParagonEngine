@@ -165,16 +165,18 @@ impl Performer {
         let changed = figure.appearance_row != self.appearance_row;
         self.appearance_row = figure.appearance_row;
         self.pause = figure.pause;
-        // The trees' list is the creature's (its animation set outlives the model: `BuildModel` 0x006BDC70 loads a changed
-        // appearance's trees in place, and the weapons' go through `RefreshWeaponStyleTrees` and `UpdateWeaponTrees`), so a figure
-        // of the same appearance takes the clips and keeps the list; one of another appearance has its own.
+        // The trees' list is the creature's (its animation set outlives the model: `BuildModel` 0x006BDC70 loads a
+        // changed appearance's trees in place, and the weapons' go through `RefreshWeaponStyleTrees` and
+        // `UpdateWeaponTrees`), so a figure of the same appearance takes the clips and keeps the list; one of another
+        // appearance has its own. The caller gives the new body's rows the list the clips now follow
+        // ([`ClipCache::trees`](paragon_core::game::performing::ClipCache::trees)).
         let (combat_trees, trees) = (self.clips.combat_trees(), self.clips.trees().clone());
         self.clips = figure.clips;
         self.clips.set_combat_flag(combat_trees);
         if changed {
             self.trees_built = true;
         } else {
-            self.clips.replace_trees(trees, file_of);
+            self.clips.follow(&trees, file_of);
         }
         self.walk = figure.walk;
         self.run = figure.run;

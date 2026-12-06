@@ -701,7 +701,7 @@ pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
         let mut shape_changed = false;
         if let Some(pause) = state.pause {
             let mut performer = crate::scripting::performer::Performer::new(pause, HashMap::default());
-            performer.clips.set_trees(base.clone());
+            performer.clips.follow(base, |_, _| None);
             for (&row, &clip) in &own_clips {
                 for &stamp in &stamps {
                     performer.clips.insert_for(stamp, row, clip);
@@ -762,11 +762,12 @@ pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
                     // The new figure's player starts in its pause: the kept Performer is not new, so nothing else would start a
                     // clip on it, and the figure stood in its rest pose until the next command's clip.
                     let mut player = AnimationPlayer::default();
-                    let mut transitions =
-                        crate::creature::clipset::ClipSet::of_install(&install.0, Some(ctree.model()));
-                    // The new figure's body begins its rows (`AnimBase::AnimBase` 0x00A60B50), which the set brings to
-                    // the hero's object.
+                    let mut transitions = crate::creature::clipset::ClipSet::of_install(&install.0);
+                    // The new figure's body begins its rows (`AnimBase::AnimBase` 0x00A60B50), with the trees the kept
+                    // performer's clips are found in (the set it had, or the new figure's), which the set brings to the
+                    // hero's object.
                     let mut rows = paragon_core::animation::playing::PlayingRows::default();
+                    *rows.trees_mut() = kept.clips.trees().clone();
                     transitions
                         .play(
                             &mut rows,
@@ -779,10 +780,13 @@ pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
                     commands.entity(walker).insert((player, transitions, rows));
                 }
                 None => {
+                    // The body's first rows with the trees its model was built with (`BuildModel` 0x006BDC70).
+                    let mut rows = paragon_core::animation::playing::PlayingRows::default();
+                    *rows.trees_mut() = base.clone();
                     commands.entity(walker).insert((
                         performer,
-                        crate::creature::clipset::ClipSet::of_install(&install.0, Some(ctree.model())),
-                        paragon_core::animation::playing::PlayingRows::default(),
+                        crate::creature::clipset::ClipSet::of_install(&install.0),
+                        rows,
                     ));
                 }
             }

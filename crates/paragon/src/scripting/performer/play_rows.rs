@@ -186,7 +186,7 @@ pub(in crate::scripting) fn saved_animations(
         let playing = set.load_saved(&mut recorded, &mut player, row, node, blend);
         // The clip repeats as the node of the body's trees says, once its model is built
         // (`AnimBase::IsAnimationLooping` 0x00A5E940 asks the same node), though the rows' next was the table's.
-        if body_animation_loops(&data, Some(tree.model()), row) {
+        if body_animation_loops(&data, Some(recorded.trees()), row) {
             playing.repeat();
         }
     }
@@ -322,15 +322,15 @@ pub(in crate::scripting) fn play_rows(world: &mut World, bodies: &mut SystemStat
         // The creature's clips for the row asked, its replacement where it has none (`CCObject::Play` 0x0069B3D0 over
         // `HasAnimation`), the chain of lengths its step (`AnimationStepLength`) sums where the fade is a code, and the
         // step's clip events of each row of the chain.
-        let (own, replacement, lengths, events, model) = {
+        let (own, replacement, lengths, events, trees) = {
             let Ok(mut b) = bodies.get_mut(world) else {
                 return;
             };
             let Ok((_, _, mut performer, _, _, graph, rest, tree)) = b.creatures.get_mut(entity) else {
                 continue;
             };
-            // The body's model, which `CCObject::IsAnimationLooping` (0x00695390) asks before the table.
-            let model = Some(tree.model());
+            // The body's trees, which `CCObject::IsAnimationLooping` (0x00695390) asks before the table.
+            let trees = b.rows.of(entity).map(|r| r.trees().clone());
             let pause_length = || {
                 install
                     .anim_clip(tree.appearance, tree.gender, 1)
@@ -377,7 +377,7 @@ pub(in crate::scripting) fn play_rows(world: &mut World, bodies: &mut SystemStat
                     ((r, id), ms)
                 })
                 .collect();
-            (own, replacement, lengths, events, model)
+            (own, replacement, lengths, events, trees)
         };
         let played = {
             let w = rules::rules_mut(world);
@@ -388,7 +388,7 @@ pub(in crate::scripting) fn play_rows(world: &mut World, bodies: &mut SystemStat
                     &paragon_core::animation::StepRows {
                         length_ms: &|r| lengths.get(&r).copied().unwrap_or(0),
                         has_node: &|r| lengths.contains_key(&r),
-                        loops: &|r| body_animation_loops(&data, model, r),
+                        loops: &|r| body_animation_loops(&data, trees.as_ref(), r),
                         transition_to: &|r| row_transition(&data, r),
                         event_ms: &events,
                         killer,
@@ -440,7 +440,7 @@ pub(in crate::scripting) fn play_rows(world: &mut World, bodies: &mut SystemStat
         } else {
             Duration::ZERO
         };
-        let one_shot = !body_animation_loops(&data, model, shown);
+        let one_shot = !body_animation_loops(&data, trees.as_ref(), shown);
         let playing = transitions.play(&mut recorded, &mut player, shown, node, blend);
         if !one_shot {
             playing.repeat();
@@ -452,7 +452,7 @@ pub(in crate::scripting) fn play_rows(world: &mut World, bodies: &mut SystemStat
                 shown,
                 pause,
                 |r| row_transition(&data, r),
-                |r| body_animation_loops(&data, model, r),
+                |r| body_animation_loops(&data, trees.as_ref(), r),
                 |r| {
                     load_row(
                         &install,
@@ -579,7 +579,8 @@ pub(in crate::scripting) fn animation_requests(world: &mut World, bodies: &mut S
                     };
                     let playing = player.play(node);
                     playing.set_speed(speed).set_weight(1.0);
-                    if body_animation_loops(&InstallData::new(&install, None), Some(tree.model()), row) {
+                    let trees = b.rows.of(entity).map(PlayingRows::trees);
+                    if body_animation_loops(&InstallData::new(&install, None), trees, row) {
                         playing.repeat();
                     }
                 }

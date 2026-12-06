@@ -181,10 +181,11 @@ pub(super) fn stance(world: &mut World) {
             let appearance = paragon_core::animation::trees::AppearanceTrees::of(&data, tree.appearance);
             trees_touched = !appearance.model.is_empty() && !appearance.combat_model.is_empty();
             let modes = paragon_core::animation::trees::mode_trees(rules::rules(world), &data, object);
-            performer.clips.arrange(
-                |t| t.set_combat_trees(fighting, &appearance, &modes),
-                |set, row| super::performer::clips::tree_file(i, tree, set, row),
-            );
+            // The body's list moved (the rows' own, the base's +0x64), and the clips followed.
+            rows.trees_mut().set_combat_trees(fighting, &appearance, &modes);
+            performer.clips.follow(rows.trees(), |set, row| {
+                super::performer::clips::tree_file(i, tree, set, row)
+            });
         }
         performer.clips.set_combat_flag(fighting);
         let after = current.and_then(|row| file_of(&*performer, row));
@@ -245,10 +246,15 @@ fn with_body<T>(
     // A performer has no default: the one held is replaced by a bare one for the call.
     let placeholder = Performer::new(AnimationNodeIndex::default(), Default::default());
     let holder = crate::creature::clipset::rows_holder(entity, world.get::<Draws>(entity));
+    // The rows held out leave the body's trees in their place, which the rules ask whether a row of the object loops.
+    let rows_left = world
+        .get::<PlayingRows>(holder)
+        .map(PlayingRows::held_out)
+        .unwrap_or_default();
     rules::body_scope_or(world, entity, placeholder, |world, performer| {
         rules::body_scope(world, entity, |world, player: &mut AnimationPlayer| {
             rules::body_scope(world, entity, |world, transitions: &mut ClipSet| {
-                rules::body_scope(world, holder, |world, rows: &mut PlayingRows| {
+                rules::body_scope_or(world, holder, rows_left, |world, rows: &mut PlayingRows| {
                     rules::body_scope(world, entity, |world, walker: &mut crate::world::level::Walker| {
                         call(world, performer, player, transitions, rows, walker)
                     })
@@ -959,6 +965,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
             &*self.performer,
             &mut *self.transitions,
             &*self.player,
+            self.rows.trees(),
             &InstallData::new(self.install, None),
             row,
         );

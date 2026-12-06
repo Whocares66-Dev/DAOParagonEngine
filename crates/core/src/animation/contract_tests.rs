@@ -56,11 +56,11 @@ fn play_on(w: &mut crate::world::World, c: u32, row: i32, blend: f32) -> Option<
 #[test]
 fn a_play_makes_its_row_the_playing_one_at_once_and_blends_at_its_rate() {
     let mut rows = PlayingRows::default();
-    rows.play(LOOP, Some(&ROWS), None);
-    rows.play(ATTACK, Some(&ROWS), None);
+    rows.play(LOOP, Some(&ROWS));
+    rows.play(ATTACK, Some(&ROWS));
     assert_eq!((rows.current(), rows.previous()), (ATTACK, LOOP));
-    rows.play(LOOP, Some(&ROWS), None);
-    rows.play(LOOP, Some(&ROWS), None);
+    rows.play(LOOP, Some(&ROWS));
+    rows.play(LOOP, Some(&ROWS));
     assert_eq!((rows.current(), rows.previous()), (LOOP, LOOP));
 
     let (mut rising, mut falling) = (WeightTween::at(0.0), WeightTween::at(1.0));
@@ -87,7 +87,7 @@ fn a_play_makes_its_row_the_playing_one_at_once_and_blends_at_its_rate() {
 #[test]
 fn a_one_shot_still_playing_hands_on_to_its_next_row_at_its_end() {
     let mut rows = PlayingRows::default();
-    rows.play(ATTACK, Some(&ROWS), None);
+    rows.play(ATTACK, Some(&ROWS));
     assert_eq!(rows.next(), LOOP, "the attack's TransitionTo");
 
     let (mut w, area) = world();

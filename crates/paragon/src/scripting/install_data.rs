@@ -97,8 +97,12 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         self.files.visual_clip_seconds(row)
     }
 
-    fn clip_loops(&self, appearance: i32, gender: i32, row: i32) -> paragon_core::animation::ClipNodeLoops {
-        self.files.clip_loops(appearance, gender, row)
+    fn clip_loops(
+        &self,
+        trees: &paragon_core::animation::trees::TreeSet,
+        row: i32,
+    ) -> paragon_core::animation::ClipNodeLoops {
+        self.files.clip_loops(trees, row)
     }
 
     fn model_takes_appearance(&self, first: i32, new: i32) -> Option<bool> {

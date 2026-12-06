@@ -411,7 +411,7 @@ mod tests {
             fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String> {
                 self.0.m2da_string(table, column, row, file)
             }
-            fn clip_loops(&self, _: i32, _: i32, _: i32) -> crate::animation::ClipNodeLoops {
+            fn clip_loops(&self, _: &crate::animation::trees::TreeSet, _: i32) -> crate::animation::ClipNodeLoops {
                 Some(self.1)
             }
         }

@@ -209,11 +209,14 @@ pub(super) fn keep_through_redress(
     let mut transitions = install
         .as_ref()
         .map_or_else(crate::creature::clipset::ClipSet::new, |i| {
-            crate::creature::clipset::ClipSet::of_install(&i.0, tree.map(|t| t.model()))
+            crate::creature::clipset::ClipSet::of_install(&i.0)
         });
-    // The new figure's body begins its rows (`AnimBase::AnimBase` 0x00A60B50), which the set brings to the creature's
-    // object.
+    // The new figure's body begins its rows (`AnimBase::AnimBase` 0x00A60B50), with the trees the performer's clips are
+    // found in (the set it kept, or the new figure's), which the set brings to the creature's object.
     let mut rows = paragon_core::animation::playing::PlayingRows::default();
+    if let Some(performer) = e.get::<crate::scripting::performer::Performer>() {
+        *rows.trees_mut() = performer.clips.trees().clone();
+    }
     transitions
         .play(
             &mut rows,

@@ -141,14 +141,19 @@ fn added_name(name: &str) -> &str {
 
 /// The trees of an animation set, by name, the first searched first: the one list a creature's clips are found in (its
 /// appearance's trees, its weapon set's and wielded items', its modes' and abilities'), in the order the animation set
-/// (`AnimBase` +0x64) holds them and the exe's functions move them. Nothing else keeps that order.
+/// (`AnimBase` +0x64) holds them and the exe's functions move them. Nothing else keeps that order. The names are shared
+/// between copies until one is changed, so a copy (a body's held out of the world for a call) costs no names.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TreeSet {
-    names: Vec<String>,
+    names: std::sync::Arc<Vec<String>>,
     /// The list's arrangement as a number (the names, without case, in order): what a cache of the clips the list finds is
     /// keyed by, so it can never be of an order the list is no longer in.
     stamp: u64,
 }
+
+/// The trees of a body with none: what an object with no animation base's record asks
+/// ([`crate::animation::body_animation_loops`]).
+pub static NO_TREES: std::sync::LazyLock<TreeSet> = std::sync::LazyLock::new(TreeSet::default);
 
 impl TreeSet {
     /// The arrangement now: equal for equal lists, and changed by any change of the names or their order.
@@ -167,9 +172,14 @@ impl TreeSet {
         self.stamp = hash;
     }
 
+    /// The names to change, this copy's own.
+    fn names_mut(&mut self) -> &mut Vec<String> {
+        std::sync::Arc::make_mut(&mut self.names)
+    }
+
     /// A tree added after the others, as the set is built, its name as given.
     pub fn add(&mut self, name: &str) {
-        self.names.push(name.to_owned());
+        self.names_mut().push(name.to_owned());
         self.restamp();
     }
 
@@ -185,7 +195,7 @@ impl TreeSet {
             APPLY | APPLY_FIRST => {
                 let added = added_name(name);
                 if !self.names.iter().any(|n| n == added) {
-                    self.names.push(added.to_owned());
+                    self.names_mut().push(added.to_owned());
                     self.restamp();
                 }
                 if kind == APPLY_FIRST {
@@ -198,7 +208,7 @@ impl TreeSet {
                     .as_ref()
                     .and_then(|p| self.names().find(|t| (p.has)(t, p.row)).map(str::to_owned));
                 if let Some(at) = self.index_of(name) {
-                    self.names.remove(at);
+                    self.names_mut().remove(at);
                     self.restamp();
                 }
                 let playing = playing?;
@@ -228,7 +238,7 @@ impl TreeSet {
         if let (Some(a), Some(b)) = (self.index_of(first), self.index_of(second))
             && b < a
         {
-            self.names.swap(a, b);
+            self.names_mut().swap(a, b);
             self.restamp();
         }
     }
@@ -239,8 +249,9 @@ impl TreeSet {
         if let (Some(from), Some(to)) = (self.index_of(tree), self.index_of(before))
             && to < from
         {
-            let name = self.names.remove(from);
-            self.names.insert(to, name);
+            let names = self.names_mut();
+            let name = names.remove(from);
+            names.insert(to, name);
             self.restamp();
         }
     }
@@ -266,31 +277,25 @@ impl TreeSet {
         let Some(from) = self.names.iter().position(|n| n == wanted) else {
             return;
         };
-        let before = self.names.clone();
+        let moved = match to {
+            0 => from != 0,
+            LAST => from + 1 != self.names.len(),
+            _ => usize::try_from(to).is_ok_and(|to| to != from),
+        };
+        if !moved {
+            return;
+        }
+        let names = self.names_mut();
+        let tree = names.remove(from);
         match to {
-            0 => {
-                if from != 0 {
-                    let tree = self.names.remove(from);
-                    self.names.insert(0, tree);
-                }
-            }
-            LAST => {
-                if from + 1 != self.names.len() {
-                    let tree = self.names.remove(from);
-                    self.names.push(tree);
-                }
-            }
+            0 => names.insert(0, tree),
+            LAST => names.push(tree),
             _ => {
-                if usize::try_from(to).is_ok_and(|to| to != from) {
-                    let tree = self.names.remove(from);
-                    let to = usize::try_from(to).unwrap_or(0).min(self.names.len());
-                    self.names.insert(to, tree);
-                }
+                let to = usize::try_from(to).unwrap_or(0).min(names.len());
+                names.insert(to, tree);
             }
         }
-        if self.names != before {
-            self.restamp();
-        }
+        self.restamp();
     }
 
     /// `AnimBase::FindNodeByAnimationId` (0x00A5E500): the node the first tree of the list, from index 0, holds for the

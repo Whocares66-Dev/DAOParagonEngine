@@ -409,10 +409,12 @@ impl Drawing<'_, '_, '_, '_> {
         let mut draw =
             crate::creature::ambient::Draw((u64::from(placed.at.x.to_bits()) << 32) ^ u64::from(placed.at.y.to_bits()));
         let mut player = AnimationPlayer::default();
-        let mut transitions = crate::creature::clipset::ClipSet::of_install(&self.loader.shared, Some(ctree.model()));
-        // A body's first rows (`AnimBase::AnimBase` 0x00A60B50), the pause's play recorded in them; the set brings them
-        // to the creature's object (`ClipSet`'s hooks).
+        let mut transitions = crate::creature::clipset::ClipSet::of_install(&self.loader.shared);
+        // A body's first rows (`AnimBase::AnimBase` 0x00A60B50) with the trees its model was built with (`BuildModel`
+        // 0x006BDC70), the pause's play recorded in them; the set brings them to the creature's object (`ClipSet`'s
+        // hooks).
         let mut rows = paragon_core::animation::playing::PlayingRows::default();
+        *rows.trees_mut() = base.clone();
         // A pause the trees lack has no clip to seek in.
         let start = pause_length.map_or(0.0, |length| {
             let phase = draw.pause_phase();
@@ -452,7 +454,7 @@ impl Drawing<'_, '_, '_, '_> {
         let run_speed = moves.run_speed;
         let run_clip_speed = moves.anim_run_speed;
         let mut performer = crate::scripting::performer::Performer::new(pause_node, HashMap::default());
-        performer.clips.set_trees(base.clone());
+        performer.clips.follow(base, |_, _| None);
         // A row the figure was built with is its clip in each arrangement that finds the same file; the rows that differ come
         // after, for theirs.
         let clips_by_id: HashMap<i32, (AnimationNodeIndex, f32)> = clips_by_id;

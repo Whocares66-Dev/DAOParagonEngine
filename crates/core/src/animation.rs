@@ -102,27 +102,17 @@ pub fn is_animation_looping(data: &dyn Data, row: i32, model: ClipNodeLoops) -> 
     node.unwrap_or_else(type_loops)
 }
 
-/// The model a body's animation base has loaded: the trees of its apr_base row and its gender, which
-/// [`Data::clip_loops`] reads.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BodyModel {
-    /// Its row of apr_base.
-    pub appearance: i32,
-    /// Its gender, by which the trees are chosen.
-    pub gender: i32,
-}
-
-/// `AnimBase::IsAnimationLooping` (0x00A5E940) of a body: [`is_animation_looping`] over what the trees of its `model`
-/// say of the row's clip; with no model loaded (`None`), the table's `Type` bit alone (0x00A5E947). The two answers
-/// differ: of the 4,252 pairs of a creature tree's clip node (anims.erf with the patches over it, 1,113 trees) and the
-/// Animations row of its AnimName, 76 in 49 trees disagree, among them every monster dialogue tree's comm_v1 to comm_v3
-/// (Type 5, looping; the node plays once), humanoid_overlay.anb's look rows and noble.anb's greetings.
-pub fn body_animation_loops(data: &dyn Data, model: Option<BodyModel>, row: i32) -> bool {
-    is_animation_looping(
-        data,
-        row,
-        model.and_then(|m| data.clip_loops(m.appearance, m.gender, row)),
-    )
+/// `AnimBase::IsAnimationLooping` (0x00A5E940) of a body: [`is_animation_looping`] over what its current trees say of
+/// the row's clip (`FindTreeNameForClip` 0x00A5E730 walks the base's list, +0x64, in order: the set as the exe's
+/// functions composed it, [`trees::TreeSet`], the body's [`playing::PlayingRows::trees`]); with no model loaded
+/// (`None`), the table's `Type` bit alone (0x00A5E947). The two answers differ: of the 4,252 pairs of a creature tree's
+/// clip node (anims.erf with the patches over it, 1,113 trees) and the Animations row of its AnimName, 76 in 49 trees
+/// disagree, among them humanoid_overlay.anb's look rows and the bow and staff overlays' (which the weapon style puts
+/// in the set), noble.anb's greetings and pose_bow_ready.anb's enter and exit; every monster dialogue tree's comm_v1 to
+/// comm_v3 too, but no function of the exe and no file of the game names a `_dlg.anb` tree, so none is ever in a set
+/// (#579).
+pub fn body_animation_loops(data: &dyn Data, trees: Option<&trees::TreeSet>, row: i32) -> bool {
+    is_animation_looping(data, row, trees.and_then(|t| data.clip_loops(t, row)))
 }
 
 /// `CCCreature::AnimationLength` (0x00694E50): the length in ms of the clip a creature plays for an animation row. 0 for a
@@ -305,7 +295,7 @@ mod tests {
                 .flatten()
                 .map(str::to_owned)
         }
-        fn clip_loops(&self, _: i32, _: i32, _: i32) -> ClipNodeLoops {
+        fn clip_loops(&self, _: &trees::TreeSet, _: i32) -> ClipNodeLoops {
             self.model
         }
     }

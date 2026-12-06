@@ -166,16 +166,17 @@ pub fn update_execute_effect(world: &mut World, creature: u32) -> bool {
 }
 
 /// `CCObject::IsAnimationLooping` (0x00695390) of an object in the world, with the tables `data`: [`animation_loops`](crate::game::effects::animation::animation_loops)'s
-/// rule, for a caller that holds the world only to read it.
+/// rule, for a caller that holds the world only to read it. An object with a model asks its body's trees
+/// ([`crate::animation::playing::PlayingRows::trees`], none while it has no body: the host's to answer, an empty set
+/// with the install's files); one with none the table's `Type` bit (0x006953A6).
 pub fn object_animation_loops(world: &World, data: &dyn Data, object: u32, row: i32) -> bool {
-    let model = world
-        .get(object)
-        .zip(world.model_state(object))
-        .map(|(_, m)| crate::animation::BodyModel {
-            appearance: m.appearance,
-            gender: crate::world::creature::appearance::gender(world.creature(object)),
-        });
-    crate::animation::body_animation_loops(data, model, row)
+    let trees = world.get(object).zip(world.model_state(object)).map(|_| {
+        world.playing_rows(object).map_or(
+            &*crate::animation::trees::NO_TREES,
+            crate::animation::playing::PlayingRows::trees,
+        )
+    });
+    crate::animation::body_animation_loops(data, trees, row)
 }
 
 /// Whether the clip an animation row plays on a creature loops (`CCObject::IsAnimationLooping` 0x00695390): the creature's

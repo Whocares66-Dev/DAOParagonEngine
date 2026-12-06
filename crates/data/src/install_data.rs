@@ -214,19 +214,23 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         crate::visual_clips::seconds(self.install, row)
     }
 
-    /// What the creature's trees say of the row's own clip (core's `animation::is_animation_looping` decides): none with no
-    /// trees at all (no model loaded); none inside where no tree has the row's own clip (`FindTreeNameForClip` 0x00A5E730
-    /// asks by the row's name, so a clip found only by its Replacement is none); else the node's `~flags & 1`.
-    ///
-    /// The native lookup follows the row's Replacement once (as `CCObject::Play` does, the row masked to its low word), so
-    /// the node it answers is the row's own where the row has no Replacement to follow, or where the trees have the row's
-    /// own clip. A node of the row's own name that holds no clip file (one that only holds others) in a row that has a
-    /// Replacement too cannot be told from the Replacement's here, and is taken as none.
-    fn clip_loops(&self, appearance: i32, gender: i32, row: i32) -> paragon_core::animation::ClipNodeLoops {
-        let node = self.install.anim_clip_flags(appearance, gender, row)?;
-        let replacement = paragon_core::animation::rows::get_anim_replacement(self, row & i32::from(u16::MAX));
-        let own = replacement == 0 || self.install.anim_clip_exact(appearance, gender, row).is_some();
-        Some(paragon_core::animation::trees::is_looping(node.filter(|_| own)))
+    /// What a body's trees say of the row's own clip (core's `animation::is_animation_looping` decides): none for an
+    /// empty set (no model loaded); none inside where no tree of the set has the row's own clip (`FindTreeNameForClip`
+    /// 0x00A5E730 asks by the row's name, so a clip found only by its Replacement is none); else the `~flags & 1` of
+    /// the node in the first tree, in the set's order, that has it. A tree the install lacks has no node.
+    fn clip_loops(
+        &self,
+        trees: &paragon_core::animation::trees::TreeSet,
+        row: i32,
+    ) -> paragon_core::animation::ClipNodeLoops {
+        let mut names = trees.names().peekable();
+        names.peek()?;
+        let node = names.find_map(|tree| {
+            self.install
+                .anim_clip_flags_in_tree(&format!("{tree}.anb"), row)
+                .flatten()
+        });
+        Some(paragon_core::animation::trees::is_looping(node))
     }
 
     /// Whether a creature first made as this apr_base row can take the other's appearance (`SETAPPEARANCETYPE` 0x00674C80:
@@ -675,8 +679,12 @@ impl paragon_core::world::game::Data for InstallTable {
     }
     /// The body's trees asked of a row's clip, for `AnimBase::IsAnimationLooping` (0x00A5E940), as [`InstallData`]
     /// answers.
-    fn clip_loops(&self, appearance: i32, gender: i32, row: i32) -> paragon_core::animation::ClipNodeLoops {
-        InstallData::new(&self.0, None).clip_loops(appearance, gender, row)
+    fn clip_loops(
+        &self,
+        trees: &paragon_core::animation::trees::TreeSet,
+        row: i32,
+    ) -> paragon_core::animation::ClipNodeLoops {
+        InstallData::new(&self.0, None).clip_loops(trees, row)
     }
 }
 

@@ -765,7 +765,7 @@ impl Data for Tree {
     fn animation_length(&self, appearance: i32, gender: i32, row: i32) -> Option<f32> {
         self.rows.animation_length(appearance, gender, row)
     }
-    fn clip_loops(&self, _appearance: i32, _gender: i32, _row: i32) -> crate::animation::ClipNodeLoops {
+    fn clip_loops(&self, _trees: &crate::animation::trees::TreeSet, _row: i32) -> crate::animation::ClipNodeLoops {
         Some(Some(self.loops))
     }
 }
