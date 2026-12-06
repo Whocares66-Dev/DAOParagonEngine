@@ -9,8 +9,6 @@ use crate::math::Vec3;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 
-/// The game's data tables, as `GetM2DA*` read them: a cell of a table by its m2da_base number
-/// (with a table file's name for one of a group), its column and its row's id.
 /// The tests' tables where only the personal spaces matter: every apr_base row's `PerSpace` a human's, 0.35, nothing else.
 #[cfg(test)]
 pub(crate) const HUMAN_SPACES: crate::test_support::Tables = crate::test_support::Tables {
@@ -35,8 +33,12 @@ pub struct PlaceableTransition {
     pub tree_loops: crate::animation::ClipNodeLoops,
 }
 
+/// The game's data tables, as `GetM2DA*` read them: a cell of a table by its m2da_base number
+/// (with a table file's name for one of a group), its column and its row's id.
 pub trait Data {
     fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32>;
+    fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32>;
+    fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String>;
     /// The length of a prj_base row's model along its forward axis (+0x46C, `CProjectile::LoadModel` 0x007E7390); none where
     /// the host has no models.
     fn projectile_length(&self, _projectile: i32) -> Option<f32> {
@@ -104,7 +106,6 @@ pub trait Data {
     fn model_takes_appearance(&self, _first: i32, _new: i32) -> Option<bool> {
         None
     }
-    fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32>;
     /// The length in seconds of the clip an animation row plays in a creature's own tree (the exe's 0x00A5F7A0, via
     /// the animation tree of the appearance and gender: `Index::anim_clip`); none where the host has none.
     fn animation_length(&self, _appearance: i32, _gender: i32, _row: i32) -> Option<f32> {
@@ -128,11 +129,6 @@ pub trait Data {
     fn visual_clip_seconds(&self, _row: i32) -> Option<crate::game::effects::visuals::Clips> {
         None
     }
-    fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String>;
-    /// The ground under a point of the area shown (the engine's GroundHeight, 0x00685430: a ray down
-    /// from z + 3.0 m, the input z where nothing is met); none where the host has no collision.
-    /// Objects made by CreateObject, and the point GetSafeLocation or a safe SetPosition finds, are
-    /// put on it.
     /// `CCArea::LineOfSight` (0x0067C3F0) over the area shown, between two points as given (the callers add the
     /// eye height): whether the closest hit under mask 0x24 lets sight through (none: yes; the level: no; a
     /// placeable: unless it blocks sight). None where the host has no collision.
@@ -172,6 +168,10 @@ pub trait Data {
     fn location_safe(&self, _at: Vec3, _probe: &crate::world::placement::SafeProbe) -> Option<bool> {
         None
     }
+    /// The ground under a point of the area shown (the engine's GroundHeight, 0x00685430: a ray down
+    /// from z + 3.0 m, the input z where nothing is met); none where the host has no collision.
+    /// Objects made by CreateObject, and the point GetSafeLocation or a safe SetPosition finds, are
+    /// put on it.
     fn ground_height(&self, _at: Vec3) -> Option<f32> {
         None
     }
@@ -449,6 +449,7 @@ mod tests {
     use crate::scripting::commands::names::TO_STRING;
     use crate::scripting::machine::Host;
     use crate::scripting::machine::Machine;
+    use crate::scripting::machine::{Op, Script};
     use crate::scripting::value::OBJECT_INVALID;
     use crate::scripting::value::Value;
     use crate::test_support::{call, creature, set_health, world};
@@ -456,6 +457,65 @@ mod tests {
     use crate::world::properties::set::PARTY_FIRST;
     use crate::world::properties::{BASE, CURRENT, MODIFIER, TOTAL};
     use std::sync::Arc;
+
+    /// `command` run with `args` arguments by a script that pushes `cells` (the first at the bottom, the last the first
+    /// popped), over `world` with `tables` the host's: whether the run ended without an error, the stack it leaves (a
+    /// failed run's goes back to where it began) and the lines it logged.
+    fn script_run_logged(
+        world: &mut World,
+        tables: Option<&dyn Data>,
+        command: u16,
+        cells: &[Value],
+        args: u8,
+    ) -> (bool, Vec<Value>, Vec<String>) {
+        let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
+        ops.extend([Op::Action { command, args }, Op::Retn]);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        let mut f = crate::scripting::delivery::functions(world);
+        f.game.tables = tables;
+        let run = machine.run(&script, &mut f).is_ok();
+        (run, machine.stack().to_vec(), f.game.printed().to_vec())
+    }
+
+    /// [`script_run_logged`] without the log.
+    fn script_run(
+        world: &mut World,
+        tables: Option<&dyn Data>,
+        command: u16,
+        cells: &[Value],
+        args: u8,
+    ) -> (bool, Vec<Value>) {
+        let (run, stack, _) = script_run_logged(world, tables, command, cells, args);
+        (run, stack)
+    }
+
+    /// `command` called straight on a stack holding `stack` (no script around it), with `tables` the host's: its answer
+    /// and the stack it leaves.
+    fn raw_call(
+        world: &mut World,
+        tables: Option<&dyn Data>,
+        command: u16,
+        stack: &[Value],
+        args: u8,
+    ) -> (Result<(), String>, Vec<Value>) {
+        let mut machine = Machine::default();
+        for v in stack {
+            machine.push(v.clone());
+        }
+        let mut f = crate::scripting::delivery::functions(world);
+        f.game.tables = tables;
+        let answer = f.call(&mut machine, command, args);
+        (answer, machine.stack().to_vec())
+    }
+
+    fn text(s: &str) -> Value {
+        Value::String(Arc::from(s))
+    }
+
+    fn resource(t: &str) -> Value {
+        Value::Resource(Arc::from(t))
+    }
 
     /// A world with the hero and three followers set ACTIVE, UNAVAILABLE and SUSPENDED, in that order, and a creature with
     /// no follower state.
@@ -518,9 +578,11 @@ mod tests {
     }
 
     /// `ScriptCommand::GETPARTYLIST` (0x00672BA0): one object popped (0x00672BCF) and one object array pushed (0x00672C5E);
-    /// a value beneath the argument is left under the answer.
+    /// a value beneath the argument is left under the answer. With a party, the array is its member vector (+0x234,
+    /// copied at 0x00672C24): the active members, the hero first; the pooled followers UNAVAILABLE and SUSPENDED are not
+    /// in it.
     #[test]
-    fn get_party_list_0x00672ba0_pops_one_object_and_pushes_one_object_array() {
+    fn get_party_list_0x00672ba0_pops_one_object_and_pushes_the_active_members() {
         let (mut w, [hero, a, ..]) = world_with_pool();
         let stack = party_list(&mut w, &[Value::Object(hero), Value::Int(7)]);
         let members = vec![Value::Object(hero), Value::Object(a)];
@@ -539,19 +601,6 @@ mod tests {
                 "{o}"
             );
         }
-    }
-
-    /// 0x00672BA0: with a party, its member vector (+0x234, copied at 0x00672C24): the active members, the hero first;
-    /// the pooled followers UNAVAILABLE and SUSPENDED are not in it.
-    #[test]
-    fn get_party_list_0x00672ba0_answers_the_active_members_alone() {
-        let (mut w, [hero, a, b, s]) = world_with_pool();
-        let stack = party_list(&mut w, &[Value::Object(hero)]);
-        let [Value::Array(0x43, list)] = stack.as_slice() else {
-            panic!("one object array");
-        };
-        assert_eq!(list.to_vec(), [Value::Object(hero), Value::Object(a)]);
-        assert!(!list.to_vec().contains(&Value::Object(b)) && !list.to_vec().contains(&Value::Object(s)));
     }
 
     /// 0x00672BA0: with no party (the `JZ`s at 0x00672C11 and 0x00672C18), the empty vector made at 0x00672BF6 is pushed.
@@ -607,19 +656,9 @@ mod tests {
     }
 
     /// `ScriptCommand::GETCREATUREPROPERTYTYPE` (0x0066D120): the object is popped first (0x0066D12D), then the property
-    /// (0x0066D14C), and one integer is pushed (0x0066D19E).
-    #[test]
-    fn get_creature_property_type_0x0066d120_pops_the_object_then_the_property_and_pushes_one_int() {
-        use crate::world::properties::property::Kind;
-        let (mut w, c, _) = world_with_property_rows();
-        assert_eq!(
-            get_property_type(&mut w, c, 2),
-            [Value::Int(Kind::Simple.script_number())]
-        );
-    }
-
-    /// 0x0066D120: a creature's property answers its class from `ForScript_GetCreaturePropertyType` (0x0066C770, called at
-    /// 0x0066D18F): attribute 1, simple 2, depletable 3, derived 4.
+    /// (0x0066D14C), and one integer is pushed (0x0066D19E). A creature's property answers its class from
+    /// `ForScript_GetCreaturePropertyType` (0x0066C770, called at 0x0066D18F): attribute 1, simple 2, depletable 3,
+    /// derived 4.
     #[test]
     fn get_creature_property_type_0x0066d120_answers_the_class_of_a_creatures_property() {
         use crate::world::properties::property::Kind;
@@ -681,58 +720,50 @@ mod tests {
         (w, area, c)
     }
 
+    /// GetCreatureProperty(o, property, kind) as a script calls it over the int 7: the kind pushed first, the object
+    /// last. The stack it leaves.
     fn get_property(
         w: &mut World,
         o: u32,
         property: i32,
         kind: impl crate::test_support::ValueKindNumber,
     ) -> Vec<Value> {
-        let hero = w.hero();
-        call(
-            w,
-            hero,
-            GET_CREATURE_PROPERTY,
-            &[Value::Object(o), Value::Int(property), Value::Int(kind.number())],
-        )
+        let cells = [
+            Value::Int(7),
+            Value::Int(kind.number()),
+            Value::Int(property),
+            Value::Object(o),
+        ];
+        let (run, stack) = script_run(w, None, GET_CREATURE_PROPERTY, &cells, 3);
+        assert!(run);
+        stack
     }
 
-    /// `ScriptBackend::GetCreatureProperty` (0x0066CF60): the object is popped first (0x0066CF6E), then the property
-    /// (0x0066CF8C), then the value kind (0x0066CFA8): property 1's base, not property 2's total.
+    /// GetCreatureProperty 0x0066D0E0 over `ScriptBackend::GetCreatureProperty` (0x0066CF60): the object is popped first
+    /// (0x0066CF6E), then the property (0x0066CF8C), then the value kind (0x0066CFA8), and one float is pushed (0x0066D105)
+    /// over the cell beneath; the kind picks the getter by the jump table at 0x0066CFEF.
     #[test]
-    fn get_creature_property_0x0066cf60_pops_the_object_then_the_property_then_the_kind() {
+    fn get_creature_property_0x0066cf60_answers_by_the_kind() {
+        use crate::game::combat::HEALTH;
         let (mut w, _, c) = creature_with_properties();
-        assert_eq!(get_property(&mut w, c, 1, BASE), [Value::Float(10.0)]);
-    }
-
-    /// 0x0066CF60: kind 1 answers `CreatureProperties::GetTotal` (0x006435C0, the case at 0x0066CFF6): base and modifier.
-    #[test]
-    fn get_creature_property_0x0066cf60_kind_1_answers_the_total() {
-        let (mut w, _, c) = creature_with_properties();
-        assert_eq!(get_property(&mut w, c, 1, TOTAL), [Value::Float(13.0)]);
-    }
-
-    /// 0x0066CF60: kind 2 answers `CreatureProperties::GetBase` (0x006436B0, the case at 0x0066D01C).
-    #[test]
-    fn get_creature_property_0x0066cf60_kind_2_answers_the_base() {
-        let (mut w, _, c) = creature_with_properties();
-        assert_eq!(get_property(&mut w, c, 1, BASE), [Value::Float(10.0)]);
-    }
-
-    /// 0x0066CF60: kind 3 answers `CreatureProperties::GetCurrent` (0x006437A0, the case at 0x0066D042).
-    #[test]
-    fn get_creature_property_0x0066cf60_kind_3_answers_the_current() {
-        let (mut w, _, c) = creature_with_properties();
-        assert_eq!(
-            get_property(&mut w, c, crate::game::combat::HEALTH, CURRENT),
-            [Value::Float(25.0)]
-        );
-    }
-
-    /// 0x0066CF60: kind 4 answers `CreatureProperties::GetModifier` (0x00643890, the case at 0x0066D068).
-    #[test]
-    fn get_creature_property_0x0066cf60_kind_4_answers_the_modifier() {
-        let (mut w, _, c) = creature_with_properties();
-        assert_eq!(get_property(&mut w, c, 1, MODIFIER), [Value::Float(3.0)]);
+        let rows = [
+            // Kind 1 answers `CreatureProperties::GetTotal` (0x006435C0, the case at 0x0066CFF6): base and modifier.
+            (1, TOTAL, 13.0),
+            // Kind 2 answers `CreatureProperties::GetBase` (0x006436B0, the case at 0x0066D01C): property 1's base, not
+            // property 2's total.
+            (1, BASE, 10.0),
+            // Kind 3 answers `CreatureProperties::GetCurrent` (0x006437A0, the case at 0x0066D042).
+            (HEALTH, CURRENT, 25.0),
+            // Kind 4 answers `CreatureProperties::GetModifier` (0x00643890, the case at 0x0066D068).
+            (1, MODIFIER, 3.0),
+        ];
+        for (property, kind, value) in rows {
+            assert_eq!(
+                get_property(&mut w, c, property, kind),
+                [Value::Int(7), Value::Float(value)],
+                "{kind:?}"
+            );
+        }
     }
 
     /// 0x0066CF60: the getters' party split (an id of 2000 and up, GetTotal's `CMP EDI,0x7d0` at 0x00643606) reads the one
@@ -741,18 +772,35 @@ mod tests {
     fn get_creature_property_0x0066cf60_reads_a_party_id_from_the_party_set() {
         let (mut w, _, c) = creature_with_properties();
         w.store_property(c, PARTY_FIRST, BASE, 5.0);
-        assert_eq!(get_property(&mut w, c, PARTY_FIRST, TOTAL), [Value::Float(5.0)]);
+        assert_eq!(get_property(&mut w, c, PARTY_FIRST, TOTAL)[1], Value::Float(5.0));
     }
 
-    /// 0x0066CF60: anything `GetCreatureById` (0x005D58C0) finds no creature for, a placeable or no object, skips every
-    /// write (the `JZ` at 0x0066CFC3), and the answer stays -1.0.
+    /// The value is pushed as the property's float (FLD/FSTP at 0x0066D0F8-0x0066D102, no `_ftol2_sse`): 12.75 stays
+    /// 12.75, -2.5 stays -2.5.
+    #[test]
+    fn get_creature_property_0x0066d0e0_pushes_the_float_untruncated() {
+        let (mut w, _, c) = creature_with_properties();
+        let props = w.properties_mut(c).unwrap();
+        props.store(1, BASE, 12.75);
+        props.store(1, MODIFIER, -2.5);
+        assert_eq!(get_property(&mut w, c, 1, BASE)[1], Value::Float(12.75));
+        assert_eq!(get_property(&mut w, c, 1, MODIFIER)[1], Value::Float(-2.5));
+    }
+
+    /// 0x0066CF60: anything `GetCreatureById` (0x005D58C0) finds no creature for, a placeable holding properties of its
+    /// own, an item or no object, skips every write (the `JZ` at 0x0066CFC3), and the answer stays -1.0 (0x00AE2E00,
+    /// stored at 0x0066D0EB).
     #[test]
     fn get_creature_property_0x0066cf60_answers_minus_one_for_anything_not_a_creature() {
         let (mut w, area, _) = creature_with_properties();
         let placeable = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(2.0, 0.0, 0.0));
         w.properties_mut(placeable).unwrap().store(1, BASE, 10.0);
-        assert_eq!(get_property(&mut w, placeable, 1, BASE), [Value::Float(-1.0)]);
-        assert_eq!(get_property(&mut w, OBJECT_INVALID, 1, BASE), [Value::Float(-1.0)]);
+        let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
+        for o in [placeable, item, OBJECT_INVALID] {
+            for kind in [TOTAL, BASE, CURRENT] {
+                assert_eq!(get_property(&mut w, o, 1, kind)[1], Value::Float(-1.0), "{o} {kind:?}");
+            }
+        }
     }
 
     /// 0x0066CF60: a kind outside 1 to 4 falls past the jump table's bound (`ADD EAX,-1; CMP EAX,3; JA` at 0x0066CFE3 to
@@ -760,86 +808,27 @@ mod tests {
     #[test]
     fn get_creature_property_0x0066cf60_answers_minus_one_for_a_kind_outside_1_to_4() {
         let (mut w, _, c) = creature_with_properties();
-        for kind in [0, 5, -1] {
-            assert_eq!(get_property(&mut w, c, 1, kind), [Value::Float(-1.0)], "kind {kind}");
+        for kind in [0, 5, -1, 100] {
+            assert_eq!(get_property(&mut w, c, 1, kind)[1], Value::Float(-1.0), "kind {kind}");
         }
     }
 
-    /// A host whose placeable type 7's model lists two use-point nodes, `UserPoint01` then `UserPoint02`; no other type has any.
-    struct TwoUsePoints;
-
-    impl Data for TwoUsePoints {
-        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            None
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-        fn use_points(&self, appearance: i32) -> Vec<Vec3> {
-            if appearance == 7 {
-                vec![Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 5.0, 6.0)]
-            } else {
-                Vec::new()
-            }
-        }
-    }
-
-    /// `GraphicsStructures::Object::GetUsePointNode` (0x00547FA0): an index below the count gives the node at that index,
-    /// in the order the model lists them (begin + index * 4).
-    #[test]
-    fn get_use_point_node_gives_the_node_at_an_index_in_the_list() {
-        let points = TwoUsePoints.use_points(7);
-        assert_eq!(points.first(), Some(&Vec3::new(1.0, 2.0, 3.0)));
-        assert_eq!(points.get(1), Some(&Vec3::new(4.0, 5.0, 6.0)));
-    }
-
-    /// 0x00547FA0: an index at or past the count gives no node; the compare is unsigned, so no index wraps onto one.
-    #[test]
-    fn get_use_point_node_gives_none_at_or_past_the_count() {
-        let points = TwoUsePoints.use_points(7);
-        assert_eq!(points.get(2), None);
-        assert_eq!(points.get(3), None);
-        assert_eq!(points.get(usize::MAX), None);
-    }
-
-    /// 0x00547FA0: a model with no use-point list gives no node for any index, 0 included.
-    #[test]
-    fn get_use_point_node_gives_none_where_the_model_has_no_list() {
-        let points = TwoUsePoints.use_points(8);
-        assert_eq!(points.first(), None);
-        assert_eq!(points.get(1), None);
-        assert!(HUMAN_SPACES.use_points(7).is_empty());
+    /// ToString(v) as the hero's script calls it: the stack it leaves.
+    fn to_string(w: &mut World, v: Value) -> Vec<Value> {
+        let hero = w.hero();
+        call(w, hero, TO_STRING, &[v])
     }
 
     /// ToString (TO_STRING) of a float, as a script gets it: the text `ForScript_FloatToString` 0x004C2B80 makes.
     fn float_to_string(f: f32) -> String {
-        let mut world = crate::world::World::default();
-        let script = Arc::new(crate::scripting::machine::Script::assemble(
-            "test",
-            vec![
-                crate::scripting::machine::Op::Const(Value::Float(f)),
-                crate::scripting::machine::Op::Action {
-                    command: TO_STRING,
-                    args: 1,
-                },
-                crate::scripting::machine::Op::Retn,
-            ],
-        ));
-        let mut machine = Machine::default();
-        machine
-            .run(&script, &mut crate::scripting::delivery::functions(&mut world))
-            .unwrap();
-        match machine.stack() {
+        match to_string(&mut World::default(), Value::Float(f)).as_slice() {
             [Value::String(s)] => s.to_string(),
             stack => panic!("ToString left {stack:?}"),
         }
     }
 
-    /// 0x004C2B80 formats the float, widened to a double, with "%f" (0x00AF02D4): no padding, a '-' only when
-    /// negative, the integer part, '.', and exactly six decimals rounded from the value.
+    /// 0x004C2B80 (called by TOSTRING at 0x00668FFF) formats the float, widened to a double, with "%f" (0x00AF02D4): no
+    /// padding, a '-' only when negative, the integer part, '.', and exactly six decimals rounded from the value.
     #[test]
     fn float_to_string_0x004c2b80_writes_percent_f_with_six_decimals() {
         assert_eq!(float_to_string(1.5), "1.500000");
@@ -899,50 +888,38 @@ mod tests {
             .string(43, "Lothering")
     }
 
-    /// A script that pushes 7, then `args` (the last pushed is the first popped), then calls GetTlkTableString with
+    /// A script that pushes 7, then `cells` (the last pushed is the first popped), then calls GetTlkTableString with
     /// [`two_strings`] as the talk table: whether the run ended without an error, and the stack it leaves.
-    fn tlk_table_string(args: Vec<Value>) -> (bool, Vec<Value>) {
-        use crate::scripting::machine::{Op, Script};
-        let mut world = crate::world::World::default();
-        let mut ops = vec![Op::Const(Value::Int(7))];
-        ops.extend(args.into_iter().map(Op::Const));
-        ops.push(Op::Action {
-            command: GET_TLK_TABLE_STRING,
-            args: 2,
-        });
-        ops.push(Op::Retn);
-        let script = Arc::new(Script::assemble("test", ops));
-        let mut machine = Machine::default();
-        let data = two_strings();
-        let mut functions = crate::scripting::delivery::functions(&mut world);
-        functions.game.tables = Some(&data);
-        let run = machine.run(&script, &mut functions).is_ok();
-        (run, machine.stack().to_vec())
+    fn tlk_table_string(cells: [Value; 2]) -> (bool, Vec<Value>) {
+        let [below, top] = cells;
+        let cells = [Value::Int(7), below, top];
+        script_run(
+            &mut World::default(),
+            Some(&two_strings()),
+            GET_TLK_TABLE_STRING,
+            &cells,
+            2,
+        )
     }
 
     /// GetTlkTableString(id, gender) as a script calls it: the gender pushed first, the id last.
     fn get_tlk_table_string(id: i32, gender: i32) -> (bool, Vec<Value>) {
-        tlk_table_string(vec![Value::Int(gender), Value::Int(id)])
+        tlk_table_string([Value::Int(gender), Value::Int(id)])
     }
 
     /// 0x00654BA8 pops the id first (it is handed to `CTlkTable::GetString`, 0x00654C13), 0x00654BE4 the gender second;
-    /// both are taken off and one string is pushed, the cell beneath left where it was.
+    /// both are taken off and one string is pushed, the cell beneath left where it was. 0x00654C23 then 0x00654C41: the
+    /// talk table's string of the id is pushed as a string.
     #[test]
-    fn get_tlk_table_string_0x00654b50_pops_the_id_then_the_gender_and_pushes_one_string() {
-        let (run, stack) = get_tlk_table_string(43, 0);
-        assert!(run);
-        assert_eq!(stack, [Value::Int(7), Value::String(Arc::from("Lothering"))]);
+    fn get_tlk_table_string_0x00654b50_pops_the_id_then_the_gender_and_pushes_its_string() {
+        assert_eq!(
+            get_tlk_table_string(43, 0),
+            (true, vec![Value::Int(7), text("Lothering")])
+        );
+        assert_eq!(get_tlk_table_string(42, 1).1[1], text("Ostagar"));
         // The id is the cell on top: swapped, 0 is the id (no string) and 43 the gender.
-        let (run, stack) = tlk_table_string(vec![Value::Int(43), Value::Int(0)]);
-        assert!(run);
-        assert_eq!(stack, [Value::Int(7), Value::String(Arc::from(""))]);
-    }
-
-    /// 0x00654C23 then 0x00654C41: the talk table's string of the id is pushed as a string.
-    #[test]
-    fn get_tlk_table_string_0x00654b50_pushes_the_talk_tables_string_of_the_id() {
-        assert_eq!(get_tlk_table_string(42, 0).1[1], Value::String(Arc::from("Ostagar")));
-        assert_eq!(get_tlk_table_string(43, 1).1[1], Value::String(Arc::from("Lothering")));
+        let swapped = tlk_table_string([Value::Int(43), Value::Int(0)]);
+        assert_eq!(swapped, (true, vec![Value::Int(7), text("")]));
     }
 
     /// 0x00654C1A: `CTlkTable::GetString` is handed the id alone (its third argument the constant 0), so gender 0, 1, or
@@ -952,7 +929,7 @@ mod tests {
         for gender in [0, 1, 2, -1, i32::MAX] {
             let (run, stack) = get_tlk_table_string(42, gender);
             assert!(run, "gender {gender}");
-            assert_eq!(stack[1], Value::String(Arc::from("Ostagar")), "gender {gender}");
+            assert_eq!(stack[1], text("Ostagar"), "gender {gender}");
         }
     }
 
@@ -961,92 +938,51 @@ mod tests {
     #[test]
     fn get_tlk_table_string_0x00654b50_pushes_the_empty_string_for_an_id_no_table_has() {
         for id in [0, 44, -1] {
-            let (run, stack) = get_tlk_table_string(id, 0);
-            assert!(run, "id {id}");
-            assert_eq!(stack, [Value::Int(7), Value::String(Arc::from(""))], "id {id}");
+            assert_eq!(
+                get_tlk_table_string(id, 0),
+                (true, vec![Value::Int(7), text("")]),
+                "id {id}"
+            );
         }
         // No talk table at all: the same empty string.
-        let mut world = crate::world::World::default();
-        let script = Arc::new(crate::scripting::machine::Script::assemble(
-            "test",
-            vec![
-                crate::scripting::machine::Op::Const(Value::Int(0)),
-                crate::scripting::machine::Op::Const(Value::Int(42)),
-                crate::scripting::machine::Op::Action {
-                    command: GET_TLK_TABLE_STRING,
-                    args: 2,
-                },
-                crate::scripting::machine::Op::Retn,
-            ],
-        ));
-        let mut machine = Machine::default();
-        machine
-            .run(&script, &mut crate::scripting::delivery::functions(&mut world))
-            .unwrap();
-        assert_eq!(machine.stack(), [Value::String(Arc::from(""))]);
+        let cells = [Value::Int(0), Value::Int(42)];
+        let no_table = script_run(&mut World::default(), None, GET_TLK_TABLE_STRING, &cells, 2);
+        assert_eq!(no_table, (true, vec![text("")]));
     }
 
     /// 0x00654BAF and 0x00654BEB: a pop that fails (a cell that is no int, or no cell) fails the command (0xFFFFFD81)
     /// with nothing pushed; the run fails and its stack goes back to where it began.
     #[test]
     fn get_tlk_table_string_0x00654b50_fails_without_a_push_where_a_pop_fails() {
-        // The id is no int: the first pop fails.
-        let (run, stack) = tlk_table_string(vec![Value::Int(0), Value::String(Arc::from("42"))]);
-        assert!(!run);
-        assert!(!stack.contains(&Value::String(Arc::from("Ostagar"))), "{stack:?}");
-        // The gender is no int: the second pop fails after the id's.
-        let (run, stack) = tlk_table_string(vec![Value::Float(0.0), Value::Int(42)]);
-        assert!(!run);
-        assert!(!stack.contains(&Value::String(Arc::from("Ostagar"))), "{stack:?}");
+        // The id is no int: the first pop fails; the gender is no int: the second pop fails after the id's.
+        for cells in [[Value::Int(0), text("42")], [Value::Float(0.0), Value::Int(42)]] {
+            let (run, stack) = tlk_table_string(cells);
+            assert!(!run);
+            assert!(!stack.contains(&text("Ostagar")), "{stack:?}");
+        }
     }
 
     /// A script that pushes the int 7, then `cell`, then calls GetAppearanceType, run on `world`: whether the run ended
     /// without an error, and the stack it leaves.
-    fn appearance_type_of(world: &mut crate::world::World, cell: Value) -> (bool, Vec<Value>) {
-        use crate::scripting::machine::{Op, Script};
-        let script = Arc::new(Script::assemble(
-            "test",
-            vec![
-                Op::Const(Value::Int(7)),
-                Op::Const(cell),
-                Op::Action {
-                    command: GET_APPEARANCE_TYPE,
-                    args: 1,
-                },
-                Op::Retn,
-            ],
-        ));
-        let mut machine = Machine::default();
-        let run = machine
-            .run(&script, &mut crate::scripting::delivery::functions(world))
-            .is_ok();
-        (run, machine.stack().to_vec())
+    fn appearance_type_of(world: &mut World, cell: Value) -> (bool, Vec<Value>) {
+        script_run(world, None, GET_APPEARANCE_TYPE, &[Value::Int(7), cell], 1)
     }
 
     /// GetAppearanceType's answer for a new object of `kind` whose appearance row is `appearance`.
     fn appearance_type(kind: ObjectType, appearance: i32) -> Value {
-        let mut world = crate::world::World::default();
+        let mut world = World::default();
         let area = world.module();
         let o = world.add(kind, "o", "o", area, Vec3::ZERO);
         world.model_state_mut(o).unwrap().appearance = appearance;
         let (run, stack) = appearance_type_of(&mut world, Value::Object(o));
         assert!(run, "{kind:?}");
-        assert_eq!(stack.len(), 2, "{kind:?}: {stack:?}");
-        stack[1].clone()
+        let [Value::Int(7), answer] = stack.as_slice() else {
+            panic!("{kind:?}: {stack:?}");
+        };
+        answer.clone()
     }
 
     /// GetAppearanceType 0x0065D6D0 pops one object (0x0065D6E0) and pushes one int (0x0065D74B): the cell beneath stays.
-    #[test]
-    fn get_appearance_type_0x0065d6d0_pops_one_object_and_pushes_one_int() {
-        let mut world = crate::world::World::default();
-        let area = world.module();
-        let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        world.model_state_mut(c).unwrap().appearance = 3;
-        let (run, stack) = appearance_type_of(&mut world, Value::Object(c));
-        assert!(run);
-        assert_eq!(stack, [Value::Int(7), Value::Int(3)]);
-    }
-
     /// 0x0065D740: a creature's appearance row, read as 16 bits zero-extended (MOVZX of +0x58).
     #[test]
     fn get_appearance_type_0x0065d6d0_answers_a_creatures_row_in_sixteen_bits() {
@@ -1066,9 +1002,10 @@ mod tests {
     }
 
     /// 0x0065D715: only a creature or a placeable writes the answer, which starts at -1 (0x0065D6DD): any other kind
-    /// answers -1 whatever row it holds.
+    /// answers -1 whatever row it holds. 0x0065D707: an id that is no object (OBJECT_INVALID, or one never made) pushes
+    /// the starting -1, and succeeds.
     #[test]
-    fn get_appearance_type_0x0065d6d0_answers_minus_one_for_any_other_kind() {
+    fn get_appearance_type_0x0065d6d0_answers_minus_one_for_any_other_kind_or_no_object() {
         for kind in [
             ObjectType::Item,
             ObjectType::Waypoint,
@@ -1077,29 +1014,18 @@ mod tests {
         ] {
             assert_eq!(appearance_type(kind, 12), Value::Int(-1), "{kind:?}");
         }
-        let mut world = crate::world::World::default();
-        let module = world.module();
-        let (run, stack) = appearance_type_of(&mut world, Value::Object(module));
-        assert!(run);
-        assert_eq!(stack, [Value::Int(7), Value::Int(-1)]);
-    }
-
-    /// 0x0065D707: an id that is no object (OBJECT_INVALID, or one never made) pushes the starting -1, and succeeds.
-    #[test]
-    fn get_appearance_type_0x0065d6d0_answers_minus_one_for_an_id_that_is_no_object() {
-        let mut world = crate::world::World::default();
-        for id in [OBJECT_INVALID, 0x7FFF_FFF0] {
-            let (run, stack) = appearance_type_of(&mut world, Value::Object(id));
-            assert!(run, "{id:#x}");
-            assert_eq!(stack, [Value::Int(7), Value::Int(-1)], "{id:#x}");
+        let mut world = World::default();
+        for id in [world.module(), OBJECT_INVALID, 0x7FFF_FFF0] {
+            let answer = appearance_type_of(&mut world, Value::Object(id));
+            assert_eq!(answer, (true, vec![Value::Int(7), Value::Int(-1)]), "{id:#x}");
         }
     }
 
     /// 0x0065D6E7: a top cell that is no object fails StackPopObject and the command (0xFFFFFD81), with no int pushed.
     #[test]
     fn get_appearance_type_0x0065d6d0_fails_without_a_push_where_the_cell_is_no_object() {
-        let mut world = crate::world::World::default();
-        for cell in [Value::Int(3), Value::String(Arc::from("c"))] {
+        let mut world = World::default();
+        for cell in [Value::Int(3), text("c")] {
             let (run, stack) = appearance_type_of(&mut world, cell.clone());
             assert!(!run, "{cell:?}");
             assert!(!stack.contains(&Value::Int(-1)), "{cell:?}: {stack:?}");
@@ -1109,38 +1035,28 @@ mod tests {
     /// A world holding a creature and a placeable, each with a gore of 0.25, and a script that pushes the int 7, then the
     /// cells `args(creature, placeable)` gives (the last pushed is the first popped), then calls SetCreatureGoreLevel:
     /// whether the run ended without an error, the stack it leaves, and the creature's and the placeable's gore after.
-    fn set_creature_gore_level(args: impl Fn(u32, u32) -> Vec<Value>) -> (bool, Vec<Value>, f32, f32) {
-        use crate::scripting::machine::{Op, Script};
-        let mut world = crate::world::World::default();
+    fn set_creature_gore_level(args: impl Fn(u32, u32) -> [Value; 2]) -> (bool, Vec<Value>, f32, f32) {
+        let mut world = World::default();
         let area = world.module();
         let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         world.model_state_mut(c).unwrap().gore = 0.25;
         world.model_state_mut(p).unwrap().gore = 0.25;
-        let mut ops = vec![Op::Const(Value::Int(7))];
-        ops.extend(args(c, p).into_iter().map(Op::Const));
-        ops.push(Op::Action {
-            command: SET_CREATURE_GORE_LEVEL,
-            args: 2,
-        });
-        ops.push(Op::Retn);
-        let script = Arc::new(Script::assemble("test", ops));
-        let mut machine = Machine::default();
-        let run = machine
-            .run(&script, &mut crate::scripting::delivery::functions(&mut world))
-            .is_ok();
-        let stack = machine.stack().to_vec();
-        (
-            run,
-            stack,
-            world.model_state(c).unwrap().gore,
-            world.model_state(p).unwrap().gore,
-        )
+        let [below, top] = args(c, p);
+        let (run, stack) = script_run(
+            &mut world,
+            None,
+            SET_CREATURE_GORE_LEVEL,
+            &[Value::Int(7), below, top],
+            2,
+        );
+        let gore = |o| world.model_state(o).unwrap().gore;
+        (run, stack, gore(c), gore(p))
     }
 
     /// The creature's gore after SetCreatureGoreLevel(creature, gore), as a script calls it: the gore pushed first.
     fn creature_gore_after(gore: f32) -> f32 {
-        let (run, _, c, _) = set_creature_gore_level(|c, _| vec![Value::Float(gore), Value::Object(c)]);
+        let (run, _, c, _) = set_creature_gore_level(|c, _| [Value::Float(gore), Value::Object(c)]);
         assert!(run, "gore {gore}");
         c
     }
@@ -1149,57 +1065,56 @@ mod tests {
     /// cell beneath is all that is left.
     #[test]
     fn set_creature_gore_level_0x0065d650_pops_the_object_then_the_float_and_pushes_nothing() {
-        let (run, stack, c, _) = set_creature_gore_level(|c, _| vec![Value::Float(0.5), Value::Object(c)]);
+        let (run, stack, c, _) = set_creature_gore_level(|c, _| [Value::Float(0.5), Value::Object(c)]);
         assert!(run);
         assert_eq!(stack, [Value::Int(7)]);
         assert_eq!(c, 0.5);
         // The object is the top cell: with the float on top the object pop fails.
-        let (run, _, c, _) = set_creature_gore_level(|c, _| vec![Value::Object(c), Value::Float(0.5)]);
+        let (run, _, c, _) = set_creature_gore_level(|c, _| [Value::Object(c), Value::Float(0.5)]);
         assert!(!run);
         assert_eq!(c, 0.25);
     }
 
     /// 0x0065D6AD, `CAppearance::SetGore` 0x00747C40: the level is kept within 0 and 1; a value between is kept as given.
-    #[test]
-    fn set_creature_gore_level_0x0065d650_keeps_a_creatures_gore_within_zero_and_one() {
-        assert_eq!(creature_gore_after(0.0), 0.0);
-        assert_eq!(creature_gore_after(0.5), 0.5);
-        assert_eq!(creature_gore_after(0.75), 0.75);
-        assert_eq!(creature_gore_after(1.0), 1.0);
-        assert_eq!(creature_gore_after(2.5), 1.0);
-        assert_eq!(creature_gore_after(f32::INFINITY), 1.0);
-        assert_eq!(creature_gore_after(-0.5), 0.0);
-        assert_eq!(creature_gore_after(f32::NEG_INFINITY), 0.0);
-    }
-
     /// 0x00747C4D: SetGore's compare with 1.0 is unordered for a NaN, and the jump it takes stores the 1.0 (0x00747C57).
     #[test]
-    fn set_creature_gore_level_0x0065d650_makes_a_nan_gore_one() {
-        assert_eq!(creature_gore_after(f32::NAN), 1.0);
+    fn set_creature_gore_level_0x0065d650_keeps_a_creatures_gore_within_zero_and_one() {
+        for (given, kept) in [
+            (0.0, 0.0),
+            (0.5, 0.5),
+            (0.75, 0.75),
+            (1.0, 1.0),
+            (2.5, 1.0),
+            (f32::INFINITY, 1.0),
+            (-0.5, 0.0),
+            (f32::NEG_INFINITY, 0.0),
+            (f32::NAN, 1.0),
+        ] {
+            assert_eq!(creature_gore_after(given), kept, "{given}");
+        }
     }
 
     /// 0x0065D699: `GetCreatureById` (0x005D58C0) answers none for anything but a creature, so a placeable, or an id that is
     /// no object, changes nothing, and the command still succeeds (0x0065D6C0).
     #[test]
     fn set_creature_gore_level_0x0065d650_leaves_anything_but_a_creature_untouched() {
-        let (run, stack, c, p) = set_creature_gore_level(|_, p| vec![Value::Float(1.0), Value::Object(p)]);
-        assert!(run);
-        assert_eq!(stack, [Value::Int(7)]);
-        assert_eq!((c, p), (0.25, 0.25));
-        let (run, stack, c, p) = set_creature_gore_level(|_, _| vec![Value::Float(1.0), Value::Object(OBJECT_INVALID)]);
-        assert!(run);
-        assert_eq!(stack, [Value::Int(7)]);
-        assert_eq!((c, p), (0.25, 0.25));
+        for target in [None, Some(OBJECT_INVALID)] {
+            let (run, stack, c, p) =
+                set_creature_gore_level(|_, p| [Value::Float(1.0), Value::Object(target.unwrap_or(p))]);
+            assert!(run);
+            assert_eq!(stack, [Value::Int(7)]);
+            assert_eq!((c, p), (0.25, 0.25));
+        }
     }
 
     /// 0x0065D664 and 0x0065D683: a pop that fails (the object no object, or the gore no float) fails the command
     /// (0xFFFFFD81) and no gore is set.
     #[test]
     fn set_creature_gore_level_0x0065d650_sets_nothing_where_a_pop_fails() {
-        let (run, _, c, _) = set_creature_gore_level(|_, _| vec![Value::Float(1.0), Value::Int(1)]);
+        let (run, _, c, _) = set_creature_gore_level(|_, _| [Value::Float(1.0), Value::Int(1)]);
         assert!(!run);
         assert_eq!(c, 0.25);
-        let (run, _, c, _) = set_creature_gore_level(|c, _| vec![Value::Int(1), Value::Object(c)]);
+        let (run, _, c, _) = set_creature_gore_level(|c, _| [Value::Int(1), Value::Object(c)]);
         assert!(!run);
         assert_eq!(c, 0.25);
     }
@@ -1209,10 +1124,9 @@ mod tests {
 
     /// A world whose property rows hold `ATTRIBUTE` as an attribute and health as a depletable, each 0 to 999; a
     /// creature in it at health 50 of 50 and a placeable holding the same health; and the creature's attribute at base 10.
-    fn set_creature_property_world() -> (crate::world::World, u32, u32) {
+    fn set_creature_property_world() -> (World, u32, u32) {
         use crate::world::properties::definitions::{Row, Rows};
         use crate::world::properties::property::Kind;
-        use crate::world::properties::{BASE, CURRENT};
         let row = |kind| Row {
             kind,
             min: 0.0,
@@ -1224,7 +1138,7 @@ mod tests {
         let mut rows = Rows::new();
         rows.insert(ATTRIBUTE, row(Kind::Attribute));
         rows.insert(crate::game::combat::HEALTH, row(Kind::Depletable));
-        let mut world = crate::world::World::default();
+        let mut world = World::default();
         world.set_property_rows(rows);
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let hero = world.hero();
@@ -1243,44 +1157,31 @@ mod tests {
 
     /// A script that pushes the int 7, then `cells` (the last pushed is the first popped), then calls SetCreatureProperty:
     /// whether the run ended without an error, and the stack it leaves.
-    fn run_set_creature_property(world: &mut crate::world::World, cells: Vec<Value>) -> (bool, Vec<Value>) {
-        use crate::scripting::machine::{Op, Script};
-        let mut ops = vec![Op::Const(Value::Int(7))];
-        ops.extend(cells.into_iter().map(Op::Const));
-        ops.push(Op::Action {
-            command: SET_CREATURE_PROPERTY,
-            args: 4,
-        });
-        ops.push(Op::Retn);
-        let script = Arc::new(Script::assemble("test", ops));
-        let mut machine = Machine::default();
-        let run = machine
-            .run(&script, &mut crate::scripting::delivery::functions(world))
-            .is_ok();
-        (run, machine.stack().to_vec())
+    fn run_set_creature_property(world: &mut World, cells: [Value; 4]) -> (bool, Vec<Value>) {
+        let mut all = vec![Value::Int(7)];
+        all.extend(cells);
+        script_run(world, None, SET_CREATURE_PROPERTY, &all, 4)
     }
 
     /// SetCreatureProperty(o, property, value, kind) as a script calls it: the kind pushed first, the object last.
     fn set_creature_property(
-        world: &mut crate::world::World,
+        world: &mut World,
         o: u32,
         property: i32,
         value: f32,
         kind: impl crate::test_support::ValueKindNumber,
     ) {
-        let cells = vec![
+        let cells = [
             Value::Int(kind.number()),
             Value::Float(value),
             Value::Int(property),
             Value::Object(o),
         ];
-        let (run, stack) = run_set_creature_property(world, cells);
-        assert!(run);
-        assert_eq!(stack, [Value::Int(7)]);
+        assert_eq!(run_set_creature_property(world, cells), (true, vec![Value::Int(7)]));
     }
 
     fn property_of(
-        world: &mut crate::world::World,
+        world: &mut World,
         o: u32,
         property: i32,
         kind: crate::world::properties::PropertyValue,
@@ -1288,7 +1189,7 @@ mod tests {
         crate::world::creature::life::property(world, &crate::game::NoTables, o, property, kind)
     }
 
-    fn death_effects(world: &crate::world::World, o: u32) -> usize {
+    fn death_effects(world: &World, o: u32) -> usize {
         world
             .effects(o)
             .unwrap()
@@ -1300,7 +1201,6 @@ mod tests {
     /// 0x0066992B's jump table, cases 1 and 2 (0x00669932): TOTAL and BASE each set the base by `SetBase` 0x0071B230.
     #[test]
     fn set_creature_property_0x00669890_sets_the_base_for_total_and_base() {
-        use crate::world::properties::{BASE, TOTAL};
         let (mut w, c, _) = set_creature_property_world();
         set_creature_property(&mut w, c, ATTRIBUTE, 12.0, TOTAL);
         assert_eq!(property_of(&mut w, c, ATTRIBUTE, BASE), Some(12.0));
@@ -1312,7 +1212,6 @@ mod tests {
     #[test]
     fn set_creature_property_0x00669890_sets_a_depletables_current_within_its_total() {
         use crate::game::combat::HEALTH;
-        use crate::world::properties::CURRENT;
         let (mut w, c, _) = set_creature_property_world();
         set_creature_property(&mut w, c, HEALTH, 20.0, CURRENT);
         assert_eq!(property_of(&mut w, c, HEALTH, CURRENT), Some(20.0));
@@ -1323,7 +1222,6 @@ mod tests {
     /// Case 4 (0x0066997E, `SetModifier` 0x0071B280): the modifier is set, the base kept.
     #[test]
     fn set_creature_property_0x00669890_sets_the_modifier() {
-        use crate::world::properties::{BASE, MODIFIER};
         let (mut w, c, _) = set_creature_property_world();
         set_creature_property(&mut w, c, ATTRIBUTE, 5.0, MODIFIER);
         assert_eq!(property_of(&mut w, c, ATTRIBUTE, MODIFIER), Some(5.0));
@@ -1331,25 +1229,14 @@ mod tests {
     }
 
     /// The setters' flag 1 (`PUSH 0x1` at 0x00669960) reaches `NotifyPropertyChanged`: a creature's health set to 0 from
-    /// above it kills, with a death effect.
+    /// above it kills, with a death effect. The setter reads the old current before it writes and notifies with it: a
+    /// dead creature's health set above 0 is a revive, its death effect gone.
     #[test]
-    fn set_creature_property_0x00669890_notifies_a_health_of_0_as_a_death() {
+    fn set_creature_property_0x00669890_notifies_a_death_and_a_revive() {
         use crate::game::combat::HEALTH;
-        use crate::world::properties::CURRENT;
         let (mut w, c, _) = set_creature_property_world();
         set_creature_property(&mut w, c, HEALTH, 0.0, CURRENT);
         assert!(w.creature_dead(c));
-        assert_eq!(death_effects(&w, c), 1);
-    }
-
-    /// The setter reads the old current before it writes and notifies with it: a dead creature's health set above 0 is a
-    /// revive, its death effect gone.
-    #[test]
-    fn set_creature_property_0x00669890_notifies_a_health_raised_from_0_as_a_revive() {
-        use crate::game::combat::HEALTH;
-        use crate::world::properties::CURRENT;
-        let (mut w, c, _) = set_creature_property_world();
-        set_creature_property(&mut w, c, HEALTH, 0.0, CURRENT);
         assert_eq!(death_effects(&w, c), 1);
         set_creature_property(&mut w, c, HEALTH, 20.0, CURRENT);
         assert!(!w.creature_dead(c));
@@ -1361,7 +1248,6 @@ mod tests {
     #[test]
     fn set_creature_property_0x00669890_writes_and_notifies_nothing_for_another_kind() {
         use crate::game::combat::HEALTH;
-        use crate::world::properties::{BASE, CURRENT};
         let (mut w, c, _) = set_creature_property_world();
         set_creature_property(&mut w, c, HEALTH, 0.0, CURRENT);
         assert_eq!(death_effects(&w, c), 1);
@@ -1379,13 +1265,12 @@ mod tests {
     #[test]
     fn set_creature_property_0x00669890_leaves_anything_but_a_creature_untouched() {
         use crate::game::combat::HEALTH;
-        use crate::world::properties::{BASE, CURRENT};
         let (mut w, c, p) = set_creature_property_world();
         set_creature_property(&mut w, p, HEALTH, 0.0, CURRENT);
         set_creature_property(&mut w, p, HEALTH, 70.0, BASE);
         let props = w.properties(p).unwrap();
-        assert_eq!(Some(&props.value(HEALTH, CURRENT)), Some(&50.0));
-        assert_eq!(Some(&props.value(HEALTH, BASE)), Some(&50.0));
+        assert_eq!(props.value(HEALTH, CURRENT), 50.0);
+        assert_eq!(props.value(HEALTH, BASE), 50.0);
         assert_eq!(death_effects(&w, p), 0);
         set_creature_property(&mut w, OBJECT_INVALID, HEALTH, 0.0, CURRENT);
         assert_eq!(property_of(&mut w, c, HEALTH, CURRENT), Some(50.0));
@@ -1395,84 +1280,48 @@ mod tests {
     /// nothing is pushed; a pop that fails ends the command with its error (0x006698A7) and nothing written.
     #[test]
     fn set_creature_property_0x00669890_pops_object_property_value_kind_and_pushes_nothing() {
-        use crate::world::properties::BASE;
         let (mut w, c, _) = set_creature_property_world();
-        let cells = vec![
-            Value::Int(BASE.number()),
-            Value::Float(12.0),
-            Value::Int(ATTRIBUTE),
-            Value::Object(c),
-        ];
-        assert_eq!(run_set_creature_property(&mut w, cells), (true, vec![Value::Int(7)]));
+        set_creature_property(&mut w, c, ATTRIBUTE, 12.0, BASE);
         assert_eq!(property_of(&mut w, c, ATTRIBUTE, BASE), Some(12.0));
-        // The value and the property swapped: the int pop meets a float.
-        let cells = vec![
-            Value::Int(BASE.number()),
-            Value::Int(ATTRIBUTE),
-            Value::Float(20.0),
-            Value::Object(c),
-        ];
-        assert!(!run_set_creature_property(&mut w, cells).0);
-        // The kind no int.
-        let cells = vec![
-            Value::Float(2.0),
-            Value::Float(20.0),
-            Value::Int(ATTRIBUTE),
-            Value::Object(c),
-        ];
-        assert!(!run_set_creature_property(&mut w, cells).0);
+        let kind = Value::Int(BASE.number());
+        for cells in [
+            // The value and the property swapped: the int pop meets a float.
+            [
+                kind.clone(),
+                Value::Int(ATTRIBUTE),
+                Value::Float(20.0),
+                Value::Object(c),
+            ],
+            // The kind no int.
+            [
+                Value::Float(2.0),
+                Value::Float(20.0),
+                Value::Int(ATTRIBUTE),
+                Value::Object(c),
+            ],
+        ] {
+            assert!(!run_set_creature_property(&mut w, cells).0);
+        }
         assert_eq!(property_of(&mut w, c, ATTRIBUTE, BASE), Some(12.0));
     }
 
     /// A script that pushes the int 7, then `cell`, then calls IsStringEmpty on it: whether the run ended without an
     /// error, and the stack it leaves.
     fn is_string_empty(cell: Value) -> (bool, Vec<Value>) {
-        use crate::scripting::machine::{Op, Script};
-        let mut world = crate::world::World::default();
-        let script = Arc::new(Script::assemble(
-            "test",
-            vec![
-                Op::Const(Value::Int(7)),
-                Op::Const(cell),
-                Op::Action {
-                    command: IS_STRING_EMPTY,
-                    args: 1,
-                },
-                Op::Retn,
-            ],
-        ));
-        let mut machine = Machine::default();
-        let run = machine
-            .run(&script, &mut crate::scripting::delivery::functions(&mut world))
-            .is_ok();
-        (run, machine.stack().to_vec())
+        script_run(&mut World::default(), None, IS_STRING_EMPTY, &[Value::Int(7), cell], 1)
     }
 
     /// IsStringEmpty 0x00657D80 pops one string (0x00657DCA) and pushes one int (0x00657DFB): the cell beneath stays.
+    /// 0x00657DF3-0x00657DF7: a string of length 0 pushes 1; only the length is tested, so any string with a character,
+    /// whitespace alone too, pushes 0.
     #[test]
-    fn is_string_empty_0x00657d80_pops_one_string_and_pushes_one_int() {
-        let (run, stack) = is_string_empty(Value::String(Arc::from("Redcliffe")));
-        assert!(run);
-        assert_eq!(stack.len(), 2, "{stack:?}");
-        assert_eq!(stack[0], Value::Int(7));
-        assert!(matches!(stack[1], Value::Int(_)), "{stack:?}");
-    }
-
-    /// 0x00657DF3-0x00657DF7: a string of length 0 pushes 1.
-    #[test]
-    fn is_string_empty_0x00657d80_pushes_true_for_a_string_of_length_zero() {
-        let (run, stack) = is_string_empty(Value::String(Arc::from("")));
-        assert!(run);
-        assert_eq!(stack, [Value::Int(7), Value::Int(1)]);
-    }
-
-    /// 0x00657DF3: only the length is tested, so any string with a character, whitespace alone too, pushes 0.
-    #[test]
-    fn is_string_empty_0x00657d80_pushes_false_for_any_string_with_a_character() {
-        for s in ["a", " ", "\t", "\n", "Redcliffe"] {
-            let (run, stack) = is_string_empty(Value::String(Arc::from(s)));
-            assert!(run, "{s:?}");
-            assert_eq!(stack, [Value::Int(7), Value::Int(0)], "{s:?}");
+    fn is_string_empty_0x00657d80_pushes_whether_the_string_has_length_zero() {
+        for (s, empty) in [("", 1), ("a", 0), (" ", 0), ("\t", 0), ("\n", 0), ("Redcliffe", 0)] {
+            assert_eq!(
+                is_string_empty(text(s)),
+                (true, vec![Value::Int(7), Value::Int(empty)]),
+                "{s:?}"
+            );
         }
     }
 
@@ -1480,11 +1329,7 @@ mod tests {
     /// fails the command (0xFFFFFD81) with no int pushed; the run fails.
     #[test]
     fn is_string_empty_0x00657d80_fails_without_a_push_where_the_cell_is_no_string() {
-        for cell in [
-            Value::Int(0),
-            Value::Object(OBJECT_INVALID),
-            Value::Resource(Arc::from("")),
-        ] {
+        for cell in [Value::Int(0), Value::Object(OBJECT_INVALID), resource("")] {
             let (run, stack) = is_string_empty(cell.clone());
             assert!(!run, "{cell:?}");
             assert!(!stack.contains(&Value::Int(1)), "{cell:?}: {stack:?}");
@@ -1495,74 +1340,29 @@ mod tests {
         }
     }
 
-    /// A script that pushes the int 7, then calls GetGameDifficulty with no arguments, run on a world whose client options
-    /// hold `difficulty`: whether the run ended without an error, and the stack it leaves.
-    fn game_difficulty(difficulty: i32) -> (bool, Vec<Value>) {
-        use crate::scripting::machine::{Op, Script};
-        let mut world = crate::world::World::default();
-        world.interface_mut().game_difficulty = difficulty;
-        let script = Arc::new(Script::assemble(
-            "test",
-            vec![
-                Op::Const(Value::Int(7)),
-                Op::Action {
-                    command: GET_GAME_DIFFICULTY,
-                    args: 0,
-                },
-                Op::Retn,
-            ],
-        ));
-        let mut machine = Machine::default();
-        let run = machine
-            .run(&script, &mut crate::scripting::delivery::functions(&mut world))
-            .is_ok();
-        (run, machine.stack().to_vec())
-    }
-
     /// GetGameDifficulty 0x00654CB0 pops nothing and pushes one int (StackPushInteger at 0x00654CC5): the cell beneath
-    /// stays where it was.
-    #[test]
-    fn get_game_difficulty_0x00654cb0_pops_nothing_and_pushes_one_int() {
-        let (run, stack) = game_difficulty(2);
-        assert!(run);
-        assert_eq!(stack.len(), 2, "{stack:?}");
-        assert_eq!(stack[0], Value::Int(7));
-        assert!(matches!(stack[1], Value::Int(_)), "{stack:?}");
-    }
-
-    /// 0x00654CB9: the int is the client options' difficulty (ClientOptions +0x68) as it is held, no value clamped or
-    /// mapped, and the command succeeds after the push (0x00654CD3).
+    /// stays where it was. 0x00654CB9: the int is the client options' difficulty (ClientOptions +0x68) as it is held, no
+    /// value clamped or mapped, and the command succeeds after the push (0x00654CD3).
     #[test]
     fn get_game_difficulty_0x00654cb0_pushes_the_options_difficulty_unchanged() {
         for difficulty in [0, 1, 2, 3, 7, -1] {
-            let (run, stack) = game_difficulty(difficulty);
-            assert!(run, "difficulty {difficulty}");
-            assert_eq!(stack[1], Value::Int(difficulty), "difficulty {difficulty}");
+            let mut world = World::default();
+            world.interface_mut().game_difficulty = difficulty;
+            let answer = script_run(&mut world, None, GET_GAME_DIFFICULTY, &[Value::Int(7)], 0);
+            assert_eq!(
+                answer,
+                (true, vec![Value::Int(7), Value::Int(difficulty)]),
+                "difficulty {difficulty}"
+            );
         }
     }
 
-    /// A script that pushes the int 7, then calls GetLowResTimer with no arguments, run on a world whose real clock
-    /// reads `us` microseconds and whose world clock reads an hour: whether the run ended without an error, and the
-    /// stack it leaves.
+    /// GetLowResTimer over the int 7, run on a world whose real clock reads `us` microseconds and whose world clock reads
+    /// an hour: whether the run ended without an error, and the stack it leaves.
     fn low_res_timer(us: i64) -> (bool, Vec<Value>) {
-        let mut world = crate::world::World::default().with_clock(|c| c.now = 3600.0);
+        let mut world = World::default().with_clock(|c| c.now = 3600.0);
         world.slice_mut().set_clock(move || us);
-        let script = Arc::new(crate::scripting::machine::Script::assemble(
-            "test",
-            vec![
-                crate::scripting::machine::Op::Const(Value::Int(7)),
-                crate::scripting::machine::Op::Action {
-                    command: GET_LOW_RES_TIMER,
-                    args: 0,
-                },
-                crate::scripting::machine::Op::Retn,
-            ],
-        ));
-        let mut machine = Machine::default();
-        let run = machine
-            .run(&script, &mut crate::scripting::delivery::functions(&mut world))
-            .is_ok();
-        (run, machine.stack().to_vec())
+        script_run(&mut world, None, GET_LOW_RES_TIMER, &[Value::Int(7)], 0)
     }
 
     /// When a script calls GetLowResTimer, the script command shall immediately push the real clock's whole
@@ -1575,24 +1375,16 @@ mod tests {
         assert_eq!(low_res_timer((0x1_0000_0000 + 5) * 1000).1[1], Value::Int(5));
     }
 
-    /// GetParty run straight on a stack holding `stack`: the command's answer and the stack it leaves.
-    fn get_party(world: &mut crate::world::World, stack: &[Value]) -> (Result<(), String>, Vec<Value>) {
-        let mut machine = Machine::default();
-        for v in stack {
-            machine.push(v.clone());
-        }
-        let answer = crate::scripting::delivery::functions(world).call(&mut machine, GET_PARTY, 0);
-        (answer, machine.stack().to_vec())
-    }
-
     /// GetParty 0x00651610 pops its object (0x0065161B) and pushes OBJECT_INVALID (PUSH -0x1 at 0x00651633) whatever it was
-    /// given: a creature, OBJECT_INVALID, an id that is no object. The cell beneath stays.
+    /// given: a creature, OBJECT_INVALID, an id that is no object. The cell beneath stays. 0x0065163A-0x00651643: once
+    /// OBJECT_INVALID is pushed the command answers success.
     #[test]
     fn get_party_0x00651610_pushes_object_invalid_for_any_object() {
-        let mut world = crate::world::World::default();
+        let mut world = World::default();
         let creature = world.add(ObjectType::Creature, "dog", "dog", 0, Vec3::new(0.0, 0.0, 0.0));
         for o in [creature, OBJECT_INVALID, 12345] {
-            let (_, stack) = get_party(&mut world, &[Value::Int(7), Value::Object(o)]);
+            let (answer, stack) = raw_call(&mut world, None, GET_PARTY, &[Value::Int(7), Value::Object(o)], 0);
+            assert_eq!(answer, Ok(()), "given {o}");
             assert_eq!(stack, vec![Value::Int(7), Value::Object(OBJECT_INVALID)], "given {o}");
         }
     }
@@ -1601,640 +1393,40 @@ mod tests {
     /// is pushed.
     #[test]
     fn get_party_0x00651610_fails_and_pushes_nothing_where_the_pop_fails() {
-        let mut world = crate::world::World::default();
-        let (answer, stack) = get_party(&mut world, &[]);
+        let mut world = World::default();
+        let (answer, stack) = raw_call(&mut world, None, GET_PARTY, &[], 0);
         assert!(answer.is_err());
         assert!(stack.is_empty(), "{stack:?}");
-        let (answer, stack) = get_party(&mut world, &[Value::Int(7), Value::Int(3)]);
+        let (answer, stack) = raw_call(&mut world, None, GET_PARTY, &[Value::Int(7), Value::Int(3)], 0);
         assert!(answer.is_err());
         assert!(!stack.contains(&Value::Object(OBJECT_INVALID)), "{stack:?}");
     }
 
-    /// 0x0065163A-0x00651643: once OBJECT_INVALID is pushed the command answers success.
-    #[test]
-    fn get_party_0x00651610_answers_success_after_the_push() {
-        let mut world = crate::world::World::default();
-        let (answer, stack) = get_party(&mut world, &[Value::Object(OBJECT_INVALID)]);
-        assert_eq!(answer, Ok(()));
-        assert_eq!(stack, vec![Value::Object(OBJECT_INVALID)]);
-    }
-
-    /// A host whose table 98 has 7 columns and table 99 has none; no other table is there.
-    fn seven_columns() -> crate::test_support::TableRows {
-        crate::test_support::TableRows::default().columns(98, 7).columns(99, 0)
-    }
-
-    /// A host whose table 5 holds "Ostagar" at row 2, column `Label`, and whose table named "named" (number -1) holds
-    /// "Lothering" there; nothing else. Its ints are 7 and 11 at the same cells, its floats 1.5 and 2.25. Each string or int lookup is written down
-    /// as asked: (table, column, row, file).
-    #[derive(Default)]
-    struct OneCell {
-        asked: std::cell::RefCell<Vec<(i32, String, i32, String)>>,
-    }
-
-    impl Data for OneCell {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
-            self.asked
-                .borrow_mut()
-                .push((table, column.to_owned(), row, file.to_owned()));
-            match (table, column, row, file) {
-                (5, "Label", 2, _) => Some(7),
-                (-1, "Label", 2, "named") => Some(11),
-                _ => None,
-            }
-        }
-        fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32> {
-            self.asked
-                .borrow_mut()
-                .push((table, column.to_owned(), row, file.to_owned()));
-            match (table, column, row, file) {
-                (5, "Label", 2, _) => Some(1.5),
-                (-1, "Label", 2, "named") => Some(2.25),
-                _ => None,
-            }
-        }
-        fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String> {
-            self.asked
-                .borrow_mut()
-                .push((table, column.to_owned(), row, file.to_owned()));
-            match (table, column, row, file) {
-                (5, "Label", 2, _) => Some("Ostagar".to_owned()),
-                (-1, "Label", 2, "named") => Some("Lothering".to_owned()),
-                _ => None,
-            }
-        }
-    }
-
-    /// A script that pushes 9, then calls GetM2DAString with `args` (the first popped first) over `host`, or no tables: the
-    /// stack it leaves.
-    fn get_m2da_string(host: Option<&OneCell>, args: &[Value]) -> Vec<Value> {
-        get_m2da(GET_M2DA_STRING, host, args)
-    }
-
-    /// As [`get_m2da_string`], with GetM2DAResource.
-    fn get_m2da_resource(host: Option<&OneCell>, args: &[Value]) -> Vec<Value> {
-        get_m2da(GET_M2DA_RESOURCE, host, args)
-    }
-
-    /// A script that pushes 9, then calls the M2DA `command` with `args` over `host`, or no tables: the stack it leaves.
-    fn get_m2da(command: u16, host: Option<&OneCell>, args: &[Value]) -> Vec<Value> {
-        use crate::scripting::machine::{Op, Script};
-        let mut ops = vec![Op::Const(Value::Int(9))];
-        ops.extend(args.iter().rev().cloned().map(Op::Const));
-        ops.push(Op::Action {
-            command,
-            args: args.len() as u8,
-        });
-        ops.push(Op::Retn);
-        let script = Arc::new(Script::assemble("test", ops));
-        let mut world = crate::world::World::default();
-        let mut machine = Machine::default();
-        let mut f = crate::scripting::delivery::functions(&mut world);
-        if let Some(host) = host {
-            f.game.tables = Some(host);
-        }
-        machine.run(&script, &mut f).unwrap();
-        machine.stack().to_vec()
-    }
-
-    /// GetM2DAString run straight on a stack holding `stack` over [`OneCell`]: the command's answer and the stack it leaves.
-    fn get_m2da_string_raw(stack: &[Value]) -> (Result<(), String>, Vec<Value>) {
-        get_m2da_raw(GET_M2DA_STRING, stack)
-    }
-
-    /// As [`get_m2da_string_raw`], with GetM2DAResource.
-    fn get_m2da_resource_raw(stack: &[Value]) -> (Result<(), String>, Vec<Value>) {
-        get_m2da_raw(GET_M2DA_RESOURCE, stack)
-    }
-
-    /// The M2DA `command` run straight on a stack holding `stack` over [`OneCell`]: its answer and the stack it leaves.
-    fn get_m2da_raw(command: u16, stack: &[Value]) -> (Result<(), String>, Vec<Value>) {
-        let host = OneCell::default();
-        let mut world = crate::world::World::default();
-        let mut machine = Machine::default();
-        for v in stack {
-            machine.push(v.clone());
-        }
-        let mut f = crate::scripting::delivery::functions(&mut world);
-        f.game.tables = Some(&host);
-        // The call's count is the cells given: an M2DA getter pops its file name for more than 3 arguments alone.
-        let answer = f.call(&mut machine, command, u8::try_from(stack.len()).expect("a few cells"));
-        (answer, machine.stack().to_vec())
-    }
-
-    fn resource(t: &str) -> Value {
-        Value::Resource(Arc::from(t))
-    }
-
-    /// As [`get_m2da_string`], with GetM2DAFloat.
-    fn get_m2da_float(host: Option<&OneCell>, args: &[Value]) -> Vec<Value> {
-        get_m2da(GET_M2DA_FLOAT, host, args)
-    }
-
-    /// GETM2DAFLOAT 0x006547C0 pops the table (0x00654836), the column (0x00654875), the row (0x00654889), then for more
-    /// than 3 arguments the file name (0x006548A7, `CMP argc,3 / JLE` at 0x00654892); a call of 3 has the empty name. A
-    /// failed pop is the command's error, nothing pushed (0x00654860).
-    #[test]
-    fn get_m2da_float_0x006547c0_pops_the_file_name_only_for_more_than_three() {
-        let host = OneCell::default();
-        let three = get_m2da_float(Some(&host), &[Value::Int(5), text("Label"), Value::Int(2)]);
-        assert_eq!(three, [Value::Int(9), Value::Float(1.5)]);
-        let four = get_m2da_float(
-            Some(&host),
-            &[Value::Int(5), text("Label"), Value::Int(2), text("file")],
-        );
-        assert_eq!(four, [Value::Int(9), Value::Float(1.5)]);
-        assert_eq!(
-            *host.asked.borrow(),
-            [
-                (5, "Label".to_owned(), 2, String::new()),
-                (5, "Label".to_owned(), 2, "file".to_owned())
-            ]
-        );
-        for bad in [
-            [text(""), Value::Int(2), text("Label"), text("5")],
-            [text(""), Value::Int(2), Value::Int(7), Value::Int(5)],
-            [text(""), Value::Float(2.0), text("Label"), Value::Int(5)],
-            [Value::Int(0), Value::Int(2), text("Label"), Value::Int(5)],
-        ] {
-            let (answer, stack) = get_m2da_raw(GET_M2DA_FLOAT, &bad);
-            assert!(answer.is_err(), "{bad:?}");
-            assert!(!stack.contains(&Value::Float(1.5)), "{stack:?}");
-        }
-    }
-
-    /// 0x006548B0-0x006548D7: table -1 is found by the file name (FindTableByName 0x004E0590), any other number by its
-    /// number (FindTable 0x004DF580), the name then unused.
-    #[test]
-    fn get_m2da_float_0x006547c0_finds_minus_one_by_name_and_others_by_number() {
-        let host = OneCell::default();
-        let named = get_m2da_float(
-            Some(&host),
-            &[Value::Int(-1), text("Label"), Value::Int(2), text("named")],
-        );
-        assert_eq!(named, [Value::Int(9), Value::Float(2.25)]);
-        let numbered = get_m2da_float(
-            Some(&host),
-            &[Value::Int(5), text("Label"), Value::Int(2), text("named")],
-        );
-        assert_eq!(numbered, [Value::Int(9), Value::Float(1.5)]);
-    }
-
-    /// 0x006548F0-0x0065491A: the column is cut of spaces and tabs at its ends only (Trim with 0x00ADEE0C), and handed on in
-    /// its case to the host, whose column hash lowers it (ToLowerAscii 0x004C3970 before the CRC 0x004C1150).
-    #[test]
-    fn get_m2da_float_0x006547c0_trims_the_column_and_leaves_its_case_to_the_hash() {
-        let host = OneCell::default();
-        let trimmed = get_m2da_float(Some(&host), &[Value::Int(5), text(" \tLabel\t "), Value::Int(2)]);
-        assert_eq!(trimmed, [Value::Int(9), Value::Float(1.5)]);
-        let inner = get_m2da_float(Some(&host), &[Value::Int(5), text("La bel"), Value::Int(2)]);
-        assert_eq!(inner, [Value::Int(9), Value::Float(0.0)]);
-        get_m2da_float(Some(&host), &[Value::Int(5), text("LABEL\t"), Value::Int(2)]);
-        let asked: Vec<String> = host.asked.borrow().iter().map(|a| a.1.clone()).collect();
-        assert_eq!(asked, ["Label", "La bel", "LABEL"]);
-    }
-
-    /// 0x0065492A: the row popped is handed to the table's float getter (slot +0x24) as it is, the row's ID.
-    #[test]
-    fn get_m2da_float_0x006547c0_hands_the_row_on_as_popped() {
-        let host = OneCell::default();
-        get_m2da_float(Some(&host), &[Value::Int(5), text("Label"), Value::Int(40)]);
-        assert_eq!(host.asked.borrow()[0].2, 40);
-    }
-
-    /// 0x0065495C, 0x006549A2: the cell is pushed as a float, one value, the four arguments gone and the cell beneath kept;
-    /// the command succeeds.
-    #[test]
-    fn get_m2da_float_0x006547c0_pushes_the_cell_as_a_float() {
-        let (answer, stack) = get_m2da_raw(
-            GET_M2DA_FLOAT,
-            &[Value::Int(1), text(""), Value::Int(2), text("Label"), Value::Int(5)],
-        );
-        assert_eq!(answer, Ok(()));
-        assert_eq!(stack, [Value::Int(1), Value::Float(1.5)]);
-    }
-
-    /// 0x00654807, 0x006548E0: the answer starts at 0.0, so no table, row or column (or no tables at all) pushes 0.0.
-    #[test]
-    fn get_m2da_float_0x006547c0_pushes_zero_for_no_table_or_cell() {
-        let host = OneCell::default();
-        for args in [
-            [Value::Int(6), text("Label"), Value::Int(2), text("")],
-            [Value::Int(-1), text("Label"), Value::Int(2), text("other")],
-            [Value::Int(5), text("Label"), Value::Int(3), text("")],
-            [Value::Int(5), text("Name"), Value::Int(2), text("")],
-        ] {
-            assert_eq!(
-                get_m2da_float(Some(&host), &args),
-                [Value::Int(9), Value::Float(0.0)],
-                "{args:?}"
-            );
-        }
-        assert_eq!(
-            get_m2da_float(None, &[Value::Int(5), text("Label"), Value::Int(2)]),
-            [Value::Int(9), Value::Float(0.0)]
-        );
-    }
-
-    /// As [`get_m2da_string`], with GetM2DAInt.
-    fn get_m2da_int(host: Option<&OneCell>, args: &[Value]) -> Vec<Value> {
-        get_m2da(GET_M2DA_INT, host, args)
-    }
-
-    /// GETM2DAINT 0x006544F0 pops the table (0x00654564), the column (0x006545A3), the row (0x006545B7), then for more
-    /// than 3 arguments the file name (0x006545D5, `CMP argc,3 / JLE` at 0x006545C0); a call of 3 has the empty name.
-    #[test]
-    fn get_m2da_int_0x006544f0_pops_the_file_name_only_for_more_than_three() {
-        let host = OneCell::default();
-        let three = get_m2da_int(Some(&host), &[Value::Int(5), text("Label"), Value::Int(2)]);
-        assert_eq!(three, [Value::Int(9), Value::Int(7)]);
-        let four = get_m2da_int(
-            Some(&host),
-            &[Value::Int(5), text("Label"), Value::Int(2), text("file")],
-        );
-        assert_eq!(four, [Value::Int(9), Value::Int(7)]);
-        assert_eq!(
-            *host.asked.borrow(),
-            [
-                (5, "Label".to_owned(), 2, String::new()),
-                (5, "Label".to_owned(), 2, "file".to_owned())
-            ]
-        );
-        // A failed pop is the command's error and pushes no answer (0x0065456D).
-        let (answer, stack) = get_m2da_raw(GET_M2DA_INT, &[text(""), Value::Int(2), Value::Int(4), Value::Int(5)]);
-        assert!(answer.is_err());
-        assert!(!stack.contains(&Value::Int(7)), "{stack:?}");
-    }
-
-    /// 0x006545DE-0x00654605: table -1 is found by the file name (FindTableByName 0x004E0590), any other number by its
-    /// number (FindTable 0x004DF580), the name then unused.
-    #[test]
-    fn get_m2da_int_0x006544f0_finds_minus_one_by_name_and_others_by_number() {
-        let host = OneCell::default();
-        let named = get_m2da_int(
-            Some(&host),
-            &[Value::Int(-1), text("Label"), Value::Int(2), text("named")],
-        );
-        assert_eq!(named, [Value::Int(9), Value::Int(11)]);
-        let numbered = get_m2da_int(
-            Some(&host),
-            &[Value::Int(5), text("Label"), Value::Int(2), text("named")],
-        );
-        assert_eq!(numbered, [Value::Int(9), Value::Int(7)]);
-    }
-
-    /// 0x0065461E-0x00654648: the column is cut of spaces and tabs at its ends only (Trim with 0x00ADEE0C), and handed on in
-    /// its case to the host, whose column hash lowers it (ToLowerAscii 0x004C3970 before the CRC 0x004C1150).
-    #[test]
-    fn get_m2da_int_0x006544f0_trims_the_column_and_leaves_its_case_to_the_hash() {
-        let host = OneCell::default();
-        let trimmed = get_m2da_int(Some(&host), &[Value::Int(5), text("\t Label \t"), Value::Int(2)]);
-        assert_eq!(trimmed, [Value::Int(9), Value::Int(7)]);
-        let inner = get_m2da_int(Some(&host), &[Value::Int(5), text("La bel"), Value::Int(2)]);
-        assert_eq!(inner, [Value::Int(9), Value::Int(0)]);
-        get_m2da_int(Some(&host), &[Value::Int(5), text(" LABEL"), Value::Int(2)]);
-        let asked: Vec<String> = host.asked.borrow().iter().map(|a| a.1.clone()).collect();
-        assert_eq!(asked, ["Label", "La bel", "LABEL"]);
-    }
-
-    /// 0x00654658: the row popped is handed to the table's getter (slot +0x28) as it is, the row's ID.
-    #[test]
-    fn get_m2da_int_0x006544f0_hands_the_row_on_as_popped() {
-        let host = OneCell::default();
-        get_m2da_int(Some(&host), &[Value::Int(5), text("Label"), Value::Int(40)]);
-        assert_eq!(host.asked.borrow()[0].2, 40);
-    }
-
-    /// 0x00654687: the cell's int is pushed, one value, the four arguments gone and the cell beneath kept.
-    #[test]
-    fn get_m2da_int_0x006544f0_pushes_the_cells_int() {
-        let (answer, stack) = get_m2da_raw(
-            GET_M2DA_INT,
-            &[Value::Int(1), text(""), Value::Int(2), text("Label"), Value::Int(5)],
-        );
-        assert_eq!(answer, Ok(()));
-        assert_eq!(stack, [Value::Int(1), Value::Int(7)]);
-    }
-
-    /// 0x00654548, 0x0065460E: the answer starts at 0, so no table, row or column (or no tables at all) pushes 0.
-    #[test]
-    fn get_m2da_int_0x006544f0_pushes_zero_for_no_table_or_cell() {
-        let host = OneCell::default();
-        for args in [
-            [Value::Int(6), text("Label"), Value::Int(2), text("")],
-            [Value::Int(-1), text("Label"), Value::Int(2), text("other")],
-            [Value::Int(5), text("Label"), Value::Int(3), text("")],
-            [Value::Int(5), text("Name"), Value::Int(2), text("")],
-        ] {
-            assert_eq!(
-                get_m2da_int(Some(&host), &args),
-                [Value::Int(9), Value::Int(0)],
-                "{args:?}"
-            );
-        }
-        assert_eq!(
-            get_m2da_int(None, &[Value::Int(5), text("Label"), Value::Int(2)]),
-            [Value::Int(9), Value::Int(0)]
-        );
-    }
-
-    /// GETM2DARESOURCE 0x00654150 pops the table (0x006541D4), the column (0x00654229), the row (0x0065423D), then for more
-    /// than 3 arguments the file name (0x0065425B, `CMP argc,3 / JLE` at 0x00654246); a call of 3 has the empty name.
-    #[test]
-    fn get_m2da_resource_0x00654150_pops_the_file_name_only_for_more_than_three() {
-        let host = OneCell::default();
-        let three = get_m2da_resource(Some(&host), &[Value::Int(5), text("Label"), Value::Int(2)]);
-        assert_eq!(three, [Value::Int(9), resource("Ostagar")]);
-        let four = get_m2da_resource(
-            Some(&host),
-            &[Value::Int(5), text("Label"), Value::Int(2), text("file")],
-        );
-        assert_eq!(four, [Value::Int(9), resource("Ostagar")]);
-        assert_eq!(
-            *host.asked.borrow(),
-            [
-                (5, "Label".to_owned(), 2, String::new()),
-                (5, "Label".to_owned(), 2, "file".to_owned())
-            ]
-        );
-    }
-
-    /// 0x006541DB, 0x00654230, 0x00654244, 0x00654262: a failed pop ends the command with an error (-641, 0x00654211),
-    /// nothing pushed.
-    #[test]
-    fn get_m2da_resource_0x00654150_fails_and_pushes_nothing_where_a_pop_fails() {
-        let (answer, stack) = get_m2da_resource_raw(&[]);
-        assert!(answer.is_err());
-        assert!(stack.is_empty(), "{stack:?}");
-        for bad in [
-            [text(""), Value::Int(2), text("Label"), text("5")],
-            [text(""), Value::Int(2), Value::Int(7), Value::Int(5)],
-            [text(""), Value::Float(2.0), text("Label"), Value::Int(5)],
-            [Value::Int(0), Value::Int(2), text("Label"), Value::Int(5)],
-        ] {
-            let (answer, stack) = get_m2da_resource_raw(&bad);
-            assert!(answer.is_err(), "{bad:?}");
-            assert!(!stack.contains(&resource("Ostagar")), "{stack:?}");
-        }
-    }
-
-    /// 0x0065426E-0x0065427A: a table number other than -1 is the table asked (FindTable 0x004DF580).
-    #[test]
-    fn get_m2da_resource_0x00654150_finds_a_numbered_table_by_its_number() {
-        let host = OneCell::default();
-        let stack = get_m2da_resource(
-            Some(&host),
-            &[Value::Int(5), text("Label"), Value::Int(2), text("named")],
-        );
-        assert_eq!(stack, [Value::Int(9), resource("Ostagar")]);
-        assert_eq!(host.asked.borrow()[0].0, 5);
-    }
-
-    /// 0x00654281-0x0065428F: table -1 is found by the file name popped (FindTableByName 0x004E0590).
-    #[test]
-    fn get_m2da_resource_0x00654150_finds_table_minus_one_by_the_file_name() {
-        let host = OneCell::default();
-        let stack = get_m2da_resource(
-            Some(&host),
-            &[Value::Int(-1), text("Label"), Value::Int(2), text("named")],
-        );
-        assert_eq!(stack, [Value::Int(9), resource("Lothering")]);
-        assert_eq!(*host.asked.borrow(), [(-1, "Label".to_owned(), 2, "named".to_owned())]);
-    }
-
-    /// 0x006542AB: the column is cut of spaces and tabs at its ends only (`ECString::Trim` with 0x00ADEE0C).
-    #[test]
-    fn get_m2da_resource_0x00654150_trims_spaces_and_tabs_off_the_column() {
-        let host = OneCell::default();
-        let stack = get_m2da_resource(Some(&host), &[Value::Int(5), text("\t Label \t"), Value::Int(2)]);
-        assert_eq!(stack, [Value::Int(9), resource("Ostagar")]);
-        let inner = get_m2da_resource(Some(&host), &[Value::Int(5), text("La\tbel"), Value::Int(2)]);
-        assert_eq!(inner, [Value::Int(9), resource("")]);
-        let asked: Vec<String> = host.asked.borrow().iter().map(|a| a.1.clone()).collect();
-        assert_eq!(asked, ["Label", "La\tbel"]);
-    }
-
-    /// 0x006542BF-0x006542CE: the column is lowered into the hash the getter takes; the host's column hash
-    /// (paragon-formats' `gda::hash`) does the lowering, so the command hands the column on in its case.
-    #[test]
-    fn get_m2da_resource_0x00654150_hands_the_column_to_the_hosts_hash_in_its_case() {
-        let host = OneCell::default();
-        get_m2da_resource(Some(&host), &[Value::Int(5), text("LABEL "), Value::Int(2)]);
-        assert_eq!(host.asked.borrow()[0].1, "LABEL");
-    }
-
-    /// 0x00654309, 0x00654316: the cell's text, pushed as a resource (StackPushResource 0x00A2D890, cell type 0x60), not
-    /// a string, and unchanged.
-    #[test]
-    fn get_m2da_resource_0x00654150_pushes_the_cell_as_a_resource() {
-        let (answer, stack) = get_m2da_resource_raw(&[text(""), Value::Int(2), text("Label"), Value::Int(5)]);
-        assert_eq!(answer, Ok(()));
-        assert_eq!(stack, [resource("Ostagar")]);
-        assert_ne!(stack, [text("Ostagar")]);
-    }
-
-    /// 0x00654298: no such table, and no such row or cell (the result constructed empty at 0x006541A4), push the empty
-    /// resource.
-    #[test]
-    fn get_m2da_resource_0x00654150_pushes_empty_for_no_table_or_cell() {
-        let host = OneCell::default();
-        let no_table = get_m2da_resource(Some(&host), &[Value::Int(6), text("Label"), Value::Int(2)]);
-        assert_eq!(no_table, [Value::Int(9), resource("")]);
-        let no_named = get_m2da_resource(
-            Some(&host),
-            &[Value::Int(-1), text("Label"), Value::Int(2), text("other")],
-        );
-        assert_eq!(no_named, [Value::Int(9), resource("")]);
-        let no_row = get_m2da_resource(Some(&host), &[Value::Int(5), text("Label"), Value::Int(3)]);
-        assert_eq!(no_row, [Value::Int(9), resource("")]);
-        let no_column = get_m2da_resource(Some(&host), &[Value::Int(5), text("Name"), Value::Int(2)]);
-        assert_eq!(no_column, [Value::Int(9), resource("")]);
-    }
-
-    /// 0x00654316, 0x00654382: one resource is pushed and the command answers success (0), the four arguments gone and the
-    /// cell beneath kept.
-    #[test]
-    fn get_m2da_resource_0x00654150_pushes_one_resource_and_succeeds() {
-        let (answer, stack) =
-            get_m2da_resource_raw(&[Value::Int(1), text(""), Value::Int(2), text("Label"), Value::Int(5)]);
-        assert_eq!(answer, Ok(()));
-        assert_eq!(stack, [Value::Int(1), resource("Ostagar")]);
-        let (answer, stack) = get_m2da_resource_raw(&[text(""), Value::Int(2), text("Label"), Value::Int(6)]);
-        assert_eq!(answer, Ok(()));
-        assert_eq!(stack, [resource("")]);
-    }
-
-    /// GETM2DASTRING 0x00653EF0 pops the table (0x00653F74), the column (0x00653FC9), the row (0x00653FDD), then for more
-    /// than 3 arguments the file name (0x00653FFB); a call of 3 (`CMP argc,3 / JLE` at 0x00653FE6) has the empty name and
-    /// still answers, the cell beneath kept.
-    #[test]
-    fn get_m2da_string_0x00653ef0_pops_the_file_name_only_for_more_than_three() {
-        let host = OneCell::default();
-        let three = get_m2da_string(Some(&host), &[Value::Int(5), text("Label"), Value::Int(2)]);
-        assert_eq!(three, [Value::Int(9), text("Ostagar")]);
-        let four = get_m2da_string(
-            Some(&host),
-            &[Value::Int(5), text("Label"), Value::Int(2), text("file")],
-        );
-        assert_eq!(four, [Value::Int(9), text("Ostagar")]);
-        assert_eq!(
-            *host.asked.borrow(),
-            [
-                (5, "Label".to_owned(), 2, String::new()),
-                (5, "Label".to_owned(), 2, "file".to_owned())
-            ]
-        );
-    }
-
-    /// 0x00653F7B, 0x00653FD0, 0x00653FE4, 0x00654002: a pop that fails (an empty stack, an argument of the wrong type) ends
-    /// the command with an error (-639, 0xFFFFFD81 at 0x00653FB1) and pushes nothing.
-    #[test]
-    fn get_m2da_string_0x00653ef0_fails_and_pushes_nothing_where_a_pop_fails() {
-        let (answer, stack) = get_m2da_string_raw(&[]);
-        assert!(answer.is_err());
-        assert!(stack.is_empty(), "{stack:?}");
-        // The stack holds the file first (popped last), the table last (popped first).
-        let (answer, stack) = get_m2da_string_raw(&[text(""), Value::Int(2), Value::Int(7), Value::Int(5)]);
-        assert!(answer.is_err(), "a column that is no string");
-        assert!(!stack.contains(&text("Ostagar")), "{stack:?}");
-        let (answer, stack) = get_m2da_string_raw(&[text(""), Value::Float(2.0), text("Label"), Value::Int(5)]);
-        assert!(answer.is_err(), "a row that is no int");
-        assert!(!stack.contains(&text("Ostagar")), "{stack:?}");
-        let (answer, stack) = get_m2da_string_raw(&[Value::Int(0), Value::Int(2), text("Label"), Value::Int(5)]);
-        assert!(answer.is_err(), "a file name that is no string");
-        assert!(!stack.contains(&text("Ostagar")), "{stack:?}");
-    }
-
-    /// 0x0065401B: a table number other than -1 is the table asked (FindTable 0x004DF580 at 0x00654021); the file name goes
-    /// with it to the host, whose `FindTable` reads the number alone.
-    #[test]
-    fn get_m2da_string_0x00653ef0_finds_a_numbered_table_by_its_number() {
-        let host = OneCell::default();
-        let stack = get_m2da_string(
-            Some(&host),
-            &[Value::Int(5), text("Label"), Value::Int(2), text("named")],
-        );
-        assert_eq!(stack, [Value::Int(9), text("Ostagar")]);
-        assert_eq!(host.asked.borrow()[0].0, 5);
-    }
-
-    /// 0x00654019-0x00654032: table -1 is found by the file name popped (FindTableByName 0x004E0590).
-    #[test]
-    fn get_m2da_string_0x00653ef0_finds_table_minus_one_by_the_file_name() {
-        let host = OneCell::default();
-        let stack = get_m2da_string(
-            Some(&host),
-            &[Value::Int(-1), text("Label"), Value::Int(2), text("named")],
-        );
-        assert_eq!(stack, [Value::Int(9), text("Lothering")]);
-        assert_eq!(*host.asked.borrow(), [(-1, "Label".to_owned(), 2, "named".to_owned())]);
-    }
-
-    /// 0x00654088: the answer is the found table's string cell at the row's ID and the column (its getter, slot +0x20).
-    #[test]
-    fn get_m2da_string_0x00653ef0_pushes_the_cell_at_the_row_and_column() {
-        let host = OneCell::default();
-        let (answer, stack) = get_m2da_string_raw(&[text(""), Value::Int(2), text("Label"), Value::Int(5)]);
-        assert_eq!(answer, Ok(()));
-        assert_eq!(stack, [text("Ostagar")]);
-        let other_row = get_m2da_string(Some(&host), &[Value::Int(5), text("Label"), Value::Int(3)]);
-        assert_eq!(other_row, [Value::Int(9), text("")]);
-    }
-
-    /// 0x0065404E: the column is cut of spaces and tabs at its ends (`ECString::Trim` with 0x00ADEE0C), only there.
-    #[test]
-    fn get_m2da_string_0x00653ef0_trims_spaces_and_tabs_off_the_column() {
-        let host = OneCell::default();
-        let stack = get_m2da_string(Some(&host), &[Value::Int(5), text(" \tLabel\t "), Value::Int(2)]);
-        assert_eq!(stack, [Value::Int(9), text("Ostagar")]);
-        let inner = get_m2da_string(Some(&host), &[Value::Int(5), text(" La bel "), Value::Int(2)]);
-        assert_eq!(inner, [Value::Int(9), text("")]);
-        let newline = get_m2da_string(Some(&host), &[Value::Int(5), text("\nLabel"), Value::Int(2)]);
-        assert_eq!(newline, [Value::Int(9), text("")]);
-        let asked: Vec<String> = host.asked.borrow().iter().map(|a| a.1.clone()).collect();
-        assert_eq!(asked, ["Label", "La bel", "\nLabel"]);
-    }
-
-    /// 0x00654062: the column is lowered (`String::ToLowerAscii` 0x004C3970) into the hash (0x004C1150) the getter takes;
-    /// the host's column hash (paragon-formats' `gda::hash`) does the lowering, so the command hands the column on in
-    /// its case.
-    #[test]
-    fn get_m2da_string_0x00653ef0_hands_the_column_to_the_hosts_hash_in_its_case() {
-        let host = OneCell::default();
-        get_m2da_string(Some(&host), &[Value::Int(5), text(" LaBeL"), Value::Int(2)]);
-        assert_eq!(host.asked.borrow()[0].1, "LaBeL");
-    }
-
-    /// 0x0065400F: with no rules loaded the lookup is skipped, not the push: the empty string.
-    #[test]
-    fn get_m2da_string_0x00653ef0_pushes_empty_with_no_tables() {
-        let stack = get_m2da_string(None, &[Value::Int(5), text("Label"), Value::Int(2)]);
-        assert_eq!(stack, [Value::Int(9), text("")]);
-    }
-
-    /// 0x0065403B: no such table, and no such cell (the result constructed empty at 0x00653F44), push the empty string.
-    #[test]
-    fn get_m2da_string_0x00653ef0_pushes_empty_for_no_table_or_cell() {
-        let host = OneCell::default();
-        let no_table = get_m2da_string(Some(&host), &[Value::Int(6), text("Label"), Value::Int(2)]);
-        assert_eq!(no_table, [Value::Int(9), text("")]);
-        let no_named = get_m2da_string(
-            Some(&host),
-            &[Value::Int(-1), text("Label"), Value::Int(2), text("other")],
-        );
-        assert_eq!(no_named, [Value::Int(9), text("")]);
-        let no_column = get_m2da_string(Some(&host), &[Value::Int(5), text("Name"), Value::Int(2)]);
-        assert_eq!(no_column, [Value::Int(9), text("")]);
-    }
-
-    /// 0x006540B7, 0x00654123: one string is pushed and the command answers success (0), the four arguments gone.
-    #[test]
-    fn get_m2da_string_0x00653ef0_pushes_one_string_and_succeeds() {
-        let (answer, stack) =
-            get_m2da_string_raw(&[Value::Int(1), text(""), Value::Int(2), text("Label"), Value::Int(5)]);
-        assert_eq!(answer, Ok(()));
-        assert_eq!(stack, [Value::Int(1), text("Ostagar")]);
-        let (answer, stack) = get_m2da_string_raw(&[text(""), Value::Int(2), text("Label"), Value::Int(6)]);
-        assert_eq!(answer, Ok(()));
-        assert_eq!(stack, [text("")]);
-    }
-
-    /// GetM2DAColumns run straight on a stack holding `stack`, with [`seven_columns`] for tables where `tables`: the
-    /// command's answer and the stack it leaves.
+    /// GetM2DAColumns run straight on a stack holding `stack`, with table 98 of 7 columns and table 99 of none for tables
+    /// where `tables`: the command's answer and the stack it leaves.
     fn get_m2da_columns(tables: bool, stack: &[Value]) -> (Result<(), String>, Vec<Value>) {
-        let mut world = crate::world::World::default();
-        let mut machine = Machine::default();
-        for v in stack {
-            machine.push(v.clone());
-        }
-        let data = seven_columns();
-        let mut f = crate::scripting::delivery::functions(&mut world);
-        if tables {
-            f.game.tables = Some(&data);
-        }
-        let answer = f.call(&mut machine, GET_M2DA_COLUMNS, 0);
-        (answer, machine.stack().to_vec())
+        let data = crate::test_support::TableRows::default().columns(98, 7).columns(99, 0);
+        let tables = tables.then_some(&data as &dyn Data);
+        raw_call(&mut World::default(), tables, GET_M2DA_COLUMNS, stack, 0)
     }
 
     /// GetM2DAColumns 0x00654AE0 pops the table id (0x00654AF7) and pushes the column count the table found by it answers
-    /// (its slot +0x10, 0x00654B28), a count of 0 as given; the cell beneath stays.
+    /// (its slot +0x10, 0x00654B28), a count of 0 as given; the cell beneath stays. 0x00654B38-0x00654B41: once the count
+    /// is pushed the command answers success.
     #[test]
     fn get_m2da_columns_0x00654ae0_pushes_the_tables_column_count() {
-        let (_, stack) = get_m2da_columns(true, &[Value::Int(5), Value::Int(98)]);
-        assert_eq!(stack, vec![Value::Int(5), Value::Int(7)]);
-        let (_, stack) = get_m2da_columns(true, &[Value::Int(99)]);
-        assert_eq!(stack, vec![Value::Int(0)]);
+        let answer = get_m2da_columns(true, &[Value::Int(5), Value::Int(98)]);
+        assert_eq!(answer, (Ok(()), vec![Value::Int(5), Value::Int(7)]));
+        assert_eq!(get_m2da_columns(true, &[Value::Int(99)]).1, [Value::Int(0)]);
     }
 
     /// 0x00654B1F: no table by that id leaves the answer at 0 (0x00654AF5), which is pushed; no tables at all is the same.
     #[test]
     fn get_m2da_columns_0x00654ae0_pushes_0_where_no_table_has_the_id() {
-        let (_, stack) = get_m2da_columns(true, &[Value::Int(97)]);
-        assert_eq!(stack, vec![Value::Int(0)]);
-        let (_, stack) = get_m2da_columns(true, &[Value::Int(-1)]);
-        assert_eq!(stack, vec![Value::Int(0)]);
-        let (_, stack) = get_m2da_columns(false, &[Value::Int(98)]);
-        assert_eq!(stack, vec![Value::Int(0)]);
+        for (tables, id) in [(true, 97), (true, -1), (false, 98)] {
+            let answer = get_m2da_columns(tables, &[Value::Int(id)]);
+            assert_eq!(answer, (Ok(()), vec![Value::Int(0)]), "{tables} {id}");
+        }
     }
 
     /// 0x00654AFC-0x00654B00: a pop that fails (an empty stack, a top that is no int) fails the command, nothing pushed.
@@ -2248,49 +1440,267 @@ mod tests {
         assert!(!stack.contains(&Value::Int(7)), "{stack:?}");
     }
 
-    /// 0x00654B38-0x00654B41: once the count is pushed the command answers success.
-    #[test]
-    fn get_m2da_columns_0x00654ae0_answers_success_after_the_push() {
-        assert_eq!(get_m2da_columns(true, &[Value::Int(98)]).0, Ok(()));
-        assert_eq!(get_m2da_columns(true, &[Value::Int(97)]).0, Ok(()));
+    /// A host whose table 5 holds a cell at row 2, column `Label`, and whose table named "named" (number -1) holds another
+    /// there; nothing else: ints 7 and 11, floats 1.5 and 2.25, strings "Ostagar" and "Lothering". Each lookup is written
+    /// down as asked: (table, column, row, file).
+    #[derive(Default)]
+    struct OneCell {
+        asked: std::cell::RefCell<Vec<(i32, String, i32, String)>>,
     }
 
-    /// A script that pushes 7, then calls GetGameMode in `world`: the stack it leaves.
-    fn get_game_mode(world: &mut crate::world::World) -> Vec<Value> {
-        use crate::scripting::machine::{Op, Script};
-        let script = Arc::new(Script::assemble(
-            "test",
-            vec![
-                Op::Const(Value::Int(7)),
-                Op::Action {
-                    command: GET_GAME_MODE,
-                    args: 0,
-                },
-                Op::Retn,
-            ],
-        ));
-        let mut machine = Machine::default();
-        machine
-            .run(&script, &mut crate::scripting::delivery::functions(world))
-            .unwrap();
-        machine.stack().to_vec()
+    impl OneCell {
+        fn ask<T>(&self, table: i32, column: &str, row: i32, file: &str, at_5: T, named: T) -> Option<T> {
+            self.asked
+                .borrow_mut()
+                .push((table, column.to_owned(), row, file.to_owned()));
+            match (table, column, row, file) {
+                (5, "Label", 2, _) => Some(at_5),
+                (-1, "Label", 2, "named") => Some(named),
+                _ => None,
+            }
+        }
+
+        fn columns_asked(&self) -> Vec<String> {
+            self.asked.borrow().iter().map(|a| a.1.clone()).collect()
+        }
     }
 
-    /// 0x0065E4BD-0x0065E4BE: no argument is popped; one int is pushed over the cell beneath.
+    impl Data for OneCell {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
+            self.ask(table, column, row, file, 7, 11)
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32> {
+            self.ask(table, column, row, file, 1.5, 2.25)
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String> {
+            self.ask(table, column, row, file, "Ostagar".to_owned(), "Lothering".to_owned())
+        }
+    }
+
+    /// One of the four M2DA getters, which share their pops and their lookup, with what it pushes for table 5's cell of
+    /// [`OneCell`], for table "named"'s, and for no cell.
+    struct Getter {
+        command: u16,
+        at_5: Value,
+        named: Value,
+        none: Value,
+    }
+
+    /// GETM2DAINT 0x006544F0, GETM2DAFLOAT 0x006547C0, GETM2DARESOURCE 0x00654150 and GETM2DASTRING 0x00653EF0, in that
+    /// order.
+    fn getters() -> [Getter; 4] {
+        [
+            Getter {
+                command: GET_M2DA_INT,
+                at_5: Value::Int(7),
+                named: Value::Int(11),
+                none: Value::Int(0),
+            },
+            Getter {
+                command: GET_M2DA_FLOAT,
+                at_5: Value::Float(1.5),
+                named: Value::Float(2.25),
+                none: Value::Float(0.0),
+            },
+            Getter {
+                command: GET_M2DA_RESOURCE,
+                at_5: resource("Ostagar"),
+                named: resource("Lothering"),
+                none: resource(""),
+            },
+            Getter {
+                command: GET_M2DA_STRING,
+                at_5: text("Ostagar"),
+                named: text("Lothering"),
+                none: text(""),
+            },
+        ]
+    }
+
+    /// A script that pushes 9, then calls the M2DA `command` with `args` (the first popped first) over `host`, or no
+    /// tables: the stack it leaves.
+    fn get_m2da(command: u16, host: Option<&OneCell>, args: &[Value]) -> Vec<Value> {
+        let mut cells = vec![Value::Int(9)];
+        cells.extend(args.iter().rev().cloned());
+        let (run, stack) = script_run(
+            &mut World::default(),
+            host.map(|h| h as &dyn Data),
+            command,
+            &cells,
+            args.len() as u8,
+        );
+        assert!(run, "{command}");
+        stack
+    }
+
+    /// The M2DA `command` run straight on a stack holding `stack` over [`OneCell`], its count the cells given (a getter
+    /// pops its file name for more than 3 arguments alone): its answer and the stack it leaves.
+    fn get_m2da_raw(command: u16, stack: &[Value]) -> (Result<(), String>, Vec<Value>) {
+        let args = u8::try_from(stack.len()).expect("a few cells");
+        raw_call(&mut World::default(), Some(&OneCell::default()), command, stack, args)
+    }
+
+    /// Each getter pops the table, the column, the row, then for more than 3 arguments the file name; a call of 3 has
+    /// the empty name and still answers, the cell beneath kept. [GETM2DAINT: 0x00654564, 0x006545A3, 0x006545B7, the name
+    /// at 0x006545D5, `CMP argc,3 / JLE` at 0x006545C0; GETM2DAFLOAT: 0x00654836, 0x00654875, 0x00654889, 0x006548A7,
+    /// 0x00654892; GETM2DARESOURCE: 0x006541D4, 0x00654229, 0x0065423D, 0x0065425B, 0x00654246; GETM2DASTRING:
+    /// 0x00653F74, 0x00653FC9, 0x00653FDD, 0x00653FFB, 0x00653FE6]
     #[test]
-    fn get_game_mode_0x0065e490_pops_nothing_and_pushes_one_int() {
-        let mut world = crate::world::World::default();
+    fn get_m2da_getters_pop_the_file_name_only_for_more_than_three() {
+        for g in getters() {
+            let host = OneCell::default();
+            let three = get_m2da(g.command, Some(&host), &[Value::Int(5), text("Label"), Value::Int(2)]);
+            assert_eq!(three, [Value::Int(9), g.at_5.clone()], "{}", g.command);
+            let args = [Value::Int(5), text("Label"), Value::Int(2), text("file")];
+            assert_eq!(get_m2da(g.command, Some(&host), &args), [Value::Int(9), g.at_5]);
+            assert_eq!(
+                *host.asked.borrow(),
+                [
+                    (5, "Label".to_owned(), 2, String::new()),
+                    (5, "Label".to_owned(), 2, "file".to_owned())
+                ],
+                "{}",
+                g.command
+            );
+        }
+    }
+
+    /// A pop that fails (an empty stack, an argument of the wrong type) ends the command with an error and pushes
+    /// nothing. [GETM2DAINT 0x0065456D; GETM2DAFLOAT 0x00654860; GETM2DARESOURCE 0x006541DB, 0x00654230, 0x00654244,
+    /// 0x00654262, the error -641 at 0x00654211; GETM2DASTRING 0x00653F7B, 0x00653FD0, 0x00653FE4, 0x00654002, the
+    /// error -639 (0xFFFFFD81) at 0x00653FB1]
+    #[test]
+    fn get_m2da_getters_fail_and_push_nothing_where_a_pop_fails() {
+        for g in getters() {
+            let (answer, stack) = get_m2da_raw(g.command, &[]);
+            assert!(answer.is_err());
+            assert!(stack.is_empty(), "{stack:?}");
+            // The stack holds the file first (popped last), the table last (popped first).
+            for bad in [
+                // A table that is no int.
+                [text(""), Value::Int(2), text("Label"), text("5")],
+                // A column that is no string.
+                [text(""), Value::Int(2), Value::Int(7), Value::Int(5)],
+                // A row that is no int.
+                [text(""), Value::Float(2.0), text("Label"), Value::Int(5)],
+                // A file name that is no string.
+                [Value::Int(0), Value::Int(2), text("Label"), Value::Int(5)],
+            ] {
+                let (answer, stack) = get_m2da_raw(g.command, &bad);
+                assert!(answer.is_err(), "{}: {bad:?}", g.command);
+                assert!(!stack.contains(&g.at_5), "{stack:?}");
+            }
+        }
+    }
+
+    /// Table -1 is found by the file name popped (FindTableByName 0x004E0590), any other number by its number (FindTable
+    /// 0x004DF580), the name going with it to the host, whose `FindTable` reads the number alone. [GETM2DAINT
+    /// 0x006545DE-0x00654605; GETM2DAFLOAT 0x006548B0-0x006548D7; GETM2DARESOURCE 0x0065426E-0x0065427A (by number),
+    /// 0x00654281-0x0065428F (by name); GETM2DASTRING 0x0065401B, FindTable at 0x00654021 (by number),
+    /// 0x00654019-0x00654032 (by name)]
+    #[test]
+    fn get_m2da_getters_find_minus_one_by_name_and_others_by_number() {
+        for g in getters() {
+            let host = OneCell::default();
+            let args = [Value::Int(-1), text("Label"), Value::Int(2), text("named")];
+            assert_eq!(get_m2da(g.command, Some(&host), &args), [Value::Int(9), g.named]);
+            assert_eq!(*host.asked.borrow(), [(-1, "Label".to_owned(), 2, "named".to_owned())]);
+            let host = OneCell::default();
+            let args = [Value::Int(5), text("Label"), Value::Int(2), text("named")];
+            assert_eq!(get_m2da(g.command, Some(&host), &args), [Value::Int(9), g.at_5]);
+            assert_eq!(host.asked.borrow()[0].0, 5);
+        }
+    }
+
+    /// The column is cut of spaces and tabs at its ends only (`ECString::Trim` with 0x00ADEE0C), and handed on in its
+    /// case to the host, whose column hash (paragon-formats' `gda::hash`) lowers it (`String::ToLowerAscii` 0x004C3970
+    /// before the CRC 0x004C1150). [GETM2DAINT 0x0065461E-0x00654648; GETM2DAFLOAT 0x006548F0-0x0065491A;
+    /// GETM2DARESOURCE 0x006542AB (the cut), 0x006542BF-0x006542CE (the hash); GETM2DASTRING 0x0065404E (the cut),
+    /// 0x00654062 (the hash)]
+    #[test]
+    fn get_m2da_getters_trim_the_column_and_leave_its_case_to_the_hash() {
+        for g in getters() {
+            let host = OneCell::default();
+            let ask = |column: &str| get_m2da(g.command, Some(&host), &[Value::Int(5), text(column), Value::Int(2)]);
+            assert_eq!(ask(" \tLabel\t "), [Value::Int(9), g.at_5.clone()]);
+            assert_eq!(ask("La bel"), [Value::Int(9), g.none.clone()]);
+            assert_eq!(ask("\nLabel"), [Value::Int(9), g.none.clone()]);
+            ask("LaBeL\t");
+            assert_eq!(
+                host.columns_asked(),
+                ["Label", "La bel", "\nLabel", "LaBeL"],
+                "{}",
+                g.command
+            );
+        }
+    }
+
+    /// The row popped is handed to the table's getter as it is, the row's ID. [GETM2DAINT 0x00654658, the getter's slot
+    /// +0x28; GETM2DAFLOAT 0x0065492A, slot +0x24; GETM2DASTRING 0x00654088, slot +0x20]
+    #[test]
+    fn get_m2da_getters_hand_the_row_on_as_popped() {
+        for g in getters() {
+            let host = OneCell::default();
+            get_m2da(g.command, Some(&host), &[Value::Int(5), text("Label"), Value::Int(40)]);
+            assert_eq!(host.asked.borrow()[0].2, 40, "{}", g.command);
+        }
+    }
+
+    /// The cell is pushed as the getter's type (a resource is no string: StackPushResource 0x00A2D890, cell type 0x60), one
+    /// value, the four arguments gone and the cell beneath kept, and the command answers success (0), a cell found or
+    /// not. [GETM2DAINT 0x00654687; GETM2DAFLOAT 0x0065495C, 0x006549A2; GETM2DARESOURCE 0x00654309, 0x00654316,
+    /// 0x00654382; GETM2DASTRING 0x006540B7, 0x00654123]
+    #[test]
+    fn get_m2da_getters_push_the_cell_as_their_type_and_succeed() {
+        for g in getters() {
+            let found = get_m2da_raw(
+                g.command,
+                &[Value::Int(1), text(""), Value::Int(2), text("Label"), Value::Int(5)],
+            );
+            assert_eq!(found, (Ok(()), vec![Value::Int(1), g.at_5]));
+            let none = get_m2da_raw(g.command, &[text(""), Value::Int(2), text("Label"), Value::Int(6)]);
+            assert_eq!(none, (Ok(()), vec![g.none]));
+        }
+    }
+
+    /// The answer starts empty (0, 0.0, ""), so no table, no row or no column pushes it; with no rules loaded the lookup
+    /// is skipped, not the push. [GETM2DAINT 0x00654548, 0x0065460E; GETM2DAFLOAT 0x00654807, 0x006548E0;
+    /// GETM2DARESOURCE 0x00654298, the result constructed empty at 0x006541A4; GETM2DASTRING 0x0065403B, the result
+    /// constructed empty at 0x00653F44, no rules loaded the `JZ` at 0x0065400F]
+    #[test]
+    fn get_m2da_getters_push_the_empty_answer_for_no_table_or_cell() {
+        for g in getters() {
+            let host = OneCell::default();
+            for args in [
+                [Value::Int(6), text("Label"), Value::Int(2), text("")],
+                [Value::Int(-1), text("Label"), Value::Int(2), text("other")],
+                [Value::Int(5), text("Label"), Value::Int(3), text("")],
+                [Value::Int(5), text("Name"), Value::Int(2), text("")],
+            ] {
+                let answer = get_m2da(g.command, Some(&host), &args);
+                assert_eq!(answer, [Value::Int(9), g.none.clone()], "{}: {args:?}", g.command);
+            }
+            let no_tables = get_m2da(g.command, None, &[Value::Int(5), text("Label"), Value::Int(2)]);
+            assert_eq!(no_tables, [Value::Int(9), g.none]);
+        }
+    }
+
+    /// GetGameMode over the int 7 in `world`: the stack it leaves.
+    fn get_game_mode(world: &mut World) -> Vec<Value> {
+        let (run, stack) = script_run(world, None, GET_GAME_MODE, &[Value::Int(7)], 0);
+        assert!(run);
+        stack
+    }
+
+    /// 0x0065E4BD-0x0065E4BE: no argument is popped; one int is pushed over the cell beneath. 0x00640060 reads the current
+    /// mode's number (+0x5C): GM_EXPLORE in a new world, the mode switched to after.
+    #[test]
+    fn get_game_mode_0x0065e490_answers_the_current_mode() {
+        let mut world = World::default();
         assert_eq!(
             get_game_mode(&mut world),
             [Value::Int(7), Value::Int(GameMode::Explore as i32)]
         );
-    }
-
-    /// 0x00640060 reads the current mode's number (+0x5C): GM_EXPLORE in a new world, the mode switched to after.
-    #[test]
-    fn get_game_mode_0x0065e490_answers_the_current_mode() {
-        let mut world = crate::world::World::default();
-        assert_eq!(get_game_mode(&mut world)[1], Value::Int(GameMode::Explore as i32));
         world.ask_and_take(GameMode::Combat, false);
         assert_eq!(world.game_mode_controller().mode(), GameMode::Combat);
         assert_eq!(get_game_mode(&mut world)[1], Value::Int(GameMode::Combat as i32));
@@ -2299,7 +1709,7 @@ mod tests {
     /// 0x0065E4A0-0x0065E4B1: in GM_FLYCAM the mode the last switch left (the controller's +0x88) is pushed, not 6.
     #[test]
     fn get_game_mode_0x0065e490_answers_the_mode_flycam_left() {
-        let mut world = crate::world::World::default();
+        let mut world = World::default();
         world.ask_and_take(GameMode::Combat, false);
         world.ask_and_take(GameMode::FlyCam, false);
         assert_eq!(world.game_mode_controller().mode(), GameMode::FlyCam);
@@ -2309,7 +1719,7 @@ mod tests {
     /// 0x0065E4B1: the left mode is pushed as it is, with no second test, so FlyCam after FlyCam answers GM_FLYCAM.
     #[test]
     fn get_game_mode_0x0065e490_answers_flycam_after_flycam() {
-        let mut world = crate::world::World::default();
+        let mut world = World::default();
         world.ask_and_take(GameMode::FlyCam, false);
         world.ask_and_take(GameMode::FlyCam, true);
         assert_eq!(world.game_mode_controller().previous_mode(), GameMode::FlyCam);
@@ -2319,14 +1729,14 @@ mod tests {
     /// 0x0064006B: with no current mode object the controller answers GM_INVALID (-1), which is pushed.
     #[test]
     fn get_game_mode_0x0065e490_answers_invalid_with_no_mode() {
-        let mut world = crate::world::World::default();
+        let mut world = World::default();
         world.game_mode_controller_mut().set_mode_for_test(GameMode::Invalid);
         assert_eq!(get_game_mode(&mut world)[1], Value::Int(-1));
     }
 
-    /// A plot manager holding one plot, GUID "0123ABCD", resref "plt_bears" and PlotName strref 500, listing the flags 3 "BEARS_MET",
-    /// 130 "BEARS_DEAD" and 7 "BEARS_FLED" in that order, found as `PlotManager::FindPlot`
-    /// (0x0075E850) finds one.
+    /// A plot manager holding one plot, GUID "0123ABCD", resref "plt_bears" and PlotName strref 500, listing the flags 3
+    /// "BEARS_MET", 130 "BEARS_DEAD" and 7 "BEARS_FLED" in that order, found as `PlotManager::FindPlot` (0x0075E850)
+    /// finds one.
     fn one_plot() -> crate::test_support::Plots {
         crate::test_support::Plots::default().plot(crate::world::plots::plot::PlotData {
             guid: "0123ABCD".into(),
@@ -2344,276 +1754,169 @@ mod tests {
         })
     }
 
-    /// A script that pushes 7, then `arg`, then calls GetPlotResRef, with [`one_plot`] as the plots where `plots` is set:
-    /// whether the run ended without an error, and the stack it leaves.
-    fn get_plot_res_ref(arg: Value, plots: bool) -> (bool, Vec<Value>) {
-        use crate::scripting::machine::{Op, Script};
-        let mut world = crate::world::World::default();
-        let script = Arc::new(Script::assemble(
-            "test",
-            vec![
-                Op::Const(Value::Int(7)),
-                Op::Const(arg),
-                Op::Action {
-                    command: GET_PLOT_RES_REF,
-                    args: 1,
-                },
-                Op::Retn,
-            ],
-        ));
-        let mut machine = Machine::default();
+    /// A script that pushes 7, then `args` (the last pushed is the first popped), then calls the plot `command`, with
+    /// [`one_plot`] as the plots where `plots` is set: whether the run ended without an error, and the stack it leaves.
+    fn plot_command(command: u16, args: &[Value], plots: bool) -> (bool, Vec<Value>) {
+        let mut world = World::default();
         if plots {
             one_plot().enter(&mut world);
         }
-        let mut functions = crate::scripting::delivery::functions(&mut world);
-        let run = machine.run(&script, &mut functions).is_ok();
-        (run, machine.stack().to_vec())
+        let mut cells = vec![Value::Int(7)];
+        cells.extend_from_slice(args);
+        script_run(&mut world, None, command, &cells, args.len() as u8)
     }
 
-    fn string(s: &str) -> Value {
-        Value::String(Arc::from(s))
+    fn get_plot_res_ref(plot: &str) -> (bool, Vec<Value>) {
+        plot_command(GET_PLOT_RES_REF, &[text(plot)], true)
     }
 
-    /// 0x0065FD7A pops the one string, 0x0065FDFC pushes one string; the cell beneath stays.
+    /// GetPlotResRef 0x0065FD30: 0x0065FD7A pops the one string, 0x0065FDFC pushes one string; the cell beneath stays.
+    /// 0x0075F070: a plot named by its resref answers its resref (field 3, `GetPlotTemplateResRef` 0x0075C3E0); 0x0075E850
+    /// takes the GUID first: a plot named by its GUID answers its resref, not the GUID.
     #[test]
-    fn get_plot_res_ref_0x0065fd30_pops_one_string_and_pushes_one_string() {
-        let (run, stack) = get_plot_res_ref(string("plt_bears"), true);
-        assert!(run);
-        assert_eq!(stack, [Value::Int(7), string("plt_bears")]);
-    }
-
-    /// 0x0075F070: a plot named by its resref answers its resref (field 3, `GetPlotTemplateResRef` 0x0075C3E0).
-    #[test]
-    fn get_plot_res_ref_0x0065fd30_answers_the_resref_of_a_plot_named_by_resref() {
-        assert_eq!(get_plot_res_ref(string("plt_bears"), true).1[1], string("plt_bears"));
-    }
-
-    /// 0x0075E850 takes the GUID first: a plot named by its GUID answers its resref, not the GUID.
-    #[test]
-    fn get_plot_res_ref_0x0065fd30_answers_the_resref_of_a_plot_named_by_guid() {
-        assert_eq!(get_plot_res_ref(string("0123ABCD"), true).1[1], string("plt_bears"));
+    fn get_plot_res_ref_0x0065fd30_answers_the_resref_of_a_plot_named_by_resref_or_guid() {
+        for name in ["plt_bears", "0123ABCD"] {
+            assert_eq!(
+                get_plot_res_ref(name),
+                (true, vec![Value::Int(7), text("plt_bears")]),
+                "{name}"
+            );
+        }
     }
 
     /// 0x0065FDA2: a name no plot has (FindPlot's compares are exact, case included) leaves the empty string, pushed.
-    #[test]
-    fn get_plot_res_ref_0x0065fd30_answers_empty_for_a_plot_not_found() {
-        assert_eq!(
-            get_plot_res_ref(string("plt_wolves"), true),
-            (true, vec![Value::Int(7), string("")])
-        );
-        assert_eq!(get_plot_res_ref(string("PLT_BEARS"), true).1[1], string(""));
-        assert_eq!(get_plot_res_ref(string("0123abcd"), true).1[1], string(""));
-    }
-
     /// 0x0065FDB9/0x0065FDC3: with no plot manager the lookup is skipped, not the push: the empty string.
     #[test]
-    fn get_plot_res_ref_0x0065fd30_answers_empty_with_no_plots() {
-        assert_eq!(
-            get_plot_res_ref(string("plt_bears"), false),
-            (true, vec![Value::Int(7), string("")])
-        );
+    fn get_plot_res_ref_0x0065fd30_answers_empty_for_a_plot_not_found_or_no_plots() {
+        for name in ["plt_wolves", "PLT_BEARS", "0123abcd"] {
+            assert_eq!(get_plot_res_ref(name), (true, vec![Value::Int(7), text("")]), "{name}");
+        }
+        let no_plots = plot_command(GET_PLOT_RES_REF, &[text("plt_bears")], false);
+        assert_eq!(no_plots, (true, vec![Value::Int(7), text("")]));
     }
 
     /// 0x0065FD94: an argument that is not a string fails the pop, and the command fails with nothing pushed.
     #[test]
     fn get_plot_res_ref_0x0065fd30_fails_without_a_string() {
-        let (run, stack) = get_plot_res_ref(Value::Int(3), true);
+        let (run, stack) = plot_command(GET_PLOT_RES_REF, &[Value::Int(3)], true);
         assert!(!run);
         assert!(!stack.iter().any(|v| matches!(v, Value::String(_))), "{stack:?}");
     }
 
-    /// A script that pushes 7, then `args` (the last pushed is the first popped), then calls GetPlotFlagName, with
-    /// [`one_plot`] as the plots where `plots` is set: whether the run ended without an error, and the stack it leaves.
-    fn plot_flag_name(args: Vec<Value>, plots: bool) -> (bool, Vec<Value>) {
-        use crate::scripting::machine::{Op, Script};
-        let mut world = crate::world::World::default();
-        let mut ops = vec![Op::Const(Value::Int(7))];
-        ops.extend(args.into_iter().map(Op::Const));
-        ops.push(Op::Action {
-            command: GET_PLOT_FLAG_NAME,
-            args: 2,
-        });
-        ops.push(Op::Retn);
-        let script = Arc::new(Script::assemble("test", ops));
-        let mut machine = Machine::default();
-        if plots {
-            one_plot().enter(&mut world);
-        }
-        let mut functions = crate::scripting::delivery::functions(&mut world);
-        let run = machine.run(&script, &mut functions).is_ok();
-        (run, machine.stack().to_vec())
-    }
-
     /// GetPlotFlagName(strPlot, nFlag) as a script calls it: the flag pushed first, the plot last.
     fn get_plot_flag_name(plot: &str, flag: i32) -> Value {
-        let (run, stack) = plot_flag_name(vec![Value::Int(flag), string(plot)], true);
+        let (run, stack) = plot_command(GET_PLOT_FLAG_NAME, &[Value::Int(flag), text(plot)], true);
         assert!(run);
-        assert_eq!(stack.len(), 2, "{stack:?}");
-        stack[1].clone()
+        let [Value::Int(7), name] = stack.as_slice() else {
+            panic!("{stack:?}");
+        };
+        name.clone()
     }
 
-    /// 0x0065FFFA pops the plot string first, 0x00660029 the flag int second; one string is pushed over the cell beneath.
-    #[test]
-    fn get_plot_flag_name_0x0065ffb0_pops_the_plot_then_the_flag_and_pushes_one_string() {
-        let (run, stack) = plot_flag_name(vec![Value::Int(7), string("plt_bears")], true);
-        assert!(run);
-        assert_eq!(stack, [Value::Int(7), string("BEARS_FLED")]);
-    }
-
-    /// 0x0075C600 over FindFlagStruct 0x0075C250: the name of the flag whose id is asked, wherever it is in the list, a
-    /// defined flag (128 and up) as well as a stored one.
+    /// GetPlotFlagName 0x0065FFB0: 0x0065FFFA pops the plot string first, 0x00660029 the flag int second; one string is
+    /// pushed over the cell beneath. 0x0075C600 over FindFlagStruct 0x0075C250: the name of the flag whose id is asked,
+    /// wherever it is in the list, a defined flag (128 and up) as well as a stored one; FindPlot 0x0075E850: the plot
+    /// named by its GUID answers as when named by its resref.
     #[test]
     fn get_plot_flag_name_0x0065ffb0_answers_the_name_of_the_flag_with_that_id() {
-        assert_eq!(get_plot_flag_name("plt_bears", 3), string("BEARS_MET"));
-        assert_eq!(get_plot_flag_name("plt_bears", 130), string("BEARS_DEAD"));
-        assert_eq!(get_plot_flag_name("plt_bears", 7), string("BEARS_FLED"));
+        for plot in ["plt_bears", "0123ABCD"] {
+            assert_eq!(get_plot_flag_name(plot, 3), text("BEARS_MET"));
+            assert_eq!(get_plot_flag_name(plot, 130), text("BEARS_DEAD"));
+            assert_eq!(get_plot_flag_name(plot, 7), text("BEARS_FLED"));
+        }
     }
 
-    /// FindPlot 0x0075E850: the plot named by its GUID answers as when named by its resref.
+    /// 0x0075C655: a flag id the plot does not list answers "". 0x0075F47E: a plot not found (FindPlot's compares exact,
+    /// case included) leaves the empty string. 0x0066004D/0x00660057: with no plot manager the lookup is skipped, not the
+    /// push.
     #[test]
-    fn get_plot_flag_name_0x0065ffb0_finds_the_plot_by_guid_or_resref() {
-        assert_eq!(get_plot_flag_name("0123ABCD", 130), string("BEARS_DEAD"));
-        assert_eq!(get_plot_flag_name("plt_bears", 130), string("BEARS_DEAD"));
-    }
-
-    /// 0x0075C655: a flag id the plot does not list answers "".
-    #[test]
-    fn get_plot_flag_name_0x0065ffb0_answers_empty_for_a_flag_not_listed() {
-        assert_eq!(get_plot_flag_name("plt_bears", 4), string(""));
-        assert_eq!(get_plot_flag_name("plt_bears", 0), string(""));
-        assert_eq!(get_plot_flag_name("plt_bears", -1), string(""));
-    }
-
-    /// 0x0075F47E: a plot not found (FindPlot's compares exact, case included) leaves the empty string.
-    #[test]
-    fn get_plot_flag_name_0x0065ffb0_answers_empty_for_a_plot_not_found() {
-        assert_eq!(get_plot_flag_name("plt_wolves", 3), string(""));
-        assert_eq!(get_plot_flag_name("PLT_BEARS", 3), string(""));
-    }
-
-    /// 0x0066004D/0x00660057: with no plot manager the lookup is skipped, not the push.
-    #[test]
-    fn get_plot_flag_name_0x0065ffb0_answers_empty_with_no_plots() {
-        assert_eq!(
-            plot_flag_name(vec![Value::Int(3), string("plt_bears")], false),
-            (true, vec![Value::Int(7), string("")])
-        );
+    fn get_plot_flag_name_0x0065ffb0_answers_empty_for_a_flag_or_plot_not_found() {
+        for flag in [4, 0, -1] {
+            assert_eq!(get_plot_flag_name("plt_bears", flag), text(""), "{flag}");
+        }
+        for plot in ["plt_wolves", "PLT_BEARS"] {
+            assert_eq!(get_plot_flag_name(plot, 3), text(""), "{plot}");
+        }
+        let no_plots = plot_command(GET_PLOT_FLAG_NAME, &[Value::Int(3), text("plt_bears")], false);
+        assert_eq!(no_plots, (true, vec![Value::Int(7), text("")]));
     }
 
     /// 0x00660014 (and 0x00660030 to it): a plot that is not a string or a flag that is not an int fails the command with
     /// nothing pushed.
     #[test]
     fn get_plot_flag_name_0x0065ffb0_fails_without_a_string_and_an_int() {
-        let (run, stack) = plot_flag_name(vec![Value::Int(3), Value::Int(5)], true);
+        let (run, stack) = plot_command(GET_PLOT_FLAG_NAME, &[Value::Int(3), Value::Int(5)], true);
         assert!(!run);
         assert!(!stack.iter().any(|v| matches!(v, Value::String(_))), "{stack:?}");
-        let (run, stack) = plot_flag_name(vec![string("x"), string("plt_bears")], true);
+        let (run, stack) = plot_command(GET_PLOT_FLAG_NAME, &[text("x"), text("plt_bears")], true);
         assert!(!run);
         assert!(
-            !stack.iter().any(|v| *v == string("") || *v == string("BEARS_MET")),
+            !stack.iter().any(|v| *v == text("") || *v == text("BEARS_MET")),
             "{stack:?}"
         );
     }
 
-    /// A script that pushes 7, then `arg`, then calls GetPlotName (GET_PLOT_ENTRY_NAME), with [`one_plot`] as the plots
-    /// where `plots` is set: whether the run ended without an error, and the stack it leaves.
-    fn get_plot_name(arg: Value, plots: bool) -> (bool, Vec<Value>) {
-        use crate::scripting::machine::{Op, Script};
-        let mut world = crate::world::World::default();
-        let script = Arc::new(Script::assemble(
-            "test",
-            vec![
-                Op::Const(Value::Int(7)),
-                Op::Const(arg),
-                Op::Action {
-                    command: GET_PLOT_ENTRY_NAME,
-                    args: 1,
-                },
-                Op::Retn,
-            ],
-        ));
-        let mut machine = Machine::default();
-        if plots {
-            one_plot().enter(&mut world);
+    fn get_plot_name(plot: &str) -> (bool, Vec<Value>) {
+        plot_command(GET_PLOT_ENTRY_NAME, &[text(plot)], true)
+    }
+
+    /// GetPlotName (GET_PLOT_ENTRY_NAME) 0x00660390: 0x006603DD pops the one string, 0x00660462 pushes one int; the cell
+    /// beneath stays. 0x00660457: the id of the plot's PlotName (field 0x32D0, `Plots::GetPlotName` 0x0075C430), the
+    /// plot named by resref; FindPlot 0x0075E850 takes the GUID first: the plot named by its GUID answers the same id.
+    #[test]
+    fn get_plot_name_0x00660390_answers_the_plot_names_id_by_resref_or_guid() {
+        for name in ["plt_bears", "0123ABCD"] {
+            assert_eq!(
+                get_plot_name(name),
+                (true, vec![Value::Int(7), Value::Int(500)]),
+                "{name}"
+            );
         }
-        let mut functions = crate::scripting::delivery::functions(&mut world);
-        let run = machine.run(&script, &mut functions).is_ok();
-        (run, machine.stack().to_vec())
-    }
-
-    /// 0x006603DD pops the one string, 0x00660462 pushes one int; the cell beneath stays.
-    #[test]
-    fn get_plot_name_0x00660390_pops_one_string_and_pushes_one_int() {
-        assert_eq!(
-            get_plot_name(string("plt_bears"), true),
-            (true, vec![Value::Int(7), Value::Int(500)])
-        );
-    }
-
-    /// 0x00660457: the id of the plot's PlotName (field 0x32D0, `Plots::GetPlotName` 0x0075C430), the plot named by resref.
-    #[test]
-    fn get_plot_name_0x00660390_answers_the_plot_names_id_by_resref() {
-        assert_eq!(get_plot_name(string("plt_bears"), true).1[1], Value::Int(500));
-    }
-
-    /// FindPlot 0x0075E850 takes the GUID first: the plot named by its GUID answers the same id.
-    #[test]
-    fn get_plot_name_0x00660390_answers_the_plot_names_id_by_guid() {
-        assert_eq!(get_plot_name(string("0123ABCD"), true).1[1], Value::Int(500));
     }
 
     /// 0x0075EDAE: a plot not found (the compares exact, case included) leaves the default LocString, id -1.
-    #[test]
-    fn get_plot_name_0x00660390_answers_minus_one_for_a_plot_not_found() {
-        assert_eq!(get_plot_name(string("plt_wolves"), true).1[1], Value::Int(-1));
-        assert_eq!(get_plot_name(string("PLT_BEARS"), true).1[1], Value::Int(-1));
-        assert_eq!(get_plot_name(string("0123abcd"), true).1[1], Value::Int(-1));
-    }
-
     /// 0x0066041C/0x00660426: with no plot manager the lookup is skipped, not the push: -1.
     #[test]
-    fn get_plot_name_0x00660390_answers_minus_one_with_no_plots() {
-        assert_eq!(
-            get_plot_name(string("plt_bears"), false),
-            (true, vec![Value::Int(7), Value::Int(-1)])
+    fn get_plot_name_0x00660390_answers_minus_one_for_a_plot_not_found_or_no_plots() {
+        for name in ["plt_wolves", "PLT_BEARS", "0123abcd"] {
+            assert_eq!(get_plot_name(name).1[1], Value::Int(-1), "{name}");
+        }
+        let no_plots = plot_command(GET_PLOT_ENTRY_NAME, &[text("plt_bears")], false);
+        assert_eq!(no_plots, (true, vec![Value::Int(7), Value::Int(-1)]));
+    }
+
+    /// 0x006603F7: an argument that is not a string fails the command, nothing pushed.
+    #[test]
+    fn get_plot_name_0x00660390_fails_without_a_string() {
+        let (run, stack) = plot_command(GET_PLOT_ENTRY_NAME, &[Value::Float(1.0)], true);
+        assert!(!run);
+        assert!(
+            !stack.contains(&Value::Int(500)) && !stack.contains(&Value::Int(-1)),
+            "{stack:?}"
         );
     }
 
-    /// A script that pushes 7, then calls GetHero in `world`: the stack it leaves.
-    fn get_hero(world: &mut crate::world::World) -> Vec<Value> {
-        use crate::scripting::machine::{Op, Script};
-        let script = Arc::new(Script::assemble(
-            "test",
-            vec![
-                Op::Const(Value::Int(7)),
-                Op::Action {
-                    command: GET_HERO,
-                    args: 0,
-                },
-                Op::Retn,
-            ],
-        ));
-        let mut machine = Machine::default();
-        machine
-            .run(&script, &mut crate::scripting::delivery::functions(world))
-            .unwrap();
-        machine.stack().to_vec()
+    /// `command`, which takes no argument, run over the int 7 in `world`: the stack it leaves.
+    fn no_argument(world: &mut World, command: u16) -> Vec<Value> {
+        let (run, stack) = script_run(world, None, command, &[Value::Int(7)], 0);
+        assert!(run, "{command}");
+        stack
     }
 
-    /// 0x00660AC3: no argument is popped; one object is pushed over the cell beneath.
+    /// GetHero 0x00660AA0: 0x00660AC3: no argument is popped; one object is pushed over the cell beneath.
     #[test]
     fn get_hero_0x00660aa0_pops_nothing_and_pushes_one_object() {
-        let mut world = crate::world::World::default();
+        let mut world = World::default();
         let hero = world.hero();
         assert_ne!(hero, OBJECT_INVALID);
-        assert_eq!(get_hero(&mut world), [Value::Int(7), Value::Object(hero)]);
+        assert_eq!(no_argument(&mut world, GET_HERO), [Value::Int(7), Value::Object(hero)]);
     }
 
     /// `CCParty::GetHero` 0x0062F390 reads the hero slot (+0x1F8), not the leader (+0x1E8): with a follower made the
     /// leader, the hero is still the creature CreateHero made, the one IsHero answers TRUE for.
     #[test]
     fn get_hero_0x00660aa0_answers_the_hero_not_the_leader() {
-        let mut world = crate::world::World::default();
+        let mut world = World::default();
         let hero = world.hero();
         let follower = world.add(
             ObjectType::Creature,
@@ -2624,54 +1927,30 @@ mod tests {
         );
         crate::game::party::membership::set_leader(&mut world, follower);
         assert_eq!(crate::game::party::membership::leader(world.party_state()), follower);
-        let stack = get_hero(&mut world);
-        assert_eq!(stack[1], Value::Object(hero));
+        assert_eq!(no_argument(&mut world, GET_HERO)[1], Value::Object(hero));
         assert!(world.is_hero(hero));
         assert!(!world.is_hero(follower));
     }
 
-    /// 0x006603F7: an argument that is not a string fails the command, nothing pushed.
-    #[test]
-    fn get_plot_name_0x00660390_fails_without_a_string() {
-        let (run, stack) = get_plot_name(Value::Float(1.0), true);
-        assert!(!run);
-        assert!(
-            !stack.contains(&Value::Int(500)) && !stack.contains(&Value::Int(-1)),
-            "{stack:?}"
-        );
-    }
-
-    /// A script that pushes 7, then `arg`, then calls SetCreaturesGlobalMaxTimeBeforeDecay: whether the run ended
-    /// without an error, and the stack it leaves.
-    fn set_time_before_decay(world: &mut crate::world::World, arg: Value) -> (bool, Vec<Value>) {
-        use crate::scripting::machine::{Op, Script};
-        let script = Arc::new(Script::assemble(
-            "test",
-            vec![
-                Op::Const(Value::Int(7)),
-                Op::Const(arg),
-                Op::Action {
-                    command: SET_CREATURES_GLOBAL_MAX_TIME_BEFORE_DECAY,
-                    args: 1,
-                },
-                Op::Retn,
-            ],
-        ));
-        let mut machine = Machine::default();
-        let run = machine
-            .run(&script, &mut crate::scripting::delivery::functions(world))
-            .is_ok();
-        (run, machine.stack().to_vec())
+    /// SetCreaturesGlobalMaxTimeBeforeDecay(arg) over the int 7: whether the run ended without an error, and the stack it
+    /// leaves.
+    fn set_time_before_decay(world: &mut World, arg: Value) -> (bool, Vec<Value>) {
+        script_run(
+            world,
+            None,
+            SET_CREATURES_GLOBAL_MAX_TIME_BEFORE_DECAY,
+            &[Value::Int(7), arg],
+            1,
+        )
     }
 
     /// 0x00665662: the popped int is stored as the global time before decay ([0x00C021C4]), in milliseconds as given;
     /// the handler returns 0 (0x00665668) and pushes nothing, the cell beneath left where it was.
     #[test]
     fn set_creatures_time_before_decay_0x00665630_stores_the_int_and_pushes_nothing() {
-        let mut world = crate::world::World::default();
-        let (run, stack) = set_time_before_decay(&mut world, Value::Int(90_000));
-        assert!(run);
-        assert_eq!(stack, [Value::Int(7)]);
+        let mut world = World::default();
+        let answer = set_time_before_decay(&mut world, Value::Int(90_000));
+        assert_eq!(answer, (true, vec![Value::Int(7)]));
         assert_eq!(world.deaths().decay.total_ms, 90_000.0);
     }
 
@@ -2679,98 +1958,69 @@ mod tests {
     /// stored as given (no clamp between 0x0066565F and 0x00665662): 0 and a negative included; a later call replaces it.
     #[test]
     fn set_creatures_time_before_decay_0x00665630_replaces_the_default_with_any_int() {
-        let mut world = crate::world::World::default();
+        let mut world = World::default();
         assert_eq!(world.deaths().decay.total_ms, crate::game::combat::decay::TOTAL_MS);
         assert_eq!(world.deaths().decay.saved_total(false), None);
         set_time_before_decay(&mut world, Value::Int(5000));
         assert_eq!(world.deaths().decay.total_ms, 5000.0);
         // The save keeps the time once a script changed the default (SavegameCreatureTimeBeforeDecay).
         assert_eq!(world.deaths().decay.saved_total(false), Some(5000));
-        set_time_before_decay(&mut world, Value::Int(0));
-        assert_eq!(world.deaths().decay.total_ms, 0.0);
-        set_time_before_decay(&mut world, Value::Int(-1));
-        assert_eq!(world.deaths().decay.total_ms, -1.0);
-        set_time_before_decay(&mut world, Value::Int(i32::MAX));
-        assert_eq!(world.deaths().decay.total_ms, f64::from(i32::MAX));
+        for ms in [0, -1, i32::MAX] {
+            set_time_before_decay(&mut world, Value::Int(ms));
+            assert_eq!(world.deaths().decay.total_ms, f64::from(ms));
+        }
     }
 
     /// 0x0066564A: when StackPopInteger (0x00A2F3C0) fails, the command fails (0xFFFFFD81, 0x0066564C) and the global
     /// is left as it was.
     #[test]
     fn set_creatures_time_before_decay_0x00665630_fails_without_an_int_and_keeps_the_global() {
-        let mut world = crate::world::World::default();
+        let mut world = World::default();
         set_time_before_decay(&mut world, Value::Int(30_000));
-        let (run, _) = set_time_before_decay(&mut world, Value::String(Arc::from("90000")));
-        assert!(!run);
-        assert_eq!(world.deaths().decay.total_ms, 30_000.0);
-        let (run, _) = set_time_before_decay(&mut world, Value::Float(1.0));
-        assert!(!run);
-        assert_eq!(world.deaths().decay.total_ms, 30_000.0);
+        for arg in [text("90000"), Value::Float(1.0)] {
+            assert!(!set_time_before_decay(&mut world, arg).0);
+            assert_eq!(world.deaths().decay.total_ms, 30_000.0);
+        }
     }
 
-    /// A script that pushes 7, then calls GetPartyLeader: the stack it leaves.
-    fn get_party_leader(world: &mut crate::world::World) -> Vec<Value> {
-        use crate::scripting::machine::{Op, Script};
-        let script = Arc::new(Script::assemble(
-            "test",
-            vec![
-                Op::Const(Value::Int(7)),
-                Op::Action {
-                    command: GET_PARTY_LEADER,
-                    args: 0,
-                },
-                Op::Retn,
-            ],
-        ));
-        let mut machine = Machine::default();
-        machine
-            .run(&script, &mut crate::scripting::delivery::functions(world))
-            .unwrap();
-        machine.stack().to_vec()
-    }
-
-    /// 0x0066AC47: nothing is popped; one object is pushed over the cell beneath.
-    #[test]
-    fn get_party_leader_0x0066ac20_pops_nothing_and_pushes_one_object() {
-        let mut world = crate::world::World::default();
-        let hero = world.hero();
-        assert_eq!(get_party_leader(&mut world), [Value::Int(7), Value::Object(hero)]);
-    }
-
-    /// 0x0066AC33: with a party, its leader (+0x1E8): the hero, the first member to join, until SetPartyLeader makes
-    /// another creature the leader.
+    /// GetPartyLeader 0x0066AC20: 0x0066AC47: nothing is popped; one object is pushed over the cell beneath. 0x0066AC33:
+    /// with a party, its leader (+0x1E8): the hero, the first member to join, until SetPartyLeader makes another creature
+    /// the leader.
     #[test]
     fn get_party_leader_0x0066ac20_answers_the_partys_leader() {
-        let mut world = crate::world::World::default();
+        let mut world = World::default();
         let hero = world.hero();
-        assert_eq!(get_party_leader(&mut world)[1], Value::Object(hero));
+        assert_eq!(
+            no_argument(&mut world, GET_PARTY_LEADER),
+            [Value::Int(7), Value::Object(hero)]
+        );
         let follower = world.add(ObjectType::Creature, "follower", "", world.module(), Vec3::ZERO);
         crate::game::party::membership::set_leader(&mut world, follower);
-        assert_eq!(get_party_leader(&mut world)[1], Value::Object(follower));
+        assert_eq!(no_argument(&mut world, GET_PARTY_LEADER)[1], Value::Object(follower));
     }
 
     /// +0x1E8 is the leader, not the controlled creature: a switch of control (0x006368F0 only compares it) leaves the
     /// answer as it was.
     #[test]
     fn get_party_leader_0x0066ac20_answers_the_leader_not_the_controlled_creature() {
-        let mut world = crate::world::World::default();
+        let mut world = World::default();
         let hero = world.hero();
         let follower = world.add(ObjectType::Creature, "follower", "", world.module(), Vec3::ZERO);
         crate::game::party::selection::set_selection(&mut world, follower, false);
-        assert_eq!(get_party_leader(&mut world)[1], Value::Object(hero));
+        assert_eq!(no_argument(&mut world, GET_PARTY_LEADER)[1], Value::Object(hero));
     }
 
     /// 0x0066AC27 then the JZ at 0x0066AC31: with no party (`CClientExoApp::GetParty` 0x005D57C0 answering 0), the
     /// answer is OBJECT_INVALID, not the hero.
     #[test]
     fn get_party_leader_0x0066ac20_answers_object_invalid_without_a_party() {
-        let mut world = crate::world::World::default();
+        let mut world = World::default();
         let party = world.party();
         world.destroy(party);
         assert!(crate::game::party::membership::get_party(&world).is_none());
         assert_ne!(world.hero(), OBJECT_INVALID);
         assert_eq!(
-            get_party_leader(&mut world),
+            no_argument(&mut world, GET_PARTY_LEADER),
             [Value::Int(7), Value::Object(OBJECT_INVALID)]
         );
     }
@@ -2778,31 +2028,8 @@ mod tests {
     /// A script that pushes 7, then `target`, `entry` and `channel` (the channel on top, the first popped), then calls
     /// LogTrace: whether the run ended without an error, the stack it leaves and the log lines written.
     fn log_trace(channel: Value, entry: Value, target: Value) -> (bool, Vec<Value>, Vec<String>) {
-        use crate::scripting::machine::{Op, Script};
-        let mut world = crate::world::World::default();
-        let script = Arc::new(Script::assemble(
-            "test",
-            vec![
-                Op::Const(Value::Int(7)),
-                Op::Const(target),
-                Op::Const(entry),
-                Op::Const(channel),
-                Op::Action {
-                    command: LOG_TRACE,
-                    args: 3,
-                },
-                Op::Retn,
-            ],
-        ));
-        let mut machine = Machine::default();
-        let mut functions = crate::scripting::delivery::functions(&mut world);
-        let run = machine.run(&script, &mut functions).is_ok();
-        let log = functions.game.printed().to_vec();
-        (run, machine.stack().to_vec(), log)
-    }
-
-    fn text(s: &str) -> Value {
-        Value::String(Arc::from(s))
+        let cells = [Value::Int(7), target, entry, channel];
+        script_run_logged(&mut World::default(), None, LOG_TRACE, &cells, 3)
     }
 
     /// 0x006688FA, 0x00668921, 0x0066894C: the int, the string and the object are all popped, and nothing is pushed
@@ -2830,9 +2057,9 @@ mod tests {
     /// world has, the same id in each) and OBJECT_INVALID give the same line.
     #[test]
     fn log_trace_0x006688a0_keeps_the_target_out_of_the_line() {
-        let hero = crate::world::World::default().hero();
+        let hero = World::default().hero();
         assert_ne!(hero, OBJECT_INVALID);
-        assert_eq!(crate::world::World::default().hero(), hero);
+        assert_eq!(World::default().hero(), hero);
         let (run, _, with_hero) = log_trace(Value::Int(2), text("hello"), Value::Object(hero));
         assert!(run);
         let (_, _, without) = log_trace(Value::Int(2), text("hello"), Value::Object(OBJECT_INVALID));
@@ -2840,172 +2067,51 @@ mod tests {
         assert_eq!(with_hero, [format!("[{SCRIPT_LOG_CHANNEL}] hello")]);
     }
 
-    /// 0x00668905: a channel that is not an int fails the command (0x00668910), nothing logged.
+    /// A pop that fails fails the command, nothing logged: a channel that is not an int (0x00668905, failing at
+    /// 0x00668910), an entry that is not a string (0x00668928, failing at 0x00668937), a target that is not an object
+    /// (0x00668953, to 0x00668937).
     #[test]
-    fn log_trace_0x006688a0_fails_without_an_int_and_logs_nothing() {
-        let (run, _, log) = log_trace(Value::Float(1.0), text("hello"), Value::Object(OBJECT_INVALID));
-        assert!(!run);
-        assert!(log.is_empty(), "{log:?}");
-    }
-
-    /// 0x00668928: an entry that is not a string fails the command (0x00668937), nothing logged.
-    #[test]
-    fn log_trace_0x006688a0_fails_without_a_string_and_logs_nothing() {
-        let (run, _, log) = log_trace(Value::Int(1), Value::Int(3), Value::Object(OBJECT_INVALID));
-        assert!(!run);
-        assert!(log.is_empty(), "{log:?}");
-    }
-
-    /// 0x00668953: a target that is not an object fails the command (to 0x00668937), nothing logged.
-    #[test]
-    fn log_trace_0x006688a0_fails_without_an_object_and_logs_nothing() {
-        let (run, _, log) = log_trace(Value::Int(1), text("hello"), Value::Int(4));
-        assert!(!run);
-        assert!(log.is_empty(), "{log:?}");
-    }
-
-    /// GetCreatureProperty(o, property, kind) as a script calls it, over the int 7: the kind pushed first, the object
-    /// last. The stack it leaves.
-    fn get_creature_property(
-        world: &mut crate::world::World,
-        o: u32,
-        property: i32,
-        kind: impl crate::test_support::ValueKindNumber,
-    ) -> Vec<Value> {
-        use crate::scripting::machine::{Op, Script};
-        let ops = vec![
-            Op::Const(Value::Int(7)),
-            Op::Const(Value::Int(kind.number())),
-            Op::Const(Value::Int(property)),
-            Op::Const(Value::Object(o)),
-            Op::Action {
-                command: GET_CREATURE_PROPERTY,
-                args: 3,
-            },
-            Op::Retn,
-        ];
-        let script = Arc::new(Script::assemble("test", ops));
-        let mut machine = Machine::default();
-        machine
-            .run(&script, &mut crate::scripting::delivery::functions(world))
-            .unwrap();
-        machine.stack().to_vec()
-    }
-
-    /// GetCreatureProperty 0x0066D0E0 pops the object, the property, then the value type (0x0066CF6E, 0x0066CF8C,
-    /// 0x0066CFA8 in the helper 0x0066CF60) and pushes one float (0x0066D105) over the cell beneath.
-    #[test]
-    fn get_creature_property_0x0066d0e0_pops_object_property_type_and_pushes_one_float() {
-        use crate::world::properties::BASE;
-        let (mut w, c, _) = set_creature_property_world();
-        assert_eq!(
-            get_creature_property(&mut w, c, ATTRIBUTE, BASE),
-            [Value::Int(7), Value::Float(10.0)]
-        );
-    }
-
-    /// The helper's jump table (0x0066CFEF): 1 the total (0x006435C0), 2 the base (0x006436B0), 3 the current
-    /// (0x006437A0), 4 the modifier (0x00643890).
-    #[test]
-    fn get_creature_property_0x0066d0e0_answers_total_base_current_modifier_by_type() {
-        use crate::world::properties::{BASE, CURRENT, MODIFIER, TOTAL};
-        let (mut w, c, _) = set_creature_property_world();
-        let props = w.properties_mut(c).unwrap();
-        props.store(crate::game::combat::HEALTH, MODIFIER, 6.0);
-        props.store(crate::game::combat::HEALTH, CURRENT, 20.0);
-        let health = crate::game::combat::HEALTH;
-        assert_eq!(get_creature_property(&mut w, c, health, TOTAL)[1], Value::Float(56.0));
-        assert_eq!(get_creature_property(&mut w, c, health, BASE)[1], Value::Float(50.0));
-        assert_eq!(get_creature_property(&mut w, c, health, CURRENT)[1], Value::Float(20.0));
-        assert_eq!(get_creature_property(&mut w, c, health, MODIFIER)[1], Value::Float(6.0));
-    }
-
-    /// The value is pushed as the property's float (FLD/FSTP at 0x0066D0F8-0x0066D102, no `_ftol2_sse`): 12.75 stays
-    /// 12.75, -2.5 stays -2.5.
-    #[test]
-    fn get_creature_property_0x0066d0e0_pushes_the_float_untruncated() {
-        use crate::world::properties::{BASE, MODIFIER};
-        let (mut w, c, _) = set_creature_property_world();
-        let props = w.properties_mut(c).unwrap();
-        props.store(ATTRIBUTE, BASE, 12.75);
-        props.store(ATTRIBUTE, MODIFIER, -2.5);
-        assert_eq!(
-            get_creature_property(&mut w, c, ATTRIBUTE, BASE)[1],
-            Value::Float(12.75)
-        );
-        assert_eq!(
-            get_creature_property(&mut w, c, ATTRIBUTE, MODIFIER)[1],
-            Value::Float(-2.5)
-        );
-    }
-
-    /// A value type outside 1 to 4 leaves the -1.0 (0x00AE2E00, stored at 0x0066D0EB; the JA at 0x0066CFE9).
-    #[test]
-    fn get_creature_property_0x0066d0e0_answers_minus_one_for_a_type_outside_1_to_4() {
-        let (mut w, c, _) = set_creature_property_world();
-        for kind in [0, 5, -1, 100] {
-            assert_eq!(
-                get_creature_property(&mut w, c, ATTRIBUTE, kind)[1],
-                Value::Float(-1.0),
-                "type {kind}"
-            );
+    fn log_trace_0x006688a0_fails_where_a_pop_fails_and_logs_nothing() {
+        for (channel, entry, target) in [
+            (Value::Float(1.0), text("hello"), Value::Object(OBJECT_INVALID)),
+            (Value::Int(1), Value::Int(3), Value::Object(OBJECT_INVALID)),
+            (Value::Int(1), text("hello"), Value::Int(4)),
+        ] {
+            let (run, _, log) = log_trace(channel, entry, target);
+            assert!(!run);
+            assert!(log.is_empty(), "{log:?}");
         }
     }
 
-    /// Anything `GetCreatureById` (0x005D58C0) finds no creature for answers -1.0 (the JZ at 0x0066CFC3): a placeable
-    /// holding health of its own, an item, an invalid id.
-    #[test]
-    fn get_creature_property_0x0066d0e0_answers_minus_one_for_anything_not_a_creature() {
-        use crate::world::properties::{BASE, CURRENT, TOTAL};
-        let (mut w, c, p) = set_creature_property_world();
-        let area = w.place(c).unwrap().area;
-        let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
-        for o in [p, item, OBJECT_INVALID] {
-            for kind in [TOTAL, BASE, CURRENT] {
-                assert_eq!(
-                    get_creature_property(&mut w, o, crate::game::combat::HEALTH, kind)[1],
-                    Value::Float(-1.0)
-                );
-            }
-        }
-    }
-
-    /// Runs one command with [`two_strings`] as the talk table: the stack it leaves.
-    fn run_named(world: &mut World, command: u16, args: &[Value]) -> Vec<Value> {
-        use crate::scripting::machine::{Op, Script};
-        let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
-        ops.push(Op::Action {
-            command,
-            args: args.len() as u8,
-        });
-        ops.push(Op::Retn);
-        let script = Arc::new(Script::assemble("test", ops));
-        let mut machine = Machine::default();
-        let data = two_strings();
-        let mut functions = crate::scripting::delivery::functions(world);
-        functions.game.tables = Some(&data);
-        machine.run(&script, &mut functions).unwrap();
-        machine.stack().to_vec()
+    /// `command` called with `popped` (the first popped first) and [`two_strings`] as the talk table: the stack it leaves.
+    fn with_strings(world: &mut World, command: u16, popped: &[Value]) -> Vec<Value> {
+        let cells: Vec<Value> = popped.iter().rev().cloned().collect();
+        let (run, stack) = script_run(world, Some(&two_strings()), command, &cells, popped.len() as u8);
+        assert!(run, "{command}");
+        stack
     }
 
     /// GetName(object) as a script calls it.
     fn get_name(world: &mut World, o: u32) -> Vec<Value> {
-        run_named(world, GET_NAME, &[Value::Object(o)])
+        with_strings(world, GET_NAME, &[Value::Object(o)])
     }
 
     /// GetName (0x0066BBA0): an object found by `GetObjectById` (0x0066BC1D) answers its name attribute's text (+0xD4,
     /// `LocString::GetText` at 0x0066BC33): the text SetName gave it, also over a strref SetLocName gave before (the text is
-    /// there, so `GetText` 0x004D1EB0 does not look the strref up).
+    /// there, so `GetText` 0x004D1EB0 does not look the strref up). One object popped, one string pushed (0x0066BCB7);
+    /// the name is left as it was.
     #[test]
     fn get_name_0x0066bba0_answers_the_name_set_name_gave() {
         use crate::scripting::commands::names::{SET_LOC_NAME, SET_NAME};
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        run_named(&mut w, SET_NAME, &[Value::Object(c), text("Rex")]);
+        with_strings(&mut w, SET_NAME, &[Value::Object(c), text("Rex")]);
         assert_eq!(get_name(&mut w, c), [text("Rex")]);
+        assert_eq!(get_name(&mut w, c), [text("Rex")]);
+        assert_eq!(w.get(c).unwrap().name.text.as_deref(), Some("Rex"));
         let d = creature(&mut w, area, 0, Vec3::ZERO);
-        run_named(&mut w, SET_LOC_NAME, &[Value::Object(d), Value::Int(42)]);
-        run_named(&mut w, SET_NAME, &[Value::Object(d), text("Rex")]);
+        with_strings(&mut w, SET_LOC_NAME, &[Value::Object(d), Value::Int(42)]);
+        with_strings(&mut w, SET_NAME, &[Value::Object(d), text("Rex")]);
         assert_eq!(get_name(&mut w, d), [text("Rex")]);
     }
 
@@ -3015,38 +2121,29 @@ mod tests {
         use crate::scripting::commands::names::{SET_LOC_NAME, SET_NAME};
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        run_named(&mut w, SET_NAME, &[Value::Object(c), text("Rex")]);
-        run_named(&mut w, SET_LOC_NAME, &[Value::Object(c), Value::Int(42)]);
+        with_strings(&mut w, SET_NAME, &[Value::Object(c), text("Rex")]);
+        with_strings(&mut w, SET_LOC_NAME, &[Value::Object(c), Value::Int(42)]);
         assert_eq!(get_name(&mut w, c), [text("Ostagar")]);
     }
 
     /// GetName (0x0066BBA0): an area (`GetAreaById` at 0x0066BC4F) answers the text of its `.are` Name LocString (+0x158,
-    /// 0x0066BC5E), not its tag; one with no Name answers the LocString's default, "".
+    /// 0x0066BC5E), not its tag; one with no Name answers the LocString's default, "". The branch at 0x0066BC58 has that
+    /// one `LocString::GetText` of the area's +0x158; the +0xD4 name attribute is the object branch's (0x0066BC26), so a
+    /// name string held on an area changes nothing of its answer.
     #[test]
     fn get_name_0x0066bba0_an_area_answers_its_are_name() {
         use crate::world::area as area_rules;
         use crate::world::state::script_variables::Locals;
-        let mut w = World::default();
-        let named = area_rules::add_area_object(&mut w, None, "ost100ar", "", Locals::default(), Some(43));
-        let unnamed = area_rules::add_area_object(&mut w, None, "other", "", Locals::default(), None);
-        assert_eq!(get_name(&mut w, named), [text("Lothering")]);
-        assert_eq!(get_name(&mut w, unnamed), [text("")]);
-    }
-
-    /// GetName (0x0066BBA0): an area takes the branch at 0x0066BC58, whose one `LocString::GetText` (0x0066BC5E) is of the
-    /// area's +0x158; the +0xD4 name attribute is the object branch's (0x0066BC26), so a name string held on an area changes
-    /// nothing of its answer.
-    #[test]
-    fn get_name_0x0066bba0_an_area_reads_no_name_string() {
-        use crate::world::area as area_rules;
-        use crate::world::state::script_variables::Locals;
-        let mut w = World::default();
-        let a = area_rules::add_area_object(&mut w, None, "ost100ar", "", Locals::default(), Some(42));
-        w.get_mut(a).unwrap().name.text = Some("Other".into());
-        assert_eq!(get_name(&mut w, a), [text("Ostagar")]);
-        let b = area_rules::add_area_object(&mut w, None, "lot100ar", "", Locals::default(), None);
-        w.get_mut(b).unwrap().name.text = Some("Other".into());
-        assert_eq!(get_name(&mut w, b), [text("")]);
+        for held in [None, Some("Other")] {
+            let mut w = World::default();
+            let named = area_rules::add_area_object(&mut w, None, "ost100ar", "", Locals::default(), Some(43));
+            let unnamed = area_rules::add_area_object(&mut w, None, "other", "", Locals::default(), None);
+            for a in [named, unnamed] {
+                w.get_mut(a).unwrap().name.text = held.map(Into::into);
+            }
+            assert_eq!(get_name(&mut w, named), [text("Lothering")], "{held:?}");
+            assert_eq!(get_name(&mut w, unnamed), [text("")], "{held:?}");
+        }
     }
 
     /// GetName (0x0066BBA0): the module (`GetModuleById` at 0x0066BC7A) answers its name (`CCModule::ForScript_GetName`
@@ -3062,59 +2159,33 @@ mod tests {
     }
 
     /// GetName (0x0066BBA0): the party is found by none of `GetObjectById`, `GetAreaById` and `GetModuleById`, and answers
-    /// the empty string the handler began with (0x0066BBDA), even with a name or strref of its own.
+    /// the empty string the handler began with (0x0066BBDA), even with a name or strref of its own; so does an id naming
+    /// nothing, OBJECT_INVALID among them.
     #[test]
-    fn get_name_0x0066bba0_the_party_answers_empty() {
+    fn get_name_0x0066bba0_the_party_or_no_object_answers_empty() {
         let mut w = World::default();
         let party = w.party();
         w.get_mut(party).unwrap().name.text = Some("Wardens".into());
         w.get_mut(party).unwrap().name.strref = Some(42);
-        assert_eq!(get_name(&mut w, party), [text("")]);
-    }
-
-    /// GetName (0x0066BBA0): an id naming nothing, OBJECT_INVALID among them, answers "".
-    #[test]
-    fn get_name_0x0066bba0_an_id_naming_nothing_answers_empty() {
-        let mut w = World::default();
         let none = w.module() + 1000;
         assert!(w.get(none).is_none());
-        assert_eq!(get_name(&mut w, none), [text("")]);
-        assert_eq!(get_name(&mut w, OBJECT_INVALID), [text("")]);
+        for o in [party, none, OBJECT_INVALID] {
+            assert_eq!(get_name(&mut w, o), [text("")], "{o}");
+        }
     }
 
-    /// GetName (0x0066BBA0): one object popped, one string pushed (0x0066BCB7); the name is left as it was.
-    #[test]
-    fn get_name_0x0066bba0_pops_one_pushes_one_and_changes_nothing() {
-        let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, Vec3::ZERO);
-        w.get_mut(c).unwrap().name.text = Some("Rex".into());
-        let stack = get_name(&mut w, c);
-        assert_eq!(stack, [text("Rex")]);
-        assert_eq!(get_name(&mut w, c), stack);
-        assert_eq!(w.get(c).unwrap().name.text.as_deref(), Some("Rex"));
-    }
-
-    fn to_string(w: &mut World, v: Value) -> Vec<Value> {
-        let hero = w.hero();
-        call(w, hero, TO_STRING, &[v])
-    }
-
-    /// `ScriptCommand::TOSTRING` (0x00668F30): an int is written by `ForScript_IntToString` (0x004C2B10 at 0x00668FE7) as
-    /// its signed decimal text.
+    /// `ScriptCommand::TOSTRING` (0x00668F30): one value popped (0x00668F96) and one string pushed (0x00669071), the cell
+    /// beneath left under it; an int is written by `ForScript_IntToString` (0x004C2B10 at 0x00668FE7) as its signed
+    /// decimal text.
     #[test]
     fn to_string_0x00668f30_writes_an_int_as_signed_decimal() {
         let (mut w, _) = world();
         assert_eq!(to_string(&mut w, Value::Int(65)), [text("65")]);
         assert_eq!(to_string(&mut w, Value::Int(-7)), [text("-7")]);
         assert_eq!(to_string(&mut w, Value::Int(i32::MIN)), [text("-2147483648")]);
-    }
-
-    /// 0x00668F30: a float is written by `ForScript_FloatToString` (0x004C2B80 at 0x00668FFF) as "%f", six decimals.
-    #[test]
-    fn to_string_0x00668f30_writes_a_float_with_six_decimals() {
-        let (mut w, _) = world();
-        assert_eq!(to_string(&mut w, Value::Float(1.5)), [text("1.500000")]);
-        assert_eq!(to_string(&mut w, Value::Float(-2.0)), [text("-2.000000")]);
+        let hero = w.hero();
+        let stack = crate::test_support::call_counted(&mut w, hero, TO_STRING, &[Value::Int(3), Value::Int(7)], 1);
+        assert_eq!(stack, [Value::Int(7), text("3")]);
     }
 
     /// 0x00668F30: an object that is a `CCObject` (the slot +0x18 cast) answers its tag (+0xB8, read at 0x00669037), not its
@@ -3159,15 +2230,6 @@ mod tests {
         let (mut w, _) = world();
         let refusal = [text("(can not cast variable to string)")];
         assert_eq!(to_string(&mut w, text("x")), refusal);
-        assert_eq!(to_string(&mut w, Value::Resource(Arc::from("r"))), refusal);
-    }
-
-    /// 0x00668F30: one value popped (0x00668F96) and one string pushed (0x00669071); the cell beneath is left under it.
-    #[test]
-    fn to_string_0x00668f30_pops_one_and_pushes_one_string() {
-        let (mut w, _) = world();
-        let hero = w.hero();
-        let stack = crate::test_support::call_counted(&mut w, hero, TO_STRING, &[Value::Int(3), Value::Int(7)], 1);
-        assert_eq!(stack, [Value::Int(7), text("3")]);
+        assert_eq!(to_string(&mut w, resource("r")), refusal);
     }
 }
