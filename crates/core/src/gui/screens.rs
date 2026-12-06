@@ -1304,23 +1304,10 @@ mod tests {
 
     /// `GameModeCutscene::Leave` (0x00692450) calls the GUI's slot 0x8C (0x0069260E), `CloseConversation` (0x00610870,
     /// `CloseScene(4)`): the conversation scene its enter showed (slot 0x88, `ShowScene(4)`) goes as the cut is left for
-    /// explore.
+    /// explore. `GameModeCutscene::Enter` (0x00692980) calls the GUI's slot 0x88 (0x00692BE7), `ShowScene(4)` (0x00610860):
+    /// the conversation scene, down in explore, is up once the cut's mode is entered.
     #[test]
-    fn leave_0x00692450_closes_the_conversation_scene() {
-        let tree = |mode| Tree {
-            front_end: 2,
-            game_mode: mode,
-            hud: crate::gui::views::hud_on_mode(mode, false, false, 0),
-            ..Tree::default()
-        };
-        assert!(tree(GameMode::Cutscene).screen_open("conversation"));
-        assert!(!tree(GameMode::Explore).screen_open("conversation"));
-    }
-
-    /// `GameModeCutscene::Enter` (0x00692980) calls the GUI's slot 0x88 (0x00692BE7), `ShowScene(4)` (0x00610860): the
-    /// conversation scene, down in explore, is up once the cut's mode is entered.
-    #[test]
-    fn enter_0x00692980_shows_the_conversation_scene() {
+    fn enter_0x00692980_shows_and_leave_0x00692450_closes_the_conversation_scene() {
         let tree = |mode| Tree {
             front_end: 2,
             game_mode: mode,
@@ -1332,9 +1319,10 @@ mod tests {
     }
 
     /// `GUIBookback::RegisterMessageHandlers` (0x00717530) registers ShowBookContents to its handler 0x00716A40
-    /// (0x007172A0): the message is taken and the pages may show.
+    /// (0x007172A0): the message is taken and the pages may show. ShowBookFront is registered to 0x007170C0 (0x00717320):
+    /// the front is shown.
     #[test]
-    fn register_message_handlers_0x00717530_routes_show_book_contents() {
+    fn register_message_handlers_0x00717530_routes_show_book_contents_and_front() {
         let mut tree = Tree::default();
         let world = World::default();
         assert!(!tree.bookback.show_contents);
@@ -1343,13 +1331,6 @@ mod tests {
             world.world_map().travel_state().number()
         ));
         assert!(tree.bookback.show_contents);
-    }
-
-    /// ShowBookFront is registered to 0x007170C0 (0x00717320): the front is shown.
-    #[test]
-    fn register_message_handlers_0x00717530_routes_show_book_front() {
-        let mut tree = Tree::default();
-        let world = World::default();
         assert!(tree.book_message("GUIBookback.ShowBookFront", world.world_map().travel_state().number()));
         assert!(tree.bookback.front_up);
     }
@@ -1365,14 +1346,18 @@ mod tests {
         assert!(!tree.bookback.front_up);
     }
 
-    /// HideBookFront is registered to 0x00717100 (0x007173A0): the front is hidden.
+    /// HideBookFront is registered to 0x00717100 (0x007173A0): the front is hidden. HideBookBack is registered to
+    /// 0x00717120 (0x00717420): with no book screen up, the back is hidden.
     #[test]
-    fn register_message_handlers_0x00717530_routes_hide_book_front() {
+    fn register_message_handlers_0x00717530_routes_hide_book_front_and_back() {
         let mut tree = Tree::default();
         let world = World::default();
         tree.bookback.front_up = true;
         assert!(tree.book_message("GUIBookback.HideBookFront", world.world_map().travel_state().number()));
         assert!(!tree.bookback.front_up);
+        tree.bookback.back_up = true;
+        assert!(tree.book_message("GUIBookback.HideBookBack", world.world_map().travel_state().number()));
+        assert!(!tree.bookback.back_up);
     }
 
     /// `HideBookFrontMessage` 0x00717100 always answers handled (`MOV AL,1` at 0x00717114), the front up or not, under
@@ -1393,16 +1378,6 @@ mod tests {
         }
     }
 
-    /// HideBookBack is registered to 0x00717120 (0x00717420): with no book screen up, the back is hidden.
-    #[test]
-    fn register_message_handlers_0x00717530_routes_hide_book_back() {
-        let mut tree = Tree::default();
-        let world = World::default();
-        tree.bookback.back_up = true;
-        assert!(tree.book_message("GUIBookback.HideBookBack", world.world_map().travel_state().number()));
-        assert!(!tree.bookback.back_up);
-    }
-
     /// Only those four are registered for GUIBookback: any other message is not the book's, and leaves it as it was.
     #[test]
     fn register_message_handlers_0x00717530_registers_only_the_four() {
@@ -1414,25 +1389,21 @@ mod tests {
     }
 
     /// `GUIBookback::RegisterClass` (0x00717560) ends in RegisterMessageHandlers (0x0071759D): once the class is
-    /// registered, each of the book's four messages is taken by its handler.
+    /// registered, each of the book's four messages is taken by its handler (the cases above, one after another on one
+    /// book).
     #[test]
     fn register_class_0x00717560_leaves_the_four_messages_routed() {
         let mut tree = Tree::default();
         let world = World::default();
-        assert!(tree.book_message(
-            "GUIBookback.ShowBookContents",
-            world.world_map().travel_state().number()
-        ));
-        assert!(tree.book_message("GUIBookback.ShowBookFront", world.world_map().travel_state().number()));
-        {
-            let t = &tree;
-            assert!(t.bookback.show_contents);
-            assert!(t.bookback.front_up);
-        }
-        assert!(tree.book_message("GUIBookback.HideBookFront", world.world_map().travel_state().number()));
+        let travel = world.world_map().travel_state().number();
+        assert!(tree.book_message("GUIBookback.ShowBookContents", travel));
+        assert!(tree.book_message("GUIBookback.ShowBookFront", travel));
+        assert!(tree.bookback.show_contents);
+        assert!(tree.bookback.front_up);
+        assert!(tree.book_message("GUIBookback.HideBookFront", travel));
         assert!(!tree.bookback.front_up);
         tree.bookback.back_up = true;
-        assert!(tree.book_message("GUIBookback.HideBookBack", world.world_map().travel_state().number()));
+        assert!(tree.book_message("GUIBookback.HideBookBack", travel));
         assert!(!tree.bookback.back_up);
     }
 
@@ -1531,23 +1502,21 @@ mod tests {
     }
 
     /// 0x006D0890 pushes 0 for `RefreshHeroes`' import flag and makes no ImportEnabled call (0x006D08A0 does both): the
-    /// creation screen's import stays as it was, even with no hero found.
+    /// creation screen's import stays as it was, even with no hero found. It writes nothing but the hero list (no
+    /// `ChooseHero` 0x006CBF10, no `RefreshSaves` 0x006D1160): the hero chosen stays, even where it is no longer in the
+    /// list, and so do the mode and the saves listed. It answers 1 (`MOV AL, 1` at 0x006D0897) whether or not a hero is
+    /// found: the message is handled.
     #[test]
-    fn handle_message_refresh_heroes_message_0x006d0890_leaves_import_enabled() {
+    fn handle_message_refresh_heroes_message_0x006d0890_writes_only_the_list_and_is_handled() {
         for import in [true, false] {
             let mut tree = two_heroes_listed();
             tree.chargen_import = import;
-            tree.handle_message_refresh_heroes_message(Vec::new());
+            assert!(tree.handle_message_refresh_heroes_message(Vec::new()));
             assert_eq!(tree.chargen_import, import);
-            tree.handle_message_refresh_heroes_message(vec![hero_entry("Leliana")]);
+            assert!(tree.handle_message_refresh_heroes_message(vec![hero_entry("Leliana")]));
             assert_eq!(tree.chargen_import, import);
         }
-    }
 
-    /// 0x006D0890 writes nothing but the hero list (no `ChooseHero` 0x006CBF10, no `RefreshSaves` 0x006D1160): the hero
-    /// chosen stays, even where it is no longer in the list, and so do the mode and the saves listed.
-    #[test]
-    fn handle_message_refresh_heroes_message_0x006d0890_keeps_the_hero_the_mode_and_the_saves() {
         let mut tree = two_heroes_listed();
         tree.saves.hero_name = Some("Lyna".into());
         tree.handle_message_refresh_heroes_message(vec![hero_entry("Aedan_ Cousland")]);
@@ -1558,14 +1527,6 @@ mod tests {
             tree.saves.files.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
             ["Before the tower"]
         );
-    }
-
-    /// 0x006D0890 answers 1 (`MOV AL, 1` at 0x006D0897) whether or not a hero is found: the message is handled.
-    #[test]
-    fn handle_message_refresh_heroes_message_0x006d0890_is_handled() {
-        let mut tree = two_heroes_listed();
-        assert!(tree.handle_message_refresh_heroes_message(Vec::new()));
-        assert!(tree.handle_message_refresh_heroes_message(vec![hero_entry("Leliana")]));
     }
 
     /// 0x006D1790 after 0x006D0890: `SelectHero`'s index is into the list as made again, so it takes the new list's hero.
