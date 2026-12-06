@@ -224,23 +224,22 @@ mod tests {
     const MEAN_NEAR: f32 = 1e-5;
 
     /// AccumulateWeightedFloat (0x00810E30): the accumulated value at its total weight and the new one at its weight give
-    /// (accum W + v w) / (W + w).
+    /// (accum W + v w) / (W + w): equal weights blend to the midpoint, a weight three times the total so far lands three
+    /// quarters of the way, and with no weight yet (W = 0) it is the new value whatever the accumulated one held.
     #[test]
     fn accumulate_weighted_float_0x00810e30_gives_the_weighted_mean() {
-        let v = accumulate_weighted_float(2.0, 1.0, 8.0, 2.0);
-        assert!((v - (2.0 * 1.0 + 8.0 * 2.0) / 3.0).abs() < MEAN_NEAR, "{v}");
-        let v = accumulate_weighted_float(-4.0, 3.0, 6.0, 2.0);
-        assert!((v - 0.0).abs() < MEAN_NEAR, "{v}");
-    }
-
-    /// AccumulateWeightedFloat (0x00810E30): equal weights blend to the midpoint; a weight three times the total so far
-    /// lands three quarters of the way.
-    #[test]
-    fn accumulate_weighted_float_0x00810e30_moves_by_the_weights_share() {
-        let half = accumulate_weighted_float(2.0, 0.5, 6.0, 0.5);
-        assert!((half - 4.0).abs() < MEAN_NEAR, "{half}");
-        let most = accumulate_weighted_float(0.0, 1.0, 8.0, 3.0);
-        assert!((most - 6.0).abs() < MEAN_NEAR, "{most}");
+        for (acc, total, v, w, mean) in [
+            (2.0, 1.0, 8.0, 2.0, (2.0 * 1.0 + 8.0 * 2.0) / 3.0),
+            (-4.0, 3.0, 6.0, 2.0, 0.0),
+            (2.0, 0.5, 6.0, 0.5, 4.0),
+            (0.0, 1.0, 8.0, 3.0, 6.0),
+            (100.0, 0.0, 5.0, 0.25, 5.0),
+            (-7.0, 0.0, 1.0, 0.25, 1.0),
+            (3.0, 0.0, 2.0, 0.25, 2.0),
+        ] {
+            let got = accumulate_weighted_float(acc, total, v, w);
+            assert!((got - mean).abs() < MEAN_NEAR, "{got} for {mean}");
+        }
     }
 
     /// AccumulateWeightedFloat (0x00810E30) grows the total by the weight (0x00810E52): blended in turn, the running total
@@ -274,15 +273,6 @@ mod tests {
         let want = [2.0, 10.0, 0.0, 0.5];
         for i in 0..4 {
             assert!((v[i] - want[i]).abs() < MEAN_NEAR, "{v:?}");
-        }
-    }
-
-    /// AccumulateWeightedFloat (0x00810E30) with no weight yet (W = 0): accum 0 + v w over w, the new value whatever the
-    /// accumulated one held.
-    #[test]
-    fn accumulate_weighted_float_0x00810e30_with_no_weight_yet_gives_the_value() {
-        for (acc, v) in [(100.0, 5.0), (-7.0, 1.0), (3.0, 2.0)] {
-            assert!((accumulate_weighted_float(acc, 0.0, v, 0.25) - v).abs() < MEAN_NEAR);
         }
     }
 
