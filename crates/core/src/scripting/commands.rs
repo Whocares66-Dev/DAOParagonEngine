@@ -13,7 +13,6 @@ use crate::scripting::delivery;
 use crate::scripting::events;
 use crate::scripting::events::{EventData, run_event};
 use crate::scripting::machine::{Host, Machine};
-use crate::scripting::strings;
 use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
 use crate::world::state::engine_structures::EngineData;
 use crate::world::state::object::ObjectType;
@@ -493,11 +492,6 @@ fn float_to_string(f: f32, width: i32, decimals: i32) -> String {
         format!("{sign}{whole}")
     };
     format!("{number:>width$}")
-}
-
-/// The int a string starts with, as `StringToInt` reads it (`wcstol` with base 0, 0x004C0950: strings.rs).
-pub(crate) fn leading_int(s: &str) -> i32 {
-    strings::wcstol(s)
 }
 
 #[cfg(test)]

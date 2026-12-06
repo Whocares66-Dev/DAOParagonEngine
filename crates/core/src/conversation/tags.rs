@@ -96,7 +96,7 @@ pub fn resolve_object_tag_at(
         // ResolveObjectTag 0x007F2D80: 0x007F2F1B `push 9` (substr from the tenth unit), only where no index was given
         // (0x007F2F15); the place is compared unsigned (`JBE` at 0x007F2F58), so a negative number is past the end.
         let index = if index == 0 {
-            usize::try_from(string_to_int(&String::from_utf16_lossy(&units[9..]))).ok()
+            usize::try_from(wcstol(&String::from_utf16_lossy(&units[9..]))).ok()
         } else {
             Some(index)
         };
@@ -143,8 +143,8 @@ pub fn filter_tag(tag: &str) -> String {
     String::from_utf16_lossy(&units)
 }
 
-// `ScriptBackend::ForScript_StringToInt`: `_wcstol(str, &end, 0)` (0x004C0975), the one parse (`vm::strings::wcstol`).
-use crate::scripting::strings::wcstol as string_to_int;
+// `ScriptBackend::ForScript_StringToInt`: `_wcstol(str, &end, 0)` (0x004C0975), the one parse.
+use crate::scripting::strings::wcstol;
 
 /// The object who speaks a line, from its speaker tag (`Conversation::LineSpeaker` 0x007F0210): [`resolve_object_tag`] with
 /// includeInactive 0 (0x007F0289), the owner where it finds none (an empty tag finds none).

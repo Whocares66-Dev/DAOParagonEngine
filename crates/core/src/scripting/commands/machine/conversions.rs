@@ -1,6 +1,6 @@
 //! The conversion script commands' handlers (IntToFloat to FloatToString, GetStringLength), each a slot of the exe's `CVirtualMachineCommands` table.
 
-use crate::scripting::commands::{Functions, float_to_string, leading_int, text};
+use crate::scripting::commands::{Functions, float_to_string, text};
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 
@@ -30,9 +30,12 @@ impl Functions<'_> {
         Ok(())
     }
 
+    /// `ScriptCommand::StringToInt` (0x0064F510), the handler of both StringToInt (0x33) and HexStringToInt (0x3A): the
+    /// int the string starts with as `wcstol` with base 0 reads it (`ForScript_StringToInt` 0x004C0950), so a string
+    /// without "0x" is read as decimal by either.
     pub(in crate::scripting::commands) fn string_to_int(&mut self, m: &mut Machine) -> Result<(), String> {
         let s = m.pop_string()?;
-        m.push(Value::Int(leading_int(&s)));
+        m.push(Value::Int(crate::scripting::strings::wcstol(&s)));
         Ok(())
     }
 

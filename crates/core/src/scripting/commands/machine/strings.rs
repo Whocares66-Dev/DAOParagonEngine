@@ -6,7 +6,6 @@ use crate::scripting::commands::names::{STRING_LEFT, STRING_UPPER_CASE};
 use crate::scripting::machine::Machine;
 use crate::scripting::strings::{
     STRINGS, find_sub_string, insert_string, msvc_fixed, string_left, string_right, sub_string, text, wcstod_f32,
-    wcstol,
 };
 use crate::scripting::value::{OBJECT_INVALID, Value};
 
@@ -56,14 +55,6 @@ impl Functions<'_> {
     pub(crate) fn int_to_hex_string(&mut self, m: &mut Machine) -> Result<(), String> {
         let i = m.pop_int()?;
         m.push(text(format!("0x{:08x}", i as u32)));
-        Ok(())
-    }
-
-    pub(crate) fn hex_string_to_int(&mut self, m: &mut Machine) -> Result<(), String> {
-        // HexStringToInt shares StringToInt's handler (0x0064F510): wcstol with base 0, so a string
-        // without "0x" is read as decimal.
-        let s = m.pop_string()?;
-        m.push(Value::Int(wcstol(&s)));
         Ok(())
     }
 

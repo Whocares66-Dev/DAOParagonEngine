@@ -29,7 +29,6 @@ mod contract_tests;
 
 use crate::ai::ai_slice::SECONDS_PER_MS;
 use crate::animation::clip_set::WeightTween;
-use crate::conversation::cutscene;
 use crate::world::state::object::ObjectType;
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -1407,7 +1406,7 @@ pub struct LeafPhase(f32);
 impl LeafPhase {
     /// Event 26's text (`ForScript_StringToInt`: no number is 0).
     pub fn set_from_text(&mut self, text: &str) {
-        let frames = cutscene::string_to_int(text);
+        let frames = crate::scripting::strings::wcstol(text);
         self.0 = (frames as f64 / 30.0) as f32;
     }
 

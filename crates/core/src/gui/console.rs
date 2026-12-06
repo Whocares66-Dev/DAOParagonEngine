@@ -85,7 +85,7 @@ impl Functions<'_> {
                 if rest.is_empty() || self.game.world.get(self.game.world.party()).is_none() {
                     "AddRecipe [recipe ID]".to_owned()
                 } else {
-                    let id = crate::scripting::commands::leading_int(rest);
+                    let id = crate::scripting::strings::wcstol(rest);
                     let party = self.game.world.party();
                     crate::game::crafting::learn_recipe(self.game.world, party, id);
                     format!("Added recipe {id}")

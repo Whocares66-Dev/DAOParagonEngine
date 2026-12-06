@@ -38,10 +38,6 @@ pub mod step;
 #[cfg(test)]
 pub(crate) mod tests_support;
 
-/// `ForScript_StringToInt`: `_wcstol(str, &end, 0)` (0x004C0975), the one parse of the script world (`vm::strings::wcstol`): the C
-/// blanks alone skipped, a sign, the base from the prefix, as far as the digits go, 0 for none, the type's end on overflow.
-pub use crate::scripting::strings::wcstol as string_to_int;
-
 /// An action is live this far past its interval (0x00B10B98).
 pub const NEAR: f32 = 1e-4;
 /// The frames a second of a file with none (`CutsceneFPS` default, 0x007E1910).
