@@ -129,8 +129,14 @@ pub struct Tree {
     pub captured: bool,
     /// `Party.BackpackSize` and `Party.BackpackMaxSize`.
     pub backpack: (usize, usize),
-    /// The party's backpack as the inventory's right page lists it (`GUIInventory.PartyBackpackView`), while the panel is up.
+    /// The party's backpack (`World::party_backpack`, no plot item) as the inventory's right page and the store's pack list
+    /// it (`GUIInventory.PartyBackpackView`, `GUIStore.PartyBackpackView`), under the tab's filter, while either is up.
     pub backpack_items: Vec<ItemView>,
+    /// The party's plot items (`World::party_plot_items`) as the inventory's plot page lists them
+    /// (`GUIInventory.PartyPlotItemsView`, 0x007313A2): never filtered (only the backpack's view takes the tab,
+    /// 0x00731B10) and in their own location's sort, which nothing sets from 0 (`ListItemLocation`'s constructor; only the
+    /// backpack's is set, `SetBackpackSort`).
+    pub plot_items: Vec<ItemView>,
     /// Each of `backpack_items`' entries' `AbilityInstance` in `GUIInventory.PartyBackpackView`, none for null: the instance
     /// of the selected character (the view's creature, `SetCreatureId` 0x007FBBF0 from GUIInventory's
     /// `SelectedGUICharacterChangedMessage` 0x007319E0) for the entry's `instance_key` (`Refresh` 0x007FB9CB). The store's

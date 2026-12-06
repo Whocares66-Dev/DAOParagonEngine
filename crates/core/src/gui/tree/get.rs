@@ -265,10 +265,11 @@ impl Tree {
         self.chains.get(&kind)?.get(n)
     }
 
-    /// An item the interface has been given, by its id: the backpack's, the container's, or a member's worn.
+    /// An item the interface has been given, by its id: the backpack's, a plot item, the container's, or a member's worn.
     pub fn item(&self, id: u32) -> Option<&ItemView> {
         self.backpack_items
             .iter()
+            .chain(&self.plot_items)
             .chain(self.container.iter().flat_map(|c| c.items.iter()))
             .chain(self.store.iter().flat_map(|s| s.items.iter()))
             .chain(self.members.iter().flat_map(|m| m.equipment.values()))
@@ -504,6 +505,7 @@ mod tests {
     #[test]
     fn only_the_inventorys_backpack_view_shows_the_entrys_instance() {
         let mut tree = backpack(vec![stacked(5, 0)]);
+        tree.plot_items = vec![stacked(6, 0)];
         tree.backpack_instances = vec![Some(Slot {
             ability: 7,
             status: 1,
@@ -530,6 +532,21 @@ mod tests {
             tree.get("GUIStore.PartyBackpackView.0.AbilityInstance").as_deref(),
             Some("0")
         );
+    }
+
+    /// `GUIInventory::OnShow` (0x00731280) makes its backpack view over the backpack's location and its plot items' view
+    /// over the plot items' (0x007313A2): each view's entries and count are its own location's.
+    #[test]
+    fn the_plot_items_view_lists_the_plot_items_not_the_backpack() {
+        let mut tree = backpack(vec![stacked(11, 0), stacked(12, 0)]);
+        tree.plot_items = vec![stacked(21, 0)];
+        assert_eq!(
+            tree.get("GUIInventory.PartyPlotItemsView.0.Item.ID").as_deref(),
+            Some("21")
+        );
+        assert_eq!(tree.get("GUIInventory.PartyPlotItemsView.1.Item.ID"), None);
+        assert_eq!(tree.count("GUIInventory.PartyPlotItemsView"), 1);
+        assert_eq!(tree.count("GUIInventory.PartyBackpackView"), 2);
     }
 
     fn backpack(items: Vec<ItemView>) -> Tree {

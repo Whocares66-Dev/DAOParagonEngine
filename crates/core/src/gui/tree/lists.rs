@@ -55,9 +55,10 @@ pub enum List {
     /// `SaveLoad.SaveFileList` and `SaveLoad.HeroList`.
     SaveFiles,
     Heroes,
-    /// `GUIInventory.ContainerView` and `GUIInventory.PartyBackpackView` (`PartyPlotItemsView` reads the same entries).
+    /// `GUIInventory.ContainerView`, `GUIInventory.PartyBackpackView` and `GUIInventory.PartyPlotItemsView`.
     ContainerItems,
     InventoryBackpack,
+    InventoryPlotItems,
     /// `GUIStore.StoreView` and `GUIStore.PartyBackpackView`.
     StoreItems,
     StoreBackpack,
@@ -167,6 +168,7 @@ impl Tree {
             container.into_iter().flat_map(|c| c.items.iter().map(entry)),
         );
         l.set(List::InventoryBackpack, self.backpack_items.iter().map(entry));
+        l.set(List::InventoryPlotItems, self.plot_items.iter().map(entry));
         let traded = |i: &super::ItemView| (i.id, i.stack, i.group_size, i.store_flag);
         let store = self.store.as_ref();
         l.set(List::StoreRoot, store.map(|s| s.id));
@@ -235,7 +237,8 @@ impl Tree {
                     ("SaveLoad", "SaveFileList") => Some(List::SaveFiles),
                     ("SaveLoad", "HeroList") => Some(List::Heroes),
                     ("GUIInventory", "ContainerView") => Some(List::ContainerItems),
-                    ("GUIInventory", "PartyBackpackView" | "PartyPlotItemsView") => Some(List::InventoryBackpack),
+                    ("GUIInventory", "PartyBackpackView") => Some(List::InventoryBackpack),
+                    ("GUIInventory", "PartyPlotItemsView") => Some(List::InventoryPlotItems),
                     ("GUIStore", "StoreView") => Some(List::StoreItems),
                     ("GUIStore", "PartyBackpackView") => Some(List::StoreBackpack),
                     ("Conversation", "Responses") => Some(List::Responses),

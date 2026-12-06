@@ -25,24 +25,26 @@ impl Tree {
             ["CanAddItemsToContainer"] => Some(u8::from(container.is_some_and(|c| c.can_add)).to_string()),
             ["ContainerView"] => container.map(|_| String::new()),
             ["PartyBackpackView" | "PartyPlotItemsView"] => Some(String::new()),
-            [view @ ("PartyBackpackView" | "PartyPlotItemsView"), n, tail @ ..] => {
+            ["PartyBackpackView", n, tail @ ..] => {
                 let at = n.parse::<usize>().ok()?;
                 let item = self.backpack_items.get(at)?;
                 // Only the backpack's view has the creature (GUIInventory +0x1FC, `SetCreatureId` 0x007FBBF0 from the
-                // scene's `SelectedGUICharacterChangedMessage` 0x007319E0); the others' entries hold a null instance.
-                let instance = self
-                    .backpack_instances
-                    .get(at)
-                    .and_then(Option::as_ref)
-                    .filter(|_| *view == "PartyBackpackView");
+                // scene's `SelectedGUICharacterChangedMessage` 0x007319E0).
+                let instance = self.backpack_instances.get(at).and_then(Option::as_ref);
                 match tail {
                     ["AbilityInstance"] => Some(instance.map_or(0, |s| s.ability).to_string()),
                     ["AbilityInstance", field @ ..] => self.slot(instance?, field),
                     _ => entry(item, tail),
                 }
             }
-            ["ContainerView", n, tail @ ..] => {
-                let item = container?.items.get(n.parse::<usize>().ok()?)?;
+            // The plot items' and the container's views have none: their entries hold a null instance (0x007FBA35).
+            [view @ ("PartyPlotItemsView" | "ContainerView"), n, tail @ ..] => {
+                let items = if *view == "ContainerView" {
+                    &container?.items
+                } else {
+                    &self.plot_items
+                };
+                let item = items.get(n.parse::<usize>().ok()?)?;
                 match tail {
                     ["AbilityInstance"] => Some("0".into()),
                     _ => entry(item, tail),
@@ -67,7 +69,8 @@ impl Tree {
     /// How many entries an inventory view or the container holds, none for another path.
     pub(crate) fn inventory_count(&self, path: &str) -> Option<usize> {
         match path {
-            "GUIInventory.PartyBackpackView" | "GUIInventory.PartyPlotItemsView" => Some(self.backpack_items.len()),
+            "GUIInventory.PartyBackpackView" => Some(self.backpack_items.len()),
+            "GUIInventory.PartyPlotItemsView" => Some(self.plot_items.len()),
             "Container.Inventory" | "GUIInventory.ContainerView" => {
                 Some(self.container.as_ref().map_or(0, |c| c.items.len()))
             }

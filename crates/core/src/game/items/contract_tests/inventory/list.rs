@@ -177,6 +177,16 @@ fn a_creatures_backpack_is_listed_before_its_plot_items() {
     assert_eq!(items.to_vec(), [O(robe), O(shield), O(plot)]);
 }
 
+/// When the party's backpack or plot items are listed (the inventory's two views, `GUIInventory::OnShow` 0x00731280 over
+/// `GetBackpack` and `GetPlotItems`), the inventory shall give the backpack no plot item and the plot items nothing else,
+/// each in its list's order. [`Inventory::FindLocationFor` 0x0073F710]
+#[test]
+fn the_partys_backpack_and_plot_items_are_listed_apart() {
+    let p = party_scene();
+    assert_eq!(p.g.w.party_backpack(), [p.sword, p.shield]);
+    assert_eq!(p.g.w.party_plot_items(), [p.plot]);
+}
+
 /// When a stack arrives at a creature's inventory, the inventory shall immediately merge it only onto a stack of its own
 /// list, a plot stack never taking a plain one. [`ItemLocation::Add` 0x00762240 at 0x007623F9,
 /// `Inventory::FindLocationFor` 0x0073F710]

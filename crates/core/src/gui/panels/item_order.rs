@@ -17,11 +17,16 @@ pub fn listed(mut items: Vec<ItemView>, mode: i32) -> Vec<ItemView> {
     sorted(items, mode)
 }
 
+/// The sort mode by type (`EntryOrder`), the one a location has from its constructor (0x007CAAE0) until set.
+pub const SORT_BY_TYPE: i32 = 0;
+/// The sort mode by name (`EntryNameLess`).
+pub const SORT_BY_NAME: i32 = 1;
+
 /// `Refresh`'s last step: the entries, in the order they were walked, sorted by the location's sort mode.
 pub fn sorted(mut items: Vec<ItemView>, mode: i32) -> Vec<ItemView> {
     match mode {
-        0 => msvc_sort(&mut items, by_type),
-        1 => msvc_sort(&mut items, by_name),
+        SORT_BY_TYPE => msvc_sort(&mut items, by_type),
+        SORT_BY_NAME => msvc_sort(&mut items, by_name),
         _ => {}
     }
     items

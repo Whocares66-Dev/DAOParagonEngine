@@ -117,26 +117,11 @@ pub fn craft_item(game: &mut Game<'_>, recipe: i32, character: u32) -> bool {
     made
 }
 
-/// The party's `Backpack`, in order: the inventory's +8 (0x0073FF6C), which the craft counts and takes from. The plot items
-/// are another list of the inventory (+0x18), so a plot item is never an ingredient.
-fn backpack(world: &World) -> Vec<u32> {
-    use crate::game::items::inventory::InventoryList;
-    world
-        .backpack(world.party())
-        .iter()
-        .copied()
-        .filter(|&i| {
-            world
-                .item(i)
-                .is_some_and(|d| InventoryList::of(d) == InventoryList::Backpack)
-        })
-        .collect()
-}
-
 /// How many of a tag the party's backpack holds (`ItemLocation::CountByTag` 0x007615F0): a stack's size where it stacks,
 /// else 1 each; the tag compared exactly, case included (0x00761657).
 pub fn backpack_count(world: &World, tables: &dyn Data, tag: &str) -> i32 {
-    backpack(world)
+    world
+        .party_backpack()
         .into_iter()
         .filter(|&i| world.get(i).is_some_and(|o| o.tag == tag))
         .map(|i| {
@@ -184,7 +169,9 @@ fn craft_recipe(game: &mut Game<'_>, id: i32) -> bool {
 fn use_up(game: &mut Game<'_>, tag: &str, count: i32) {
     let mut left = count;
     while left > 0 {
-        let Some(item) = backpack(game.world)
+        let Some(item) = game
+            .world
+            .party_backpack()
             .into_iter()
             .find(|&i| game.world.get(i).is_some_and(|o| o.tag == tag))
         else {

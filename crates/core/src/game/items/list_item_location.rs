@@ -1,6 +1,7 @@
 //! `ListItemLocation` and `Inventory` as the world keeps them: what an object holds and wears ([`Holdings`]), whose
 //! backpack an object's is, and its slots.
 
+use crate::game::items::inventory::InventoryList;
 use crate::game::party::membership;
 use crate::save::labels;
 use crate::world::World;
@@ -116,6 +117,27 @@ impl World {
     /// What an object's backpack holds, in order: the shared one for a pool member.
     pub fn backpack(&self, o: u32) -> &[u32] {
         self.holdings(self.pack_of(o)).map_or(&[], |p| &p.inventory)
+    }
+
+    /// The party's `Backpack` (its `Inventory`'s +0x8, `GetBackpack`), in order: the items of its one list here that
+    /// `Inventory::FindLocationFor` (0x0073F710) files there, neither a plot item (+0x18) nor copper (+0x28). The
+    /// inventory's and the store's `PartyBackpackView` (0x00731330, `GUIStore` 0x007296B0) and the craft (0x0073FF6C) are over it.
+    pub fn party_backpack(&self) -> Vec<u32> {
+        self.party_location(InventoryList::Backpack)
+    }
+
+    /// The party's `PlotItems` (its `Inventory`'s +0x18, `GetPlotItems`), in order: the inventory's `PartyPlotItemsView`
+    /// (0x007313A2) is over it.
+    pub fn party_plot_items(&self) -> Vec<u32> {
+        self.party_location(InventoryList::PlotItems)
+    }
+
+    fn party_location(&self, list: InventoryList) -> Vec<u32> {
+        self.backpack(self.party())
+            .iter()
+            .copied()
+            .filter(|&i| self.item(i).is_some_and(|d| InventoryList::of(d) == list))
+            .collect()
     }
 
     /// A container's most slots as a load gives them (`ListItemLocation::LoadItemList` 0x007CA990 reads MaxItems, 16226, into the

@@ -265,6 +265,12 @@ pub(super) fn refresh_tree(
         w.backpack_entries(w.party()),
         usize::try_from(w.max_slots(w.party())).unwrap_or(0),
     );
+    let views = |ids: Vec<u32>, names: &mut ItemCache| -> Vec<paragon_core::gui::tree::ItemView> {
+        ids.into_iter()
+            .filter_map(|i| item_view(w, &install.0, &talks, names, i))
+            .collect()
+    };
+    let inventory_up = tree.container.is_some() || tree.full_screens.base() == Screen::Inventory;
     tree.backpack_items = if fake_loot() {
         (0..9)
             .map(|i| paragon_core::gui::tree::ItemView {
@@ -277,21 +283,26 @@ pub(super) fn refresh_tree(
                 ..Default::default()
             })
             .collect()
-    } else if tree.container.is_some() || matches!(tree.full_screens.base(), Screen::Inventory | Screen::Store) {
-        let category = tree.category;
-        let store_up = tree.up(Screen::Store);
-        let items: Vec<paragon_core::gui::tree::ItemView> = w
-            .backpack(w.party())
-            .iter()
-            .filter_map(|&i| item_view(w, &install.0, &talks, &mut item_names, i))
-            // A store buys no plot item (its pack list is the backpack's other items).
-            .filter(|i| !(store_up && i.plot))
-            .collect();
+    } else if inventory_up || tree.full_screens.base() == Screen::Store {
+        // The inventory's and the store's backpack views are over the backpack's location alone (0x00731330, 0x007296B0).
         paragon_core::gui::panels::item_list::refresh(
-            items,
-            paragon_core::gui::panels::item_list::ItemFilter::from_key(category),
+            views(w.party_backpack(), &mut item_names),
+            paragon_core::gui::panels::item_list::ItemFilter::from_key(tree.category),
             w.party_recipes(),
             tree.sort,
+            false,
+        )
+    } else {
+        Vec::new()
+    };
+    // The inventory's plot items' view (0x007313A2): the plot items' location, which no tab filters and nothing sorts but
+    // by its constructor's mode.
+    tree.plot_items = if inventory_up && !fake_loot() {
+        paragon_core::gui::panels::item_list::refresh(
+            views(w.party_plot_items(), &mut item_names),
+            paragon_core::gui::panels::item_list::ItemFilter::All,
+            w.party_recipes(),
+            paragon_core::gui::panels::item_order::SORT_BY_TYPE,
             false,
         )
     } else {
@@ -710,6 +721,7 @@ pub(super) fn refresh_tree(
     let marked: Vec<paragon_core::gui::tree::ItemView> = tree
         .backpack_items
         .iter()
+        .chain(&tree.plot_items)
         .chain(tree.container.iter().flat_map(|c| &c.items))
         .chain(tree.store.iter().flat_map(|s| &s.items))
         .filter(|e| e.newly_acquired && w.item(e.id).is_some_and(|i| !i.newly_acquired))

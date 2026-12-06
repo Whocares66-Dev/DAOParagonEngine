@@ -62,6 +62,7 @@ pub(crate) fn ask_item_property_conditions(world: &mut World) {
         let items: Vec<(u32, Vec<i32>)> = t
             .backpack_items
             .iter()
+            .chain(&t.plot_items)
             .chain(t.container.iter().flat_map(|c| c.items.iter()))
             .chain(t.store.iter().flat_map(|s| s.items.iter()))
             .chain(
