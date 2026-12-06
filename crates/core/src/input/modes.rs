@@ -334,41 +334,6 @@ mod tests {
     }
 
     #[test]
-    fn disable_all_bars_what_the_explore_mode_allows() {
-        let mut modes = InputModes::default();
-        modes.activate(Slot::GameMode, Group::GameModeExplore);
-        assert!(modes.allows_text("SaveGameMessage -1 2"));
-        modes.push(Group::DisableAll);
-        assert!(!modes.allows_text("SaveGameMessage -1 2"));
-    }
-
-    #[test]
-    fn a_movies_context_is_made_by_name_and_stacked() {
-        let mut modes = InputModes::default();
-        assert_eq!(modes.named("GameModeExplore"), Some(Group::GameModeExplore.into()));
-        let a = modes.create("InventoryContext");
-        assert_eq!(modes.create("InventoryContext"), a);
-        modes.allow_text(a, "SelectResponseMessage 3");
-        modes.block_game_messages_by_default(a);
-        modes.push_context("InventoryContext");
-        assert!(modes.allows_text("SelectResponseMessage 3"));
-        assert!(!modes.allows_text("SaveGameMessage -1 2"));
-        let b = modes.create("PopupContext");
-        modes.push_context("PopupContext");
-        assert_eq!(modes.slot(Slot::Interface), Some(b));
-        modes.pop_context("PopupContext");
-        assert_eq!(modes.slot(Slot::Interface), Some(a));
-        modes.pop_context("InventoryContext");
-        assert_eq!(modes.slot(Slot::Interface), None);
-        // A pop takes what is above it too; with nothing left, only the popped name is deactivated (0x0051FA40), so a
-        // group pushed above it stays in the slot.
-        modes.push_context("InventoryContext");
-        modes.push_context("PopupContext");
-        modes.pop_context("InventoryContext");
-        assert_eq!(modes.slot(Slot::Interface), Some(b));
-    }
-
-    #[test]
     fn create_context_makes_a_new_name_a_group_with_default_rules() {
         let mut modes = InputModes::default();
         assert_eq!(modes.named("InventoryContext"), None);
@@ -419,13 +384,21 @@ mod tests {
         g
     }
 
+    /// The modes with `N` such contexts, AContext allowing AMessage, BContext BMessage and on.
+    fn contexts<const N: usize>() -> (InputModes, [GroupId; N]) {
+        let mut modes = InputModes::default();
+        let groups = std::array::from_fn(|i| {
+            let letter = char::from(b'A' + i as u8);
+            context(&mut modes, &format!("{letter}Context"), &format!("{letter}Message"))
+        });
+        (modes, groups)
+    }
+
     /// `VectorIndexOf` (0x0051F550) finds a name's first place from the bottom (0x004C53C0): `PopContext` cuts there, so a
     /// context pushed twice is popped with all above its lower copy, and the slot is emptied.
     #[test]
     fn pop_context_cuts_at_the_lowest_copy_of_the_name() {
-        let mut modes = InputModes::default();
-        context(&mut modes, "AContext", "AMessage");
-        context(&mut modes, "BContext", "BMessage");
+        let (mut modes, [_, _]) = contexts::<2>();
         modes.push_context("AContext");
         modes.push_context("BContext");
         modes.push_context("AContext");
@@ -443,9 +416,7 @@ mod tests {
     /// not even a slot holding that group.
     #[test]
     fn pop_context_of_a_name_not_on_the_stack_changes_nothing() {
-        let mut modes = InputModes::default();
-        let a = context(&mut modes, "AContext", "AMessage");
-        context(&mut modes, "BContext", "BMessage");
+        let (mut modes, [a, _]) = contexts::<2>();
         modes.activate(Slot::Interface, a);
         modes.pop_context("AContext");
         assert!(modes.allows_text("AMessage"));
@@ -476,10 +447,7 @@ mod tests {
     /// context and every one above it: a context above it is not on the stack after, so its own pop changes nothing.
     #[test]
     fn pop_context_erases_the_context_and_all_above_it() {
-        let mut modes = InputModes::default();
-        context(&mut modes, "AContext", "AMessage");
-        context(&mut modes, "BContext", "BMessage");
-        context(&mut modes, "CContext", "CMessage");
+        let (mut modes, [_, _, _]) = contexts::<3>();
         modes.push_context("AContext");
         modes.push_context("BContext");
         modes.push_context("CContext");
@@ -517,13 +485,12 @@ mod tests {
     /// A pop from the bottom (index 0) empties the stack (0x0051FAE8 erases from it to the end), and with the stack empty
     /// only the popped name's group is taken from the slot (`Deactivate` 0x00890DB0 clears the slot only when it holds
     /// that group): a context pushed above it keeps its group in the slot, though its name is gone, so its own pop
-    /// changes nothing. A later push starts alone, and its pop empties the slot.
+    /// changes nothing. A later push starts alone, and its pop empties the slot. The stack empty after the cut,
+    /// `Deactivate` (0x00890DB0) takes the popped name's group only: a group a name above it put in the slot stays there,
+    /// and is off the stack, so its own pop changes nothing.
     #[test]
     fn pop_context_from_the_bottom_empties_the_stack() {
-        let mut modes = InputModes::default();
-        context(&mut modes, "AContext", "AMessage");
-        context(&mut modes, "BContext", "BMessage");
-        context(&mut modes, "CContext", "CMessage");
+        let (mut modes, [_, _, _]) = contexts::<3>();
         modes.push_context("AContext");
         modes.push_context("BContext");
         modes.pop_context("AContext");
@@ -549,9 +516,7 @@ mod tests {
     /// the set: then the slot keeps what it held, the popped context's group.
     #[test]
     fn pop_context_puts_the_new_top_in_the_slot_unless_it_is_in_the_set() {
-        let mut modes = InputModes::default();
-        let a = context(&mut modes, "AContext", "AMessage");
-        context(&mut modes, "BContext", "BMessage");
+        let (mut modes, [a, _]) = contexts::<2>();
         modes.push_context("AContext");
         modes.push_context("BContext");
         modes.pop_context("BContext");
@@ -563,28 +528,11 @@ mod tests {
         assert!(modes.allows_text("BMessage"));
     }
 
-    /// The stack empty after the cut, `Deactivate` (0x00890DB0) takes the popped name's group only: a group a name above it
-    /// put in the slot stays there, and is off the stack, so its own pop changes nothing.
-    #[test]
-    fn pop_context_to_empty_takes_only_the_popped_names_group() {
-        let mut modes = InputModes::default();
-        context(&mut modes, "AContext", "AMessage");
-        context(&mut modes, "BContext", "BMessage");
-        modes.push_context("AContext");
-        modes.push_context("BContext");
-        modes.pop_context("AContext");
-        assert!(modes.allows_text("BMessage"));
-        modes.pop_context("BContext");
-        assert!(modes.allows_text("BMessage"));
-    }
-
     /// The stack holds names (`PushContext` 0x005205A0 pushes before any lookup): a name no group has changes no slot, yet
     /// it is on the stack and its pop cuts what is above it.
     #[test]
     fn pop_context_of_a_name_no_group_has_still_cuts_the_stack() {
-        let mut modes = InputModes::default();
-        context(&mut modes, "AContext", "AMessage");
-        context(&mut modes, "BContext", "BMessage");
+        let (mut modes, [_, _]) = contexts::<2>();
         modes.push_context("AContext");
         modes.push_context("GhostContext");
         assert!(modes.allows_text("AMessage"));
@@ -607,8 +555,7 @@ mod tests {
     /// when a pop leaves it on top.
     #[test]
     fn pop_context_looks_the_new_top_up_by_name_at_the_pop() {
-        let mut modes = InputModes::default();
-        context(&mut modes, "AContext", "AMessage");
+        let (mut modes, [_]) = contexts::<1>();
         modes.push_context("LateContext");
         modes.push_context("AContext");
         context(&mut modes, "LateContext", "LateMessage");
@@ -621,8 +568,7 @@ mod tests {
     /// no longer count in the walk.
     #[test]
     fn pop_takes_a_pushed_group_out_of_the_set() {
-        let mut modes = InputModes::default();
-        let a = context(&mut modes, "AContext", "AMessage");
+        let (mut modes, [a]) = contexts::<1>();
         modes.push(a);
         assert!(modes.allows_text("AMessage"));
         modes.pop(a);
@@ -634,9 +580,7 @@ mod tests {
     /// pushed stay on.
     #[test]
     fn pop_of_a_group_not_in_the_set_changes_nothing() {
-        let mut modes = InputModes::default();
-        let a = context(&mut modes, "AContext", "AMessage");
-        let b = context(&mut modes, "BContext", "BMessage");
+        let (mut modes, [a, b]) = contexts::<2>();
         modes.push(a);
         modes.pop(b);
         assert!(modes.is_pushed(a));
@@ -667,9 +611,7 @@ mod tests {
     /// Only the group named is erased: the other groups in the set stay pushed and their rules still count.
     #[test]
     fn pop_takes_only_the_named_group() {
-        let mut modes = InputModes::default();
-        let a = context(&mut modes, "AContext", "AMessage");
-        let b = context(&mut modes, "BContext", "BMessage");
+        let (mut modes, [a, b]) = contexts::<2>();
         modes.push(a);
         modes.push(b);
         modes.pop(a);
@@ -688,8 +630,7 @@ mod tests {
     #[test]
     fn pop_of_a_name_no_group_has_changes_nothing() {
         use crate::input::contexts::{ContextCommand, apply};
-        let mut modes = InputModes::default();
-        let a = context(&mut modes, "AContext", "AMessage");
+        let (mut modes, [a]) = contexts::<1>();
         modes.push(a);
         apply(&mut modes, ContextCommand::Deactivate("GhostContext".to_owned()));
         assert_eq!(modes.named("GhostContext"), None);
@@ -706,8 +647,7 @@ mod tests {
     /// holds it whether or not a group has it, so a later pop of it cuts there and puts back the one under it.
     #[test]
     fn push_context_puts_the_name_on_the_stack_before_any_lookup() {
-        let mut modes = InputModes::default();
-        context(&mut modes, "AContext", "AMessage");
+        let (mut modes, [_]) = contexts::<1>();
         modes.push_context("AContext");
         modes.push_context("LateContext");
         context(&mut modes, "BContext", "BMessage");
@@ -736,8 +676,7 @@ mod tests {
     /// A name no group has: `Activate`'s `FindName` misses (0x00890CCC) and the slot keeps its group.
     #[test]
     fn push_context_of_a_name_no_group_has_keeps_the_slot() {
-        let mut modes = InputModes::default();
-        context(&mut modes, "AContext", "AMessage");
+        let (mut modes, [_]) = contexts::<1>();
         modes.push_context("AContext");
         modes.push_context("GhostContext");
         assert!(modes.allows_text("AMessage"));
@@ -748,10 +687,7 @@ mod tests {
     /// on the stack, and popping it puts back the one under it.
     #[test]
     fn push_context_of_a_group_in_the_set_keeps_the_slot_but_stacks_the_name() {
-        let mut modes = InputModes::default();
-        context(&mut modes, "AContext", "AMessage");
-        let b = context(&mut modes, "BContext", "BMessage");
-        let c = context(&mut modes, "CContext", "CMessage");
+        let (mut modes, [_, b, c]) = contexts::<3>();
         modes.push(b);
         modes.push_context("AContext");
         modes.push_context("BContext");
@@ -931,16 +867,6 @@ mod tests {
         assert!(!modes.allows_text("NamedNowhere"));
     }
 
-    /// The byte is for texts: `AllowsInput` (0x0088EC00) answers from the group's allowed-input map at +4 alone
-    /// (0x0088EC18), so MapInputs, allowing every text and no input, alone lets no input through.
-    #[test]
-    fn set_allow_all_text_allows_no_input() {
-        let mut modes = InputModes::default();
-        modes.activate(Slot::Interface, Group::MapInputs);
-        assert!(!modes.allows_input(NumberedInput::MoveCharacterForward));
-        assert!(!modes.allows_input(NumberedInput::CursorPosition));
-    }
-
     /// Allowing every text overrides no other group's bar: the walk (0x0088F430) answers no for a text a group on bars,
     /// yes for the rest.
     #[test]
@@ -957,143 +883,107 @@ mod tests {
         assert!(!modes.allows_text("SomeMessage"));
     }
 
-    /// `InputModeGroup::AllowsInput` (0x0088EC00) answers whether the input is in the group's allowed map (+4, filled by
-    /// `Allow` 0x0088F750): the console's one allowed input goes through with it on alone, another does not.
+    /// The groups' input rules, a row each (the groups on, by slot or pushed, then each input's answer):
+    /// 1. `InputModeGroup::AllowsInput` (0x0088EC00) answers whether the input is in the group's allowed map (+4, filled
+    ///    by `Allow` 0x0088F750): the console's one allowed input goes through with it on alone, another does not.
+    /// 2. Only the allowed map is read: a group that bars inputs, by name (+0x18) or every one it does not allow (+1),
+    ///    allows none, so on alone it lets nothing through.
+    /// 3. Byte +0x2C is for texts: `AllowsInput` (0x0088EC00) answers from the allowed-input map at +4 alone (0x0088EC18),
+    ///    so MapInputs, allowing every text and no input, alone lets no input through.
+    /// 4. `BarsInput` (0x0088EC40) asks `AllowsInput` (0x0088EC52) when byte +1 is set: the console's allowed input is not
+    ///    barred and goes through beside the explore mode, while every other is barred, even one the explore mode allows.
+    /// 5. The walk (`InputModes::AllowsInput` 0x0088EDE0) takes a group's allow as its yes only when no group on bars the
+    ///    input: the explore mode's walk is barred by `Effect_DisableMovement`, its camera keys are not.
+    /// 6. `BarsInput` (0x0088EC40) bars an input in the group's barred map (+0x18, 0x0088EC6A): `Effect_DisableInput` stops
+    ///    the explore mode's walk though the explore mode allows it. Byte +1 clear (0x0088EC4F skips to the map), a group
+    ///    bars only what it names: beside it the explore mode's camera keys and cursor still go through.
+    /// 7. Byte +1 set, an input the group does not allow is barred (0x0088EC59 to 0x0088EC91): DisableAll, allowing none,
+    ///    stops every input the explore mode allows.
+    /// 8. The walk reads all three slots (+0xB0..+0xB8): a group allowing the input in any one of them lets it through.
+    /// 9. One bar answers no at once (0x0088EE93), however many groups on allow the input: the explore mode and a focused
+    ///    text field both allow the cursor, DisableAll beside them bars it.
+    /// 10. Where the allowing and barring groups sit does not change the answer: a bar in a slot refuses what a set group
+    ///     allows, and a bar in a slot before or after the allowing slot refuses it too.
+    /// 11. Groups on that neither allow nor bar the input change nothing: the explore mode's camera key goes through beside
+    ///     a text field and MapInputs, which name no such input.
     #[test]
-    fn allows_input_is_the_groups_allowed_inputs() {
-        let mut modes = InputModes::default();
-        modes.push(Group::Console);
-        assert!(modes.allows_input(NumberedInput::CursorPosition));
-        assert!(!modes.allows_input(NumberedInput::MoveCharacterForward));
-    }
-
-    /// Only the allowed map is read: a group that bars inputs, by name (+0x18) or every one it does not allow (+1),
-    /// allows none, so on alone it lets nothing through.
-    #[test]
-    fn allows_input_of_a_group_that_only_bars_is_no() {
-        let mut modes = InputModes::default();
-        modes.push(Group::EffectDisableMovement);
-        assert!(!modes.allows_input(NumberedInput::MoveCharacterForward));
-        assert!(!modes.allows_input(NumberedInput::CursorPosition));
-        modes.pop(Group::EffectDisableMovement);
-        modes.push(Group::DisableAll);
-        assert!(!modes.allows_input(NumberedInput::CursorPosition));
-        assert!(!modes.allows_input(NumberedInput::MoveCharacterForward));
-    }
-
-    /// `BarsInput` (0x0088EC40) asks `AllowsInput` (0x0088EC52) when byte +1 is set: the console's allowed input is not
-    /// barred and goes through beside the explore mode, while every other is barred, even one the explore mode allows.
-    #[test]
-    fn allows_input_exempts_an_allowed_input_from_the_groups_bar_on_the_rest() {
-        let mut modes = InputModes::default();
-        modes.activate(Slot::GameMode, Group::GameModeExplore);
-        assert!(modes.allows_input(NumberedInput::MoveCameraLeft));
-        modes.push(Group::Console);
-        assert!(modes.allows_input(NumberedInput::CursorPosition));
-        assert!(!modes.allows_input(NumberedInput::MoveCameraLeft));
-        assert!(!modes.allows_input(NumberedInput::MoveCharacterForward));
-    }
-
-    /// The walk (`InputModes::AllowsInput` 0x0088EDE0) takes a group's allow as its yes only when no group on bars the
-    /// input: the explore mode's walk is barred by `Effect_DisableMovement`, its camera keys are not.
-    #[test]
-    fn allows_input_of_one_group_goes_through_unless_another_bars_it() {
-        let mut modes = InputModes::default();
-        modes.activate(Slot::GameMode, Group::GameModeExplore);
-        assert!(modes.allows_input(NumberedInput::MoveCharacterForward));
-        modes.push(Group::EffectDisableMovement);
-        assert!(!modes.allows_input(NumberedInput::MoveCharacterForward));
-        assert!(modes.allows_input(NumberedInput::MoveCameraLeft));
-    }
-
-    /// `BarsInput` (0x0088EC40) bars an input in the group's barred map (+0x18, 0x0088EC6A): `Effect_DisableInput` stops
-    /// the explore mode's walk though the explore mode allows it.
-    #[test]
-    fn bars_input_bars_an_input_the_group_names() {
-        let mut modes = InputModes::default();
-        modes.activate(Slot::GameMode, Group::GameModeExplore);
-        assert!(modes.allows_input(NumberedInput::MoveCharacterForward));
-        modes.push(Group::EffectDisableInput);
-        assert!(!modes.allows_input(NumberedInput::MoveCharacterForward));
-        assert!(!modes.allows_input(NumberedInput::MoveCharacterLeft));
-    }
-
-    /// Byte +1 clear (0x0088EC4F skips to the map), a group bars only what it names: beside `Effect_DisableInput` the
-    /// explore mode's camera keys and cursor still go through.
-    #[test]
-    fn bars_input_without_the_flag_bars_only_what_it_names() {
-        let mut modes = InputModes::default();
-        modes.activate(Slot::GameMode, Group::GameModeExplore);
-        modes.push(Group::EffectDisableInput);
-        assert!(modes.allows_input(NumberedInput::MoveCameraLeft));
-        assert!(modes.allows_input(NumberedInput::CursorPosition));
-    }
-
-    /// Byte +1 set, an input the group does not allow is barred (0x0088EC59 to 0x0088EC91): DisableAll, allowing none,
-    /// stops every input the explore mode allows.
-    #[test]
-    fn bars_input_with_the_flag_bars_every_input_the_group_does_not_allow() {
-        let mut modes = InputModes::default();
-        modes.activate(Slot::GameMode, Group::GameModeExplore);
-        modes.push(Group::DisableAll);
-        assert!(!modes.allows_input(NumberedInput::MoveCharacterForward));
-        assert!(!modes.allows_input(NumberedInput::MoveCameraLeft));
-        assert!(!modes.allows_input(NumberedInput::CursorPosition));
-    }
-
-    /// The walk (`InputModes::AllowsInput` 0x0088EDE0) reads all three slots (+0xB0..+0xB8): a group allowing the input
-    /// in any one of them lets it through.
-    #[test]
-    fn allows_input_reads_every_slot() {
-        for slot in [Slot::GameMode, Slot::Interface, Slot::Cursor] {
+    fn allows_input_0x0088ede0_takes_an_allow_no_group_on_bars() {
+        use Group as G;
+        use NumberedInput as N;
+        use Slot::{Cursor, GameMode, Interface};
+        let (walk, camera, cursor) = (N::MoveCharacterForward, N::MoveCameraLeft, N::CursorPosition);
+        let rows: [(&[(Option<Slot>, Group)], &[(NumberedInput, bool)]); 18] = [
+            (&[(None, G::Console)], &[(cursor, true), (walk, false)]),
+            (&[(None, G::EffectDisableMovement)], &[(walk, false), (cursor, false)]),
+            (&[(None, G::DisableAll)], &[(cursor, false), (walk, false)]),
+            (&[(Some(Interface), G::MapInputs)], &[(walk, false), (cursor, false)]),
+            (&[(Some(GameMode), G::GameModeExplore)], &[(camera, true), (walk, true)]),
+            (
+                &[(Some(GameMode), G::GameModeExplore), (None, G::Console)],
+                &[(cursor, true), (camera, false), (walk, false)],
+            ),
+            (
+                &[(Some(GameMode), G::GameModeExplore), (None, G::EffectDisableMovement)],
+                &[(walk, false), (camera, true)],
+            ),
+            (
+                &[(Some(GameMode), G::GameModeExplore), (None, G::EffectDisableInput)],
+                &[
+                    (walk, false),
+                    (N::MoveCharacterLeft, false),
+                    (camera, true),
+                    (cursor, true),
+                ],
+            ),
+            (
+                &[(Some(GameMode), G::GameModeExplore), (None, G::DisableAll)],
+                &[(walk, false), (camera, false), (cursor, false)],
+            ),
+            (&[(Some(GameMode), G::Console)], &[(cursor, true), (walk, false)]),
+            (&[(Some(Interface), G::Console)], &[(cursor, true), (walk, false)]),
+            (&[(Some(Cursor), G::Console)], &[(cursor, true), (walk, false)]),
+            (
+                &[(Some(GameMode), G::GameModeExplore), (None, G::GUITextInput)],
+                &[(cursor, true)],
+            ),
+            (
+                &[
+                    (Some(GameMode), G::GameModeExplore),
+                    (None, G::GUITextInput),
+                    (Some(Interface), G::DisableAll),
+                ],
+                &[(cursor, false)],
+            ),
+            (&[(None, G::Console), (Some(Cursor), G::DisableAll)], &[(cursor, false)]),
+            (
+                &[(Some(GameMode), G::GameModeExplore), (Some(Interface), G::DisableAll)],
+                &[(camera, false)],
+            ),
+            (
+                &[(Some(GameMode), G::DisableAll), (Some(Cursor), G::GameModeExplore)],
+                &[(camera, false)],
+            ),
+            (
+                &[
+                    (Some(GameMode), G::GameModeExplore),
+                    (Some(Interface), G::MapInputs),
+                    (None, G::GUITextInput),
+                ],
+                &[(camera, true)],
+            ),
+        ];
+        for (on, answers) in rows {
             let mut modes = InputModes::default();
-            modes.activate(slot, Group::Console);
-            assert!(modes.allows_input(NumberedInput::CursorPosition), "{slot:?}");
-            assert!(!modes.allows_input(NumberedInput::MoveCharacterForward), "{slot:?}");
+            for &(slot, group) in on {
+                match slot {
+                    Some(slot) => modes.activate(slot, group),
+                    None => modes.push(group),
+                }
+            }
+            for &(input, want) in answers {
+                assert_eq!(modes.allows_input(input), want, "{on:?}: {input:?}");
+            }
         }
-    }
-
-    /// One bar answers no at once (0x0088EE93), however many groups on allow the input: the explore mode and a focused
-    /// text field both allow the cursor, DisableAll beside them bars it.
-    #[test]
-    fn allows_input_is_refused_by_one_bar_whatever_allows_it() {
-        let mut modes = InputModes::default();
-        modes.activate(Slot::GameMode, Group::GameModeExplore);
-        modes.push(Group::GUITextInput);
-        assert!(modes.allows_input(NumberedInput::CursorPosition));
-        modes.activate(Slot::Interface, Group::DisableAll);
-        assert!(!modes.allows_input(NumberedInput::CursorPosition));
-    }
-
-    /// Where the allowing and barring groups sit does not change the answer: a bar in a slot refuses what a set group
-    /// allows, and a bar in a slot before or after the allowing slot refuses it too.
-    #[test]
-    fn allows_input_does_not_depend_on_where_the_groups_sit() {
-        let mut modes = InputModes::default();
-        modes.push(Group::Console);
-        modes.activate(Slot::Cursor, Group::DisableAll);
-        assert!(!modes.allows_input(NumberedInput::CursorPosition));
-
-        let mut modes = InputModes::default();
-        modes.activate(Slot::GameMode, Group::GameModeExplore);
-        modes.activate(Slot::Interface, Group::DisableAll);
-        assert!(!modes.allows_input(NumberedInput::MoveCameraLeft));
-
-        let mut modes = InputModes::default();
-        modes.activate(Slot::GameMode, Group::DisableAll);
-        modes.activate(Slot::Cursor, Group::GameModeExplore);
-        assert!(!modes.allows_input(NumberedInput::MoveCameraLeft));
-    }
-
-    /// Groups on that neither allow nor bar the input change nothing: the explore mode's camera key goes through beside a
-    /// text field and MapInputs, which name no such input.
-    #[test]
-    fn allows_input_ignores_groups_that_do_not_name_it() {
-        let mut modes = InputModes::default();
-        modes.activate(Slot::GameMode, Group::GameModeExplore);
-        modes.activate(Slot::Interface, Group::MapInputs);
-        modes.push(Group::GUITextInput);
-        assert!(modes.allows_input(NumberedInput::MoveCameraLeft));
     }
 
     /// `BlockGameMessagesByDefault` (0x0051C390) sets the group's byte +0 (0x0051C3E9): with the group on, a text it neither
@@ -1268,8 +1158,7 @@ mod tests {
     #[test]
     fn push_by_a_movies_name_turns_its_group_on() {
         use crate::input::contexts::{ContextCommand, apply};
-        let mut modes = InputModes::default();
-        let a = context(&mut modes, "AContext", "AMessage");
+        let (mut modes, [a]) = contexts::<1>();
         apply(&mut modes, ContextCommand::Activate("AContext".into()));
         assert!(modes.is_pushed(a));
         assert!(modes.allows_text("AMessage"));
