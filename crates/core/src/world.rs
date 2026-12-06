@@ -352,6 +352,46 @@ impl std::fmt::Debug for World {
     }
 }
 
+/// What a concern that has left [`WorldState`] for a resource of its own does as a world is installed (`None`: its default
+/// put in) or moved into a Bevy world (`Some(made)`: the made world's taken, [`World::take_resource`]).
+type Concern = fn(&mut bevy_ecs::world::World, Option<&mut World>);
+
+fn concern<R>(ecs: &mut bevy_ecs::world::World, made: Option<&mut World>)
+where
+    R: bevy_ecs::resource::Resource<Mutability = bevy_ecs::component::Mutable> + Default,
+{
+    match made {
+        None => ecs.insert_resource(R::default()),
+        Some(made) => {
+            World::from_ecs_mut(ecs).take_resource::<R>(made);
+        }
+    }
+}
+
+/// Every concern that has left [`WorldState`] for a resource of its own, which [`World::install`] makes and
+/// [`World::move_into`] carries.
+const CONCERNS: [Concern; 19] = [
+    concern::<crate::gui::Interface>,
+    concern::<crate::world::worldmap::WorldMap>,
+    concern::<crate::game_modes::game_mode_controller::GameModeController>,
+    concern::<crate::input::InputState>,
+    concern::<crate::rendering::frame_effects::FrameEffects>,
+    concern::<crate::save::marks::SaveMarks>,
+    concern::<crate::world::area_list::ModuleLists>,
+    concern::<crate::ai::ai_slice::SliceState>,
+    concern::<crate::game::combat::attack::swing_row::CombatAnimPicker>,
+    concern::<crate::game::combat::attack::combat_anim_table::DeathblowAnimTable>,
+    concern::<crate::game::chanters::ChanterBoardKept>,
+    concern::<crate::world::plots::Plots>,
+    concern::<crate::game::party::PartyData>,
+    concern::<crate::conversation::state::ConversationState>,
+    concern::<crate::world::state::death_effect::Deaths>,
+    concern::<crate::game::combat::perception::Tracking>,
+    concern::<Randoms>,
+    concern::<crate::game::performing::LayoutOrigin>,
+    concern::<crate::game_modes::game_mode_controller::CutscenesAsked>,
+];
+
 impl World {
     /// The rules' world in `ecs`, which [`World::install`] has made one.
     pub fn from_ecs(ecs: &bevy_ecs::world::World) -> &World {
@@ -380,25 +420,9 @@ impl World {
         ecs.insert_resource(crate::world::state::object_table::Objects::default());
         ecs.insert_resource(WorldState::default());
         ecs.insert_resource(WorldClock::default());
-        ecs.insert_resource(crate::gui::Interface::default());
-        ecs.insert_resource(crate::world::worldmap::WorldMap::default());
-        ecs.insert_resource(crate::game_modes::game_mode_controller::GameModeController::default());
-        ecs.insert_resource(crate::input::InputState::default());
-        ecs.insert_resource(crate::rendering::frame_effects::FrameEffects::default());
-        ecs.insert_resource(crate::save::marks::SaveMarks::default());
-        ecs.insert_resource(crate::world::area_list::ModuleLists::default());
-        ecs.insert_resource(crate::ai::ai_slice::SliceState::default());
-        ecs.insert_resource(crate::game::combat::attack::swing_row::CombatAnimPicker::default());
-        ecs.insert_resource(crate::game::combat::attack::combat_anim_table::DeathblowAnimTable::default());
-        ecs.insert_resource(crate::game::chanters::ChanterBoardKept::default());
-        ecs.insert_resource(crate::world::plots::Plots::default());
-        ecs.insert_resource(crate::game::party::PartyData::default());
-        ecs.insert_resource(crate::conversation::state::ConversationState::default());
-        ecs.insert_resource(crate::world::state::death_effect::Deaths::default());
-        ecs.insert_resource(crate::game::combat::perception::Tracking::default());
-        ecs.insert_resource(Randoms::default());
-        ecs.insert_resource(crate::game::performing::LayoutOrigin::default());
-        ecs.insert_resource(crate::game_modes::game_mode_controller::CutscenesAsked::default());
+        for concern in CONCERNS {
+            concern(ecs, None);
+        }
         told::register(ecs);
         let world = Self::from_ecs_mut(ecs);
         world.module = world.add(ObjectType::Module, "", "", OBJECT_INVALID, Vec3::ZERO);
@@ -436,25 +460,9 @@ impl World {
         told::replace(&mut world.0, &mut self.0);
         **world = std::mem::take(&mut *self);
         *world.clock_mut() = std::mem::take(self.clock_mut());
-        world.take_resource::<crate::world::plots::Plots>(&mut self);
-        world.take_resource::<crate::game::party::PartyData>(&mut self);
-        world.take_resource::<crate::conversation::state::ConversationState>(&mut self);
-        world.take_resource::<crate::world::state::death_effect::Deaths>(&mut self);
-        world.take_resource::<crate::game::combat::perception::Tracking>(&mut self);
-        world.take_resource::<crate::gui::Interface>(&mut self);
-        world.take_resource::<crate::world::worldmap::WorldMap>(&mut self);
-        world.take_resource::<crate::game_modes::game_mode_controller::GameModeController>(&mut self);
-        world.take_resource::<crate::input::InputState>(&mut self);
-        world.take_resource::<crate::rendering::frame_effects::FrameEffects>(&mut self);
-        world.take_resource::<crate::save::marks::SaveMarks>(&mut self);
-        world.take_resource::<crate::world::area_list::ModuleLists>(&mut self);
-        world.take_resource::<crate::ai::ai_slice::SliceState>(&mut self);
-        world.take_resource::<crate::game::combat::attack::swing_row::CombatAnimPicker>(&mut self);
-        world.take_resource::<crate::game::combat::attack::combat_anim_table::DeathblowAnimTable>(&mut self);
-        world.take_resource::<crate::game::chanters::ChanterBoardKept>(&mut self);
-        world.take_resource::<Randoms>(&mut self);
-        world.take_resource::<crate::game::performing::LayoutOrigin>(&mut self);
-        world.take_resource::<crate::game_modes::game_mode_controller::CutscenesAsked>(&mut self);
+        for concern in CONCERNS {
+            concern(&mut world.0, Some(&mut self));
+        }
         world
     }
 

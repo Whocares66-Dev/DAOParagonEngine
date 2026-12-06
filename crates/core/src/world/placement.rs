@@ -275,9 +275,7 @@ impl SafeProbe {
             &self.discs,
         )
     }
-}
 
-impl SafeProbe {
     /// Whether the ray's hit test meets none of the other creatures' controllers (`IsSegmentClearExceptMover` 0x0067CFA0 over
     /// 0x0073DE70's ray): from (x - s, y - s, z) to (x + s, y + s, z + 2 s) about `at`, both ends lifted by [`RAY_LIFT`].
     /// Standalone reference for hosts without physics, which test the level's shapes in the same ray.
@@ -451,30 +449,39 @@ pub fn controller_wanted(world: &World, tables: &dyn Data, object: u32) -> Contr
 /// builds a path whose radius is the literal 0.5). The living creatures' controllers in `area` are the ray's hit
 /// test's besides the level's shapes. No discs: creatureCheck is for [`safe_probe`].
 pub fn safe_probe_at(world: &World, tables: &dyn Data, area: u32, half: f32, except: Option<u32>) -> SafeProbe {
-    let others = world
-        .ids()
-        .into_iter()
-        .filter(|&id| {
-            Some(id) != except
-                && world
-                    .get(id)
-                    .zip(world.place(id))
-                    .is_some_and(|(o, place)| o.kind == ObjectType::Creature && place.area == area)
-                && has_controller(world, tables, id)
-        })
-        .filter_map(|id| {
-            let feet = world.place(id)?.position;
-            Some(Placed {
-                controller: controller_of(world, tables, id),
-                feet,
-            })
-        })
-        .collect();
     SafeProbe {
         half,
-        others,
+        others: controllers_in(world, tables, area, except),
         ..SafeProbe::default()
     }
+}
+
+/// The controllers of the creatures in `area` that have one ([`has_controller`]), but `except`'s, where each stands, in
+/// id order.
+fn controllers_in(world: &World, tables: &dyn Data, area: u32, except: Option<u32>) -> Vec<Placed> {
+    let in_area = |id: u32| {
+        world
+            .get(id)
+            .zip(world.place(id))
+            .is_some_and(|(o, place)| o.kind == ObjectType::Creature && place.area == area)
+    };
+    world
+        .ids()
+        .into_iter()
+        .filter(|&id| Some(id) != except && in_area(id) && has_controller(world, tables, id))
+        .filter_map(|id| {
+            Some(Placed {
+                controller: controller_of(world, tables, id),
+                feet: world.place(id)?.position,
+            })
+        })
+        .collect()
+}
+
+/// A creature's movement parameters' radius (+4): max(0.6 PerSpace, 0.1), PerSpace its appearance's.
+fn movement_radius(world: &World, tables: &dyn Data, object: u32) -> f32 {
+    let appearance = world.model_state(object).map_or(0, |o| o.appearance);
+    (0.6 * crate::game::combat::attack::reach::per_space_of(tables, appearance)).max(0.1)
 }
 
 /// What IsLocationSafe's ray needs of the world for a mover (0x0073DE70, DAOLib dev/PATHFINDING.md): s = max(0.6 PerSpace,
@@ -485,8 +492,7 @@ pub fn safe_probe_at(world: &World, tables: &dyn Data, area: u32, half: f32, exc
 /// spot is also tested against the creatures' discs (0x0073D780, [`SafeProbe::discs`]); the snap, jumps and
 /// GETSAFELOCATION pass 0.
 pub fn safe_probe(world: &World, tables: &dyn Data, object: u32, creature_check: bool) -> SafeProbe {
-    let appearance = world.model_state(object).map_or(0, |o| o.appearance);
-    let half = (0.6 * crate::game::combat::attack::reach::per_space_of(tables, appearance)).max(0.1);
+    let half = movement_radius(world, tables, object);
     let area = world.place(object).map_or(OBJECT_INVALID, |o| o.area);
     let SafeProbe { others, .. } = safe_probe_at(world, tables, area, half, Some(object));
     // 0x0073D780: creatures not dead, not shown or stealthed against the party, nor inactive, each a disc of its own movement
@@ -508,14 +514,10 @@ pub fn safe_probe(world: &World, tables: &dyn Data, object: u32, creature_check:
                     && world.activity(id).is_some_and(|a| a.is_active())
                     && !world.creature_dead(id)
                     && room_visibility::shown_in_room(world, id))
-                .then(|| {
-                    let appearance = world.model_state(id).map_or(0, |m| m.appearance);
-                    let space = crate::game::combat::attack::reach::per_space_of(tables, appearance);
-                    Disc {
-                        id,
-                        centre: Vec2::new(place.position.x, place.position.y),
-                        radius: (0.6 * space).max(0.1),
-                    }
+                .then(|| Disc {
+                    id,
+                    centre: Vec2::new(place.position.x, place.position.y),
+                    radius: movement_radius(world, tables, id),
                 })
             })
             .collect()
@@ -552,23 +554,11 @@ pub fn placement_overlaps(world: &World, tables: &dyn Data, object: u32, feet: V
     {
         return true;
     }
-    world.ids().into_iter().any(|id| {
-        id != object
-            && world
-                .get(id)
-                .zip(world.place(id))
-                .is_some_and(|(o, place)| o.kind == ObjectType::Creature && place.area == area)
-            && has_controller(world, tables, id)
-            && {
-                let a = Placed { controller: me, feet };
-                let b = Placed {
-                    controller: controller_of(world, tables, id),
-                    feet: world.place(id).map_or(Vec3::ZERO, |o| o.position),
-                };
-                tables
-                    .controllers_overlap(a, b)
-                    .unwrap_or_else(|| me.overlaps(feet, &b.controller, b.feet))
-            }
+    let a = Placed { controller: me, feet };
+    controllers_in(world, tables, area, Some(object)).into_iter().any(|b| {
+        tables
+            .controllers_overlap(a, b)
+            .unwrap_or_else(|| me.overlaps(feet, &b.controller, b.feet))
     })
 }
 
