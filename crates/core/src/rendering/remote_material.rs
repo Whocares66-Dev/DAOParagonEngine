@@ -155,36 +155,28 @@ mod tests {
     }
 
     #[test]
-    fn the_tint_channel_gives_the_tint() {
+    fn each_channel_gives_its_field_and_another_none() {
         let mut m = 7u8;
-        let (r, field) = get_remote_material_field(Some(&mut m), REMOTE_TINT_CHANNEL).unwrap();
-        assert_eq!((*r, field), (7, RemoteMaterialField::Tint));
-        assert_eq!(get_channel_field(33), Some(RemoteMaterialField::Tint));
-    }
-
-    #[test]
-    fn the_falloff_channel_gives_the_fresnel_falloff() {
-        let mut m = 7u8;
-        let (_, field) = get_remote_material_field(Some(&mut m), REMOTE_FALLOFF_CHANNEL).unwrap();
-        assert_eq!(field, RemoteMaterialField::FresnelFalloff);
-        assert_eq!(get_channel_field(34), Some(RemoteMaterialField::FresnelFalloff));
-    }
-
-    #[test]
-    fn the_alpha_channel_gives_the_alpha() {
-        let mut m = 7u8;
-        let (_, field) = get_remote_material_field(Some(&mut m), REMOTE_ALPHA_CHANNEL).unwrap();
-        assert_eq!(field, RemoteMaterialField::Alpha);
-        assert_eq!(get_channel_field(35), Some(RemoteMaterialField::Alpha));
-    }
-
-    #[test]
-    fn another_channel_gives_no_field_even_with_a_remote_material() {
-        let mut m = 7u8;
-        for channel in [0, 1, 24, 32, 36, 37, u32::MAX] {
-            assert!(get_remote_material_field(Some(&mut m), channel).is_none());
-            assert_eq!(get_channel_field(channel), None);
+        for (channel, field) in [
+            (33, Some(RemoteMaterialField::Tint)),
+            (34, Some(RemoteMaterialField::FresnelFalloff)),
+            (35, Some(RemoteMaterialField::Alpha)),
+            (0, None),
+            (1, None),
+            (24, None),
+            (32, None),
+            (36, None),
+            (37, None),
+            (u32::MAX, None),
+        ] {
+            assert_eq!(get_channel_field(channel), field, "{channel}");
+            let given = get_remote_material_field(Some(&mut m), channel).map(|(r, field)| (*r, field));
+            assert_eq!(given, field.map(|field| (7, field)), "{channel}");
         }
+        assert_eq!(
+            [REMOTE_TINT_CHANNEL, REMOTE_FALLOFF_CHANNEL, REMOTE_ALPHA_CHANNEL],
+            [33, 34, 35]
+        );
     }
 
     /// The field handed back is the object's own material: a write through it is the object's.
@@ -197,93 +189,36 @@ mod tests {
         assert_eq!(m, 9);
     }
 
-    /// 0x005464C1, 0x005464CC: no effect given, nothing is removed and the material laid stays.
     #[test]
-    fn remove_remote_material_without_an_effect_does_nothing() {
-        let mut laid = Some(7);
-        assert!(!remove_remote_material(&mut laid, None));
-        assert_eq!(laid, Some(7));
-    }
-
-    /// 0x005464DA: nothing laid on the object, nothing is removed whatever the effect.
-    #[test]
-    fn remove_remote_material_with_nothing_laid_does_nothing() {
-        let mut laid: Option<i32> = None;
-        assert!(!remove_remote_material(&mut laid, Some(&7)));
-        assert_eq!(laid, None);
-    }
-
-    /// 0x005464E6: the material laid is another effect's, it stays.
-    #[test]
-    fn remove_remote_material_of_another_effect_keeps_the_one_laid() {
-        let mut laid = Some(7);
-        assert!(!remove_remote_material(&mut laid, Some(&8)));
-        assert_eq!(laid, Some(7));
-    }
-
-    /// 0x005465C4, 0x005465CE: the material laid is the effect's, the object's slot is cleared; the same effect asking
-    /// again finds nothing laid.
-    #[test]
-    fn remove_remote_material_of_the_effect_laid_clears_the_slot() {
+    fn remove_remote_material_0x00546490() {
+        for (laid, effect, removed, left) in [
+            // 0x005464C1, 0x005464CC: no effect given, nothing is removed and the material laid stays.
+            (Some(7), None, false, Some(7)),
+            // 0x005464DA: nothing laid on the object, nothing is removed whatever the effect.
+            (None, Some(7), false, None),
+            // 0x005464E6: the material laid is another effect's, it stays.
+            (Some(7), Some(8), false, Some(7)),
+            // 0x005465C4, 0x005465CE: the material laid is the effect's, the object's slot is cleared. The loop at
+            // 0x0054650F: the materials lose their decal only when the material laid is the effect's.
+            (Some(7), Some(7), true, None),
+        ] {
+            let mut slot = laid;
+            assert_eq!(
+                remove_remote_material(&mut slot, effect.as_ref()),
+                removed,
+                "{laid:?} by {effect:?}"
+            );
+            assert_eq!(slot, left, "{laid:?} by {effect:?}");
+        }
+        // The same effect asking again finds nothing laid.
         let mut laid = Some(7);
         remove_remote_material(&mut laid, Some(&7));
-        assert_eq!(laid, None);
         assert!(!remove_remote_material(&mut laid, Some(&7)));
         assert_eq!(laid, None);
-    }
-
-    /// The loop at 0x0054650F: the materials lose their decal only when the material laid is the effect's.
-    #[test]
-    fn remove_remote_material_takes_the_decal_off_only_for_the_effect_laid() {
-        assert!(remove_remote_material(&mut Some(7), Some(&7)));
-        assert!(!remove_remote_material(&mut Some(7), Some(&8)));
-        assert!(!remove_remote_material(&mut None, Some(&7)));
-        assert!(!remove_remote_material(&mut Some(7), None));
     }
 
     /// With `ApplyRemoteMaterial` (0x00546350), which lays over what is there: an earlier effect whose material was
     /// replaced takes nothing off when it goes, and the later one's stays until that one goes.
-    #[test]
-    fn remove_remote_material_by_a_replaced_effect_leaves_the_later_one() {
-        let mut laid = Some(1);
-        assert!(apply_remote_material(&mut laid, Some(2), true));
-        assert!(!remove_remote_material(&mut laid, Some(&1)));
-        assert_eq!(laid, Some(2));
-        assert!(remove_remote_material(&mut laid, Some(&2)));
-        assert_eq!(laid, None);
-    }
-
-    /// 0x0054637F: with no remote material nothing is laid, and the one laid stays.
-    #[test]
-    fn apply_remote_material_0x00546350_without_a_material_changes_nothing() {
-        let mut laid = Some(1);
-        assert!(!apply_remote_material(&mut laid, None, true));
-        assert_eq!(laid, Some(1));
-        let mut none: Option<u32> = None;
-        assert!(!apply_remote_material(&mut none, None, true));
-        assert_eq!(none, None);
-    }
-
-    /// 0x005463D4, 0x0054641F: no material of the object has `mml_tRMPDecal`, so the slot is not written; what was laid
-    /// stays, and an empty slot stays empty.
-    #[test]
-    fn apply_remote_material_0x00546350_with_no_material_taking_the_decal_lays_nothing() {
-        let mut laid = Some(1);
-        assert!(!apply_remote_material(&mut laid, Some(2), false));
-        assert_eq!(laid, Some(1));
-        let mut none = None;
-        assert!(!apply_remote_material(&mut none, Some(2), false));
-        assert_eq!(none, None);
-    }
-
-    /// 0x0054645C: a material taking the decal has the object hold the remote material as the one laid.
-    #[test]
-    fn apply_remote_material_0x00546350_a_material_taking_the_decal_lays_it() {
-        let mut laid = None;
-        assert!(apply_remote_material(&mut laid, Some(7), true));
-        assert_eq!(laid, Some(7));
-    }
-
     /// No priority or sameness test: the new material replaces the one laid, and laying the same one again keeps it.
     #[test]
     fn apply_remote_material_0x00546350_lays_over_the_one_laid() {
@@ -293,8 +228,32 @@ mod tests {
         assert!(apply_remote_material(&mut laid, Some(2), true));
         assert_eq!(laid, Some(2));
         assert!(!remove_remote_material(&mut laid, Some(&1)));
+        assert_eq!(laid, Some(2));
         assert!(remove_remote_material(&mut laid, Some(&2)));
         assert_eq!(laid, None);
+    }
+
+    #[test]
+    fn apply_remote_material_0x00546350() {
+        for (laid, remote, takes_decal, applied, left) in [
+            // 0x0054637F: with no remote material nothing is laid, and the one laid stays.
+            (Some(1), None, true, false, Some(1)),
+            (None, None, true, false, None),
+            // 0x005463D4, 0x0054641F: no material of the object has `mml_tRMPDecal`, so the slot is not written; what
+            // was laid stays, and an empty slot stays empty.
+            (Some(1), Some(2), false, false, Some(1)),
+            (None, Some(2), false, false, None),
+            // 0x0054645C: a material taking the decal has the object hold the remote material as the one laid.
+            (None, Some(7), true, true, Some(7)),
+        ] {
+            let mut slot = laid;
+            assert_eq!(
+                apply_remote_material(&mut slot, remote, takes_decal),
+                applied,
+                "{laid:?} {remote:?}"
+            );
+            assert_eq!(slot, left, "{laid:?} {remote:?}");
+        }
     }
 
     /// A dependent of an owner: an object attach or not, of `child`.
@@ -302,95 +261,64 @@ mod tests {
         Dependent { object_attach, child }
     }
 
-    /// 0x00549980, 0x00549988: with no child nothing is laid, whatever the dependents and the material given.
     #[test]
-    fn on_object_attached_without_a_child_lays_nothing() {
-        assert_eq!(
-            on_object_attached::<u32, &str>(None, Some("rim"), &[dependent(true, 5)]),
-            None
-        );
-        assert_eq!(on_object_attached::<u32, &str>(None, Some("rim"), &[]), None);
-        assert_eq!(on_object_attached::<u32, &str>(None, None, &[dependent(true, 5)]), None);
+    fn on_object_attached_0x00549970() {
+        let (yes, no) = (true, false);
+        let rows: &[(Option<&u32>, Option<&str>, &[Dependent<u32>], Option<&str>)] = &[
+            // 0x00549980, 0x00549988: with no child nothing is laid, whatever the dependents and the material given.
+            (None, Some("rim"), &[dependent(yes, 5)], None),
+            (None, Some("rim"), &[], None),
+            (None, None, &[dependent(yes, 5)], None),
+            // 0x00549996: a child with no remote material lays nothing, though the owner's object attach holds it.
+            (Some(&5), None, &[dependent(yes, 5)], None),
+            // 0x005499B9, 0x005499D2: no dependents, or none whose child is this one, lays nothing.
+            (Some(&5), Some("rim"), &[], None),
+            (Some(&5), Some("rim"), &[dependent(yes, 4), dependent(yes, 6)], None),
+            // 0x005499CB: a dependent that is not an object attach (a node attach, the base kind) does not count,
+            // though it holds the child.
+            (Some(&5), Some("rim"), &[dependent(no, 5)], None),
+            (Some(&5), Some("rim"), &[dependent(no, 5), dependent(no, 5)], None),
+            // 0x005499ED: the child's own remote material is the one laid, wherever its object attach is on the list.
+            (Some(&5), Some("rim"), &[dependent(yes, 5)], Some("rim")),
+            (
+                Some(&5),
+                Some("rim"),
+                &[dependent(yes, 5), dependent(no, 5), dependent(yes, 6)],
+                Some("rim"),
+            ),
+            (
+                Some(&5),
+                Some("glow"),
+                &[dependent(yes, 6), dependent(no, 5), dependent(yes, 5)],
+                Some("glow"),
+            ),
+            // Two object attaches of the child lay it all the same: the scan runs to the list's end (0x005499D9).
+            (
+                Some(&5),
+                Some("rim"),
+                &[dependent(yes, 5), dependent(yes, 5)],
+                Some("rim"),
+            ),
+            // 0x005499CB and 0x005499D2 test one record: an object attach of another child and a dependent of this
+            // child that is no object attach do not add up.
+            (Some(&5), Some("rim"), &[dependent(yes, 6), dependent(no, 5)], None),
+            (Some(&5), Some("rim"), &[dependent(no, 5), dependent(yes, 6)], None),
+        ];
+        for (i, &(child, remote, dependents, laid)) in rows.iter().enumerate() {
+            assert_eq!(on_object_attached(child, remote, dependents), laid, "row {i}");
+        }
     }
 
-    /// 0x00549996: a child with no remote material lays nothing, though the owner's object attach holds it.
     #[test]
-    fn on_object_attached_of_a_child_without_a_remote_material_lays_nothing() {
-        assert_eq!(
-            on_object_attached::<u32, &str>(Some(&5), None, &[dependent(true, 5)]),
-            None
-        );
-    }
-
-    /// 0x005499B9, 0x005499D2: no dependents, or none whose child is this one, lays nothing.
-    #[test]
-    fn on_object_attached_with_no_dependent_of_the_child_lays_nothing() {
-        assert_eq!(on_object_attached(Some(&5), Some("rim"), &[]), None);
-        assert_eq!(
-            on_object_attached(Some(&5), Some("rim"), &[dependent(true, 4), dependent(true, 6)]),
-            None
-        );
-    }
-
-    /// 0x005499CB: a dependent that is not an object attach (a node attach, the base kind) does not count, though it
-    /// holds the child.
-    #[test]
-    fn on_object_attached_by_a_dependent_that_is_no_object_attach_lays_nothing() {
-        assert_eq!(on_object_attached(Some(&5), Some("rim"), &[dependent(false, 5)]), None);
-        assert_eq!(
-            on_object_attached(Some(&5), Some("rim"), &[dependent(false, 5), dependent(false, 5)]),
-            None
-        );
-    }
-
-    /// 0x005499ED: the child's own remote material is the one laid, wherever its object attach is on the list.
-    #[test]
-    fn on_object_attached_lays_the_childs_remote_material() {
-        assert_eq!(
-            on_object_attached(Some(&5), Some("rim"), &[dependent(true, 5)]),
-            Some("rim")
-        );
-        let first = [dependent(true, 5), dependent(false, 5), dependent(true, 6)];
-        assert_eq!(on_object_attached(Some(&5), Some("rim"), &first), Some("rim"));
-        let last = [dependent(true, 6), dependent(false, 5), dependent(true, 5)];
-        assert_eq!(on_object_attached(Some(&5), Some("glow"), &last), Some("glow"));
-        // Two object attaches of the child lay it all the same: the scan runs to the list's end (0x005499D9).
-        let twice = [dependent(true, 5), dependent(true, 5)];
-        assert_eq!(on_object_attached(Some(&5), Some("rim"), &twice), Some("rim"));
-    }
-
-    /// 0x005499CB and 0x005499D2 test one record: an object attach of another child and a dependent of this child
-    /// that is no object attach do not add up.
-    #[test]
-    fn on_object_attached_needs_both_on_one_dependent() {
-        assert_eq!(
-            on_object_attached(Some(&5), Some("rim"), &[dependent(true, 6), dependent(false, 5)]),
-            None
-        );
-        assert_eq!(
-            on_object_attached(Some(&5), Some("rim"), &[dependent(false, 5), dependent(true, 6)]),
-            None
-        );
-    }
-
-    /// 0x00568CAD: with a parent and a child, the parent is told of that child, each the dependency's own.
-    #[test]
-    fn on_attached_tells_the_parent_of_the_child() {
+    fn on_attached_0x00568c90() {
+        // 0x00568CAD: with a parent and a child, the parent is told of that child, each the dependency's own.
         assert_eq!(on_attached(Some("owner"), Some(5)), Some(("owner", 5)));
         assert_eq!(on_attached(Some(3), Some(9)), Some((3, 9)));
         assert_eq!(on_attached(Some(9), Some(3)), Some((9, 3)));
-    }
-
-    /// 0x00568C95: with no parent nobody is told, whatever the child.
-    #[test]
-    fn on_attached_without_a_parent_tells_nobody() {
+        // 0x00568C95: with no parent nobody is told, whatever the child.
         assert_eq!(on_attached::<&str, u32>(None, Some(5)), None);
         assert_eq!(on_attached::<&str, u32>(None, None), None);
-    }
-
-    /// 0x00568C9C: with a parent and no child nobody is told.
-    #[test]
-    fn on_attached_without_a_child_tells_nobody() {
+        // 0x00568C9C: with a parent and no child nobody is told.
         assert_eq!(on_attached::<&str, u32>(Some("owner"), None), None);
     }
 

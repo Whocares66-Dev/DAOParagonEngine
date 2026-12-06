@@ -315,31 +315,18 @@ mod tests {
 
     /// Duration x 120 truncated (rounding control 0xC00 at 0x005B1C06, `FISTP` at 0x005B1C2B): 0.35 as a float is just
     /// under, so 41 where a round makes 42; 0.5 is 60 exactly.
+    /// The edge's length is the blueprint's segment length as given (0x005B1AFE-0x005B1B04).
+    /// Every entry's two points start at zero (0x005B1CA3-0x005B1CC9).
+    /// A new trail is off and not fading, so not drawn, until a switch turns it on (0x005B1A00).
     #[test]
-    fn a_durations_entries_are_chopped() {
+    fn a_new_trail() {
         assert_eq!(WeaponTrail::new(0.35, 1.0).entries().len(), 41);
         assert_eq!(WeaponTrail::new(0.5, 1.0).entries().len(), (0.5 * RATE) as usize);
         assert_eq!(WeaponTrail::new(0.0, 1.0).entries().len(), 0);
-    }
-
-    /// The edge's length is the blueprint's segment length as given (0x005B1AFE-0x005B1B04).
-    #[test]
-    fn the_length_is_the_segment_length() {
         assert_eq!(WeaponTrail::new(0.5, 0.75).length(), 0.75);
-    }
-
-    /// Every entry's two points start at zero (0x005B1CA3-0x005B1CC9).
-    #[test]
-    fn a_new_trails_entries_are_zero() {
-        let t = WeaponTrail::new(0.1, 1.0);
+        let mut t = WeaponTrail::new(0.1, 1.0);
         assert!(!t.entries().is_empty());
         assert!(t.entries().iter().all(|e| *e == [Vec3::ZERO; 2]));
-    }
-
-    /// A new trail is off and not fading, so not drawn, until a switch turns it on (0x005B1A00).
-    #[test]
-    fn a_new_trail_starts_off() {
-        let mut t = WeaponTrail::new(0.1, 1.0);
         assert!(!t.drawn_now());
         t.switch(false, false);
         assert!(!t.drawn_now(), "a switch off of an off trail does nothing");
@@ -357,8 +344,8 @@ mod tests {
         t.update(Vec3::ZERO, Vec3::Z, Quat::IDENTITY, 0.0);
         // A thirtieth of a second: four entries in, three between the last head and the new one.
         t.update(
-            Vec3::new(4.0, 0.0, 0.0),
-            Vec3::new(4.0, 0.0, 1.0),
+            Vec3::X * 4.0,
+            Vec3::X * 4.0 + Vec3::Z,
             Quat::IDENTITY,
             1.0 / 30.0 + 1e-4,
         );
@@ -367,12 +354,7 @@ mod tests {
             assert_eq!(t.entries()[j], [Vec3::new(x, 0.0, 0.0), Vec3::new(x, 0.0, 1.0)]);
         }
         // Under a 120th nothing moves: the head alone goes.
-        t.update(
-            Vec3::new(5.0, 0.0, 0.0),
-            Vec3::new(5.0, 0.0, 1.0),
-            Quat::IDENTITY,
-            0.005,
-        );
+        t.update(Vec3::X * 5.0, Vec3::X * 5.0 + Vec3::Z, Quat::IDENTITY, 0.005);
         assert_eq!(xs(&t), vec![5.0, 3.0, 2.0, 1.0, 0.0, 0.0, 0.0, 0.0]);
     }
 
@@ -536,8 +518,8 @@ mod tests {
         t.switch(true, true);
         t.update(Vec3::ZERO, Vec3::Z * 0.03, Quat::IDENTITY, 0.0);
         t.update(
-            Vec3::new(4.0, 0.0, 0.0),
-            Vec3::new(4.0, 0.0, 0.03),
+            Vec3::X * 4.0,
+            Vec3::X * 4.0 + Vec3::Z * 0.03,
             Quat::IDENTITY,
             1.0 / 30.0 + 1e-4,
         );
