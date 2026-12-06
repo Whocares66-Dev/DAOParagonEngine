@@ -1,5 +1,5 @@
-//! Using the world's rules as plain data (issue #392), moved out of the app's world/interact.rs: whether an object can be used, the use
-//! order a click or E gives, and a trigger's outline test. Positions are the game's x and y.
+//! Using the world's rules as plain data (issue #392), moved out of the app's world/interact.rs: whether an object can
+//! be used, the use order a click or E gives, and a trigger's outline test. Positions are the game's x and y.
 
 use crate::game::commands::CommandData;
 use crate::math::Vec2;
@@ -11,9 +11,10 @@ use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 use crate::world::state::standing::Standing;
 
-/// Whether a point is inside a trigger's outline (`CCTrigger::ContainsPoint` 0x00799130): the count of the outline's edges
-/// above the point, a ray along +y at the point's x, is odd. A trigger's height is not looked at. Each edge runs from vertex i
-/// to the next (the last to the first). The arithmetic is single precision, as the exe stores each intermediate (`FSTP float`).
+/// Whether a point is inside a trigger's outline (`CCTrigger::ContainsPoint` 0x00799130): the count of the outline's
+/// edges above the point, a ray along +y at the point's x, is odd. A trigger's height is not looked at. Each edge runs
+/// from vertex i to the next (the last to the first). The arithmetic is single precision, as the exe stores each
+/// intermediate (`FSTP float`).
 pub fn contains_point(p: Vec2, outline: &[Vec2]) -> bool {
     let mut count = 0u32;
     for (&cur, &next) in outline.iter().zip(outline.iter().cycle().skip(1)) {
@@ -27,7 +28,8 @@ pub fn contains_point(p: Vec2, outline: &[Vec2]) -> bool {
                 let dx = (next.x - cur.x).abs();
                 let dy = (next.y - cur.y).abs();
                 if dx >= dy {
-                    // The x range, half open at the end the edge runs to (0x00799299, 0x007992A5, 0x007992BD, 0x007992CD).
+                    // The x range, half open at the end the edge runs to (0x00799299, 0x007992A5, 0x007992BD,
+                    // 0x007992CD).
                     if cur.x < next.x {
                         if cur.x <= p.x && next.x > p.x {
                             count += 1;
@@ -54,11 +56,13 @@ pub fn contains_point(p: Vec2, outline: &[Vec2]) -> bool {
     count & 1 == 1
 }
 
-/// Whether a point is inside a polygon by the angles it subtends (`Geometry::PointInPolygon2D` 0x004EB100): the angles between
-/// the vectors from the point to each pair of successive vertices (the last to the first) are summed, and the point is inside
-/// when the sum reaches pi or is NaN (an unordered compare). The angles are unsigned (acos), so the sum is the angle round the point for a point inside a convex
-/// polygon (2 pi) and twice the polygon's width as seen from outside it (below pi only for a point far enough away: one close outside is taken for inside). Under three vertices: outside. Its only caller is
-/// `CCPlaceable::Covers` 0x0074DC40 (0x0074DF66); a trigger's outline is tested by the crossing rule, [`contains_point`].
+/// Whether a point is inside a polygon by the angles it subtends (`Geometry::PointInPolygon2D` 0x004EB100): the angles
+/// between the vectors from the point to each pair of successive vertices (the last to the first) are summed, and the
+/// point is inside when the sum reaches pi or is NaN (an unordered compare). The angles are unsigned (acos), so the sum
+/// is the angle round the point for a point inside a convex polygon (2 pi) and twice the polygon's width as seen from
+/// outside it (below pi only for a point far enough away: one close outside is taken for inside). Under three vertices:
+/// outside. Its only caller is `CCPlaceable::Covers` 0x0074DC40 (0x0074DF66); a trigger's outline is tested by the
+/// crossing rule, [`contains_point`].
 pub fn point_in_polygon_2d(point: Vec2, polygon: &[Vec2]) -> bool {
     if polygon.len() < 3 {
         return false;
@@ -74,12 +78,13 @@ pub fn point_in_polygon_2d(point: Vec2, polygon: &[Vec2]) -> bool {
             ))
         })
         .sum();
-    // FCOMP of the float |sum| with the double at 0x00AF14C8, then TEST AH, 0x5 / JNP (0x004EB218 to 0x004EB223): only a
-    // sum below it is outside, so a NaN sum (unordered) is inside.
+    // FCOMP of the float |sum| with the double at 0x00AF14C8, then TEST AH, 0x5 / JNP (0x004EB218 to 0x004EB223): only
+    // a sum below it is outside, so a NaN sum (unordered) is inside.
     f64::from(sum.abs()).partial_cmp(&POINT_IN_POLYGON_HALF_TURN) != Some(std::cmp::Ordering::Less)
 }
 
-/// The double holding pi's float (0x00AF14C8) that [`point_in_polygon_2d`] compares the summed angles with (0x004EB218).
+/// The double holding pi's float (0x00AF14C8) that [`point_in_polygon_2d`] compares the summed angles with
+/// (0x004EB218).
 const POINT_IN_POLYGON_HALF_TURN: f64 = 3.141_592_741_012_573_2;
 
 /// Whether an object can be used or selected: SetObjectInteractive (676) off makes it neither, as
@@ -90,11 +95,11 @@ pub fn interactive(standing: &Standing) -> bool {
     standing.interaction.interactive
 }
 
-/// `CCObject::CanGlow` (0x00695640, the slot 0x19C of a placeable through `CCPlaceable::CanGlow` 0x0074BCF0 and the first
-/// test of `CCCreature::CanGlow` 0x006AD200): the shown-in-room byte (+0x23C) set, then the +0x70 holder's slot 0x6C
-/// (`CCObject::IsActive` 0x00699FA0, [`Activity::is_active`](crate::world::state::activity::Activity::is_active)) true,
-/// then the interactive byte (+0x42C, [`interactive`]) set. False for an id naming no object.
-/// `shown_in_room` is +0x23C as its owner keeps it:
+/// `CCObject::CanGlow` (0x00695640, the slot 0x19C of a placeable through `CCPlaceable::CanGlow` 0x0074BCF0 and the
+/// first test of `CCCreature::CanGlow` 0x006AD200): the shown-in-room byte (+0x23C) set, then the +0x70 holder's slot
+/// 0x6C (`CCObject::IsActive` 0x00699FA0, [`Activity::is_active`](crate::world::state::activity::Activity::is_active))
+/// true, then the interactive byte (+0x42C, [`interactive`]) set. False for an id naming no object. `shown_in_room` is
+/// +0x23C as its owner keeps it:
 /// [`ModelState::shown_in_room`](crate::world::state::object::model_state::ModelState::shown_in_room), which a
 /// creature's update makes from its room; a placeable's is made by `CCPlaceable::AIUpdate` (0x0074D8C0, through
 /// `SetShownInRoom` 0x0074BDC0, [`crate::world::objects::placeables::placeable_ai_update`]) from its rooms' state, set
@@ -111,13 +116,13 @@ pub fn can_glow(world: &World, id: u32, shown_in_room: bool) -> bool {
 /// when it has a lootable body bag (the tail jump to `CCCreature::HasLootableBodyBag` 0x006AB100,
 /// [`crate::game::items::loot::lootable_body_bag`]). A living one glows when it is the controlled creature
 /// (`IsControlled` 0x006A7D30), its cached IsHostile byte is set (+0x4E8,
-/// [`crate::interface::explore_actions::is_hostile`](crate::gui::explore_actions::is_hostile)), it is in the party
-/// (the `isInParty` attribute at +0x4F8, whose value is the byte +0x504 its other readers name, `Attribute<bool>::Get`
-/// 0x00838210 reading +0xC; [`crate::game::party::membership::in_party`]), the game mode (`CClientExoApp::GetGameMode` 0x005D5E70) is
-/// not combat (the CMP with 1 at 0x006AD27E), or its combat word (`[[+0xC60]]`, the state `combat_state`) is not 0: in
-/// combat a creature out of the fight, not hostile and not of the party, does not. The two bytes are read a second time
-/// at 0x006AD25F and 0x006AD26A, a set one there answering false; the first reads having found both clear, nothing
-/// between them writes either, so that answer is never given.
+/// [`crate::interface::explore_actions::is_hostile`](crate::gui::explore_actions::is_hostile)), it is in the party (the
+/// `isInParty` attribute at +0x4F8, whose value is the byte +0x504 its other readers name, `Attribute<bool>::Get`
+/// 0x00838210 reading +0xC; [`crate::game::party::membership::in_party`]), the game mode (`CClientExoApp::GetGameMode`
+/// 0x005D5E70) is not combat (the CMP with 1 at 0x006AD27E), or its combat word (`[[+0xC60]]`, the state
+/// `combat_state`) is not 0: in combat a creature out of the fight, not hostile and not of the party, does not. The two
+/// bytes are read a second time at 0x006AD25F and 0x006AD26A, a set one there answering false; the first reads having
+/// found both clear, nothing between them writes either, so that answer is never given.
 pub fn creature_can_glow(world: &World, data: Option<&dyn Data>, creature: u32) -> bool {
     let (Some(_), Some(model)) = (world.get(creature), world.model_state(creature)) else {
         return false;
@@ -136,10 +141,10 @@ pub fn creature_can_glow(world: &World, data: Option<&dyn Data>, creature: u32) 
         || world.creature(creature).is_some_and(|c| !c.combat.state().is_out())
 }
 
-/// `GameModeExplore::UpdateHoverObject` (0x0070D170), from the explore (and combat) mode's update: the hover object after
-/// it, [`set_mouse_over`]'s `hovered`, for `hover` the hover object before it (the attribute `SetHoverObject` 0x0070C040
-/// keeps), `cursor` the object under the cursor (the mode's +0xCC) and `over_gui` the interface's slot 0x11C (the pointer
-/// over it).
+/// `GameModeExplore::UpdateHoverObject` (0x0070D170), from the explore (and combat) mode's update: the hover object
+/// after it, [`set_mouse_over`]'s `hovered`, for `hover` the hover object before it (the attribute `SetHoverObject`
+/// 0x0070C040 keeps), `cursor` the object under the cursor (the mode's +0xCC) and `over_gui` the interface's slot 0x11C
+/// (the pointer over it).
 ///
 /// While a target is selected (`g_selectedTarget` 0x00C06794 not -1, `selected`) it returns at once (0x0070D17A) and
 /// the hover stays as it was: the selected target as `SelectTarget` (0x0070D154) set it, or none once the mode's leave
@@ -234,12 +239,12 @@ pub fn update_glow(
     }
 }
 
-/// Whether `id`'s mouse-over byte (+0x42F) is set while `hovered` is the hover object (0x00C36048, which 0x0070C040 hands its
-/// slot 0x1B4 with 1, the old one's with 0). `CCObject::SetMouseOver` (0x0069A110) sets the hovered object's own byte;
-/// `CCCreature::SetMouseOver` (0x0069FFF0) sets a creature's and passes the same value on to its body bag (+0x790, read by
-/// `GetPlaceableById` 0x005D5B40: a placeable still there) where the bag's body-bag flag (+0x600,
-/// [`crate::world::objects::placeables::IS_BODY_BAG`]) is set (`CMP dword ptr [EAX + 0x600], 0x0` at 0x006A0019), whether
-/// the creature is dead or not and whatever the bag holds.
+/// Whether `id`'s mouse-over byte (+0x42F) is set while `hovered` is the hover object (0x00C36048, which 0x0070C040
+/// hands its slot 0x1B4 with 1, the old one's with 0). `CCObject::SetMouseOver` (0x0069A110) sets the hovered object's
+/// own byte; `CCCreature::SetMouseOver` (0x0069FFF0) sets a creature's and passes the same value on to its body bag
+/// (+0x790, read by `GetPlaceableById` 0x005D5B40: a placeable still there) where the bag's body-bag flag (+0x600,
+/// [`crate::world::objects::placeables::IS_BODY_BAG`]) is set (`CMP dword ptr [EAX + 0x600], 0x0` at 0x006A0019),
+/// whether the creature is dead or not and whatever the bag holds.
 pub fn set_mouse_over(world: &World, hovered: u32, id: u32) -> bool {
     if hovered == id {
         return true;
@@ -252,10 +257,10 @@ pub fn set_mouse_over(world: &World, hovered: u32, id: u32) -> bool {
 }
 
 /// Whether `id`'s drag-select byte (+0x430) is set, `marked` being the list `UpdateDragSelect` (0x00712450) last handed
-/// `GameModeExplore::SetDragSelectHighlight` (0x0070C900) with 1: it clears the old list (0) before it marks the rebuilt
-/// one (0x007125AB-0x007125C5) and clears it at the release and while no drag is on (0x007125CF, 0x00712639), so the
-/// caller hands an empty list then. Each id of the list that is a creature (`GetCreatureById`, 0x0070C940; any other id
-/// is skipped, 0x0070C947) has its byte written (0x0070C94B); one outside the list is not touched.
+/// `GameModeExplore::SetDragSelectHighlight` (0x0070C900) with 1: it clears the old list (0) before it marks the
+/// rebuilt one (0x007125AB-0x007125C5) and clears it at the release and while no drag is on (0x007125CF, 0x00712639),
+/// so the caller hands an empty list then. Each id of the list that is a creature (`GetCreatureById`, 0x0070C940; any
+/// other id is skipped, 0x0070C947) has its byte written (0x0070C94B); one outside the list is not touched.
 pub fn set_drag_select_highlight(world: &World, marked: &[u32], id: u32) -> bool {
     marked.contains(&id) && world.get(id).is_some_and(|o| o.kind == ObjectType::Creature)
 }
@@ -265,10 +270,11 @@ pub const CREATURE_GLOW_HOSTILE: [f32; 3] = [130.0 / 255.0, 40.0 / 255.0, 40.0 /
 /// `CCCreature` slot 0x1B8's colour for any other creature (`SetGlow::s_glowColorFriendly`, 0x00C02218).
 pub const CREATURE_GLOW_FRIENDLY: [f32; 3] = [120.0 / 255.0, 100.0 / 255.0, 50.0 / 255.0];
 
-/// `CCCreature::SetGlow` (0x006A1B80), the creature's slot 0x1B8: the colour its model is given for `level`. Level 0 gives
-/// `Vector3::Zero` (0x004D4F10), black. Level 1 gives [`CREATURE_GLOW_HOSTILE`] when the byte at +0x4E8 is set
-/// (`Stub::GetByte_0xC` at 0x006A1BA9, `hostile`), else [`CREATURE_GLOW_FRIENDLY`]. Any other level returns at 0x006A1BA1
-/// with no colour set (`None`). A creature never gets level 2, because its slot 0x24 is `Stub::ReturnZero` ([`update_glow`]).
+/// `CCCreature::SetGlow` (0x006A1B80), the creature's slot 0x1B8: the colour its model is given for `level`. Level 0
+/// gives `Vector3::Zero` (0x004D4F10), black. Level 1 gives [`CREATURE_GLOW_HOSTILE`] when the byte at +0x4E8 is set
+/// (`Stub::GetByte_0xC` at 0x006A1BA9, `hostile`), else [`CREATURE_GLOW_FRIENDLY`]. Any other level returns at
+/// 0x006A1BA1 with no colour set (`None`). A creature never gets level 2, because its slot 0x24 is `Stub::ReturnZero`
+/// ([`update_glow`]).
 pub fn set_glow(level: GlowLevel, hostile: bool) -> Option<[f32; 3]> {
     match level {
         GlowLevel::None => Some([0.0; 3]),
@@ -295,22 +301,24 @@ pub fn placeable_set_glow(level: GlowLevel) -> [f32; 3] {
     }
 }
 
-/// A placeable used by `user`: `Orders::UseObject` (0x007F6550), as a click gives it. Nothing for no object (`007f6578 CMP
-/// EBP,-0x1 / JZ 0x007f666e`; -1 alone). An action of 4, as a short (`007f6586 CMP BX,0x4 / JNZ
-/// 0x007f659c`), is an attack, `Orders::Attack` (0x007F6410: [`crate::interface::explore_actions::attack_order`](crate::gui::explore_actions::attack_order), which makes its
-/// own creature test). Any other, for a creature user (`GetCreatureById` 0x005D58C0, `007f65b0 CMP EDI,ESI / JZ 0x007f666e`): a
-/// use-object command of the player's (`QueuePlayerCommand(0x1f, object 0, int 0 the action & 0xFFFF, front 0)`, `007f65f6 PUSH
-/// 0x0 / PUSH ESI / PUSH 0x1f / CALL 0x0073d060`, so PLAYER_COMMAND_ADDED is raised, with row 31's add behaviour clearing what the
-/// user was doing), carried out by its walk to the placeable and EVENT_TYPE_USE to its script; then EVENT_TYPE_PLACEABLE_ONCLICK
-/// (78, `007f662b MOV dword ptr [EAX+0x20],0x4e`) run at once on the user's own script (`007f665f CALL 0x00698960`), its creator
-/// the user (+0x24), its target the placeable (+0x28), int 0 the action (`007f6641 PUSH EBX / ... / CALL 0x00a5b710` on the
-/// event, ECX the event at `007f6645`): player_core passes it on to its target (SignalEvent(GetEventTarget(ev), ev)). Last
-/// `Orders::OrderReceived` (0x007F6370, `007f6666 CALL 0x007f6370`). The order's `action` (kept for GetPlaceableAction only by
-/// the use itself, once sub-action 21 has checked it against the state's: `carry_out::use_object`) is the one the placeable's
-/// state controller offers for its state (the app reads it from the install). The caller has checked [`interactive`].
+/// A placeable used by `user`: `Orders::UseObject` (0x007F6550), as a click gives it. Nothing for no object (`007f6578
+/// CMP EBP,-0x1 / JZ 0x007f666e`; -1 alone). An action of 4, as a short (`007f6586 CMP BX,0x4 / JNZ 0x007f659c`), is an
+/// attack, `Orders::Attack` (0x007F6410:
+/// [`crate::interface::explore_actions::attack_order`](crate::gui::explore_actions::attack_order), which makes its own
+/// creature test). Any other, for a creature user (`GetCreatureById` 0x005D58C0, `007f65b0 CMP EDI,ESI / JZ
+/// 0x007f666e`): a use-object command of the player's (`QueuePlayerCommand(0x1f, object 0, int 0 the action & 0xFFFF,
+/// front 0)`, `007f65f6 PUSH 0x0 / PUSH ESI / PUSH 0x1f / CALL 0x0073d060`, so PLAYER_COMMAND_ADDED is raised, with row
+/// 31's add behaviour clearing what the user was doing), carried out by its walk to the placeable and EVENT_TYPE_USE to
+/// its script; then EVENT_TYPE_PLACEABLE_ONCLICK (78, `007f662b MOV dword ptr [EAX+0x20],0x4e`) run at once on the
+/// user's own script (`007f665f CALL 0x00698960`), its creator the user (+0x24), its target the placeable (+0x28), int
+/// 0 the action (`007f6641 PUSH EBX / ... / CALL 0x00a5b710` on the event, ECX the event at `007f6645`): player_core
+/// passes it on to its target (SignalEvent(GetEventTarget(ev), ev)). Last `Orders::OrderReceived` (0x007F6370,
+/// `007f6666 CALL 0x007f6370`). The order's `action` (kept for GetPlaceableAction only by the use itself, once
+/// sub-action 21 has checked it against the state's: `carry_out::use_object`) is the one the placeable's state
+/// controller offers for its state (the app reads it from the install). The caller has checked [`interactive`].
 pub fn use_order(f: &mut Functions<'_>, object: u32, user: u32, action: i32) {
-    // Only -1 skips the order (`007f6578 CMP EBP,-0x1 / JZ 0x007f666e`; the message handler, 0x0070BC83, tests nothing before it):
-    // OBJECT_INVALID is -1, so it is skipped.
+    // Only -1 skips the order (`007f6578 CMP EBP,-0x1 / JZ 0x007f666e`; the message handler, 0x0070BC83, tests nothing
+    // before it): OBJECT_INVALID is -1, so it is skipped.
     if object == u32::MAX {
         return;
     }
@@ -354,7 +362,8 @@ mod tests {
     use crate::world::state::object::ObjectType;
 
     /// A living creature shown in its room, active and interactive, in combat mode: not controlled, not hostile, not in
-    /// the party, its combat word 0, so `CCCreature::CanGlow` (0x006AD200) answers false for it until one of them changes.
+    /// the party, its combat word 0, so `CCCreature::CanGlow` (0x006AD200) answers false for it until one of them
+    /// changes.
     fn glow_world() -> (World, u32) {
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
@@ -408,8 +417,8 @@ mod tests {
             .set_mode_for_test(crate::gui::GameMode::Explore);
     }
 
-    /// 0x006AD203-0x006AD20D: `CCObject::CanGlow` (0x00695640) false answers false at once, whatever else holds: not shown
-    /// in its room (+0x23C), not active, or not interactive (+0x42C).
+    /// 0x006AD203-0x006AD20D: `CCObject::CanGlow` (0x00695640) false answers false at once, whatever else holds: not
+    /// shown in its room (+0x23C), not active, or not interactive (+0x42C).
     #[test]
     fn creature_can_glow_0x006ad200_needs_the_object_can_glow() {
         let (mut w, c) = glow_world();
@@ -426,8 +435,8 @@ mod tests {
     }
 
     /// 0x006AD21A-0x006AD222: a dead creature (slot 0x1D0 answering 1) answers `HasLootableBodyBag` (0x006AB100) alone:
-    /// controlled, hostile, in the party, its combat word set and outside combat, it does not glow with no bag to loot, and
-    /// glows with one.
+    /// controlled, hostile, in the party, its combat word set and outside combat, it does not glow with no bag to loot,
+    /// and glows with one.
     #[test]
     fn creature_can_glow_0x006ad200_a_corpse_glows_by_its_lootable_body_bag_alone() {
         let (mut w, c) = glow_world();
@@ -443,8 +452,8 @@ mod tests {
     }
 
     /// In combat mode with its combat word 0, any one reason glows a living creature with nothing else: it is the
-    /// controlled creature (`IsControlled` 0x006A7D30, 0x006AD227-0x006AD233), its cached IsHostile byte (+0x4E8) is set
-    /// (0x006AD235-0x006AD24A), or it is in the party (+0x4F8, `CCParty::IsInParty`, 0x006AD24C-0x006AD25B).
+    /// controlled creature (`IsControlled` 0x006A7D30, 0x006AD227-0x006AD233), its cached IsHostile byte (+0x4E8) is
+    /// set (0x006AD235-0x006AD24A), or it is in the party (+0x4F8, `CCParty::IsInParty`, 0x006AD24C-0x006AD25B).
     #[test]
     fn creature_can_glow_0x006ad200_controlled_hostile_or_in_the_party_glows_in_combat() {
         let reasons: [(&str, fn(&mut World, u32)); 3] = [
@@ -460,8 +469,8 @@ mod tests {
         }
     }
 
-    /// 0x006AD273-0x006AD281: any game mode but combat (`GetGameMode` 0x005D5E70 not 1) glows a living creature that passes
-    /// `CCObject::CanGlow`, its -1 with no mode too.
+    /// 0x006AD273-0x006AD281: any game mode but combat (`GetGameMode` 0x005D5E70 not 1) glows a living creature that
+    /// passes `CCObject::CanGlow`, its -1 with no mode too.
     #[test]
     fn creature_can_glow_0x006ad200_any_mode_but_combat_glows() {
         let (mut w, c) = glow_world();
@@ -479,8 +488,8 @@ mod tests {
         }
     }
 
-    /// 0x006AD283-0x006AD294: in combat mode, a creature neither controlled, hostile nor in the party glows exactly when its
-    /// combat word (`[[+0xC60]]`) is not 0: any value, not only 1.
+    /// 0x006AD283-0x006AD294: in combat mode, a creature neither controlled, hostile nor in the party glows exactly
+    /// when its combat word (`[[+0xC60]]`) is not 0: any value, not only 1.
     #[test]
     fn creature_can_glow_0x006ad200_in_combat_the_combat_word_decides() {
         let (mut w, c) = glow_world();
@@ -493,8 +502,8 @@ mod tests {
         }
     }
 
-    /// A world for `UpdateHoverObject` (0x0070D170): a living creature and a placeable, each shown in its room (+0x23C),
-    /// active and interactive (+0x42C), outside combat.
+    /// A world for `UpdateHoverObject` (0x0070D170): a living creature and a placeable, each shown in its room
+    /// (+0x23C), active and interactive (+0x42C), outside combat.
     fn hover_world() -> (World, u32, u32) {
         let (mut w, c) = glow_world();
         w.game_mode_controller_mut()
@@ -513,9 +522,10 @@ mod tests {
         update_hover_object(w, None, None, None, Some(cursor), false)
     }
 
-    /// 0x0070D170-0x0070D17A: while `g_selectedTarget` (0x00C06794) is not -1 it returns at once with no `SetHoverObject`:
-    /// the hover stays what it was (the selected target as `SelectTarget` 0x0070D154 set it, another object, or none after
-    /// the mode's leave 0x007115A8 cleared it), whatever is under the cursor or the pointer over the interface.
+    /// 0x0070D170-0x0070D17A: while `g_selectedTarget` (0x00C06794) is not -1 it returns at once with no
+    /// `SetHoverObject`: the hover stays what it was (the selected target as `SelectTarget` 0x0070D154 set it, another
+    /// object, or none after the mode's leave 0x007115A8 cleared it), whatever is under the cursor or the pointer over
+    /// the interface.
     #[test]
     fn update_hover_object_0x0070d170_returns_at_once_while_a_target_is_selected() {
         let (w, c, p) = hover_world();
@@ -541,8 +551,8 @@ mod tests {
         );
     }
 
-    /// 0x0070D24A-0x0070D24C: no creature and no placeable by the cursor id (none, or one gone) gives `SetHoverObject(-1)`,
-    /// whatever the hover was.
+    /// 0x0070D24A-0x0070D24C: no creature and no placeable by the cursor id (none, or one gone) gives
+    /// `SetHoverObject(-1)`, whatever the hover was.
     #[test]
     fn update_hover_object_0x0070d170_no_cursor_object_hovers_none() {
         let (w, c, _) = hover_world();
@@ -563,9 +573,9 @@ mod tests {
         assert_eq!(update_hover_object(&w, None, None, Some(c), Some(c), true), None);
     }
 
-    /// 0x0070D1CB-0x0070D241: a living creature, shown (+0x23C) and active (slot 0x6C), the pointer not over the interface,
-    /// is the hover. 0x0070D1D1, 0x0070D1E4: a creature not shown in its room (+0x23C) or not active gives none. The
-    /// creature path reads no +0x42C: a creature made not interactive is still the hover.
+    /// 0x0070D1CB-0x0070D241: a living creature, shown (+0x23C) and active (slot 0x6C), the pointer not over the
+    /// interface, is the hover. 0x0070D1D1, 0x0070D1E4: a creature not shown in its room (+0x23C) or not active gives
+    /// none. The creature path reads no +0x42C: a creature made not interactive is still the hover.
     #[test]
     fn update_hover_object_0x0070d170_a_shown_active_living_creature_is_the_hover() {
         let (mut w, c, _) = hover_world();
@@ -599,8 +609,8 @@ mod tests {
         assert_eq!(corpse_hovers(&w, Some(&bags)), None, "an empty bag");
     }
 
-    /// 0x0070D1C9, 0x0070D266: with the pointer over the interface (its slot 0x11C) neither a creature nor a placeable is
-    /// the hover.
+    /// 0x0070D1C9, 0x0070D266: with the pointer over the interface (its slot 0x11C) neither a creature nor a placeable
+    /// is the hover.
     #[test]
     fn update_hover_object_0x0070d170_over_the_interface_hovers_none() {
         let (w, c, p) = hover_world();
@@ -636,8 +646,8 @@ mod tests {
         }
     }
 
-    /// `CCTrigger::ContainsPoint` 0x00799130: with no vertices the loop is skipped (JLE at 0x00799146) and a count of 0 is
-    /// even.
+    /// `CCTrigger::ContainsPoint` 0x00799130: with no vertices the loop is skipped (JLE at 0x00799146) and a count of 0
+    /// is even.
     #[test]
     fn contains_point_0x00799130_an_empty_outline_holds_nothing() {
         assert!(!contains_point(Vec2::new(0.0, 0.0), &[]));
@@ -674,17 +684,17 @@ mod tests {
         assert!(!contains_point(Vec2::new(3.0, 5.0), &notch));
     }
 
-    /// 0x00799130: an edge counts only for a point strictly below it (FCOMP / JP at 0x007991D3). On the square's top edge
-    /// no edge is above the point (out); on its bottom edge the top one still is (in).
+    /// 0x00799130: an edge counts only for a point strictly below it (FCOMP / JP at 0x007991D3). On the square's top
+    /// edge no edge is above the point (out); on its bottom edge the top one still is (in).
     #[test]
     fn contains_point_0x00799130_a_point_on_an_edge_is_not_below_it() {
         assert!(!contains_point(Vec2::new(2.0, 4.0), &SQUARE));
         assert!(contains_point(Vec2::new(2.0, 0.0), &SQUARE));
     }
 
-    /// 0x00799130: a vertical edge (equal x, JNP at 0x0079918E) adds no count of its own. Below the square's corners only
-    /// the vertex counts (0x007992DD to 0x0079930C) and the top edge's closed end come to three: held. The vertical side
-    /// above the point would make it four.
+    /// 0x00799130: a vertical edge (equal x, JNP at 0x0079918E) adds no count of its own. Below the square's corners
+    /// only the vertex counts (0x007992DD to 0x0079930C) and the top edge's closed end come to three: held. The
+    /// vertical side above the point would make it four.
     #[test]
     fn contains_point_0x00799130_a_vertical_edge_counts_nothing() {
         assert!(contains_point(Vec2::new(4.0, -1.0), &SQUARE));
@@ -718,9 +728,10 @@ mod tests {
         assert!(contains_point(Vec2::new(6.0, 2.0), &reversed));
     }
 
-    /// 0x00799130: a steep edge (|dy| > |dx|) is bounded by its y at the point's x instead of x: running up it counts for
-    /// cur.y <= y < next.y (0x0079922F, 0x0079929E), running down for next.y < y <= cur.y (0x0079925D, 0x0079926A). Under a
-    /// steep roof's apex only the falling edge counts, plus the apex's vertex count: out. Beside it, one edge: in.
+    /// 0x00799130: a steep edge (|dy| > |dx|) is bounded by its y at the point's x instead of x: running up it counts
+    /// for cur.y <= y < next.y (0x0079922F, 0x0079929E), running down for next.y < y <= cur.y (0x0079925D, 0x0079926A).
+    /// Under a steep roof's apex only the falling edge counts, plus the apex's vertex count: out. Beside it, one edge:
+    /// in.
     #[test]
     fn contains_point_0x00799130_a_steep_edge_is_half_open_in_y() {
         let spire = [
@@ -767,8 +778,8 @@ mod tests {
         Vec2::new(0.0, 4.0),
     ];
 
-    /// `Geometry::PointInPolygon2D` 0x004EB100: under three vertices (CMP ECX, 3 at 0x004EB10F) no point is inside, not even
-    /// one that two vertices go round, nor a NaN point that would be inside a polygon of three.
+    /// `Geometry::PointInPolygon2D` 0x004EB100: under three vertices (CMP ECX, 3 at 0x004EB10F) no point is inside, not
+    /// even one that two vertices go round, nor a NaN point that would be inside a polygon of three.
     #[test]
     fn a_polygon_under_three_vertices_holds_nothing() {
         assert!(!point_in_polygon_2d(Vec2::new(2.0, 2.0), &[]));
@@ -778,8 +789,8 @@ mod tests {
         assert!(!point_in_polygon_2d(Vec2::new(f32::NAN, 0.0), &SQUARE[..2]));
     }
 
-    /// 0x004EB100: a point inside a convex polygon sees the angles go once round it (2 pi), which is at least pi: inside,
-    /// whichever way the vertices run (the angles are unsigned).
+    /// 0x004EB100: a point inside a convex polygon sees the angles go once round it (2 pi), which is at least pi:
+    /// inside, whichever way the vertices run (the angles are unsigned).
     #[test]
     fn a_point_inside_a_convex_polygon_is_inside() {
         assert!(point_in_polygon_2d(Vec2::new(2.0, 2.0), &SQUARE));
@@ -791,8 +802,8 @@ mod tests {
         assert!(point_in_polygon_2d(Vec2::new(1.0, 1.0), &triangle));
     }
 
-    /// 0x004EB100: from a point far enough out the polygon spans under a quarter turn, the angles sum to twice that, under
-    /// pi: outside.
+    /// 0x004EB100: from a point far enough out the polygon spans under a quarter turn, the angles sum to twice that,
+    /// under pi: outside.
     #[test]
     fn a_point_far_outside_is_outside() {
         assert!(!point_in_polygon_2d(Vec2::new(50.0, 2.0), &SQUARE));
@@ -800,8 +811,8 @@ mod tests {
         assert!(!point_in_polygon_2d(Vec2::new(2.0, -100.0), &SQUARE));
     }
 
-    /// 0x004EB100: the angles are unsigned (acos), not a winding, so a point close outside that sees the polygon span over a
-    /// quarter turn sums over pi going there and back: the exe takes it for inside.
+    /// 0x004EB100: the angles are unsigned (acos), not a winding, so a point close outside that sees the polygon span
+    /// over a quarter turn sums over pi going there and back: the exe takes it for inside.
     #[test]
     fn a_point_close_outside_is_taken_for_inside() {
         // From (5, 2) the square spans about 127 degrees.
@@ -821,8 +832,8 @@ mod tests {
         assert!(point_in_polygon_2d(Vec2::new(0.0, 0.0), &rotated));
     }
 
-    /// 0x004EB100: a NaN sum (a point with a NaN or infinite coordinate, whose vectors normalise to NaN) compares unordered
-    /// with pi, and TEST AH, 0x5 / JNP at 0x004EB220 takes that for inside.
+    /// 0x004EB100: a NaN sum (a point with a NaN or infinite coordinate, whose vectors normalise to NaN) compares
+    /// unordered with pi, and TEST AH, 0x5 / JNP at 0x004EB220 takes that for inside.
     #[test]
     fn a_nan_sum_is_inside() {
         assert!(point_in_polygon_2d(Vec2::new(f32::NAN, 2.0), &SQUARE));
@@ -831,9 +842,9 @@ mod tests {
         assert!(point_in_polygon_2d(Vec2::new(2.0, f32::NEG_INFINITY), &SQUARE));
     }
 
-    /// 0x004EB100: a sum of exactly pi's float is inside (only a sum below the double at 0x00AF14C8 is outside). The point is
-    /// on the first vertex: its vector is too short and normalises to (1, 0) (`Vector3::Normalized`), so the angles are 0,
-    /// pi/2's float and pi/2's float again, whose sum is exactly pi's float.
+    /// 0x004EB100: a sum of exactly pi's float is inside (only a sum below the double at 0x00AF14C8 is outside). The
+    /// point is on the first vertex: its vector is too short and normalises to (1, 0) (`Vector3::Normalized`), so the
+    /// angles are 0, pi/2's float and pi/2's float again, whose sum is exactly pi's float.
     #[test]
     fn a_sum_of_exactly_pi_is_inside() {
         assert_eq!(POINT_IN_POLYGON_HALF_TURN, f64::from(std::f32::consts::PI));
@@ -844,8 +855,8 @@ mod tests {
         ));
     }
 
-    /// An object of `kind` shown in its room and active, its interactive byte as every object is made (never written), as
-    /// `CCObject::CanGlow` (0x00695640) asks it.
+    /// An object of `kind` shown in its room and active, its interactive byte as every object is made (never written),
+    /// as `CCObject::CanGlow` (0x00695640) asks it.
     fn glowing(world: &mut World, kind: ObjectType) -> u32 {
         let id = world.add(kind, "o", "o", 0, Vec3::ZERO);
         let a = world.activity_mut(id).unwrap();
@@ -855,12 +866,12 @@ mod tests {
         id
     }
 
-    /// `CCObject::CanGlow` (0x00695640), and `CCPlaceable::CanGlow` (0x0074BCF0), which calls it and answers its byte as a
-    /// bool: shown in its room, active and interactive, an object glows (0x00695643, 0x00695655, 0x0069565B all hold, so
-    /// `MOV AL, 1` at 0x00695664), an interactive byte never written reading as set. Any test failing answers false: not
-    /// shown (`CMP [ESI+0x23C], 0 / JZ 0x00695668` at 0x00695643); not active, switched off or its deactivation pending
-    /// (slot 0x6C, `IsActive` 0x00699FA0: +0x2C5 set and +0x421 clear; `TEST AL, AL / JZ` at 0x00695657); not
-    /// interactive (`CMP [ESI+0x42C], 0 / JZ` at 0x0069565B).
+    /// `CCObject::CanGlow` (0x00695640), and `CCPlaceable::CanGlow` (0x0074BCF0), which calls it and answers its byte
+    /// as a bool: shown in its room, active and interactive, an object glows (0x00695643, 0x00695655, 0x0069565B all
+    /// hold, so `MOV AL, 1` at 0x00695664), an interactive byte never written reading as set. Any test failing answers
+    /// false: not shown (`CMP [ESI+0x23C], 0 / JZ 0x00695668` at 0x00695643); not active, switched off or its
+    /// deactivation pending (slot 0x6C, `IsActive` 0x00699FA0: +0x2C5 set and +0x421 clear; `TEST AL, AL / JZ` at
+    /// 0x00695657); not interactive (`CMP [ESI+0x42C], 0 / JZ` at 0x0069565B).
     #[test]
     fn ccobject_can_glow_0x00695640_needs_shown_active_and_interactive() {
         let fails: [(&str, fn(&mut World, u32)); 3] = [
@@ -920,8 +931,8 @@ mod tests {
 
     /// `CCCreature::SetMouseOver` (0x0069FFF0): +0x42F written (0x0069FFF8) and `UpdateGlow` run (0x0069FFFE), so a
     /// creature able to glow with no other mark is lit at 1 while hovered and at 0 once the hover moves away. The bag
-    /// (+0x790, `GetPlaceableById` at 0x006A0010) with +0x600 set (0x006A0019) is handed the same value through its slot
-    /// 0x1B4 (0x006A002D): marked while its creature is hovered, unmarked once not.
+    /// (+0x790, `GetPlaceableById` at 0x006A0010) with +0x600 set (0x006A0019) is handed the same value through its
+    /// slot 0x1B4 (0x006A002D): marked while its creature is hovered, unmarked once not.
     #[test]
     fn ccreature_set_mouse_over_0x0069fff0_lights_the_creature_and_its_body_bag_while_hovered() {
         let mut world = World::default();
@@ -935,8 +946,8 @@ mod tests {
         }
     }
 
-    /// Nothing between 0x006A0003 and 0x006A002D asks whether the creature is dead or what the bag holds: a live creature's
-    /// bag and a dead one's empty bag are both marked.
+    /// Nothing between 0x006A0003 and 0x006A002D asks whether the creature is dead or what the bag holds: a live
+    /// creature's bag and a dead one's empty bag are both marked.
     #[test]
     fn ccreature_set_mouse_over_0x0069fff0_passes_it_alive_or_dead_whatever_the_bag_holds() {
         let mut world = World::default();
@@ -948,7 +959,8 @@ mod tests {
         assert!(set_mouse_over(&world, c, bag));
     }
 
-    /// `CMP dword ptr [EAX + 0x600], 0x0 / JZ 0x006A002F` (0x006A0019): a bag whose body-bag flag is clear is not marked.
+    /// `CMP dword ptr [EAX + 0x600], 0x0 / JZ 0x006A002F` (0x006A0019): a bag whose body-bag flag is clear is not
+    /// marked.
     #[test]
     fn ccreature_set_mouse_over_0x0069fff0_skips_a_bag_whose_flag_is_clear() {
         let mut world = World::default();
@@ -981,8 +993,8 @@ mod tests {
         assert!(!set_mouse_over(&world, c, bag));
     }
 
-    /// The id comes from the hovered creature's own +0x790 (0x006A0003): another creature's bag, or another placeable with
-    /// the flag, is not marked.
+    /// The id comes from the hovered creature's own +0x790 (0x006A0003): another creature's bag, or another placeable
+    /// with the flag, is not marked.
     #[test]
     fn ccreature_set_mouse_over_0x0069fff0_marks_only_its_own_bag() {
         let mut world = World::default();
@@ -995,11 +1007,11 @@ mod tests {
         assert!(!set_mouse_over(&world, c, flagged));
     }
 
-    /// `GameModeExplore::SetHoverObject` (0x0070C040): the old hover's slot 0x1B4 with 0 (0x0070C07D), the new hover's with 1
-    /// (0x0070C08F), and the id given stored as the hover (attribute 0x00C36048, 0x0070C0A3) after both, so the marks
-    /// afterwards are the given hover's alone (and a creature's flagged bag's, 0x0069FFF0), whatever the hover was before:
-    /// the old object no longer marked, its glow fallen to 0, the new one lit at 1. The id the same as the hover (`CMP EBX,
-    /// EAX / JZ` at 0x0070C04F) calls and stores nothing, so what is marked stays as it was.
+    /// `GameModeExplore::SetHoverObject` (0x0070C040): the old hover's slot 0x1B4 with 0 (0x0070C07D), the new hover's
+    /// with 1 (0x0070C08F), and the id given stored as the hover (attribute 0x00C36048, 0x0070C0A3) after both, so the
+    /// marks afterwards are the given hover's alone (and a creature's flagged bag's, 0x0069FFF0), whatever the hover
+    /// was before: the old object no longer marked, its glow fallen to 0, the new one lit at 1. The id the same as the
+    /// hover (`CMP EBX, EAX / JZ` at 0x0070C04F) calls and stores nothing, so what is marked stays as it was.
     #[test]
     fn game_mode_explore_set_hover_object_0x0070c040_marks_follow_the_stored_hover_alone() {
         let mut world = World::default();
@@ -1016,8 +1028,8 @@ mod tests {
         assert_eq!(hover_glow(&world, c, c), GlowLevel::Lit);
     }
 
-    /// `GetObjectById` (0x005D5BE0) answering null (`TEST ESI/EDI` at 0x0070C06F and 0x0070C083): a hover of -1 (`Leave`'s
-    /// `SetHoverObject(-1)`) or of an object since destroyed marks no object.
+    /// `GetObjectById` (0x005D5BE0) answering null (`TEST ESI/EDI` at 0x0070C06F and 0x0070C083): a hover of -1
+    /// (`Leave`'s `SetHoverObject(-1)`) or of an object since destroyed marks no object.
     #[test]
     fn game_mode_explore_set_hover_object_0x0070c040_a_hover_with_no_object_marks_nothing() {
         let mut world = World::default();
@@ -1040,12 +1052,13 @@ mod tests {
         id
     }
 
-    /// `CCObject::UpdateGlow` (0x006965E0) with an object able to glow and in view, no trap: each mark alone gives 1, and
-    /// no mark 0 (PUSH 0 at 0x0069666F); a placeable and a creature alike, so every mark hands a creature's SetGlow
-    /// (0x006A1B80) the same level 1 and only its hostility picks the colour. `CCObject::SetMouseOver` (0x0069A110) sets
-    /// or clears +0x42F and runs `UpdateGlow`: with 1 the object is lit at 1, with 0 it goes back to 0, and what the key,
-    /// the drag box or an aimed area lights stays lit (`UpdateGlow` reads every mark). `SetDragSelectHighlight`'s
-    /// creature (0x0070C951) is lit at 1 by +0x430 alone; with its flag 0 only another mark lights it.
+    /// `CCObject::UpdateGlow` (0x006965E0) with an object able to glow and in view, no trap: each mark alone gives 1,
+    /// and no mark 0 (PUSH 0 at 0x0069666F); a placeable and a creature alike, so every mark hands a creature's SetGlow
+    /// (0x006A1B80) the same level 1 and only its hostility picks the colour. `CCObject::SetMouseOver` (0x0069A110)
+    /// sets or clears +0x42F and runs `UpdateGlow`: with 1 the object is lit at 1, with 0 it goes back to 0, and what
+    /// the key, the drag box or an aimed area lights stays lit (`UpdateGlow` reads every mark).
+    /// `SetDragSelectHighlight`'s creature (0x0070C951) is lit at 1 by +0x430 alone; with its flag 0 only another mark
+    /// lights it.
     #[test]
     fn ccobject_update_glow_0x006965e0_each_mark_alone_lights_it_at_1() {
         let none = GlowMarks::default();
@@ -1106,8 +1119,8 @@ mod tests {
         assert_eq!(update_glow(o, true, true, ALL_MARKS), GlowLevel::Trapped);
     }
 
-    /// A creature's slot 0x24 is `Stub::ReturnZero` (0x004137B0, `TEST EAX, EAX / JZ` at 0x0069660E): a trap state on it
-    /// gives no 2, and the key lights it at 1, so a lit creature still gets its own colour from SetGlow and not the
+    /// A creature's slot 0x24 is `Stub::ReturnZero` (0x004137B0, `TEST EAX, EAX / JZ` at 0x0069660E): a trap state on
+    /// it gives no 2, and the key lights it at 1, so a lit creature still gets its own colour from SetGlow and not the
     /// placeable's trapped one.
     #[test]
     fn ccobject_update_glow_0x006965e0_a_creature_has_no_trap_level() {
@@ -1122,9 +1135,9 @@ mod tests {
         );
     }
 
-    /// 0x0070C94B: each creature of the list gets the flag in its +0x430: marked with 1 (the list handed), cleared with 0
-    /// (the caller hands none). Only the listed creatures are written: the caller's clear of the old list and mark of the
-    /// rebuilt one (0x007125AB-0x007125C5) leaves exactly the new list marked, one that left the box cleared.
+    /// 0x0070C94B: each creature of the list gets the flag in its +0x430: marked with 1 (the list handed), cleared with
+    /// 0 (the caller hands none). Only the listed creatures are written: the caller's clear of the old list and mark of
+    /// the rebuilt one (0x007125AB-0x007125C5) leaves exactly the new list marked, one that left the box cleared.
     #[test]
     fn set_drag_select_highlight_0x0070c900_marks_only_the_listed_creatures() {
         let (mut w, a) = glow_world();
@@ -1136,8 +1149,8 @@ mod tests {
         assert!(set_drag_select_highlight(&w, &[b], b));
     }
 
-    /// 0x0070C947: an id that is no creature (`GetCreatureById` null: nothing there, or another kind) is skipped, and the
-    /// walk goes on to the rest of the list.
+    /// 0x0070C947: an id that is no creature (`GetCreatureById` null: nothing there, or another kind) is skipped, and
+    /// the walk goes on to the rest of the list.
     #[test]
     fn set_drag_select_highlight_0x0070c900_skips_an_id_with_no_creature() {
         let (mut w, c) = glow_world();
@@ -1169,7 +1182,8 @@ mod tests {
         assert_eq!(command.kind, crate::game::commands::USE_OBJECT);
         assert_eq!(command.ints, vec![3]);
         assert_eq!(command.objects, vec![door]);
-        // The player's order raises PLAYER_COMMAND_ADDED and the use goes on to ORDER_RECEIVED after its click (0x007F6370).
+        // The player's order raises PLAYER_COMMAND_ADDED and the use goes on to ORDER_RECEIVED after its click
+        // (0x007F6370).
         assert!(command.player_issued);
     }
 
@@ -1190,8 +1204,8 @@ mod tests {
         assert!(world.orders(door).unwrap().commands.is_empty());
     }
 
-    /// `Orders::UseObject` 0x007F6550 (0x007F6578 `CMP EBP,-0x1`): only -1 is no object, which OBJECT_INVALID is; any other id is
-    /// queued.
+    /// `Orders::UseObject` 0x007F6550 (0x007F6578 `CMP EBP,-0x1`): only -1 is no object, which OBJECT_INVALID is; any
+    /// other id is queued.
     #[test]
     fn use_order_0x007f6550_skips_only_minus_one() {
         let mut world = World::default();
@@ -1207,9 +1221,9 @@ mod tests {
         assert_eq!(commands.back().map(|c| c.objects.clone()), Some(vec![ANY_OTHER]));
     }
 
-    /// `CCCreature::SetGlow` (0x006A1B80) by level and hostility: level 0 (0x006A1BD3) gives `Vector3::Zero` (0x004D4F10),
-    /// black, hostile or not; level 1 with the +0x4E8 byte set (`JZ` at 0x006A1BB9 not taken) pushes 0x00C0220C, with it
-    /// clear (0x006A1BC7) 0x00C02218; any other level returns at 0x006A1BA1 and sets no colour.
+    /// `CCCreature::SetGlow` (0x006A1B80) by level and hostility: level 0 (0x006A1BD3) gives `Vector3::Zero`
+    /// (0x004D4F10), black, hostile or not; level 1 with the +0x4E8 byte set (`JZ` at 0x006A1BB9 not taken) pushes
+    /// 0x00C0220C, with it clear (0x006A1BC7) 0x00C02218; any other level returns at 0x006A1BA1 and sets no colour.
     #[test]
     fn cccreature_set_glow_0x006a1b80_gives_the_colour_of_the_level() {
         for (level, hostile, colour) in [
@@ -1225,8 +1239,8 @@ mod tests {
     }
 
     /// `CCPlaceable::SetGlow` (0x0074BD00): level 0 (0x0074BD4D) gives `Vector3::Zero` (0x004D4F10), black; level 1
-    /// (0x0074BD39) pushes 0x00C0CBCC; level 2 (0x0074BD25) 0x00C0CBD8. `UpdateGlow` (0x006965E0) hands a placeable only 0,
-    /// 1 or 2; each gets a colour, none is left unset, and the three differ.
+    /// (0x0074BD39) pushes 0x00C0CBCC; level 2 (0x0074BD25) 0x00C0CBD8. `UpdateGlow` (0x006965E0) hands a placeable
+    /// only 0, 1 or 2; each gets a colour, none is left unset, and the three differ.
     #[test]
     fn ccplaceable_set_glow_0x0074bd00_gives_the_colour_of_the_level() {
         let each = [GlowLevel::None, GlowLevel::Lit, GlowLevel::Trapped].map(placeable_set_glow);
@@ -1236,9 +1250,9 @@ mod tests {
         assert_ne!(each[0], each[2]);
     }
 
-    /// A placeable with a detected trap (+0x5EC) gets level 2 from `UpdateGlow` whatever its marks, and so the trap's red,
-    /// not the lit blue, even with the key held. Out of view (slot 0x1A4 false) it gets level 0 and so black, trapped or
-    /// lit.
+    /// A placeable with a detected trap (+0x5EC) gets level 2 from `UpdateGlow` whatever its marks, and so the trap's
+    /// red, not the lit blue, even with the key held. Out of view (slot 0x1A4 false) it gets level 0 and so black,
+    /// trapped or lit.
     #[test]
     fn ccplaceable_set_glow_0x0074bd00_a_detected_trap_glows_red_over_the_key_in_view_alone() {
         let mut world = World::default();
@@ -1255,10 +1269,10 @@ mod tests {
         assert_eq!(placeable_set_glow(update_glow(o, true, false, KEY)), [0.0; 3]);
     }
 
-    /// `CCPlaceable::SetRoomSeenState` 0x0074BDE0 stores the state given (0x0074BDEE): the placeable is in view (slot 0x1A4,
-    /// `IsRoomInView` 0x0074CA70) exactly while the latest state is in view, whatever the states before it. 0x0074BDF4: a
-    /// change of the rooms' state works the glow out again: a placeable whose rooms leave view goes to level 0 with every
-    /// mark set and a detected trap; back in view it is lit by its marks (or 2 by its trap) again.
+    /// `CCPlaceable::SetRoomSeenState` 0x0074BDE0 stores the state given (0x0074BDEE): the placeable is in view (slot
+    /// 0x1A4, `IsRoomInView` 0x0074CA70) exactly while the latest state is in view, whatever the states before it.
+    /// 0x0074BDF4: a change of the rooms' state works the glow out again: a placeable whose rooms leave view goes to
+    /// level 0 with every mark set and a detected trap; back in view it is lit by its marks (or 2 by its trap) again.
     #[test]
     fn ccplaceable_set_room_seen_state_0x0074bde0_the_latest_state_rules_in_view() {
         use crate::world::rooms::{RoomSeen::InView, RoomSeen::NeverSeen, RoomSeen::SeenBefore, is_room_in_view};

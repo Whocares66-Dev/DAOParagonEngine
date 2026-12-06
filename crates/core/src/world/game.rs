@@ -9,7 +9,8 @@ use crate::math::Vec3;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 
-/// The tests' tables where only the personal spaces matter: every apr_base row's `PerSpace` a human's, 0.35, nothing else.
+/// The tests' tables where only the personal spaces matter: every apr_base row's `PerSpace` a human's, 0.35, nothing
+/// else.
 #[cfg(test)]
 pub(crate) const HUMAN_SPACES: crate::test_support::Tables = crate::test_support::Tables {
     floats: &[(crate::TABLE_APPEARANCE, "PerSpace", crate::test_support::ANY, 0.35)],
@@ -25,8 +26,9 @@ pub(crate) fn human_spaces(world: &mut crate::world::World) -> crate::scripting:
 }
 
 /// A placeable's transition animation: its animation row, and what the placeable's own tree says of its clip for
-/// `CCObject::IsAnimationLooping` (0x00695390, to `AnimBase::IsAnimationLooping` 0x00A5E940): none where the placeable has no
-/// tree, `Some(None)` where the tree has no node for the clip, else the node's flag ([`crate::animation::ClipNodeLoops`]).
+/// `CCObject::IsAnimationLooping` (0x00695390, to `AnimBase::IsAnimationLooping` 0x00A5E940): none where the placeable
+/// has no tree, `Some(None)` where the tree has no node for the clip, else the node's flag
+/// ([`crate::animation::ClipNodeLoops`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlaceableTransition {
     pub animation: i32,
@@ -39,18 +41,18 @@ pub trait Data {
     fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32>;
     fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32>;
     fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String>;
-    /// The length of a prj_base row's model along its forward axis (+0x46C, `CProjectile::LoadModel` 0x007E7390); none where
-    /// the host has no models.
+    /// The length of a prj_base row's model along its forward axis (+0x46C, `CProjectile::LoadModel` 0x007E7390); none
+    /// where the host has no models.
     fn projectile_length(&self, _projectile: i32) -> Option<f32> {
         None
     }
-    /// The width of a prj_base row's model (+0x470, `CProjectile::LoadModel` 0x007E7633: the bounding box's extent across the
-    /// flight, along X); none where the host has no models.
+    /// The width of a prj_base row's model (+0x470, `CProjectile::LoadModel` 0x007E7633: the bounding box's extent
+    /// across the flight, along X); none where the host has no models.
     fn projectile_width(&self, _projectile: i32) -> Option<f32> {
         None
     }
-    /// Whether a prj_base row's model loads (`AnimBase::LoadModel` 0x00A5CEB0, which `CProjectile::LoadModel` 0x007E7390 calls
-    /// for a row other than 0); none where the host has no models.
+    /// Whether a prj_base row's model loads (`AnimBase::LoadModel` 0x00A5CEB0, which `CProjectile::LoadModel`
+    /// 0x007E7390 calls for a row other than 0); none where the host has no models.
     fn projectile_model_loads(&self, _projectile: i32) -> Option<bool> {
         None
     }
@@ -71,26 +73,27 @@ pub trait Data {
     fn placeable_state(&self, _appearance: i32, _state: i32) -> Option<[i32; 7]> {
         None
     }
-    /// How many states a placeable's state controller table has (`[table + 0x20]`, the count `ForScript_SetPlaceableState`
-    /// 0x0074F9D0 clamps against); none where the type has no controller (`CCPlaceable` +0x654 null). A host that gives rows
-    /// only has a controller where state 0's row exists, and no count to clamp to.
+    /// How many states a placeable's state controller table has (`[table + 0x20]`, the count
+    /// `ForScript_SetPlaceableState` 0x0074F9D0 clamps against); none where the type has no controller (`CCPlaceable`
+    /// +0x654 null). A host that gives rows only has a controller where state 0's row exists, and no count to clamp to.
     fn placeable_state_count(&self, appearance: i32) -> Option<i32> {
         self.placeable_state(appearance, 0).map(|_| i32::MAX)
     }
-    /// A placeable's walk-grid patch for a state (`CCPlaceable` +0x690, its `.pwk`'s patches by state, indexed by the state
-    /// +0x658): what `CCPlaceable::Covers` (0x0074DC40) tests a point against, whether or not the appearance is ever stamped
-    /// on the grid. None where the appearance has no patches, the state is past them, or the host cannot say.
+    /// A placeable's walk-grid patch for a state (`CCPlaceable` +0x690, its `.pwk`'s patches by state, indexed by the
+    /// state +0x658): what `CCPlaceable::Covers` (0x0074DC40) tests a point against, whether or not the appearance is
+    /// ever stamped on the grid. None where the appearance has no patches, the state is past them, or the host cannot
+    /// say.
     fn walk_patch(&self, _appearance: i32, _state: i32) -> Option<crate::ai::pathfinding::placeable_patch::WalkPatch> {
         None
     }
     /// The groups mask a placeable's model's physics object answers as the model enters the scene (`AddToScene`
-    /// 0x0074F7A0: `PhysicsObject::GetGroupsMask` 0x00839080, the first of its node actors' masks that is not 0, 0 for a
-    /// model with no shapes); none for a type with no model, or whose `EnableCollisionEvent` the table does not give.
+    /// 0x0074F7A0: `PhysicsObject::GetGroupsMask` 0x00839080, the first of its node actors' masks that is not 0, 0 for
+    /// a model with no shapes); none for a type with no model, or whose `EnableCollisionEvent` the table does not give.
     fn placeable_groups_mask(&self, _appearance: i32) -> Option<u32> {
         None
     }
-    /// The transition animation of a state change (`PlaceableStateTable::GetTransitionAnimation(from, to)` 0x00A3BA80): none
-    /// where there is none (its id 0) or the host cannot say.
+    /// The transition animation of a state change (`PlaceableStateTable::GetTransitionAnimation(from, to)` 0x00A3BA80):
+    /// none where there is none (its id 0) or the host cannot say.
     fn placeable_transition(&self, _appearance: i32, _from: i32, _to: i32) -> Option<PlaceableTransition> {
         None
     }
@@ -98,11 +101,11 @@ pub trait Data {
     fn decay_behaviour(&self, _appearance: i32) -> Option<i32> {
         None
     }
-    /// Whether a creature's loaded model, built for the appearance row `first` (its first: the kind byte `+0x10` only the
-    /// constructors write, so a later row does not change it), can take the row `new` (`SETAPPEARANCETYPE` 0x00674C80: the
-    /// model's kind bits against `GetModelKind` of the new row; core's `character::CanTakeAppearance`); none where the host
-    /// cannot say, or where the first row has no kind (such a creature has no animation base, `AnimBase::Create` 0x00A61770
-    /// of kind 0, and the command tests none), taken as yes.
+    /// Whether a creature's loaded model, built for the appearance row `first` (its first: the kind byte `+0x10` only
+    /// the constructors write, so a later row does not change it), can take the row `new` (`SETAPPEARANCETYPE`
+    /// 0x00674C80: the model's kind bits against `GetModelKind` of the new row; core's `character::CanTakeAppearance`);
+    /// none where the host cannot say, or where the first row has no kind (such a creature has no animation base,
+    /// `AnimBase::Create` 0x00A61770 of kind 0, and the command tests none), taken as yes.
     fn model_takes_appearance(&self, _first: i32, _new: i32) -> Option<bool> {
         None
     }
@@ -120,12 +123,12 @@ pub trait Data {
         None
     }
     /// The lengths in seconds of the clips the visual of a row of the visual effects table plays, one for each phase
-    /// (cast, impact, duration, cessation: [`crate::rendering::visual_effect::phases::PLAYED`]), 0 for a phase the row's
-    /// tree has no clip for: what `CCObject::AnimationLength` (0x00694E50, `AnimBase::GetNodeLengthById` 0x00A5F7A0)
-    /// answers of the visual's own object for each phase's row; `FitDurationToVisual` (0x0079FA70) and
-    /// `CCVisualEffect::GetStopMode` (0x007E9AD0) ask the rows 0x1F5 to 0x1F7. They are the lengths of the files the row's
-    /// tree names, so they are answered without the visual being drawn. None where the host has no files, or no such
-    /// row.
+    /// (cast, impact, duration, cessation: [`crate::rendering::visual_effect::phases::PLAYED`]), 0 for a phase the
+    /// row's tree has no clip for: what `CCObject::AnimationLength` (0x00694E50, `AnimBase::GetNodeLengthById`
+    /// 0x00A5F7A0) answers of the visual's own object for each phase's row; `FitDurationToVisual` (0x0079FA70) and
+    /// `CCVisualEffect::GetStopMode` (0x007E9AD0) ask the rows 0x1F5 to 0x1F7. They are the lengths of the files the
+    /// row's tree names, so they are answered without the visual being drawn. None where the host has no files, or no
+    /// such row.
     fn visual_clip_seconds(&self, _row: i32) -> Option<crate::game::effects::visuals::Clips> {
         None
     }
@@ -135,10 +138,10 @@ pub trait Data {
     fn line_of_sight(&self, _from: Vec3, _to: Vec3) -> Option<bool> {
         None
     }
-    /// The attack's sight test (`Combat::LineOfSight`, 0x0067C750 over 0x0067C610 and 0x0067C3F0): the closest hit under `mask`
-    /// between two points as given (the ends already raised, `combat::attack::SightRay`) blocks, unless it is a placeable that
-    /// is the `ignore` object or does not block sight (doors and base type 8, 0x0067A670), or lies within 0.1 m of `end` (the
-    /// target's unraised point). None where the host has no collision.
+    /// The attack's sight test (`Combat::LineOfSight`, 0x0067C750 over 0x0067C610 and 0x0067C3F0): the closest hit
+    /// under `mask` between two points as given (the ends already raised, `combat::attack::SightRay`) blocks, unless it
+    /// is a placeable that is the `ignore` object or does not block sight (doors and base type 8, 0x0067A670), or lies
+    /// within 0.1 m of `end` (the target's unraised point). None where the host has no collision.
     fn attack_line_of_sight(&self, _from: Vec3, _to: Vec3, _ignore: u32, _end: Vec3, _mask: u32) -> Option<bool> {
         None
     }
@@ -151,20 +154,21 @@ pub trait Data {
         None
     }
     /// The rooms a creature's room sees, the mask a query of the area's creature tree is made with
-    /// ([`crate::world::area::creature_tree::RoomsSeen`]: `CCArea::SpatialQuerySphere` 0x00686F70's first argument, a room's
-    /// +0x278). None where the host has no rooms (every room is then taken as seen).
+    /// ([`crate::world::area::creature_tree::RoomsSeen`]: `CCArea::SpatialQuerySphere` 0x00686F70's first argument, a
+    /// room's +0x278). None where the host has no rooms (every room is then taken as seen).
     fn rooms_seen(&self, _world: &World, _id: u32) -> Option<crate::world::rooms::RoomMask> {
         None
     }
-    /// The rooms an object counts in for the party's room tests (`CCParty::IsObjectInMemberRoom` 0x00637460): its own room
-    /// (+0x150) first, then the two (+0x6A8, +0x6AC) of the object its slot 0x24 (`AsPlaceable`) answers, the placeable itself; empty where the host has no rooms.
+    /// The rooms an object counts in for the party's room tests (`CCParty::IsObjectInMemberRoom` 0x00637460): its own
+    /// room (+0x150) first, then the two (+0x6A8, +0x6AC) of the object its slot 0x24 (`AsPlaceable`) answers, the
+    /// placeable itself; empty where the host has no rooms.
     fn object_rooms(&self, _world: &World, _o: u32) -> Vec<i32> {
         Vec::new()
     }
     /// `CCArea::IsLocationSafe` (0x0073DE70) for the script command `ISLOCATIONSAFE` (0x0065AF40), which has no mover:
-    /// the walk grid's `IsFree` at `at` with the radius 0.25 (the path's 0.5 halved) and the one ray over the level's shapes
-    /// and the probe's controllers ([`crate::world::placement::SafeProbe::half`] 0.5). None where the host has no walk grid: the core then
-    /// takes the walk as free and tests the creatures' controllers alone.
+    /// the walk grid's `IsFree` at `at` with the radius 0.25 (the path's 0.5 halved) and the one ray over the level's
+    /// shapes and the probe's controllers ([`crate::world::placement::SafeProbe::half`] 0.5). None where the host has
+    /// no walk grid: the core then takes the walk as free and tests the creatures' controllers alone.
     fn location_safe(&self, _at: Vec3, _probe: &crate::world::placement::SafeProbe) -> Option<bool> {
         None
     }
@@ -176,14 +180,16 @@ pub trait Data {
         None
     }
     /// The free ground a formation spot is moved to (`SlotLocation`'s cleanup, which GetFollowerWouldBeLocation's
-    /// `GetFollowerWouldBeLocation` 0x00632640 reaches through `PartyFollow::WouldBeLocation` 0x00760810): the host's walk grid's
-    /// ([`crate::game::party::follow::Ground`]); None where it has none or nothing is free, and the spot stays as it is.
+    /// `GetFollowerWouldBeLocation` 0x00632640 reaches through `PartyFollow::WouldBeLocation` 0x00760810): the host's
+    /// walk grid's ([`crate::game::party::follow::Ground`]); None where it has none or nothing is free, and the spot
+    /// stays as it is.
     fn free_formation_spot(&self, _spot: Vec3, _toward: Vec3) -> Option<Vec3> {
         None
     }
-    /// `MovementPath::Direct(1, 1)` (0x00A626F0, which is `Pathfinding::World::CanWalkStraight` 0x00A46710 with flags 1 and 1:
-    /// creature stamps and the placeable counter ignored) on the walk grid of the area shown, from `from` to `to` for
-    /// the pathfinder's `mover` as the last search left it (not the asker's). None where the host has no walk grid.
+    /// `MovementPath::Direct(1, 1)` (0x00A626F0, which is `Pathfinding::World::CanWalkStraight` 0x00A46710 with flags 1
+    /// and 1: creature stamps and the placeable counter ignored) on the walk grid of the area shown, from `from` to
+    /// `to` for the pathfinder's `mover` as the last search left it (not the asker's). None where the host has no walk
+    /// grid.
     fn walk_straight(
         &self,
         _from: Vec3,
@@ -192,9 +198,10 @@ pub trait Data {
     ) -> Option<bool> {
         None
     }
-    /// `CCArea::GetSafeLocation` (0x0073E370) the way `PartyFollow::SlotLocation` calls it (0x007607CD): about `at`, rings from
-    /// `min_radius` out to `max_radius`, reachable flag 1, snap 0 (the point keeps its z), creatureCheck 1 (the probe's
-    /// discs); a `min_radius` other than 0 skips the test of the point itself. None where the host has no walk grid.
+    /// `CCArea::GetSafeLocation` (0x0073E370) the way `PartyFollow::SlotLocation` calls it (0x007607CD): about `at`,
+    /// rings from `min_radius` out to `max_radius`, reachable flag 1, snap 0 (the point keeps its z), creatureCheck 1
+    /// (the probe's discs); a `min_radius` other than 0 skips the test of the point itself. None where the host has no
+    /// walk grid.
     fn safe_search_beyond(
         &self,
         _at: Vec3,
@@ -204,16 +211,16 @@ pub trait Data {
     ) -> Option<crate::world::placement::SafeSearch> {
         None
     }
-    /// Whether a creature's capsule at `feet` overlaps a shape of the area's collision under the snap's mask (0x006B1600,
-    /// `OverlapCapsule` 0x0082EC20; see `placement.rs`): vertical, of `radius`, a cylinder `height` long, its centre `above`
-    /// the feet. None where the host has no collision.
+    /// Whether a creature's capsule at `feet` overlaps a shape of the area's collision under the snap's mask
+    /// (0x006B1600, `OverlapCapsule` 0x0082EC20; see `placement.rs`): vertical, of `radius`, a cylinder `height` long,
+    /// its centre `above` the feet. None where the host has no collision.
     fn capsule_overlaps(&self, _feet: Vec3, _radius: f32, _height: f32, _above: f32) -> Option<bool> {
         None
     }
-    /// Whether a creature's controller capsule of `radius` and cylinder `height`, centred `above` the `feet`, overlaps a
-    /// shape of the area's collision under the mask its growth asks with
-    /// ([`crate::world::placement::EXTENTS_MASK`], `CCCreature::UpdateControllerExtents` 0x006B11D0 through
-    /// `OverlapCapsule` 0x0082EC20). None where the host has no collision.
+    /// Whether a creature's controller capsule of `radius` and cylinder `height`, centred `above` the `feet`, overlaps
+    /// a shape of the area's collision under the mask its growth asks with ([`crate::world::placement::EXTENTS_MASK`],
+    /// `CCCreature::UpdateControllerExtents` 0x006B11D0 through `OverlapCapsule` 0x0082EC20). None where the host has
+    /// no collision.
     fn controller_extents_overlap(&self, _feet: Vec3, _radius: f32, _height: f32, _above: f32) -> Option<bool> {
         None
     }
@@ -226,9 +233,10 @@ pub trait Data {
     ) -> Option<bool> {
         None
     }
-    /// The snap's search: for a moving creature (`toward` a direction on the ground) NearestFree (0x0073E7F0, at 0x006B18A9),
-    /// else GetSafeLocation (0x0073E370 with the reachable flag 0, at 0x006B18E0): the first safe point within `max_radius`
-    /// of `at`, on the ground; the outer None where the host has no walk grid, the inner None where nothing is found.
+    /// The snap's search: for a moving creature (`toward` a direction on the ground) NearestFree (0x0073E7F0, at
+    /// 0x006B18A9), else GetSafeLocation (0x0073E370 with the reachable flag 0, at 0x006B18E0): the first safe point
+    /// within `max_radius` of `at`, on the ground; the outer None where the host has no walk grid, the inner None where
+    /// nothing is found.
     fn snap_location(
         &self,
         _at: Vec3,
@@ -243,19 +251,19 @@ pub trait Data {
     fn addin_whole(&self, _uid: &str) -> bool {
         false
     }
-    /// How many add-ins the game's add-in manager lists (AddIns.xml's, `AddInsManager` list of 0x2A4-byte entries, which
-    /// `IsPRCAvailable` 0x0066D930 counts). 0 where the host has no install.
+    /// How many add-ins the game's add-in manager lists (AddIns.xml's, `AddInsManager` list of 0x2A4-byte entries,
+    /// which `IsPRCAvailable` 0x0066D930 counts). 0 where the host has no install.
     fn addin_count(&self) -> usize {
         0
     }
-    /// A value of the game's DragonAge.ini (`GetPrivateProfileStringW`: section and key compared without case), read as the
-    /// call is made; none for a missing file, section or key (ReadIniEntry 0x00674E90 over 0x004E1BF0).
+    /// A value of the game's DragonAge.ini (`GetPrivateProfileStringW`: section and key compared without case), read as
+    /// the call is made; none for a missing file, section or key (ReadIniEntry 0x00674E90 over 0x004E1BF0).
     fn ini_value(&self, _section: &str, _key: &str) -> Option<String> {
         None
     }
     /// Whether the game was started with the command line's `runcutscene` (EclipseGame +0x251, set by
-    /// `ProcessCommandLineOption` 0x00404ED5; ReadIniEntry 0x00674E90 reads it). Paragon has no such launch option, so its
-    /// host answers false.
+    /// `ProcessCommandLineOption` 0x00404ED5; ReadIniEntry 0x00674E90 reads it). Paragon has no such launch option, so
+    /// its host answers false.
     fn run_cutscene_launch(&self) -> bool {
         false
     }
@@ -272,8 +280,9 @@ pub trait Data {
         None
     }
     /// GetSafeLocation (0x0073E370) with what it wrote as well as its answer, as the script command GETSAFELOCATION
-    /// (0x0065B0D0) reads it. Callers that only want a spot use [`Data::safe_location`], which a host with a search gives
-    /// the [`crate::world::placement::SafeSearch::Found`] of; the default is that call's answer, a host with no walk grid answering None.
+    /// (0x0065B0D0) reads it. Callers that only want a spot use [`Data::safe_location`], which a host with a search
+    /// gives the [`crate::world::placement::SafeSearch::Found`] of; the default is that call's answer, a host with no
+    /// walk grid answering None.
     fn safe_search(
         &self,
         at: Vec3,
@@ -303,7 +312,8 @@ pub trait Data {
     fn m2da_int_hashed(&self, _table: i32, _column_hash: i32, _row: i32) -> Option<i32> {
         None
     }
-    /// A float cell by its column's hashed name (`CRules::GetFloat` and `GetGlobalFloat` 0x00A2CD70, the hash the exe is given).
+    /// A float cell by its column's hashed name (`CRules::GetFloat` and `GetGlobalFloat` 0x00A2CD70, the hash the exe
+    /// is given).
     fn m2da_float_hashed(&self, _table: i32, _column_hash: i32, _row: i32) -> Option<f32> {
         None
     }
@@ -351,10 +361,10 @@ pub trait Data {
     fn object_template(&self, _resref: &str) -> Option<ObjectTemplate> {
         None
     }
-    /// A template's fields by name (`<resref>` with its extension: a `.utc`, `.utp`, `.uti`, `.utt` or `.utm`), handed to
-    /// `read` as the source its class's template read walks (`CCObject::ReadFields` 0x0069AAD0 and the class's own over it,
-    /// `CCPlaceable::ReadFields` 0x00750370, `CCItem::ReadFields` 0x007572D0); false, nothing read, where there is no such
-    /// template.
+    /// A template's fields by name (`<resref>` with its extension: a `.utc`, `.utp`, `.uti`, `.utt` or `.utm`), handed
+    /// to `read` as the source its class's template read walks (`CCObject::ReadFields` 0x0069AAD0 and the class's own
+    /// over it, `CCPlaceable::ReadFields` 0x00750370, `CCItem::ReadFields` 0x007572D0); false, nothing read, where
+    /// there is no such template.
     fn with_template_fields(
         &self,
         _resref: &str,
@@ -362,13 +372,14 @@ pub trait Data {
     ) -> bool {
         false
     }
-    /// Where the use-point nodes of a placeable type's model (placeable_types' row `appearance`, its ModelName) are in the
-    /// model's own frame, at rest, in the order the model lists them; empty where it has none or the host cannot say. They
-    /// are the model file's `usrp` nodes (`UserPoint01`, `UserPoint02`): `GraphicsStructures::ReadUsePointBlueprint`
-    /// (0x00590CF0) is what the model's reader runs for a struct labelled 0x70727375, its blueprint makes an
-    /// `ObjectNodeUsePoint` (0x005B0720), and `GraphicsStructures::Object::GetUsePointCount` (0x0054BBC0) gathers the
-    /// object's nodes of kind 0xF, in the order of its node list, into the list `GetUsePointNode` (0x00547FA0) indexes.
-    /// `CCPlaceable::CollectNodePoints` (0x00751EA0) places them as the model is made
+    /// Where the use-point nodes of a placeable type's model (placeable_types' row `appearance`, its ModelName) are in
+    /// the model's own frame, at rest, in the order the model lists them; empty where it has none or the host cannot
+    /// say. They are the model file's `usrp` nodes (`UserPoint01`, `UserPoint02`):
+    /// `GraphicsStructures::ReadUsePointBlueprint` (0x00590CF0) is what the model's reader runs for a struct labelled
+    /// 0x70727375, its blueprint makes an `ObjectNodeUsePoint` (0x005B0720), and
+    /// `GraphicsStructures::Object::GetUsePointCount` (0x0054BBC0) gathers the object's nodes of kind 0xF, in the order
+    /// of its node list, into the list `GetUsePointNode` (0x00547FA0) indexes. `CCPlaceable::CollectNodePoints`
+    /// (0x00751EA0) places them as the model is made
     /// ([`crate::vm::functions::Functions::on_model_ready`](crate::scripting::commands::Functions::on_model_ready)).
     fn use_points(&self, _appearance: i32) -> Vec<Vec3> {
         Vec::new()
@@ -405,8 +416,8 @@ pub struct ObjectTemplate {
 pub const SCRIPT_LOG_CHANNEL: i32 = 0x14;
 
 impl World {
-    /// A creature's gore level as the scripts and a save are given it: a creature's gore (its appearance's +0x180), 0.0 when the client's gore option
-    /// (`interface.show_gore`) is off, and 0.0 for anything but a creature.
+    /// A creature's gore level as the scripts and a save are given it: a creature's gore (its appearance's +0x180), 0.0
+    /// when the client's gore option (`interface.show_gore`) is off, and 0.0 for anything but a creature.
     pub fn gore_level(&self, object: u32) -> f32 {
         let shown = self.interface().show_gore;
         self.get(object)
@@ -517,8 +528,8 @@ mod tests {
         Value::Resource(Arc::from(t))
     }
 
-    /// A world with the hero and three followers set ACTIVE, UNAVAILABLE and SUSPENDED, in that order, and a creature with
-    /// no follower state.
+    /// A world with the hero and three followers set ACTIVE, UNAVAILABLE and SUSPENDED, in that order, and a creature
+    /// with no follower state.
     fn world_with_pool() -> (World, [u32; 4]) {
         use crate::game::party::membership::ACTIVE;
         use crate::game::party::membership::SUSPENDED;
@@ -541,8 +552,8 @@ mod tests {
         crate::test_support::call_counted(w, hero, GET_PARTY_POOL_LIST, below, 0)
     }
 
-    /// `ScriptCommand::GETPARTYPOOLLIST` (0x00672AC0): nothing is popped, and one object array is pushed (0x00672B3F); a
-    /// value beneath is left under it.
+    /// `ScriptCommand::GETPARTYPOOLLIST` (0x00672AC0): nothing is popped, and one object array is pushed (0x00672B3F);
+    /// a value beneath is left under it.
     #[test]
     fn get_party_pool_list_0x00672ac0_pops_nothing_and_pushes_one_object_array() {
         let (mut w, [hero, ..]) = world_with_pool();
@@ -552,8 +563,8 @@ mod tests {
         assert!(matches!(&stack[1], Value::Array(0x43, list) if list.to_vec().first() == Some(&Value::Object(hero))));
     }
 
-    /// 0x00672AC0: with a party, the party's pool vector (+0x244, copied at 0x00672B1C), the hero first, each follower in
-    /// the pool whatever its pooled state; a creature with no follower state is not in it.
+    /// 0x00672AC0: with a party, the party's pool vector (+0x244, copied at 0x00672B1C), the hero first, each follower
+    /// in the pool whatever its pooled state; a creature with no follower state is not in it.
     #[test]
     fn get_party_pool_list_0x00672ac0_answers_the_pool_with_every_pooled_state() {
         let (mut w, pool) = world_with_pool();
@@ -561,8 +572,8 @@ mod tests {
         assert_eq!(party_pool_list(&mut w, &[]), [Value::array(0x43, objects)]);
     }
 
-    /// 0x00672AC0: with no party (the `JZ`s at 0x00672B03 and 0x00672B0A), the empty vector made at 0x00672AE9 is pushed,
-    /// pooled followers or not.
+    /// 0x00672AC0: with no party (the `JZ`s at 0x00672B03 and 0x00672B0A), the empty vector made at 0x00672AE9 is
+    /// pushed, pooled followers or not.
     #[test]
     fn get_party_pool_list_0x00672ac0_answers_an_empty_array_with_no_party() {
         let (mut w, _) = world_with_pool();
@@ -577,10 +588,10 @@ mod tests {
         crate::test_support::call_counted(w, hero, GET_PARTY_LIST, cells, 1)
     }
 
-    /// `ScriptCommand::GETPARTYLIST` (0x00672BA0): one object popped (0x00672BCF) and one object array pushed (0x00672C5E);
-    /// a value beneath the argument is left under the answer. With a party, the array is its member vector (+0x234,
-    /// copied at 0x00672C24): the active members, the hero first; the pooled followers UNAVAILABLE and SUSPENDED are not
-    /// in it.
+    /// `ScriptCommand::GETPARTYLIST` (0x00672BA0): one object popped (0x00672BCF) and one object array pushed
+    /// (0x00672C5E); a value beneath the argument is left under the answer. With a party, the array is its member
+    /// vector (+0x234, copied at 0x00672C24): the active members, the hero first; the pooled followers UNAVAILABLE and
+    /// SUSPENDED are not in it.
     #[test]
     fn get_party_list_0x00672ba0_pops_one_object_and_pushes_the_active_members() {
         let (mut w, [hero, a, ..]) = world_with_pool();
@@ -589,7 +600,8 @@ mod tests {
         assert_eq!(stack, [Value::Int(7), Value::array(0x43, members)]);
     }
 
-    /// 0x00672BA0: the popped object is never read; the hero, a follower out of the party and no object answer the same.
+    /// 0x00672BA0: the popped object is never read; the hero, a follower out of the party and no object answer the
+    /// same.
     #[test]
     fn get_party_list_0x00672ba0_ignores_the_object_it_pops() {
         let (mut w, [hero, a, b, _]) = world_with_pool();
@@ -603,7 +615,8 @@ mod tests {
         }
     }
 
-    /// 0x00672BA0: with no party (the `JZ`s at 0x00672C11 and 0x00672C18), the empty vector made at 0x00672BF6 is pushed.
+    /// 0x00672BA0: with no party (the `JZ`s at 0x00672C11 and 0x00672C18), the empty vector made at 0x00672BF6 is
+    /// pushed.
     #[test]
     fn get_party_list_0x00672ba0_answers_an_empty_array_with_no_party() {
         let (mut w, [hero, ..]) = world_with_pool();
@@ -616,8 +629,8 @@ mod tests {
         );
     }
 
-    /// A world whose property rows are 1 an attribute, 2 a simple one, 7 a depletable, 9 a derived one and 2000 a party-wide
-    /// simple one, with a creature and a placeable in it.
+    /// A world whose property rows are 1 an attribute, 2 a simple one, 7 a depletable, 9 a derived one and 2000 a
+    /// party-wide simple one, with a creature and a placeable in it.
     fn world_with_property_rows() -> (World, u32, u32) {
         use crate::world::properties::definitions::{Row, Rows};
         use crate::world::properties::property::Kind;
@@ -655,8 +668,8 @@ mod tests {
         )
     }
 
-    /// `ScriptCommand::GETCREATUREPROPERTYTYPE` (0x0066D120): the object is popped first (0x0066D12D), then the property
-    /// (0x0066D14C), and one integer is pushed (0x0066D19E). A creature's property answers its class from
+    /// `ScriptCommand::GETCREATUREPROPERTYTYPE` (0x0066D120): the object is popped first (0x0066D12D), then the
+    /// property (0x0066D14C), and one integer is pushed (0x0066D19E). A creature's property answers its class from
     /// `ForScript_GetCreaturePropertyType` (0x0066C770, called at 0x0066D18F): attribute 1, simple 2, depletable 3,
     /// derived 4.
     #[test]
@@ -677,8 +690,8 @@ mod tests {
         }
     }
 
-    /// 0x0066D120: anything `GetCreatureById` (0x005D58C0) finds no creature for pushes 0 (`XOR EDI,EDI` at 0x0066D165, the
-    /// `JZ` at 0x0066D169), a property the rows hold too.
+    /// 0x0066D120: anything `GetCreatureById` (0x005D58C0) finds no creature for pushes 0 (`XOR EDI,EDI` at 0x0066D165,
+    /// the `JZ` at 0x0066D169), a property the rows hold too.
     #[test]
     fn get_creature_property_type_0x0066d120_answers_0_for_anything_not_a_creature() {
         let (mut w, _, placeable) = world_with_property_rows();
@@ -695,7 +708,8 @@ mod tests {
         }
     }
 
-    /// 0x0066D120 over 0x0066C808: a party id (2000 and up) answers the party-wide property's class whichever creature asks.
+    /// 0x0066D120 over 0x0066C808: a party id (2000 and up) answers the party-wide property's class whichever creature
+    /// asks.
     #[test]
     fn get_creature_property_type_0x0066d120_answers_a_party_propertys_class_for_any_creature() {
         use crate::world::properties::property::Kind;
@@ -739,9 +753,9 @@ mod tests {
         stack
     }
 
-    /// GetCreatureProperty 0x0066D0E0 over `ScriptBackend::GetCreatureProperty` (0x0066CF60): the object is popped first
-    /// (0x0066CF6E), then the property (0x0066CF8C), then the value kind (0x0066CFA8), and one float is pushed (0x0066D105)
-    /// over the cell beneath; the kind picks the getter by the jump table at 0x0066CFEF.
+    /// GetCreatureProperty 0x0066D0E0 over `ScriptBackend::GetCreatureProperty` (0x0066CF60): the object is popped
+    /// first (0x0066CF6E), then the property (0x0066CF8C), then the value kind (0x0066CFA8), and one float is pushed
+    /// (0x0066D105) over the cell beneath; the kind picks the getter by the jump table at 0x0066CFEF.
     #[test]
     fn get_creature_property_0x0066cf60_answers_by_the_kind() {
         use crate::game::combat::HEALTH;
@@ -766,8 +780,8 @@ mod tests {
         }
     }
 
-    /// 0x0066CF60: the getters' party split (an id of 2000 and up, GetTotal's `CMP EDI,0x7d0` at 0x00643606) reads the one
-    /// party-wide set, whichever creature is asked.
+    /// 0x0066CF60: the getters' party split (an id of 2000 and up, GetTotal's `CMP EDI,0x7d0` at 0x00643606) reads the
+    /// one party-wide set, whichever creature is asked.
     #[test]
     fn get_creature_property_0x0066cf60_reads_a_party_id_from_the_party_set() {
         let (mut w, _, c) = creature_with_properties();
@@ -803,8 +817,8 @@ mod tests {
         }
     }
 
-    /// 0x0066CF60: a kind outside 1 to 4 falls past the jump table's bound (`ADD EAX,-1; CMP EAX,3; JA` at 0x0066CFE3 to
-    /// 0x0066CFE9), and the answer stays -1.0.
+    /// 0x0066CF60: a kind outside 1 to 4 falls past the jump table's bound (`ADD EAX,-1; CMP EAX,3; JA` at 0x0066CFE3
+    /// to 0x0066CFE9), and the answer stays -1.0.
     #[test]
     fn get_creature_property_0x0066cf60_answers_minus_one_for_a_kind_outside_1_to_4() {
         let (mut w, _, c) = creature_with_properties();
@@ -922,8 +936,8 @@ mod tests {
         assert_eq!(swapped, (true, vec![Value::Int(7), text("")]));
     }
 
-    /// 0x00654C1A: `CTlkTable::GetString` is handed the id alone (its third argument the constant 0), so gender 0, 1, or
-    /// one the exe turns into 0 (0x00654C07) all answer the same string.
+    /// 0x00654C1A: `CTlkTable::GetString` is handed the id alone (its third argument the constant 0), so gender 0, 1,
+    /// or one the exe turns into 0 (0x00654C07) all answer the same string.
     #[test]
     fn get_tlk_table_string_0x00654b50_answers_the_same_string_for_any_gender() {
         for gender in [0, 1, 2, -1, i32::MAX] {
@@ -933,8 +947,8 @@ mod tests {
         }
     }
 
-    /// 0x00654B84: the string pushed starts empty, and a lookup that finds nothing (GetString's 0) leaves it so: an id no
-    /// table has, -1 among them, pushes "" and the command still succeeds (0x00654C85).
+    /// 0x00654B84: the string pushed starts empty, and a lookup that finds nothing (GetString's 0) leaves it so: an id
+    /// no table has, -1 among them, pushes "" and the command still succeeds (0x00654C85).
     #[test]
     fn get_tlk_table_string_0x00654b50_pushes_the_empty_string_for_an_id_no_table_has() {
         for id in [0, 44, -1] {
@@ -982,8 +996,8 @@ mod tests {
         answer.clone()
     }
 
-    /// GetAppearanceType 0x0065D6D0 pops one object (0x0065D6E0) and pushes one int (0x0065D74B): the cell beneath stays.
-    /// 0x0065D740: a creature's appearance row, read as 16 bits zero-extended (MOVZX of +0x58).
+    /// GetAppearanceType 0x0065D6D0 pops one object (0x0065D6E0) and pushes one int (0x0065D74B): the cell beneath
+    /// stays. 0x0065D740: a creature's appearance row, read as 16 bits zero-extended (MOVZX of +0x58).
     #[test]
     fn get_appearance_type_0x0065d6d0_answers_a_creatures_row_in_sixteen_bits() {
         assert_eq!(appearance_type(ObjectType::Creature, 0), Value::Int(0));
@@ -1032,9 +1046,10 @@ mod tests {
         }
     }
 
-    /// A world holding a creature and a placeable, each with a gore of 0.25, and a script that pushes the int 7, then the
-    /// cells `args(creature, placeable)` gives (the last pushed is the first popped), then calls SetCreatureGoreLevel:
-    /// whether the run ended without an error, the stack it leaves, and the creature's and the placeable's gore after.
+    /// A world holding a creature and a placeable, each with a gore of 0.25, and a script that pushes the int 7, then
+    /// the cells `args(creature, placeable)` gives (the last pushed is the first popped), then calls
+    /// SetCreatureGoreLevel: whether the run ended without an error, the stack it leaves, and the creature's and the
+    /// placeable's gore after.
     fn set_creature_gore_level(args: impl Fn(u32, u32) -> [Value; 2]) -> (bool, Vec<Value>, f32, f32) {
         let mut world = World::default();
         let area = world.module();
@@ -1061,8 +1076,8 @@ mod tests {
         c
     }
 
-    /// SetCreatureGoreLevel 0x0065D650 pops the object (0x0065D65D), then the float (0x0065D67C), and pushes nothing: the
-    /// cell beneath is all that is left.
+    /// SetCreatureGoreLevel 0x0065D650 pops the object (0x0065D65D), then the float (0x0065D67C), and pushes nothing:
+    /// the cell beneath is all that is left.
     #[test]
     fn set_creature_gore_level_0x0065d650_pops_the_object_then_the_float_and_pushes_nothing() {
         let (run, stack, c, _) = set_creature_gore_level(|c, _| [Value::Float(0.5), Value::Object(c)]);
@@ -1075,8 +1090,9 @@ mod tests {
         assert_eq!(c, 0.25);
     }
 
-    /// 0x0065D6AD, `CAppearance::SetGore` 0x00747C40: the level is kept within 0 and 1; a value between is kept as given.
-    /// 0x00747C4D: SetGore's compare with 1.0 is unordered for a NaN, and the jump it takes stores the 1.0 (0x00747C57).
+    /// 0x0065D6AD, `CAppearance::SetGore` 0x00747C40: the level is kept within 0 and 1; a value between is kept as
+    /// given. 0x00747C4D: SetGore's compare with 1.0 is unordered for a NaN, and the jump it takes stores the 1.0
+    /// (0x00747C57).
     #[test]
     fn set_creature_gore_level_0x0065d650_keeps_a_creatures_gore_within_zero_and_one() {
         for (given, kept) in [
@@ -1094,8 +1110,8 @@ mod tests {
         }
     }
 
-    /// 0x0065D699: `GetCreatureById` (0x005D58C0) answers none for anything but a creature, so a placeable, or an id that is
-    /// no object, changes nothing, and the command still succeeds (0x0065D6C0).
+    /// 0x0065D699: `GetCreatureById` (0x005D58C0) answers none for anything but a creature, so a placeable, or an id
+    /// that is no object, changes nothing, and the command still succeeds (0x0065D6C0).
     #[test]
     fn set_creature_gore_level_0x0065d650_leaves_anything_but_a_creature_untouched() {
         for target in [None, Some(OBJECT_INVALID)] {
@@ -1123,7 +1139,8 @@ mod tests {
     const ATTRIBUTE: i32 = 1;
 
     /// A world whose property rows hold `ATTRIBUTE` as an attribute and health as a depletable, each 0 to 999; a
-    /// creature in it at health 50 of 50 and a placeable holding the same health; and the creature's attribute at base 10.
+    /// creature in it at health 50 of 50 and a placeable holding the same health; and the creature's attribute at base
+    /// 10.
     fn set_creature_property_world() -> (World, u32, u32) {
         use crate::world::properties::definitions::{Row, Rows};
         use crate::world::properties::property::Kind;
@@ -1155,8 +1172,8 @@ mod tests {
         (world, c, p)
     }
 
-    /// A script that pushes the int 7, then `cells` (the last pushed is the first popped), then calls SetCreatureProperty:
-    /// whether the run ended without an error, and the stack it leaves.
+    /// A script that pushes the int 7, then `cells` (the last pushed is the first popped), then calls
+    /// SetCreatureProperty: whether the run ended without an error, and the stack it leaves.
     fn run_set_creature_property(world: &mut World, cells: [Value; 4]) -> (bool, Vec<Value>) {
         let mut all = vec![Value::Int(7)];
         all.extend(cells);
@@ -1228,9 +1245,9 @@ mod tests {
         assert_eq!(property_of(&mut w, c, ATTRIBUTE, BASE), Some(10.0));
     }
 
-    /// The setters' flag 1 (`PUSH 0x1` at 0x00669960) reaches `NotifyPropertyChanged`: a creature's health set to 0 from
-    /// above it kills, with a death effect. The setter reads the old current before it writes and notifies with it: a
-    /// dead creature's health set above 0 is a revive, its death effect gone.
+    /// The setters' flag 1 (`PUSH 0x1` at 0x00669960) reaches `NotifyPropertyChanged`: a creature's health set to 0
+    /// from above it kills, with a death effect. The setter reads the old current before it writes and notifies with
+    /// it: a dead creature's health set above 0 is a revive, its death effect gone.
     #[test]
     fn set_creature_property_0x00669890_notifies_a_death_and_a_revive() {
         use crate::game::combat::HEALTH;
@@ -1243,8 +1260,8 @@ mod tests {
         assert_eq!(death_effects(&w, c), 0);
     }
 
-    /// `ADD EAX,-1; CMP EAX,3; JA 0x0066999B` (0x00669923): a kind outside 1 to 4 reaches no setter, so nothing is written
-    /// and nothing notified: a dead creature's death effect stays, its health 0.
+    /// `ADD EAX,-1; CMP EAX,3; JA 0x0066999B` (0x00669923): a kind outside 1 to 4 reaches no setter, so nothing is
+    /// written and nothing notified: a dead creature's death effect stays, its health 0.
     #[test]
     fn set_creature_property_0x00669890_writes_and_notifies_nothing_for_another_kind() {
         use crate::game::combat::HEALTH;
@@ -1260,8 +1277,9 @@ mod tests {
         }
     }
 
-    /// `GetCreatureById` 0x005D58C0 answers none for anything but a creature (the JZ at 0x00669907): a placeable's health is
-    /// left as it is with no death effect, and an id that is no object changes nothing; the command still succeeds.
+    /// `GetCreatureById` 0x005D58C0 answers none for anything but a creature (the JZ at 0x00669907): a placeable's
+    /// health is left as it is with no death effect, and an id that is no object changes nothing; the command still
+    /// succeeds.
     #[test]
     fn set_creature_property_0x00669890_leaves_anything_but_a_creature_untouched() {
         use crate::game::combat::HEALTH;
@@ -1276,8 +1294,8 @@ mod tests {
         assert_eq!(property_of(&mut w, c, HEALTH, CURRENT), Some(50.0));
     }
 
-    /// The pops run object (0x0066989E), int property (0x006698BD), float value (0x006698D0), int kind (0x006698EC), and
-    /// nothing is pushed; a pop that fails ends the command with its error (0x006698A7) and nothing written.
+    /// The pops run object (0x0066989E), int property (0x006698BD), float value (0x006698D0), int kind (0x006698EC),
+    /// and nothing is pushed; a pop that fails ends the command with its error (0x006698A7) and nothing written.
     #[test]
     fn set_creature_property_0x00669890_pops_object_property_value_kind_and_pushes_nothing() {
         let (mut w, c, _) = set_creature_property_world();
@@ -1325,8 +1343,8 @@ mod tests {
         }
     }
 
-    /// 0x00657DD1: StackPopString takes only a string's cell (tag 5, 0x00A2F4E7), so an int, an object or a resource on top
-    /// fails the command (0xFFFFFD81) with no int pushed; the run fails.
+    /// 0x00657DD1: StackPopString takes only a string's cell (tag 5, 0x00A2F4E7), so an int, an object or a resource on
+    /// top fails the command (0xFFFFFD81) with no int pushed; the run fails.
     #[test]
     fn is_string_empty_0x00657d80_fails_without_a_push_where_the_cell_is_no_string() {
         for cell in [Value::Int(0), Value::Object(OBJECT_INVALID), resource("")] {
@@ -1341,8 +1359,8 @@ mod tests {
     }
 
     /// GetGameDifficulty 0x00654CB0 pops nothing and pushes one int (StackPushInteger at 0x00654CC5): the cell beneath
-    /// stays where it was. 0x00654CB9: the int is the client options' difficulty (ClientOptions +0x68) as it is held, no
-    /// value clamped or mapped, and the command succeeds after the push (0x00654CD3).
+    /// stays where it was. 0x00654CB9: the int is the client options' difficulty (ClientOptions +0x68) as it is held,
+    /// no value clamped or mapped, and the command succeeds after the push (0x00654CD3).
     #[test]
     fn get_game_difficulty_0x00654cb0_pushes_the_options_difficulty_unchanged() {
         for difficulty in [0, 1, 2, 3, 7, -1] {
@@ -1357,8 +1375,8 @@ mod tests {
         }
     }
 
-    /// GetLowResTimer over the int 7, run on a world whose real clock reads `us` microseconds and whose world clock reads
-    /// an hour: whether the run ended without an error, and the stack it leaves.
+    /// GetLowResTimer over the int 7, run on a world whose real clock reads `us` microseconds and whose world clock
+    /// reads an hour: whether the run ended without an error, and the stack it leaves.
     fn low_res_timer(us: i64) -> (bool, Vec<Value>) {
         let mut world = World::default().with_clock(|c| c.now = 3600.0);
         world.slice_mut().set_clock(move || us);
@@ -1375,9 +1393,9 @@ mod tests {
         assert_eq!(low_res_timer((0x1_0000_0000 + 5) * 1000).1[1], Value::Int(5));
     }
 
-    /// GetParty 0x00651610 pops its object (0x0065161B) and pushes OBJECT_INVALID (PUSH -0x1 at 0x00651633) whatever it was
-    /// given: a creature, OBJECT_INVALID, an id that is no object. The cell beneath stays. 0x0065163A-0x00651643: once
-    /// OBJECT_INVALID is pushed the command answers success.
+    /// GetParty 0x00651610 pops its object (0x0065161B) and pushes OBJECT_INVALID (PUSH -0x1 at 0x00651633) whatever it
+    /// was given: a creature, OBJECT_INVALID, an id that is no object. The cell beneath stays. 0x0065163A-0x00651643:
+    /// once OBJECT_INVALID is pushed the command answers success.
     #[test]
     fn get_party_0x00651610_pushes_object_invalid_for_any_object() {
         let mut world = World::default();
@@ -1402,17 +1420,17 @@ mod tests {
         assert!(!stack.contains(&Value::Object(OBJECT_INVALID)), "{stack:?}");
     }
 
-    /// GetM2DAColumns run straight on a stack holding `stack`, with table 98 of 7 columns and table 99 of none for tables
-    /// where `tables`: the command's answer and the stack it leaves.
+    /// GetM2DAColumns run straight on a stack holding `stack`, with table 98 of 7 columns and table 99 of none for
+    /// tables where `tables`: the command's answer and the stack it leaves.
     fn get_m2da_columns(tables: bool, stack: &[Value]) -> (Result<(), String>, Vec<Value>) {
         let data = crate::test_support::TableRows::default().columns(98, 7).columns(99, 0);
         let tables = tables.then_some(&data as &dyn Data);
         raw_call(&mut World::default(), tables, GET_M2DA_COLUMNS, stack, 0)
     }
 
-    /// GetM2DAColumns 0x00654AE0 pops the table id (0x00654AF7) and pushes the column count the table found by it answers
-    /// (its slot +0x10, 0x00654B28), a count of 0 as given; the cell beneath stays. 0x00654B38-0x00654B41: once the count
-    /// is pushed the command answers success.
+    /// GetM2DAColumns 0x00654AE0 pops the table id (0x00654AF7) and pushes the column count the table found by it
+    /// answers (its slot +0x10, 0x00654B28), a count of 0 as given; the cell beneath stays. 0x00654B38-0x00654B41: once
+    /// the count is pushed the command answers success.
     #[test]
     fn get_m2da_columns_0x00654ae0_pushes_the_tables_column_count() {
         let answer = get_m2da_columns(true, &[Value::Int(5), Value::Int(98)]);
@@ -1420,7 +1438,8 @@ mod tests {
         assert_eq!(get_m2da_columns(true, &[Value::Int(99)]).1, [Value::Int(0)]);
     }
 
-    /// 0x00654B1F: no table by that id leaves the answer at 0 (0x00654AF5), which is pushed; no tables at all is the same.
+    /// 0x00654B1F: no table by that id leaves the answer at 0 (0x00654AF5), which is pushed; no tables at all is the
+    /// same.
     #[test]
     fn get_m2da_columns_0x00654ae0_pushes_0_where_no_table_has_the_id() {
         for (tables, id) in [(true, 97), (true, -1), (false, 98)] {
@@ -1429,7 +1448,8 @@ mod tests {
         }
     }
 
-    /// 0x00654AFC-0x00654B00: a pop that fails (an empty stack, a top that is no int) fails the command, nothing pushed.
+    /// 0x00654AFC-0x00654B00: a pop that fails (an empty stack, a top that is no int) fails the command, nothing
+    /// pushed.
     #[test]
     fn get_m2da_columns_0x00654ae0_fails_and_pushes_nothing_where_the_pop_fails() {
         let (answer, stack) = get_m2da_columns(true, &[]);
@@ -1440,9 +1460,9 @@ mod tests {
         assert!(!stack.contains(&Value::Int(7)), "{stack:?}");
     }
 
-    /// A host whose table 5 holds a cell at row 2, column `Label`, and whose table named "named" (number -1) holds another
-    /// there; nothing else: ints 7 and 11, floats 1.5 and 2.25, strings "Ostagar" and "Lothering". Each lookup is written
-    /// down as asked: (table, column, row, file).
+    /// A host whose table 5 holds a cell at row 2, column `Label`, and whose table named "named" (number -1) holds
+    /// another there; nothing else: ints 7 and 11, floats 1.5 and 2.25, strings "Ostagar" and "Lothering". Each lookup
+    /// is written down as asked: (table, column, row, file).
     #[derive(Default)]
     struct OneCell {
         asked: std::cell::RefCell<Vec<(i32, String, i32, String)>>,
@@ -1541,10 +1561,10 @@ mod tests {
     }
 
     /// Each getter pops the table, the column, the row, then for more than 3 arguments the file name; a call of 3 has
-    /// the empty name and still answers, the cell beneath kept. [GETM2DAINT: 0x00654564, 0x006545A3, 0x006545B7, the name
-    /// at 0x006545D5, `CMP argc,3 / JLE` at 0x006545C0; GETM2DAFLOAT: 0x00654836, 0x00654875, 0x00654889, 0x006548A7,
-    /// 0x00654892; GETM2DARESOURCE: 0x006541D4, 0x00654229, 0x0065423D, 0x0065425B, 0x00654246; GETM2DASTRING:
-    /// 0x00653F74, 0x00653FC9, 0x00653FDD, 0x00653FFB, 0x00653FE6]
+    /// the empty name and still answers, the cell beneath kept. [GETM2DAINT: 0x00654564, 0x006545A3, 0x006545B7, the
+    /// name at 0x006545D5, `CMP argc,3 / JLE` at 0x006545C0; GETM2DAFLOAT: 0x00654836, 0x00654875, 0x00654889,
+    /// 0x006548A7, 0x00654892; GETM2DARESOURCE: 0x006541D4, 0x00654229, 0x0065423D, 0x0065425B, 0x00654246;
+    /// GETM2DASTRING: 0x00653F74, 0x00653FC9, 0x00653FDD, 0x00653FFB, 0x00653FE6]
     #[test]
     fn get_m2da_getters_pop_the_file_name_only_for_more_than_three() {
         for g in getters() {
@@ -1593,10 +1613,10 @@ mod tests {
         }
     }
 
-    /// Table -1 is found by the file name popped (FindTableByName 0x004E0590), any other number by its number (FindTable
-    /// 0x004DF580), the name going with it to the host, whose `FindTable` reads the number alone. [GETM2DAINT
-    /// 0x006545DE-0x00654605; GETM2DAFLOAT 0x006548B0-0x006548D7; GETM2DARESOURCE 0x0065426E-0x0065427A (by number),
-    /// 0x00654281-0x0065428F (by name); GETM2DASTRING 0x0065401B, FindTable at 0x00654021 (by number),
+    /// Table -1 is found by the file name popped (FindTableByName 0x004E0590), any other number by its number
+    /// (FindTable 0x004DF580), the name going with it to the host, whose `FindTable` reads the number alone.
+    /// [GETM2DAINT 0x006545DE-0x00654605; GETM2DAFLOAT 0x006548B0-0x006548D7; GETM2DARESOURCE 0x0065426E-0x0065427A (by
+    /// number), 0x00654281-0x0065428F (by name); GETM2DASTRING 0x0065401B, FindTable at 0x00654021 (by number),
     /// 0x00654019-0x00654032 (by name)]
     #[test]
     fn get_m2da_getters_find_minus_one_by_name_and_others_by_number() {
@@ -1646,9 +1666,9 @@ mod tests {
         }
     }
 
-    /// The cell is pushed as the getter's type (a resource is no string: StackPushResource 0x00A2D890, cell type 0x60), one
-    /// value, the four arguments gone and the cell beneath kept, and the command answers success (0), a cell found or
-    /// not. [GETM2DAINT 0x00654687; GETM2DAFLOAT 0x0065495C, 0x006549A2; GETM2DARESOURCE 0x00654309, 0x00654316,
+    /// The cell is pushed as the getter's type (a resource is no string: StackPushResource 0x00A2D890, cell type 0x60),
+    /// one value, the four arguments gone and the cell beneath kept, and the command answers success (0), a cell found
+    /// or not. [GETM2DAINT 0x00654687; GETM2DAFLOAT 0x0065495C, 0x006549A2; GETM2DARESOURCE 0x00654309, 0x00654316,
     /// 0x00654382; GETM2DASTRING 0x006540B7, 0x00654123]
     #[test]
     fn get_m2da_getters_push_the_cell_as_their_type_and_succeed() {
@@ -1663,8 +1683,8 @@ mod tests {
         }
     }
 
-    /// The answer starts empty (0, 0.0, ""), so no table, no row or no column pushes it; with no rules loaded the lookup
-    /// is skipped, not the push. [GETM2DAINT 0x00654548, 0x0065460E; GETM2DAFLOAT 0x00654807, 0x006548E0;
+    /// The answer starts empty (0, 0.0, ""), so no table, no row or no column pushes it; with no rules loaded the
+    /// lookup is skipped, not the push. [GETM2DAINT 0x00654548, 0x0065460E; GETM2DAFLOAT 0x00654807, 0x006548E0;
     /// GETM2DARESOURCE 0x00654298, the result constructed empty at 0x006541A4; GETM2DASTRING 0x0065403B, the result
     /// constructed empty at 0x00653F44, no rules loaded the `JZ` at 0x0065400F]
     #[test]
@@ -1692,8 +1712,8 @@ mod tests {
         stack
     }
 
-    /// 0x0065E4BD-0x0065E4BE: no argument is popped; one int is pushed over the cell beneath. 0x00640060 reads the current
-    /// mode's number (+0x5C): GM_EXPLORE in a new world, the mode switched to after.
+    /// 0x0065E4BD-0x0065E4BE: no argument is popped; one int is pushed over the cell beneath. 0x00640060 reads the
+    /// current mode's number (+0x5C): GM_EXPLORE in a new world, the mode switched to after.
     #[test]
     fn get_game_mode_0x0065e490_answers_the_current_mode() {
         let mut world = World::default();
@@ -1734,8 +1754,8 @@ mod tests {
         assert_eq!(get_game_mode(&mut world)[1], Value::Int(-1));
     }
 
-    /// A plot manager holding one plot, GUID "0123ABCD", resref "plt_bears" and PlotName strref 500, listing the flags 3
-    /// "BEARS_MET", 130 "BEARS_DEAD" and 7 "BEARS_FLED" in that order, found as `PlotManager::FindPlot` (0x0075E850)
+    /// A plot manager holding one plot, GUID "0123ABCD", resref "plt_bears" and PlotName strref 500, listing the flags
+    /// 3 "BEARS_MET", 130 "BEARS_DEAD" and 7 "BEARS_FLED" in that order, found as `PlotManager::FindPlot` (0x0075E850)
     /// finds one.
     fn one_plot() -> crate::test_support::Plots {
         crate::test_support::Plots::default().plot(crate::world::plots::plot::PlotData {
@@ -1771,8 +1791,8 @@ mod tests {
     }
 
     /// GetPlotResRef 0x0065FD30: 0x0065FD7A pops the one string, 0x0065FDFC pushes one string; the cell beneath stays.
-    /// 0x0075F070: a plot named by its resref answers its resref (field 3, `GetPlotTemplateResRef` 0x0075C3E0); 0x0075E850
-    /// takes the GUID first: a plot named by its GUID answers its resref, not the GUID.
+    /// 0x0075F070: a plot named by its resref answers its resref (field 3, `GetPlotTemplateResRef` 0x0075C3E0);
+    /// 0x0075E850 takes the GUID first: a plot named by its GUID answers its resref, not the GUID.
     #[test]
     fn get_plot_res_ref_0x0065fd30_answers_the_resref_of_a_plot_named_by_resref_or_guid() {
         for name in ["plt_bears", "0123ABCD"] {
@@ -1826,9 +1846,9 @@ mod tests {
         }
     }
 
-    /// 0x0075C655: a flag id the plot does not list answers "". 0x0075F47E: a plot not found (FindPlot's compares exact,
-    /// case included) leaves the empty string. 0x0066004D/0x00660057: with no plot manager the lookup is skipped, not the
-    /// push.
+    /// 0x0075C655: a flag id the plot does not list answers "". 0x0075F47E: a plot not found (FindPlot's compares
+    /// exact, case included) leaves the empty string. 0x0066004D/0x00660057: with no plot manager the lookup is
+    /// skipped, not the push.
     #[test]
     fn get_plot_flag_name_0x0065ffb0_answers_empty_for_a_flag_or_plot_not_found() {
         for flag in [4, 0, -1] {
@@ -1841,8 +1861,8 @@ mod tests {
         assert_eq!(no_plots, (true, vec![Value::Int(7), text("")]));
     }
 
-    /// 0x00660014 (and 0x00660030 to it): a plot that is not a string or a flag that is not an int fails the command with
-    /// nothing pushed.
+    /// 0x00660014 (and 0x00660030 to it): a plot that is not a string or a flag that is not an int fails the command
+    /// with nothing pushed.
     #[test]
     fn get_plot_flag_name_0x0065ffb0_fails_without_a_string_and_an_int() {
         let (run, stack) = plot_command(GET_PLOT_FLAG_NAME, &[Value::Int(3), Value::Int(5)], true);
@@ -1860,9 +1880,10 @@ mod tests {
         plot_command(GET_PLOT_ENTRY_NAME, &[text(plot)], true)
     }
 
-    /// GetPlotName (GET_PLOT_ENTRY_NAME) 0x00660390: 0x006603DD pops the one string, 0x00660462 pushes one int; the cell
-    /// beneath stays. 0x00660457: the id of the plot's PlotName (field 0x32D0, `Plots::GetPlotName` 0x0075C430), the
-    /// plot named by resref; FindPlot 0x0075E850 takes the GUID first: the plot named by its GUID answers the same id.
+    /// GetPlotName (GET_PLOT_ENTRY_NAME) 0x00660390: 0x006603DD pops the one string, 0x00660462 pushes one int; the
+    /// cell beneath stays. 0x00660457: the id of the plot's PlotName (field 0x32D0, `Plots::GetPlotName` 0x0075C430),
+    /// the plot named by resref; FindPlot 0x0075E850 takes the GUID first: the plot named by its GUID answers the same
+    /// id.
     #[test]
     fn get_plot_name_0x00660390_answers_the_plot_names_id_by_resref_or_guid() {
         for name in ["plt_bears", "0123ABCD"] {
@@ -1932,8 +1953,8 @@ mod tests {
         assert!(!world.is_hero(follower));
     }
 
-    /// SetCreaturesGlobalMaxTimeBeforeDecay(arg) over the int 7: whether the run ended without an error, and the stack it
-    /// leaves.
+    /// SetCreaturesGlobalMaxTimeBeforeDecay(arg) over the int 7: whether the run ended without an error, and the stack
+    /// it leaves.
     fn set_time_before_decay(world: &mut World, arg: Value) -> (bool, Vec<Value>) {
         script_run(
             world,
@@ -1954,8 +1975,9 @@ mod tests {
         assert_eq!(world.deaths().decay.total_ms, 90_000.0);
     }
 
-    /// The store replaces the 60000 ms default ([`crate::game::combat::decay::TOTAL_MS`]) that the decay reads, and any int is
-    /// stored as given (no clamp between 0x0066565F and 0x00665662): 0 and a negative included; a later call replaces it.
+    /// The store replaces the 60000 ms default ([`crate::game::combat::decay::TOTAL_MS`]) that the decay reads, and any
+    /// int is stored as given (no clamp between 0x0066565F and 0x00665662): 0 and a negative included; a later call
+    /// replaces it.
     #[test]
     fn set_creatures_time_before_decay_0x00665630_replaces_the_default_with_any_int() {
         let mut world = World::default();
@@ -1983,9 +2005,9 @@ mod tests {
         }
     }
 
-    /// GetPartyLeader 0x0066AC20: 0x0066AC47: nothing is popped; one object is pushed over the cell beneath. 0x0066AC33:
-    /// with a party, its leader (+0x1E8): the hero, the first member to join, until SetPartyLeader makes another creature
-    /// the leader.
+    /// GetPartyLeader 0x0066AC20: 0x0066AC47: nothing is popped; one object is pushed over the cell beneath.
+    /// 0x0066AC33: with a party, its leader (+0x1E8): the hero, the first member to join, until SetPartyLeader makes
+    /// another creature the leader.
     #[test]
     fn get_party_leader_0x0066ac20_answers_the_partys_leader() {
         let mut world = World::default();
@@ -2083,7 +2105,8 @@ mod tests {
         }
     }
 
-    /// `command` called with `popped` (the first popped first) and [`two_strings`] as the talk table: the stack it leaves.
+    /// `command` called with `popped` (the first popped first) and [`two_strings`] as the talk table: the stack it
+    /// leaves.
     fn with_strings(world: &mut World, command: u16, popped: &[Value]) -> Vec<Value> {
         let cells: Vec<Value> = popped.iter().rev().cloned().collect();
         let (run, stack) = script_run(world, Some(&two_strings()), command, &cells, popped.len() as u8);
@@ -2097,9 +2120,9 @@ mod tests {
     }
 
     /// GetName (0x0066BBA0): an object found by `GetObjectById` (0x0066BC1D) answers its name attribute's text (+0xD4,
-    /// `LocString::GetText` at 0x0066BC33): the text SetName gave it, also over a strref SetLocName gave before (the text is
-    /// there, so `GetText` 0x004D1EB0 does not look the strref up). One object popped, one string pushed (0x0066BCB7);
-    /// the name is left as it was.
+    /// `LocString::GetText` at 0x0066BC33): the text SetName gave it, also over a strref SetLocName gave before (the
+    /// text is there, so `GetText` 0x004D1EB0 does not look the strref up). One object popped, one string pushed
+    /// (0x0066BCB7); the name is left as it was.
     #[test]
     fn get_name_0x0066bba0_answers_the_name_set_name_gave() {
         use crate::scripting::commands::names::{SET_LOC_NAME, SET_NAME};
@@ -2126,10 +2149,10 @@ mod tests {
         assert_eq!(get_name(&mut w, c), [text("Ostagar")]);
     }
 
-    /// GetName (0x0066BBA0): an area (`GetAreaById` at 0x0066BC4F) answers the text of its `.are` Name LocString (+0x158,
-    /// 0x0066BC5E), not its tag; one with no Name answers the LocString's default, "". The branch at 0x0066BC58 has that
-    /// one `LocString::GetText` of the area's +0x158; the +0xD4 name attribute is the object branch's (0x0066BC26), so a
-    /// name string held on an area changes nothing of its answer.
+    /// GetName (0x0066BBA0): an area (`GetAreaById` at 0x0066BC4F) answers the text of its `.are` Name LocString
+    /// (+0x158, 0x0066BC5E), not its tag; one with no Name answers the LocString's default, "". The branch at
+    /// 0x0066BC58 has that one `LocString::GetText` of the area's +0x158; the +0xD4 name attribute is the object
+    /// branch's (0x0066BC26), so a name string held on an area changes nothing of its answer.
     #[test]
     fn get_name_0x0066bba0_an_area_answers_its_are_name() {
         use crate::world::area as area_rules;
@@ -2158,9 +2181,9 @@ mod tests {
         assert_eq!(get_name(&mut w, module), [text("")]);
     }
 
-    /// GetName (0x0066BBA0): the party is found by none of `GetObjectById`, `GetAreaById` and `GetModuleById`, and answers
-    /// the empty string the handler began with (0x0066BBDA), even with a name or strref of its own; so does an id naming
-    /// nothing, OBJECT_INVALID among them.
+    /// GetName (0x0066BBA0): the party is found by none of `GetObjectById`, `GetAreaById` and `GetModuleById`, and
+    /// answers the empty string the handler began with (0x0066BBDA), even with a name or strref of its own; so does an
+    /// id naming nothing, OBJECT_INVALID among them.
     #[test]
     fn get_name_0x0066bba0_the_party_or_no_object_answers_empty() {
         let mut w = World::default();
@@ -2174,9 +2197,9 @@ mod tests {
         }
     }
 
-    /// `ScriptCommand::TOSTRING` (0x00668F30): one value popped (0x00668F96) and one string pushed (0x00669071), the cell
-    /// beneath left under it; an int is written by `ForScript_IntToString` (0x004C2B10 at 0x00668FE7) as its signed
-    /// decimal text.
+    /// `ScriptCommand::TOSTRING` (0x00668F30): one value popped (0x00668F96) and one string pushed (0x00669071), the
+    /// cell beneath left under it; an int is written by `ForScript_IntToString` (0x004C2B10 at 0x00668FE7) as its
+    /// signed decimal text.
     #[test]
     fn to_string_0x00668f30_writes_an_int_as_signed_decimal() {
         let (mut w, _) = world();
@@ -2188,8 +2211,8 @@ mod tests {
         assert_eq!(stack, [Value::Int(7), text("3")]);
     }
 
-    /// 0x00668F30: an object that is a `CCObject` (the slot +0x18 cast) answers its tag (+0xB8, read at 0x00669037), not its
-    /// name or resref.
+    /// 0x00668F30: an object that is a `CCObject` (the slot +0x18 cast) answers its tag (+0xB8, read at 0x00669037),
+    /// not its name or resref.
     #[test]
     fn to_string_0x00668f30_answers_an_objects_tag() {
         let (mut w, area) = world();
@@ -2211,8 +2234,8 @@ mod tests {
         assert_eq!(to_string(&mut w, Value::Object(OBJECT_INVALID)), [text("")]);
     }
 
-    /// 0x00668F30: the module, an area and the party are game objects but no `CCObject` (the slot +0x18 cast null, the JZ
-    /// at 0x0066902C): each answers "OBJECT_INVALID" (0x00B082C0), not its tag.
+    /// 0x00668F30: the module, an area and the party are game objects but no `CCObject` (the slot +0x18 cast null, the
+    /// JZ at 0x0066902C): each answers "OBJECT_INVALID" (0x00B082C0), not its tag.
     #[test]
     fn to_string_0x00668f30_answers_object_invalid_for_the_module_an_area_and_the_party() {
         let (mut w, area) = world();
