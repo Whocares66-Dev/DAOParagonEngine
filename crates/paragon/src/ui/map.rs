@@ -244,14 +244,11 @@ pub fn map_view(
         fog.version += 1;
     }
     if let Some(grid) = fog.grid.as_mut() {
-        let place = {
-            let w = world;
-            w.place(paragon_core::game::party::selection::controlled(w.party_state()))
-                .map(|c| (c.position.x, c.position.y))
-        };
+        let area = world.place(world.hero()).map(|h| h.area);
+        // Only the controlled creature marks, and only its own area's map (core's `marking_place`).
+        let place = area.and_then(|a| paragon_core::gui::panels::fog::marking_place(world, a));
         // RevealCurrentMap (0x00665030) asked for the area: every byte of its grid 0xFF. The ask is taken by
         // [`world_map_view`].
-        let area = world.place(world.hero()).map(|h| h.area);
         let revealed = area.filter(|a| world.interface().revealed_maps.contains(a));
         if revealed.is_some() {
             told.revealed = revealed;

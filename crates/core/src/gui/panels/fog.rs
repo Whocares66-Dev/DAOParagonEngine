@@ -376,6 +376,17 @@ pub fn compose(mask: &[u8], picture: &[u8], pw: usize, ph: usize, cw: usize, ch:
     out
 }
 
+/// Where `CCCreature::OnPositionChanged` (0x006B5EF0) marks the explored map of `area` (`MarkPosition` 0x007C9D20 on the
+/// creature's own area's map, `GetArea()->exploredMap`): only the controlled creature's change marks, and only its own
+/// area's map, so the place is the controlled creature's where it stands in `area`, none elsewhere.
+pub fn marking_place(world: &crate::world::World, area: u32) -> Option<(f32, f32)> {
+    let controlled = crate::game::party::selection::controlled(world.party_state());
+    world
+        .place(controlled)
+        .filter(|p| p.area == area)
+        .map(|p| (p.position.x, p.position.y))
+}
+
 /// The divisor of the stamp's draw, a whole turn in degrees (`MOV ECX, 0x168` at 0x0072F09F, before the `IDIV`).
 const STAMP_TURN_DEGREES: u32 = 360;
 
@@ -437,6 +448,26 @@ pub fn stamp_brush(pos: [f32; 2], scale: f32, random: &mut Randoms) -> [[f32; 3]
 mod tests {
     use super::*;
     use crate::math::Vec3;
+
+    /// `CCCreature::OnPositionChanged` (0x006B5EF0) marks only for the controlled creature, and only its own area's map: an
+    /// area's map is marked at the controlled creature's place while it stands there, and at no place while it stands in
+    /// another area.
+    #[test]
+    fn only_the_controlled_creature_marks_and_only_its_own_areas_map() {
+        use crate::world::state::object::ObjectType;
+        let mut w = crate::world::World::default();
+        let (here, there) = (
+            w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO),
+            w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO),
+        );
+        let hero = w.hero();
+        w.put_in_area(hero, here);
+        w.place_mut(hero).unwrap().position = Vec3::new(10.0, 20.0, 0.0);
+        w.party_state_mut().selection.put(&[hero]);
+        w.add(ObjectType::Creature, "other", "other", here, Vec3::new(50.0, 50.0, 0.0));
+        assert_eq!(marking_place(&w, here), Some((10.0, 20.0)), "the controlled creature's");
+        assert_eq!(marking_place(&w, there), None, "not another area's map");
+    }
 
     /// West Brecilian Forest's rectangle (dev/FEASIBILITY.md): 264 by 217 m, 44 by 36 cells.
     fn forest() -> Grid {
