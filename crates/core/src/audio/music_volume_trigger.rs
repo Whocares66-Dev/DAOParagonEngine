@@ -173,6 +173,10 @@ impl MusicRegions {
 mod tests {
     use super::*;
 
+    fn order(state: i32, delay_s: f32) -> MusicStateOrder {
+        MusicStateOrder { state, delay_s }
+    }
+
     // 0x00799380 and 0x00799A80: only the controlled creature moves the music; a leave during a load is lost and the
     // trigger stays held, so a later SetMusicVolumeStateByTag applies at once (0x00799350).
     #[test]
@@ -191,33 +195,21 @@ mod tests {
         assert_eq!(t.enter_state, 4);
     }
 
-    // 0x00799B00 and 0x00799B1A: EnterState and ExitState are stored as read, negatives too.
+    // 0x00799B00 and 0x00799B1A: EnterState and ExitState are stored as read, negatives too. 0x00799B29 and 0x00799B56:
+    // each delay is its milliseconds times the double 0.001 (0x00AE7118), rounded once to a float. 0x00799B42 and
+    // 0x00799B60: each delay comes from its own field and touches nothing else.
     #[test]
-    fn a_music_trigger_read_keeps_its_states_as_they_are() {
+    fn a_music_trigger_reads_its_states_as_they_are_and_its_delays_in_milliseconds() {
         let t = MusicVolumeTrigger::from_file(-2, 7, 0, 0);
         assert_eq!((t.enter_state, t.exit_state), (-2, 7));
-    }
-
-    // 0x00799B29 and 0x00799B56: each delay is its milliseconds times the double 0.001 (0x00AE7118), rounded once to
-    // a float.
-    #[test]
-    fn a_music_trigger_reads_its_delays_as_milliseconds_times_the_double_thousandth() {
         let seconds = |ms: i32| (f64::from(ms) * crate::ai::ai_slice::SECONDS_PER_MS) as f32;
         for ms in [0, 1, 3, 500, 1234, 16_777_217, i32::MAX, -250] {
             let t = MusicVolumeTrigger::from_file(0, 0, ms, ms);
             assert_eq!(t.enter_delay_s, seconds(ms), "{ms}");
             assert_eq!(t.exit_delay_s, seconds(ms), "{ms}");
         }
-        let t = MusicVolumeTrigger::from_file(0, 0, 500, 0);
-        assert_eq!((t.enter_delay_s, t.exit_delay_s), (0.5, 0.0));
-    }
-
-    // 0x00799B42 and 0x00799B60: each delay comes from its own field and touches nothing else.
-    #[test]
-    fn a_music_triggers_delays_are_read_each_from_its_own_field() {
         let t = MusicVolumeTrigger::from_file(3, 1, 500, 2000);
-        assert_eq!(t.enter_delay_s, 0.5);
-        assert_eq!(t.exit_delay_s, 2.0);
+        assert_eq!((t.enter_delay_s, t.exit_delay_s), (0.5, 2.0));
         assert_eq!((t.enter_state, t.exit_state), (3, 1));
     }
 
@@ -228,35 +220,21 @@ mod tests {
         let mut t = MusicVolumeTrigger::from_file(3, 1, 500, 0);
         assert!(!t.inside);
         assert_eq!(t.set_state(4), None);
-        assert_eq!(t.enter(true), Some(MusicStateOrder { state: 4, delay_s: 0.5 }));
+        assert_eq!(t.enter(true), Some(order(4, 0.5)));
     }
 
-    // 0x00799350: the state is stored (+0x510) whether or not the trigger is held.
+    // 0x00799350: the state is stored (+0x510) whether or not the trigger is held. 0x00799361: with the inside byte clear,
+    // no music change is asked and the byte stays clear. 0x0079936B-0x00799373: with the inside byte set, the enter slot
+    // runs with controlled = 1: the new state after the enter delay (+0x518), and the byte stays set.
     #[test]
-    fn setting_a_music_triggers_state_always_stores_the_enter_state() {
-        let mut t = MusicVolumeTrigger::from_file(3, 1, 500, 250);
-        t.set_state(7);
-        assert_eq!(t.enter_state, 7);
-        t.enter(true);
-        t.set_state(9);
-        assert_eq!(t.enter_state, 9);
-    }
-
-    // 0x00799361: with the inside byte clear, no music change is asked and the byte stays clear.
-    #[test]
-    fn setting_the_state_of_a_trigger_not_held_asks_no_music() {
+    fn setting_a_music_triggers_state_stores_it_and_asks_it_only_while_held() {
         let mut t = MusicVolumeTrigger::from_file(3, 1, 500, 250);
         assert_eq!(t.set_state(7), None);
+        assert_eq!(t.enter_state, 7);
         assert!(!t.inside);
-    }
-
-    // 0x0079936B-0x00799373: with the inside byte set, the enter slot runs with controlled = 1: the new state after the
-    // enter delay (+0x518), and the byte stays set.
-    #[test]
-    fn setting_the_state_of_a_held_trigger_asks_the_new_state_after_the_enter_delay() {
-        let mut t = MusicVolumeTrigger::from_file(3, 1, 500, 250);
         t.enter(true);
-        assert_eq!(t.set_state(7), Some(MusicStateOrder { state: 7, delay_s: 0.5 }));
+        assert_eq!(t.set_state(9), Some(order(9, 0.5)));
+        assert_eq!(t.enter_state, 9);
         assert!(t.inside);
     }
 
@@ -267,28 +245,10 @@ mod tests {
         let mut t = MusicVolumeTrigger::from_file(3, 1, 500, 250);
         t.enter(true);
         t.set_state(7);
-        assert_eq!(
-            t.leave(true, GameMode::Explore),
-            Some(MusicStateOrder {
-                state: 1,
-                delay_s: 0.25
-            })
-        );
+        assert_eq!(t.leave(true, GameMode::Explore), Some(order(1, 0.25)));
         assert_eq!(t.set_state(8), None);
-        assert_eq!(t.enter(true), Some(MusicStateOrder { state: 8, delay_s: 0.5 }));
+        assert_eq!(t.enter(true), Some(order(8, 0.5)));
         assert_eq!((t.exit_state, t.enter_delay_s, t.exit_delay_s), (1, 0.5, 0.25));
-    }
-
-    /// `CCTriggerAudioMusicVolume::OnExit` (0x00799A80): a creature not controlled returns at once (JZ at 0x00799A88):
-    /// no order, and the inside byte as it was, set or clear.
-    #[test]
-    fn on_exit_0x00799a80_ignores_a_creature_not_controlled() {
-        let mut t = MusicVolumeTrigger::from_file(3, 1, 500, 250);
-        assert_eq!(t.leave(false, GameMode::Explore), None);
-        assert!(!t.inside);
-        t.enter(true);
-        assert_eq!(t.leave(false, GameMode::Explore), None);
-        assert!(t.inside);
     }
 
     /// 0x00799A95: in mode 9, Loading, the leave is dropped: no order, and the inside byte stays set.
@@ -322,14 +282,7 @@ mod tests {
         for mode in modes {
             let mut t = MusicVolumeTrigger::from_file(3, 1, 500, 250);
             t.enter(true);
-            assert_eq!(
-                t.leave(true, mode),
-                Some(MusicStateOrder {
-                    state: 1,
-                    delay_s: 0.25
-                }),
-                "{mode:?}"
-            );
+            assert_eq!(t.leave(true, mode), Some(order(1, 0.25)), "{mode:?}");
         }
     }
 
@@ -346,15 +299,17 @@ mod tests {
         assert_eq!(t.enter(true).map(|o| o.state), Some(7));
     }
 
-    /// `CCTriggerAudioMusicVolume::OnEnter` (0x00799380): a creature not controlled returns at once (JZ at 0x00799388):
-    /// no order, and the inside byte as it was, set or clear.
+    /// `CCTriggerAudioMusicVolume::OnEnter` (0x00799380) and `OnExit` (0x00799A80): a creature not controlled returns at
+    /// once (JZ at 0x00799388, 0x00799A88): no order, and the inside byte as it was, set or clear.
     #[test]
-    fn on_enter_0x00799380_ignores_a_creature_not_controlled() {
+    fn on_enter_and_on_exit_ignore_a_creature_not_controlled() {
         let mut t = MusicVolumeTrigger::from_file(3, 1, 500, 250);
         assert_eq!(t.enter(false), None);
+        assert_eq!(t.leave(false, GameMode::Explore), None);
         assert!(!t.inside);
         t.enter(true);
         assert_eq!(t.enter(false), None);
+        assert_eq!(t.leave(false, GameMode::Explore), None);
         assert!(t.inside);
     }
 
@@ -364,13 +319,7 @@ mod tests {
     fn on_enter_0x00799380_orders_the_enter_state_after_the_enter_delay() {
         let mut t = MusicVolumeTrigger::from_file(7, 2, 1500, 250);
         // 1500 ms times the double at 0x00AE7118 (the float 0.001 widened), rounded to a float: one step above 1.5.
-        assert_eq!(
-            t.enter(true),
-            Some(MusicStateOrder {
-                state: 7,
-                delay_s: 1.500_000_1
-            })
-        );
+        assert_eq!(t.enter(true), Some(order(7, 1.500_000_1)));
         // Entering again while inside orders the same again.
         assert_eq!(t.enter(true).map(|o| (o.state, o.delay_s)), Some((7, 1.500_000_1)));
     }
@@ -383,6 +332,6 @@ mod tests {
         assert_eq!(t.set_state(4), None);
         t.enter(true);
         assert!(t.inside);
-        assert_eq!(t.set_state(6), Some(MusicStateOrder { state: 6, delay_s: 0.5 }));
+        assert_eq!(t.set_state(6), Some(order(6, 0.5)));
     }
 }
