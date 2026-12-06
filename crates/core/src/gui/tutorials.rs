@@ -36,7 +36,9 @@ impl Functions<'_> {
     /// none (0x006932F8). Else the event, made with no creator and no target (`CScriptEvent::CScriptEvent` 0x0069BAC0) and
     /// the mode as its int 0, is delivered at once on that creature to the script named `genev_tutorial`
     /// (`CCObject::DeliverEventScript` 0x006985F0, which gives it the creature as its target): the script has run, on the
-    /// creature as its OBJECT_SELF, before the call returns. Whether it was delivered.
+    /// creature as its OBJECT_SELF, before the call returns. Whether it was delivered. A caller holding only the world
+    /// (`CCParty::SetSelection` 0x006368F0, at 0x00636B73) reaches it with the installed machine
+    /// ([`World::with_script_host`]).
     pub fn send_training_event(&mut self, kind: i32, event: Option<u64>) -> bool {
         let mode = self.game.world.interface().training_mode;
         let Some(mode) = self.game.world.interface().tutorials.send_event(mode, kind, event) else {
@@ -199,26 +201,6 @@ impl World {
             self.interface_mut().tutorials.enabled = false;
         }
     }
-}
-
-/// Part of `TutorialControl::SendEvent`: `TutorialControl::SendEvent(kind, 0)` (0x00693290) where the caller has no script machine to run `genev_tutorial` in at
-/// once (`CCParty::SetSelection`, 0x00636B73-0x00636B8C): past the same gates ([`TutorialControl::send_event`]) and with a
-/// controlled creature to be its object, the event (the mode its int 0) is run on that creature with `genev_tutorial`
-/// for its script, inside the call (`CCObject::DeliverEventScript` 0x006985F0 with L"genev_tutorial", the last call of
-/// 0x00693290), paused or not ([`World::deliver_now`]).
-pub fn queue_training_event(world: &mut World, kind: i32) {
-    let training_mode = world.interface().training_mode;
-    let Some(mode) = world.interface().tutorials.send_event(training_mode, kind, None) else {
-        return;
-    };
-    let controlled = crate::game::party::selection::controlled(world.party_state());
-    if world.get(controlled).is_none() {
-        return;
-    }
-    let mut event = crate::scripting::events::EventData::new(kind);
-    event.target = controlled;
-    event.data.set_ints(vec![mode]);
-    world.deliver_now(controlled, event, Some(TUTORIAL_EVENT_SCRIPT.to_string()));
 }
 
 impl TutorialControl {

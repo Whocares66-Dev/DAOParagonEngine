@@ -727,9 +727,57 @@ fn making_the_selection_one_creature() {
 
 /// When the selection is made a creature other than the leader, the party shall immediately send the training mode
 /// SELECT_CHARACTER (1060), to the creature controlled before. [SetSelection 0x00636B25-0x00636B73,
-/// TutorialControl::SendEvent]
+/// TutorialControl::SendEvent 0x00693290: genev_tutorial run at once on the controlled creature, the mode its int 0]
 #[test]
 fn selecting_another_than_the_leader_tells_the_training_mode() {
+    use crate::scripting::commands::names::{GET_CURRENT_EVENT, GET_EVENT_INTEGER, GET_EVENT_TYPE, SET_LOCAL_INT};
+    use crate::scripting::machine::{Op, Script};
+    use std::sync::Arc;
+    /// The installed machine's one script, `genev_tutorial`: it keeps the type and int 0 of the event it is run for in
+    /// its OBJECT_SELF's locals "kind" and "int0".
+    struct Tutorial(Arc<Script>);
+    impl crate::scripting::events::Scripts for Tutorial {
+        fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+            (name == crate::gui::tutorials::TUTORIAL_EVENT_SCRIPT).then(|| self.0.clone())
+        }
+    }
+    let keep = |local: &str| {
+        [
+            Op::Const(Value::String(local.into())),
+            Op::SelfObject,
+            Op::Action {
+                command: SET_LOCAL_INT,
+                args: 3,
+            },
+        ]
+    };
+    let ops = [
+        Op::Action {
+            command: GET_CURRENT_EVENT,
+            args: 0,
+        },
+        Op::Action {
+            command: GET_EVENT_TYPE,
+            args: 1,
+        },
+    ]
+    .into_iter()
+    .chain(keep("kind"))
+    .chain([
+        Op::Const(Value::Int(0)),
+        Op::Action {
+            command: GET_CURRENT_EVENT,
+            args: 0,
+        },
+        Op::Action {
+            command: GET_EVENT_INTEGER,
+            args: 2,
+        },
+    ])
+    .chain(keep("int0"))
+    .chain([Op::Retn])
+    .collect();
+    let tutorial = Arc::new(Script::assemble(crate::gui::tutorials::TUTORIAL_EVENT_SCRIPT, ops));
     // (case, whether the member is made the leader first)
     for (case, member_leads) in [("the hero leads", false), ("a member leads", true)] {
         let (mut w, area) = crate::test_support::world();
@@ -740,26 +788,28 @@ fn selecting_another_than_the_leader_tells_the_training_mode() {
         if member_leads {
             set_leader(&mut w, other);
         }
+        crate::test_support::install_scripts(&mut w, Tutorial(tutorial.clone()), None);
         w.interface_mut().training_mode = 2;
         w.interface_mut().tutorials.waiting = Some(crate::gui::tutorials::Waiting {
             step: 1,
             kind: TRAINING_SELECT_CHARACTER,
             event: None,
         });
-        let training = |w: &mut World| {
-            crate::test_support::events(w)
-                .into_iter()
-                .filter(|e| e.1 == TRAINING_SELECT_CHARACTER)
-                .map(|e| (e.0, e.3))
-                .collect::<Vec<_>>()
+        let heard = |w: &World, o: u32| {
+            let locals = &w.script_state(o).unwrap().locals.ints;
+            (locals.get("kind").copied(), locals.get("int0").copied())
         };
         set_selection(&mut w, leader, false);
-        assert!(training(&mut w).is_empty(), "{case}: the leader");
+        assert_eq!(
+            [heard(&w, hero), heard(&w, other)],
+            [(None, None); 2],
+            "{case}: the leader"
+        );
         let before = controlled(w.party_state());
         set_selection(&mut w, another, false);
         assert_eq!(
-            training(&mut w),
-            [(before, vec![2])],
+            heard(&w, before),
+            (Some(TRAINING_SELECT_CHARACTER), Some(2)),
             "{case}: to the creature controlled before"
         );
     }

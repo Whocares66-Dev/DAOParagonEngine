@@ -197,7 +197,7 @@ fn load_preset(f: &mut Functions<'_>, creature: u32, place: i32, kind: i32) {
         }
     };
     if loaded {
-        crate::gui::tutorials::queue_training_event(f.game.world, PRESET_LOADED_TUTORIAL);
+        f.send_training_event(PRESET_LOADED_TUTORIAL, None);
     }
 }
 
