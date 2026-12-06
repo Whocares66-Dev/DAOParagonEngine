@@ -301,27 +301,24 @@ fn object_and_number(args: &str) -> (u32, u32) {
 }
 
 /// `GuiFSCommand::IsModalAbilityActive` 0x00716250, a movie's "<creature> <ability>" ([`object_and_number`]). The
-/// creature is looked up (`CClientExoApp::GetCreatureById` 0x005D58C0): `active` answers whether the ability is in its
-/// stats' (+0x7C4, `Attribute::Get` 0x0053CC40) active modal list (+0xF8, 0x0071633C; `Core::VectorContains`
-/// 0x008663A0), `None` for no such creature. The command answers `None` there, which the movie gets as the bool false
-/// (type 2, its byte 0: 0x0071636D, 0x00716375), and otherwise whether it is active, which the movie gets as the number
-/// 1 or 0 (type 3, the byte widened by `FILD`, 0x0071634B to 0x00716363).
-pub fn gui_fs_command_is_modal_ability_active(
-    args: &str,
-    active: impl FnOnce(u32, u32) -> Option<bool>,
-) -> Option<bool> {
+/// creature is looked up (`CClientExoApp::GetCreatureById` 0x005D58C0) and asked whether the ability is in its stats'
+/// (+0x7C4, `Attribute::Get` 0x0053CC40) active modal list (+0xF8, 0x0071633C; `Core::VectorContains` 0x008663A0),
+/// `None` for no such creature. The command answers `None` there, which the movie gets as the bool false (type 2, its
+/// byte 0: 0x0071636D, 0x00716375), and otherwise whether it is active, which the movie gets as the number 1 or 0 (type
+/// 3, the byte widened by `FILD`, 0x0071634B to 0x00716363).
+pub fn gui_fs_command_is_modal_ability_active(world: &crate::world::World, args: &str) -> Option<bool> {
     let (creature, ability) = object_and_number(args);
-    active(creature, ability)
+    world.creature(creature).map(|c| c.modal.contains(&(ability as i32)))
 }
 
 /// `GuiFSCommand::HasAbility` 0x00715CA0, a movie's "<creature> <ability>" ([`object_and_number`]). The creature is
 /// looked up (`GetCreatureById` 0x005D58C0) and its stats (+0x7C4, `Attribute::Get` 0x0053CC40) asked
-/// `CCCreatureStats::HasAbility(ability, 0)` (0x0071BEC0, called at 0x00715D96): `has` answers that, `None` for no such
+/// `CCCreatureStats::HasAbility(ability, 0)` (0x0071BEC0, called at 0x00715D96: its own lists), `None` for no such
 /// creature or none with stats (0x00715D7C, 0x00715D8B), where the command sets no value at all. Answered, the movie gets
 /// it as the number 1 or 0 (type 3, `FILD` at 0x00715DA7, 0x00715DAD).
-pub fn gui_fs_command_has_ability(args: &str, has: impl FnOnce(u32, u32) -> Option<bool>) -> Option<bool> {
+pub fn gui_fs_command_has_ability(world: &crate::world::World, args: &str) -> Option<bool> {
     let (creature, ability) = object_and_number(args);
-    has(creature, ability)
+    world.abilities(creature).map(|o| o.holds(ability as i32))
 }
 
 /// `GuiFSCommand::GetItemStat` 0x007152F0, a movie's "<item> <stat>" ([`object_and_number`]): the item looked up
@@ -1516,53 +1513,60 @@ mod tests {
         assert_eq!(gui_fs_command_get_2da_value(None), String::new());
     }
 
+    /// A creature holding talent [`HELD`] and running it as its one modal ability.
+    fn holder() -> (crate::world::World, u32) {
+        use crate::game::abilities::held::AbilityType;
+        let mut w = crate::world::World::default();
+        let c = w.add(
+            crate::world::state::object::ObjectType::Creature,
+            "c",
+            "c",
+            w.module(),
+            Vec3::ZERO,
+        );
+        w.abilities_mut(c).unwrap().give(AbilityType::Talent, HELD);
+        w.creature_data_mut(c).modal = vec![HELD];
+        (w, c)
+    }
+
+    /// Fixture: the ability the creature holds and runs.
+    const HELD: i32 = 300;
+
     /// 0x00715CA0: the creature and the ability are the argument's two unsigned ints, the ability asked of that
-    /// creature; no creature (or none with stats) answers nothing.
+    /// creature's own lists; no creature answers nothing.
     #[test]
     fn has_ability_0x00715ca0_asks_the_creature_of_its_ability() {
-        let asked = std::cell::Cell::new(None);
-        let answer = gui_fs_command_has_ability("12 300", |c, a| {
-            asked.set(Some((c, a)));
-            Some(false)
-        });
-        assert_eq!(answer, Some(false));
-        assert_eq!(asked.get(), Some((12, 300)));
-        assert_eq!(gui_fs_command_has_ability("12 300", |_, _| None), None);
+        let (w, c) = holder();
+        assert_eq!(gui_fs_command_has_ability(&w, &format!("{c} {HELD}")), Some(true));
+        assert_eq!(gui_fs_command_has_ability(&w, &format!("{c} 301")), Some(false));
+        assert_eq!(gui_fs_command_has_ability(&w, &format!("{} {HELD}", c + 1000)), None);
     }
 
-    /// 0x00716250: the creature and the ability are the argument's two unsigned ints, the ability asked of that creature.
+    /// 0x00716250: the creature and the ability are the argument's two unsigned ints, the ability looked for in that
+    /// creature's active modal list; no such creature answers `None` (the movie's false), whatever the ability.
     #[test]
     fn is_modal_ability_active_0x00716250_asks_the_creature_of_its_ability() {
-        let asked = std::cell::Cell::new(None);
-        let answer = gui_fs_command_is_modal_ability_active("7 1001", |c, a| {
-            asked.set(Some((c, a)));
+        let (w, c) = holder();
+        assert_eq!(
+            gui_fs_command_is_modal_ability_active(&w, &format!("{c} {HELD}")),
             Some(true)
-        });
-        assert_eq!(answer, Some(true));
-        assert_eq!(asked.get(), Some((7, 1001)));
-    }
-
-    /// 0x00716250: no such creature answers `None` (the movie's false), whatever the ability.
-    #[test]
-    fn is_modal_ability_active_0x00716250_of_no_creature_is_none() {
-        assert_eq!(gui_fs_command_is_modal_ability_active("7 1001", |_, _| None), None);
+        );
+        assert_eq!(
+            gui_fs_command_is_modal_ability_active(&w, &format!("{c} 301")),
+            Some(false)
+        );
+        assert_eq!(
+            gui_fs_command_is_modal_ability_active(&w, &format!("{} {HELD}", c + 1000)),
+            None
+        );
     }
 
     /// 0x0071630B: an argument with no ability asks about ability 0; 0x007162F1: one with no number asks for creature
     /// 0xFFFFFFFF, and ability 0.
     #[test]
-    fn is_modal_ability_active_0x00716250_reads_missing_numbers_as_preset() {
-        let asked = std::cell::Cell::new(None);
-        gui_fs_command_is_modal_ability_active("7", |c, a| {
-            asked.set(Some((c, a)));
-            Some(false)
-        });
-        assert_eq!(asked.get(), Some((7, FS_COMMAND_NO_NUMBER)));
-        gui_fs_command_is_modal_ability_active("x 5", |c, a| {
-            asked.set(Some((c, a)));
-            Some(false)
-        });
-        assert_eq!(asked.get(), Some((FS_COMMAND_NO_OBJECT, FS_COMMAND_NO_NUMBER)));
+    fn object_and_number_0x00716250_reads_missing_numbers_as_preset() {
+        assert_eq!(object_and_number("7"), (7, FS_COMMAND_NO_NUMBER));
+        assert_eq!(object_and_number("x 5"), (FS_COMMAND_NO_OBJECT, FS_COMMAND_NO_NUMBER));
     }
 
     /// GoToGuiWithFollower 0x0060B430: a follower of the pool is the next GUI mode's, and its scene is shown; the movie's

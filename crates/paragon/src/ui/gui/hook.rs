@@ -283,11 +283,9 @@ impl Host for Hook {
             // the world's creature of that id has the ability (`CCCreatureStats::HasAbility` 0x0071BEC0, its own list), the
             // number 1 or 0; no such creature, or nothing lent, no answer.
             "HasAbility" => {
-                let has = self.lend.with(|lent| {
-                    paragon_core::gui::system::gui_fs_command_has_ability(args, |creature, ability| {
-                        lent.world.abilities(creature).map(|o| o.holds(ability as i32))
-                    })
-                })??;
+                let has = self
+                    .lend
+                    .with(|lent| paragon_core::gui::system::gui_fs_command_has_ability(&lent.world, args))??;
                 Some(ExternalValue::Number(f64::from(u8::from(has))).into())
             }
             // `GuiFSCommand::IsModalAbilityActive` 0x00716250, "<creature> <ability>" (core's
@@ -295,11 +293,7 @@ impl Host for Hook {
             // 1 or 0; no such creature, the bool false. Nothing lent, no answer.
             "IsModalAbilityActive" => {
                 let active = self.lend.with(|lent| {
-                    paragon_core::gui::system::gui_fs_command_is_modal_ability_active(args, |creature, ability| {
-                        lent.world
-                            .creature(creature)
-                            .map(|c| c.modal.contains(&(ability as i32)))
-                    })
+                    paragon_core::gui::system::gui_fs_command_is_modal_ability_active(&lent.world, args)
                 })?;
                 Some(
                     match active {
