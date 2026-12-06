@@ -5,7 +5,7 @@ use crate::render::vfx::playing::VisualEffect;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::gui::GameMode;
-use paragon_core::rendering::visual_effect::phases::{Phase, PhaseSound};
+use paragon_core::rendering::visual_effect::phases::{Phase, PhaseSound, plays_phase_sound};
 
 /// The sounds of the effects playing (#30; DAOLib dev/AUDIO.md Q9, lib-agent-2's reading of
 /// `CCVisualEffect` 0x007EA220): each phase an effect enters plays its row's sound if it has one,
@@ -41,20 +41,23 @@ pub(crate) fn effect_sounds(
         for &v in voice.iter() {
             mixer.set_at(v, at);
         }
-        // An unstarted effect has entered no phase (SetPhase 0x007EAB50 sounds a phase as it sets it), and a phase
-        // already sounded is not sounded again (0x007EA220).
+        // An unstarted effect has entered no phase (SetPhase 0x007EAB50 sounds a phase as it sets it). A phase already
+        // sounded, and any in the Loading mode, sound nothing and leave the duration's instance playing; any other change
+        // stops it first (core's `plays_phase_sound`, 0x007EA220). The phase is the effect's whether or not it sounded.
         let phase = effect.life.phase();
-        if phase == Phase::Unstarted || *seen == Some(phase) {
+        if phase == Phase::Unstarted {
             continue;
         }
+        let plays = plays_phase_sound(*seen, phase, loading);
         *seen = Some(phase);
-        // Every change stops the duration's instance first (0x007EA220).
+        if !plays {
+            continue;
+        }
         for v in voice.drain(..) {
             mixer.stop_event(v);
         }
-        // None in the Loading mode (0x007EA26F); which sound, and none for a phase whose clip the tree lacks, is core's
-        // (`EffectLife::sound`).
-        let Some(sound) = effect.life.sound().filter(|_| !loading) else {
+        // Which sound, and none for a phase whose clip the tree lacks, is core's (`EffectLife::sound`).
+        let Some(sound) = effect.life.sound() else {
             continue;
         };
         let row = &effect.asset.row;

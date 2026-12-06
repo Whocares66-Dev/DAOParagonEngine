@@ -102,6 +102,14 @@ impl PhaseSound {
     }
 }
 
+/// Whether `CCVisualEffect::PlayPhaseSound` (0x007EA220) goes on as `to` is set (`SetPhase` 0x007EAB50 calls it before it
+/// stores the phase): it returns first for the phase the effect is in already (`from`), then in the loading mode (mode 9,
+/// 0x007EA26F), both before the duration's instance is stopped, so an effect whose phase changes during a
+/// load keeps its duration sounding. Going on, the duration's instance is stopped and the new phase's sound played.
+pub fn plays_phase_sound(from: Option<Phase>, to: Phase, loading: bool) -> bool {
+    from != Some(to) && !loading
+}
+
 /// The lengths in seconds of a tree's four clips as its files give them, in [`PLAYED`] order, 0 for a phase the tree
 /// lacks: what `CCObject::AnimationLength` (0x00694E50, through `AnimBase::GetNodeLengthById` 0x00A5F7A0) answers of the
 /// effect's object for each phase's row.
@@ -387,6 +395,16 @@ impl EffectLife {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // PlayPhaseSound 0x007EA220: the phase it is in already, and the loading mode (0x007EA26F), return before the
+    // duration's stop; any other change stops it and sounds the new phase.
+    #[test]
+    fn play_phase_sound_0x007ea220_returns_in_the_loading_mode_before_the_durations_stop() {
+        assert!(!plays_phase_sound(Some(Phase::Duration), Phase::Duration, false));
+        assert!(!plays_phase_sound(Some(Phase::Duration), Phase::Cessation, true));
+        assert!(plays_phase_sound(Some(Phase::Duration), Phase::Cessation, false));
+        assert!(plays_phase_sound(None, Phase::Impact, false));
+    }
 
     /// The lengths of a tree's clips, in the order cast, impact, duration, cessation.
     fn impact_only(seconds: [f32; CLIP_PHASES]) -> bool {
