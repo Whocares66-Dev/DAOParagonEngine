@@ -1,11 +1,12 @@
 //! An attack command's steps carried out (DAOLib dev/COMBAT.md, "The attack command"; dev/TURN_BASED.md, "How close a
-//! melee attack strikes from"). One command is one swing: the attacker walks into reach of its target, turns to face it,
-//! the scripts resolve the blow in COMMAND_PENDING ([`crate::game::combat::attack::swing::attack_pending`]), the swing
-//! plays, its impact sends the attacker ATTACK_IMPACT per hand ([`crate::game::combat::attack::swing::attack_impact`]),
-//! and the command ends with COMMAND_SUCCESSFUL, after which the AI queues the next. A ranged weapon's attacker (Type 5 or
-//! 6, a bow or a staff) approaches into its band and shoots; a melee one walks to its place on the target's melee ring
-//! (the places' layout: DAOLib dev/TURN_BASED.md:201-247). A large creature with turn attacks strikes to the side. A
-//! shot's arrow flies as its own object once loosed (`super::fly_arrows`).
+//! melee attack strikes from"). One command is one swing: the attacker walks into reach of its target, turns to face
+//! it, the scripts resolve the blow in COMMAND_PENDING ([`crate::game::combat::attack::swing::attack_pending`]), the
+//! swing plays, its impact sends the attacker ATTACK_IMPACT per hand
+//! ([`crate::game::combat::attack::swing::attack_impact`]), and the command ends with COMMAND_SUCCESSFUL, after which
+//! the AI queues the next. A ranged weapon's attacker (Type 5 or 6, a bow or a staff) approaches into its band and
+//! shoots; a melee one walks to its place on the target's melee ring (the places' layout: DAOLib
+//! dev/TURN_BASED.md:201-247). A large creature with turn attacks strikes to the side. A shot's arrow flies as its own
+//! object once loosed (`super::fly_arrows`).
 //!
 //! The command is its steps on its owner's list ([`crate::game::carry_out::sub_actions`]), in order:
 //! 1. the approach (sub-action 4, `CSSubActionHandler::ApproachMelee` 0x007AA560, to the attacker's place on the
@@ -16,15 +17,15 @@
 //! 4. the blow: the swing (1, `CSSubActionHandler::Swing` 0x007A87C0), the shot (2, `ShotPending` 0x007A6490 and the
 //!    aim and fire it queues) or the side turn attack (13, `AttackPendingTurn` 0x007A3440): [`strike_run`].
 //!
-//! `Commands::AttackStart` (0x00742FD0) adds the first two with byte 0 ([`AttackOrder`]); `AttackPrepare` adds the swing
-//! and the side turn attack with byte 1 and the turn and the shot with byte 0, so a soft clear ends the attack but for
-//! its swing and its draw. A step's failure is its answer, with which the runner ends the command; the attack's end on
-//! the body (`Commands::AttackEnd` 0x00746B30) is the command's end's, at the owner's next step
+//! `Commands::AttackStart` (0x00742FD0) adds the first two with byte 0 ([`AttackOrder`]); `AttackPrepare` adds the
+//! swing and the side turn attack with byte 1 and the turn and the shot with byte 0, so a soft clear ends the attack
+//! but for its swing and its draw. A step's failure is its answer, with which the runner ends the command; the attack's
+//! end on the body (`Commands::AttackEnd` 0x00746B30) is the command's end's, at the owner's next step
 //! (`crate::game::carry_out::step`(crate::game::carry_out::step)).
 //!
-//! What a step asks of the attacker's body (its clips, its walk, its turn, its root motion) and of the scene (the level's
-//! rays, the walk grid, the arrows shown and heard) it asks of its [`AttackHost`], which the app answers with Bevy's
-//! players and the install. What a use's steps ask too is [`CarrierHost`]'s.
+//! What a step asks of the attacker's body (its clips, its walk, its turn, its root motion) and of the scene (the
+//! level's rays, the walk grid, the arrows shown and heard) it asks of its [`AttackHost`], which the app answers with
+//! Bevy's players and the install. What a use's steps ask too is [`CarrierHost`]'s.
 
 use super::{
     AIM, AIM_LOOP, ATTACK_SWING, AttackOrder, FIRE, NO_SPACE, SWING_SECONDS, Shot, ShotClips, ShotEvents, ShotPlan,
@@ -47,15 +48,16 @@ pub trait AttackHost: CarrierHost {
     /// The approach's arrival (`StopMovement`): the movement controller leaves its moving state, so the turn can begin
     /// from idle. No clip is asked for; the controller's own stop plays.
     fn stop_movement(&mut self);
-    /// The row's clip played once at `speed`, faded in over `fade` seconds (none: the usual blend); the creature has it.
+    /// The row's clip played once at `speed`, faded in over `fade` seconds (none: the usual blend); the creature has
+    /// it.
     fn play_at(&mut self, row: i32, speed: f32, fade: Option<f32>);
     /// The pause played, looping, at the usual blend: what a creature with no clip for a step's row shows.
     fn play_pause(&mut self);
     /// Whether the creature's figure was built with a weapon in each hand: the style of a bare model, with nothing
     /// equipped in the world.
     fn built_dual_wield(&self) -> bool;
-    /// `AnimationStepLength` (0x006957A0) of the row over the creature's own trees, seconds: the clip and what it runs on
-    /// into, up to the first loop ([`crate::animation::animation_step_length`]).
+    /// `AnimationStepLength` (0x006957A0) of the row over the creature's own trees, seconds: the clip and what it runs
+    /// on into, up to the first loop ([`crate::animation::animation_step_length`]).
     fn step_seconds(&self, world: &World, object: u32, row: i32) -> f32;
     /// The row's clip, of `seconds`, given an animation placement (`ApplyAnimationPlacement` 0x007A3370).
     fn placed(&mut self, object: u32, row: i32, seconds: f32, placement: Placement);
@@ -85,9 +87,10 @@ impl std::fmt::Debug for AttackApproach {
 pub enum StrikeKind {
     /// Sub-action 1, `CSSubActionHandler::Swing` (0x007A87C0): a melee swing, byte 1.
     Swing,
-    /// Sub-action 2, `CSSubActionHandler::ShotPending` (0x007A6490): a shot, byte 0. The exe's step queues the Aim's play
-    /// (37), the aim's wait (6) and Fire's play (37) behind it (`QueueAimFireIfSeen` 0x007A4DD0); here they are this
-    /// step's own phases, timed by its plan ([`super::plan_shot`]), as the arrow's load and launch are their clips'.
+    /// Sub-action 2, `CSSubActionHandler::ShotPending` (0x007A6490): a shot, byte 0. The exe's step queues the Aim's
+    /// play (37), the aim's wait (6) and Fire's play (37) behind it (`QueueAimFireIfSeen` 0x007A4DD0); here they are
+    /// this step's own phases, timed by its plan ([`super::plan_shot`]), as the arrow's load and launch are their
+    /// clips'.
     Shot,
     /// Sub-action 13, `CSSubActionHandler::AttackPendingTurn` (0x007A3440): the side turn attack, byte 1.
     TurnAttack,
@@ -135,8 +138,8 @@ impl StrikeKind {
         }
     }
 
-    /// The step's byte, which keeps it from a soft clear (`AttackPrepare` 0x007A6150: `AddSubAction(1, .., 0, 1, 0)` and
-    /// `AddSubAction(0xD, .., 0, 1, 0)`, `AddSubAction(2, .., 0, 0, 0)`).
+    /// The step's byte, which keeps it from a soft clear (`AttackPrepare` 0x007A6150: `AddSubAction(1, .., 0, 1, 0)`
+    /// and `AddSubAction(0xD, .., 0, 1, 0)`, `AddSubAction(2, .., 0, 0, 0)`).
     pub(crate) fn uninterruptible(self) -> bool {
         self != Self::Shot
     }
@@ -166,14 +169,16 @@ pub(crate) fn attack_steps(order: AttackOrder, timeout: Option<f32>, now: f32) -
 }
 
 /// A step's failure with `status`: the trace told; the runner ends the command with the answer
-/// (`ClearCurrentCommand(answer, 1, 1, 0)`, `StepCommands` 0x0073D436), whose shared end lets go of the attacker's ring place.
+/// (`ClearCurrentCommand(answer, 1, 1, 0)`, `StepCommands` 0x0073D436), whose shared end lets go of the attacker's ring
+/// place.
 fn fail(host: &mut dyn AttackHost, object: u32, status: i32) -> Answer {
     let now = host.now();
     host.say(format!("{now:.2} s: object {object} ends its attack: {status}"));
     Answer::Failed(status)
 }
 
-/// Where the target stands, none where it is gone or dead: COMMAND_FAILED_TARGET_DESTROYED for every step of the attack.
+/// Where the target stands, none where it is gone or dead: COMMAND_FAILED_TARGET_DESTROYED for every step of the
+/// attack.
 fn target_place(world: &World, target: u32) -> Option<Vec3> {
     world
         .place(target)
@@ -181,12 +186,12 @@ fn target_place(world: &World, target: u32) -> Option<Vec3> {
         .map(|o| o.position)
 }
 
-/// One run of the approach (sub-action 15, `ApproachRanged` 0x007AA200, for a ranged weapon: in range when the target is
-/// within its Range, else a walk toward it; sub-action 4, `ApproachMelee` 0x007AA560, else: the target asked for the
-/// attacker's place on its melee ring on every run, claiming it, -5 where the ring has no room; in reach is InMeleeReach,
-/// the centres within both spaces and 1.2 m and the attacker within 1.25 m of the place; else it walks to the place,
-/// found again as the goal moves). Done at the arrival, the attacker stopped (`StopMovement`), so the turn can begin from
-/// idle.
+/// One run of the approach (sub-action 15, `ApproachRanged` 0x007AA200, for a ranged weapon: in range when the target
+/// is within its Range, else a walk toward it; sub-action 4, `ApproachMelee` 0x007AA560, else: the target asked for the
+/// attacker's place on its melee ring on every run, claiming it, -5 where the ring has no room; in reach is
+/// InMeleeReach, the centres within both spaces and 1.2 m and the attacker within 1.25 m of the place; else it walks to
+/// the place, found again as the goal moves). Done at the arrival, the attacker stopped (`StopMovement`), so the turn
+/// can begin from idle.
 pub fn approach_run(
     f: &mut Functions<'_>,
     host: &mut dyn AttackHost,
@@ -205,19 +210,20 @@ pub fn approach_run(
         return fail(host, object, crate::game::combat::attack::TARGET_DESTROYED);
     }
     let here = host.here();
-    // The approach's first run (flag 0 clear) that does not answer 1 at once draws on the move: `SetWeaponState(creature,
-    // int 2 = 1, overlay 1)` (0x007A4F90; ApproachMelee at 0x007AA76E after `InMeleeReach` failed at 0x007AA74D `JZ`,
-    // ApproachRanged after its band-and-sight test, before `CheckModalAbilities` and the goal), whatever the move update
-    // then finds.
+    // The approach's first run (flag 0 clear) that does not answer 1 at once draws on the move:
+    // `SetWeaponState(creature, int 2 = 1, overlay 1)` (0x007A4F90; ApproachMelee at 0x007AA76E after `InMeleeReach`
+    // failed at 0x007AA74D `JZ`, ApproachRanged after its band-and-sight test, before `CheckModalAbilities` and the
+    // goal), whatever the move update then finds.
     let first_run = !step.approach.begun;
     let (arrived, goal, draws) = if let Some(range) = ranged {
         // Within the stop distance, and with a line of sight (0x0067C750): the shot's ray, eye to eye, over the level's
         // collision. In the band without one the stop distance is cut by 1 m an update and the walk goes on; once a cut
         // would bring it to both spaces the walk is given up as an arrival: the move update 0x007A9130, called by
         // sub-action 15 (0x007AA200) with flags 7, overwrites its -6 with 1 when the flags' bit 4 is set (0x007A973E,
-        // 0x007A9746 `test byte [ebp+0x14], 4`, 0x007A976E), so the approach answers 1 and the attack goes on to its turn
-        // and its shot step, which tests the sight again. A creature target: the eye-to-eye ray (mask 0x24, creatures not
-        // blocking); a placeable: the placeable branch's ray (mask 4), from the attacker's eye to its place.
+        // 0x007A9746 `test byte [ebp+0x14], 4`, 0x007A976E), so the approach answers 1 and the attack goes on to its
+        // turn and its shot step, which tests the sight again. A creature target: the eye-to-eye ray (mask 0x24,
+        // creatures not blocking); a placeable: the placeable branch's ray (mask 4), from the attacker's eye to its
+        // place.
         let ray = crate::game::combat::attack::line_of_sight::attack_sight_ray(&mut f.game, object, target);
         let sight = host.shot_sight(ray, target);
         // Floats 0 and 1 are the range and both spaces (float 2 = their difference); the band is about the goal, the
@@ -244,27 +250,29 @@ pub fn approach_run(
         else {
             return fail(host, object, NO_SPACE);
         };
-        // A later run of `ApproachMelee` (flag 0 set: `GetFlag(0)`, 0x007AA684 `JNZ 0x007aa86d`) fails -8 for a creature
-        // whose effects forbid its movement (0x007AA870 `CALL GetEffectsFlags`, 0x007AA875 `TEST AL, 0x1`, 0x007AA877 `JZ`,
-        // 0x007AA879 `MOV EAX, 0xfffffff8`), after the ring's place is asked (0x007AA64E); `ApproachRanged` has no such test.
+        // A later run of `ApproachMelee` (flag 0 set: `GetFlag(0)`, 0x007AA684 `JNZ 0x007aa86d`) fails -8 for a
+        // creature whose effects forbid its movement (0x007AA870 `CALL GetEffectsFlags`, 0x007AA875 `TEST AL, 0x1`,
+        // 0x007AA877 `JZ`, 0x007AA879 `MOV EAX, 0xfffffff8`), after the ring's place is asked (0x007AA64E);
+        // `ApproachRanged` has no such test.
         if step.approach.begun
             && crate::game::combat::attack::swing::movement_disabled(f.game.world, f.game.tables(), object)
         {
             return fail(host, object, crate::game::combat::attack::turn_toward::TURN_DISABLED);
         }
-        // Slot 33 (InMeleeReach) is asked at the first run alone of a creature (0x007AA749; the later runs ask it only of a
-        // target that is no creature, 0x007AA893, whose approach is the walk to its spot: `step::attack`'s start); a
-        // creature's approach ends by the band of its place (the move update's WithinBand of the place, 0x007A9130). InMeleeReach is only the early way out (0x007AA749 on the first run, 0x007AA8CF before each
-        // re-path): a wolf's place (0.6 of its `MeleeRingOffset` 0.4 in the stand radius) lies outside InMeleeReach by
-        // design, and the swing's InStrikingReach, a metre wider, lets the blow land from there (DAOLib dev/TURN_BASED.md).
+        // Slot 33 (InMeleeReach) is asked at the first run alone of a creature (0x007AA749; the later runs ask it only
+        // of a target that is no creature, 0x007AA893, whose approach is the walk to its spot: `step::attack`'s start);
+        // a creature's approach ends by the band of its place (the move update's WithinBand of the place, 0x007A9130).
+        // InMeleeReach is only the early way out (0x007AA749 on the first run, 0x007AA8CF before each re-path): a
+        // wolf's place (0.6 of its `MeleeRingOffset` 0.4 in the stand radius) lies outside InMeleeReach by design, and
+        // the swing's InStrikingReach, a metre wider, lets the blow land from there (DAOLib dev/TURN_BASED.md).
         let in_reach = !step.approach.begun
             && crate::game::combat::melee_ring::in_melee_reach(f.game.world, f.game.tables(), object, target, place);
         let arrived = in_reach || crate::game::combat::melee_ring::on_place(here.xy(), place);
         (arrived, place, first_run && !in_reach)
     };
     if draws {
-        // `SetWeaponState(creature, 1, overlay 1)` (0x007A4F90): weapons not drawn are drawn over the legs (row 108 at a
-        // 3.0 blend), or with no such clip the combat trees taken at once; drawn, its guards.
+        // `SetWeaponState(creature, 1, overlay 1)` (0x007A4F90): weapons not drawn are drawn over the legs (row 108 at
+        // a 3.0 blend), or with no such clip the combat trees taken at once; drawn, its guards.
         host.overlay_stance(f.game.world, object, true);
     }
     if arrived {
@@ -272,8 +280,8 @@ pub fn approach_run(
         return Answer::Done;
     }
     // The approach's walk: a melee approach runs on a long path (flag 1 set), a ranged one only in combat
-    // (`Commands::AttackStart` 0x00742FD0). A melee attack's approach is `ApproachMelee` (sub-action 4), its look-ahead only
-    // toward a creature.
+    // (`Commands::AttackStart` 0x00742FD0). A melee attack's approach is `ApproachMelee` (sub-action 4), its look-ahead
+    // only toward a creature.
     let melee = ranged.is_none();
     let look_ahead = melee
         && f.game
@@ -299,8 +307,8 @@ pub fn approach_run(
 /// overlay 0)` (0x007A4F90): weapons not drawn get the standing draw put in front (sub-action 48 on fresh data asking a
 /// draw, byte 1: `AddSubAction(0x30, .., 1, 1, 0)`), drawn ones have only the combat trees follow; then, for a ranged
 /// weapon's attack (its int 1, the start's choice), the turn and the shot (39 and 2); for a melee attacker with
-/// `HasTurnAttacks` and its target 45 to 135 degrees off its facing now, the side turn attack alone (13, 0x007A62C4); else
-/// the turn and the swing (39 and 1). Done.
+/// `HasTurnAttacks` and its target 45 to 135 degrees off its facing now, the side turn attack alone (13, 0x007A62C4);
+/// else the turn and the swing (39 and 1). Done.
 pub(crate) fn prepare_run(f: &mut Functions<'_>, host: &mut dyn AttackHost, object: u32, order: AttackOrder) -> Answer {
     let target = order.target;
     if f.game.world.get(target).is_none() || f.game.world.is_dead(target) {
@@ -349,10 +357,10 @@ pub(crate) fn prepare_run(f: &mut Functions<'_>, host: &mut dyn AttackHost, obje
 }
 
 /// One run of the turn to face the target (sub-action 39, `TurnToObject` 0x007A69E0 through `TurnToward` 0x007A51F0,
-/// [`turn_to_face`], the same turn a use's is): its goal the target's position for a ranged weapon, else its strike point
-/// as seen from the attacker ([`crate::game::combat::attack::turn_toward::turn_goal`], none failing -1); each run gives the
-/// movement controller the way to the target where it now is, so the turn follows a moving target, made unit first
-/// (0x007A6AB5); going on while the angle is over a degree, -8 with the effects' bit 2.
+/// [`turn_to_face`], the same turn a use's is): its goal the target's position for a ranged weapon, else its strike
+/// point as seen from the attacker ([`crate::game::combat::attack::turn_toward::turn_goal`], none failing -1); each run
+/// gives the movement controller the way to the target where it now is, so the turn follows a moving target, made unit
+/// first (0x007A6AB5); going on while the angle is over a degree, -8 with the effects' bit 2.
 pub fn turn_run(
     f: &mut Functions<'_>,
     host: &mut dyn AttackHost,
@@ -412,8 +420,8 @@ pub(crate) fn strike_run(
             }
         };
     };
-    // A shot's aim wait, each run until it is over (`CSSubActionHandler::AimWait` 0x007A2410): the cone is measured from
-    // the shooter's orientation vector. An attack keeps no point to aim at beside its target.
+    // A shot's aim wait, each run until it is over (`CSSubActionHandler::AimWait` 0x007A2410): the cone is measured
+    // from the shooter's orientation vector. An attack keeps no point to aim at beside its target.
     if s.aim_wait.is_some_and(|(from, to)| now >= from && now < to) {
         let ray = crate::game::combat::attack::line_of_sight::attack_sight_ray(&mut f.game, object, target);
         let failure = aim_wait_failure(
@@ -442,10 +450,10 @@ pub(crate) fn strike_run(
     swinging(f, host, object, target, s)
 }
 
-/// The swing or the shot under way: a shot's clips' steps and its arrow's load and launch, then done at the swing's time.
-/// A melee swing's blows and its target's evade are not struck here: they are its clip's impact and reaction events,
-/// handed out in the client pass (`animation/clip_events.rs`). A shot's blow is its arrow's, landed when it arrives
-/// (`CProjectile::Arrive` 0x007E90B0), after the command if need be.
+/// The swing or the shot under way: a shot's clips' steps and its arrow's load and launch, then done at the swing's
+/// time. A melee swing's blows and its target's evade are not struck here: they are its clip's impact and reaction
+/// events, handed out in the client pass (`animation/clip_events.rs`). A shot's blow is its arrow's, landed when it
+/// arrives (`CProjectile::Arrive` 0x007E90B0), after the command if need be.
 fn swinging(f: &mut Functions<'_>, host: &mut dyn AttackHost, object: u32, target: u32, s: &mut SwingState) -> Answer {
     let now = host.now();
     // A shot's clips' events are the animation's: they do not advance while the creature is out of the scene (the band
@@ -458,8 +466,8 @@ fn swinging(f: &mut Functions<'_>, host: &mut dyn AttackHost, object: u32, targe
         host.play(row, repeat, blend);
     }
     if let Some(shot) = s.shot.as_mut() {
-        // "Projectile Load" (`CCCreature::OnAnimEventProjectileLoad` 0x006B6F60): the arrow made and held at the hand, the
-        // main hand's record moved into it.
+        // "Projectile Load" (`CCCreature::OnAnimEventProjectileLoad` 0x006B6F60): the arrow made and held at the hand,
+        // the main hand's record moved into it.
         if shot.projectile.is_none() && shot.load_at.is_some_and(|t| now >= t) {
             shot.projectile = crate::game::effects::projectiles::load_attack_projectile(
                 f.game.world,
@@ -469,9 +477,9 @@ fn swinging(f: &mut Functions<'_>, host: &mut dyn AttackHost, object: u32, targe
                 shot.row,
             );
         }
-        // "Projectile Fire" (`CCCreature::RaiseProjectileLaunched` 0x006AFA40): the oldest loaded projectile loosed. A shot
-        // whose clips the host gave no load event (a clip file it failed to open) makes its arrow as it fires, so the arrow
-        // still flies and lands the blow.
+        // "Projectile Fire" (`CCCreature::RaiseProjectileLaunched` 0x006AFA40): the oldest loaded projectile loosed. A
+        // shot whose clips the host gave no load event (a clip file it failed to open) makes its arrow as it fires, so
+        // the arrow still flies and lands the blow.
         if now >= shot.launch_at {
             if shot.projectile.is_none() {
                 shot.projectile = crate::game::effects::projectiles::load_attack_projectile(
@@ -500,11 +508,11 @@ fn swinging(f: &mut Functions<'_>, host: &mut dyn AttackHost, object: u32, targe
 }
 
 /// `CSSubActionHandler::AttackPendingTurn` (sub-action 13, 0x007A3440,
-/// [`crate::game::combat::attack::turn_toward::attack_pending_turn`]): COMMAND_PENDING, then the side clip (179 right, 180
-/// left) played as sub-action 37 with its flag 2 and the yaw it turns to (float 2), the placement's share 0.25 (float 1,
-/// which `PlayAnimation` hands `ApplyAnimationPlacement`): the clip's root motion eases the facing there
-/// (`ApplyAnimationPlacement` 0x007A3370). Its blows are the clip's AttackImpact events, as a swing's; no reach, elevation
-/// or sight is tested, and the command's forced result is not passed to it. The step's time is the row's
+/// [`crate::game::combat::attack::turn_toward::attack_pending_turn`]): COMMAND_PENDING, then the side clip (179 right,
+/// 180 left) played as sub-action 37 with its flag 2 and the yaw it turns to (float 2), the placement's share 0.25
+/// (float 1, which `PlayAnimation` hands `ApplyAnimationPlacement`): the clip's root motion eases the facing there
+/// (`ApplyAnimationPlacement` 0x007A3370). Its blows are the clip's AttackImpact events, as a swing's; no reach,
+/// elevation or sight is tested, and the command's forced result is not passed to it. The step's time is the row's
 /// `AnimationStepLength` (0x006957A0, `PlayAnimation` 0x007A4390 with flags 3 and 4 clear: the clip and what it runs on
 /// into up to the first loop).
 fn pending_turn(
@@ -555,10 +563,11 @@ fn pending_turn(
 }
 
 /// The swing (`CSSubActionHandler::Swing` 0x007A87C0) once COMMAND_PENDING has answered or the command forces a result:
-/// the clip picked by the merged result and the hands' mask ([`crate::game::combat::attack::swing::swing_key`]; a result
-/// of 0 plays nothing and the swing is over at once, with no blow), played as `PlayAttackAnimationRow` (0x006A41A0) times
-/// it; then the lunge to the attacker's ring place ([`crate::game::combat::attack::swing::swing_lunge`]), whose ring with
-/// no room fails the swing -5 with its clip begun.
+/// the clip picked by the merged result and the hands' mask ([`crate::game::combat::attack::swing::swing_key`]; a
+/// result of 0 plays nothing and the swing is over at once, with no blow), played as `PlayAttackAnimationRow`
+/// (0x006A41A0) times it; then the lunge to the attacker's ring place
+/// ([`crate::game::combat::attack::swing::swing_lunge`]), whose ring with no room fails the swing -5 with its clip
+/// begun.
 fn melee_swing(
     f: &mut Functions<'_>,
     host: &mut dyn AttackHost,
@@ -567,9 +576,9 @@ fn melee_swing(
     swing: Swing,
 ) -> Result<Option<SwingState>, i32> {
     let now = host.now();
-    // GetSwingResults reads the creature's weapon style as it is now (GetWeaponStyle 0x006A3C30), not the one its figure
-    // was built with: a creature that switched weapon sets swings as the set it holds. A bare model, with nothing
-    // equipped in the world, is taken in the style it was built in.
+    // GetSwingResults reads the creature's weapon style as it is now (GetWeaponStyle 0x006A3C30), not the one its
+    // figure was built with: a creature that switched weapon sets swings as the set it holds. A bare model, with
+    // nothing equipped in the world, is taken in the style it was built in.
     let armed = f.game.world.holdings(object).is_some_and(|h| !h.equipped.is_empty());
     let style = f
         .game
@@ -592,7 +601,8 @@ fn melee_swing(
     let forced = crate::game::combat::attack::swing::forced_result(f.game.world, object);
     let (result, mask) = crate::game::combat::attack::swing::swing_key(&swing, forced, style);
     if result == 0 {
-        // No animation, +0x14 = 0 and flag 0 left clear: `RemainingMs` < 1 answers 1 at once (0x007A8A7F -> 0x007A8BB0).
+        // No animation, +0x14 = 0 and flag 0 left clear: `RemainingMs` < 1 answers 1 at once (0x007A8A7F ->
+        // 0x007A8BB0).
         host.say(format!(
             "{now:.2} s: object {object}'s swing at {target} merges to no result: no clip"
         ));
@@ -621,9 +631,9 @@ fn melee_swing(
         Some(_) => host.play_at(row, speed, timing.fade),
         None => host.play_pause(),
     }
-    // The play begins the attacker's root motion anew (`RootMotion::Start` 0x00A65BD0, from `PlayAnimationById` 0x00A5E670):
-    // no gob track held (a swing's clip moves the body by the lunge alone), its place and facing, the swing's rate; the
-    // lunge's target and flags are set beside it after.
+    // The play begins the attacker's root motion anew (`RootMotion::Start` 0x00A65BD0, from `PlayAnimationById`
+    // 0x00A5E670): no gob track held (a swing's clip moves the body by the lunge alone), its place and facing, the
+    // swing's rate; the lunge's target and flags are set beside it after.
     if let Some(&crate::world::state::object::place::Place {
         position: place,
         orientation,
@@ -633,8 +643,9 @@ fn melee_swing(
     {
         c.root_motion.play(None, place, orientation, speed);
     }
-    // The lunge, after the play (0x007A8A8E), only for a swing of some time (0x007A8A88 `JLE` past it): to the attacker's
-    // ring place, fitted with the attacker's own personal space (the 0.0 the swing pushes is never read, 0x006A8F47).
+    // The lunge, after the play (0x007A8A8E), only for a swing of some time (0x007A8A88 `JLE` past it): to the
+    // attacker's ring place, fitted with the attacker's own personal space (the 0.0 the swing pushes is never read,
+    // 0x006A8F47).
     if seconds > 0.0 {
         let tables = f.game.tables();
         let lunge = crate::game::combat::melee_ring::with_own_stamp_lifted(f.game.world, object, |world| {
@@ -650,8 +661,8 @@ fn melee_swing(
             host.say(format!("{now:.2} s: object {object} lunges to {to:.2?}"));
         }
     }
-    // The blow lands when the clip's AttackImpact event is handed out (`animation/clip_events.rs`): a creature that plays
-    // no clip for the row strikes nothing.
+    // The blow lands when the clip's AttackImpact event is handed out (`animation/clip_events.rs`): a creature that
+    // plays no clip for the row strikes nothing.
     let results: Vec<i32> = swing.hands.iter().map(|h| h.result).collect();
     host.say(format!(
         "{now:.2} s: object {object} swings at {target}: {results:?} as {result} (forced {forced}) for {seconds:.2} s, row {row}"
@@ -670,14 +681,14 @@ fn melee_swing(
 
 /// A ranged attacker's shot once in range and the scripts have answered (the attack's sub-action 2, `ShotPending`
 /// 0x007A6490, then the steps `0x007A4DD0` queues, DAOLib src/dao/Animation.cpp), only where `Combat::LineOfSight`
-/// (0x0067C750, no start point given) sees the target: unseen, nothing is queued and the step is done, the command with no
-/// sub-actions left ending with success at the next step (StepCommands 0x0073D320), no shot made. Seen: `Aim` (249) for
-/// the scripts' attack time where they set one (SetAttackDuration, for a humanoid), else at its own length; the aim wait,
-/// SetAimLoopDuration's seconds; then `Fire` (243) at its own length and its Withdraw, with which the step ends. The arrow
-/// is made at the load event and leaves at Fire's ProjectileFire event as its own object
-/// ([`crate::game::effects::projectiles`]), its blow landing when it arrives, after the command if need be. A weapon whose
-/// ammunition gives no projectile row makes no arrow, so its shot lands no blow (`OnAnimEventProjectileLoad` 0x006B6F60
-/// returns at 0x006B709F with no row).
+/// (0x0067C750, no start point given) sees the target: unseen, nothing is queued and the step is done, the command with
+/// no sub-actions left ending with success at the next step (StepCommands 0x0073D320), no shot made. Seen: `Aim` (249)
+/// for the scripts' attack time where they set one (SetAttackDuration, for a humanoid), else at its own length; the aim
+/// wait, SetAimLoopDuration's seconds; then `Fire` (243) at its own length and its Withdraw, with which the step ends.
+/// The arrow is made at the load event and leaves at Fire's ProjectileFire event as its own object
+/// ([`crate::game::effects::projectiles`]), its blow landing when it arrives, after the command if need be. A weapon
+/// whose ammunition gives no projectile row makes no arrow, so its shot lands no blow (`OnAnimEventProjectileLoad`
+/// 0x006B6F60 returns at 0x006B709F with no row).
 fn shoot(
     f: &mut Functions<'_>,
     host: &mut dyn AttackHost,
@@ -759,9 +770,9 @@ mod tests {
     use crate::game::carry_out::sub_actions::{Runs, run_current_command};
     use crate::game::carry_out::{Entry, SubAction, SubActionList};
     use crate::game::combat::ability::DISABLED;
+    use crate::game::combat::attack::TARGET_DESTROYED;
     use crate::game::combat::attack::attack_record::Hand;
     use crate::game::combat::attack::turn_toward::{PENDING_TURN_LEFT, PENDING_TURN_RIGHT};
-    use crate::game::combat::attack::TARGET_DESTROYED;
     use crate::game::commands::ATTACK;
     use crate::game::commands::CommandData;
     use crate::scripting::delivery::functions;
@@ -837,8 +848,9 @@ mod tests {
         }
     }
 
-    /// The attacker's step at the clock's `now` (`host.now` moved there; the step's milliseconds the time since, at least a
-    /// frame's): its list run as `StepCommands` (0x0073D320) runs it, a failure ending the command. The runner's answer.
+    /// The attacker's step at the clock's `now` (`host.now` moved there; the step's milliseconds the time since, at
+    /// least a frame's): its list run as `StepCommands` (0x0073D320) runs it, a failure ending the command. The
+    /// runner's answer.
     fn step(f: &mut Functions<'_>, host: &mut Recorded, attacker: u32, now: f32) -> Answer {
         /// A frame's milliseconds, the least a step is told.
         const FRAME_MS: i32 = 16;
@@ -874,8 +886,8 @@ mod tests {
         }
     }
 
-    /// An attacker at [`HERE`] with an attack at a target a metre along +x under way, the command forcing `forced` as its
-    /// result (0 for none), its list the steps `AttackStart` (0x00742FD0) adds; and the attack's order.
+    /// An attacker at [`HERE`] with an attack at a target a metre along +x under way, the command forcing `forced` as
+    /// its result (0 for none), its list the steps `AttackStart` (0x00742FD0) adds; and the attack's order.
     fn attacking(world: &mut World, forced: i32) -> (u32, u32, AttackOrder) {
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let attacker = world.add(ObjectType::Creature, "attacker", "", area, HERE);
@@ -980,9 +992,9 @@ mod tests {
         world.orders(object).unwrap().current.as_ref().map(|c| c.kind)
     }
 
-    /// `AttackStart` (0x00742FD0) adds the approach (4 for a melee weapon) and the preparation (50), both giving way to a
-    /// soft clear (byte 0); `AttackPrepare` (0x007A6150) then adds the draw (48, byte 1) in front of the turn (39, byte 0)
-    /// and the swing (1, byte 1) for a creature whose weapons are not drawn.
+    /// `AttackStart` (0x00742FD0) adds the approach (4 for a melee weapon) and the preparation (50), both giving way to
+    /// a soft clear (byte 0); `AttackPrepare` (0x007A6150) then adds the draw (48, byte 1) in front of the turn (39,
+    /// byte 0) and the swing (1, byte 1) for a creature whose weapons are not drawn.
     #[test]
     fn an_attacks_steps_are_the_exes_with_their_bytes() {
         let mut world = World::default();
@@ -1007,8 +1019,8 @@ mod tests {
         assert_eq!(bytes(f.game.world), [(48, true), (39, false), (1, true)]);
     }
 
-    /// `AttackPrepare` (0x007A6150) and the approach before it fail -7 for a target gone: the command is ended with that
-    /// status.
+    /// `AttackPrepare` (0x007A6150) and the approach before it fail -7 for a target gone: the command is ended with
+    /// that status.
     #[test]
     fn an_attack_whose_target_is_gone_ends_target_destroyed() {
         let mut world = World::default();
@@ -1092,9 +1104,9 @@ mod tests {
         );
     }
 
-    /// `AttackPrepare` (0x007A6150) puts the standing draw in front (sub-action 48), and the turn and the swing wait for
-    /// it; it runs once. Then the turn to face (0x007A51F0) holds the command while the angle is over a degree, and the
-    /// swing follows the run that finds it within one.
+    /// `AttackPrepare` (0x007A6150) puts the standing draw in front (sub-action 48), and the turn and the swing wait
+    /// for it; it runs once. Then the turn to face (0x007A51F0) holds the command while the angle is over a degree, and
+    /// the swing follows the run that finds it within one.
     #[test]
     fn an_attack_in_reach_waits_for_its_draw_then_turns_then_swings() {
         let mut world = World::default();
@@ -1142,8 +1154,9 @@ mod tests {
         ..crate::test_support::Tables::NONE
     };
 
-    /// An attacker of `appearance` at [`HERE`] facing +y, in reach of its target a metre along +x (90 degrees off: a side
-    /// target), its list past the approach; its command result 1, as `COMMAND_PENDING` leaves it for the side turn attack.
+    /// An attacker of `appearance` at [`HERE`] facing +y, in reach of its target a metre along +x (90 degrees off: a
+    /// side target), its list past the approach; its command result 1, as `COMMAND_PENDING` leaves it for the side turn
+    /// attack.
     fn in_reach(world: &mut World, appearance: i32) -> (u32, u32, AttackOrder) {
         let (attacker, target, order) = attacking(world, 1);
         world.model_state_mut(attacker).unwrap().appearance = appearance;
@@ -1153,8 +1166,8 @@ mod tests {
         (attacker, target, order)
     }
 
-    /// A host with clips for both side turns and the swing, and a standing draw of `stance` seconds (none: nothing drawn).
-    /// The attacker's area is given open ground.
+    /// A host with clips for both side turns and the swing, and a standing draw of `stance` seconds (none: nothing
+    /// drawn). The attacker's area is given open ground.
     fn reach_host(world: &mut World, attacker: u32, stance: Option<f32>) -> Recorded {
         crate::test_support::give_walk_grid(world, attacker, open_ground());
         let mut host = Recorded { stance, ..host() };
@@ -1170,8 +1183,9 @@ mod tests {
             .any(|&r| r == PENDING_TURN_RIGHT || r == PENDING_TURN_LEFT)
     }
 
-    /// `AttackPrepare` (0x007A6150) fails -7 (0x007A646F) for a target that is dead (`ForScript_IsDead`, health at or below 0,
-    /// 0x007A61DC) before the draw (0x007A61EA) or any sub-action: the command ends, nothing is drawn, turned or played.
+    /// `AttackPrepare` (0x007A6150) fails -7 (0x007A646F) for a target that is dead (`ForScript_IsDead`, health at or
+    /// below 0, 0x007A61DC) before the draw (0x007A61EA) or any sub-action: the command ends, nothing is drawn, turned
+    /// or played.
     #[test]
     fn attack_prepare_0x007a6150_fails_a_dead_target_before_drawing() {
         let mut world = World::default();
@@ -1187,8 +1201,8 @@ mod tests {
     }
 
     /// The dead test is `ForScript_IsDead` (0x00695300 at 0x007A61D5): health at or below 0 for a target of any kind. A
-    /// placeable with no health left fails -7 (0x007A646F) before the draw is asked for (0x007A61EA); one with health is
-    /// prepared for, its draw waited for.
+    /// placeable with no health left fails -7 (0x007A646F) before the draw is asked for (0x007A61EA); one with health
+    /// is prepared for, its draw waited for.
     #[test]
     fn attack_prepare_0x007a6150_fails_a_placeable_with_no_health_before_drawing() {
         for (health, goes_on) in [(0, false), (3, true)] {
@@ -1222,8 +1236,8 @@ mod tests {
         }
     }
 
-    /// The standing draw is asked for first (`SetWeaponState(1, overlay 0)` at 0x007A61EA) and the side turn attack queued
-    /// behind it waits for it: nothing plays until the draw's clip is over.
+    /// The standing draw is asked for first (`SetWeaponState(1, overlay 0)` at 0x007A61EA) and the side turn attack
+    /// queued behind it waits for it: nothing plays until the draw's clip is over.
     #[test]
     fn attack_prepare_0x007a6150_the_side_attack_waits_for_the_draw() {
         let mut world = World::default();
@@ -1247,8 +1261,8 @@ mod tests {
         assert_eq!(steps(f.game.world, attacker), [13]);
     }
 
-    /// A ranged attack (int 1 == 1, 0x007A61FE) turns to face and shoots (39, 2): never the side turn attack, even for an
-    /// appearance with `HasTurnAttacks` and a target 90 degrees off.
+    /// A ranged attack (int 1 == 1, 0x007A61FE) turns to face and shoots (39, 2): never the side turn attack, even for
+    /// an appearance with `HasTurnAttacks` and a target 90 degrees off.
     #[test]
     fn attack_prepare_0x007a6150_a_ranged_attack_never_strikes_to_the_side() {
         let mut world = World::default();
@@ -1293,8 +1307,8 @@ mod tests {
         assert_eq!(host.played, [PENDING_TURN_RIGHT]);
     }
 
-    /// Without `HasTurnAttacks`, or with the target ahead (under 45 degrees off), the attacker turns to face (39) before its
-    /// swing (1, 0x007A63E9): the turn is asked and no side clip plays.
+    /// Without `HasTurnAttacks`, or with the target ahead (under 45 degrees off), the attacker turns to face (39)
+    /// before its swing (1, 0x007A63E9): the turn is asked and no side clip plays.
     #[test]
     fn attack_prepare_0x007a6150_otherwise_turns_to_face_then_swings() {
         for (appearance, at) in [(1, HERE + Vec3::X), (47, HERE + Vec3::Y)] {
@@ -1319,8 +1333,8 @@ mod tests {
         }
     }
 
-    /// The choice is `AttackPrepare`'s own run's (the angle at 0x007A630F, the sub-actions queued then): a target that moves
-    /// while the draw plays changes neither the side attack chosen nor the turn and swing chosen.
+    /// The choice is `AttackPrepare`'s own run's (the angle at 0x007A630F, the sub-actions queued then): a target that
+    /// moves while the draw plays changes neither the side attack chosen nor the turn and swing chosen.
     #[test]
     fn attack_prepare_0x007a6150_chooses_once_before_the_draw() {
         for (start, moved, side) in [
@@ -1346,9 +1360,9 @@ mod tests {
         }
     }
 
-    /// Table 104 with one row for a main hand's hit, its animation `row`: the row every forced hit picks. Its second row,
-    /// an off hand's miss, makes the key's hands field two bits wide, as the game's table is (`ComputeColumnWidths`
-    /// 0x00A3AE10): a key of both hands is past a field one bit wide and finds nothing.
+    /// Table 104 with one row for a main hand's hit, its animation `row`: the row every forced hit picks. Its second
+    /// row, an off hand's miss, makes the key's hands field two bits wide, as the game's table is
+    /// (`ComputeColumnWidths` 0x00A3AE10): a key of both hands is past a field one bit wide and finds nothing.
     fn one_hit_row(row: i32) -> crate::test_support::TableRows {
         use crate::game::swing::{NO_LIST_ANSWER, SWING_TABLE};
         /// The table's row id of the one row, and its hands and result: the main hand's hit.
@@ -1368,8 +1382,8 @@ mod tests {
             .ids(SWING_TABLE, &[NO_LIST_ANSWER, ID, OFF_ID])
     }
 
-    /// Drives an attack in reach, forcing a hit, through its draw and its turn to the swing, with `host`'s clips and the
-    /// swings' table `data`; answers the swing's end.
+    /// Drives an attack in reach, forcing a hit, through its draw and its turn to the swing, with `host`'s clips and
+    /// the swings' table `data`; answers the swing's end.
     fn swing_played(host: &mut Recorded, data: &dyn crate::world::game::Data) -> f32 {
         let mut world = World::default();
         let (attacker, _, order) = attacking(&mut world, 1);
@@ -1384,8 +1398,8 @@ mod tests {
         blow(f.game.world, attacker).until
     }
 
-    /// `PlayAttackAnimationRow` (0x006A41A0): a picked row the creature has no node for (`HasAnimation` false, 0x006A41B4)
-    /// plays Attack v1 (row 0x6B) instead, timed by Attack v1's clip.
+    /// `PlayAttackAnimationRow` (0x006A41A0): a picked row the creature has no node for (`HasAnimation` false,
+    /// 0x006A41B4) plays Attack v1 (row 0x6B) instead, timed by Attack v1's clip.
     #[test]
     fn a_swing_row_the_creature_lacks_plays_attack_v1_timed_by_its_clip() {
         let mut host = host();
@@ -1429,8 +1443,9 @@ mod tests {
         assert!(f.game.world.finished(attacker));
     }
 
-    /// `CSSubActionHandler::Swing` (0x007A87C0) tests its attacker before the wait on every run (0x007A8830 before 0x007A8867):
-    /// an attacker disabled mid-clip (its effects' bit 4) ends the swing -8, its blow not yet struck never landing.
+    /// `CSSubActionHandler::Swing` (0x007A87C0) tests its attacker before the wait on every run (0x007A8830 before
+    /// 0x007A8867): an attacker disabled mid-clip (its effects' bit 4) ends the swing -8, its blow not yet struck never
+    /// landing.
     #[test]
     fn swing_0x007a87c0_an_attacker_disabled_mid_clip_ends_minus_eight() {
         let mut world = World::default();
@@ -1482,8 +1497,8 @@ mod tests {
         assert_eq!(current_kind(f.game.world, attacker), Some(ATTACK));
     }
 
-    /// A swing whose key merges to a result of 0 (0x007A8991 `JZ 0x007a8a7f`) plays no clip: its time stays 0 and flag 0
-    /// clear, so the run answers 1 at once (0x007A8BB0, `RemainingMs` 0), with no lunge.
+    /// A swing whose key merges to a result of 0 (0x007A8991 `JZ 0x007a8a7f`) plays no clip: its time stays 0 and flag
+    /// 0 clear, so the run answers 1 at once (0x007A8BB0, `RemainingMs` 0), with no lunge.
     #[test]
     fn swing_0x007a87c0_a_result_of_zero_plays_nothing_and_ends_at_once() {
         let mut world = World::default();
@@ -1496,8 +1511,8 @@ mod tests {
         assert!(!f.game.world.creature_data(attacker).root_motion.is_lunging());
     }
 
-    /// A shot under way at `target`, its main hand's record `result`: its arrow (row 7) loaded at 1 s and launched at 2 s,
-    /// its step over at 2.5 s.
+    /// A shot under way at `target`, its main hand's record `result`: its arrow (row 7) loaded at 1 s and launched at 2
+    /// s, its step over at 2.5 s.
     fn shooting(target: u32, result: i32) -> SwingState {
         let mut shot = swinging(target, result);
         shot.is_swing = false;
@@ -1529,8 +1544,8 @@ mod tests {
     }
 
     /// A shot's arrow is made at its load event and held at the hand until it leaves (0x006B6F60, 0x007E6F70); at its
-    /// launch it flies as its own object, and the step is done at its own time with the arrow still flying (0x007A4DD0's
-    /// steps; DAOLib dev/COMBAT.md, "An arrow's flight").
+    /// launch it flies as its own object, and the step is done at its own time with the arrow still flying
+    /// (0x007A4DD0's steps; DAOLib dev/COMBAT.md, "An arrow's flight").
     #[test]
     fn a_shots_arrow_is_held_from_its_load_and_flies_as_its_own_object_from_its_launch() {
         use crate::game::effects::projectiles::Phase;
@@ -1548,8 +1563,8 @@ mod tests {
             (held.phase, held.owner, held.target, held.kind),
             (Phase::Held, attacker, target, 7)
         );
-        // No main hand item and no ammunition: the offset +0x4F0 is the 0.0 the load starts with (0x006B6F99), so the arrow
-        // hangs at the hold node's origin, and a crust +0x4AC of 0 places nothing (the JZ at 0x007E706C).
+        // No main hand item and no ammunition: the offset +0x4F0 is the 0.0 the load starts with (0x006B6F99), so the
+        // arrow hangs at the hold node's origin, and a crust +0x4AC of 0 places nothing (the JZ at 0x007E706C).
         assert_eq!((held.offset, held.crust), (0.0, 0));
         let id = blow(f.game.world, attacker).shot.as_ref().unwrap().projectile.unwrap();
         assert_eq!(step(&mut f, &mut host, attacker, 2.1), Answer::GoingOn, "Fire plays on");
@@ -1563,11 +1578,11 @@ mod tests {
         assert!(f.game.world.get(id).is_some(), "the arrow flies on after the command");
     }
 
-    /// `CProjectile::AttachToHoldNode` (0x007E6F70) with what the load wrote (`OnAnimEventProjectileLoad` 0x006B6F60): the
-    /// arrow hangs on the hold node at the unit z scaled by its offset +0x4F0 (0x007E7006..0x007E701B), the main hand's
-    /// bitm_base `ProjectileOffset` (column 0xFA66B18D, the store at 0x006B70DD), and its crust +0x4AC, the ammunition's
-    /// `ITEM_CRUST` (0x006B7101), is the effect placed on it (0x007E7062); its base item +0x4B0 is the ammunition's. All
-    /// are read once, at the load.
+    /// `CProjectile::AttachToHoldNode` (0x007E6F70) with what the load wrote (`OnAnimEventProjectileLoad` 0x006B6F60):
+    /// the arrow hangs on the hold node at the unit z scaled by its offset +0x4F0 (0x007E7006..0x007E701B), the main
+    /// hand's bitm_base `ProjectileOffset` (column 0xFA66B18D, the store at 0x006B70DD), and its crust +0x4AC, the
+    /// ammunition's `ITEM_CRUST` (0x006B7101), is the effect placed on it (0x007E7062); its base item +0x4B0 is the
+    /// ammunition's. All are read once, at the load.
     #[test]
     fn a_held_arrow_hangs_at_its_weapons_offset_with_its_ammunitions_crust() {
         /// Fixture: the bow's base item and its ProjectileOffset.
@@ -1630,7 +1645,8 @@ mod tests {
             (held.crust, held.base_item, held.from_ammunition),
             (CRUST, ARROWS, true)
         );
-        // The projectile keeps the crust its load stored at +0x4AC (0x006B7101), whatever the ammunition's local becomes.
+        // The projectile keeps the crust its load stored at +0x4AC (0x006B7101), whatever the ammunition's local
+        // becomes.
         world
             .script_state_mut(arrows)
             .unwrap()
@@ -1643,7 +1659,8 @@ mod tests {
         assert_eq!(arrow(f.game.world, attacker).unwrap().crust, CRUST);
     }
 
-    /// The attacker's two hands' records as the scripts left them: a hit (1) for the main hand, a critical (2) for the off.
+    /// The attacker's two hands' records as the scripts left them: a hit (1) for the main hand, a critical (2) for the
+    /// off.
     fn records(target: u32) -> [Hand; 2] {
         [
             Hand {

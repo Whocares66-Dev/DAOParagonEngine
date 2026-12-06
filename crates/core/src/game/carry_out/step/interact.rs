@@ -1,9 +1,10 @@
 //! The interact command: a creature goes through a sync animation with a placeable or with another creature.
 //!
-//! A script tells a creature to interact with something (InteractWithObject): to sit down on a bench, kneel at an altar,
-//! lean on a wall, embrace someone. For each such interaction the tables name the clips of its three phases, Enter (sit
-//! down), a pose (sit, looping) and Exit (get up), and for a placeable where the creature must stand and face for the
-//! clips to fit it. With another creature for a partner, each of the two plays its own side of the same row.
+//! A script tells a creature to interact with something (InteractWithObject): to sit down on a bench, kneel at an
+//! altar, lean on a wall, embrace someone. For each such interaction the tables name the clips of its three phases,
+//! Enter (sit down), a pose (sit, looping) and Exit (get up), and for a placeable where the creature must stand and
+//! face for the clips to fit it. With another creature for a partner, each of the two plays its own side of the same
+//! row.
 //!
 //! What this holds: nothing of its own. The command's steps are on its list: the walk, the turn, and the sync animation
 //! (sub-action 53), whose data ([`Interacting`]) is the partner, whether its first run took the controller out of the
@@ -15,11 +16,11 @@
 //!    (39); no walk and no turn where the script asked to skip the walk or the creature stands there already. The sync
 //!    animation follows either way.
 //! 2. **The walk and the turn** are steps as any walk's and turn's.
-//! 3. **The animation** ([`run`], once in each of the creature's steps). Each run looks the partner up (gone: the command
-//!    fails); the first takes the creature's controller out of the others' way and places it by hand. Each run then
-//!    either waits for the phase playing, begins the next phase or ends the command. A phase begun ([`play_phase`])
-//!    plays the creature's clip for its time, placed against the partner in the Enter phase, and makes a creature
-//!    partner play the clip of the other side from the same step.
+//! 3. **The animation** ([`run`], once in each of the creature's steps). Each run looks the partner up (gone: the
+//!    command fails); the first takes the creature's controller out of the others' way and places it by hand. Each run
+//!    then either waits for the phase playing, begins the next phase or ends the command. A phase begun
+//!    ([`play_phase`]) plays the creature's clip for its time, placed against the partner in the Enter phase, and makes
+//!    a creature partner play the clip of the other side from the same step.
 //! 4. **The end**, whatever ended the command (the command's end runs `interact::interact_end`): the controller is back
 //!    in the others' way and the creature back on the ground.
 //!
@@ -54,11 +55,11 @@ use crate::game::sync::placed_clip_fades;
 use crate::world::World;
 use crate::world::game::Data;
 
-/// The interact command's start (`Commands::InteractStart` 0x00743690, [`interact::begin`]): the walk to the spot within
-/// 0.1 m (sub-action 14, `SetFloat(0, 0x3dcccccd)` at 0x0074379B, no int 2, so no weapon state) and the turn to its facing
-/// (42), or the walk up to the partner (15) and the turn to it (39), or neither; then the sync animation (53, 0x007438F9).
-/// A command with no partner named adds nothing and ends with success; a partner gone gets the animation alone, whose
-/// first run fails (-7).
+/// The interact command's start (`Commands::InteractStart` 0x00743690, [`interact::begin`]): the walk to the spot
+/// within 0.1 m (sub-action 14, `SetFloat(0, 0x3dcccccd)` at 0x0074379B, no int 2, so no weapon state) and the turn to
+/// its facing (42), or the walk up to the partner (15) and the turn to it (39), or neither; then the sync animation
+/// (53, 0x007438F9). A command with no partner named adds nothing and ends with success; a partner gone gets the
+/// animation alone, whose first run fails (-7).
 pub(in crate::game::carry_out) fn interact_start(
     world: &World,
     tables: &dyn Data,
@@ -96,10 +97,10 @@ pub(in crate::game::carry_out) fn interact_start(
 
 /// One run of the sync animation (sub-action 53, `CSSubActionHandler::InteractWithObject` 0x007A6EA0). The partner is
 /// looked up on every run: gone, the command fails with TARGET_DESTROYED (0x007A6EED). The first run takes the
-/// controller out of the way (interaction count 0, +0x778; +0x420, manual placement: [`interact::controller_off`]). Then
-/// the phase sequence says what this run does ([`interact::Interaction::step`], on the interaction, pose, loops and exit
-/// the command holds now): wait for the phase playing, play the next phase ([`play_phase`]), or end the command. An end
-/// as COMMAND_LOOPING leaves the pose playing; any other end goes back to the pause.
+/// controller out of the way (interaction count 0, +0x778; +0x420, manual placement: [`interact::controller_off`]).
+/// Then the phase sequence says what this run does ([`interact::Interaction::step`], on the interaction, pose, loops
+/// and exit the command holds now): wait for the phase playing, play the next phase ([`play_phase`]), or end the
+/// command. An end as COMMAND_LOOPING leaves the pose playing; any other end goes back to the pause.
 pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, st: &mut Interacting) -> Answer {
     let (object, now) = (cx.object, cx.now);
     let Some(command) = cx.game.world.orders(object).and_then(|o| o.current.clone()) else {
@@ -142,11 +143,11 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, st:
 
 // A phase begun (0x007A6EA0 from 0x007A709D): the tables give the creature's clip for its side and a creature partner's
 /// for the other ([`interact::interact_with_object_clips`]); none for the creature fails the command with INVALID_DATA
-/// (0x007A70D0), the error answered here. The phase lasts the clip's step length, or for a looping clip its length times
-/// the loops asked (0x007A70E7, 0x007A7145). The creature's clip is played, placed against the partner where the tables
-/// say so, and the partner's is played on the partner from this same step (`PlayClipWithPlacement` 0x007A6C10 at
-/// 0x007A7206 and 0x007A7261). A clip the creature has not got plays nothing and lasts no time: the phase is over at the
-/// next run.
+/// (0x007A70D0), the error answered here. The phase lasts the clip's step length, or for a looping clip its length
+/// times the loops asked (0x007A70E7, 0x007A7145). The creature's clip is played, placed against the partner where the
+/// tables say so, and the partner's is played on the partner from this same step (`PlayClipWithPlacement` 0x007A6C10 at
+/// 0x007A7206 and 0x007A7261). A clip the creature has not got plays nothing and lasts no time: the phase is over at
+/// the next run.
 fn play_phase<N>(
     cx: &mut StepCx<'_, '_>,
     host: &mut dyn CommandHost<N>,
@@ -209,9 +210,9 @@ fn play_phase<N>(
 }
 
 /// The blend `PlayClipWithPlacement` (0x007A6C10) plays a phase's clip at. A placed clip goes through `PlayClipTimed`
-/// (0x007A4D50), which fades it in at 3.0 where its placement's share reaches a hundredth and shows it at once below that
-/// (0x007A4D83, [`placed_clip_fades`]); a clip not placed is played plain with the code -2.0, a fade over a fifth of its
-/// length.
+/// (0x007A4D50), which fades it in at 3.0 where its placement's share reaches a hundredth and shows it at once below
+/// that (0x007A4D83, [`placed_clip_fades`]); a clip not placed is played plain with the code -2.0, a fade over a fifth
+/// of its length.
 fn placed_blend(placement: Option<&Placement>) -> Blend {
     match placement {
         Some(p) if placed_clip_fades(p) => Blend::TRANSITION,

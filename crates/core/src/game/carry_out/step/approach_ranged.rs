@@ -60,9 +60,9 @@ pub struct ApproachRanged {
     pub target: u32,
     /// Floats 0 and 1, the most and the least, as given; clamped by the first run (`ClampRangeFloats` 0x007A2270).
     pub range: (f32, f32),
-    /// Int 2, the weapon-state mode its maker stored (`GetMovementMode` 0x00745250 for a conversation's walk and a move to
-    /// an object; 0 where the maker stores none, as an interaction's walk), which the first run hands to `SetWeaponState`
-    /// (CALL at 0x007AA493) where the walk sets off: 0 sets nothing.
+    /// Int 2, the weapon-state mode its maker stored (`GetMovementMode` 0x00745250 for a conversation's walk and a move
+    /// to an object; 0 where the maker stores none, as an interaction's walk), which the first run hands to
+    /// `SetWeaponState` (CALL at 0x007AA493) where the walk sets off: 0 sets nothing.
     pub mode: i32,
     /// Float 4: above 0, a walk away from the target to a point so far from it.
     pub away: f32,
@@ -90,8 +90,8 @@ impl ApproachRanged {
         }
     }
 
-    /// The data a save writes: object 0, int 2, floats 0, 1, 4 and 5, flag 13; flag 0 written cleared (`SubAction::Write`
-    /// 0x00743C70 at 0x00743C9F), so a load sets the walk up again.
+    /// The data a save writes: object 0, int 2, floats 0, 1, 4 and 5, flag 13; flag 0 written cleared
+    /// (`SubAction::Write` 0x00743C70 at 0x00743C9F), so a load sets the walk up again.
     pub(in crate::game::carry_out) fn write(&self, record: &mut Subaction) {
         record.data.set_objects(vec![self.target]);
         record.data.set_ints(vec![0; MODE_INT + 1]);
@@ -126,10 +126,10 @@ impl ApproachRanged {
     }
 }
 
-/// `Commands::MoveToObjectStart` (0x00746F00): for a target whose placeable cast (slot 0x24) is not null, the walk to its
-/// use spot (sub-action 4, [`ApproachMelee`], on a copy of the command's data, so its float 5 times it); else the walk to
-/// within floats 0 and 1 of it (sub-action 15), its away distance float 4, its countdown float 5, flag 13 a dead target's
-/// leave. Either with int 2 the weapon-state mode (`GetMovementMode` 0x00745250, CALL at 0x0074705C).
+/// `Commands::MoveToObjectStart` (0x00746F00): for a target whose placeable cast (slot 0x24) is not null, the walk to
+/// its use spot (sub-action 4, [`ApproachMelee`], on a copy of the command's data, so its float 5 times it); else the
+/// walk to within floats 0 and 1 of it (sub-action 15), its away distance float 4, its countdown float 5, flag 13 a
+/// dead target's leave. Either with int 2 the weapon-state mode (`GetMovementMode` 0x00745250, CALL at 0x0074705C).
 pub(in crate::game::carry_out) fn move_to_object_start(
     world: &World,
     object: u32,
@@ -196,10 +196,10 @@ fn target_gone(world: &World, object: u32, step: &ApproachRanged) -> bool {
     })
 }
 
-/// Sub-action 15's first run (flag 0 clear, 0x007AA200): the target tested ([`target_gone`], -7); floats 0 and 1 clamped
-/// (`ClampRangeFloats` 0x007A2270); the countdown armed where float 5 is above 0 (0x007AA312). A creature not yet in range
-/// asks its search for a goal float 1 from the target ([`crate::ai::move_update::plain_goal`], the move update from this
-/// run, [`step_search`]); one in range is done; a walk away (float 4 set) walks straight to the point
+/// Sub-action 15's first run (flag 0 clear, 0x007AA200): the target tested ([`target_gone`], -7); floats 0 and 1
+/// clamped (`ClampRangeFloats` 0x007A2270); the countdown armed where float 5 is above 0 (0x007AA312). A creature not
+/// yet in range asks its search for a goal float 1 from the target ([`crate::ai::move_update::plain_goal`], the move
+/// update from this run, [`step_search`]); one in range is done; a walk away (float 4 set) walks straight to the point
 /// [`crate::game::approach::away_goal::choose_away_goal`] finds (0x007A5450: a point float 4 from the target, else no
 /// path). A walk that sets off (not the in-range return at 0x007AA47B) first sets the weapon state of its int 2
 /// (`SetWeaponState(creature, mode, 1)`, CALL at 0x007AA493, before `CheckModalAbilities` at 0x007AA4AB and the goal).
@@ -232,15 +232,15 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
         return arrived(cx, host, &mut step.walk);
     };
     let away = step.away;
-    // `MovementPath::Direct` (0x00A626F0) through `Pathfinding::World::CanWalkStraight` (0x00A46710) judges the walk by the
-    // pathfinder's mover as the last search left it, its size and class, not the fleeing creature's own.
+    // `MovementPath::Direct` (0x00A626F0) through `Pathfinding::World::CanWalkStraight` (0x00A46710) judges the walk by
+    // the pathfinder's mover as the last search left it, its size and class, not the fleeing creature's own.
     let pathfinder = cx.game.world.pathfinder_mover();
     let goal = cx.game.world.with_walk_grid_and_random(object, |grid, random| {
         grid.and_then(|g| {
-            // 0x007A5450 lifts the mover's own stamp (LiftObstacle 0x00A627D0 at 0x007A553C) before any candidate and puts it
-            // back on both exits (PlaceObstacle 0x006A3BC0 at 0x007A596D, 0x007A59A3), in place; the target's is not lifted
-            // (DAOLib dev/PATHFINDING.md "The away goal"). Without it a class 0 mover's start cell is kind 6 and the straight walk
-            // (Direct 0x00A626F0) fails at its first sample.
+            // 0x007A5450 lifts the mover's own stamp (LiftObstacle 0x00A627D0 at 0x007A553C) before any candidate and
+            // puts it back on both exits (PlaceObstacle 0x006A3BC0 at 0x007A596D, 0x007A59A3), in place; the target's
+            // is not lifted (DAOLib dev/PATHFINDING.md "The away goal"). Without it a class 0 mover's start cell is
+            // kind 6 and the straight walk (Direct 0x00A626F0) fails at its first sample.
             g.with_lifted(object, |grid| {
                 away_goal::choose_away_goal(
                     here.xy(),
@@ -251,8 +251,8 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
                     &mut |n| random.away_goal_below(n.max(0) as u32) as i32,
                     // IsFree's radius, half the size (`MovementPath::IsFree` 0x00A62A90).
                     &|p, strict| grid.is_free_with(p, space * 0.5, false, strict),
-                    // `MovementPath::Direct(0, 1)` (0x00A626F0; PUSH 1, PUSH 0 at 0x007A5788 and 0x007A58D4): the creature stamps
-                    // minded, the placeable counter not.
+                    // `MovementPath::Direct(0, 1)` (0x00A626F0; PUSH 1, PUSH 0 at 0x007A5788 and 0x007A58D4): the
+                    // creature stamps minded, the placeable counter not.
                     &|p| grid.straight_walk(here, p.extend(here.z), pathfinder.size, pathfinder.class, false, true),
                     // GroundHeight (0x00685430 at 0x007A595D), before the stamp is put back.
                     &|p| grid.ground(p),
@@ -263,8 +263,8 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
     let Some(goal) = goal else {
         return Answer::Failed(cx.game.world.no_path_status(object));
     };
-    // The path is the whole walk here, its start the creature's place and its goal the away goal (`SetStart` 0x00A62990,
-    // `SetGoal` 0x00A629C0 in `RequestPath` 0x0073EA80).
+    // The path is the whole walk here, its start the creature's place and its goal the away goal (`SetStart`
+    // 0x00A62990, `SetGoal` 0x00A629C0 in `RequestPath` 0x0073EA80).
     let path = vec![here, goal];
     let flag = cx
         .game
@@ -287,12 +287,12 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
 }
 
 /// A later run's following of its target (ApproachRanged 0x007AA200, every run after the first, a search under way or a
-/// path walked): the target tested valid, else -7 (ApproachTargetValid 0x007A59C0); the goal chosen again where the target
-/// has moved from where the walk was sent (ApproachGoalMoved 0x007A50F0: within 4 m any move, beyond a move past 1.55 m;
-/// SetApproachGoal 0x007A6CA0, vectors 1 and 3 the target's place), its search the move update's flag 3, a new one from
-/// call 1 even while one is under way (0x007A9240); then the timeout, -10 (ApproachTimedOut 0x007A2210). Before the move
-/// update's own tests, as there. A walk away follows nothing (its flag 5 skips the re-goal, 0x007AA4D0). Some where the
-/// run ends here.
+/// path walked): the target tested valid, else -7 (ApproachTargetValid 0x007A59C0); the goal chosen again where the
+/// target has moved from where the walk was sent (ApproachGoalMoved 0x007A50F0: within 4 m any move, beyond a move past
+/// 1.55 m; SetApproachGoal 0x007A6CA0, vectors 1 and 3 the target's place), its search the move update's flag 3, a new
+/// one from call 1 even while one is under way (0x007A9240); then the timeout, -10 (ApproachTimedOut 0x007A2210).
+/// Before the move update's own tests, as there. A walk away follows nothing (its flag 5 skips the re-goal,
+/// 0x007AA4D0). Some where the run ends here.
 fn follow<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut ApproachRanged) -> Option<Answer> {
     let object = cx.object;
     let seen = step.seen?;
@@ -314,8 +314,8 @@ fn follow<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut 
     if !approach::goal_moved(Some(seen), here.xy(), there.xy(), stop_left) {
         return None;
     }
-    // The timeout is tested on the re-goal's run too: a target that keeps moving re-goals every update (ApproachTimedOut
-    // 0x007A2210).
+    // The timeout is tested on the re-goal's run too: a target that keeps moving re-goals every update
+    // (ApproachTimedOut 0x007A2210).
     if host.parts().0.approach_timed_out() {
         fail_walk(cx, host, "times out");
         return Some(Answer::Failed(TIMEOUT));

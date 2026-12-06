@@ -11,15 +11,15 @@
 //! the target's place when it was) and its move update's [`Walk`].
 //!
 //! What happens, in order: the start ([`use_object_start`]) puts the walk and the use on the list (the use alone for a
-//! user that is no creature). The walk's first run ([`approach`](fn@approach)) tests the target, asks its use spot (none: -5), has
-//! arrived where the user is in reach already, else sets the weapon state and asks its search. Each later run tests the
-//! target (-7) and the user's movement (-8), has arrived on slot 33's test at the spot, asks the spot again where it is
-//! due (none: -5; a spot moved is searched afresh), then runs the move update. A path barred by the target itself asks
-//! the spot again from behind; any other barred path fails with -9 and the blocker, the scripts' to answer. The use
-//! ([`use_placeable`]) checks the target and the user's sight of it and sends the event.
+//! user that is no creature). The walk's first run ([`approach`](fn@approach)) tests the target, asks its use spot
+//! (none: -5), has arrived where the user is in reach already, else sets the weapon state and asks its search. Each
+//! later run tests the target (-7) and the user's movement (-8), has arrived on slot 33's test at the spot, asks the
+//! spot again where it is due (none: -5; a spot moved is searched afresh), then runs the move update. A path barred by
+//! the target itself asks the spot again from behind; any other barred path fails with -9 and the blocker, the scripts'
+//! to answer. The use ([`use_placeable`]) checks the target and the user's sight of it and sends the event.
 //!
-//! In the exe: `Commands::UseObjectStart` 0x00745920, `ApproachMelee` 0x007AA560 (with `ApproachTargetValid` 0x007A59C0,
-//! the placeable's `GetUseSpot` 0x0074F240 and slot 33's arrival 0x0074D0A0), `UseObject` 0x007A78F0.
+//! In the exe: `Commands::UseObjectStart` 0x00745920, `ApproachMelee` 0x007AA560 (with `ApproachTargetValid`
+//! 0x007A59C0, the placeable's `GetUseSpot` 0x0074F240 and slot 33's arrival 0x0074D0A0), `UseObject` 0x007A78F0.
 
 use crate::ai::drive;
 use crate::game::approach;
@@ -73,10 +73,10 @@ pub struct ApproachMelee {
 
 /// The approach of a melee attack or a melee use at `target` where `target` is no creature (an attackable placeable):
 /// `ApproachMelee` (0x007AA560) asks a ring place only of a creature, and any other target gives the spot its slot 0x98
-/// answers (a placeable's use spot, `CCPlaceable::MeleeRingSpot` 0x0074F240; another object's own place, 0x0069A0E0), so
-/// it is this walk ([`approach`](fn@approach)), as `Commands::AttackStart` (0x00742FD0) and `UseAbilityStart` (0x00743F50)
-/// put sub-action 4 on the list for either. None for a creature target, whose ring place the attack's or the use's own
-/// approach asks.
+/// answers (a placeable's use spot, `CCPlaceable::MeleeRingSpot` 0x0074F240; another object's own place, 0x0069A0E0),
+/// so it is this walk ([`approach`](fn@approach)), as `Commands::AttackStart` (0x00742FD0) and `UseAbilityStart`
+/// (0x00743F50) put sub-action 4 on the list for either. None for a creature target, whose ring place the attack's or
+/// the use's own approach asks.
 pub(super) fn melee_approach_at_object(world: &World, target: u32, timeout: Option<f32>, mode: i32) -> Option<Entry> {
     world
         .get(target)
@@ -127,9 +127,9 @@ impl ApproachMelee {
 }
 
 /// `Commands::UseObjectStart` (0x00745920): for a creature, the walk to the target's use spot on fresh data (sub-action
-/// 4: object 0 the target, flag 1 the run, flag 2 no move target, floats 0 and 1 at 0, float 3 the user's personal space,
-/// so no countdown; int 2 the weapon-state mode, `GetMovementMode` 0x00745250 stored at 0x00745A1B), then the use
-/// (sub-action 21, 0x00745A6C); for a user whose creature cast (slot 0x10, 0x00745960) is null, the use alone (`JZ
+/// 4: object 0 the target, flag 1 the run, flag 2 no move target, floats 0 and 1 at 0, float 3 the user's personal
+/// space, so no countdown; int 2 the weapon-state mode, `GetMovementMode` 0x00745250 stored at 0x00745A1B), then the
+/// use (sub-action 21, 0x00745A6C); for a user whose creature cast (slot 0x10, 0x00745960) is null, the use alone (`JZ
 /// 0x00745a30`), from where it stands.
 pub(in crate::game::carry_out) fn use_object_start(world: &World, object: u32, command: &CommandData) -> Vec<Entry> {
     let target = command
@@ -146,12 +146,12 @@ pub(in crate::game::carry_out) fn use_object_start(world: &World, object: u32, c
     vec![Entry::giving_way(SubAction::ApproachMelee(walk)), use_it]
 }
 
-/// The use itself, sub-action 21 (`CSSubActionHandler::UseObject` 0x007A78F0): the target gone or dead (-3) or out of the
-/// user's line of sight (-1, `Combat::LineOfSight`: the placeable branch's ray) fails the command
+/// The use itself, sub-action 21 (`CSSubActionHandler::UseObject` 0x007A78F0): the target gone or dead (-3) or out of
+/// the user's line of sight (-1, `Combat::LineOfSight`: the placeable branch's ray) fails the command
 /// ([`crate::game::carry_out::use_check`]); a target that is not a placeable is done with no event; a body bag whose
-/// creature is still there is filled (0x006B9620, [`crate::game::items::loot::fill_body_bag`]); then the command's action
-/// must be one the placeable's state offers (-1 else), is kept as its +0x68C, and EVENT_TYPE_USE (14) or the trap follows
-/// ([`crate::game::carry_out::use_object`]).
+/// creature is still there is filled (0x006B9620, [`crate::game::items::loot::fill_body_bag`]); then the command's
+/// action must be one the placeable's state offers (-1 else), is kept as its +0x68C, and EVENT_TYPE_USE (14) or the
+/// trap follows ([`crate::game::carry_out::use_object`]).
 pub(super) fn use_placeable<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, target: u32) -> Answer {
     let user = cx.object;
     let ray = line_of_sight::attack_sight_ray(cx.game, user, target);
@@ -210,13 +210,13 @@ fn answer<N>(
     }
 }
 
-/// Sub-action 4's first run (flag 0 clear, 0x007AA560): the target tested (`ApproachTargetValid` 0x007A59C0, called with
-/// no away distance and dead not allowed, 0x007AA5C3..0x007AA5D3: gone, dead, in another area or the user itself is -7,
-/// 0x007AA5DC); its use spot asked (none: -5, COMMAND_FAILED_NO_SPACE_IN_MELEE_RING); slot 33's reach (`CALL EDX` of
-/// [vtable + 0x84] at 0x007AA749) answers 1 at once (`MOV EAX, 0x1` at 0x007AA74F); else the weapon state set over the
-/// legs from int 2 (`SetWeaponState(creature, int 2, 1)`, 0x007AA75D..0x007AA76E), the countdown armed where float 5 is
-/// above 0 (0x007AA6A8), vector 3 the target's place (0x007AA6E6) and int 3 1500 (0x007AA726), and the move update run
-/// (0x007AA7BA), whose search answers as a walk's ([`step_search`]).
+/// Sub-action 4's first run (flag 0 clear, 0x007AA560): the target tested (`ApproachTargetValid` 0x007A59C0, called
+/// with no away distance and dead not allowed, 0x007AA5C3..0x007AA5D3: gone, dead, in another area or the user itself
+/// is -7, 0x007AA5DC); its use spot asked (none: -5, COMMAND_FAILED_NO_SPACE_IN_MELEE_RING); slot 33's reach (`CALL
+/// EDX` of [vtable + 0x84] at 0x007AA749) answers 1 at once (`MOV EAX, 0x1` at 0x007AA74F); else the weapon state set
+/// over the legs from int 2 (`SetWeaponState(creature, int 2, 1)`, 0x007AA75D..0x007AA76E), the countdown armed where
+/// float 5 is above 0 (0x007AA6A8), vector 3 the target's place (0x007AA6E6) and int 3 1500 (0x007AA726), and the move
+/// update run (0x007AA7BA), whose search answers as a walk's ([`step_search`]).
 fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut ApproachMelee) -> Answer {
     let (object, now) = (cx.object, cx.now);
     step.walk.begun = true;
@@ -228,8 +228,8 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
     };
     let here = host.here();
     step.personal_space = reach::per_space(cx.game.world, cx.game.tables(), object);
-    // A body bag's use radius asks for the appearance it holds (`GetBodyBagPersonalSpace` 0x0074CC30, from `MeleeRingSpot`
-    // 0x0074F305), which is cached at the first ask (`CacheBodyBagAppearanceType` 0x0074CB30).
+    // A body bag's use radius asks for the appearance it holds (`GetBodyBagPersonalSpace` 0x0074CC30, from
+    // `MeleeRingSpot` 0x0074F305), which is cached at the first ask (`CacheBodyBagAppearanceType` 0x0074CB30).
     doors::cache_body_bag_appearance_type(cx.game.world, step.target, None);
     let Some(spot) = ask_use_spot(cx, host, step.target, step.personal_space) else {
         return Answer::Failed(crate::game::swing::NO_SPACE);
@@ -247,8 +247,8 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
     answer(cx, host, step, walked)
 }
 
-/// `CSSubActionHandler::ApproachTargetValid` (0x007A59C0) as `ApproachMelee` asks it of its target on every run (no away
-/// distance, dead not allowed): false is the target gone ([`approach::target_gone`]).
+/// `CSSubActionHandler::ApproachTargetValid` (0x007A59C0) as `ApproachMelee` asks it of its target on every run (no
+/// away distance, dead not allowed): false is the target gone ([`approach::target_gone`]).
 fn use_target_gone(world: &World, object: u32, target: u32) -> bool {
     world.place(target).is_none_or(|t| {
         approach::target_gone(
@@ -261,10 +261,10 @@ fn use_target_gone(world: &World, object: u32, target: u32) -> bool {
     })
 }
 
-/// The use spot `ApproachMelee` asks of its target (its slot 0x98, at 0x007AA64E and 0x007AA96C, 5th argument 0) for the user
-/// at its place: an object that is no placeable nor creature answers its own place (`CCObject::MeleeRingSpot` 0x0069A0E0),
-/// its height its own; a placeable its use spot on the ground under it (`CCPlaceable::GetUseSpot` 0x0074F240). None where the
-/// melee ring has no room.
+/// The use spot `ApproachMelee` asks of its target (its slot 0x98, at 0x007AA64E and 0x007AA96C, 5th argument 0) for
+/// the user at its place: an object that is no placeable nor creature answers its own place (`CCObject::MeleeRingSpot`
+/// 0x0069A0E0), its height its own; a placeable its use spot on the ground under it (`CCPlaceable::GetUseSpot`
+/// 0x0074F240). None where the melee ring has no room.
 fn ask_use_spot<N>(
     cx: &mut StepCx<'_, '_>,
     host: &mut dyn CommandHost<N>,
@@ -273,7 +273,8 @@ fn ask_use_spot<N>(
 ) -> Option<Vec3> {
     let object = cx.object;
     let here = host.here();
-    // The user's IsLocationSafe probe for the spot's GetSafeLocation calls (creature check 0, 0x0074F56A and 0x0074F5F3).
+    // The user's IsLocationSafe probe for the spot's GetSafeLocation calls (creature check 0, 0x0074F56A and
+    // 0x0074F5F3).
     let probe = delivery::through_functions(cx.game, |f| {
         placement::safe_probe(f.game.world, f.game.tables(), object, false)
     });
@@ -302,8 +303,8 @@ fn ask_use_spot<N>(
 }
 
 /// The height of a use spot at `spot`, the walk's vector 1 as a 3D point for slot 33 (0x0074D0A0): its floor the grid
-/// cell's height, as `MeleeRingSpot` gives a free spot (`CCArea::GetGridHeightAt` 0x0073DE20, 0x0074F240); an object that
-/// is no placeable nor creature gives its own place, its height its own (`CCObject::MeleeRingSpot` 0x0069A0E0).
+/// cell's height, as `MeleeRingSpot` gives a free spot (`CCArea::GetGridHeightAt` 0x0073DE20, 0x0074F240); an object
+/// that is no placeable nor creature gives its own place, its height its own (`CCObject::MeleeRingSpot` 0x0069A0E0).
 fn use_spot_floor(cx: &StepCx<'_, '_>, target: u32, spot: Vec2) -> f32 {
     let base = cx
         .game
@@ -322,19 +323,20 @@ fn use_spot_floor(cx: &StepCx<'_, '_>, target: u32, spot: Vec2) -> f32 {
 }
 
 /// The later runs' own tests (`ApproachMelee` 0x007AA560 with its flag 0 set, toward an object that is no creature: a
-/// search under way or a path walked), before the move update's and in the exe's order: the target tested valid, else -7
-/// ([`use_target_gone`], 0x007AA5D3); a creature whose effects stop its movement fails -8 (0x007AA870, `TEST AL, 0x1`);
-/// slot 33's arrival at the walk's spot (vector 1) answers 1 for a placeable that is no door ([`approach::use_arrived`],
-/// 0x007AA893..0x007AA8D7); the spot asked again where it is due ([`approach::use_spot_due`]: each 1500 ms, or the target
-/// moved from where the spot became the goal), none found -5 (0x007AA970); a spot more than 0.1 m from the walk's own is
-/// the new goal (vector 1, SetApproachGoal 0x007A6CA0 and its flag 3: searched afresh from where the walker is, no stop
-/// asked) and the target's place now is vector 3 (0x007AAA1A). The timeout after them (0x007AAA25) is the move update's
-/// and the search's. Some where the run ends here.
+/// search under way or a path walked), before the move update's and in the exe's order: the target tested valid, else
+/// -7 ([`use_target_gone`], 0x007AA5D3); a creature whose effects stop its movement fails -8 (0x007AA870, `TEST AL,
+/// 0x1`); slot 33's arrival at the walk's spot (vector 1) answers 1 for a placeable that is no door
+/// ([`approach::use_arrived`], 0x007AA893..0x007AA8D7); the spot asked again where it is due
+/// ([`approach::use_spot_due`]: each 1500 ms, or the target moved from where the spot became the goal), none found -5
+/// (0x007AA970); a spot more than 0.1 m from the walk's own is the new goal (vector 1, SetApproachGoal 0x007A6CA0 and
+/// its flag 3: searched afresh from where the walker is, no stop asked) and the target's place now is vector 3
+/// (0x007AAA1A). The timeout after them (0x007AAA25) is the move update's and the search's. Some where the run ends
+/// here.
 ///
 /// Left out: the -3 for a null creature, sub-action or data (0x007AA585, 0x007AA5A1) and for a creature in no area
 /// (0x007AA5F7), which no start passes (`Commands::UseObjectStart` 0x00745920 and `MoveToObjectStart` 0x00746F00 add
-/// sub-action 4 for a creature they have, with data they made) and no command's step meets (it runs for the creatures of
-/// the world's areas, and ApproachTargetValid has held the target's area to the walker's by then).
+/// sub-action 4 for a creature they have, with data they made) and no command's step meets (it runs for the creatures
+/// of the world's areas, and ApproachTargetValid has held the target's area to the walker's by then).
 fn later_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut ApproachMelee) -> Option<Answer> {
     let object = cx.object;
     let target = step.target;
@@ -346,7 +348,8 @@ fn later_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
         fail_walk(cx, host, "cannot move on its walk to a use spot");
         return Some(Answer::Failed(crate::game::combat::attack::turn_toward::TURN_DISABLED));
     }
-    // Slot 33 at vector 1 (0x007AA8D3), before the spot is asked again and before the timeout: the answer 1 (0x007AA74F).
+    // Slot 33 at vector 1 (0x007AA8D3), before the spot is asked again and before the timeout: the answer 1
+    // (0x007AA74F).
     let here = host.here();
     if approach::use_arrived(cx.game.world, target, here, step.spot) {
         step.walk.searching = None;
@@ -356,7 +359,8 @@ fn later_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
     }
     let there = cx.game.world.place(target).map_or(Vec2::ZERO, |t| t.position.xy());
     let stop_left = host.stop_left(cx.game.world, object);
-    // ApproachGoalMoved (0x007A50F0) of vector 3 to vector 0 (the target's place), int 3 less the update's milliseconds.
+    // ApproachGoalMoved (0x007A50F0) of vector 3 to vector 0 (the target's place), int 3 less the update's
+    // milliseconds.
     let seen = step.seen;
     let due = approach::use_spot_due(&mut step.renew_ms, cx.update_ms as i32, || {
         approach::goal_moved(Some(seen), here.xy(), there, stop_left)
@@ -371,8 +375,8 @@ fn later_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
     if !approach::use_spot_moved(step.spot.xy(), new.xy()) {
         return None;
     }
-    // A search under way searched afresh to the new spot; a walk under way has its path searched afresh to it, the walker
-    // going on to the waypoint it was walking to.
+    // A search under way searched afresh to the new spot; a walk under way has its path searched afresh to it, the
+    // walker going on to the waypoint it was walking to.
     step.spot = new;
     step.seen = there;
     step.walk.searching = Some(Searching::new(Search::Respot, new.xy().extend(0.0), (0.0, 0.0)));
@@ -381,10 +385,10 @@ fn later_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
 
 /// A walk to a use spot whose search answered 6 or 5 (`ApproachMelee` 0x007AA560, 0x007AA7D1): a -9 whose blocker
 /// (CCCreature::PathBlocker 0x006A7E10) is the target itself, not a creature, asks the spot again with the 5th argument
-/// set (`CCPlaceable::GetUseSpot` 0x0074F240 then jumps past the line spot's and the near side's tests to the spot behind,
-/// 0x0074F4D3: UseRing::retry) and answers 0; the new goal's search (flag 3, set by 0x007A6CA0 when its chooser
-/// succeeds, 0x007A6D82) starts on the next update. Asked on every such -9 (a spot behind barred again asks again), int 3
-/// set to 1500 (0x007AA846); no spot is -5 (0x007AA822 `JZ 0x007aa654`). Any other fails the command with -9 and the
+/// set (`CCPlaceable::GetUseSpot` 0x0074F240 then jumps past the line spot's and the near side's tests to the spot
+/// behind, 0x0074F4D3: UseRing::retry) and answers 0; the new goal's search (flag 3, set by 0x007A6CA0 when its chooser
+/// succeeds, 0x007A6D82) starts on the next update. Asked on every such -9 (a spot behind barred again asks again), int
+/// 3 set to 1500 (0x007AA846); no spot is -5 (0x007AA822 `JZ 0x007aa654`). Any other fails the command with -9 and the
 /// blocker or -4, a walk under way stopping where it is.
 fn respot_barred<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut ApproachMelee) -> Answer {
     let object = cx.object;

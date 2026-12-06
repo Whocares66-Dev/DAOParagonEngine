@@ -155,8 +155,8 @@ pub(super) fn run<N>(
 }
 
 /// What the play shows next and for how long ([`PlayingAnimation::step`]), timed by the creature's own clips. With no
-/// tables at hand no row has a name, and the play fails as the exe's does for a row without one (`GdaTables::HasAnimName`
-/// 0x005CAAF0, the test at the handler's head).
+/// tables at hand no row has a name, and the play fails as the exe's does for a row without one
+/// (`GdaTables::HasAnimName` 0x005CAAF0, the test at the handler's head).
 fn what_comes_now<N>(cx: &StepCx<'_, '_>, host: &dyn CommandHost<N>, playing: &mut PlayingAnimation) -> AnimationStep {
     let object = cx.object;
     let world = &*cx.game.world;
@@ -164,8 +164,8 @@ fn what_comes_now<N>(cx: &StepCx<'_, '_>, host: &dyn CommandHost<N>, playing: &m
     playing.step(
         data,
         &PlayRows {
-            // A row the creature's own trees lack has the length -1 s (`ModelAnimationTree::GetClipLength` 0x00813E60), so
-            // its step is untimed and the command ends at its next step.
+            // A row the creature's own trees lack has the length -1 s (`ModelAnimationTree::GetClipLength` 0x00813E60),
+            // so its step is untimed and the command ends at its next step.
             length: &|row| model_animation_tree_get_clip_length(host.clip_seconds(row)),
             step_length: &|row| host.step_seconds(world, object, row),
             loops: &|row| object_animation_loops(world, data, object, row),
@@ -187,8 +187,8 @@ fn set_up<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, playing: &P
 
 /// The first clip's placement (`ApplyAnimationPlacement` 0x007A3370, called at 0x007A460D after the play): the clip's
 /// root motion eased to the placement's target over the step's length; a placement that turns the creature clears the
-/// movement controller's desired facing (`SetDesiredFacing` of the zero vector at 0x007A33CB), so the controller does not
-/// turn it back.
+/// movement controller's desired facing (`SetDesiredFacing` of the zero vector at 0x007A33CB), so the controller does
+/// not turn it back.
 fn place<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, playing: &PlayingAnimation) {
     let Some(placement) = playing.placement() else {
         return;
@@ -201,8 +201,8 @@ fn place<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, playing: &Playin
 }
 
 /// The play's end: the step's answer for its status (1 done, any other the command's result), and its clip left as the
-/// exe leaves it: a loop that ends as "looping" goes on, a one-shot of a command or a cast is let run out, a flight's is
-/// left to its clip set.
+/// exe leaves it: a loop that ends as "looping" goes on, a one-shot of a command or a cast is let run out, a flight's
+/// is left to its clip set.
 fn end<N>(
     cx: &mut StepCx<'_, '_>,
     host: &mut dyn CommandHost<N>,
@@ -229,9 +229,9 @@ fn end<N>(
     }
 }
 
-/// One run of a tree change (sub-action 5, `CSSubActionHandler::ApplyOrRemoveAnimationTree` 0x007A2110): the order handed to
-/// the creature's trees (`ApplyAnimationTree(kind, name)`), done at once; for an owner that is no creature (its slot 0x10
-/// answering null) the command fails with -1 (0x007A2110).
+/// One run of a tree change (sub-action 5, `CSSubActionHandler::ApplyOrRemoveAnimationTree` 0x007A2110): the order
+/// handed to the creature's trees (`ApplyAnimationTree(kind, name)`), done at once; for an owner that is no creature
+/// (its slot 0x10 answering null) the command fails with -1 (0x007A2110).
 pub(super) fn apply_tree(cx: &mut StepCx<'_, '_>, order: &TreeOrder) -> Answer {
     let Some(o) = cx.game.world.creature_mut(cx.object) else {
         return Answer::Failed(crate::game::combat::attack::FAILED);

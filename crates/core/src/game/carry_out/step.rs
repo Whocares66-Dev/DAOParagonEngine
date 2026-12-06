@@ -6,8 +6,9 @@
 //! 1. nothing runs for an owner that is inactive or stands in an effect's pose (a dead one is stepped: its steps'
 //!    handlers answer for it, the wait with -1);
 //! 2. with no command under way (the world pass's head, `crate::scripting::events::end_finished_command`, has ended a
-//!    command whose list emptied at an earlier step), the queue's head is started: its kind's start puts its steps on the
-//!    list (`StartNextCommand` 0x0073C7D0, `CSCommandHandler::Start` 0x00742DA0, [`crate::world::World::start_next`]);
+//!    command whose list emptied at an earlier step), the queue's head is started: its kind's start puts its steps on
+//!    the list (`StartNextCommand` 0x0073C7D0, `CSCommandHandler::Start` 0x00742DA0,
+//!    [`crate::world::World::start_next`]);
 //! 3. the list is run from its front with the step's milliseconds ([`run_current_command`], `RunCurrentCommand`
 //!    0x0073CB60): each step's handler by its kind ([`run_sub_action`], `CSSubActionHandler::Execute` 0x007A7300);
 //! 4. a failure ends the command in this step with its answer as the result (`ClearCurrentCommand(answer, 1, 1, 0)`).
@@ -17,17 +18,17 @@
 //! The kinds' handlers are in this folder, a file a kind: the wait ([`wait`]), the draw or sheathe ([`sheathing`]), the
 //! walk to a place and the move update every walk runs ([`move_to_location`]), the walk to an object
 //! ([`approach_ranged`]), the walk to a use spot and the use ([`use_object`]), the walk through places
-//! ([`move_to_points`]), the turns ([`turn`]), the talk ([`talk`]), an interaction's sync animation ([`interact`]),
-//! a clip played and a tree changed ([`play_animation`]), the flight ([`fly`]), the jumps ([`jump`]) and the weapon
+//! ([`move_to_points`]), the turns ([`turn`]), the talk ([`talk`]), an interaction's sync animation ([`interact`]), a
+//! clip played and a tree changed ([`play_animation`]), the flight ([`fly`]), the jumps ([`jump`]) and the weapon
 //! switch ([`switch_weapon_sets`]), an attack's steps ([`attack`]) and a use of an ability's ([`use_ability`]); the
-//! starts that read the body or the scripts' functions run as the command starts ([`start_next`]): a deathblow's adds its
-//! cast's play ([`deathblow`]), an attack's and a use's their first steps. The ends an attack and a use leave on the body
-//! (`Commands::AttackEnd` 0x00746B30, `UseAbilityEnd` 0x00746BA0) run there too, before the shared end's.
+//! starts that read the body or the scripts' functions run as the command starts ([`start_next`]): a deathblow's adds
+//! its cast's play ([`deathblow`]), an attack's and a use's their first steps. The ends an attack and a use leave on
+//! the body (`Commands::AttackEnd` 0x00746B30, `UseAbilityEnd` 0x00746BA0) run there too, before the shared end's.
 //!
 //! What the command asks of the creature's body (its clips, its root motion, its drawn place) and of the level (the use
 //! spot's and the jump's searches, the rays) it asks of its [`CommandHost`], an attack's and a use's own questions of
-//! their hosts within it ([`CommandHost::attacking`], [`CommandHost::using`]); the app answers with Bevy's players and the
-//! install.
+//! their hosts within it ([`CommandHost::attacking`], [`CommandHost::using`]); the app answers with Bevy's players and
+//! the install.
 
 use crate::ai::move_update::PathContext;
 use crate::ai::movement::Motion;
@@ -71,9 +72,10 @@ pub(super) mod use_ability;
 pub(super) mod use_object;
 pub(super) mod wait;
 
-/// What the creature's update hands the command step: the game (the world, the install's tables and scripts), the area's path context, the creature, the creatures' clock (seconds), the frame's milliseconds and the
-/// creature's own. The walk grid is the world's, asked of it where a step reads or writes it
-/// ([`World::walk_grid_of`]), so a stamp a script makes inside the step is read by what follows it.
+/// What the creature's update hands the command step: the game (the world, the install's tables and scripts), the
+/// area's path context, the creature, the creatures' clock (seconds), the frame's milliseconds and the creature's own.
+/// The walk grid is the world's, asked of it where a step reads or writes it ([`World::walk_grid_of`]), so a stamp a
+/// script makes inside the step is read by what follows it.
 pub struct StepCx<'a, 'f> {
     pub game: &'a mut Game<'f>,
     pub ctx: PathContext<'a>,
@@ -99,24 +101,26 @@ pub trait CommandHost<N> {
     fn strafes(&self) -> bool;
     /// `HasAnimation` (0x00694E70): a node of the creature's trees for the row.
     fn has_clip(&self, row: i32) -> bool;
-    /// A flight clip's events as `CSSubActionHandler::Fly` (0x007A2B60) reads them; none where the creature has no clip for the row.
+    /// A flight clip's events as `CSSubActionHandler::Fly` (0x007A2B60) reads them; none where the creature has no clip
+    /// for the row.
     fn fly_clip(&self, row: i32) -> Option<FlyClip>;
     /// `CCCreature::AnimationStepLength` (0x006957A0) of the row, seconds.
     fn step_seconds(&self, world: &World, object: u32, row: i32) -> f32;
     /// The seconds of the clip of the creature's own node for the row (the entry `ModelAnimationTree::GetClipLength`
     /// 0x00813E60 reads over its trees, a Replacement's clip not counted); none where its trees have no such node.
     fn clip_seconds(&self, row: i32) -> Option<f32>;
-    /// The seconds of the clip the creature plays for the row, its own node's or the one it was given in its place; none
-    /// where it has no clip for the row.
+    /// The seconds of the clip the creature plays for the row, its own node's or the one it was given in its place;
+    /// none where it has no clip for the row.
     fn played_clip_seconds(&self, row: i32) -> Option<f32>;
-    /// The row the creature shows (`CCObject::GetPlayingAnimation` 0x006956B0): that of its last play, 0 before the first.
+    /// The row the creature shows (`CCObject::GetPlayingAnimation` 0x006956B0): that of its last play, 0 before the
+    /// first.
     fn playing_row(&self) -> i32;
     /// What is left of the stop clip's travel (`MovementController::StopClipTravelLeft` 0x00A636B0).
     fn stop_left(&self, world: &World, object: u32) -> f32;
-    /// The placeable's use spot (`CCPlaceable::GetUseSpot` 0x0074F240) for a user at `user` of that personal space and eye
-    /// height; `retry` its 5th argument; `probe` the user's, for IsLocationSafe's ray in its GetSafeLocation calls. None where
-    /// its melee ring has no room. `target` is the placeable's id in `world`, whose place, model state, local variables
-    /// and placeable's part the spot reads.
+    /// The placeable's use spot (`CCPlaceable::GetUseSpot` 0x0074F240) for a user at `user` of that personal space and
+    /// eye height; `retry` its 5th argument; `probe` the user's, for IsLocationSafe's ray in its GetSafeLocation calls.
+    /// None where its melee ring has no room. `target` is the placeable's id in `world`, whose place, model state,
+    /// local variables and placeable's part the spot reads.
     fn use_spot(
         &self,
         grid: &WalkGrid,
@@ -141,9 +145,9 @@ pub trait CommandHost<N> {
     fn enter_idle(&mut self);
     /// A move's cycle where the controller is moving already (a move retargeted, a path found again).
     fn begin_move(&mut self);
-    /// `CSSubActionHandler::SetWeaponState` (0x007A4F90) with its overlay set, as a walk's first run calls it with its int 2,
-    /// `mode` ([`crate::game::performing::weapon_state_wanted`]: 0 nothing, 2 sheathes, any other draws): weapons not as asked
-    /// are drawn or sheathed over the legs' clip, as asked only the combat trees follow.
+    /// `CSSubActionHandler::SetWeaponState` (0x007A4F90) with its overlay set, as a walk's first run calls it with its
+    /// int 2, `mode` ([`crate::game::performing::weapon_state_wanted`]: 0 nothing, 2 sheathes, any other draws):
+    /// weapons not as asked are drawn or sheathed over the legs' clip, as asked only the combat trees follow.
     fn set_weapon_state(&mut self, world: &mut World, object: u32, mode: i32, now: f32);
     /// A clip left as a command's end leaves it (`Commands::PlayAnimationEnd` 0x00746E80 stops none): a loop goes on, a
     /// one-shot runs to its end and hands on to what follows `row` in the animation table (`CCObject::
@@ -153,40 +157,41 @@ pub trait CommandHost<N> {
     fn play_looping(&mut self, row: i32);
     /// The row's clip played at `blend`, looping or once (`CCCreature::Play` 0x006AA7E0), where the creature has one.
     fn play_row(&mut self, row: i32, blend: Blend, looping: bool);
-    /// The row's clip, playing, given its placement (`ApplyAnimationPlacement` 0x007A3370): its root motion eased to the
-    /// placement's target over `seconds`, the step's length.
+    /// The row's clip, playing, given its placement (`ApplyAnimationPlacement` 0x007A3370): its root motion eased to
+    /// the placement's target over `seconds`, the step's length.
     fn clip_placed(&mut self, row: i32, seconds: f32, placement: Placement);
-    /// The row's clip played on another creature, the partner of this one's interaction, at `blend`, looping or once, and
-    /// placed where a placement is given (`PlayClipWithPlacement` 0x007A6C10 on the partner, 0x007A7261); nothing where the
-    /// partner has no clip for the row.
+    /// The row's clip played on another creature, the partner of this one's interaction, at `blend`, looping or once,
+    /// and placed where a placement is given (`PlayClipWithPlacement` 0x007A6C10 on the partner, 0x007A7261); nothing
+    /// where the partner has no clip for the row.
     fn play_on_partner(&mut self, partner: u32, row: i32, blend: Blend, looping: bool, placement: Option<Placement>);
     /// The clips of `row` and of what its TransitionTo leads on to made ready, where the creature's clips were not
     /// fetched with them: a deathblow's cast, known only when the blow starts.
     fn fetch_clips(&mut self, row: i32);
-    /// What a deathblow's start reads of this creature's figure and of its `target`'s ([`deathblow::DeathblowFigures`]).
+    /// What a deathblow's start reads of this creature's figure and of its `target`'s
+    /// ([`deathblow::DeathblowFigures`]).
     fn deathblow_figures(&self, target: u32) -> deathblow::DeathblowFigures;
     /// The next draw of the body's own generator, for a pick the engine makes with `rand()` among a deathblow's rows.
     fn random(&mut self) -> u32;
     /// The draw or sheathe (sub-action 48, `CSSubActionHandler::DrawOrSheathe` 0x007A26E0) on `command`'s data (a
-    /// Sheathing command's, or a weapon switch's draw: [`sheathing`]): the seconds of the clip it plays, none where it is
-    /// done at once (the weapons as asked already, or no clip for the change).
+    /// Sheathing command's, or a weapon switch's draw: [`sheathing`]): the seconds of the clip it plays, none where it
+    /// is done at once (the weapons as asked already, or no clip for the change).
     fn sheathing(&mut self, world: &mut World, object: u32, command: &CommandData, now: f32) -> Option<f32>;
-    /// The flight clip's own event 0x23 turns the controller off when the clip reaches it (`CCCreature::OnAnimationEvent`
-    /// 0x006C0BF0, case 0x23): at this time.
+    /// The flight clip's own event 0x23 turns the controller off when the clip reaches it
+    /// (`CCCreature::OnAnimationEvent` 0x006C0BF0, case 0x23): at this time.
     fn controller_off_at(&mut self, at: f32);
     /// The ended commands' shared end (`Commands::EndShared` 0x00746900) on the body.
     fn end_commands(&mut self, world: &mut World, object: u32);
     /// `AttackEnd`'s pause (0x00746B50): stopped where it is, row 1 played through the creature's slot 44 at speed 1.0
     /// with the blend code -2.0 (0x00AFF63C), a fade over a fifth of the clip.
     fn pause_at_end(&mut self);
-    /// An attack's questions of the body and the scene ([`AttackHost`]) answered within `run`, with the creatures' clock
-    /// and the creature's milliseconds.
+    /// An attack's questions of the body and the scene ([`AttackHost`]) answered within `run`, with the creatures'
+    /// clock and the creature's milliseconds.
     fn attacking(&mut self, now: f32, ms: f32, run: &mut dyn FnMut(&mut dyn AttackHost));
     /// A use of an ability's questions of the body and the scene ([`UseHost`]) answered within `run`, as
     /// [`Self::attacking`].
     fn using(&mut self, now: f32, ms: f32, run: &mut dyn FnMut(&mut dyn UseHost));
-    /// A projectile a use launched (the creature's slot 61, 0x006B6F60), made as the world object `projectile`: the host
-    /// puts it at the caster's hold node it leaves from and sounds its launch.
+    /// A projectile a use launched (the creature's slot 61, 0x006B6F60), made as the world object `projectile`: the
+    /// host puts it at the caster's hold node it leaves from and sounds its launch.
     fn launched(&mut self, projectile: u32, launched: &Launched);
 
     /// A line for the script trace.
@@ -205,9 +210,9 @@ fn announce<N>(host: &mut dyn CommandHost<N>, line: String) {
     host.say(line);
 }
 
-/// The exe's stop (`Commands::EndShared` 0x00746A0C: `RequestStop` 0x00A63AC0 unless the keys drive it, [`crate::game::end_shared`]),
-/// its pause playing where it was already standing; a walker that was moving goes to state 3 and its stop clip hands back to
-/// the pause.
+/// The exe's stop (`Commands::EndShared` 0x00746A0C: `RequestStop` 0x00A63AC0 unless the keys drive it,
+/// [`crate::game::end_shared`]), its pause playing where it was already standing; a walker that was moving goes to
+/// state 3 and its stop clip hands back to the pause.
 pub(super) fn stand<N>(host: &mut dyn CommandHost<N>) {
     let w = host.parts().1;
     let driven = w.driven;
@@ -222,9 +227,9 @@ pub(super) fn stand<N>(host: &mut dyn CommandHost<N>) {
 /// ended in the step.
 pub fn step_commands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
     let object = cx.object;
-    // The step runs only for an active object (its byte +0x2C5, `CMP byte ptr [ESI + 0x2c5], 0x0 / JZ 0x0073d44f`): one made
-    // inactive earlier in its own update (its heartbeat's SetObjectActive) neither runs its sub-action nor begins the next
-    // command, as the head's end of a finished one (`World::take_finished`) does not.
+    // The step runs only for an active object (its byte +0x2C5, `CMP byte ptr [ESI + 0x2c5], 0x0 / JZ 0x0073d44f`): one
+    // made inactive earlier in its own update (its heartbeat's SetObjectActive) neither runs its sub-action nor begins
+    // the next command, as the head's end of a finished one (`World::take_finished`) does not.
     if !cx.game.world.activity(object).is_some_and(|o| o.active) {
         return;
     }
@@ -247,12 +252,12 @@ pub fn step_commands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) 
     }
 }
 
-/// The step of the commands of an object that is no creature, at the end of its update (`CCPlaceable::Update` 0x0074DA40,
-/// `CCItem::Update` 0x00752B40, `CCTrigger::Update` 0x00798DB0, the area of effect's 0x007E4AF0, each calling
-/// `StepCommands` 0x0073D320 last): for an active object, the queue's head started when nothing is under way, then the
-/// list run for the object's timer step. Of the steps a start adds only the wait is carried out for such an object;
-/// the starts that need a creature add nothing for it ([`crate::game::carry_out::sub_actions::adds_nothing`]), so their
-/// command ends with success at the next step.
+/// The step of the commands of an object that is no creature, at the end of its update (`CCPlaceable::Update`
+/// 0x0074DA40, `CCItem::Update` 0x00752B40, `CCTrigger::Update` 0x00798DB0, the area of effect's 0x007E4AF0, each
+/// calling `StepCommands` 0x0073D320 last): for an active object, the queue's head started when nothing is under way,
+/// then the list run for the object's timer step. Of the steps a start adds only the wait is carried out for such an
+/// object; the starts that need a creature add nothing for it ([`crate::game::carry_out::sub_actions::adds_nothing`]),
+/// so their command ends with success at the next step.
 pub fn step_object_commands(world: &mut World, tables: &dyn Data, object: u32, update_ms: f32) {
     if !world.activity(object).is_some_and(|o| o.active) {
         return;
@@ -373,9 +378,9 @@ fn end_on_body<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
     }
 }
 
-/// One step's handler by its kind (`CSSubActionHandler::Execute` 0x007A7300 calling the handler of the record's type, and
-/// `CSSubActionHandler::CommandStep` 0x007A1E40 its step table by the record's int 0), for
-/// the runner ([`run_current_command`]). An attack's blow runs for a dead owner too, whose own test fails it (a swing's -1,
+/// One step's handler by its kind (`CSSubActionHandler::Execute` 0x007A7300 calling the handler of the record's type,
+/// and `CSSubActionHandler::CommandStep` 0x007A1E40 its step table by the record's int 0), for the runner
+/// ([`run_current_command`]). An attack's blow runs for a dead owner too, whose own test fails it (a swing's -1,
 /// 0x007A8820); the other steps after the draw do nothing for a dead creature, as its body's carriers did nothing for
 /// it before the list.
 fn run_sub_action<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, entry: &mut Entry) -> Answer {

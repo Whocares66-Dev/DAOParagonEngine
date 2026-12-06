@@ -7,20 +7,21 @@
 //!
 //! In order ([`begin_deathblow`]):
 //! 1. the two figures are read from the body: what the blow's choice asks that the world does not hold;
-//! 2. the start runs ([`deathblow_start`](crate::game::combat::deathblow::deathblow_start)): an attacker that is no combat humanoid starts nothing; else its movement is
-//!    stopped dead, the row, the placement and the victim are chosen, the victim is killed, lent trees are applied and
-//!    the pair is bound;
+//! 2. the start runs ([`deathblow_start`](crate::game::combat::deathblow::deathblow_start)): an attacker that is no
+//!    combat humanoid starts nothing; else its movement is stopped dead, the row, the placement and the victim are
+//!    chosen, the victim is killed, lent trees are applied and the pair is bound;
 //! 3. a start that added no cast (no humanoid, a refused weapon, a row with no cast animation) leaves a command with
 //!    nothing to do, which ends with success at the attacker's next step;
 //! 4. else the body makes the cast's clips ready, and the cast's play is put on the command's list
 //!    ([`PlayingAnimation::added_by_start`], byte 0, so a soft clear ends the blow), which the runner runs in the same
 //!    step (`super::play_animation`): placed against the victim, its movement controller out of the others' way until
 //!    the clip's time is out. The start turns nothing itself (0x00745E10 writes no orientation): the attacker comes to
-//!    face its victim by the cast's placement (`ComputeClipPlacement` 0x007A5A30 gives the yaw toward the victim, or the
-//!    table row's), which the clip's root motion carries out over the placement's share of the clip
+//!    face its victim by the cast's placement (`ComputeClipPlacement` 0x007A5A30 gives the yaw toward the victim, or
+//!    the table row's), which the clip's root motion carries out over the placement's share of the clip
 //!    (`ApplyAnimationPlacement` 0x007A3370, `RootMotion::Update` 0x00A65ED0), and only for a clip with a gob track or
 //!    a root motion made to run without one (`RootMotion::Start` 0x00A65BD0, the test at 0x00A65ED0's head);
-//! 5. the attacker takes hold of the time scale and, with a placement, of the camera's follow ([`World::deathblow_begun`]).
+//! 5. the attacker takes hold of the time scale and, with a placement, of the camera's follow
+//!    ([`World::deathblow_begun`]).
 //!
 //! Stands for `Commands::DeathblowStart` (0x00745E10) as the command's start handler, which reads the attacker's body
 //! and so runs in the creature's step ([`super::step_commands`]) as the command is started. The end is

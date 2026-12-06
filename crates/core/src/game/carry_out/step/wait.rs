@@ -2,10 +2,10 @@
 //! a time.
 //!
 //! For the game: a scripted Wait and the delay before a Sheathing's draw (the exe's group move waits with it too, which
-//! the body's state carries here: `Carrying::start_at`). In order: its
-//! first run takes its milliseconds as its length (the runner counted none of that step against a length of 0), then each
-//! run answers done once the owner's later steps have filled the length (the runner counts them, `RunCurrentCommand`
-//! 0x0073CB60), and fails with -1 for an owner that is dead.
+//! the body's state carries here: `Carrying::start_at`). In order: its first run takes its milliseconds as its length
+//! (the runner counted none of that step against a length of 0), then each run answers done once the owner's later
+//! steps have filled the length (the runner counts them, `RunCurrentCommand` 0x0073CB60), and fails with -1 for an
+//! owner that is dead.
 
 use crate::game::carry_out::step::{CommandHost, StepCx, announce};
 use crate::game::carry_out::sub_actions::{Answer, Entry};
@@ -15,8 +15,8 @@ use crate::world::World;
 /// One run of a wait of `ms` milliseconds (`CSSubActionHandler::Wait` 0x007A20C0): a length of 0 takes `ms` (its data's
 /// int 0); an owner `ForScript_IsDead` names fails it with -1; it is done once nothing is left of its length
 /// (`SubAction::RemainingMs` 0x007A1AE0 below 1). A wait that is its command's last step plays the pause as it ends
-/// (departure: the exe's wait plays nothing; the body's carrier played it at a Wait command's end before the list, and the
-/// pause stands until the body is told otherwise).
+/// (departure: the exe's wait plays nothing; the body's carrier played it at a Wait command's end before the list, and
+/// the pause stands until the body is told otherwise).
 pub(super) fn wait<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, entry: &mut Entry, ms: i32) -> Answer {
     let answer = wait_answer(cx.game.world, cx.object, entry, ms);
     if answer != Answer::Done {
@@ -35,8 +35,8 @@ pub(super) fn wait<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, en
     Answer::Done
 }
 
-/// The wait's rule itself, for any owner (`CSSubActionHandler::Wait` 0x007A20C0): its length taken from `ms` where it has
-/// none, -1 for an owner `ForScript_IsDead` names, done once nothing is left of its length.
+/// The wait's rule itself, for any owner (`CSSubActionHandler::Wait` 0x007A20C0): its length taken from `ms` where it
+/// has none, -1 for an owner `ForScript_IsDead` names, done once nothing is left of its length.
 pub(super) fn wait_answer(world: &World, object: u32, entry: &mut Entry, ms: i32) -> Answer {
     if entry.length_ms == 0 {
         entry.length_ms = ms;

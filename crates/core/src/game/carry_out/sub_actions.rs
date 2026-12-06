@@ -2,17 +2,17 @@
 //!
 //! For the game a command (wait, walk there, use that door, talk to her) is not one long action but a short list of
 //! steps. When the owner's step starts a command, its kind's start puts the command's steps on the owner's list
-//! ([`started`], the exe's start handlers through `CCObject::AddSubAction` 0x0073D4D0). Each later step of the owner runs
-//! the list from its front with the step's milliseconds (the runner, [`crate::game::carry_out::step_commands`]): the
-//! front's handler answers going on, done or a failure; a done one leaves the list and the next runs with the time left;
-//! the command is over when the list is empty, and the owner's next step ends it with success. A handler may add steps
-//! behind it (a flight's clip). A clear empties the list ([`SubActionList::release`]), and a soft clear asks the front's
-//! byte whether it gives way ([`SubActionList::front_gives_way`]). A save writes the list as it stands
+//! ([`started`], the exe's start handlers through `CCObject::AddSubAction` 0x0073D4D0). Each later step of the owner
+//! runs the list from its front with the step's milliseconds (the runner, [`crate::game::carry_out::step_commands`]):
+//! the front's handler answers going on, done or a failure; a done one leaves the list and the next runs with the time
+//! left; the command is over when the list is empty, and the owner's next step ends it with success. A handler may add
+//! steps behind it (a flight's clip). A clear empties the list ([`SubActionList::release`]), and a soft clear asks the
+//! front's byte whether it gives way ([`SubActionList::front_gives_way`]). A save writes the list as it stands
 //! ([`SubActionList::saved`]) and a load reads it back ([`loaded`]); no start runs again.
 //!
 //! In order: the list ([`SubActionList`], the exe's `CurrentActionQueue` 0x00745AE0 less its command, which is
-//! `Orders::current`), one listed step ([`Entry`]: the exe's `SubAction` record 0x00742120), the kinds and what each keeps
-//! ([`SubAction`]), a handler's answer ([`Answer`]), the runner ([`run_current_command`] over its owner's side,
+//! `Orders::current`), one listed step ([`Entry`]: the exe's `SubAction` record 0x00742120), the kinds and what each
+//! keeps ([`SubAction`]), a handler's answer ([`Answer`]), the runner ([`run_current_command`] over its owner's side,
 //! [`Runs`]), the start table ([`started`]) and a load's list ([`loaded`]).
 //!
 //! Every command is its steps here, an attack's ([`crate::game::swing::carry_out`]) and a use of an ability's
@@ -48,18 +48,21 @@ pub enum SubAction {
     /// counted from the step after its first run (its first run gives the entry its length). A save sees it as type 36,
     /// `ms` its int 0.
     Wait { ms: i32 },
-    /// Sub-action 48, `CSSubActionHandler::DrawOrSheathe` 0x007A26E0: the body draws or sheathes (`CommandHost::sheathing`)
-    /// at its first run (`begun` then set), on the data `on` names, and the step is done when its clip's time is out.
+    /// Sub-action 48, `CSSubActionHandler::DrawOrSheathe` 0x007A26E0: the body draws or sheathes
+    /// (`CommandHost::sheathing`) at its first run (`begun` then set), on the data `on` names, and the step is done
+    /// when its clip's time is out.
     DrawOrSheathe { begun: bool, on: DrawOn },
     /// Sub-action 14, `CSSubActionHandler::MoveToLocation` 0x007A99B0: a walk to a place.
     MoveToLocation(MoveToLocation),
-    /// Sub-action 15, `CSSubActionHandler::ApproachRanged` 0x007AA200: a walk to within a range of an object, following it.
+    /// Sub-action 15, `CSSubActionHandler::ApproachRanged` 0x007AA200: a walk to within a range of an object, following
+    /// it.
     ApproachRanged(ApproachRanged),
     /// Sub-action 4, `CSSubActionHandler::ApproachMelee` 0x007AA560: a walk to a placeable's use spot.
     ApproachMelee(ApproachMelee),
     /// Sub-action 52, `CSSubActionHandler::MoveToMultiLocations` 0x007A9BD0: a walk through several places.
     MoveToMultiLocations(Box<PointsWalk>),
-    /// Sub-actions 42, 40 and 39, `CSSubActionHandler::TurnToward` 0x007A51F0 behind each: a turn where the owner stands.
+    /// Sub-actions 42, 40 and 39, `CSSubActionHandler::TurnToward` 0x007A51F0 behind each: a turn where the owner
+    /// stands.
     Turn(Turning),
     /// Sub-action 21, `CSSubActionHandler::UseObject` 0x007A78F0: the use of `target` (its object 0).
     UseObject { target: u32 },
@@ -84,13 +87,13 @@ pub enum SubAction {
     /// Sub-action 51, `CSSubActionHandler::ExecuteEffect` 0x007AAC10: an effect's pose, which the effects carry out and
     /// end; `kept` the record a load put back, which a save writes again while the same effect shows.
     ExecuteEffect { kept: Option<Box<Subaction>> },
-    /// Sub-action 16, `CSSubActionHandler::Drive` 0x007A8C20: the keys' drive, which the steering carries out each frame
-    /// and ends (`crate::ai::drive`).
+    /// Sub-action 16, `CSSubActionHandler::Drive` 0x007A8C20: the keys' drive, which the steering carries out each
+    /// frame and ends (`crate::ai::drive`).
     Drive,
-    /// A swing (1), a shot (2), a side turn attack (13) or a conjure (7) that a load put back with its set-up done (flag
-    /// 0 set): its handler then only counts what is left of its length down (`CSSubActionHandler::Swing` 0x007A87C0, the
-    /// conjure's alike), its clip not played again and its impact lost, as the exe's (DAOLib dev/SAVES.md :98). `kind` is
-    /// its type.
+    /// A swing (1), a shot (2), a side turn attack (13) or a conjure (7) that a load put back with its set-up done
+    /// (flag 0 set): its handler then only counts what is left of its length down (`CSSubActionHandler::Swing`
+    /// 0x007A87C0, the conjure's alike), its clip not played again and its impact lost, as the exe's (DAOLib
+    /// dev/SAVES.md :98). `kind` is its type.
     CountedDown { kind: u32 },
     /// Sub-action 4 or 15 of an attack, its approach (`ApproachMelee` 0x007AA560, `ApproachRanged` 0x007AA200).
     AttackApproach(Box<AttackApproach>),
@@ -108,8 +111,8 @@ pub enum SubAction {
     BeginAgain { first: u32 },
 }
 
-/// The data a draw or sheathe runs on: its command's own (a Sheathing's, `Commands::SheathingStart` 0x007429F0), or fresh
-/// data asking a draw (a weapon switch's, int 0 of 1 at 0x00743631).
+/// The data a draw or sheathe runs on: its command's own (a Sheathing's, `Commands::SheathingStart` 0x007429F0), or
+/// fresh data asking a draw (a weapon switch's, int 0 of 1 at 0x00743631).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DrawOn {
     Command,
@@ -127,7 +130,8 @@ pub(crate) const SUBACTION_USE_OBJECT: u32 = 21;
 pub(crate) const SUBACTION_TALK: u32 = 12;
 /// Sub-action 53's type, the interaction's sync animation (`PUSH 0x35` at 0x007438F9).
 pub(crate) const SUBACTION_INTERACT: u32 = 53;
-/// Sub-action 5's type, a PlayAnimation's tree change (`AddSubAction(5, ..)` in `Commands::PlayAnimationStart` 0x00744870).
+/// Sub-action 5's type, a PlayAnimation's tree change (`AddSubAction(5, ..)` in `Commands::PlayAnimationStart`
+/// 0x00744870).
 pub(crate) const SUBACTION_APPLY_TREE: u32 = 5;
 /// The keys' drive (16, `CSSubActionHandler::Drive` 0x007A8C20).
 const SUBACTION_DRIVE: u32 = 16;
@@ -170,8 +174,8 @@ impl SubAction {
         }
     }
 
-    /// The step's data as a save writes it (`SubAction::Write` 0x00743C70 then `CDataArrays::WriteToSave`): each kind's own
-    /// fields at the indices its handler reads them from; the steps that read only their command's data have none.
+    /// The step's data as a save writes it (`SubAction::Write` 0x00743C70 then `CDataArrays::WriteToSave`): each kind's
+    /// own fields at the indices its handler reads them from; the steps that read only their command's data have none.
     fn write(&self, command: &CommandData, record: &mut Subaction) {
         match self {
             Self::Wait { ms } => record.data.set_ints(vec![*ms]),
@@ -203,9 +207,9 @@ impl SubAction {
             Self::SwitchWeaponSet { set } => record.data.set_ints(vec![*set]),
             Self::ExecuteEffect { kept: Some(kept) } => *record = (**kept).clone(),
             Self::CountedDown { .. } => record.data.set_flags(vec![1]),
-            // `AttackStart` (0x00742FD0): object 0 the target on each; the ranged approach's float 0 the range and float 1
-            // both spaces (0x00743110), the melee one's float 3 the attacker's space (0x007431B5); 50's int 1 the choice,
-            // 2 the shot (read by `AttackPrepare` 0x007A6150 at 0x007A61FE).
+            // `AttackStart` (0x00742FD0): object 0 the target on each; the ranged approach's float 0 the range and
+            // float 1 both spaces (0x00743110), the melee one's float 3 the attacker's space (0x007431B5); 50's int 1
+            // the choice, 2 the shot (read by `AttackPrepare` 0x007A6150 at 0x007A61FE).
             Self::AttackApproach(step) => {
                 record.data.set_objects(vec![step.order.target]);
                 record.data.set_floats(match step.order.ranged {
@@ -260,8 +264,8 @@ impl SubAction {
     }
 
     /// An attack's step read back from a save's record (`CurrentActionQueue::Read` 0x00747100), its order from the
-    /// record's own data as [`Self::write`] wrote it; a blow set up (flag 0) comes back counting down what is left of it.
-    /// The approach's countdown is armed again from the command's float 5, as its first run arms it (flag 0 written
+    /// record's own data as [`Self::write`] wrote it; a blow set up (flag 0) comes back counting down what is left of
+    /// it. The approach's countdown is armed again from the command's float 5, as its first run arms it (flag 0 written
     /// cleared, 0x00743C9F).
     fn read_attack(command: &CommandData, record: &Subaction) -> Option<Self> {
         use crate::game::commands::{SUBACTION_PENDING, SUBACTION_TURN_OBJECT};
@@ -481,8 +485,9 @@ pub(crate) trait Runs {
 /// handler runs. Going on, it stays at the front and the step's time is all used; done, it leaves the list and the walk
 /// starts at the front again with the time it did not use; a failure is answered at once. A command ended while a
 /// handler ran (a script's clear, a failure the handler ended itself) ends the walk with nothing more to end (the exe
-/// answers -2 there, 0x0073CC55, to a `ClearCurrentCommand` that finds no command); a list let go under a handler by its
-/// carrier's success ([`World::complete`]) is the command done. Answers the last handler's answer, done for an empty list.
+/// answers -2 there, 0x0073CC55, to a `ClearCurrentCommand` that finds no command); a list let go under a handler by
+/// its carrier's success ([`World::complete`]) is the command done. Answers the last handler's answer, done for an
+/// empty list.
 pub(crate) fn run_current_command(runs: &mut dyn Runs, object: u32, step_ms: i32) -> Answer {
     let current = |world: &World| world.orders(object).and_then(|o| o.current.as_ref()).map(|c| c.id);
     let Some(command) = current(runs.world()) else {
@@ -529,8 +534,8 @@ pub(crate) fn run_current_command(runs: &mut dyn Runs, object: u32, step_ms: i32
 #[derive(Clone, Debug, Default)]
 pub struct SubActionList {
     entries: Vec<Entry>,
-    /// The step whose handler runs now (+8 set), none between runs: its uninterruptible byte and its type, which the exe
-    /// reads off the list's front, where the running step stays while its handler runs.
+    /// The step whose handler runs now (+8 set), none between runs: its uninterruptible byte and its type, which the
+    /// exe reads off the list's front, where the running step stays while its handler runs.
     running: Option<Running>,
     /// The list was released while a step's handler ran (+4, `ReleaseSubActions` 0x00745B10): that step does not come
     /// back.
@@ -566,11 +571,11 @@ impl SubActionList {
         &self.entries
     }
 
-    /// `CCCreature::ForScript_IsConjuring` (0x0073C7B0): the type of the list's front step (the record's +0, read through
-    /// the queue's list at +0xC), none for an empty list (the null test at 0x0073C7C7). IsConjuring (0x00659CC0) asks it
-    /// for the conjure, 7. The step whose handler runs is the front while it runs (`RunCurrentCommand` 0x0073CB60 takes
-    /// it off the list only after `Execute` returns), so a script that step runs is answered with that step's type, not
-    /// the type of the one behind it.
+    /// `CCCreature::ForScript_IsConjuring` (0x0073C7B0): the type of the list's front step (the record's +0, read
+    /// through the queue's list at +0xC), none for an empty list (the null test at 0x0073C7C7). IsConjuring
+    /// (0x00659CC0) asks it for the conjure, 7. The step whose handler runs is the front while it runs
+    /// (`RunCurrentCommand` 0x0073CB60 takes it off the list only after `Execute` returns), so a script that step runs
+    /// is answered with that step's type, not the type of the one behind it.
     pub(crate) fn front_type(&self) -> Option<u32> {
         match self.running {
             Some(running) => Some(running.number),
@@ -578,8 +583,8 @@ impl SubActionList {
         }
     }
 
-    /// Whether a soft clear ends the command (`ClearCurrentCommand` 0x0073C730 at 0x0073C76D..0x0073C77F): an empty list
-    /// does, and a front step (the running one first) whose byte is clear.
+    /// Whether a soft clear ends the command (`ClearCurrentCommand` 0x0073C730 at 0x0073C76D..0x0073C77F): an empty
+    /// list does, and a front step (the running one first) whose byte is clear.
     pub(crate) fn front_gives_way(&self) -> bool {
         match self.running {
             Some(running) => !running.uninterruptible,
@@ -723,14 +728,16 @@ impl SubActionList {
     }
 }
 
-/// The steps a command's start puts on its owner's list (the start handlers of `CSCommandHandler::Initialize` 0x00747480,
-/// each through `AddSubAction` 0x0073D4D0), none where the start adds nothing for this owner ([`adds_nothing`]). `data`
-/// is the game's tables, which a talk's and an interaction's starts read (the owner's personal space, the sync table).
+/// The steps a command's start puts on its owner's list (the start handlers of `CSCommandHandler::Initialize`
+/// 0x00747480, each through `AddSubAction` 0x0073D4D0), none where the start adds nothing for this owner
+/// ([`adds_nothing`]). `data` is the game's tables, which a talk's and an interaction's starts read (the owner's
+/// personal space, the sync table).
 /// - a Wait, its one wait (`Commands::WaitStart` 0x00742950: 36 on a copy of the data, byte 0, untimed, its int 0 the
 ///   milliseconds);
-/// - a Sheathing by a creature, the wait of its int 1 and then the draw or sheathe (`Commands::SheathingStart` 0x007429F0:
-///   36 with byte 0, then 48 with byte 1);
-/// - a move to a location, its delay's wait, the walk and the turn to its facing (0x00745630, [`move_to_location_start`]);
+/// - a Sheathing by a creature, the wait of its int 1 and then the draw or sheathe (`Commands::SheathingStart`
+///   0x007429F0: 36 with byte 0, then 48 with byte 1);
+/// - a move to a location, its delay's wait, the walk and the turn to its facing (0x00745630,
+///   [`move_to_location_start`]);
 /// - a turn, the turn to its facing (`Commands::TurnStart` 0x00742200, [`turn_start`]);
 /// - a move to an object, the walk to it or to a placeable's use spot (0x00746F00, [`move_to_object_start`]);
 /// - a use of an object, the walk to its use spot and the use (0x00745920, [`use_object_start`]);
@@ -744,8 +751,8 @@ impl SubActionList {
 /// - an ExecuteEffect, its pose (`Commands::ExecuteEffectStart` 0x00742B70: 51 with byte 0);
 /// - a drive, the keys' drive (`Commands::DriveStart` 0x00745870: 16 with byte 0);
 /// - a deathblow, an attack and a use of an ability nothing here: their starts read the owner's body or the scripts'
-///   functions (a deathblow's figures and generator; an attack's weapon and spaces, `Commands::AttackStart` 0x00742FD0; a
-///   use's checks and clip lengths, `Commands::UseAbilityStart` 0x00743F50) and add their steps themselves
+///   functions (a deathblow's figures and generator; an attack's weapon and spaces, `Commands::AttackStart` 0x00742FD0;
+///   a use's checks and clip lengths, `Commands::UseAbilityStart` 0x00743F50) and add their steps themselves
 ///   (`crate::game::carry_out::step`);
 /// - any other kind nothing (`Commands::DefaultStart` 0x007425A0 adds none, and the command ends with success).
 pub fn started(world: &World, tables: &dyn Data, object: u32, command: &CommandData) -> Vec<Entry> {
@@ -780,9 +787,10 @@ pub fn started(world: &World, tables: &dyn Data, object: u32, command: &CommandD
 }
 
 /// `Commands::PlayAnimationStart` (0x00744870): the play (37 on the copy of the command's data it makes, byte 1 unless
-/// the command's flag 7 is set: `GetFlag(7) == 0`, `SETZ` at 0x0074497B; the idle twitch sets flag 7, `UpdateIdleTwitch`
-/// 0x006AB6E0), with the tree change the command carries (sub-action 5, byte 0) at the front for the kinds that put a
-/// tree on and at the back for the kind that takes one off ([`crate::game::performing::animation_tree_order`]).
+/// the command's flag 7 is set: `GetFlag(7) == 0`, `SETZ` at 0x0074497B; the idle twitch sets flag 7,
+/// `UpdateIdleTwitch` 0x006AB6E0), with the tree change the command carries (sub-action 5, byte 0) at the front for the
+/// kinds that put a tree on and at the back for the kind that takes one off
+/// ([`crate::game::performing::animation_tree_order`]).
 fn play_animation_start(command: &CommandData) -> Vec<Entry> {
     use crate::game::commands::queue::PLAY_INTERRUPTIBLE_FLAG;
     let play = Entry::new(
@@ -827,10 +835,11 @@ fn switch_weapon_sets_start(world: &World, object: u32, command: &CommandData) -
 /// - a use of an ability whose conjure was set up before the save (flag 0 set) comes back as that step counting down
 ///   what is left of it ([`SubAction::CountedDown`]); any other comes back as a step that begins the use again
 ///   ([`SubAction::BeginAgain`]: the use's state is not in the records);
-/// - any other command, an attack too, comes back with its steps as saved, each with its byte, time and data (the walks'
-///   flag 0 a save writes cleared, so each walk is set up again from where its creature stands: `SubAction::Write`
-///   0x00743C70 at 0x00743C9F; an attack's blow set up counting down what is left of it); a list with none of its steps
-///   left begins the command's steps again where that needs no world (a wait, a sheathing), else is empty.
+/// - any other command, an attack too, comes back with its steps as saved, each with its byte, time and data (the
+///   walks' flag 0 a save writes cleared, so each walk is set up again from where its creature stands:
+///   `SubAction::Write` 0x00743C70 at 0x00743C9F; an attack's blow set up counting down what is left of it); a list
+///   with none of its steps left begins the command's steps again where that needs no world (a wait, a sheathing), else
+///   is empty.
 ///
 /// An empty saved list is an empty list: the command is done and ends at its owner's first step.
 pub fn loaded(command: &CommandData, saved: Vec<Subaction>) -> Vec<Entry> {
@@ -864,9 +873,9 @@ pub fn loaded(command: &CommandData, saved: Vec<Subaction>) -> Vec<Entry> {
     }
 }
 
-/// A Sheathing's two steps as its start adds them (`Commands::SheathingStart` 0x007429F0): the wait of the command's int 1
-/// milliseconds (36, byte 0, `PUSH 0` at 0x00742A5C), then the draw or sheathe on its data (48, byte 1, `PUSH 0x1` at
-/// 0x00742A99).
+/// A Sheathing's two steps as its start adds them (`Commands::SheathingStart` 0x007429F0): the wait of the command's
+/// int 1 milliseconds (36, byte 0, `PUSH 0` at 0x00742A5C), then the draw or sheathe on its data (48, byte 1, `PUSH
+/// 0x1` at 0x00742A99).
 fn sheathing_steps(command: &CommandData) -> Vec<Entry> {
     vec![
         Entry::giving_way(SubAction::Wait {
@@ -883,14 +892,14 @@ fn sheathing_steps(command: &CommandData) -> Vec<Entry> {
 }
 
 /// Whether a command's start adds no step for this owner, so that the command is under way with an empty list and ends
-/// with success at the owner's next step (`CSCommandHandler::Start` 0x00742DA0 ignores the start's answer; `StepCommands`
-/// 0x0073D320 ends a command with an empty list): CommandEquipItem and CommandUnequipItem always (their start, 0x007421D0,
-/// answers 1 and adds nothing); a move to an object that is not there (0x00746F00); and the starts that add their steps
-/// only through the owner's creature cast (its slot +0x10), for an owner that is no creature: a move to a location
-/// (0x00745630), through places (0x007457C0, `JZ` at 0x007457F7), to an object (0x00746F00), a conversation (0x007452A0,
-/// `JZ 0x00745606` at 0x00745309), a fly (0x00742C30), a sheathing (0x007429F0), a weapon switch (0x00743570), an
-/// ExecuteEffect (0x00742B70), a drive (0x00745870), an attack (0x00742FD0, at 0x00743006) and a use of an ability
-/// (0x00743F50, its creature cast tested with its caster's death before anything is added).
+/// with success at the owner's next step (`CSCommandHandler::Start` 0x00742DA0 ignores the start's answer;
+/// `StepCommands` 0x0073D320 ends a command with an empty list): CommandEquipItem and CommandUnequipItem always (their
+/// start, 0x007421D0, answers 1 and adds nothing); a move to an object that is not there (0x00746F00); and the starts
+/// that add their steps only through the owner's creature cast (its slot +0x10), for an owner that is no creature: a
+/// move to a location (0x00745630), through places (0x007457C0, `JZ` at 0x007457F7), to an object (0x00746F00), a
+/// conversation (0x007452A0, `JZ 0x00745606` at 0x00745309), a fly (0x00742C30), a sheathing (0x007429F0), a weapon
+/// switch (0x00743570), an ExecuteEffect (0x00742B70), a drive (0x00745870), an attack (0x00742FD0, at 0x00743006) and
+/// a use of an ability (0x00743F50, its creature cast tested with its caster's death before anything is added).
 pub(crate) fn adds_nothing(world: &World, object: u32, command: &CommandData) -> bool {
     use crate::game::commands::{
         ATTACK, DRIVE, EQUIP_ITEM, EXECUTE_EFFECT, FLY, MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS,

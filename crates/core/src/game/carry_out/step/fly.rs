@@ -4,10 +4,11 @@
 //! thrown up a ledge), the clip chosen by the distance and the turn. The command's start (`Commands::FlyStart`
 //! 0x00742C30) puts this one step on the list. Its run ([`run`]) fails a place further than 30 m on the ground, or one
 //! with no straight way where the command's flag 0 is clear (-4), and is done where the creature is at the place and
-//! facing it; else it switches the controller's collision off at once where the chosen clip has no event 0x23 (else
-//! at that event, 0x007A2F86), adds the clip's play behind it (sub-action 37 with byte 1, at 0x007A3053:
+//! facing it; else it switches the controller's collision off at once where the chosen clip has no event 0x23 (else at
+//! that event, 0x007A2F86), adds the clip's play behind it (sub-action 37 with byte 1, at 0x007A3053:
 //! [`super::play_animation`], placed at the place with the facing) and is done, so the play runs in the same step.
-//! `Commands::FlyEnd` (0x00747330) switches the collision back on however the command ends (core's `command_completed`).
+//! `Commands::FlyEnd` (0x00747330) switches the collision back on however the command ends (core's
+//! `command_completed`).
 
 use crate::ai::movement;
 use crate::game::carry_out;
@@ -42,9 +43,9 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> 
         .unwrap_or(false);
     // `CCCreature::PersonalSpace` (0x006A21A0, slot 0x9C), within which the turn clips by angle are asked.
     let personal_space = reach::per_space(cx.game.world, cx.game.tables(), object);
-    // The grid `CanWalkStraight` looks up is the from location's area's (+0x20), and Fly gives both of its locations the
-    // creature's own area (+0x254 read at 0x007A2D29, stored at 0x007A2D51 and 0x007A2D62), never the command location's:
-    // the grid of that area.
+    // The grid `CanWalkStraight` looks up is the from location's area's (+0x20), and Fly gives both of its locations
+    // the creature's own area (+0x254 read at 0x007A2D29, stored at 0x007A2D51 and 0x007A2D62), never the command
+    // location's: the grid of that area.
     let area = cx.game.world.place(object).map(|p| p.area);
     let world = &*cx.game.world;
     let walks = |from: Vec3, to: Vec3| {

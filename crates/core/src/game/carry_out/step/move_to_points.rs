@@ -6,11 +6,11 @@
 //!
 //! What this holds: [`PointsWalk`], the walk's data and its controller path slots ([`Points`]) and its standing count.
 //!
-//! What happens, in order: the start ([`move_to_points_start`]) puts the walk on the list; its first run makes each place
-//! its approach goal from where the creature stands and runs the walk; each later run is the move update's walk part
-//! (the move target, the step of a creature not drawn, who is in the way, a conversation's space kept) then one run of
-//! the walk ([`crate::ai::multi_move`]), the events it raised run at once on the creature's script. The walk's answer 1
-//! (the last place passed) is the step done; any other but 0 its failure, whose end drops the walk.
+//! What happens, in order: the start ([`move_to_points_start`]) puts the walk on the list; its first run makes each
+//! place its approach goal from where the creature stands and runs the walk; each later run is the move update's walk
+//! part (the move target, the step of a creature not drawn, who is in the way, a conversation's space kept) then one
+//! run of the walk ([`crate::ai::multi_move`]), the events it raised run at once on the creature's script. The walk's
+//! answer 1 (the last place passed) is the step done; any other but 0 its failure, whose end drops the walk.
 //!
 //! In the exe: `Commands::MoveToPointsStart` 0x007457C0, `MoveToMultiLocations` 0x007A9BD0 over the move update
 //! 0x007A9130.
@@ -59,15 +59,15 @@ impl PointsWalk {
 
 impl PointsWalk {
     /// The walk as a save writes it (`SubAction::Write` 0x00743C70, [`crate::ai::multi_move::MultiMove::saved`]): the
-    /// command's data with int 2 the mode and ints 5 and 6 the places walked to and searched to; flag 0 written cleared, so
-    /// a load makes the route again from where the creature stands.
+    /// command's data with int 2 the mode and ints 5 and 6 the places walked to and searched to; flag 0 written
+    /// cleared, so a load makes the route again from where the creature stands.
     pub(in crate::game::carry_out) fn saved(&self, command: &CommandData) -> Subaction {
         self.points.walk.saved(command, self.points.mode)
     }
 
-    /// The walk a save's record holds: the command's walk from the place it was walking to (its int 5), with the mode it
-    /// was started with (int 2, kept as saved: a load does not call the start again, DAOLib dev/SAVES.md, "The command's
-    /// start handler is not called"). None for a command with no place.
+    /// The walk a save's record holds: the command's walk from the place it was walking to (its int 5), with the mode
+    /// it was started with (int 2, kept as saved: a load does not call the start again, DAOLib dev/SAVES.md, "The
+    /// command's start handler is not called"). None for a command with no place.
     pub(in crate::game::carry_out) fn read(command: &CommandData, record: &Subaction) -> Option<Self> {
         let mut from = command.clone();
         let place = record.data.ints().get(PLACE_INT).copied().unwrap_or(0).max(0);
@@ -83,9 +83,9 @@ impl PointsWalk {
     }
 }
 
-/// `Commands::MoveToPointsStart` (0x007457C0) for a creature: the walk through the command's places (sub-action 52), int 2
-/// the weapon-state mode (`GetMovementMode` 0x00745250); nothing for a command with no place, which then ends with
-/// success.
+/// `Commands::MoveToPointsStart` (0x007457C0) for a creature: the walk through the command's places (sub-action 52),
+/// int 2 the weapon-state mode (`GetMovementMode` 0x00745250); nothing for a command with no place, which then ends
+/// with success.
 pub(in crate::game::carry_out) fn move_to_points_start(
     world: &World,
     object: u32,
@@ -118,8 +118,8 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, wal
         }
         return Answer::Done;
     }
-    // Its end drops the walk with no stop clip (`Commands::MoveToPointsEnd` 0x00746DC0 → `CCCreature::DropWalk` 0x006A2A20);
-    // the pause plays, as a move's failed end has it.
+    // Its end drops the walk with no stop clip (`Commands::MoveToPointsEnd` 0x00746DC0 → `CCCreature::DropWalk`
+    // 0x006A2A20); the pause plays, as a move's failed end has it.
     host.parts().1.drop_walk();
     host.play_pause();
     Answer::Failed(answer)
@@ -134,8 +134,8 @@ fn walk_points<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: 
     let object = cx.object;
     let here = host.here();
     let PointsWalk { points, stall, .. } = walk;
-    // The first run (flag 0 clear) makes each place its approach goal (`PlainApproachGoal` 0x007A31C0 with floats 1 and 0,
-    // [`first_goals`]), from where the creature stands.
+    // The first run (flag 0 clear) makes each place its approach goal (`PlainApproachGoal` 0x007A31C0 with floats 1 and
+    // 0, [`first_goals`]), from where the creature stands.
     let goals = (!points.walk.begun).then(|| {
         first_goals(
             cx.game.world,

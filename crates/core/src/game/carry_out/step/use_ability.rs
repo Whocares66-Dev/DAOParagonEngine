@@ -2,12 +2,12 @@
 //! `Conjure` 0x007A66A0, `UseAbility` 0x007A7440), and its end on the caster's body (`Commands::UseAbilityEnd`
 //! 0x00746BA0).
 //!
-//! For the game: a creature told to use an ability walks into range, turns, asks the scripts, conjures and casts; the rule
-//! of each step is the use's ([`crate::game::cast::use_ability::Casting`]). In order: the command's start checks the use
-//! and puts its approach, turn and pending step on the list ([`use_start`]); each run of a step asks the caster's body
-//! through the host's use questions, hands the use's state on to the steps behind it, and after an allowed pending step
-//! puts the conjure and the use behind it ([`run`]); a projectile launched goes to the host to fly; at the end of a use
-//! that did not succeed, the body is handed back ([`use_end`]).
+//! For the game: a creature told to use an ability walks into range, turns, asks the scripts, conjures and casts; the
+//! rule of each step is the use's ([`crate::game::cast::use_ability::Casting`]). In order: the command's start checks
+//! the use and puts its approach, turn and pending step on the list ([`use_start`]); each run of a step asks the
+//! caster's body through the host's use questions, hands the use's state on to the steps behind it, and after an
+//! allowed pending step puts the conjure and the use behind it ([`run`]); a projectile launched goes to the host to
+//! fly; at the end of a use that did not succeed, the body is handed back ([`use_end`]).
 
 use crate::game::carry_out::step::{CommandHost, StepCx, use_object};
 use crate::game::carry_out::sub_actions::{Answer, SubAction};
@@ -25,8 +25,8 @@ pub(super) fn use_start<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
         casting = Casting::begin(game, caster, object, command);
     });
     let Some(casting) = casting else { return };
-    // A melee use's approach at a target that is no creature is the walk to its spot, int 2 the use's stance (`0x00742F20`:
-    // 0 leaves the weapons, 1 draws, 2 sheathes) and float 5 the command's.
+    // A melee use's approach at a target that is no creature is the walk to its spot, int 2 the use's stance
+    // (`0x00742F20`: 0 leaves the weapons, 1 draws, 2 sheathes) and float 5 the command's.
     let mode = match casting.stance {
         None => 0,
         Some(true) => 1,

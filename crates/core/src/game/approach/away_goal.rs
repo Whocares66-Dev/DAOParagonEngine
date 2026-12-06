@@ -30,9 +30,9 @@ const ARC: f64 = 1.26;
 /// A mover on the target's own spot has no direction: it takes a random one (0x00B21168).
 const SAME_SPOT: f32 = 1e-6;
 
-/// The angle step of the fan for a mover of personal space `space` fleeing to `away` metres (0x007A5575..0x007A561F): the
-/// quotient cut toward zero by `_ftol2_sse` (0x008E34F0), whose answer for one past the 32-bit range (a script's `away` near
-/// 0) is 0x80000000, so that the step is then the least (0x007A55CB), not the most.
+/// The angle step of the fan for a mover of personal space `space` fleeing to `away` metres (0x007A5575..0x007A561F):
+/// the quotient cut toward zero by `_ftol2_sse` (0x008E34F0), whose answer for one past the 32-bit range (a script's
+/// `away` near 0) is 0x80000000, so that the step is then the least (0x007A55CB), not the most.
 pub(crate) fn fan_step(space: f32, away: f32) -> i32 {
     // `away` times 1.26 kept as a double (`FSTP double` at 0x007A558C), the space times 360.0 divided by it.
     let v = crate::gui::panels::messages::int(f64::from(space) * 360.0 / (f64::from(away) * ARC));
@@ -40,9 +40,9 @@ pub(crate) fn fan_step(space: f32, away: f32) -> i32 {
 }
 
 /// `CSSubActionHandler::ChooseAwayGoal` (0x007A5450): the point to flee to, or None. `random(n)` is the function's own
-/// stream (`ChooseAwayGoal::s_randomSeed`, [`crate::random::Randoms::away_goal_below`]); `free(point, strict)` is the walk
-/// grid's `IsFree` for the mover (strict: with the crowd flag); `direct(goal)` is the straight-walk test
-/// from where the mover stands (`MovementPath::Direct(0, 1)` 0x00A626F0: creature stamps minded, the placeable counter not).
+/// stream (`ChooseAwayGoal::s_randomSeed`, [`crate::random::Randoms::away_goal_below`]); `free(point, strict)` is the
+/// walk grid's `IsFree` for the mover (strict: with the crowd flag); `direct(goal)` is the straight-walk test from
+/// where the mover stands (`MovementPath::Direct(0, 1)` 0x00A626F0: creature stamps minded, the placeable counter not).
 ///
 /// Left: the compare at 0x007A54B7 takes an unordered squared offset to the spin too (`TEST AH, 0x41`); a place that is
 /// not a number is none the game gives a creature, so only the ordered compare is here.
@@ -56,10 +56,12 @@ pub(crate) fn flee_goal(
     direct: &dyn Fn(Vec2) -> bool,
 ) -> Option<Vec2> {
     let (dx, dy) = (mover.x - target.x, mover.y - target.y);
-    // The squares summed on the x87 stack and stored as a float once (0x007A5483..0x007A54AF), then compared (0x007A54B7).
+    // The squares summed on the x87 stack and stored as a float once (0x007A5483..0x007A54AF), then compared
+    // (0x007A54B7).
     let squared = (f64::from(dx) * f64::from(dx) + f64::from(dy) * f64::from(dy)) as f32;
     let spin = if squared <= SAME_SPOT { random(720) - 360 } else { 0 };
-    // `Vector3::Normalized` (0x00451A30, called at 0x007A551F) of (dx, dy, 0): (1, 0, 0) for a squared length of 1e-6 or less.
+    // `Vector3::Normalized` (0x00451A30, called at 0x007A551F) of (dx, dy, 0): (1, 0, 0) for a squared length of 1e-6
+    // or less.
     let dir = Vec3::new(dx, dy, 0.0).normalized().xy();
     let step = fan_step(space, away);
     let mut offset = random(20) - 10;
@@ -205,9 +207,9 @@ mod tests {
         p.y.atan2(p.x).to_degrees()
     }
 
-    /// 0x007A54B7 (squared ground offset at most 1e-6, 0x00B21168): the spin is drawn (720, less 360), and the direction is
-    /// `Normalized`'s fallback (1, 0, 0) (0x00451A30 at 0x007A551F), not the tiny offset's own; just over the bound no spin
-    /// is drawn and the offset's direction is kept.
+    /// 0x007A54B7 (squared ground offset at most 1e-6, 0x00B21168): the spin is drawn (720, less 360), and the
+    /// direction is `Normalized`'s fallback (1, 0, 0) (0x00451A30 at 0x007A551F), not the tiny offset's own; just over
+    /// the bound no spin is drawn and the offset's direction is kept.
     #[test]
     fn choose_away_goal_0x007a5450_a_mover_on_the_spot_spins_from_the_x_axis() {
         let target = Vec2::new(0.0, 0.0);
@@ -248,8 +250,8 @@ mod tests {
         assert!(goal.x.abs() < 1e-4 && (goal.y - 5.0).abs() < 1e-4, "{goal:?}");
     }
 
-    /// The fan (0x007A565F..0x007A5943): the jitter first, the mirrored angle only once the offset is over 5, each pass a step
-    /// further either way, while the offset is at most 170.
+    /// The fan (0x007A565F..0x007A5943): the jitter first, the mirrored angle only once the offset is over 5, each pass
+    /// a step further either way, while the offset is at most 170.
     #[test]
     fn choose_away_goal_0x007a5450_tries_the_fan_in_order() {
         let tried = std::cell::RefCell::new(Vec::new());
@@ -278,7 +280,8 @@ mod tests {
         );
     }
 
-    /// 0x007A5743..0x007A57B5: a point free, straight and free by the strict count wins at once, with no other point tried.
+    /// 0x007A5743..0x007A57B5: a point free, straight and free by the strict count wins at once, with no other point
+    /// tried.
     #[test]
     fn choose_away_goal_0x007a5450_a_strictly_free_straight_point_wins_at_once() {
         let asked = std::cell::RefCell::new(Vec::new());
@@ -296,8 +299,9 @@ mod tests {
         assert_eq!(asked.into_inner(), [false, true]);
     }
 
-    /// 0x007A57C1..0x007A57D2: the first point free and straight but not strictly free is kept; from then on every first test
-    /// asks the strict count (0x007A5743's flag), so no later loose point replaces it, and it is the answer when the fan ends.
+    /// 0x007A57C1..0x007A57D2: the first point free and straight but not strictly free is kept; from then on every
+    /// first test asks the strict count (0x007A5743's flag), so no later loose point replaces it, and it is the answer
+    /// when the fan ends.
     #[test]
     fn choose_away_goal_0x007a5450_keeps_the_first_loose_point_as_the_fallback() {
         let asked = std::cell::RefCell::new(Vec::new());
@@ -317,8 +321,8 @@ mod tests {
         assert!(asked[2..].iter().all(|&s| s), "{asked:?}");
     }
 
-    /// `_ftol2_sse` (0x008E34F0, `CVTTSD2SI` at 0x008E3505) answers 0x80000000 for a quotient past 32 bits, which is under 10
-    /// at 0x007A55CB: the step of an away near 0 is the least, not the most.
+    /// `_ftol2_sse` (0x008E34F0, `CVTTSD2SI` at 0x008E3505) answers 0x80000000 for a quotient past 32 bits, which is
+    /// under 10 at 0x007A55CB: the step of an away near 0 is the least, not the most.
     #[test]
     fn choose_away_goal_0x007a5450_an_untruncatable_step_is_the_least() {
         assert_eq!(fan_step(0.6, 1e-12), STEP_MIN);
@@ -327,8 +331,8 @@ mod tests {
         assert_eq!(fan_step(0.6, 1e-6), STEP_MAX);
     }
 
-    /// 0x007A54CE..0x007A550E, 0x007A5674: the spin drawn on the spot is added to every angle: a draw of 450 turns the fan 90
-    /// degrees from +x.
+    /// 0x007A54CE..0x007A550E, 0x007A5674: the spin drawn on the spot is added to every angle: a draw of 450 turns the
+    /// fan 90 degrees from +x.
     #[test]
     fn choose_away_goal_0x007a5450_the_spin_turns_the_fan() {
         let mut rng = |n: i32| if n == 720 { 450 } else { 10 };
@@ -336,8 +340,8 @@ mod tests {
         assert!(goal.x.abs() < 1e-3 && (goal.y - 5.0).abs() < 1e-3, "{goal:?}");
     }
 
-    /// 0x007A5743 then 0x007A578E: `IsFree` first, and the straight walk only of a point that is free; a point free but not
-    /// straight to walk is no goal and no fallback.
+    /// 0x007A5743 then 0x007A578E: `IsFree` first, and the straight walk only of a point that is free; a point free but
+    /// not straight to walk is no goal and no fallback.
     #[test]
     fn choose_away_goal_0x007a5450_a_goal_must_be_free_and_straight_to_walk() {
         let walks = std::cell::Cell::new(0);
@@ -357,8 +361,8 @@ mod tests {
         assert!(!strict_asked.get(), "no fallback was kept, no strict test made");
     }
 
-    /// 0x007A5703 and 0x007A579C: once a fallback is kept the first `IsFree` is the strict one, and a point passing it and
-    /// the straight walk wins with no second test.
+    /// 0x007A5703 and 0x007A579C: once a fallback is kept the first `IsFree` is the strict one, and a point passing it
+    /// and the straight walk wins with no second test.
     #[test]
     fn choose_away_goal_0x007a5450_after_a_fallback_the_first_test_is_strict() {
         let asked = std::cell::RefCell::new(Vec::new());

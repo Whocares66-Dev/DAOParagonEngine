@@ -1,11 +1,11 @@
-//! An attack as steps of its command (`Commands::AttackStart` 0x00742FD0 and the handlers of its sub-actions 4 or 15, 50,
-//! 39 and 1, 2 or 13), and its end on the attacker's body (`Commands::AttackEnd` 0x00746B30).
+//! An attack as steps of its command (`Commands::AttackStart` 0x00742FD0 and the handlers of its sub-actions 4 or 15,
+//! 50, 39 and 1, 2 or 13), and its end on the attacker's body (`Commands::AttackEnd` 0x00746B30).
 //!
-//! For the game: a creature told to attack walks into reach, draws, turns and strikes once; the rule of each step is the
-//! attack's ([`crate::game::swing::carry_out`]). In order: the command's start puts the approach and the preparation on
-//! the list ([`attack_start`]); each run of one of its steps asks the attacker's body through the host's attack
-//! questions ([`run`]); at the command's end, however it ended, the body stands, a ranged weapon's attacker whose
-//! attack did not succeed with its pause ([`attack_end`]).
+//! For the game: a creature told to attack walks into reach, draws, turns and strikes once; the rule of each step is
+//! the attack's ([`crate::game::swing::carry_out`]). In order: the command's start puts the approach and the
+//! preparation on the list ([`attack_start`]); each run of one of its steps asks the attacker's body through the host's
+//! attack questions ([`run`]); at the command's end, however it ended, the body stands, a ranged weapon's attacker
+//! whose attack did not succeed with its pause ([`attack_end`]).
 
 use crate::game::approach;
 use crate::game::carry_out::step::{CommandHost, StepCx, stand, use_object};
@@ -15,8 +15,9 @@ use crate::game::commands::CommandData;
 use crate::game::swing::carry_out::{approach_run, attack_steps, prepare_run, strike_run, turn_run};
 use crate::scripting::delivery;
 
-/// The weapon-state mode `Commands::AttackStart` (0x00742FD0) gives its melee approach (`SetInteger(2, 1)` on sub-action
-/// 4's data): the weapons drawn over the legs on the walk's first run (`SetWeaponState` 0x007A4F90, any mode but 0 and 2).
+/// The weapon-state mode `Commands::AttackStart` (0x00742FD0) gives its melee approach (`SetInteger(2, 1)` on
+/// sub-action 4's data): the weapons drawn over the legs on the walk's first run (`SetWeaponState` 0x007A4F90, any mode
+/// but 0 and 2).
 const ATTACK_APPROACH_DRAWS: i32 = 1;
 
 /// `Commands::AttackStart` (0x00742FD0) for the creature's command: the approach and the preparation put on its list

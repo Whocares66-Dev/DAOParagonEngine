@@ -2,8 +2,8 @@
 //!
 //! This is the whole of the turn command (a script's CommandTurn) and the step after a walk in other commands: a move
 //! to a place with a facing, a talk's walk to the spot before its listener, an interaction's walk to its spot or its
-//! partner. The creature does not snap round. Its movement controller turns it at its own rate, and the step waits until
-//! the creature is within a degree of the way.
+//! partner. The creature does not snap round. Its movement controller turns it at its own rate, and the step waits
+//! until the creature is within a degree of the way.
 //!
 //! What this holds: [`Turning`], the step's data (what it turns toward and whether its first run asked the controller).
 //! A turn under way is the way its creature's movement controller was asked to face (`MovementController::turning`).
@@ -19,8 +19,8 @@
 //!
 //! In the exe: `CSSubActionHandler::TurnToward` 0x007A51F0, the handler behind the sub-actions 39 (`TurnToObject`
 //! 0x007A69E0), 40 (`TurnToPoint` 0x007A6AF0) and 42 (`Turn` 0x007A6BA0), whose flag 0 is [`Turning::begun`];
-//! `Commands::TurnStart` 0x00742200, which adds 42 with the command's way; `Commands::TurnEnd` 0x00746E10, the command's
-//! end, which is `MovementController::turn_end`.
+//! `Commands::TurnStart` 0x00742200, which adds 42 with the command's way; `Commands::TurnEnd` 0x00746E10, the
+//! command's end, which is `MovementController::turn_end`.
 
 use crate::game::carry_out;
 use crate::game::carry_out::step::CommandHost;
@@ -42,13 +42,14 @@ pub(crate) const SUBACTION_TURN_FACING: u32 = 42;
 /// What a turn turns toward, by its sub-action.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Toward {
-    /// Sub-action 42: a way, its vector 0 (`Turn` 0x007A6BA0: `TurnToward(owner, data, vector 0, -1, 1)` at 0x007A6BF4).
+    /// Sub-action 42: a way, its vector 0 (`Turn` 0x007A6BA0: `TurnToward(owner, data, vector 0, -1, 1)` at
+    /// 0x007A6BF4).
     Facing(Vec3),
     /// Sub-action 40: a point, its vector 0, the way to it from where the creature stands taken at each run
     /// ([`turn_to_point_way`]).
     Point(Vec3),
-    /// Sub-action 39: an object, its object 0, the way to its turn goal taken at each run ([`turn_goal`](crate::game::combat::attack::turn_toward::turn_goal),
-    /// [`turn_to_object_way`]).
+    /// Sub-action 39: an object, its object 0, the way to its turn goal taken at each run
+    /// ([`turn_goal`](crate::game::combat::attack::turn_toward::turn_goal), [`turn_to_object_way`]).
     Object(u32),
 }
 
@@ -113,8 +114,8 @@ impl Turning {
 }
 
 /// The turn command's start (`Commands::TurnStart` 0x00742200): the turn toward the command's way (sub-action 42,
-/// 0x00742259), byte 0. CommandTurn's angle is a script facing (0x0066E9D0 builds (-sin a, -cos a)): the walker's is the
-/// engine's.
+/// 0x00742259), byte 0. CommandTurn's angle is a script facing (0x0066E9D0 builds (-sin a, -cos a)): the walker's is
+/// the engine's.
 pub(in crate::game::carry_out) fn turn_start(command: &CommandData) -> Vec<Entry> {
     let way = carry_out::turn_to(command);
     vec![Entry::giving_way(SubAction::Turn(Turning::facing(way)))]
@@ -146,8 +147,8 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, tur
     }
 }
 
-/// How far a turn has come when a run of it begins: the sub-action's flag 0, which the first run that finds the angle over
-/// a degree sets (0x007A52DD).
+/// How far a turn has come when a run of it begins: the sub-action's flag 0, which the first run that finds the angle
+/// over a degree sets (0x007A52DD).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Turn {
     /// No run has asked the movement controller for the way yet.
@@ -158,11 +159,11 @@ enum Turn {
 
 /// One run of a turn toward `way` (`CSSubActionHandler::TurnToward` 0x007A51F0) on the creature's movement controller.
 ///
-/// A turn starting that finds the creature within a degree of the way is done before anything is asked of the controller
-/// (0x007A52D3). Over a degree with the effects' bit 2 the answer is the failure -8, the controller left as it was
-/// (0x007A5301). Else the controller is given the way (`SetDesiredFacing` 0x00A638B0 at 0x007A5336) and, for a creature not
-/// drawn, stepped once in this run (0x007A534A to 0x007A53E2). A turn under way that is now within a degree gets that step
-/// too, then its way is let go (0x007A53FC) and it is done.
+/// A turn starting that finds the creature within a degree of the way is done before anything is asked of the
+/// controller (0x007A52D3). Over a degree with the effects' bit 2 the answer is the failure -8, the controller left as
+/// it was (0x007A5301). Else the controller is given the way (`SetDesiredFacing` 0x00A638B0 at 0x007A5336) and, for a
+/// creature not drawn, stepped once in this run (0x007A534A to 0x007A53E2). A turn under way that is now within a
+/// degree gets that step too, then its way is let go (0x007A53FC) and it is done.
 fn turn_toward<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, way: Vec3, turn: Turn) -> TurnRun {
     let object = cx.object;
     let facing = host.parts().1.orientation.to_angle();

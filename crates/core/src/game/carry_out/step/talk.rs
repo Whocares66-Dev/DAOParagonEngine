@@ -1,9 +1,9 @@
 //! A conversation's start: the speaker walks up to its listener, turns to it where it walked to a spot, and talks
 //! (sub-action 12, `CSSubActionHandler::Talk` 0x007A3700).
 //!
-//! For the game: a click on someone to talk, or a script's CommandStartConversation. The speaker walks within reach of a
-//! listener with no interaction radius (sub-action 15, reach max(3, its personal space + 1)), or to the spot before one
-//! that has a radius if it is farther than that spot (sub-action 14, then 40, the turn to face the listener), else
+//! For the game: a click on someone to talk, or a script's CommandStartConversation. The speaker walks within reach of
+//! a listener with no interaction radius (sub-action 15, reach max(3, its personal space + 1)), or to the spot before
+//! one that has a radius if it is farther than that spot (sub-action 14, then 40, the turn to face the listener), else
 //! stays; then EVENT_TYPE_DIALOGUE (18) is run on the listener's script, its creator the speaker, on a copy of the
 //! command's data ([`crate::game::carry_out::speak_to`]: string 0 the dialog named, and no resources). The walk runs as
 //! every walk does: a door's 6 fails the command with -9 for the scripts to open the door.
@@ -30,14 +30,15 @@ use crate::world::game::Data;
 
 /// `Commands::StartConversationStart` (0x007452A0) for a creature: the walk the approach asks
 /// ([`crate::game::carry_out::talk_approach`]: the listener's interaction radius `GetInteractionRadius` 0x006953D0, the
-/// speaker's personal space, the listener's place and its orientation as it stands, +0x130..+0x138, tilted or zero as it
-/// may be, which `talk_approach` normalises in 3-D, `Vector3::Normalized` 0x00451A30 at 0x00745414), then the talk
+/// speaker's personal space, the listener's place and its orientation as it stands, +0x130..+0x138, tilted or zero as
+/// it may be, which `talk_approach` normalises in 3-D, `Vector3::Normalized` 0x00451A30 at 0x00745414), then the talk
 /// (sub-action 12 on a copy of the command's data, its flag 0 cleared, 0x007455F9). The walk to a listener is
-/// sub-action 15 within the reach, flag 13 the command's; to a spot, sub-action 14 on fresh data (0x00745538..0x00745556:
-/// float 0 the speaker's personal space and vector 0 the spot, no int 2, so no weapon state), then sub-action 40, the turn
-/// to the listener's place. A listener that is not there gets the talk alone, whose first run fails (-1: the exe faults
-/// on a missing target, no check at 0x00745355). The follow's int 2 is the weapon-state mode (`GetMovementMode`
-/// 0x00745250, stored at 0x007453D5), which sub-action 15's first run hands to `SetWeaponState` (0x007AA493).
+/// sub-action 15 within the reach, flag 13 the command's; to a spot, sub-action 14 on fresh data
+/// (0x00745538..0x00745556: float 0 the speaker's personal space and vector 0 the spot, no int 2, so no weapon state),
+/// then sub-action 40, the turn to the listener's place. A listener that is not there gets the talk alone, whose first
+/// run fails (-1: the exe faults on a missing target, no check at 0x00745355). The follow's int 2 is the weapon-state
+/// mode (`GetMovementMode` 0x00745250, stored at 0x007453D5), which sub-action 15's first run hands to `SetWeaponState`
+/// (0x007AA493).
 pub(in crate::game::carry_out) fn start_conversation_start(
     world: &World,
     tables: &dyn Data,
@@ -84,8 +85,8 @@ pub(in crate::game::carry_out) fn start_conversation_start(
     }
 }
 
-/// One run of the talk (`CSSubActionHandler::Talk` 0x007A3700): the listener gone or dead fails the command (-1, `JZ`/`JNZ
-/// 0x007a37f8` at 0x007A3741 and 0x007A3750); the first run sets flag 0 (`waited`) and waits a step
+/// One run of the talk (`CSSubActionHandler::Talk` 0x007A3700): the listener gone or dead fails the command (-1,
+/// `JZ`/`JNZ 0x007a37f8` at 0x007A3741 and 0x007A3750); the first run sets flag 0 (`waited`) and waits a step
 /// ([`crate::game::carry_out::talk_waits`]); the next runs EVENT_TYPE_DIALOGUE on the listener at once and is done
 /// ([`crate::game::carry_out::speak_to`], 0x007A37DF).
 pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, target: u32, waited: &mut bool) -> Answer {
