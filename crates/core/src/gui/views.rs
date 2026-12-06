@@ -1836,19 +1836,15 @@ mod tests {
     }
 
     /// With no genders' table (`JZ` at 0x006CC63B) or no such row or cell (`JZ` at 0x006CC653) the gender stays the empty
-    /// string it was first made (0x006CC599), and no string is looked up.
+    /// string it was first made (0x006CC599), and no string is looked up; an id the talk table has no text for gives a
+    /// string with no text: the gender is empty.
     #[test]
-    fn read_meta_gender_0x006cc570_is_empty_where_the_table_has_no_such_cell() {
+    fn read_meta_gender_0x006cc570_is_empty_where_the_table_has_no_such_cell_or_the_string_no_text() {
         let no_string = |_: u32| -> Option<String> { panic!("no string is looked up without a cell") };
         assert_eq!(read_meta_gender(3, gender_name, no_string), "");
         assert_eq!(read_meta_gender(2, |_, _, _| None, no_string), "");
         // A `.das.met` without the field reads 0 (0x006CC5FB), a row like any other.
         assert_eq!(read_meta_gender(0, gender_name, no_string), "");
-    }
-
-    /// An id the talk table has no text for gives a string with no text: the gender is empty.
-    #[test]
-    fn read_meta_gender_0x006cc570_is_empty_where_the_string_has_no_text() {
         assert_eq!(read_meta_gender(2, |_, _, _| Some(701), gender_text), "");
     }
 
@@ -1899,18 +1895,12 @@ mod tests {
     }
 
     /// With no classes' table (`JZ` at 0x006CC3D2) the class stays the empty string it was first made (0x006CC325), and
-    /// no string is looked up.
-    #[test]
-    fn read_meta_class_0x006cc300_is_empty_without_the_classes_table() {
-        let no_string = |_: u32| -> Option<String> { panic!("no string is looked up without a cell") };
-        assert_eq!(read_meta_class(1, |_, _, _| None, no_string), "");
-    }
-
-    /// With no row of that ID or no `NameStrRef` cell (`JZ` at 0x006CC3EF) the class is empty; an id the talk table has
-    /// no text for gives an empty class too.
+    /// no string is looked up; with no row of that ID or no `NameStrRef` cell (`JZ` at 0x006CC3EF) the class is empty; an
+    /// id the talk table has no text for gives an empty class too.
     #[test]
     fn read_meta_class_0x006cc300_is_empty_where_the_table_has_no_such_cell() {
         let no_string = |_: u32| -> Option<String> { panic!("no string is looked up without a cell") };
+        assert_eq!(read_meta_class(1, |_, _, _| None, no_string), "");
         assert_eq!(read_meta_class(7, class_name, no_string), "");
         assert_eq!(read_meta_class(1, |_, _, _| Some(902), class_text), "");
     }
@@ -3881,87 +3871,45 @@ mod tests {
         }
     }
 
-    /// `GUIBookback::SetShowBlack` (0x00716A00) sets ShowBlack (+0xD0) to the value given, whatever it held: on and off,
-    /// and the same value twice keeps it.
+    /// `GUIBookback::SetShowBlack` (0x00716A00) sets ShowBlack (+0xD0) and `SetShowContents` (0x00716A20) ShowContents
+    /// (+0xC0) to the value given, whatever it held, from false at the constructor (0x007178B0): on and off, and the same
+    /// value twice keeps it. Each touches its byte alone: the other and the two book scenes stay as they were.
     #[test]
-    fn set_show_black_0x00716a00_sets_the_value_given() {
-        let mut b = BookBack::default();
-        assert!(!b.show_black, "false from the constructor 0x007178B0");
-        for value in [true, true, false, false, true] {
-            b.show_black = value;
-            assert_eq!(b.show_black, value);
-        }
-    }
-
-    /// SetShowBlack (0x00716A00) touches +0xD0 alone: ShowContents and the two book scenes stay as they were.
-    #[test]
-    fn set_show_black_0x00716a00_changes_nothing_else() {
-        for (contents, front, back) in [
-            (false, false, false),
-            (true, true, true),
-            (true, false, true),
-            (false, true, false),
+    fn set_show_black_0x00716a00_and_set_show_contents_0x00716a20_set_their_attribute_alone() {
+        let fresh = BookBack::default();
+        assert!(!fresh.show_black && !fresh.show_contents);
+        for (contents, black, front, back) in [
+            (false, false, false, false),
+            (true, true, true, true),
+            (true, false, false, true),
+            (false, true, true, false),
         ] {
-            let mut b = BookBack {
+            let before = BookBack {
                 show_contents: contents,
-                show_black: false,
-                front_up: front,
-                back_up: back,
-            };
-            b.show_black = true;
-            assert_eq!(
-                b,
-                BookBack {
-                    show_contents: contents,
-                    show_black: true,
-                    front_up: front,
-                    back_up: back,
-                }
-            );
-            b.show_black = false;
-            assert_eq!((b.show_contents, b.front_up, b.back_up), (contents, front, back));
-        }
-    }
-
-    /// `GUIBookback::SetShowContents` (0x00716A20) sets ShowContents (+0xC0) to the value given, whatever it held: on and
-    /// off, and the same value twice keeps it.
-    #[test]
-    fn set_show_contents_0x00716a20_sets_the_value_given() {
-        let mut b = BookBack::default();
-        assert!(!b.show_contents, "false from the constructor 0x007178B0");
-        for value in [true, true, false, false, true] {
-            b.show_contents = value;
-            assert_eq!(b.show_contents, value);
-        }
-    }
-
-    /// SetShowContents (0x00716A20) touches +0xC0 alone: ShowBlack and the two book scenes stay as they were.
-    #[test]
-    fn set_show_contents_0x00716a20_changes_nothing_else() {
-        for (black, front, back) in [
-            (false, false, false),
-            (true, true, true),
-            (true, false, true),
-            (false, true, false),
-        ] {
-            let mut b = BookBack {
-                show_contents: false,
                 show_black: black,
                 front_up: front,
                 back_up: back,
             };
-            b.show_contents = true;
-            assert_eq!(
-                b,
-                BookBack {
-                    show_contents: true,
-                    show_black: black,
-                    front_up: front,
-                    back_up: back,
-                }
-            );
-            b.show_contents = false;
-            assert_eq!((b.show_black, b.front_up, b.back_up), (black, front, back));
+            for value in [true, true, false, false, true] {
+                let mut b = before;
+                b.show_black = value;
+                assert_eq!(
+                    b,
+                    BookBack {
+                        show_black: value,
+                        ..before
+                    }
+                );
+                let mut b = before;
+                b.show_contents = value;
+                assert_eq!(
+                    b,
+                    BookBack {
+                        show_contents: value,
+                        ..before
+                    }
+                );
+            }
         }
     }
 
@@ -4108,43 +4056,65 @@ mod tests {
     }
 
     /// `HandleMessage_StopMovieMessage` 0x00511A50 gives the message's name to `StopMovie` (0x00511A54-0x00511A58): the
-    /// loaded movie of that name is the one stopped.
+    /// loaded movie of that name is the one stopped, through `FindMovie` 0x00511730 the first in the manager's order whose
+    /// name is equal (0x0051178C), and the compare is exact (0x00511785): another case, a prefix or an added extension
+    /// finds none. With no loaded movie of the name `StopMovie` 0x00511940 does nothing (the branch at 0x00511952). The
+    /// message is handled (AL 1 at 0x00511A5D) whether a movie was found or not.
     #[test]
-    fn handle_message_stop_movie_message_stops_the_movie_the_message_names() {
-        let loaded = ["tooltips", "load_town", "quickbar"];
-        assert_eq!(handle_message_stop_movie_message("load_town", &loaded).0, Some(1));
-        assert_eq!(handle_message_stop_movie_message("quickbar", &loaded).0, Some(2));
-        assert_eq!(handle_message_stop_movie_message("tooltips", &loaded).0, Some(0));
-    }
-
-    /// 0x00511A50 through `FindMovie` 0x00511730: the first movie in the manager's order whose name is equal is the one
-    /// (0x0051178C), and the compare is exact (0x00511785): another case, a prefix or an added extension finds none.
-    #[test]
-    fn handle_message_stop_movie_message_finds_the_first_exact_name() {
-        let loaded = ["load_town", "load_light", "load_town"];
-        assert_eq!(handle_message_stop_movie_message("load_town", &loaded).0, Some(0));
-        for near in ["Load_Town", "load", "load_town.gfx", "load_town ", ""] {
-            assert_eq!(handle_message_stop_movie_message(near, &loaded).0, None, "{near:?}");
+    fn handle_message_stop_movie_message_stops_the_first_movie_of_the_exact_name() {
+        // (case, the message's name, the movies loaded, the one stopped)
+        for (case, name, loaded, stopped) in [
+            (
+                "the middle",
+                "load_town",
+                &["tooltips", "load_town", "quickbar"][..],
+                Some(1),
+            ),
+            (
+                "the last",
+                "quickbar",
+                &["tooltips", "load_town", "quickbar"][..],
+                Some(2),
+            ),
+            (
+                "the first",
+                "tooltips",
+                &["tooltips", "load_town", "quickbar"][..],
+                Some(0),
+            ),
+            (
+                "the first of two",
+                "load_town",
+                &["load_town", "load_light", "load_town"][..],
+                Some(0),
+            ),
+            (
+                "another case",
+                "Load_Town",
+                &["load_town", "load_light", "load_town"][..],
+                None,
+            ),
+            ("a prefix", "load", &["load_town", "load_light", "load_town"][..], None),
+            (
+                "an extension",
+                "load_town.gfx",
+                &["load_town", "load_light", "load_town"][..],
+                None,
+            ),
+            (
+                "a trailing space",
+                "load_town ",
+                &["load_town", "load_light", "load_town"][..],
+                None,
+            ),
+            ("an empty name", "", &["load_town", "load_light", "load_town"][..], None),
+            ("other movies loaded", "load_town", &["tooltips", "quickbar"][..], None),
+            ("no movies loaded", "load_town", &[][..], None),
+        ] {
+            let (found, handled) = handle_message_stop_movie_message(name, loaded);
+            assert_eq!(found, stopped, "{case}");
+            assert!(handled, "{case}");
         }
-    }
-
-    /// 0x00511A50 with no loaded movie of the name: `StopMovie` 0x00511940 does nothing (the branch at 0x00511952), so no
-    /// movie is stopped, with movies loaded or none.
-    #[test]
-    fn handle_message_stop_movie_message_stops_nothing_without_the_movie() {
-        assert_eq!(
-            handle_message_stop_movie_message("load_town", &["tooltips", "quickbar"]).0,
-            None
-        );
-        assert_eq!(handle_message_stop_movie_message("load_town", &[]).0, None);
-    }
-
-    /// 0x00511A50 answers handled (AL 1 at 0x00511A5D) whether a movie was found or not.
-    #[test]
-    fn handle_message_stop_movie_message_is_always_handled() {
-        assert!(handle_message_stop_movie_message("load_town", &["load_town"]).1);
-        assert!(handle_message_stop_movie_message("load_town", &["tooltips"]).1);
-        assert!(handle_message_stop_movie_message("", &[]).1);
     }
 
     /// The posted stop 0x00511A50 takes is the call `StopMovie` 0x00511940 ends in, `_root.FinishSceneFromGame` with no
@@ -4174,38 +4144,36 @@ mod tests {
         }
     }
 
-    /// 0x0060F5E0 tells the front movie (the manager's list not empty and its last not null, 0x0060F628-0x0060F63C) ahead of
-    /// the one recorded when the drag began.
+    /// `HandleMessage_StopDraggingMessage` 0x0060F5E0 tells the front movie (the manager's list not empty and its last not
+    /// null, 0x0060F628-0x0060F63C) ahead of the one recorded when the drag began (+0x234, 0x0060F63E); with neither a
+    /// front movie nor a recorded one it tells no one (0x0060F646 jumps past the call).
     #[test]
-    fn handle_message_stop_dragging_message_tells_the_front_movie_first() {
-        let mut d = ExternalDrag::default();
-        d.start((0.0, 0.0));
-        d.settle(Some("inventory".into()));
-        d.stop(false);
-        d.settle(Some("chargen".into()));
-        assert_eq!(d.end.as_deref(), Some("chargen"));
-    }
-
-    /// 0x0060F5E0 with no movie in front tells the one recorded when the drag began (+0x234, 0x0060F63E).
-    #[test]
-    fn handle_message_stop_dragging_message_tells_the_recorded_movie_when_none_is_in_front() {
-        let mut d = ExternalDrag::default();
-        d.start((0.0, 0.0));
-        d.settle(Some("inventory".into()));
-        d.stop(true);
-        d.settle(None);
-        assert_eq!(d.end.as_deref(), Some("inventory"));
-    }
-
-    /// 0x0060F5E0 with neither a front movie nor a recorded one tells no one (0x0060F646 jumps past the call).
-    #[test]
-    fn handle_message_stop_dragging_message_tells_no_one_without_a_movie() {
-        let mut d = ExternalDrag::default();
-        d.start((0.0, 0.0));
-        d.settle(None);
-        d.stop(true);
-        d.settle(None);
-        assert_eq!(d.end, None);
+    fn handle_message_stop_dragging_message_tells_the_front_movie_then_the_recorded_one() {
+        // (case, the movie the drag began in, the message's bool, the movie in front at the end, who is told)
+        for (case, began, value, front, told) in [
+            (
+                "the front movie first",
+                Some("inventory"),
+                false,
+                Some("chargen"),
+                Some("chargen"),
+            ),
+            (
+                "the recorded movie when none is in front",
+                Some("inventory"),
+                true,
+                None,
+                Some("inventory"),
+            ),
+            ("no one without a movie", None, true, None, None),
+        ] {
+            let mut d = ExternalDrag::default();
+            d.start((0.0, 0.0));
+            d.settle(began.map(Into::into));
+            d.stop(value);
+            d.settle(front.map(Into::into));
+            assert_eq!(d.end.as_deref(), told, "{case}");
+        }
     }
 
     /// 0x0060F5E0 hands the message's bool (its +4) to `StopExternalDrag` as the one argument (0x0060F648-0x0060F669).

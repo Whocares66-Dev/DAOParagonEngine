@@ -2756,17 +2756,24 @@ mod tests {
         }
     }
 
-    /// 0x0062E686: a bar that is not dirty is not rebuilt; its item slot with a template gets no instance.
+    /// `RebuildMovieQuickSlots` 0x0062E680 makes no instance for: (0x0062E686) a bar that is not dirty, not rebuilt; (0x0062E750)
+    /// a slot whose resref is empty; (0x0062E731..0x0062E735) a record with ability 0, whatever its tag and template. The
+    /// bar is clean after it.
     #[test]
-    fn rebuild_movie_quick_slots_0x0062e680_leaves_a_clean_bar_alone() {
-        let mut r = Rig::new();
-        r.bar()
-            .slots
-            .insert((0, 0), item_slot(POTION, "potion", "potion_resref"));
-        r.bar().dirty = false;
-        r.rebuild();
-        assert!(r.item_instances().is_empty());
-        assert!(!r.bar().dirty);
+    fn rebuild_movie_quick_slots_0x0062e680_makes_no_instance_where_it_has_none_to_make() {
+        // (case, the slot, whether the bar is dirty before)
+        for (case, slot, dirty) in [
+            ("a clean bar", item_slot(POTION, "potion", "potion_resref"), false),
+            ("an empty resref", item_slot(POTION, "potion", ""), true),
+            ("no ability", item_slot(0, "potion", "potion_resref"), true),
+        ] {
+            let mut r = Rig::new();
+            r.bar().slots.insert((0, 0), slot);
+            r.bar().dirty = dirty;
+            r.rebuild();
+            assert!(r.item_instances().is_empty(), "{case}");
+            assert!(!r.bar().dirty, "{case}");
+        }
     }
 
     /// 0x0062E7B9: a dirty bar is clean after the rebuild, whether it made an instance or not.
@@ -2794,15 +2801,6 @@ mod tests {
             .insert((0, 3), item_slot(POTION, "Potion", "potion_resref"));
         r.rebuild();
         assert_eq!(r.item_instances(), [(POTION, "Potion".to_string(), OBJECT_INVALID)]);
-    }
-
-    /// 0x0062E750: a slot whose resref is empty gets no instance.
-    #[test]
-    fn rebuild_movie_quick_slots_0x0062e680_makes_none_for_an_empty_resref() {
-        let mut r = Rig::new();
-        r.bar().slots.insert((0, 0), item_slot(POTION, "potion", ""));
-        r.rebuild();
-        assert!(r.item_instances().is_empty());
     }
 
     /// 0x0062E749: an instance `FindInstance` finds (the tag equal without case) is kept as it is, its source item with it,
@@ -2840,16 +2838,6 @@ mod tests {
         r.bar().dirty = true;
         r.rebuild();
         assert_eq!(r.item_instances(), [(POTION, "potion".to_string(), OBJECT_INVALID)]);
-    }
-
-    /// 0x0062E731..0x0062E735: a record with ability 0 gets no instance, whatever its tag and template.
-    #[test]
-    fn rebuild_movie_quick_slots_0x0062e680_skips_a_record_with_no_ability() {
-        let mut r = Rig::new();
-        r.bar().slots.insert((0, 0), item_slot(0, "potion", "potion_resref"));
-        r.rebuild();
-        assert!(r.item_instances().is_empty());
-        assert!(!r.bar().dirty);
     }
 
     /// Two slots of one ability and tag: the second's `FindInstance` (0x0062E740) finds what the first's
@@ -3297,41 +3285,25 @@ mod saved_tests {
     }
 
     /// 0x0066B81D then 0x0066B83C: the object is popped first, the slot second (the object pushed last); one integer is
-    /// pushed back (0x0066B87A).
+    /// pushed back (0x0066B87A). 0x0071C62A..0x0071C64A: the ability of the slot's record in the current bar (+0x1B0's
+    /// map), an item slot's too.
     #[test]
-    fn get_quickslot_0x0066b800_pops_the_object_then_the_slot_and_pushes_one_int() {
-        let (mut world, hero) = hero_with_bar(0);
-        let bar = world.interface_mut().quickbars.get_mut(&hero).unwrap();
-        bar.slots.insert((0, 3), QuickSlot::ability(40));
-        bar.slots.insert((0, 7), QuickSlot::ability(70));
-        assert_eq!(
-            get_quickslot(&mut world, hero, 3),
-            [crate::scripting::value::Value::Int(40)]
-        );
-        assert_eq!(
-            get_quickslot(&mut world, hero, 7),
-            [crate::scripting::value::Value::Int(70)]
-        );
-    }
-
-    /// 0x0071C62A..0x0071C64A: the ability of the slot's record in the current bar (+0x1B0's map), an item slot's too.
-    #[test]
-    fn get_quickslot_0x0066b800_answers_the_current_bars_slots_ability() {
+    fn get_quickslot_0x0066b800_pops_the_object_then_the_slot_and_answers_the_slots_ability() {
         let (mut world, hero) = hero_with_bar(2);
         let bar = world.interface_mut().quickbars.get_mut(&hero).unwrap();
-        bar.slots.insert((2, 5), QuickSlot::ability(123));
+        bar.slots.insert((2, 3), QuickSlot::ability(40));
+        bar.slots.insert((2, 7), QuickSlot::ability(70));
         let mut item_slot = QuickSlot::ability(500);
         item_slot.tag = "gen_im_potion".into();
         item_slot.template = "gen_im_potion".into();
         bar.slots.insert((2, 6), item_slot);
-        assert_eq!(
-            get_quickslot(&mut world, hero, 5),
-            [crate::scripting::value::Value::Int(123)]
-        );
-        assert_eq!(
-            get_quickslot(&mut world, hero, 6),
-            [crate::scripting::value::Value::Int(500)]
-        );
+        for (slot, ability) in [(3, 40), (7, 70), (6, 500)] {
+            assert_eq!(
+                get_quickslot(&mut world, hero, slot),
+                [crate::scripting::value::Value::Int(ability)],
+                "slot {slot}"
+            );
+        }
     }
 
     /// 0x0071C62A: only the current bar is read; another bar's slot of the same number is not, and making that bar current
