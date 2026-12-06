@@ -359,18 +359,12 @@ fn a_buy_message_without_its_creature_or_its_item_changes_nothing() {
     let mut s = scene(stock_of(&[("sword", 1, false)], |_| {}));
     let (store, hero) = (s.store, s.hero);
     let sword = s.world_first(store);
-    struct Row<T0, T1, T2> {
-        case: T0,
-        buyer: T1,
-        item: T2,
-    }
-    let row = |case, buyer, item| Row { case, buyer, item };
     let cases = [
-        row("no creature", OBJECT_INVALID_ID, sword),
-        row("the store is no creature", store, sword),
-        row("no item", hero, 99_999),
+        ("no creature", OBJECT_INVALID_ID, sword),
+        ("the store is no creature", store, sword),
+        ("no item", hero, 99_999),
     ];
-    for Row { case, buyer, item } in cases {
+    for (case, buyer, item) in cases {
         assert_eq!(
             s.b.with(|f| crate::game::store::trade::buy(&mut f.game, store, buyer, item, 2)),
             Err(Refused::Missing),
@@ -487,36 +481,12 @@ fn a_walk_buys_the_rest_from_an_infinite_item() {
 /// bought before it kept. [HandleMessage_BuyItemMessage 0x007ED478..0x007ED4D2]
 #[test]
 fn a_refusal_ends_a_buy_messages_walk() {
-    struct Row<T0, T1, T2, T3, T4, T5> {
-        case: T0,
-        stock: T1,
-        purse: T2,
-        count: T3,
-        got: T4,
-        left: T5,
-    }
-    let row = |case, stock, purse, count, got, left| Row {
-        case,
-        stock,
-        purse,
-        count,
-        got,
-        left,
-    };
     let cases = [
-        row("swords: the third too dear", &[("sword", 1, false); 3][..], 15, 3, 1, 5),
-        row("swords: two of three", &[("sword", 1, false); 3][..], 25, 3, 2, 5),
-        row("an infinite potion", &[("potion", 1, true)][..], 200, 3, 1, 50),
+        ("swords: the third too dear", &[("sword", 1, false); 3][..], 15, 3, 1, 5),
+        ("swords: two of three", &[("sword", 1, false); 3][..], 25, 3, 2, 5),
+        ("an infinite potion", &[("potion", 1, true)][..], 200, 3, 1, 50),
     ];
-    for Row {
-        case,
-        stock,
-        purse,
-        count,
-        got,
-        left,
-    } in cases
-    {
+    for (case, stock, purse, count, got, left) in cases {
         let mut s = scene(stock_of(stock, |_| {}));
         let (store, hero) = (s.store, s.hero);
         let items = grouped(&mut s, &[7.0, 7.0, 7.0]);

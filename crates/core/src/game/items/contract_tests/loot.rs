@@ -433,19 +433,13 @@ fn a_take_puts_the_inventory_flags_back() {
         Containers,
         NoItem,
     }
-    struct Row<T0, T1, T2> {
-        case: T0,
-        take: T1,
-        flags: T2,
-    }
-    let row = |case, take, flags| Row { case, take, flags };
     let cases = [
-        row("take all", Take::All, NO_MERGE),
-        row("take one", Take::One, 0),
-        row("the container's take", Take::Containers, NO_ALERT),
-        row("no item", Take::NoItem, 0),
+        ("take all", Take::All, NO_MERGE),
+        ("take one", Take::One, 0),
+        ("the container's take", Take::Containers, NO_ALERT),
+        ("no item", Take::NoItem, 0),
     ];
-    for Row { case, take, flags } in cases {
+    for (case, take, flags) in cases {
         let mut s = scene();
         let (hero, chest) = (s.hero, s.chest);
         let in_chest = s.b.give(chest, "sword", 1);
@@ -765,18 +759,12 @@ fn a_fill_queues_the_bags_additions() {
 #[test]
 fn an_item_removed_from_a_creature_leaves_its_pack() {
     // (case, the item, its stack)
-    struct Row<T0, T1, T2> {
-        case: T0,
-        resref: T1,
-        n: T2,
-    }
-    let row = |case, resref, n| Row { case, resref, n };
     let cases = [
-        row("an ordinary item", "sword", 1),
-        row("a plot item", "vial", 1),
-        row("a copper item", COPPER_ITEM, 40),
+        ("an ordinary item", "sword", 1),
+        ("a plot item", "vial", 1),
+        ("a copper item", COPPER_ITEM, 40),
     ];
-    for Row { case, resref, n } in cases {
+    for (case, resref, n) in cases {
         let mut s = scene();
         let (corpse, _) = s.corpse_and_bag();
         s.b.w.set_money(corpse, 70);
@@ -803,34 +791,13 @@ fn an_item_removed_from_a_creature_leaves_its_pack() {
 /// container that can be added to, or that keeps items, stays as it was. [HandleEmptiedContainer 0x0074E710, its +0x618]
 #[test]
 fn an_emptied_body_bag_is_made_not_interactive() {
-    struct Row<T0, T1, T2, T3, T4> {
-        case: T0,
-        bag_of_a_corpse: T1,
-        take_all: T2,
-        left: T3,
-        interactive: T4,
-    }
-    let row = |case, bag_of_a_corpse, take_all, left, interactive| Row {
-        case,
-        bag_of_a_corpse,
-        take_all,
-        left,
-        interactive,
-    };
     let cases = [
-        row("emptied by a take-all", BODY_BAG, TAKE_ALL, EMPTIED, 0),
-        row("its panel closed empty", BODY_BAG, CLOSE_PANEL, EMPTIED, 0),
-        row("closed with items left", CONTAINER, CLOSE_PANEL, ITEMS_LEFT, 1),
-        row("one that can be added to", CONTAINER, TAKE_ALL, EMPTIED, 1),
+        ("emptied by a take-all", BODY_BAG, TAKE_ALL, EMPTIED, 0),
+        ("its panel closed empty", BODY_BAG, CLOSE_PANEL, EMPTIED, 0),
+        ("closed with items left", CONTAINER, CLOSE_PANEL, ITEMS_LEFT, 1),
+        ("one that can be added to", CONTAINER, TAKE_ALL, EMPTIED, 1),
     ];
-    for Row {
-        case,
-        bag_of_a_corpse,
-        take_all,
-        left,
-        interactive,
-    } in cases
-    {
+    for (case, bag_of_a_corpse, take_all, left, interactive) in cases {
         let mut s = scene();
         let (hero, bag) = (s.hero, s.chest);
         if bag_of_a_corpse {
@@ -859,31 +826,13 @@ fn an_emptied_body_bag_is_made_not_interactive() {
 /// 0x0074CB80 at 0x0074E7A5, `ForScript_DestroyObject(0)` 0x00696A60]
 #[test]
 fn an_emptied_coin_bag_is_destroyed() {
-    struct Row<T0, T1, T2, T3> {
-        case: T0,
-        linked: T1,
-        appearance: T2,
-        destroyed: T3,
-    }
-    let row = |case, linked, appearance, destroyed| Row {
-        case,
-        linked,
-        appearance,
-        destroyed,
-    };
     let (coin, other) = (Some(COIN_BAG_APPEARANCE), Some(OTHER_APPEARANCE));
     let cases = [
-        row("the coin bag's model", LINKED, coin, DESTROYED),
-        row("another corpse model", LINKED, other, KEPT),
-        row("none linked", UNLINKED, None, KEPT),
+        ("the coin bag's model", LINKED, coin, DESTROYED),
+        ("another corpse model", LINKED, other, KEPT),
+        ("none linked", UNLINKED, None, KEPT),
     ];
-    for Row {
-        case,
-        linked,
-        appearance,
-        destroyed,
-    } in cases
-    {
+    for (case, linked, appearance, destroyed) in cases {
         let mut s = scene();
         let hero = s.hero;
         let module = s.b.w.module();
@@ -1018,26 +967,11 @@ fn an_emptied_body_bags_creature_loses_its_innate_type_2_effects() {
 /// 0x006A9412..0x006A9426: CanCorpseDecay, SetDecayDelay(0)]
 #[test]
 fn an_emptied_body_bags_creature_starts_decaying_if_it_may() {
-    struct Row<T0, T1, T2> {
-        case: T0,
-        combatant: T1,
-        decays: T2,
-    }
-    let row = |case, combatant, decays| Row {
-        case,
-        combatant,
-        decays,
-    };
     let cases = [
-        row("a creature that may decay", MAY_DECAY, DECAYS),
-        row("a non-combatant", NON_COMBATANT, NO_DECAY),
+        ("a creature that may decay", MAY_DECAY, DECAYS),
+        ("a non-combatant", NON_COMBATANT, NO_DECAY),
     ];
-    for Row {
-        case,
-        combatant,
-        decays,
-    } in cases
-    {
+    for (case, combatant, decays) in cases {
         let mut s = scene();
         let (corpse, bag) = s.emptied_bag(false);
         if combatant {
@@ -1137,17 +1071,11 @@ fn copper_into_a_party_member_is_the_partys_money() {
     s.join();
     let party = s.b.w.pack_of(hero);
     // (case, the stack made, the money after)
-    struct Row<T0, T1, T2> {
-        case: T0,
-        n: T1,
-        total: T2,
-    }
-    let row = |case, n, total| Row { case, n, total };
     let cases = [
-        row("a stack", 250, 250),
-        row("more than one stack's size", 1_500_000, 1_500_250),
+        ("a stack", 250, 250),
+        ("more than one stack's size", 1_500_000, 1_500_250),
     ];
-    for Row { case, n, total } in cases {
+    for (case, n, total) in cases {
         s.b.w.truncate_queue(0);
         let id = s.b.give(hero, COPPER_ITEM, n);
         assert_ne!(id, OBJECT_INVALID, "{case}");
@@ -1176,33 +1104,12 @@ fn copper_into_a_party_member_is_the_partys_money() {
 /// shall immediately keep it as an item in the pack. [Inventory::Add 0x00740950, the plot branch at 0x007409CA]
 #[test]
 fn plot_copper_plot_recipes_and_copper_outside_the_pool_stay_items() {
-    struct Row<T0, T1, T2, T3, T4> {
-        case: T0,
-        member: T1,
-        resref: T2,
-        n: T3,
-        plot: T4,
-    }
-    let row = |case, member, resref, n, plot| Row {
-        case,
-        member,
-        resref,
-        n,
-        plot,
-    };
     let cases = [
-        row("plot copper into a member", MEMBER, COPPER_ITEM, 250, PLOT),
-        row("a plot recipe outside the pool", OUTSIDE, "recipe_plot", 1, NOT_PLOT),
-        row("copper outside the pool", OUTSIDE, COPPER_ITEM, 250, NOT_PLOT),
+        ("plot copper into a member", MEMBER, COPPER_ITEM, 250, PLOT),
+        ("a plot recipe outside the pool", OUTSIDE, "recipe_plot", 1, NOT_PLOT),
+        ("copper outside the pool", OUTSIDE, COPPER_ITEM, 250, NOT_PLOT),
     ];
-    for Row {
-        case,
-        member,
-        resref,
-        n,
-        plot,
-    } in cases
-    {
+    for (case, member, resref, n, plot) in cases {
         let mut s = scene();
         let (hero, chest) = (s.hero, s.chest);
         if member {
@@ -1337,40 +1244,13 @@ fn a_recipe_item_is_learnt_into_its_inventorys_list() {
 #[test]
 fn an_arriving_stack_fills_its_like_entries_to_their_size() {
     let most = ARROWS_STACK;
-    struct Row<T0, T1, T2, T3, T4, T5, T6> {
-        case: T0,
-        entries: T1,
-        infinite: T2,
-        arriving: T3,
-        all: T4,
-        after: T5,
-        rest: T6,
-    }
-    let row = |case, entries, infinite, arriving, all, after, rest| Row {
-        case,
-        entries,
-        infinite,
-        arriving,
-        all,
-        after,
-        rest,
-    };
     let (low, top, full) = ([most - 2, most - 1], [most - 1, most], [most, most]);
     let cases = [
-        row("two, one, the rest", low, FINITE, 5, REST_LEFT, full, 2),
-        row("one fits whole", top, FINITE, 1, ALL_MERGED, full, 0),
-        row("an infinite entry", top, INFINITE, 3, ALL_MERGED, top, 0),
+        ("two, one, the rest", low, FINITE, 5, REST_LEFT, full, 2),
+        ("one fits whole", top, FINITE, 1, ALL_MERGED, full, 0),
+        ("an infinite entry", top, INFINITE, 3, ALL_MERGED, top, 0),
     ];
-    for Row {
-        case,
-        entries,
-        infinite,
-        arriving,
-        all,
-        after,
-        rest,
-    } in cases
-    {
+    for (case, entries, infinite, arriving, all, after, rest) in cases {
         let mut s = scene();
         let hero = s.hero;
         let first = s.b.give(hero, "arrows", 1);

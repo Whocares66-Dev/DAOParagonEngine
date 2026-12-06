@@ -243,14 +243,8 @@ fn a_sell_message_without_its_creature_or_its_item_changes_nothing() {
     let mut s = paying_store(500);
     let (store, hero) = (s.store, s.hero);
     let arrows = s.b.give(hero, "arrows", 3);
-    struct Row<T0, T1, T2> {
-        case: T0,
-        seller: T1,
-        item: T2,
-    }
-    let row = |case, seller, item| Row { case, seller, item };
-    let cases = [row("no creature", 0x7fff_0001, arrows), row("no item", hero, 987_654)];
-    for Row { case, seller, item } in cases {
+    let cases = [("no creature", 0x7fff_0001, arrows), ("no item", hero, 987_654)];
+    for (case, seller, item) in cases {
         assert!(
             s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, seller, item, 1))
                 .is_err(),

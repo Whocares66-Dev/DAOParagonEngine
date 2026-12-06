@@ -300,33 +300,15 @@ fn a_craft_that_cannot_be_made_changes_nothing() {
     let full: &[(&str, i32)] = &[("elfroot", 1), ("flask", 2), ("trigger", 1)];
     let no_trigger: &[(&str, i32)] = &[("elfroot", 1), ("flask", 2)];
     let one_flask: &[(&str, i32)] = &[("elfroot", 1), ("flask", 1), ("trigger", 1)];
-    struct Row<T0, T1, T2, T3> {
-        case: T0,
-        known: T1,
-        recipe: T2,
-        pack: T3,
-    }
-    let row = |case, known, recipe, pack| Row {
-        case,
-        known,
-        recipe,
-        pack,
-    };
     let cases = [
-        row("not learnt", vec![2, 5], 1, full),
-        row("no recipe learnt", vec![], 1, full),
-        row("not in the table", vec![1], 7, full),
-        row("a trigger short", vec![1], 1, no_trigger),
-        row("a flask short", vec![1], 1, one_flask),
-        row("no product template", vec![2], 2, full),
+        ("not learnt", vec![2, 5], 1, full),
+        ("no recipe learnt", vec![], 1, full),
+        ("not in the table", vec![1], 7, full),
+        ("a trigger short", vec![1], 1, no_trigger),
+        ("a flask short", vec![1], 1, one_flask),
+        ("no product template", vec![2], 2, full),
     ];
-    for Row {
-        case,
-        known,
-        recipe,
-        pack,
-    } in cases
-    {
+    for (case, known, recipe, pack) in cases {
         let (mut b, hero) = learnt(known, Tables);
         for (r, n) in pack {
             give(&mut b, r, *n);
@@ -345,19 +327,13 @@ fn a_craft_counts_the_backpacks_items_of_the_exact_tag() {
     let mut b = Bench::over(w, area, Tables);
     let party = b.w.party();
     // (tag, stack, plot)
-    struct Row<T0, T1, T2> {
-        tag: T0,
-        stack: T1,
-        plot: T2,
-    }
-    let row = |tag, stack, plot| Row { tag, stack, plot };
     let cases = [
-        row("elfroot", 1, true),
-        row("elfroot", 1, false),
-        row("Elfroot", 1, false),
-        row("elfroot", 1, false),
+        ("elfroot", 1, true),
+        ("elfroot", 1, false),
+        ("Elfroot", 1, false),
+        ("elfroot", 1, false),
     ];
-    for Row { tag, stack, plot } in cases {
+    for (tag, stack, plot) in cases {
         let i = b.w.add(ObjectType::Item, tag, tag, OBJECT_INVALID, Vec3::ZERO);
         let mut data = ItemData::of(&ItemTemplate {
             base_item: 1,
@@ -384,34 +360,13 @@ fn a_craft_counts_the_backpacks_items_of_the_exact_tag() {
 #[test]
 fn the_create_message_delivers_craft_item_to_the_module() {
     assert_eq!(EVENT_CRAFT_ITEM, 0x66);
-    struct Row<T0, T1, T2, T3, T4> {
-        case: T0,
-        stocked: T1,
-        recipe: T2,
-        made: T3,
-        by_hero: T4,
-    }
-    let row = |case, stocked, recipe, made, by_hero| Row {
-        case,
-        stocked,
-        recipe,
-        made,
-        by_hero,
-    };
     let cases = [
-        row("made", STOCKED, 1, MADE, BY_HERO),
-        row("made for another character", STOCKED, 1, MADE, BY_OTHER),
-        row("the ingredients missing", EMPTY_PACK, 1, NOT_MADE, BY_HERO),
-        row("not learnt", STOCKED, 7, NOT_MADE, BY_HERO),
+        ("made", STOCKED, 1, MADE, BY_HERO),
+        ("made for another character", STOCKED, 1, MADE, BY_OTHER),
+        ("the ingredients missing", EMPTY_PACK, 1, NOT_MADE, BY_HERO),
+        ("not learnt", STOCKED, 7, NOT_MADE, BY_HERO),
     ];
-    for Row {
-        case,
-        stocked,
-        recipe,
-        made,
-        by_hero,
-    } in cases
-    {
+    for (case, stocked, recipe, made, by_hero) in cases {
         let (mut b, hero) = learnt(vec![1], Tables);
         let area = b.area;
         let other = b.w.add(ObjectType::Creature, "other", "other", area, Vec3::ZERO);
