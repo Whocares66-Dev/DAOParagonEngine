@@ -1,19 +1,20 @@
-//! A point light's flicker: the wave its multiplier (the node's +0x1BC) follows, `Animation::RandomWaveController<float>`.
+//! A point light's flicker: the wave its multiplier (the node's +0x1BC) follows,
+//! `Animation::RandomWaveController<float>`.
 //!
 //! A light whose blueprint has an intensity variation above 0 gets a wave when it is made
-//! (`ObjectNodePointLightBlueprint::Instantiate` 0x0055FAC0), a layout's torch and an effect's glow alike. The wave holds
-//! one value through a cycle, then steps to the next:
+//! (`ObjectNodePointLightBlueprint::Instantiate` 0x0055FAC0), a layout's torch and an effect's glow alike. The wave
+//! holds one value through a cycle, then steps to the next:
 //! 1. made (0x008155F0): three draws, the first cycle's length (the period give or take its delta), the value it holds
 //!    (1 give or take the variation) and the value it will step to;
 //! 2. each update (0x008156E0, from the model's controllers, `Object::UpdateControllers` 0x00547580): the time in the
 //!    cycle runs on by the frame's time; past the cycle's end the time starts again from 0, a new length is drawn, the
 //!    held value takes the one it was to step to, and a new one of those is drawn.
 //!
-//! The exe writes an ease between the two values that its compiled clamp always cuts to 0 (0x00815791 to 0x008157B3), so
-//! the value never moves within a cycle: a torch steps between brightnesses, each held for a cycle (the data's are mostly
-//! 0.075 s give or take 0.025). Every wave draws from one generator (`Animation::g_randomWaveSeed` 0x00C39778, 0 at the
-//! start, MSVC's `rand`), so the order the waves are made and updated in decides which values each light gets; the
-//! sequence is the renderer's own (contract 10), its distribution the game's.
+//! The exe writes an ease between the two values that its compiled clamp always cuts to 0 (0x00815791 to 0x008157B3),
+//! so the value never moves within a cycle: a torch steps between brightnesses, each held for a cycle (the data's are
+//! mostly 0.075 s give or take 0.025). Every wave draws from one generator (`Animation::g_randomWaveSeed` 0x00C39778, 0
+//! at the start, MSVC's `rand`), so the order the waves are made and updated in decides which values each light gets;
+//! the sequence is the renderer's own (contract 10), its distribution the game's.
 
 /// The waves' one generator, `Animation::g_randomWaveSeed` (0x00C39778), 0 at the start.
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,7 +55,8 @@ pub struct Wave {
 
 impl Wave {
     /// The wave of a blueprint's `IntensityVariation`, `IntensityPeriod` and `IntensityPeriodDelta` (bp+0x148, +0x14C,
-    /// +0x150), if it has one: only a variation above 0 flickers (0x0055FC08). Made, it draws three values (0x008155F0).
+    /// +0x150), if it has one: only a variation above 0 flickers (0x0055FC08). Made, it draws three values
+    /// (0x008155F0).
     pub fn of(variation: f32, period: f32, period_delta: f32, seed: &mut WaveSeed) -> Option<Self> {
         if variation.is_nan() || variation <= 0.0 {
             return None;

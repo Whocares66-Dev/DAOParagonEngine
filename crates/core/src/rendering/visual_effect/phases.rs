@@ -1,12 +1,12 @@
-//! A visual effect's life through its phases (`CCVisualEffect`'s phase, +0x444): an effect is placed, starts at the first
-//! of its cast, impact, duration and cessation its animation tree has a clip for, moves on as a clip ends, loops its
-//! duration until it is stopped, plays its cessation when stopped and is destroyed at its end. The phase decides which
-//! clip plays and which of the row's sounds is heard; the host plays, fades and stops the clips and is told when to
-//! destroy the effect.
+//! A visual effect's life through its phases (`CCVisualEffect`'s phase, +0x444): an effect is placed, starts at the
+//! first of its cast, impact, duration and cessation its animation tree has a clip for, moves on as a clip ends, loops
+//! its duration until it is stopped, plays its cessation when stopped and is destroyed at its end. The phase decides
+//! which clip plays and which of the row's sounds is heard; the host plays, fades and stops the clips and is told when
+//! to destroy the effect.
 //!
 //! In order, as the exe runs it:
-//! 1. Placed (`VfxManager::FinishPlacement` 0x0079D9F0): unless placed held, `AdvancePhase` (0x007EAC30) enters the first
-//!    phase the tree has; held, it stays unstarted until `StartHeldEffect` (0x0079D810) advances it the same way.
+//! 1. Placed (`VfxManager::FinishPlacement` 0x0079D9F0): unless placed held, `AdvancePhase` (0x007EAC30) enters the
+//!    first phase the tree has; held, it stays unstarted until `StartHeldEffect` (0x0079D810) advances it the same way.
 //! 2. A clip's end (the animation system's event 13, `VfxManager::DestroyEffectIfFinished` 0x0079E3A0): the effect
 //!    advances to the next phase its tree has, and is destroyed past its last. A duration's clip loops and raises no
 //!    end, so a duration lasts until stopped.
@@ -102,17 +102,17 @@ impl PhaseSound {
     }
 }
 
-/// Whether `CCVisualEffect::PlayPhaseSound` (0x007EA220) goes on as `to` is set (`SetPhase` 0x007EAB50 calls it before it
-/// stores the phase): it returns first for the phase the effect is in already (`from`), then in the loading mode (mode 9,
-/// 0x007EA26F), both before the duration's instance is stopped, so an effect whose phase changes during a
-/// load keeps its duration sounding. Going on, the duration's instance is stopped and the new phase's sound played.
+/// Whether `CCVisualEffect::PlayPhaseSound` (0x007EA220) goes on as `to` is set (`SetPhase` 0x007EAB50 calls it before
+/// it stores the phase): it returns first for the phase the effect is in already (`from`), then in the loading mode
+/// (mode 9, 0x007EA26F), both before the duration's instance is stopped, so an effect whose phase changes during a load
+/// keeps its duration sounding. Going on, the duration's instance is stopped and the new phase's sound played.
 pub fn plays_phase_sound(from: Option<Phase>, to: Phase, loading: bool) -> bool {
     from != Some(to) && !loading
 }
 
 /// The lengths in seconds of a tree's four clips as its files give them, in [`PLAYED`] order, 0 for a phase the tree
-/// lacks: what `CCObject::AnimationLength` (0x00694E50, through `AnimBase::GetNodeLengthById` 0x00A5F7A0) answers of the
-/// effect's object for each phase's row.
+/// lacks: what `CCObject::AnimationLength` (0x00694E50, through `AnimBase::GetNodeLengthById` 0x00A5F7A0) answers of
+/// the effect's object for each phase's row.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ClipLengths([f32; CLIP_PHASES]);
 
@@ -135,29 +135,29 @@ impl ClipLengths {
     }
 
     /// A clip's length as `GetStopMode` (0x007E9AD0) reads it: whole milliseconds (`GetLengthMs` 0x00A38ED0), so a clip
-    /// under a millisecond is as none, and a negative length (the exe's `MISSING_NODE_MS` for a named row no tree has) is
-    /// below none (the signed tests at 0x007E9ADD and 0x007E9AED).
+    /// under a millisecond is as none, and a negative length (the exe's `MISSING_NODE_MS` for a named row no tree has)
+    /// is below none (the signed tests at 0x007E9ADD and 0x007E9AED).
     fn milliseconds(&self, phase: Phase) -> i32 {
         let row = phase.animation().unwrap_or_default();
         crate::animation::get_node_length_by_id(row, Some(self.of(phase)), true)
     }
 
-    /// `GetStopMode` (0x007E9AD0) answering 1: an impact of a millisecond or more and no duration of one. Such an effect
-    /// plays out when stopped.
+    /// `GetStopMode` (0x007E9AD0) answering 1: an impact of a millisecond or more and no duration of one. Such an
+    /// effect plays out when stopped.
     pub fn impact_only(&self) -> bool {
         self.milliseconds(Phase::Duration) <= 0 && self.milliseconds(Phase::Impact) > 0
     }
 
     /// What `EffectsManager::FitDurationToVisual` (0x0079FA70, from `AgeEffect` 0x007A0B10 once the visual has begun)
-    /// makes of the duration of an effect whose duration is fitted (`EffectData::keeps_its_duration`, 0x0079F380, false):
-    /// an instant one with more than an impact, or a lasting one with an impact only, becomes temporary for its impact
-    /// and duration clips; a temporary one ends the cessation's length early, an impact-only one no later than its clips.
-    /// A clip of negative length counts as none (0x0079FAFE, 0x0079FB20, 0x0079FB4B). None: unchanged. The answer is the
-    /// duration type and the duration.
+    /// makes of the duration of an effect whose duration is fitted (`EffectData::keeps_its_duration`, 0x0079F380,
+    /// false): an instant one with more than an impact, or a lasting one with an impact only, becomes temporary for its
+    /// impact and duration clips; a temporary one ends the cessation's length early, an impact-only one no later than
+    /// its clips. A clip of negative length counts as none (0x0079FAFE, 0x0079FB20, 0x0079FB4B). None: unchanged. The
+    /// answer is the duration type and the duration.
     ///
-    /// All of it is in whole milliseconds, as the exe's ints are: the effect's duration (+0x24) and each clip's length as
-    /// `CCObject::AnimationLength` (0x00694E50) answers it, cut to a millisecond clip by clip (`GetLengthMs`) before any
-    /// is added or taken off, so two clips of 1.2345 s and 0.5678 s are 1801 ms together, not 1802.
+    /// All of it is in whole milliseconds, as the exe's ints are: the effect's duration (+0x24) and each clip's length
+    /// as `CCObject::AnimationLength` (0x00694E50) answers it, cut to a millisecond clip by clip (`GetLengthMs`) before
+    /// any is added or taken off, so two clips of 1.2345 s and 0.5678 s are 1801 ms together, not 1802.
     pub fn fitted_duration(&self, duration_type: i32, duration_ms: i32) -> Option<(i32, i32)> {
         let only = self.impact_only();
         match duration_type {
@@ -314,8 +314,8 @@ impl EffectLife {
         self.stopped
     }
 
-    /// The sound of the phase it is in, where that phase plays its clip (`SetPhase` 0x007EAB50 sounds only a phase whose
-    /// clip the tree has, so a clipless duration is silent).
+    /// The sound of the phase it is in, where that phase plays its clip (`SetPhase` 0x007EAB50 sounds only a phase
+    /// whose clip the tree has, so a clipless duration is silent).
     pub fn sound(&self) -> Option<PhaseSound> {
         self.phase.sound().filter(|_| self.tree.has(self.phase))
     }
@@ -344,8 +344,8 @@ impl EffectLife {
     }
 
     /// The clip of the phase it is in has ended (`DestroyEffectIfFinished` 0x0079E3A0): a duration not stopped loops;
-    /// any other phase advances, and past the last the effect is destroyed, unless it lasts while its owner does and was
-    /// not stopped, when it keeps a duration.
+    /// any other phase advances, and past the last the effect is destroyed, unless it lasts while its owner does and
+    /// was not stopped, when it keeps a duration.
     pub fn clip_ended(&mut self) -> ClipEnd {
         if self.phase == Phase::Duration && !self.stopped {
             return ClipEnd::Loops;
@@ -418,8 +418,8 @@ mod tests {
             .map(|(kind, ms)| (kind, ms as f32 / 1000.0))
     }
 
-    /// When a visual effect's duration is fitted to its visual, the engine shall work in whole milliseconds, each clip's
-    /// length cut to a millisecond before the clips are added or taken off the effect's own whole milliseconds.
+    /// When a visual effect's duration is fitted to its visual, the engine shall work in whole milliseconds, each
+    /// clip's length cut to a millisecond before the clips are added or taken off the effect's own whole milliseconds.
     /// [EffectsManager::FitDurationToVisual 0x0079FA70; CCObject::AnimationLength 0x00694E50]
     #[test]
     fn a_fitted_duration_is_whole_milliseconds_clip_by_clip() {
@@ -462,8 +462,8 @@ mod tests {
         (life.phase(), fade)
     }
 
-    /// `AdvancePhase` (0x007EAC30), asked from outside a clip's end, case by case: the phase it goes to from where it is,
-    /// and whether the duration's clip fades out. From unstarted it tries the cast (0x007EAC40), then 2, 3, 4
+    /// `AdvancePhase` (0x007EAC30), asked from outside a clip's end, case by case: the phase it goes to from where it
+    /// is, and whether the duration's clip fades out. From unstarted it tries the cast (0x007EAC40), then 2, 3, 4
     /// (0x007EAC54, 0x007EAC8C, 0x007EACD1); from a phase, only the later ones; from the cessation or done it is done
     /// (0x007EAD0F). Only the duration's clip left for the cessation fades (0x007EACFD).
     #[test]
@@ -562,9 +562,9 @@ mod tests {
         assert_eq!(life.stop(), Stop::Destroyed, "no cessation: it goes");
     }
 
-    /// `GetStopMode` (0x007E9AD0), case by case: an impact of 1 ms or more and no duration of one is stop mode 1; lengths
-    /// are whole milliseconds, truncated (`GetLengthMs` 0x00A38ED0), and a negative one (`MISSING_NODE_MS`) is no clip
-    /// (the signed tests at 0x007E9ADD and 0x007E9AED). The cast and cessation are not asked.
+    /// `GetStopMode` (0x007E9AD0), case by case: an impact of 1 ms or more and no duration of one is stop mode 1;
+    /// lengths are whole milliseconds, truncated (`GetLengthMs` 0x00A38ED0), and a negative one (`MISSING_NODE_MS`) is
+    /// no clip (the signed tests at 0x007E9ADD and 0x007E9AED). The cast and cessation are not asked.
     #[test]
     fn the_stop_mode_is_an_impact_without_a_duration() {
         let missing = crate::game::cast::MISSING_NODE_MS as f32 / 1000.0;
@@ -639,8 +639,8 @@ mod tests {
     }
 
     /// `FitDurationToVisual` (0x0079FA70) changes nothing when the flag `AgeEffect` passes is true (`JNZ 0x0079fbdc` at
-    /// 0x0079FAE7): that flag is `IsHeldOrNonVisualEffect` (0x0079F380), true for an effect of another type and for a held
-    /// visual effect, so the fit is made only for a visual effect not held.
+    /// 0x0079FAE7): that flag is `IsHeldOrNonVisualEffect` (0x0079F380), true for an effect of another type and for a
+    /// held visual effect, so the fit is made only for a visual effect not held.
     #[test]
     fn the_fit_is_made_only_for_a_visual_effect_not_held() {
         let visual = crate::game::effects::EffectData {

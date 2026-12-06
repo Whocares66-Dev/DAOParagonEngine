@@ -1,11 +1,11 @@
-//! A group of held lights and how a choice fills it (`LightList::ChooseFor` 0x00463E40): which of a list's lights a body
-//! holds, and how each fades in and out.
+//! A group of held lights and how a choice fills it (`LightList::ChooseFor` 0x00463E40): which of a list's lights a
+//! body holds, and how each fades in and out.
 //!
 //! A drawn thing holds up to its list's capacity of lights in a group, each in a slot with a fade: fading in, held, or
 //! fading out. A choice, in order:
-//! 1. ranks the list's lights for the body ([`ranked`]): a priority light first, then the lower version, then the higher
-//!    score; the number of places the group may fill is the number of lights that score above 0, at most the capacity,
-//!    so a lower-version light that scores nothing can take a place from a scoring one;
+//! 1. ranks the list's lights for the body ([`ranked`]): a priority light first, then the lower version, then the
+//!    higher score; the number of places the group may fill is the number of lights that score above 0, at most the
+//!    capacity, so a lower-version light that scores nothing can take a place from a scoring one;
 //! 2. at once (the state's first choice, or the scene's layout changed) or with a priority light first, empties the
 //!    group; else runs its fades on by the frame's time, a fade-out that ends freeing its slot and a slot whose light
 //!    left the scene dropping;
@@ -32,7 +32,8 @@ pub enum Fade {
 
 /// A fade's length in seconds (`s_fadeOutSeconds`, 0x00AE7FE0).
 pub const FADE_SECONDS: f32 = 0.25;
-/// A weight's rate a second (`s_fadeRate`, 0x00BF29AC): a fade's length the other way up; the sun's share eases by it too.
+/// A weight's rate a second (`s_fadeRate`, 0x00BF29AC): a fade's length the other way up; the sun's share eases by it
+/// too.
 pub const FADE_RATE: f32 = 4.0;
 
 /// A held light: which, its fade and how long that fade has run.
@@ -90,8 +91,9 @@ pub fn ranked(candidates: &[Candidate]) -> Vec<Candidate> {
     sorted
 }
 
-/// The rank as an order. A NaN score (degenerate data: the exe's compare ranks it before nothing and leaves it where the
-/// sort finds it, an order of the renderer's own) ranks after every score of its version, which keeps the order total.
+/// The rank as an order. A NaN score (degenerate data: the exe's compare ranks it before nothing and leaves it where
+/// the sort finds it, an order of the renderer's own) ranks after every score of its version, which keeps the order
+/// total.
 fn order(a: &Candidate, b: &Candidate) -> std::cmp::Ordering {
     let score = |c: &Candidate| if c.score.is_nan() { f32::NEG_INFINITY } else { c.score };
     b.priority
@@ -149,10 +151,10 @@ impl LightGroup {
         freed
     }
 
-    /// `LightList::ChooseFor` (0x00463E40): the group refilled from `candidates` (every light of its list, scored for the
-    /// body, in the list's order) up to `capacity`, as the module's head says. `alive` tells which lights are still in
-    /// the scene; `dt` is the frame's time. Answers the candidates as the choice ranked them, the list's order the exe's
-    /// sort leaves (`ChooseForMoving`'s low-detail sun reads it).
+    /// `LightList::ChooseFor` (0x00463E40): the group refilled from `candidates` (every light of its list, scored for
+    /// the body, in the list's order) up to `capacity`, as the module's head says. `alive` tells which lights are still
+    /// in the scene; `dt` is the frame's time. Answers the candidates as the choice ranked them, the list's order the
+    /// exe's sort leaves (`ChooseForMoving`'s low-detail sun reads it).
     pub fn choose(
         &mut self,
         candidates: &[Candidate],
@@ -185,8 +187,8 @@ impl LightGroup {
                     slot.turn(Fade::In);
                 }
             } else if self.slots.len() < capacity {
-                // `LightGroup::AddLight` (0x0046B150) and `LightSlot::LightSlot` (0x0046B0E0): fading in only into a slot
-                // freed by this choice's fades, else held at once, its time 0.
+                // `LightGroup::AddLight` (0x0046B150) and `LightSlot::LightSlot` (0x0046B0E0): fading in only into a
+                // slot freed by this choice's fades, else held at once, its time 0.
                 let fade_in = freed > 0 && !refill;
                 freed = freed.saturating_sub(1);
                 self.slots.push(Slot {
@@ -278,8 +280,8 @@ mod tests {
         assert_eq!(ranked(&alike).iter().map(|c| c.light.0).collect::<Vec<_>>(), [4, 2]);
     }
 
-    /// `LightSlot::Weight` (0x0046A470) and `SetFadeState` (0x0046A430): the weight over each fade, and a fade turned the
-    /// other way keeps its weight; held to out starts from 0.
+    /// `LightSlot::Weight` (0x0046A470) and `SetFadeState` (0x0046A430): the weight over each fade, and a fade turned
+    /// the other way keeps its weight; held to out starts from 0.
     #[test]
     fn a_slots_weight_follows_its_fade() {
         let slot = |fade, time| Slot {
@@ -333,8 +335,8 @@ mod tests {
         assert!(group.slots().is_empty());
     }
 
-    /// `ChooseFor` (0x00463E40): a NaN score takes no place; an empty list empties the group; a lone priority light does
-    /// not empty the group (a list of one is not sorted), so a light fading out turns back in.
+    /// `ChooseFor` (0x00463E40): a NaN score takes no place; an empty list empties the group; a lone priority light
+    /// does not empty the group (a list of one is not sorted), so a light fading out turns back in.
     #[test]
     fn a_choice_fills_the_places_in_rank_order() {
         let alive = |_| true;

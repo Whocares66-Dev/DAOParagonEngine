@@ -1,6 +1,6 @@
-//! Where a visual effect is put and how it stays with its owner (`VfxManager::FinishPlacement` 0x0079D9F0 and its steps,
-//! `CCVisualEffect::LoadFromRow` 0x007EA550's tint): the scene it enters, how it is joined to its owner's model, and its
-//! place at each update.
+//! Where a visual effect is put and how it stays with its owner (`VfxManager::FinishPlacement` 0x0079D9F0 and its
+//! steps, `CCVisualEffect::LoadFromRow` 0x007EA550's tint): the scene it enters, how it is joined to its owner's model,
+//! and its place at each update.
 //!
 //! In order, as a placement runs:
 //! 1. The row is loaded: its tint is the caller's, else the row's `Tint` ([`tint`]); a crust row with no crust target
@@ -21,8 +21,9 @@ use crate::math::Vec3;
 const BYTE_MOST: f32 = 255.0;
 
 /// The row's `Tint` as `LoadFromRow` (0x007EA550) reads the text the row loader kept (0x007E9EF2): `String::WideToLong`
-/// (0x004C0990, CALL 0x007EA5C8; [`crate::scripting::strings::wcstoul`]), so decimal, `0x` hex or `0` octal as far as its
-/// digits go, read as 0xAARRGGBB and made (R, G, B, A) / 255 (0x007EA5D5-0x007EA678); none for 0 (JZ at 0x007EA5CF).
+/// (0x004C0990, CALL 0x007EA5C8; [`crate::scripting::strings::wcstoul`]), so decimal, `0x` hex or `0` octal as far as
+/// its digits go, read as 0xAARRGGBB and made (R, G, B, A) / 255 (0x007EA5D5-0x007EA678); none for 0 (JZ at
+/// 0x007EA5CF).
 pub fn row_tint(text: &str) -> Option<[f32; 4]> {
     let value = crate::scripting::strings::wcstoul(text);
     (value != 0).then(|| {
@@ -32,8 +33,8 @@ pub fn row_tint(text: &str) -> Option<[f32; 4]> {
 }
 
 /// The tint `LoadFromRow` (0x007EA550) gives the effect's model (`VfxObject::SetTint` 0x007E9C70): the caller's
-/// (`CGameEffect::GetVisualParams` 0x0079F540) where it gives one, the row's `Tint` then never read (JNZ at 0x007EA5B4);
-/// else the row's ([`row_tint`]); else none.
+/// (`CGameEffect::GetVisualParams` 0x0079F540) where it gives one, the row's `Tint` then never read (JNZ at
+/// 0x007EA5B4); else the row's ([`row_tint`]); else none.
 pub fn tint(params: Option<[f32; 4]>, row: &str) -> Option<[f32; 4]> {
     params.or_else(|| row_tint(row))
 }
@@ -41,10 +42,10 @@ pub fn tint(params: Option<[f32; 4]>, row: &str) -> Option<[f32; 4]> {
 /// `VfxManager::AddEffectToScene` (0x0079D410): the scene an effect enters, or none, where its placement fails
 /// (`FinishPlacement` then removes it, 0x0079DA2F).
 ///
-/// `current` is the scene shown (the graphics' slot +0x24), the choice where nothing below replaces it. `crust_target` is
-/// given where the effect has a crust target (0x0079D42B): the scene that target is in, taken whole, so a target in no
-/// scene leaves the effect in none. `owner` is given where the effect has no crust target and its owner is a game object
-/// drawn by a model (0x0079D451): that model's scene, taken whole as well (a creature's from its animated model,
+/// `current` is the scene shown (the graphics' slot +0x24), the choice where nothing below replaces it. `crust_target`
+/// is given where the effect has a crust target (0x0079D42B): the scene that target is in, taken whole, so a target in
+/// no scene leaves the effect in none. `owner` is given where the effect has no crust target and its owner is a game
+/// object drawn by a model (0x0079D451): that model's scene, taken whole as well (a creature's from its animated model,
 /// `AnimBase::GetSceneInstance` 0x00A5CBA0; any other object's from its model's +0x62C). An effect with no owner, an
 /// area as owner, or an owner with no model keeps the current scene.
 pub fn add_effect_to_scene<S>(
@@ -65,8 +66,8 @@ pub enum OwnerAttach<M> {
     /// (+0x440 = 1): it moves with those hooks.
     Crust(M),
     /// Not attached: the model binds the effect's emitters to its physics shapes (`Object::BindEmittersToPhysics`
-    /// 0x0054DD80, its slot 0xD4) and the effect is put at the model's place (`SetPlaceTeleport` 0x00547940); it stays a
-    /// scene object of its own, which [`follow_owner`] keeps with its owner.
+    /// 0x0054DD80, its slot 0xD4) and the effect is put at the model's place (`SetPlaceTeleport` 0x00547940); it stays
+    /// a scene object of its own, which [`follow_owner`] keeps with its owner.
     Bound(M),
 }
 
@@ -81,10 +82,10 @@ impl<M> OwnerAttach<M> {
 /// `VfxManager::AttachToOwnerModel` (0x0079D690): how an effect is joined to its owner's model, or none where it is not
 /// and its placement fails (`FinishPlacement` removes it, 0x0079DA6E; the `xor al, al` at 0x0079D768).
 ///
-/// `owner` is the owner's own model (slot 0x10C) where the owner is a game object the client finds, none where it is not;
-/// `given` (the crust target's model) replaces it (0x0079D6C4); with neither there is no model. `has_object` is whether
-/// the effect has its model (0x0079D6E8). A crust row (0x0079D6FB) whose effect model holds crust hooks (its slot 0x80,
-/// the model's byte +0x270, 0x0079D70C) is attached at the model's GOB; any other is bound.
+/// `owner` is the owner's own model (slot 0x10C) where the owner is a game object the client finds, none where it is
+/// not; `given` (the crust target's model) replaces it (0x0079D6C4); with neither there is no model. `has_object` is
+/// whether the effect has its model (0x0079D6E8). A crust row (0x0079D6FB) whose effect model holds crust hooks (its
+/// slot 0x80, the model's byte +0x270, 0x0079D70C) is attached at the model's GOB; any other is bound.
 pub fn attach_to_owner_model<M>(
     owner: Option<Option<M>>,
     given: Option<M>,
@@ -107,9 +108,9 @@ pub fn attach_to_owner_model<M>(
 /// The name of the owner's node an effect is attached at (the wide string at 0x00AF83B8).
 pub const EFFECT_OBJECT_NODE: &str = "GOB";
 
-/// `GraphicsStructures::Object::AttachEffectObject` (0x00543BD0): which of the owner's nodes a crust-bound effect sits on.
-/// `names` are the owner's nodes depth first from its root, each before its children, as `FindNodeByName` (0x005426A0,
-/// `ObjectNode::FindNodeByName` 0x0055E280) walks them: the first named [`EFFECT_OBJECT_NODE`] in any case
+/// `GraphicsStructures::Object::AttachEffectObject` (0x00543BD0): which of the owner's nodes a crust-bound effect sits
+/// on. `names` are the owner's nodes depth first from its root, each before its children, as `FindNodeByName`
+/// (0x005426A0, `ObjectNode::FindNodeByName` 0x0055E280) walks them: the first named [`EFFECT_OBJECT_NODE`] in any case
 /// (0x0055E29F), its index answered; the effect sits on the node itself with no offset (0x00543C7D). None where no node
 /// has the name: the effect is left attached to nothing (`AttachToObjectNode` 0x0054D860 refuses a null node,
 /// 0x0054D898). Before the lookup the effect's crust hooks are paired with the owner's (`CrustHookMap::AttachObject`
@@ -120,10 +121,11 @@ pub fn attach_effect_object<'a>(names: impl IntoIterator<Item = &'a str>) -> Opt
         .position(|name| name.eq_ignore_ascii_case(EFFECT_OBJECT_NODE))
 }
 
-/// `CrustHookMap::HasSameNodeCounts` (0x00562E50): whether `CrustHookMap::AttachObject` (0x00562FE0) may pair an effect's
-/// crust nodes with the owner's. `own` and `other` hold the hook id of each crust node of the effect and of the owner,
-/// one entry a node (`CrustHookMap::AddNode` 0x00563450). Every id of `own` that the other also holds must have as many
-/// nodes in each (0x00562F80); an id the other lacks is not compared (0x00562F52). A map with no id answers true.
+/// `CrustHookMap::HasSameNodeCounts` (0x00562E50): whether `CrustHookMap::AttachObject` (0x00562FE0) may pair an
+/// effect's crust nodes with the owner's. `own` and `other` hold the hook id of each crust node of the effect and of
+/// the owner, one entry a node (`CrustHookMap::AddNode` 0x00563450). Every id of `own` that the other also holds must
+/// have as many nodes in each (0x00562F80); an id the other lacks is not compared (0x00562F52). A map with no id
+/// answers true.
 pub fn has_same_node_counts<T: PartialEq>(own: &[T], other: &[T]) -> bool {
     own.iter().all(|id| {
         let theirs = other.iter().filter(|o| *o == id).count();
@@ -143,9 +145,9 @@ pub struct Place {
 pub const UNTURNED: Vec3 = Vec3::new(0.0, 1.0, 0.0);
 
 /// `VfxManager::SyncEffectToOwner` (0x0079D580), at the placement (from `FinishPlacement`) and at each update that
-/// serves the effect: an effect on an object takes its owner's position (for an item, the place of the model it is drawn
-/// on) and, unless its row is `FixedOrientation` (the row's +0xF, 0x0079D5C7), its owner's orientation; a fixed one keeps
-/// its own, which for an effect on an object is [`UNTURNED`] (no caller of `Place` on an object gives one,
+/// serves the effect: an effect on an object takes its owner's position (for an item, the place of the model it is
+/// drawn on) and, unless its row is `FixedOrientation` (the row's +0xF, 0x0079D5C7), its owner's orientation; a fixed
+/// one keeps its own, which for an effect on an object is [`UNTURNED`] (no caller of `Place` on an object gives one,
 /// 0x00697830). This is the only thing that keeps an effect that is not crust-bound with its owner: nothing of the
 /// owner's scale or of its model's own turns reaches it.
 pub fn follow_owner(effect: Place, owner: Place, fixed_orientation: bool) -> Place {
@@ -163,9 +165,9 @@ pub fn follow_owner(effect: Place, owner: Place, fixed_orientation: bool) -> Pla
 mod tests {
     use super::*;
 
-    /// 0x007EA5D5-0x007EA678 and 0x007EA5C8, case by case: the row's `Tint` text read by `String::WideToLong` (`wcstoul`
-    /// of base 0: blanks skipped, decimal, `0x` hex or `0` octal as far as the digits go; a minus sign wraps and a value
-    /// past 32 bits is the greatest), as 0xAARRGGBB over 255; 0 is none (JZ at 0x007EA5CF).
+    /// 0x007EA5D5-0x007EA678 and 0x007EA5C8, case by case: the row's `Tint` text read by `String::WideToLong`
+    /// (`wcstoul` of base 0: blanks skipped, decimal, `0x` hex or `0` octal as far as the digits go; a minus sign wraps
+    /// and a value past 32 bits is the greatest), as 0xAARRGGBB over 255; 0 is none (JZ at 0x007EA5CF).
     #[test]
     fn the_rows_tint_is_its_text_read_as_argb() {
         let blue = Some([0.0, 0.0, 1.0, 0.0]);
@@ -196,7 +198,8 @@ mod tests {
         assert_eq!(heal.map(|c| (c * BYTE_MOST).round()), [76.0, 127.0, 255.0, 255.0]);
     }
 
-    /// 0x007EA5B4, 0x007EAA6E, 0x007EAA84: the caller's tint wins over the row's; without it the row's; with neither none.
+    /// 0x007EA5B4, 0x007EAA6E, 0x007EAA84: the caller's tint wins over the row's; without it the row's; with neither
+    /// none.
     #[test]
     fn the_callers_tint_comes_before_the_rows() {
         let params = [0.5, 0.25, 1.0, 1.0];
@@ -271,8 +274,8 @@ mod tests {
         assert!(OwnerAttach::Crust(1).crust_bound() && !OwnerAttach::Bound(1).crust_bound());
     }
 
-    /// `AddEffectToScene` (0x0079D410): the crust target's scene, taken whole; else the owner model's, taken whole; else
-    /// the scene shown.
+    /// `AddEffectToScene` (0x0079D410): the crust target's scene, taken whole; else the owner model's, taken whole;
+    /// else the scene shown.
     #[test]
     fn an_effect_enters_its_targets_or_owners_scene_else_the_one_shown() {
         assert_eq!(add_effect_to_scene(Some(7), Some(Some(3)), Some(Some(4))), Some(3));

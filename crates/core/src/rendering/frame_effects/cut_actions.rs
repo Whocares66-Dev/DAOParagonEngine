@@ -1,17 +1,19 @@
-//! A cut's frame-buffer-effect actions (`EC::Cutscene::Actor::ActionFrameBufferEffect`, action type 19): each live action
-//! has its own instance of its effect in the screen list, keyed by its actor and its place in the actor's actions.
+//! A cut's frame-buffer-effect actions (`EC::Cutscene::Actor::ActionFrameBufferEffect`, action type 19): each live
+//! action has its own instance of its effect in the screen list, keyed by its actor and its place in the actor's
+//! actions.
 //!
 //! In order, each frame the cut plays ([`FrameEffects::update_cut_actions`], given the live actions):
-//! 1. An action no longer live (its local time reached its length, or the cut reset or let go) is taken out of the screen
-//!    list (`Update` 0x007D4500's end, `Reset` 0x007D4800, `~ActionFrameBufferEffect` 0x007D96D0), and its instance let go.
-//! 2. A live action without an instance has one made (the constructor 0x007DBB60: its effect loaded, its `Time` held where
-//!    that is the effect time, switched on) and added to the screen list with the sort (0x007D4525).
+//! 1. An action no longer live (its local time reached its length, or the cut reset or let go) is taken out of the
+//!    screen list (`Update` 0x007D4500's end, `Reset` 0x007D4800, `~ActionFrameBufferEffect` 0x007D96D0), and its
+//!    instance let go.
+//! 2. A live action without an instance has one made (the constructor 0x007DBB60: its effect loaded, its `Time` held
+//!    where that is the effect time, switched on) and added to the screen list with the sort (0x007D4525).
 //! 3. Every live action: its instance on exactly while its actor is the cut's master or the active camera's actor, each
 //!    float at its curve or its value, each vector written whole, and `Time` the action's local time.
 //!
-//! Paragon lets an action's instance go when the action stops being live; the exe keeps it until the action is destroyed,
-//! so an action live again after a reset of its cut starts from a new instance here. Which actions are live, and their
-//! local times and curves, is the cut player's.
+//! Paragon lets an action's instance go when the action stops being live; the exe keeps it until the action is
+//! destroyed, so an action live again after a reset of its cut starts from a new instance here. Which actions are live,
+//! and their local times and curves, is the cut player's.
 
 use super::FrameEffects;
 use super::effect::Effect;
@@ -36,7 +38,8 @@ pub struct CutEffect {
     pub time: f32,
     /// The action's parameter list (field 0x1592), in the file's order.
     pub parameters: Vec<CutParameter>,
-    /// Each of the action's curves at this frame (`Action::EvalCurve` 0x007D30B0, the curve at start + tLocal), by number.
+    /// Each of the action's curves at this frame (`Action::EvalCurve` 0x007D30B0, the curve at start + tLocal), by
+    /// number.
     pub curves: Vec<f32>,
 }
 
@@ -101,14 +104,14 @@ impl FrameEffects {
 
 /// `ActionFrameBufferEffect::Update` 0x007D4500 on its effect's values, as its constructor 0x007DBB60 sorted the
 /// parameters:
-/// - A parameter naming a float of the effect (kind 3, 0x007DBE11) is set each frame, in the file's order, to its curve at
-///   the frame where it has one, else its value (0x007D45B7 to 0x007D466A, `SetValue` 0x0045ED90).
+/// - A parameter naming a float of the effect (kind 3, 0x007DBE11) is set each frame, in the file's order, to its curve
+///   at the frame where it has one, else its value (0x007D45B7 to 0x007D466A, `SetValue` 0x0045ED90).
 /// - Parameters naming a vector (kind 4, 0x007DBE1A) whose element is below 4 (0x007DBE4F) are gathered by name: each
 ///   puts its value at its element and its curve in that element's slot; an element none lists is 0 with curve 0
-///   ([`UNLISTED_ELEMENT_CURVE`]). Each frame the vector is written whole (0x007D4770): its values, and for each slot with
-///   a curve, the curve's value put at the element the curve's number names (0x007D471D), not at the slot's. A curve
-///   numbered 4 or more writes past the four elements in the exe (over the curve bytes, the stack cookie, the return
-///   address); no element is written for it here.
+///   ([`UNLISTED_ELEMENT_CURVE`]). Each frame the vector is written whole (0x007D4770): its values, and for each slot
+///   with a curve, the curve's value put at the element the curve's number names (0x007D471D), not at the slot's. A
+///   curve numbered 4 or more writes past the four elements in the exe (over the curve bytes, the stack cookie, the
+///   return address); no element is written for it here.
 /// - Any other name, or a vector's element of 4 or more, is not kept.
 /// - Then the effect's `Time` is the action's local time (0x007D4782 to 0x007D47AA).
 fn update_values(effect: &mut Effect, action: &CutEffect) {
@@ -230,7 +233,8 @@ mod tests {
     }
 
     /// A float: its curve at the frame where it has one, else its value, in the file's order (the later of one name
-    /// stands); a float with an element is still a float; a name the effect lacks sets nothing (0x007DBE11, 0x007DBE1A).
+    /// stands); a float with an element is still a float; a name the effect lacks sets nothing (0x007DBE11,
+    /// 0x007DBE1A).
     #[test]
     fn a_float_takes_its_curve_or_its_value() {
         let e = updated(

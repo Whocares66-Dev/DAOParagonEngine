@@ -99,9 +99,9 @@ fn glow(effects: &FrameEffects, area: &str) -> f32 {
         .expect("da_bloom's Glow")
 }
 
-/// Contract 1 (0x00456E70, 0x00456C10, 0x004600B0): the loaded list, then the current area's, then the screen list, each
-/// in its order; an effect runs only where its list is switched on, it is enabled, its detail floor is met, and the
-/// option is on or it is available.
+/// Contract 1 (0x00456E70, 0x00456C10, 0x004600B0): the loaded list, then the current area's, then the screen list,
+/// each in its order; an effect runs only where its list is switched on, it is enabled, its detail floor is met, and
+/// the option is on or it is available.
 #[test]
 fn which_effects_draw_and_in_what_order() {
     let mut files = install();
@@ -195,9 +195,9 @@ fn row(curve: &str) -> AreaRow {
     }
 }
 
-/// Contract 2 (0x0067AFD0, 0x00457DF0, 0x0045ED90, 0x0067B1B0, 0x004560D0): an area's list holds, on, an instance of each
-/// `.arl` entry a file gives, with the `.arl`'s values unclamped; da_hsvmatrix has the row's four values; while the area
-/// is current its curve is the row's, the default where the row names none.
+/// Contract 2 (0x0067AFD0, 0x00457DF0, 0x0045ED90, 0x0067B1B0, 0x004560D0): an area's list holds, on, an instance of
+/// each `.arl` entry a file gives, with the `.arl`'s values unclamped; da_hsvmatrix has the row's four values; while
+/// the area is current its curve is the row's, the default where the row names none.
 #[test]
 fn an_areas_effects_come_from_its_layout_and_its_row() {
     let mut files = install();
@@ -333,8 +333,8 @@ fn scripts_reach_the_current_areas_effects_only() {
     assert_eq!(glow(&e, "area"), -50.0, "kept through the stage and back");
 }
 
-/// Contract 5 (0x0045EEE0, 0x0045F4B0, 0x0052AE80, 0x004600B0, 0x0045FA10): an effect that runs moves its effect time by
-/// the frame's real seconds, through a pause; switched on, its time is 0; in a frame it does not run, it stands.
+/// Contract 5 (0x0045EEE0, 0x0045F4B0, 0x0052AE80, 0x004600B0, 0x0045FA10): an effect that runs moves its effect time
+/// by the frame's real seconds, through a pause; switched on, its time is 0; in a frame it does not run, it stands.
 #[test]
 fn the_clocks_move_only_while_an_effect_runs() {
     let mut files = install();

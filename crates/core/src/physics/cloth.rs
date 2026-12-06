@@ -8,10 +8,10 @@ use crate::math::Vec3;
 /// is not attached, as it adds gravity: one vector for the whole cloth).
 ///
 /// The cloth is made with its file's (`PhysicsCloth::CreateNxCloth` 0x008308B0, `MMHClothExternalAcceleration`). Each
-/// update that runs the wind then sets the wind's vector over it, component by component: `SetClothParameter` 0x0082C860
-/// three times with parameters 12, 13 and 14 (0x00563CBA, 0x00563CD6, 0x00563CF2), each of which reads the cloth's
-/// vector, writes one component and sets it back (`PhysicsNxClothVariableSet<float>::Apply`). So once the wind has run,
-/// `wind` given, the file's is gone and the acceleration is the wind's alone; before it, the file's.
+/// update that runs the wind then sets the wind's vector over it, component by component: `SetClothParameter`
+/// 0x0082C860 three times with parameters 12, 13 and 14 (0x00563CBA, 0x00563CD6, 0x00563CF2), each of which reads the
+/// cloth's vector, writes one component and sets it back (`PhysicsNxClothVariableSet<float>::Apply`). So once the wind
+/// has run, `wind` given, the file's is gone and the acceleration is the wind's alone; before it, the file's.
 ///
 /// The wind runs at every update of a cloth that steps and has vertices: a description is made with its wind enabled
 /// (`ClothDescription::SetDefaults`, +0x78 = 1) and no file field changes that, and the wind's space (+0x7C) is made 0,

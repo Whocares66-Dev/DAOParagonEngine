@@ -1,16 +1,16 @@
 //! What an object node's world matrix is taken from, by its physics actor (`GraphicsStructures::ObjectNode::
 //! UpdateWorldTransform`, 0x0055E9D0), as a pure rule.
 //!
-//! The node's actor (+0x15C) has a type (`PhysicsActor` +0x40, read through slot 0x34 at 0x0055EA03): 0 dynamic,
-//! 1 kinematic, 2 static (`IsDynamic` 0x0081CE50, `IsKinematic` 0x0081F0D0, `IsStatic` 0x0081F0E0). The shipped `.phy`
+//! The node's actor (+0x15C) has a type (`PhysicsActor` +0x40, read through slot 0x34 at 0x0055EA03): 0 dynamic, 1
+//! kinematic, 2 static (`IsDynamic` 0x0081CE50, `IsKinematic` 0x0081F0D0, `IsStatic` 0x0081F0E0). The shipped `.phy`
 //! files only give 1 and 2 (core's `Collision.h` `objectType`), so Paragon's PhysX 5 host (`ControllerScene`,
 //! native/physx_queries.cpp) makes static actors and kinematic `PxRigidDynamic`s and does not step the scene: its
-//! counterpart of a dynamic actor's `GetGlobalPose` (0x0081DD10, slot 8) is `PxRigidActor::getGlobalPose`, of the node's
-//! pose-changed byte (+0x160, set by `FetchResults` 0x00822E20 for each actor that moved) `PxActiveTransform` of
+//! counterpart of a dynamic actor's `GetGlobalPose` (0x0081DD10, slot 8) is `PxRigidActor::getGlobalPose`, of the
+//! node's pose-changed byte (+0x160, set by `FetchResults` 0x00822E20 for each actor that moved) `PxActiveTransform` of
 //! `PxScene::getActiveActors` after `fetchResults`, and of the kinematic `SetGlobalPose` (0x0081E860, slot 0xC)
 //! `PxRigidDynamic::setKinematicTarget` in a scene that is stepped (`MoveActorGlobalPose` 0x0082C480, the scene's byte
-//! +0xAC set when it is made, 0x0082DB26) and `PxRigidActor::setGlobalPose` in one that never is
-//! (`SetActorGlobalPose` 0x0082C580), as Paragon's.
+//! +0xAC set when it is made, 0x0082DB26) and `PxRigidActor::setGlobalPose` in one that never is (`SetActorGlobalPose`
+//! 0x0082C580), as Paragon's.
 //!
 //! And the value an emitter node's material is given from its object's user parameters
 //! (`ObjectNodeEmitter::SetUserParameters`, 0x005413E0).
@@ -31,8 +31,8 @@ pub enum ActorType {
 /// Where a node's world matrices (+0x60 and +0xA0) come from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NodeWorld {
-    /// Composed from the parent's world matrix and the node's own parts (0x0055EA6E): a node with no actor, or one whose
-    /// actor is kinematic or static.
+    /// Composed from the parent's world matrix and the node's own parts (0x0055EA6E): a node with no actor, or one
+    /// whose actor is kinematic or static.
     Composed,
     /// The dynamic actor's global pose, then +0xA0 is the scene's matrix times it (0x0055EA2F, 0x0055EA59).
     FromActor,
@@ -65,19 +65,19 @@ pub fn update_world_transform(actor: Option<ActorType>, pose_changed: &mut bool)
     }
 }
 
-/// `GraphicsStructures::ObjectNodeEmitter::SetUserParameters` (0x005413E0): the value an emitter's material instance has
-/// its `mml_vUserColorMultiplier` (the name at 0x00AF7F00) set to (`SetParameter` 0x004F3F40, CALL 0x0054149C, which
-/// writes it in place of the material's own), from `params`, its object's user parameter map, or `None` where the
+/// `GraphicsStructures::ObjectNodeEmitter::SetUserParameters` (0x005413E0): the value an emitter's material instance
+/// has its `mml_vUserColorMultiplier` (the name at 0x00AF7F00) set to (`SetParameter` 0x004F3F40, CALL 0x0054149C,
+/// which writes it in place of the material's own), from `params`, its object's user parameter map, or `None` where the
 /// parameter is not written. The emitter's blueprint (+0x190) names its parameter at +0x2F0 (copied at 0x00541437); an
 /// empty name (0x00541441) writes nothing, nor does a name the map lacks (`find_pair` 0x004C5BF0, its found byte tested
 /// at 0x0054146A) or an emitter with no material instance (+0x150 of the node, `this - 0x30`, 0x00541470). The map is a
-/// `hash_map` of `wstring` keys hashed and compared as stored (`find` 0x00A28B50: `Crc32Wide` of the raw characters and a
-/// characterwise compare), so the name must match exactly. The map holds a name once; `params` is its entries, and of one holding a name twice
-/// the first is taken (which the map keeps is its filler's, not this function's).
+/// `hash_map` of `wstring` keys hashed and compared as stored (`find` 0x00A28B50: `Crc32Wide` of the raw characters and
+/// a characterwise compare), so the name must match exactly. The map holds a name once; `params` is its entries, and of
+/// one holding a name twice the first is taken (which the map keeps is its filler's, not this function's).
 ///
 /// Left: 0x0054141A, 0x00541475-0x005414BB: the name's two temporary strings. 0x00541493: the value is the map's
-/// (`StringMap::GetValueOrDefault` 0x00569BA0 of the found entry). 0x00541480: `SetParameter`'s third argument, how a new
-/// provider is made. 0x005413F1, 0x005414D4: the cookie and the exception frame.
+/// (`StringMap::GetValueOrDefault` 0x00569BA0 of the found entry). 0x00541480: `SetParameter`'s third argument, how a
+/// new provider is made. 0x005413F1, 0x005414D4: the cookie and the exception frame.
 pub fn set_user_parameters<'a, V>(
     user_param_name: &str,
     has_material_instance: bool,
@@ -162,7 +162,8 @@ impl ExportValue {
 
 /// `GraphicsStructures::ObjectNode::GetExportValue` (0x0055DBE0, slot +0x38 of a node, as
 /// `ObjectNodeBlueprint::BindExportValues` 0x00571F90 calls it for each of the node's exports): the field a clip's
-/// channel of tag `parameter` writes, which the object's animation then writes through as it stands, with no setter run.
+/// channel of tag `parameter` writes, which the object's animation then writes through as it stands, with no setter
+/// run.
 ///
 /// Tags 0, 1 and 27 (Rotation, Translation, Scale) are the node's own rotation, translation and scale. Tags 4, 5 and 26
 /// (GOBRotation, GOBTranslation, GOBScale) are not the node's at all: they are the turn, place and uniform scale of
@@ -175,14 +176,14 @@ impl ExportValue {
 /// The owner byte ([`ExportValue::owner_value`]) has no reader: the binder hands every call the same stack byte
 /// (0x005720C1) and never reads it back, and binds an object's field exactly as a node's.
 ///
-/// Left: the null test of the byte's pointer (0x0055DC57), which the binder never passes null. Left to the object: what a
-/// key written to its fields then does. Its place and turn are set again by its attachment at each owed update, before
-/// its nodes are made (`ObjectAttachDependency::Update` 0x00568DB0, the two calls at 0x00568ECB and 0x00568EDE inside
-/// `Object::UpdateTransforms` 0x00548ED0), so on an attached effect a GOBRotation or GOBTranslation key does not show,
-/// and Paragon's effects, each placed by its parent, drive nothing by them; one on an object with no attachment would
-/// place it in the world, which no effect here does. A GOBScale key is the object's scale as `UpdateTransforms` reads
-/// it (0x00548FC4) and a box key the corners `UpdateBoundsBoxAndExports` 0x005476A0 copies to the node it holds at +0x250: neither is
-/// driven, Paragon holding no keyed scale or box for an effect's object.
+/// Left: the null test of the byte's pointer (0x0055DC57), which the binder never passes null. Left to the object: what
+/// a key written to its fields then does. Its place and turn are set again by its attachment at each owed update,
+/// before its nodes are made (`ObjectAttachDependency::Update` 0x00568DB0, the two calls at 0x00568ECB and 0x00568EDE
+/// inside `Object::UpdateTransforms` 0x00548ED0), so on an attached effect a GOBRotation or GOBTranslation key does not
+/// show, and Paragon's effects, each placed by its parent, drive nothing by them; one on an object with no attachment
+/// would place it in the world, which no effect here does. A GOBScale key is the object's scale as `UpdateTransforms`
+/// reads it (0x00548FC4) and a box key the corners `UpdateBoundsBoxAndExports` 0x005476A0 copies to the node it holds
+/// at +0x250: neither is driven, Paragon holding no keyed scale or box for an effect's object.
 pub fn get_export_value(parameter: u32) -> Option<ExportValue> {
     use crate::rendering::emitter::tag;
     Some(match parameter {
@@ -320,8 +321,8 @@ mod tests {
             ([1.5, 2.0, 100.0, 0.5], [CAP, CAP, CAP, 0.5]),
             // 0x0055A970: a channel of exactly 1 is capped too (C3 alone, odd parity, the store taken).
             ([1.0, 1.0, 1.0, 0.5], [CAP, CAP, CAP, 0.5]),
-            // 0x0055A970: a channel below 1 is left exactly as given (neither flag, JP past the store), the negative ones
-            // too.
+            // 0x0055A970: a channel below 1 is left exactly as given (neither flag, JP past the store), the negative
+            // ones too.
             ([0.99, 0.0, -3.0, 0.5], [0.99, 0.0, -3.0, 0.5]),
             ([0.999_999_94, 0.98, 0.5, 0.5], [0.999_999_94, 0.98, 0.5, 0.5]),
             // 0x0055A970: each channel is tested on its own; only those at 1 or more change.
@@ -360,8 +361,8 @@ mod tests {
         }
     }
 
-    /// 0x0055A970 under ApplyTintColor 0x005452C0: the clamp is written into the caller's buffer, so the buffer handed to the
-    /// next node, and the one the object copies after the loop (0x0054531A), is the clamped one.
+    /// 0x0055A970 under ApplyTintColor 0x005452C0: the clamp is written into the caller's buffer, so the buffer handed
+    /// to the next node, and the one the object copies after the loop (0x0054531A), is the clamped one.
     #[test]
     fn set_tint_color_0x0055a970_the_callers_buffer_is_clamped() {
         let mut object = crate::rendering::scene_object::ObjectTint {
@@ -384,8 +385,8 @@ mod tests {
         assert_eq!(buffer, first);
     }
 
-    /// 0x0055A970: what the material's `mml_vTintColor` is set to (the buffer pushed at 0x0055AA13, after the stores) is
-    /// the clamped colour with the alpha as given, not the colour the object was handed.
+    /// 0x0055A970: what the material's `mml_vTintColor` is set to (the buffer pushed at 0x0055AA13, after the stores)
+    /// is the clamped colour with the alpha as given, not the colour the object was handed.
     #[test]
     fn set_tint_color_0x0055a970_the_material_is_given_the_clamped_tint() {
         let mut object = crate::rendering::scene_object::ObjectTint {
@@ -442,8 +443,9 @@ mod tests {
         );
     }
 
-    /// 0x005413E0: the value written is the map's entry itself, unscaled by anything of the emitter's, since SetParameter
-    /// replaces the parameter's provider (0x004F3FA3) or sets a new one (0x004F3FCE) in place of the material's own.
+    /// 0x005413E0: the value written is the map's entry itself, unscaled by anything of the emitter's, since
+    /// SetParameter replaces the parameter's provider (0x004F3FA3) or sets a new one (0x004F3FCE) in place of the
+    /// material's own.
     #[test]
     fn set_user_parameters_0x005413e0_the_value_replaces_and_does_not_multiply() {
         let map = params();
@@ -461,8 +463,8 @@ mod tests {
         );
     }
 
-    /// 0x005413E0: names are matched exactly (find 0x00A28B50 hashes the raw characters with Crc32Wide and compares them
-    /// characterwise): another case, or a prefix, is another name.
+    /// 0x005413E0: names are matched exactly (find 0x00A28B50 hashes the raw characters with Crc32Wide and compares
+    /// them characterwise): another case, or a prefix, is another name.
     #[test]
     fn set_user_parameters_0x005413e0_names_match_exactly() {
         assert_eq!(set_user_parameters("Flame", true, &params()), None);
@@ -471,15 +473,17 @@ mod tests {
         assert_eq!(set_user_parameters("flame ", true, &params()), None);
     }
 
-    /// 0x005413E0: an emitter with no material instance (this - 0x30 null, 0x00541470) writes nothing, its name held or not.
+    /// 0x005413E0: an emitter with no material instance (this - 0x30 null, 0x00541470) writes nothing, its name held or
+    /// not.
     #[test]
     fn set_user_parameters_0x005413e0_no_material_instance_writes_nothing() {
         assert_eq!(set_user_parameters("flame", false, &params()), None);
         assert_eq!(set_user_parameters("", false, &params()), None);
     }
 
-    /// 0x005413E0: the write is to the emitter node's own instance whatever its kind (the function is inherited unchanged
-    /// by the sprite, physics sprite, mesh and linked emitters and tests no kind); what a kind draws with is its own.
+    /// 0x005413E0: the write is to the emitter node's own instance whatever its kind (the function is inherited
+    /// unchanged by the sprite, physics sprite, mesh and linked emitters and tests no kind); what a kind draws with is
+    /// its own.
     #[test]
     fn set_user_parameters_0x005413e0_writes_the_nodes_instance_of_any_kind() {
         // The rule takes no kind: the same name and instance give the same write for every emitter kind.
@@ -516,8 +520,8 @@ mod tests {
         assert_eq!(set_user_parameters("flame", true, &map), Some(&1));
     }
 
-    /// ObjectNode::UpdateWorldTransform 0x0055E9D0: a node with no actor (+0x15C null, 0x0055E9FC) composes its world from
-    /// its own parts and sets no actor's pose; its byte +0x160 is left as it was.
+    /// ObjectNode::UpdateWorldTransform 0x0055E9D0: a node with no actor (+0x15C null, 0x0055E9FC) composes its world
+    /// from its own parts and sets no actor's pose; its byte +0x160 is left as it was.
     #[test]
     fn update_world_transform_0x0055e9d0_a_node_without_an_actor_composes_its_world() {
         for byte in [true, false] {
@@ -572,8 +576,8 @@ mod tests {
         }
     }
 
-    /// 0x0055E9D0: a dynamic actor whose pose-changed byte (+0x160) is set has it cleared (0x0055EA1F) and the node takes
-    /// the actor's global pose (slot 8, 0x0055EA2F).
+    /// 0x0055E9D0: a dynamic actor whose pose-changed byte (+0x160) is set has it cleared (0x0055EA1F) and the node
+    /// takes the actor's global pose (slot 8, 0x0055EA2F).
     #[test]
     fn update_world_transform_0x0055e9d0_a_moved_dynamic_actor_gives_its_pose_and_clears_the_byte() {
         let mut changed = true;
@@ -604,8 +608,8 @@ mod tests {
         assert!(!changed);
     }
 
-    /// 0x0055E9D0 with FetchResults (0x00822E20), which sets the byte for an actor that moved: the node takes the actor's
-    /// pose once per setting, not on every update after it.
+    /// 0x0055E9D0 with FetchResults (0x00822E20), which sets the byte for an actor that moved: the node takes the
+    /// actor's pose once per setting, not on every update after it.
     #[test]
     fn update_world_transform_0x0055e9d0_a_dynamic_actor_drives_the_node_once_per_move() {
         let mut changed = true;

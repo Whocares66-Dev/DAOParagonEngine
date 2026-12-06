@@ -9,31 +9,31 @@
 //!   (`d^2 <= 10000.0`, 0x00BF87B0) and its object is shown; otherwise it is made static and keeps its last pose, and
 //!   steps again when the test passes.
 //!
-//! The level's wind a cloth samples (settled, #169): `ClothWind::SampleWorldWind` asks the scene's `SpeedTreeWorld` for a
-//! wind proxy (`CreateWindProxy` 0x00536570: `WindProxy` 0x0052E630 draws `rand() / 32767` once, and
-//! `GetWindByFraction` 0x0052D060 takes
-//! `wind[trunc(5 * (fraction - 1e-5))]` of the five `CSpeedTreeWind::WindInstance`s, re-picked by `UpdateWindProxies`
-//! 0x005324E0 when `SetWind` 0x005329C0 gives the world a new wind), and reads that instance's strength (the smoother's
-//! +0x48) and direction (+0x54, +0x64, +0x74). `LoadWnd` 0x00A57680 gives all five the file's `WndStrength` and
-//! `WndDirection` (`SetStrengthAndDirection` 0x00A56450, `all` true, which fills both the target and the current of each
-//! smoother), and nothing advances them afterwards: `SpeedTreeWorld::Update` 0x0052E5A0 calls `Advance` only when
-//! `g_debugSpeedTreeWorldTime` (0x00C31668) has grown by 0.001, and nothing in the exe writes it. So every instance
-//! answers the file's strength and direction for ever, the pick changes nothing seen, and
-//! [`GustTrain::sample_world_wind`] taking them from the block is the exe's. The proxy's `rand()` is the only trace of the
-//! pick, one draw of the C runtime's stream a cloth, which no game rule observes.
+//! The level's wind a cloth samples (settled, #169): `ClothWind::SampleWorldWind` asks the scene's `SpeedTreeWorld` for
+//! a wind proxy (`CreateWindProxy` 0x00536570: `WindProxy` 0x0052E630 draws `rand() / 32767` once, and
+//! `GetWindByFraction` 0x0052D060 takes `wind[trunc(5 * (fraction - 1e-5))]` of the five
+//! `CSpeedTreeWind::WindInstance`s, re-picked by `UpdateWindProxies` 0x005324E0 when `SetWind` 0x005329C0 gives the
+//! world a new wind), and reads that instance's strength (the smoother's +0x48) and direction (+0x54, +0x64, +0x74).
+//! `LoadWnd` 0x00A57680 gives all five the file's `WndStrength` and `WndDirection` (`SetStrengthAndDirection`
+//! 0x00A56450, `all` true, which fills both the target and the current of each smoother), and nothing advances them
+//! afterwards: `SpeedTreeWorld::Update` 0x0052E5A0 calls `Advance` only when `g_debugSpeedTreeWorldTime` (0x00C31668)
+//! has grown by 0.001, and nothing in the exe writes it. So every instance answers the file's strength and direction
+//! for ever, the pick changes nothing seen, and [`GustTrain::sample_world_wind`] taking them from the block is the
+//! exe's. The proxy's `rand()` is the only trace of the pick, one draw of the C runtime's stream a cloth, which no game
+//! rule observes.
 //!
 //! Inferred (#169): the generator's seed.
 
 use crate::math::Vec3;
 
 /// The area's world wind (`EC::ChunkManager::LoadWind` 0x005C8830): `load` run on the area's wind name
-/// (`EnvAreaGlobalwindResRef`, `ReadGlobalWindName` 0x005CFD60). An empty name gives none and loads nothing (0x005C8833:
-/// the `SpeedTreeWorld` is switched off, 0x005C88CE); a load that fails gives none too (0x005C88B5). The answer replaces
-/// the area's earlier wind (0x005C8869, 0x005C887B). What `load` stands for is the exe's making of the wind and its
-/// instances (`CSpeedTreeWind::Create` 0x00A57610, `WindInstance` 0x00A572E0) and the file's load into them
-/// (`LoadWnd` 0x00A57680). `load` is generic so the host takes from the file what the cloth
-/// samples ([`GustTrain::sample_world_wind`]). The exe's `CSpeedTreeWind` simulation behind it is not ported: nothing
-/// advances it (the module's head), and the trees' own wind is the SpeedTree DLL's.
+/// (`EnvAreaGlobalwindResRef`, `ReadGlobalWindName` 0x005CFD60). An empty name gives none and loads nothing
+/// (0x005C8833: the `SpeedTreeWorld` is switched off, 0x005C88CE); a load that fails gives none too (0x005C88B5). The
+/// answer replaces the area's earlier wind (0x005C8869, 0x005C887B). What `load` stands for is the exe's making of the
+/// wind and its instances (`CSpeedTreeWind::Create` 0x00A57610, `WindInstance` 0x00A572E0) and the file's load into
+/// them (`LoadWnd` 0x00A57680). `load` is generic so the host takes from the file what the cloth samples
+/// ([`GustTrain::sample_world_wind`]). The exe's `CSpeedTreeWind` simulation behind it is not ported: nothing advances
+/// it (the module's head), and the trees' own wind is the SpeedTree DLL's.
 pub fn world_wind<T>(name: &str, load: impl FnOnce(&str) -> Option<T>) -> Option<T> {
     if name.is_empty() {
         return None;
@@ -87,9 +87,9 @@ impl ClothRandom {
         ((self.0 >> 16) & 0x7FFF) as f32
     }
 
-    /// `RandomFloatInRange` (0x00586770): the next 15 bits times the double at 0x00AF7EB0 (1/32767 as a float, widened),
-    /// kept as a float (0x00586791-0x0058679A), then `(most - least) * that + least` on the x87, rounded to a float once
-    /// (0x0058679D-0x005867B0).
+    /// `RandomFloatInRange` (0x00586770): the next 15 bits times the double at 0x00AF7EB0 (1/32767 as a float,
+    /// widened), kept as a float (0x00586791-0x0058679A), then `(most - least) * that + least` on the x87, rounded to a
+    /// float once (0x0058679D-0x005867B0).
     fn random_float_in_range(&mut self, [least, most]: [f32; 2]) -> f32 {
         let unit = (f64::from(self.raw()) * crate::random::UNIT_SCALE) as f32;
         ((f64::from(most) - f64::from(least)) * f64::from(unit) + f64::from(least)) as f32
@@ -115,9 +115,9 @@ impl Channel {
     /// `ClothWindChannel::Advance` (0x00586270): the current value goes `(dt * response) * (target - current)` nearer
     /// (one rounding to a float, 0x00586291-0x0058629E), dt cut to 0.05 s only when greater (a NaN dt stays,
     /// 0x0058627C). With a limit (any but 0; a NaN limit counts, 0x005862B0), a step strictly larger than the last
-    /// (0x005862DA), with dt and the last dt both positive (0x005862E9, 0x005862F9), is held to `limit` per second:
-    /// the rate is raised to `-limit` and then cut to `limit`, each only on an ordered compare (0x00586322, 0x00586337),
-    /// so a negative limit gives `limit` and a NaN limit leaves the rate. The step and dt are kept.
+    /// (0x005862DA), with dt and the last dt both positive (0x005862E9, 0x005862F9), is held to `limit` per second: the
+    /// rate is raised to `-limit` and then cut to `limit`, each only on an ordered compare (0x00586322, 0x00586337), so
+    /// a negative limit gives `limit` and a NaN limit leaves the rate. The step and dt are kept.
     fn advance(&mut self, dt: f32, response: f32, limit: f32) {
         let dt = if dt > MOST_STEP { MOST_STEP } else { dt };
         let mut step =
@@ -197,11 +197,11 @@ impl GustTrain {
     }
 
     /// `ClothWind::Update` (0x00586850): the time left of the gust or calm and the sample countdown go down by dt; a
-    /// countdown below 0 samples the level (0x00586895-0x005868AB, a NaN does not). Time left below 0 (0x005868B4, a NaN
-    /// is not) ends a gust (no extra strength, the base direction as the targets, no offset, a calm of the interval's
-    /// length) or ends a calm (a gust's strength and length drawn, its offset the normalised random direction times the
-    /// direction change, the targets the base direction plus the offset, normalised). Then the strength's target is the
-    /// extra plus the base, and all four channels advance by dt.
+    /// countdown below 0 samples the level (0x00586895-0x005868AB, a NaN does not). Time left below 0 (0x005868B4, a
+    /// NaN is not) ends a gust (no extra strength, the base direction as the targets, no offset, a calm of the
+    /// interval's length) or ends a calm (a gust's strength and length drawn, its offset the normalised random
+    /// direction times the direction change, the targets the base direction plus the offset, normalised). Then the
+    /// strength's target is the extra plus the base, and all four channels advance by dt.
     pub fn update(&mut self, dt: f32, random: &mut ClothRandom) {
         self.left -= dt;
         self.sample_in -= dt;
@@ -254,15 +254,15 @@ pub fn bounding_sphere_centre(low: Vec3, high: Vec3) -> Vec3 {
 }
 
 /// `PhysicsCloth::GetBoundingSphere`'s radius (0x00830780): the length of the vertices' box's half extents
-/// (`NxBounds3::getExtents`, then `NxVec3::magnitude`), so the sphere holds the whole box. The frustum culler tests this
-/// sphere at [`bounding_sphere_centre`] for the cloth's view gate ([`cloth_runs`]).
+/// (`NxBounds3::getExtents`, then `NxVec3::magnitude`), so the sphere holds the whole box. The frustum culler tests
+/// this sphere at [`bounding_sphere_centre`] for the cloth's view gate ([`cloth_runs`]).
 pub fn bounding_sphere_radius(low: Vec3, high: Vec3) -> f32 {
     ((high - low) * BOUNDS_HALF).length()
 }
 
-/// The run gate's distance test (0x00563A1A-0x00563A73): the camera less the sphere's centre, `(y^2 + x^2) + z^2` on the
-/// x87 and stored as a float, is near unless it is greater than [`RUN_DISTANCE_SQUARED`] (`TEST AH, 0x41` takes less,
-/// equal and unordered alike), so a NaN is near.
+/// The run gate's distance test (0x00563A1A-0x00563A73): the camera less the sphere's centre, `(y^2 + x^2) + z^2` on
+/// the x87 and stored as a float, is near unless it is greater than [`RUN_DISTANCE_SQUARED`] (`TEST AH, 0x41` takes
+/// less, equal and unordered alike), so a NaN is near.
 pub fn is_near(apart: Vec3) -> bool {
     let [x, y, z] = apart.to_array().map(f64::from);
     let squared = ((y * y + x * x) + z * z) as f32;
@@ -272,14 +272,14 @@ pub fn is_near(apart: Vec3) -> bool {
 /// Whether a cloth steps this frame (`ObjectNodeCloth::Update` 0x00563950): only while its simulation is on (the node's
 /// +0x447, read at 0x00563AC3; on from its constructor 0x00564EB0, at 0x00564FF3, and switched by `EnableSimulation`
 /// 0x00563570 and `DisableSimulation` 0x00563590), and then only while its object is shown and the camera is not far
-/// (0x00563B6A-0x00563B93). A cloth whose simulation is off leaves its update there, its wind not advanced, and keeps its
-/// pose; the far flag is measured before that test either way (0x00563A63, 0x00563A6C).
+/// (0x00563B6A-0x00563B93). A cloth whose simulation is off leaves its update there, its wind not advanced, and keeps
+/// its pose; the far flag is measured before that test either way (0x00563A63, 0x00563A6C).
 ///
 /// `in_view` is the frustum culler's gate (`simulateGate`, set in the constructor): the scene's culler
 /// (`Renderer::IGenericMeshFrustumCuller::TestNode` 0x00A24930, a cloth being a node of kind 10) tests the cloth's
 /// bounding sphere ([`bounding_sphere_centre`], [`bounding_sphere_radius`]) against the camera's frustum each time it
-/// is asked of the node, clears the gate where the sphere is outside and sets it where it is not. A cloth out of view is
-/// therefore made static where it is, its wind not advanced, and wakes when it is seen again; one the culler has not
+/// is asked of the node, clears the gate where the sphere is outside and sets it where it is not. A cloth out of view
+/// is therefore made static where it is, its wind not advanced, and wakes when it is seen again; one the culler has not
 /// been asked of keeps the gate as it stands. The shadow casters' culler has a `TestNode` of its own
 /// (`CShadowCasterCuller::TestNode`), which answers true for a cloth without touching the gate, so only the view's
 /// frustum decides it.
@@ -328,8 +328,8 @@ mod tests {
         );
     }
 
-    /// The run gate (0x00563A5E): `TEST AH, 0x41` takes equal as near and an unordered compare (a NaN distance) too; the
-    /// squares are summed above float precision and only the sum is rounded (0x00563A2E-0x00563A56).
+    /// The run gate (0x00563A5E): `TEST AH, 0x41` takes equal as near and an unordered compare (a NaN distance) too;
+    /// the squares are summed above float precision and only the sum is rounded (0x00563A2E-0x00563A56).
     #[test]
     fn the_run_gate_takes_equal_and_nan_as_near_and_sums_before_rounding() {
         let limit = RUN_DISTANCE_SQUARED.sqrt();
@@ -900,8 +900,8 @@ mod tests {
         assert_eq!(signed_of(0), -1.0);
     }
 
-    /// 0x00586A02-0x00586A2F: the offset is the normalised vector ((1, 0, 0) when too short) times the direction change,
-    /// kept scaled: the next sample adds the scaled offset.
+    /// 0x00586A02-0x00586A2F: the offset is the normalised vector ((1, 0, 0) when too short) times the direction
+    /// change, kept scaled: the next sample adds the scaled offset.
     #[test]
     fn the_offset_is_kept_scaled() {
         let block = ClothWindBlock {

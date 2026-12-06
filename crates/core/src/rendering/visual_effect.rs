@@ -1,5 +1,5 @@
-//! Visual effects as objects of the game (`VfxManager`, `CCVisualEffect`): a small animated model put on an object or at
-//! a place in an area to show something (a spell's glow, a selection ring, the mark where a creature walks to). Core
+//! Visual effects as objects of the game (`VfxManager`, `CCVisualEffect`): a small animated model put on an object or
+//! at a place in an area to show something (a spell's glow, a selection ring, the mark where a creature walks to). Core
 //! holds the rules of an effect's life; the host (the app's render/vfx) makes its model, plays its clips, draws it and
 //! asks these rules at each step.
 //!
@@ -13,9 +13,10 @@
 //! 4. Ended ([`ending`]): by its holder's stop, its object's end, its object made inactive or its area left; stopped
 //!    gracefully it plays its cessation out ([`phases::EffectLife::stop`]), else it goes at once.
 //!
-//! The effects area decides why an effect exists and asks for it (`crate::game::effects::visuals`); the emitters, lights
-//! and meshes inside the model are the emitters' and lights' (`crate::rendering::emitter`, `crate::rendering::effect_light`);
-//! the remote material a crust-bound effect lays is [`crate::rendering::remote_material`]'s.
+//! The effects area decides why an effect exists and asks for it (`crate::game::effects::visuals`); the emitters,
+//! lights and meshes inside the model are the emitters' and lights' (`crate::rendering::emitter`,
+//! `crate::rendering::effect_light`); the remote material a crust-bound effect lays is
+//! [`crate::rendering::remote_material`]'s.
 //!
 //! Departures in shape, each standing for the exe's: the manager's pool and its kept list of 16 destroyed effects
 //! (`CCVisualEffectPool`, `VfxManager` +0x64) keep models loaded and are the host's asset cache; the load on a task

@@ -1,14 +1,14 @@
 //! A drawn thing's light state: the lights it holds, its share of the sun, and the registers its shader takes.
 //!
 //! One state a drawn thing (`Renderer::LightState`, 0x220 bytes): one for a whole model whose material class is
-//! `character` (a figure, `ObjectBlueprint::Instantiate` 0x00568590), one a mesh node for the rest (0x0057CC30). It holds
-//! four groups of lights (dynamic, static, probe, ambient: [`super::choice::LightGroup`]), its share of the figures' sun,
-//! the sun it was last given, and the manager's stamps it last saw, by which the manager knows when to choose afresh
-//! ([`super::manager`]).
+//! `character` (a figure, `ObjectBlueprint::Instantiate` 0x00568590), one a mesh node for the rest (0x0057CC30). It
+//! holds four groups of lights (dynamic, static, probe, ambient: [`super::choice::LightGroup`]), its share of the
+//! figures' sun, the sun it was last given, and the manager's stamps it last saw, by which the manager knows when to
+//! choose afresh ([`super::manager`]).
 //!
 //! When a material asks (`LightState::Fill` 0x0046B260), the state gives its [`Registers`]: each held light's place and
-//! reach, and its colour times its flicker, its intensity and its slot's weight, in the slots' order; the ambient lights'
-//! colours added to the material's own; the probe; the sun.
+//! reach, and its colour times its flicker, its intensity and its slot's weight, in the slots' order; the ambient
+//! lights' colours added to the material's own; the probe; the sun.
 
 use super::LightId;
 use super::choice::{FADE_RATE, LightGroup};
@@ -64,18 +64,20 @@ pub struct LitBy {
     /// Its place, and in the position register's w its reach (`ObjectNodePointLight::Reach` 0x0053C870, its radius).
     pub place: Vec3,
     pub reach: f32,
-    /// Its colour register: `ObjectNodeLight::Color`'s rgb times flicker x intensity x the slot's weight, alpha as it is.
+    /// Its colour register: `ObjectNodeLight::Color`'s rgb times flicker x intensity x the slot's weight, alpha as it
+    /// is.
     pub colour: [f32; 4],
 }
 
-/// What a state gives a material (`LightState::Fill` 0x0046B260). The shader's register of each: the static lights 0 and
-/// 1, 5 and 6, 7 and 8 (place and colour); the sun 2 and 3; the ambient 4; the dynamic lights 9 and 11, 10 and 12. A
-/// register past the held lights is zero.
+/// What a state gives a material (`LightState::Fill` 0x0046B260). The shader's register of each: the static lights 0
+/// and 1, 5 and 6, 7 and 8 (place and colour); the sun 2 and 3; the ambient 4; the dynamic lights 9 and 11, 10 and 12.
+/// A register past the held lights is zero.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Registers {
     pub statics: Vec<LitBy>,
     pub dynamic: Vec<LitBy>,
-    /// What the ambient lights it holds add to the material's ambient: their colours, whole (a fade does not weigh them).
+    /// What the ambient lights it holds add to the material's ambient: their colours, whole (a fade does not weigh
+    /// them).
     pub ambient: [f32; 3],
     /// The probe it holds, whose irradiance and cube the host binds; none gives zero irradiance and the black cube.
     pub probe: Option<LightId>,
@@ -175,8 +177,8 @@ mod tests {
         }
     }
 
-    /// `Fill` (0x0046B260): the ambient lights held add their colours whole to the material's ambient; a held light gone
-    /// from the scene fills nothing.
+    /// `Fill` (0x0046B260): the ambient lights held add their colours whole to the material's ambient; a held light
+    /// gone from the scene fills nothing.
     #[test]
     fn the_ambient_lights_held_add_their_colours_whole() {
         let ambient = SceneLight::new(

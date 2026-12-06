@@ -1,15 +1,15 @@
 //! A light as a model's node, and what it is worth to a body: its score.
 //!
-//! A light is a node of a model (`GraphicsStructures::ObjectNodeLight`, constructor 0x0053CAF0), of one of three kinds: a
-//! point light (a torch, a figure's fill, an effect's glow), an ambient light (a room's flat colour) or a probe (a place
-//! whose baked irradiance and reflection cube light what is near it). Each kind has its own `Score` (the node's slot 33),
-//! which the choice of a group ranks the lights of a list by, for one body at a time:
+//! A light is a node of a model (`GraphicsStructures::ObjectNodeLight`, constructor 0x0053CAF0), of one of three kinds:
+//! a point light (a torch, a figure's fill, an effect's glow), an ambient light (a room's flat colour) or a probe (a
+//! place whose baked irradiance and reflection cube light what is near it). Each kind has its own `Score` (the node's
+//! slot 33), which the choice of a group ranks the lights of a list by, for one body at a time:
 //! 1. the room test: a light of one room lights only bodies of its room, or of the rooms its room's list names;
-//! 2. the kind's score: a point light by how far inside its reach the body is, a probe by its nearness, an ambient light
-//!    by its brightness.
+//! 2. the kind's score: a point light by how far inside its reach the body is, a probe by its nearness, an ambient
+//!    light by its brightness.
 //!
-//! A light's values over time (a clip's colour, a cutscene's radius, a flicker) are written into the node by others; the
-//! score reads the node as it stands. A light's flicker and its slot's fade never change its score.
+//! A light's values over time (a clip's colour, a cutscene's radius, a flicker) are written into the node by others;
+//! the score reads the node as it stands. A light's flicker and its slot's fade never change its score.
 
 use crate::math::Vec3;
 use crate::rendering::scene_object::ObjectBounds;
@@ -52,14 +52,15 @@ pub enum LightKind {
 pub struct PointLight {
     /// Its colour (+0x1A0), the rgb a clip's channel 24 writes and a cutscene's colour action sets.
     pub colour: [f32; 4],
-    /// Its radius (+0x1B0), the reach before a body's own size: a clip's channel 25 and a cutscene's radius action write it.
+    /// Its radius (+0x1B0), the reach before a body's own size: a clip's channel 25 and a cutscene's radius action
+    /// write it.
     pub radius: f32,
     /// Its intensity (+0x1B4): 1 from the constructor (0x0053CCFB), set by a cutscene's intensity action.
     pub intensity: f32,
     /// Its flicker multiplier (+0x1BC): 1 from the constructor, then what its wave writes (see [`super::flicker`]).
     pub flicker: f32,
-    /// Whether its blueprint is static (`ObjectNodePointLight::IsStatic`): a static light competes for the static places,
-    /// any other for the dynamic ones (`AddLights` 0x00464E30).
+    /// Whether its blueprint is static (`ObjectNodePointLight::IsStatic`): a static light competes for the static
+    /// places, any other for the dynamic ones (`AddLights` 0x00464E30).
     pub is_static: bool,
     /// Its blueprint's version (+0x197): the second key of the order, and which score it has (see [`point_score`]).
     pub version: u8,
@@ -67,8 +68,8 @@ pub struct PointLight {
 
 impl PointLight {
     /// A point light of the blueprint's colour, radius, staticness and version, its intensity and flicker at the
-    /// constructor's 1 (`ObjectNodePointLight` 0x0053CCA0; `ObjectNodePointLightBlueprint::Instantiate` 0x0055FAC0 copies the
-    /// blueprint's values).
+    /// constructor's 1 (`ObjectNodePointLight` 0x0053CCA0; `ObjectNodePointLightBlueprint::Instantiate` 0x0055FAC0
+    /// copies the blueprint's values).
     pub fn new(colour: [f32; 4], radius: f32, is_static: bool, version: u8) -> Self {
         Self {
             colour,
@@ -97,8 +98,8 @@ pub struct SceneLight {
     /// The owner's tint its colour is multiplied by, for a light that takes it (+0x196 set: an effect's light, whose
     /// tint is the owner's +0x2D4, `ObjectNodeLight::Color` 0x0053CD90); [`NO_TINT`] for any other.
     pub tint: [f32; 4],
-    /// The priority mark (+0x194, `ObjectNodeLight::MarkPriority` 0x0053CC30): a cutscene actor's model's lights, first of
-    /// any order for the rest of their life.
+    /// The priority mark (+0x194, `ObjectNodeLight::MarkPriority` 0x0053CC30): a cutscene actor's model's lights, first
+    /// of any order for the rest of their life.
     pub priority: bool,
     /// Whether its model is shown (the owner's slot 0xA4, bit 1, read at 0x00463F1F): a hidden model's dynamic light
     /// scores nothing.
@@ -166,8 +167,8 @@ impl SceneLight {
     }
 }
 
-/// A body a light is chosen for: a drawn thing's bounding sphere and its room (`BoundsOf` 0x00462520 and the renderable's
-/// slot 0x6C), in the level's space.
+/// A body a light is chosen for: a drawn thing's bounding sphere and its room (`BoundsOf` 0x00462520 and the
+/// renderable's slot 0x6C), in the level's space.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Body {
     pub centre: Vec3,
@@ -200,9 +201,9 @@ impl RoomLights {
         Self(lists)
     }
 
-    /// The room test (0x0053D210): whether a light of `light_room` may light a body of `body_room`. It passes for a body
-    /// in no room, a light of no room, the light's own room, and a room its room's list names (every room for the list of
-    /// the one entry -1).
+    /// The room test (0x0053D210): whether a light of `light_room` may light a body of `body_room`. It passes for a
+    /// body in no room, a light of no room, the light's own room, and a room its room's list names (every room for the
+    /// list of the one entry -1).
     pub fn passes(&self, light_room: Option<i32>, body_room: Option<i32>) -> bool {
         let (Some(body), Some(light)) = (body_room, light_room) else {
             return true;
@@ -221,17 +222,18 @@ impl RoomLights {
 /// The distance a probe's score takes in place of 0 (the float at 0x00AF7D38, loaded at 0x0053D496).
 const PROBE_LEAST_DISTANCE: f32 = 1e-5;
 
-/// `ObjectNodePointLight::Score` (0x0053D280): nothing past the light's reach, its radius plus the body's; within it, by
-/// the light's version:
+/// `ObjectNodePointLight::Score` (0x0053D280): nothing past the light's reach, its radius plus the body's; within it,
+/// by the light's version:
 /// - 0: |intensity| x (reach - distance), so a stronger light and a nearer one win;
 /// - 1: the share of the reach left, (reach - distance) / reach, times |intensity| and the colour's brightness
-///   (`RefreshBrightness` 0x0053CE60, the mean of |r|, |g| and |b|, which `LightList::RefreshBrightness` 0x00462790 runs
-///   over the level's lists each frame, and `SetColor` 0x0053CE10 on any; read here from the colour as it stands, the
-///   same: a figure list's is never refreshed by the frame, but the only lights whose colour changes once they joined are
-///   an effect's, whose nodes are version 0 and score without it, [`super::effect`]). The reciprocal of the reach is the
-///   exact one (the exe's `Math::ReciprocalNR` 0x004CB490 is an estimate with a Newton step), and so is the distance (the
-///   exe's `Math::FastSqrtNoRefine` is the squared distance times the processor's `rsqrtss` estimate, about 12 bits, whose
-///   low bits differ by processor make, so no one value is the exe's: lights within that of a tie may rank either way);
+///   (`RefreshBrightness` 0x0053CE60, the mean of |r|, |g| and |b|, which `LightList::RefreshBrightness` 0x00462790
+///   runs over the level's lists each frame, and `SetColor` 0x0053CE10 on any; read here from the colour as it stands,
+///   the same: a figure list's is never refreshed by the frame, but the only lights whose colour changes once they
+///   joined are an effect's, whose nodes are version 0 and score without it, [`super::effect`]). The reciprocal of the
+///   reach is the exact one (the exe's `Math::ReciprocalNR` 0x004CB490 is an estimate with a Newton step), and so is
+///   the distance (the exe's `Math::FastSqrtNoRefine` is the squared distance times the processor's `rsqrtss` estimate,
+///   about 12 bits, whose low bits differ by processor make, so no one value is the exe's: lights within that of a tie
+///   may rank either way);
 /// - any other version scores nothing (the node's stored score, 0 from the constructor, is left as it is).
 ///
 /// A body exactly at the reach's edge is within it. The second room the exe tries where the first fails (0x0053D32D) is
@@ -253,8 +255,8 @@ pub fn point_score(light: &PointLight, colour: [f32; 4], place: Vec3, body: &Bod
 }
 
 /// `ObjectNodeLightProbe::Score` (0x0053D3E0): one over the distance to the body's centre (a distance of 0 taken as
-/// 1e-5), so the nearest probe wins. The root and the quotient are exact (the exe's are `Math::FastSqrt` 0x0052CFF0 and an
-/// `rcpss` estimate with one Newton step, the processor's estimates, as [`point_score`] says).
+/// 1e-5), so the nearest probe wins. The root and the quotient are exact (the exe's are `Math::FastSqrt` 0x0052CFF0 and
+/// an `rcpss` estimate with one Newton step, the processor's estimates, as [`point_score`] says).
 pub fn probe_score(place: Vec3, centre: Vec3) -> f32 {
     let distance = place.distance(centre);
     1.0 / if distance == 0.0 {
@@ -274,8 +276,8 @@ pub fn brightness(colour: [f32; 4]) -> f32 {
 mod tests {
     use super::*;
 
-    /// `BoundsOf` (0x00462520): a figure's body shall be its object's world bounding sphere, in the room given; an object
-    /// whose box makes no sphere shall be a body at its place with no radius.
+    /// `BoundsOf` (0x00462520): a figure's body shall be its object's world bounding sphere, in the room given; an
+    /// object whose box makes no sphere shall be a body at its place with no radius.
     #[test]
     fn bounds_of_0x00462520_is_the_objects_sphere_or_its_place() {
         let mut figure = ObjectBounds {

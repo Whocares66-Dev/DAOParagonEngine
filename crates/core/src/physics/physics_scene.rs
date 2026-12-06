@@ -50,9 +50,9 @@ pub struct SceneClock {
 
 impl SceneClock {
     /// One frame's `Simulate`: `elapsed` is the physics timer's delta, `paused` the scene's pause
-    /// (`PhysicsScene::Pause` 0x00821030, which `CClientExoApp::SetWorldClocksStopped` 0x005D5540 calls while the world's
-    /// clocks stand: a pause, a script cutscene's hold), which hands the scene 0. The substeps of [`MAX_TIMESTEP`] the
-    /// scene takes now.
+    /// (`PhysicsScene::Pause` 0x00821030, which `CClientExoApp::SetWorldClocksStopped` 0x005D5540 calls while the
+    /// world's clocks stand: a pause, a script cutscene's hold), which hands the scene 0. The substeps of
+    /// [`MAX_TIMESTEP`] the scene takes now.
     pub fn simulate(&mut self, elapsed: f32, paused: bool) -> u32 {
         let elapsed = if paused { 0.0 } else { elapsed.min(LONGEST_ELAPSED) };
         self.owed += elapsed;
@@ -75,8 +75,8 @@ mod tests {
     }
 
     /// Whenever the frame is shorter than a substep, the scene shall take a substep only on the frame that brings what
-    /// was handed in to a whole one, and carry the rest: at 60 frames a second, every other frame. [Simulate 0x0082CCC0,
-    /// the one-step path at 0x0082D02C; NX_TIMESTEP_FIXED, inferred]
+    /// was handed in to a whole one, and carry the rest: at 60 frames a second, every other frame. [Simulate
+    /// 0x0082CCC0, the one-step path at 0x0082D02C; NX_TIMESTEP_FIXED, inferred]
     #[test]
     fn at_sixty_frames_a_second_every_other_frame_steps() {
         let mut clock = SceneClock::default();
@@ -84,9 +84,9 @@ mod tests {
         assert_eq!(taken, [0, 1, 0, 1, 0, 1]);
     }
 
-    /// Whenever a frame is longer than a substep, the scene shall take one substep alone and carry a substep's fraction:
-    /// a frame of 3.6 substeps takes one, and its 0.6 comes due with the next frame's half. [Simulate 0x0082CCC0;
-    /// s_maxIterations 0x00C127F4; NX_TIMESTEP_FIXED, inferred]
+    /// Whenever a frame is longer than a substep, the scene shall take one substep alone and carry a substep's
+    /// fraction: a frame of 3.6 substeps takes one, and its 0.6 comes due with the next frame's half. [Simulate
+    /// 0x0082CCC0; s_maxIterations 0x00C127F4; NX_TIMESTEP_FIXED, inferred]
     #[test]
     fn a_long_frame_takes_one_substep_and_carries_the_fraction() {
         let mut clock = SceneClock::default();

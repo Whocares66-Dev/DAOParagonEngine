@@ -28,19 +28,21 @@ pub struct EffectObjects {
 }
 
 impl EffectObjects {
-    /// `VfxManager::CreateEffect` (0x0079E8A0) given no crust target, as every caller of `Place` (0x0079EDC0) but the paper
-    /// doll's copy (`DuplicateAttachedEffects` 0x0079EF50) gives it: the owner is the descriptor's object (+4, stored at
-    /// 0x0079E97D); a crust row (the row's `CrustEffect`, tested at 0x0079E94A) on an owner the client finds has as its
-    /// crust target the id its owner's model answers (the model's slot 0x3C, CALL at 0x0079E98E, stored at 0x0079E990).
+    /// `VfxManager::CreateEffect` (0x0079E8A0) given no crust target, as every caller of `Place` (0x0079EDC0) but the
+    /// paper doll's copy (`DuplicateAttachedEffects` 0x0079EF50) gives it: the owner is the descriptor's object (+4,
+    /// stored at 0x0079E97D); a crust row (the row's `CrustEffect`, tested at 0x0079E94A) on an owner the client finds
+    /// has as its crust target the id its owner's model answers (the model's slot 0x3C, CALL at 0x0079E98E, stored at
+    /// 0x0079E990).
     ///
-    /// `model` is that answer, none where the owner gives no model (an area, which `GetObjectById` does not find; an item
-    /// with no wearer, 0x00753E82). An object's own model answers the object's id (`CollectEffectsOfObject` 0x0079E4C0
-    /// matches models' answers against owners, which are object ids). An item worn answers its wearer's id: its model is
-    /// the wearer's weapon model or the wearer's own (`CCItem::GetModelObject` 0x00753E70, `crate::game::items::model_object`),
-    /// and the weapon model is made with the wearer's id (`EquipWeaponModel` 0x006A6940 is handed the creature's id and
-    /// passes it through `LoadWeaponAndApplyTint` 0x006A1240 and `AnimBaseWield::LoadWeapon` 0x00A672F0 to
-    /// `AnimModelLods::LoadModel` 0x00A68B30), as a placeable's model is made with its own id (`CCPlaceable::LoadModel`
-    /// 0x00752600). That the weapon model's slot 0x3C answers that id is inferred (dev/inferences.csv).
+    /// `model` is that answer, none where the owner gives no model (an area, which `GetObjectById` does not find; an
+    /// item with no wearer, 0x00753E82). An object's own model answers the object's id (`CollectEffectsOfObject`
+    /// 0x0079E4C0 matches models' answers against owners, which are object ids). An item worn answers its wearer's id:
+    /// its model is the wearer's weapon model or the wearer's own (`CCItem::GetModelObject` 0x00753E70,
+    /// `crate::game::items::model_object`), and the weapon model is made with the wearer's id (`EquipWeaponModel`
+    /// 0x006A6940 is handed the creature's id and passes it through `LoadWeaponAndApplyTint` 0x006A1240 and
+    /// `AnimBaseWield::LoadWeapon` 0x00A672F0 to `AnimModelLods::LoadModel` 0x00A68B30), as a placeable's model is made
+    /// with its own id (`CCPlaceable::LoadModel` 0x00752600). That the weapon model's slot 0x3C answers that id is
+    /// inferred (dev/inferences.csv).
     pub fn create(owner: u32, crust_row: bool, model: Option<u32>) -> Self {
         Self {
             owner: Some(owner),
@@ -48,8 +50,8 @@ impl EffectObjects {
         }
     }
 
-    /// `RemoveEffectsOfObject`'s test: the effect is the object's where its owner (the compare at 0x0079EC64) or its crust
-    /// target (0x0079EC6C) is the object.
+    /// `RemoveEffectsOfObject`'s test: the effect is the object's where its owner (the compare at 0x0079EC64) or its
+    /// crust target (0x0079EC6C) is the object.
     pub fn is_of(&self, object: u32) -> bool {
         self.owner == Some(object) || self.crust_target == Some(object)
     }
@@ -107,8 +109,8 @@ pub struct Endings {
 }
 
 impl Endings {
-    /// A frame's requests: the objects ended (with `stopGracefully`), the objects whose activity changed (made active or
-    /// not), the holders' stops (holder, id, immediate) and the area left, if any.
+    /// A frame's requests: the objects ended (with `stopGracefully`), the objects whose activity changed (made active
+    /// or not), the holders' stops (holder, id, immediate) and the area left, if any.
     pub fn new(
         object_ends: Vec<(u32, bool)>,
         activity: &[(u32, bool)],
@@ -133,9 +135,9 @@ impl Endings {
         &self.object_ends
     }
 
-    /// How an effect held against `objects` and keyed `key` ends this frame, in the order of the module's head; `drawn_on`
-    /// is the ending asked of the entity it is drawn on, for an effect no game object placed. The holder's stop of the
-    /// effect is taken: a stop asked for an effect no longer seen is left for [`Self::unclaimed_stops`].
+    /// How an effect held against `objects` and keyed `key` ends this frame, in the order of the module's head;
+    /// `drawn_on` is the ending asked of the entity it is drawn on, for an effect no game object placed. The holder's
+    /// stop of the effect is taken: a stop asked for an effect no longer seen is left for [`Self::unclaimed_stops`].
     pub fn ending(
         &mut self,
         objects: EffectObjects,

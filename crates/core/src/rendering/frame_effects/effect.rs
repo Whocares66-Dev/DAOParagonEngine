@@ -20,12 +20,12 @@ use super::effect_file::Program;
 use super::list::EffectId;
 use std::sync::Arc;
 
-/// The least difference between the old value and the new that starts a ramp (`FBFloat32Resource::BlendFrom` 0x0045EDC0,
-/// the float at 0x00AE7714).
+/// The least difference between the old value and the new that starts a ramp (`FBFloat32Resource::BlendFrom`
+/// 0x0045EDC0, the float at 0x00AE7714).
 pub const RAMP_LEAST: f32 = 1e-6;
 
-/// A float's linear ramp from where a blend found it to its own value (`FloatRamp`, 0x20 bytes: 0x0045E0C0, 0x0045F080).
-/// The target is the float's own value, so the ramp holds only where it started and how far it has run.
+/// A float's linear ramp from where a blend found it to its own value (`FloatRamp`, 0x20 bytes: 0x0045E0C0,
+/// 0x0045F080). The target is the float's own value, so the ramp holds only where it started and how far it has run.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ramp {
     pub from: f32,
@@ -35,8 +35,8 @@ pub struct Ramp {
 
 impl Ramp {
     /// `FloatRamp::Advance` 0x0045F080: while the time is short of the duration, `dt` is added and held at the duration
-    /// (0x0045F0B7); the ramp ends once the time over the duration is 1 or more (0x0045F0DB). A ramp not running forward
-    /// (no duration, or its time not short of it) is left. Whether it still runs.
+    /// (0x0045F0B7); the ramp ends once the time over the duration is 1 or more (0x0045F0DB). A ramp not running
+    /// forward (no duration, or its time not short of it) is left. Whether it still runs.
     pub fn advance(&mut self, dt: f32) -> bool {
         let short = self.duration > 0.0 && self.elapsed < self.duration;
         if !short {
@@ -335,8 +335,8 @@ pub(crate) mod tests {
     }
 
     /// BlendFrom 0x0045EDC0: from the other's current value, only where it differs from this one's own value by more
-    /// than 1e-6; a duration of 0 sets nothing running (FloatRamp::Begin 0x0045E0E5); a blend over a running ramp starts
-    /// it over from the other's value.
+    /// than 1e-6; a duration of 0 sets nothing running (FloatRamp::Begin 0x0045E0E5); a blend over a running ramp
+    /// starts it over from the other's value.
     #[test]
     fn a_blend_ramps_from_the_others_value_where_they_differ() {
         let old = Effect::new(program("e", &[("A", 1.0), ("B", 5.0)]), Vec::new());

@@ -1,8 +1,8 @@
-//! The lights' contract (the area's page, part 5), asked at core's boundary: the light manager as a host drives it (models
-//! entering and leaving, a frame prepared, each drawn thing chosen for, its registers read), a cutscene's writes, the
-//! flicker, and the sun's shadow maps. Each test is one property; its doc names the exe functions it holds the code to,
-//! and says whether the property is exact (an integer, a tie, a threshold or an order) or to a tolerance (a continuous
-//! value).
+//! The lights' contract (the area's page, part 5), asked at core's boundary: the light manager as a host drives it
+//! (models entering and leaving, a frame prepared, each drawn thing chosen for, its registers read), a cutscene's
+//! writes, the flicker, and the sun's shadow maps. Each test is one property; its doc names the exe functions it holds
+//! the code to, and says whether the property is exact (an integer, a tie, a threshold or an order) or to a tolerance
+//! (a continuous value).
 
 use super::LightId;
 use super::choice::{FADE_SECONDS, Fade};

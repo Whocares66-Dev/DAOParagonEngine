@@ -32,11 +32,11 @@ pub const DOF_PARAMETER: &str = "Parameter";
 ///   vector (0 up, `ADD EDI,0x1` at 0x0068FBEC; the host's rows sorted by ID), whose [`DOF_FOCUS_DISTANCE`] reads (the
 ///   float getter by row index, slot +0x34, at 0x0068FBD2) and is below 0 (`FLDZ; FCOMP; TEST AH,0x41` at 0x0068FBD8:
 ///   0 and NaN are not); none where no row is. `value`: that getter, by row index and column name.
-/// - Each of `parameters`, the [`DOF_PARAMETER`] cells of [`DOF_PARAMETERS_TABLE`] in its rows' order (the string getter,
-///   slot +0x30, at 0x0068FCAD; a row with none is passed over), is set to the dialogue's row's cell in the column so
-///   named, in any case (lowered and hashed, 0x0068FCC0 to 0x0068FCE1), where that cell reads (0x0068FCEE). With no
-///   dialogue's row (-1, 0x0068FB45) no cell reads and nothing is set: the effect is still there, enabled, with its
-///   file's values (`SetEnabled(true)` at 0x0068FB32).
+/// - Each of `parameters`, the [`DOF_PARAMETER`] cells of [`DOF_PARAMETERS_TABLE`] in its rows' order (the string
+///   getter, slot +0x30, at 0x0068FCAD; a row with none is passed over), is set to the dialogue's row's cell in the
+///   column so named, in any case (lowered and hashed, 0x0068FCC0 to 0x0068FCE1), where that cell reads (0x0068FCEE).
+///   With no dialogue's row (-1, 0x0068FB45) no cell reads and nothing is set: the effect is still there, enabled, with
+///   its file's values (`SetEnabled(true)` at 0x0068FB32).
 ///
 /// The values are set by the name as the parameters' table spells it (`FindResource` 0x004602D0 at 0x0068FD16, an exact
 /// map lookup) and by `SetValue` 0x0045ED90, unclamped ([`FrameEffects::make_dialogue_dof`]).
@@ -56,8 +56,8 @@ pub fn dialogue_dof_values(
 }
 
 impl FrameEffects {
-    /// `InitDepthOfField` 0x0068FA70: da_dof made, switched on (0x0068FB32), its values set; in no list yet. With no such
-    /// file the mode has none (0x0068FB2A).
+    /// `InitDepthOfField` 0x0068FA70: da_dof made, switched on (0x0068FB32), its values set; in no list yet. With no
+    /// such file the mode has none (0x0068FB2A).
     pub fn make_dialogue_dof(&mut self, values: &[(String, f32)], files: &mut dyn EffectFiles) {
         let Some(dof) = self.make(DIALOGUE_DOF_EFFECT, files) else {
             return;
@@ -100,7 +100,8 @@ mod tests {
     use crate::rendering::frame_target::SharedTargets;
     use std::sync::Arc;
 
-    /// The conversation table's rows, each its cells by column (matched in any case, as the column lookup lowers the name).
+    /// The conversation table's rows, each its cells by column (matched in any case, as the column lookup lowers the
+    /// name).
     fn table(rows: &[&[(&str, f32)]]) -> impl Fn(usize, &str) -> Option<f32> {
         let rows: Vec<Vec<(String, f32)>> = rows
             .iter()
@@ -201,8 +202,8 @@ mod tests {
         }
     }
 
-    /// `FindResource` (0x004602D0 at 0x0068FD16) takes the name exactly: another case or no float sets nothing; the float
-    /// spelt as the file spells it is set unclamped; with no values the effect is still made and on (0x0068FB32).
+    /// `FindResource` (0x004602D0 at 0x0068FD16) takes the name exactly: another case or no float sets nothing; the
+    /// float spelt as the file spells it is set unclamped; with no values the effect is still made and on (0x0068FB32).
     #[test]
     fn the_values_go_to_the_floats_spelt_exactly() {
         let mut e = FrameEffects::default();

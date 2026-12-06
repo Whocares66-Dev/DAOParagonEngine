@@ -2,16 +2,16 @@
 //!
 //! The scene's layout says what sun there is (`LightManagerDefault::GetSun` 0x004625D0, each frame from `BeginUpdate`
 //! 0x00462800):
-//! - a terrain level has its own: a direction, a colour on the level, a colour on figures, and whether a figure's share of
-//!   it follows the light subset under it (`IAreaLayout::Load` 0x005D1290 reads them);
+//! - a terrain level has its own: a direction, a colour on the level, a colour on figures, and whether a figure's share
+//!   of it follows the light subset under it (`IAreaLayout::Load` 0x005D1290 reads them);
 //! - a room level has none: both colours are black, and its direction is the way the shadows fall;
 //! - a scene with no layout has none either.
 //!
 //! The way the shadows fall (the manager's +0xC0, set each frame by `PrepareFrame` 0x00462360):
 //! - in a terrain level, the sun's direction;
 //! - in a room level, the focus room's (the controlled creature's room, `CCObject::UpdateControlledRoom` 0x00697930; a
-//!   cutscene's camera's while one plays) dynamic shadow, when that room enables it: a vector of w 1 is a place, and the
-//!   shadows fall from it toward the player; any other vector is the direction itself;
+//!   cutscene's camera's while one plays) dynamic shadow, when that room enables it: a vector of w 1 is a place, and
+//!   the shadows fall from it toward the player; any other vector is the direction itself;
 //! - otherwise as they last fell: straight down at the start.
 
 use crate::math::Vec3;
@@ -102,8 +102,8 @@ pub fn shadow_direction(was: Vec3, layout: &SceneLayout, focus: Option<DynShadow
     match (layout, focus) {
         (SceneLayout::Terrain(sun), _) => sun.direction,
         (SceneLayout::Rooms, Some(DynShadow { enabled: true, vector })) if vector[3] == PLACE_W => {
-            // `NormalizedXYZ` (0x00462060) of the player less the place, both w 1: the four-lane length counts the w, so
-            // the way is not unit (the shadow maps make it so, `SetLightDirection` 0x00452A90).
+            // `NormalizedXYZ` (0x00462060) of the player less the place, both w 1: the four-lane length counts the w,
+            // so the way is not unit (the shadow maps make it so, `SetLightDirection` 0x00452A90).
             let way = player - Vec3::new(vector[0], vector[1], vector[2]);
             way * (1.0 / (way.length_squared() + 1.0).sqrt())
         }
@@ -128,8 +128,8 @@ mod tests {
         assert!(!sun.occludable);
     }
 
-    /// `PrepareFrame` (0x00462360): a room's directional vector is put over its w; a place on the player gives no way at
-    /// all (its four-lane length counts the w of 1).
+    /// `PrepareFrame` (0x00462360): a room's directional vector is put over its w; a place on the player gives no way
+    /// at all (its four-lane length counts the w of 1).
     #[test]
     fn a_rooms_vector_is_put_over_its_w_and_a_place_on_the_player_gives_no_way() {
         let vector = |vector| Some(DynShadow { enabled: true, vector });

@@ -1,13 +1,14 @@
 //! The game's own two effects over the whole screen (`ScreenFade`, 0x20 bytes at `CClientExoApp` +0x154), made once at
 //! the start (`ScreenFade::CreateEffects` 0x0064C630) and kept to the end:
 //!
-//! - **The blur behind the book** (da_blurdesaturate): in the screen list from the start, off. A book screen shown fades it
-//!   in, its hide fades it out from that moment, the book-back scene's close switches it off (`SetBlurState`
-//!   0x0064C420, called by `DragonAgeGUISystem::SetShowBookBack` 0x0060B1A0 and `GUIBookback::Close` 0x00717090). How the
-//!   picture follows `Time`, `FadeOutStart` and `FadeDirection` is the shader's (in over 0.25 s, out over 1 s).
+//! - **The blur behind the book** (da_blurdesaturate): in the screen list from the start, off. A book screen shown
+//!   fades it in, its hide fades it out from that moment, the book-back scene's close switches it off (`SetBlurState`
+//!   0x0064C420, called by `DragonAgeGUISystem::SetShowBookBack` 0x0060B1A0 and `GUIBookback::Close` 0x00717090). How
+//!   the picture follows `Time`, `FadeOutStart` and `FadeDirection` is the shader's (in over 0.25 s, out over 1 s).
 //! - **The colour fade** (da_colorfade): on, its `Time` held, in the screen list only while its value is not 0
-//!   (`SetColorFade` 0x0064C5A0). The explore mode holds a value above 0 for 2 s, then lowers it by half a unit a second
-//!   to 0 (`GameModeExplore::Update` 0x00712F90). Nothing in the game raises the value, so as shipped it never shows.
+//!   (`SetColorFade` 0x0064C5A0). The explore mode holds a value above 0 for 2 s, then lowers it by half a unit a
+//!   second to 0 (`GameModeExplore::Update` 0x00712F90). Nothing in the game raises the value, so as shipped it never
+//!   shows.
 
 use super::effect_file::EffectFiles;
 use super::{EffectId, FrameEffects};
@@ -42,18 +43,18 @@ pub struct ScreenFade {
     colour_fade: Option<EffectId>,
     /// +0x1C.
     colour_value: f32,
-    /// The explore mode's count of the fade (`GameModeExplore` +0xC0, +0xC4, +0xC8): its seconds, and the value it began
-    /// at; none while no fade runs.
+    /// The explore mode's count of the fade (`GameModeExplore` +0xC0, +0xC4, +0xC8): its seconds, and the value it
+    /// began at; none while no fade runs.
     explore_fade: Option<(f32, f32)>,
     /// Whether a book screen was up and the book's back shown, as last followed.
     book_seen: (bool, bool),
 }
 
 impl FrameEffects {
-    /// `ScreenFade::CreateEffects` 0x0064C630, once at the start (`CClientExoApp::Initialize` 0x005DB7F0). The colour fade
-    /// first: its `StartColour` (0, 0, 0, 0) and `EndColour` (0, 0, 0, 1), its `TimeToFade` 1, its `Time` held, switched
-    /// on, in no list; with no such file nothing more is made (0x0064C70F). Then the blur: off, added to the screen list
-    /// with the sort (0x0064C9FB).
+    /// `ScreenFade::CreateEffects` 0x0064C630, once at the start (`CClientExoApp::Initialize` 0x005DB7F0). The colour
+    /// fade first: its `StartColour` (0, 0, 0, 0) and `EndColour` (0, 0, 0, 1), its `TimeToFade` 1, its `Time` held,
+    /// switched on, in no list; with no such file nothing more is made (0x0064C70F). Then the blur: off, added to the
+    /// screen list with the sort (0x0064C9FB).
     pub fn create_screen_fade(&mut self, files: &mut dyn EffectFiles) {
         let Some(fade) = self.make(COLOUR_FADE_EFFECT, files) else {
             return;
@@ -71,10 +72,10 @@ impl FrameEffects {
         }
     }
 
-    /// `ScreenFade::SetBlurState` 0x0064C420: to In, unless already in, the blur switched on (its start putting its time
-    /// to 0 where it was off) and `FadeDirection` 0; to Out, unless already out, `FadeOutStart` the blur's time now and
-    /// `FadeDirection` 1, the blur left on; to Off, unless already off, the blur switched off. The state is stored in every
-    /// case, with no blur too.
+    /// `ScreenFade::SetBlurState` 0x0064C420: to In, unless already in, the blur switched on (its start putting its
+    /// time to 0 where it was off) and `FadeDirection` 0; to Out, unless already out, `FadeOutStart` the blur's time
+    /// now and `FadeDirection` 1, the blur left on; to Off, unless already off, the blur switched off. The state is
+    /// stored in every case, with no blur too.
     pub fn set_blur_state(&mut self, state: BlurState) {
         let was = self.screen_fade.blur_state;
         if let Some(blur) = self.screen_fade.blur
@@ -97,9 +98,9 @@ impl FrameEffects {
         self.screen_fade.blur_state = state;
     }
 
-    /// The blur following the interface: a book screen coming up or going is `SetShowBookBack` 0x0060B1A0 (In on a show,
-    /// Out on a hide, 0x0060B1EF), the book's back going is `GUIBookback::Close` 0x00717090 (Off, 0x007170A5). The
-    /// interface's state is the host's, so its changes are found here from frame to frame.
+    /// The blur following the interface: a book screen coming up or going is `SetShowBookBack` 0x0060B1A0 (In on a
+    /// show, Out on a hide, 0x0060B1EF), the book's back going is `GUIBookback::Close` 0x00717090 (Off, 0x007170A5).
+    /// The interface's state is the host's, so its changes are found here from frame to frame.
     pub fn follow_book(&mut self, book_up: bool, back_up: bool) {
         let (was_up, was_back) = self.screen_fade.book_seen;
         if book_up != was_up {
@@ -120,8 +121,8 @@ impl FrameEffects {
         self.screen_fade.blur.map(|id| self.effect(id))
     }
 
-    /// `ScreenFade::SetColorFade` 0x0064C5A0: a value leaving 0 puts the colour fade in the screen list with the sort, a
-    /// value coming to 0 takes it out; then its `Time` is the value, and the value is kept.
+    /// `ScreenFade::SetColorFade` 0x0064C5A0: a value leaving 0 puts the colour fade in the screen list with the sort,
+    /// a value coming to 0 takes it out; then its `Time` is the value, and the value is kept.
     pub fn set_colour_fade(&mut self, value: f32) {
         if let Some(fade) = self.screen_fade.colour_fade {
             let was_zero = self.screen_fade.colour_value == 0.0;
@@ -140,16 +141,16 @@ impl FrameEffects {
         self.screen_fade.colour_value
     }
 
-    /// `GameModeExplore::Enter` (0x0070E820, 0x0070E8DF; combat's enter 0x0076E5B0 runs it): the mode's count of the fade
-    /// zeroed, its timer (+0xC0) and its flag (+0xC4), so a fade under way is held again from the enter's first frame, from
-    /// the value it then has.
+    /// `GameModeExplore::Enter` (0x0070E820, 0x0070E8DF; combat's enter 0x0076E5B0 runs it): the mode's count of the
+    /// fade zeroed, its timer (+0xC0) and its flag (+0xC4), so a fade under way is held again from the enter's first
+    /// frame, from the value it then has.
     pub fn explore_enter_colour_fade(&mut self) {
         self.screen_fade.explore_fade = None;
     }
 
     /// One frame of the explore mode's update on the colour fade (`GameModeExplore::Update` 0x00712F90, 0x0071318F to
-    /// 0x00713238; combat's update is the explore mode's): a value above 0 is held until 2 s from the first frame it is seen,
-    /// then lowered by half a unit a second from where it began, to 0, where the count ends.
+    /// 0x00713238; combat's update is the explore mode's): a value above 0 is held until 2 s from the first frame it is
+    /// seen, then lowered by half a unit a second from where it began, to 0, where the count ends.
     pub fn explore_colour_fade(&mut self, dt: f32) {
         if self.screen_fade.colour_value <= 0.0 {
             return;
@@ -202,8 +203,8 @@ mod tests {
         e
     }
 
-    /// `SetBlurState` 0x0064C420 asked again for the state it is in changes nothing (0x0064C48E, 0x0064C51F); with no blur
-    /// it only stores the state.
+    /// `SetBlurState` 0x0064C420 asked again for the state it is in changes nothing (0x0064C48E, 0x0064C51F); with no
+    /// blur it only stores the state.
     #[test]
     fn a_state_asked_again_changes_nothing() {
         let mut e = started();
@@ -235,8 +236,8 @@ mod tests {
         assert!(e.running_names().is_empty());
     }
 
-    /// `SetColorFade` 0x0064C5A0: a value leaving 0 (a negative one too, the test being against 0) lists the colour fade
-    /// with its `Time` the value; one coming to 0 takes it out; between values it stays.
+    /// `SetColorFade` 0x0064C5A0: a value leaving 0 (a negative one too, the test being against 0) lists the colour
+    /// fade with its `Time` the value; one coming to 0 takes it out; between values it stays.
     #[test]
     fn the_colour_fade_is_listed_while_its_value_is_not_zero() {
         let mut e = started();
@@ -251,8 +252,8 @@ mod tests {
         assert_eq!(fade.time(), 0.5, "held: the value, not the frame's seconds");
     }
 
-    /// `GameModeExplore::Update` 0x00712F90: a value above 0 is held 2 s, then let go at half a unit a second to 0; a new
-    /// fade holds again from its start.
+    /// `GameModeExplore::Update` 0x00712F90: a value above 0 is held 2 s, then let go at half a unit a second to 0; a
+    /// new fade holds again from its start.
     #[test]
     fn the_explore_mode_lets_a_colour_fade_go_after_two_seconds() {
         let mut e = started();
@@ -274,8 +275,8 @@ mod tests {
         assert_eq!(e.colour_fade(), 0.5, "a new fade holds again");
     }
 
-    /// `GameModeExplore::Update` 0x00712F90 (`if (v >= 2.0f)`, 0x0071320A): the frame whose count reaches exactly 2 s sets
-    /// the fade from the value it began at, so a value changed during the hold is put back at that frame.
+    /// `GameModeExplore::Update` 0x00712F90 (`if (v >= 2.0f)`, 0x0071320A): the frame whose count reaches exactly 2 s
+    /// sets the fade from the value it began at, so a value changed during the hold is put back at that frame.
     #[test]
     fn the_explore_mode_sets_the_colour_fade_at_exactly_two_seconds() {
         let mut e = started();

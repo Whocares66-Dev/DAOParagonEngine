@@ -20,7 +20,8 @@ pub struct PhaseClip {
     /// Event 16's bursts: when, and the emitter name the event's text gives (empty: every burst emitter), matched as it
     /// fires ([`trigger_emitter_burst`]).
     pub events: Vec<(f32, String)>,
-    /// The list its flags put it in (`Sampling::of`, 0x008149D0): the normal tree, the override list or the additive one.
+    /// The list its flags put it in (`Sampling::of`, 0x008149D0): the normal tree, the override list or the additive
+    /// one.
     pub sampling: Sampling,
 }
 
@@ -43,11 +44,11 @@ impl PhaseClip {
 /// 0x005498A1 and 0x0054992D).
 pub const BURST_EMIT_TYPE: u32 = 1;
 
-/// `GraphicsStructures::Object::TriggerEmitterBurst` (0x00549800): which of the effect's emitters (in order, each given as
-/// its emit type and its name) a burst event naming `name` arms (their byte +0x410 set, 0x005498AA, 0x0054994C). Only a
-/// burst emitter ([`BURST_EMIT_TYPE`]) is armed. An empty name (0x00549808) arms every one; another name every one whose
-/// name equals it with ASCII case ignored (`EqualsNoCase` 0x004C0AA0), each match and not only the first. An emitter armed
-/// before stays armed.
+/// `GraphicsStructures::Object::TriggerEmitterBurst` (0x00549800): which of the effect's emitters (in order, each given
+/// as its emit type and its name) a burst event naming `name` arms (their byte +0x410 set, 0x005498AA, 0x0054994C).
+/// Only a burst emitter ([`BURST_EMIT_TYPE`]) is armed. An empty name (0x00549808) arms every one; another name every
+/// one whose name equals it with ASCII case ignored (`EqualsNoCase` 0x004C0AA0), each match and not only the first. An
+/// emitter armed before stays armed.
 pub fn trigger_emitter_burst<'a>(
     emitters: impl IntoIterator<Item = (u32, &'a str)>,
     name: &str,

@@ -1,11 +1,12 @@
 //! An effect's point light ("nplt") as the effect runs it: the values its clips and a cutscene write, which the light's
 //! node in the scene takes each frame.
 //!
-//! An effect's light is a node of the effect's model: it joins the scene's dynamic lists as the effect starts and leaves
-//! them as it ends ([`super::manager::LightManager::add_model`]). While it runs, a clip's channel writes its colour or
-//! radius (tags 24 and 25 through `ObjectNodePointLight::GetExportValue` 0x0053C890), and a cutscene's light actions write
-//! its radius, intensity and colour (`EC::Cutscene::Actor::SetLightRadius` 0x007D0B80, `SetLightIntensity` 0x007D0C80,
-//! `SetLightColor` 0x007D0C00); the node is then given those values ([`LightSim::write_into`]).
+//! An effect's light is a node of the effect's model: it joins the scene's dynamic lists as the effect starts and
+//! leaves them as it ends ([`super::manager::LightManager::add_model`]). While it runs, a clip's channel writes its
+//! colour or radius (tags 24 and 25 through `ObjectNodePointLight::GetExportValue` 0x0053C890), and a cutscene's light
+//! actions write its radius, intensity and colour (`EC::Cutscene::Actor::SetLightRadius` 0x007D0B80,
+//! `SetLightIntensity` 0x007D0C80, `SetLightColor` 0x007D0C00); the node is then given those values
+//! ([`LightSim::write_into`]).
 
 use super::manager::{Flicker, NewLight};
 use super::node::{Domain, LightKind, PointLight, SceneLight};
@@ -32,8 +33,9 @@ pub struct LightSim {
 
 impl LightSim {
     /// A cutscene's writes to this point light (the actions gate on `ILight` kind 1, 0x007D0BCE): the radius unless a
-    /// clip's channel is bound to it (`SetRadius` 0x0053D0E0 writes the cell a bound clip's next key writes again), the intensity, and the colour unless a clip's channel is bound to it (`SetColor`
-    /// 0x0053CE10 skips the store with a track row, 0x0053CE28), with alpha 1.
+    /// clip's channel is bound to it (`SetRadius` 0x0053D0E0 writes the cell a bound clip's next key writes again), the
+    /// intensity, and the colour unless a clip's channel is bound to it (`SetColor` 0x0053CE10 skips the store with a
+    /// track row, 0x0053CE28), with alpha 1.
     pub fn apply_cut(&mut self, cut: &Light, bound: &[(usize, u32)]) {
         let has = |tag: u32| bound.contains(&(self.item, tag));
         if let Some(r) = cut.radius.filter(|_| !has(tag::LIGHT_RADIUS)) {
@@ -48,8 +50,8 @@ impl LightSim {
     }
 
     /// `ObjectNodePointLight::GetExportValue` (0x0053C890) as a clip's channel writes through it: tag 24 is the light's
-    /// colour (+0x1A0), 25 its radius (+0x1B0); any other tag is the node's (`ObjectNode::GetExportValue` 0x0055DBE0) and
-    /// leaves the light as it was. Answers whether the tag is the light's own.
+    /// colour (+0x1A0), 25 its radius (+0x1B0); any other tag is the node's (`ObjectNode::GetExportValue` 0x0055DBE0)
+    /// and leaves the light as it was. Answers whether the tag is the light's own.
     pub fn get_export_value(&mut self, parameter: u32, value: [f32; 4]) -> bool {
         match parameter {
             tag::LIGHT_COLOUR => self.colour = value,
@@ -92,7 +94,8 @@ impl LightSim {
 }
 
 /// A clip channel's value on the point lights of `item`, every copy of it: an item that is no point light has no
-/// `LightSim`, so its tags 24 and 25 drive nothing (only `ObjectNodePointLight::GetExportValue`, 0x0053C890, maps them).
+/// `LightSim`, so its tags 24 and 25 drive nothing (only `ObjectNodePointLight::GetExportValue`, 0x0053C890, maps
+/// them).
 pub fn drive_lights(lights: &mut [LightSim], item: usize, parameter: u32, value: [f32; 4]) {
     for l in lights.iter_mut().filter(|l| l.item == item) {
         l.get_export_value(parameter, value);

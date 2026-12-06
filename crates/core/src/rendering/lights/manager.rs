@@ -14,8 +14,8 @@
 //!    frame, all its groups each time ([`LightManager::choose_for_figure`], `ChooseForMoving` 0x00464560); any other
 //!    thing's dynamic group each frame, and its static, probe and (for a prop) ambient groups only when it moved or the
 //!    stamps changed ([`LightManager::choose_for_level`], `ChooseForLevel` 0x00464310);
-//! 4. a cutscene as it starts to play sets the subset switch to its own light occlusion and, as it is torn down, back on;
-//!    both raise the layout stamp, so every state chooses again at once ([`LightManager::begin_cut`],
+//! 4. a cutscene as it starts to play sets the subset switch to its own light occlusion and, as it is torn down, back
+//!    on; both raise the layout stamp, so every state chooses again at once ([`LightManager::begin_cut`],
 //!    [`LightManager::end_cut`]).
 
 use super::LightId;
@@ -102,8 +102,8 @@ type Subset<'a> = Option<&'a [i32]>;
 pub const SHADED_SUN: f32 = 0.1;
 /// The first entry of a light subset that lets the sun in (`CMP dword ptr [EAX], -1` at 0x00462491).
 const SUBSET_LETS_SUN_IN: i32 = -1;
-/// How far apart on an axis, strictly, a figure's centre and the lamp must be for the low-detail sun to point from one to
-/// the other (the float at 0x00AE7110).
+/// How far apart on an axis, strictly, a figure's centre and the lamp must be for the low-detail sun to point from one
+/// to the other (the float at 0x00AE7110).
 const LOW_DETAIL_SUN_APART: f32 = 0.001;
 
 /// The scene's light manager.
@@ -176,9 +176,10 @@ impl LightManager {
         self.detail
     }
 
-    /// `AddLights` (0x00464E30): a model's lights join the scene, each to its list ([`ListKind::of`]; a light that joins
-    /// none is not kept), each point light with a variation above 0 given its wave (`Instantiate` 0x0055FAC0, drawing
-    /// from the waves' generator in this order). Answers the ids the model's lights have, to take them out again.
+    /// `AddLights` (0x00464E30): a model's lights join the scene, each to its list ([`ListKind::of`]; a light that
+    /// joins none is not kept), each point light with a variation above 0 given its wave (`Instantiate` 0x0055FAC0,
+    /// drawing from the waves' generator in this order). Answers the ids the model's lights have, to take them out
+    /// again.
     pub fn add_model(&mut self, lights: impl IntoIterator<Item = NewLight>) -> Vec<LightId> {
         let mut ids = Vec::new();
         let mut raises = false;
@@ -274,8 +275,8 @@ impl LightManager {
     }
 
     /// Each frame before the draw (`PrepareFrame` 0x00462360, `BeginUpdate` 0x00462800): the frame stamp rises
-    /// (`NextFrame` 0x00461F80), the shadows' way is worked out from the layout and the focus room's dynamic shadow, and
-    /// the sun from the layout.
+    /// (`NextFrame` 0x00461F80), the shadows' way is worked out from the layout and the focus room's dynamic shadow,
+    /// and the sun from the layout.
     pub fn prepare_frame(&mut self, focus: Option<DynShadow>) {
         self.frame = self.frame.wrapping_add(1);
         self.shadow = shadow_direction(self.shadow, &self.layout, focus, self.player);
@@ -302,15 +303,15 @@ impl LightManager {
         self.sun
     }
 
-    /// `LightSubsetOf` (0x004622C0): the subset a body's index names while the switch is on; a body of no subset index, or
-    /// any while the switch is off, has none. An index past the layout's table names an empty subset.
+    /// `LightSubsetOf` (0x004622C0): the subset a body's index names while the switch is on; a body of no subset index,
+    /// or any while the switch is off, has none. An index past the layout's table names an empty subset.
     fn subset_of(&self, index: Option<usize>) -> Subset<'_> {
         let index = index.filter(|_| self.subsets_on)?;
         Some(self.subsets.get(index).map_or(&[], Vec::as_slice))
     }
 
-    /// The candidates of a list for a body (`ChooseFor` 0x00463E40's scoring): every light of the list with its score; a
-    /// dynamic light whose model is hidden scores nothing, and so does an occludable one the subset does not list.
+    /// The candidates of a list for a body (`ChooseFor` 0x00463E40's scoring): every light of the list with its score;
+    /// a dynamic light whose model is hidden scores nothing, and so does an occludable one the subset does not list.
     fn candidates(&self, kind: ListKind, body: &Body, subset: Subset<'_>) -> Vec<Candidate> {
         let dynamic = matches!(kind, ListKind::LevelDynamic | ListKind::FigureDynamic);
         self.list(kind)
@@ -367,15 +368,16 @@ impl LightManager {
         };
     }
 
-    /// `ChooseForMoving` (0x00464560): a figure's lights for this frame, at most once a frame. `subset` is the light subset
-    /// index its model carries (its cell's, [`super::subset`]). In order: the sun (the figures' colour, the share by the
-    /// subset); the dynamic group from the figures' dynamic lights; the static group from the figures' static lights,
-    /// those the subset shuts out scoring nothing; the probe group. At once where the layout stamp changed since the
-    /// state last saw it. The ambient group is never chosen (its one caller, `ChooseLightsOf` 0x00465587, passes 0).
+    /// `ChooseForMoving` (0x00464560): a figure's lights for this frame, at most once a frame. `subset` is the light
+    /// subset index its model carries (its cell's, [`super::subset`]). In order: the sun (the figures' colour, the
+    /// share by the subset); the dynamic group from the figures' dynamic lights; the static group from the figures'
+    /// static lights, those the subset shuts out scoring nothing; the probe group. At once where the layout stamp
+    /// changed since the state last saw it. The ambient group is never chosen (its one caller, `ChooseLightsOf`
+    /// 0x00465587, passes 0).
     ///
-    /// At graphics detail 0, with two or more figure static lights and a black figure sun, the state's sun is the second
-    /// light as the static choice ranked them, whether or not it scores (0x0046471D): its colour, and a way from it to
-    /// the figure's centre (straight along +y where they are within 0.001 on every axis).
+    /// At graphics detail 0, with two or more figure static lights and a black figure sun, the state's sun is the
+    /// second light as the static choice ranked them, whether or not it scores (0x0046471D): its colour, and a way from
+    /// it to the figure's centre (straight along +y where they are within 0.001 on every axis).
     pub fn choose_for_figure(&self, state: &mut LightState, body: &Body, subset: Option<usize>, dt: f32) {
         if state.seen_frame == Some(self.frame) {
             return;
@@ -412,11 +414,11 @@ impl LightManager {
         })
     }
 
-    /// `ChooseForLevel` (0x00464310): a level renderable's lights for this frame. In order: the sun (the level's colour;
-    /// the subset only for a `prop`); the dynamic group, every call; the static and probe groups chosen when the
-    /// renderable is not `still`, or the lights or layout stamp changed since the state last saw them, else only their
-    /// fades run; for a prop, the ambient group chosen on the same stamps, else its fades run. At once where the layout
-    /// stamp changed.
+    /// `ChooseForLevel` (0x00464310): a level renderable's lights for this frame. In order: the sun (the level's
+    /// colour; the subset only for a `prop`); the dynamic group, every call; the static and probe groups chosen when
+    /// the renderable is not `still`, or the lights or layout stamp changed since the state last saw them, else only
+    /// their fades run; for a prop, the ambient group chosen on the same stamps, else its fades run. At once where the
+    /// layout stamp changed.
     pub fn choose_for_level(
         &self,
         state: &mut LightState,
@@ -457,8 +459,8 @@ pub const RENDERABLE_MESH: u32 = 1;
 pub const RENDERABLE_CLOTH: u32 = 10;
 /// The third kind lit as a mesh is (`CMP EAX, 0x8` at 0x004654FE).
 pub const RENDERABLE_KIND_8: u32 = 8;
-/// The renderable's flag (+0x24) of a mesh whose material class is `character` (`ObjectNodeMesh::CreateMaterialInstance`
-/// 0x0055A050): it is lit as a figure.
+/// The renderable's flag (+0x24) of a mesh whose material class is `character`
+/// (`ObjectNodeMesh::CreateMaterialInstance` 0x0055A050): it is lit as a figure.
 pub const LIT_AS_FIGURE: u32 = 0x4000;
 /// The owner object's flag (slot 0xA4) a mesh whose material class is `prop` gives it: its level renderables are lit as
 /// props, with an ambient light and the subset's say over the sun.
@@ -522,8 +524,8 @@ mod tests {
         })
     }
 
-    /// `ChooseLightsOf` (0x004654E0): a mesh, a cloth and kind 8 take lights; the flag 0x4000 lights it as a figure, else
-    /// as the level's, a prop where its owner has the flag 0x10000; any other kind takes none.
+    /// `ChooseLightsOf` (0x004654E0): a mesh, a cloth and kind 8 take lights; the flag 0x4000 lights it as a figure,
+    /// else as the level's, a prop where its owner has the flag 0x10000; any other kind takes none.
     #[test]
     fn a_renderable_is_lit_by_its_kind_and_flags() {
         let cases = [
@@ -592,10 +594,10 @@ mod tests {
         assert_eq!(manager.lights_stamp, start + 2, "a model with none");
     }
 
-    /// `ChooseForMoving` (0x00464560) at graphics detail 0 with two or more figure static lights and a black figure sun:
-    /// the sun is the second light as the static choice ranked them, its colour with alpha 1 and its way from it to the
-    /// figure's centre, along +y within 0.001 (0x0046471D to 0x004648BD). Any other detail, one light or a sun not black
-    /// leaves the sun.
+    /// `ChooseForMoving` (0x00464560) at graphics detail 0 with two or more figure static lights and a black figure
+    /// sun: the sun is the second light as the static choice ranked them, its colour with alpha 1 and its way from it
+    /// to the figure's centre, along +y within 0.001 (0x0046471D to 0x004648BD). Any other detail, one light or a sun
+    /// not black leaves the sun.
     #[test]
     fn at_the_lowest_detail_the_second_figure_light_is_the_sun() {
         let mut manager = LightManager::new(0);

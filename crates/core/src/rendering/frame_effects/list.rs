@@ -1,7 +1,7 @@
 //! A list of frame effects (`Renderer::FrameBufferEffects`, 0x14 bytes): the effects in the order they draw, and the
-//! list's own switch. A list holds its effects by reference, as the exe's holds pointers; the effects themselves are kept
-//! by the system ([`super::FrameEffects`]), and an owner (an area, the book's blur, a conversation, a cut's action) keeps
-//! its own effect's [`EffectId`].
+//! list's own switch. A list holds its effects by reference, as the exe's holds pointers; the effects themselves are
+//! kept by the system ([`super::FrameEffects`]), and an owner (an area, the book's blur, a conversation, a cut's
+//! action) keeps its own effect's [`EffectId`].
 //!
 //! A list's order is ascending layer by the game's sort ([`sort_by_layer`]), which reverses a run of equal layers every
 //! time it runs: an area's list is sorted once after its file's effects are all added, the screen list at each add.
@@ -16,8 +16,9 @@ pub struct EffectId(pub(super) u32);
 #[derive(Clone, Debug)]
 pub struct EffectList {
     effects: Vec<EffectId>,
-    /// +0x10: off, the list sends nothing (`SendEvent` 0x00456C10 tests it first). On from the constructor (0x004572D0);
-    /// a cut's load and teardown write the current area list's ([`super::FrameEffects::set_level_effects`]).
+    /// +0x10: off, the list sends nothing (`SendEvent` 0x00456C10 tests it first). On from the constructor
+    /// (0x004572D0); a cut's load and teardown write the current area list's
+    /// ([`super::FrameEffects::set_level_effects`]).
     switched_on: bool,
 }
 
@@ -106,8 +107,8 @@ pub fn sort_by_layer<T>(list: &mut [T], layer: impl Fn(&T) -> u32) {
 mod tests {
     use super::*;
 
-    /// Ties come out reversed (0x00456900): the Fade's .arl lists da_bloom, da_hsvmatrix, da_fade and a capture of its frame
-    /// draws da_fade first (dev/FRAME_EFFECTS.md, #206).
+    /// Ties come out reversed (0x00456900): the Fade's .arl lists da_bloom, da_hsvmatrix, da_fade and a capture of its
+    /// frame draws da_fade first (dev/FRAME_EFFECTS.md, #206).
     #[test]
     fn the_sort_reverses_ties() {
         let mut list = [("da_bloom", 10), ("da_hsvmatrix", 20), ("da_fade", 10)];
@@ -118,8 +119,9 @@ mod tests {
         assert_eq!(list.map(|e| e.0), ["e", "b", "d", "c", "a"]);
     }
 
-    /// Sort 0x00457250 hands the whole range to _Sort (0x00457284), and the insertion sort's walk-back (0x00456950) stops
-    /// only at a smaller layer: every list comes out lowest layer first; an empty or single list is left (0x00456909).
+    /// Sort 0x00457250 hands the whole range to _Sort (0x00457284), and the insertion sort's walk-back (0x00456950)
+    /// stops only at a smaller layer: every list comes out lowest layer first; an empty or single list is left
+    /// (0x00456909).
     #[test]
     fn the_sort_orders_the_whole_list_by_layer() {
         let mut list = [("a", 30), ("b", 0), ("c", 20), ("d", 10), ("e", 5), ("f", 40), ("g", 1)];

@@ -1,7 +1,7 @@
 //! The visual effects' contract (the area's page, part 5), one test a property, at core's boundary: what a player sees
 //! of an effect's life. Two properties are the host's alone and have no test here: a handle already live answered as
-//! itself (`VfxManager::Place` 0x0079EDC0; render/vfx/start.rs keeps the live keys) and every effect destroyed at a load
-//! or an area's unload (0x006C5E40, 0x00684760; the level's entities despawned).
+//! itself (`VfxManager::Place` 0x0079EDC0; render/vfx/start.rs keeps the live keys) and every effect destroyed at a
+//! load or an area's unload (0x006C5E40, 0x00684760; the level's entities despawned).
 
 use super::ending::{EffectObjects, Ending, Endings};
 use super::phases::{ClipEnd, ClipLengths, EffectLife, PLAYED, Phase, PhaseChange, PhaseSound, Stop, TreeClips};

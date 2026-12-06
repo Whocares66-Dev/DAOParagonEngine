@@ -1,13 +1,13 @@
-//! How a model node finds the physics actor that follows it (`Physics::PhysicsObject::FindActorByLooseName`, 0x008398F0,
-//! which `AttachPhysicsActors` calls with the node's own name, `ObjectNode` +0x64, as it is, no case folded), and the random
-//! point inside one of an actor's shapes, or on its surface with the normal there, the emitters are born at
-//! (`Physics::GetRandomPointInShape`, 0x0081CE60; `Physics::GetRandomPointAndNormalInShape`, 0x0081D190).
+//! How a model node finds the physics actor that follows it (`Physics::PhysicsObject::FindActorByLooseName`,
+//! 0x008398F0, which `AttachPhysicsActors` calls with the node's own name, `ObjectNode` +0x64, as it is, no case
+//! folded), and the random point inside one of an actor's shapes, or on its surface with the normal there, the emitters
+//! are born at (`Physics::GetRandomPointInShape`, 0x0081CE60; `Physics::GetRandomPointAndNormalInShape`, 0x0081D190).
 
 use crate::math::Vec3;
-/// A shape as PhysX's world getters give the samplers: a sphere's centre and radius (`getWorldSphere`, slot +0xa4), a box's
-/// centre and half extents, axis-aligned (`getGlobalPosition` +0x44, `getDimensions` +0xa0), with the columns of its turn
-/// (`getGlobalOrientation` +0x48: its local x, y and z in the world), which only the surface sampler's normals read, a
-/// capsule's segment ends and radius (`getWorldCapsule`, +0xb0); any other shape (a convex, a mesh) is `Other`.
+/// A shape as PhysX's world getters give the samplers: a sphere's centre and radius (`getWorldSphere`, slot +0xa4), a
+/// box's centre and half extents, axis-aligned (`getGlobalPosition` +0x44, `getDimensions` +0xa0), with the columns of
+/// its turn (`getGlobalOrientation` +0x48: its local x, y and z in the world), which only the surface sampler's normals
+/// read, a capsule's segment ends and radius (`getWorldCapsule`, +0xb0); any other shape (a convex, a mesh) is `Other`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum WorldShape {
     Sphere { centre: Vec3, radius: f32 },
@@ -34,15 +34,16 @@ fn signed_draw(r: u32) -> f32 {
     (f64::from(r) * crate::random::SIGNED_UNIT_SCALE - BOX_SIGNED_SHIFT) as f32
 }
 
-/// `Physics::GetRandomPointInShape` (0x0081CE60): a point inside a shape, in world space. `draw` gives the next 15 bits of
-/// the generator (MSVC's `rand`): the exe draws the box from its own `s_randomSeed` (0x00C398A0) and the sphere and capsule
-/// from `RandomUnitFloat`'s (0x0053DEF0, 0x00C31994); `direction` is a vertex of the geodesic sphere
+/// `Physics::GetRandomPointInShape` (0x0081CE60): a point inside a shape, in world space. `draw` gives the next 15 bits
+/// of the generator (MSVC's `rand`): the exe draws the box from its own `s_randomSeed` (0x00C398A0) and the sphere and
+/// capsule from `RandomUnitFloat`'s (0x0053DEF0, 0x00C31994); `direction` is a vertex of the geodesic sphere
 /// (`GeodesicSphere::GetRandomVertex` 0x00A3C9E0), drawn only by the sphere and the capsule. Which of the two globals a
-/// draw steps (`MOV EAX, [0x00c398a0]` at 0x0081CF15 against 0x0053DEF1) is left to the caller's one `draw`: the emitters
-/// draw every one of the exe's MSVC streams from their single shared generator, the surface sampler's `s_randomSeed`
-/// draws among them, so the points' distribution is the exe's and their sequence is not, with one stream or two.
-/// - A box (0x0081CF15-0x0081CFC7): three draws, the last for x and the first for z, each `r * 2/32767 - 1` rounded to a
-///   float, times the half extent, plus the centre.
+/// draw steps (`MOV EAX, [0x00c398a0]` at 0x0081CF15 against 0x0053DEF1) is left to the caller's one `draw`: the
+/// emitters draw every one of the exe's MSVC streams from their single shared generator, the surface sampler's
+/// `s_randomSeed` draws among them, so the points' distribution is the exe's and their sequence is not, with one stream
+/// or two.
+/// - A box (0x0081CF15-0x0081CFC7): three draws, the last for x and the first for z, each `r * 2/32767 - 1` rounded to
+///   a float, times the half extent, plus the centre.
 /// - A capsule (0x0081D020-0x0081D0C7): u, then h = a second draw times the radius; `p0 * u + p1 * (1 - u)` plus the
 ///   direction times h.
 /// - A sphere (0x0081D109-0x0081D164): the centre plus the direction times a draw times the radius.
@@ -75,21 +76,22 @@ pub fn get_random_point_in_shape(
     }
 }
 
-/// `Physics::GetRandomPointAndNormalInShape` (0x0081D190): a point on a shape's surface and the surface's normal there, in
-/// world space. `draw` and `direction` are as [`get_random_point_in_shape`]'s (the exe draws both the box and the capsule
-/// from `s_randomSeed`, 0x00C398A0, inline); only the capsule and the sphere ask for a direction.
-/// - A box (0x0081D34F-0x0081D5F7): three draws; the first modulo 6 picks the face, the second and third are signed as the
-///   inside sampler's are (`r * 2/32767 - 1`, rounded to a float). The face's axis (x for faces 0 and 1, y for 2 and 3, z
-///   for 4 and 5) is the centre's less the half extent on an even face and plus it on an odd one; the other two axes, in
-///   order, are their half extents times the second and the third draw, plus the centre. The point is axis-aligned, but the
-///   normal is the box's own turned axis (`getGlobalOrientation`'s column), normalised, and negated on an even face.
-/// - A capsule (0x0081D60D-0x0081D9AB): u, then h = a second unit draw times the radius, then a direction;
-///   x = `p0 * u + p1 * (1 - u)` plus the direction times h. With a segment of no length (its float length `<= 0`, or NaN)
-///   x is the point and the normal is x less p0, normalised. Otherwise the closest place k on the segment to x (its
-///   parameter clamped to 0 and 1) gives the normal n, x less k normalised; x is pushed out to `k + n * radius` where it is
-///   nearer k than the radius, and kept where it is at the radius or farther.
-/// - A sphere (0x0081D9BF-0x0081DA62): the centre plus the direction times the radius; the normal is that point less the
-///   centre, normalised.
+/// `Physics::GetRandomPointAndNormalInShape` (0x0081D190): a point on a shape's surface and the surface's normal there,
+/// in world space. `draw` and `direction` are as [`get_random_point_in_shape`]'s (the exe draws both the box and the
+/// capsule from `s_randomSeed`, 0x00C398A0, inline); only the capsule and the sphere ask for a direction.
+/// - A box (0x0081D34F-0x0081D5F7): three draws; the first modulo 6 picks the face, the second and third are signed as
+///   the inside sampler's are (`r * 2/32767 - 1`, rounded to a float). The face's axis (x for faces 0 and 1, y for 2
+///   and 3, z for 4 and 5) is the centre's less the half extent on an even face and plus it on an odd one; the other
+///   two axes, in order, are their half extents times the second and the third draw, plus the centre. The point is
+///   axis-aligned, but the normal is the box's own turned axis (`getGlobalOrientation`'s column), normalised, and
+///   negated on an even face.
+/// - A capsule (0x0081D60D-0x0081D9AB): u, then h = a second unit draw times the radius, then a direction; x = `p0 *
+///   u + p1 * (1 - u)` plus the direction times h. With a segment of no length (its float length `<= 0`, or NaN) x is
+///   the point and the normal is x less p0, normalised. Otherwise the closest place k on the segment to x (its
+///   parameter clamped to 0 and 1) gives the normal n, x less k normalised; x is pushed out to `k + n * radius` where
+///   it is nearer k than the radius, and kept where it is at the radius or farther.
+/// - A sphere (0x0081D9BF-0x0081DA62): the centre plus the direction times the radius; the normal is that point less
+///   the centre, normalised.
 /// - Any other shape (0x0081DA65): the origin, with the normal unit z, and no draw. (A null shape writes the same at
 ///   0x0081D1D7 and 0x0081D205, then reads through it at 0x0081D21A.)
 ///
@@ -111,8 +113,8 @@ pub fn get_random_point_and_normal_in_shape(
             let first = draw();
             let s = f64::from(signed_draw(draw()));
             let t = f64::from(signed_draw(draw()));
-            // The remainder by the jump table's case count (the multiply by 0xAAAAAAAB at 0x0081D3B1); each axis has two
-            // faces, the minus one first.
+            // The remainder by the jump table's case count (the multiply by 0xAAAAAAAB at 0x0081D3B1); each axis has
+            // two faces, the minus one first.
             let face = first % (BOX_LAST_FACE + 1);
             let axis = (face >> 1) as usize;
             let even = face & 1 == 0;
@@ -138,8 +140,8 @@ pub fn get_random_point_and_normal_in_shape(
             if !has_length {
                 return (x, (x - a).normalized());
             }
-            // The segment and x's offsets on the x87 stack, unrounded (0x0081D7C4-0x0081D813); the place is their dot over
-            // the float length squared, rounded to a float (0x0081D81D).
+            // The segment and x's offsets on the x87 stack, unrounded (0x0081D7C4-0x0081D813); the place is their dot
+            // over the float length squared, rounded to a float (0x0081D81D).
             let [a64, b64, x64] = [a, b, x].map(|v| v.to_array().map(f64::from));
             let span: [f64; 3] = std::array::from_fn(|i| b64[i] - a64[i]);
             let dot = (0..3).fold(0.0, |sum, i| sum + (x64[i] - a64[i]) * span[i]);
@@ -170,11 +172,11 @@ pub fn get_random_point_and_normal_in_shape(
     }
 }
 
-/// Whether the actor named `actor` answers to the node named `wanted` (0x008398F0): the names have the same length, which is
-/// not 0 (0x00839955, 0x0083995D), and agree character by character, as 16-bit characters and so case-sensitively
-/// (0x008399B1, 0x008399B4). A mismatch at a place that is not the last (0x008399BF) is let pass where both names have a '.' next
-/// (0x008399E8, 0x00839A16) and both characters there are digits (0x00839A46, 0x00839A77): "leaf1.0" answers to
-/// "leaf2.0" (0x008399BA). The comparison goes on after such a pass (0x00839A86).
+/// Whether the actor named `actor` answers to the node named `wanted` (0x008398F0): the names have the same length,
+/// which is not 0 (0x00839955, 0x0083995D), and agree character by character, as 16-bit characters and so
+/// case-sensitively (0x008399B1, 0x008399B4). A mismatch at a place that is not the last (0x008399BF) is let pass where
+/// both names have a '.' next (0x008399E8, 0x00839A16) and both characters there are digits (0x00839A46, 0x00839A77):
+/// "leaf1.0" answers to "leaf2.0" (0x008399BA). The comparison goes on after such a pass (0x00839A86).
 pub fn loose_name_match(wanted: &str, actor: &str) -> bool {
     let wanted: Vec<u16> = wanted.encode_utf16().collect();
     let actor: Vec<u16> = actor.encode_utf16().collect();
@@ -194,10 +196,10 @@ pub fn loose_name_match(wanted: &str, actor: &str) -> bool {
 }
 
 /// `Physics::PhysicsActor::SetGroupsMask` (0x0081E5F0) as a shape holds it after: one groups mask, `{mask, 0, 0, 0}`,
-/// written over every shape of each of the actor's NxActors (`getNbShapes` and `getShapes`, then `setGroupsMask` on each).
-/// That takes in the trigger twins, which `PhysicsActor::CreateTriggerShapes` (0x00820120) makes on their box's own
-/// NxActor (`getActor().createShape`), each with a copy of its box's mask (`desc->groupsMask = getGroupsMask()`). A shape
-/// over which nothing has been written keeps its own: its `.phy`'s bits0, or for a twin the copy of its box's.
+/// written over every shape of each of the actor's NxActors (`getNbShapes` and `getShapes`, then `setGroupsMask` on
+/// each). That takes in the trigger twins, which `PhysicsActor::CreateTriggerShapes` (0x00820120) makes on their box's
+/// own NxActor (`getActor().createShape`), each with a copy of its box's mask (`desc->groupsMask = getGroupsMask()`). A
+/// shape over which nothing has been written keeps its own: its `.phy`'s bits0, or for a twin the copy of its box's.
 pub fn shape_groups_mask(own: u32, written: Option<u32>) -> u32 {
     written.unwrap_or(own)
 }
@@ -222,8 +224,8 @@ mod tests {
         assert_eq!(shape_groups_mask(0x8100_0004, None), 0x8100_0004);
     }
 
-    /// `MakeTriggerBoxShapeDesc` 0x0081C9B0: each half extent grows by the margin passed, the 0.2 of `AddToScene` or any
-    /// other.
+    /// `MakeTriggerBoxShapeDesc` 0x0081C9B0: each half extent grows by the margin passed, the 0.2 of `AddToScene` or
+    /// any other.
     #[test]
     fn make_trigger_box_shape_desc_0x0081c9b0_grows_each_half_extent_by_the_margin() {
         let half = Vec3::new(1.0, 2.0, 3.0);
@@ -322,8 +324,8 @@ mod tests {
         d.x.abs() <= 1e-4 && d.y.abs() <= 1e-4 && d.z.abs() <= 1e-4
     }
 
-    /// A box is its centre plus its half extents times the draws, axis-aligned: the highest draws reach the + corner, the
-    /// lowest the - corner, with nothing turned.
+    /// A box is its centre plus its half extents times the draws, axis-aligned: the highest draws reach the + corner,
+    /// the lowest the - corner, with nothing turned.
     #[test]
     fn a_box_is_its_centre_plus_its_half_extents_axis_aligned() {
         let shape = aligned(Vec3::new(10.0, 20.0, 30.0), Vec3::new(1.0, 2.0, 3.0));
@@ -427,8 +429,8 @@ mod tests {
         assert_eq!(p, Vec3::new(-51.0, -1.0, 49.0));
     }
 
-    /// With the geodesic sphere's own vertices as the direction (0x00A3C9E0), a sphere's point lies at the unit draw times
-    /// the radius from the centre, and its generator moves once a point; a box leaves it where it was.
+    /// With the geodesic sphere's own vertices as the direction (0x00A3C9E0), a sphere's point lies at the unit draw
+    /// times the radius from the centre, and its generator moves once a point; a box leaves it where it was.
     #[test]
     fn the_geodesic_vertex_sets_the_spheres_distance_and_moves_once_a_point() {
         let table = crate::rendering::geodesic::get_geodesic_sphere();
@@ -452,8 +454,8 @@ mod tests {
         (f64::from(half) * f64::from(signed_draw(r)) + f64::from(centre)) as f32
     }
 
-    /// The first draw modulo 6 is the face (-x, +x, -y, +y, -z, +z); the box takes exactly three draws, the second and the
-    /// third signed as r * 2/32767 - 1.
+    /// The first draw modulo 6 is the face (-x, +x, -y, +y, -z, +z); the box takes exactly three draws, the second and
+    /// the third signed as r * 2/32767 - 1.
     #[test]
     fn a_boxs_first_draw_modulo_six_picks_the_face_and_the_others_are_signed() {
         let faces = [-Vec3::X, Vec3::X, -Vec3::Y, Vec3::Y, -Vec3::Z, Vec3::Z];
@@ -524,8 +526,9 @@ mod tests {
         }
     }
 
-    /// The second and the third draw are each r * 2/32767 - 1 rounded to a float: 0 is -1, the highest draw 1 to a float's
-    /// rounding, and a draw between them is the float of that sum, on a unit box about the origin the coordinate itself.
+    /// The second and the third draw are each r * 2/32767 - 1 rounded to a float: 0 is -1, the highest draw 1 to a
+    /// float's rounding, and a draw between them is the float of that sum, on a unit box about the origin the
+    /// coordinate itself.
     #[test]
     fn a_boxs_second_and_third_draws_are_signed_to_a_float() {
         let shape = aligned(Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0));
@@ -574,8 +577,8 @@ mod tests {
         assert!(near(n, Vec3::new(0.0, 0.6, 0.8)), "{n:?}");
     }
 
-    /// The closest place on the segment is clamped to its ends: a draw past p1 is pushed out from p1 itself, one past p0
-    /// from p0; the normal is x less that place, normalised.
+    /// The closest place on the segment is clamped to its ends: a draw past p1 is pushed out from p1 itself, one past
+    /// p0 from p0; the normal is x less that place, normalised.
     #[test]
     fn a_capsules_closest_place_is_clamped_to_its_ends() {
         let shape = capsule(Vec3::ZERO, Vec3::new(0.0, 0.0, 10.0), 1.0);
@@ -593,8 +596,8 @@ mod tests {
         assert!(near(n, Vec3::new(0.6, 0.0, 0.8)), "{n:?}");
     }
 
-    /// Nearer the segment than the radius, x is pushed out to the radius; at the radius or farther (a capsule of no radius
-    /// puts x on its segment, 0 from it) x stays where it is.
+    /// Nearer the segment than the radius, x is pushed out to the radius; at the radius or farther (a capsule of no
+    /// radius puts x on its segment, 0 from it) x stays where it is.
     #[test]
     fn a_capsules_point_is_pushed_out_only_when_inside_the_radius() {
         let shape = capsule(Vec3::ZERO, Vec3::new(0.0, 0.0, 10.0), 2.0);
@@ -630,8 +633,8 @@ mod tests {
         assert_eq!((p, n, taken, asked), (Vec3::ZERO, Vec3::Z, 0, 0));
     }
 
-    /// Every normal is `Vector3::Normalized`'s: one whose squared length is at most 1e-6 is (1, 0, 0), as a sphere of no
-    /// radius and a box whose turn is too short give.
+    /// Every normal is `Vector3::Normalized`'s: one whose squared length is at most 1e-6 is (1, 0, 0), as a sphere of
+    /// no radius and a box whose turn is too short give.
     #[test]
     fn a_too_short_normal_is_unit_x() {
         let (p, n, _, _) = surface(sphere(Vec3::new(4.0, 5.0, 6.0), 0.0), &[], Vec3::Y);
@@ -661,8 +664,8 @@ mod tests {
     }
 
     /// With the geodesic sphere's own vertices (0x00A3C9E0), a sphere's surface point is a radius from the centre with
-    /// the vertex as its normal, and the vertex generator moves once a point for spheres and capsules; a box and another
-    /// shape leave it where it was.
+    /// the vertex as its normal, and the vertex generator moves once a point for spheres and capsules; a box and
+    /// another shape leave it where it was.
     #[test]
     fn the_geodesic_vertex_moves_once_for_spheres_and_capsules_only() {
         let table = crate::rendering::geodesic::get_geodesic_sphere();

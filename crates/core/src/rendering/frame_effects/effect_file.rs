@@ -3,9 +3,9 @@
 //! steps of its end-of-frame stage. The rest of the area takes an effect as this [`Program`]; reading the install's
 //! `<name>.ffx.xml` and compiling it is the host's ([`EffectFiles`]).
 //!
-//! The attribute rules here are the builder's (`FBEffectBuilderXML2` and each resource's `SetAttribute`): a target's size
-//! and flags (`FBRenderTargetResource::ParseAttribute` 0x00461640, `ParseSize` 0x0045DA20), a float's default clamped by a
-//! range written before it (`FBFloat32Resource::SetAttribute` 0x0045DDE0), an engine value's word
+//! The attribute rules here are the builder's (`FBEffectBuilderXML2` and each resource's `SetAttribute`): a target's
+//! size and flags (`FBRenderTargetResource::ParseAttribute` 0x00461640, `ParseSize` 0x0045DA20), a float's default
+//! clamped by a range written before it (`FBFloat32Resource::SetAttribute` 0x0045DDE0), an engine value's word
 //! (`FBEclipseResource::SetAttribute` 0x0045DF70), and the float a material's usage provides (`ProvideFloatParameter`
 //! 0x004F88C0). They are the renderer's grammar, not the game's rules: the game's side starts at [`Program`].
 
@@ -26,9 +26,9 @@ pub enum Runtime {
     CameraNear,
 }
 
-/// A target's width or height as the file writes it (ParseSize 0x0045DA20): under 11 characters a plain number; else a first
-/// token of `backbuffer_width` or `backbuffer_height` (anything else is 0) with one `*n` or `/n`, truncating, `/0` the base;
-/// `+` and `-` are ignored.
+/// A target's width or height as the file writes it (ParseSize 0x0045DA20): under 11 characters a plain number; else a
+/// first token of `backbuffer_width` or `backbuffer_height` (anything else is 0) with one `*n` or `/n`, truncating,
+/// `/0` the base; `+` and `-` are ignored.
 pub fn parse_size(text: &str, width: u32, height: u32) -> u32 {
     if text.len() < 11 {
         return text.trim().parse().unwrap_or(0);
@@ -61,11 +61,11 @@ pub fn parse_size(text: &str, width: u32, height: u32) -> u32 {
     }
 }
 
-/// `D3DDriver::D3DGraphicsDriver::SetClearColor` (0x00868490, driver slot 12): the ARGB dword `Clear` uses (+0x104) from
-/// a colour's four floats. Each is multiplied by 255 (the double at 0x00AF6EA8) under the caller's control word (each
-/// FMUL comes before the FLDCW that sets the truncation), then stored with the rounding set to truncate (0xC00), toward
-/// zero; its low byte is the channel: red in bits 16 to 23, green 8 to 15, blue 0 to 7, alpha 24 to 31. So 0.5 is 127
-/// and 0.705 is 179.
+/// `D3DDriver::D3DGraphicsDriver::SetClearColor` (0x00868490, driver slot 12): the ARGB dword `Clear` uses (+0x104)
+/// from a colour's four floats. Each is multiplied by 255 (the double at 0x00AF6EA8) under the caller's control word
+/// (each FMUL comes before the FLDCW that sets the truncation), then stored with the rounding set to truncate (0xC00),
+/// toward zero; its low byte is the channel: red in bits 16 to 23, green 8 to 15, blue 0 to 7, alpha 24 to 31. So 0.5
+/// is 127 and 0.705 is 179.
 ///
 /// The product is taken as a float's: the device is created without D3DCREATE_FPU_PRESERVE (0x2: `ChooseBehaviorFlags`
 /// 0x00865610 gives 0x40, or 0x20 with 0x10, and `ResetDevice` passes them whole to `CreateDevice` at 0x00865D67), so
@@ -168,14 +168,14 @@ impl RenderTarget {
     }
 
     /// One attribute of a target (FBRenderTargetResource::ParseAttribute 0x00461640), names and words matched without
-    /// regard to case. The surface's own first ([`Self::ifb_generic_surface_resource_set_attribute`]), then: `format` sets
-    /// [`TARGET_FORMAT`]; `depth` sets the depth format ([`DEPTH_FORMAT_D24X8`] for `d24x8`, else [`DEPTH_FORMAT`]) and
-    /// [`TARGET_BACKBUFFER_DEPTH`] for `backbuffer`, else [`TARGET_DEPTH`]; `width` of `backbuffer_width` and `height` of
-    /// `backbuffer_height` set their flags; `shared` of `true` sets [`TARGET_SHARED`]; `autoclear` sets
-    /// [`TARGET_AUTOCLEAR`] and reads up to four numbers into the clear colour by a wide stream's `>> float` (0x00454300),
-    /// the first that fails leaving it and those after it as they were.
-    /// Left: `properties` (ApplyProperties 0x0045EC30), which copies a registered shared target's size and format at
-    /// parse, where Paragon's targets are registered as they are drawn (frame_draw.rs).
+    /// regard to case. The surface's own first ([`Self::ifb_generic_surface_resource_set_attribute`]), then: `format`
+    /// sets [`TARGET_FORMAT`]; `depth` sets the depth format ([`DEPTH_FORMAT_D24X8`] for `d24x8`, else
+    /// [`DEPTH_FORMAT`]) and [`TARGET_BACKBUFFER_DEPTH`] for `backbuffer`, else [`TARGET_DEPTH`]; `width` of
+    /// `backbuffer_width` and `height` of `backbuffer_height` set their flags; `shared` of `true` sets
+    /// [`TARGET_SHARED`]; `autoclear` sets [`TARGET_AUTOCLEAR`] and reads up to four numbers into the clear colour by a
+    /// wide stream's `>> float` (0x00454300), the first that fails leaving it and those after it as they were. Left:
+    /// `properties` (ApplyProperties 0x0045EC30), which copies a registered shared target's size and format at parse,
+    /// where Paragon's targets are registered as they are drawn (frame_draw.rs).
     pub fn fb_render_target_resource_parse_attribute(&mut self, name: &str, value: &str) {
         self.ifb_generic_surface_resource_set_attribute(name, value);
         let is = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
@@ -232,9 +232,9 @@ impl RenderTarget {
 }
 
 /// The next float a wide string stream reads, `basic_istream<wchar_t>::operator>>(float&)` 0x00454300 (the MSVC
-/// `num_get`): C white space skipped, then a sign, digits, a point and digits, and an exponent with its sign and digits;
-/// no digit before the exponent, or an exponent with none, fails, and the stream reads nothing after a failure. `rest`
-/// is left after the number.
+/// `num_get`): C white space skipped, then a sign, digits, a point and digits, and an exponent with its sign and
+/// digits; no digit before the exponent, or an exponent with none, fails, and the stream reads nothing after a failure.
+/// `rest` is left after the number.
 fn read_float(rest: &mut &str) -> Option<f32> {
     let s = rest.trim_start_matches([' ', '\t', '\n', '\x0B', '\x0C', '\r']);
     let b = s.as_bytes();
@@ -274,13 +274,13 @@ pub fn runtime_of(value: &str) -> Option<Runtime> {
     }
 }
 
-/// A runtime resource's value as its file's attributes set it (FBEclipseResource::SetAttribute 0x0045DF70): each `value`
-/// attribute (name matched without regard to case) sets it anew, to its word's runtime value or to none (4, 0x0045DF94),
-/// so the last one decides. `expose` and `range` set the editor's flag and a range nothing reads, and change no value.
-/// The method is the runtime resource's own (it writes its own +0x2C), so compile asks it of a `<runtime>` resource only:
-/// a target's attributes go to FBRenderTargetResource::ParseAttribute 0x00461640, which has no such words.
-/// Left: the dirty byte +0x28 (0x0045DFFC), since a runtime source is read fresh each frame; `expose`'s +0x29 and +0x8
-/// (0x0045E02D) and `range`'s +0x34/+0x38 (0x0045E065), which nothing in Paragon reads.
+/// A runtime resource's value as its file's attributes set it (FBEclipseResource::SetAttribute 0x0045DF70): each
+/// `value` attribute (name matched without regard to case) sets it anew, to its word's runtime value or to none (4,
+/// 0x0045DF94), so the last one decides. `expose` and `range` set the editor's flag and a range nothing reads, and
+/// change no value. The method is the runtime resource's own (it writes its own +0x2C), so compile asks it of a
+/// `<runtime>` resource only: a target's attributes go to FBRenderTargetResource::ParseAttribute 0x00461640, which has
+/// no such words. Left: the dirty byte +0x28 (0x0045DFFC), since a runtime source is read fresh each frame; `expose`'s
+/// +0x29 and +0x8 (0x0045E02D) and `range`'s +0x34/+0x38 (0x0045E065), which nothing in Paragon reads.
 pub fn fb_eclipse_resource_set_attribute(attributes: &[(String, String)]) -> Option<Runtime> {
     attributes
         .iter()
@@ -291,9 +291,10 @@ pub fn fb_eclipse_resource_set_attribute(attributes: &[(String, String)]) -> Opt
 /// A float usage's id as MaterialInternalParamTemp::SetUsage 0x00509870 gives it: `FlipbookCoord`.
 pub const USAGE_FLIPBOOK_COORD: i32 = 0xF;
 /// The usage whose value is the render context's current shader parameter (+0x144), a frame effect's float resource
-/// (Graphics::ProvideFloatParameter 0x004F88C0, which reads it by FBFloat32Resource::GetValue 0x0045EDB0). No instruction
-/// holds the id: the switch indexes its case bytes at 0x004F8950 by the usage less FlipbookCoord's 0xF (0x004F88C4), and
-/// entry 4 of them leads to the case at 0x004F8904 (the decompile's `case 0x13`, read from that table).
+/// (Graphics::ProvideFloatParameter 0x004F88C0, which reads it by FBFloat32Resource::GetValue 0x0045EDB0). No
+/// instruction holds the id: the switch indexes its case bytes at 0x004F8950 by the usage less FlipbookCoord's 0xF
+/// (0x004F88C4), and entry 4 of them leads to the case at 0x004F8904 (the decompile's `case 0x13`, read from that
+/// table).
 pub const USAGE_FRAME_EFFECT_FLOAT: i32 = USAGE_FLIPBOOK_COORD + 4;
 /// `ApplicationTime`'s usage (SetUsage 0x00509870).
 pub const USAGE_APPLICATION_TIME: i32 = 0x29;
@@ -302,10 +303,11 @@ pub const USAGE_FOCAL_PLANE: i32 = 0x2A;
 /// `FrameTime`'s usage (SetUsage 0x00509870).
 pub const USAGE_FRAME_TIME: i32 = 0x2B;
 
-/// Where a float parameter's value comes from by its usage (Graphics::ProvideFloatParameter 0x004F88C0): FlipbookCoord the
-/// render context's +0xE0, a frame effect's float the resource its line set (FBFloat32Resource::GetValue 0x0045EDB0),
-/// ApplicationTime the double at `g_graphics+0x40` made a float, FocalPlane g_sceneFocalPlane 0x00BF2200, FrameTime
-/// `g_graphics+0x3C`; any other usage provides nothing (0x004F8932), and the caller sets the parameter another way.
+/// Where a float parameter's value comes from by its usage (Graphics::ProvideFloatParameter 0x004F88C0): FlipbookCoord
+/// the render context's +0xE0, a frame effect's float the resource its line set (FBFloat32Resource::GetValue
+/// 0x0045EDB0), ApplicationTime the double at `g_graphics+0x40` made a float, FocalPlane g_sceneFocalPlane 0x00BF2200,
+/// FrameTime `g_graphics+0x3C`; any other usage provides nothing (0x004F8932), and the caller sets the parameter
+/// another way.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FloatParameter {
     /// The render context's flipbook frame (+0xE0), a particle's: no frame effect's.
@@ -351,12 +353,13 @@ pub fn engine_value(name: &str) -> Option<Runtime> {
     }
 }
 
-/// The width a float resource's range must pass for its `value` to be clamped to it (0x00AE7714, compared at 0x0045DE2E).
+/// The width a float resource's range must pass for its `value` to be clamped to it (0x00AE7714, compared at
+/// 0x0045DE2E).
 pub const RANGE_LEAST: f32 = 1e-6;
 
 /// One `%f` of the C runtime's `swscanf` (0x008E6A43, as SetAttribute 0x0045DDE0 reads a range at 0x0045DF61): C white
-/// space skipped, then a sign and digits with at most one point, and None where no digit is. An `e` or `E` after them is
-/// taken from the text with its sign and whatever digits follow, and with no digits it adds nothing to the number
+/// space skipped, then a sign and digits with at most one point, and None where no digit is. An `e` or `E` after them
+/// is taken from the text with its sign and whatever digits follow, and with no digits it adds nothing to the number
 /// (`2e 3` is 2, then 3). No `d` exponent, `inf` or `nan`. The number, a double made a float, and the text after it.
 pub fn scan_f32(text: &str) -> Option<(f32, &str)> {
     let text = text.trim_start_matches([' ', '\t', '\n', '\x0B', '\x0C', '\r']);
@@ -387,13 +390,13 @@ pub fn scan_f32(text: &str) -> Option<(f32, &str)> {
 
 /// A float resource's value as its file's attributes set it, in the file's order (FBFloat32Resource::SetAttribute
 /// 0x0045DDE0): `range` read by `swscanf(.., "%f %f", low, high)` (0x0045DF5B, see [`scan_f32`]), each bound kept where
-/// its number is missing and the second unread when the first is; `value` by `__wtof` 0x008E19CD (the C runtime's string
-/// to double, [`crate::scripting::strings::wcstod_f32`]: 0 where no number starts, an `e`, `E`, `d` or `D` exponent, a double made a
-/// float), clamped to the range as it stands then unless that is no wider than 1e-6 (or not a number). A range written
-/// after its value, as every shipped file does, clamps nothing. Left: the dirty byte +0x28 (0x0045DE49), which has the
-/// exe upload the value again, where Paragon's instances hold their floats themselves; and `expose` (+0x29 and +0x8,
-/// 0x0045DED6) and `animatable` (+0x2A, 0x0045DF34), the toolset's flags, which change no value and which nothing in
-/// Paragon reads.
+/// its number is missing and the second unread when the first is; `value` by `__wtof` 0x008E19CD (the C runtime's
+/// string to double, [`crate::scripting::strings::wcstod_f32`]: 0 where no number starts, an `e`, `E`, `d` or `D`
+/// exponent, a double made a float), clamped to the range as it stands then unless that is no wider than 1e-6 (or not a
+/// number). A range written after its value, as every shipped file does, clamps nothing. Left: the dirty byte +0x28
+/// (0x0045DE49), which has the exe upload the value again, where Paragon's instances hold their floats themselves; and
+/// `expose` (+0x29 and +0x8, 0x0045DED6) and `animatable` (+0x2A, 0x0045DF34), the toolset's flags, which change no
+/// value and which nothing in Paragon reads.
 pub fn float_default(attributes: &[(String, String)]) -> f32 {
     let (mut low, mut high, mut result) = (0.0f32, 0.0f32, 0.0f32);
     for (name, text) in attributes {
@@ -473,8 +476,8 @@ pub struct TargetSize {
     pub height: String,
     /// `shared="true"`, either word in any case (flag 0x10, ParseAttribute 0x00461640).
     pub shared: bool,
-    /// Whether the target makes a texture of its own: it gives a `format`, or a `depth` other than `backbuffer` (flags 1
-    /// and 2, ParseAttribute 0x00461640, tested by Create 0x00461C00 at 0x00461C5E).
+    /// Whether the target makes a texture of its own: it gives a `format`, or a `depth` other than `backbuffer` (flags
+    /// 1 and 2, ParseAttribute 0x00461640, tested by Create 0x00461C00 at 0x00461C5E).
     pub own_texture: bool,
 }
 
@@ -548,8 +551,8 @@ pub struct FloatResource {
 pub struct Program {
     /// The effect's name (`FrameBufferEffect` +0x08), which a list's `Find` 0x00456CA0 matches without regard to case.
     pub id: String,
-    /// The list's sort key (+0x80), an unsigned word: the sort compares it unsigned (`ja` at 0x00456930 and 0x0045695C),
-    /// so a file's negative layer sorts after every other.
+    /// The list's sort key (+0x80), an unsigned word: the sort compares it unsigned (`ja` at 0x00456930 and
+    /// 0x0045695C), so a file's negative layer sorts after every other.
     pub layer: u32,
     /// The lowest detail level at which the effect runs (+0x84, compared signed by `Run` 0x004600B0).
     pub min_lod: i32,
@@ -672,8 +675,8 @@ mod tests {
         }
     }
 
-    /// SetUsage 0x00509870's words: a parameter named for a provided engine usage gets its value; FlipbookCoord's and the
-    /// other usages' words get none of the frame effects' engine values.
+    /// SetUsage 0x00509870's words: a parameter named for a provided engine usage gets its value; FlipbookCoord's and
+    /// the other usages' words get none of the frame effects' engine values.
     #[test]
     fn a_usage_word_gives_its_engine_value() {
         assert_eq!(engine_value("ApplicationTime"), Some(Runtime::ApplicationTime));
@@ -704,8 +707,8 @@ mod tests {
         RenderTarget::from_attributes(&owned(attributes))
     }
 
-    /// The constructor 0x00458620, its InitFields 0x0045DD80 and ReadBackBufferSize 0x0045D9D0: back buffer size, format
-    /// 3, no flags, depth format 0x1B, clear the origin (0, 0, 0, 1).
+    /// The constructor 0x00458620, its InitFields 0x0045DD80 and ReadBackBufferSize 0x0045D9D0: back buffer size,
+    /// format 3, no flags, depth format 0x1B, clear the origin (0, 0, 0, 1).
     #[test]
     fn a_target_with_no_attributes_keeps_the_constructors_state() {
         let t = target(&[]);

@@ -1,24 +1,25 @@
-//! The frame effects: the screen-wide passes over the finished picture (the area's bloom and colour grade, the blur behind
-//! the book, a conversation's depth of field, a cut's keyed effect), as the game decides them. This is the game's side:
-//! which effect instances exist, in which list, whether each is on, what its parameters hold, and what changes that. How
-//! an effect draws (its targets, materials and shaders) is the renderer's: this hands it one [`FramePlan`] a frame.
+//! The frame effects: the screen-wide passes over the finished picture (the area's bloom and colour grade, the blur
+//! behind the book, a conversation's depth of field, a cut's keyed effect), as the game decides them. This is the
+//! game's side: which effect instances exist, in which list, whether each is on, what its parameters hold, and what
+//! changes that. How an effect draws (its targets, materials and shaders) is the renderer's: this hands it one
+//! [`FramePlan`] a frame.
 //!
 //! **The lists, in the order a frame runs them** (`TriggerEvent` 0x00456E70):
 //! 1. The loaded list (0x00C1EAB0): the effects other effects and materials require, each loaded once and shared
 //!    ([`requirements`]).
-//! 2. The current area's list (the pointer 0x00C1E8B0): each area owns one, made from its layout's `.arl` and its row of
-//!    the area table; which one is current is the areas' flows ([`areas`]).
+//! 2. The current area's list (the pointer 0x00C1E8B0): each area owns one, made from its layout's `.arl` and its row
+//!    of the area table; which one is current is the areas' flows ([`areas`]).
 //! 3. The screen list (0x00C1EAC4): the effects the game itself puts up: the book's blur and the colour fade
 //!    ([`screen_fade`]), a conversation's depth of field ([`dialogue_dof`]), a cut's actions ([`cut_actions`]).
 //!
-//! A list whose switch is off sends nothing; otherwise each of its effects, in the list's order ([`list`]), runs when it
-//! may ([`effect::Effect::runs`]). An effect that runs gets the frame's begin, which moves its effect time and its ramps
-//! by the frame's real seconds ([`FrameEffects::begin_frame`]), and its end-of-frame steps, which are what the plan draws
-//! ([`FrameEffects::plan`]). An effect's file is read by the host and made a [`effect_file::Program`].
+//! A list whose switch is off sends nothing; otherwise each of its effects, in the list's order ([`list`]), runs when
+//! it may ([`effect::Effect::runs`]). An effect that runs gets the frame's begin, which moves its effect time and its
+//! ramps by the frame's real seconds ([`FrameEffects::begin_frame`]), and its end-of-frame steps, which are what the
+//! plan draws ([`FrameEffects::plan`]). An effect's file is read by the host and made a [`effect_file::Program`].
 //!
-//! The effects are kept here by [`EffectId`]; a list holds ids, and each owner its own effect's id, as the exe's lists and
-//! owners hold pointers. A save keeps none of this (no save function reads or writes it): a load drops every area's list
-//! ([`FrameEffects::drop_area_lists`]) and the areas made again read their files.
+//! The effects are kept here by [`EffectId`]; a list holds ids, and each owner its own effect's id, as the exe's lists
+//! and owners hold pointers. A save keeps none of this (no save function reads or writes it): a load drops every area's
+//! list ([`FrameEffects::drop_area_lists`]) and the areas made again read their files.
 
 pub mod areas;
 pub mod cut_actions;
@@ -76,8 +77,8 @@ pub struct FrameEffects {
     next_id: u32,
     loaded: EffectList,
     areas: HashMap<String, areas::AreaEffects>,
-    /// The area whose list is current (`g_currentFrameBufferEffects` 0x00C1E8B0), by its tag; none before any area's scene
-    /// is made active, and after an area is destroyed.
+    /// The area whose list is current (`g_currentFrameBufferEffects` 0x00C1E8B0), by its tag; none before any area's
+    /// scene is made active, and after an area is destroyed.
     current: Option<String>,
     /// The colour curve in force (`g_areaColorCurveTexture` 0x00C1EB18), by its texture's name; none: the default
     /// `da_defaultcc` (0x00C1EB20, `GetColorCurveTextureRef` 0x004560D0).
@@ -216,8 +217,8 @@ impl FrameEffects {
     }
 
     /// An effect let go by its owner, out of every list already (`~FrameBufferEffect` 0x004614B0:
-    /// `UpdateDependencies(6)`, its requirements released, then detached by `DetachFromRequirements` 0x0045F680, which here
-    /// is its leaving the store the dependents are found in).
+    /// `UpdateDependencies(6)`, its requirements released, then detached by `DetachFromRequirements` 0x0045F680, which
+    /// here is its leaving the store the dependents are found in).
     fn let_go(&mut self, id: EffectId) {
         self.release_requirements(id);
         self.effects.remove(&id);
@@ -234,8 +235,8 @@ impl FrameEffects {
     }
 
     /// The frame effects' part of `CClientOptions::ApplyChangedOptions` (0x005E1370), given the two options as they now
-    /// stand: a changed `EnableFrameBufferEffects` is stored as the option (0x005E1A23), a changed `GraphicsDetailLevel`
-    /// through `SetGraphicsDetailLevel` (0x00458ED3). True where either was stored.
+    /// stand: a changed `EnableFrameBufferEffects` is stored as the option (0x005E1A23), a changed
+    /// `GraphicsDetailLevel` through `SetGraphicsDetailLevel` (0x00458ED3). True where either was stored.
     pub fn apply_changed_options(&mut self, on: bool, detail: i32) -> bool {
         if on == self.on && detail == self.detail {
             return false;
@@ -335,9 +336,10 @@ impl FrameEffects {
         out.push(PlannedValue::Literal(literal));
     }
 
-    /// The frame's steps: those of every effect that runs, in the order they run, with their values now; and the targets
-    /// they name. An unshared target is its instance's own texture, made at its load (`Create` 0x00461C00 at 0x00461D03)
-    /// and kept as long as the instance is, running or not, so every live effect's unshared targets are named too.
+    /// The frame's steps: those of every effect that runs, in the order they run, with their values now; and the
+    /// targets they name. An unshared target is its instance's own texture, made at its load (`Create` 0x00461C00 at
+    /// 0x00461D03) and kept as long as the instance is, running or not, so every live effect's unshared targets are
+    /// named too.
     pub fn plan(&self) -> FramePlan {
         let mut plan = FramePlan::default();
         for effect in self.running() {
@@ -420,8 +422,8 @@ mod tests {
         }
     }
 
-    /// Effects naming one shared target (`RegisterSharedTarget` 0x00458E50, `AdoptShared` 0x00461B30) make one target of
-    /// the frame, at the first one's size, which each copies into, in the order they run.
+    /// Effects naming one shared target (`RegisterSharedTarget` 0x00458E50, `AdoptShared` 0x00461B30) make one target
+    /// of the frame, at the first one's size, which each copies into, in the order they run.
     #[test]
     fn effects_naming_one_target_share_it() {
         let mut e = FrameEffects::default();
