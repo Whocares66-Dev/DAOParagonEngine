@@ -1,0 +1,533 @@
+//! The requirements of the use's walk, the move to an object and the melee approach to an object (sub-action 4).
+
+use super::*;
+
+// The use's walk and the move to an object.
+
+/// When a creature's melee attack is at an object that is no creature (an attackable placeable), it shall walk to the
+/// object's spot as a use does, drawing its weapons, and then prepare its blow; it does not fail for want of a ring.
+/// [`CSSubActionHandler::ApproachMelee` 0x007AA560: a ring place only of a creature (`GetCreature`), else the target's
+/// slot 0x98 (`CCPlaceable::MeleeRingSpot` 0x0074F240); `Commands::AttackStart` 0x00742FD0: sub-action 4 with int 2 1,
+/// then sub-action 50]
+#[test]
+fn a_melee_attack_at_a_placeable_walks_to_its_spot() {
+    let attack = |t: u32| CommandData {
+        kind: crate::game::commands::ATTACK,
+        objects: vec![t],
+        ..CommandData::default()
+    };
+    let (w, c, p, _, _, _) = walking_to_placeable(attack);
+    let walk = use_walk(&w, c).expect("the walk to the spot");
+    assert_eq!((walk.target, walk.mode, walk.spot.xy()), (p, 1, Vec2::new(2.0, 0.0)));
+    assert!(matches!(
+        steps(&w, c)[..],
+        [SubAction::ApproachMelee(_), SubAction::AttackPrepare(order)] if order.target == p
+    ));
+}
+
+/// When a creature's use of an object starts out of reach, it shall walk to the target's use spot (its band nothing
+/// about it) and then use the target; within reach it uses it at once, EVENT_TYPE_USE queued. [UseObjectStart
+/// 0x00745970..0x00745A6C, MeleeRingSpot 0x0069A0E0, UseObject 0x007A78F0]
+#[test]
+fn a_creatures_use_walks_to_the_use_spot_then_uses_the_target() {
+    // A waypoint's spot is its own position, its height included.
+    for (case, at) in [
+        ("a waypoint", Vec3::new(3.0, 2.0, 1.5)),
+        ("another waypoint", Vec3::new(-3.0, 2.5, 0.25)),
+    ] {
+        let (mut w, c, target) = using(ObjectType::Waypoint, at);
+        let mut grid = open_ground();
+        let walk = use_walk_begun(&mut w, c, &mut Bare::default(), &mut grid).expect("a walk to the spot");
+        assert_eq!((walk.target, walk.spot), (target, at), "{case}");
+        let followed = matches!(
+            steps(&w, c)[..],
+            [SubAction::ApproachMelee(_), SubAction::UseObject { target: used }] if *used == target
+        );
+        assert!(followed, "{case}: the use follows the walk");
+        let band = front_walk(&w, c).and_then(|k| k.band).expect("the walk's band");
+        assert_eq!((band.goal, band.float2), (at.xy(), 0.0), "{case}");
+        assert!(!w.finished(c), "{case}: the use waits for the walk");
+        assert!(completes(&mut w, c).is_empty(), "{case}: the start ends nothing");
+    }
+    // Within reach of a placeable: used at once with the command's action.
+    let (mut w, c, target) = use_fixture(ObjectType::Creature, Vec3::new(0.0, 0.5, 0.0), |t| use_of(t, 0.0));
+    step(&mut w, &mut Bare::default(), c, 0.0);
+    assert!(use_walk(&w, c).is_none() && searching(&w, c).is_none(), "no walk");
+    let uses: Vec<_> = events(&mut w).into_iter().filter(|e| e.1 == EVENT_TYPE_USE).collect();
+    assert_eq!(uses.len(), 1);
+    assert_eq!(w.placeable(target).unwrap().action_in_use(), 0);
+    assert!(w.finished(c));
+}
+
+/// When a use is given to an object that is no creature, it shall use the target from where it stands however far, with
+/// no walk, and end with success at the next step. [UseObjectStart 0x0074596A, 0x00745A71]
+#[test]
+fn a_use_by_an_object_that_is_no_creature_uses_the_target_without_a_walk() {
+    let (mut w, p, _) = use_fixture(ObjectType::Placeable, Vec3::new(4.0, 0.0, 0.0), |t| use_of(t, 0.0));
+    step_on(&mut w, &mut Bare::default(), p, 0.0, &mut open_ground());
+    assert!(use_walk(&w, p).is_none() && searching(&w, p).is_none(), "no walk");
+    let uses = events(&mut w).into_iter().filter(|e| e.1 == EVENT_TYPE_USE).count();
+    assert_eq!(uses, 1);
+    assert!(w.finished(p));
+    assert_eq!(ended(&mut w, p), [(USE_OBJECT, SUCCESSFUL)]);
+}
+
+/// When a creature's use asks its placeable's use spot, it shall ask with the user's personal space as the radius.
+/// [UseObjectStart 0x0074597A..0x00745A02, CCCreature::PersonalSpace 0x006A21A0, ApproachMelee 0x007AA64E]
+#[test]
+fn a_creatures_use_asks_the_use_spot_with_its_personal_space() {
+    let (mut w, c, _) = use_fixture(ObjectType::Creature, Vec3::new(3.0, 0.0, 0.0), |t| use_of(t, 0.0));
+    let mut host = spot_body();
+    step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+    let space = crate::game::combat::attack::reach::per_space(&w, &NoTables, c);
+    assert_eq!(host.asked_radius.get(), Some(space));
+    assert!(completes(&mut w, c).is_empty(), "the start ends nothing");
+}
+
+/// When a use's walk runs, it shall clear the body's move target, the combat approach range never asked.
+/// [UseObjectStart 0x007459D3 (SetFlag(2, 1)), MoveUpdate 0x007A93F6, ClearMoveTarget 0x00742D30]
+#[test]
+fn a_uses_walk_keeps_no_move_target() {
+    let at = Vec3::new(1.2, 0.0, 0.0);
+    let (mut w, c, _) = using(ObjectType::Waypoint, at);
+    let area = w.place(c).unwrap().area;
+    let foe = w.add(ObjectType::Creature, "foe", "", area, Vec3::new(0.0, 1.0, 0.0));
+    w.creature_data_mut(c).combat.set_attack_target(Some(foe));
+    into_combat(&mut w, c);
+    let mut grid = open_ground();
+    let mut host = Bare {
+        strafes: true,
+        ..Bare::default()
+    };
+    let mut now = 0.0;
+    while use_walk(&w, c).is_none() {
+        assert!(now < 2.5 && !w.finished(c), "the walk begins");
+        step_on(&mut w, &mut host, c, now, &mut grid);
+        now += 0.05;
+    }
+    assert_eq!(
+        crate::ai::strafe::within_approach_range(&w, &NoTables, c, at, false, false),
+        Some(foe),
+        "fixture: the range would answer the target"
+    );
+    host.controller.move_target = Some(foe);
+    step_on(&mut w, &mut host, c, now, &mut grid);
+    assert!(!w.finished(c), "the walk is under way");
+    assert_eq!(host.controller.move_target, None);
+}
+
+/// When a walk to a placeable starts, it shall arm a countdown of float 5 only for a move to the placeable with float 5
+/// above 0, a use's walk never. [UseObjectStart 0x007459A5 (fresh data), MoveToObjectStart 0x0074703F (a copy),
+/// ApproachMelee 0x007AA6A8]
+#[test]
+fn a_walk_to_a_placeable_is_timed_only_by_a_moves_float_5() {
+    let at = Vec3::new(3.0, 0.0, 0.0);
+    // (case, the command, timed)
+    let cases: [(&str, fn(u32) -> CommandData, bool); 3] = [
+        ("a use with float 5", |t| use_of(t, 1.0), false),
+        ("a move with float 5", |t| move_to_object(t, 1.0, 1.0), true),
+        ("a move with float 5 at 0", |t| move_to_object(t, 1.0, 0.0), false),
+    ];
+    for (case, command, timed) in cases {
+        let (mut w, c, _) = use_fixture(ObjectType::Creature, at, command);
+        let mut host = spot_body();
+        step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+        assert!(!w.finished(c), "{case}: the walk is under way");
+        assert_eq!(host.carrying.approach_timer.is_some(), timed, "{case}");
+    }
+}
+
+/// When a creature's move to an object starts, it shall walk to a placeable's use spot using nothing, or follow a
+/// creature within float 0's range. [MoveToObjectStart 0x0074709A (sub-action 4), 0x0074709E (sub-action 15)]
+#[test]
+fn a_creatures_move_to_an_object_walks_to_a_placeables_spot_or_follows_a_creature() {
+    let at = Vec3::new(3.0, 0.0, 0.0);
+    let (mut w, c, target) = use_fixture(ObjectType::Creature, at, |t| move_to_object(t, 1.0, 0.0));
+    let mut host = spot_body();
+    let walk = use_walk_begun(&mut w, c, &mut host, &mut open_ground()).expect("a walk to the use spot");
+    assert_eq!(walk.target, target);
+    assert!(
+        !steps(&w, c).iter().any(|s| matches!(s, SubAction::UseObject { .. })),
+        "no use follows the walk"
+    );
+    assert!(follow_walk(&w, c).is_none(), "not the ranged approach");
+    // A creature: followed within the range.
+    let (mut w, c, target) = following(at);
+    step_on(&mut w, &mut Bare::default(), c, 0.0, &mut open_ground());
+    assert!(!w.finished(c), "the approach is under way");
+    let follow = follow_walk(&w, c).expect("the ranged approach");
+    assert_eq!((follow.target, follow.range), (target, (1.0, 0.0)));
+    assert!(use_walk(&w, c).is_none(), "no use spot's walk");
+    assert!(
+        searching(&w, c).is_none_or(|s| s.kind == Search::First),
+        "a walk's first search"
+    );
+}
+
+/// When a creature's walk to an object that is no placeable sets off (a move to an object's, its first run out of
+/// range), the body shall immediately be told the weapon state of the mode the start stored, once: 2 (sheathe) out of
+/// combat, 1 (draw) in combat; when its owner is in range already, the body shall be told none. [ApproachRanged
+/// 0x007AA200: the in-range return before 0x007AA489, SetWeaponState at 0x007AA493; GetMovementMode 0x00745250 stored
+/// as int 2 by MoveToObjectStart 0x0074705C]
+#[test]
+fn a_walk_to_a_creature_that_sets_off_tells_the_body_the_starts_weapon_state_once() {
+    // (case, in combat, the target's place, the modes told)
+    let cases: [(&str, bool, Vec3, &[i32]); 3] = [
+        ("out of combat: sheathe", false, Vec3::new(4.0, 0.0, 0.0), &[2]),
+        ("in combat: draw", true, Vec3::new(4.0, 0.0, 0.0), &[1]),
+        ("in range: none", false, Vec3::new(0.5, 0.0, 0.0), &[]),
+    ];
+    for (case, combat, at, told) in cases {
+        let (mut w, area, c) = live();
+        let target = creature(&mut w, area, 0, at);
+        set_health(&mut w, target, 10.0);
+        if combat {
+            into_combat(&mut w, c);
+        }
+        queue(&mut w, c, move_to_object(target, 1.0, 0.0));
+        let mut grid = open_ground();
+        let mut host = Bare::default();
+        for i in 0..5 {
+            step_on(&mut w, &mut host, c, i as f32 * 0.05, &mut grid);
+        }
+        assert_eq!(host.weapon_modes, told, "{case}");
+    }
+}
+
+/// When a conversation's walk to a listener with no interaction radius sets off, the body shall immediately be told the
+/// weapon state of the mode the start stored: 2 (sheathe) out of combat. [StartConversationStart 0x007452A0:
+/// GetMovementMode 0x00745250 stored as the follow's int 2 at 0x007453D5; ApproachRanged 0x007AA493]
+#[test]
+fn a_conversations_walk_to_a_listener_tells_the_body_the_starts_weapon_state() {
+    let (mut w, c, _) = talker(Vec3::new(8.0, 0.0, 0.0), 0.0, Vec3::ZERO);
+    let mut host = Bare::default();
+    step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+    assert!(follow_walk(&w, c).is_some(), "the walk to the listener is under way");
+    assert_eq!(host.weapon_modes, [2]);
+}
+
+/// When a creature's move to a placeable starts within reach of it, the move shall end with success at the next step
+/// with no EVENT_TYPE_USE. [MoveToObjectStart 0x0074709A, ApproachMelee 0x007AA749..0x007AA74F]
+#[test]
+fn a_creatures_move_to_a_placeable_in_reach_succeeds_using_nothing() {
+    let (mut w, c, _) = use_fixture(ObjectType::Creature, Vec3::new(0.0, 0.5, 0.0), |t| {
+        move_to_object(t, 1.0, 0.0)
+    });
+    let mut host = Bare {
+        spot: Some(Vec2::new(0.0, 0.25)),
+        ..Bare::default()
+    };
+    step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+    assert!(host.weapon_modes.is_empty(), "no weapon state");
+    assert!(
+        searching(&w, c).is_none() && use_walk(&w, c).is_none(),
+        "no search, no walk"
+    );
+    w.advance_step(&NoTables);
+    let all = events(&mut w);
+    assert!(all.iter().all(|e| e.1 != EVENT_TYPE_USE), "no EVENT_TYPE_USE");
+    let ended: Vec<_> = all
+        .iter()
+        .filter(|e| e.0 == c && e.1 == COMMAND_COMPLETE)
+        .map(|e| (e.3[0], e.3[1]))
+        .collect();
+    assert_eq!(ended, [(MOVE_TO_OBJECT, SUCCESSFUL)]);
+}
+
+// The melee approach to an object (sub-action 4).
+
+/// The use's walk to a placeable dead since it began.
+fn dead_since() -> Vec<(i32, i32)> {
+    let (mut w, c, p, mut host, mut grid, now) = use_walking();
+    if let Some(h) = w.placeable_mut(p) {
+        h.durability.health = 0;
+    }
+    step_on(&mut w, &mut host, c, now, &mut grid);
+    ended(&mut w, c)
+}
+
+/// The use's walk to a placeable moved to another area.
+fn in_another_area() -> Vec<(i32, i32)> {
+    let (mut w, c, p) = use_fixture(ObjectType::Creature, Vec3::new(3.0, 0.0, 0.0), |t| use_of(t, 0.0));
+    w.place_mut(p).unwrap().area += 1;
+    let mut host = spot_body();
+    step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+    ended(&mut w, c)
+}
+
+/// The use's walk whose later run has movement disabled.
+fn movement_disabled_later() -> Vec<(i32, i32)> {
+    let (mut w, c, _, mut host, mut grid, now) = use_walking();
+    w.effects_mut(c).unwrap().push(EffectData {
+        flags: crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED,
+        ..EffectData::default()
+    });
+    step_on(&mut w, &mut host, c, now, &mut grid);
+    assert!(use_walk(&w, c).is_none());
+    ended(&mut w, c)
+}
+
+/// The use's first run, finding no spot.
+fn no_spot_first() -> Vec<(i32, i32)> {
+    let (mut w, c, _) = use_fixture(ObjectType::Creature, Vec3::new(3.0, 0.0, 0.0), |t| use_of(t, 0.0));
+    let mut host = Bare::default();
+    step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+    assert!(host.weapon_modes.is_empty(), "before any weapon state");
+    ended(&mut w, c)
+}
+
+/// The use's walk whose countdown to the spot's next ask has run out, finding none.
+fn no_spot_again() -> Vec<(i32, i32)> {
+    let (mut w, c, _, mut host, mut grid, now) = use_walking();
+    use_walk_mut(&mut w, c).unwrap().renew_ms = 0;
+    host.spot = None;
+    step_on(&mut w, &mut host, c, now, &mut grid);
+    ended(&mut w, c)
+}
+
+/// The use's walk whose target moved, finding no spot.
+fn moved_no_spot() -> Vec<(i32, i32)> {
+    let (mut w, c, p, mut host, mut grid, now) = use_walking();
+    w.place_mut(p).unwrap().position = Vec3::new(3.0, 2.0, 0.0);
+    host.spot = None;
+    step_on(&mut w, &mut host, c, now, &mut grid);
+    ended(&mut w, c)
+}
+
+/// A move to a placeable whose countdown has run out, its spot taken again or not.
+fn out_of_time(regoals: bool) -> Vec<(i32, i32)> {
+    let (mut w, c, _, mut host, mut grid, now) = walking_to_placeable(|t| move_to_placeable(t, 5.0));
+    host.carrying
+        .approach_timer
+        .as_mut()
+        .expect("the countdown")
+        .countdown_ms = 0;
+    if regoals {
+        use_walk_mut(&mut w, c).unwrap().renew_ms = 0;
+        host.spot = Some(Vec2::new(2.0, 1.0));
+    }
+    step_on(&mut w, &mut host, c, now, &mut grid);
+    ended(&mut w, c)
+}
+
+/// The use's walker that stands until the move update's standing count ends it.
+fn stands() -> Vec<(i32, i32)> {
+    let (mut w, c, _, mut host, mut grid, mut now) = use_walking();
+    w.activity_mut(c).unwrap().ai_level.level = COUNTED_LEVEL;
+    while w.orders(c).unwrap().current.is_some() {
+        assert!(now < 10.0, "the standing count ends the walk");
+        step_on(&mut w, &mut host, c, now, &mut grid);
+        now += 0.05;
+    }
+    ended(&mut w, c)
+}
+
+/// A later run of a move to a placeable within 1.0 of the walker, its spot due again and none to find; a door's or not.
+fn in_reach_later(door: bool) -> Vec<(i32, i32)> {
+    let (mut w, c, p, mut host, mut grid, now) = walking_to_placeable(|t| move_to_placeable(t, 0.0));
+    w.place_mut(p).unwrap().position = Vec3::new(0.5, 0.0, 0.0);
+    if door && let Some(h) = w.placeable_mut(p) {
+        h.base_type = Some(1);
+    }
+    use_walk_mut(&mut w, c).unwrap().renew_ms = 0;
+    host.spot = None;
+    step_on(&mut w, &mut host, c, now, &mut grid);
+    ended(&mut w, c)
+}
+
+/// A use of a live placeable whose own spot is none (the body finds none).
+fn placeable_without_a_spot() -> Vec<(i32, i32)> {
+    let (mut w, c, p) = using(ObjectType::Placeable, Vec3::new(3.0, 0.0, 0.0));
+    if let Some(h) = w.placeable_mut(p) {
+        h.durability.health = 1;
+    }
+    step_on(&mut w, &mut Bare::default(), c, 0.0, &mut open_ground());
+    ended(&mut w, c)
+}
+
+/// A use of a dead object of `kind`.
+fn dead_target(kind: ObjectType) -> Vec<(i32, i32)> {
+    let (mut w, c, _) = using(kind, Vec3::new(3.0, 0.0, 0.0));
+    let mut host = spot_body();
+    step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+    assert!(
+        searching(&w, c).is_none() && use_walk(&w, c).is_none(),
+        "{kind:?}: nothing walked"
+    );
+    ended(&mut w, c)
+}
+
+/// If the melee approach to an object is refused (a target dead or elsewhere -7, movement disabled -8, no spot -5, out
+/// of time -10, a walker standing -4), then it shall end its command with that result. [ApproachMelee 0x007AA560:
+/// 0x007AA5D3..0x007AA5DC, 0x007AA875, 0x007AA713, 0x007AA96E, 0x007AAA25..0x007AAA44; ApproachTargetValid 0x007A59C0]
+#[test]
+fn a_refused_melee_approach_to_an_object_ends_its_command_with_its_result() {
+    use crate::game::swing::NO_SPACE;
+    // (case, the walk refused, the command's type and result)
+    #[rustfmt::skip]
+    let cases: [(&str, &dyn Fn() -> Vec<(i32, i32)>, (i32, i32)); 15] = [
+        ("an item, health -1", &|| dead_target(ObjectType::Item), (USE_OBJECT, TARGET_DESTROYED)),
+        ("a trigger, health -1", &|| dead_target(ObjectType::Trigger), (USE_OBJECT, TARGET_DESTROYED)),
+        ("a store, health -1", &|| dead_target(ObjectType::Store), (USE_OBJECT, TARGET_DESTROYED)),
+        ("a placeable at health 0", &|| dead_target(ObjectType::Placeable), (USE_OBJECT, TARGET_DESTROYED)),
+        ("a target in another area", &in_another_area, (USE_OBJECT, TARGET_DESTROYED)),
+        ("a target dead since the walk began", &dead_since, (USE_OBJECT, TARGET_DESTROYED)),
+        ("movement disabled at a later run", &movement_disabled_later, (USE_OBJECT, TURN_DISABLED)),
+        ("no spot at the first run", &no_spot_first, (USE_OBJECT, NO_SPACE)),
+        ("a placeable whose own spot is none", &placeable_without_a_spot, (USE_OBJECT, NO_SPACE)),
+        ("no spot when it is asked again", &no_spot_again, (USE_OBJECT, NO_SPACE)),
+        ("no spot for a target moved", &moved_no_spot, (USE_OBJECT, NO_SPACE)),
+        ("a door in reach, asked again, none", &|| in_reach_later(true), (MOVE_TO_OBJECT, NO_SPACE)),
+        ("a move's countdown run out", &|| out_of_time(false), (MOVE_TO_OBJECT, crate::game::approach::TIMEOUT)),
+        ("run out as it takes a new spot", &|| out_of_time(true), (MOVE_TO_OBJECT, crate::game::approach::TIMEOUT)),
+        ("a walker that stands", &stands, (USE_OBJECT, INVALID_PATH)),
+    ];
+    for (case, refused, result) in cases {
+        assert_eq!(refused(), [result], "{case}");
+    }
+}
+
+/// When the melee approach's later run finds its walker within 1.0 of a placeable that is no door, it shall answer
+/// arrived before its spot is asked again, so the move ends with success. [ApproachMelee 0x007AA893..0x007AA8D7]
+#[test]
+fn a_melee_approachs_later_run_in_reach_of_a_placeable_arrives_before_asking_its_spot() {
+    assert_eq!(in_reach_later(false), [(MOVE_TO_OBJECT, SUCCESSFUL)]);
+}
+
+/// When the melee approach's walk sets off, the body shall immediately be told the weapon state of the start's int 2 (1
+/// in combat, else 2), once. [ApproachMelee 0x007AA75D..0x007AA76E, 0x007AA7A5 (the band the spot's alone), 0x007AA684
+/// (movement disabled not asked at the first run); GetMovementMode 0x00745250 stored at 0x00745A1B]
+#[test]
+fn a_melee_approach_that_sets_off_tells_the_body_its_weapon_state_once() {
+    for (case, combat, mode) in [("out of combat", false, 2), ("in combat", true, 1)] {
+        let (mut w, c, _) = use_fixture(ObjectType::Creature, Vec3::new(3.0, 0.0, 0.0), |t| use_of(t, 0.0));
+        if combat {
+            into_combat(&mut w, c);
+        }
+        let mut host = spot_body();
+        let mut grid = open_ground();
+        step_on(&mut w, &mut host, c, 0.0, &mut grid);
+        assert_eq!(host.weapon_modes, [mode], "{case}");
+        let mut now = 0.05;
+        while use_walk(&w, c).is_none() {
+            assert!(now < 2.5 && !w.finished(c), "{case}: the walk begins");
+            step_on(&mut w, &mut host, c, now, &mut grid);
+            now += 0.05;
+        }
+        step_on(&mut w, &mut host, c, now, &mut grid);
+        assert_eq!(host.weapon_modes, [mode], "{case}: the first run's alone");
+        assert_eq!(
+            front_walk(&w, c).and_then(|k| k.band).expect("the band").float2,
+            0.0,
+            "{case}"
+        );
+    }
+    // The first run with movement disabled goes on to its walk.
+    let (mut w, c, _) = use_fixture(ObjectType::Creature, Vec3::new(3.0, 0.0, 0.0), |t| use_of(t, 0.0));
+    w.effects_mut(c).unwrap().push(EffectData {
+        flags: crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED,
+        ..EffectData::default()
+    });
+    let mut host = spot_body();
+    step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+    assert!(w.orders(c).unwrap().current.is_some(), "the command goes on");
+    assert!(searching(&w, c).is_some() || use_walk(&w, c).is_some(), "its walk");
+}
+
+/// While the melee approach walks, it shall ask its spot again only once 1500 ms of updates have run out or its target
+/// has moved, its walk going on with what is left otherwise. [ApproachMelee 0x007AA6E6, 0x007AA71D, 0x007AA8DD..
+/// 0x007AA92D; ApproachGoalMoved 0x007A50F0; USE_SPOT_RENEW_MS]
+#[test]
+fn a_melee_approach_asks_its_spot_again_only_once_1500_ms_ran_out_or_its_target_moved() {
+    let (mut w, c, _, mut host, mut grid, now) = use_walking();
+    let walk = use_walk(&w, c).expect("the walk");
+    assert_eq!(walk.seen, Vec2::new(3.0, 0.0), "the target's place kept");
+    assert!(walk.renew_ms <= crate::game::approach::USE_SPOT_RENEW_MS && walk.renew_ms > 0);
+    assert_eq!(walk.spot.xy(), Vec2::new(2.0, 0.0));
+    let left = walk.renew_ms;
+    // No spot to find: an ask would fail the walk.
+    host.spot = None;
+    step_on(&mut w, &mut host, c, now, &mut grid);
+    assert!(w.orders(c).unwrap().current.is_some(), "nothing asked");
+    assert_eq!(
+        use_walk(&w, c).expect("the walk").renew_ms,
+        left - BENCH_MS as i32,
+        "one update's milliseconds off"
+    );
+}
+
+/// When the melee approach asks its spot again, it shall take a spot more than 0.1 m from its own as the new goal, and
+/// within 0.1 m keep its goal, its countdown back at 1500 ms. [ApproachMelee 0x007AA976..0x007AA9A4]
+#[test]
+fn a_melee_approach_takes_a_spot_asked_again_as_its_goal_only_past_a_tenth() {
+    let (mut w, c, _, mut host, mut grid, now) = use_walking();
+    use_walk_mut(&mut w, c).unwrap().renew_ms = 0;
+    host.spot = Some(Vec2::new(2.05, 0.0));
+    step_on(&mut w, &mut host, c, now, &mut grid);
+    assert!(searching(&w, c).is_none(), "no new search for 0.05 m");
+    let u = use_walk(&w, c).expect("the walk goes on");
+    assert_eq!(u.spot.xy(), Vec2::new(2.0, 0.0));
+    assert_eq!(u.renew_ms, crate::game::approach::USE_SPOT_RENEW_MS);
+    let (mut w, c, _, mut host, mut grid, now) = use_walking();
+    use_walk_mut(&mut w, c).unwrap().renew_ms = 0;
+    host.spot = Some(Vec2::new(2.0, 1.0));
+    step_on(&mut w, &mut host, c, now, &mut grid);
+    assert!(!w.finished(c));
+    let goal = searching(&w, c)
+        .map(|s| s.goal.xy())
+        .or(use_walk(&w, c).map(|u| u.spot.xy()));
+    assert_eq!(goal, Some(Vec2::new(2.0, 1.0)), "the new spot is the goal");
+}
+
+/// When the move update answers -9 with the melee approach's own target as the blocker, the approach shall ask its spot
+/// again and walk on, on every such -9; a retry that finds no spot fails with -5. [ApproachMelee 0x007AA7D1..
+/// 0x007AA862, 0x007AA822, 0x007AA846]
+#[test]
+fn a_melee_approach_barred_by_its_own_target_asks_its_spot_again_each_time() {
+    // A wall of blocked cells across column 12 (x 1.25), its middle rows a shut door (kind 7), the placeable on the
+    // door.
+    let barred = || {
+        let mut g = open_ground();
+        for row in 0..20 {
+            g.set_kind(row, 12, if (9..=11).contains(&row) { 7 } else { 8 });
+        }
+        g
+    };
+    let run = |spot_on_retry: Option<Vec2>| {
+        let (mut w, c, p) = use_fixture(ObjectType::Creature, Vec3::new(1.25, 0.25, 0.0), |t| use_of(t, 0.0));
+        let mut host = Bare {
+            spot: Some(Vec2::new(2.0, 0.25)),
+            ..Bare::default()
+        };
+        let mut grid = barred();
+        let mut retries = 0;
+        for i in 0..60 {
+            step_with(&mut w, &mut host, c, i as f32 * 0.05, Some(&mut grid), Some(&COVERING));
+            let respot = match steps(&w, c).first() {
+                Some(SubAction::ApproachMelee(step)) => step
+                    .walk
+                    .searching
+                    .as_ref()
+                    .filter(|s| s.calls == 0 && s.kind == Search::Respot)
+                    .map(|_| step.renew_ms),
+                _ => None,
+            };
+            if let Some(renew_ms) = respot {
+                assert_eq!(renew_ms, crate::game::approach::USE_SPOT_RENEW_MS);
+                retries += 1;
+                host.spot = spot_on_retry;
+            }
+            if w.finished(c) {
+                break;
+            }
+        }
+        (w, c, p, retries)
+    };
+    let (mut w, c, p, retries) = run(Some(Vec2::new(2.0, 0.25)));
+    assert_eq!(w.path_blocker(c), Some(p), "the target bars the path");
+    assert!(retries >= 2, "asked again on each -9: {retries}");
+    assert!(ended(&mut w, c).is_empty(), "the walk goes on");
+    let (mut w, c, _, retries) = run(None);
+    assert_eq!(retries, 1);
+    assert_eq!(ended(&mut w, c), [(USE_OBJECT, crate::game::swing::NO_SPACE)]);
+}
