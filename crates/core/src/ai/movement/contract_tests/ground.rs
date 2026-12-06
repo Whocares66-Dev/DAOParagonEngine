@@ -323,8 +323,9 @@ fn a_snap_takes_the_ground_and_on_an_overlap_the_searchs_spot() {
         assert!(host.asked().is_empty(), "{name}");
     }
     // Which search: standing, moving, moving with no direction (the normalizer's (1, 0, 0) negated, not the facing),
-    // listed by a conversation but not bound (`IsMoving` 0x00A630E0 still answers moving), bound by a scene (`BindLookAt`
-    // clears the controller's +0x75, 0x007F25BD).
+    // listed by a conversation but not bound (`IsMoving` 0x00A630E0 still answers moving); and one held by a scene
+    // (`BindObjectForScene` 0x007F2460 turns its movement controller off at 0x007F25BD and destroys its physics controller
+    // at 0x007F25EE) has no controller to snap: as given, nothing searched.
     let mut w = World::default();
     let hero = hero_in_an_area(&mut w);
     w.place_mut(hero).unwrap().set_facing(33.0);
@@ -347,9 +348,10 @@ fn a_snap_takes_the_ground_and_on_an_overlap_the_searchs_spot() {
         crate::world::placement::snap_placement(g.game.world, g.game.tables(), hero, PUT)
     });
     w.set_movement_enabled(hero, false);
-    on_game(&mut w, Some(&host), |g| {
+    let held = on_game(&mut w, Some(&host), |g| {
         crate::world::placement::snap_placement(g.game.world, g.game.tables(), hero, PUT)
     });
+    assert_eq!(held, PUT, "held by a scene: no controller");
     assert_eq!(
         host.asked(),
         vec![
@@ -357,7 +359,6 @@ fn a_snap_takes_the_ground_and_on_an_overlap_the_searchs_spot() {
             (GROUNDED, NEAREST_FREE_REACH, Some(Vec2::new(0.0, -1.0))),
             (GROUNDED, NEAREST_FREE_REACH, Some(Vec2::new(-1.0, 0.0))),
             (GROUNDED, NEAREST_FREE_REACH, Some(Vec2::new(0.0, -1.0))),
-            (GROUNDED, SNAP_REACH, None),
         ]
     );
     assert_eq!((SNAP_REACH, NEAREST_FREE_REACH), (10.0, 1.0));

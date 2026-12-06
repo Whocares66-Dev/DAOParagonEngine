@@ -102,8 +102,8 @@ pub struct ReleaseShown {
 /// answers none. Left to the host: its animation's slot 0x68 and its model put at its place and facing
 /// (0x007F2A71..0x007F2A8A), which act on the drawn model.
 ///
-/// A creature, as far as the world holds it (the look-at, the physics controller, the light subset and the appearance's
-/// rebuild at 0x007F2881 are the host's; a creature with no `AnimBase`, 0x007F2871, would skip the placing and the
+/// A creature, as far as the world holds it (the look-at, the light subset and the appearance's rebuild at 0x007F2881 are
+/// the host's; a creature with no `AnimBase`, 0x007F2871, would skip the placing and the
 /// ambient choice, and every creature the world holds has one):
 /// - With a controlled creature's area (0x005D6B30 at 0x007F288C): a party-pool member (`CCParty::IsInPartyPool`
 ///   0x006316F0) is put at `CCArea::GetSafeLocation(its place, 20.0 [0x00AE72FC], its mover, reachable 1, &out, snap 1,
@@ -111,10 +111,14 @@ pub struct ReleaseShown {
 ///   is put on the ground under its own place (`CCCreature::SnapToGround` 0x006A5DE0 from its own +0x120..+0x128, whose
 ///   guard against a far ground compares with the ground cached under that same place, `RefreshGroundCache` 0x006954C0,
 ///   so it does not bite here; nothing for a creature in no area of its own, its slot 0xA0 `GetArea` 0x00695CD0, the JZ
-///   at 0x006A5E1F). Both through `SetPosition(p, 0)` (0x00695540): the run-time snap for a move over 0.05 m.
+///   at 0x006A5E1F). Both through `SetPosition(p, 0)` (0x00695540), whose snap does nothing: the bind destroyed the
+///   creature's physics controller ([`placement::has_controller`]), and it is not yet made again.
 /// - The ambient choice (0x007F294D..0x007F2A35): a creature whose AMBIENT_SYSTEM_STATE has ENABLED and which is not in
 ///   the party pool is sent AMBIENT_CONTINUE (`SendAmbientContinue` 0x007F26F0); any other has the pause made current
 ///   ([`ReleaseShown::pause`]). The pool test is skipped with no party (`GetParty` null, 0x007F298E), which a game always has.
+/// - The movement controller on again (0x007F2A9D) and the physics controller made again (`CreatePhysicsController`
+///   0x006B1ED0 at 0x007F2B00), with its snap: forced outside the loading mode, so a creature left where it is not safe
+///   is moved to the nearest place that is ([`crate::world::placement::snap_placement_forced`]).
 /// - The creature's `ObjectTimer` set to now (`ObjectTimer::Update` 0x006FA1D0 at 0x007F2B0B,
 ///   [`crate::ai::ai_slice::SliceState::object_timer_update`]): the time it was held is not handed to its next update in
 ///   the pass (the update `SendAmbientContinue` calls has read it first, for the creature sent AMBIENT_CONTINUE).
@@ -170,9 +174,13 @@ pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>)
     if ambient {
         send_ambient_continue(game, creature);
     }
-    // The movement controller is on again (`MOV byte ptr [ESI+0xAA5], 1` at 0x007F2A9D), after the placing above: its
-    // snap still found the controller off (`MovementController::IsMoving` 0x00A630E0).
+    // The movement controller is on again (`MOV byte ptr [ESI+0xAA5], 1` at 0x007F2A9D), after the placing above, which
+    // found no physics controller to snap.
     game.world.set_movement_enabled(creature, true);
+    // The physics controller made again (`CreatePhysicsController(-1, -1)`, CALL 0x006B1ED0 at 0x007F2B00), after the
+    // look-at's resets the host makes: the bind destroyed it (0x007F25EE).
+    let tables = game.tables;
+    game.world.create_physics_controller(tables, creature);
     // `ObjectTimer::Update` on the creature's timer (+0x2B8, 0x007F2B0B), just before `ApplySpawnDead`: its next update
     // counts from the release, not from before it was held.
     game.world.slice_mut().object_timer_update(creature);

@@ -539,6 +539,46 @@ fn a_released_creature_is_placed_again() {
     }
 }
 
+/// When a scene lets go a creature it held, the creature shall have its physics controller again, and the controller's
+/// making shall put an active creature in an area on the ground where it stands, though the release itself placed it
+/// nowhere; an inactive one gets none and stays. [ReleaseLookAt 0x007F2800: +0xAA5 set at 0x007F2A9D,
+/// CreatePhysicsController at 0x007F2B00; CreatePhysicsController 0x006B1ED0: SnapToGround(1) at 0x006B21C2;
+/// BindObjectForScene 0x007F2460: DestroyPhysicsController at 0x007F25EE]
+#[test]
+fn a_released_creature_has_its_physics_controller_made_again() {
+    let at = Vec3::new(4.0, 3.0, 9.0);
+    for (case, active, after) in [
+        ("active: the controller's snap", true, Vec3::new(4.0, 3.0, 2.0)),
+        ("inactive: no controller", false, at),
+    ] {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        // No controlled creature's area: the release's own placing is skipped (0x007F2893).
+        let hero = w.hero();
+        w.put_in_area(hero, OBJECT_INVALID);
+        let o = w.add(ObjectType::Creature, "npc", "npc", area, at);
+        w.activity_mut(o).unwrap().active = active;
+        w.set_movement_enabled(o, false);
+        assert!(
+            !crate::world::placement::has_controller(&w, &crate::game::NoTables, o),
+            "{case}: held"
+        );
+        let ground = Ground {
+            safe: None,
+            radius: std::cell::Cell::new(None),
+        };
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&ground);
+        release_look_at(&mut f.game, o, None).unwrap();
+        assert_eq!(w.place(o).unwrap().position, after, "{case}");
+        assert_eq!(
+            crate::world::placement::has_controller(&w, &crate::game::NoTables, o),
+            active,
+            "{case}: let go"
+        );
+    }
+}
+
 /// When an object is released, ReleaseLookAt shall immediately give it back the model levels its bind kept, first; a
 /// placeable has nothing to show handed to the host. [ReleaseLookAt 0x007F2800: RestoreLodState 0x006952C0 at 0x007F2839]
 #[test]

@@ -667,7 +667,11 @@ pub(crate) fn set_position(world: &mut World, tables: &dyn Data, object: u32, p:
 /// [`crate::game::effects::death::PhysicsReleased`]), not playing dead (`HasSimulateDeath` 0x006B1F49), with script
 /// local int 11 clear (0x006B1F6E), in an area (slot 0xA0 and the area's slot 8, 0x006B1F94 and 0x006B1FB1:
 /// [`crate::world::World::area`]), and not a ghost (+0xC90, the JNZ at 0x006B1FC5 after `DestroyPhysicsController`: the
-/// `ghost` state SetCreatureIsGhost leaves).
+/// `ghost` state SetCreatureIsGhost leaves). Nor has a creature a scene holds: `Conversation::BindObjectForScene`
+/// (0x007F2460) turns its movement controller off (+0xAA5 at 0x007F25BD) and destroys its physics controller
+/// (`DestroyPhysicsController` 0x0069EDC0 at 0x007F25EE), and `Conversation::ReleaseObjectFromScene` (0x007F2800) turns the
+/// one on (0x007F2A9D) and makes the other again (`CreatePhysicsController` at 0x007F2B00); they are the only writers of
+/// that byte, so a creature whose movement controller is off ([`World::movement_enabled`]) has no physics controller.
 pub fn has_controller(world: &World, tables: &dyn Data, object: u32) -> bool {
     if world.creature_dead(object) && decay::behaviour(world, tables, object) != 2 {
         return false;
@@ -675,12 +679,14 @@ pub fn has_controller(world: &World, tables: &dyn Data, object: u32) -> bool {
     has_controller_but_for_death(world, object)
 }
 
-/// [`has_controller`]'s tests other than the corpse's: active, not playing dead, local int 11 clear, in an area, no ghost.
+/// [`has_controller`]'s tests other than the corpse's: active, not playing dead, local int 11 clear, in an area, no ghost,
+/// not held by a scene.
 fn has_controller_but_for_death(world: &World, object: u32) -> bool {
     let Some(o) = world.get(object) else {
         return false;
     };
     if o.kind != ObjectType::Creature
+        || !world.movement_enabled(object)
         || !world.activity(object).is_some_and(|a| a.is_active())
         || world.effects(object).is_some_and(death::has_simulate_death)
     {
@@ -712,11 +718,11 @@ pub fn controller_stands(world: &World, tables: &dyn Data, object: u32) -> bool 
 /// direction (`Vector3::Normalized(creature+0xAB0)` 0x00451A30 at 0x006B1850, scaled by the double at 0x00AF0E48, the
 /// controller's move direction, `World::move_direction`, flat here), a zero one being the normalizer's (1, 0, 0). None
 /// for a creature that is not moving (`MovementController::IsMoving` 0x00A630E0, called at 0x006B183B):
-/// GetSafeLocation. The controller's off byte is asked as it stands now
-/// ([`World::movement_enabled`](crate::world::World::movement_enabled): a bind or a release changes it between two
-/// updates of the walker), the rest as the walker last answered ([`World::moving`](crate::world::World::moving)).
+/// GetSafeLocation. Whether it moves is asked as the walker last answered ([`World::moving`](crate::world::World::moving));
+/// `IsMoving`'s test of the controller's off byte (+0x75) never fails here, since a creature whose movement controller is
+/// off has no physics controller to snap ([`has_controller`]: a scene's bind turns off the one and destroys the other).
 fn toward(world: &World, object: u32) -> Option<Vec2> {
-    if !world.movement_enabled(object) || !world.moving(object) {
+    if !world.moving(object) {
         return None;
     }
     let Vec2 { x, y } = world.move_direction(object).unwrap_or(Vec2::ZERO);
@@ -1116,6 +1122,33 @@ mod tests {
             other
         ));
         set(&mut world, crate::gui::PHYSICS_DISABLED, 0);
+        assert!(crate::world::placement::has_controller(
+            &world,
+            &crate::game::NoTables,
+            other
+        ));
+    }
+
+    /// While a scene holds a creature it shall have no physics controller, and it shall have one again once the scene lets
+    /// it go. [Conversation::BindObjectForScene 0x007F2460: +0xAA5 cleared at 0x007F25BD, DestroyPhysicsController at
+    /// 0x007F25EE; Conversation::ReleaseObjectFromScene 0x007F2800: +0xAA5 set at 0x007F2A9D, CreatePhysicsController at
+    /// 0x007F2B00]
+    #[test]
+    fn a_creature_a_scene_holds_has_no_physics_controller() {
+        let mut world = crate::world::World::default();
+        let (_, other) = other_in_an_area(&mut world);
+        world.set_movement_enabled(other, false);
+        assert!(!crate::world::placement::has_controller(
+            &world,
+            &crate::game::NoTables,
+            other
+        ));
+        assert!(!crate::world::placement::controller_stands(
+            &world,
+            &crate::game::NoTables,
+            other
+        ));
+        world.set_movement_enabled(other, true);
         assert!(crate::world::placement::has_controller(
             &world,
             &crate::game::NoTables,
