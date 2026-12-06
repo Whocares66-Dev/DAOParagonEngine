@@ -197,6 +197,18 @@ mod tests {
     /// A generic value's type and flags where the writer left it unset: every byte 0xFF.
     const UNSET: u32 = u32::MAX;
 
+    /// A node of the test tree: its tag, its area's resref ([`gff4::NULL`] where empty, a group's), and no children
+    /// until a list is laid for them.
+    fn node(b: &mut Builder, at: At, tag: &str, area: &str) {
+        b.string(at, TAG, tag);
+        if area.is_empty() {
+            b.u32(at, AREA, gff4::NULL);
+        } else {
+            b.string(at, AREA, area);
+        }
+        b.u32(at, CHILDREN, gff4::NULL);
+    }
+
     /// A variable of the test file: its name, its kind, and its value's type word and value word.
     fn variable(b: &mut Builder, at: At, name: &str, kind: u8, value: (u32, u32)) {
         b.string(at, VARIABLE_NAME, name);
@@ -205,8 +217,10 @@ mod tests {
     }
 
     /// A campaign file: a script, an entry area, a package, a tree of two lists (one with a group under it), and
-    /// variables of every kind the exe sets and one it does not, laid out as the install's: the top's variables in
-    /// place, each value a generic by reference.
+    /// variables of every kind the exe sets and one it does not, laid out as the install's: the top's variables and
+    /// each node's children in place, each value a generic by reference, a group's resref and a leaf's children
+    /// [`gff4::NULL`] (`singleplayer.cif`'s; a 0 there is the data's first offset, the top struct). The tree is by
+    /// reference where the install's is in place: the builder lays no struct in a struct.
     fn campaign() -> Vec<u8> {
         let mut b = Builder::new(b"CIF ", b"V0.1");
         let top_t = b.template(
@@ -219,10 +233,7 @@ mod tests {
                 (PACKAGES, STRING, gff4::LIST),
             ],
         );
-        let node_t = b.template(
-            b"RIMN",
-            &[(TAG, STRING, 0), (AREA, STRING, 0), (CHILDREN, 1, STRUCTS | REFERENCE)],
-        );
+        let node_t = b.template(b"RIMN", &[(TAG, STRING, 0), (AREA, STRING, 0), (CHILDREN, 1, STRUCTS)]);
         let var_t = b.template(
             b"VARS",
             &[
@@ -239,20 +250,15 @@ mod tests {
         b.list(top, PACKAGES, &[package]);
 
         let root = b.add(node_t);
-        b.string(root, TAG, "single player");
-        let camp = b.add(node_t);
-        b.string(camp, TAG, "pre01al_kings_camp");
-        let group = b.add(node_t);
-        b.string(group, TAG, "group");
-        let area = b.add(node_t);
-        b.string(area, TAG, "pre100ar_kings_camp");
-        b.string(area, AREA, "pre100ar_kings_camp");
-        let night = b.add(node_t);
-        b.string(night, TAG, "pre04al_kings_camp_night");
-        b.string(night, AREA, "pre110ar_night_camp");
-        b.list(group, CHILDREN, &[area.offset]);
-        b.list(camp, CHILDREN, &[group.offset]);
-        b.list(root, CHILDREN, &[camp.offset, night.offset]);
+        node(&mut b, root, "single player", "");
+        let lists = b.inline_list(root, CHILDREN, node_t, 2);
+        let (camp, night) = (lists[0], lists[1]);
+        node(&mut b, camp, "pre01al_kings_camp", "");
+        let group = b.inline_list(camp, CHILDREN, node_t, 1)[0];
+        node(&mut b, group, "group", "");
+        let area = b.inline_list(group, CHILDREN, node_t, 1)[0];
+        node(&mut b, area, "pre100ar_kings_camp", "pre100ar_kings_camp");
+        node(&mut b, night, "pre04al_kings_camp_night", "pre110ar_night_camp");
         b.u32(top, TREE, root.offset);
 
         let vars = b.inline_list(top, VARIABLES, var_t, 7);
