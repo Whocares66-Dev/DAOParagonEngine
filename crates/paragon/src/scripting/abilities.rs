@@ -651,7 +651,9 @@ fn cast_command_seconds_of(
     // `get_node_length_by_id`).
     let node =
         |r: i32| -> i32 { paragon_core::animation::get_node_length_by_id(r, own_length(r), has_anim_name(&data, r)) };
-    let looping = |r: i32| data.m2da_int(TABLE_ANIMATIONS, "Type", r, "").unwrap_or(0) & 1 != 0;
+    // `AnimationStepLength` (0x006957A0) asks `CCObject::IsAnimationLooping` (0x00695390): the model's trees before the
+    // table.
+    let looping = |r: i32| paragon_core::animation::body_animation_loops(&data, Some(tree.model()), r);
     let next = |r: i32| data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", r, "").unwrap_or(0);
     // The row's clip, where its events are read (the weapon set's node first, then apr_base's trees').
     let file = |r: i32| in_trees(r).or_else(|| install.anim_clip(appearance, gender, r));

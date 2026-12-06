@@ -95,6 +95,9 @@ pub struct ClipSet {
     released: Vec<AnimationNodeIndex>,
     /// The install whose animation table a play reads for the next animation (none in a set made without one).
     table: Option<AnimTable>,
+    /// The model the body's clips are of, whose trees a play asks before the table whether its row loops
+    /// (`AnimBase::IsAnimationLooping` 0x00A5E940); none in a set made without one.
+    model: Option<paragon_core::animation::BodyModel>,
     /// The clips Done is asked to hand to, in turn, when the main clip is done (0x00696C50).
     next: Vec<Next>,
     /// The shares of the clips played together under the main one (a walk and a run, the run's lean), by node: each is
@@ -139,6 +142,7 @@ impl ClipSet {
     pub fn cleared(&self) -> Self {
         Self {
             table: self.table.clone(),
+            model: self.model,
             ..Self::default()
         }
     }
@@ -187,11 +191,23 @@ impl ClipSet {
         }
     }
 
-    /// [`with_table`](Self::with_table) over the install's tables.
-    pub fn of_install(install: &std::sync::Arc<daolib_sys::Index>) -> Self {
-        Self::with_table(std::sync::Arc::new(paragon_data::install_data::InstallTable(
-            install.clone(),
-        )))
+    /// [`with_table`](Self::with_table) over the install's tables, for a body of `model` (none for one with no trees).
+    pub fn of_install(
+        install: &std::sync::Arc<daolib_sys::Index>,
+        model: Option<paragon_core::animation::BodyModel>,
+    ) -> Self {
+        Self {
+            model,
+            ..Self::with_table(std::sync::Arc::new(paragon_data::install_data::InstallTable(
+                install.clone(),
+            )))
+        }
+    }
+
+    /// The model the body's clips are of, none in a set made without one: what `AnimBase::IsAnimationLooping`
+    /// (0x00A5E940, core's [`body_animation_loops`](paragon_core::animation::body_animation_loops)) asks of a row.
+    pub fn model(&self) -> Option<paragon_core::animation::BodyModel> {
+        self.model
     }
 
     /// Sets a node's weight tween to 0 over `blend` from the weight it has (`SetWeightById(node, 0, blend)`, 0x00A5F9C0), the
@@ -407,13 +423,14 @@ impl ClipSet {
     }
 
     /// A play recorded in the game's rows (`AnimBase::SetCurrentAnimation` 0x00A5FCC0, which every play of the exe goes
-    /// through, whether or not the clip is started again), the next row read from the set's table.
+    /// through, whether or not the clip is started again), the next row read from the set's table and its model's
+    /// trees.
     fn set_current_animation(&self, rows: &mut PlayingRows, row: i32) {
         let table = self
             .table
             .as_ref()
             .map(|t| t.0.as_ref() as &dyn paragon_core::world::game::Data);
-        rows.play(row, table);
+        rows.play(row, table, self.model);
     }
 
     /// The main clip at `node` reached its BlendStart mark (`CCObject::OnAnimEventBlendStart` 0x00696BD0 on a normal

@@ -673,6 +673,11 @@ impl paragon_core::world::game::Data for InstallTable {
     fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String> {
         InstallData::new(&self.0, None).m2da_string(table, column, row, file)
     }
+    /// The body's trees asked of a row's clip, for `AnimBase::IsAnimationLooping` (0x00A5E940), as [`InstallData`]
+    /// answers.
+    fn clip_loops(&self, appearance: i32, gender: i32, row: i32) -> paragon_core::animation::ClipNodeLoops {
+        InstallData::new(&self.0, None).clip_loops(appearance, gender, row)
+    }
 }
 
 /// Whether an appearance is a humanoid's, what the scripts' IsHumanoid answers (`ForScript_IsHumanoid`, 0x006A25A0, DAOLib

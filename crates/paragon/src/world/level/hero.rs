@@ -762,7 +762,8 @@ pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
                     // The new figure's player starts in its pause: the kept Performer is not new, so nothing else would start a
                     // clip on it, and the figure stood in its rest pose until the next command's clip.
                     let mut player = AnimationPlayer::default();
-                    let mut transitions = crate::creature::clipset::ClipSet::of_install(&install.0);
+                    let mut transitions =
+                        crate::creature::clipset::ClipSet::of_install(&install.0, Some(ctree.model()));
                     // The new figure's body begins its rows (`AnimBase::AnimBase` 0x00A60B50), which the set brings to
                     // the hero's object.
                     let mut rows = paragon_core::animation::playing::PlayingRows::default();
@@ -780,7 +781,7 @@ pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
                 None => {
                     commands.entity(walker).insert((
                         performer,
-                        crate::creature::clipset::ClipSet::of_install(&install.0),
+                        crate::creature::clipset::ClipSet::of_install(&install.0, Some(ctree.model())),
                         paragon_core::animation::playing::PlayingRows::default(),
                     ));
                 }

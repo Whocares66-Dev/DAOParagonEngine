@@ -235,29 +235,6 @@ pub fn disables_look_at(data: &dyn Data, row: i32) -> bool {
             .is_some_and(|v| v != 0)
 }
 
-/// Whether a row's clip loops by the animation table alone: its Type bit 0, and row 1, the pause. This is not the exe's rule
-/// for an object with a model: `AnimBase::IsAnimationLooping` (0x00A5E940, asked by `CCObject::IsAnimationLooping`
-/// 0x00695390) takes the tree node's flag where a tree of the creature's has the clip, the Type bit only where none has
-/// ([`crate::game::effects::animation::object_animation_loops`], which a caller holding the object asks). The two differ: of
-/// the 4,252 pairs of a creature tree's clip node (anims.erf with the patches over it, 1,113 trees) and the Animations row
-/// of its AnimName, 76 in 49 trees disagree, among them every monster dialogue tree's comm_v1 to comm_v3 (Type 5, looping;
-/// the node plays once), humanoid_overlay.anb's look rows and noble.anb's greetings.
-///
-/// Left: its callers that do not yet ask the model, the body's next row (`PlayingRows::play`, which `SetCurrentAnimation`
-/// 0x00A5FCC0 works out by `IsAnimationLooping`) and the app's performer (play_rows.rs, mode_trees.rs, stepping.rs, death.rs,
-/// area_contents.rs), each to be handed the object's [`crate::world::game::Data::clip_loops`] answer.
-pub fn row_loops(data: &dyn Data, row: i32) -> bool {
-    row == 1 || row_type_loops(data, row)
-}
-
-/// The animation table's Type bit 0 of a row: it loops.
-pub fn row_type_loops(data: &dyn Data, row: i32) -> bool {
-    data.m2da_int(crate::tables::anim_base::ID, "Type", row, "")
-        .unwrap_or(0)
-        & 1
-        != 0
-}
-
 /// A row's TransitionTo (the next clip, AnimBase +0x140 when the creature's trees have the row, 0x00A5FCC0); 0 for none.
 pub fn row_transition(data: &dyn Data, row: i32) -> i32 {
     data.m2da_int(crate::tables::anim_base::ID, "TransitionTo", row, "")
@@ -2498,10 +2475,10 @@ mod tests {
     fn the_transition_cell_is_masked_by_its_caller_not_by_get_anim_transition_to() {
         assert_eq!(row_transition(&TransitionRows, 13), 0x10005);
         let mut rows = crate::animation::playing::PlayingRows::default();
-        rows.play(13, Some(&TransitionRows));
+        rows.play(13, Some(&TransitionRows), None);
         assert_eq!(rows.next(), 5);
         // A 0 cell keeps the next the caller found.
-        rows.play(30, Some(&TransitionRows));
+        rows.play(30, Some(&TransitionRows), None);
         assert_eq!(rows.next(), 5);
     }
 

@@ -73,3 +73,46 @@ fn a_string_id_is_its_text_in_the_talk_tables() {
     assert_eq!(data.string(PERSUADE_STRING), Some("Persuade".to_owned()));
     assert_eq!(InstallData::new(&index, None).string(CONTINUE_STRING), None);
 }
+
+/// Animations row 4, lookcenter: Type 2, a request row that does not loop by the table.
+const LOOK_CENTER: i32 = 4;
+/// Animations row 633, comm_v1: Type 5, a loop by the table.
+const COMM_V1: i32 = 633;
+/// apr_base row 1, the blank humanoid, whose OverlayTree is humanoid_overlay.anb.
+const HUMANOID: i32 = 1;
+/// A male body's gender.
+const MALE: i32 = 1;
+/// The mabari's dialogue tree, whose comm_v1 node plays once.
+const DOG_DIALOGUE_TREE: &str = "c_doga_dlg.anb";
+
+/// Whether a row's clip loops is the body's: `AnimBase::IsAnimationLooping` (0x00A5E940) takes the node's flag in the
+/// first of its model's trees that has the clip, the Animations table's Type bit 0 only with no model or where no tree
+/// has it. They disagree in the shipped files: humanoid_overlay.anb's lookcenter loops where the table says once, and a
+/// monster dialogue tree's comm_v1 plays once where the table says it loops.
+#[test]
+fn is_animation_looping_0x00a5e940_takes_the_trees_node_before_the_table() {
+    use paragon_core::animation::{BodyModel, body_animation_loops, trees};
+    let Some(index) = install() else { return };
+    let data = InstallData::new(&index, None);
+    let humanoid = BodyModel {
+        appearance: HUMANOID,
+        gender: MALE,
+    };
+    assert!(
+        body_animation_loops(&data, Some(humanoid), LOOK_CENTER),
+        "the overlay's node loops"
+    );
+    assert!(
+        !body_animation_loops(&data, None, LOOK_CENTER),
+        "the table's Type 2: once"
+    );
+    let comm = index
+        .anim_clip_flags_in_tree(DOG_DIALOGUE_TREE, COMM_V1)
+        .expect("the dog's dialogue tree");
+    assert_eq!(
+        trees::is_looping(comm),
+        Some(false),
+        "the dialogue tree's node plays once"
+    );
+    assert!(body_animation_loops(&data, None, COMM_V1), "the table's Type 5: a loop");
+}

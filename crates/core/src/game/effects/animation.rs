@@ -168,11 +168,14 @@ pub fn update_execute_effect(world: &mut World, creature: u32) -> bool {
 /// `CCObject::IsAnimationLooping` (0x00695390) of an object in the world, with the tables `data`: [`animation_loops`](crate::game::effects::animation::animation_loops)'s
 /// rule, for a caller that holds the world only to read it.
 pub fn object_animation_loops(world: &World, data: &dyn Data, object: u32, row: i32) -> bool {
-    let model = world.get(object).zip(world.model_state(object)).and_then(|(_, m)| {
-        let gender = crate::world::creature::appearance::gender(world.creature(object));
-        data.clip_loops(m.appearance, gender, row)
-    });
-    crate::animation::is_animation_looping(data, row, model)
+    let model = world
+        .get(object)
+        .zip(world.model_state(object))
+        .map(|(_, m)| crate::animation::BodyModel {
+            appearance: m.appearance,
+            gender: crate::world::creature::appearance::gender(world.creature(object)),
+        });
+    crate::animation::body_animation_loops(data, model, row)
 }
 
 /// Whether the clip an animation row plays on a creature loops (`CCObject::IsAnimationLooping` 0x00695390): the creature's
@@ -362,12 +365,14 @@ pub fn effect_start_row(world: &World, object: u32, data: &dyn Data, current: i3
     Some(row)
 }
 
-/// The row a pose goes on to when its effect is gone (the effect's animation `row` as shown): its TransitionTo, once more past a
-/// loop, the pause where there is none.
-pub fn pose_end_row(data: &dyn Data, row: i32) -> i32 {
-    use crate::game::performing::{PAUSE_ROW, row_transition, row_type_loops};
+/// The row a pose goes on to when its effect is gone (the effect's animation `row` as shown): its TransitionTo, once
+/// more past a loop, the pause where there is none. Whether it loops is asked of the object `object`
+/// (`CCObject::IsAnimationLooping` 0x00695390, [`object_animation_loops`]: its model's tree before the table), as
+/// `ExecuteEffect` (0x007AAC10) asks it of the holder.
+pub fn pose_end_row(world: &World, data: &dyn Data, object: u32, row: i32) -> i32 {
+    use crate::game::performing::{PAUSE_ROW, row_transition};
     let mut end = row_transition(data, row);
-    if end != 0 && row_type_loops(data, end) {
+    if end != 0 && object_animation_loops(world, data, object, end) {
         end = row_transition(data, end);
     }
     if end == 0 {

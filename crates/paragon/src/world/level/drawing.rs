@@ -409,7 +409,7 @@ impl Drawing<'_, '_, '_, '_> {
         let mut draw =
             crate::creature::ambient::Draw((u64::from(placed.at.x.to_bits()) << 32) ^ u64::from(placed.at.y.to_bits()));
         let mut player = AnimationPlayer::default();
-        let mut transitions = crate::creature::clipset::ClipSet::of_install(&self.loader.shared);
+        let mut transitions = crate::creature::clipset::ClipSet::of_install(&self.loader.shared, Some(ctree.model()));
         // A body's first rows (`AnimBase::AnimBase` 0x00A60B50), the pause's play recorded in them; the set brings them
         // to the creature's object (`ClipSet`'s hooks).
         let mut rows = paragon_core::animation::playing::PlayingRows::default();

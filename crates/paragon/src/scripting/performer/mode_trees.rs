@@ -8,7 +8,6 @@ use crate::scripting::performer::play_rows::PlayRow;
 use crate::scripting::{Draws, rules};
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
-use paragon_core::game::performing::row_loops;
 use paragon_core::world::state::object_table::ObjectId;
 use std::time::Duration;
 
@@ -200,9 +199,12 @@ fn apply_tree(
 ) -> Option<i32> {
     let data = InstallData::new(install, None);
     let has = |tree: &str, row: i32| tree_has(install, tree, row);
+    // Kind 2 asks `CCObject::IsAnimationLooping` (0x00695390) of the creature once the tree is gone (0x006B5C3F): the
+    // clip's node in its trees before the table. Asked here of the appearance's trees (`Data::clip_loops`), not of the
+    // set the removal leaves.
     let playing = row.map(|row| paragon_core::animation::trees::Playing {
         row,
-        loops: row_loops(&data, row),
+        loops: paragon_core::animation::body_animation_loops(&data, Some(tree.model()), row),
         has: &has,
     });
     let mut replay = None;

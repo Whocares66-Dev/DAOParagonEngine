@@ -1162,9 +1162,29 @@ fn a_pose_ends_on_its_transition_past_a_loop_or_the_pause() {
         Case { case: "no TransitionTo: the pause", row: 30, end: PAUSE_ROW },
         Case { case: "a loop with none after it: the pause", row: 40, end: PAUSE_ROW },
     ];
+    let (w, c) = listing(Vec::new());
     for Case { case, row, end } in cases {
-        assert_eq!(pose_end_row(&ROWS, row), end, "{case}");
+        assert_eq!(pose_end_row(&w, &ROWS, c, row), end, "{case}");
     }
+    // The holder's model has the clip of row 21 in a tree whose node plays once, though its Type says it loops: whether
+    // it loops is the holder's (`CCObject::IsAnimationLooping` 0x00695390, the tree's flag before the table), so the
+    // pose ends on it.
+    struct OnceNode;
+    impl Data for OnceNode {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
+            Data::m2da_int(&ROWS, table, column, row, file)
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            (table == crate::tables::anim_base::ID && column == "AnimName").then(|| format!("anim{row}"))
+        }
+        fn clip_loops(&self, _: i32, _: i32, row: i32) -> crate::animation::ClipNodeLoops {
+            Some(Some(row != 21))
+        }
+    }
+    assert_eq!(pose_end_row(&w, &OnceNode, c, 20), 21, "the tree's node plays once");
 }
 
 /// A pose clip of the tests, begun at 10.0 s.

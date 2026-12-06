@@ -118,7 +118,7 @@ pub(in crate::scripting) fn clip_step_seconds(
         &paragon_core::animation::StepRows {
             length_ms: &|r| lengths.get(&r).copied().unwrap_or(0),
             has_node: &|r| lengths.contains_key(&r),
-            loops: &|r| paragon_core::game::performing::row_type_loops(data, r),
+            loops: &|r| paragon_core::animation::body_animation_loops(data, Some(tree.model()), r),
             transition_to: &|r| paragon_core::game::performing::row_transition(data, r),
             event_ms: &event_ms,
             killer,
@@ -216,13 +216,12 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
     }
     let now = creature_clock(rules::rules(world));
     let data = InstallData::new(&install, None);
-    let looping = |row: i32| paragon_core::game::performing::row_type_loops(&data, row);
     let transition = |row: i32| paragon_core::game::performing::row_transition(&data, row);
     // The trace's lines, in the order they are made.
     let mut traced = Vec::new();
     let (removed, creatures): (
         Vec<paragon_core::game::effects::sync_pair::Released>,
-        Vec<(Entity, u32)>,
+        Vec<(Entity, u32, paragon_core::animation::BodyModel)>,
     ) = {
         let Ok(mut p) = poses.get_mut(world) else {
             return;
@@ -233,12 +232,15 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
         let creatures = p
             .creatures
             .iter()
-            .filter_map(|(entity, draws, ..)| Some((entity, p.ids.get(draws.0).ok()?.0)))
+            .filter_map(|(entity, draws, .., tree, _)| Some((entity, p.ids.get(draws.0).ok()?.0, tree.model())))
             .collect();
         (removed, creatures)
     };
-    let bodied: std::collections::HashSet<u32> = creatures.iter().map(|&(_, object)| object).collect();
-    'creatures: for (entity, object) in creatures {
+    let bodied: std::collections::HashSet<u32> = creatures.iter().map(|&(_, object, _)| object).collect();
+    'creatures: for (entity, object, model) in creatures {
+        // Whether a row loops is the holder's (`CCObject::IsAnimationLooping` 0x00695390: its model's trees before the
+        // table), as `ExecuteEffect` (0x007AAC10) and `ApplyAnimationTree`'s kind 2 (0x006B5C3F) ask it.
+        let looping = |row: i32| paragon_core::animation::body_animation_loops(&data, Some(model), row);
         // What its sync effects' removals left to do (`SEffectsHolder_OnSyncEffectRemoved` 0x006B9330, core's
         // `sync_pair::release`), whatever the pose is doing, in order: the lent tree taken off
         // (`ApplyAnimationTree` kind 2 at 0x006B93BF), a clip playing from it played again, its row if it loops, else the
@@ -755,7 +757,7 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                     performer.pose = None;
                     continue;
                 }
-                let end = paragon_core::game::effects::animation::pose_end_row(&data, row);
+                let end = paragon_core::game::effects::animation::pose_end_row(rules::rules(world), &data, object, row);
                 let made = if looping(end) {
                     None
                 } else {

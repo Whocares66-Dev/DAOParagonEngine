@@ -7,8 +7,9 @@ use crate::scripting::performer::clips::{clip_event_ms, load_row, row_file};
 use crate::scripting::{Draws, rules};
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
+use paragon_core::animation::body_animation_loops;
 use paragon_core::animation::playing::PlayingRows;
-use paragon_core::game::performing::{row_loops, row_transition};
+use paragon_core::game::performing::row_transition;
 use paragon_core::world::state::object_table::ObjectId;
 use std::time::Duration;
 
@@ -183,7 +184,9 @@ pub(in crate::scripting) fn saved_animations(
         };
         let blend = Duration::from_secs_f32(1.0 / paragon_core::animation::playing::LOAD_BLEND);
         let playing = set.load_saved(&mut recorded, &mut player, row, node, blend);
-        if row_loops(&data, row) {
+        // The clip repeats as the node of the body's trees says, once its model is built
+        // (`AnimBase::IsAnimationLooping` 0x00A5E940 asks the same node), though the rows' next was the table's.
+        if body_animation_loops(&data, Some(tree.model()), row) {
             playing.repeat();
         }
     }
@@ -243,7 +246,7 @@ pub(in crate::scripting) fn freeze_statues(mut statues: Query<&mut AnimationPlay
 
 /// The rows asked by `PlayRow` played, and a one-shot of them, done, handed to its TransitionTo as the animation set's Done
 /// does (0x00696C50, at 3.0: `TRANSITION_BLEND`): a gesture back to the pause, an enter clip on to its loop (800 to 802).
-/// A row loops by its Type bit 0 (`row_loops`), any other is a one-shot. Besides the app's asks, the rows the rules tell
+/// A row loops as its body's trees say, any other is a one-shot. Besides the app's asks, the rows the rules tell
 /// it plays at once, as each `Play` call is made at once in the exe: the pause a jump plays
 /// ([`PausePlay`](paragon_core::animation::play::PausePlay), `CSSubActionHandler::JumpToLocation` 0x007A4100's
 /// `Play(1, 1.0, -2.0, 1)` at 0x007A41F5) at the fifth of the clip; the idle row a pooled creature's reset plays
@@ -319,13 +322,15 @@ pub(in crate::scripting) fn play_rows(world: &mut World, bodies: &mut SystemStat
         // The creature's clips for the row asked, its replacement where it has none (`CCObject::Play` 0x0069B3D0 over
         // `HasAnimation`), the chain of lengths its step (`AnimationStepLength`) sums where the fade is a code, and the
         // step's clip events of each row of the chain.
-        let (own, replacement, lengths, events) = {
+        let (own, replacement, lengths, events, model) = {
             let Ok(mut b) = bodies.get_mut(world) else {
                 return;
             };
             let Ok((_, _, mut performer, _, _, graph, rest, tree)) = b.creatures.get_mut(entity) else {
                 continue;
             };
+            // The body's model, which `CCObject::IsAnimationLooping` (0x00695390) asks before the table.
+            let model = Some(tree.model());
             let pause_length = || {
                 install
                     .anim_clip(tree.appearance, tree.gender, 1)
@@ -372,7 +377,7 @@ pub(in crate::scripting) fn play_rows(world: &mut World, bodies: &mut SystemStat
                     ((r, id), ms)
                 })
                 .collect();
-            (own, replacement, lengths, events)
+            (own, replacement, lengths, events, model)
         };
         let played = {
             let w = rules::rules_mut(world);
@@ -383,7 +388,7 @@ pub(in crate::scripting) fn play_rows(world: &mut World, bodies: &mut SystemStat
                     &paragon_core::animation::StepRows {
                         length_ms: &|r| lengths.get(&r).copied().unwrap_or(0),
                         has_node: &|r| lengths.contains_key(&r),
-                        loops: &|r| row_loops(&data, r),
+                        loops: &|r| body_animation_loops(&data, model, r),
                         transition_to: &|r| row_transition(&data, r),
                         event_ms: &events,
                         killer,
@@ -435,7 +440,7 @@ pub(in crate::scripting) fn play_rows(world: &mut World, bodies: &mut SystemStat
         } else {
             Duration::ZERO
         };
-        let one_shot = !row_loops(&data, shown);
+        let one_shot = !body_animation_loops(&data, model, shown);
         let playing = transitions.play(&mut recorded, &mut player, shown, node, blend);
         if !one_shot {
             playing.repeat();
@@ -447,7 +452,7 @@ pub(in crate::scripting) fn play_rows(world: &mut World, bodies: &mut SystemStat
                 shown,
                 pause,
                 |r| row_transition(&data, r),
-                |r| row_loops(&data, r),
+                |r| body_animation_loops(&data, model, r),
                 |r| {
                     load_row(
                         &install,
@@ -574,7 +579,7 @@ pub(in crate::scripting) fn animation_requests(world: &mut World, bodies: &mut S
                     };
                     let playing = player.play(node);
                     playing.set_speed(speed).set_weight(1.0);
-                    if row_loops(&InstallData::new(&install, None), row) {
+                    if body_animation_loops(&InstallData::new(&install, None), Some(tree.model()), row) {
                         playing.repeat();
                     }
                 }

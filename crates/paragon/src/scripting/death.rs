@@ -18,9 +18,9 @@ use super::{creature_clock, rules};
 use crate::creature::clipset::{ClipSet, Next, PAUSE_ROW};
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
-use paragon_core::animation::{StepRows, animation_step_length};
+use paragon_core::animation::{StepRows, animation_step_length, body_animation_loops};
 use paragon_core::game::effects::death::{DeathNotice, DeathPlay, DeathRestart};
-use paragon_core::game::performing::{row_loops, row_transition};
+use paragon_core::game::performing::row_transition;
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object_table::ObjectId;
@@ -446,6 +446,9 @@ pub(super) fn die(world: &mut World, bodies: &mut SystemState<DeathBodies>) {
                         continue;
                     };
                     let pause = performer.pause;
+                    // Whether a row loops is the body's (`CCObject::IsAnimationLooping` 0x00695390: its trees before
+                    // the table), as `AnimationStepLength` (0x006957A0) and Done (0x00696C50) ask it.
+                    let model = transitions.model();
                     let mut clip_of = |performer: &mut Performer, row: i32| match figure {
                         Some((graph, rest, tree)) => load_row(
                             &install,
@@ -479,7 +482,7 @@ pub(super) fn die(world: &mut World, bodies: &mut SystemState<DeathBodies>) {
                         &StepRows {
                             length_ms: &|r| lengths.get(&r).copied().unwrap_or(0),
                             has_node: &|r| lengths.contains_key(&r),
-                            loops: &|r| row_loops(&data, r),
+                            loops: &|r| body_animation_loops(&data, model, r),
                             transition_to: &|r| row_transition(&data, r),
                             event_ms: &|r, id| if r == shown { row_event_ms(id as u32) } else { None },
                             killer,
@@ -534,7 +537,7 @@ pub(super) fn die(world: &mut World, bodies: &mut SystemState<DeathBodies>) {
                             shown,
                             pause,
                             |r| paragon_core::game::performing::death_transition(&data, r),
-                            |r| row_loops(&data, r),
+                            |r| body_animation_loops(&data, model, r),
                             |r| clip_of(&mut performer, r).map(|c| c.0),
                         );
                         if !ended_in_loop && let Some((dead, _)) = clip_of(&mut performer, DEAD) {

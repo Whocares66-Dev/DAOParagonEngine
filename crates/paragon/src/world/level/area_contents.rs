@@ -1127,14 +1127,17 @@ fn make_area_contents(
                     paragon_core::world::creature::restore_state::restore_state(f.game.world, object);
                 });
             }
-            // Its ambient idle (`ChooseAmbientIdle` 0x006A26D0, at the end of the template's read, 0x006C0BB1): the first pose
-            // of its AMBIENT_ANIM_PATTERN as its next animation, where its ambient state has ENABLED and SPAWNSTART.
+            // Its ambient idle (`ChooseAmbientIdle` 0x006A26D0, at the end of the template's read, 0x006C0BB1): the
+            // first pose of its AMBIENT_ANIM_PATTERN as its next animation, where its ambient state has ENABLED and
+            // SPAWNSTART. It asks `CCObject::IsAnimationLooping` (0x00695390) whether a pose loops, of a base made by
+            // the same read (`CreateAnimBase` 0x00694DB0) whose model is not yet built: `AnimBase::IsAnimationLooping`
+            // (0x00A5E940) answers by the table's Type bit alone (0x00A5E947).
             let data = crate::scripting::install_data::InstallData::new(install, None);
             let row = paragon_core::game::creature_update::ambient_idle_row(
                 world,
                 &data,
                 object,
-                &|r| paragon_core::game::performing::row_loops(&data, r),
+                &|r| paragon_core::animation::is_animation_looping(&data, r, None),
                 &|r| paragon_core::game::performing::row_transition(&data, r),
             );
             start_row = row;

@@ -9,7 +9,7 @@ use crate::scripting::performer::mode_trees::tree_has;
 use crate::scripting::{Draws, rules};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use paragon_core::game::performing::{row_loops, row_transition};
+use paragon_core::game::performing::row_transition;
 use std::time::Duration;
 
 /// PARAGON_ANIM_TRACE: each creature's main clip as it changes, by its anim_base row, in the log ("anim <t> s: object <id>
@@ -79,7 +79,10 @@ pub(in crate::scripting) fn step_seconds(
             .is_some_and(|n| !n.is_empty());
         paragon_core::animation::get_node_length_by_id(r, seconds, named)
     };
-    let looping = |r: i32| data.m2da_int(TABLE_ANIMATIONS, "Type", r, "").unwrap_or(0) & 1 != 0;
+    // `AnimationStepLength` (0x006957A0) asks `CCObject::IsAnimationLooping` (0x00695390): the model's trees before the
+    // table.
+    let model = tree.as_ref().map(crate::world::level::ClipTree::model);
+    let looping = |r: i32| paragon_core::animation::body_animation_loops(&data, model, r);
     let next = |r: i32| data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", r, "").unwrap_or(0);
     let file = |r: i32| tree.as_ref().and_then(|t| tree_file(install, t, clips.trees(), r));
     paragon_core::ai::movement::ms_seconds(paragon_core::animation::animation_step_length(
@@ -155,11 +158,13 @@ pub(crate) fn let_clip_run_out(
         .and_then(|m| player.animation(m))
         .is_some_and(|a| a.repeat_mode() == bevy::animation::RepeatAnimation::Never);
     if ends {
+        // Whether a row loops is the body's (`AnimBase::IsAnimationLooping` 0x00A5E940: its trees before the table).
+        let model = transitions.model();
         transitions.follow(
             row,
             performer.pause,
             |r| row_transition(data, r),
-            |r| row_loops(data, r),
+            |r| paragon_core::animation::body_animation_loops(data, model, r),
             |r| performer.clip(r).map(|c| c.0),
         );
     }

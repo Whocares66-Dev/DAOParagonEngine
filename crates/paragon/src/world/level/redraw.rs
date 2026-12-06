@@ -209,7 +209,7 @@ pub(super) fn keep_through_redress(
     let mut transitions = install
         .as_ref()
         .map_or_else(crate::creature::clipset::ClipSet::new, |i| {
-            crate::creature::clipset::ClipSet::of_install(&i.0)
+            crate::creature::clipset::ClipSet::of_install(&i.0, tree.map(|t| t.model()))
         });
     // The new figure's body begins its rows (`AnimBase::AnimBase` 0x00A60B50), which the set brings to the creature's
     // object.

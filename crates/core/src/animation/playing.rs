@@ -20,7 +20,8 @@
 //! is now that row too. Which clip the body starts, and how its weight moves, is the host's (crates/paragon's
 //! creature/clipset.rs); the rows are the game's.
 
-use crate::game::performing::{row_loops, row_transition};
+use crate::animation::{BodyModel, body_animation_loops};
+use crate::game::performing::row_transition;
 use crate::world::World;
 use crate::world::game::Data;
 
@@ -81,13 +82,15 @@ impl PlayingRows {
     }
 
     /// A play of `row` recorded (`AnimBase::SetCurrentAnimation` 0x00A5FCC0), the next row worked out from the
-    /// Animations table in `data`; with no table (a body made without the install) the next row stays as it was.
-    pub fn play(&mut self, row: i32, data: Option<&dyn Data>) {
+    /// Animations table in `data` and the body's loaded `model` (`IsAnimationLooping` 0x00A5E940 asks its trees before
+    /// the table: [`body_animation_loops`]); with no table (a body made without the install) the next row stays as it
+    /// was.
+    pub fn play(&mut self, row: i32, data: Option<&dyn Data>, model: Option<BodyModel>) {
         self.previous = self.current;
         self.current = row;
         self.plays = self.plays.wrapping_add(1);
         if let Some(data) = data {
-            self.next = next_after(self.next, row, data);
+            self.next = next_after(self.next, row, body_animation_loops(data, model, row), data);
         }
     }
 
@@ -102,9 +105,14 @@ impl PlayingRows {
     /// animation base): made the next row first (the store at +0x140, 0x00698FDC), then played (`SetCurrentAnimation`
     /// 0x00A5FCC0, the call at 0x00699045, at [`LOAD_BLEND`]). A looping row is its own next; a one-shot hands to its
     /// `TransitionTo`, or, naming none, to itself, where a plain play would leave the next row it had.
+    ///
+    /// Whether it loops is the table's alone: the object is restored before its model is built (`CCCreature::Load`
+    /// 0x006ABDC0 holds the build off around its `LoadFromStruct`: +0x7B4 cleared at 0x006ABE2B, given back at
+    /// 0x006AC03B), and a base with no model loaded answers `IsAnimationLooping` (0x00A5E940) by the `Type` bit
+    /// (0x00A5E947).
     pub fn load_saved(&mut self, row: i32, data: Option<&dyn Data>) {
         self.set_next(row);
-        self.play(row, data);
+        self.play(row, data, None);
     }
 }
 
@@ -166,10 +174,11 @@ impl KeptRows {
     }
 }
 
-/// The next row after a play of `row`: a looping row is its own next; a one-shot's is its `TransitionTo` where that is
-/// not 0, its low word (`MOVZX EAX, AX` at 0x00A5F49F); a one-shot without one leaves `next` as it was.
-fn next_after(next: i32, row: i32, data: &dyn Data) -> i32 {
-    if row_loops(data, row) {
+/// The next row after a play of `row`, which `loops` or not: a looping row is its own next; a one-shot's is its
+/// `TransitionTo` where that is not 0, its low word (`MOVZX EAX, AX` at 0x00A5F49F); a one-shot without one leaves
+/// `next` as it was.
+fn next_after(next: i32, row: i32, loops: bool, data: &dyn Data) -> i32 {
+    if loops {
         return row;
     }
     match row_transition(data, row) {
@@ -219,7 +228,7 @@ mod tests {
             (ENTER, ENTER, GESTURE, LOOP),
             (WIDE, WIDE, ENTER, LOOP),
         ] {
-            rows.play(row, Some(&ROWS));
+            rows.play(row, Some(&ROWS), None);
             assert_eq!(
                 (rows.current(), rows.previous(), rows.next()),
                 (current, previous, next),
@@ -283,7 +292,7 @@ mod tests {
             crate::math::Vec3::ZERO,
         );
         let mut rows = PlayingRows::default();
-        rows.play(GESTURE, Some(&ROWS));
+        rows.play(GESTURE, Some(&ROWS), None);
         let entity = w.entity_of(drawn).expect("the creature's entity");
         w.ecs_mut().entity_mut(entity).insert(rows);
         assert_eq!(w.playing(drawn), Some(GESTURE));
@@ -295,8 +304,52 @@ mod tests {
     #[test]
     fn a_loop_asked_again_is_its_own_previous() {
         let mut rows = PlayingRows::default();
-        rows.play(LOOP, Some(&ROWS));
-        rows.play(LOOP, Some(&ROWS));
+        rows.play(LOOP, Some(&ROWS), None);
+        rows.play(LOOP, Some(&ROWS), None);
         assert_eq!((rows.current(), rows.previous(), rows.plays()), (LOOP, LOOP, 2));
+    }
+
+    /// Whether a played row loops is the body's (`SetCurrentAnimation` 0x00A5FCC0 and `SetNextAnimationIfNotLooping`
+    /// 0x00A5F480 ask `AnimBase::IsAnimationLooping` 0x00A5E940): with a model, the clip's node in its trees before the
+    /// table. A comm_v1 (Type 5, a loop by the table) whose node plays once hands to its TransitionTo; with no model,
+    /// and in a restore from a save (the model not yet built), the table makes it its own next.
+    #[test]
+    fn set_current_animation_0x00a5fcc0_asks_the_bodys_trees_before_the_table() {
+        /// Fixture: a comm_v1 row, its Type (bit 0, a loop, and bit 2), the row it hands to, and a model.
+        const COMM: i32 = 20;
+        const COMM_TYPE: i32 = 5;
+        const AFTER: i32 = 21;
+        const MODEL: BodyModel = BodyModel {
+            appearance: 3,
+            gender: 1,
+        };
+        struct OnceNode;
+        impl Data for OnceNode {
+            fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+                match (table, column, row) {
+                    (crate::tables::anim_base::ID, "Type", COMM) => Some(COMM_TYPE),
+                    (crate::tables::anim_base::ID, "TransitionTo", COMM) => Some(AFTER),
+                    _ => None,
+                }
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+                (table == crate::tables::anim_base::ID && column == "AnimName" && row == COMM).then(|| "comm_v1".into())
+            }
+            fn clip_loops(&self, _: i32, _: i32, _: i32) -> crate::animation::ClipNodeLoops {
+                Some(Some(false))
+            }
+        }
+        let mut rows = PlayingRows::default();
+        rows.play(COMM, Some(&OnceNode), Some(MODEL));
+        assert_eq!(rows.next(), AFTER, "the node plays once");
+        let mut rows = PlayingRows::default();
+        rows.play(COMM, Some(&OnceNode), None);
+        assert_eq!(rows.next(), COMM, "no model: the table's loop");
+        let mut rows = PlayingRows::default();
+        rows.load_saved(COMM, Some(&OnceNode));
+        assert_eq!(rows.next(), COMM, "restored before its model: the table's loop");
     }
 }

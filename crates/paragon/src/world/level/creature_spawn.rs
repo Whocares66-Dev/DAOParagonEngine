@@ -228,6 +228,18 @@ pub struct ClipTree {
     pub gender: i32,
 }
 
+impl ClipTree {
+    /// The model whose trees these are, as core asks them whether a row's clip loops
+    /// ([`body_animation_loops`](paragon_core::animation::body_animation_loops), `AnimBase::IsAnimationLooping`
+    /// 0x00A5E940).
+    pub fn model(&self) -> paragon_core::animation::BodyModel {
+        paragon_core::animation::BodyModel {
+            appearance: self.appearance,
+            gender: self.gender,
+        }
+    }
+}
+
 /// The model-space bind places of a creature's eye nodes and head, by name in lower case (the blueprint's matrices that
 /// `CCCreature::EyesLocal` 0x006A1BF0 reads through the node's slot 0x24, `GetBindMatrices` 0x0055DD70), from the nodes' rest.
 #[derive(Component, Clone, Default)]
