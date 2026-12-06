@@ -93,107 +93,54 @@ mod tables_tests {
         )
     }
 
-    /// `CRules::GetGlobalFloat` (0x00A2CD70) reads table 0x69 alone (`PUSH 0x69` at 0x00A2CD78): another table's cell at the same
-    /// row and column hash is not answered.
+    /// `CRules::GetGlobalFloat` (0x00A2CD70) reads table 0x69 alone (`PUSH 0x69` at 0x00A2CD78): another table's cell at
+    /// the same row and column hash is not answered. The cell at the row and column hash given, written over the default
+    /// by the table's getter (slot +0x24, 0x00A2CD99), is returned; the row and the hash are not swapped. With no global
+    /// table (the JZ at 0x00A2CD81) or no such cell (the getter leaves the argument), the default as given.
     #[test]
-    fn get_global_float_0x00a2cd70_reads_the_global_table_alone() {
+    fn get_global_float_0x00a2cd70_answers_the_global_tables_cell_or_the_default() {
         assert_eq!(TABLE_GLOBAL, 0x69);
         let other = cells(vec![(TABLE_GLOBAL + 1, 7, 3, 9.0)]);
         assert_eq!(global_float(Some(&other), 3, 7, 1.5), 1.5);
-    }
-
-    /// `CRules::GetGlobalFloat` (0x00A2CD70): the cell at the row and column hash given, written over the default by the table's
-    /// getter (slot +0x24, 0x00A2CD99), is returned; the row and the hash are not swapped.
-    #[test]
-    fn get_global_float_0x00a2cd70_answers_the_cell() {
         let data = cells(vec![(TABLE_GLOBAL, 7, 3, 9.0), (TABLE_GLOBAL, 3, 7, 4.0)]);
         assert_eq!(global_float(Some(&data), 3, 7, 1.5), 9.0);
         assert_eq!(global_float(Some(&data), 7, 3, 1.5), 4.0);
-    }
-
-    /// `CRules::GetGlobalFloat` (0x00A2CD70): with no global table (the JZ at 0x00A2CD81) or no such cell (the getter leaves the
-    /// argument), the default as given.
-    #[test]
-    fn get_global_float_0x00a2cd70_answers_the_default_without_the_cell() {
         assert_eq!(global_float(None, 3, 7, 1.5), 1.5);
-        let data = cells(vec![(TABLE_GLOBAL, 7, 3, 9.0)]);
         assert_eq!(global_float(Some(&data), 4, 7, -2.0), -2.0);
         assert_eq!(global_float(Some(&data), 3, 8, 0.0), 0.0);
     }
 
-    /// `Gui_Get2DACellAsString` 0x0051C580: an int cell (type 1) is written by `ForScript_IntToString` (0x0051C5D2) as plain
-    /// signed decimal: no padding, no '+', no decimals.
+    /// `Gui_Get2DACellAsString` 0x0051C580, a row each (the number, the text, a float column, the text written):
+    /// - an int cell (type 1) is written by `ForScript_IntToString` (0x0051C5D2) as plain signed decimal: no padding, no
+    ///   '+', no decimals; a bool cell (type 3) as "1" when set and "0" when not (SETNZ at 0x0051C631, then
+    ///   `ForScript_IntToString`);
+    /// - a float cell (type 2) by `ForScript_FloatToString` with `%f` (0x0051C603): '-' only when negative, exactly six
+    ///   decimals, a whole value included; the column's type, not the value, decides the text (0x0051C5AC, 0x0051C5DC);
+    /// - a string or resource cell (types 0 and 4, slot +0x30 at 0x0051C656) is written as its own text, unchanged:
+    ///   spaces, case and a numeric-looking text kept;
+    /// - a cell of no known type (preset -1 at 0x0051C59E, or past 4) writes nothing (the JNZ at 0x0051C646 to the
+    ///   return).
     #[test]
-    fn gui_get_2da_cell_as_string_writes_an_int_in_decimal() {
-        assert_eq!(
-            gui_get_2da_cell_as_string(Some(42.0), None, false).as_deref(),
-            Some("42")
-        );
-        assert_eq!(
-            gui_get_2da_cell_as_string(Some(-7.0), None, false).as_deref(),
-            Some("-7")
-        );
-        assert_eq!(gui_get_2da_cell_as_string(Some(0.0), None, false).as_deref(), Some("0"));
-    }
-
-    /// `Gui_Get2DACellAsString` 0x0051C580: a float cell (type 2) is written by `ForScript_FloatToString` with `%f`
-    /// (0x0051C603): '-' only when negative, exactly six decimals, a whole value included.
-    #[test]
-    fn gui_get_2da_cell_as_string_writes_a_float_with_six_decimals() {
-        assert_eq!(
-            gui_get_2da_cell_as_string(Some(1.5), None, true).as_deref(),
-            Some("1.500000")
-        );
-        assert_eq!(
-            gui_get_2da_cell_as_string(Some(2.0), None, true).as_deref(),
-            Some("2.000000")
-        );
-        assert_eq!(
-            gui_get_2da_cell_as_string(Some(-0.25), None, true).as_deref(),
-            Some("-0.250000")
-        );
-    }
-
-    /// `Gui_Get2DACellAsString` 0x0051C580: a bool cell (type 3) is written as "1" when set and "0" when not (SETNZ at
-    /// 0x0051C631, then `ForScript_IntToString`).
-    #[test]
-    fn gui_get_2da_cell_as_string_writes_a_bool_as_one_or_zero() {
-        assert_eq!(gui_get_2da_cell_as_string(Some(1.0), None, false).as_deref(), Some("1"));
-        assert_eq!(gui_get_2da_cell_as_string(Some(0.0), None, false).as_deref(), Some("0"));
-    }
-
-    /// `Gui_Get2DACellAsString` 0x0051C580: a string or resource cell (types 0 and 4, slot +0x30 at 0x0051C656) is written as
-    /// its own text, unchanged: spaces, case and a numeric-looking text kept.
-    #[test]
-    fn gui_get_2da_cell_as_string_writes_a_text_as_it_is() {
-        assert_eq!(
-            gui_get_2da_cell_as_string(None, Some("Gen_Im Sword"), false).as_deref(),
-            Some("Gen_Im Sword")
-        );
-        assert_eq!(
-            gui_get_2da_cell_as_string(None, Some("1.5"), false).as_deref(),
-            Some("1.5")
-        );
-        assert_eq!(gui_get_2da_cell_as_string(None, Some(""), false).as_deref(), Some(""));
-    }
-
-    /// `Gui_Get2DACellAsString` 0x0051C580: the column's type, not the value, decides the text (0x0051C5AC, 0x0051C5DC): the
-    /// same whole value is "3" in an int column and "3.000000" in a float column.
-    #[test]
-    fn gui_get_2da_cell_as_string_writes_by_the_column_type_not_the_value() {
-        assert_eq!(gui_get_2da_cell_as_string(Some(3.0), None, false).as_deref(), Some("3"));
-        assert_eq!(
-            gui_get_2da_cell_as_string(Some(3.0), None, true).as_deref(),
-            Some("3.000000")
-        );
-    }
-
-    /// `Gui_Get2DACellAsString` 0x0051C580: a cell of no known type (preset -1 at 0x0051C59E, or past 4) writes nothing
-    /// (the JNZ at 0x0051C646 to the return).
-    #[test]
-    fn gui_get_2da_cell_as_string_writes_nothing_for_another_type() {
-        assert_eq!(gui_get_2da_cell_as_string(None, None, false), None);
-        assert_eq!(gui_get_2da_cell_as_string(None, None, true), None);
+    fn gui_get_2da_cell_as_string_0x0051c580_writes_by_the_column_type() {
+        for (number, text, float, want) in [
+            (Some(42.0), None, false, Some("42")),
+            (Some(-7.0), None, false, Some("-7")),
+            (Some(0.0), None, false, Some("0")),
+            (Some(1.0), None, false, Some("1")),
+            (Some(3.0), None, false, Some("3")),
+            (Some(1.5), None, true, Some("1.500000")),
+            (Some(2.0), None, true, Some("2.000000")),
+            (Some(-0.25), None, true, Some("-0.250000")),
+            (Some(3.0), None, true, Some("3.000000")),
+            (None, Some("Gen_Im Sword"), false, Some("Gen_Im Sword")),
+            (None, Some("1.5"), false, Some("1.5")),
+            (None, Some(""), false, Some("")),
+            (None, None, false, None),
+            (None, None, true, None),
+        ] {
+            let got = gui_get_2da_cell_as_string(number, text, float);
+            assert_eq!(got.as_deref(), want, "{number:?} {text:?} {float}");
+        }
     }
 }
 
@@ -280,211 +227,110 @@ pub fn remove_invalid_characters(text: &str, lowercase: bool, add_at_dot: bool, 
 mod ec_string_tests {
     use super::*;
 
-    /// 0x004C3310: the start is cut up to the first character not in the set (`find_first_not_of(chars, 0)`, 0x004C10C0).
+    /// `ECString::Trim` 0x004C3310, a row each (the text, the set, the trimmed text):
+    /// - the start is cut up to the first character not in the set (`find_first_not_of(chars, 0)`, 0x004C10C0), the end
+    ///   back to the last one (`find_last_not_of(chars, npos)`, 0x004C1120; the count `last + 1 - first`,
+    ///   0x004C3336-0x004C333D);
+    /// - what lies between the first and the last character not in the set is kept as it is (substr 0x004C3250);
+    /// - 0x004C06E0 compares each character with every one of the set: any of them, in any order, is cut;
+    /// - with the callers' set (0x00ADEE0C, a space and a tab) a newline or carriage return is not cut, and a text with
+    ///   no set character at either end comes back whole;
+    /// - 0x004C06E0 with a set of length 0 answers the start position (0x004C0736): an empty set cuts nothing;
+    /// - a text of only set characters, or none, leaves both searches at npos, and `substr(npos, 1)` (0x004C3348) throws
+    ///   `std::out_of_range`: `None`.
     #[test]
-    fn trim_cuts_set_characters_at_the_start() {
-        assert_eq!(trim("  \tname", &SPACE_AND_TAB), Some("name"));
+    fn trim_0x004c3310_cuts_the_sets_characters_at_the_ends() {
+        let (tab, xy, none): (&[char], &[char], &[char]) = (&SPACE_AND_TAB, &['x', 'y'], &[]);
+        for (text, set, want) in [
+            ("  \tname", tab, Some("name")),
+            ("name\t  ", tab, Some("name")),
+            (" \tn\t ", tab, Some("n")),
+            (" a \t b ", tab, Some("a \t b")),
+            ("xyyxabcyx", xy, Some("abc")),
+            ("\t \t a \t ", tab, Some("a")),
+            ("\n a \r", tab, Some("\n a \r")),
+            (" \r\na\n\t", tab, Some("\r\na\n")),
+            ("a b", tab, Some("a b")),
+            (" a ", none, Some(" a ")),
+            (" \t \t", tab, None),
+            ("", tab, None),
+            ("", none, None),
+        ] {
+            assert_eq!(trim(text, set), want, "{text:?} {set:?}");
+        }
     }
 
-    /// 0x004C3310: the end is cut back to the last character not in the set (`find_last_not_of(chars, npos)`, 0x004C1120;
-    /// the count `last + 1 - first`, 0x004C3336-0x004C333D).
+    /// `ECString::RemoveInvalidCharacters` 0x004C3CF0, a row each (the text, `lowercase`, `addAtDot`, `addPunctuation`,
+    /// what is kept):
+    /// - with no flag the set is `A-Za-z0-9` (0x00AF0300); a space, a mark and a letter not ASCII are dropped; each
+    ///   removal shifts the rest down one place, so what is kept keeps its order and, without `lowercase`, its case;
+    /// - with `lowercase` each `A` to `Z` (above 0x40, below 0x5B) gets +0x20 before the set is asked, and the set is
+    ///   `a-z0-9'_-`, so the apostrophe, underscore and hyphen are kept, which the cased set drops; only ASCII capitals
+    ///   are lowered: `É` stays as it is, is in no set, and is dropped;
+    /// - with `addAtDot` `@` and `.` (0x002E0040) join the set, with either base set; with `addPunctuation` `.`, `'`,
+    ///   `,`, `_`, `-` and a space (0x0027002E, 0x005F002C, 0x0020002D), `@` not; the additions stack, the base set then
+    ///   `@.` then the punctuation;
+    /// - `wcschr(set, c)` finds the set's terminator for a NUL: a NUL in the text is kept;
+    /// - nothing is put in place of what is dropped: a text with nothing valid comes back empty, as does the empty text
+    ///   (the early return at 0x004C3D15);
+    /// - the exe goes over UTF-16 units, and no set holds a surrogate: a character beyond the BMP is dropped whole.
     #[test]
-    fn trim_cuts_set_characters_at_the_end() {
-        assert_eq!(trim("name\t  ", &SPACE_AND_TAB), Some("name"));
-        assert_eq!(trim(" \tn\t ", &SPACE_AND_TAB), Some("n"));
+    fn remove_invalid_characters_0x004c3cf0_keeps_the_sets_characters() {
+        for (text, lower, at_dot, punctuation, want) in [
+            ("Blank two", false, false, false, "Blanktwo"),
+            ("Lyna's save #3!", false, false, false, "Lynassave3"),
+            ("Zoë_-@.,é", false, false, false, "Zo"),
+            (CASED_CHARACTERS, false, false, false, CASED_CHARACTERS),
+            ("a!B?c D", false, false, false, "aBcD"),
+            ("!!x!!", false, false, false, "x"),
+            ("ABCXYZ", true, false, false, "abcxyz"),
+            ("MiXeD9", true, false, false, "mixed9"),
+            // '@' (0x40) and '[' (0x5B) lie just outside the range and are not shifted to '`' and '{'.
+            ("@[", true, false, false, ""),
+            ("O'Neil_x-1 .,", true, false, false, "o'neil_x-1"),
+            ("'_-", false, false, false, ""),
+            (LOWERCASE_CHARACTERS, true, false, false, LOWERCASE_CHARACTERS),
+            ("ÉlanÄ", true, false, false, "lan"),
+            ("me@x.org, ok", false, true, false, "me@x.orgok"),
+            ("Me@X.cif", true, true, false, "me@x.cif"),
+            (AT_DOT_CHARACTERS, false, true, false, AT_DOT_CHARACTERS),
+            ("A b, c'd_e-f.g@!", false, false, true, "A b, c'd_e-f.g"),
+            (PUNCTUATION_CHARACTERS, false, false, true, PUNCTUATION_CHARACTERS),
+            ("A@b. c,d!#", false, true, true, "A@b. c,d"),
+            ("A@B. C!", true, true, true, "a@b. c"),
+            ("a\0b!", false, false, false, "a\0b"),
+            ("\0", true, false, false, "\0"),
+            ("..!? ", false, false, false, ""),
+            ("", false, false, false, ""),
+            ("", true, true, true, ""),
+            ("a😀b", false, false, true, "ab"),
+        ] {
+            let got = remove_invalid_characters(text, lower, at_dot, punctuation);
+            assert_eq!(got, want, "{text:?} {lower} {at_dot} {punctuation}");
+        }
     }
 
-    /// 0x004C3310: what lies between the first and the last character not in the set is kept as it is (substr 0x004C3250).
+    /// `String::ToLowerAscii` (0x004C3970) is Paragon's `str::to_ascii_lowercase` at each of its callers' ports
+    /// (`load_anim_names`, `find_follower_ani_hack_entry`, `items`' column hash, `is_package_loaded`); this pins that rule.
+    /// 0x004C39FB to 0x004C3A04: a unit from 'A' to 'Z' (unit - 0x41 at most 0x19) is lowered by 0x20; 0x004C3A02: the
+    /// `JA` past the add leaves every other unit as it is: the neighbours '@' and '[', digits, lower case and letters
+    /// that are not ASCII (an 'É' stays 'É'). 0x004C39AE to 0x004C3A2B: the result is sized to the source's length and
+    /// each unit is written at its own index, so the empty text gives the empty text. 0x004C3A2D: the lowered text is a
+    /// new string, `out`, which is returned; the source is only read (through EBX).
     #[test]
-    fn trim_keeps_set_characters_between_the_ends() {
-        assert_eq!(trim(" a \t b ", &SPACE_AND_TAB), Some("a \t b"));
-    }
-
-    /// 0x004C06E0 compares each character with every one of the set: any of them, in any order, is cut.
-    #[test]
-    fn trim_cuts_any_character_of_the_set_in_any_mix() {
-        assert_eq!(trim("xyyxabcyx", &['x', 'y']), Some("abc"));
-        assert_eq!(trim("\t \t a \t ", &SPACE_AND_TAB), Some("a"));
-    }
-
-    /// 0x004C3310 with the callers' set (0x00ADEE0C, a space and a tab): a newline or carriage return is not cut.
-    #[test]
-    fn trim_cuts_nothing_outside_the_set() {
-        assert_eq!(trim("\n a \r", &SPACE_AND_TAB), Some("\n a \r"));
-        assert_eq!(trim(" \r\na\n\t", &SPACE_AND_TAB), Some("\r\na\n"));
-    }
-
-    /// 0x004C3310: a text with no set character at either end comes back whole.
-    #[test]
-    fn trim_answers_the_whole_text_when_no_end_is_in_the_set() {
-        assert_eq!(trim("a b", &SPACE_AND_TAB), Some("a b"));
-    }
-
-    /// 0x004C06E0 with a set of length 0 answers the start position (0x004C0736): an empty set cuts nothing.
-    #[test]
-    fn trim_with_an_empty_set_cuts_nothing() {
-        assert_eq!(trim(" a ", &[]), Some(" a "));
-    }
-
-    /// 0x004C3310: a text of only set characters, or none, leaves both searches at npos, and `substr(npos, 1)` (0x004C3348)
-    /// throws `std::out_of_range`.
-    #[test]
-    fn trim_of_only_set_characters_or_nothing_is_none() {
-        assert_eq!(trim(" \t \t", &SPACE_AND_TAB), None);
-        assert_eq!(trim("", &SPACE_AND_TAB), None);
-        assert_eq!(trim("", &[]), None);
-    }
-
-    /// 0x004C3CF0 with (false, false, false): the set is `A-Za-z0-9` (0x00AF0300); a space, a mark and a letter not ASCII
-    /// are dropped.
-    #[test]
-    fn cased_set_keeps_only_ascii_letters_and_digits() {
-        assert_eq!(remove_invalid_characters("Blank two", false, false, false), "Blanktwo");
-        assert_eq!(
-            remove_invalid_characters("Lyna's save #3!", false, false, false),
-            "Lynassave3"
-        );
-        assert_eq!(remove_invalid_characters("Zoë_-@.,é", false, false, false), "Zo");
-        assert_eq!(
-            remove_invalid_characters(CASED_CHARACTERS, false, false, false),
-            CASED_CHARACTERS
-        );
-    }
-
-    /// 0x004C3CF0: each removal shifts the rest down one place, so what is kept keeps its order and, without `lowercase`,
-    /// its case.
-    #[test]
-    fn kept_characters_keep_their_order_and_case() {
-        assert_eq!(remove_invalid_characters("a!B?c D", false, false, false), "aBcD");
-        assert_eq!(remove_invalid_characters("!!x!!", false, false, false), "x");
-    }
-
-    /// 0x004C3CF0 with `lowercase`: each `A` to `Z` (above 0x40, below 0x5B) gets +0x20 before the set is asked.
-    #[test]
-    fn lowercase_lowers_ascii_capitals() {
-        assert_eq!(remove_invalid_characters("ABCXYZ", true, false, false), "abcxyz");
-        assert_eq!(remove_invalid_characters("MiXeD9", true, false, false), "mixed9");
-        // '@' (0x40) and '[' (0x5B) lie just outside the range and are not shifted to '`' and '{'.
-        assert_eq!(remove_invalid_characters("@[", true, false, false), "");
-    }
-
-    /// 0x004C3CF0 with `lowercase`: the set is `a-z0-9'_-`, so the apostrophe, underscore and hyphen are kept, which the
-    /// cased set drops.
-    #[test]
-    fn lowercase_set_keeps_apostrophe_underscore_and_hyphen() {
-        assert_eq!(
-            remove_invalid_characters("O'Neil_x-1 .,", true, false, false),
-            "o'neil_x-1"
-        );
-        assert_eq!(remove_invalid_characters("'_-", false, false, false), "");
-        assert_eq!(
-            remove_invalid_characters(LOWERCASE_CHARACTERS, true, false, false),
-            LOWERCASE_CHARACTERS
-        );
-    }
-
-    /// 0x004C3CF0 with `lowercase`: only ASCII capitals are lowered; `É` stays as it is, is in no set, and is dropped.
-    #[test]
-    fn lowercase_drops_capitals_not_ascii() {
-        assert_eq!(remove_invalid_characters("ÉlanÄ", true, false, false), "lan");
-    }
-
-    /// 0x004C3CF0 with `addAtDot`: `@` and `.` (0x002E0040) join the set, with either base set.
-    #[test]
-    fn add_at_dot_keeps_at_and_dot() {
-        assert_eq!(
-            remove_invalid_characters("me@x.org, ok", false, true, false),
-            "me@x.orgok"
-        );
-        assert_eq!(remove_invalid_characters("Me@X.cif", true, true, false), "me@x.cif");
-        assert_eq!(
-            remove_invalid_characters(AT_DOT_CHARACTERS, false, true, false),
-            AT_DOT_CHARACTERS
-        );
-    }
-
-    /// 0x004C3CF0 with `addPunctuation`: `.`, `'`, `,`, `_`, `-` and a space (0x0027002E, 0x005F002C, 0x0020002D) join
-    /// the set; `@` does not.
-    #[test]
-    fn add_punctuation_keeps_its_marks_and_the_space() {
-        assert_eq!(
-            remove_invalid_characters("A b, c'd_e-f.g@!", false, false, true),
-            "A b, c'd_e-f.g"
-        );
-        assert_eq!(
-            remove_invalid_characters(PUNCTUATION_CHARACTERS, false, false, true),
-            PUNCTUATION_CHARACTERS
-        );
-    }
-
-    /// 0x004C3CF0: the additions stack, the base set then `@.` then the punctuation.
-    #[test]
-    fn both_additions_stack() {
-        assert_eq!(remove_invalid_characters("A@b. c,d!#", false, true, true), "A@b. c,d");
-        assert_eq!(remove_invalid_characters("A@B. C!", true, true, true), "a@b. c");
-    }
-
-    /// 0x004C3CF0 asks `wcschr(set, c)`, which finds the set's terminator for a NUL: a NUL in the text is kept.
-    #[test]
-    fn a_nul_is_kept() {
-        assert_eq!(remove_invalid_characters("a\0b!", false, false, false), "a\0b");
-        assert_eq!(remove_invalid_characters("\0", true, false, false), "\0");
-    }
-
-    /// 0x004C3CF0 puts nothing in place of what it drops: a text with nothing valid comes back empty, as does the empty
-    /// text (the early return at 0x004C3D15).
-    #[test]
-    fn nothing_valid_leaves_the_text_empty() {
-        assert_eq!(remove_invalid_characters("..!? ", false, false, false), "");
-        assert_eq!(remove_invalid_characters("", false, false, false), "");
-        assert_eq!(remove_invalid_characters("", true, true, true), "");
-    }
-
-    /// 0x004C3CF0 goes over UTF-16 units, and no set holds a surrogate: a character beyond the BMP is dropped whole.
-    #[test]
-    fn characters_beyond_the_bmp_are_dropped_whole() {
-        assert_eq!(remove_invalid_characters("a😀b", false, false, true), "ab");
-    }
-
-    // `String::ToLowerAscii` (0x004C3970) is Paragon's `str::to_ascii_lowercase` at each of its callers' ports
-    // (`load_anim_names`, `find_follower_ani_hack_entry`, `items`' column hash, `is_package_loaded`): these pin that rule.
-
-    /// 0x004C39FB to 0x004C3A04: a unit from 'A' to 'Z' (unit - 0x41 at most 0x19) is lowered by 0x20.
-    #[test]
-    fn to_lower_ascii_0x004c3970_lowers_a_to_z() {
-        assert_eq!(
-            "ABCDEFGHIJKLMNOPQRSTUVWXYZ".to_ascii_lowercase(),
-            "abcdefghijklmnopqrstuvwxyz"
-        );
-        assert_eq!("Gen00FL_Alistair".to_ascii_lowercase(), "gen00fl_alistair");
-    }
-
-    /// 0x004C3A02: the `JA` past the add leaves every other unit as it is: the neighbours '@' and '[', digits, lower case
-    /// and letters that are not ASCII (an 'É' stays 'É').
-    #[test]
-    fn to_lower_ascii_0x004c3970_leaves_every_other_unit() {
-        assert_eq!("@[`{09az_.".to_ascii_lowercase(), "@[`{09az_.");
-        assert_eq!("\u{c9}T\u{c9}".to_ascii_lowercase(), "\u{c9}t\u{c9}");
-        assert_eq!("\u{3a3}".to_ascii_lowercase(), "\u{3a3}");
-    }
-
-    /// 0x004C39AE to 0x004C3A2B: the result is sized to the source's length and each unit is written at its own index,
-    /// so the empty text gives the empty text.
-    #[test]
-    fn to_lower_ascii_0x004c3970_keeps_length_and_order() {
-        let source = "Lm.DDS\u{c9}x";
-        let lowered = source.to_ascii_lowercase();
-        assert_eq!(lowered.encode_utf16().count(), source.encode_utf16().count());
-        assert_eq!(lowered, "lm.dds\u{c9}x");
-        assert_eq!("".to_ascii_lowercase(), "");
-    }
-
-    /// 0x004C3A2D: the lowered text is a new string, `out`, which is returned; the source is only read (through EBX).
-    #[test]
-    fn to_lower_ascii_0x004c3970_leaves_the_source() {
-        let source = String::from("NAME");
-        let lowered = source.to_ascii_lowercase();
-        assert_eq!(source, "NAME");
-        assert_eq!(lowered, "name");
+    fn to_lower_ascii_0x004c3970_lowers_a_to_z_alone() {
+        for (text, want) in [
+            ("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"),
+            ("Gen00FL_Alistair", "gen00fl_alistair"),
+            ("@[`{09az_.", "@[`{09az_."),
+            ("\u{c9}T\u{c9}", "\u{c9}t\u{c9}"),
+            ("\u{3a3}", "\u{3a3}"),
+            ("Lm.DDS\u{c9}x", "lm.dds\u{c9}x"),
+            ("", ""),
+        ] {
+            let lowered = text.to_ascii_lowercase();
+            assert_eq!(lowered, want);
+            assert_eq!(lowered.encode_utf16().count(), text.encode_utf16().count());
+        }
     }
 }

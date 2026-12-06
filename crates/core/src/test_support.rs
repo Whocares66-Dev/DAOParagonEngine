@@ -63,10 +63,7 @@ pub(crate) fn look_at_resumes(w: &World, o: u32) -> u32 {
 /// One kind of what every look-at was written since its last update (`of` a record's writes of that kind), creature by
 /// creature in the order of their ids, each creature's in the order of its calls. A look-at hears only its own writes, so
 /// the order of the calls across creatures is none of it: compare with [`as_heard`] of the calls.
-pub(crate) fn look_at_writes<T: Clone>(
-    w: &World,
-    of: impl Fn(&crate::animation::looking::LookAtWrites) -> &[T],
-) -> Vec<(u32, T)> {
+fn look_at_writes<T: Clone>(w: &World, of: impl Fn(&crate::animation::looking::LookAtWrites) -> &[T]) -> Vec<(u32, T)> {
     w.ids_holding::<crate::animation::looking::LookAtWrites>()
         .into_iter()
         .filter_map(|id| w.look_at_written(id).map(|l| (id, l)))
@@ -142,7 +139,7 @@ pub(crate) fn declare_events(w: &mut World, o: u32, names: &[&str]) {
 /// The numbered int locals a test's recording script keeps are the decimal names below this: an event's int 1 under its
 /// type, the count of its events under the type plus 1000, the flows' sequence under the type plus 2000; the engine's
 /// event types run to 1026 (`ambient_continue`) and the tests' own to 1066, all below 2000.
-pub(crate) const RECORDED_NUMBERS: i32 = 4000;
+const RECORDED_NUMBERS: i32 = 4000;
 
 /// The ints a test's recording script keeps by name: the event's ints 0 to 3, its type, the current and previous
 /// command's types, the queue's size and what a handler queued.
@@ -803,7 +800,7 @@ impl crate::scripting::events::Scripts for NoScript {
 
 /// abi_base as an item's ability reads it: every ability of AbilityType 4, the item type (`ScriptBackend::GetAbilityType`
 /// 0x00719990, which `CCCreatureStats::AddAbility` 0x0071EAC0 asks for every ability, an item's too).
-pub(crate) static ITEM_ABILITY_TYPES: Tables = Tables {
+static ITEM_ABILITY_TYPES: Tables = Tables {
     ints: &[(
         crate::tables::abi_base::ID,
         "AbilityType",
