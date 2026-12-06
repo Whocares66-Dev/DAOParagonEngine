@@ -35,8 +35,6 @@ mod contract_tests;
 
 /// crafting_recipes (m2da_base's id, the movie's `_2DA.TABLE_CRAFTING_RECIPES`).
 pub use crate::tables::crafting_recipes::ID as TABLE_RECIPES;
-/// script.ldf's EVENT_TYPE_CRAFT_ITEM.
-pub const EVENT_CRAFT_ITEM: i32 = crate::scripting::event_types::craft_item::KIND;
 /// bitm_base's row of a crafting recipe item.
 pub const BASE_ITEM_RECIPE: i32 = 108;
 

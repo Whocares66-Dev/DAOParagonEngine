@@ -4,8 +4,8 @@
 use super::stacking::Merge;
 use super::{
     EQUIP_EVENT_FLAG, EVENT_EQUIP, EVENT_UNEQUIP, ItemData, ItemTemplate, NO_AMMO, NO_CAN_ADD, NO_EVENTS, NO_MERGE,
-    NO_NEW_MARK, NO_WRAPPER_CHECK, SLOT_BITE, SLOT_INVALID, SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO, WEAPON_SLOTS,
-    active_set, in_slot, resolve_set, stat_of, stats_of,
+    NO_NEW_MARK, NO_WRAPPER_CHECK, SETS, SLOT_BITE, SLOT_INVALID, SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO,
+    WEAPON_SLOTS, active_set, in_slot, resolve_set, stat_of, stats_of,
 };
 use crate::animation::character::{MODEL_KIND_S, get_model_kind};
 use crate::game::Game;
@@ -25,9 +25,6 @@ pub(crate) const EQUIP_UNUSABLE: u8 = 2;
 pub(crate) const HEAVY_OFF_HAND_ABILITY: i32 = 3036;
 /// The slots an `Equipment` adds (0x00798C60 loops 0 to 0x14).
 pub(super) const EQUIPMENT_SLOTS: i32 = 20;
-/// The weapon sets a creature's equipment has (`Equipment::GetSetCount` 0x007977B0 of a creature's two sets): a switch to
-/// one not below it returns at once (`SwitchToSet` 0x0079780C).
-const WEAPON_SET_COUNT: i32 = 2;
 use crate::animation::trees;
 use crate::game::abilities::passives;
 use crate::game::combat::melee_ring;
@@ -935,7 +932,7 @@ fn keeps_style_on_unequip(world: &World, tables: &dyn Data, creature: u32) -> bo
 ///    RANGEDAMMO unless it is made (0x006BCAB8..0x006BCB1C), after the new item's EQUIP; then, for a member of the active
 ///    party, the tutorial control's `SendEvent(0x42F, slot)` (0x006BCB41..0x006BCBA4);
 /// 4. moved or not, the stats' `UpdateQuickbarUsable` (0x0071D4A0).
-pub(crate) fn equip(game: &mut Game<'_>, creature: u32, item: u32, slot: i32, set: i32) -> bool {
+pub fn equip(game: &mut Game<'_>, creature: u32, item: u32, slot: i32, set: i32) -> bool {
     if game.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
         return false;
     }
@@ -1113,7 +1110,7 @@ fn merged_into_occupant(game: &mut Game<'_>, creature: u32, item: u32, occupant:
 /// ammunition made (`MakeAmmunition` 0x006A0750, 0x006B7813); then, for a member of the active party, the tutorial
 /// control's `SendEvent(0x42E, slot)` (0x006B782C..0x006B788D). Done or not, the stats' `UpdateQuickbarUsable`
 /// (0x0071D4A0). Whether the move was done.
-pub(crate) fn unequip(game: &mut Game<'_>, creature: u32, item: u32) -> bool {
+pub fn unequip(game: &mut Game<'_>, creature: u32, item: u32) -> bool {
     if game.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
         return false;
     }
@@ -1193,7 +1190,7 @@ pub(crate) fn switch_weapon_set(game: &mut Game<'_>, creature: u32, next: i32) {
 fn switch_sets(game: &mut Game<'_>, creature: u32, next: i32) {
     let now = active_set(game.world, creature);
     // A set not below `GetSetCount` (0x0079780C) or the active one (the compare at 0x0079781B) is no switch.
-    if !(0..WEAPON_SET_COUNT).contains(&next) || now == next || game.world.get(creature).is_none() {
+    if !(0..SETS).contains(&next) || now == next || game.world.get(creature).is_none() {
         return;
     }
     for slot in WEAPON_SLOTS {

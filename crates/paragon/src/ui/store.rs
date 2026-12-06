@@ -171,16 +171,17 @@ mod tests {
     fn a_default_item_move_is_not_done() {
         let mut w = paragon_core::world::World::default();
         let mut f = paragon_core::scripting::delivery::functions(&mut w);
-        assert!(!paragon_core::game::items::unequip_item(
+        assert!(!paragon_core::game::items::equipment::unequip(
             &mut f.game,
             0x7FFF_0001,
             0x7FFF_0000
         ));
-        assert!(!paragon_core::game::items::equip_item(
+        assert!(!paragon_core::game::items::equipment::equip(
             &mut f.game,
             0x7FFF_0001,
             0x7FFF_0000,
-            255
+            255,
+            -1
         ));
         assert!(!paragon_core::game::items::GuiItemMove::default().done);
     }

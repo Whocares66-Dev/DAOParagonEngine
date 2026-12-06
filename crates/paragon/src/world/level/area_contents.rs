@@ -1118,7 +1118,12 @@ fn make_area_contents(
                 // came out at the template's base. Vanilla's native alpha: Dexterity 18 on base 19, armour
                 // penetration 0.5 (DAOParagonEngine #22).
                 crate::scripting::with_world_functions(world, install, script_cache, None, |f| {
-                    paragon_core::game::items::give_template_items(&mut f.game, object, &placed.template);
+                    paragon_core::game::items::inventory::load_items_from_template(
+                        &mut f.game,
+                        object,
+                        &placed.template,
+                        true,
+                    );
                     // CREATURE_SPAWN_DEAD read inside the instance's read, after its equipment and before its ambient
                     // idle (`CCCreature::ReadFields` 0x006C06F0 with flags 2: `ApplySpawnDead` 0x006BF710 called after
                     // `LoadEquipItemList`), so before `RestoreState` and before its SPAWN is queued.

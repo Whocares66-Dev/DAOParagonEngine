@@ -8,6 +8,7 @@ use super::*;
 use crate::game::items::contract_tests::Bench;
 use crate::game::items::{ItemData, ItemTemplate};
 use crate::math::Vec3;
+use crate::scripting::event_types::craft_item::KIND as EVENT_CRAFT_ITEM;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::state::object::ObjectType;
 

@@ -3,8 +3,8 @@
 //! made from its template (`.uti`), held by a creature (equipped, by slot and weapon set, or in its
 //! backpack), a placeable or a store. Equipping adds the item's stats (itemstats × materialrules)
 //! to the creature's property modifiers and runs EVENT_TYPE_EQUIP on it at once; unequipping takes
-//! them off and runs UNEQUIP. A creature's template items come with `LoadItemsFromTemplate` and
-//! `give_template_items`.
+//! them off and runs UNEQUIP. A creature's template items come with `LoadItemsFromTemplate`
+//! (`inventory::load_items_from_template`).
 //!
 //! The party has one inventory (DAOLib dev/script_commands/inventory.md): every member of the party pool's
 //! backpack, plot items and purse are the party object's (`World::pack_of`), held once; equipment stays on
@@ -23,8 +23,8 @@ use crate::game::Game;
 use crate::scripting::delivery::through_functions;
 
 pub mod can_use;
-pub(crate) mod equipment;
-pub(crate) mod inventory;
+pub mod equipment;
+pub mod inventory;
 pub(crate) mod item_props;
 pub mod loot;
 pub mod model_object;
@@ -52,6 +52,7 @@ use crate::tables::{bitm_base, itemstatdefines, itemstats, materialrules, materi
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::properties::MODIFIER;
+use crate::world::state::object::ObjectType;
 use crate::world::state::script_variables::Locals;
 
 /// `CItem::GetInventorySize` (0x00A66570): the base item's slot width and height in the inventory's grid.
@@ -391,10 +392,7 @@ impl ItemData {
 /// to its holder), and only then does `CCObject::EventHandler` (0x00698A50) destroy it (`World::next_due_event`). The caller has
 /// made the destroyable test.
 pub(crate) fn remove_before_destroy(world: &mut World, item: u32) {
-    if world
-        .get(item)
-        .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Item)
-    {
+    if world.get(item).is_some_and(|o| o.kind == ObjectType::Item) {
         world.with_installed_tables(|f| crate::game::items::inventory::take_item(&mut f.game, item));
     }
 }
@@ -448,7 +446,8 @@ pub fn switch_weapon_set(game: &mut Game<'_>, creature: u32, set: i32) {
     }
 }
 
-/// How many weapon sets a creature has.
+/// The weapon sets a creature's equipment has (`Equipment::GetSetCount` 0x007977B0 of a creature's two sets): a switch to
+/// one not below it returns at once (`SwitchToSet` 0x0079780C).
 const SETS: i32 = 2;
 
 /// The set a set number names: a number not below the count (-1 included) is the active set (the lookup 0x00797C00,
@@ -560,23 +559,26 @@ pub(crate) fn stats_of(tables: &dyn Data, base_item: i32, material_type: i32) ->
         .collect()
 }
 
-/// Gives a creature its template's items as its spawn does (the exe's template load calls the
-/// same as `LoadItemsFromTemplate` with bReplaceInventory): the equipped ones in their slots and
-/// the backpack's. `utc` is the template's resref, with or without ".utc"; nothing where the
-/// functions have no data or the template is not there.
-pub fn give_template_items(game: &mut Game<'_>, creature: u32, utc: &str) {
-    crate::game::items::inventory::load_items_from_template(game, creature, utc, true);
-}
-
 /// Gives a placeable its template's items as its load does: the template's `ItemList` read by the same
 /// list loader as a creature's backpack (0x00761ec0, called from `CCPlaceable`'s load of a GFF struct,
-/// 0x007503a0, whose own StackSize, Droppable and Stealable the item takes), before its SPAWN. A load
-/// from a save does not call this: the save's inventory is the placeable's. `utp` is the template's
-/// resref, with or without ".utp". The interactive byte is as it was before the items (`CCPlaceable::ReadFields` 0x00750370
-/// keeps +0x42C around `LoadItemsFromTemplate`), though each item's add makes the placeable interactive.
+/// 0x007503a0, whose own StackSize, Droppable and Stealable the item takes; `inventory::add_listed`), before its SPAWN.
+/// Nothing is cleared first (the list loader only appends). A load from a save does not call this: the save's inventory
+/// is the placeable's. `utp` is the template's resref, with or without ".utp". The interactive byte is as it was before
+/// the items (`CCPlaceable::ReadFields` 0x00750370 keeps +0x42C around `LoadItemsFromTemplate`), though each item's add
+/// makes the placeable interactive.
 pub fn give_placeable_items(game: &mut Game<'_>, placeable: u32, utp: &str) {
+    if game
+        .world
+        .get(placeable)
+        .is_none_or(|o| o.kind != ObjectType::Placeable)
+    {
+        return;
+    }
     let kept = game.world.standing(placeable).map(|o| o.interaction.interactive);
-    crate::game::items::inventory::load_placeable_items(game, placeable, utp);
+    let utp = utp.to_ascii_lowercase();
+    for entry in game.tables().placeable_items(utp.strip_suffix(".utp").unwrap_or(&utp)) {
+        inventory::add_listed(game, placeable, &entry);
+    }
     if let (Some(kept), Some(o)) = (kept, game.world.standing_mut(placeable)) {
         o.interaction.interactive = kept;
     }
@@ -654,11 +656,7 @@ pub fn equip_item_gui(game: &mut Game<'_>, creature: u32, item: u32, slot: i32) 
 /// unequip; an unequip the backpack refused flashes the inventory's full overlay (`Inventory.FlashFullOverlay`). An id
 /// that is not an item's (`GetItemById` 0x005D5870: an object of type 7 alone) is neither unequipped nor sounded.
 pub fn unequip_item_gui(game: &mut Game<'_>, creature: u32, item: u32) -> GuiItemMove {
-    if game
-        .world
-        .get(item)
-        .is_none_or(|o| o.kind != crate::world::state::object::ObjectType::Item)
-    {
+    if game.world.get(item).is_none_or(|o| o.kind != ObjectType::Item) {
         return GuiItemMove::default();
     }
     let (kind, variation) = sound_cells(game.world, game.tables(), item);
@@ -690,16 +688,6 @@ pub fn repair_item_gui(world: &mut World, item: u32) -> GuiItemMove {
 /// The `sound_gui` row of a repair (`RepairItemMessage`'s handler, 0x00752CD0).
 pub const REPAIR_SOUND_ROW: i32 = 0x4D;
 
-/// `CCCreature::Equip` for a script or a caller with no interface in it: [`equip_item_gui`] without the player bit.
-pub fn equip_item(game: &mut Game<'_>, creature: u32, item: u32, slot: i32) -> bool {
-    crate::game::items::equipment::equip(game, creature, item, slot, -1)
-}
-
-/// `CCCreature::Unequip` (0x006B7690): the item into the creature's backpack.
-pub fn unequip_item(game: &mut Game<'_>, creature: u32, item: u32) -> bool {
-    crate::game::items::equipment::unequip(game, creature, item)
-}
-
 /// The inventory's close (`GUIInventory::Close` 0x007315E0, 0x007317B9-0x0073189E): for each active party member whose
 /// active set's main hand is empty and whose off hand holds anything but a shield (bitm_base `Type` 3, `TYPE_SHIELD`),
 /// that item is unequipped (`CCCreature::Unequip` 0x006B7690) and equipped in the main hand of the active set
@@ -728,14 +716,9 @@ pub fn move_lone_off_hands(game: &mut Game<'_>) {
 /// Ammunition made again for a creature's weapon sets where a load restored its equipment (made ammunition is never
 /// saved): the ammunition step of every add to the equipment (`Equipment::OnItemAdded` 0x00797D10), for each set's items.
 pub fn make_ammo(game: &mut Game<'_>, creature: u32) {
-    for set in 0..2 {
+    for set in 0..SETS {
         crate::game::items::equipment::default_ammo(game, creature, set);
     }
-}
-
-/// A weapon shot's Projectile Fire: the shooter's real ammunition spent one, ammunition made where the slot is empty.
-pub fn shot_fired(game: &mut Game<'_>, creature: u32) {
-    crate::game::items::equipment::shot_fired(game, creature);
 }
 
 /// `GUI.SelectedChar.DropItem <item>`: the item out of whoever holds it and destroyed (the panel's destroy;

@@ -246,27 +246,12 @@ pub(crate) fn read_entry_fields(world: &mut World, item: u32, entry: &TemplateIt
     }
 }
 
-/// A placeable's template `ItemList` made into its inventory (`add_listed`). Nothing is cleared first (the
-/// list loader only appends).
-pub(crate) fn load_placeable_items(game: &mut Game<'_>, placeable: u32, template: &str) {
-    let template = template.to_ascii_lowercase();
-    let template = template.strip_suffix(".utp").unwrap_or(&template);
-    if game
-        .world
-        .get(placeable)
-        .is_none_or(|o| o.kind != ObjectType::Placeable)
-    {
-        return;
-    }
-    for entry in game.tables().placeable_items(template) {
-        add_listed(game, placeable, &entry);
-    }
-}
-
 /// `LoadItemsFromTemplate`: the creature's equipped items destroyed; with `replace`, its
 /// backpack too and the template's ItemList loaded into it; then each Equip_ItemList entry
-/// made and equipped in its slot and set, into the backpack where the slot does not take it.
-pub(crate) fn load_items_from_template(game: &mut Game<'_>, creature: u32, template: &str, replace: bool) {
+/// made and equipped in its slot and set, into the backpack where the slot does not take it. A creature's spawn gives it
+/// its template's items so, with `replace` (bReplaceInventory). `template` is the resref, with or without ".utc"; nothing
+/// where there are no tables or no such template.
+pub fn load_items_from_template(game: &mut Game<'_>, creature: u32, template: &str, replace: bool) {
     let template = template.to_ascii_lowercase();
     let template = template.strip_suffix(".utc").unwrap_or(&template);
     if game.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {

@@ -235,7 +235,7 @@ pub fn load_attack_projectile(
 /// (`CCObject::RaiseProjectileLaunched` 0x006985A0, after the look-at's byte and an ability's event, which
 /// [`crate::game::combat::ability::projectile_launched`] does and which pops the id given here): it flies from now
 /// (+0x448 = 2, 0x006985C6), and one made from ammunition spends one (the owner's slot 0xF4, a creature's
-/// `ConsumeAmmunition`, [`crate::game::items::shot_fired`]). Then its first flying update's `Launch` (0x007E80E0), done here
+/// `ConsumeAmmunition`, [`crate::game::items::equipment::shot_fired`]). Then its first flying update's `Launch` (0x007E80E0), done here
 /// at once: it leaves from the place it was held at (its hold node, [`caster_hold_node`], with the hold's offset, and that
 /// node's turn, [`Flying::released_from`]; the owner's hand height where no node is posed), and for an attack record of a miss (3) its
 /// aim is turned to a point past the target and its target cleared (`ScatterMissAim` 0x007E76D0, called at 0x007E822A).
@@ -247,7 +247,7 @@ pub fn launch_projectile(game: &mut Game<'_>, id: u32) {
         return;
     }
     if p.from_ammunition && game.world.get(p.owner).is_some_and(|o| o.kind == ObjectType::Creature) {
-        crate::game::items::shot_fired(game, p.owner);
+        crate::game::items::equipment::shot_fired(game, p.owner);
     }
     let (Some(_), Some(owner_place)) = (game.world.model_state(p.owner), game.world.place(p.owner)) else {
         if let Some(p) = game.world.projectile_mut(id) {
