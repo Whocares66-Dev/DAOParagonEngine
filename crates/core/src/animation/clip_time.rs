@@ -15,7 +15,7 @@ pub fn playhead(seconds: f32, length: f32) -> u16 {
 }
 
 /// The time into the clip a play position stands for, in seconds: its fraction of 0xFFFF steps of the length.
-pub fn playhead_seconds(playhead: u16, length: f32) -> f32 {
+fn playhead_seconds(playhead: u16, length: f32) -> f32 {
     (f64::from(playhead) / PLAYHEAD_STEPS * f64::from(length)) as f32
 }
 

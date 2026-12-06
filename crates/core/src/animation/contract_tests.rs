@@ -296,5 +296,8 @@ fn the_body_overlay_weighs_the_largest_raise_times_every_scale() {
 #[test]
 fn a_body_before_its_first_play_is_in_the_movement_tree_and_hands_to_the_pause() {
     let rows = PlayingRows::default();
-    assert_eq!((rows.current(), rows.next()), (MOVEMENT_TREE, PAUSE));
+    assert_eq!(
+        (rows.current(), rows.previous(), rows.next()),
+        (MOVEMENT_TREE, MOVEMENT_TREE, PAUSE)
+    );
 }

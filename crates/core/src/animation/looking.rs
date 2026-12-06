@@ -20,7 +20,7 @@
 
 use crate::animation::look_at::{
     Aim, AttackSlot, Controller, EyePlacement, FAR_SNAP_SECONDS, Glance, Globals, LookStep, Mode, PartConfig, Parts,
-    Slot2, attack_slot, eyes_of, pick, set_target_slot, update_look_at,
+    Slot2, Which, attack_slot, eyes_of, pick, set_target_slot, update_look_at,
 };
 use crate::conversation::cutscene::actor_realign::Realign;
 use crate::math::{Quat, Vec3};
@@ -144,11 +144,6 @@ impl LookAtWrites {
     pub fn conversation_targets(&self) -> &[Option<u32>] {
         &self.conversation
     }
-
-    /// Whether the eye offset was let go.
-    pub fn eye_offset_released(&self) -> bool {
-        self.eye_offset_released
-    }
 }
 
 impl World {
@@ -233,14 +228,15 @@ impl LookAt {
     }
 
     /// The part controllers, eyes, head, body.
-    pub fn part(&self, which: crate::animation::look_at::Which) -> &Controller {
+    pub fn part(&self, which: Which) -> &Controller {
         match which {
-            crate::animation::look_at::Which::Eyes => &self.parts.eyes,
-            crate::animation::look_at::Which::Head => &self.parts.head,
-            crate::animation::look_at::Which::Body => &self.parts.body,
+            Which::Eyes => &self.parts.eyes,
+            Which::Head => &self.parts.head,
+            Which::Body => &self.parts.body,
         }
     }
 
+    /// The globals table's numbers the glances and the slots' ranges read.
     pub fn globals(&self) -> &Globals {
         &self.globals
     }
