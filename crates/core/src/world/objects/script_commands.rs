@@ -567,44 +567,28 @@ mod tests {
     const TO: Vec3 = Vec3::new(3.0, 4.0, -1.0);
 
     /// 0x00655D08..0x00655D11: a caller id `GetGameObjectById` (0x005D5840) does not find answers FALSE, no ray cast.
-    #[test]
-    fn check_line_of_sight_position_is_false_for_a_caller_that_is_not_there() {
-        let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, Vec3::ZERO);
-        let host = Sight::new(true);
-        for gone in [c + 1000, OBJECT_INVALID] {
-            assert_eq!(
-                check_line_of_sight_vector(&mut w, gone, FROM, TO, Some(&host)),
-                [Value::Int(0)],
-                "{gone}"
-            );
-        }
-        assert!(host.rays.borrow().is_empty());
-    }
-
     /// 0x00655D1A..0x00655D1E: an area, the module or the party is found, but its slot 0x18 (AsCCObject) answers null:
-    /// FALSE, no ray cast, though an area's own area id names the module.
+    /// FALSE, no ray cast, though an area's own area id names the module. 0x00655D2B..0x00655D32: `CCObject::Area`
+    /// (0x00695180) null, the area id naming nothing or an object that is no area: FALSE, no ray cast.
     #[test]
-    fn check_line_of_sight_position_is_false_for_an_area_the_module_or_the_party() {
-        let (mut w, area) = world();
-        let host = Sight::new(true);
-        for caller in [area, w.module(), w.party()] {
-            assert_eq!(
-                check_line_of_sight_vector(&mut w, caller, FROM, TO, Some(&host)),
-                [Value::Int(0)],
-                "{caller}"
-            );
-        }
-        assert!(host.rays.borrow().is_empty());
-    }
-
-    /// 0x00655D2B..0x00655D32: `CCObject::Area` (0x00695180) null, the area id naming nothing or an object that is no
-    /// area: FALSE, no ray cast.
-    #[test]
-    fn check_line_of_sight_position_is_false_for_a_caller_in_no_area() {
+    fn check_line_of_sight_position_is_false_for_a_caller_that_is_not_in_an_area() {
         let (mut w, area) = world();
         let other = creature(&mut w, area, 0, Vec3::ZERO);
         let host = Sight::new(true);
+        // The callers: ids not found, then an area, the module and the party, then a creature in no area.
+        for (name, caller) in [
+            ("not there", other + 1000),
+            ("invalid", OBJECT_INVALID),
+            ("an area", area),
+            ("the module", w.module()),
+            ("the party", w.party()),
+        ] {
+            assert_eq!(
+                check_line_of_sight_vector(&mut w, caller, FROM, TO, Some(&host)),
+                [Value::Int(0)],
+                "{name}"
+            );
+        }
         for id in [OBJECT_INVALID, other + 1000, other] {
             let c = creature(&mut w, area, 0, Vec3::ZERO);
             w.put_in_area(c, id);
@@ -733,17 +717,8 @@ mod tests {
         assert_eq!(e.script.ints(), [1514]);
     }
 
-    /// 0x00696E9D: the creator is the object itself where it is no area of effect.
-    #[test]
-    fn on_anim_event_vfx_instant_0x00696de0_makes_the_object_its_creator() {
-        let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, Vec3::ZERO);
-        vfx_instant(&mut w, c, "3");
-        assert_eq!(w.visuals().played_once()[0].1.creator, c);
-    }
-
-    /// `AddEffect` 0x007A1A20 on the object's own holder: the visual is played once on it and, instant, not kept after the
-    /// holder's next age (0x007A0B10).
+    /// 0x00696E9D: the creator is the object itself where it is no area of effect. `AddEffect` 0x007A1A20 on the object's
+    /// own holder: the visual is played once on it and, instant, not kept after the holder's next age (0x007A0B10).
     #[test]
     fn on_anim_event_vfx_instant_0x00696de0_adds_to_the_objects_holder_and_keeps_nothing() {
         let (mut w, area) = world();
@@ -752,6 +727,7 @@ mod tests {
         vfx_instant(&mut w, c, "3");
         assert_eq!(w.visuals().played_once().len(), 1);
         assert_eq!(w.visuals().played_once()[0].0, c);
+        assert_eq!(w.visuals().played_once()[0].1.creator, c);
         crate::game::effects::age::expire_effects(&mut crate::scripting::delivery::functions(&mut w));
         assert!(w.effects(c).unwrap().is_empty());
         assert!(w.effects(other).unwrap().is_empty());
@@ -2163,34 +2139,27 @@ mod health_tests {
         assert_eq!(get_max_health(&mut w, c), [Value::Int(50)]);
     }
 
-    /// Slot 0x128 of any other object, a waypoint or an item: -1.
+    /// Slot 0x128 of any other object, a waypoint or an item: -1. 0x0065A2F2: `GetObjectById` answers null for an area, the
+    /// module and the party, and the -1 of 0x0065A2E8 is pushed; an id not found answers -1.
     #[test]
-    fn get_max_health_is_minus_1_for_a_waypoint_or_an_item() {
+    fn get_max_health_is_minus_1_for_what_is_no_creature_or_placeable() {
         let (mut w, area) = world();
         let wp = w.add(ObjectType::Waypoint, "w", "w", area, Vec3::ZERO);
         let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
-        for o in [wp, item] {
-            assert_eq!(get_max_health(&mut w, o), [Value::Int(-1)], "{o}");
-        }
-    }
-
-    /// 0x0065A2F2: `GetObjectById` answers null for an area, the module and the party, and the -1 of 0x0065A2E8 is pushed.
-    #[test]
-    fn get_max_health_is_minus_1_for_an_area_the_module_and_the_party() {
-        let (mut w, area) = world();
         let module = w.module();
         let party = w.add(ObjectType::Party, "party", "party", OBJECT_INVALID, Vec3::ZERO);
-        for o in [area, module, party] {
-            assert_eq!(get_max_health(&mut w, o), [Value::Int(-1)], "{o}");
-        }
-    }
-
-    /// 0x0065A2F2: an id not found answers -1.
-    #[test]
-    fn get_max_health_is_minus_1_for_an_id_not_there() {
-        let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        assert_eq!(get_max_health(&mut w, c + 1000), [Value::Int(-1)]);
+        let cases = [
+            ("a waypoint", wp),
+            ("an item", item),
+            ("an area", area),
+            ("the module", module),
+            ("the party", party),
+            ("an id not there", c + 1000),
+        ];
+        for (name, o) in cases {
+            assert_eq!(get_max_health(&mut w, o), [Value::Int(-1)], "{name}");
+        }
     }
 
     /// 0x0065A2CB, 0x0065A309: one object popped and one int pushed, the stack below left alone; with an int on top the
