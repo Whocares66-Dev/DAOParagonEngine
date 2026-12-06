@@ -399,8 +399,8 @@ mod acting_places {
         );
     }
 
-    /// When a frame passes in which nothing moves an object, its place shall not read as changed to a reader of
-    /// `Changed<Place>` after the frame's drawing of the places and the reading of the poses, and its drawing shall stand
+    /// When a frame passes in which nothing moves an object, a reader of `Changed<Place>` after the frame's drawing of
+    /// the places and the reading of the poses shall find its place unchanged, and its drawing shall stand
     /// as it stood: the place is the rules', and nothing drawn is written back into it.
     #[test]
     fn an_object_nobody_moved_is_not_changed() {

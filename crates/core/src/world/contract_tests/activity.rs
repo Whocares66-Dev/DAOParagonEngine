@@ -52,7 +52,11 @@ fn set_object_active_without_an_animation_changes_the_activity_at_once() {
         assert!(!activity(&w, c).1, "{}: nothing pending", row.name);
         let resumed = row.asked && !row.active_before && row.outranked;
         let queued: Vec<i32> = commands(&w, c).iter().map(|(kind, _)| *kind).collect();
-        let expected: &[i32] = if resumed { &[crate::game::commands::EXECUTE_EFFECT] } else { &[] };
+        let expected: &[i32] = if resumed {
+            &[crate::game::commands::EXECUTE_EFFECT]
+        } else {
+            &[]
+        };
         assert_eq!(queued, expected, "{}", row.name);
         assert_eq!(effects_of(&w, c).len(), held, "{}: no effect added", row.name);
         assert!(activation_clips(&mut w).is_empty(), "{}: no clip", row.name);
