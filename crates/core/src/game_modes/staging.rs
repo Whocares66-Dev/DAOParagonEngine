@@ -412,7 +412,10 @@ pub struct StageEntry<'a> {
 }
 
 /// `CutscenePlayer::SetStageByTag` (0x007D2AA0): the stage a line's cut is set on, its place and its turn about z, or `None`
-/// for the exe's false (nothing set, 0x007D2C7D). An empty stage name fails first, at the speaker's place or not (0x007D2AED).
+/// for the exe's false (nothing set, 0x007D2C7D). A cut whose own file names no stage (`stage_res_ref`, its
+/// CutsceneStageResRef 5017 kept at +0x48 by `Load`; `cmp dword ptr [esi+0x5c],0` at 0x007D2ADF) fails first, whatever its
+/// line asks: such a cut was made in the world's frame, and plays there. Then an empty stage name fails, at the speaker's
+/// place or not (0x007D2AED).
 /// - At the speaker's place (+0x11D): the speaker's position, facing the way from it to the party leader (+0x1E8's creature,
 ///   `SUBPS` at 0x007D2B60) made unit by `Vector3::Normalized` (0x00451A30, (1, 0, 0) at 1e-6 squared or under); a missing
 ///   speaker fails (0x007D2B43) without falling back to the entries.
@@ -422,13 +425,14 @@ pub struct StageEntry<'a> {
 /// The turn is `Vector3::ToAngle`'s degrees of the facing (0x004EE570, atan2(-x, y), so only its ground bearing counts) times
 /// the double at 0x00AF14C0 rounded to a float (0x007D2BDB), `Quaternion::FromAxisAngle` about (0, 0, 1) (0x004CBC40).
 pub fn set_stage_by_tag(
+    stage_res_ref: &str,
     stage: &str,
     at_speaker: bool,
     entries: &[StageEntry],
     leader: Vec3,
     speaker: Option<Vec3>,
 ) -> Option<(Vec3, crate::math::Quat)> {
-    if stage.is_empty() {
+    if stage_res_ref.is_empty() || stage.is_empty() {
         return None;
     }
     let (at, facing) = if at_speaker {

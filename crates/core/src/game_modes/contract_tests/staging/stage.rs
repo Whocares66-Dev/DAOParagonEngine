@@ -10,6 +10,9 @@ fn entry(tag: &str, at: Vec3, facing: Vec3) -> StageEntry<'_> {
     StageEntry { tag, at, facing }
 }
 
+/// The stage resource the cut's own file names (CutsceneStageResRef, 5017).
+const CUT_STAGE: &str = "st.stg";
+
 /// An entry of the name every case's stage asks for.
 fn st(at: Vec3, facing: Vec3) -> StageEntry<'static> {
     entry("st", at, facing)
@@ -35,7 +38,7 @@ fn a_stage_at_the_speaker_stands_there_facing_the_leader() {
         Facing { case: "the leader a hair along +y: along +x", leader: Vec3::new(1.0, 1.0005, 0.0), turn: exe_turn(-1.0, 0.0) },
     ];
     for case in cases {
-        let (at, turn) = set_stage_by_tag("st", true, &named, case.leader, Some(speaker)).expect(case.case);
+        let (at, turn) = set_stage_by_tag(CUT_STAGE, "st", true, &named, case.leader, Some(speaker)).expect(case.case);
         assert_eq!(at, speaker, "{}: at the speaker, not the entry of the name", case.case);
         assert_eq!(turn.to_array(), case.turn, "{}", case.case);
     }
@@ -73,7 +76,7 @@ fn a_named_stage_is_the_entry_of_its_name_nearest_the_leader_on_the_flat() {
         Named { case: "one entry: success", entries: vec![st(Vec3::X, y)], place: Vec3::X, turn: NO_TURN },
     ];
     for case in cases {
-        let (at, turn) = set_stage_by_tag("st", false, &case.entries, Vec3::ZERO, None).expect(case.case);
+        let (at, turn) = set_stage_by_tag(CUT_STAGE, "st", false, &case.entries, Vec3::ZERO, None).expect(case.case);
         assert_eq!(at, case.place, "{}", case.case);
         assert_eq!(turn.to_array(), case.turn, "{}", case.case);
     }
@@ -86,13 +89,15 @@ enum Stand {
     AtAnEntry,
 }
 
-/// If the stage's name is empty, the speaker missing for a stage at the speaker, or no entry of the name nearer than
-/// the search's start, then the dialogue mode's staging shall immediately set no stage. [SetStageByTag 0x007D2AA0:
-/// 0x007D2AED, 0x007D2B43, 0x007D2B90, 0x007D2C7D; FindNearestNamedEntry 0x0067CDD0 at 0x0067CDDC]
+/// If the cut's own file names no stage, the stage's name is empty, the speaker missing for a stage at the speaker, or
+/// no entry of the name nearer than the search's start, then the dialogue mode's staging shall immediately set no stage.
+/// [SetStageByTag 0x007D2AA0: 0x007D2ADF, 0x007D2AED, 0x007D2B43, 0x007D2B90, 0x007D2C7D; FindNearestNamedEntry
+/// 0x0067CDD0 at 0x0067CDDC]
 #[test]
-fn a_stage_with_no_name_speaker_or_entry_is_not_set() {
+fn a_stage_with_no_cut_stage_name_speaker_or_entry_is_not_set() {
     struct Unset {
         case: &'static str,
+        cut_stage: &'static str,
         stage: &'static str,
         stand: Stand,
         entries: Vec<StageEntry<'static>>,
@@ -102,16 +107,25 @@ fn a_stage_with_no_name_speaker_or_entry_is_not_set() {
     let untagged = || vec![entry("", Vec3::X, Vec3::Y)];
     #[rustfmt::skip]
     let cases = [
-        Unset { case: "no name, at the speaker", stage: "", stand: AtTheSpeaker, entries: untagged(), speaker: Some(Vec3::X) },
-        Unset { case: "no name, an untagged entry", stage: "", stand: AtAnEntry, entries: untagged(), speaker: Some(Vec3::X) },
-        Unset { case: "no speaker, an entry of the name", stage: "st", stand: AtTheSpeaker, entries: vec![st(Vec3::X, Vec3::Y)], speaker: None },
-        Unset { case: "no entry of the name", stage: "st", stand: AtAnEntry, entries: vec![entry("other", Vec3::X, Vec3::Y)], speaker: Some(Vec3::X) },
-        Unset { case: "no entries", stage: "st", stand: AtAnEntry, entries: vec![], speaker: None },
-        Unset { case: "only one as far as the search's start", stage: "st", stand: AtAnEntry, entries: vec![st(Vec3::new(f32::MAX, 0.0, 0.0), Vec3::Y)], speaker: None },
+        Unset { cut_stage: "", case: "a cut with no stage of its own, at the speaker", stage: "st", stand: AtTheSpeaker, entries: vec![st(Vec3::X, Vec3::Y)], speaker: Some(Vec3::X) },
+        Unset { cut_stage: "", case: "a cut with no stage of its own, an entry of the name", stage: "st", stand: AtAnEntry, entries: vec![st(Vec3::X, Vec3::Y)], speaker: Some(Vec3::X) },
+        Unset { cut_stage: CUT_STAGE, case: "no name, at the speaker", stage: "", stand: AtTheSpeaker, entries: untagged(), speaker: Some(Vec3::X) },
+        Unset { cut_stage: CUT_STAGE, case: "no name, an untagged entry", stage: "", stand: AtAnEntry, entries: untagged(), speaker: Some(Vec3::X) },
+        Unset { cut_stage: CUT_STAGE, case: "no speaker, an entry of the name", stage: "st", stand: AtTheSpeaker, entries: vec![st(Vec3::X, Vec3::Y)], speaker: None },
+        Unset { cut_stage: CUT_STAGE, case: "no entry of the name", stage: "st", stand: AtAnEntry, entries: vec![entry("other", Vec3::X, Vec3::Y)], speaker: Some(Vec3::X) },
+        Unset { cut_stage: CUT_STAGE, case: "no entries", stage: "st", stand: AtAnEntry, entries: vec![], speaker: None },
+        Unset { cut_stage: CUT_STAGE, case: "only one as far as the search's start", stage: "st", stand: AtAnEntry, entries: vec![st(Vec3::new(f32::MAX, 0.0, 0.0), Vec3::Y)], speaker: None },
     ];
     for case in cases {
         let at_speaker = case.stand == AtTheSpeaker;
-        let got = set_stage_by_tag(case.stage, at_speaker, &case.entries, Vec3::ZERO, case.speaker);
+        let got = set_stage_by_tag(
+            case.cut_stage,
+            case.stage,
+            at_speaker,
+            &case.entries,
+            Vec3::ZERO,
+            case.speaker,
+        );
         assert_eq!(got, None, "{}", case.case);
     }
 }

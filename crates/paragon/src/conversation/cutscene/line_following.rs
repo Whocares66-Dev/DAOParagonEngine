@@ -124,7 +124,7 @@ fn follow_with(
                     place(paragon_core::game::party::membership::leader(rules.party_state())).unwrap_or(Vec3::ZERO);
                 let speaker = place(paragon_core::conversation::tags::speaker_of(rules, owner, speaker_tag));
                 // `GameModeDialog::ShowLine`'s CALL to `SetStageByTag` (0x0068E584).
-                let set_stage = set_stage_by_tag(stage_name, at_speaker, f.shown.0.as_ref(), hero, speaker);
+                let set_stage = set_stage_by_tag(&cut.stage, stage_name, at_speaker, f.shown.0.as_ref(), hero, speaker);
                 // The player's constructor leaves the identity where the stage was not set (0x007E27A7).
                 let stage = set_stage.unwrap_or((Vec3::ZERO, Quat::IDENTITY));
                 let name = if cut_name.is_empty() {
@@ -148,7 +148,7 @@ fn follow_with(
                 }
                 // The cut's .stg is bound only where SetStageByTag succeeded (0x007D2BBC, the find and the store to +0xC0 after
                 // the success path's SetStage); each of its false returns leaves +0xC0 null.
-                if set_stage.is_some() && !playing.cut.stage.is_empty() {
+                if set_stage.is_some() {
                     let file = playing.cut.stage.to_ascii_lowercase();
                     let file = file.strip_suffix(".stg").unwrap_or(&file);
                     playing.stage_file = install
