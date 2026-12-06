@@ -6379,10 +6379,10 @@ Game,0x0062dab0,12198,AbilityChains::CreateNode,not-needed,crates/core/src/game/
 Game,0x0062db40,12199,AbilityChains::AddNodeRecursive,ported,crates/core/src/game/combat.rs,yes,
 Game,0x0062dcd0,12200,AbilityChains::Walk,ported,crates/core/src/gui/chains.rs,yes,
 Game,0x0062e050,12201,AbilityChains::Build,ported,crates/core/src/game/combat.rs,yes,
-Game,0x0062e2c0,12203,AbilityChains::CollectEntriesNotIn,not-needed,crates/core/src/gui/quickbar.rs,yes,"Set difference of two (ability, item) lists for the GUI's ready flags (see RefreshReadyFlags); no other use."
+Game,0x0062e2c0,12203,AbilityChains::CollectEntriesNotIn,replaced,crates/core/src/gui/quickbar.rs,yes,"AbilityChains::CollectEntriesNotIn, folded into its caller's port: the uses of the last pass's list that are not in this one, by ability and item id; the filter inside refresh_queued_abilities (crates/core/src/gui/quickbar.rs), which clears their instances' PendingActivation."
 Game,0x0062e460,12205,CreatureAbilities::CreatureAbilities,not-needed,crates/core/src/game/party/membership.rs,yes,CreatureAbilities::CreatureAbilities: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
 Game,0x0062e680,12206,CreatureAbilities::RebuildMovieQuickSlots,ported,crates/core/src/game/items.rs,yes,
-Game,0x0062e7d0,12207,CreatureAbilities::RefreshReadyFlags,replaced,crates/core/src/gui/quickbar.rs,yes,AbilityChains::RefreshReadyFlags: sets each listed GUI ability instance's ready flag from its cooldown and three attributes; Paragon's ability screens ask the creature's cooldown and use rules when they are built.
+Game,0x0062e7d0,12207,CreatureAbilities::RefreshReadyFlags,replaced,crates/core/src/gui/quickbar.rs,yes,"CreatureAbilities::RefreshReadyFlags, folded into its caller's port (0x0071E1D0): each queued use's ability instance has PendingActivation (+0x168) set where its cooldown's time left is 0 and its Status, IsError and IsWarning are 0, and the instances of uses gone since the last pass have it cleared; refresh_queued_abilities (crates/core/src/gui/quickbar.rs), which the quickbar slot's PendingActivation reads."
 Game,0x0062e9c0,12208,AbilityChains::Find,ported,crates/core/src/gui/chains.rs,,
 Game,0x0062ea80,12210,PartyMemberRecord::PartyMemberRecord,not-needed,,yes,PartyMemberRecord::PartyMemberRecord: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
 Game,0x0062eb50,12213,CCParty::FlipFormationSide,ported,crates/core/src/ai/drive.rs,yes,
@@ -7070,7 +7070,7 @@ Game,0x006ad2a0,14710,FindInListByAttribute0x58,not-needed,,yes,FindInListByAttr
 Game,0x006ad5f0,14720,CCCreature::RegisterHandler_SwitchWeaponSetMessage,not-needed,,,CCCreature::RegisterHandler_SwitchWeaponSetMessage: registers the message with the message dispatcher; Paragon calls the handlers directly.
 Game,0x006ad670,14721,CCCreature::RegisterHandler_SwitchWeaponSetNowMessage,not-needed,,,CCCreature::RegisterHandler_SwitchWeaponSetNowMessage: registers the message with the message dispatcher; Paragon calls the handlers directly.
 Game,0x006ad8f0,14728,CCCreature::UpdateMovementSoundState,ported,crates/core/src/ai/movement/movement_controller.rs,yes,
-Game,0x006ad9a0,14729,CCCreature::GetMoveToLocationTarget,replaced,crates/core/src/game/move_marker.rs,yes,"CCCreature::GetMoveToLocationTarget: the player's MoveToLocation destination for the marker (command stack search, flag 6 the player's); presentation (proposal)"
+Game,0x006ad9a0,14729,CCCreature::GetMoveToLocationTarget,cited,crates/core/src/game/move_marker.rs,yes,
 Game,0x006ada50,14730,CCCreature::ApplySavedPortraitSettings,not-needed,,yes,CCCreature::ApplySavedPortraitSettings: copies the saved hero's portrait settings (GFF4 0x3FCC to 0x3FD2) into the portrait; GUI host (proposal: the save reader)
 Game,0x006adcf0,14731,CCCreature::SteerDrive,ported,crates/core/src/ai/drive.rs,yes,
 Game,0x006ade40,14732,CCCreature::TurnToAngle,ported,crates/core/src/ai/drive.rs,yes,
@@ -7082,7 +7082,7 @@ Game,0x006ae2d0,14737,CCCreature::UpdatePortrait,ported,crates/core/src/gui.rs,,
 Game,0x006ae360,14738,CCItem::HasReservation,ported,crates/core/src/game/combat/ability.rs,yes,
 Game,0x006ae450,14741,MinimizedAbilityHeaderList::IndexOf,not-needed,,yes,MinimizedAbilityHeaderList::IndexOf: std::find over a vector of attribute cells: Vec::iter().position.
 Game,0x006ae550,14744,CCCreature::RefreshCommandDisplayStrings,ported,crates/core/src/gui/quickbar.rs,yes,
-Game,0x006ae780,14745,CCCreature::UpdatePartyAreaSlot,replaced,crates/core/src/game/move_marker.rs,yes,CCCreature::UpdatePartyAreaSlot: the controlled member's destination marker (reserve or release the effect slot); presentation (proposal: paragon-agent)
+Game,0x006ae780,14745,CCCreature::UpdatePartyAreaSlot,cited,crates/core/src/game/move_marker.rs,yes,
 Game,0x006ae8b0,14746,CCCreature::ForScript_CanUseItem,ported,crates/core/src/game/abilities/gate.rs,,
 Game,0x006aec10,14747,CCItem::ReleaseReservation,ported,crates/core/src/game/items.rs,yes,
 Game,0x006af430,14777,CCCreature::RaiseAbilityImpact,ported,crates/core/src/animation/clip_events.rs,,
@@ -7446,7 +7446,7 @@ Game,0x0071dde0,16557,CCCreatureStats::SaveSchema_Fields,not-needed,,yes,CCCreat
 Game,0x0071de50,16558,CCCreatureStats::SaveSchema,not-needed,,yes,CCCreatureStats::SaveSchema: DAOLib reads the save
 Game,0x0071dee0,16559,CCCreatureStats::CheckModalAbilities,ported,crates/core/src/game/combat.rs,,
 Game,0x0071e0d0,16560,CCCreatureStats::RemoveQueuedAbilityCommands,ported,crates/core/src/game/abilities/giving.rs,yes,
-Game,0x0071e1d0,16561,CCCreatureStats::RefreshQueuedAbilities,not-needed,crates/core/src/gui/quickbar.rs,yes,RefreshQueuedAbilities: feeds the quickbar ready flags
+Game,0x0071e1d0,16561,CCCreatureStats::RefreshQueuedAbilities,cited,crates/core/src/gui/quickbar.rs,yes,
 Game,0x0071e300,16562,CCCreatureStats::RefreshCreatureAttributes,ported,crates/core/src/game/combat.rs,yes,
 Game,0x0071e940,16563,CCCreatureStats::CCCreatureStats,ported,crates/core/src/game/combat/tests.rs,,
 Game,0x0071eac0,16564,CCCreatureStats::AddAbility,ported,crates/core/src/game/abilities.rs,,
