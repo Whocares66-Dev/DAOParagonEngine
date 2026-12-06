@@ -293,7 +293,7 @@ impl CombatData {
     /// `CCCombatData::ClearTargetIfGone` (0x007C3490): the target put back to none (the write of -1 at 0x007C34B2) where
     /// `gone` answers for it that no object answers to its id (`GetObjectById`, `JZ` at 0x007C34A4) or that object is
     /// dead (`ForScript_IsDead` answering 1). No target stays none.
-    pub fn clear_target_if_gone(&mut self, gone: impl FnOnce(u32) -> bool) {
+    fn clear_target_if_gone(&mut self, gone: impl FnOnce(u32) -> bool) {
         if self.attack_target.is_some_and(gone) {
             self.attack_target = None;
         }
@@ -449,16 +449,14 @@ fn whole_ms(seconds: f32) -> i32 {
 
 /// A creature's update calls its record's `ClearTargetIfGone` (`CCCreature::Update` 0x006BE4B0, the CALL at 0x006BE805,
 /// in its statue block: [`crate::frame`]): a target killed by an earlier creature's update this frame is cleared at this
-/// one's. Whether the target is gone is the world's to answer, so the record is taken out of its creature while it asks
-/// and put back after. Anything not a creature has no record.
+/// one's. Whether the target is gone is the world's to answer. Anything not a creature has no record.
 pub(crate) fn clear_creatures_target_if_gone(world: &mut World, creature: u32) {
-    let Some(o) = world.creature_mut(creature) else {
+    let Some(target) = world.creature(creature).and_then(|o| o.combat.attack_target()) else {
         return;
     };
-    let mut record = std::mem::take(&mut o.combat);
-    record.clear_target_if_gone(|t| world.get(t).is_none() || world.is_dead(t));
+    let gone = world.get(target).is_none() || world.is_dead(target);
     if let Some(o) = world.creature_mut(creature) {
-        o.combat = record;
+        o.combat.clear_target_if_gone(|_| gone);
     }
 }
 

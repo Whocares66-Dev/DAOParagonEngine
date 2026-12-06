@@ -34,7 +34,7 @@ pub struct CombatAnimTable {
 /// the logarithm is minus infinity, and with the top one set (a negative int) it is not a number: either way the cast
 /// gives the least int, and the width, that plus 1, is used only as a count of x86 shifts (`PackKey` 0x00A3A340,
 /// `UnpackKey` 0x00A3A2E0, `SplitKey` 0x00A3AD20, the masks `(1 << width) - 1`), which take its low five bits: 1. So 1 here.
-pub fn column_bit_width(bits: u32) -> u32 {
+fn column_bit_width(bits: u32) -> u32 {
     if bits as i32 <= 0 {
         return 1;
     }
@@ -44,7 +44,7 @@ pub fn column_bit_width(bits: u32) -> u32 {
 /// A column's values ORed as `GetColumnBitWidth` (0x00A3A260) gathers them: for each number from 0 up to the table's row
 /// count (the row 0 too, which `Load` files under no key), the cell of the row with that ID where the table's getter reads
 /// it (`GetIntByRowId`, the `OR` only on its true answer), whatever the row's other columns do.
-pub fn column_bits(data: &dyn Data, table: i32, column: &str) -> u32 {
+fn column_bits(data: &dyn Data, table: i32, column: &str) -> u32 {
     let count = data.m2da_rows(table, "").unwrap_or(0);
     (0..count)
         .filter_map(|row| data.m2da_int(table, column, row, ""))
@@ -176,7 +176,7 @@ impl CombatAnimTable {
     /// `CombatAnimTable::PackKey` (0x00A3A340): the first field above the second above the third (`first << (second's bits +
     /// third's) | second << third's | third`), unmasked (the `OR`s at 0x00A3A357 and 0x00A3A359), so a value too wide for its
     /// field runs into the field above; the shifts x86's (0x00A3A351, 0x00A3A355).
-    pub fn pack_key(&self, first: u32, second: u32, third: u32) -> u32 {
+    fn pack_key(&self, first: u32, second: u32, third: u32) -> u32 {
         first.wrapping_shl(self.bits[1].wrapping_add(self.bits[2])) | second.wrapping_shl(self.bits[2]) | third
     }
 
@@ -230,7 +230,7 @@ impl CombatAnimTable {
 /// Table 102's columns as `CSCommandHandler::Initialize` (0x00747480) hands them to `Load`: the first field PiercingType
 /// (0x97F088C1), the second Position (0x0868DFA9), Appearance (0x052BEA01) and WeaponWield (0x1DE44006) in that order, the
 /// third Partsbased (0x79D3E5B1). `Commands::DeathblowStart` (0x00745E10) fills its three lists the same way round.
-pub const DEATHBLOW_COLUMNS: Columns<'static> = [
+const DEATHBLOW_COLUMNS: Columns<'static> = [
     &["PiercingType"],
     &["Position", "Appearance", "WeaponWield"],
     &["Partsbased"],

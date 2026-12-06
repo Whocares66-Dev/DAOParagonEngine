@@ -29,7 +29,6 @@ use crate::ai::ai_slice;
 use crate::game::Game;
 use crate::scripting::delivery::through_functions;
 use crate::world::properties::TOTAL;
-use crate::world::state::object::ObjectType;
 
 /// `PROPERTY_SIMPLE_THREAT_DECREASE_RATE`: the threat every entry gains each second, negative (-0.5 by the scripts'
 /// `AS_SetCommonStats`); the property's total, its modifier counted (`UpdateThreatTable` 0x006AB679).
@@ -212,9 +211,8 @@ pub fn threat_update(game: &mut Game<'_>, id: u32, ms: f32) {
         .iter()
         .map(|e| {
             world
-                .get(e.enemy)
-                .filter(|x| x.kind == ObjectType::Creature)
-                .and(world.place(e.enemy))
+                .place(e.enemy)
+                .filter(|_| crate::game::combat::is_creature(world, e.enemy))
                 .map_or(0.0, |x| proximity(at, x.position))
         })
         .collect();

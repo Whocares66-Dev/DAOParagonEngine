@@ -59,7 +59,7 @@ pub const PERCEPTION_CLASS_CONSTRUCTED: i32 = 9;
 
 /// How far one already perceived stays perceived, whatever the perception range, with no line of sight asked
 /// (`IsStillPerceived` 0x006A8D60 with its second argument 1: the float 60.0 against the ground distance).
-pub const KEEP_RANGE: f32 = 60.0;
+const KEEP_RANGE: f32 = 60.0;
 
 /// The eyes' height above a creature's position, for the line of sight (`FindPerceptionNewcomers` 0x006B8540, z + 1.8;
 /// `IsStillPerceived` 0x006A8D60 the same).
@@ -660,7 +660,7 @@ pub(crate) fn group_hostility_changed(world: &mut World, a: i32, b: i32) {
 /// (still a creature, 0x006B84AE) of group `of`, in ascending id; then, where `of` is the party's group (0x006B84F0), its
 /// cached IsHostile (+0x4E8, 0x006B8531) becomes its hostility to that group, its override counted
 /// (`IsCreatureHostileToGroup` 0x0064B9E0).
-pub(crate) fn queue_perceived_of_group(world: &mut World, creature: u32, of: i32) {
+fn queue_perceived_of_group(world: &mut World, creature: u32, of: i32) {
     let Some(me) = world.creature(creature) else { return };
     let queued: Vec<u32> = me
         .perception

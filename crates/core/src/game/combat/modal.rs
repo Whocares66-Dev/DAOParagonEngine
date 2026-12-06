@@ -22,12 +22,6 @@
 //! `Orders::UseAbility` 0x007F6690).
 
 use crate::game::Game;
-use crate::world::World;
-use crate::world::game::Data;
-
-/// script.ldf's `EFFECT_TYPE_SHAPECHANGE`.
-pub const TYPE_SHAPECHANGE: i32 = 1004;
-
 use crate::game::commands;
 use crate::game::commands::animation;
 use crate::game::commands::queue;
@@ -35,6 +29,11 @@ use crate::gui::quickbar;
 use crate::scripting::delivery;
 use crate::scripting::event_types::command_pending;
 use crate::tables::{abi_base, bitm_base};
+use crate::world::World;
+use crate::world::game::Data;
+
+/// script.ldf's `EFFECT_TYPE_SHAPECHANGE`.
+pub const TYPE_SHAPECHANGE: i32 = 1004;
 
 /// script.ldf's `EFFECT_DURATION_TYPE_INSTANT`.
 const DURATION_INSTANT: i32 = 1;
@@ -70,7 +69,7 @@ pub struct BlendTreeChange {
 /// and `quiet == 0` for on (0x0071DC78: 1, the tree put first in the creature's list, for a script's call, 0, last, for a
 /// save load's). `PlayAnimationStart` (0x00744870) queues sub-action 37 for the row and then sub-action 5 (0x007A2110) for
 /// the tree, which the host applies when the animation is done.
-pub(crate) fn queue_blend_tree(game: &mut Game<'_>, creature: u32, tree: String, on: bool, quiet: bool) {
+fn queue_blend_tree(game: &mut Game<'_>, creature: u32, tree: String, on: bool, quiet: bool) {
     let (row, kind, behaviour) = if on {
         (
             ANIM_MODAL_ENTER,
@@ -117,9 +116,7 @@ impl crate::game::combat::CreatureData {
             .find(|g| g.ability == ability)
             .map_or_else(|| i32::from(self.modal.contains(&ability)), |g| g.value)
     }
-}
 
-impl crate::game::combat::CreatureData {
     /// `CCCreatureStats::SetAbilityGuiAttribute` (0x00719A40): where the stats have their `CreatureAbilities`
     /// (`partyData`, `has_party_data`,
     /// [`crate::interface::quickbar::has_party_data`](crate::gui::quickbar::has_party_data)) and `FindInstance` found
@@ -452,6 +449,9 @@ mod tests {
         }
         fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
             None
+        }
+    }
+
     /// `command` run by `c`'s own script with `tables`: `ints` pushed in order, then the creature itself.
     fn run_on_self(world: &mut World, tables: &dyn crate::world::game::Data, c: u32, command: u16, ints: &[i32]) {
         let mut ops: Vec<Op> = ints.iter().map(|&i| Op::Const(Value::Int(i))).collect();
@@ -474,9 +474,6 @@ mod tests {
 
     fn appearance(world: &World, c: u32) -> i32 {
         world.model_state(c).unwrap().appearance
-    }
-
-        }
     }
 
     #[test]

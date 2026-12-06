@@ -105,13 +105,13 @@ const NEAR_CENTRE: f32 = 1e-6;
 
 /// `MeleeRing::ClampRadius` (0x007CACE0): a radius below [`MIN_RADIUS`] is raised to it; one at or above it, or NaN (the
 /// x87 compare's unordered result skips the store), is kept as it is.
-pub fn clamp_radius(radius: f32) -> f32 {
+fn clamp_radius(radius: f32) -> f32 {
     if radius < MIN_RADIUS { MIN_RADIUS } else { radius }
 }
 
 /// A ring's stored radius from its space: clamped (`ClampRadius`), then [`RADIUS_PAD`] added (`BuildPlaces` 0x007CB400,
 /// 0x007CB40E..0x007CB424).
-pub fn ring_radius(space: f32) -> f32 {
+fn ring_radius(space: f32) -> f32 {
     clamp_radius(space + MELEE_REACH) + RADIUS_PAD
 }
 
@@ -710,7 +710,7 @@ const FULL_TURN: f32 = 360.0;
 /// `WrapAngle` first, so it is in [0, 360] or not a number: a count past 64 bits, where `FISTP` stores the indefinite and the
 /// cast saturates, is not reached. The control word set to truncate (0x007CAE55..0x007CAE67) and the float round trip
 /// (0x007CAE4D) change nothing of a floored float, a whole number already.
-pub fn floor_to_place(degrees: f32) -> u32 {
+fn floor_to_place(degrees: f32) -> u32 {
     (degrees / STEP).floor() as i64 as u32
 }
 
@@ -718,7 +718,7 @@ pub fn floor_to_place(degrees: f32) -> u32 {
 /// negative one has the count added once (0x007CAFFB), so -1 is 39 but -41 stays -1, out of range; one past the last is
 /// taken modulo the count (`IDIV` 0x007CB008), so 40 is 0 and 85 is 5. Callers bounds-check what comes back
 /// (0x007CB2BF), so a still-negative index names no place.
-pub fn wrap_place_index(index: i32) -> i32 {
+fn wrap_place_index(index: i32) -> i32 {
     let count = PLACES as i32;
     if index < 0 {
         index + count
@@ -733,7 +733,7 @@ pub fn wrap_place_index(index: i32) -> i32 {
 /// not near-only (+9) unless `near_ok` (the claim's `dist < den`, the attacker inside the stand radius, `MeleeRing::Claim`
 /// 0x007CC2B0), and each of its `holders` — the perceived body (+0xC), guard (+0x14), margin (+0x1C) and claim (+0x18) — is
 /// nobody or the attacker itself.
-pub fn place_free(disabled: bool, near: bool, holders: [u32; 4], attacker: u32, near_ok: bool) -> bool {
+fn place_free(disabled: bool, near: bool, holders: [u32; 4], attacker: u32, near_ok: bool) -> bool {
     !disabled && (!near || near_ok) && holders.iter().all(|&h| h == OBJECT_INVALID || h == attacker)
 }
 
@@ -742,7 +742,7 @@ pub fn place_free(disabled: bool, near: bool, holders: [u32; 4], attacker: u32, 
 /// whole number already, so unchanged), then truncated to 64 bits (`FISTP` under the control word set to truncate,
 /// 0x007CAEA5..0x007CAEBB) and its low dword returned: a negative count is its two's complement, -1 is 0xFFFFFFFF. A quotient
 /// not a number, or one past what 64 bits hold, is the integer indefinite (0x8000000000000000), whose low dword is 0.
-pub fn ceil_to_place(degrees: f32) -> u32 {
+fn ceil_to_place(degrees: f32) -> u32 {
     /// 2^63, the first magnitude a 64-bit `FISTP` cannot hold.
     const TWO_POW_63: f32 = 9_223_372_036_854_775_808.0;
     let q = (degrees / STEP).ceil();
@@ -756,7 +756,7 @@ pub fn ceil_to_place(degrees: f32) -> u32 {
 /// (0x007CAD64..0x007CAD6B) it is `(360 - start) + end`, summed wider than a float and rounded to one once (0x007CAD6D..0x007CAD75);
 /// else, equal ends, an end above, or either not a number (the unordered compare jumps too), it is `end - start` as a float
 /// (0x007CAD60), so equal ends are no arc and 0 to 360 is a whole turn.
-pub fn arc_length(start: f32, end: f32) -> f32 {
+fn arc_length(start: f32, end: f32) -> f32 {
     if end < start {
         ((f64::from(FULL_TURN) - f64::from(start)) + f64::from(end)) as f32
     } else {
@@ -768,7 +768,7 @@ pub fn arc_length(start: f32, end: f32) -> f32 {
 /// taken off while it is above 360, so the range is closed, [0, 360]: an angle of 360, or a positive multiple of it, stays 360
 /// (not 0), which makes a full arc of 360 degrees a span of 360. Each turn is added or taken off as a float, one at a time, as
 /// `Angle::Wrap` stores it (0x004EDD93, 0x004EDDC8); an angle not a number is kept (0x004EDD8B, 0x004EDDBB).
-pub fn wrap_angle(angle: f32) -> f32 {
+fn wrap_angle(angle: f32) -> f32 {
     crate::math::angle::wrap_degrees(angle, 0.0, FULL_TURN)
 }
 
@@ -786,7 +786,7 @@ pub fn ring_facing(o: &ObjectPlace) -> f32 {
 /// The stand radius `MeleeRing::Claim` (0x007CC2B0) works from: the ring's stored radius less 0.1 (`FSUB double [0x00AE7D70]`
 /// at 0x007CC2FE, the double [`RADIUS_PAD`] widens to), plus the attacker's personal space, plus its ring offset, summed on the
 /// x87 stack and stored as a float once (0x007CC313).
-pub fn stand_radius(radius: f32, space: f32, offset: f32) -> f32 {
+fn stand_radius(radius: f32, space: f32, offset: f32) -> f32 {
     ((f64::from(radius) - f64::from(RADIUS_PAD)) + f64::from(space) + f64::from(offset)) as f32
 }
 
@@ -806,7 +806,7 @@ fn run_half(centre: Vec3, radius: f32, space: f32, den: f32) -> i32 {
 /// from place 1 up to the first that it does not (0x007CBA6C) or the last (0x007CBA77). The point is the ring's stored
 /// `radius` times `PlaceDirection` (0x007CB6B0) of place 0, each product rounded to a float (0x007CBA2B to 0x007CBA3B), added
 /// to the ring's `centre` (`ADDPS` 0x007CBA44): the ring where it stands, not at the origin.
-pub fn width_in_places(centre: Vec3, radius: f32, width: f32) -> u32 {
+fn width_in_places(centre: Vec3, radius: f32, width: f32) -> u32 {
     let point = place_direction(centre, radius, 0) * radius + centre.xy();
     let mut count = RUN_CENTRE as u32;
     for place in 1..PLACES {
@@ -825,7 +825,7 @@ pub fn width_in_places(centre: Vec3, radius: f32, width: f32) -> u32 {
 /// turn, centre to the first vertex, the first to the second, the second back to the centre (`Geometry::SegmentMeetsCircle`
 /// 0x004EB240, CALL 0x007CB7F4, 0x007CB81C and 0x007CB836, [`touches_edge`]), then the triangle
 /// (`Geometry::PointInTriangle` 0x004EB070, CALL 0x007CB84E, [`point_in_triangle`]).
-pub fn place_covered_by_circle(centre: Vec2, radius: f32, place: usize, point: Vec2, width: f32) -> bool {
+fn place_covered_by_circle(centre: Vec2, radius: f32, place: usize, point: Vec2, width: f32) -> bool {
     let vertex = |i: usize| centre + vertex_direction(i as f32 * STEP) * radius;
     let (e0, e1) = (vertex(place), vertex((place + 1) % PLACES));
     let (c, q) = (centre.extend(0.0), point.extend(0.0));
@@ -956,7 +956,7 @@ const STAND_POINT_MIN_STEP: f32 = 0.01;
 /// [`point_fits`]; where that does not fit and `near_ok` is set, it steps inward by
 /// max([`STAND_POINT_STEP_FRACTION`] * (far - near), [`STAND_POINT_MIN_STEP`]) from far - step, trying each radius while it
 /// is over `near` (0x007CBB73 and 0x007CBBD6, `TEST AH, 0x41`: r <= near stops). Answers the first point that fits.
-pub fn stand_point(
+fn stand_point(
     centre: Vec3,
     radius: f32,
     place: usize,
@@ -1022,7 +1022,7 @@ pub fn point_in_triangle(p: Vec2, a: Vec2, b: Vec2, c: Vec2) -> bool {
 /// 0x007CAE30). `WrapAngle` is closed at 360, but no bearing gets there: the least angle below 0 that `SignedAngleBetween`
 /// gives is acos of the float under 1, about -0.02 degrees, and 360 added to it is a float under 360; so the place is one of
 /// the 40. Where the attacker's place starts a claim (`Claim` 0x007CC2B0) and a body's run starts (0x007CC870, 0x007CC730).
-pub fn place_of_point(centre: Vec2, at: Vec2) -> u32 {
+fn place_of_point(centre: Vec2, at: Vec2) -> u32 {
     floor_to_place(bearing(at.x - centre.x, at.y - centre.y))
 }
 
@@ -1242,7 +1242,7 @@ pub(crate) fn clear_body(world: &mut World, owner: u32, who: u32) {
 /// Whether a place of a ring fits on the walk grid, and the height there: its circle of `space` free (the circle test
 /// 0x00A46FC0 from `MeleeRing::StandPoint` 0x007CBA90), the height the cell's. None where the area has no walk grid: the
 /// circle test answers 0 for an area with none (0x00A46FE0).
-pub fn ring_fits(grid: Option<&crate::ai::pathfinding::grid::WalkGrid>, at: Vec2, space: f32) -> Option<f32> {
+fn ring_fits(grid: Option<&crate::ai::pathfinding::grid::WalkGrid>, at: Vec2, space: f32) -> Option<f32> {
     let g = grid?;
     g.is_free_with(at, space, true, false).then(|| g.cell_height(at))
 }

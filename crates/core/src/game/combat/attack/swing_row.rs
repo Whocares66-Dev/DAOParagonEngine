@@ -27,7 +27,7 @@ use std::collections::BTreeMap;
 /// field WeaponWield (0x1DE44006), the second AttackerResult (0xE4D64BCE), the third none (TargetResult is never read). The
 /// swing (`CSSubActionHandler::Swing` 0x007A87C0) fills its lists the same way round: the hands' mask first, the merged
 /// result second, the third empty (0x007A89CB..0x007A8A0A).
-pub const SWING_COLUMNS: Columns<'static> = [&["WeaponWield"], &["AttackerResult"], &[]];
+const SWING_COLUMNS: Columns<'static> = [&["WeaponWield"], &["AttackerResult"], &[]];
 
 /// The swings' animation table and each attacker's last pick from it (`CombatAnimPicker`, 0x007AAA50).
 #[derive(Clone, Debug, Default, bevy_ecs::resource::Resource)]

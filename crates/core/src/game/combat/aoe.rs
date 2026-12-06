@@ -849,7 +849,7 @@ pub(crate) fn area_of_effect_effect_ended(world: &mut World, aoe: u32) {
 /// counter the pathfinder's cost and the counted free test read. Nothing for an area of effect on an object (stationary
 /// +0x4A4 clear), an area whose grid is not loaded (0x007E62C3), or one counted already (the placement is refused while the
 /// area lists it, 0x007E6100).
-pub(crate) fn count_on_walk_grid(world: &mut World, aoe: u32) {
+fn count_on_walk_grid(world: &mut World, aoe: u32) {
     let Some((area, at, a)) = world
         .aoe(aoe)
         .zip(world.place(aoe))
