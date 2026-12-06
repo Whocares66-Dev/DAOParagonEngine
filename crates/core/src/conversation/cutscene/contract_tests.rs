@@ -19,8 +19,7 @@ use crate::conversation::cutscene::player::bound_object;
 use crate::conversation::cutscene::player::get_camera_view;
 use crate::conversation::cutscene::player::starts;
 use crate::conversation::cutscene::step;
-use crate::conversation::cutscene::tests_support::near;
-use crate::conversation::cutscene::tests_support::near_turn;
+use crate::conversation::cutscene::tests_support::{FakeHost, cut, near, near_turn};
 use crate::game_modes::game_mode_controller::FrameHost;
 use crate::game_modes::game_mode_controller::NoHost;
 use crate::gui::GameMode;
@@ -143,33 +142,9 @@ fn the_clock_shows_the_nearest_frame_of_the_seconds_from_the_third_update() {
 /// A host whose curve 0 reads the cut's time and whose other curves read 0: no files, no ground.
 struct Timed;
 
-impl step::Host for Timed {
+impl FakeHost for Timed {
     fn value(&self, _: usize, _: usize, curve: usize, time: f32) -> f32 {
         if curve == 0 { time } else { 0.0 }
-    }
-    fn travel_at(&self, _: usize, _: usize, _: f32) -> (Option<Vec3>, Option<Quat>) {
-        (None, None)
-    }
-    fn travel_last_keys(&self, _: usize, _: usize) -> (Option<Vec3>, Option<Quat>) {
-        (None, None)
-    }
-    fn shake_tables(&self, _: usize, _: usize) -> Vec<Vec<f32>> {
-        Vec::new()
-    }
-    fn trace_ground_height(&self, _: Vec3, _: f32) -> Option<f32> {
-        None
-    }
-    fn has_stage_file(&self) -> bool {
-        false
-    }
-    fn stage_place(&self, _: &str) -> Option<(Vec3, Quat)> {
-        None
-    }
-    fn stage_camera(&self, _: usize, _: usize) -> Option<step::JumpPose> {
-        None
-    }
-    fn clip_is_overlay(&self, _: usize, _: usize) -> bool {
-        false
     }
 }
 
@@ -206,22 +181,10 @@ fn step_over(
     player: &mut step::PlayerState,
 ) {
     let n = actors.len();
-    let (look, mapped, clips, bound) = (vec![false; n], vec![false; n], vec![None; n], vec![None; n]);
     let ctx = step::Ctx {
-        actors,
         stage,
-        henchman: None,
-        auto_lift: 0.0,
-        conversation: false,
-        incoming: Vec3::ZERO,
         fps: FPS as f32,
-        grid: None,
-        light_occlusion: false,
-        has_look_at: &look,
-        mapped: &mapped,
-        transition_clip: &clips,
-        bound_at: &bound,
-        host: &Timed,
+        ..cut(actors, &Timed)
     };
     let intervals = actors.iter().flat_map(|a| &a.actions).map(|x| (x.start, x.stop));
     for time in step_times(intervals, [], before, t) {

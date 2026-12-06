@@ -1044,6 +1044,9 @@ pub fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorSta
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::conversation::cutscene::euler;
+    use crate::conversation::cutscene::tests_support::{FakeHost, NOWHERE, UNTURNED, cut};
+    use std::f32::consts::FRAC_PI_2;
 
     /// Where the turn of `ActionOrientationFollowsCurve::Update` (0x007CFD60) for `velocity` on `stage` points the actor's
     /// forward (+y) and up (+z).
@@ -1059,26 +1062,18 @@ mod tests {
     /// counter-clockwise, so a velocity along +x is -90 degrees and the actor faces +x, one along -x +90, a diagonal 45.
     #[test]
     fn action_orientation_follows_curve_update_0x007cfd60_faces_the_actor_along_its_velocity() {
-        assert!(near(
-            follows(Vec3::new(1.0, 0.0, 0.0), UNTURNED).0,
-            Vec3::new(1.0, 0.0, 0.0)
-        ));
-        assert!(near(
-            follows(Vec3::new(-1.0, 0.0, 0.0), UNTURNED).0,
-            Vec3::new(-1.0, 0.0, 0.0)
-        ));
-        assert!(near(
-            follows(Vec3::new(0.0, -2.0, 0.0), UNTURNED).0,
-            Vec3::new(0.0, -1.0, 0.0)
-        ));
         let h = std::f32::consts::FRAC_1_SQRT_2;
-        assert!(near(
-            follows(Vec3::new(-1.0, 1.0, 0.0), UNTURNED).0,
-            Vec3::new(-h, h, 0.0)
-        ));
+        for (velocity, facing) in [
+            (Vec3::new(1.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0)),
+            (Vec3::new(-1.0, 0.0, 0.0), Vec3::new(-1.0, 0.0, 0.0)),
+            (Vec3::new(0.0, -2.0, 0.0), Vec3::new(0.0, -1.0, 0.0)),
+            (Vec3::new(-1.0, 1.0, 0.0), Vec3::new(-h, h, 0.0)),
+        ] {
+            assert!(near(follows(velocity, UNTURNED).0, facing), "{velocity:?}");
+        }
         let yaw_of_x = heading_turn(Vec3::new(1.0, 0.0, 0.0), UNTURNED);
         assert!(
-            yaw_of_x.dot(super::super::euler(-90.0, 0.0, 0.0)).abs() > 1.0 - 1e-5,
+            yaw_of_x.dot(euler(-90.0, 0.0, 0.0)).abs() > 1.0 - 1e-5,
             "a yaw of -90 degrees"
         );
     }
@@ -1092,17 +1087,6 @@ mod tests {
         assert!(near(flat, climbing), "z and length ignored");
         assert!(near(up, Vec3::new(0.0, 0.0, 1.0)));
         assert!(near(climbing_up, Vec3::new(0.0, 0.0, 1.0)), "no pitch, no roll");
-    }
-
-    /// 0x007CFD60 sets its turn through `SetStageLocalOrientation` (0x007CF6B0): the stage's orientation times it, so the
-    /// heading is the stage's.
-    #[test]
-    fn action_orientation_follows_curve_update_0x007cfd60_turns_in_the_stages_frame() {
-        let q = Quat::from_rotation_z(0.5);
-        let stage = (Vec3::new(10.0, 20.0, 0.0), q);
-        let (forward, up) = follows(Vec3::new(1.0, 0.0, 0.0), stage);
-        assert!(near(forward, q.rotate(Vec3::new(1.0, 0.0, 0.0))));
-        assert!(near(up, Vec3::new(0.0, 0.0, 1.0)));
     }
 
     /// A zero velocity (no position track has stored one) is `ToAngle` 0: the actor faces the stage's +y.
@@ -1122,7 +1106,13 @@ mod tests {
         ground: Option<f32>,
     }
 
-    impl Host for Flat {
+    /// Fixture: a [`Flat`] host whose curves are all 0, with no ground.
+    const FLAT: Flat = Flat {
+        value: 0.0,
+        ground: None,
+    };
+
+    impl FakeHost for Flat {
         fn value(&self, _: usize, _: usize, _: usize, _: f32) -> f32 {
             self.value
         }
@@ -1137,18 +1127,6 @@ mod tests {
         }
         fn trace_ground_height(&self, _: Vec3, _: f32) -> Option<f32> {
             self.ground
-        }
-        fn has_stage_file(&self) -> bool {
-            false
-        }
-        fn stage_place(&self, _: &str) -> Option<(Vec3, Quat)> {
-            None
-        }
-        fn stage_camera(&self, _: usize, _: usize) -> Option<JumpPose> {
-            None
-        }
-        fn clip_is_overlay(&self, _: usize, _: usize) -> bool {
-            false
         }
     }
 
@@ -1176,46 +1154,44 @@ mod tests {
     }
 
     /// One actor's step at `t` over `actors`, with the stage at the origin unturned.
-    fn run(actors: &[Actor], host: &Flat, t: f32, state: &mut ActorState, player: &mut PlayerState) {
-        let n = actors.len();
+    fn run(actors: &[Actor], host: &dyn Host, t: f32, state: &mut ActorState, player: &mut PlayerState) {
         let ctx = Ctx {
-            actors,
-            stage: (Vec3::ZERO, Quat::IDENTITY),
-            henchman: None,
             auto_lift: 0.25,
-            conversation: false,
-            incoming: Vec3::ZERO,
-            fps: 30.0,
-            grid: None,
-            light_occlusion: false,
-            has_look_at: &vec![false; n],
-            mapped: &vec![false; n],
-            transition_clip: &vec![None; n],
-            bound_at: &vec![None; n],
-            host,
+            ..cut(actors, host)
         };
-        advance(&ctx, 0, t, true, &vec![None; n], state, player);
+        advance(&ctx, 0, t, true, &NOWHERE, state, player);
     }
 
-    /// A camera actor (id 7) whose one JumpToCamera is live from 0 to 10, stepped at `t` over `host` (the counting
-    /// stage-camera host `Cameras`, below).
+    /// A host whose stage file has `camera` for every JumpToCamera, counting how often it is asked.
+    #[derive(Default)]
+    struct Cameras {
+        camera: Option<JumpPose>,
+        asked: std::cell::Cell<usize>,
+    }
+
+    impl FakeHost for Cameras {
+        fn has_stage_file(&self) -> bool {
+            true
+        }
+        fn stage_camera(&self, _: usize, _: usize) -> Option<JumpPose> {
+            self.asked.set(self.asked.get() + 1);
+            self.camera
+        }
+    }
+
+    /// [`run`] from a fresh actor and player: their states after the step.
+    fn ran(actors: &[Actor], host: &dyn Host, t: f32) -> (ActorState, PlayerState) {
+        let (mut state, mut player) = (ActorState::default(), PlayerState::default());
+        run(actors, host, t, &mut state, &mut player);
+        (state, player)
+    }
+
+    /// A camera actor (id 7) whose one JumpToCamera is live from 0 to 10, stepped at `t` over `host`.
     fn jump_to_camera_at(host: &Cameras, t: f32, state: &mut ActorState) {
         let actors = [actor(7, vec![action(ActionKind::JumpToCamera, 10, 0.0, 10.0)])];
         let ctx = Ctx {
-            actors: &actors,
             stage: (Vec3::new(5.0, 0.0, 0.0), Quat::from_rotation_z(0.5)),
-            henchman: None,
-            auto_lift: 0.0,
-            conversation: false,
-            incoming: Vec3::ZERO,
-            fps: 30.0,
-            grid: None,
-            light_occlusion: false,
-            has_look_at: &[false],
-            mapped: &[false],
-            transition_clip: &[None],
-            bound_at: &[None],
-            host,
+            ..cut(&actors, host)
         };
         advance(&ctx, 0, t, true, &[None], state, &mut PlayerState::default());
     }
@@ -1229,15 +1205,17 @@ mod tests {
         }
     }
 
-    /// 0x007DF318, 0x007DF45D: the camera is found by the action's first update alone (the done byte +0x46); every later
-    /// one puts back that pose without asking for the stage camera again.
+    /// 0x007DF318, 0x007DF45D: the camera is found by the action's first update alone (the done byte +0x46, which the
+    /// constructor 0x007DC450 clears at 0x007DC55D); every later one puts back that pose without asking for the stage
+    /// camera again.
     #[test]
     fn action_jump_to_camera_update_0x007df2f0_finds_its_camera_once() {
         let host = Cameras {
             camera: Some(stage_camera_pose()),
-            asked: std::cell::Cell::new(0),
+            ..Cameras::default()
         };
         let mut state = ActorState::default();
+        assert!(state.jumps.is_empty(), "no pose found before any update");
         jump_to_camera_at(&host, 1.0, &mut state);
         jump_to_camera_at(&host, 2.0, &mut state);
         jump_to_camera_at(&host, 3.0, &mut state);
@@ -1245,19 +1223,18 @@ mod tests {
         assert_eq!(state.position, Some(stage_camera_pose().position));
     }
 
-    /// 0x007DF45D with no `PlaceStageCamera` placing anything: the pose stays the constructor's, the world's origin
-    /// unturned (not the stage's place) with a field of view of [`STAGE_CAMERA_DEFAULT_FOV`], and it is not looked for again.
+    /// 0x007DF45D with no `PlaceStageCamera` placing anything: the pose stays the constructor's (0x007DC450: +0x50..+0x58
+    /// zero, +0x60..+0x6C the unit quaternion, +0x70 the 60.0 at 0x00ADEF18), the world's origin unturned (not the stage's
+    /// place) with a field of view of [`STAGE_CAMERA_DEFAULT_FOV`], and it is not looked for again.
     #[test]
     fn action_jump_to_camera_update_0x007df2f0_without_a_camera_takes_the_constructors_pose() {
-        let host = Cameras {
-            camera: None,
-            asked: std::cell::Cell::new(0),
-        };
+        let host = Cameras::default();
         let mut state = ActorState::default();
         jump_to_camera_at(&host, 1.0, &mut state);
         assert_eq!(state.position, Some(Vec3::ZERO));
         assert_eq!(state.orientation, Some(Quat::IDENTITY));
         assert_eq!(state.fov, Some(STAGE_CAMERA_DEFAULT_FOV));
+        assert_eq!(STAGE_CAMERA_DEFAULT_FOV, 60.0);
         jump_to_camera_at(&host, 2.0, &mut state);
         assert_eq!(host.asked.get(), 1);
     }
@@ -1268,7 +1245,7 @@ mod tests {
     fn action_jump_to_camera_update_0x007df2f0_puts_the_pose_back_on_every_update() {
         let host = Cameras {
             camera: Some(stage_camera_pose()),
-            asked: std::cell::Cell::new(0),
+            ..Cameras::default()
         };
         let mut state = ActorState::default();
         jump_to_camera_at(&host, 1.0, &mut state);
@@ -1302,7 +1279,7 @@ mod tests {
         let ground = [(1.0, false), (50.0, false)];
         let trace = |at: Vec3, range: f32| {
             let below: Vec<(f32, bool)> = ground.iter().copied().filter(|h| h.0 <= at.z + range).collect();
-            crate::conversation::cutscene::actor::trace_ground_height(&below)
+            super::super::actor::trace_ground_height(&below)
         };
         assert_eq!(snap_to_walkmesh(Vec3::ZERO, trace), Some(Vec3::new(0.0, 0.0, 1.0)));
         // From well above both the far ray would have found the floor, as the near one does from there.
@@ -1332,16 +1309,6 @@ mod tests {
         assert_eq!(snap_to_walkmesh(Vec3::new(1.0, 2.0, 3.0), |_, _| None), None);
     }
 
-    /// A snap changes only the height: x and y are the place's, z the ground's, whichever ray met it.
-    #[test]
-    fn snap_to_walkmesh_0x007da4f0_changes_only_the_height() {
-        let at = Vec3::new(-7.0, 11.0, 3.0);
-        for range in [SNAP_NEAR_RANGE, SNAP_FAR_RANGE] {
-            let snapped = snap_to_walkmesh(at, |_, r| (r == range).then_some(8.0));
-            assert_eq!(snapped, Some(Vec3::new(-7.0, 11.0, 8.0)), "the ray from {range}");
-        }
-    }
-
     /// 0x007DC890: the snapped z less the place's world z (0x007DC913), up where the ground is above and down where below.
     #[test]
     fn get_ground_delta_is_the_snapped_z_less_the_places_world_z() {
@@ -1358,17 +1325,11 @@ mod tests {
     #[test]
     fn get_ground_delta_snaps_the_place_turned_and_moved_by_the_stage() {
         // A quarter turn about x lifts the local +y place to +z: (0, 2, 0) is (10, 0, 3) in the world.
-        let stage = (
-            Vec3::new(10.0, 0.0, 1.0),
-            Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
-        );
+        let stage = (Vec3::new(10.0, 0.0, 1.0), Quat::from_rotation_x(FRAC_PI_2));
         let ground = |p: Vec3, _: f32| near(p, Vec3::new(10.0, 0.0, 3.0)).then_some(4.0);
         assert!((get_ground_delta(Vec3::new(0.0, 2.0, 0.0), stage, ground) - 1.0).abs() < 1e-5);
         // A quarter turn about z moves the local +x place to +y: ground under (11, 0) is not under (10, 1).
-        let turned = (
-            Vec3::new(10.0, 0.0, 0.0),
-            Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
-        );
+        let turned = (Vec3::new(10.0, 0.0, 0.0), Quat::from_rotation_z(FRAC_PI_2));
         let under = |p: Vec3, _: f32| near(p, Vec3::new(10.0, 1.0, 0.0)).then_some(2.0);
         assert!((get_ground_delta(Vec3::new(1.0, 0.0, 0.0), turned, under) - 2.0).abs() < 1e-5);
         let elsewhere = |p: Vec3, _: f32| near(p, Vec3::new(11.0, 0.0, 0.0)).then_some(2.0);
@@ -1387,22 +1348,9 @@ mod tests {
     /// trace is asked at the stage's own position, however the stage is turned, and the delta is against the stage's z.
     #[test]
     fn get_ground_delta_of_a_place_the_stage_lacks_is_the_grounds_at_the_stage() {
-        let stage = (
-            Vec3::new(4.0, -6.0, 2.0),
-            Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
-        );
+        let stage = (Vec3::new(4.0, -6.0, 2.0), Quat::from_rotation_x(FRAC_PI_2));
         let ground = |p: Vec3, _: f32| near(p, Vec3::new(4.0, -6.0, 2.0)).then_some(2.75);
         assert!((get_ground_delta(Vec3::ZERO, stage, ground) - 0.75).abs() < 1e-5);
-    }
-
-    /// 0x007DA4F0 under 0x007DC890: the near ray (from [`SNAP_NEAR_RANGE`] above) wins over the far one; the far ray (from
-    /// [`SNAP_FAR_RANGE`]) only counts where the near one meets nothing.
-    #[test]
-    fn get_ground_delta_takes_the_near_ray_before_the_far_one() {
-        let ledge = |_: Vec3, range: f32| Some(if range == SNAP_NEAR_RANGE { 0.5 } else { 9.0 });
-        assert!((get_ground_delta(Vec3::ZERO, UNTURNED, ledge) - 0.5).abs() < 1e-5);
-        let far_only = |_: Vec3, range: f32| (range == SNAP_FAR_RANGE).then_some(9.0);
-        assert!((get_ground_delta(Vec3::ZERO, UNTURNED, far_only) - 9.0).abs() < 1e-5);
     }
 
     /// 0x007DC720: with no stage file the pose is the constructor's, the origin unmoved and the stage's turn alone.
@@ -1438,19 +1386,7 @@ mod tests {
         ground: Option<f32>,
     }
 
-    impl Host for Staged {
-        fn value(&self, _: usize, _: usize, _: usize, _: f32) -> f32 {
-            0.0
-        }
-        fn travel_at(&self, _: usize, _: usize, _: f32) -> (Option<Vec3>, Option<Quat>) {
-            (None, None)
-        }
-        fn travel_last_keys(&self, _: usize, _: usize) -> (Option<Vec3>, Option<Quat>) {
-            (None, None)
-        }
-        fn shake_tables(&self, _: usize, _: usize) -> Vec<Vec<f32>> {
-            Vec::new()
-        }
+    impl FakeHost for Staged {
         fn trace_ground_height(&self, _: Vec3, _: f32) -> Option<f32> {
             self.ground
         }
@@ -1458,18 +1394,7 @@ mod tests {
             true
         }
         fn stage_place(&self, tag: &str) -> Option<(Vec3, Quat)> {
-            (tag == "a").then(|| {
-                (
-                    Vec3::new(0.5, 0.5, 0.0),
-                    Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
-                )
-            })
-        }
-        fn stage_camera(&self, _: usize, _: usize) -> Option<JumpPose> {
-            None
-        }
-        fn clip_is_overlay(&self, _: usize, _: usize) -> bool {
-            false
+            (tag == "a").then(|| (Vec3::new(0.5, 0.5, 0.0), Quat::from_rotation_z(FRAC_PI_2)))
         }
     }
 
@@ -1480,20 +1405,10 @@ mod tests {
         let actors = [actor(7, vec![x])];
         let grid = two_cell_grid();
         let ctx = Ctx {
-            actors: &actors,
             stage,
-            henchman: None,
-            auto_lift: 0.0,
-            conversation: false,
-            incoming: Vec3::ZERO,
-            fps: 30.0,
             grid: Some(&grid),
             light_occlusion: true,
-            has_look_at: &[false],
-            mapped: &[false],
-            transition_clip: &[None],
-            bound_at: &[None],
-            host,
+            ..cut(&actors, host)
         };
         let mut player = PlayerState::default();
         update_action(&ctx, 0, 0, t, state, &mut player);
@@ -1504,12 +1419,7 @@ mod tests {
     #[test]
     fn action_jump_to_place_update_0x007dc720_finds_the_pose_once() {
         let mut state = ActorState::default();
-        jump_at(
-            &Staged { ground: Some(2.0) },
-            (Vec3::ZERO, Quat::IDENTITY),
-            1.0,
-            &mut state,
-        );
+        jump_at(&Staged { ground: Some(2.0) }, UNTURNED, 1.0, &mut state);
         let first = (state.position, state.orientation);
         assert_eq!(first.0, Some(Vec3::new(0.5, 0.5, 2.0)));
         jump_at(
@@ -1534,20 +1444,9 @@ mod tests {
         let actors = [actor(7, actions)];
         let grid = two_cell_grid();
         let ctx = Ctx {
-            actors: &actors,
-            stage: (Vec3::ZERO, Quat::IDENTITY),
-            henchman: None,
-            auto_lift: 0.0,
-            conversation: false,
-            incoming: Vec3::ZERO,
-            fps: 30.0,
             grid: Some(&grid),
             light_occlusion: true,
-            has_look_at: &[false],
-            mapped: &[false],
-            transition_clip: &[None],
-            bound_at: &[None],
-            host,
+            ..cut(&actors, host)
         };
         for n in 0..actors[0].actions.len() {
             action_jump_to_place_on_bind(&ctx, 0, n, state);
@@ -1562,7 +1461,7 @@ mod tests {
             && state.base == at
             && state
                 .orientation
-                .is_some_and(|q| same_turn(q, Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)))
+                .is_some_and(|q| same_turn(q, Quat::from_rotation_z(FRAC_PI_2)))
             && state.jumps.contains_key(&n)
     }
 
@@ -1616,12 +1515,7 @@ mod tests {
         bound_with(&Staged { ground: Some(2.0) }, vec![jump_from(0.0)], &mut state);
         let found = (state.position, state.orientation);
         state.position = Some(Vec3::new(9.0, 9.0, 9.0));
-        jump_at(
-            &Staged { ground: Some(7.0) },
-            (Vec3::ZERO, Quat::IDENTITY),
-            1.0,
-            &mut state,
-        );
+        jump_at(&Staged { ground: Some(7.0) }, UNTURNED, 1.0, &mut state);
         assert_eq!((state.position, state.orientation), found);
         assert_eq!(state.position, Some(Vec3::new(0.5, 0.5, 2.0)));
     }
@@ -1656,20 +1550,10 @@ mod tests {
     #[test]
     fn action_jump_to_place_update_0x007dc720_snaps_where_ground_is_met() {
         let mut snapped = ActorState::default();
-        jump_at(
-            &Staged { ground: Some(2.0) },
-            (Vec3::ZERO, Quat::IDENTITY),
-            1.0,
-            &mut snapped,
-        );
+        jump_at(&Staged { ground: Some(2.0) }, UNTURNED, 1.0, &mut snapped);
         assert_eq!(snapped.position, Some(Vec3::new(0.5, 0.5, 2.0)));
         let mut unsnapped = ActorState::default();
-        jump_at(
-            &Staged { ground: None },
-            (Vec3::ZERO, Quat::IDENTITY),
-            1.0,
-            &mut unsnapped,
-        );
+        jump_at(&Staged { ground: None }, UNTURNED, 1.0, &mut unsnapped);
         assert_eq!(unsnapped.position, Some(Vec3::new(0.5, 0.5, 0.0)));
     }
 
@@ -1678,13 +1562,10 @@ mod tests {
     #[test]
     fn action_jump_to_place_update_0x007dc720_places_the_model_and_turns_it() {
         let mut state = ActorState::default();
-        jump_at(&Staged { ground: None }, (Vec3::ZERO, Quat::IDENTITY), 1.0, &mut state);
+        jump_at(&Staged { ground: None }, UNTURNED, 1.0, &mut state);
         assert_eq!(state.subset.held, Some(4));
         let turn = state.orientation.expect("the jump turns the actor");
-        assert!(
-            same_turn(turn, Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)),
-            "{turn:?}"
-        );
+        assert!(same_turn(turn, Quat::from_rotation_z(FRAC_PI_2)), "{turn:?}");
     }
 
     /// 0x007DC835..0x007DC847 and 0x007DC874: on a turned stage a place found is turned by the stage and moved by its
@@ -1692,7 +1573,7 @@ mod tests {
     /// place), its turn the stage's alone.
     #[test]
     fn action_jump_to_place_update_0x007dc720_places_through_a_turned_stage() {
-        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let quarter = Quat::from_rotation_z(FRAC_PI_2);
         let own = Quat::from_rotation_x(0.5);
         let places = |tag: &str| (tag == "a").then_some((Vec3::new(1.0, 0.0, 0.0), own));
         let s = Vec3::new(10.0, 0.0, 3.0);
@@ -1710,7 +1591,7 @@ mod tests {
     /// file has it.
     #[test]
     fn action_jump_to_place_update_0x007dc720_snaps_the_world_place_found_or_not() {
-        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let quarter = Quat::from_rotation_z(FRAC_PI_2);
         let places = |tag: &str| match tag {
             "a" => Some((Vec3::new(1.0, 0.0, 0.0), Quat::IDENTITY)),
             "b" => Some((Vec3::new(4.0, 0.0, 0.0), Quat::IDENTITY)),
@@ -1746,14 +1627,14 @@ mod tests {
     /// look-at less the place, both as the file has them: along +x is -90 degrees. The stage then turns it on the left.
     #[test]
     fn action_jump_to_place_update_0x007dc720_faces_the_look_at_by_its_file_offset() {
-        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let quarter = Quat::from_rotation_z(FRAC_PI_2);
         let places = |tag: &str| match tag {
             "a" => Some((Vec3::new(1.0, 1.0, 0.0), Quat::from_rotation_x(0.5))),
             "b" => Some((Vec3::new(4.0, 1.0, 0.0), Quat::IDENTITY)),
             _ => None,
         };
         let (_, turn) = jump_to_place_pose(true, places, "a", "b", Vec3::ZERO, quarter, |p| p);
-        let yaw = Quat::from_rotation_z(-std::f32::consts::FRAC_PI_2);
+        let yaw = Quat::from_rotation_z(-FRAC_PI_2);
         assert!(same_turn(turn, quarter * yaw), "{turn:?}");
         assert!(
             near(turn.rotate(Vec3::Y), Vec3::Y),
@@ -1783,12 +1664,8 @@ mod tests {
                 action(ActionKind::AutoAdjustHeight, 30, 0.0, 2.0),
             ],
         )];
-        let host = Flat {
-            value: 2.0,
-            ground: None,
-        };
-        let (mut state, mut player) = (ActorState::default(), PlayerState::default());
-        run(&actors, &host, 1.0, &mut state, &mut player);
+        let host = Flat { value: 2.0, ..FLAT };
+        let (mut state, mut player) = ran(&actors, &host, 1.0);
         assert_eq!(state.position, Some(Vec3::new(2.0, 2.0, 2.25)));
         run(&actors, &host, 1.5, &mut state, &mut player);
         assert_eq!(
@@ -1801,55 +1678,15 @@ mod tests {
     /// A host whose curve number c reads, at a time, 100 c plus that time: the value tells which curve was read and when.
     struct Curves;
 
-    impl Host for Curves {
+    impl FakeHost for Curves {
         fn value(&self, _: usize, _: usize, curve: usize, time: f32) -> f32 {
             100.0 * curve as f32 + time
-        }
-        fn travel_at(&self, _: usize, _: usize, _: f32) -> (Option<Vec3>, Option<Quat>) {
-            (None, None)
-        }
-        fn travel_last_keys(&self, _: usize, _: usize) -> (Option<Vec3>, Option<Quat>) {
-            (None, None)
-        }
-        fn shake_tables(&self, _: usize, _: usize) -> Vec<Vec<f32>> {
-            Vec::new()
-        }
-        fn trace_ground_height(&self, _: Vec3, _: f32) -> Option<f32> {
-            None
-        }
-        fn has_stage_file(&self) -> bool {
-            false
-        }
-        fn stage_place(&self, _: &str) -> Option<(Vec3, Quat)> {
-            None
-        }
-        fn stage_camera(&self, _: usize, _: usize) -> Option<JumpPose> {
-            None
-        }
-        fn clip_is_overlay(&self, _: usize, _: usize) -> bool {
-            false
         }
     }
 
     /// One action's update at the cut's time `t` over a [`Curves`] host, the stage at the origin unturned.
     fn update_with_curves(actors: &[Actor], t: f32) -> ActorState {
-        let n = actors.len();
-        let ctx = Ctx {
-            actors,
-            stage: (Vec3::ZERO, Quat::IDENTITY),
-            henchman: None,
-            auto_lift: 0.0,
-            conversation: false,
-            incoming: Vec3::ZERO,
-            fps: 30.0,
-            grid: None,
-            light_occlusion: false,
-            has_look_at: &vec![false; n],
-            mapped: &vec![false; n],
-            transition_clip: &vec![None; n],
-            bound_at: &vec![None; n],
-            host: &Curves,
-        };
+        let ctx = cut(actors, &Curves);
         let (mut state, mut player) = (ActorState::default(), PlayerState::default());
         update_action(&ctx, 0, 0, t, &mut state, &mut player);
         state
@@ -1875,50 +1712,15 @@ mod tests {
         assert_eq!(update_with_curves(&actors, 5.0).light.radius, Some(5.0));
     }
 
-    /// A light-radius action from `start` to 9 updated at the cut's time `t` over a [`Curves`] host, with frames of
-    /// 1 / `fps`.
-    fn light_radius_update(start: f32, t: f32, fps: f32, state: &mut ActorState) {
-        light_update(ActionKind::LightRadius, start, t, fps, state);
-    }
-
-    /// A light-intensity action from `start` to 9 updated at the cut's time `t` over a [`Curves`] host, with frames of
-    /// 1 / `fps`.
-    fn light_intensity_update(start: f32, t: f32, fps: f32, state: &mut ActorState) {
-        light_update(ActionKind::LightIntensity, start, t, fps, state);
-    }
-
     /// A light action of `kind` from `start` to 9 updated at the cut's time `t` over a [`Curves`] host, with frames of
     /// 1 / `fps`.
     fn light_update(kind: ActionKind, start: f32, t: f32, fps: f32, state: &mut ActorState) {
         let actors = [actor(7, vec![action(kind, 10, start, 9.0)])];
         let ctx = Ctx {
-            actors: &actors,
-            stage: (Vec3::ZERO, Quat::IDENTITY),
-            henchman: None,
-            auto_lift: 0.0,
-            conversation: false,
-            incoming: Vec3::ZERO,
             fps,
-            grid: None,
-            light_occlusion: false,
-            has_look_at: &[false],
-            mapped: &[false],
-            transition_clip: &[None],
-            bound_at: &[None],
-            host: &Curves,
+            ..cut(&actors, &Curves)
         };
         update_action(&ctx, 0, 0, t, state, &mut PlayerState::default());
-    }
-
-    /// A head tracking from `start` to 9 of an actor with a look-at, updated at the cut's time `t` with frames of a tenth
-    /// of a second.
-    fn headtracking_update(start: f32, t: f32, state: &mut ActorState) {
-        headtracking_update_with(false, start, t, state);
-    }
-
-    /// [`headtracking_update`] for a head tracking whose RealignStart (+0x30) is `realign_start`.
-    fn headtracking_update_with(realign_start: bool, start: f32, t: f32, state: &mut ActorState) {
-        headtracking_at(realign_start, true, 10.0, start, t, state);
     }
 
     /// A head tracking from `start` to 9, its RealignStart `realign_start`, of an actor with a look-at or not, updated at the
@@ -1929,20 +1731,9 @@ mod tests {
         let actors = [actor(7, vec![tracking])];
         let has_look_at = [look_at];
         let ctx = Ctx {
-            actors: &actors,
-            stage: (Vec3::ZERO, Quat::IDENTITY),
-            henchman: None,
-            auto_lift: 0.0,
-            conversation: false,
-            incoming: Vec3::ZERO,
             fps,
-            grid: None,
-            light_occlusion: false,
             has_look_at: &has_look_at,
-            mapped: &[false],
-            transition_clip: &[None],
-            bound_at: &[None],
-            host: &Curves,
+            ..cut(&actors, &Curves)
         };
         update_action(&ctx, 0, 0, t, state, &mut PlayerState::default());
     }
@@ -2055,7 +1846,7 @@ mod tests {
     #[test]
     fn action_headtracking_0x007da820_applied_time_starts_at_zero() {
         let mut state = ActorState::default();
-        headtracking_update(2.0, 2.35, &mut state);
+        headtracking_at(false, true, 10.0, 2.0, 2.35, &mut state);
         assert!((state.head_applied[&0] - 0.3).abs() < 1e-5, "{:?}", state.head_applied);
         assert!(state.realign.applied);
     }
@@ -2065,7 +1856,7 @@ mod tests {
     #[test]
     fn action_headtracking_0x007da820_no_step_is_due_at_the_start() {
         let mut state = ActorState::default();
-        headtracking_update(2.0, 2.0, &mut state);
+        headtracking_at(false, true, 10.0, 2.0, 2.0, &mut state);
         assert_eq!(state.head_applied[&0], 0.0);
         assert!(!state.realign.applied);
     }
@@ -2075,10 +1866,10 @@ mod tests {
     #[test]
     fn action_headtracking_0x007da820_realign_start_as_stored_decides_the_first_update() {
         let mut set = ActorState::default();
-        headtracking_update_with(true, 2.0, 2.0, &mut set);
+        headtracking_at(true, true, 10.0, 2.0, 2.0, &mut set);
         assert!(set.realign_due);
         let mut clear = ActorState::default();
-        headtracking_update_with(false, 2.0, 2.0, &mut clear);
+        headtracking_at(false, true, 10.0, 2.0, 2.0, &mut clear);
         assert!(!clear.realign_due);
     }
 
@@ -2087,238 +1878,128 @@ mod tests {
     #[test]
     fn action_headtracking_0x007da820_applied_time_carries_between_updates() {
         let mut state = ActorState::default();
-        headtracking_update(2.0, 2.35, &mut state);
-        headtracking_update(2.0, 2.55, &mut state);
+        headtracking_at(false, true, 10.0, 2.0, 2.35, &mut state);
+        headtracking_at(false, true, 10.0, 2.0, 2.55, &mut state);
         assert!((state.head_applied[&0] - 0.5).abs() < 1e-5, "{:?}", state.head_applied);
         state.realign.step();
-        headtracking_update(2.0, 2.56, &mut state);
+        headtracking_at(false, true, 10.0, 2.0, 2.56, &mut state);
         assert!((state.head_applied[&0] - 0.5).abs() < 1e-5, "{:?}", state.head_applied);
         assert!(!state.realign.applied);
     }
 
-    /// 0x007D3520 pushes curve number 0 (`PUSH 0x0` at 0x007D3529) to `EvalCurve`: the radius is the action's first
-    /// curve, not its second or third ([`Curves`] reads 100 c plus the time).
-    #[test]
-    fn action_light_radius_update_0x007d3520_reads_curve_0() {
-        let mut state = ActorState::default();
-        light_radius_update(0.0, 2.0, 30.0, &mut state);
-        assert_eq!(state.light.radius, Some(2.0));
-    }
+    /// The light actions: the radius (update 0x007D3520, `SetLightRadius` 0x007D0B80), the intensity (0x007D3550,
+    /// `SetLightIntensity` 0x007D0C80) and the colour (0x007D3580, `SetLightColor` 0x007D0C00).
+    const LIGHTS: [ActionKind; 3] = [
+        ActionKind::LightRadius,
+        ActionKind::LightIntensity,
+        ActionKind::LightColor,
+    ];
 
-    /// 0x007D3520 hands `EvalCurve`'s value to `SetLightRadius` as it is (0x007D3532 to 0x007D3539): no clamp, a negative
-    /// or a large curve value is the radius.
-    #[test]
-    fn action_light_radius_update_0x007d3520_passes_the_value_unchanged() {
-        let actors = [actor(7, vec![action(ActionKind::LightRadius, 10, 0.0, 2.0)])];
-        for value in [-3.0, 0.0, 1000.0] {
-            let host = Flat { value, ground: None };
-            let (mut state, mut player) = (ActorState::default(), PlayerState::default());
-            run(&actors, &host, 1.0, &mut state, &mut player);
-            assert_eq!(state.light.radius, Some(value));
+    /// What a light action of `kind` last wrote of `light`: the radius or the intensity, or the colour's red, green and
+    /// blue.
+    fn light_written(kind: ActionKind, light: &Light) -> Option<Vec<f32>> {
+        match kind {
+            ActionKind::LightRadius => light.radius.map(|r| vec![r]),
+            ActionKind::LightIntensity => light.intensity.map(|i| vec![i]),
+            _ => light.colour.map(|c| c.to_vec()),
         }
     }
 
-    /// 0x007D3520 keeps no state of its own: each update writes the radius again, the latest update's value the one held.
-    #[test]
-    fn action_light_radius_update_0x007d3520_writes_again_every_update() {
-        let mut state = ActorState::default();
-        light_radius_update(3.0, 4.0, 30.0, &mut state);
-        assert_eq!(state.light.radius, Some(4.0));
-        light_radius_update(3.0, 7.5, 30.0, &mut state);
-        assert_eq!(state.light.radius, Some(7.5));
-        light_radius_update(3.0, 5.0, 30.0, &mut state);
-        assert_eq!(
-            state.light.radius,
-            Some(5.0),
-            "a later update at an earlier time still writes"
-        );
+    /// What a light action of `kind` reads over [`Curves`] at the cut's time `t`: curve 0, or for the colour curves 0, 1
+    /// and 2 (100 c plus the time).
+    fn light_curves(kind: ActionKind, t: f32) -> Vec<f32> {
+        let curves = if kind == ActionKind::LightColor { 3 } else { 1 };
+        (0..curves).map(|c| 100.0 * c as f32 + t).collect()
     }
 
-    /// 0x007D3520 calls `SetLightRadius` on the action's actor (`MOV ECX, [ESI + 0x10]` at 0x007D3533), which writes the
-    /// radius alone (0x007D0B80): the actor's intensity and colour are not written.
+    /// The radius and the intensity are curve 0 (`PUSH 0x0` at 0x007D3529 and 0x007D3559), the colour curves 0, 1 and 2
+    /// as red, green and blue in that order (`PUSH 0x0` at 0x007D358C, `PUSH 0x1` at 0x007D35A1, `PUSH 0x2` at 0x007D35C8),
+    /// each through `EvalCurve` (0x007D30B0) at the action's start plus tLocal: an action from 3 updated at the cut's 5 reads
+    /// at 5, not at 2.
     #[test]
-    fn action_light_radius_update_0x007d3520_writes_the_radius_alone() {
-        let mut state = ActorState::default();
-        light_radius_update(0.0, 6.0, 30.0, &mut state);
-        assert_eq!(state.light.radius, Some(6.0));
-        assert_eq!(state.light.intensity, None);
-        assert_eq!(state.light.colour, None);
-    }
-
-    /// 0x007D3520 loads only tLocal (`FLD [ESP + 0x8]` at 0x007D3520), never dt: the frame's length does not change the
-    /// radius.
-    #[test]
-    fn action_light_radius_update_0x007d3520_does_not_read_the_frames_length() {
-        let (mut slow, mut fast) = (ActorState::default(), ActorState::default());
-        light_radius_update(1.0, 3.0, 15.0, &mut slow);
-        light_radius_update(1.0, 3.0, 60.0, &mut fast);
-        assert_eq!(slow.light.radius, fast.light.radius);
-        assert_eq!(slow.light.radius, Some(3.0));
-    }
-
-    /// 0x007D3550 pushes curve number 0 (`PUSH 0x0` at 0x007D3559) to `EvalCurve`: the intensity is the action's first
-    /// curve, not its second or third ([`Curves`] reads 100 c plus the time).
-    #[test]
-    fn action_light_intensity_update_0x007d3550_reads_curve_0() {
-        let mut state = ActorState::default();
-        light_intensity_update(0.0, 2.0, 30.0, &mut state);
-        assert_eq!(state.light.intensity, Some(2.0));
-    }
-
-    /// 0x007D3550 reads curve 0 through `EvalCurve` (0x007D30B0) at the action's start plus tLocal: an action from 3
-    /// updated at the cut's 5 reads its curve at 5, not at 2.
-    #[test]
-    fn action_light_intensity_update_0x007d3550_reads_at_the_start_plus_the_local_time() {
-        let mut state = ActorState::default();
-        light_intensity_update(3.0, 5.0, 30.0, &mut state);
-        assert_eq!(state.light.intensity, Some(5.0));
-    }
-
-    /// 0x007D3550 hands `EvalCurve`'s value to `SetLightIntensity` as it is (0x007D3562 to 0x007D3569): no clamp, a
-    /// negative or a large curve value is the intensity.
-    #[test]
-    fn action_light_intensity_update_0x007d3550_passes_the_value_unchanged() {
-        let actors = [actor(7, vec![action(ActionKind::LightIntensity, 10, 0.0, 2.0)])];
-        for value in [-3.0, 0.0, 1000.0] {
-            let host = Flat { value, ground: None };
-            let (mut state, mut player) = (ActorState::default(), PlayerState::default());
-            run(&actors, &host, 1.0, &mut state, &mut player);
-            assert_eq!(state.light.intensity, Some(value));
+    fn the_light_actions_read_their_curves_at_the_cuts_time() {
+        for kind in LIGHTS {
+            for (start, t) in [(0.0, 2.0), (3.0, 5.0)] {
+                let mut state = ActorState::default();
+                light_update(kind, start, t, 30.0, &mut state);
+                assert_eq!(
+                    light_written(kind, &state.light),
+                    Some(light_curves(kind, t)),
+                    "{kind:?} from {start}"
+                );
+            }
         }
     }
 
-    /// 0x007D3550 keeps no state of its own: each update writes the intensity again, the latest update's value the one
-    /// held.
+    /// Each hands `EvalCurve`'s values to its setter as they are (0x007D3532 to 0x007D3539, 0x007D3562 to 0x007D3569,
+    /// 0x007D3595 to 0x007D35E1): no clamp, a negative or a large curve value is what it writes.
     #[test]
-    fn action_light_intensity_update_0x007d3550_writes_again_every_update() {
-        let mut state = ActorState::default();
-        light_intensity_update(3.0, 4.0, 30.0, &mut state);
-        assert_eq!(state.light.intensity, Some(4.0));
-        light_intensity_update(3.0, 7.5, 30.0, &mut state);
-        assert_eq!(state.light.intensity, Some(7.5));
-        light_intensity_update(3.0, 5.0, 30.0, &mut state);
-        assert_eq!(
-            state.light.intensity,
-            Some(5.0),
-            "a later update at an earlier time still writes"
-        );
-    }
-
-    /// 0x007D3550 calls `SetLightIntensity` on the action's actor (`MOV ECX, [ESI + 0x10]` at 0x007D3563), which writes
-    /// the intensity alone (0x007D0C80): the actor's radius and colour are not written.
-    #[test]
-    fn action_light_intensity_update_0x007d3550_writes_the_intensity_alone() {
-        let mut state = ActorState::default();
-        light_intensity_update(0.0, 6.0, 30.0, &mut state);
-        assert_eq!(state.light.intensity, Some(6.0));
-        assert_eq!(state.light.radius, None);
-        assert_eq!(state.light.colour, None);
-    }
-
-    /// 0x007D3550 loads only tLocal (`FLD [ESP + 0x8]` at 0x007D3550), never dt: the frame's length does not change the
-    /// intensity.
-    #[test]
-    fn action_light_intensity_update_0x007d3550_does_not_read_the_frames_length() {
-        let (mut slow, mut fast) = (ActorState::default(), ActorState::default());
-        light_intensity_update(1.0, 3.0, 15.0, &mut slow);
-        light_intensity_update(1.0, 3.0, 60.0, &mut fast);
-        assert_eq!(slow.light.intensity, fast.light.intensity);
-        assert_eq!(slow.light.intensity, Some(3.0));
-    }
-
-    /// 0x007D3580 reads curves 0, 1 and 2 (`PUSH 0x0` at 0x007D358C, `PUSH 0x1` at 0x007D35A1, `PUSH 0x2` at 0x007D35C8)
-    /// into red, green and blue in that order ([`Curves`] reads 100 c plus the time).
-    #[test]
-    fn action_light_color_update_0x007d3580_reads_curves_0_1_2_as_red_green_blue() {
-        let mut state = ActorState::default();
-        light_update(ActionKind::LightColor, 0.0, 2.0, 30.0, &mut state);
-        assert_eq!(state.light.colour, Some([2.0, 102.0, 202.0]));
-    }
-
-    /// 0x007D3580 reads each curve through `EvalCurve` (0x007D30B0) at the action's start plus tLocal: an action from 3
-    /// updated at the cut's 5 reads its curves at 5, not at 2.
-    #[test]
-    fn action_light_color_update_0x007d3580_reads_at_the_start_plus_the_local_time() {
-        let mut state = ActorState::default();
-        light_update(ActionKind::LightColor, 3.0, 5.0, 30.0, &mut state);
-        assert_eq!(state.light.colour, Some([5.0, 105.0, 205.0]));
-    }
-
-    /// 0x007D3580 hands the curves' values to `SetLightColor` as they are (0x007D3595 to 0x007D35E1): no clamp to 0..1,
-    /// a negative or a large value is the colour.
-    #[test]
-    fn action_light_color_update_0x007d3580_passes_the_values_unchanged() {
-        let actors = [actor(7, vec![action(ActionKind::LightColor, 10, 0.0, 2.0)])];
-        for value in [-3.0, 0.0, 1000.0] {
-            let host = Flat { value, ground: None };
-            let (mut state, mut player) = (ActorState::default(), PlayerState::default());
-            run(&actors, &host, 1.0, &mut state, &mut player);
-            assert_eq!(state.light.colour, Some([value; 3]));
+    fn the_light_actions_pass_the_values_unchanged() {
+        for kind in LIGHTS {
+            let actors = [actor(7, vec![action(kind, 10, 0.0, 2.0)])];
+            for value in [-3.0, 0.0, 1000.0] {
+                let (state, _) = ran(&actors, &Flat { value, ..FLAT }, 1.0);
+                let channels = light_curves(kind, 0.0).len();
+                assert_eq!(
+                    light_written(kind, &state.light),
+                    Some(vec![value; channels]),
+                    "{kind:?}"
+                );
+            }
         }
     }
 
-    /// 0x007D3580 keeps no state of its own: each update writes the colour again, the latest update's values the ones
-    /// held.
+    /// None keeps a state of its own: each update writes again, the latest update's values the ones held, a later update at
+    /// an earlier time included.
     #[test]
-    fn action_light_color_update_0x007d3580_writes_again_every_update() {
-        let mut state = ActorState::default();
-        light_update(ActionKind::LightColor, 3.0, 4.0, 30.0, &mut state);
-        assert_eq!(state.light.colour, Some([4.0, 104.0, 204.0]));
-        light_update(ActionKind::LightColor, 3.0, 7.5, 30.0, &mut state);
-        assert_eq!(state.light.colour, Some([7.5, 107.5, 207.5]));
-        light_update(ActionKind::LightColor, 3.0, 5.0, 30.0, &mut state);
-        assert_eq!(
-            state.light.colour,
-            Some([5.0, 105.0, 205.0]),
-            "a later update at an earlier time still writes"
-        );
+    fn the_light_actions_write_again_every_update() {
+        for kind in LIGHTS {
+            let mut state = ActorState::default();
+            for t in [4.0, 7.5, 5.0] {
+                light_update(kind, 3.0, t, 30.0, &mut state);
+                assert_eq!(
+                    light_written(kind, &state.light),
+                    Some(light_curves(kind, t)),
+                    "{kind:?} at {t}"
+                );
+            }
+        }
     }
 
-    /// 0x007D3580 calls `SetLightColor` on the action's actor (`MOV ECX, [ESI + 0x10]` at 0x007D35D5), which writes the
-    /// colour alone (0x007D0C00): the actor's radius and intensity are not written.
+    /// Each calls its setter on the action's actor (`MOV ECX, [ESI + 0x10]` at 0x007D3533, 0x007D3563 and 0x007D35D5),
+    /// which writes its own part of the light alone: the other two are not written.
     #[test]
-    fn action_light_color_update_0x007d3580_writes_the_colour_alone() {
-        let mut state = ActorState::default();
-        light_update(ActionKind::LightColor, 0.0, 6.0, 30.0, &mut state);
-        assert_eq!(state.light.colour, Some([6.0, 106.0, 206.0]));
-        assert_eq!(state.light.radius, None);
-        assert_eq!(state.light.intensity, None);
+    fn the_light_actions_write_their_own_part_alone() {
+        for kind in LIGHTS {
+            let mut state = ActorState::default();
+            light_update(kind, 0.0, 6.0, 30.0, &mut state);
+            for other in LIGHTS.into_iter().filter(|&o| o != kind) {
+                assert_eq!(light_written(other, &state.light), None, "{kind:?} wrote {other:?}");
+            }
+        }
     }
 
-    /// 0x007D3580 loads only tLocal (`FLD [ESP + 0x20]` at 0x007D3583, and again at 0x007D3599 and 0x007D35C1), never
-    /// dt: the frame's length does not change the colour.
+    /// Each loads only tLocal (`FLD [ESP + 0x8]` at 0x007D3520 and 0x007D3550; `FLD [ESP + 0x20]` at 0x007D3583, and again
+    /// at 0x007D3599 and 0x007D35C1), never dt: the frame's length does not change what is written.
     #[test]
-    fn action_light_color_update_0x007d3580_does_not_read_the_frames_length() {
-        let (mut slow, mut fast) = (ActorState::default(), ActorState::default());
-        light_update(ActionKind::LightColor, 1.0, 3.0, 15.0, &mut slow);
-        light_update(ActionKind::LightColor, 1.0, 3.0, 60.0, &mut fast);
-        assert_eq!(slow.light.colour, fast.light.colour);
-        assert_eq!(slow.light.colour, Some([3.0, 103.0, 203.0]));
+    fn the_light_actions_do_not_read_the_frames_length() {
+        for kind in LIGHTS {
+            let (mut slow, mut fast) = (ActorState::default(), ActorState::default());
+            light_update(kind, 1.0, 3.0, 15.0, &mut slow);
+            light_update(kind, 1.0, 3.0, 60.0, &mut fast);
+            assert_eq!(slow.light, fast.light, "{kind:?}");
+            assert_eq!(
+                light_written(kind, &slow.light),
+                Some(light_curves(kind, 3.0)),
+                "{kind:?}"
+            );
+        }
     }
 
     /// `remove_animations_not_covering` at `t` over one actor of `actions`, the stage at the origin unturned.
     fn not_covering(actions: Vec<Action>, state: &mut ActorState, t: f32) {
         let actors = [actor(7, actions)];
-        let host = Flat {
-            value: 0.0,
-            ground: None,
-        };
-        let ctx = Ctx {
-            actors: &actors,
-            stage: (Vec3::ZERO, Quat::IDENTITY),
-            henchman: None,
-            auto_lift: 0.0,
-            conversation: false,
-            incoming: Vec3::ZERO,
-            fps: 30.0,
-            grid: None,
-            light_occlusion: false,
-            has_look_at: &[false],
-            mapped: &[false],
-            transition_clip: &[None],
-            bound_at: &[None],
-            host: &host,
-        };
+        let ctx = cut(&actors, &FLAT);
         remove_animations_not_covering(&ctx, 0, state, t);
     }
 
@@ -2416,7 +2097,7 @@ mod tests {
         };
         not_covering(vec![gad_clip(0.0, 1.0, true, false, false)], &mut state, 1.0);
         assert!(state.recorded.is_empty());
-        assert!(near(state.position.unwrap(), Vec3::new(4.0, 0.0, 1.0)));
+        assert_at(state.position, Vec3::new(4.0, 0.0, 1.0));
         let got = state.orientation.unwrap().rotate(Vec3::new(1.0, 0.0, 0.0));
         assert!(
             near(got, Quat::from_rotation_z(0.6).rotate(Vec3::new(1.0, 0.0, 0.0))),
@@ -2475,25 +2156,12 @@ mod tests {
     /// actor 0 or none, the actor bound standing turned `bound` (none for an unbound one).
     fn gad_delta(henchman: bool, stage: Quat, bound: Option<Quat>, state: &ActorState, delta: Vec3) -> Vec3 {
         let actors = [actor(7, Vec::new())];
-        let host = Flat {
-            value: 0.0,
-            ground: None,
-        };
         let ctx = Ctx {
-            actors: &actors,
             stage: (Vec3::ZERO, stage),
             henchman: henchman.then_some(0),
-            auto_lift: 0.0,
-            conversation: false,
-            incoming: Vec3::ZERO,
-            fps: 30.0,
-            grid: None,
-            light_occlusion: false,
-            has_look_at: &[false],
             mapped: &[bound.is_some()],
-            transition_clip: &[None],
             bound_at: &[bound.map(|q| (Vec3::ZERO, q))],
-            host: &host,
+            ..cut(&actors, &FLAT)
         };
         rotate_gad_delta(&ctx, 0, state, delta)
     }
@@ -2539,7 +2207,7 @@ mod tests {
         };
         assert!(near(gad_delta(true, stage, None, &as_stage, delta), delta));
         let quarter = ActorState {
-            orientation: Some(stage * Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)),
+            orientation: Some(stage * Quat::from_rotation_z(FRAC_PI_2)),
             ..ActorState::default()
         };
         let got = gad_delta(true, stage, None, &quarter, delta);
@@ -2550,7 +2218,7 @@ mod tests {
     /// (0x007D3CD4): a quarter about z then a quarter about x takes x to z, where the other order would give y.
     #[test]
     fn rotate_gad_delta_0x007d3c80_own_turn_comes_before_the_extended_gads() {
-        let quarter = std::f32::consts::FRAC_PI_2;
+        let quarter = FRAC_PI_2;
         let state = ActorState {
             orientation: Some(Quat::from_rotation_z(quarter)),
             extended: vec![future_gad(Quat::from_rotation_x(quarter))],
@@ -2564,7 +2232,7 @@ mod tests {
     /// or action having set its turn, a bound henchman is turned by how it stood when bound.
     #[test]
     fn rotate_gad_delta_0x007d3c80_a_henchman_no_track_has_turned_turns_by_where_it_stands() {
-        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let quarter = Quat::from_rotation_z(FRAC_PI_2);
         let got = gad_delta(
             true,
             Quat::IDENTITY,
@@ -2579,7 +2247,7 @@ mod tests {
     /// action has turned a bound henchman, that turn is the one used, not the one it was bound with.
     #[test]
     fn rotate_gad_delta_0x007d3c80_a_turn_set_since_binding_is_the_one_used() {
-        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let quarter = Quat::from_rotation_z(FRAC_PI_2);
         let state = ActorState {
             orientation: Some(quarter),
             ..ActorState::default()
@@ -2607,25 +2275,11 @@ mod tests {
     #[test]
     fn the_height_adjust_starts_from_where_the_actor_stands() {
         let actors = [actor(7, vec![action(ActionKind::AutoAdjustHeight, 30, 0.0, 2.0)])];
-        let host = Flat {
-            value: 0.0,
-            ground: None,
-        };
         let ctx = Ctx {
-            actors: &actors,
-            stage: (Vec3::ZERO, Quat::IDENTITY),
-            henchman: None,
             auto_lift: 0.25,
-            conversation: false,
-            incoming: Vec3::ZERO,
-            fps: 30.0,
-            grid: None,
-            light_occlusion: false,
-            has_look_at: &[false],
             mapped: &[true],
-            transition_clip: &[None],
             bound_at: &[Some((Vec3::new(4.0, 5.0, 6.0), Quat::IDENTITY))],
-            host: &host,
+            ..cut(&actors, &FLAT)
         };
         let (mut state, mut player) = (ActorState::default(), PlayerState::default());
         advance(&ctx, 0, 1.0, true, &[None], &mut state, &mut player);
@@ -2635,33 +2289,9 @@ mod tests {
     /// A host whose shakes have the given noise tables.
     struct Noisy(Vec<Vec<f32>>);
 
-    impl Host for Noisy {
-        fn value(&self, _: usize, _: usize, _: usize, _: f32) -> f32 {
-            0.0
-        }
-        fn travel_at(&self, _: usize, _: usize, _: f32) -> (Option<Vec3>, Option<Quat>) {
-            (None, None)
-        }
-        fn travel_last_keys(&self, _: usize, _: usize) -> (Option<Vec3>, Option<Quat>) {
-            (None, None)
-        }
+    impl FakeHost for Noisy {
         fn shake_tables(&self, _: usize, _: usize) -> Vec<Vec<f32>> {
             self.0.clone()
-        }
-        fn trace_ground_height(&self, _: Vec3, _: f32) -> Option<f32> {
-            None
-        }
-        fn has_stage_file(&self) -> bool {
-            false
-        }
-        fn stage_place(&self, _: &str) -> Option<(Vec3, Quat)> {
-            None
-        }
-        fn stage_camera(&self, _: usize, _: usize) -> Option<JumpPose> {
-            None
-        }
-        fn clip_is_overlay(&self, _: usize, _: usize) -> bool {
-            false
         }
     }
 
@@ -2721,20 +2351,11 @@ mod tests {
         } = scene;
         let actors = std::slice::from_ref(actor);
         let ctx = Ctx {
-            actors,
             stage,
-            henchman: None,
-            auto_lift: 0.0,
             conversation,
-            incoming: Vec3::ZERO,
-            fps: 30.0,
-            grid: None,
-            light_occlusion: false,
-            has_look_at: &[false],
             mapped: &[bound.is_some()],
-            transition_clip: &[None],
             bound_at: &[bound],
-            host,
+            ..cut(actors, host)
         };
         shake(&ctx, 0, 0, t, state, player);
     }
@@ -2747,8 +2368,6 @@ mod tests {
             ..ActorState::default()
         }
     }
-
-    const UNTURNED: (Vec3, Quat) = (Vec3::ZERO, Quat::IDENTITY);
 
     /// 0x007D0EEF..0x007D0EF6: live while tLocal <= stop - start, the end included; past it nothing.
     #[test]
@@ -2788,7 +2407,7 @@ mod tests {
         let mut player = PlayerState::default();
         shake_at(&a, &host, on(stage), 0.5, &mut state, &mut player);
         let turn = state.orientation.unwrap();
-        let shaken = crate::conversation::cutscene::euler(10.0, 20.0, 5.0);
+        let shaken = euler(10.0, 20.0, 5.0);
         assert!(same_turn(turn, old * shaken), "{turn:?}");
         assert!(!same_turn(turn, shaken * old), "{turn:?}");
         assert_eq!(state.position, Some(Vec3::ZERO), "a turn leaves the place");
@@ -2800,18 +2419,11 @@ mod tests {
     fn a_moving_shake_moves_in_the_stages_frame() {
         let a = shaker(SHAKE_MOVES, Vec3::ZERO);
         let host = steady(Vec3::new(1.0, 0.0, 0.0));
-        let stage = (
-            Vec3::new(5.0, 0.0, 0.0),
-            Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
-        );
+        let stage = (Vec3::new(5.0, 0.0, 0.0), Quat::from_rotation_z(FRAC_PI_2));
         let mut state = placed(Vec3::new(2.0, 3.0, 4.0), Quat::IDENTITY);
         let mut player = PlayerState::default();
         shake_at(&a, &host, on(stage), 0.5, &mut state, &mut player);
-        assert!(
-            near(state.position.unwrap(), Vec3::new(2.0, 4.0, 4.0)),
-            "{:?}",
-            state.position
-        );
+        assert_at(state.position, Vec3::new(2.0, 4.0, 4.0));
         assert_eq!(state.orientation, Some(Quat::IDENTITY), "a move leaves the turn");
     }
 
@@ -2825,24 +2437,16 @@ mod tests {
         let bound = Some((Vec3::new(4.0, 5.0, 6.0), Quat::from_rotation_z(0.5)));
         let mut state = ActorState::default();
         shake_at(&moves, &host, bound_on(bound), 0.5, &mut state, &mut player);
-        assert!(
-            near(state.position.unwrap(), Vec3::new(5.0, 5.0, 6.0)),
-            "{:?}",
-            state.position
-        );
+        assert_at(state.position, Vec3::new(5.0, 5.0, 6.0));
         let mut drawn = ActorState::default();
         let stage = (Vec3::new(10.0, 0.0, 0.0), Quat::IDENTITY);
         shake_at(&moves, &host, on(stage), 0.5, &mut drawn, &mut player);
-        assert!(
-            near(drawn.position.unwrap(), Vec3::new(13.0, 0.0, 0.0)),
-            "{:?}",
-            drawn.position
-        );
+        assert_at(drawn.position, Vec3::new(13.0, 0.0, 0.0));
         let turns = shaker(SHAKE_TURNS, Vec3::ZERO);
         let yaw = steady(Vec3::new(10.0, 0.0, 0.0));
         let mut turned = ActorState::default();
         shake_at(&turns, &yaw, bound_on(bound), 0.5, &mut turned, &mut player);
-        let expect = Quat::from_rotation_z(0.5) * crate::conversation::cutscene::euler(10.0, 0.0, 0.0);
+        let expect = Quat::from_rotation_z(0.5) * euler(10.0, 0.0, 0.0);
         assert!(
             same_turn(turned.orientation.unwrap(), expect),
             "{:?}",
@@ -2859,18 +2463,13 @@ mod tests {
         let mut state = placed(Vec3::ZERO, Quat::IDENTITY);
         shake_at(&moves, &host, on(UNTURNED), 0.5, &mut state, &mut player);
         shake_at(&moves, &host, on(UNTURNED), 0.6, &mut state, &mut player);
-        assert!(
-            near(state.position.unwrap(), Vec3::new(2.0, 4.0, 0.0)),
-            "{:?}",
-            state.position
-        );
+        assert_at(state.position, Vec3::new(2.0, 4.0, 0.0));
         let turns = shaker(SHAKE_TURNS, Vec3::ZERO);
         let yaw = steady(Vec3::new(10.0, 0.0, 0.0));
         let mut turned = placed(Vec3::ZERO, Quat::IDENTITY);
         shake_at(&turns, &yaw, on(UNTURNED), 0.5, &mut turned, &mut player);
         shake_at(&turns, &yaw, on(UNTURNED), 0.6, &mut turned, &mut player);
-        let twice =
-            crate::conversation::cutscene::euler(10.0, 0.0, 0.0) * crate::conversation::cutscene::euler(10.0, 0.0, 0.0);
+        let twice = euler(10.0, 0.0, 0.0) * euler(10.0, 0.0, 0.0);
         assert!(
             same_turn(turned.orientation.unwrap(), twice),
             "{:?}",
@@ -2939,20 +2538,10 @@ mod tests {
         let shaken = |kind: u8| {
             let actors = [shaker(kind, Vec3::ZERO)];
             let ctx = Ctx {
-                actors: &actors,
-                stage: UNTURNED,
-                henchman: None,
-                auto_lift: 0.0,
-                conversation: false,
-                incoming: Vec3::ZERO,
-                fps: 30.0,
-                grid: None,
                 light_occlusion: true,
-                has_look_at: &[false],
                 mapped: &[true],
-                transition_clip: &[None],
-                bound_at: &[Some((Vec3::ZERO, Quat::IDENTITY))],
-                host: &host,
+                bound_at: &[Some(UNTURNED)],
+                ..cut(&actors, &host)
             };
             let (mut state, mut player) = (ActorState::default(), PlayerState::default());
             shake(&ctx, 0, 0, 0.5, &mut state, &mut player);
@@ -2980,25 +2569,11 @@ mod tests {
     /// `set_model_place` for one actor at `place`, driving a creature or not, under the cut's occlusion, over `grid`.
     fn model_placed(mapped: bool, occlusion: bool, grid: Option<&WalkGrid>, place: Vec3) -> ActorState {
         let actors = [actor(1, Vec::new())];
-        let host = Flat {
-            value: 0.0,
-            ground: None,
-        };
         let ctx = Ctx {
-            actors: &actors,
-            stage: (Vec3::ZERO, Quat::IDENTITY),
-            henchman: None,
-            auto_lift: 0.0,
-            conversation: false,
-            incoming: Vec3::ZERO,
-            fps: 30.0,
             grid,
             light_occlusion: occlusion,
-            has_look_at: &[false],
             mapped: &[mapped],
-            transition_clip: &[None],
-            bound_at: &[None],
-            host: &host,
+            ..cut(&actors, &FLAT)
         };
         let mut state = ActorState {
             position: Some(place),
@@ -3057,25 +2632,11 @@ mod tests {
     fn a_position_track_places_the_actor_and_its_models_subset() {
         let grid = two_cell_grid();
         let actors = [actor(1, vec![action(ActionKind::MoveSpline, 0, 0.0, 1.0)])];
-        let host = Flat {
-            value: 0.5,
-            ground: None,
-        };
+        let host = Flat { value: 0.5, ..FLAT };
         let ctx = Ctx {
-            actors: &actors,
-            stage: (Vec3::ZERO, Quat::IDENTITY),
-            henchman: None,
-            auto_lift: 0.0,
-            conversation: false,
-            incoming: Vec3::ZERO,
-            fps: 30.0,
             grid: Some(&grid),
             light_occlusion: true,
-            has_look_at: &[false],
-            mapped: &[false],
-            transition_clip: &[None],
-            bound_at: &[None],
-            host: &host,
+            ..cut(&actors, &host)
         };
         let (mut state, mut player) = (ActorState::default(), PlayerState::default());
         update_action(&ctx, 0, 0, 0.5, &mut state, &mut player);
@@ -3101,26 +2662,7 @@ mod tests {
         found: Option<i32>,
     ) -> (Option<i32>, Option<Vec3>) {
         let actors = [actor(1, Vec::new())];
-        let host = Flat {
-            value: 0.0,
-            ground: None,
-        };
-        let ctx = Ctx {
-            actors: &actors,
-            stage: (Vec3::ZERO, Quat::IDENTITY),
-            henchman: None,
-            auto_lift: 0.0,
-            conversation: false,
-            incoming: Vec3::ZERO,
-            fps: 30.0,
-            grid: None,
-            light_occlusion: false,
-            has_look_at: &[false],
-            mapped: &[false],
-            transition_clip: &[None],
-            bound_at: &[None],
-            host: &host,
-        };
+        let ctx = cut(&actors, &FLAT);
         let mut state = ActorState {
             position: Some(after),
             room,
@@ -3151,27 +2693,12 @@ mod tests {
         let mut drawn = actor(1, Vec::new());
         drawn.origin_position = origin;
         let actors = [drawn];
-        let host = Flat {
-            value: 0.0,
-            ground: None,
-        };
         let at = |bound_at: Option<(Vec3, Quat)>, state: &ActorState| {
             let bound_at = [bound_at];
             let ctx = Ctx {
-                actors: &actors,
                 stage: (stage, Quat::IDENTITY),
-                henchman: None,
-                auto_lift: 0.0,
-                conversation: false,
-                incoming: Vec3::ZERO,
-                fps: 30.0,
-                grid: None,
-                light_occlusion: false,
-                has_look_at: &[false],
-                mapped: &[false],
-                transition_clip: &[None],
                 bound_at: &bound_at,
-                host: &host,
+                ..cut(&actors, &FLAT)
             };
             get_position(&ctx, 0, state)
         };
@@ -3300,20 +2827,9 @@ mod tests {
     /// One actor's step at `t` on a stage, with a lift for AutoAdjustHeight and the place already set.
     fn step_placed(actors: &[Actor], host: &Flat, stage: (Vec3, Quat), lift: f32, place: Vec3) -> ActorState {
         let ctx = Ctx {
-            actors,
             stage,
-            henchman: None,
             auto_lift: lift,
-            conversation: false,
-            incoming: Vec3::ZERO,
-            fps: 30.0,
-            grid: None,
-            light_occlusion: false,
-            has_look_at: &[false],
-            mapped: &[false],
-            transition_clip: &[None],
-            bound_at: &[None],
-            host,
+            ..cut(actors, host)
         };
         let mut state = ActorState {
             position: Some(place),
@@ -3332,14 +2848,9 @@ mod tests {
         let mut figure = actor(7, vec![action(ActionKind::AutoAdjustHeight, 30, 0.0, 2.0)]);
         figure.origin_position = Vec3::new(1.0, 2.0, 3.0);
         let actors = [figure];
-        let host = Flat {
-            value: 0.0,
-            ground: None,
-        };
-        let (mut state, mut player) = (ActorState::default(), PlayerState::default());
-        run(&actors, &host, 0.5, &mut state, &mut player);
+        let (mut state, mut player) = ran(&actors, &FLAT, 0.5);
         assert_eq!(state.position, Some(Vec3::new(1.0, 2.0, 3.25)));
-        run(&actors, &host, 1.0, &mut state, &mut player);
+        run(&actors, &FLAT, 1.0, &mut state, &mut player);
         assert_eq!(state.position, Some(Vec3::new(1.0, 2.0, 3.5)), "it climbs again");
     }
 
@@ -3348,19 +2859,15 @@ mod tests {
     #[test]
     fn the_height_adjust_lifts_along_the_stage_z() {
         let actors = [actor(7, vec![action(ActionKind::AutoAdjustHeight, 30, 0.0, 1.0)])];
-        let host = Flat {
-            value: 0.0,
-            ground: None,
-        };
-        let q = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+        let q = Quat::from_rotation_x(FRAC_PI_2);
         let stage = (Vec3::new(1.0, 2.0, 3.0), q);
         let place = Vec3::new(4.0, 5.0, 6.0);
-        let lifted = step_placed(&actors, &host, stage, 0.25, place).position.unwrap();
+        let lifted = step_placed(&actors, &FLAT, stage, 0.25, place).position.unwrap();
         assert!(near(lifted, place + q.rotate(Vec3::new(0.0, 0.0, 0.25))), "{lifted:?}");
         assert!(!near(lifted, place + Vec3::new(0.0, 0.0, 0.25)), "{lifted:?}");
         // On an unturned stage it rises by the lift.
-        let flat = step_placed(&actors, &host, (Vec3::new(1.0, 2.0, 3.0), Quat::IDENTITY), 0.25, place);
-        assert!(near(flat.position.unwrap(), Vec3::new(4.0, 5.0, 6.25)));
+        let flat = step_placed(&actors, &FLAT, (Vec3::new(1.0, 2.0, 3.0), Quat::IDENTITY), 0.25, place);
+        assert_at(flat.position, Vec3::new(4.0, 5.0, 6.25));
     }
 
     /// 0x007DCD50: the snapped world delta goes on the stage-local place (`ADDPS` at 0x007DCDE7) and `SetStagePlace`
@@ -3369,11 +2876,11 @@ mod tests {
     fn the_walkmesh_snap_moves_by_the_delta_turned_by_the_stage() {
         let actors = [actor(7, vec![action(ActionKind::SnapToWalkmesh, 60, 0.0, 1.0)])];
         let host = Flat {
-            value: 0.0,
             ground: Some(0.5),
+            ..FLAT
         };
         let place = Vec3::new(1.0, 2.0, 9.0);
-        let q = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+        let q = Quat::from_rotation_x(FRAC_PI_2);
         let snapped = step_placed(&actors, &host, (Vec3::new(3.0, 0.0, 1.0), q), 0.0, place)
             .position
             .unwrap();
@@ -3383,7 +2890,7 @@ mod tests {
         );
         assert!(!near(snapped, Vec3::new(1.0, 2.0, 0.5)), "{snapped:?}");
         let flat = step_placed(&actors, &host, (Vec3::new(3.0, 0.0, 1.0), Quat::IDENTITY), 0.0, place);
-        assert!(near(flat.position.unwrap(), Vec3::new(1.0, 2.0, 0.5)));
+        assert_at(flat.position, Vec3::new(1.0, 2.0, 0.5));
     }
 
     /// One `ActionSnapToWalkmesh::Update` (0x007DCD50) of the first action of actor 0 in `actors`, over a host whose ground
@@ -3397,22 +2904,14 @@ mod tests {
         bound: Option<(Vec3, Quat)>,
         state: &mut ActorState,
     ) {
-        let host = Flat { value: 0.0, ground };
+        let host = Flat { ground, ..FLAT };
         let ctx = Ctx {
-            actors,
             stage,
-            henchman: None,
-            auto_lift: 0.0,
-            conversation: false,
-            incoming: Vec3::ZERO,
-            fps: 30.0,
             grid,
             light_occlusion: grid.is_some(),
-            has_look_at: &[false],
             mapped: &[bound.is_some()],
-            transition_clip: &[None],
             bound_at: &[bound],
-            host: &host,
+            ..cut(actors, &host)
         };
         update_action(&ctx, 0, 0, 0.5, state, &mut PlayerState::default());
     }
@@ -3451,11 +2950,7 @@ mod tests {
         let mut state = ActorState::default();
         let stage = (Vec3::new(10.0, 0.0, 0.0), Quat::IDENTITY);
         snap_once(&[figure], Some(0.5), stage, None, None, &mut state);
-        assert!(
-            near(state.position.unwrap(), Vec3::new(11.0, 2.0, 0.5)),
-            "{:?}",
-            state.position
-        );
+        assert_at(state.position, Vec3::new(11.0, 2.0, 0.5));
     }
 
     /// 0x007DCD81..0x007DCDDD: the base (+0x90) takes the delta as a stage-local place and the first `SetStagePlace`
@@ -3471,18 +2966,10 @@ mod tests {
         };
         snap_once(&snapper(), Some(0.5), stage, None, None, &mut state);
         assert!(near(state.base, Vec3::new(11.0, 1.0, -7.5)), "{:?}", state.base);
-        assert!(
-            near(state.position.unwrap(), Vec3::new(2.0, 3.0, 0.5)),
-            "{:?}",
-            state.position
-        );
+        assert_at(state.position, Vec3::new(2.0, 3.0, 0.5));
         snap_once(&snapper(), Some(0.5), stage, None, None, &mut state);
         assert!(near(state.base, Vec3::new(21.0, 1.0, -7.5)), "{:?}", state.base);
-        assert!(
-            near(state.position.unwrap(), Vec3::new(2.0, 3.0, 0.5)),
-            "{:?}",
-            state.position
-        );
+        assert_at(state.position, Vec3::new(2.0, 3.0, 0.5));
     }
 
     /// Each live update snaps again: on a stage at the world's origin, unturned, an actor already on the ground stays,
@@ -3522,25 +3009,10 @@ mod tests {
                 action(ActionKind::JumpToPlace, 10, 0.0, 1.0),
             ],
         )];
-        let host = Flat {
-            value: 0.5,
-            ground: None,
-        };
+        let host = Flat { value: 0.5, ..FLAT };
         let ctx = Ctx {
-            actors: &actors,
-            stage: UNTURNED,
-            henchman: None,
             auto_lift: 0.25,
-            conversation: false,
-            incoming: Vec3::ZERO,
-            fps: 30.0,
-            grid: None,
-            light_occlusion: false,
-            has_look_at: &[false],
-            mapped: &[false],
-            transition_clip: &[None],
-            bound_at: &[None],
-            host: &host,
+            ..cut(&actors, &host)
         };
         let (mut state, mut player) = (ActorState::default(), PlayerState::default());
         update_action(&ctx, 0, 0, 0.5, &mut state, &mut player);
@@ -3562,7 +3034,7 @@ mod tests {
     fn the_base_is_the_stage_cameras_place_after_a_jump_to_camera() {
         let host = Cameras {
             camera: Some(stage_camera_pose()),
-            asked: std::cell::Cell::new(0),
+            ..Cameras::default()
         };
         let mut state = ActorState::default();
         jump_to_camera_at(&host, 1.0, &mut state);
@@ -3605,7 +3077,7 @@ mod tests {
     /// stage's turn of the origin's place plus the origin's turn of the curves' values.
     #[test]
     fn a_track_places_its_actor_through_the_stage() {
-        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let quarter = Quat::from_rotation_z(FRAC_PI_2);
         let mut placed = actor(7, Vec::new());
         placed.origin_position = Vec3::new(0.0, 3.0, 0.0);
         placed.origin_orientation = quarter;
@@ -3654,29 +3126,13 @@ mod tests {
     /// not turned by the origin or the stage.
     #[test]
     fn action_move_spline_update_0x007d32f0_stores_the_curves_slopes_at_the_cuts_time() {
-        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let quarter = Quat::from_rotation_z(FRAC_PI_2);
         let mut a = actor(7, vec![sloped_track()]);
         a.origin_orientation = quarter;
         let actors = [a];
-        let host = Flat {
-            value: 0.0,
-            ground: None,
-        };
         let ctx = Ctx {
-            actors: &actors,
             stage: (Vec3::new(1.0, 2.0, 3.0), quarter),
-            henchman: None,
-            auto_lift: 0.0,
-            conversation: false,
-            incoming: Vec3::ZERO,
-            fps: 30.0,
-            grid: None,
-            light_occlusion: false,
-            has_look_at: &[false],
-            mapped: &[false],
-            transition_clip: &[None],
-            bound_at: &[None],
-            host: &host,
+            ..cut(&actors, &FLAT)
         };
         let (mut state, mut player) = (ActorState::default(), PlayerState::default());
         update_action(&ctx, 0, 0, 3.0, &mut state, &mut player);
@@ -3694,10 +3150,7 @@ mod tests {
     #[test]
     fn action_move_spline_update_0x007d32f0_sets_the_place_whatever_it_was() {
         let actors = [actor(7, vec![action(ActionKind::MoveSpline, 10, 0.0, 4.0)])];
-        let host = Flat {
-            value: 2.0,
-            ground: None,
-        };
+        let host = Flat { value: 2.0, ..FLAT };
         let state = step_placed(
             &actors,
             &host,
@@ -3719,12 +3172,7 @@ mod tests {
             7,
             vec![track, action(ActionKind::OrientationFollowsCurve, 20, 0.0, 4.0)],
         )];
-        let host = Flat {
-            value: 0.0,
-            ground: None,
-        };
-        let (mut state, mut player) = (ActorState::default(), PlayerState::default());
-        run(&actors, &host, 1.0, &mut state, &mut player);
+        let (state, _) = ran(&actors, &FLAT, 1.0);
         assert_eq!(state.velocity, Vec3::new(1.0, 0.0, 0.0));
         let turn = state.orientation.expect("the follow turns the actor");
         assert!(near(turn.rotate(Vec3::Y), Vec3::X), "{:?}", turn.rotate(Vec3::Y));
@@ -3745,29 +3193,28 @@ mod tests {
 
     /// One actor's step at `t` on a stage, the actor bound where `bound` says.
     fn run_on(actors: &[Actor], t: f32, stage: (Vec3, Quat), bound: Option<(Vec3, Quat)>) -> ActorState {
-        let host = Flat {
-            value: 2.0,
-            ground: None,
-        };
+        let host = Flat { value: 2.0, ..FLAT };
         let ctx = Ctx {
-            actors,
             stage,
-            henchman: None,
-            auto_lift: 0.0,
-            conversation: false,
-            incoming: Vec3::ZERO,
-            fps: 30.0,
-            grid: None,
-            light_occlusion: false,
-            has_look_at: &[false],
             mapped: &[bound.is_some()],
-            transition_clip: &[None],
             bound_at: &[bound],
-            host: &host,
+            ..cut(actors, &host)
         };
         let (mut state, mut player) = (ActorState::default(), PlayerState::default());
         advance(&ctx, 0, t, true, &[None], &mut state, &mut player);
         state
+    }
+
+    /// Asserts that `got` is a place near `want`.
+    #[track_caller]
+    fn assert_at(got: Option<Vec3>, want: Vec3) {
+        assert!(got.is_some_and(|p| near(p, want)), "{got:?}, not {want:?}");
+    }
+
+    /// Asserts that `got` is the turn `want`.
+    #[track_caller]
+    fn assert_turned(got: Option<Quat>, want: Quat) {
+        assert!(got.is_some_and(|q| same_turn(q, want)), "{got:?}, not {want:?}");
     }
 
     fn near(a: Vec3, b: Vec3) -> bool {
@@ -3783,7 +3230,7 @@ mod tests {
     #[test]
     fn action_link_to_actor_update_0x007d3cf0_holds_the_link_only_before_its_length() {
         let actors = [actor(7, vec![link_action(false, 1.0, 3.0)])];
-        let at = |t| run_on(&actors, t, (Vec3::ZERO, Quat::IDENTITY), None).link;
+        let at = |t| run_on(&actors, t, UNTURNED, None).link;
         let held = at(2.9).expect("inside its length the link holds");
         assert_eq!((held.target, held.node, held.crust), (TARGET, ROW, false));
         assert_eq!(at(1.0).map(|l| l.target), Some(TARGET), "from its first update");
@@ -3797,7 +3244,7 @@ mod tests {
         let mut x = link_action(false, 0.0, 2.0);
         x.link_is_target_crust = true;
         let actors = [actor(7, vec![x])];
-        let link = run_on(&actors, 1.0, (Vec3::ZERO, Quat::IDENTITY), None).link.unwrap();
+        let link = run_on(&actors, 1.0, UNTURNED, None).link.unwrap();
         assert!(link.crust);
         assert_eq!(link.node, ROW);
     }
@@ -3824,7 +3271,7 @@ mod tests {
     /// origin drew (stage x origin), so the offset's rotation is none.
     #[test]
     fn action_link_to_actor_update_0x007d3cf0_offset_is_the_place_from_the_origin() {
-        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let quarter = Quat::from_rotation_z(FRAC_PI_2);
         let mut a = actor(
             7,
             vec![
@@ -3858,10 +3305,10 @@ mod tests {
     /// its place and turn are where it stood when bound.
     #[test]
     fn action_link_to_actor_update_0x007d3cf0_a_bound_creature_offsets_from_where_it_stood() {
-        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let quarter = Quat::from_rotation_z(FRAC_PI_2);
         let actors = [actor(7, vec![link_action(true, 0.0, 2.0)])];
         let bound = (Vec3::new(4.0, 5.0, 6.0), quarter);
-        let (p, o) = run_on(&actors, 1.0, (Vec3::ZERO, Quat::IDENTITY), Some(bound))
+        let (p, o) = run_on(&actors, 1.0, UNTURNED, Some(bound))
             .link
             .unwrap()
             .offset
@@ -3874,7 +3321,7 @@ mod tests {
     /// track set, is still the bound one.
     #[test]
     fn action_link_to_actor_update_0x007d3cf0_a_tracks_place_is_read_over_the_bound_one() {
-        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let quarter = Quat::from_rotation_z(FRAC_PI_2);
         let actors = [actor(
             7,
             vec![
@@ -3883,7 +3330,7 @@ mod tests {
             ],
         )];
         let bound = (Vec3::new(4.0, 5.0, 6.0), quarter);
-        let (p, o) = run_on(&actors, 1.0, (Vec3::ZERO, Quat::IDENTITY), Some(bound))
+        let (p, o) = run_on(&actors, 1.0, UNTURNED, Some(bound))
             .link
             .unwrap()
             .offset
@@ -3896,14 +3343,8 @@ mod tests {
     #[test]
     fn action_link_to_actor_update_0x007d3cf0_a_target_not_in_the_cut_links_nothing() {
         let ids = [7, TARGET];
-        assert_eq!(
-            crate::conversation::cutscene::actor_list::find_actor_by_id(&ids, TARGET),
-            Some(1)
-        );
-        assert_eq!(
-            crate::conversation::cutscene::actor_list::find_actor_by_id(&ids, 9),
-            None
-        );
+        assert_eq!(super::super::actor_list::find_actor_by_id(&ids, TARGET), Some(1));
+        assert_eq!(super::super::actor_list::find_actor_by_id(&ids, 9), None);
     }
 
     /// 0x007D11E8, 0x007D44C0, 0x007D1210: the player's and the actor's plain marks. A line among them sets no subtitle: that
@@ -3921,12 +3362,7 @@ mod tests {
         let mut fog = action(ActionKind::SetFog, 60, 0.0, 0.0);
         fog.fog = true;
         let actors = [actor(7, vec![camera, line, hide, draw, fog]), actor(9, Vec::new())];
-        let host = Flat {
-            value: 0.0,
-            ground: None,
-        };
-        let (mut state, mut player) = (ActorState::default(), PlayerState::default());
-        run(&actors, &host, 0.0, &mut state, &mut player);
+        let (state, player) = ran(&actors, &FLAT, 0.0);
         assert_eq!(player.camera_id, Some(9));
         assert_eq!(player.fog, Some((0, 4)));
         assert!(state.hidden);
@@ -3942,12 +3378,8 @@ mod tests {
             camera.actor = id;
             [actor(7, vec![camera]), actor(9, Vec::new())]
         };
-        let host = Flat {
-            value: 0.0,
-            ground: None,
-        };
         let mut player = PlayerState::default();
-        let step = |id: i32, player: &mut PlayerState| run(&named(id), &host, 0.0, &mut ActorState::default(), player);
+        let step = |id: i32, player: &mut PlayerState| run(&named(id), &FLAT, 0.0, &mut ActorState::default(), player);
         step(9, &mut player);
         assert_eq!(player.camera_id, Some(9));
         step(-1, &mut player);
@@ -3965,12 +3397,6 @@ mod tests {
         x
     }
 
-    /// Fixture: a host whose curves are all 0, with no ground.
-    const FLAT: Flat = Flat {
-        value: 0.0,
-        ground: None,
-    };
-
     /// Fixture: a TogglePhysics action live from `start` to `stop`, its switch `on`.
     fn toggle_physics(start: f32, stop: f32, on: bool) -> Action {
         let mut x = action(ActionKind::TogglePhysics, 60, start, stop);
@@ -3984,8 +3410,7 @@ mod tests {
     fn action_toggle_physics_update_0x007cfc90_a_live_update_gives_the_actor_its_switch() {
         for on in [false, true] {
             let actors = [actor(7, vec![toggle_physics(0.0, 2.0, on)])];
-            let (mut state, mut player) = (ActorState::default(), PlayerState::default());
-            run(&actors, &FLAT, 1.0, &mut state, &mut player);
+            let (state, _) = ran(&actors, &FLAT, 1.0);
             assert_eq!(state.cloth_physics, Some(on));
         }
     }
@@ -3996,8 +3421,7 @@ mod tests {
     fn action_toggle_physics_update_0x007cfc90_the_time_does_not_change_the_switch() {
         let actors = [actor(7, vec![toggle_physics(0.0, 4.0, false)])];
         for t in [0.0, 1.0, 2.5, 4.0] {
-            let (mut state, mut player) = (ActorState::default(), PlayerState::default());
-            run(&actors, &FLAT, t, &mut state, &mut player);
+            let (state, _) = ran(&actors, &FLAT, t);
             assert_eq!(state.cloth_physics, Some(false), "at {t}");
         }
     }
@@ -4007,8 +3431,7 @@ mod tests {
     #[test]
     fn action_toggle_physics_update_0x007cfc90_no_switch_before_its_first_update() {
         let actors = [actor(7, vec![toggle_physics(1.0, 2.0, false)])];
-        let (mut state, mut player) = (ActorState::default(), PlayerState::default());
-        run(&actors, &FLAT, 0.5, &mut state, &mut player);
+        let (state, _) = ran(&actors, &FLAT, 0.5);
         assert_eq!(state.cloth_physics, None);
     }
 
@@ -4020,8 +3443,7 @@ mod tests {
             7,
             vec![toggle_physics(0.0, 1.0, false), toggle_physics(1.0, 2.0, true)],
         )];
-        let (mut state, mut player) = (ActorState::default(), PlayerState::default());
-        run(&actors, &FLAT, 0.5, &mut state, &mut player);
+        let (mut state, mut player) = ran(&actors, &FLAT, 0.5);
         assert_eq!(state.cloth_physics, Some(false));
         run(&actors, &FLAT, 1.5, &mut state, &mut player);
         assert_eq!(state.cloth_physics, Some(true));
@@ -4032,8 +3454,7 @@ mod tests {
     #[test]
     fn action_toggle_physics_update_0x007cfc90_the_switch_stands_after_its_stop() {
         let actors = [actor(7, vec![toggle_physics(1.0, 2.0, false)])];
-        let (mut state, mut player) = (ActorState::default(), PlayerState::default());
-        run(&actors, &FLAT, 1.5, &mut state, &mut player);
+        let (mut state, mut player) = ran(&actors, &FLAT, 1.5);
         run(&actors, &FLAT, 9.0, &mut state, &mut player);
         assert_eq!(state.cloth_physics, Some(false));
     }
@@ -4044,8 +3465,7 @@ mod tests {
     fn change_visibility_0x007d44c0_a_live_update_calls_set_visible_with_its_byte() {
         for visible in [false, true] {
             let actors = [actor(7, vec![change_visibility(0.0, 2.0, visible)])];
-            let (mut state, mut player) = (ActorState::default(), PlayerState::default());
-            run(&actors, &FLAT, 1.0, &mut state, &mut player);
+            let (state, _) = ran(&actors, &FLAT, 1.0);
             assert_eq!(state.set_visible_calls, [visible]);
         }
     }
@@ -4056,8 +3476,7 @@ mod tests {
     fn change_visibility_0x007d44c0_no_call_outside_its_window() {
         let actors = [actor(7, vec![change_visibility(1.0, 2.0, false)])];
         for t in [0.5, 3.0] {
-            let (mut state, mut player) = (ActorState::default(), PlayerState::default());
-            run(&actors, &FLAT, t, &mut state, &mut player);
+            let (state, _) = ran(&actors, &FLAT, t);
             assert!(state.set_visible_calls.is_empty(), "at {t}");
         }
     }
@@ -4070,8 +3489,7 @@ mod tests {
             7,
             vec![change_visibility(0.0, 1.0, false), change_visibility(1.0, 2.0, true)],
         )];
-        let (mut state, mut player) = (ActorState::default(), PlayerState::default());
-        run(&actors, &FLAT, 0.5, &mut state, &mut player);
+        let (mut state, mut player) = ran(&actors, &FLAT, 0.5);
         run(&actors, &FLAT, 1.0, &mut state, &mut player);
         run(&actors, &FLAT, 1.5, &mut state, &mut player);
         // At 1.0 both are live (the window's ends are inclusive): the hide, then the show.
@@ -4115,63 +3533,26 @@ mod tests {
         [actor(7, vec![draw])]
     }
 
-    /// 0x007D1213: slot 3 (the main hand) follows +0x28 (`draw_main`) alone.
-    #[test]
-    fn action_draw_weapon_update_0x007d1210_main_hand_follows_its_own_byte() {
-        let host = Flat {
-            value: 0.0,
-            ground: None,
-        };
-        // AttachSlot(3, ..)'s column is 0x48859B70 drawn, 0x7083F7D4 sheathed: the state's first bool says which.
-        for main in [false, true] {
-            let (mut state, mut player) = (ActorState::default(), PlayerState::default());
-            run(&draw_weapon(main, false), &host, 0.5, &mut state, &mut player);
-            assert_eq!(state.weapons.map(|(m, _)| m), Some(main));
-        }
-    }
-
-    /// 0x007D122C: slot 4 (the off hand) follows +0x29 (`draw_off`) alone.
-    #[test]
-    fn action_draw_weapon_update_0x007d1210_off_hand_follows_its_own_byte() {
-        let host = Flat {
-            value: 0.0,
-            ground: None,
-        };
-        // AttachSlot(4, ..)'s column is 0x9CC4A4AF drawn, 0xA4C2C80B sheathed: the state's second bool says which.
-        for off in [false, true] {
-            let (mut state, mut player) = (ActorState::default(), PlayerState::default());
-            run(&draw_weapon(false, off), &host, 0.5, &mut state, &mut player);
-            assert_eq!(state.weapons.map(|(_, o)| o), Some(off));
-        }
-    }
-
     /// `ActionDrawWeapon::Update` 0x007D1210 attaches both slots on every update it runs (no done flag), so a later
     /// update asks the action's hands again over whatever was asked between.
     #[test]
     fn action_draw_weapon_update_0x007d1210_asks_again_every_live_update() {
         let actors = draw_weapon(true, true);
-        let host = Flat {
-            value: 0.0,
-            ground: None,
-        };
-        let (mut state, mut player) = (ActorState::default(), PlayerState::default());
-        run(&actors, &host, 0.5, &mut state, &mut player);
+        let (mut state, mut player) = ran(&actors, &FLAT, 0.5);
         assert_eq!(state.weapons, Some((true, true)));
         state.weapons = Some((false, false));
-        run(&actors, &host, 1.0, &mut state, &mut player);
+        run(&actors, &FLAT, 1.0, &mut state, &mut player);
         assert_eq!(state.weapons, Some((true, true)));
     }
 
-    /// 0x007D1210: the two bytes are read apart, so every pair is passed as it is (the off hand drawn, the main not).
+    /// 0x007D1210: the two bytes are read apart, so every pair is passed as it is (the off hand drawn, the main not):
+    /// slot 3, the main hand, follows +0x28 (`draw_main`) alone (0x007D1213; `AttachSlot(3, ..)`'s column is 0x48859B70
+    /// drawn, 0x7083F7D4 sheathed), and slot 4, the off hand, +0x29 (`draw_off`) alone (0x007D122C; `AttachSlot(4, ..)`'s
+    /// column is 0x9CC4A4AF drawn, 0xA4C2C80B sheathed).
     #[test]
     fn action_draw_weapon_update_0x007d1210_hands_are_independent() {
-        let host = Flat {
-            value: 0.0,
-            ground: None,
-        };
         for pair in [(false, false), (true, false), (false, true), (true, true)] {
-            let (mut state, mut player) = (ActorState::default(), PlayerState::default());
-            run(&draw_weapon(pair.0, pair.1), &host, 0.5, &mut state, &mut player);
+            let (state, _) = ran(&draw_weapon(pair.0, pair.1), &FLAT, 0.5);
             assert_eq!(state.weapons, Some(pair));
         }
     }
@@ -4183,12 +3564,7 @@ mod tests {
         let mut fog = action(ActionKind::SetFog, 60, 0.0, 2.0);
         fog.fog = true;
         let actors = [actor(7, vec![action(ActionKind::SpeakLine, 60, 0.0, 2.0), fog])];
-        let host = Flat {
-            value: 0.0,
-            ground: None,
-        };
-        let (mut state, mut player) = (ActorState::default(), PlayerState::default());
-        run(&actors, &host, 1.0, &mut state, &mut player);
+        let (_, player) = ran(&actors, &FLAT, 1.0);
         assert_eq!(player.fog, Some((0, 1)));
     }
 
@@ -4197,16 +3573,12 @@ mod tests {
     #[test]
     fn action_set_fog_update_0x007ce6f0_clears_the_override_while_its_flag_is_clear() {
         let actors = [actor(7, vec![action(ActionKind::SetFog, 60, 0.0, 2.0)])];
-        let host = Flat {
-            value: 0.0,
-            ground: None,
-        };
         let mut state = ActorState::default();
         let mut player = PlayerState {
             fog: Some((3, 0)),
             ..PlayerState::default()
         };
-        run(&actors, &host, 1.0, &mut state, &mut player);
+        run(&actors, &FLAT, 1.0, &mut state, &mut player);
         assert_eq!(player.fog, None);
     }
 
@@ -4217,14 +3589,10 @@ mod tests {
         let mut on = action(ActionKind::SetFog, 60, 0.0, 2.0);
         on.fog = true;
         let off = action(ActionKind::SetFog, 60, 0.0, 2.0);
-        let host = Flat {
-            value: 0.0,
-            ground: None,
-        };
         let (mut state, mut player) = (ActorState::default(), PlayerState::default());
         run(
             &[actor(7, vec![on.clone(), off.clone()])],
-            &host,
+            &FLAT,
             1.0,
             &mut state,
             &mut player,
@@ -4232,7 +3600,7 @@ mod tests {
         assert_eq!(player.fog, None, "the later clear one nulls it");
         run(
             &[actor(7, vec![off, on.clone(), on])],
-            &host,
+            &FLAT,
             1.0,
             &mut state,
             &mut player,
@@ -4247,13 +3615,8 @@ mod tests {
         let mut fog = action(ActionKind::SetFog, 60, 0.0, 2.0);
         fog.fog = true;
         let actors = [actor(7, vec![fog])];
-        let host = Flat {
-            value: 0.0,
-            ground: None,
-        };
-        let (mut state, mut player) = (ActorState::default(), PlayerState::default());
-        run(&actors, &host, 1.0, &mut state, &mut player);
-        run(&actors, &host, 5.0, &mut state, &mut player);
+        let (mut state, mut player) = ran(&actors, &FLAT, 1.0);
+        run(&actors, &FLAT, 5.0, &mut state, &mut player);
         assert_eq!(player.fog, Some((0, 0)));
     }
 
@@ -4265,10 +3628,7 @@ mod tests {
         first.play_gad = true;
         let second = action(ActionKind::PlayAnimation, 20, 1.0, 2.0);
         let actors = [actor(7, vec![first, second])];
-        let host = Flat {
-            value: 100.0,
-            ground: None,
-        };
+        let host = Flat { value: 100.0, ..FLAT };
         let mut state = ActorState {
             position: Some(Vec3::ZERO),
             orientation: Some(Quat::IDENTITY),
@@ -4285,105 +3645,6 @@ mod tests {
         assert_eq!(state.position, Some(Vec3::new(1.0, 0.0, 0.0)));
     }
 
-    /// `UndoAppliedGad` (0x007D10B0) from `RemoveAnimationsNotCovering` (0x007D6080): a clip left behind gives back the
-    /// travel it last applied directly, and the record is reset after (`ResetAppliedGad` CALL 0x007D113E), so a second
-    /// pass gives nothing back.
-    #[test]
-    fn undo_applied_gad_gives_the_travel_back_once() {
-        let mut clip = action(ActionKind::PlayAnimation, 20, 0.0, 1.0);
-        clip.play_gad = true;
-        let actors = [actor(7, vec![clip])];
-        let host = Flat {
-            value: 0.0,
-            ground: None,
-        };
-        let ctx = Ctx {
-            actors: &actors,
-            stage: (Vec3::ZERO, Quat::IDENTITY),
-            henchman: None,
-            auto_lift: 0.25,
-            conversation: false,
-            incoming: Vec3::ZERO,
-            fps: 30.0,
-            grid: None,
-            light_occlusion: false,
-            has_look_at: &[false],
-            mapped: &[false],
-            transition_clip: &[None],
-            bound_at: &[None],
-            host: &host,
-        };
-        let mut state = ActorState {
-            position: Some(Vec3::new(3.0, 0.0, 0.0)),
-            orientation: Some(Quat::IDENTITY),
-            recorded: vec![0],
-            ..ActorState::default()
-        };
-        state.applied.insert(0, (Vec3::new(1.0, 0.0, 0.0), Quat::IDENTITY));
-        remove_animations_not_covering(&ctx, 0, &mut state, 2.0);
-        assert_eq!(state.position, Some(Vec3::new(2.0, 0.0, 0.0)));
-        assert!(state.applied.is_empty() && state.recorded.is_empty());
-        state.recorded = vec![0];
-        remove_animations_not_covering(&ctx, 0, &mut state, 2.0);
-        assert_eq!(
-            state.position,
-            Some(Vec3::new(2.0, 0.0, 0.0)),
-            "nothing given back twice"
-        );
-    }
-
-    /// 0x007D0ED0: a move adds the table's value to the place while the action lasts; a turn multiplies onto the turn.
-    #[test]
-    fn a_shake_moves_or_turns_its_actor() {
-        let mut moves = action(ActionKind::Shake, 60, 0.0, 1.0);
-        moves.shake_type = SHAKE_MOVES;
-        let actors = [actor(7, vec![moves])];
-        let host = Flat {
-            value: 0.0,
-            ground: None,
-        };
-        let mut state = ActorState {
-            position: Some(Vec3::ZERO),
-            orientation: Some(Quat::IDENTITY),
-            ..ActorState::default()
-        };
-        let mut player = PlayerState::default();
-        run(&actors, &host, 0.5, &mut state, &mut player);
-        assert_eq!(state.position, Some(Vec3::new(10.0, 0.0, 0.0)));
-        let mut turns = action(ActionKind::Shake, 60, 0.0, 1.0);
-        turns.shake_type = SHAKE_TURNS;
-        let actors = [actor(7, vec![turns])];
-        run(&actors, &host, 0.5, &mut state, &mut player);
-        assert!(
-            (state.orientation.unwrap().yaw() - 10.0).abs() < 1e-3,
-            "a yaw of the table's 10 degrees"
-        );
-    }
-
-    /// 0x007DCD50: the place goes to the ground where the ray meets it, and stays where it does not.
-    #[test]
-    fn snap_to_walkmesh_action_puts_a_placed_actor_on_the_ground() {
-        let actors = [actor(7, vec![action(ActionKind::SnapToWalkmesh, 60, 0.0, 1.0)])];
-        let mut state = ActorState {
-            position: Some(Vec3::new(1.0, 2.0, 9.0)),
-            ..ActorState::default()
-        };
-        let mut player = PlayerState::default();
-        let ground = Flat {
-            value: 0.0,
-            ground: Some(0.5),
-        };
-        run(&actors, &ground, 0.5, &mut state, &mut player);
-        assert_eq!(state.position, Some(Vec3::new(1.0, 2.0, 0.5)));
-        let none = Flat {
-            value: 0.0,
-            ground: None,
-        };
-        state.position = Some(Vec3::new(1.0, 2.0, 9.0));
-        run(&actors, &none, 0.5, &mut state, &mut player);
-        assert_eq!(state.position, Some(Vec3::new(1.0, 2.0, 9.0)));
-    }
-
     /// 0x007D8610 at 0x007D863B and 0x007D624C: the first crossing of 20 takes the pose clip's length, and a clip of no
     /// length empties the pose.
     #[test]
@@ -4395,30 +3656,12 @@ mod tests {
             pose,
             ..actor(7, Vec::new())
         };
-        let host = Flat {
-            value: 0.0,
-            ground: None,
-        };
-        let run = |actor: Actor,
-                   transition_clip: Option<f32>,
-                   timer: crate::conversation::cutscene::follower_ani_hack::PoseTimer| {
+        let run = |actor: Actor, transition_clip: Option<f32>, timer: PoseTimer| {
             let actors = [actor];
             let clips = [transition_clip];
             let ctx = Ctx {
-                actors: &actors,
-                stage: (Vec3::ZERO, Quat::IDENTITY),
-                henchman: None,
-                auto_lift: 0.0,
-                conversation: false,
-                incoming: Vec3::ZERO,
-                fps: 30.0,
-                grid: None,
-                light_occlusion: false,
-                has_look_at: &[false],
-                mapped: &[false],
                 transition_clip: &clips,
-                bound_at: &[None],
-                host: &host,
+                ..cut(&actors, &FLAT)
             };
             let mut state = ActorState {
                 pose: timer,
@@ -4427,12 +3670,7 @@ mod tests {
             advance(&ctx, 0, 0.0, true, &[None], &mut state, &mut PlayerState::default());
             state
         };
-        let mut transition = crate::conversation::cutscene::follower_ani_hack::PoseTimer::constructed(
-            Some(POSE),
-            Some(BEFORE),
-            1.0,
-            1.0,
-        );
+        let mut transition = PoseTimer::constructed(Some(POSE), Some(BEFORE), 1.0, 1.0);
         transition.update_pose_transition(None);
         // The transition clip's length is taken (0x007D622C).
         let state = run(posed(Some(POSE)), Some(2.5), transition);
@@ -4447,21 +3685,8 @@ mod tests {
         // Before the transition's start the entering clip plays and the loop has not begun.
         assert!(!run(posed(Some(POSE)), Some(2.5), transition).pose_loop_begun);
         // With no transition the loop plays from the first crossing.
-        let still =
-            crate::conversation::cutscene::follower_ani_hack::PoseTimer::constructed(Some(POSE), None, 0.0, 1.0);
+        let still = PoseTimer::constructed(Some(POSE), None, 0.0, 1.0);
         assert!(run(posed(Some(POSE)), Some(2.5), still).pose_loop_begun);
-    }
-
-    /// `SetStageLocalOrientation` (0x007CF6B0): the world turn is stage x local, the stage the first operand of
-    /// `Quaternion::Multiply` (0x004CB640, CALL 0x007CF6D2); an orientation track's local turn is origin x curves.
-    #[test]
-    fn set_stage_local_orientation_world_is_stage_times_local() {
-        let mut a = actor(1, Vec::new());
-        a.origin_orientation = Quat::from_yaw_pitch_roll(20.0, 0.0, 0.0);
-        let stage = (Vec3::new(4.0, 2.0, 0.0), Quat::from_yaw_pitch_roll(45.0, 10.0, 0.0));
-        let turn = track_orientation(&a, Vec3::new(30.0, 15.0, 5.0), stage);
-        let local = a.origin_orientation * crate::conversation::cutscene::euler(30.0, 15.0, 5.0);
-        assert!(same_turn(turn, stage.1 * local), "{turn:?}");
     }
 
     /// `ActionRotate::Update` (0x007D3460): the origin is the left operand of its `Quaternion::Multiply` (0x004CB640, CALL
@@ -4469,9 +3694,9 @@ mod tests {
     #[test]
     fn action_rotate_update_0x007d3460_turns_the_curves_by_the_origin_on_the_left() {
         let mut a = actor(1, Vec::new());
-        a.origin_orientation = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
-        let ypr = crate::conversation::cutscene::euler(0.0, 90.0, 0.0);
-        let turn = track_orientation(&a, Vec3::new(0.0, 90.0, 0.0), (Vec3::ZERO, Quat::IDENTITY));
+        a.origin_orientation = Quat::from_rotation_z(FRAC_PI_2);
+        let ypr = euler(0.0, 90.0, 0.0);
+        let turn = track_orientation(&a, Vec3::new(0.0, 90.0, 0.0), UNTURNED);
         assert!(same_turn(turn, a.origin_orientation * ypr), "{turn:?}");
         assert!(!same_turn(turn, ypr * a.origin_orientation), "{turn:?}");
     }
@@ -4484,22 +3709,7 @@ mod tests {
     /// One action of `kind`'s update at the cut's 1 over a [`Curves`] host (curve c reads 100 c + 1), from `before`.
     fn update_from(kind: ActionKind, before: ActorState) -> ActorState {
         let actors = [actor(7, vec![action(kind, 10, 0.0, 4.0)])];
-        let ctx = Ctx {
-            actors: &actors,
-            stage: (Vec3::ZERO, Quat::IDENTITY),
-            henchman: None,
-            auto_lift: 0.0,
-            conversation: false,
-            incoming: Vec3::ZERO,
-            fps: 30.0,
-            grid: None,
-            light_occlusion: false,
-            has_look_at: &[false],
-            mapped: &[false],
-            transition_clip: &[None],
-            bound_at: &[None],
-            host: &Curves,
-        };
+        let ctx = cut(&actors, &Curves);
         let (mut state, mut player) = (before, PlayerState::default());
         update_action(&ctx, 0, 0, 1.0, &mut state, &mut player);
         state
@@ -4514,14 +3724,8 @@ mod tests {
             ..ActorState::default()
         });
         let turn = state.orientation.expect("the rotate sets a turn");
-        assert!(
-            same_turn(turn, crate::conversation::cutscene::euler(1.0, 101.0, 201.0)),
-            "{turn:?}"
-        );
-        assert!(
-            !same_turn(turn, crate::conversation::cutscene::euler(201.0, 101.0, 1.0)),
-            "{turn:?}"
-        );
+        assert!(same_turn(turn, euler(1.0, 101.0, 201.0)), "{turn:?}");
+        assert!(!same_turn(turn, euler(201.0, 101.0, 1.0)), "{turn:?}");
     }
 
     /// 0x007D34E5: only `SetStageLocalOrientation` is called, so the actor's place is left as it stood.
@@ -4568,11 +3772,12 @@ mod tests {
         assert_eq!((fresh.position, fresh.orientation), (None, None));
     }
 
-    /// The stage is the left operand: stage x local, not local x stage.
+    /// `SetStageLocalOrientation` (0x007CF6B0): the world turn is stage x local, the stage the first operand of
+    /// `Quaternion::Multiply` (0x004CB640, CALL 0x007CF6D2), not local x stage.
     #[test]
     fn set_stage_local_orientation_stage_is_left_operand() {
-        let stage_turn = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
-        let local = crate::conversation::cutscene::euler(0.0, 90.0, 0.0);
+        let stage_turn = Quat::from_rotation_z(FRAC_PI_2);
+        let local = euler(0.0, 90.0, 0.0);
         let stage = (Vec3::ZERO, stage_turn);
         let turn = track_orientation(&actor(1, Vec::new()), Vec3::new(0.0, 90.0, 0.0), stage);
         assert!(same_turn(turn, stage_turn * local), "{turn:?}");
@@ -4583,12 +3788,8 @@ mod tests {
     /// stage file).
     #[test]
     fn set_stage_local_orientation_identity_either_side() {
-        let local = crate::conversation::cutscene::euler(30.0, 15.0, 5.0);
-        let turn = track_orientation(
-            &actor(1, Vec::new()),
-            Vec3::new(30.0, 15.0, 5.0),
-            (Vec3::ZERO, Quat::IDENTITY),
-        );
+        let local = euler(30.0, 15.0, 5.0);
+        let turn = track_orientation(&actor(1, Vec::new()), Vec3::new(30.0, 15.0, 5.0), UNTURNED);
         assert!(same_turn(turn, local), "{turn:?}");
         let q = Quat::from_yaw_pitch_roll(60.0, 0.0, 0.0);
         let (_, jumped) = jump_to_place_pose(false, |_| None, "a", "", Vec3::ZERO, q, |p| p);
@@ -4601,24 +3802,19 @@ mod tests {
         let stage = (Vec3::ZERO, Quat::from_yaw_pitch_roll(70.0, -20.0, 10.0));
         let angles = Vec3::new(30.0, 15.0, 5.0);
         let turn = track_orientation(&actor(1, Vec::new()), angles, stage);
-        let back = crate::conversation::cutscene::actor::get_stage_local_orientation(turn, stage.1);
-        assert!(
-            same_turn(back, crate::conversation::cutscene::euler(angles.x, angles.y, angles.z)),
-            "{back:?}"
-        );
+        let back = get_stage_local_orientation(turn, stage.1);
+        assert!(same_turn(back, euler(angles.x, angles.y, angles.z)), "{back:?}");
     }
 
-    /// `ActionOrientationFollowsCurve::Update` (0x007CFD60): the stage's turn times the yaw of the stored velocity's heading.
+    /// `ActionOrientationFollowsCurve::Update` (0x007CFD60): the stage's turn times the yaw of the stored velocity's heading
+    /// (set through `SetStageLocalOrientation` 0x007CF6B0).
     #[test]
     fn orientation_follows_curve_is_stage_times_heading() {
         let stage = (Vec3::ZERO, Quat::from_yaw_pitch_roll(25.0, 0.0, 0.0));
         let velocity = Vec3::new(-1.0, 1.0, 0.0);
-        let heading = crate::conversation::cutscene::heading_degrees(velocity.xy());
+        let heading = super::super::heading_degrees(velocity.xy());
         let turn = heading_turn(velocity, stage);
-        assert!(
-            same_turn(turn, stage.1 * crate::conversation::cutscene::euler(heading, 0.0, 0.0)),
-            "{turn:?}"
-        );
+        assert!(same_turn(turn, stage.1 * euler(heading, 0.0, 0.0)), "{turn:?}");
         // Along +y the heading is 0: the turn is the stage's own.
         assert!(same_turn(heading_turn(Vec3::new(0.0, 2.0, 0.0), stage), stage.1));
     }
@@ -4630,7 +3826,7 @@ mod tests {
         orientation: Quat,
     }
 
-    impl Host for Travel {
+    impl FakeHost for Travel {
         fn value(&self, _: usize, _: usize, _: usize, _: f32) -> f32 {
             self.weight
         }
@@ -4639,24 +3835,6 @@ mod tests {
         }
         fn travel_last_keys(&self, _: usize, _: usize) -> (Option<Vec3>, Option<Quat>) {
             (Some(self.position), Some(self.orientation))
-        }
-        fn shake_tables(&self, _: usize, _: usize) -> Vec<Vec<f32>> {
-            Vec::new()
-        }
-        fn trace_ground_height(&self, _: Vec3, _: f32) -> Option<f32> {
-            None
-        }
-        fn has_stage_file(&self) -> bool {
-            false
-        }
-        fn stage_place(&self, _: &str) -> Option<(Vec3, Quat)> {
-            None
-        }
-        fn stage_camera(&self, _: usize, _: usize) -> Option<JumpPose> {
-            None
-        }
-        fn clip_is_overlay(&self, _: usize, _: usize) -> bool {
-            false
         }
     }
 
@@ -4674,11 +3852,7 @@ mod tests {
     /// 0x007D8474): an actor no track has placed moves from where it was bound; a list below the minimum leaves it unset.
     #[test]
     fn apply_blend_gads_0x007d8240_starts_from_where_the_actor_stands() {
-        let host = Travel {
-            weight: 0.0,
-            position: Vec3::ZERO,
-            orientation: Quat::IDENTITY,
-        };
+        let host = Still;
         let actors = [actor(7, vec![])];
         let bound = (Vec3::new(4.0, 5.0, 6.0), Quat::from_rotation_z(0.3));
         let q = Quat::from_rotation_x(0.5);
@@ -4686,25 +3860,17 @@ mod tests {
             blend: vec![(1.0, Vec3::new(1.0, 0.0, 0.0), q)],
             ..Default::default()
         };
-        with_ctx(&actors, &host, (Vec3::ZERO, Quat::IDENTITY), Some(bound), |ctx| {
+        with_ctx(&actors, &host, UNTURNED, Some(bound), |ctx| {
             cross_twenty(ctx, 0, &mut state)
         });
-        assert!(
-            state.position.is_some_and(|p| near(p, Vec3::new(5.0, 5.0, 6.0))),
-            "{:?}",
-            state.position
-        );
-        assert!(
-            state.orientation.is_some_and(|o| same_turn(o, q * bound.1)),
-            "{:?}",
-            state.orientation
-        );
+        assert_at(state.position, Vec3::new(5.0, 5.0, 6.0));
+        assert_turned(state.orientation, q * bound.1);
         assert!(state.blend.is_empty());
         let mut state = ActorState {
             blend: vec![(0.0, Vec3::new(1.0, 0.0, 0.0), q)],
             ..Default::default()
         };
-        with_ctx(&actors, &host, (Vec3::ZERO, Quat::IDENTITY), Some(bound), |ctx| {
+        with_ctx(&actors, &host, UNTURNED, Some(bound), |ctx| {
             cross_twenty(ctx, 0, &mut state)
         });
         assert_eq!(state.position, None);
@@ -4716,26 +3882,18 @@ mod tests {
     /// moves the actor on from where the first left it, and no action's applied travel is recorded.
     #[test]
     fn apply_blend_gads_0x007d8240_adds_on_from_the_last_crossing() {
-        let host = Travel {
-            weight: 0.0,
-            position: Vec3::ZERO,
-            orientation: Quat::IDENTITY,
-        };
+        let host = Still;
         let actors = [actor(7, vec![])];
         let bound = (Vec3::new(4.0, 5.0, 6.0), Quat::IDENTITY);
         let q = Quat::from_rotation_z(0.25);
         let mut state = ActorState::default();
         for _ in 0..2 {
             state.blend = vec![(1.0, Vec3::new(1.0, 0.0, 0.0), q)];
-            with_ctx(&actors, &host, (Vec3::ZERO, Quat::IDENTITY), Some(bound), |ctx| {
+            with_ctx(&actors, &host, UNTURNED, Some(bound), |ctx| {
                 cross_twenty(ctx, 0, &mut state)
             });
         }
-        assert!(
-            state.position.is_some_and(|p| near(p, Vec3::new(6.0, 5.0, 6.0))),
-            "{:?}",
-            state.position
-        );
+        assert_at(state.position, Vec3::new(6.0, 5.0, 6.0));
         assert!(
             state
                 .orientation
@@ -4757,91 +3915,22 @@ mod tests {
     ) {
         let bound_at = [bound];
         let ctx = Ctx {
-            actors,
             stage,
-            henchman: None,
-            auto_lift: 0.0,
-            conversation: false,
-            incoming: Vec3::ZERO,
-            fps: 30.0,
-            grid: None,
-            light_occlusion: false,
-            has_look_at: &[false],
-            mapped: &[false],
-            transition_clip: &[None],
             bound_at: &bound_at,
-            host,
+            ..cut(actors, host)
         };
         f(&ctx);
     }
 
-    /// What a crossing's context holds besides its actors: the stage, each actor's bound pose and look-at, a line's cut
-    /// with its incoming offset.
-    struct Between<'a> {
-        stage: (Vec3, Quat),
-        bound: &'a [Option<(Vec3, Quat)>],
-        has_look_at: &'a [bool],
-        conversation: bool,
-        incoming: Vec3,
-    }
-
-    /// An unturned stage, its `n` actors unbound with no look-at, outside a conversation.
-    fn between(n: usize) -> Between<'static> {
-        static NONE: [Option<(Vec3, Quat)>; 4] = [None; 4];
-        static BLIND: [bool; 4] = [false; 4];
-        Between {
-            stage: UNTURNED,
-            bound: &NONE[..n],
-            has_look_at: &BLIND[..n],
-            conversation: false,
-            incoming: Vec3::ZERO,
-        }
-    }
-
-    /// `UpdateBetweenCategories` (0x007D8610) of actor 0 of `actors` from `from` to `to` at `t`, over `host`, in `scene`,
-    /// with every actor's place as the step has it in `positions`, on the actor's and the player's state.
-    fn cross_between(
-        actors: &[Actor],
-        host: &dyn Host,
-        scene: &Between,
-        from_to: (i32, i32),
-        t: f32,
-        positions: &[Option<Vec3>],
-        (state, player): (&mut ActorState, &mut PlayerState),
-    ) {
-        let n = actors.len();
-        let ctx = Ctx {
-            actors,
-            stage: scene.stage,
-            henchman: None,
-            auto_lift: 0.0,
-            conversation: scene.conversation,
-            incoming: scene.incoming,
-            fps: 30.0,
-            grid: None,
-            light_occlusion: false,
-            has_look_at: scene.has_look_at,
-            mapped: &vec![false; n],
-            transition_clip: &vec![None; n],
-            bound_at: scene.bound,
-            host,
-        };
-        update_between_categories(&ctx, 0, from_to, t, positions, state, player);
-    }
-
     /// A host with no travel and no curves.
-    fn still() -> Travel {
-        Travel {
-            weight: 0.0,
-            position: Vec3::ZERO,
-            orientation: Quat::IDENTITY,
-        }
-    }
+    struct Still;
+
+    impl FakeHost for Still {}
 
     /// An actor placed at the origin, unturned, with one direct extended entry that moves it by +x.
     fn with_direct_entry() -> ActorState {
         ActorState {
-            extended: vec![crate::conversation::cutscene::actor_gads::Extended {
+            extended: vec![Extended {
                 position: Vec3::new(1.0, 0.0, 0.0),
                 orientation: Quat::IDENTITY,
                 weight: None,
@@ -4865,19 +3954,10 @@ mod tests {
     #[test]
     fn update_between_categories_0x007d8610_crosses_the_gads_from_20_or_below_to_over_20() {
         let actors = [actor(7, vec![])];
-        let host = still();
         for (from_to, moved) in [((20, 21), true), ((-1, 30), true), ((10, 20), false), ((21, 30), false)] {
             let mut state = with_direct_entry();
             let mut player = PlayerState::default();
-            cross_between(
-                &actors,
-                &host,
-                &between(1),
-                from_to,
-                1.0,
-                &[None],
-                (&mut state, &mut player),
-            );
+            update_between_categories(&cut(&actors, &Still), 0, from_to, 1.0, &[None], &mut state, &mut player);
             let at = if moved { Vec3::new(1.0, 0.0, 0.0) } else { Vec3::ZERO };
             assert_eq!(state.position, Some(at), "{from_to:?}");
         }
@@ -4888,16 +3968,15 @@ mod tests {
     #[test]
     fn update_between_categories_0x007d8610_crosses_the_offset_from_under_50_to_50_or_over() {
         let actors = [actor(7, vec![])];
-        let host = still();
-        let scene = Between {
+        let scene = Ctx {
             conversation: true,
             incoming: Vec3::new(30.0, 0.0, 0.0),
-            ..between(1)
+            ..cut(&actors, &Still)
         };
         for (from_to, offset) in [((49, 50), true), ((10, 60), true), ((50, 60), false), ((10, 49), false)] {
             let mut state = placed(Vec3::ZERO, Quat::IDENTITY);
             let mut player = camera_player();
-            cross_between(&actors, &host, &scene, from_to, 0.0, &[None], (&mut state, &mut player));
+            update_between_categories(&scene, 0, from_to, 0.0, &[None], &mut state, &mut player);
             let expected = if offset {
                 Vec3::new(30.0, 0.0, 0.0)
             } else {
@@ -4907,15 +3986,7 @@ mod tests {
         }
         let mut state = with_direct_entry();
         let mut player = camera_player();
-        cross_between(
-            &actors,
-            &host,
-            &scene,
-            (10, 60),
-            0.0,
-            &[None],
-            (&mut state, &mut player),
-        );
+        update_between_categories(&scene, 0, (10, 60), 0.0, &[None], &mut state, &mut player);
         assert_eq!(state.position, Some(Vec3::new(1.0, 0.0, 0.0)), "the gads' crossing too");
         assert_eq!(player.offset, Vec3::new(30.0, 0.0, 0.0));
     }
@@ -4925,11 +3996,10 @@ mod tests {
     #[test]
     fn update_between_categories_0x007d8610_applies_the_extended_gads_before_the_blends() {
         let actors = [actor(7, vec![])];
-        let host = still();
         let entry = Quat::from_rotation_x(0.5);
         let blended = Quat::from_rotation_z(0.5);
         let mut state = ActorState {
-            extended: vec![crate::conversation::cutscene::actor_gads::Extended {
+            extended: vec![Extended {
                 position: Vec3::ZERO,
                 orientation: entry,
                 weight: None,
@@ -4939,14 +4009,14 @@ mod tests {
             ..placed(Vec3::ZERO, Quat::IDENTITY)
         };
         let mut player = PlayerState::default();
-        cross_between(
-            &actors,
-            &host,
-            &between(1),
+        update_between_categories(
+            &cut(&actors, &Still),
+            0,
             (20, 21),
             1.0,
             &[None],
-            (&mut state, &mut player),
+            &mut state,
+            &mut player,
         );
         let turn = state.orientation.expect("turned");
         assert!(same_turn(turn, blended * entry), "{turn:?}");
@@ -4960,7 +4030,6 @@ mod tests {
     #[test]
     fn update_between_categories_0x007d8610_resets_every_clip_records_applied_travel() {
         let actors = [actor(7, vec![gad_clip(0.0, 2.0, true, false, false)])];
-        let host = still();
         let recorded = || ActorState {
             recorded: vec![0],
             applied: [(0, (Vec3::new(1.0, 0.0, 0.0), Quat::IDENTITY))].into_iter().collect(),
@@ -4968,26 +4037,22 @@ mod tests {
         };
         let mut crossed = recorded();
         let mut player = PlayerState::default();
-        cross_between(
-            &actors,
-            &host,
-            &between(1),
+        update_between_categories(
+            &cut(&actors, &Still),
+            0,
             (20, 21),
             1.0,
             &[None],
-            (&mut crossed, &mut player),
+            &mut crossed,
+            &mut player,
         );
         assert!(crossed.applied.is_empty());
         assert_eq!(crossed.recorded, [0], "the records stay");
-        with_ctx(&actors, &host, UNTURNED, None, |ctx| {
-            remove_animations_not_covering(ctx, 0, &mut crossed, 3.0)
-        });
+        remove_animations_not_covering(&cut(&actors, &Still), 0, &mut crossed, 3.0);
         assert_eq!(crossed.position, Some(Vec3::new(5.0, 0.0, 0.0)));
         assert!(crossed.recorded.is_empty());
         let mut uncrossed = recorded();
-        with_ctx(&actors, &host, UNTURNED, None, |ctx| {
-            remove_animations_not_covering(ctx, 0, &mut uncrossed, 3.0)
-        });
+        remove_animations_not_covering(&cut(&actors, &Still), 0, &mut uncrossed, 3.0);
         assert_eq!(uncrossed.position, Some(Vec3::new(4.0, 0.0, 0.0)));
     }
 
@@ -4998,10 +4063,9 @@ mod tests {
     #[test]
     fn update_between_categories_0x007d8610_resets_to_neutral_from_a_previous_pose_at_the_start() {
         let actors = [actor(7, vec![])];
-        let host = still();
-        let scene = Between {
+        let scene = Ctx {
             has_look_at: &[true],
-            ..between(1)
+            ..cut(&actors, &Still)
         };
         let posed = |pose, previous| {
             let mut state = ActorState::default();
@@ -5011,35 +4075,19 @@ mod tests {
         };
         let mut state = posed(None, Some(3));
         let mut player = PlayerState::default();
-        cross_between(
-            &actors,
-            &host,
-            &scene,
-            (20, 21),
-            0.0,
-            &[None],
-            (&mut state, &mut player),
-        );
+        update_between_categories(&scene, 0, (20, 21), 0.0, &[None], &mut state, &mut player);
         assert!(state.reset_to_neutral_due);
         assert!(state.realign.offset && state.realign.skip_test && state.realign.start);
         assert!(!state.realign_due, "no head tracking: no realign");
-        let under = crate::conversation::cutscene::actor_realign::SEEK_NEAR as f32;
-        assert!(f64::from(under) < crate::conversation::cutscene::actor_realign::SEEK_NEAR);
+        let under = super::super::actor_realign::SEEK_NEAR as f32;
+        assert!(f64::from(under) < super::super::actor_realign::SEEK_NEAR);
         let mut state = posed(None, Some(3));
-        cross_between(
-            &actors,
-            &host,
-            &scene,
-            (20, 21),
-            under,
-            &[None],
-            (&mut state, &mut player),
-        );
+        update_between_categories(&scene, 0, (20, 21), under, &[None], &mut state, &mut player);
         assert!(state.reset_to_neutral_due, "the float 1e-4 is under the double");
         let over = 1.0001e-4;
         for (pose, previous, t) in [(Some(3), Some(3), 0.0), (None, None, 0.0), (None, Some(3), over)] {
             let mut state = posed(pose, previous);
-            cross_between(&actors, &host, &scene, (20, 21), t, &[None], (&mut state, &mut player));
+            update_between_categories(&scene, 0, (20, 21), t, &[None], &mut state, &mut player);
             assert!(!state.reset_to_neutral_due, "{pose:?} {previous:?} {t}");
             assert_eq!(state.realign, Realign::default(), "{pose:?} {previous:?} {t}");
         }
@@ -5050,22 +4098,13 @@ mod tests {
     #[test]
     fn a_head_tracking_actor_sets_its_start_flags_and_no_skip() {
         let actors = [actor(7, vec![action(ActionKind::Headtracking, 30, 1.0, 5.0)])];
-        let host = still();
-        let scene = Between {
+        let scene = Ctx {
             has_look_at: &[true],
-            ..between(1)
+            ..cut(&actors, &Still)
         };
         let mut state = ActorState::default();
         let mut player = PlayerState::default();
-        cross_between(
-            &actors,
-            &host,
-            &scene,
-            (20, 21),
-            0.0,
-            &[None],
-            (&mut state, &mut player),
-        );
+        update_between_categories(&scene, 0, (20, 21), 0.0, &[None], &mut state, &mut player);
         assert!(state.realign.offset && state.realign.start);
         assert!(!state.realign.skip_test);
         assert!(state.realign_due);
@@ -5075,26 +4114,17 @@ mod tests {
     /// time, the start flag not; without it a later time sets neither.
     #[test]
     fn update_between_categories_0x007d8610_a_live_realign_cont_sets_the_offset() {
-        let host = still();
-        let scene = Between {
-            has_look_at: &[true],
-            ..between(1)
-        };
         for cont in [true, false] {
             let mut tracking = action(ActionKind::Headtracking, 30, 1.0, 5.0);
             tracking.realign_continue = cont;
             let actors = [actor(7, vec![tracking])];
+            let scene = Ctx {
+                has_look_at: &[true],
+                ..cut(&actors, &Still)
+            };
             let mut state = ActorState::default();
             let mut player = PlayerState::default();
-            cross_between(
-                &actors,
-                &host,
-                &scene,
-                (20, 21),
-                2.0,
-                &[None],
-                (&mut state, &mut player),
-            );
+            update_between_categories(&scene, 0, (20, 21), 2.0, &[None], &mut state, &mut player);
             assert_eq!(state.realign.offset, cont);
             assert!(!state.realign.start);
         }
@@ -5105,33 +4135,24 @@ mod tests {
     #[test]
     fn update_between_categories_0x007d8610_realigns_any_head_tracking_actor_with_a_look_at() {
         let actors = [actor(7, vec![action(ActionKind::Headtracking, 30, 1.0, 5.0)])];
-        let host = still();
         let mut state = ActorState::default();
         let mut player = PlayerState::default();
-        let looking = Between {
+        let looking = Ctx {
             has_look_at: &[true],
-            ..between(1)
+            ..cut(&actors, &Still)
         };
-        cross_between(
-            &actors,
-            &host,
-            &looking,
-            (20, 21),
-            9.0,
-            &[None],
-            (&mut state, &mut player),
-        );
+        update_between_categories(&looking, 0, (20, 21), 9.0, &[None], &mut state, &mut player);
         assert!(state.realign_due);
         let mut blind = ActorState::default();
         blind.pose.previous = Some(3);
-        cross_between(
-            &actors,
-            &host,
-            &between(1),
+        update_between_categories(
+            &cut(&actors, &Still),
+            0,
             (20, 21),
             0.0,
             &[None],
-            (&mut blind, &mut player),
+            &mut blind,
+            &mut player,
         );
         assert!(!blind.realign_due && !blind.reset_to_neutral_due);
         assert_eq!(blind.realign, Realign::default());
@@ -5146,33 +4167,31 @@ mod tests {
             ..actor(7, vec![])
         };
         let actors = [aiming, actor(8, vec![])];
-        let host = still();
         let stage = (Vec3::new(10.0, 0.0, 0.0), Quat::from_rotation_z(0.7));
-        let scene = Between { stage, ..between(2) };
+        let scene = Ctx {
+            stage,
+            ..cut(&actors, &Still)
+        };
         let own = Vec3::new(11.0, 2.0, 0.0);
         let target = Vec3::new(13.0, 5.0, 4.0);
-        let rolled = stage.1 * crate::conversation::cutscene::euler(0.0, 0.0, 20.0);
+        let rolled = stage.1 * euler(0.0, 0.0, 20.0);
         let mut state = placed(own, rolled);
         let mut player = PlayerState::default();
-        cross_between(
-            &actors,
-            &host,
+        update_between_categories(
             &scene,
+            0,
             (49, 50),
             1.0,
             &[Some(own), Some(target)],
-            (&mut state, &mut player),
+            &mut state,
+            &mut player,
         );
-        let local = |p: Vec3| crate::conversation::cutscene::actor::get_stage_local_position(p, stage.0, stage.1);
-        let expected = stage.1
-            * crate::conversation::cutscene::actor::camera_target_turn(
-                local(own),
-                local(target),
-                crate::conversation::cutscene::actor::get_stage_local_orientation(rolled, stage.1),
-            );
+        let local = |p: Vec3| get_stage_local_position(p, stage.0, stage.1);
+        let expected =
+            stage.1 * camera_target_turn(local(own), local(target), get_stage_local_orientation(rolled, stage.1));
         let turn = state.orientation.expect("turned");
         assert!(same_turn(turn, expected), "{turn:?} {expected:?}");
-        let local_turn = crate::conversation::cutscene::actor::get_stage_local_orientation(turn, stage.1);
+        let local_turn = get_stage_local_orientation(turn, stage.1);
         assert!((local_turn.roll() - 20.0).abs() < 1e-3, "{}", local_turn.roll());
     }
 
@@ -5189,23 +4208,14 @@ mod tests {
             ..actor(8, vec![])
         };
         let actors = [aiming, drawn];
-        let host = still();
         let bound = [Some((Vec3::new(1.0, 0.0, 0.0), Quat::IDENTITY)), None];
-        let scene = Between {
-            bound: &bound,
-            ..between(2)
+        let scene = Ctx {
+            bound_at: &bound,
+            ..cut(&actors, &Still)
         };
         let mut state = ActorState::default();
         let mut player = PlayerState::default();
-        cross_between(
-            &actors,
-            &host,
-            &scene,
-            (49, 50),
-            1.0,
-            &[None, None],
-            (&mut state, &mut player),
-        );
+        update_between_categories(&scene, 0, (49, 50), 1.0, &[None, None], &mut state, &mut player);
         let turn = state.orientation.expect("an unplaced actor is aimed all the same");
         let forward = turn.rotate(Vec3::new(0.0, 1.0, 0.0));
         assert!(forward.y > 0.9999, "toward +y: {forward:?}");
@@ -5217,16 +4227,12 @@ mod tests {
                 ..actor(8, vec![])
             },
         ];
+        let scene = Ctx {
+            actors: &actors,
+            ..scene
+        };
         let mut state = ActorState::default();
-        cross_between(
-            &actors,
-            &host,
-            &scene,
-            (49, 50),
-            1.0,
-            &[None, None],
-            (&mut state, &mut player),
-        );
+        update_between_categories(&scene, 0, (49, 50), 1.0, &[None, None], &mut state, &mut player);
         let forward = state.orientation.expect("aimed").rotate(Vec3::new(0.0, 1.0, 0.0));
         assert!(forward.x < -0.9999, "toward -x: {forward:?}");
     }
@@ -5234,7 +4240,6 @@ mod tests {
     /// `FindActorById` null (JZ 0x007D8769) and no target (+0x80 -1, JZ 0x007D8740) leave the turn as it is.
     #[test]
     fn update_between_categories_0x007d8610_a_missing_camera_target_leaves_the_turn() {
-        let host = still();
         let q = Quat::from_rotation_z(0.4);
         for target in [Some(99), None] {
             let actors = [
@@ -5246,14 +4251,14 @@ mod tests {
             ];
             let mut state = placed(Vec3::ZERO, q);
             let mut player = PlayerState::default();
-            cross_between(
-                &actors,
-                &host,
-                &between(2),
+            update_between_categories(
+                &cut(&actors, &Still),
+                0,
                 (49, 50),
                 1.0,
                 &[Some(Vec3::ZERO), Some(Vec3::new(5.0, 0.0, 0.0))],
-                (&mut state, &mut player),
+                &mut state,
+                &mut player,
             );
             assert_eq!(state.orientation, Some(q), "{target:?}");
         }
@@ -5265,58 +4270,36 @@ mod tests {
     #[test]
     fn update_between_categories_0x007d8610_fades_the_conversation_offset_onto_the_camera() {
         let actors = [actor(7, vec![])];
-        let host = still();
         let stage = (Vec3::ZERO, Quat::from_rotation_x(0.6));
-        let scene = Between {
+        let scene = Ctx {
             stage,
             conversation: true,
             incoming: Vec3::new(30.0, 10.0, 0.0),
-            ..between(1)
+            ..cut(&actors, &Still)
         };
         let own = stage.1 * Quat::from_rotation_z(0.3);
         let mut state = placed(Vec3::ZERO, own);
         let mut player = camera_player();
-        let half = crate::conversation::cutscene::OFFSET_FADE / 2.0;
-        cross_between(
-            &actors,
-            &host,
-            &scene,
-            (49, 50),
-            half,
-            &[None],
-            (&mut state, &mut player),
-        );
+        let half = OFFSET_FADE / 2.0;
+        update_between_categories(&scene, 0, (49, 50), half, &[None], &mut state, &mut player);
         assert!(near(player.offset, Vec3::new(15.0, 5.0, 0.0)), "{:?}", player.offset);
-        let expected = stage.1 * (Quat::from_rotation_z(0.3) * crate::conversation::cutscene::euler(15.0, 5.0, 0.0));
+        let expected = stage.1 * (Quat::from_rotation_z(0.3) * euler(15.0, 5.0, 0.0));
         let turn = state.orientation.expect("turned");
         assert!(same_turn(turn, expected), "{turn:?} {expected:?}");
         let mut state = placed(Vec3::ZERO, own);
         let mut player = camera_player();
-        cross_between(
-            &actors,
-            &host,
-            &scene,
-            (49, 50),
-            crate::conversation::cutscene::OFFSET_FADE,
-            &[None],
-            (&mut state, &mut player),
-        );
+        update_between_categories(&scene, 0, (49, 50), OFFSET_FADE, &[None], &mut state, &mut player);
         assert_eq!(player.offset, Vec3::ZERO);
         assert!(same_turn(state.orientation.expect("kept"), own));
         // An actor no action has turned yet is turned from where it was bound.
         let bound = [Some((Vec3::ZERO, own))];
-        let unplaced = Between { bound: &bound, ..scene };
+        let unplaced = Ctx {
+            bound_at: &bound,
+            ..scene
+        };
         let mut state = ActorState::default();
         let mut player = camera_player();
-        cross_between(
-            &actors,
-            &host,
-            &unplaced,
-            (49, 50),
-            half,
-            &[None],
-            (&mut state, &mut player),
-        );
+        update_between_categories(&unplaced, 0, (49, 50), half, &[None], &mut state, &mut player);
         let turn = state.orientation.expect("turned from the bound pose");
         assert!(same_turn(turn, expected), "{turn:?}");
     }
@@ -5325,17 +4308,16 @@ mod tests {
     #[test]
     fn update_between_categories_0x007d8610_past_the_fade_zeroes_the_offset_alone() {
         let actors = [actor(7, vec![])];
-        let host = still();
-        let scene = Between {
+        let scene = Ctx {
             conversation: true,
             incoming: Vec3::new(30.0, 10.0, 0.0),
-            ..between(1)
+            ..cut(&actors, &Still)
         };
         let q = Quat::from_rotation_z(0.3);
-        for t in [crate::conversation::cutscene::OFFSET_FADE + 0.01, f32::NAN] {
+        for t in [OFFSET_FADE + 0.01, f32::NAN] {
             let mut state = placed(Vec3::ZERO, q);
             let mut player = camera_player();
-            cross_between(&actors, &host, &scene, (49, 50), t, &[None], (&mut state, &mut player));
+            update_between_categories(&scene, 0, (49, 50), t, &[None], &mut state, &mut player);
             assert_eq!(player.offset, Vec3::ZERO, "{t}");
             assert_eq!(state.orientation, Some(q), "{t}");
         }
@@ -5346,13 +4328,12 @@ mod tests {
     #[test]
     fn update_between_categories_0x007d8610_only_the_line_cuts_camera_touches_the_offset() {
         let actors = [actor(7, vec![])];
-        let host = still();
-        let talking = Between {
+        let talking = Ctx {
             conversation: true,
             incoming: Vec3::new(30.0, 0.0, 0.0),
-            ..between(1)
+            ..cut(&actors, &Still)
         };
-        let silent = Between {
+        let silent = Ctx {
             conversation: false,
             ..talking
         };
@@ -5364,7 +4345,7 @@ mod tests {
         for (scene, player) in [(&talking, other_camera), (&silent, camera_player())] {
             let mut player = player;
             let mut state = placed(Vec3::ZERO, q);
-            cross_between(&actors, &host, scene, (49, 50), 0.0, &[None], (&mut state, &mut player));
+            update_between_categories(scene, 0, (49, 50), 0.0, &[None], &mut state, &mut player);
             assert_eq!(player.offset, Vec3::new(9.0, 9.0, 9.0));
             assert_eq!(state.orientation, Some(q));
         }
@@ -5379,26 +4360,25 @@ mod tests {
             ..actor(7, vec![])
         };
         let actors = [aiming, actor(8, vec![])];
-        let host = still();
-        let scene = Between {
+        let scene = Ctx {
             conversation: true,
             incoming: Vec3::new(30.0, 0.0, 0.0),
-            ..between(2)
+            ..cut(&actors, &Still)
         };
         let mut state = placed(Vec3::ZERO, Quat::IDENTITY);
         let mut player = camera_player();
         let target = Vec3::new(-4.0, 0.0, 0.0);
-        cross_between(
-            &actors,
-            &host,
+        update_between_categories(
             &scene,
+            0,
             (49, 50),
             0.0,
             &[Some(Vec3::ZERO), Some(target)],
-            (&mut state, &mut player),
+            &mut state,
+            &mut player,
         );
-        let aimed = crate::conversation::cutscene::actor::camera_target_turn(Vec3::ZERO, target, Quat::IDENTITY);
-        let expected = aimed * crate::conversation::cutscene::euler(30.0, 0.0, 0.0);
+        let aimed = camera_target_turn(Vec3::ZERO, target, Quat::IDENTITY);
+        let expected = aimed * euler(30.0, 0.0, 0.0);
         let turn = state.orientation.expect("turned");
         assert!(same_turn(turn, expected), "{turn:?} {expected:?}");
     }
@@ -5406,32 +4386,23 @@ mod tests {
     /// `Actor::Advance` (0x007DA1E0) of actor 0 of `actors` at `t` over `host`, on an unturned stage with no look-ats,
     /// `play_all` the step's flag.
     fn advance_at(actors: &[Actor], host: &dyn Host, t: f32, play_all: bool, state: &mut ActorState) {
-        let n = actors.len();
-        let scene = between(n);
-        let ctx = Ctx {
-            actors,
-            stage: scene.stage,
-            henchman: None,
-            auto_lift: 0.0,
-            conversation: false,
-            incoming: Vec3::ZERO,
-            fps: 30.0,
-            grid: None,
-            light_occlusion: false,
-            has_look_at: scene.has_look_at,
-            mapped: &vec![false; n],
-            transition_clip: &vec![None; n],
-            bound_at: scene.bound,
-            host,
-        };
-        advance(&ctx, 0, t, play_all, &vec![None; n], state, &mut PlayerState::default());
+        advance(
+            &cut(actors, host),
+            0,
+            t,
+            play_all,
+            &NOWHERE,
+            state,
+            &mut PlayerState::default(),
+        );
     }
 
     /// A host whose every curve reads `value`, with no travel.
     fn curves_at(value: f32) -> Travel {
         Travel {
             weight: value,
-            ..still()
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
         }
     }
 
@@ -5444,7 +4415,7 @@ mod tests {
         state.realign.offset = true;
         state.realign.skip_test = true;
         state.realign.start = true;
-        advance_at(&actors, &still(), 1.0, true, &mut state);
+        advance_at(&actors, &Still, 1.0, true, &mut state);
         assert!(!state.realign.offset && !state.realign.skip_test && !state.realign.start);
     }
 
@@ -5461,7 +4432,7 @@ mod tests {
             }),
             ..ActorState::default()
         };
-        advance_at(&actors, &still(), 1.0, true, &mut state);
+        advance_at(&actors, &Still, 1.0, true, &mut state);
         assert_eq!(state.link, None);
     }
 
@@ -5620,7 +4591,7 @@ mod tests {
     /// record and the direct move both carry the turned delta (here by an extended GAD applied directly, a quarter about z).
     #[test]
     fn apply_gad_step_0x007d92e0_turns_the_delta_before_either_branch() {
-        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let quarter = Quat::from_rotation_z(FRAC_PI_2);
         let host = travel(Vec3::new(1.0, 0.0, 0.0), Quat::IDENTITY);
         let mut blended = ActorState {
             extended: vec![future_gad(quarter)],
@@ -5638,18 +4609,8 @@ mod tests {
             extended: vec![future_gad(quarter)],
             ..Default::default()
         };
-        direct_step(
-            &actor(7, Vec::new()),
-            &host,
-            (Vec3::ZERO, Quat::IDENTITY),
-            None,
-            &mut direct,
-        );
-        assert!(
-            direct.position.is_some_and(|p| near(p, Vec3::new(0.0, 1.0, 0.0))),
-            "{:?}",
-            direct.position
-        );
+        direct_step(&actor(7, Vec::new()), &host, UNTURNED, None, &mut direct);
+        assert_at(direct.position, Vec3::new(0.0, 1.0, 0.0));
     }
 
     /// 0x007D9389..0x007D9390, CALL 0x007D943C: with BlendGad (+0x81) the step only goes on the blend list, with the
@@ -5680,10 +4641,7 @@ mod tests {
     /// `SetStagePlace`, so in the world the place moves by the delta turned by the stage.
     #[test]
     fn apply_gad_step_0x007d92e0_moves_the_place_by_the_delta_in_the_stages_frame() {
-        let stage = (
-            Vec3::new(10.0, 0.0, 0.0),
-            Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
-        );
+        let stage = (Vec3::new(10.0, 0.0, 0.0), Quat::from_rotation_z(FRAC_PI_2));
         let host = travel(Vec3::new(1.0, 0.0, 0.0), Quat::IDENTITY);
         let mut state = ActorState {
             position: Some(Vec3::new(10.0, 0.0, 0.0)),
@@ -5692,11 +4650,7 @@ mod tests {
         };
         direct_step(&actor(7, Vec::new()), &host, stage, None, &mut state);
         // (1, 0, 0) along the stage's x, which is the world's y.
-        assert!(
-            state.position.is_some_and(|p| near(p, Vec3::new(10.0, 1.0, 0.0))),
-            "{:?}",
-            state.position
-        );
+        assert_at(state.position, Vec3::new(10.0, 1.0, 0.0));
     }
 
     /// 0x007D93D1..0x007D93E8: without BlendGad the stage-local turn is multiplied by the key, the local turn first, and
@@ -5732,16 +4686,8 @@ mod tests {
         };
         let mut state = ActorState::default();
         direct_step(&figure, &host, stage, None, &mut state);
-        assert!(
-            state.position.is_some_and(|p| near(p, Vec3::new(13.0, 0.0, 0.0))),
-            "{:?}",
-            state.position
-        );
-        assert!(
-            state.orientation.is_some_and(|o| same_turn(o, key)),
-            "{:?}",
-            state.orientation
-        );
+        assert_at(state.position, Vec3::new(13.0, 0.0, 0.0));
+        assert_turned(state.orientation, key);
 
         let bound_turn = Quat::from_rotation_x(0.4);
         let mut state = ActorState::default();
@@ -5752,16 +4698,8 @@ mod tests {
             Some((Vec3::new(5.0, 5.0, 0.0), bound_turn)),
             &mut state,
         );
-        assert!(
-            state.position.is_some_and(|p| near(p, Vec3::new(6.0, 5.0, 0.0))),
-            "{:?}",
-            state.position
-        );
-        assert!(
-            state.orientation.is_some_and(|o| same_turn(o, bound_turn * key)),
-            "{:?}",
-            state.orientation
-        );
+        assert_at(state.position, Vec3::new(6.0, 5.0, 0.0));
+        assert_turned(state.orientation, bound_turn * key);
     }
 
     /// `PUSH 0x0` at 0x007D93AB and 0x007D93C5 (storeBase 0): nothing resets the pose first, so each direct step adds on
@@ -5775,19 +4713,9 @@ mod tests {
             ..Default::default()
         };
         for _ in 0..3 {
-            direct_step(
-                &actor(7, Vec::new()),
-                &host,
-                (Vec3::ZERO, Quat::IDENTITY),
-                None,
-                &mut state,
-            );
+            direct_step(&actor(7, Vec::new()), &host, UNTURNED, None, &mut state);
         }
-        assert!(
-            state.position.is_some_and(|p| near(p, Vec3::new(3.0, 0.0, 0.0))),
-            "{:?}",
-            state.position
-        );
+        assert_at(state.position, Vec3::new(3.0, 0.0, 0.0));
         let turn = state.orientation.unwrap_or(Quat::IDENTITY);
         assert!(same_turn(turn, Quat::from_rotation_z(0.75)), "{turn:?}");
     }
@@ -5806,7 +4734,7 @@ mod tests {
             ..Default::default()
         };
         let actors = [actor(7, vec![gad_clip(0.0, 2.0, true, false, false)])];
-        with_ctx(&actors, &host, (Vec3::ZERO, Quat::IDENTITY), None, |ctx| {
+        with_ctx(&actors, &host, UNTURNED, None, |ctx| {
             gad_update(ctx, 0, 0, 1.0, &mut state);
             let (moved, turn) = state.applied[&0];
             assert!(near(moved, Vec3::new(1.0, 2.0, 0.0)), "{moved:?}");
@@ -5814,12 +4742,8 @@ mod tests {
             // At its stop the clip no longer covers the time: the step is taken back.
             remove_animations_not_covering(ctx, 0, &mut state, 2.0);
         });
-        assert!(state.position.is_some_and(|p| near(p, start)), "{:?}", state.position);
-        assert!(
-            state.orientation.is_some_and(|o| same_turn(o, Quat::IDENTITY)),
-            "{:?}",
-            state.orientation
-        );
+        assert_at(state.position, start);
+        assert_turned(state.orientation, Quat::IDENTITY);
         assert!(state.applied.is_empty());
     }
 
@@ -5835,13 +4759,7 @@ mod tests {
             orientation: Some(Quat::IDENTITY),
             ..Default::default()
         };
-        direct_step(
-            &actor(7, Vec::new()),
-            &host,
-            (Vec3::ZERO, Quat::IDENTITY),
-            None,
-            &mut direct,
-        );
+        direct_step(&actor(7, Vec::new()), &host, UNTURNED, None, &mut direct);
         let turn = direct.orientation.unwrap_or(Quat::IDENTITY).to_array();
         assert!((turn[3] - 2.0).abs() < 1e-5, "{turn:?}");
         assert_eq!(direct.applied[&0].1, key);
@@ -5853,33 +4771,12 @@ mod tests {
     /// A host whose clip travel at a time is that time along x and that angle about z; curve 0 reads 100.
     struct Clock;
 
-    impl Host for Clock {
+    impl FakeHost for Clock {
         fn value(&self, _: usize, _: usize, _: usize, _: f32) -> f32 {
             100.0
         }
         fn travel_at(&self, _: usize, _: usize, time: f32) -> (Option<Vec3>, Option<Quat>) {
             (Some(Vec3::new(time, 0.0, 0.0)), Some(Quat::from_rotation_z(time)))
-        }
-        fn travel_last_keys(&self, _: usize, _: usize) -> (Option<Vec3>, Option<Quat>) {
-            (None, None)
-        }
-        fn shake_tables(&self, _: usize, _: usize) -> Vec<Vec<f32>> {
-            Vec::new()
-        }
-        fn trace_ground_height(&self, _: Vec3, _: f32) -> Option<f32> {
-            None
-        }
-        fn has_stage_file(&self) -> bool {
-            false
-        }
-        fn stage_place(&self, _: &str) -> Option<(Vec3, Quat)> {
-            None
-        }
-        fn stage_camera(&self, _: usize, _: usize) -> Option<JumpPose> {
-            None
-        }
-        fn clip_is_overlay(&self, _: usize, _: usize) -> bool {
-            false
         }
     }
 
@@ -5895,14 +4792,10 @@ mod tests {
                 orientation: Some(Quat::IDENTITY),
                 ..Default::default()
             };
-            with_ctx(&actors, &Clock, (Vec3::ZERO, Quat::IDENTITY), None, |ctx| {
+            with_ctx(&actors, &Clock, UNTURNED, None, |ctx| {
                 gad_update(ctx, 0, 0, time, &mut state)
             });
-            assert!(
-                state.position.is_some_and(|p| near(p, Vec3::new(time, 0.0, 0.0))),
-                "{:?}",
-                state.position
-            );
+            assert_at(state.position, Vec3::new(time, 0.0, 0.0));
             assert!(
                 state
                     .orientation
@@ -5920,7 +4813,7 @@ mod tests {
         last: (Vec3, Quat),
     }
 
-    impl Host for Ending {
+    impl FakeHost for Ending {
         fn value(&self, _: usize, _: usize, _: usize, _: f32) -> f32 {
             self.weight
         }
@@ -5929,24 +4822,6 @@ mod tests {
         }
         fn travel_last_keys(&self, _: usize, _: usize) -> (Option<Vec3>, Option<Quat>) {
             (Some(self.last.0), Some(self.last.1))
-        }
-        fn shake_tables(&self, _: usize, _: usize) -> Vec<Vec<f32>> {
-            Vec::new()
-        }
-        fn trace_ground_height(&self, _: Vec3, _: f32) -> Option<f32> {
-            None
-        }
-        fn has_stage_file(&self) -> bool {
-            false
-        }
-        fn stage_place(&self, _: &str) -> Option<(Vec3, Quat)> {
-            None
-        }
-        fn stage_camera(&self, _: usize, _: usize) -> Option<JumpPose> {
-            None
-        }
-        fn clip_is_overlay(&self, _: usize, _: usize) -> bool {
-            false
         }
     }
 
@@ -5969,9 +4844,7 @@ mod tests {
                 ..gad_clip(0.0, 2.0, true, blend, true)
             }],
         )];
-        with_ctx(&actors, host, (Vec3::ZERO, Quat::IDENTITY), None, |ctx| {
-            gad_update(ctx, 0, 0, t, state)
-        });
+        with_ctx(&actors, host, UNTURNED, None, |ctx| gad_update(ctx, 0, 0, t, state));
     }
 
     /// 0x007D9485..0x007D94C0: the entry's position is the position list's last key, whatever its time and the step's:
@@ -5997,7 +4870,7 @@ mod tests {
     fn add_extended_gad_at_end_0x007d9450_turns_the_position_by_rotate_gad_delta() {
         let host = ending(Vec3::new(1.0, 0.0, 0.0), Quat::IDENTITY);
         let mut state = ActorState {
-            extended: vec![future_gad(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2))],
+            extended: vec![future_gad(Quat::from_rotation_z(FRAC_PI_2))],
             ..Default::default()
         };
         end_step(&host, false, false, 2.0, &mut state);
@@ -6047,9 +4920,10 @@ mod tests {
         }
     }
 
-    /// CALL 0x007D95A7 (`AddExtendedGad` 0x007D81E0): the entry goes on the end of the extended list, after those there,
-    /// and the actor's place and turn are left (the entry is applied at the crossing of category 20). The caller makes it
-    /// once (+0x84): a later update at the end adds nothing more.
+    /// CALL 0x007D95A7 (`AddExtendedGad` 0x007D81E0, push_back CALL 0x007D6F50; the record as handed, 0x007D81EB to
+    /// 0x007D8233): the entry goes on the end of the extended list, after those there, and the actor's place and turn are
+    /// left (the entry is applied at the crossing of category 20). The caller makes it once (+0x84): a later update at
+    /// the end adds nothing more.
     #[test]
     fn add_extended_gad_at_end_0x007d9450_appends_once_and_leaves_the_pose() {
         let host = ending(Vec3::new(1.0, 0.0, 0.0), Quat::from_rotation_z(0.3));
@@ -6076,51 +4950,6 @@ mod tests {
         assert!(state.blend.is_empty() && state.applied.is_empty(), "no live step");
         end_step(&host, false, false, 2.0, &mut state);
         assert_eq!(state.extended.len(), 2, "made once");
-    }
-
-    /// `AddExtendedGad` (0x007D81E0, push_back CALL 0x007D6F50): the record goes on the end of the extended list; the entries
-    /// already there stay as they were, in their order.
-    #[test]
-    fn add_extended_gad_0x007d81e0_appends_after_the_entries_there() {
-        let host = ending(Vec3::new(1.0, 0.0, 0.0), Quat::IDENTITY);
-        let entry = |z: f32, weight: Option<f32>, future: bool| Extended {
-            position: Vec3::new(0.0, 0.0, z),
-            orientation: Quat::from_rotation_y(z),
-            weight,
-            future,
-        };
-        let earlier = [entry(5.0, Some(0.5), false), entry(6.0, Some(0.25), true)];
-        let mut state = ActorState {
-            extended: earlier.to_vec(),
-            ..Default::default()
-        };
-        end_step(&host, false, false, 2.0, &mut state);
-        assert_eq!(state.extended.len(), 3);
-        for (kept, was) in state.extended.iter().zip(&earlier) {
-            assert_eq!(kept.position, was.position);
-            assert_eq!(kept.orientation, was.orientation);
-            assert_eq!(kept.weight, was.weight);
-            assert_eq!(kept.future, was.future);
-        }
-        assert!(
-            near(state.extended[2].position, Vec3::new(1.0, 0.0, 0.0)),
-            "the new one last"
-        );
-    }
-
-    /// 0x007D81EB..0x007D8233: the record holds what it is handed, as it is: the weight, the position's three floats, the
-    /// orientation's four (not normalised) and the ApplyFutureGads byte, all in the one record.
-    #[test]
-    fn add_extended_gad_0x007d81e0_stores_the_values_as_given() {
-        let stored = Quat::from_xyzw(0.1, 0.2, 0.6, 0.9);
-        let host = ending(Vec3::new(1.0, 2.0, 3.0), stored);
-        let mut state = ActorState::default();
-        end_step(&host, true, true, 2.0, &mut state);
-        let record = state.extended[0];
-        assert_eq!(record.weight, Some(40.0 / WEIGHT_SCALE));
-        assert!(near(record.position, Vec3::new(1.0, 2.0, 3.0)), "{record:?}");
-        assert_eq!(record.orientation, stored, "not normalised");
-        assert!(record.future);
     }
 
     /// 0x007D8187..0x007D818B: the record's weight (+0x0) is the one its caller passes, stored as it is; the caller's
@@ -6155,7 +4984,7 @@ mod tests {
             orientation: Quat::IDENTITY,
         };
         let mut state = ActorState::default();
-        blend_step(&host, Quat::from_rotation_z(std::f32::consts::FRAC_PI_2), &mut state);
+        blend_step(&host, Quat::from_rotation_z(FRAC_PI_2), &mut state);
         assert_eq!(state.blend.len(), 1);
         assert!(
             near(state.blend[0].1, Vec3::new(1.0, 0.0, 0.0)),
@@ -6209,7 +5038,7 @@ mod tests {
     /// over their sum, every position turned by the stage there.
     #[test]
     fn add_blend_gad_0x007d8180_an_extended_entry_blends_with_the_live_records() {
-        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let quarter = Quat::from_rotation_z(FRAC_PI_2);
         let mut placed = Some(Placed {
             position: Vec3::ZERO,
             orientation: Quat::IDENTITY,
@@ -6221,114 +5050,10 @@ mod tests {
             future: false,
         }];
         let mut blend = vec![(3.0, Vec3::new(4.0, 0.0, 0.0), Quat::IDENTITY)];
-        crate::conversation::cutscene::actor_gads::cross_twenty(&mut placed, quarter, &extended, &mut blend);
+        super::super::actor_gads::cross_twenty(&mut placed, quarter, &extended, &mut blend);
         // Live (4, 0, 0) at 3/4 and extended (0, 4, 0) at 1/4: (3, 1, 0), turned a quarter about z: (-1, 3, 0).
         let p = placed.map(|p| p.position);
         assert!(p.is_some_and(|p| near(p, Vec3::new(-1.0, 3.0, 0.0))), "{p:?}");
         assert!(blend.is_empty(), "the crossing clears the list");
-    }
-
-    /// A host whose stage file has `camera` for every JumpToCamera, counting how often it is asked.
-    struct Cameras {
-        camera: Option<JumpPose>,
-        asked: std::cell::Cell<usize>,
-    }
-
-    impl Host for Cameras {
-        fn value(&self, _: usize, _: usize, _: usize, _: f32) -> f32 {
-            0.0
-        }
-        fn travel_at(&self, _: usize, _: usize, _: f32) -> (Option<Vec3>, Option<Quat>) {
-            (None, None)
-        }
-        fn travel_last_keys(&self, _: usize, _: usize) -> (Option<Vec3>, Option<Quat>) {
-            (None, None)
-        }
-        fn shake_tables(&self, _: usize, _: usize) -> Vec<Vec<f32>> {
-            Vec::new()
-        }
-        fn trace_ground_height(&self, _: Vec3, _: f32) -> Option<f32> {
-            None
-        }
-        fn has_stage_file(&self) -> bool {
-            true
-        }
-        fn stage_place(&self, _: &str) -> Option<(Vec3, Quat)> {
-            None
-        }
-        fn stage_camera(&self, _: usize, _: usize) -> Option<JumpPose> {
-            self.asked.set(self.asked.get() + 1);
-            self.camera
-        }
-        fn clip_is_overlay(&self, _: usize, _: usize) -> bool {
-            false
-        }
-    }
-
-    /// One JumpToCamera's updates at each of `times`, its actor's state carried from one to the next.
-    fn jump_to_camera(host: &Cameras, times: &[f32]) -> ActorState {
-        let actors = [actor(1, vec![action(ActionKind::JumpToCamera, 0, 0.0, 10.0)])];
-        let ctx = Ctx {
-            actors: &actors,
-            stage: (Vec3::new(5.0, 6.0, 7.0), Quat::from_rotation_z(0.5)),
-            henchman: None,
-            auto_lift: 0.0,
-            conversation: false,
-            incoming: Vec3::ZERO,
-            fps: 30.0,
-            grid: None,
-            light_occlusion: false,
-            has_look_at: &[false],
-            mapped: &[false],
-            transition_clip: &[None],
-            bound_at: &[None],
-            host,
-        };
-        let mut state = ActorState::default();
-        let mut player = PlayerState::default();
-        for &t in times {
-            update_action(&ctx, 0, 0, t, &mut state, &mut player);
-        }
-        state
-    }
-
-    /// 0x007DC450 clears the found byte (+0x46 = 0 at 0x007DC55D): the action has looked for no camera before its first
-    /// update, which looks for it, and the later updates apply what that one found without looking again.
-    #[test]
-    fn action_jump_to_camera_0x007dc450_its_first_update_looks_for_the_camera_once() {
-        let camera = JumpPose {
-            position: Vec3::new(1.0, 2.0, 3.0),
-            orientation: Quat::from_rotation_z(1.0),
-            fov: Some(45.0),
-        };
-        let host = Cameras {
-            camera: Some(camera),
-            asked: std::cell::Cell::new(0),
-        };
-        assert!(
-            ActorState::default().jumps.is_empty(),
-            "no pose found before any update"
-        );
-        let state = jump_to_camera(&host, &[0.0, 1.0, 2.0]);
-        assert_eq!(host.asked.get(), 1, "found by the first update alone");
-        assert_eq!(state.position, Some(camera.position));
-        assert_eq!(state.orientation, Some(camera.orientation));
-        assert_eq!(state.fov, Some(45.0));
-    }
-
-    /// 0x007DC450's pose (+0x50..+0x58 zero, +0x60..+0x6C the unit quaternion, +0x70 the 60.0 at 0x00ADEF18) is what an
-    /// update that finds no stage camera applies: the world's origin, not the stage's, unturned, with a field of view of 60.
-    #[test]
-    fn action_jump_to_camera_0x007dc450_a_camera_not_found_keeps_the_constructors_pose() {
-        let host = Cameras {
-            camera: None,
-            asked: std::cell::Cell::new(0),
-        };
-        let state = jump_to_camera(&host, &[0.0, 1.0]);
-        assert_eq!(state.position, Some(Vec3::ZERO));
-        assert_eq!(state.orientation, Some(Quat::IDENTITY));
-        assert_eq!(state.fov, Some(STAGE_CAMERA_DEFAULT_FOV));
-        assert_eq!(STAGE_CAMERA_DEFAULT_FOV, 60.0);
-        assert_eq!(host.asked.get(), 1, "a miss is not looked for again");
     }
 }
