@@ -427,6 +427,11 @@ mod ducking_tests {
         // A positive dB is capped at 1 by DecibelsToGain (0x005B6110): a duck never boosts.
         assert_eq!(parse_duck_order("#duck:ambient,500,0,1000,6").unwrap().gain, 1.0);
         assert!(parse_duck_order("#music:bhm_mage_end").is_none());
+        // 0x005B9AB8: the field after the release is a dB, given as a gain by `DecibelsToGain`; junk after the number is
+        // ignored.
+        let gain = |order: &str| parse_duck_order(order).unwrap().gain;
+        assert_eq!(gain("#duck:music,1,1,1,-12 x"), decibels_to_gain(-12.0));
+        assert_eq!(gain("#duck:music,1,1,1,"), decibels_to_gain(0.0));
     }
 
     /// `ParseEventParameters` 0x005B9750: a negative release (0x005B9B26), hold (0x005B9B30) or attack (0x005B9B3A) drops the
