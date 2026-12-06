@@ -9,13 +9,13 @@ use bevy::prelude::*;
 use daolib_sys::Index;
 pub(crate) use paragon_data::tables::AreaGrade;
 
-/// The matrix HSLMatrix.vsh makes of an area's values: brightness times contrast times the
-/// saturation matrix over Rec. 709's luma (its c4: 0.2125, 0.7154, 0.0721), turned about the grey
-/// axis by the hue; each row's offset half of one less the contrast.
-pub(crate) fn matrix(grade: &AreaGrade) -> [Vec4; 3] {
+/// The matrix HSLMatrix.vsh makes of the effect's fHue (degrees), fSaturation, fBrightness and fContrast: brightness
+/// times contrast times the saturation matrix over Rec. 709's luma (its c4: 0.2125, 0.7154, 0.0721), turned about the
+/// grey axis by the hue; each row's offset half of one less the contrast.
+pub(crate) fn matrix(hue: f32, saturation: f32, brightness: f32, contrast: f32) -> [Vec4; 3] {
     let luma = Vec3::new(0.2125, 0.7154, 0.0721);
-    let s = grade.saturation;
-    let k = grade.brightness * grade.contrast;
+    let s = saturation;
+    let k = brightness * contrast;
     let saturate = Mat3::from_cols(
         luma * (1.0 - s) + Vec3::X * s,
         luma * (1.0 - s) + Vec3::Y * s,
@@ -26,12 +26,12 @@ pub(crate) fn matrix(grade: &AreaGrade) -> [Vec4; 3] {
     // (b, a, c), (c, b, a). Checked against the Fade's (areadata row 62, hue 4: lib-agent-2's R' =
     // 0.8741R + 0.1657G - 0.0198B - 0.01, dev/FRAME_EFFECTS.md), which the other order turned the
     // wrong way.
-    let (sin, cos) = grade.hue.to_radians().sin_cos();
+    let (sin, cos) = hue.to_radians().sin_cos();
     let (a, third) = (cos + (1.0 - cos) / 3.0, (1.0 - cos) / 3.0);
     let (b, c) = (third - sin / 3f32.sqrt(), third + sin / 3f32.sqrt());
     let turn = Mat3::from_cols(Vec3::new(a, b, c), Vec3::new(c, a, b), Vec3::new(b, c, a));
     let m = turn * saturate * k;
-    let offset = 0.5 * (1.0 - grade.contrast);
+    let offset = 0.5 * (1.0 - contrast);
     [
         m.row(0).extend(offset),
         m.row(1).extend(offset),
@@ -44,7 +44,7 @@ pub fn of_area(install: &Index, area: i32) -> paragon_data::tables::Result<AreaG
     let grade = paragon_data::tables::area_grade(install, area)?;
     // Read before Bevy's logger starts, so to stderr.
     eprintln!(
-        "area {area}'s grade: curve {:?}, brightness {}, contrast {}, hue {}, saturation {}",
+        "area {area}'s grade: curve {:?}, brightness {:?}, contrast {:?}, hue {:?}, saturation {:?}",
         grade.curve, grade.brightness, grade.contrast, grade.hue, grade.saturation
     );
     Ok(grade)
@@ -62,19 +62,12 @@ mod tests {
     /// (DAOLib dev/FRAME_EFFECTS.md).
     #[test]
     fn the_fades_matrix() {
-        let grade = AreaGrade {
-            curve: String::new(),
-            brightness: 1.0,
-            contrast: 1.02,
-            hue: 4.0,
-            saturation: 0.82,
-        };
         let game = [
             [0.8741, 0.1657, -0.0198, -0.01],
             [0.0060, 0.9664, 0.0476, -0.01],
             [0.0734, 0.0983, 0.8483, -0.01],
         ];
-        for (row, want) in matrix(&grade).iter().zip(game) {
+        for (row, want) in matrix(4.0, 0.82, 1.0, 1.02).iter().zip(game) {
             assert!(row.abs_diff_eq(Vec4::from_array(want), 1e-4), "{row} against {want:?}");
         }
     }

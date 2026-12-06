@@ -265,7 +265,7 @@ fn an_areas_colour_grade() {
     let Some(index) = install() else { return };
     let grade = paragon_data::tables::area_grade(&index, 54).expect("row 54");
     assert_eq!(grade.curve.to_ascii_lowercase(), "cc_bhm100");
-    assert!((grade.saturation - 0.8).abs() < 1e-3);
+    assert!(grade.saturation.is_some_and(|s| (s - 0.8).abs() < 1e-3));
     assert!(paragon_data::tables::area_grade(&index, -12345).is_err());
 }
 

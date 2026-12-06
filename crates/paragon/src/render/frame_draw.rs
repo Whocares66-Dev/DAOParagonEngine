@@ -13,7 +13,7 @@
 //! rows here (noted on #358).
 
 use crate::render::frame::{ColourCurves, FramePlan};
-use crate::render::grade::{AreaGrade, matrix};
+use crate::render::grade::matrix;
 use bevy::asset::embedded_asset;
 use bevy::core_pipeline::FullscreenShader;
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
@@ -297,13 +297,7 @@ const SLOTS: usize = 24;
 
 /// HSLMatrix.vsh's rows from fHue, fSaturation, fBrightness and fContrast: slots 8 to 19.
 fn hsl_matrix(values: &mut [f32; SLOTS]) {
-    let rows = matrix(&AreaGrade {
-        curve: String::new(),
-        hue: values[0],
-        saturation: values[1],
-        brightness: values[2],
-        contrast: values[3],
-    });
+    let rows = matrix(values[0], values[1], values[2], values[3]);
     for (i, row) in rows.iter().enumerate() {
         values[8 + i * 4..12 + i * 4].copy_from_slice(&row.to_array());
     }

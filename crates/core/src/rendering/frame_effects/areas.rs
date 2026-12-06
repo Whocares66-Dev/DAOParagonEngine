@@ -38,13 +38,15 @@ pub struct AreaRow {
     pub grade: Grade,
 }
 
-/// The four grade values of an area's row, set on its da_hsvmatrix's floats of these names.
+/// The four grade values of an area's row, set on its da_hsvmatrix's floats of these names: each none where the row's
+/// cell gives no float (`ApplyAreaDataGrade` 0x0067AFD0 sets each only where its own `GetFloat` answers), the float then
+/// left as the layout gave it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Grade {
-    pub brightness: f32,
-    pub contrast: f32,
-    pub hue: f32,
-    pub saturation: f32,
+    pub brightness: Option<f32>,
+    pub contrast: Option<f32>,
+    pub hue: Option<f32>,
+    pub saturation: Option<f32>,
 }
 
 /// One area's effects: its list and its curve's name.
@@ -103,10 +105,16 @@ impl FrameEffects {
         {
             let grade = row.grade;
             let matrix = self.effect_mut(matrix);
-            matrix.set_value("Brightness", grade.brightness);
-            matrix.set_value("Contrast", grade.contrast);
-            matrix.set_value("Hue", grade.hue);
-            matrix.set_value("Saturation", grade.saturation);
+            for (name, value) in [
+                ("Brightness", grade.brightness),
+                ("Contrast", grade.contrast),
+                ("Hue", grade.hue),
+                ("Saturation", grade.saturation),
+            ] {
+                if let Some(value) = value {
+                    matrix.set_value(name, value);
+                }
+            }
         }
         let curve = row.map(|r| r.curve.clone()).unwrap_or_default();
         self.areas.insert(area.to_owned(), AreaEffects { list, curve });
@@ -268,10 +276,10 @@ mod tests {
         AreaRow {
             curve: String::new(),
             grade: Grade {
-                brightness: 1.25,
-                contrast: 1.5,
-                hue: 4.0,
-                saturation: 0.75,
+                brightness: Some(1.25),
+                contrast: Some(1.5),
+                hue: Some(4.0),
+                saturation: Some(0.75),
             },
         }
     }
@@ -288,6 +296,30 @@ mod tests {
         assert_eq!(
             (brightness("da_hsvmatrix"), brightness("da_tint")),
             (Some(1.25), Some(0.5))
+        );
+    }
+
+    /// When an area's row gives no float in a grade column, its da_hsvmatrix shall keep that float as the layout gave it,
+    /// the row's other columns set all the same. [`ApplyAreaDataGrade` 0x0067AFD0: each `GetFloat` tested on its own
+    /// before its `SetFloatParameter` 0x0067A1D0]
+    #[test]
+    fn a_column_the_row_does_not_give_keeps_the_layouts_float() {
+        let mut e = FrameEffects::default();
+        let layout = [("Contrast".to_owned(), 2.0)];
+        let arl = [("da_hsvmatrix", &layout[..])];
+        let mut row = row();
+        row.grade.contrast = None;
+        row.grade.hue = None;
+        e.load_area("area", arl.iter().copied(), Some(&row), &mut Graded);
+        let float = |name: &str| e.area_effect("area", "da_hsvmatrix").and_then(|x| x.float(name));
+        assert_eq!(
+            [
+                float("Brightness"),
+                float("Contrast"),
+                float("Hue"),
+                float("Saturation")
+            ],
+            [Some(1.25), Some(2.0), Some(0.5), Some(0.75)]
         );
     }
 }

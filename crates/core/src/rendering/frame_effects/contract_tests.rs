@@ -199,10 +199,10 @@ fn row(curve: &str) -> AreaRow {
     AreaRow {
         curve: curve.to_owned(),
         grade: Grade {
-            brightness: 1.25,
-            contrast: 1.5,
-            hue: 4.0,
-            saturation: 0.75,
+            brightness: Some(1.25),
+            contrast: Some(1.5),
+            hue: Some(4.0),
+            saturation: Some(0.75),
         },
     }
 }

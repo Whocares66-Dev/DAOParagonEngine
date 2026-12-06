@@ -337,45 +337,34 @@ impl Tables for Index {
 }
 
 /// An area's colour grade, its row of areadata.gda: the curve texture the frame's last pass reads per channel, and the
-/// HSV values that pass's matrix takes.
+/// HSV values that pass's matrix takes, each none where the row's cell holds no number (`CCArea::ApplyAreaDataGrade`
+/// 0x0067AFD0 sets each only where its `GetFloat` answers, the layout's value left otherwise).
 #[derive(Clone, Debug, PartialEq)]
 pub struct AreaGrade {
     /// The curve texture's name (cc_bhm100), with no extension; empty where the row has none.
     pub curve: String,
-    pub brightness: f32,
-    pub contrast: f32,
+    pub brightness: Option<f32>,
+    pub contrast: Option<f32>,
     /// Degrees.
-    pub hue: f32,
-    pub saturation: f32,
-}
-
-impl AreaGrade {
-    /// The grade that changes nothing: what a column the row lacks, or holds no number in, gives.
-    pub const IDENTITY: Self = Self {
-        curve: String::new(),
-        brightness: 1.0,
-        contrast: 1.0,
-        hue: 0.0,
-        saturation: 1.0,
-    };
+    pub hue: Option<f32>,
+    pub saturation: Option<f32>,
 }
 
 /// The colour grade of the area whose AREA_ID is `area`: its row of areadata.gda, the file the game takes (its
-/// ColorCurves, HSVBrightness, HSVContrast, HSVHue and HSVSaturation), a value the row lacks the identity's.
+/// ColorCurves, HSVBrightness, HSVContrast, HSVHue and HSVSaturation).
 pub fn area_grade(install: &Index, area: i32) -> Result<AreaGrade> {
     const TABLE: &str = "areadata.gda";
     let row = install.table_row(TABLE, area)?;
-    let number = |column: &str, identity: f32| row.get(column).and_then(Cell::number).map_or(identity, |n| n as f32);
-    let identity = AreaGrade::IDENTITY;
+    let number = |column: &str| row.get(column).and_then(Cell::number).map(|n| n as f32);
     Ok(AreaGrade {
         curve: row
             .get("ColorCurves")
             .and_then(Cell::text)
             .map(str::to_owned)
             .unwrap_or_default(),
-        brightness: number("HSVBrightness", identity.brightness),
-        contrast: number("HSVContrast", identity.contrast),
-        hue: number("HSVHue", identity.hue),
-        saturation: number("HSVSaturation", identity.saturation),
+        brightness: number("HSVBrightness"),
+        contrast: number("HSVContrast"),
+        hue: number("HSVHue"),
+        saturation: number("HSVSaturation"),
     })
 }
