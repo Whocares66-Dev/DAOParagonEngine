@@ -220,11 +220,6 @@ impl Screen {
         let n = CYCLE.len();
         Some(CYCLE[if right { (i + 1) % n } else { (n + i - 1) % n }])
     }
-
-    /// One of the twelve panels that keep part of the HUD up (`IsFullScreenPanelShown` 0x00606DB0).
-    pub fn keeps_hud(self) -> bool {
-        PANELS.contains(&self)
-    }
 }
 
 /// The class name the options' movie gives its scene (`OptionsMenu`).
@@ -328,7 +323,7 @@ impl FullScreenStack {
     }
 
     /// Whether the scene is shown (its +0xBC).
-    pub fn is_up(&self, screen: Screen) -> bool {
+    fn is_up(&self, screen: Screen) -> bool {
         self.shown.contains(&screen)
     }
 
@@ -649,7 +644,7 @@ impl Tree {
 /// `FinishFullScreenGUIForMode` (0x0060B200): in the GUI mode, its finish (`GameModeGUI::SetFinished`); in character
 /// creation, its finish once the character's folder is made (`SaveGame::CreateCharacterFolder`, `character_folder` its
 /// answer; `GameModeCharGen::SetFinished`); in any other mode nothing.
-pub fn finish_full_screen_gui_for_mode(world: &mut World, character_folder: bool) {
+fn finish_full_screen_gui_for_mode(world: &mut World, character_folder: bool) {
     if !world.finish_gui_mode() {
         world.finish_chargen(character_folder);
     }
