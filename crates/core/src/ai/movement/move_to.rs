@@ -32,7 +32,10 @@ impl<N> MovementController<N> {
     /// and whose path has points (`GetPathPointCount` above 0): where the chord grew ([`chord_growth`] above 0) the
     /// creature is advanced by that much along its path from where it stands, a waypoint reached passed as the walk passes
     /// it; where it did not, it stays. The direction `AdvanceAlongPath` leaves is the function's own local (a copy of the
-    /// orientation) and is dropped. Any other creature goes to `requested`.
+    /// orientation) and is dropped. An advance also makes the path no longer new to the follower: on a path's first call
+    /// (`NextWaypoint` 0 with the flag +8 clear, tested at 0x00A64048) `AdvanceAlongPath` moves the index past the start
+    /// itself, so the `FollowPath` (0x00A64350) after it blends its heading as on any other frame
+    /// ([`MovementController::followed`]). Any other creature goes to `requested`.
     pub fn move_to(&mut self, origin: Vec3, current: Vec3, requested: Vec3, orientation: Vec3) -> Option<Vec3> {
         if current == requested {
             return None;
@@ -59,6 +62,7 @@ impl<N> MovementController<N> {
         if advanced.passed {
             self.pass_waypoint();
         }
+        self.followed = self.path.first().copied();
         let height = walked_to.filter(|_| advanced.passed).map_or(current.z, |w| w.z);
         Some(advanced.position.extend(height))
     }
@@ -101,6 +105,21 @@ mod tests {
             walker.move_to(origin, here, nearer, Vec3::new(0.0, 1.0, 0.0)),
             Some(here)
         );
+    }
+
+    /// When a root-motion step advances a creature along a path the follower has not yet stepped along, the path shall be
+    /// no longer new to the follower, so its next step blends its heading; a step that does not advance it shall leave
+    /// the path new. [CCCreature::MoveTo 0x006BBB70; MovementController::AdvanceAlongPath 0x00A63F40: NextWaypoint 0
+    /// with the flag +8 clear, tested at 0x00A64048, moves the index on]
+    #[test]
+    fn a_root_motion_advance_takes_a_paths_first_call() {
+        let (origin, here) = (Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0));
+        let facing = Vec3::new(0.0, 1.0, 0.0);
+        let mut walker = walking(&[here, Vec3::new(9.0, 0.0, 0.0)]);
+        walker.move_to(origin, here, Vec3::new(0.5, 0.1, 0.0), facing);
+        assert_eq!(walker.followed, None, "not advanced: still new");
+        walker.move_to(origin, here, Vec3::new(1.0, 2.0, 0.0), facing);
+        assert_eq!(walker.followed, Some(here), "advanced: no longer new");
     }
 
     /// While a creature stands, is driven by the keys or has no path, a root-motion step shall take it to the clip's
