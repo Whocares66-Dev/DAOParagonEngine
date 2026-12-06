@@ -12,12 +12,16 @@ use crate::game::commands::script_commands;
 use crate::game::effects::suspend;
 use crate::game::party::membership;
 use crate::game::party::selection;
+use crate::gui::GameMode;
 use crate::scripting::commands::Functions;
 use crate::scripting::list_scripts;
 use crate::scripting::machine::{Error, Machine, Script};
+use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::objects::create;
+use crate::world::state::ai_master::Due;
+use crate::world::state::object::ObjectType;
 
 /// script.ldf's `EVENT_TYPE_SPAWN`.
 pub(crate) const SPAWN: i32 = 3;
@@ -54,8 +58,8 @@ impl EventData {
     pub fn new(kind: i32) -> Self {
         Self {
             kind,
-            creator: crate::scripting::value::OBJECT_INVALID,
-            target: crate::scripting::value::OBJECT_INVALID,
+            creator: OBJECT_INVALID,
+            target: OBJECT_INVALID,
             ..Self::default()
         }
     }
@@ -221,7 +225,7 @@ pub fn dispatch_budgeted(world: &mut World, scripts: &mut dyn Scripts, data: Opt
     // 1000`.
     let n = world.queue_len();
     let budgeted = world.slice().has_pass()
-        && !matches!(mode, crate::gui::GameMode::Loading | crate::gui::GameMode::CharGen)
+        && !matches!(mode, GameMode::Loading | GameMode::CharGen)
         && n <= UNBOUNDED_QUEUE_LENGTH;
     let budget = budgeted.then(|| {
         (
@@ -238,7 +242,7 @@ pub fn dispatch_budgeted(world: &mut World, scripts: &mut dyn Scripts, data: Opt
 }
 
 /// Whether a frame in `mode` drains the AI events, by who calls `AIMaster::Update` (0x0064AF00) in the exe's frame:
-/// - a mode that runs the world (its slot +0x48 true, [`crate::gui::GameMode::runs_world`]):
+/// - a mode that runs the world (its slot +0x48 true, [`GameMode::runs_world`]):
 ///   `GameModeController::Update` (0x00641F90, the slot asked at 0x00641FA8) calls `World_Update` (0x0064B010), which
 ///   returns at once while the app's stopped byte (+0x100) is set (0x0064B01C, `JNZ` 0x0064B027) and else drains
 ///   (0x0064B047). `stopped` is that byte (`CClientExoApp::SetWorldClocksStopped` 0x005D5540, set by the game's pause
@@ -252,10 +256,10 @@ pub fn dispatch_budgeted(world: &mut World, scripts: &mut dyn Scripts, data: Opt
 ///   delivers nothing of the world it leaves;
 /// - any other mode (a cutscene, a movie, the party picker, the fixed camera: slot +0x48 `Stub::ReturnFalse`
 ///   0x005C5E80), and no mode at all (`JZ` 0x00641FA4): nothing calls it, and the events wait for a mode that does.
-pub fn frame_drains(mode: crate::gui::GameMode, stopped: bool, held: bool, area_steps: bool) -> bool {
+pub fn frame_drains(mode: GameMode, stopped: bool, held: bool, area_steps: bool) -> bool {
     match mode {
-        crate::gui::GameMode::CharGen => true,
-        crate::gui::GameMode::Loading => area_steps && !held,
+        GameMode::CharGen => true,
+        GameMode::Loading => area_steps && !held,
         mode => mode.runs_world() && !stopped,
     }
 }
@@ -282,8 +286,8 @@ fn dispatch_within(
         // the budget's test above stood before.
         let (target, queued) = match world.next_due_event() {
             None => break,
-            Some(crate::world::state::ai_master::Due::Handled) => continue,
-            Some(crate::world::state::ai_master::Due::AreaOfEffectDestroy(aoe)) => {
+            Some(Due::Handled) => continue,
+            Some(Due::AreaOfEffectDestroy(aoe)) => {
                 let mut functions = crate::scripting::delivery::functions(world);
                 functions.game.scripts = Some(&mut *scripts);
                 functions.game.tables = data;
@@ -292,7 +296,7 @@ fn dispatch_within(
                 done.log.append(&mut functions.game.take_printed());
                 continue;
             }
-            Some(crate::world::state::ai_master::Due::Script(target, queued)) => (target, *queued),
+            Some(Due::Script(target, queued)) => (target, *queued),
         };
         let kind = queued.event.kind;
         // An area's load at its step 5, between PRELOADEXIT (step 4) and POSTLOADEXIT (step 8): a new list's add-in
@@ -314,17 +318,13 @@ fn dispatch_within(
             let area = world
                 .object(selection::controlled(world.party_state()))
                 .and(world.place(selection::controlled(world.party_state())))
-                .map_or(crate::scripting::value::OBJECT_INVALID, |c| c.area);
+                .map_or(OBJECT_INVALID, |c| c.area);
             let mut functions = crate::scripting::delivery::functions(world);
             functions.game.tables = data;
             create::create_pool_creatures(&mut functions.game, area);
             done.log.append(&mut functions.game.take_printed());
         }
-        if matches!(kind, 38 | 42)
-            && world
-                .get(target)
-                .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Area)
-        {
+        if matches!(kind, 38 | 42) && world.get(target).is_some_and(|o| o.kind == ObjectType::Area) {
             world.module_lists_mut().list_scripts.preload_ran();
             world.pools_due = true;
         }
@@ -479,12 +479,9 @@ pub(crate) fn deliver(
     // over, there is no switched-off test, the event's target is left as it came, and no listeners are told after. Only
     // `CCObject`'s delivery does those. The add-ins' scripts the module runs after its own (0x005FEB00's loop over
     // +0x26C) are not run: add-ins last (the ledger's note for 0x005FEB00).
-    let own_script_alone = world.get(target).is_some_and(|o| {
-        matches!(
-            o.kind,
-            crate::world::state::object::ObjectType::Area | crate::world::state::object::ObjectType::Module
-        )
-    });
+    let own_script_alone = world
+        .get(target)
+        .is_some_and(|o| matches!(o.kind, ObjectType::Area | ObjectType::Module));
     let name = if own_script_alone {
         world.script_state(target).map(|o| o.script.clone()).unwrap_or_default()
     } else {
@@ -495,7 +492,7 @@ pub(crate) fn deliver(
         return;
     }
     let mut event = queued.event;
-    if !own_script_alone && event.target == crate::scripting::value::OBJECT_INVALID {
+    if !own_script_alone && event.target == OBJECT_INVALID {
         event.target = target;
     }
     run_logged(world, scripts, data, done, &name, target, event);
@@ -558,7 +555,7 @@ fn tell_listeners(
         let mut heard = EventData::new(LISTENER);
         heard.creator = target;
         match world.get(listener).map(|o| o.kind) {
-            Some(crate::world::state::object::ObjectType::Area | crate::world::state::object::ObjectType::Module) => {
+            Some(ObjectType::Area | ObjectType::Module) => {
                 let name = world
                     .script_state(listener)
                     .map(|o| o.script.clone())
@@ -630,9 +627,7 @@ mod tests {
     use crate::math::Vec3;
     use crate::scripting::contract_tests::Book;
     use crate::scripting::machine::Op;
-    use crate::scripting::value::OBJECT_INVALID;
     use crate::world::area_objects::{ENTER, EXIT, Entry};
-    use crate::world::state::object::ObjectType;
 
     /// Fixture: an AI level the update would not leave on a creature of the area (the controlled creature's level).
     const STALE_LEVEL: i32 = 4;

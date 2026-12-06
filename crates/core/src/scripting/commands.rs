@@ -219,7 +219,7 @@ impl<'a> Functions<'a> {
         // target.
         let mut next = 0;
         while let Some(listener) = events::next_listener(self.game.world, object, kind, &mut next) {
-            let mut e = EventData::new(crate::scripting::events::LISTENER);
+            let mut e = EventData::new(events::LISTENER);
             e.creator = object;
             heard = heard.and(match self.game.world.get(listener).map(|o| o.kind) {
                 Some(ObjectType::Area | ObjectType::Module) => {
