@@ -776,15 +776,25 @@ mod tests {
         assert_eq!(t.get("GUI.X").as_deref(), Some("GUI.X"));
     }
 
-    /// A path naming no attribute (`Find` null or `g_nullAttribute`, 0x0051BDD6 to 0x0051BDDF) takes nothing.
+    /// A path naming no attribute (`Find` null or `g_nullAttribute`, 0x0051BDD6 to 0x0051BDDF; for `SetValueUnicode`
+    /// 0x0051F6E0 0x0051F857 and 0x0051F85B) takes nothing.
     #[test]
     fn set_value_0x0051bd40_a_missing_attribute_takes_nothing() {
-        let mut t = Tree::default();
-        let before = t.journal_scene.clone();
-        assert_eq!(t.set_value("GUIJournal.NoSuch 1"), None);
-        assert_eq!(t.journal_scene, before);
-        assert_eq!(t.get("GUIJournal.NoSuch"), None);
-        assert!(t.written.is_empty());
+        for unicode in [false, true] {
+            let mut t = Tree::default();
+            let before = t.journal_scene.clone();
+            assert_eq!(
+                if unicode {
+                    t.set_value_unicode("GUIJournal.NoSuch Ça")
+                } else {
+                    t.set_value("GUIJournal.NoSuch 1")
+                },
+                None
+            );
+            assert_eq!(t.journal_scene, before, "unicode {unicode}");
+            assert_eq!(t.get("GUIJournal.NoSuch"), None, "unicode {unicode}");
+            assert!(t.written.is_empty(), "unicode {unicode}");
+        }
     }
 
     /// `GuiFSCommand::SetValueUnicode` 0x0051F6E0 sets the attribute the path names (slot +0x28, 0x0051F872) from the value
@@ -816,37 +826,25 @@ mod tests {
         }
     }
 
-    /// 0x0051F6E0: a path naming no attribute (`Find` null or `g_nullAttribute`, 0x0051F857 and 0x0051F85B) takes nothing.
-    #[test]
-    fn set_value_unicode_0x0051f6e0_a_missing_attribute_takes_nothing() {
-        let mut t = Tree::default();
-        let before = t.journal_scene.clone();
-        assert_eq!(t.set_value_unicode("GUIJournal.NoSuch Ça"), None);
-        assert_eq!(t.journal_scene, before);
-        assert_eq!(t.get("GUIJournal.NoSuch"), None);
-        assert!(t.written.is_empty());
-    }
-
-    /// 0x0051F6E0 sets no return value: nothing is answered, and only the attribute named changes.
-    #[test]
-    fn set_value_unicode_0x0051f6e0_answers_nothing_and_touches_nothing_else() {
-        let mut t = Tree::default();
-        t.written.insert("GUI.Y".into(), "2".into());
-        assert_eq!(t.set_value_unicode("GUI.X é"), None);
-        assert_eq!(t.written.len(), 2);
-        assert_eq!(t.get("GUI.Y").as_deref(), Some("2"));
-        assert!(!t.quit);
-    }
-
-    /// SetValue answers nothing and touches only the attribute named: no other attribute changes.
+    /// SetValue and 0x0051F6E0 (`SetValueUnicode`) answer nothing and touch only the attribute named: no other attribute
+    /// changes.
     #[test]
     fn set_value_0x0051bd40_answers_nothing_and_touches_nothing_else() {
-        let mut t = Tree::default();
-        t.written.insert("GUI.Y".into(), "2".into());
-        assert_eq!(t.set_value("GUI.X 1"), None);
-        assert_eq!(t.written.len(), 2);
-        assert_eq!(t.get("GUI.Y").as_deref(), Some("2"));
-        assert!(!t.quit);
+        for unicode in [false, true] {
+            let mut t = Tree::default();
+            t.written.insert("GUI.Y".into(), "2".into());
+            assert_eq!(
+                if unicode {
+                    t.set_value_unicode("GUI.X é")
+                } else {
+                    t.set_value("GUI.X 1")
+                },
+                None
+            );
+            assert_eq!(t.written.len(), 2, "unicode {unicode}");
+            assert_eq!(t.get("GUI.Y").as_deref(), Some("2"), "unicode {unicode}");
+            assert!(!t.quit, "unicode {unicode}");
+        }
     }
 
     /// `GUIStore::Close` (0x00729820) releases its list attributes (0x0072992F, 0x0072993A): once the store screen is closed
@@ -867,24 +865,17 @@ mod tests {
 
     /// `RegisterHandler_StartDraggingMessage` 0x0060F9A0: `StartDraggingMessage` is registered to
     /// `HandleMessage_StartDraggingMessage` 0x0060F3D0 (stored at 0x0060F9BF, registered at 0x0060FA25), so the message is
-    /// handled and the external drag begins: `GUI.Dragging` set and the host asked to begin.
+    /// handled and the external drag begins: `GUI.Dragging` set (+0x194's slot 0x54 with 1, 0x0060F40F) and the host asked
+    /// to begin.
     #[test]
     fn register_handler_start_dragging_message_0x0060f9a0_routes_the_message_to_its_handler() {
         let mut tree = Tree::default();
+        assert!(!tree.drag.active);
         assert!(tree.drag_message("GUI.StartDragging 1.5 2"));
         let drag = tree.drag.clone();
         assert!(drag.active, "GUI.Dragging set");
         assert!(drag.beginning, "the host asked to begin");
         assert!(!drag.ending);
-    }
-
-    /// `HandleMessage_StartDraggingMessage` 0x0060F3D0 sets `GUI.Dragging` (+0x194's slot 0x54 with 1, 0x0060F40F).
-    #[test]
-    fn handle_message_start_dragging_message_sets_the_dragging_attribute() {
-        let mut tree = Tree::default();
-        assert!(!tree.drag.active);
-        tree.drag_message("GUI.StartDragging 3 4");
-        assert!(tree.drag.active);
     }
 
     /// 0x0060F3D0 hands `Tooltips.StartDragging` the message's two floats, +4 then +8 (0x0060F53E-0x0060F554), not the pointer.
@@ -997,7 +988,9 @@ mod tests {
     }
 
     /// `HandleMessage_StopDraggingMessage` 0x0060F5E0 passes the message's bool byte (+4, 0x0060F64C) as the GFx bool of
-    /// `StopExternalDrag`: a byte not 0 is true, and a message with no value (`CreateDefault` 0x00607F10) false.
+    /// `StopExternalDrag`: a byte not 0 is true, and a message with no value (`CreateDefault` 0x00607F10) false. 0x0060F5E0 also takes Tooltips off the manager's drag list
+    /// (`StopDragging` 0x005129F0): the list is made from `GUI.Dragging`, which the stop clears whatever its bool, and the
+    /// message is handled either way (returns 1).
     #[test]
     fn handle_message_stop_dragging_message_passes_the_messages_bool() {
         for (message, value) in [
@@ -1012,19 +1005,6 @@ mod tests {
             let drag = tree.drag.clone();
             assert_eq!(drag.end_value, value, "{message}");
             assert!(!drag.active);
-        }
-    }
-
-    /// 0x0060F5E0 takes Tooltips off the manager's drag list (`StopDragging` 0x005129F0): the list is made from
-    /// `GUI.Dragging`, which the stop clears whatever its bool, and the message is handled either way (returns 1).
-    #[test]
-    fn handle_message_stop_dragging_message_ends_the_tooltips_drag() {
-        for message in ["GUI.StopDragging 0", "GUI.StopDragging 1"] {
-            let mut tree = Tree::default();
-            assert!(tree.drag_message("GUI.StartDragging 1 2"));
-            assert!(tree.drag.active);
-            assert!(tree.drag_message(message));
-            assert!(!tree.drag.active);
         }
     }
 
