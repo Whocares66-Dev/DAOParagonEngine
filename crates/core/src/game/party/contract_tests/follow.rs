@@ -1132,14 +1132,10 @@ fn a_members_jump_to_the_controlled_creature_lands_on_its_arrival_slot() {
 #[test]
 fn a_jump_to_a_creature_lands_at_both_personal_spaces() {
     // (case, the setup giving the mover and the target)
+    #[rustfmt::skip]
     let cases: [(&str, fn(&mut World, &[u32]) -> (u32, u32)); 2] = [
-        ("a member without the party byte to the controlled creature", |w, f| {
-            (f[0], w.hero())
-        }),
-        ("the controlled creature to a member", |w, f| {
-            party_byte(w, f[0]);
-            (w.hero(), f[0])
-        }),
+        ("a member without the party byte to the controlled creature", |w, f| { (f[0], w.hero()) }),
+        ("the controlled creature to a member", |w, f| { party_byte(w, f[0]); (w.hero(), f[0]) }),
     ];
     for (case, setup) in cases {
         let (mut w, f) = party(1, BEHIND);
@@ -1249,14 +1245,7 @@ fn a_follower_sent_off_the_screen_catches_up() {
         ("combat state 2", Vec3::new(0.0, -12.0, 0.0), |w, _, f| set_combat(w, f, CombatState::from_script(2)), None),
         ("combat state -1", Vec3::new(0.0, -12.0, 0.0), |w, _, f| set_combat(w, f, CombatState::from_script(-1)), None),
         ("in combat", Vec3::new(0.0, -12.0, 0.0), |w, _, f| set_combat(w, f, CombatState::InCombat), None),
-        (
-            "on the screen",
-            Vec3::new(0.0, -12.0, 0.0),
-            |w, _, f| {
-                w.party_state_mut().on_screen.insert(f);
-            },
-            None,
-        ),
+        ("on the screen", Vec3::new(0.0, -12.0, 0.0), |w, _, f| { w.party_state_mut().on_screen.insert(f); }, None),
         (
             "only the leader on the screen",
             Vec3::new(0.0, -12.0, 0.0),
@@ -1358,6 +1347,7 @@ fn the_catch_up_is_zeroed_at_each_plan_and_selection() {
 #[test]
 fn a_conversations_end_places_the_members_out_of_sight() {
     // (case, the world and the member asked about, whether a ray reaches it, whether it is placed)
+    #[rustfmt::skip]
     let cases: [(&str, fn() -> (World, u32), bool, bool); 8] = [
         (
             "holding: nobody is placed",
@@ -1369,15 +1359,7 @@ fn a_conversations_end_places_the_members_out_of_sight() {
             false,
             false,
         ),
-        (
-            "within its 30 m range, a ray clear",
-            || {
-                let (w, f) = party(1, BEHIND);
-                (w, f[0])
-            },
-            true,
-            false,
-        ),
+        ("within its 30 m range, a ray clear", || { let (w, f) = party(1, BEHIND); (w, f[0]) }, true, false),
         (
             "past its 30 m range, a ray clear",
             || {
@@ -1387,15 +1369,7 @@ fn a_conversations_end_places_the_members_out_of_sight() {
             true,
             true,
         ),
-        (
-            "every ray blocked",
-            || {
-                let (w, f) = party(1, Vec3::new(0.0, -5.0, 0.0));
-                (w, f[0])
-            },
-            false,
-            true,
-        ),
+        ("every ray blocked", || { let (w, f) = party(1, Vec3::new(0.0, -5.0, 0.0)); (w, f[0]) }, false, true),
         (
             "the second of two, every ray blocked",
             || {
@@ -1634,14 +1608,7 @@ fn what_a_follower_is_doing_decides_whether_it_is_sent() {
             true,
         ),
         ("in combat", |w, _, f| set_combat(w, f, CombatState::InCombat), false, false),
-        (
-            "dead",
-            |w, _, f| {
-                w.set_dead_for_test(f, true);
-            },
-            false,
-            false,
-        ),
+        ("dead", |w, _, f| { w.set_dead_for_test(f, true); }, false, false),
         (
             "a wait under way, the leader in combat",
             |w, l, f| {
@@ -1709,6 +1676,7 @@ fn a_leaders_deathblow_under_way_holds_the_followers() {
 fn the_leader_perceives_whom_its_set_holds() {
     // (case, the setup given the hero and the two followers, the asker and the asked as indices of [hero, f0, f1], the
     // answer)
+    #[rustfmt::skip]
     let cases: [(&str, fn(&mut World, &[u32]), (usize, usize), bool); 6] = [
         ("in its set", |_, _| {}, (0, 1), true),
         (
@@ -1719,22 +1687,8 @@ fn the_leader_perceives_whom_its_set_holds() {
             (0, 2),
             true,
         ),
-        (
-            "taken out of its set",
-            |w, o| {
-                w.creature_data_mut(o[0]).perception.remove(o[1]);
-            },
-            (0, 1),
-            false,
-        ),
-        (
-            "its set forgotten",
-            |w, o| {
-                w.creature_data_mut(o[0]).perception.forget_all();
-            },
-            (0, 2),
-            false,
-        ),
+        ("taken out of its set", |w, o| { w.creature_data_mut(o[0]).perception.remove(o[1]); }, (0, 1), false),
+        ("its set forgotten", |w, o| { w.creature_data_mut(o[0]).perception.forget_all(); }, (0, 2), false),
         (
             "only the follower perceives the leader",
             |w, o| {
@@ -1790,22 +1744,10 @@ fn each_plan_serves_the_party_then_the_non_party_followers() {
 #[test]
 fn nobody_is_sent_for_a_dead_leader_another_mode_or_the_hold() {
     // (case, the setup, whether the follower's catch-up is kept)
+    #[rustfmt::skip]
     let cases: [(&str, fn(&mut World), bool); 4] = [
-        (
-            "a dead controlled creature",
-            |w| {
-                let h = w.hero();
-                w.set_dead_for_test(h, true);
-            },
-            true,
-        ),
-        (
-            "a conversation",
-            |w| {
-                w.game_mode_controller_mut().set_mode_for_test(GameMode::Dialog);
-            },
-            false,
-        ),
+        ("a dead controlled creature", |w| { let h = w.hero(); w.set_dead_for_test(h, true); }, true),
+        ("a conversation", |w| { w.game_mode_controller_mut().set_mode_for_test(GameMode::Dialog); }, false),
         ("holding, perceived", |w| w.party_state_mut().hold = true, false),
         (
             "holding, not perceived",
@@ -1900,14 +1842,7 @@ fn a_follower_is_sent_on_a_slot_with_its_byte_on_away_from_its_spot() {
             },
             false,
         ),
-        (
-            "a far follower, its byte on",
-            || {
-                let (w, f) = party(1, BEHIND);
-                (w, f[0], None)
-            },
-            true,
-        ),
+        ("a far follower, its byte on", || { let (w, f) = party(1, BEHIND); (w, f[0], None) }, true),
     ];
     for (case, make, sent) in cases {
         let (mut w, o, other) = make();
@@ -2152,13 +2087,10 @@ fn a_follower_out_of_perception_jumps_to_its_arrival_spot() {
 #[test]
 fn a_jumped_follower_takes_the_leaders_orientation() {
     // (case, the leader's setup)
+    #[rustfmt::skip]
     let cases: [(&str, fn(&mut World, u32)); 2] = [
-        ("facing 30", |w, l| {
-            w.place_mut(l).unwrap().set_facing(30.0);
-        }),
-        ("a vector tilted up, 5 long", |w, l| {
-            w.place_mut(l).unwrap().orientation = Vec3::new(0.0, 3.0, 4.0)
-        }),
+        ("facing 30", |w, l| { w.place_mut(l).unwrap().set_facing(30.0); }),
+        ("a vector tilted up, 5 long", |w, l| { w.place_mut(l).unwrap().orientation = Vec3::new(0.0, 3.0, 4.0) }),
     ];
     for (case, setup) in cases {
         let (mut w, f) = party(1, FAR_BEHIND);
@@ -2894,31 +2826,12 @@ fn a_click_runs_whatever_the_toggle() {
 #[test]
 fn a_release_moves_only_after_a_press() {
     // (case, the presses and disarms before the release, whether it goes on to the move)
+    #[rustfmt::skip]
     let cases: [(&str, fn(&mut MovePressed), bool); 6] = [
         ("no press", |_| {}, false),
-        (
-            "a press",
-            |p| {
-                p.press();
-            },
-            true,
-        ),
-        (
-            "a press, released once already",
-            |p| {
-                p.press();
-                assert!(p.release());
-            },
-            false,
-        ),
-        (
-            "a press, then disarmed by the input context",
-            |p| {
-                p.press();
-                p.disarm();
-            },
-            false,
-        ),
+        ("a press", |p| { p.press(); }, true),
+        ("a press, released once already", |p| { p.press(); assert!(p.release()); }, false),
+        ("a press, then disarmed by the input context", |p| { p.press(); p.disarm(); }, false),
         (
             "two presses",
             |p| {
@@ -2993,14 +2906,10 @@ fn a_move_click_moves_then_tells_the_order() {
 #[test]
 fn a_move_click_without_a_living_controlled_creature_does_nothing() {
     // (case, the setup)
+    #[rustfmt::skip]
     let cases: [(&str, fn(&mut World)); 2] = [
-        ("dead", |w| {
-            let h = w.hero();
-            w.set_dead_for_test(h, true);
-        }),
-        ("none", |w| {
-            w.party_state_mut().selection.put(&[]);
-        }),
+        ("dead", |w| { let h = w.hero(); w.set_dead_for_test(h, true); }),
+        ("none", |w| { w.party_state_mut().selection.put(&[]); }),
     ];
     for (case, setup) in cases {
         let (mut w, f) = group(1, Vec3::new(0.0, 2.0, 0.0));
