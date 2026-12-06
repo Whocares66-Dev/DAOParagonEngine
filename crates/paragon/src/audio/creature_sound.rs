@@ -172,7 +172,9 @@ impl ClipSounds {
 }
 
 /// A clip's events (`<stem>.evt`) put into the Bevy clip: every mark for the game's hand-out (creature/clip_events.rs),
-/// and the sound events for their sounds.
+/// and the sound events for their sounds. A sound is a mark like any other, raised only while its clip has weight (core's
+/// [`marks_raised`](paragon_core::animation::clip_set::marks_raised): `Entry::FireEvents` 0x00811D10 gives `SweepEvents`
+/// `currentWeight > 0`); `PlayAnimationEventSound` (0x006B6290) itself tests no weight.
 pub fn add_events(install: &Index, file: &str, clip: &mut AnimationClip) {
     let clip_name = clip_name(file);
     let events = clip_events(install, file);
@@ -181,6 +183,9 @@ pub fn add_events(install: &Index, file: &str, clip: &mut AnimationClip) {
         let (id, text) = (e.id, e.text);
         let clip_name = clip_name.clone();
         clip.add_event_fn(e.time as f32, move |commands, entity, _time, weight| {
+            if !paragon_core::animation::clip_set::marks_raised(weight) {
+                return;
+            }
             commands.write_message(ClipSound {
                 entity,
                 clip: clip_name.clone(),
@@ -779,6 +784,9 @@ pub fn add_placeable_events(install: &Index, file: &str, clip: &mut AnimationCli
         let text = e.text;
         let clip_name = clip_name.clone();
         clip.add_event_fn(e.time as f32, move |commands, entity, _time, weight| {
+            if !paragon_core::animation::clip_set::marks_raised(weight) {
+                return;
+            }
             commands.write_message(ClipSound {
                 entity,
                 clip: clip_name.clone(),
@@ -843,8 +851,7 @@ struct ClipRules {
     hit: Option<Option<String>>,
 }
 
-/// [`ClipRules`] for each sound event its clips raised, in the order raised: none for an event of no weight or of an
-/// entity that is no object.
+/// [`ClipRules`] for each sound event its clips raised, in the order raised: none for an entity that is no object.
 fn clip_rules(world: &World, mut events: MessageReader<ClipSound>, creatures: Query<&Draws>) -> Vec<Option<ClipRules>> {
     let (Some(install), true) = (world.get_resource::<Install>(), rules::has_rules(world)) else {
         return events.read().map(|_| None).collect();
@@ -854,9 +861,6 @@ fn clip_rules(world: &World, mut events: MessageReader<ClipSound>, creatures: Qu
     events
         .read()
         .map(|ev| {
-            if ev.weight < 0.01 {
-                return None;
-            }
             let id = creatures.get(ev.entity).ok()?.id(world)?;
             let placeable = (ev.id == PLACEABLE_SOUND)
                 .then(|| {
@@ -908,7 +912,7 @@ fn clip_sounds(
     // The layout's sound bytes, of the world's grid of the area shown.
     let grid = crate::movement::walk::current();
     for (ev, read) in events.read().zip(read) {
-        if ev.weight < 0.01 || mixer.off {
+        if mixer.off {
             continue;
         }
         debug!(

@@ -52,7 +52,8 @@ pub(super) fn with_sounds(
 /// not taken are dropped (`ClientAIMaster::Update` 0x0064A2D0's `ClearEvents`). `mapped` is whether the actor drives an
 /// area's creature, `fires` the player's +0x11B (`SetAnimationTime` 0x007CE1B0 passes it to the seek; the cut's file sets it,
 /// core's `cutscene::load_fires_clip_events`), `sounds` its clips' sound events, `playing` each clip set now: its node, its
-/// weight and its time within the clip; `heard` is updated to those times, a clip not set now dropped.
+/// weight and its time within the clip; `heard` is updated to those times, a clip not set now dropped. A clip of no weight
+/// passes its events unheard (`ModelAnimationTree::Seek` 0x00813B00 fires only for an entry with `currentWeight > 0`).
 pub(super) fn hear_clips(
     entity: Entity,
     mapped: bool,
@@ -70,7 +71,7 @@ pub(super) fn hear_clips(
         .collect();
     let mut out = Vec::new();
     if dispatching {
-        for (node, &(weight, time)) in &set {
+        for (node, &(weight, time)) in set.iter().filter(|(_, (weight, _))| *weight > 0.0) {
             if let (Some(sounds), Some(&from)) = (sounds.get(node), heard.get(node)) {
                 out.extend(sounds.crossed(from, time).map(|e| sounds.sound(entity, e, weight)));
             }
@@ -132,6 +133,18 @@ mod tests {
             "no animation live"
         );
         assert_eq!(heard, was(0.6), "its events are dropped, its time moved on");
+        let mut heard = was(0.4);
+        assert!(
+            hear_clips(entity, true, true, true, &sounds, &[(node, 0.0, 0.6)], &mut heard).is_empty(),
+            "a clip of no weight (Seek 0x00813B00: currentWeight > 0)"
+        );
+        assert_eq!(heard, was(0.6), "its time moved on");
+        let mut heard = was(0.4);
+        assert_eq!(
+            hear_clips(entity, true, true, true, &sounds, &[(node, 0.001, 0.6)], &mut heard).len(),
+            1,
+            "a clip of any weight above 0, under 0.01 too"
+        );
 
         hear_clips(entity, true, true, true, &sounds, &[], &mut heard);
         assert!(heard.is_empty(), "a clip not set starts again");
