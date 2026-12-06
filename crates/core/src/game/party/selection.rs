@@ -19,11 +19,11 @@
 //! 0x006353D0); here it is one list of ids, and those four have nothing to do.
 
 use crate::game::Game;
+use crate::game::combat::is_creature;
 use crate::game::effects::queries;
 use crate::game::party::follow;
 use crate::game::party::membership::for_script_set_party_leader;
 use crate::game::party::membership::in_party;
-use crate::game::party::membership::is_creature;
 use crate::game::party::membership::leader;
 use crate::game::party::membership::members;
 use crate::game::party::party_bar::party_bar;

@@ -43,11 +43,12 @@ use crate::game::commands::{
 
 use crate::game::Game;
 use crate::game::combat::attack::reach;
+use crate::game::combat::is_creature;
 use crate::game::combat::perception;
 use crate::game::commands::queue;
 use crate::game::creature_update;
 use crate::game::party::follower_info::for_script_get_follow_party_leader;
-use crate::game::party::membership::{is_creature, members};
+use crate::game::party::membership::members;
 use crate::game::party::selection;
 use crate::game::party::selection::controlled;
 use crate::gui::explore_actions;

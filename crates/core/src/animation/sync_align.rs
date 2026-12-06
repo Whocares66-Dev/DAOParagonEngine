@@ -22,6 +22,7 @@
 //! `FSTP [ESP+0x14]`, the preset 0x007C1647, the pointer pushed at 0x007C164F); the value is reloaded at 0x007C1668, compared with 1e-6
 //! and pushed at 0x007C167A. The decompiler showed that out-argument as a return-address alias.
 
+use crate::game::combat::is_creature;
 use crate::math::{Quat, Vec3};
 
 /// `1e-6`: the exe's "not zero" for a rate (the constant at 0x00B21F4C).
@@ -301,11 +302,6 @@ pub enum SyncRequest {
 }
 
 impl crate::world::World {
-    fn is_creature(&self, id: u32) -> bool {
-        self.get(id)
-            .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
-    }
-
     /// A creature's sync-align (creature +0x744), none for a creature that has not been bound or given a record.
     pub fn sync_align(&self, owner: u32) -> Option<&SyncAlign> {
         self.part(owner)
@@ -374,7 +370,7 @@ pub fn stop_partner_rate(world: &mut crate::world::World, owner: u32) {
     let Some(link) = world.sync_align(owner).and_then(|s| s.partner) else {
         return;
     };
-    if world.is_creature(link) && world.sync_align(link).is_some_and(|s| s.partner_bound_to(owner)) {
+    if is_creature(world, link) && world.sync_align(link).is_some_and(|s| s.partner_bound_to(owner)) {
         set_rate(world, link, 0.0);
     }
 }
@@ -388,7 +384,7 @@ pub fn are_both_rates_stopped(world: &crate::world::World, owner: u32) -> bool {
     };
     let partner = s
         .partner
-        .filter(|&link| world.is_creature(link))
+        .filter(|&link| is_creature(world, link))
         .and_then(|link| world.sync_align(link));
     s.are_both_rates_stopped(partner)
 }
@@ -437,7 +433,7 @@ pub fn update_record(world: &mut crate::world::World, owner: u32) {
 /// record is bound to this one it is refreshed, then this creature's own.
 pub fn refresh_with_partner(world: &mut crate::world::World, owner: u32) {
     if let Some(link) = world.sync_align(owner).and_then(|s| s.partner)
-        && world.is_creature(link)
+        && is_creature(world, link)
         && world.sync_align(link).is_some_and(|s| s.partner_bound_to(owner))
     {
         update_record(world, link);
@@ -451,7 +447,7 @@ pub fn attach_record(world: &mut crate::world::World, owner: u32, attacker: bool
     let exists = world
         .sync_align(owner)
         .and_then(|s| s.bound)
-        .is_some_and(|b| world.is_creature(b));
+        .is_some_and(|b| is_creature(world, b));
     let Some(s) = world.sync_align_mut(owner) else {
         return;
     };

@@ -1,7 +1,8 @@
 //! The script commands' handlers of who the player controls and leads, the followers' auto level, the party AI and a
 //! creature's heartbeat, each a slot of the exe's `CVirtualMachineCommands` table.
 
-use crate::game::party::membership::{for_script_set_party_leader, get_party, is_creature};
+use crate::game::combat::is_creature;
+use crate::game::party::membership::{for_script_set_party_leader, get_party};
 use crate::game::party::selection::{controlled, for_script_set_controllable, set_selection};
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;

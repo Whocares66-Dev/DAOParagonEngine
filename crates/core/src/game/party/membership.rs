@@ -23,6 +23,7 @@
 use crate::ai::ai_level::update_ai_level;
 use crate::ai::ai_level::update_all_ai_levels;
 use crate::game::Game;
+use crate::game::combat::is_creature;
 use crate::game::combat::perception;
 use crate::game::items::inventory;
 use crate::game::party::approval::ApprovalRecord;
@@ -41,7 +42,6 @@ use crate::world::World;
 use crate::world::creature::appearance;
 use crate::world::game::Data;
 use crate::world::objects::script_commands;
-use crate::world::state::object::ObjectType;
 
 /// script.ldf's `FOLLOWER_STATE_ACTIVE`, `_AVAILABLE`, `_UNAVAILABLE`, `_SUSPENDED` and `_LOCKEDACTIVE`: the numbers a
 /// script, a save or the remote control gives `SetFollowerState` ([`FollowerState::script`] says which is which).
@@ -108,10 +108,6 @@ impl Membership {
     pub(crate) fn forget_unloaded(&mut self, gone: &std::collections::HashSet<u32>) {
         self.non_party.retain(|o| !gone.contains(o));
     }
-}
-
-pub(crate) fn is_creature(world: &World, o: u32) -> bool {
-    world.get(o).is_some_and(|o| o.kind == ObjectType::Creature)
 }
 
 /// Whether a creature is in the party's pool (`CCParty::IsInPartyPool` 0x006316F0).

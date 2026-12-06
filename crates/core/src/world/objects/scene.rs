@@ -2,7 +2,7 @@
 
 use crate::ai::ai_level::update_ai_level;
 use crate::game::Game;
-use crate::game::party::membership::is_creature;
+use crate::game::combat::is_creature;
 use crate::game::party::membership::members;
 use crate::game::party::selection::controlled;
 use crate::rendering::lod_band::set_band;

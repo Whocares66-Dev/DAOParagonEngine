@@ -1,7 +1,7 @@
 //! The AI level: `CCCreature::UpdateAILevel`, `CCObject::SetAILevel` and `AIMaster`'s lists by level.
 
+use crate::game::combat::is_creature;
 use crate::game::party::membership::in_party;
-use crate::game::party::membership::is_creature;
 use crate::game::party::selection::controlled;
 use crate::world::World;
 use crate::world::state::object::ObjectType;

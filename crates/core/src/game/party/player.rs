@@ -2,7 +2,7 @@
 
 use crate::ai::ai_level::set_current;
 use crate::ai::ai_level::update_ai_level;
-use crate::game::party::membership::is_creature;
+use crate::game::combat::is_creature;
 use crate::game::party::membership::pool;
 use crate::scripting::event_types::{death, enter};
 use crate::scripting::value::OBJECT_INVALID;

@@ -1,7 +1,7 @@
 //! `LodManager`: the level-of-detail band a creature's distance puts it in.
 
 use crate::ai::ai_level::update_ai_level;
-use crate::game::party::membership::is_creature;
+use crate::game::combat::is_creature;
 use crate::world::World;
 
 // What the model holder stores at +0x150 is the creature's `ModelLevels::level` (lib-agent-2's band reading,

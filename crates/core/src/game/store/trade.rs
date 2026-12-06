@@ -27,12 +27,12 @@
 
 use super::{Refused, mark_of, set_mark};
 use crate::game::Game;
+use crate::game::combat::is_creature;
 use crate::game::items::inventory;
 use crate::game::items::inventory::ListItemLocation;
 use crate::game::items::stacking;
 use crate::game::items::stacking::Removal;
 use crate::game::items::{DELIVER_NOW, NO_ALERT};
-use crate::game::party::membership::is_creature;
 use crate::world::World;
 use crate::world::game::Data;
 

@@ -1,7 +1,8 @@
 //! The money script commands' handlers (GetCreatureMoney, SetCreatureMoney, AddCreatureMoney), each a slot of the exe's
 //! `CVirtualMachineCommands` table.
 
-use crate::game::party::membership::{in_party, is_creature};
+use crate::game::combat::is_creature;
+use crate::game::party::membership::in_party;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
