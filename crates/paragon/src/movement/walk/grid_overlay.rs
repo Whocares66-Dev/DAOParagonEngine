@@ -215,7 +215,7 @@ pub(crate) fn click_route(world: &mut World, scene: &mut SystemState<ClickScene>
         };
         // The act button's release on no object (controls.rs): the ground walked to, the pick's point
         // (`MoveCharacterToLocationMessage` 0x0070C9A0 moves only to a non-null record with the can-move flag set).
-        let Some(crate::input::controls::Clicked::At(at)) = scene.ground_click.0 else {
+        let Some(at) = scene.ground_click.0 else {
             return;
         };
         let walker = scene.walkers.single().ok().map(|(entity, place, object)| {

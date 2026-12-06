@@ -15,7 +15,7 @@
 //!   `CancelAbilityTargetingMessage` (0x00711AC0) on the act button's release and Escape.
 
 use crate::input::KeyMessage;
-use crate::input::controls::{Clicked, GroundClick, MouseButtons, UnderCursor};
+use crate::input::controls::{GroundClick, MouseButtons, UnderCursor};
 use crate::scripting::rules;
 use crate::ui::hud::GuiTaken;
 use bevy::ecs::system::{SystemParam, SystemState};
@@ -81,10 +81,7 @@ pub(crate) fn handle(world: &mut World, frame: &mut SystemState<ClickFrame>) {
         if !rules::rules(world).game_mode_controller().mode().is_explore_or_combat() {
             continue;
         }
-        let object = match under {
-            UnderCursor::Object(id) => Some(id),
-            _ => None,
-        };
+        let object = under.object();
         match message {
             KeyMessage::PreMoveCharacterToLocation => rules::rules_mut(world).pre_move_character_to_location(),
             KeyMessage::MoveCharacterToLocation => {
@@ -98,7 +95,7 @@ pub(crate) fn handle(world: &mut World, frame: &mut SystemState<ClickFrame>) {
                         paragon_core::game::party::follow::CLICK_SOUND,
                     ),
                     MoveClick::Walk(at) => {
-                        world.resource_mut::<GroundClick>().0 = Some(Clicked::At(Vec3::from_array(at)));
+                        world.resource_mut::<GroundClick>().0 = Some(Vec3::from_array(at));
                     }
                     MoveClick::Nothing => {}
                 }

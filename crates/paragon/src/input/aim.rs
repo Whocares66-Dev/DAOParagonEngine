@@ -256,14 +256,6 @@ fn pick_point(under: &UnderCursor, w: &paragon_core::world::World) -> Option<Vec
     }
 }
 
-/// The cursor object (+0xCC), a portrait's creature among them.
-fn cursor_object(under: &UnderCursor) -> Option<u32> {
-    match *under {
-        UnderCursor::Object(id) => Some(id),
-        _ => None,
-    }
-}
-
 /// `PerformAbilityOnTargetUnderCursorMessage` (0x007116C0): the aim's pick of what is under the cursor, a portrait's
 /// creature (`portrait`, `GUITargetedPlayer`) first (core's `perform_ability_on_target_under_cursor_message`).
 pub fn perform_on_target_under_cursor(
@@ -286,7 +278,7 @@ pub fn perform_on_target_under_cursor(
         aim.caster,
         aim.reach,
         portrait,
-        cursor_object(under),
+        under.object(),
         pick_point(under, w).map(|p| p.core()),
     );
     let (target, point) = match picked {
@@ -315,7 +307,7 @@ fn aim_area(
         .aim()
         .and_then(|aim| {
             let portrait = over.targeted_player.filter(|id| w.get(*id).is_some());
-            let object = cursor_object(&under);
+            let object = under.object();
             let good =
                 paragon_core::gui::explore_targeting::aim_good(w, aim.target_type, object, pointed(&under), portrait);
             let me = w.place(paragon_core::game::party::selection::controlled(w.party_state()))?;

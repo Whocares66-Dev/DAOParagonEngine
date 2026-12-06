@@ -56,8 +56,8 @@ use paragon_core::input::cursor::{Early, Idle, ModeCursor, Picked, early, explor
 use paragon_core::input::cursor::{STANDARD, set_cursor};
 use std::collections::HashMap;
 
-/// The names `LoadCursors` (0x004158C0) loads, in its order (the strings at 0x00AE0744 down to 0x00AE0238, each
-/// with its ".cur", which the map's names leave off).
+/// The names `LoadCursors` (0x004158C0) loads, in its order and as the exe spells them (the strings at 0x00AE0744, pushed
+/// at 0x004158ED, down to 0x00AE0238, at 0x00416707; each with its ".cur", which the map's names leave off).
 const NAMES: [&str; 69] = [
     "area_transition",
     "area_transition_pressed",
@@ -323,7 +323,7 @@ fn choose(world: &mut World, frame: &mut SystemState<ChooseFrame>) {
         let aim = w.input().aim.aim().cloned();
         let request: Option<Request> = if shape == ModeCursor::Pick {
             // Explore and combat choose the cursor by what is under it (0x0070F600, `GameModeCombat` inheriting it).
-            let object = matches!(inputs.under, UnderCursor::Object(_));
+            let object = inputs.under.object().is_some();
             match early(inputs.panning, inputs.over_gui, object, aim.is_some()) {
                 Early::Name(name) => Some(Request::Name(name.to_owned())),
                 Early::Interface => Some(Request::Interface),
@@ -333,11 +333,8 @@ fn choose(world: &mut World, frame: &mut SystemState<ChooseFrame>) {
                         let name = crate::input::aim::cursor_name(w, aim, &inputs.under, portrait, inputs.pressed);
                         Some(Request::Name(name))
                     } else {
-                        let object = match inputs.under {
-                            UnderCursor::Object(id) => Some((id, w.get(id).is_some())),
-                            _ => None,
-                        };
-                        let walkable = matches!(inputs.under, UnderCursor::Ground { walkable: true, .. });
+                        let object = inputs.under.object().map(|id| (id, w.get(id).is_some()));
+                        let walkable = inputs.under.walkable_ground();
                         match explore_pick(inputs.selecting, object, walkable, w.input().explore.move_armed()) {
                             Picked::Name(name) => Some(Request::Name(name.to_owned())),
                             Picked::Object(id) => {
@@ -467,25 +464,18 @@ mod tests {
         cursors.set_cursor_by_name(name, true, false).map(|c| c.hotspot)
     }
 
-    /// 0x00415490: with the pointer outside the client area (+0x9C clear, 0x004154C3) nothing is set and the last cursor
-    /// stays, so setting it again inside is still passed over.
+    /// 0x00415490: with the pointer outside the client area (+0x9C clear, 0x004154C3), or while the orbit holds the
+    /// cursor (+0x5E, 0x004154D4), nothing is set and the last cursor stays, so setting it again inside is still passed
+    /// over.
     #[test]
-    fn set_cursor_by_name_0x00415490_sets_nothing_outside_the_client_area() {
-        let mut cursors = two_cursors();
-        assert_eq!(set(&mut cursors, STANDARD), Some((1, 1)));
-        assert!(cursors.set_cursor_by_name("hand", false, false).is_none());
-        assert_eq!(set(&mut cursors, STANDARD), None);
-        assert_eq!(set(&mut cursors, "hand"), Some((2, 2)));
-    }
-
-    /// 0x00415490: while the orbit holds the cursor (+0x5E, 0x004154D4) nothing is set and the last cursor stays.
-    #[test]
-    fn set_cursor_by_name_0x00415490_sets_nothing_while_the_orbit_holds_the_cursor() {
-        let mut cursors = two_cursors();
-        assert_eq!(set(&mut cursors, STANDARD), Some((1, 1)));
-        assert!(cursors.set_cursor_by_name("hand", true, true).is_none());
-        assert_eq!(set(&mut cursors, STANDARD), None);
-        assert_eq!(set(&mut cursors, "hand"), Some((2, 2)));
+    fn set_cursor_by_name_0x00415490_sets_nothing_outside_the_client_area_or_while_the_orbit_holds_the_cursor() {
+        for (in_client, held) in [(false, false), (true, true)] {
+            let mut cursors = two_cursors();
+            assert_eq!(set(&mut cursors, STANDARD), Some((1, 1)));
+            assert!(cursors.set_cursor_by_name("hand", in_client, held).is_none());
+            assert_eq!(set(&mut cursors, STANDARD), None);
+            assert_eq!(set(&mut cursors, "hand"), Some((2, 2)));
+        }
     }
 
     /// 0x00415490 lower-cases the name (0x004C3970) before its lookup.
@@ -587,20 +577,32 @@ mod tests {
         assert_eq!(set_cursor("", &over.cursor), "standard");
     }
 
+    /// A game folder of its own for the test `tag`, its cursors folder made.
+    fn game_folder(tag: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        let game = std::env::temp_dir().join(format!("paragon-cursor-{tag}-{}", std::process::id()));
+        let folder = game.join("packages").join("core").join("data").join("cursors");
+        std::fs::create_dir_all(&folder).unwrap();
+        (game, folder)
+    }
+
+    /// The cursors' plugin over the game folder `game`, its start-up not yet run.
+    fn cursor_app(game: &std::path::Path) -> App {
+        let mut app = App::new();
+        app.init_resource::<Assets<Image>>()
+            .insert_resource(crate::world::level::GameDir(game.to_owned()))
+            .add_plugins(CursorPlugin);
+        app
+    }
+
     /// `CreateMainWindow` (0x00416760) loads the cursor set (`LoadCursors` 0x004158C0, at 0x004168B5) as the window is
     /// made, at start-up: before any frame's update, the install's cursors are in the map by their lower-case names, and
     /// a name whose file is missing is left out.
     #[test]
     fn the_cursors_are_loaded_at_start_up() {
-        let game = std::env::temp_dir().join(format!("paragon-cursor-test-{}", std::process::id()));
-        let folder = game.join("packages").join("core").join("data").join("cursors");
-        std::fs::create_dir_all(&folder).unwrap();
+        let (game, folder) = game_folder("test");
         std::fs::write(folder.join("standard.cur"), two_by_two_cur()).unwrap();
         std::fs::write(folder.join("target_creatureLock.cur"), two_by_two_cur()).unwrap();
-        let mut app = App::new();
-        app.init_resource::<Assets<Image>>()
-            .insert_resource(crate::world::level::GameDir(game.clone()))
-            .add_plugins(CursorPlugin);
+        let mut app = cursor_app(&game);
         assert!(app.world().resource::<Cursors>().by_name.is_empty());
         app.world_mut().run_schedule(Startup);
         let cursors = app.world().resource::<Cursors>();
@@ -613,16 +615,11 @@ mod tests {
 
     /// An app whose game folder holds `files` (name, bytes) in the cursors folder, its start-up run: the cursors loaded.
     fn loaded_from(tag: &str, files: &[(&str, Vec<u8>)]) -> App {
-        let game = std::env::temp_dir().join(format!("paragon-cursor-{tag}-{}", std::process::id()));
-        let folder = game.join("packages").join("core").join("data").join("cursors");
-        std::fs::create_dir_all(&folder).unwrap();
+        let (game, folder) = game_folder(tag);
         for (name, bytes) in files {
             std::fs::write(folder.join(name), bytes).unwrap();
         }
-        let mut app = App::new();
-        app.init_resource::<Assets<Image>>()
-            .insert_resource(crate::world::level::GameDir(game.clone()))
-            .add_plugins(CursorPlugin);
+        let mut app = cursor_app(&game);
         app.world_mut().run_schedule(Startup);
         let _ = std::fs::remove_dir_all(&game);
         app
@@ -632,16 +629,12 @@ mod tests {
     /// cursor's name elsewhere in the game folder is not loaded.
     #[test]
     fn load_cursor_file_0x00415740_reads_from_the_cursors_folder() {
-        let game = std::env::temp_dir().join(format!("paragon-cursor-folder-{}", std::process::id()));
-        let data = game.join("packages").join("core").join("data");
-        std::fs::create_dir_all(data.join("cursors")).unwrap();
+        let (game, folder) = game_folder("folder");
+        let data = folder.parent().expect("the data folder");
         std::fs::write(data.join("hand.cur"), two_by_two_cur()).unwrap();
         std::fs::write(game.join("standard.cur"), two_by_two_cur()).unwrap();
-        std::fs::write(data.join("cursors").join("attack.cur"), two_by_two_cur()).unwrap();
-        let mut app = App::new();
-        app.init_resource::<Assets<Image>>()
-            .insert_resource(crate::world::level::GameDir(game.clone()))
-            .add_plugins(CursorPlugin);
+        std::fs::write(folder.join("attack.cur"), two_by_two_cur()).unwrap();
+        let mut app = cursor_app(&game);
         app.world_mut().run_schedule(Startup);
         let _ = std::fs::remove_dir_all(&game);
         let names: Vec<&str> = app
@@ -690,83 +683,9 @@ mod tests {
         assert_eq!(set(&mut cursors, STANDARD), None);
     }
 
-    /// The 69 file names 0x004158C0 gives 0x00415740, as the exe spells them, in its order: the strings pushed from
-    /// 0x00AE0744 (at 0x004158ED) down to 0x00AE0238 (at 0x00416707).
-    const EXE_FILES: [&str; 69] = [
-        "area_transition.cur",
-        "area_transition_pressed.cur",
-        "attack.cur",
-        "attack_pressed.cur",
-        "chest.cur",
-        "chest_pressed.cur",
-        "close.cur",
-        "close_pressed.cur",
-        "converse.cur",
-        "converse_pressed.cur",
-        "destroy.cur",
-        "destroy_pressed.cur",
-        "dialog.cur",
-        "dialog_pressed.cur",
-        "disabled_unlock.cur",
-        "disabled_unlock_pressed.cur",
-        "disarm.cur",
-        "disarm_pressed.cur",
-        "door.cur",
-        "door_pressed.cur",
-        "dragging.cur",
-        "examine.cur",
-        "examine_pressed.cur",
-        "flip_cover.cur",
-        "flip_cover_pressed.cur",
-        "hand.cur",
-        "hand2.cur",
-        "ibeam.cur",
-        "ibeam_pressed.cur",
-        "invalid.cur",
-        "invalid_pressed.cur",
-        "invalid_move.cur",
-        "open.cur",
-        "open_inventory.cur",
-        "open_inventory_pressed.cur",
-        "open_pressed.cur",
-        "panning.cur",
-        "panning1.cur",
-        "panning1_h.cur",
-        "panning1_v.cur",
-        "panning_h.cur",
-        "panning_v.cur",
-        "party_member.cur",
-        "standard.cur",
-        "standard_pressed.cur",
-        "standard_targeting.cur",
-        "standard_targeting_pressed.cur",
-        "target_circle.cur",
-        "target_circle_invalid.cur",
-        "target_circle_pressed.cur",
-        "target_cone.cur",
-        "target_cone_invalid.cur",
-        "target_cone_pressed.cur",
-        "target_creature.cur",
-        "target_creatureLock.cur",
-        "target_creatureLock_pressed.cur",
-        "target_creature_invalid.cur",
-        "target_creature_pressed.cur",
-        "target_inactive.cur",
-        "target_pressed.cur",
-        "topple.cur",
-        "topple_pressed.cur",
-        "trigger_trap.cur",
-        "trigger_trap_pressed.cur",
-        "unlock.cur",
-        "unlock_pressed.cur",
-        "use.cur",
-        "use_pressed.cur",
-        "hidden_cursor.cur",
-    ];
-
     /// Every file of `LoadCursors`' list, readable, plus `extra`.
     fn every_cursor_file_and(extra: &[(&str, Vec<u8>)]) -> Vec<(String, Vec<u8>)> {
-        let mut files: Vec<(String, Vec<u8>)> = EXE_FILES.iter().map(|n| (n.to_string(), two_by_two_cur())).collect();
+        let mut files: Vec<(String, Vec<u8>)> = NAMES.iter().map(|n| (format!("{n}{CUR}"), two_by_two_cur())).collect();
         files.extend(extra.iter().map(|(n, b)| (n.to_string(), b.clone())));
         files
     }
@@ -786,10 +705,7 @@ mod tests {
     fn load_cursors_0x004158c0_loads_exactly_its_list() {
         let files = every_cursor_file_and(&[("extra.cur", two_by_two_cur())]);
         let names = loaded_names("list", &files);
-        let mut want: Vec<String> = EXE_FILES
-            .iter()
-            .map(|n| n.trim_end_matches(".cur").to_ascii_lowercase())
-            .collect();
+        let mut want: Vec<String> = NAMES.iter().map(|n| n.to_ascii_lowercase()).collect();
         want.sort_unstable();
         assert_eq!(names.len(), 69);
         assert_eq!(names, want);

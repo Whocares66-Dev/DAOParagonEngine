@@ -92,18 +92,11 @@ pub struct Orbit {
     pub look: paragon_core::camera::look_latch::LookLatch,
 }
 
-/// The ground under a click that acted on no object, for the party's group move (walk.rs `click_route`).
+/// The ground under a click that acted on no object, for the party's group move (walk.rs `click_route`): the point the
+/// cursor's pick met, in the game's axes. `UpdateCursor` (0x0070F270) keeps the pick's ground record (explore +0xD0) and
+/// the move goes to it (`MoveCharacterToLocationMessage` 0x0070C9A0 → `MoveTo` 0x0070BE80; DAOLib dev/GUI.md).
 #[derive(Resource, Default)]
-pub struct GroundClick(pub Option<Clicked>);
-
-/// Where a click on the ground goes.
-#[derive(Clone, Copy)]
-pub enum Clicked {
-    /// The point the cursor's pick met, in the game's axes: `UpdateCursor` (0x0070F270) keeps the pick's ground record
-    /// (explore +0xD0) and the move goes to it (`MoveCharacterToLocationMessage` 0x0070C9A0 → `MoveTo` 0x0070BE80;
-    /// DAOLib dev/GUI.md).
-    At(Vec3),
-}
+pub struct GroundClick(pub Option<Vec3>);
 
 /// What is under the cursor this frame (`GameModeExplore::UpdateCursor` 0x0070F270, ID 16280, each frame from the mode's
 /// update 0x00712F90 at 0x0071306A): the cursor object (explore +0xCC), else the ground met (+0xD0) and whether
@@ -121,6 +114,21 @@ pub enum UnderCursor {
         at: Vec3,
         walkable: bool,
     },
+}
+
+impl UnderCursor {
+    /// The cursor object (explore +0xCC), a portrait's creature among them.
+    pub fn object(self) -> Option<u32> {
+        match self {
+            Self::Object(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// Ground met that can be walked to.
+    pub fn walkable_ground(self) -> bool {
+        matches!(self, Self::Ground { walkable: true, .. })
+    }
 }
 
 /// The id the pick keeps from one pick to the next (`GameModeExplore` +0x6E8, -1 for none; core's `pick` says what
@@ -241,7 +249,16 @@ pub fn update_cursor(world: &mut World, frame: &mut SystemState<CursorFrame>) {
                 break 'pick Picked::Nothing;
             };
             let mut last = f.last.0;
-            let picked = cursor_pick(w, &f.install.0, cast, &mut last, collision, &f.scene, &f.creatures);
+            let picked = cursor_pick(
+                w,
+                &f.install.0,
+                cast,
+                &mut last,
+                collision,
+                &f.scene,
+                &f.creatures,
+                None,
+            );
             kept = Some(last);
             picked
         };
@@ -271,11 +288,7 @@ pub fn update_cursor(world: &mut World, frame: &mut SystemState<CursorFrame>) {
     // `UpdateHighlightedObject` (0x0070D6E0), called on the pick at 0x00713071 by the explore mode's update (combat's
     // inherits it): the highlight moves to the cursor object. The bytes are read by the floaties' pass each frame.
     if rules::rules(world).game_mode_controller().mode().is_explore_or_combat() {
-        let cursor = match found {
-            UnderCursor::Object(id) => Some(id),
-            _ => None,
-        };
-        paragon_core::input::pick::update_highlighted_object(rules::rules_mut(world), cursor);
+        paragon_core::input::pick::update_highlighted_object(rules::rules_mut(world), found.object());
     }
 }
 
@@ -365,7 +378,7 @@ fn pick_system(
     let mut trace = Vec::new();
     // A pick beside the cursor's: the id the cursor's pick keeps is read, not written.
     let mut kept = last.0;
-    let picked = cursor_pick_traced(
+    let picked = cursor_pick(
         w,
         &install.0,
         cast,
@@ -470,12 +483,7 @@ impl CreatureShapes<'_, '_> {
                 .filter(|(_, _, _, v)| **v != Visibility::Hidden)
                 .filter_map(|(entity, drawn, at, _)| {
                     let id = self.ids.get(drawn.0).ok()?.0;
-                    let bodies = self
-                        .figures
-                        .get(entity)
-                        .ok()
-                        .and_then(|f| self.shapes.get(f.entity()).ok())
-                        .map_or_else(Vec::new, |s| s.capsules(&self.globals));
+                    let bodies = body_capsules(&self.figures, &self.shapes, &self.globals, entity);
                     Some((id, at.translation(), bodies))
                 })
                 .collect(),
@@ -497,7 +505,7 @@ impl HeldShapes {
         to: [f32; 3],
         mask: u32,
     ) -> Vec<(f32, u32)> {
-        let bevy = |[x, y, z]: [f32; 3]| Vec3::new(x, z, -y);
+        let bevy = |p: [f32; 3]| crate::coords::to_bevy(Vec3::from_array(p));
         let (origin, end) = (bevy(from), bevy(to));
         let reach = origin.distance(end);
         if reach <= 0.0 {
@@ -543,13 +551,8 @@ impl PickScene<'_, '_> {
         self.near_fade.as_ref().is_some_and(|n| n.is_faded_object(creature))
     }
 
-    /// A creature's body capsules in the world's space (creature/body_shapes.rs `BodyShapes`), none until its figure has them.
     fn body_capsules(&self, creature: Entity) -> Vec<(Vec3, Vec3, f32)> {
-        self.figures
-            .get(creature)
-            .ok()
-            .and_then(|f| self.shapes.get(f.entity()).ok())
-            .map_or_else(Vec::new, |s| s.capsules(&self.globals))
+        body_capsules(&self.figures, &self.shapes, &self.globals, creature)
     }
 
     /// The scene the pick is cast through: the area's one scene (`CastCursorRay` 0x0070B590), its placeables' shapes alone
@@ -575,6 +578,36 @@ impl PickScene<'_, '_> {
         let tactical = self.camera.as_ref().is_some_and(|c| c.is_tactical_view());
         paragon_core::gui::system::pick_skips(w, tactical, w.input().aim.is_in_targeting_mode())
     }
+}
+
+/// A creature's body capsules in the world's space (creature/body_shapes.rs `BodyShapes`), none until its figure has them.
+fn body_capsules(
+    figures: &Query<&crate::creature::figure::HasFigure>,
+    shapes: &Query<&crate::creature::body_shapes::BodyShapes>,
+    globals: &Query<&GlobalTransform>,
+    creature: Entity,
+) -> Vec<(Vec3, Vec3, f32)> {
+    figures
+        .get(creature)
+        .ok()
+        .and_then(|f| shapes.get(f.entity()).ok())
+        .map_or_else(Vec::new, |s| s.capsules(globals))
+}
+
+/// The script object `drawn` draws where it is an active creature: the only objects the pick's creature shapes are
+/// made for.
+fn active_creature<'w>(
+    w: &'w paragon_core::world::World,
+    drawn: &Draws,
+) -> Option<&'w paragon_core::world::state::object::Object> {
+    w.ecs()
+        .get::<paragon_core::world::state::object::Object>(drawn.0)
+        .filter(|c| c.kind == paragon_core::world::state::object::ObjectType::Creature)
+        .filter(|_| {
+            w.ecs()
+                .get::<paragon_core::world::state::activity::Activity>(drawn.0)
+                .is_some_and(|a| a.active)
+        })
 }
 
 /// A creature's PerSpace and Height (Height_F for a woman), the appearance's: what its selection capsule is made of.
@@ -634,15 +667,7 @@ fn creature_bodies<'a>(
         // The pick passes over an object the camera rig is fading (`IsFadedObject`, 0x0070EAA0, the call at 0x0070EBF4).
         .filter(|(e, _, _, v)| **v != Visibility::Hidden && !faded(*e))
         .filter_map(|(entity, drawn, at, _)| {
-            let c = w
-                .ecs()
-                .get::<paragon_core::world::state::object::Object>(drawn.0)
-                .filter(|c| c.kind == paragon_core::world::state::object::ObjectType::Creature)
-                .filter(|_| {
-                    w.ecs()
-                        .get::<paragon_core::world::state::activity::Activity>(drawn.0)
-                        .is_some_and(|a| a.active)
-                })?;
+            let c = active_creature(w, drawn)?;
             let model = w
                 .ecs()
                 .get::<paragon_core::world::state::object::model_state::ModelState>(drawn.0)?;
@@ -669,22 +694,9 @@ fn creature_bodies<'a>(
 /// group, nearest the camera first by `World::CompareHitsByCameraDistance` 0x0070B1A0), the creatures' selection actors
 /// and bodies merged in by distance, and the pick (0x0070EAA0) walks them ([`pick`]), `last` the id it keeps between
 /// picks (+0x6E8). What is drawn plays no part: an invisible area exit (a `.phy` and no mesh) is met, and a ray between
-/// an open gate's wings meets the ground behind.
+/// an open gate's wings meets the ground behind. Each hit it walks (distance, kind, groups, owner) is also written to
+/// `trace` when given: the remote control's `paragon/pick` shows them, for comparing a pick with the game's.
 fn cursor_pick(
-    w: &paragon_core::world::World,
-    install: &daolib_sys::Index,
-    cast: Segment,
-    last: &mut Option<u32>,
-    collision: &crate::movement::ground::Ground,
-    scene: &PickScene,
-    creatures: &Creatures,
-) -> Picked {
-    cursor_pick_traced(w, install, cast, last, collision, scene, creatures, None)
-}
-
-/// [`cursor_pick`], each hit it walks (distance, kind, groups, owner) also written to `trace` when given: the remote
-/// control's `paragon/pick` shows them, for comparing a pick with the game's.
-fn cursor_pick_traced(
     w: &paragon_core::world::World,
     install: &daolib_sys::Index,
     cast: Segment,
@@ -694,7 +706,7 @@ fn cursor_pick_traced(
     creatures: &Creatures,
     trace: Option<&mut Vec<String>>,
 ) -> Picked {
-    let game = |v: Vec3| [v.x, -v.z, v.y];
+    let game = |v: Vec3| crate::coords::to_game(v).to_array();
     // The cast starts at the camera's near point and runs on without a length: CastCursorRay (0x0070B590) unprojects the
     // pixel to the near and far points only to find the direction, and World::Raycast
     // gets an origin and that direction (0x0070B683). Nothing nearer than the near plane is met; beyond the far plane is.
@@ -716,16 +728,7 @@ fn cursor_pick_traced(
             )
         }));
         for (entity, drawn, at, v) in creatures.iter() {
-            let Some(c) = w
-                .ecs()
-                .get::<paragon_core::world::state::object::Object>(drawn.0)
-                .filter(|c| c.kind == paragon_core::world::state::object::ObjectType::Creature)
-                .filter(|_| {
-                    w.ecs()
-                        .get::<paragon_core::world::state::activity::Activity>(drawn.0)
-                        .is_some_and(|a| a.active)
-                })
-            else {
+            let Some(c) = active_creature(w, drawn) else {
                 continue;
             };
             let Some(model) = w.model_state(c.id) else {
@@ -1173,33 +1176,30 @@ mod tests {
         (grid, [1.25, 1.25, 0.0], [2.75, 2.75, 0.0], probe)
     }
 
-    /// 0x0070C859 -> 0x0070C8ED: a ground record with its walkable byte (+0x18) clear is refused, though the spot is free.
-    #[test]
-    fn can_move_to_0x0070c840_refuses_a_record_without_its_walkable_byte() {
-        let (grid, free, _, probe) = can_move_to_fixture();
-        assert!(!can_move_to(false, true, free, &probe, Some(&grid)));
-    }
-
-    /// 0x0070C89F -> 0x0070C8ED: with no controlled creature the ground is refused, though the byte is set and the spot free.
-    #[test]
-    fn can_move_to_0x0070c840_refuses_without_a_controlled_creature() {
-        let (grid, free, _, probe) = can_move_to_fixture();
-        assert!(!can_move_to(true, false, free, &probe, Some(&grid)));
-    }
-
-    /// 0x0070C8D5, 0x0070C8E3: IsLocationSafe answering 0 refuses: a spot on a blocked cell fails IsFree though the record's
-    /// byte is set and the mover exists.
-    #[test]
-    fn can_move_to_0x0070c840_refuses_a_spot_is_location_safe_refuses() {
-        let (grid, _, blocked, probe) = can_move_to_fixture();
-        assert!(!can_move_to(true, true, blocked, &probe, Some(&grid)));
-    }
-
-    /// 0x0070C8E6: the byte set, a mover, and a free spot with a clear ray answer 1.
+    /// `GameModeExplore::CanMoveTo` 0x0070C840, row by row.
     #[test]
     fn can_move_to_0x0070c840_takes_a_safe_spot_with_its_byte_and_a_mover() {
-        let (grid, free, _, probe) = can_move_to_fixture();
-        assert!(can_move_to(true, true, free, &probe, Some(&grid)));
+        let (grid, free, blocked, probe) = can_move_to_fixture();
+        let rows = [
+            // 0x0070C859 -> 0x0070C8ED: a ground record with its walkable byte (+0x18) clear is refused, though the spot
+            // is free.
+            (false, true, free, false),
+            // 0x0070C89F -> 0x0070C8ED: with no controlled creature the ground is refused, though the byte is set and the
+            // spot free.
+            (true, false, free, false),
+            // 0x0070C8D5, 0x0070C8E3: IsLocationSafe answering 0 refuses: a spot on a blocked cell fails IsFree though the
+            // record's byte is set and the mover exists.
+            (true, true, blocked, false),
+            // 0x0070C8E6: the byte set, a mover, and a free spot with a clear ray answer 1.
+            (true, true, free, true),
+        ];
+        for (byte, mover, at, expected) in rows {
+            assert_eq!(
+                can_move_to(byte, mover, at, &probe, Some(&grid)),
+                expected,
+                "{byte} {mover} {at:?}"
+            );
+        }
     }
 
     /// PUSH 0 at 0x0070C8CB: IsLocationSafe is asked with creatureCheck 0. The controlled creature's probe carries no
@@ -1348,21 +1348,13 @@ mod tests {
     }
 
     /// `CCCreature::CreateCoarseSelectionActor` (0x006A1730): MakeCapsuleBody's first float is the appearance's PerSpace
-    /// (+0x60, 0x006A1803): the capsule's radius is PerSpace, whatever the height.
+    /// (+0x60, 0x006A1803): the capsule's radius is PerSpace, whatever the height. Its second float is GetHeight(0), the
+    /// appearance's Height (+0x64, 0x006A1A6B): the cylinder between the hemispheres' centres is Height long, upright.
     #[test]
-    fn create_coarse_selection_actor_0x006a1730_the_radius_is_per_space() {
+    fn create_coarse_selection_actor_0x006a1730_the_radius_is_per_space_and_the_cylinder_the_height() {
         for (ps, h) in [(0.35, 1.75), (0.85, 2.0), (0.5, 0.5)] {
-            let (_, _, r) = selection_capsule(Vec3::ZERO, ps, h);
+            let (a, b, r) = selection_capsule(Vec3::ZERO, ps, h);
             assert_eq!(r, ps);
-        }
-    }
-
-    /// Its second float is GetHeight(0), the appearance's Height (+0x64, 0x006A1A6B): the cylinder between the
-    /// hemispheres' centres is Height long, upright.
-    #[test]
-    fn create_coarse_selection_actor_0x006a1730_the_cylinder_is_the_height() {
-        for (ps, h) in [(0.35, 1.75), (0.85, 2.0), (0.5, 0.5)] {
-            let (a, b, _) = selection_capsule(Vec3::ZERO, ps, h);
             assert!(((b - a).length() - h).abs() < 1e-5);
             assert_eq!((b - a).normalize(), Vec3::Y);
         }
@@ -1378,12 +1370,9 @@ mod tests {
         assert_eq!(SELECTION & BODY_GROUP, 0);
     }
 
-    /// It carries the creature's id (SetActorObjectId at 0x006A196B): with its group, ClassifyHit (0x00648B70) makes a hit
-    /// on it that creature, and a ray meeting the capsule alone (no body shapes) meets the creature, as a selection hit.
-    #[test]
-    fn create_coarse_selection_actor_0x006a1730_a_hit_on_it_is_the_creature() {
-        use paragon_core::input::pick::{Met, SELECTION, classify};
-        assert_eq!(classify(SELECTION, Some(7), [0.0; 3]), Met::Object(7));
+    /// A creature `friend` at the origin, drawn and shown, met by a ray through it at the height of 1 with the body capsules
+    /// given: the friend and what met it.
+    fn friend_met(bodies: Vec<(Vec3, Vec3, f32)>) -> (u32, Vec<(u32, f32, bool)>) {
         let (mut w, _, area) = with_hero();
         let friend = w.add(ObjectType::Creature, "friend", "friend", area, Vec3::ZERO.core());
         let (object, place, visible) = (
@@ -1395,11 +1384,21 @@ mod tests {
         let met = creature_bodies(
             &w,
             |_, _| (0.4, 1.8),
-            |_| Vec::new(),
+            |_| bodies.clone(),
             |_| false,
             ray,
             std::iter::once((Entity::PLACEHOLDER, &object, &place, &visible)),
         );
+        (friend, met)
+    }
+
+    /// It carries the creature's id (SetActorObjectId at 0x006A196B): with its group, ClassifyHit (0x00648B70) makes a hit
+    /// on it that creature, and a ray meeting the capsule alone (no body shapes) meets the creature, as a selection hit.
+    #[test]
+    fn create_coarse_selection_actor_0x006a1730_a_hit_on_it_is_the_creature() {
+        use paragon_core::input::pick::{Met, SELECTION, classify};
+        assert_eq!(classify(SELECTION, Some(7), [0.0; 3]), Met::Object(7));
+        let (friend, met) = friend_met(Vec::new());
         assert_eq!(
             met.iter()
                 .map(|(id, _, selection)| (*id, *selection))
@@ -1413,23 +1412,8 @@ mod tests {
     /// by the record's groups, 0x0070ECC7).
     #[test]
     fn create_coarse_selection_actor_0x006a1730_a_creature_has_one_selection_actor() {
-        let (mut w, _, area) = with_hero();
-        let friend = w.add(ObjectType::Creature, "friend", "friend", area, Vec3::ZERO.core());
-        let (object, place, visible) = (
-            drawing(&w, friend),
-            GlobalTransform::from(Transform::IDENTITY),
-            Visibility::Inherited,
-        );
-        let ray = Ray3d::new(Vec3::new(0.0, 1.0, 10.0), Dir3::NEG_Z);
         let body = (Vec3::new(0.0, 0.5, 0.0), Vec3::new(0.0, 1.5, 0.0), 0.2);
-        let met = creature_bodies(
-            &w,
-            |_, _| (0.4, 1.8),
-            |_| vec![body, body],
-            |_| false,
-            ray,
-            std::iter::once((Entity::PLACEHOLDER, &object, &place, &visible)),
-        );
+        let (friend, met) = friend_met(vec![body, body]);
         assert_eq!(met.len(), 2);
         assert_eq!((met[0].0, met[0].2), (friend, true));
         assert_eq!((met[1].0, met[1].2), (friend, false));

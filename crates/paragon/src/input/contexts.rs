@@ -163,11 +163,8 @@ pub fn cursor(world: &mut World, scene: &mut SystemState<CursorScene>) {
         look: orbit.latched,
         dragging: drag.dragging(),
         over_gui: over.over,
-        object: match *under {
-            UnderCursor::Object(id) => Some(id),
-            _ => None,
-        },
-        walkable_ground: matches!(*under, UnderCursor::Ground { walkable: true, .. }),
+        object: under.object(),
+        walkable_ground: under.walkable_ground(),
         aim,
     };
     rules::rules_mut(world).update_cursor_input_context(&context);
