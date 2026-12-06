@@ -1,6 +1,7 @@
 //! The script commands' handlers of an effect value (its constructors, its fields' getters and setters, the local and
 //! current effect), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::game::data_arrays::{DataArrays, Lists};
 use crate::game::effects::life;
 use crate::game::effects::record;
 use crate::game::effects::script_commands;
@@ -30,8 +31,7 @@ impl Functions<'_> {
         let creator = script_commands::self_creator(self.game.world, m);
         // EFFECT's CGameEffect constructor call, 0x0065C4DD
         let e = record::new_effect(self.game.world, self.game.tables, kind, creator);
-        let v = script_commands::effect_value(e);
-        m.push(v);
+        m.push(script_commands::effect_value(e));
         Ok(())
     }
 
@@ -56,8 +56,7 @@ impl Functions<'_> {
             (_, Value::Int(v)) => e.animation = v,
             _ => unreachable!("popped as the command wants"),
         }
-        let v = script_commands::effect_value(e);
-        m.push(v);
+        m.push(script_commands::effect_value(e));
         Ok(())
     }
 
@@ -108,8 +107,7 @@ impl Functions<'_> {
             Some(e) => e,
             None => record::new_effect(self.game.world, self.game.tables, 0, OBJECT_INVALID),
         };
-        let v = script_commands::effect_value(e);
-        m.push(v);
+        m.push(script_commands::effect_value(e));
         Ok(())
     }
 
@@ -144,11 +142,8 @@ impl Functions<'_> {
         // so a script run on the object by no event of its own (Deprecated_ExecuteScript) inside one reads it too;
         // with no event, any other, or no such object, the null effect (the `edi = 0` default pushed through
         // structure 3 at 0x00660561; effect_access.md), which GetEffectType reads as -1 and IsEffectValid as 0.
-        let v = match life::current_effect(self.game.world, m.caller).cloned() {
-            Some(e) => script_commands::effect_value(e),
-            None => null_effect(),
-        };
-        m.push(v);
+        let e = life::current_effect(self.game.world, m.caller).cloned();
+        m.push(e.map_or_else(null_effect, script_commands::effect_value));
         Ok(())
     }
 
@@ -186,16 +181,15 @@ impl Functions<'_> {
         let ints = vec![m.pop_int()?, m.pop_int()?, m.pop_int()?];
         let creator = script_commands::self_creator(self.game.world, m);
         let e = EffectData {
-            script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
+            script: DataArrays::from(Lists {
                 ints,
                 floats: vec![amount],
-                ..crate::game::data_arrays::Lists::default()
+                ..Lists::default()
             }),
             // EffectDamage 0x00662870: creator set at 0x006629A6
             ..record::new_effect(self.game.world, self.game.tables, TYPE_DAMAGE, creator)
         };
-        let v = script_commands::effect_value(e);
-        m.push(v);
+        m.push(script_commands::effect_value(e));
         Ok(())
     }
 
@@ -208,16 +202,15 @@ impl Functions<'_> {
         let ints = vec![m.pop_int()?, m.pop_int()?, m.pop_int()?];
         let creator = script_commands::self_creator(self.game.world, m);
         let e = EffectData {
-            script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
+            script: DataArrays::from(Lists {
                 ints,
                 floats: vec![damage],
                 objects: vec![weapon],
-                ..crate::game::data_arrays::Lists::default()
+                ..Lists::default()
             }),
             ..record::new_effect(self.game.world, self.game.tables, TYPE_IMPACT, creator)
         };
-        let v = script_commands::effect_value(e);
-        m.push(v);
+        m.push(script_commands::effect_value(e));
         Ok(())
     }
 
@@ -243,8 +236,7 @@ impl Functions<'_> {
                 e.script.push_float(change);
             }
         }
-        let v = script_commands::effect_value(e);
-        m.push(v);
+        m.push(script_commands::effect_value(e));
         Ok(())
     }
 
@@ -276,19 +268,18 @@ impl Functions<'_> {
             OBJECT_INVALID
         };
         let mut e = EffectData {
-            script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
+            script: DataArrays::from(Lists {
                 ints: vec![id],
                 // String::ToLowerAscii first (0x0066271C), so a ".NCS" is cut too and the name is kept in lower case.
                 strings: vec![script.to_ascii_lowercase().replacen(".ncs", "", 1)],
-                ..crate::game::data_arrays::Lists::default()
+                ..Lists::default()
             }),
             ..record::new_effect(self.game.world, self.game.tables, TYPE_AOE, creator)
         };
         if vfx > 0 {
             e.engine.set_int(2, vfx);
         }
-        let v = script_commands::effect_value(e);
-        m.push(v);
+        m.push(script_commands::effect_value(e));
         Ok(())
     }
 
@@ -363,11 +354,7 @@ impl Functions<'_> {
                 }
             }
         }
-        let v = match e {
-            Some(e) => script_commands::effect_value(e),
-            None => null_effect(),
-        };
-        m.push(v);
+        m.push(e.map_or_else(null_effect, script_commands::effect_value));
         Ok(())
     }
 
@@ -406,11 +393,7 @@ impl Functions<'_> {
                 }
             }
         }
-        let v = match e {
-            Some(e) => script_commands::effect_value(e),
-            None => null_effect(),
-        };
-        m.push(v);
+        m.push(e.map_or_else(null_effect, script_commands::effect_value));
         Ok(())
     }
 }

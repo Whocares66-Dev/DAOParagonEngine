@@ -8,7 +8,7 @@ use crate::game::effects::modify_property;
 use crate::game::effects::queries;
 use crate::game::effects::record;
 use crate::game::effects::record::prepare;
-use crate::game::effects::script_commands::CREATOR_ANY;
+use crate::game::effects::script_commands::{self, CREATOR_ANY};
 use crate::game::effects::{
     DURATION_DEATH, DURATION_INNATE, EffectData, TYPE_DEATH, TYPE_DECREASE_PROPERTY, TYPE_MODIFY_PROPERTY,
     TYPE_VISUAL_EFFECT, creator_of,
@@ -32,7 +32,7 @@ const INJURIES: std::ops::RangeInclusive<i32> = 500_001..=500_099;
 impl Functions<'_> {
     pub(crate) fn engine_apply_effect_on_object(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let duration_type = m.pop_int()?;
-        let e = crate::game::effects::script_commands::pop_effect_or_null(m)?;
+        let e = script_commands::pop_effect_or_null(m)?;
         let target = m.pop_object()?;
         let duration = m.pop_float()?;
         let creator = m.pop_object()?;
@@ -71,7 +71,7 @@ impl Functions<'_> {
         // the area or an object in it, else the effect is dropped. An area of effect made there is the world's
         // (aoe.rs); a visual effect is kept on the area for the host to draw.
         let duration_type = m.pop_int()?;
-        let e = crate::game::effects::script_commands::pop_effect_or_null(m)?;
+        let e = script_commands::pop_effect_or_null(m)?;
         let l = crate::game::commands::script_commands::pop_location(m)?;
         let duration = m.pop_float()?;
         let creator = m.pop_object()?;
@@ -108,7 +108,7 @@ impl Functions<'_> {
         // an already invalid one (0x007A0A90): `removable`. So an equipped item's effect (4) stays, as when
         // effect_death_h's Effects_RemoveAllEffects (core_h) walks GetEffects and removes each at death (#305).
         let target = m.pop_object()?;
-        if let Some(e) = crate::game::effects::script_commands::pop_effect_or_null(m)?
+        if let Some(e) = script_commands::pop_effect_or_null(m)?
             && e.duration_type != DURATION_INNATE
             && e.duration_type != DURATION_DEATH
         {
@@ -212,10 +212,7 @@ impl Functions<'_> {
             .flat_map(|id| queries::effects_on(self.game.world, id, kind, 0, creator))
             .filter(|e| !e.invalid && (ability == 0 || e.ability == ability))
             .collect();
-        let handles = found
-            .into_iter()
-            .map(crate::game::effects::script_commands::effect_value)
-            .collect();
+        let handles = found.into_iter().map(script_commands::effect_value).collect();
         m.push(Value::array(EFFECTS, handles));
         Ok(())
     }
@@ -283,7 +280,7 @@ impl Functions<'_> {
         // On OBJECT_SELF, the creature whose effect script runs, not the effect's target;
         // any other effect, or an OBJECT_SELF not a creature, is ignored (0x0066B3C0,
         // effect_access.md). Validity is not checked; twice applied is twice added.
-        let e = crate::game::effects::script_commands::pop_effect(m)?;
+        let e = script_commands::pop_effect(m)?;
         if is_creature(self.game.world, m.caller)
             && (e.kind == TYPE_MODIFY_PROPERTY || e.kind == TYPE_DECREASE_PROPERTY)
         {
@@ -302,7 +299,7 @@ impl Functions<'_> {
         // copy (one id for all) to each member of the active party, the creator left out
         // if asked; the pool outside the party gets none. No dead or area test.
         let duration_type = m.pop_int()?;
-        let e = crate::game::effects::script_commands::pop_effect_or_null(m)?;
+        let e = script_commands::pop_effect_or_null(m)?;
         let duration = m.pop_float()?;
         let creator = m.pop_object()?;
         let ability = m.pop_int()?;
@@ -370,10 +367,7 @@ impl Functions<'_> {
                 .collect()
         });
         if command == GET_EFFECTS {
-            let handles = found
-                .into_iter()
-                .map(crate::game::effects::script_commands::effect_value)
-                .collect();
+            let handles = found.into_iter().map(script_commands::effect_value).collect();
             m.push(Value::array(EFFECTS, handles));
         } else {
             m.push(Value::Int((!found.is_empty()).into()));
