@@ -295,16 +295,6 @@ pub(super) fn of_appearance(w: &mut World, c: u32, row: i32) {
     w.model_state_mut(c).unwrap().appearance = row;
 }
 
-/// `c` seen by the party (`CCCreature` +0xB80), as the party's perception last left it.
-pub(super) fn seen_by_party(w: &mut World, c: u32) {
-    w.creature_data_mut(c).seen_by_party = true;
-}
-
-/// `c`'s modal list (the stats' active modes), as a save's load leaves it.
-pub(super) fn in_modes(w: &mut World, c: u32, modes: &[i32]) {
-    w.creature_data_mut(c).modal = modes.to_vec();
-}
-
 /// A droppable item of `holder`'s, carried in its own list or, `worn`, in its main hand (slot 0), as its template's
 /// inventory leaves it.
 pub(super) fn droppable(w: &mut World, holder: u32, worn: bool) -> u32 {
@@ -315,11 +305,6 @@ pub(super) fn droppable(w: &mut World, holder: u32, worn: bool) -> u32 {
         o.equipped.insert(crate::game::items::SLOT_MAIN, item);
     }
     item
-}
-
-/// `c`'s money, as a script's or a loot's gift of copper leaves it.
-pub(super) fn money(w: &mut World, c: u32, copper: i32) {
-    w.set_money(c, copper);
 }
 
 /// An object of `kind` (no creature) tagged `tag` at `at` in `area`, as an area's load makes it.
@@ -384,11 +369,6 @@ pub(super) fn no_party(w: &mut World) {
 /// `c` drawn by the host at the LOD class `class` (the class its last model build filed).
 pub(super) fn drawn_at_lod(w: &mut World, c: u32, class: i32) {
     w.model_state_mut(c).unwrap().lod_class = class;
-}
-
-/// `c`'s corpse as `ms` of decay leave it (the decay time `CCCreature` +0xC88).
-pub(super) fn dead_for(w: &mut World, c: u32, ms: f64) {
-    w.creature_data_mut(c).decay.dead_ms = ms;
 }
 
 /// `c`'s local int `name` as a script's SetLocalInt leaves it.

@@ -46,9 +46,6 @@ pub mod setters;
 #[cfg(test)]
 pub(crate) mod tests_support;
 
-/// The combat block's drawn byte of the main hand (`CCCombatData` +0x08, set by EquipR and UnequipR) and of the off hand
-/// (+0x09, EquipL and UnequipL): the one place a creature's drawn state is kept (`CCCombatData::SetWeaponsDrawn`
-/// 0x007C33D0, read by `WeaponsDrawn` 0x007C34C0). Both are 0 when a creature is made (`CCCombatData::CCCombatData` 0x007C37A0).
 /// An ability record's GUIType (+0x1B8) that raises no alert: `AddUberAbilityAlert` skips 0xC (`CMP EAX, 0xC` at 0x0062921A).
 const GUI_TYPE_HIDDEN: i32 = 12;
 

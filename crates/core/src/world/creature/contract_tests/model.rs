@@ -57,7 +57,7 @@ fn the_model_load_gives_the_statue_byte_to_set_is_statue() {
 fn the_model_load_shows_each_active_mode_as_on() {
     let (mut w, area) = world();
     let c = creature(&mut w, area, 0, Vec3::ZERO);
-    in_modes(&mut w, c, &[10, 20]);
+    w.creature_data_mut(c).modal = vec![10, 20];
     model_callback(&mut w, c, MODEL_LOADED);
     let o = w.creature_data(c);
     assert_eq!(
@@ -212,7 +212,7 @@ fn the_load_end_marks_a_body_restored_dead() {
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         load_current(&mut w, c, HEALTH, 0.0);
         if row.loot {
-            money(&mut w, c, 1);
+            w.set_money(c, 1);
         }
         if let Some(invalid) = row.death_on_top {
             let death = crate::game::effects::EffectData {

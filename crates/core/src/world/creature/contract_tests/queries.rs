@@ -163,7 +163,7 @@ fn a_dead_interactive_creature_with_loot_shows_its_sparkle() {
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         match row.loot {
             Loot::Nothing => {}
-            Loot::Money => money(&mut w, c, 5),
+            Loot::Money => w.set_money(c, 5),
             Loot::NotDroppable => _ = carried(&mut w, c, false),
             Loot::Carried => _ = droppable(&mut w, c, false),
             Loot::Worn => _ = droppable(&mut w, c, true),
@@ -183,7 +183,7 @@ fn a_dead_interactive_creature_with_loot_shows_its_sparkle() {
     }
     let (mut w, area) = world();
     let bag = placeable(&mut w, area, Vec3::ZERO);
-    money(&mut w, bag, 5);
+    w.set_money(bag, 5);
     assert!(
         !creature_should_show_interactive_effect(&w, bag),
         "a placeable: the creature's rule alone"
@@ -217,7 +217,7 @@ fn a_creature_is_in_camera_range_once_the_party_has_seen_it() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         if row.seen {
-            seen_by_party(&mut w, c);
+            w.creature_data_mut(c).seen_by_party = true;
         }
         if !row.party {
             no_party(&mut w);

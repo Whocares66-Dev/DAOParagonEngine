@@ -58,7 +58,7 @@ fn a_body_bag_is_made_for_a_dead_creature_with_loot_or_forced() {
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         match row.loot {
             Loot::Nothing => {}
-            Loot::Money => money(&mut w, c, 30),
+            Loot::Money => w.set_money(c, 30),
             Loot::Droppable => _ = droppable(&mut w, c, false),
         }
         if row.dead {

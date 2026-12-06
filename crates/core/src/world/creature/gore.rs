@@ -28,7 +28,7 @@ pub fn face_depth(threshold: f32) -> f32 {
     threshold.min(FACE_CAP).clamp(0.0, 1.0)
 }
 
-pub fn unorm16(x: f32) -> u32 {
+fn unorm16(x: f32) -> u32 {
     (x.clamp(0.0, 1.0) * 65535.0).round() as u32
 }
 

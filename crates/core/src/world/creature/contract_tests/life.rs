@@ -102,7 +102,7 @@ fn revived() -> (World, u32) {
     let c = creature(&mut w, area, 0, Vec3::ZERO);
     set(&mut w, c, HEALTH, CURRENT, 0.0);
     queue_command(&mut w, c, crate::game::commands::WAIT);
-    dead_for(&mut w, c, 4000.0);
+    w.creature_data_mut(c).decay.dead_ms = 4000.0;
     local_int(&mut w, c, SPAWN_DEAD, 1);
     set(&mut w, c, HEALTH, CURRENT, 20.0);
     (w, c)
