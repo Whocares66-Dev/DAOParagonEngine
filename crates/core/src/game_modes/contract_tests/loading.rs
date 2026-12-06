@@ -561,7 +561,7 @@ fn an_arrivals_area_sees_its_load_event_then_the_pools_creatures_then_its_post_l
         // The pool's creature takes the id after the last given (`WorldDatabase::TakeNextId` 0x004D5DC0).
         let last = w.add(ObjectType::Waypoint, "last", "", area, crate::math::Vec3::ZERO);
         let pooled = last + 1;
-        area_load_steps(&mut w, saved, &mut crate::world::area::queue_handed_on);
+        area_load_steps(&mut w, saved, &mut crate::world::World::add_event_now);
         let done = dispatch_budgeted(&mut w, &mut AreaScript::watching(pooled), Some(&PoolTemplate));
         assert_eq!(w.pool(area, POOL_TEMPLATE), Some(&[pooled][..]), "the pool's creature");
         let step = SAVED_LOAD_STEP * i32::from(saved);
@@ -598,7 +598,7 @@ fn an_arrivals_area_sees_its_load_event_then_the_pools_creatures_then_its_post_l
 fn after_the_post_load_event_the_next_update_enters_what_was_queued_else_explore() {
     for queued in [None, Some(GameMode::Movie)] {
         let (mut w, _) = arrival(LoadKind::AreaTransition as i32);
-        area_load_steps(&mut w, false, &mut crate::world::area::queue_handed_on);
+        area_load_steps(&mut w, false, &mut crate::world::World::add_event_now);
         if let Some(m) = queued {
             w.set_game_mode(m, false);
         }

@@ -118,7 +118,7 @@ fn setting_a_shown_map_puts_its_player_pin_at_the_current_area() {
 fn an_area_load_puts_the_player_pin_at_the_area_entered() {
     let (mut w, c) = campaign();
     party_in(&mut w, "lot100ar_lothering");
-    crate::world::area::area_load_steps(&mut w, false, &mut crate::world::area::queue_handed_on);
+    crate::world::area::area_load_steps(&mut w, false, &mut crate::world::World::add_event_now);
     assert_eq!(player(&w, c.map), Some(c.pins[LOTHERING]));
 }
 
@@ -495,7 +495,7 @@ fn each_load_under_a_begun_journey_runs_the_modules_posttransition_first() {
         add_area(&mut w, "arl100ar_redcliffe_village");
         for load in 0..2 {
             w.world_map_mut().set_gui_status(0);
-            crate::world::area::area_load_steps(&mut w, false, &mut crate::world::area::queue_handed_on);
+            crate::world::area::area_load_steps(&mut w, false, &mut crate::world::World::add_event_now);
             let given: Vec<i32> = w.take_due_for_test().into_iter().map(|(_, e)| e.kind).collect();
             assert_eq!(
                 given.first() == Some(&POST_TRANSITION),

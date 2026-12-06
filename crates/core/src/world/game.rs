@@ -431,6 +431,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::party::tests_support::run_with;
     use crate::gui::GameMode;
     use crate::scripting::commands::names::GET_APPEARANCE_TYPE;
     use crate::scripting::commands::names::GET_CREATURE_PROPERTY;
@@ -459,7 +460,6 @@ mod tests {
     use crate::scripting::commands::names::SET_CREATURE_PROPERTY;
     use crate::scripting::commands::names::SET_CREATURES_GLOBAL_MAX_TIME_BEFORE_DECAY;
     use crate::scripting::commands::names::TO_STRING;
-    use crate::scripting::machine::Host;
     use crate::scripting::machine::Machine;
     use crate::scripting::machine::{Op, Script};
     use crate::scripting::value::Value;
@@ -500,25 +500,6 @@ mod tests {
     ) -> (bool, Vec<Value>) {
         let (run, stack, _) = script_run_logged(world, tables, command, cells, args);
         (run, stack)
-    }
-
-    /// `command` called straight on a stack holding `stack` (no script around it), with `tables` the host's: its answer
-    /// and the stack it leaves.
-    fn raw_call(
-        world: &mut World,
-        tables: Option<&dyn Data>,
-        command: u16,
-        stack: &[Value],
-        args: u8,
-    ) -> (Result<(), String>, Vec<Value>) {
-        let mut machine = Machine::default();
-        for v in stack {
-            machine.push(v.clone());
-        }
-        let mut f = crate::scripting::delivery::functions(world);
-        f.game.tables = tables;
-        let answer = f.call(&mut machine, command, args);
-        (answer, machine.stack().to_vec())
     }
 
     fn text(s: &str) -> Value {
@@ -1471,7 +1452,7 @@ mod tests {
         let mut world = World::default();
         let creature = world.add(ObjectType::Creature, "dog", "dog", 0, Vec3::new(0.0, 0.0, 0.0));
         for o in [creature, OBJECT_INVALID, 12345] {
-            let (answer, stack) = raw_call(&mut world, None, GET_PARTY, &[Value::Int(7), Value::Object(o)], 0);
+            let (answer, stack) = run_with(&mut world, None, GET_PARTY, &[Value::Int(7), Value::Object(o)], 0);
             assert_eq!(answer, Ok(()), "given {o}");
             assert_eq!(stack, vec![Value::Int(7), Value::Object(OBJECT_INVALID)], "given {o}");
         }
@@ -1482,10 +1463,10 @@ mod tests {
     #[test]
     fn get_party_0x00651610_fails_and_pushes_nothing_where_the_pop_fails() {
         let mut world = World::default();
-        let (answer, stack) = raw_call(&mut world, None, GET_PARTY, &[], 0);
+        let (answer, stack) = run_with(&mut world, None, GET_PARTY, &[], 0);
         assert!(answer.is_err());
         assert!(stack.is_empty(), "{stack:?}");
-        let (answer, stack) = raw_call(&mut world, None, GET_PARTY, &[Value::Int(7), Value::Int(3)], 0);
+        let (answer, stack) = run_with(&mut world, None, GET_PARTY, &[Value::Int(7), Value::Int(3)], 0);
         assert!(answer.is_err());
         assert!(!stack.contains(&Value::Object(OBJECT_INVALID)), "{stack:?}");
     }
@@ -1495,7 +1476,7 @@ mod tests {
     fn get_m2da_columns(tables: bool, stack: &[Value]) -> (Result<(), String>, Vec<Value>) {
         let data = crate::test_support::TableRows::default().columns(98, 7).columns(99, 0);
         let tables = tables.then_some(&data as &dyn Data);
-        raw_call(&mut World::default(), tables, GET_M2DA_COLUMNS, stack, 0)
+        run_with(&mut World::default(), tables, GET_M2DA_COLUMNS, stack, 0)
     }
 
     /// GetM2DAColumns 0x00654AE0 pops the table id (0x00654AF7) and pushes the column count the table found by it
@@ -1627,7 +1608,7 @@ mod tests {
     /// pops its file name for more than 3 arguments alone): its answer and the stack it leaves.
     fn get_m2da_raw(command: u16, stack: &[Value]) -> (Result<(), String>, Vec<Value>) {
         let args = u8::try_from(stack.len()).expect("a few cells");
-        raw_call(&mut World::default(), Some(&OneCell::default()), command, stack, args)
+        run_with(&mut World::default(), Some(&OneCell::default()), command, stack, args)
     }
 
     /// Each getter pops the table, the column, the row, then for more than 3 arguments the file name; a call of 3 has

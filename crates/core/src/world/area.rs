@@ -819,13 +819,6 @@ pub fn add_store(
     Some(id)
 }
 
-/// A test's stand for the host's run of step 3's event at once ([`area_load_steps`]'s `run_now`): the event queued to
-/// the area due now, for the tests that read what the steps made rather than the order a script hears them in.
-#[cfg(test)]
-pub(crate) fn queue_handed_on(world: &mut World, area: u32, event: EventData) {
-    world.add_event_now(area, event);
-}
-
 pub mod creature_tree;
 
 #[cfg(test)]

@@ -1961,7 +1961,7 @@ pub(super) fn due_with_targets(w: &mut World) -> Vec<(u32, i32, u32, u32)> {
 /// The controlled creature's area's load come to its steps (`GameModeLoading::AreaLoadSteps` 0x006C8EF0), the events
 /// each step raises queued to the area as the queue hands them on, the world map's POSTTRANSITION delivered at once.
 pub(super) fn area_load_steps(w: &mut World, saved: bool) {
-    crate::world::area::area_load_steps(w, saved, &mut crate::world::area::queue_handed_on);
+    crate::world::area::area_load_steps(w, saved, &mut crate::world::World::add_event_now);
 }
 
 /// An area transition's load come to its steps: the loading mode entered for a transition's request (kind 7), what that
@@ -1979,7 +1979,7 @@ pub(super) fn at_the_load_steps() -> (World, u32, u32, u32) {
 /// The area's AREALOAD_SPECIAL as `CCArea::RaiseAreaLoadSpecialEvent` (0x0067F1C0) makes it, handed to the area.
 pub(super) fn area_load_special(w: &mut World, area: u32, saved: bool) {
     let event = crate::world::area::area_load_special_event(w, saved);
-    crate::world::area::queue_handed_on(w, area, event);
+    w.add_event_now(area, event);
 }
 
 /// A script named `name` that only returns, for a test that asks which scripts ran.
