@@ -129,7 +129,7 @@ fn a_newcomer_is_met_within_the_creatures_own_range() {
 }
 
 /// When no template has loaded a creature's stats, perception shall never take in a newcomer, even a friend a metre off:
-/// its range is the constructor's 0.0, which no stand-in replaces. [CCCreatureStats::CCCreatureStats 0x0071E940:
+/// its range is the constructor's 0.0 until a template's read sets it. [CCCreatureStats::CCCreatureStats 0x0071E940:
 /// 0x0071E970..0x0071E976; FindPerceptionNewcomers 0x006B8540, the query at its own range]
 #[test]
 fn a_creature_no_template_loaded_meets_no_newcomer() {

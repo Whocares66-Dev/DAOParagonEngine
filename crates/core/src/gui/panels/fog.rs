@@ -48,7 +48,7 @@ impl Grid {
     /// The grid over a rectangle (left, bottom, right, top): its width and height in cells truncated (0x007C9580), the bits
     /// `W * H / 8 + 1` bytes, none set. Each side's `FSUBRP` and `FDIV` by [`CELL`] (0x007C95AA, 0x007C95B2, 0x007C95BB,
     /// 0x007C95C2) runs on the x87 at the game thread's single precision (the device made without D3DCREATE_FPU_PRESERVE:
-    /// [`crate::math::quat`]'s `Mul` says where), so the side and its cells are each a float before the truncation.
+    /// [`crate::math::Quat`]'s `Mul` says where), so the side and its cells are each a float before the truncation.
     pub fn new(left: f32, bottom: f32, right: f32, top: f32) -> Self {
         let (min, max) = ((f64::from(left), f64::from(bottom)), (f64::from(right), f64::from(top)));
         let w = ((right - left) / CELL as f32).max(0.0) as usize;
