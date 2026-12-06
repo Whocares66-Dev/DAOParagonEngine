@@ -170,6 +170,12 @@ pub struct CreatureData {
     pub portrait_background: Option<f32>,
     /// Its appearance before `SetAppearanceType` changed it.
     pub original_appearance: Option<i32>,
+    /// The appearance's height (+0x64) as `CAppearance::SizeFromAprBase` (0x00748A40) last stored it
+    /// ([`crate::world::creature::appearance::size_from_apr_base`]): its row's `Height`, `Height_F` where the appearance's
+    /// gender was 2 at that call. A copy of the appearance keeps it (`CopyFrom` 0x0074A610 ends with `SetHeight` of the
+    /// source's), so a later change of gender alone leaves it. None for a creature no sizing has reached (one made outside
+    /// a template's or a save's load: the host's stand-ins and the tests'), whose height is its row's at its gender now.
+    pub appearance_height: Option<f32>,
     /// The appearance row its animation base was built for: the row it had when `SetAppearanceType` first met it, kept
     /// through every later change (the base is made once, and its kind byte +0x10 only by the constructors, so a hero keeps
     /// the kinds of a humanoid after it becomes a bear; DAOLib dev/CHARACTERS.md "A creature's kind mask"). It is not

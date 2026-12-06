@@ -418,16 +418,21 @@ fn paperdoll(
     let who = rules.get(member);
     let gender = paragon_core::world::creature::appearance::gender(rules.creature(member));
     let appearance = rules.model_state(member).map_or(0, |m| m.appearance);
-    let apr_height = paragon_core::world::area::height_from_apr_base(
-        |column| {
-            install
-                .0
-                .table_number("apr_base.gda", appearance, column)
-                .ok()
-                .map(|h| h as f32)
-        },
-        gender,
-    );
+    // The height the member's appearance keeps (core's `appearance::height`: what its sizing stored); a member never sized
+    // reads its row's at its gender.
+    let stored = rules.creature(member).and_then(|c| c.appearance_height);
+    let apr_height = stored.unwrap_or_else(|| {
+        paragon_core::world::area::height_from_apr_base(
+            |column| {
+                install
+                    .0
+                    .table_number("apr_base.gda", appearance, column)
+                    .ok()
+                    .map(|h| h as f32)
+            },
+            gender,
+        )
+    });
     let shale = who.is_some_and(|o| o.tag.eq_ignore_ascii_case(SHALE_TAG));
     let framing = framing(apr_height, shale, appearance == TYPE_E);
     // The look point is half the subject up from the feet (`s_cameraHeightOffset` 0x00C38AF0 is 0 in the file); the camera is

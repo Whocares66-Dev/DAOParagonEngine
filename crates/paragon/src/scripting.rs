@@ -113,6 +113,9 @@ pub fn lay_template_looks(world: &mut World, install: &daolib_sys::Index, creatu
     if let Some(race) = race {
         c.identity.race = race;
     }
+    // The appearance sized with the template's gender (`CAppearance::ReadFromGff3` 0x00748AE0: `SetGender`, then
+    // `SizeFromAprBase` 0x00748A40).
+    paragon_core::world::creature::appearance::size_from_apr_base(world, &InstallData::new(install, None), creature);
 }
 
 /// The script world of a new game: its module takes the campaign's script and variables (the

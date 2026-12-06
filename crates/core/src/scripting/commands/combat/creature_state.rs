@@ -73,6 +73,10 @@ impl Functions<'_> {
         if let Some(m) = self.game.world.model_state_mut(o) {
             m.appearance = target;
         }
+        // The copy sized to the row with the creature's gender (`CopyFrom` 0x0074A610 at 0x00674D8B, then
+        // `SizeFromAprBase` 0x00748A40 at 0x00674D9F or 0x00674DA7), which `SetAppearance` copies in.
+        let data = self.game.tables();
+        crate::world::creature::appearance::size_from_apr_base(self.game.world, data, o);
         // `SetAppearance` (CALL 0x006C1400 at 0x00674E1B, unforced): a changed row has the modal check, the
         // stuck projectiles' removal and the visuals stopped, then the model built again with the change.
         equipment::set_appearance(&mut self.game, o, target != before); // CALL at 0x00674E1B

@@ -135,6 +135,10 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
                 game.world
                     .set_object_field(id, key, crate::world::state::record::Value::Int(v));
             }
+            // The template's appearance sized with its gender (`CAppearance::ReadFromGff3` 0x00748AE0: `SetGender`, then
+            // `SizeFromAprBase` 0x00748A40).
+            let data = game.tables();
+            crate::world::creature::appearance::size_from_apr_base(game.world, data, id);
             let template_abilities = t.abilities;
             if let Some(range) = t.perception_range
                 && let Some(c) = game.world.creature_mut(id)

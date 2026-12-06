@@ -13,16 +13,20 @@ use paragon_core::world::area::{height_from_apr_base, size_from_apr_base};
 use paragon_data::tables::Tables;
 
 /// A creature's size as its appearance object keeps it (CAppearance +0x68): `paragon_core::world::area::size_from_apr_base`
-/// (0x00748A40) of its apr_base row (the columns by their names' hashes: CRC-32 of the UTF-16 names; the appearance's byte
-/// +0x50 taken to be its gender [I]).
-pub fn appearance_size(install: &Index, appearance: i32, gender: i32) -> f32 {
+/// (0x00748A40) of its apr_base row (the columns by their names' hashes: CRC-32 of the UTF-16 names), its height the one its
+/// sizing stored where `height` gives it (core's `appearance::height`), else the row's at `gender`.
+pub fn appearance_size(install: &Index, appearance: i32, gender: i32, height: Option<f32>) -> f32 {
     let number = |column: &str| {
         install
             .table_number("apr_base.gda", appearance, column)
             .ok()
             .map(|v| v as f32)
     };
-    size_from_apr_base(number, gender).size()
+    let mut size = size_from_apr_base(number, gender);
+    if let Some(height) = height {
+        size.height = height;
+    }
+    size.size()
 }
 
 /// A creature's height as its appearance object keeps it (CAppearance +0x64, set by 0x007484E0 from 0x00748A40):

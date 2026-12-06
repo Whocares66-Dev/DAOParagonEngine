@@ -257,6 +257,10 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         && let Some(m) = f.game.world.model_state_mut(id)
     {
         m.appearance = kind;
+        // Sized before the saved gender is set (`SizeFromAprBase` 0x00748A40 at 0x0074A8F7, `SetGender` at 0x0074A99A
+        // below): the height is the gender's the creature had before the load, its template's.
+        let data = f.game.tables();
+        paragon_core::world::creature::appearance::size_from_apr_base(f.game.world, data, id);
     }
     f.game.world.set_gore(id, c.appearance.gore); // CALL 0x0074A9D1
     if f.game.world.get(id).is_some() {
@@ -1741,6 +1745,57 @@ mod tests {
                 "{saved_gender}"
             );
         }
+    }
+
+    /// `CAppearance::LoadFromStruct` (0x0074A890): the saved type is sized (`SizeFromAprBase` 0x00748A40 at 0x0074A8F7) before
+    /// the saved gender is set (0x0074A99A), so the appearance keeps the height of the gender the creature had before the load.
+    #[test]
+    fn load_from_struct_0x0074a890_sizes_before_the_gender() {
+        /// Fixture: an apr_base row of the elves' heights.
+        const ROW: i32 = 1;
+        const MAN: f32 = 1.6;
+        const WOMAN: f32 = 1.55;
+        struct Heights;
+        impl paragon_core::world::game::Data for Heights {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+                match (table, column, row) {
+                    (paragon_core::tables::apr_base::ID, "Height", ROW) => Some(MAN),
+                    (paragon_core::tables::apr_base::ID, "Height_F", ROW) => Some(WOMAN),
+                    _ => None,
+                }
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+        }
+        let mut world = World::default();
+        let id = world.add(
+            ObjectType::Creature,
+            "c",
+            "c",
+            paragon_core::scripting::value::OBJECT_INVALID,
+            paragon_core::math::Vec3::ZERO,
+        );
+        world.creature_mut(id).unwrap().identity.gender = 1;
+        let saved = SavedCreature {
+            appearance: daolib_sys::save::SavedAppearance {
+                kind: Some(ROW),
+                gender: Some(2),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut f = paragon_core::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&Heights);
+        apply_creature(&mut f, id, &saved);
+        assert_eq!(world.creature(id).unwrap().identity.gender, 2);
+        assert_eq!(
+            paragon_core::world::objects::get_height(&world, &Heights, id, true),
+            MAN
+        );
     }
 
     /// `CAppearance::LoadFromStruct` (0x0074A890): a save without the gender leaves the creature's as it was (`HasField`,

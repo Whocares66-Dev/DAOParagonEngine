@@ -201,17 +201,21 @@ pub(super) fn update_camera(
     let target = followed.walkers.single().ok().map(|(walker, at, object, tree)| {
         // Its height (`UpdateTargetHeight` 0x007EEA70): `CCCreature::GetHeight` 0x006A1A30 asked whether it is on the
         // follow list (the controller's +0x30, `SetObjectFollowed` 0x007EED00: core's `camera_followed`). Off it, its
-        // appearance's; on it, or with no appearance, its `head` bone's height over its model, 1.75 with none.
+        // appearance's (the height its sizing stored, core's `appearance::height`); on it, or with no appearance, its
+        // `head` bone's height over its model, 1.75 with none.
         let o = object.and_then(|d| world.drawn(d));
         let on_list = o.is_some_and(|o| interface.camera_followed.contains(&o.id));
+        let stored = o.and_then(|o| world.creature(o.id)).and_then(|c| c.appearance_height);
         let appearance = object
             .and_then(|d| world.drawn_model_state(d))
             .filter(|m| m.appearance > 0 && !on_list)
             .zip(followed.install.as_ref())
             .map(|(m, install)| {
                 let (appearance, gender) = tree.map_or((m.appearance, 0), |t| (t.appearance, t.gender));
-                *followed.heights.entry((appearance, gender)).or_insert_with(|| {
-                    crate::world::level::creature_spawn::appearance_height(&install.0, appearance, gender)
+                stored.unwrap_or_else(|| {
+                    *followed.heights.entry((appearance, gender)).or_insert_with(|| {
+                        crate::world::level::creature_spawn::appearance_height(&install.0, appearance, gender)
+                    })
                 })
             });
         let head = if appearance.is_some() {

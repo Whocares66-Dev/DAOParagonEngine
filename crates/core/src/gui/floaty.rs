@@ -799,8 +799,9 @@ pub fn is_within_camera_range(f: &impl Frame, placeable: u32) -> bool {
         .any(|r| r != -1 && rooms.contains(&r))
 }
 
-/// Slot 0x1B0 with 0 (`CCCreature` 0x006A1A30): the appearance object's +0x64 (+0x7B0), its apr_base row's Height,
-/// Height_F for a woman (`CAppearance::SizeFromAprBase` 0x00748A40). Measured in the running game from the message
+/// Slot 0x1B0 with 0 (`CCCreature` 0x006A1A30): the appearance object's +0x64 (+0x7B0), as its sizing stored it
+/// ([`crate::world::creature::appearance::height`]): its apr_base row's Height, Height_F where it was a woman's at that
+/// call (`CAppearance::SizeFromAprBase` 0x00748A40); a creature never sized reads its row's at its gender now. Measured in the running game from the message
 /// clips' places and the arrow's: an elf woman 1.55, a human man 1.75, an ogre 3.03 (`SetHeight` 0x007484E0 is the only writer
 /// of +0x64 but the copy 0x0074A610, and `SizeFromAprBase` its only other source). Without a row, 1.8. A placeable's is its +0x6C8 (`CCPlaceable::GetHeight` 0x00750F80), the top height its
 /// model loaded with (`crate::world::objects::get_height`: placeable_types' Height; a type with none reads 0, the model's bounding
@@ -808,6 +809,9 @@ pub fn is_within_camera_range(f: &impl Frame, placeable: u32) -> bool {
 pub fn height(f: &impl Frame, o: &Object) -> f32 {
     if o.kind != ObjectType::Creature {
         return objects::get_height(f.world(), f.data().unwrap_or(&crate::game::NoTables), o.id, true);
+    }
+    if let Some(stored) = f.world().creature(o.id).and_then(|c| c.appearance_height) {
+        return stored;
     }
     let female = crate::world::area::is_female(crate::world::creature::appearance::gender(f.world().creature(o.id)));
     // 0x00748AAA: a found cell is stored as it is, even 0; only a missing one falls back.

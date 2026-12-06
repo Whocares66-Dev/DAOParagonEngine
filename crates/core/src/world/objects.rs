@@ -46,7 +46,6 @@
 //! - `SetCurrentCommand` 0x0073CB20: Object.previous set by the command's end (commands/queue.rs).
 
 use crate::world::World;
-use crate::world::area;
 use crate::world::game::Data;
 
 pub mod create;
@@ -72,8 +71,9 @@ pub const MAX_HEALTH: &str = "placeable.durability.max_health";
 /// What an object's `GetHeight(0)` (slot 0x1B0) answers: how far above its place `CCObject::UpdateRoom` (0x00695D70, the
 /// call at 0x00695DA5) starts the ray that finds its room. By class:
 /// - a creature (`CCCreature::GetHeight` 0x006A1A30): its appearance's height (`[+0x7B0]+0x64`, 0x006A1A6B), which
-///   `CAppearance::SizeFromAprBase` (0x00748A40) reads from its apr_base row: `Height`, or `Height_F` where the
-///   appearance's gender byte +0x50 is 2 (0x00748A7C), 1.8 where the row has none (the float at 0x00AFEBA0). The
+///   `CAppearance::SizeFromAprBase` (0x00748A40) stored from its apr_base row: `Height`, or `Height_F` where the
+///   appearance's gender byte +0x50 was 2 at that call (0x00748A7C), 1.8 where the row has none (the float at
+///   0x00AFEBA0); a later change of gender alone keeps it ([`crate::world::creature::appearance::height`]). The
 ///   appearance object is made with the creature (`InitMembers` 0x006B4114) and the argument is 0 here, so the head
 ///   node's height and the 1.75 after it (0x006A1A82 onward) are not reached from this call;
 /// - a placeable (`CCPlaceable::GetHeight` 0x00750F80): its +0x6C8, `GetModelTopHeight` (0x0074CC80) as its model
@@ -89,8 +89,7 @@ pub fn get_height(world: &World, data: &dyn Data, id: u32, has_model: bool) -> f
     };
     match o.kind {
         crate::world::state::object::ObjectType::Creature => {
-            let gender = crate::world::creature::appearance::gender(world.creature(id));
-            area::apr_base_height(data, model.appearance, gender)
+            crate::world::creature::appearance::height(world, data, id)
         }
         crate::world::state::object::ObjectType::Placeable if has_model => {
             // 0x0074CCC6 `PUSH 0x5d`: placeable_types.

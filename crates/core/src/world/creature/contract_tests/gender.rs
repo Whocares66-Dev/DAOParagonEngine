@@ -162,6 +162,36 @@ fn the_leaders_gender_orders_the_talk_tables() {
     }
 }
 
+/// When a script changes the gender of a creature whose appearance has been sized, the creature shall keep the height the
+/// sizing stored, the old gender's column; a creature never sized reads its row at its gender now. [SetCreatureGender
+/// 0x0065A470: `CopyFrom` 0x0074A610 ends with `SetHeight` of the source's, `SetGender` 0x00747B50 sizes nothing;
+/// `CAppearance::SizeFromAprBase` 0x00748A40 reads the gender at its call, 0x00748A7C; `CCCreature::GetHeight` 0x006A1A30]
+#[test]
+fn a_new_gender_keeps_the_height_the_appearance_was_sized_with() {
+    /// Fixture: an apr_base row of the elves' heights, a man's 1.60 and a woman's 1.55.
+    const ROW: i32 = 1;
+    const MAN: f32 = 1.6;
+    const WOMAN: f32 = 1.55;
+    let rows = crate::test_support::TableRows::default()
+        .float(crate::tables::apr_base::ID, "Height", ROW, MAN)
+        .float(crate::tables::apr_base::ID, "Height_F", ROW, WOMAN);
+    let (mut w, area) = world();
+    let sized = creature(&mut w, area, 0, Vec3::ZERO);
+    template_field(&mut w, sized, "creature.identity.gender", 1);
+    of_appearance(&mut w, sized, ROW);
+    crate::world::creature::appearance::size_from_apr_base(&mut w, &rows, sized);
+    set_gender(&mut w, sized, GENDER_FEMALE);
+    assert_eq!(
+        crate::world::objects::get_height(&w, &rows, sized, true),
+        MAN,
+        "the man's height kept"
+    );
+    let never_sized = creature(&mut w, area, 0, Vec3::ZERO);
+    of_appearance(&mut w, never_sized, ROW);
+    set_gender(&mut w, never_sized, GENDER_FEMALE);
+    assert_eq!(crate::world::objects::get_height(&w, &rows, never_sized, true), WOMAN);
+}
+
 /// If SetCreatureGender names an object that is no creature, or no object, then the creature shall never store a
 /// gender, rebuild a model or order the talk tables. [SetCreatureGender 0x0065A470: the JZ at 0x0065A4E8, the cast
 /// (slot 0x10) and the JZ at 0x0065A4FB]

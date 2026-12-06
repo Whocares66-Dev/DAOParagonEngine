@@ -305,13 +305,19 @@ pub(super) fn prepare(
         return;
     };
     let tree_name = playing.cut.blend_tree.clone();
+    // The height a creature's appearance keeps (+0x64, core's `appearance::height`): what its sizing stored, else its
+    // figure's row's at its gender.
+    let height_of = |object: Option<u32>, t: &crate::world::level::ClipTree| {
+        object
+            .and_then(|o| world.creature(o))
+            .and_then(|c| c.appearance_height)
+            .unwrap_or_else(|| crate::world::level::appearance_height(&install.0, t.appearance, t.gender))
+    };
     // AutoAdjustHeight's constructor reads the leader's height, once for the cut.
     if playing.auto_lift.is_none() {
         let leader = paragon_core::game::party::membership::leader(world.party_state());
         let figure = objects.entity(leader).and_then(|e| figures.get(e).ok());
-        playing.auto_lift = Some(figure.map_or(0.0, |t| {
-            crate::world::level::appearance_height(&install.0, t.appearance, t.gender) - DEFAULT_HEIGHT
-        }));
+        playing.auto_lift = Some(figure.map_or(0.0, |t| height_of(Some(leader), t) - DEFAULT_HEIGHT));
     }
     for (i, acted) in playing.actors.iter_mut().enumerate() {
         if acted.prepared {
@@ -345,7 +351,8 @@ pub(super) fn prepare(
         }
         acted.prepared = true;
         // Its height, and the follower animation hack, at the end of its Bind (0x007E3CED).
-        acted.height = tree.map(|t| crate::world::level::appearance_height(&install.0, t.appearance, t.gender));
+        let object = acted.object;
+        acted.height = tree.map(|t| height_of(object, t));
         let hacks = hacks.get_or_insert_with(|| ani_hacks(&install.0));
         let entry = hacks.find_follower_ani_hack_entry(acted.object.and_then(|o| world.get(o)).map(|o| o.tag.as_str()));
         let plays_humanoid = tree.map(|t| {

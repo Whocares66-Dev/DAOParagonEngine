@@ -1,4 +1,5 @@
-//! The creature's gender, its appearance's byte (`CAppearance` +0x50): as it is made, read and set.
+//! The creature's gender, its appearance's byte (`CAppearance` +0x50): as it is made, read and set; and the height the
+//! appearance keeps (+0x64), stored where it is sized.
 
 /// The gender a creature's appearance is made with, before a template or a script gives one: `CAppearance::CAppearance`
 /// (0x0074A440) stores the zero of EBX (`XOR EBX, EBX` at 0x0074A46B) at +0x50 (0x0074A497).
@@ -26,4 +27,32 @@ pub fn set_gender(gender: i32) -> i32 {
     } else {
         GENDER_DEFAULT
     }
+}
+
+/// `CAppearance::SizeFromAprBase` (0x00748A40) for a creature: its appearance sized to its row (+0x58) as it now stands,
+/// the height stored from the gender the appearance has at this call (`CMP byte [ECX+0x50], 2` at 0x00748A7C;
+/// [`crate::world::area::apr_base_height`]). Called where the exe sizes: a template's read after its gender
+/// (`ReadFromGff3` 0x00748AE0: `SetGender`, then this), a save's read before its gender (`LoadFromStruct` 0x0074A890:
+/// this for the saved type at 0x0074A8F7, `SetGender` after, so the height is the gender's from before the load), and a
+/// script's new appearance type (`SETAPPEARANCETYPE` 0x00674C80 sizes the copy at 0x00674D9F or 0x00674DA7, its gender the
+/// creature's by `CopyFrom` at 0x00674D8B). Nothing for an
+/// object with no creature part.
+pub fn size_from_apr_base(world: &mut crate::world::World, data: &dyn crate::world::game::Data, creature: u32) {
+    let Some(row) = world.model_state(creature).map(|m| m.appearance) else {
+        return;
+    };
+    let Some(c) = world.creature_mut(creature) else {
+        return;
+    };
+    c.appearance_height = Some(crate::world::area::apr_base_height(data, row, c.identity.gender));
+}
+
+/// The creature's height as its appearance keeps it (+0x64, `CCCreature::GetHeight` 0x006A1A30 reads it at 0x006A1A6B):
+/// what the last [`size_from_apr_base`] stored; for a creature never sized, its row's at its gender now.
+pub fn height(world: &crate::world::World, data: &dyn crate::world::game::Data, creature: u32) -> f32 {
+    let c = world.creature(creature);
+    c.and_then(|c| c.appearance_height).unwrap_or_else(|| {
+        let row = world.model_state(creature).map_or(0, |m| m.appearance);
+        crate::world::area::apr_base_height(data, row, gender(c))
+    })
 }

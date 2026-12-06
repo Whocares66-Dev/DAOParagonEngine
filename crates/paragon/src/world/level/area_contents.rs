@@ -1037,6 +1037,13 @@ fn make_area_contents(
         for (key, v) in template_state.into_iter().chain(instance_state) {
             world.set_object_field(object, key, paragon_core::world::state::record::Value::Int(v));
         }
+        // Its appearance sized with the template's gender (`CAppearance::ReadFromGff3` 0x00748AE0: `SetGender`, then
+        // `SizeFromAprBase` 0x00748A40); a save's read below sizes it again for the saved type.
+        paragon_core::world::creature::appearance::size_from_apr_base(
+            world,
+            &crate::scripting::install_data::InstallData::new(install, None),
+            object,
+        );
         // Its InteractRadius (+0x3CC, CCObject's part of the reader 0x0069AAD0): the instance's where it has one.
         if let Some(r) = placed.fields.interact_radius
             && let Some(o) = world.place_mut(object)
