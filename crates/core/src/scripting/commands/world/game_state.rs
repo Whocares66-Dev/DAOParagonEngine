@@ -70,11 +70,12 @@ impl Functions<'_> {
 
     // GetArraySize 0x006608F0: handler (DAOLib dev/script_commands)
     pub(crate) fn get_array_size(&mut self, m: &mut Machine) -> Result<(), String> {
-        match m.pop()? {
-            Value::Array(_, elements) => m.push(Value::Int(elements.len() as i32)),
+        let size = match m.pop()? {
+            Value::Array(_, elements) => elements.len() as i32,
             // A value that is not an array has size 0, pushed as the command's answer (0x006609AD).
-            _ => m.push(Value::Int(0)),
+            _ => 0,
         };
+        m.push(Value::Int(size));
         Ok(())
     }
 

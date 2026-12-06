@@ -4,6 +4,7 @@ use crate::game::party::membership;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, Value};
+use crate::world::objects::script_commands::OBJECTS;
 
 impl Functions<'_> {
     // GetHero 0x00660AA0: handler (DAOLib dev/script_commands)
@@ -84,11 +85,10 @@ impl Functions<'_> {
                 .collect(),
             None => Vec::new(),
         };
-        m.push(Value::array(0x43, party));
+        m.push(Value::array(OBJECTS, party));
         Ok(())
     }
 
-    // GetPartyList (504, GETPARTYLIST 0x00672BA0, whose object argument is popped and ignored) is above; GETPARTYSIZE (398) is not in script.ldf.
     // GETPARTYSIZE (398, not in script.ldf; 0x0065E610 over ForScript_GETPARTYSIZE 0x0062F9D0): the object popped and ignored, the
     // length of the party's member list (the one GetPartyList copies); 0 with no party.
     pub(crate) fn get_party_size(&mut self, m: &mut Machine) -> Result<(), String> {
@@ -109,7 +109,7 @@ impl Functions<'_> {
                 .collect(),
             None => Vec::new(),
         };
-        m.push(Value::array(0x43, pool));
+        m.push(Value::array(OBJECTS, pool));
         Ok(())
     }
 }

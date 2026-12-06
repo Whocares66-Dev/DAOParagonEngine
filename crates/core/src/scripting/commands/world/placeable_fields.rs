@@ -14,6 +14,11 @@ use crate::world::objects::script_commands::{NOT_PLACEABLE, OBJECT_ONLY, PLACEAB
 use crate::world::state::object::ObjectType;
 use std::sync::Arc;
 
+/// Whether `command` is one of those that take a placeable alone (`PLACEABLE_ONLY`) and `o` is none.
+fn refused(w: &World, command: u16, o: u32) -> bool {
+    PLACEABLE_ONLY.contains(&command) && w.get(o).is_none_or(|o| o.kind != ObjectType::Placeable)
+}
+
 impl Functions<'_> {
     /// The handler of the getters `FIELDS` lists, and of GetPlaceableState (0x0065F590, +0x658) and GetPlaceableAction
     /// (0x0065EF60, +0x68C), which read the placeable's own words.
@@ -27,9 +32,6 @@ impl Functions<'_> {
         if word.is_none() && field.is_none() {
             return Err(format!("script function {command} is not one of FIELDS' getters"));
         }
-        let refused = |w: &World, o: u32| {
-            PLACEABLE_ONLY.contains(&command) && w.get(o).is_none_or(|o| o.kind != ObjectType::Placeable)
-        };
         // The trap getters are `ScriptCommand::GetObjectProperty`'s (0x00668A20), which pops by the count for all its commands.
         let o = if crate::scripting::commands::OBJECT_PROPERTY_GETTERS.contains(&command) {
             Self::pop_object_property(m, args)?.0
@@ -41,7 +43,7 @@ impl Functions<'_> {
         let unread = OBJECT_ONLY.contains(&command) && self.game.world.object(o).is_none();
         let v = if unread {
             0
-        } else if refused(self.game.world, o) {
+        } else if refused(self.game.world, command, o) {
             if command == GET_PLACEABLE_STATE {
                 NOT_PLACEABLE
             } else {
@@ -63,12 +65,9 @@ impl Functions<'_> {
         if key.is_none() && !matches!(command, SET_PLACEABLE_STATE | SET_TRAP_DETECTED) {
             return Err(format!("script function {command} is not one of FIELDS' setters"));
         }
-        let refused = |w: &World, o: u32| {
-            PLACEABLE_ONLY.contains(&command) && w.get(o).is_none_or(|o| o.kind != ObjectType::Placeable)
-        };
         let o = m.pop_object()?;
         let v = m.pop_int()?;
-        if refused(self.game.world, o) {
+        if refused(self.game.world, command, o) {
             return Ok(());
         }
         match (command, key) {
@@ -92,9 +91,6 @@ impl Functions<'_> {
         let Some(&(_, key)) = TEXTS.iter().find(|t| t.0 == command) else {
             return Err(format!("script function {command} is not one of TEXTS' getters"));
         };
-        let refused = |w: &World, o: u32| {
-            PLACEABLE_ONLY.contains(&command) && w.get(o).is_none_or(|o| o.kind != ObjectType::Placeable)
-        };
         let o = m.pop_object()?;
         // `GetPlaceableById` (0x005D5B40, the `JZ` at 0x0065F35D): anything not a placeable gives the empty string, both
         // reads below behind it.
@@ -102,7 +98,7 @@ impl Functions<'_> {
             .game
             .world
             .get(o)
-            .filter(|_| !refused(self.game.world, o))
+            .filter(|_| !refused(self.game.world, command, o))
             .and_then(|_| match self.game.world.object_field(o, key)? {
                 crate::world::state::record::Value::Text(text) => Some(text),
                 // GetPlaceablePopupText (0x0065F2E0): the placeable's LocPopupText (+0x5B8), its text, else its talk-table
@@ -118,9 +114,6 @@ impl Functions<'_> {
     // Placeables.
     // SetPlaceableActionResult 0x0065EEC0: handler (DAOLib dev/script_commands)
     pub(crate) fn set_placeable_action_result(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
-        let refused = |w: &World, o: u32| {
-            PLACEABLE_ONLY.contains(&command) && w.get(o).is_none_or(|o| o.kind != ObjectType::Placeable)
-        };
         // SETPLACEABLEACTIONRESULT (0x0065EEC0) over `ForScript_SetPlaceableActionResult` (0x0074FC10).
         let o = m.pop_object()?;
         let action = m.pop_int()?;
@@ -129,7 +122,7 @@ impl Functions<'_> {
         // The object, the action, success and variation all popped first (0x0065EECD..0x0065EF14), then found by
         // `GetPlaceableById` (0x005D5B40, called at 0x0065EF27): anything not a placeable is left alone, its action
         // under way too (the `JZ` at 0x0065EF2E past the call).
-        if refused(self.game.world, o) {
+        if refused(self.game.world, command, o) {
             return Ok(());
         }
         self.placeable_action_result(o, action, success, variation);

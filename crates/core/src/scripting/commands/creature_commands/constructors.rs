@@ -20,6 +20,12 @@ use crate::world::World;
 const WAIT_MS_PAST_AN_INT: f64 = 2_147_483_648.0;
 
 impl Functions<'_> {
+    /// `c` pushed as the script's command value (`StackPushEngineStructure`, the command kept in the world's pool).
+    pub(super) fn push_command(&mut self, m: &mut Machine, c: CommandData) -> Result<(), String> {
+        m.push(script_commands::command_value(self.game.world, c));
+        Ok(())
+    }
+
     // The constructors.
     pub(crate) fn command_play_animation(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // CommandPlayAnimation 0x0066FC20: the animation, then one integer each for more than 1, 2 and 3 arguments,
@@ -30,16 +36,14 @@ impl Functions<'_> {
                 *slot = m.pop_int()?;
             }
         }
-        let v = script_commands::command_value(
-            self.game.world,
+        self.push_command(
+            m,
             CommandData {
                 kind: PLAY_ANIMATION,
                 ints,
                 ..CommandData::default()
             },
-        );
-        m.push(v);
-        Ok(())
+        )
     }
 
     pub(crate) fn command_wait(&mut self, m: &mut Machine) -> Result<(), String> {
@@ -57,16 +61,14 @@ impl Functions<'_> {
         } else {
             i32::MIN
         };
-        let v = script_commands::command_value(
-            self.game.world,
+        self.push_command(
+            m,
             CommandData {
                 kind: WAIT,
                 floats: vec![ms as f32 / ai_slice::MS_PER_SECOND],
                 ..CommandData::default()
             },
-        );
-        m.push(v);
-        Ok(())
+        )
     }
 
     /// The handler of `COMMAND_MOVE_TO_LOCATION | COMMAND_JUMP_TO_LOCATION`.
@@ -88,8 +90,8 @@ impl Functions<'_> {
             // (`CommandData::object`).
             (Vec::new(), vec![true])
         };
-        let v = script_commands::command_value(
-            self.game.world,
+        self.push_command(
+            m,
             CommandData {
                 kind: if command == COMMAND_MOVE_TO_LOCATION {
                     MOVE_TO_LOCATION
@@ -101,9 +103,7 @@ impl Functions<'_> {
                 location: Some(l),
                 ..CommandData::default()
             },
-        );
-        m.push(v);
-        Ok(())
+        )
     }
 
     pub(crate) fn command_move_to_object(&mut self, m: &mut Machine) -> Result<(), String> {
@@ -130,8 +130,8 @@ impl Functions<'_> {
         let max = m.pop_float()?;
         let mut flags = vec![false; 6];
         (flags[1], flags[5]) = (run, original);
-        let v = script_commands::command_value(
-            self.game.world,
+        self.push_command(
+            m,
             CommandData {
                 kind: MOVE_TO_OBJECT,
                 floats: vec![if min > max { min } else { max }, min],
@@ -139,24 +139,20 @@ impl Functions<'_> {
                 flags,
                 ..CommandData::default()
             },
-        );
-        m.push(v);
-        Ok(())
+        )
     }
 
     // CommandJumpToObject 0x0066FEF0: handler (DAOLib dev/script_commands)
     pub(crate) fn command_jump_to_object(&mut self, m: &mut Machine) -> Result<(), String> {
         let target = m.pop_object()?;
-        let v = script_commands::command_value(
-            self.game.world,
+        self.push_command(
+            m,
             CommandData {
                 kind: JUMP_TO_OBJECT,
                 objects: vec![target],
                 ..CommandData::default()
             },
-        );
-        m.push(v);
-        Ok(())
+        )
     }
 
     pub(crate) fn command_move_to_multi_locations(&mut self, m: &mut Machine) -> Result<(), String> {
@@ -181,8 +177,8 @@ impl Functions<'_> {
         let first = if first >= count { count - 1 } else { first };
         let mut flags = vec![false; 16];
         (flags[1], flags[15]) = (run, looped);
-        let v = script_commands::command_value(
-            self.game.world,
+        self.push_command(
+            m,
             CommandData {
                 kind: MOVE_TO_POINTS,
                 ints: vec![0, first, 0, 0, count, first, first],
@@ -190,32 +186,26 @@ impl Functions<'_> {
                 flags,
                 ..CommandData::default()
             },
-        );
-        m.push(v);
-        Ok(())
+        )
     }
 
     pub(crate) fn command_attack(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let target = m.pop_object()?;
         let forced = if args > 1 { m.pop_int()? } else { 0 };
-        let v = script_commands::command_value(
-            self.game.world,
+        self.push_command(
+            m,
             CommandData {
                 kind: ATTACK,
                 ints: vec![forced],
                 objects: vec![target],
                 ..CommandData::default()
             },
-        );
-        m.push(v);
-        Ok(())
+        )
     }
 
     pub(crate) fn command_turn(&mut self, m: &mut Machine) -> Result<(), String> {
         let facing = m.pop_float()?;
-        let v = script_commands::command_value(self.game.world, commands::command_turn(facing));
-        m.push(v);
-        Ok(())
+        self.push_command(m, commands::command_turn(facing))
     }
 
     // CommandUseAbility (ScriptCommand::COMMANDUSEABILITY 0x006701B0): the pops are the ability (0x00670227), the
@@ -237,8 +227,8 @@ impl Functions<'_> {
         let point = m.pop_vector()?;
         let conjure = m.pop_float()?;
         let item = m.pop_string()?.to_string();
-        let v = script_commands::command_value(
-            self.game.world,
+        self.push_command(
+            m,
             CommandData {
                 kind: USE_ABILITY,
                 ints: vec![ability],
@@ -252,26 +242,22 @@ impl Functions<'_> {
                 strings: vec![item],
                 ..CommandData::default()
             },
-        );
-        m.push(v);
-        Ok(())
+        )
     }
 
     // CommandUseObject 0x0066F770: handler (DAOLib dev/script_commands)
     pub(crate) fn command_use_object(&mut self, m: &mut Machine) -> Result<(), String> {
         let target = m.pop_object()?;
         let action = m.pop_int()?;
-        let v = script_commands::command_value(
-            self.game.world,
+        self.push_command(
+            m,
             CommandData {
                 kind: USE_OBJECT,
                 ints: vec![action],
                 objects: vec![target],
                 ..CommandData::default()
             },
-        );
-        m.push(v);
-        Ok(())
+        )
     }
 
     pub(crate) fn command_move_away_from_object(&mut self, m: &mut Machine) -> Result<(), String> {
@@ -282,8 +268,8 @@ impl Functions<'_> {
         let run = m.pop_int()? != 0;
         let mut flags = vec![false; 6];
         (flags[1], flags[5]) = (run, true);
-        let v = script_commands::command_value(
-            self.game.world,
+        self.push_command(
+            m,
             CommandData {
                 kind: MOVE_TO_OBJECT,
                 floats: vec![0.5, 0.0, 0.0, 0.0, away],
@@ -291,9 +277,7 @@ impl Functions<'_> {
                 flags,
                 ..CommandData::default()
             },
-        );
-        m.push(v);
-        Ok(())
+        )
     }
 
     pub(crate) fn command_fly(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
@@ -303,8 +287,8 @@ impl Functions<'_> {
         // shipped scripts give it: rules_core and ai_main_h_2's users push FALSE then the location.
         let l = script_commands::pop_location(m)?;
         let flag = if args > 1 { m.pop_int()? != 0 } else { false };
-        let v = script_commands::command_value(
-            self.game.world,
+        self.push_command(
+            m,
             CommandData {
                 kind: FLY,
                 location: Some(l),
@@ -312,39 +296,33 @@ impl Functions<'_> {
                 is_static: true,
                 ..CommandData::default()
             },
-        );
-        m.push(v);
-        Ok(())
+        )
     }
 
     // CommandSwitchWeaponSet 0x0066FA20: handler (DAOLib dev/script_commands)
     pub(crate) fn command_switch_weapon_set(&mut self, m: &mut Machine) -> Result<(), String> {
         let set = m.pop_int()?;
-        let v = script_commands::command_value(
-            self.game.world,
+        self.push_command(
+            m,
             CommandData {
                 kind: SWITCH_WEAPON_SETS,
                 ints: vec![set],
                 ..CommandData::default()
             },
-        );
-        m.push(v);
-        Ok(())
+        )
     }
 
     /// The handler of `COMMAND_SHEATHE_WEAPONS | COMMAND_UNSHEATHE_WEAPONS`.
     pub(crate) fn command_sheathe_weapons(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         // Sheathing (0x0066FB30, commands.md), int 0 whether it sheathes (0) or draws (1).
-        let v = script_commands::command_value(
-            self.game.world,
+        self.push_command(
+            m,
             CommandData {
                 kind: SHEATHING,
                 ints: vec![i32::from(command == COMMAND_UNSHEATHE_WEAPONS)],
                 ..CommandData::default()
             },
-        );
-        m.push(v);
-        Ok(())
+        )
     }
 
     // CommandDeathBlow 0x0066E860: handler (DAOLib dev/script_commands). Type 0x26 (`Command::SetType` at 0x0066E96E),
@@ -357,8 +335,8 @@ impl Functions<'_> {
         if args > DEATHBLOW_DECLARED_ARGUMENTS {
             target = m.pop_object()?;
         }
-        let v = script_commands::command_value(
-            self.game.world,
+        self.push_command(
+            m,
             CommandData {
                 kind: DEATHBLOW,
                 ints: vec![death],
@@ -366,9 +344,7 @@ impl Functions<'_> {
                 is_static: true,
                 ..CommandData::default()
             },
-        );
-        m.push(v);
-        Ok(())
+        )
     }
 
     pub(crate) fn command_start_conversation(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
@@ -392,9 +368,7 @@ impl Functions<'_> {
         } else {
             CommandData::default()
         };
-        let v = script_commands::command_value(self.game.world, c);
-        m.push(v);
-        Ok(())
+        self.push_command(m, c)
     }
 
     pub(crate) fn interact_with_object_command(&mut self, m: &mut Machine) -> Result<(), String> {
@@ -425,16 +399,14 @@ impl Functions<'_> {
         } else {
             (UNEQUIP_ITEM, Vec::new())
         };
-        let v = script_commands::command_value(
-            self.game.world,
+        self.push_command(
+            m,
             CommandData {
                 kind,
                 ints,
                 objects: vec![item],
                 ..CommandData::default()
             },
-        );
-        m.push(v);
-        Ok(())
+        )
     }
 }

@@ -20,10 +20,10 @@ impl Functions<'_> {
         // value gives the engine angle itself. An id `GetObjectById` (0x005D5BE0 at 0x006550EF, `World::object`)
         // does not answer, one not found or an area's, the module's or the party's, gives -1.0 (the float at
         // 0x00AE2E00, stored first at 0x006550A9).
-        // The int is popped only with more than 1 argument (`JLE` at 0x006550CE), the flag else 1. The -0x27E of a push out of memory
-        // (0x0065514F): `Machine::push` cannot fail.
+        // Left: the -0x27E of a push out of memory (0x0065514F): `Machine::push` cannot fail.
         let object = m.pop_object()?;
-        let mirror = if args > 1 { m.pop_int()? } else { 1 }; // `JLE` at 0x006550CE
+        // The int is popped only with more than 1 argument (`JLE` at 0x006550CE), the flag else 1.
+        let mirror = if args > 1 { m.pop_int()? } else { 1 };
         m.push(Value::Float(
             self.game
                 .world
@@ -48,7 +48,8 @@ impl Functions<'_> {
         // its orientation left, so the host is told of no placing for it.
         let object = m.pop_object()?;
         let facing = m.pop_float()?;
-        let mirror = if args > 2 { m.pop_int()? } else { 1 }; // `JLE` at 0x00655218
+        // The int is popped only with more than 2 arguments (`JLE` at 0x00655218), the flag else 1.
+        let mirror = if args > 2 { m.pop_int()? } else { 1 };
         let mut direction = Vec3::from_angle(facing); // `Vector3::FromAngle` 0x004EAE30
         if mirror == 1 {
             direction.y = -direction.y;
@@ -62,7 +63,6 @@ impl Functions<'_> {
         // Slot 0x6C of the holder at +0x70 is `IsActive` (0x00699FA0), the not-active branch above.
         // The object is `GetObjectById`'s (0x005D5BE0 at 0x00655263, `World::object`): an id not found, or an
         // area's, the module's or the party's, changes nothing (`JZ` at 0x0065526A) and the command succeeds.
-        // The int is popped only with more than 2 arguments (`JLE` at 0x00655218), the flag else 1.
         if self.game.world.object(object).is_some() {
             // SETFACING's call, 0x00655272.
             if shapes::apply_facing(self.game.world, self.game.tables(), object, direction) {

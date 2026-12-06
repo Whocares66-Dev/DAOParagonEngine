@@ -30,14 +30,12 @@ impl Functions<'_> {
         // commands.md): a constructor's static (Deathblow's, Fly's) holds only when the
         // script passes TRUE, and UT_ExitDestroy's walk-out is static by it.
         c.is_static = m.pop_int()? != 0;
-        // The behaviour is popped for more than 4 arguments, else -1 (0x0066E165): the call's default, scripting/commands.rs.
-        // ADDCOMMAND 0x0066E0E0 (COMMAND_ADDCOMMAND 533): the behaviour for more than 4 arguments alone, else -1
-        // (`0066e165 CMP argc,4 / JLE`).
+        // The behaviour is popped for more than 4 arguments alone (`0066e165 CMP argc,4 / JLE`), else -1.
         let behaviour = if args > 4 {
-            m.pop_int()?
+            m.pop_int()? // CALL StackPopInteger at 0x0066E172
         } else {
             crate::scripting::commands::BEHAVIOUR_UNSET
-        }; // CALL StackPopInteger at 0x0066E172
+        };
         let added = self.game.world.object(object).is_some()
             && c.kind != 0
             && queue::queue_command(&mut self.game, object, c, behaviour, front);
@@ -135,9 +133,7 @@ impl Functions<'_> {
                 .and(self.game.world.orders(object))
                 .and_then(|o| o.commands.get(queue_index(i)).cloned()),
         };
-        let v = script_commands::command_value(self.game.world, c.unwrap_or_default());
-        m.push(v);
-        Ok(())
+        self.push_command(m, c.unwrap_or_default())
     }
 
     // GetCommandType 0x0066EBA0: handler (DAOLib dev/script_commands)
@@ -151,7 +147,6 @@ impl Functions<'_> {
     // past the list answers OBJECT_INVALID): handler (DAOLib dev/script_commands)
     /// The handler of `GET_COMMAND_INT | GET_COMMAND_FLOAT | GET_COMMAND_OBJECT`.
     pub(crate) fn get_command_int(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
-        // GetCommandObject is 550 (0x0066EF20: -1 for a null command)
         // GetCommandInt (0x0066EC70): both pops first (0x0066EC8E, 0x0066ECAF), then the command's int by
         // `CDataArrays::GetInteger` (0x00A5A220 at 0x0066ECC8, `CommandData::get_integer`) over the exe's layout:
         // a wait's int 0 its milliseconds. A null command skips the read and pushes 0 (ESI cleared at
@@ -226,9 +221,7 @@ impl Functions<'_> {
                 (_, v, _) => return Err(format!("SetCommand ({command}) given {v:?}")),
             }
         }
-        let v = script_commands::command_value(self.game.world, c);
-        m.push(v);
-        Ok(())
+        self.push_command(m, c)
     }
 
     // GetPreviousCommand 0x0065BE80: handler (DAOLib dev/script_commands). The object is `GetObjectById`'s
@@ -245,9 +238,7 @@ impl Functions<'_> {
             .and(self.game.world.orders(object))
             .and_then(|o| o.previous.clone())
             .unwrap_or_default();
-        let v = script_commands::command_value(self.game.world, c);
-        m.push(v);
-        Ok(())
+        self.push_command(m, c)
     }
 
     pub(crate) fn remove_command_by_index(&mut self, m: &mut Machine) -> Result<(), String> {
@@ -313,9 +304,7 @@ impl Functions<'_> {
             .and_then(|o| o.locals.commands.get(&*name))
             .cloned()
             .unwrap_or_default();
-        let v = script_commands::command_value(self.game.world, c);
-        m.push(v);
-        Ok(())
+        self.push_command(m, c)
     }
 
     // SetLocalCommand 0x0066E3F0: handler (DAOLib dev/script_commands). All three pops come first (0x0066E43E,
