@@ -136,7 +136,6 @@ mod physics_tests {
             }],
             mover: None,
             discs: vec![],
-            contact: Default::default(),
         };
         assert!(!ray_clear(None, &probe, [0.0; 3]));
         assert!(ray_clear(None, &probe, [2.0, 0.0, 0.0]));

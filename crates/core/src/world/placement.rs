@@ -159,33 +159,6 @@ pub struct Disc {
     pub radius: f32,
 }
 
-/// What the contact test (`CCArea::CreatureContactTest` 0x0073D570) knows of the mover.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Contact {
-    /// `limitToStartRadii`: a creature the segment's start already lies within the radii of is no block, the mover may
-    /// move away from it.
-    pub limit_to_start_radii: bool,
-    /// `testWalkTarget` with the mover's walk target creature (mover+0x94): its xy and radius; a blocker whose centre is
-    /// within the two radii of it is no block, being what the mover walks to.
-    pub walk_target: Option<(Vec2, f32)>,
-}
-
-/// `CreatureContactTest` (0x0073D570) for a creature the segment met: whether it is no block, with `radius` the sum of the
-/// mover's and the creature's plus 0.01 (`IsSegmentClearOfCreatures` 0x0073D780 passes the `radius` it computed at 0x0073D780's
-/// decompile, the creature's movement radius + the mover's + 0.01, to the test at 0x0073DC34 and 0x0073DCA2, as it uses it for the circle).
-fn contact_allows(contact: &Contact, start: Vec2, creature: &Disc, radius: f32) -> bool {
-    if contact.limit_to_start_radii && (start.x - creature.centre.x).hypot(start.y - creature.centre.y) <= radius {
-        return true;
-    }
-    if let Some((target, target_radius)) = contact.walk_target {
-        let d = target.distance_squared(creature.centre);
-        if d < (target_radius + creature.radius).powi(2) {
-            return true;
-        }
-    }
-    false
-}
-
 /// How near in x and in y a segment's ends are for `CCArea::IsSegmentClearOfCreatures` (0x0073D780) to take it as of no
 /// length: the double 1e-6 at 0x00AE09B0, each end within it of the other, the bound included (0x0073D7A7-0x0073D7E5).
 const NO_LENGTH: f64 = 1e-6;
@@ -196,35 +169,25 @@ pub(crate) const MOVER_MARGIN: f64 = 0.01;
 
 /// `CCArea::IsSegmentClearOfCreatures` (0x0073D780): whether the xy segment `from` to `to`, walked by a mover of
 /// `mover_radius` + [`MOVER_MARGIN`], meets no creature of `discs` that blocks. A segment of no length is clear. A
-/// creature is met where the segment comes within its radius plus the mover's ([`segment_meets_disc`]); the contact test
-/// ([`Contact`]) lets a met creature through. Answers the first blocker's id, as the exe's out argument has it. The list is
+/// creature is met where the segment comes within its radius plus the mover's ([`segment_meets_disc`]). The list is
 /// the caller's candidates after the exe's filters (the mover, the dead, those not shown or not active:
 /// [`safe_probe`]); the exe's x-sorted +-6 m window is only a cull.
 ///
 /// The exe also passes over the creature whose id the mover's path holds at +0x94 (0x0073DA4B), the walk target the
 /// move update wrote before its last RequestPath (0x007A92BB-0x007A92DA) and `MovementPath::Reset` zeroes (0x00A628CB):
-/// [`safe_probe`] leaves that creature out of the candidates ([`crate::world::World::path_target`]). The push
-/// aside filter (0x0073DA90) and the id written for a clear segment (0x0073DDA2) are off in the only caller,
-/// IsLocationSafe (0x0073DE70), which pushes 0 for both (0x0073DF19-0x0073DF21).
-pub fn segment_clear_of_creatures(
-    from: Vec2,
-    to: Vec2,
-    mover_radius: f32,
-    discs: &[Disc],
-    contact: &Contact,
-) -> Result<(), u32> {
+/// [`safe_probe`] leaves that creature out of the candidates ([`crate::world::World::path_target`]). The only caller,
+/// IsLocationSafe (0x0073DE70), passes `(…, path, 0, 0, 0, 0)` (0x0073DF19-0x0073DF21): no start-radii limit and no
+/// walk-target test for `CreatureContactTest` (0x0073D570), no push-aside filter (0x0073DA90) and no blocker out
+/// (0x0073DDA2), so none of them is ported.
+pub fn segment_clear_of_creatures(from: Vec2, to: Vec2, mover_radius: f32, discs: &[Disc]) -> bool {
     let near = |a: f32, b: f32| (f64::from(a) - f64::from(b)).abs() <= NO_LENGTH;
     if near(from.x, to.x) && near(from.y, to.y) {
-        return Ok(());
+        return true;
     }
     let mover = (f64::from(mover_radius) + MOVER_MARGIN) as f32;
-    for d in discs {
-        let reach = d.radius + mover;
-        if segment_meets_disc(from, to, d.centre, reach) && !contact_allows(contact, from, d, reach) {
-            return Err(d.id);
-        }
-    }
-    Ok(())
+    !discs
+        .iter()
+        .any(|d| segment_meets_disc(from, to, d.centre, d.radius + mover))
 }
 
 /// The geometry of `CCArea::IsSegmentClearOfCreatures` (0x0073D780) for one creature: whether the segment `from` to `to`
@@ -298,8 +261,6 @@ pub struct SafeProbe {
     pub mover: Option<Placed>,
     /// creatureCheck's discs (0x0073D780): other creatures' xy and radius, empty when the check is off.
     pub discs: Vec<Disc>,
-    /// The contact test's view of the mover; IsLocationSafe passes neither flag (the call at 0x0073DF42 pushes 0 for limitToStartRadii, testPushAside, outBlockerId and testWalkTarget, 0x0073DF19-0x0073DF21).
-    pub contact: Contact,
 }
 
 impl SafeProbe {
@@ -312,9 +273,7 @@ impl SafeProbe {
             Vec2::new(at.x + s, at.y + s),
             s,
             &self.discs,
-            &self.contact,
         )
-        .is_ok()
     }
 }
 
@@ -572,7 +531,6 @@ pub fn safe_probe(world: &World, tables: &dyn Data, object: u32, creature_check:
         others,
         mover,
         discs,
-        contact: Contact::default(),
     }
 }
 

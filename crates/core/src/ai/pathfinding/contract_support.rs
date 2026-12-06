@@ -36,7 +36,7 @@ pub(crate) use crate::scripting::commands::Functions;
 pub(crate) use crate::world::World;
 pub(crate) use crate::world::game::Data;
 pub(crate) use crate::world::placement::SafeProbe;
-pub(crate) use crate::world::placement::{Contact, Controller, Disc, Placed};
+pub(crate) use crate::world::placement::{Controller, Disc, Placed};
 pub(crate) use crate::world::state::object::ObjectType;
 pub(crate) use std::collections::HashMap;
 pub(crate) use std::sync::Arc;
@@ -1584,10 +1584,10 @@ pub(crate) fn reach_of(creature: f32, mover: f32) -> f32 {
     creature + (f64::from(mover) + crate::world::placement::MOVER_MARGIN) as f32
 }
 
-/// `IsSegmentClearOfCreatures` (0x0073D780) for a mover of 0.3 m from `from` to `to` against `discs`: the first
-/// blocker's id, or clear.
-pub(crate) fn segment_clear(from: Vec2, to: Vec2, discs: &[Disc], contact: &Contact) -> Result<(), u32> {
-    crate::world::placement::segment_clear_of_creatures(from, to, 0.3, discs, contact)
+/// `IsSegmentClearOfCreatures` (0x0073D780) for a mover of 0.3 m from `from` to `to` against `discs`: whether none
+/// blocks.
+pub(crate) fn segment_clear(from: Vec2, to: Vec2, discs: &[Disc]) -> bool {
+    crate::world::placement::segment_clear_of_creatures(from, to, 0.3, discs)
 }
 
 /// An active creature at `at` in `area`, put by the client update in a room in view (the shown-in-room flag,

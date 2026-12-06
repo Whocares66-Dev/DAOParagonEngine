@@ -1,18 +1,11 @@
 //! `CCArea`'s probe and line test about a spot: the ray IsLocationSafe casts against the creatures' capsules
 //! (`IsSegmentClearExceptMover` 0x0067CFA0 over `IsLocationSafe` 0x0073DE70), the creatures' discs a segment is tested
-//! against (`IsSegmentClearOfCreatures` 0x0073D780) and the contact test that lets a met one through
-//! (`CreatureContactTest` 0x0073D570), and which creatures a probe lists.
+//! against (`IsSegmentClearOfCreatures` 0x0073D780), and which creatures a probe lists.
 
 use super::*;
 
 /// The mover's radius every segment here is tested with, and each creature's disc's.
 const RADIUS: f32 = 0.3;
-
-/// The contact test limited to the start's radii, with no walk target.
-const LIMITED: Contact = Contact {
-    limit_to_start_radii: true,
-    walk_target: None,
-};
 
 /// When IsLocationSafe's ray is tested against a creature, the area shall immediately count it met only where the ray
 /// comes within its capsule's radius of the capsule's upright segment. [IsSegmentClearExceptMover 0x0067CFA0 over
@@ -83,12 +76,7 @@ fn a_segment_of_no_length_is_clear_of_every_creature() {
     for row in rows {
         let to = Vec2::new(row.to.0, row.to.1);
         let on = [disc(1, 0.0, 0.0), disc(2, 0.2, 0.0)];
-        assert_eq!(
-            segment_clear(Vec2::ZERO, to, &on, &Contact::default()).is_ok(),
-            row.clear,
-            "{}",
-            row.name
-        );
+        assert_eq!(segment_clear(Vec2::ZERO, to, &on), row.clear, "{}", row.name);
     }
 }
 
@@ -138,82 +126,36 @@ fn a_segment_meets_a_creature_within_the_two_radii_and_the_margin() {
     for row in rows {
         let (from, to) = (Vec2::new(row.from.0, row.from.1), Vec2::new(row.to.0, row.to.1));
         let one = [disc(1, row.centre.0, row.centre.1)];
+        assert_eq!(!segment_clear(from, to, &one), row.met, "{}", row.name);
+    }
+}
+
+/// When a segment meets any creature of the list, wherever it stands in it, the area shall immediately answer the segment
+/// blocked, and clear only when it meets none: IsLocationSafe, the one caller, lets no met creature through.
+/// [IsSegmentClearOfCreatures 0x0073D780: 0x0073DC3B, 0x0073DC41, 0x0073DCA9, 0x0073DCAF; IsLocationSafe 0x0073DE70 passes
+/// 0 for the contact test's modes, 0x0073DF19-0x0073DF21]
+#[test]
+fn a_segment_is_blocked_by_any_creature_it_meets() {
+    struct Row<'a> {
+        name: &'static str,
+        discs: &'a [Disc],
+        clear: bool,
+    }
+    #[rustfmt::skip]
+    let rows = [
+        Row { name: "one met late in the list", discs: &[disc(1, 2.0, 2.0), disc(2, 3.0, 0.1), disc(3, 9.0, 0.0)], clear: false },
+        Row { name: "the creature on the start", discs: &[disc(5, 0.0, 0.0)], clear: false },
+        Row { name: "the creature at the start's reach", discs: &[disc(1, 0.2, 0.0)], clear: false },
+        Row { name: "none met", discs: &[disc(1, 2.0, 2.0), disc(2, 9.0, 0.0)], clear: true },
+        Row { name: "no creatures", discs: &[], clear: true },
+    ];
+    for row in rows {
         assert_eq!(
-            segment_clear(from, to, &one, &Contact::default()).is_err(),
-            row.met,
+            segment_clear(Vec2::ZERO, Vec2::new(4.0, 0.0), row.discs),
+            row.clear,
             "{}",
             row.name
         );
-    }
-}
-
-/// When a segment meets creatures, the area shall immediately answer the first in the list's order that the contact
-/// test does not let through, and clear when there is none. [IsSegmentClearOfCreatures 0x0073D780: 0x0073DC3B,
-/// 0x0073DC41, 0x0073DCA9, 0x0073DCAF; the out argument]
-#[test]
-fn a_segment_answers_the_first_creature_in_the_list_the_contact_test_does_not_let_through() {
-    let reach = reach_of(RADIUS, RADIUS);
-    let walking_to_the_second = Contact {
-        limit_to_start_radii: true,
-        walk_target: Some((Vec2::new(3.0, 0.0), RADIUS)),
-    };
-    struct First<'a> {
-        name: &'static str,
-        discs: &'a [Disc],
-        contact: Contact,
-        answer: Result<(), u32>,
-    }
-    #[rustfmt::skip]
-    let rows = [
-        First { name: "the list's order, not the nearest", discs: &[disc(1, 2.0, 2.0), disc(2, 3.0, 0.1), disc(3, 1.0, 0.0)], contact: Contact::default(), answer: Err(2) },
-        First { name: "the creature at the start, met first", discs: &[disc(1, 0.2, 0.0), disc(2, 3.0, 0.0)], contact: Contact::default(), answer: Err(1) },
-        First { name: "the start's creature let through, the next met", discs: &[disc(1, 0.2, 0.0), disc(2, 3.0, 0.0)], contact: LIMITED, answer: Err(2) },
-        First { name: "one at the reach let through, the next met", discs: &[disc(1, reach, 0.0), disc(2, 3.0, 0.0)], contact: LIMITED, answer: Err(2) },
-        First { name: "the one at the reach alone: clear", discs: &[disc(1, reach, 0.0)], contact: LIMITED, answer: Ok(()) },
-        First { name: "the start's and the walk target's let through", discs: &[disc(1, 0.2, 0.0), disc(2, 3.0, 0.0)], contact: walking_to_the_second, answer: Ok(()) },
-    ];
-    for row in rows {
-        let answer = segment_clear(Vec2::ZERO, Vec2::new(4.0, 0.0), row.discs, &row.contact);
-        assert_eq!(answer, row.answer, "{}", row.name);
-    }
-}
-
-/// When the contact test weighs a met creature, the area shall immediately let it through only if, so limited, the
-/// start is within its reach, or it is strictly within the two radii of the walk target. [CreatureContactTest
-/// 0x0073D570: 0x0073D579-0x0073D5EA, 0x0073D63D-0x0073D6B6, the id at 0x0073D5F7, 0 at 0x0073D6C6; IsLocationSafe
-/// passes both modes off, 0x0073DF19-0x0073DF21]
-#[test]
-fn the_contact_test_lets_through_the_start_within_reach_and_the_walk_target() {
-    let reach = reach_of(RADIUS, RADIUS);
-    let walk = Contact {
-        limit_to_start_radii: false,
-        walk_target: Some((Vec2::new(2.0, 0.0), 0.25)),
-    };
-    let small = |id, x| Disc {
-        id,
-        centre: Vec2::new(x, 0.0),
-        radius: 0.25,
-    };
-    struct Let<'a> {
-        name: &'static str,
-        discs: &'a [Disc],
-        contact: Contact,
-        answer: Result<(), u32>,
-    }
-    #[rustfmt::skip]
-    let rows = [
-        Let { name: "limited: a creature exactly the reach from the start", discs: &[disc(7, reach, 0.0)], contact: LIMITED, answer: Ok(()) },
-        Let { name: "limited: the start inside a creature", discs: &[disc(7, 0.1, 0.0)], contact: LIMITED, answer: Ok(()) },
-        Let { name: "limited: a creature past the reach from the start blocks", discs: &[disc(7, reach + 0.01, 0.0)], contact: LIMITED, answer: Err(7) },
-        Let { name: "both off: the creature on the start blocks", discs: &[disc(5, 0.0, 0.0), disc(6, 2.0, 0.0)], contact: Contact::default(), answer: Err(5) },
-        Let { name: "both off: a later creature blocks", discs: &[disc(6, 2.0, 0.0)], contact: Contact::default(), answer: Err(6) },
-        Let { name: "strictly within the two radii of the walk target", discs: &[small(4, 2.25)], contact: walk, answer: Ok(()) },
-        Let { name: "at the two radii exactly: d^2 0.25 not under 0.25", discs: &[small(4, 2.5)], contact: walk, answer: Err(4) },
-        Let { name: "within the segment's reach of the target, past the radii", discs: &[small(4, 2.55)], contact: walk, answer: Err(4) },
-    ];
-    for row in rows {
-        let answer = segment_clear(Vec2::ZERO, Vec2::new(4.0, 0.0), row.discs, &row.contact);
-        assert_eq!(answer, row.answer, "{}", row.name);
     }
 }
 
