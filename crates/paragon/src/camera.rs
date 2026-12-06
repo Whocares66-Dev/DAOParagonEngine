@@ -246,10 +246,11 @@ impl Plugin for GameCameraPlugin {
             // player's steering runs too (`GameModeExplore::Update` 0x00712F90).
             .configure_sets(Update, CameraUpdateSet.in_set(crate::frame::ModeUpdateSet))
             .add_systems(Update, apply_camera_shake.in_set(CameraUpdateSet))
-            // The frame's camera, once the frame's creatures are where they are drawn: a switch of mode clears the rig, the
-            // mode that drives it is resolved and a conversation's pose kept or put back; the modes that place the rig
-            // themselves do ([`CameraSystems::Write`], the conversation's line camera among them); the rig is updated, with
-            // the explore controller before it in the explore and combat modes; the scene's camera takes the rig's pose.
+            // The frame's camera, once the frame's creatures are where they are drawn: a switch of mode clears the rig,
+            // the mode that drives it is resolved and a conversation's pose kept or put back; the modes that place the
+            // rig themselves do ([`CameraSystems::Write`], the conversation's line camera among them); the rig is
+            // updated, with the explore controller before it in the explore and combat modes; the scene's camera takes
+            // the rig's pose.
             .add_systems(
                 PostUpdate,
                 (
@@ -304,8 +305,8 @@ impl Plugin for CameraFadePlugin {
     }
 }
 
-/// The fades' systems, which what reads [`cutoff::SceneCutoff`] runs after: the near fade, the roofs', and the doors' and
-/// placeables' (world/doors.rs).
+/// The fades' systems, which what reads [`cutoff::SceneCutoff`] runs after: the near fade, the roofs', and the doors'
+/// and placeables' (world/doors.rs).
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CameraFadeSystems;
 
