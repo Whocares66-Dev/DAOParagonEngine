@@ -1114,6 +1114,7 @@ mod tests {
         world
             .effects_mut(holder)
             .unwrap()
+            .with_invalid_mut()
             .push(paragon_core::game::effects::EffectData {
                 id: 1,
                 kind: paragon_core::game::effects::TYPE_VISUAL_EFFECT,

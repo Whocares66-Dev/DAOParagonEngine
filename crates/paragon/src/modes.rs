@@ -18,8 +18,8 @@
 //!
 //! The rules for what reads it:
 //! - No system of a transition schedule (`OnEnter`, `OnExit` or `OnTransition` of `GameMode` or [`ExploreOrCombat`], or a
-//!   reader of `StateTransitionEvent<GameMode>` in `StateTransition`) writes the rules' world (`rules::StateMut`, or
-//!   `rules_mut` in an exclusive system): the switch's scripts and random draws are core's, inside the switch, in the
+//!   reader of `StateTransitionEvent<GameMode>` in `StateTransition`) writes the rules' world (a `ResMut` of their state or of
+//!   one of their resources, or `rules_mut` in an exclusive system): the switch's scripts and random draws are core's, inside the switch, in the
 //!   exe's order.
 //! - Event 60 (`GAMEMODE_CHANGE`) stays core's, delivered inside the switch after the HUD (0x00641F72): never a reader of
 //!   `StateTransitionEvent`, which `OnTransition` precedes and the enter's scripts would have run before.

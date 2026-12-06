@@ -231,7 +231,11 @@ impl World {
     /// What was told of the object of id `id` placed ([`Placed`]) and not yet taken let go, the others told kept in their
     /// order: a place filed for it that no longer stands (a transition's, [`crate::world::transition::put_hero`]).
     pub fn unmark_placed(&mut self, id: u32) {
-        let kept: Vec<Placed> = self.take_told::<Placed>().into_iter().filter(|p| p.object != id).collect();
+        let kept: Vec<Placed> = self
+            .take_told::<Placed>()
+            .into_iter()
+            .filter(|p| p.object != id)
+            .collect();
         for placed in kept {
             self.tell(placed);
         }

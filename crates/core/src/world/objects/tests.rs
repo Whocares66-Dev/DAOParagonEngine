@@ -1938,7 +1938,9 @@ fn dialogue_mode_deactivates_those_grouped_hostile_and_reactivates_exactly_them(
     crate::game::party::membership::set_follower_state(&mut world, ally, 1);
     world.switch_mode_at_once(GameMode::Dialog, true);
     // The conversation begins at its first shown line (`BeginConversation` 0x006913E0).
-    crate::world::objects::script_commands::deactivate_hostiles(&mut crate::scripting::delivery::functions(&mut world).game);
+    crate::world::objects::script_commands::deactivate_hostiles(
+        &mut crate::scripting::delivery::functions(&mut world).game,
+    );
     assert!(!world.activity(hostile).unwrap().active);
     assert!(!world.activity(dying).unwrap().active);
     assert!(world.activity(dead).unwrap().active, "a dead one is left alone");

@@ -387,7 +387,11 @@ mod acting_places {
         app.world_mut().run_schedule(ClientPass);
         let seen = app.world().resource::<Seen>().0.expect("the drawing read");
         assert_eq!(seen.translation, STEPPED, "at its step");
-        assert_eq!(seen.rotation, crate::vector::yaw_rotation(facing), "turned as its step turned it");
+        assert_eq!(
+            seen.rotation,
+            crate::vector::yaw_rotation(facing),
+            "turned as its step turned it"
+        );
         assert_eq!(
             rules::rules(app.world()).place(id).map(|p| p.position),
             Some(STEPPED.core()),
@@ -425,7 +429,11 @@ mod acting_places {
         app.update();
         let seen = &app.world().resource::<ChangedSeen>().0;
         assert_eq!(seen.last(), Some(&0), "none changed in the second frame: {seen:?}");
-        assert_eq!(*app.world().get::<Transform>(walked).unwrap(), first, "the creature drawn as it stood");
+        assert_eq!(
+            *app.world().get::<Transform>(walked).unwrap(),
+            first,
+            "the creature drawn as it stood"
+        );
         assert_eq!(
             app.world().get::<Transform>(drawn).unwrap().translation,
             AT,

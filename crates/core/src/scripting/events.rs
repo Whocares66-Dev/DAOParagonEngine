@@ -1052,7 +1052,10 @@ mod tests {
         let hero = world.hero();
         world.put_in_area(hero, area);
         let dog = ordered(&mut world, "dog", area);
-        assert!(crate::game::party::membership::add_non_party_follower(&mut crate::scripting::delivery::functions(&mut world).game, dog));
+        assert!(crate::game::party::membership::add_non_party_follower(
+            &mut crate::scripting::delivery::functions(&mut world).game,
+            dog
+        ));
         assert!(!crate::game::party::membership::pool(&world).contains(&dog));
         controlled_exits_area(&mut world, &mut table(), None);
         assert!(world.orders(dog).unwrap().current.is_some());

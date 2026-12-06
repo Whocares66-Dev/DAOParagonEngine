@@ -2654,9 +2654,21 @@ mod controller_tests {
         set_controller_interaction_count(&mut w, other, NEGATIVE);
         assert!(meets_other(&mut w));
         // Hidden through SetVisible, the flag is applied again: EXCLUDE; shown again, INCLUDE.
-        crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(&mut w).game, other, false, 0.0, 0.0);
+        crate::world::objects::scene::set_visible(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            other,
+            false,
+            0.0,
+            0.0,
+        );
         assert!(!meets_other(&mut w));
-        crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(&mut w).game, other, true, 0.0, 0.0);
+        crate::world::objects::scene::set_visible(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            other,
+            true,
+            0.0,
+            0.0,
+        );
         assert!(meets_other(&mut w));
     }
 
@@ -2872,13 +2884,37 @@ mod controller_tests {
     fn set_visible_refreshes_controller_interaction_0x0069ebd0_from_the_count_as_it_stands() {
         let (mut w, c) = shown_creature();
         w.creature_data_mut(c).controller.interaction_count = 1;
-        crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(&mut w).game, c, false, 0.0, 0.0);
+        crate::world::objects::scene::set_visible(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            c,
+            false,
+            0.0,
+            0.0,
+        );
         assert!(!included(&w, c));
-        crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(&mut w).game, c, true, 0.0, 0.0);
+        crate::world::objects::scene::set_visible(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            c,
+            true,
+            0.0,
+            0.0,
+        );
         assert!(included(&w, c));
         w.creature_data_mut(c).controller.interaction_count = -1;
-        crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(&mut w).game, c, false, 0.0, 0.0);
-        crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(&mut w).game, c, true, 0.0, 0.0);
+        crate::world::objects::scene::set_visible(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            c,
+            false,
+            0.0,
+            0.0,
+        );
+        crate::world::objects::scene::set_visible(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            c,
+            true,
+            0.0,
+            0.0,
+        );
         assert!(!included(&w, c));
     }
 

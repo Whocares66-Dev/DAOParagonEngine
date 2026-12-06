@@ -3,8 +3,8 @@
 //! table and state there (the script plugin's build), each object an entity, and core's `World` is a cast of the whole
 //! app world:
 //!
-//! - [`State`] and [`StateMut`], the rules' state (`Res<WorldState>`, `ResMut<WorldState>`) read or written by a system
-//!   that touches no object; the world's clock is a resource of its own (`Res<WorldClock>`), which a system that needs
+//! - [`State`], the rules' state (`Res<WorldState>`) read by a system that touches no object (no system of the app
+//!   writes it alone: what one writes is a resource that has left it); the world's clock is a resource of its own (`Res<WorldClock>`), which a system that needs
 //!   only the time, the pause or the hold takes alone, and so are the concerns that have left the state (the plots, the
 //!   party, the conversation's state, the deaths, the tracking: `Res<Plots>`, `Res<PartyData>`, ...).
 //! - [`Rules`], the read view a system that reads objects by id takes: the state, the party, the object table and the
@@ -34,27 +34,6 @@ use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object::place::Place;
 use paragon_core::world::state::object_table::Objects;
-
-/// The rules' state written, for a system that touches no object. Written through `DerefMut`, the state is marked
-/// changed, as a `ResMut` is.
-#[derive(SystemParam)]
-pub(crate) struct StateMut<'w> {
-    state: ResMut<'w, WorldState>,
-}
-
-impl std::ops::Deref for StateMut<'_> {
-    type Target = WorldState;
-
-    fn deref(&self) -> &WorldState {
-        &self.state
-    }
-}
-
-impl std::ops::DerefMut for StateMut<'_> {
-    fn deref_mut(&mut self) -> &mut WorldState {
-        &mut self.state
-    }
-}
 
 /// The rules read by a system that reads objects by their id and calls no rule: the state (through `Deref`), the
 /// party's state ([`Rules::party_state`]), and each object found by its id through core's object table, or every id
@@ -94,12 +73,6 @@ impl Rules<'_, '_> {
     /// Where the object of id `id` is, whatever its kind (core's `World::place`).
     pub(crate) fn place(&self, id: u32) -> Option<&Place> {
         self.places.get(self.table.entity(id)?).ok()
-    }
-
-    /// Where the object a drawing draws is, read off the object's entity its [`Draws`](super::objects::Draws) names, as
-    /// [`Self::drawn`] reads the object.
-    pub(crate) fn drawn_place(&self, draws: &super::objects::Draws) -> Option<&Place> {
-        self.places.get(draws.0).ok()
     }
 
     /// The model state of the object of id `id`, whatever its kind (core's `World::model_state`).

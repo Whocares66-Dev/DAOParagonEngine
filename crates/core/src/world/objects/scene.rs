@@ -1,9 +1,9 @@
 //! `CCObject`'s place in the scene: visibility, the scene-controlled list and the fade.
 
 use crate::ai::ai_level::update_ai_level;
+use crate::game::Game;
 use crate::game::party::membership::is_creature;
 use crate::game::party::membership::members;
-use crate::game::Game;
 use crate::game::party::selection::controlled;
 use crate::rendering::lod_band::set_band;
 use crate::world::World;
@@ -587,7 +587,10 @@ mod tests {
         w.visuals_mut().forget_shown();
         w.visuals_mut().forget_stops();
         visible(&mut w, c, true);
-        assert!(w.visuals().shown().is_empty() && w.visuals().stops().is_empty(), "no change");
+        assert!(
+            w.visuals().shown().is_empty() && w.visuals().stops().is_empty(),
+            "no change"
+        );
     }
 
     /// What the rules stored in `o`'s throttle since the last look, taken ([`crate::game::creature_throttle::ThrottleStore`]).

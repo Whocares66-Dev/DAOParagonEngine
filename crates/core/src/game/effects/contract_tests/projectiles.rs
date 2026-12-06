@@ -1347,7 +1347,11 @@ fn a_stop_draws_the_c_runtimes_rand_once() {
     assert!(w.get(p).is_none());
     let mut after = before;
     after.crt_rand();
-    assert_eq!(*w.random(), after, "one draw of the C runtime's rand, nothing else moved");
+    assert_eq!(
+        *w.random(),
+        after,
+        "one draw of the C runtime's rand, nothing else moved"
+    );
 }
 
 /// If a projectile's row has no DynamicCollisions, then the projectile shall never ask an object ray nor raise an

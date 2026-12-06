@@ -235,12 +235,7 @@ mod tests {
         let mut w = World::default();
         let item = w.add(ObjectType::Item, "i", "", OBJECT_INVALID, Vec3::ZERO);
         let entity = w.entity_of(item).unwrap();
-        let changed = |w: &World| {
-            w.ecs()
-                .entity(entity)
-                .get_change_ticks::<Place>()
-                .map(|t| t.changed)
-        };
+        let changed = |w: &World| w.ecs().entity(entity).get_change_ticks::<Place>().map(|t| t.changed);
         let made = changed(&w);
         let facing = w.place(item).unwrap().orientation;
         w.ecs_mut().increment_change_tick();

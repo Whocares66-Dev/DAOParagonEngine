@@ -394,7 +394,8 @@ mod tests {
         update_movement_sound_state(&mut explore, &Tables, creatures[0], FRAME, host);
         stream.crt_rand();
         assert_eq!(
-            *explore.random(), stream,
+            *explore.random(),
+            stream,
             "the reverb's draw alone outside a conversation or a cut"
         );
         assert!(explore.told::<VegetationSound>().is_empty());
@@ -419,7 +420,8 @@ mod tests {
         let after = *w.random();
         update_movement_sound_state(&mut w, &Tables, c, FRAME, standing(AWAY));
         assert_eq!(
-            *w.random(), after,
+            *w.random(),
+            after,
             "a countdown drawn at 0.3 s or more not run out by a frame draws nothing"
         );
         assert!(w.told::<EmitterReverb>().is_empty());
@@ -441,7 +443,8 @@ mod tests {
         update_movement_sound_state(&mut w, &Tables, c, FRAME, standing(AWAY));
         stream.crt_rand();
         assert_eq!(
-            *w.random(), stream,
+            *w.random(),
+            stream,
             "the controlled creature's countdown drawn all the same"
         );
         assert!(w.told::<EmitterReverb>().is_empty(), "and no preset asked of it");

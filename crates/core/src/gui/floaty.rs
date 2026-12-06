@@ -2653,7 +2653,13 @@ mod tests {
     fn offscreen_indicator_floaty_update_0x00765210_a_hidden_creatures_arrow_still_shows() {
         let mut w = crate::world::World::default();
         let c = area_creatures(&mut w, 1)[0];
-        crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(&mut w).game, c, false, 0.1, 0.1);
+        crate::world::objects::scene::set_visible(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            c,
+            false,
+            0.1,
+            0.1,
+        );
         assert!(!w.model_state(c).unwrap().scene.shown());
         for party in [false, true] {
             for mode in MODES {
@@ -3428,7 +3434,13 @@ mod tests {
     fn update_interaction_markers_0x0070d340_walks_only_the_controlled_creatures_area() {
         let (mut h, c) = marker_host();
         let other = h.w.add(ObjectType::Creature, "far", "", 2, Vec3::ZERO);
-        crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(&mut h.w).game, other, true, 0.0, 0.0);
+        crate::world::objects::scene::set_visible(
+            &mut crate::scripting::delivery::functions(&mut h.w).game,
+            other,
+            true,
+            0.0,
+            0.0,
+        );
         crate::test_support::set_health(&mut h.w, other, 5.0);
         h.w.creature_data_mut(other).seen_by_party = true;
         let mut layer = FloatyLayer::default();
@@ -3491,7 +3503,13 @@ mod tests {
     fn update_plot_marker_0x006979a0_a_hidden_object_gets_no_icon() {
         let (mut h, c) = plot_host();
         assert_eq!(icon_now(&h, c, true), "PlotDestination");
-        crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(&mut h.w).game, c, false, 0.0, 0.0);
+        crate::world::objects::scene::set_visible(
+            &mut crate::scripting::delivery::functions(&mut h.w).game,
+            c,
+            false,
+            0.0,
+            0.0,
+        );
         assert_eq!(icon_now(&h, c, true), "");
     }
 
@@ -3958,7 +3976,13 @@ mod tests {
         let mut h = Host::default();
         let ids = area_creatures(&mut h.w, n);
         for &id in &ids {
-            crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(&mut h.w).game, id, true, 0.0, 0.0);
+            crate::world::objects::scene::set_visible(
+                &mut crate::scripting::delivery::functions(&mut h.w).game,
+                id,
+                true,
+                0.0,
+                0.0,
+            );
         }
         (h, ids)
     }
@@ -3978,7 +4002,13 @@ mod tests {
         h.w.put_in_area(hero, area);
         *h.w.layout_origin_mut() = Some(Vec3::ZERO);
         let c = h.w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
-        crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(&mut h.w).game, c, true, 0.0, 0.0);
+        crate::world::objects::scene::set_visible(
+            &mut crate::scripting::delivery::functions(&mut h.w).game,
+            c,
+            true,
+            0.0,
+            0.0,
+        );
         (h, c)
     }
 
@@ -4044,7 +4074,13 @@ mod tests {
         let layer = display_floaty_message(&mut h, c, "Hello", 0, 7, 3.0);
         assert!(layer.find(c, Kind::Message).is_none(), "50 m away");
         h.w.place_mut(c).unwrap().position = Vec3::ZERO;
-        crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(&mut h.w).game, c, false, 0.0, 0.0);
+        crate::world::objects::scene::set_visible(
+            &mut crate::scripting::delivery::functions(&mut h.w).game,
+            c,
+            false,
+            0.0,
+            0.0,
+        );
         let layer = display_floaty_message(&mut h, c, "Hello", 0, 7, 3.0);
         assert!(layer.find(c, Kind::Message).is_none(), "not shown");
     }
@@ -4055,7 +4091,13 @@ mod tests {
         let hero = h.w.hero();
         let area = h.w.place(hero).unwrap().area;
         let p = h.w.add(ObjectType::Placeable, "chest", "", area, Vec3::ZERO);
-        crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(&mut h.w).game, p, true, 0.0, 0.0);
+        crate::world::objects::scene::set_visible(
+            &mut crate::scripting::delivery::functions(&mut h.w).game,
+            p,
+            true,
+            0.0,
+            0.0,
+        );
         (h, p)
     }
 
@@ -4237,7 +4279,13 @@ mod tests {
     fn placeable_host() -> (Host, u32, u32, u32) {
         let (mut h, ids) = host(2);
         let p = h.w.add(ObjectType::Placeable, "chest", "", 1, Vec3::ZERO);
-        crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(&mut h.w).game, p, true, 0.0, 0.0);
+        crate::world::objects::scene::set_visible(
+            &mut crate::scripting::delivery::functions(&mut h.w).game,
+            p,
+            true,
+            0.0,
+            0.0,
+        );
         (h, p, ids[0], ids[1])
     }
 
@@ -4466,7 +4514,13 @@ mod tests {
     #[test]
     fn update_interaction_marker_0x0074ca80_a_placeable_not_in_the_world_has_none() {
         let (mut h, p) = placeable_marker_host();
-        crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(&mut h.w).game, p, false, 0.0, 0.0);
+        crate::world::objects::scene::set_visible(
+            &mut crate::scripting::delivery::functions(&mut h.w).game,
+            p,
+            false,
+            0.0,
+            0.0,
+        );
         assert!(!marked(&mut FloatyLayer::default(), &mut h, false, Some(p), p));
     }
 
@@ -4511,7 +4565,13 @@ mod tests {
         h.heights.insert(0, 3.0);
         assert_eq!(at(&h), 3.0 + ABOVE);
         // Hidden: out of the world, no place.
-        crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(&mut h.w).game, ids[0], false, 0.0, 0.0);
+        crate::world::objects::scene::set_visible(
+            &mut crate::scripting::delivery::functions(&mut h.w).game,
+            ids[0],
+            false,
+            0.0,
+            0.0,
+        );
         assert_eq!(raised(&h, ids[0]), None);
     }
 

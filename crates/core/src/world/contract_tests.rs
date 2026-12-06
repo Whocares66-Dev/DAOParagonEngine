@@ -1046,7 +1046,13 @@ pub(super) fn show(w: &mut World, o: u32, shown: bool) {
 
 /// The band pass's `SetVisible(o, shown)` made in a frame of `seconds` (`LodManager::PutInBand` 0x006184E0).
 pub(super) fn show_in_frame(w: &mut World, o: u32, shown: bool, seconds: f32) {
-    crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(w).game, o, shown, seconds, seconds);
+    crate::world::objects::scene::set_visible(
+        &mut crate::scripting::delivery::functions(w).game,
+        o,
+        shown,
+        seconds,
+        seconds,
+    );
 }
 
 /// The engine's `SetVisibilityTarget(o, shown)` (`CCObject::SetVisibilityTarget` 0x00695C00).

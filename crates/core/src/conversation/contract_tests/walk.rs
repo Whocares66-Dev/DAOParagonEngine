@@ -885,7 +885,13 @@ fn a_switch_acts_by_its_value_and_phase() {
     for value in NO_SWITCH {
         for at_play in [true, false] {
             let (mut world, _, owner, a, b) = switch_world();
-            switch(&mut world, &mut Log::default(), owner, &switching(&[("a", value), ("b", value)]), at_play);
+            switch(
+                &mut world,
+                &mut Log::default(),
+                owner,
+                &switching(&[("a", value), ("b", value)]),
+                at_play,
+            );
             assert_eq!(
                 actives(&world, &[a, b]),
                 [false, true],
@@ -937,7 +943,13 @@ fn a_switch_acts_through_the_creatures_set_active() {
             is_static: false,
             ..crate::game::commands::CommandData::default()
         });
-    switch(&mut world, &mut Log::default(), owner, &switching(&[("m", 3), ("b", 3)]), true);
+    switch(
+        &mut world,
+        &mut Log::default(),
+        owner,
+        &switching(&[("m", 3), ("b", 3)]),
+        true,
+    );
     assert_eq!(actives(&world, &[member, b]), [true, false]);
     assert!(
         world.orders(b).unwrap().commands.is_empty(),

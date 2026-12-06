@@ -244,7 +244,10 @@ mod tests {
     fn ccparty_0x0063a3c0_a_new_partys_lists_are_empty() {
         let mut w = World::default();
         let dog = w.add(ObjectType::Creature, "dog", "", w.module(), Vec3::ZERO);
-        crate::game::party::membership::add_non_party_follower(&mut crate::scripting::delivery::functions(&mut w).game, dog);
+        crate::game::party::membership::add_non_party_follower(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            dog,
+        );
         assert!(!w.party_state().membership.active().is_empty());
         w.create_party();
         let p = w.party_state();

@@ -1114,7 +1114,14 @@ impl LodManager {
     /// fades out of the scene and raises no animation event ([`crate::world::objects::scene::set_visible`], a shown one's
     /// effects applied again inside the call with the game's tables). `cx.dt` is the frame's real seconds, `cx.game_dt` its
     /// game seconds.
-    pub fn put_in_band(&mut self, game: &mut crate::game::Game<'_>, id: u32, distance: f32, band: i32, cx: PassContext) {
+    pub fn put_in_band(
+        &mut self,
+        game: &mut crate::game::Game<'_>,
+        id: u32,
+        distance: f32,
+        band: i32,
+        cx: PassContext,
+    ) {
         let world = &mut *game.world;
         let mut band = band;
         loop {
@@ -2044,7 +2051,13 @@ mod tests {
         let cs = creatures(&mut w, full + 1);
         let mut m = LodManager::default();
         for &c in &cs {
-            m.put_in_band(&mut crate::scripting::delivery::functions(&mut w).game, c, 5.0, 0, pass());
+            m.put_in_band(
+                &mut crate::scripting::delivery::functions(&mut w).game,
+                c,
+                5.0,
+                0,
+                pass(),
+            );
         }
         for &c in &cs[..full] {
             assert_eq!(crate::rendering::lod_band::band(&w, c), Some(0));
@@ -2061,14 +2074,26 @@ mod tests {
         let cs = creatures(&mut w, full + 2);
         let mut m = LodManager::default();
         let one = cs[full + 1];
-        m.put_in_band(&mut crate::scripting::delivery::functions(&mut w).game, one, 5.0, 1, pass());
+        m.put_in_band(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            one,
+            5.0,
+            1,
+            pass(),
+        );
         assert_eq!(
             crate::rendering::lod_band::band(&w, one),
             Some(2),
             "band 1 takes nothing"
         );
         for &c in &cs[..=full] {
-            m.put_in_band(&mut crate::scripting::delivery::functions(&mut w).game, c, 5.0, 0, pass());
+            m.put_in_band(
+                &mut crate::scripting::delivery::functions(&mut w).game,
+                c,
+                5.0,
+                0,
+                pass(),
+            );
         }
         assert_eq!(
             crate::rendering::lod_band::band(&w, cs[full]),
@@ -2085,7 +2110,13 @@ mod tests {
         let cs = creatures(&mut w, full + 1);
         let mut m = LodManager::default();
         for &c in &cs {
-            m.put_in_band(&mut crate::scripting::delivery::functions(&mut w).game, c, 20.0, 2, pass());
+            m.put_in_band(
+                &mut crate::scripting::delivery::functions(&mut w).game,
+                c,
+                20.0,
+                2,
+                pass(),
+            );
         }
         for &c in &cs[..full] {
             assert_eq!(crate::rendering::lod_band::band(&w, c), Some(2));
@@ -2100,7 +2131,13 @@ mod tests {
         let cs = creatures(&mut w, 25);
         let mut m = LodManager::default();
         for &c in &cs {
-            m.put_in_band(&mut crate::scripting::delivery::functions(&mut w).game, c, 40.0, 3, pass());
+            m.put_in_band(
+                &mut crate::scripting::delivery::functions(&mut w).game,
+                c,
+                40.0,
+                3,
+                pass(),
+            );
         }
         for &c in &cs {
             assert_eq!(crate::rendering::lod_band::band(&w, c), Some(3));
@@ -2130,7 +2167,14 @@ mod tests {
         let mut m = LodManager::default();
         let mut clock = || 0;
         for _ in 0..2 {
-            assert!(m.update(&mut crate::scripting::delivery::functions(&mut w).game, 1.0, cx, |_| Some(list.clone()), 0, &mut clock));
+            assert!(m.update(
+                &mut crate::scripting::delivery::functions(&mut w).game,
+                1.0,
+                cx,
+                |_| Some(list.clone()),
+                0,
+                &mut clock
+            ));
             for &c in &cs {
                 assert_eq!(crate::rendering::lod_band::band(&w, c), Some(0));
             }
@@ -2146,11 +2190,23 @@ mod tests {
         let cs = creatures(&mut w, full + 1);
         let mut m = LodManager::default();
         for &c in &cs[..full] {
-            m.put_in_band(&mut crate::scripting::delivery::functions(&mut w).game, c, 5.0, 0, pass());
+            m.put_in_band(
+                &mut crate::scripting::delivery::functions(&mut w).game,
+                c,
+                5.0,
+                0,
+                pass(),
+            );
         }
         let last = cs[full];
         assert_eq!(crate::rendering::lod_band::band(&w, last), None);
-        m.put_in_band(&mut crate::scripting::delivery::functions(&mut w).game, last, 5.0, 0, pass());
+        m.put_in_band(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            last,
+            5.0,
+            0,
+            pass(),
+        );
         assert_eq!(crate::rendering::lod_band::band(&w, last), Some(2));
     }
 
@@ -2163,18 +2219,42 @@ mod tests {
         let cs = creatures(&mut w, 3);
         let mut m = LodManager::default();
         let shown = |w: &World, c: u32| w.model_state(c).unwrap().scene.shown();
-        m.put_in_band(&mut crate::scripting::delivery::functions(&mut w).game, cs[0], 100.0, 3, pass());
+        m.put_in_band(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            cs[0],
+            100.0,
+            3,
+            pass(),
+        );
         assert!(!shown(&w, cs[0]), "far: hidden");
-        m.put_in_band(&mut crate::scripting::delivery::functions(&mut w).game, cs[0], 5.0, 0, pass());
+        m.put_in_band(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            cs[0],
+            5.0,
+            0,
+            pass(),
+        );
         assert!(shown(&w, cs[0]), "near: shown");
-        m.put_in_band(&mut crate::scripting::delivery::functions(&mut w).game, cs[1], 5.0, 0, pass());
+        m.put_in_band(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            cs[1],
+            5.0,
+            0,
+            pass(),
+        );
         assert!(shown(&w, cs[1]));
         // Bound to the conversation running: left shown, though far.
         w.insert_scene_bound(cs[2]);
         w.game_mode_controller_mut()
             .set_mode_for_test(crate::gui::GameMode::Dialog);
         assert!(w.object_in_dialog_or_cutscene(cs[2]));
-        m.put_in_band(&mut crate::scripting::delivery::functions(&mut w).game, cs[2], 100.0, 3, pass());
+        m.put_in_band(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            cs[2],
+            100.0,
+            3,
+            pass(),
+        );
         assert!(shown(&w, cs[2]), "bound: left as it is");
     }
 
@@ -3246,8 +3326,22 @@ mod tests {
         let (mut w, ids) = lod_world(1);
         let mut m = LodManager::default();
         let mut clock = ticking(0);
-        assert!(!m.update(&mut crate::scripting::delivery::functions(&mut w).game, 0.0, lod_cx(), |_| unreachable!("not due"), 0, &mut clock));
-        assert!(m.update(&mut crate::scripting::delivery::functions(&mut w).game, 0.01, lod_cx(), |_| Some(near(&ids)), 0, &mut clock));
+        assert!(!m.update(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            0.0,
+            lod_cx(),
+            |_| unreachable!("not due"),
+            0,
+            &mut clock
+        ));
+        assert!(m.update(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            0.01,
+            lod_cx(),
+            |_| Some(near(&ids)),
+            0,
+            &mut clock
+        ));
         assert_eq!(crate::rendering::lod_band::band(&w, ids[0]), Some(0));
     }
 
@@ -3258,11 +3352,32 @@ mod tests {
         let (mut w, ids) = lod_world(1);
         let mut m = LodManager::default();
         let mut clock = ticking(0);
-        assert!(m.update(&mut crate::scripting::delivery::functions(&mut w).game, 0.01, lod_cx(), |_| None, 0, &mut clock));
+        assert!(m.update(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            0.01,
+            lod_cx(),
+            |_| None,
+            0,
+            &mut clock
+        ));
         m.ask();
-        assert!(m.update(&mut crate::scripting::delivery::functions(&mut w).game, 0.0, lod_cx(), |_| Some(near(&ids)), 0, &mut clock));
+        assert!(m.update(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            0.0,
+            lod_cx(),
+            |_| Some(near(&ids)),
+            0,
+            &mut clock
+        ));
         assert_eq!(crate::rendering::lod_band::band(&w, ids[0]), Some(0));
-        assert!(!m.update(&mut crate::scripting::delivery::functions(&mut w).game, 0.0, lod_cx(), |_| unreachable!("not due"), 0, &mut clock));
+        assert!(!m.update(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            0.0,
+            lod_cx(),
+            |_| unreachable!("not due"),
+            0,
+            &mut clock
+        ));
     }
 
     /// Due with an origin, `RebuildBands` 0x00618DC0 runs before `ClassifyDistancesTimed` 0x00618F80 (0x006190A4, 0x006190AB):
@@ -3272,7 +3387,14 @@ mod tests {
         let (mut w, ids) = lod_world(3);
         let mut m = LodManager::default();
         let mut clock = ticking(0);
-        assert!(m.update(&mut crate::scripting::delivery::functions(&mut w).game, 0.5, lod_cx(), |_| Some(near(&ids)), 0, &mut clock));
+        assert!(m.update(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            0.5,
+            lod_cx(),
+            |_| Some(near(&ids)),
+            0,
+            &mut clock
+        ));
         assert_eq!(m.waiting(), [0, 0, 0]);
         for &id in &ids {
             assert_eq!(crate::rendering::lod_band::band(&w, id), Some(0));
@@ -3355,12 +3477,26 @@ mod tests {
         let mut m = LodManager::default();
         // A 1 ms budget with a clock moving 5 ms a reading lets one entry through.
         let mut slow = ticking(5);
-        assert!(m.update(&mut crate::scripting::delivery::functions(&mut w).game, 0.5, lod_cx(), |_| Some(near(&ids)), 1, &mut slow));
+        assert!(m.update(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            0.5,
+            lod_cx(),
+            |_| Some(near(&ids)),
+            1,
+            &mut slow
+        ));
         assert_eq!(m.waiting(), [0, 0, 1]);
         assert_eq!(crate::rendering::lod_band::band(&w, ids[1]), None);
         m.ask();
         let mut clock = ticking(0);
-        assert!(m.update(&mut crate::scripting::delivery::functions(&mut w).game, 0.0, lod_cx(), |_| None, 0, &mut clock));
+        assert!(m.update(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            0.0,
+            lod_cx(),
+            |_| None,
+            0,
+            &mut clock
+        ));
         assert_eq!(m.waiting(), [0, 0, 0], "the entry left is worked off, not dropped");
         assert_eq!(crate::rendering::lod_band::band(&w, ids[1]), Some(0));
     }
@@ -3371,10 +3507,24 @@ mod tests {
         let (mut w, ids) = lod_world(2);
         let mut m = LodManager::default();
         let mut slow = ticking(5);
-        assert!(m.update(&mut crate::scripting::delivery::functions(&mut w).game, 0.5, lod_cx(), |_| Some(near(&ids)), 1, &mut slow));
+        assert!(m.update(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            0.5,
+            lod_cx(),
+            |_| Some(near(&ids)),
+            1,
+            &mut slow
+        ));
         assert_eq!(m.waiting(), [0, 0, 1]);
         let mut clock = ticking(0);
-        assert!(!m.update(&mut crate::scripting::delivery::functions(&mut w).game, 0.0, lod_cx(), |_| unreachable!("not due"), 0, &mut clock));
+        assert!(!m.update(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            0.0,
+            lod_cx(),
+            |_| unreachable!("not due"),
+            0,
+            &mut clock
+        ));
         assert_eq!(m.waiting(), [0, 0, 0]);
         assert_eq!(crate::rendering::lod_band::band(&w, ids[1]), Some(0));
     }
@@ -3386,11 +3536,32 @@ mod tests {
         let (mut w, ids) = lod_world(3);
         let mut m = LodManager::default();
         let mut slow = ticking(5);
-        assert!(m.update(&mut crate::scripting::delivery::functions(&mut w).game, 0.5, lod_cx(), |_| Some(near(&ids)), 1, &mut slow));
+        assert!(m.update(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            0.5,
+            lod_cx(),
+            |_| Some(near(&ids)),
+            1,
+            &mut slow
+        ));
         assert_eq!(m.waiting(), [0, 0, 2], "the due call: one entry");
-        assert!(!m.update(&mut crate::scripting::delivery::functions(&mut w).game, 0.0, lod_cx(), |_| unreachable!("not due"), 1, &mut slow));
+        assert!(!m.update(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            0.0,
+            lod_cx(),
+            |_| unreachable!("not due"),
+            1,
+            &mut slow
+        ));
         assert_eq!(m.waiting(), [0, 0, 1], "a call not due: one more");
-        assert!(!m.update(&mut crate::scripting::delivery::functions(&mut w).game, 0.0, lod_cx(), |_| unreachable!("not due"), 1, &mut slow));
+        assert!(!m.update(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            0.0,
+            lod_cx(),
+            |_| unreachable!("not due"),
+            1,
+            &mut slow
+        ));
         assert_eq!(m.waiting(), [0, 0, 0]);
     }
 
@@ -3811,7 +3982,14 @@ mod lod_tests {
         let mut m = LodManager::default();
         // A budget of 1 ms with a clock that moves 5 ms per reading lets one entry through.
         let mut slow = ticking(5);
-        m.update(&mut crate::scripting::delivery::functions(&mut w).game, 0.5, cx(true), |_| Some(list.to_vec()), 1, &mut slow);
+        m.update(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            0.5,
+            cx(true),
+            |_| Some(list.to_vec()),
+            1,
+            &mut slow,
+        );
         assert_eq!(band(&w, far), Some(3), "beyond 29.5 at once");
         assert_eq!(band(&w, party), Some(0), "class 0 in explore at once");
         assert_eq!(
@@ -3827,7 +4005,14 @@ mod lod_tests {
         assert_eq!(band(&w, near_a), None, "and the farther waits");
         // The next update, no countdown due, drains the rest with no budget.
         let mut clock = ticking(0);
-        let due = m.update(&mut crate::scripting::delivery::functions(&mut w).game, 0.0, cx(true), |_| unreachable!("not due"), 0, &mut clock);
+        let due = m.update(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            0.0,
+            cx(true),
+            |_| unreachable!("not due"),
+            0,
+            &mut clock,
+        );
         assert!(!due);
         assert_eq!(m.waiting(), [0, 0, 0]);
         assert_eq!(band(&w, near_a), Some(2), "12 m is band 2");
@@ -3850,7 +4035,14 @@ mod lod_tests {
         let mut m = LodManager::default();
         // A budget of 1 ms with a clock that moves 5 ms per reading lets one entry through.
         let mut slow = ticking(5);
-        m.update(&mut crate::scripting::delivery::functions(&mut w).game, 0.5, cx(false), |_| Some(list.to_vec()), 1, &mut slow);
+        m.update(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            0.5,
+            cx(false),
+            |_| Some(list.to_vec()),
+            1,
+            &mut slow,
+        );
         assert_eq!(m.waiting(), [0, 0, 0], "nothing of the missing id was queued");
         assert_eq!(band(&w, real), Some(0));
         assert_eq!(band(&w, gone), None);
@@ -3878,7 +4070,14 @@ mod lod_tests {
                 cutscene,
                 ..cx(!cutscene)
             };
-            m.update(&mut crate::scripting::delivery::functions(&mut w).game, 0.5, pass, |_| Some(list.to_vec()), 1, &mut slow);
+            m.update(
+                &mut crate::scripting::delivery::functions(&mut w).game,
+                0.5,
+                pass,
+                |_| Some(list.to_vec()),
+                1,
+                &mut slow,
+            );
             assert_eq!(band(&w, beyond), Some(3), "cutscene {cutscene}: past the edge, at once");
             assert_eq!(
                 band(&w, party),
@@ -3931,7 +4130,14 @@ mod lod_tests {
         let list = [candidate(two, 1.0, 2), candidate(one, 1.0, 1), candidate(zero, 1.0, 0)];
         let mut m = LodManager::default();
         let mut slow = ticking(5);
-        m.update(&mut crate::scripting::delivery::functions(&mut w).game, 0.5, cx(false), |_| Some(list.to_vec()), 1, &mut slow);
+        m.update(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            0.5,
+            cx(false),
+            |_| Some(list.to_vec()),
+            1,
+            &mut slow,
+        );
         assert_eq!(
             m.waiting(),
             [0, 1, 1],
@@ -3945,7 +4151,14 @@ mod lod_tests {
         let mut m = LodManager::default();
         let mut clock = ticking(0);
         let list = [candidate(one, 20.0, 1), candidate(two, 20.0, 2)];
-        m.update(&mut crate::scripting::delivery::functions(&mut w).game, 0.5, cx(true), |_| Some(list.to_vec()), 0, &mut clock);
+        m.update(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            0.5,
+            cx(true),
+            |_| Some(list.to_vec()),
+            0,
+            &mut clock,
+        );
         assert_eq!((band(&w, one), band(&w, two)), (Some(2), Some(2)));
     }
 
@@ -3970,7 +4183,14 @@ mod lod_tests {
         let mut m = LodManager::default();
         // Not explore: class 0 is queued like the rest.
         let mut slow = ticking(5);
-        m.update(&mut crate::scripting::delivery::functions(&mut w).game, 0.5, cx(false), |_| Some(list.to_vec()), 1, &mut slow);
+        m.update(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            0.5,
+            cx(false),
+            |_| Some(list.to_vec()),
+            1,
+            &mut slow,
+        );
         assert_eq!(band(&w, a), Some(2), "class 0 went first, though farther");
         assert_eq!(band(&w, b), None, "the budget was spent before class 2");
         assert_eq!(m.waiting(), [0, 0, 1]);
@@ -3983,9 +4203,23 @@ mod lod_tests {
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let mut m = LodManager::default();
         let mut clock = ticking(0);
-        assert!(m.update(&mut crate::scripting::delivery::functions(&mut w).game, 0.5, cx(true), |_| None, 0, &mut clock));
+        assert!(m.update(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            0.5,
+            cx(true),
+            |_| None,
+            0,
+            &mut clock
+        ));
         assert_eq!(band(&w, c), None);
-        assert!(!m.update(&mut crate::scripting::delivery::functions(&mut w).game, 0.0, cx(true), |_| unreachable!(), 0, &mut clock));
+        assert!(!m.update(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            0.0,
+            cx(true),
+            |_| unreachable!(),
+            0,
+            &mut clock
+        ));
     }
 
     /// The pass's point and a model 5 m from it.

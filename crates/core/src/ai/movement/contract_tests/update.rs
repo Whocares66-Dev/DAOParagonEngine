@@ -351,11 +351,23 @@ fn the_update_places_the_creature_only_when_the_controller_stepped() {
 fn a_clips_event_reaches_the_anim_controller_only_while_drawn() {
     let mut w = World::default();
     let c = in_area(&mut w, Vec3::ZERO);
-    crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(&mut w).game, c, true, 0.0, 0.0);
+    crate::world::objects::scene::set_visible(
+        &mut crate::scripting::delivery::functions(&mut w).game,
+        c,
+        true,
+        0.0,
+        0.0,
+    );
     assert!(on_anim_event(&w, c), "shown");
     hide(&mut w, c);
     assert!(!on_anim_event(&w, c), "hidden");
-    crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(&mut w).game, c, true, 0.0, 0.0);
+    crate::world::objects::scene::set_visible(
+        &mut crate::scripting::delivery::functions(&mut w).game,
+        c,
+        true,
+        0.0,
+        0.0,
+    );
     assert!(on_anim_event(&w, c), "shown again");
     w.destroy(c);
     assert!(!on_anim_event(&w, c), "gone");

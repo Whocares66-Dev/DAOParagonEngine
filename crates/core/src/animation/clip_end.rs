@@ -221,7 +221,12 @@ mod tests {
                 looping,
                 sampling,
             };
-            let done = clip_done(&mut crate::scripting::delivery::functions(&mut w).game, c, clip, playing);
+            let done = clip_done(
+                &mut crate::scripting::delivery::functions(&mut w).game,
+                c,
+                clip,
+                playing,
+            );
             assert_eq!(done, answer, "{case}");
             assert_eq!(done.clears_root_motion(), !lunging, "{case}");
             assert_eq!(w.activity(c).unwrap().active, active, "{case}");
@@ -241,7 +246,10 @@ mod tests {
             looping: false,
             sampling: Sampling::Normal,
         };
-        assert_eq!(clip_done(&mut crate::scripting::delivery::functions(&mut w).game, c, clip, ENDED), AnimationDone::Deactivated);
+        assert_eq!(
+            clip_done(&mut crate::scripting::delivery::functions(&mut w).game, c, clip, ENDED),
+            AnimationDone::Deactivated
+        );
         let a = w.activity(c).unwrap();
         assert!(a.active && !a.deactivating && !w.creature_data(c).root_motion.is_lunging());
     }

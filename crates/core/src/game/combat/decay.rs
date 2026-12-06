@@ -1628,12 +1628,24 @@ mod corpse_tests {
         let c = corpse(&mut w, area, vec![death_effect(true, false)]);
         run(&mut w, 1.0, 59);
         assert!(crate::game::combat::decay::corpse_fade(&w, c).is_some());
-        crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(&mut w).game, c, false, 0.0, 0.0);
+        crate::world::objects::scene::set_visible(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            c,
+            false,
+            0.0,
+            0.0,
+        );
         assert!(
             crate::game::combat::decay::corpse_fade(&w, c).is_some(),
             "hiding writes no alpha of the corpse's"
         );
-        crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(&mut w).game, c, true, 0.0, 0.0);
+        crate::world::objects::scene::set_visible(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            c,
+            true,
+            0.0,
+            0.0,
+        );
         assert_eq!(
             crate::game::combat::decay::corpse_fade(&w, c),
             None,

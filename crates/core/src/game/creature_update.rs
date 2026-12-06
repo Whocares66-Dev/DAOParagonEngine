@@ -1910,7 +1910,10 @@ mod tests {
         let (mut w, c) = setup();
         let escort = member(&mut w, Vec3::ZERO);
         crate::game::party::membership::set_follower_state(&mut w, escort, 0);
-        crate::game::party::membership::add_non_party_follower(&mut crate::scripting::delivery::functions(&mut w).game, escort);
+        crate::game::party::membership::add_non_party_follower(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            escort,
+        );
         raise_update_events(&mut w, 16.0);
         assert!(party_byte(&w, escort) && !party_byte(&w, c));
         w.creature_data_mut(c).statue.is_statue = true;

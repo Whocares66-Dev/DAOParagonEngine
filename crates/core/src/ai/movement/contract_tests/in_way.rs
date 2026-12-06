@@ -300,7 +300,10 @@ fn only_an_idle_creature_with_the_party_byte_can_be_pushed() {
             Who::Stranger => creature(&mut w, Vec3::ZERO),
             Who::Escort => {
                 let e = creature(&mut w, Vec3::ZERO);
-                crate::game::party::membership::add_non_party_follower(&mut crate::scripting::delivery::functions(&mut w).game, e);
+                crate::game::party::membership::add_non_party_follower(
+                    &mut crate::scripting::delivery::functions(&mut w).game,
+                    e,
+                );
                 e
             }
         };
@@ -581,7 +584,10 @@ fn out_of_combat_party_bytes_and_bump_levels_choose_who_is_pushed() {
             }
             Who::Escort => {
                 let c = creature(w, at);
-                crate::game::party::membership::add_non_party_follower(&mut crate::scripting::delivery::functions(w).game, c);
+                crate::game::party::membership::add_non_party_follower(
+                    &mut crate::scripting::delivery::functions(w).game,
+                    c,
+                );
                 crate::game::creature_update::refresh_party_byte(w, c);
                 c
             }
@@ -1051,7 +1057,10 @@ fn otherwise_a_roll_by_the_lists_length_decides() {
     let stranger = creature(&mut w, Vec3::ZERO);
     // A non-party follower given ACTIVE after: in the pool, not in the active party (`Add` 0x006375AB refuses it).
     let escort = creature(&mut w, Vec3::ZERO);
-    crate::game::party::membership::add_non_party_follower(&mut crate::scripting::delivery::functions(&mut w).game, escort);
+    crate::game::party::membership::add_non_party_follower(
+        &mut crate::scripting::delivery::functions(&mut w).game,
+        escort,
+    );
     crate::game::party::membership::set_follower_state(&mut w, escort, 1);
     crate::game::creature_update::refresh_party_byte(&mut w, escort);
     let others = [(); 3].map(|_| creature(&mut w, Vec3::ZERO));

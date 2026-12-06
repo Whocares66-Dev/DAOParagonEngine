@@ -1,11 +1,10 @@
 //! The frame's order for the systems that write the script world.
 
 use super::*;
-use crate::scripting::rules;
 
-fn one_writer(_state: rules::StateMut) {}
+fn one_writer(_state: ResMut<paragon_core::world::WorldState>) {}
 
-fn another_writer(_state: rules::StateMut) {}
+fn another_writer(_state: ResMut<paragon_core::world::WorldState>) {}
 
 fn a_reader(_state: Res<paragon_core::world::WorldState>) {}
 
@@ -243,5 +242,8 @@ fn every_system_taking_the_randoms_is_ordered_against_the_world_pass() {
         (takers, unordered)
     });
     assert!(!takers.is_empty(), "the frame has systems that draw");
-    assert!(unordered.is_empty(), "drawing with no order against the world pass: {unordered:?}");
+    assert!(
+        unordered.is_empty(),
+        "drawing with no order against the world pass: {unordered:?}"
+    );
 }
