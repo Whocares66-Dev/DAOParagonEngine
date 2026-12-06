@@ -256,17 +256,16 @@ pub struct BarkEntry {
     pub(super) started: f64,
     /// The speaker is put back in its pause as the line ends (+0x24).
     pub(super) revert_animation: bool,
-    /// The line last armed (+0x28).
+    /// The line last armed (+0x28). Its armed byte (+0x2C: a line waits for its resources) is not held: Paragon reads them
+    /// synchronously, so an armed line plays at once, in the call that arms it (`RequestLine` 0x006FFAA0).
     pub(super) line: Option<u32>,
-    /// Armed (+0x2C): a line waits for its resources. Paragon reads them synchronously, so an armed line plays at once.
-    pub(super) armed: bool,
     /// The line's voice started: the host's answer to `PlayVoice`.
     pub(super) voiced: bool,
 }
 
 impl BarkEntry {
     /// `AmbientDialogEntry::AmbientDialogEntry` (0x006FE200), as `StartAmbient` (0x006FF9E0) makes it: keyed by the owner, its
-    /// timer 0, no speaker, not reverting, not armed, made at `now`.
+    /// timer 0, no speaker, not reverting, made at `now`.
     pub(super) fn ambient_dialog_entry(owner: u32, now: f64) -> Self {
         Self {
             owner,
@@ -277,7 +276,6 @@ impl BarkEntry {
             started: now,
             revert_animation: false,
             line: None,
-            armed: false,
             voiced: false,
         }
     }
@@ -364,20 +362,16 @@ pub enum BarkEvent {
 pub enum BarkTick {
     /// Nothing yet.
     Wait,
-    /// The entry was armed and is ready: its line plays.
-    PlayLine,
     /// The line is over: the walk goes on (`Conversation::Advance(-1)`); the speaker's animation reverted first where the
     /// entry says so.
     Advance { revert: bool },
 }
 
-/// One frame of an entry (`Update` 0x006FF570's loop): an armed entry plays its line once ready; a playing one takes `dt`
-/// off its timer, and at 0 or below waits while its speaker's voice (`speaker_voice`, `Some(finished)` for a voiced line)
-/// has not finished, else its line is over.
-pub fn bark_tick(e: &mut BarkEntry, dt: f32, ready: bool, speaker_voice: Option<bool>) -> BarkTick {
-    if e.armed {
-        return if ready { BarkTick::PlayLine } else { BarkTick::Wait };
-    }
+/// One frame of an entry (`Update` 0x006FF570's loop): a playing one takes `dt` off its timer, and at 0 or below waits
+/// while its speaker's voice (`speaker_voice`, `Some(finished)` for a voiced line) has not finished, else its line is over.
+/// The loop's branch for an armed entry, its line played once its resources are ready, is never taken: a line is played
+/// in the call that arms it ([`AmbientDialogs::request_line`]).
+pub fn bark_tick(e: &mut BarkEntry, dt: f32, speaker_voice: Option<bool>) -> BarkTick {
     e.timer -= dt;
     if e.timer > 0.0 || speaker_voice == Some(false) {
         return BarkTick::Wait;
@@ -556,7 +550,6 @@ impl AmbientDialogs {
                     e.speaker = speaker;
                     e.listener = listener;
                     e.line = Some(line);
-                    e.armed = true;
                 }
                 self.play_armed(talk.world, owner, l, voice_bank);
                 true
@@ -564,13 +557,12 @@ impl AmbientDialogs {
         }
     }
 
-    /// `CAmbientDialogManager::PlayLine` (0x006FE4A0), the entry ready: its timer 7 seconds (0x006FE501), no longer armed, the
+    /// `CAmbientDialogManager::PlayLine` (0x006FE4A0), the entry ready: its timer 7 seconds (0x006FE501), the
     /// line's RevertAnim kept (+0x24, 0x006FE7C8), the host told to play the voice, the text and the gesture, and the speaker
     /// and listener turned to each other.
     fn play_armed(&mut self, world: &mut World, owner: u32, l: &FileLine, voice_bank: &str) {
         let Some(e) = self.entry_mut(owner) else { return };
         e.timer = BARK_SECONDS;
-        e.armed = false;
         e.voiced = false;
         e.revert_animation = l.revert_animation;
         let (speaker, listener) = (e.speaker, e.listener);
@@ -650,9 +642,9 @@ impl AmbientDialogs {
         for owner in self.map_order() {
             let voice = voice_done(owner);
             let Some(e) = self.entry_mut(owner) else { continue };
-            let revert = match bark_tick(e, dt, true, voice) {
+            let revert = match bark_tick(e, dt, voice) {
                 BarkTick::Advance { revert } => revert,
-                BarkTick::Wait | BarkTick::PlayLine => continue,
+                BarkTick::Wait => continue,
             };
             let speaker = e.speaker;
             let Some(mut conversation) = e.conversation.take() else {
