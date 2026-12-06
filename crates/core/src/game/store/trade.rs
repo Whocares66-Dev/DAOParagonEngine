@@ -45,7 +45,7 @@ pub fn buy(game: &mut Game<'_>, store: u32, buyer: u32, item: u32, count: i32) -
     if get(game.world, store).is_none() {
         return Err(Refused::NotAStore);
     }
-    if !is_creature(game.world, buyer) || inventory::item(game.world, item).is_none() {
+    if !is_creature(game.world, buyer) || game.world.item(item).is_none() {
         return Err(Refused::Missing);
     }
     if count < 2 || stacking::stacks(game.world, game.tables(), item) {
@@ -53,7 +53,7 @@ pub fn buy(game: &mut Game<'_>, store: u32, buyer: u32, item: u32, count: i32) -
     }
     let (mut paid, mut bought) = (0, 0);
     for one in same_group(game.world, game.tables(), store, item) {
-        if inventory::item(game.world, one).is_some_and(|i| i.props.infinite) {
+        if game.world.item(one).is_some_and(|i| i.props.infinite) {
             // An endless item gives the whole rest, one at a time (0x007ED4A4), and ends the walk.
             while bought < count {
                 paid += buy_lot(game, store, buyer, one, 1)?;
@@ -75,7 +75,7 @@ pub fn sell(game: &mut Game<'_>, store: u32, seller: u32, item: u32, count: i32)
     if get(game.world, store).is_none() {
         return Err(Refused::NotAStore);
     }
-    let Some(holder) = inventory::item(game.world, item).map(|i| i.owner) else {
+    let Some(holder) = game.world.item(item).map(|i| i.owner) else {
         return Err(Refused::Missing);
     };
     if !is_creature(game.world, seller) {
@@ -104,7 +104,7 @@ fn buy_lot(game: &mut Game<'_>, store: u32, buyer: u32, item: u32, count: i32) -
     inventory::with_flags(game, PURCHASE, |game| {
         let mark = mark_of(game.world, item);
         let taken = take(game, item, count).ok_or(Refused::Missing)?;
-        if let Some(i) = inventory::item_mut(game.world, taken) {
+        if let Some(i) = game.world.item_mut(taken) {
             i.props.infinite = false;
         }
         set_mark(game.world, taken, mark.after_purchase());
@@ -116,7 +116,7 @@ fn buy_lot(game: &mut Game<'_>, store: u32, buyer: u32, item: u32, count: i32) -
             return Ok(price);
         }
         // No room (0x007ED0B8): the part of an endless item is destroyed; anything else goes back unchanged and merges again.
-        if inventory::item(game.world, item).is_some_and(|i| i.props.infinite) {
+        if game.world.item(item).is_some_and(|i| i.props.infinite) {
             inventory::remove_and_destroy(game, taken);
         } else {
             set_mark(game.world, taken, mark);
@@ -129,7 +129,7 @@ fn buy_lot(game: &mut Game<'_>, store: u32, buyer: u32, item: u32, count: i32) -
 /// One sale of `count` of one item (`Store::SellItem` 0x007EC2C0).
 fn sell_lot(game: &mut Game<'_>, store: u32, seller: u32, item: u32, count: i32) -> Result<i32, Refused> {
     let price = super::pays(game.world, store, item, count);
-    let base_item = inventory::item(game.world, item).map_or(0, |i| i.base_item);
+    let base_item = game.world.item(item).map_or(0, |i| i.base_item);
     if !get(game.world, store).is_some_and(|s| s.will_buy(base_item, price)) {
         return Err(Refused::WillNotBuy);
     }
@@ -155,7 +155,7 @@ fn sell_lot(game: &mut Game<'_>, store: u32, seller: u32, item: u32, count: i32)
 /// or a part split off as an item of its own ([`Removal::of`]: an endless item always gives a part); its owner told. The
 /// item taken, out of every place; none where there is no item.
 fn take(game: &mut Game<'_>, item: u32, count: i32) -> Option<u32> {
-    let (stack, infinite) = inventory::item(game.world, item).map(|i| (i.stack, i.props.infinite))?;
+    let (stack, infinite) = game.world.item(item).map(|i| (i.stack, i.props.infinite))?;
     let taken = match Removal::of(stack, infinite, count) {
         Removal::Part(n) => stacking::split_off(game, item, n)?,
         Removal::Whole => item,
@@ -168,7 +168,7 @@ fn take(game: &mut Game<'_>, item: u32, count: i32) -> Option<u32> {
 /// what the handlers walk for a count of items that do not stack. A copy of the list, so the trades do not move it (the
 /// location's iterator copies its array: `ListItemLocation::CreateIterator` 0x007CA500, `ArrayItemIteratorImpl` 0x007644A0).
 fn same_group(world: &World, tables: &dyn Data, holder: u32, item: u32) -> Vec<u32> {
-    let group = |i: u32| inventory::item(world, i).map(|d| d.props.stacking_group);
+    let group = |i: u32| world.item(i).map(|d| d.props.stacking_group);
     let wanted = group(item);
     ListItemLocation::of(stacking::records(world, tables), holder, item)
         .entries()

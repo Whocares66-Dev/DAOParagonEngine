@@ -107,9 +107,7 @@ pub fn create_items_in(game: &mut Game<'_>, owner: u32, resref: &str, count: i32
 ///
 /// The "Click" (row [`ACQUIRE_ITEM_CLICK`], 0x006A7164) plays whenever the item exists, before the move; no item, no sound.
 pub fn acquire_item(game: &mut Game<'_>, receiver: u32, item: u32) -> Loot {
-    let sound_row = inventory::item(game.world, item)
-        .is_some()
-        .then_some(ACQUIRE_ITEM_CLICK);
+    let sound_row = game.world.item(item).is_some().then_some(ACQUIRE_ITEM_CLICK);
     let mut loot = inventory::with_flags(game, CREATURE_TAKE, |game| take_one(game, receiver, item));
     loot.sound_row = sound_row;
     loot
@@ -133,7 +131,7 @@ pub fn close_container(game: &mut Game<'_>, container: u32) {
 
 fn take_one(game: &mut Game<'_>, to: u32, item: u32) -> Loot {
     let mut loot = Loot::default();
-    if !inventory::possessor(game.world, to) || inventory::item(game.world, item).is_none() {
+    if !inventory::possessor(game.world, to) || game.world.item(item).is_none() {
         return loot;
     }
     if inventory::move_into(game, item, to) {
@@ -168,7 +166,7 @@ pub fn fill_body_bag(game: &mut Game<'_>, bag: u32) {
         equipment::destroy_made_ammo(game, creature, set);
     }
     let Some(c) = game.world.holdings(creature) else { return };
-    let droppable = |game: &Game<'_>, i: &u32| inventory::item(game.world, *i).is_some_and(|i| i.droppable);
+    let droppable = |game: &Game<'_>, i: &u32| game.world.item(*i).is_some_and(|i| i.droppable);
     // A pool member's backpack and purse are the party's (the exe reads the creature's +0xBF0 location here). The
     // Inventory's iterator (`ItemIteratorHandle` 0x007641D0, CALL 0x006B9696; `Inventory::CreateIterator` 0x00740530) is a
     // copy of the Backpack's items then the PlotItems' (0x00740566, 0x00740582), so the moves do not disturb it. A copper item

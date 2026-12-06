@@ -139,7 +139,7 @@ fn apply_item_property(game: &mut Game<'_>, wearer: u32, item: u32, outer: u32, 
             // too), goes to SetPropertyEffectId: a stale id from an earlier application is overwritten.
             let effect = property_effect(game.world, game.tables(), outer, id, power);
             let effect_id = effect.as_ref().map_or(-1, |e| e.id);
-            if let Some(i) = inventory::item_mut(game.world, item) {
+            if let Some(i) = game.world.item_mut(item) {
                 let n = i.props.properties.len();
                 if i.props.property_effects.len() < n {
                     i.props.property_effects.resize(n, -1);
@@ -184,7 +184,7 @@ pub(crate) fn unapply_item_properties(game: &mut Game<'_>, wearer: u32, item: u3
 fn unapply_item_properties_in(game: &mut Game<'_>, wearer: u32, item: u32, outer: u32) {
     // The item's own holder: what its creator made there, the property visuals, the stealth and ghost ones (0x00757B90).
     property_vfx::remove_created_item_vfx(game, item, outer);
-    if let Some(i) = inventory::item_mut(game.world, item) {
+    if let Some(i) = game.world.item_mut(item) {
         i.props.property_effects.iter_mut().for_each(|e| *e = -1);
     }
     let ids: Vec<i32> = game.world.effects(wearer).map_or(Vec::new(), |o| {
@@ -198,7 +198,7 @@ fn unapply_item_properties_in(game: &mut Game<'_>, wearer: u32, item: u32, outer
     }
     // Each rune in +0x4BC that resolves to an item (ITEMS.md).
     for rune in crate::game::items::item_props::runes_of(game.world, item) {
-        if inventory::item(game.world, rune).is_some() {
+        if game.world.item(rune).is_some() {
             unapply_item_properties_in(game, wearer, rune, outer);
         }
     }
@@ -212,14 +212,14 @@ fn unapply_item_properties_in(game: &mut Game<'_>, wearer: u32, item: u32, outer
 pub(crate) fn add_item_property(game: &mut Game<'_>, item: u32, id: i32, power: i32) -> bool {
     if id <= 0
         || power <= 0
-        || inventory::item(game.world, item).is_none()
+        || game.world.item(item).is_none()
         || crate::game::items::item_props::item_properties(game.world, item)
             .iter()
             .any(|p| p.0 == id)
     {
         return false;
     }
-    let Some(i) = inventory::item_mut(game.world, item) else {
+    let Some(i) = game.world.item_mut(item) else {
         return false;
     };
     let n = i.props.properties.len();
@@ -255,7 +255,7 @@ pub(crate) fn remove_item_property(game: &mut Game<'_>, item: u32, id: i32) -> b
     if let Some(wearer) = wearer {
         property_vfx::remove_property_effects(game, item, wearer, at); // 0x006B35CE
     }
-    let Some(i) = inventory::item_mut(game.world, item) else {
+    let Some(i) = game.world.item_mut(item) else {
         return false;
     };
     let n = i.props.properties.len();
@@ -317,7 +317,7 @@ pub(crate) fn build_on_hit_events(
 
 /// An item's properties as (id, power), the lists taken as parallel as far as both go.
 pub(crate) fn item_properties(world: &World, item: u32) -> Vec<(i32, i32)> {
-    inventory::item(world, item).map_or(Vec::new(), |i| {
+    world.item(item).map_or(Vec::new(), |i| {
         i.props
             .properties
             .iter()
@@ -329,14 +329,14 @@ pub(crate) fn item_properties(world: &World, item: u32) -> Vec<(i32, i32)> {
 
 /// The creature wearing an item (in a slot of its active set), if any.
 pub(crate) fn wearer(world: &World, item: u32) -> Option<u32> {
-    let owner = inventory::item(world, item)?.owner;
+    let owner = world.item(item)?.owner;
     let worn = world.holdings(owner)?.equipped.values().any(|i| *i == item);
     (world.get(owner)?.kind == ObjectType::Creature && worn).then_some(owner)
 }
 
 /// The runes attached to an item (+0x4BC), the empty slots left out.
 pub(crate) fn runes_of(world: &World, item: u32) -> Vec<u32> {
-    inventory::item(world, item).map_or(Vec::new(), |i| {
+    world.item(item).map_or(Vec::new(), |i| {
         i.runes
             .iter()
             .copied()
@@ -365,7 +365,7 @@ pub fn landed_blow(
             world
                 .holdings(c)
                 .and_then(|o| o.equipped.get(&slot).copied())
-                .filter(|i| inventory::item(world, *i).is_some())
+                .filter(|i| world.item(*i).is_some())
         };
         let weapon = held(world, attacker, crate::game::items::SLOT_BITE).or_else(|| {
             let slot = if swing.left {

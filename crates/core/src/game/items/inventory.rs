@@ -45,7 +45,7 @@ use crate::world::state::object::ObjectType;
 /// An item's count where items are counted: its stack for one that stacks, else 1.
 pub(crate) fn count_of(world: &World, tables: &dyn Data, item: u32) -> i32 {
     if stacking::stacks(world, tables, item) {
-        crate::game::items::inventory::item(world, item).map_or(0, |i| i.stack)
+        world.item(item).map_or(0, |i| i.stack)
     } else {
         1
     }
@@ -170,7 +170,7 @@ fn place_in(world: &mut World, to: u32, item: u32) -> bool {
 /// weapon set it was equipped in (any set), for the caller to run the equipment's remove
 /// callback ([`equipment_on_item_removed`](crate::game::items::equipment::equipment_on_item_removed)) once the item is where it goes.
 pub(crate) fn detach(game: &mut Game<'_>, item: u32) -> (u32, Option<i32>, Option<i32>) {
-    let owner = crate::game::items::inventory::item(game.world, item).map_or(OBJECT_INVALID, |i| i.owner);
+    let owner = game.world.item(item).map_or(OBJECT_INVALID, |i| i.owner);
     let set = equipment::set_of(game.world, owner, item);
     let mut slot = None;
     if let Some(o) = game.world.holdings_mut(owner) {
@@ -184,7 +184,7 @@ pub(crate) fn detach(game: &mut Game<'_>, item: u32) -> (u32, Option<i32>, Optio
     if slot.is_some() {
         equipment::remove_stats(game, owner, item);
     }
-    if let Some(i) = crate::game::items::inventory::item_mut(game.world, item) {
+    if let Some(i) = game.world.item_mut(item) {
         i.owner = OBJECT_INVALID;
     }
     (owner, slot, set)
@@ -238,7 +238,7 @@ pub(crate) fn add_listed(game: &mut Game<'_>, to: u32, entry: &TemplateItem) -> 
 /// slot 0x1CC); Droppable (+0x4B0), Stealable (+0x4B1) and Infinite (+0x650, its setter the slot 0x54) BYTEs
 /// (`ReadFieldBYTE` 0x00A36E90), set where not 0. The item's slot 0x64 it calls last is the empty 0x005BDCF0.
 pub(crate) fn read_entry_fields(world: &mut World, item: u32, entry: &TemplateItem) {
-    if let Some(i) = crate::game::items::inventory::item_mut(world, item) {
+    if let Some(i) = world.item_mut(item) {
         i.stack = entry.stack.unwrap_or(i.stack);
         i.droppable = entry.droppable.unwrap_or(i.droppable);
         i.stealable = entry.stealable.unwrap_or(i.stealable);
@@ -396,12 +396,12 @@ pub(crate) fn items_from_template(game: &mut Game<'_>, resref: &str, count: i32)
         let mut item = first;
         loop {
             if left <= most {
-                if let Some(i) = crate::game::items::inventory::item_mut(game.world, item) {
+                if let Some(i) = game.world.item_mut(item) {
                     i.stack = left;
                 }
                 break;
             }
-            if let Some(i) = crate::game::items::inventory::item_mut(game.world, item) {
+            if let Some(i) = game.world.item_mut(item) {
                 i.stack = most;
             }
             left -= most;
@@ -458,7 +458,9 @@ pub(crate) fn location_items(world: &World, o: u32) -> Vec<u32> {
     }
     let mut listed = backpack_then_plot(world, pack);
     listed.retain(|&i| {
-        crate::game::items::inventory::item(world, i).is_none_or(|d| InventoryList::of(d) != InventoryList::Money)
+        world
+            .item(i)
+            .is_none_or(|d| InventoryList::of(d) != InventoryList::Money)
     });
     listed
 }
@@ -480,7 +482,9 @@ pub(crate) fn held_by_tag(world: &World, o: u32, tag: &str) -> Vec<u32> {
     let mut pack = held(world, o, OPTION_BACKPACK);
     if inventory {
         pack.retain(|&i| {
-            crate::game::items::inventory::item(world, i).is_none_or(|d| InventoryList::of(d) != InventoryList::Money)
+            world
+                .item(i)
+                .is_none_or(|d| InventoryList::of(d) != InventoryList::Money)
         });
     }
     pack.into_iter()
@@ -538,11 +542,10 @@ pub(crate) fn remove_item(game: &mut Game<'_>, item: u32, n: i32) -> i32 {
 /// nothing) and the count removed; None for no item. `Remove` takes made ammunition as any item: RemoveItem's handler
 /// leaves it before the take ([`remove_item`]).
 pub(crate) fn take_count(game: &mut Game<'_>, item: u32, n: i32) -> Option<(Option<u32>, i32)> {
-    let (stack, infinite) =
-        crate::game::items::inventory::item(game.world, item).map(|i| (i.stack, i.props.infinite))?;
+    let (stack, infinite) = game.world.item(item).map(|i| (i.stack, i.props.infinite))?;
     if let Removal::Part(n) = Removal::of(stack, infinite, n) {
         // The record's place is the stack's, found before the split (`FindItemLocationOrInvalid`, CALL 0x00761A42).
-        let owner = crate::game::items::inventory::item(game.world, item).map_or(OBJECT_INVALID, |i| i.owner);
+        let owner = game.world.item(item).map_or(OBJECT_INVALID, |i| i.owner);
         let set = equipment::set_of(game.world, owner, item);
         let copy = stacking::split_off(game, item, n);
         if let Some(copy) = copy {
@@ -654,7 +657,7 @@ pub(crate) fn set_material(game: &mut Game<'_>, item: u32, material: i32) {
     if let Some(owner) = wearer {
         equipment::remove_stat_modifiers(game, owner, item);
     }
-    if let Some(i) = crate::game::items::inventory::item_mut(game.world, item) {
+    if let Some(i) = game.world.item_mut(item) {
         i.material = material;
     }
     if let Some(owner) = wearer {
@@ -694,21 +697,13 @@ pub(crate) fn set_material(game: &mut Game<'_>, item: u32, material: i32) {
 /// with 0x46 (no events, no alert, no new mark) the item is removed whole (`ItemLocation::Remove` with count -1, the
 /// vtable's slot 2) and added again (`Backpack::AddItem` 0x00761940, 0x007CA7DF), which `FindLocationFor` places.
 pub(crate) fn notify_holder(game: &mut Game<'_>, item: u32) {
-    let owner = crate::game::items::inventory::item(game.world, item).map_or(OBJECT_INVALID, |i| i.owner);
+    let owner = game.world.item(item).map_or(OBJECT_INVALID, |i| i.owner);
     if owner != OBJECT_INVALID
         && item_props::wearer(game.world, item).is_none()
         && game.world.backpack(owner).contains(&item)
     {
         re_add_item(game, item, owner); // 0x007566D8, 0x00752C1E, 0x00752C5E, 0x00752DAE
     }
-}
-
-pub(crate) fn item(world: &World, id: u32) -> Option<&ItemData> {
-    world.item(id)
-}
-
-pub(crate) fn item_mut(world: &mut World, id: u32) -> Option<&mut ItemData> {
-    world.item_mut(id)
 }
 
 /// `ListItemLocation::ReAddItem` (0x007CA770): an item of a list location taken out whole (`ItemLocation::Remove` with count -1, the
@@ -853,7 +848,7 @@ impl<'a> ListItemLocation<'a> {
 /// Whether an item takes a place in the backpack: not a plot item (the `Inventory` keeps those apart,
 /// +0x18) nor copper (the money location, +0x28).
 pub(crate) fn in_backpack(world: &World, item: u32) -> bool {
-    crate::game::items::inventory::item(world, item).is_some_and(|i| !i.plot && i.base_item != COPPER)
+    world.item(item).is_some_and(|i| !i.plot && i.base_item != COPPER)
 }
 
 /// `ItemLocation::FindLocationForOrInvalid` (0x00761340, through the list's `FindLocationFor` 0x007CA5E0,
@@ -890,7 +885,7 @@ fn can_add(world: &World, tables: &dyn Data, to: u32, item: u32) -> bool {
 /// its slot or backpack, UNEQUIP where it was worn, then the owner told ([`tell_owner_removed`](crate::game::items::owner_told::tell_owner_removed)). The item is left
 /// with no holder, for the caller to place or destroy. Answers the holder; nothing is done for an item held by no one.
 pub(crate) fn take_item(game: &mut Game<'_>, item: u32) -> u32 {
-    if crate::game::items::inventory::item(game.world, item).is_none_or(|i| i.owner == OBJECT_INVALID) {
+    if game.world.item(item).is_none_or(|i| i.owner == OBJECT_INVALID) {
         return OBJECT_INVALID;
     }
     let (from, slot, set) = detach(game, item);
@@ -906,12 +901,12 @@ pub(crate) fn take_item(game: &mut Game<'_>, item: u32) -> u32 {
 /// 0x005BDCF0, the same empty function a thread's exit uses) does nothing. Nothing in the exe posts the event; a save's is the only one
 /// ([`crate::world::World::stack_uses_due`]).
 pub(crate) fn consume_one(game: &mut Game<'_>, item: u32) {
-    let Some(stack) = crate::game::items::inventory::item(game.world, item).map(|i| i.stack) else {
+    let Some(stack) = game.world.item(item).map(|i| i.stack) else {
         return;
     };
     if stack < 2 {
         for_script_destroy_object(game, item, 0); // CALL EDX at 0x00753B6C
-    } else if let Some(i) = crate::game::items::inventory::item_mut(game.world, item) {
+    } else if let Some(i) = game.world.item_mut(item) {
         i.stack = stack - 1;
     }
 }
@@ -938,7 +933,7 @@ pub(crate) fn consume_one(game: &mut Game<'_>, item: u32) {
 /// The move itself runs with the flags' bit 3 ([`ADD_ITEM_TO`]) set (0x00762CA2, put back at 0x00762D1C), which no
 /// rule ported reads.
 pub(crate) fn move_into(game: &mut Game<'_>, item: u32, to: u32) -> bool {
-    if crate::game::items::inventory::item(game.world, item).is_none() {
+    if game.world.item(item).is_none() {
         return false;
     }
     with_flags(game, ADD_ITEM_TO, |game| move_item_to(game, item, to))
@@ -976,7 +971,7 @@ fn move_item_to(game: &mut Game<'_>, item: u32, to: u32) -> bool {
     if !can_add(game.world, game.tables(), to, item) {
         return false;
     }
-    let before = crate::game::items::inventory::item(game.world, item).map(|i| (i.stack, i.props.stacking_group));
+    let before = game.world.item(item).map(|i| (i.stack, i.props.stacking_group));
     take_item(game, item);
     add_item(game, item, to);
     // The add is given the place found before the item left (`TryAddItem(removed.item, location, *key)`, 0x00762AEE),
@@ -988,7 +983,7 @@ fn move_item_to(game: &mut Game<'_>, item: u32, to: u32) -> bool {
     }
     // The move's answer is the add's (`TryAddItem`'s record copied at 0x00762B06): not done where `Add` (0x00762240)
     // refused the rest of an item merged in part, which is then in no holder.
-    !crate::game::items::inventory::item(game.world, item).is_some_and(|i| i.owner == OBJECT_INVALID)
+    !game.world.item(item).is_some_and(|i| i.owner == OBJECT_INVALID)
 }
 
 /// An item added again to the list of `pack` it had left, put where the place found before it left says: at the index
@@ -996,7 +991,7 @@ fn move_item_to(game: &mut Game<'_>, item: u32, to: u32) -> bool {
 /// [`move_item_to`] asked for, whose index and group were the item's own). Nothing where a stack took some of it (its
 /// stack is no longer `stack`) or it is not in the list.
 fn put_back(world: &mut World, pack: u32, item: u32, at: usize, stack: i32, group: f32) {
-    if !crate::game::items::inventory::item(world, item).is_some_and(|i| i.stack == stack) {
+    if !world.item(item).is_some_and(|i| i.stack == stack) {
         return;
     }
     let Some(o) = world.holdings_mut(pack) else { return };
@@ -1005,7 +1000,7 @@ fn put_back(world: &mut World, pack: u32, item: u32, at: usize, stack: i32, grou
     };
     o.inventory.remove(now);
     o.inventory.insert(at.min(o.inventory.len()), item);
-    if let Some(i) = crate::game::items::inventory::item_mut(world, item) {
+    if let Some(i) = world.item_mut(item) {
         i.props.stacking_group = group;
     }
 }
@@ -1052,13 +1047,13 @@ pub(crate) fn add_item(game: &mut Game<'_>, item: u32, to: u32) -> bool {
 /// `ItemLocation::AddItemFindingPlace` 0x00761940 reaches it), with no `Inventory` routing, so a recipe or copper added
 /// so stays an item. The craft adds its product so (0x0074014F).
 pub(crate) fn add_to_location(game: &mut Game<'_>, item: u32, to: u32) -> bool {
-    let stack = crate::game::items::inventory::item(game.world, item).map_or(0, |i| i.stack);
+    let stack = game.world.item(item).map_or(0, |i| i.stack);
     if let Some(stack) = stacking::merge_onto(game.world, game.tables(), to, item) {
         game.world.destroy(item);
         owner_told::tell_owner_added(game, to, stack);
         return true;
     }
-    let merged_in_part = crate::game::items::inventory::item(game.world, item).is_some_and(|i| i.stack != stack);
+    let merged_in_part = game.world.item(item).is_some_and(|i| i.stack != stack);
     if merged_in_part && !can_add(game.world, game.tables(), to, item) {
         return false;
     }
@@ -1072,7 +1067,9 @@ pub(crate) fn add_to_location(game: &mut Game<'_>, item: u32, to: u32) -> bool {
 /// its stack and is deleted. Whether it was.
 fn add_to_money(game: &mut Game<'_>, item: u32, to: u32) -> bool {
     let party = game.world.party();
-    let Some(stack) = crate::game::items::inventory::item(game.world, item)
+    let Some(stack) = game
+        .world
+        .item(item)
         .filter(|i| i.base_item == COPPER && !i.plot)
         .map(|i| i.stack)
     else {
@@ -1099,8 +1096,8 @@ fn place_in_list(world: &mut World, tables: &dyn Data, to: u32, item: u32) {
             place.insert_item(&mut o.inventory, item);
         }
     }
-    let group = place.group(|e| crate::game::items::inventory::item(world, e).map_or(0.0, |i| i.props.stacking_group));
-    if let Some(i) = crate::game::items::inventory::item_mut(world, item) {
+    let group = place.group(|e| world.item(e).map_or(0.0, |i| i.props.stacking_group));
+    if let Some(i) = world.item_mut(item) {
         i.props.stacking_group = group;
     }
 }
@@ -1118,8 +1115,10 @@ fn place_in_list(world: &mut World, tables: &dyn Data, to: u32, item: u32) {
 /// possessor's OnItemAdded (0x00763390, which raises INVENTORY_ADDED) nor to the Backpack (whose owner's OnItemAdded gives the "Items received"
 /// alert), so neither follows, and a stack of recipes is one id. Answers whether the item was taken as a recipe.
 fn learn_recipe(game: &mut Game<'_>, item: u32, to: u32) -> bool {
-    let Some((base, plot, id)) =
-        crate::game::items::inventory::item(game.world, item).map(|i| (i.base_item, i.plot, i.props.crafting_recipe))
+    let Some((base, plot, id)) = game
+        .world
+        .item(item)
+        .map(|i| (i.base_item, i.plot, i.props.crafting_recipe))
     else {
         return false;
     };

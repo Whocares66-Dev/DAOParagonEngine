@@ -39,8 +39,6 @@ pub(crate) mod worth;
 pub(crate) mod contract_tests;
 pub mod list_item_location;
 pub mod money;
-#[cfg(test)]
-mod property_visuals_tests;
 pub mod purse;
 #[cfg(test)]
 mod tests;
@@ -623,7 +621,7 @@ pub fn unequip_sound_row(item_type: i32, variation: i32) -> i32 {
 /// The base item's `Type` and `SoundVariation`, which choose an equip's and an unequip's sound row. The messages ask them
 /// of the item they found (0x006BE330, 0x006BC050); no item is a type and a variation of 0, the rows' fallback.
 fn sound_cells(world: &World, tables: &dyn Data, item: u32) -> (i32, i32) {
-    let Some(item) = crate::game::items::inventory::item(world, item) else {
+    let Some(item) = world.item(item) else {
         return (0, 0);
     };
     (
@@ -737,7 +735,7 @@ pub fn destroy_item(game: &mut Game<'_>, item: u32) {
 /// cannot refuse for an item that exists: `CanRemoveChecked` passes any non-null item (`ItemLocation::CanRemove`
 /// answers `item != 0`), and `ForScript_RemoveItem` (0x00762100) answers success for one with no holder.
 pub fn drop_item_gui(game: &mut Game<'_>, creature: u32, item: u32) -> GuiItemMove {
-    if crate::game::items::inventory::item(game.world, item).is_none() {
+    if game.world.item(item).is_none() {
         return GuiItemMove::default();
     }
     destroy_item(game, item);

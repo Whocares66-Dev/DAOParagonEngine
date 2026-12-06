@@ -155,8 +155,7 @@ pub(crate) fn has_ranged_weapon(world: &World, tables: &dyn Data, creature: u32)
         return false;
     }
     // No item in the main hand: no ranged weapon (0x006A2AF6).
-    let Some(main) =
-        in_slot(world, creature, SLOT_MAIN, active_set(world, creature)).and_then(|m| inventory::item(world, m))
+    let Some(main) = in_slot(world, creature, SLOT_MAIN, active_set(world, creature)).and_then(|m| world.item(m))
     else {
         return false;
     };
@@ -173,8 +172,7 @@ pub(crate) fn ranged_attack_range(world: &World, tables: &dyn Data, creature: u3
         return None;
     }
     // No item: the default the read would have kept (0x0074305D).
-    let Some(main) =
-        in_slot(world, creature, SLOT_MAIN, active_set(world, creature)).and_then(|m| inventory::item(world, m))
+    let Some(main) = in_slot(world, creature, SLOT_MAIN, active_set(world, creature)).and_then(|m| world.item(m))
     else {
         return Some(bitm_base::NO_RANGE.min(RANGED_CAP));
     };
@@ -183,7 +181,7 @@ pub(crate) fn ranged_attack_range(world: &World, tables: &dyn Data, creature: u3
 
 /// The bitm_base `Type` of the main hand's weapon of the active set (item +0x6E0): 5 staff, 6 bow or crossbow.
 pub(crate) fn main_hand_type(world: &World, tables: &dyn Data, creature: u32) -> Option<i32> {
-    let main = inventory::item(world, in_slot(world, creature, SLOT_MAIN, active_set(world, creature))?)?;
+    let main = world.item(in_slot(world, creature, SLOT_MAIN, active_set(world, creature))?)?;
     Some(bitm_base::type_(tables, main.base_item))
 }
 
@@ -194,7 +192,7 @@ pub(crate) fn main_hand_type(world: &World, tables: &dyn Data, creature: u32) ->
 /// (the shot goes straight to its impact). The slot is the engine's own to fill ([`default_ammo`]).
 pub(crate) fn weapon_projectile(world: &World, tables: &dyn Data, creature: u32) -> Option<i32> {
     let set = active_set(world, creature);
-    let ammo = inventory::item(world, in_slot(world, creature, SLOT_RANGEDAMMO, set)?)?;
+    let ammo = world.item(in_slot(world, creature, SLOT_RANGEDAMMO, set)?)?;
     let mut row = bitm_base::projectile(tables, ammo.base_item);
     let local = in_slot(world, creature, SLOT_MAIN, set)
         .and_then(|main| world.script_state(main))
@@ -244,13 +242,13 @@ pub(crate) fn default_ammo(game: &mut Game<'_>, creature: u32, set: i32) {
 /// dirty byte (0x00797DFB: the exe's bookkeeping, no rule reads it).
 fn equipment_on_item_added_ammunition(game: &mut Game<'_>, creature: u32, item: u32, set: i32) {
     // The record's item is the one added (0x00797D3A), always there.
-    let Some(added) = inventory::item(game.world, item) else {
+    let Some(added) = game.world.item(item) else {
         return;
     };
     let ammo = bitm_base::ammo(game.tables(), added.base_item);
     if ammo != 0
         && in_slot(game.world, creature, SLOT_RANGEDAMMO, set)
-            .and_then(|a| inventory::item(game.world, a))
+            .and_then(|a| game.world.item(a))
             .is_none_or(|a| a.base_item != ammo)
     {
         make_ammunition(game, ammo, item, creature, set);
@@ -300,12 +298,12 @@ fn make_ammunition(game: &mut Game<'_>, base_item: i32, launcher: u32, creature:
     // table is taken for it. A table without the cell gives its default (0x006A08AA). The launcher is the item its
     // callers hold (0x006A0750's second argument).
     let tables = game.tables();
-    let variation = inventory::item(game.world, launcher).and_then(|launcher| {
+    let variation = game.world.item(launcher).and_then(|launcher| {
         let sheet = bitm_base::variation_worksheet(tables, launcher.base_item)?;
         item_variations::present(tables, sheet)
             .then(|| item_variations::default_ammo_variation(tables, sheet, launcher.variation))
     });
-    if let Some(i) = inventory::item_mut(game.world, id) {
+    if let Some(i) = game.world.item_mut(id) {
         i.made = true;
         i.droppable = false;
         if let Some(v) = variation {
@@ -317,7 +315,7 @@ fn make_ammunition(game: &mut Game<'_>, base_item: i32, launcher: u32, creature:
 
 /// Whether an item is the engine's made ammunition.
 pub(crate) fn is_made(world: &World, item: u32) -> bool {
-    inventory::item(world, item).is_some_and(|i| i.made)
+    world.item(item).is_some_and(|i| i.made)
 }
 
 /// A weapon shot's Projectile Fire (`0x006985A0` after `0x006AFA40`, weapon path only), `CCCreature::ConsumeAmmunition` (0x006A6740): only a real (not made, `+0x5D0` 0x006A6761)
@@ -332,7 +330,7 @@ pub(crate) fn shot_fired(game: &mut Game<'_>, creature: u32) {
     // An empty RANGEDAMMO ends the call (`JZ` 0x006A678E), as do made ammunition (`JNZ` 0x006A67A1) and an item with no
     // `Projectile` (0x006A67D6): the ammunition is made again only after a removal, never on its own.
     let Some((ammo, made, base)) = in_slot(game.world, creature, SLOT_RANGEDAMMO, set)
-        .and_then(|a| inventory::item(game.world, a).map(|i| (a, i.made, i.base_item)))
+        .and_then(|a| game.world.item(a).map(|i| (a, i.made, i.base_item)))
     else {
         return;
     };
@@ -346,8 +344,8 @@ pub(crate) fn shot_fired(game: &mut Game<'_>, creature: u32) {
     // The launcher in the main hand and its `Ammo` column (`0xe6203b7e`), only where the
     // slot is empty after the removal (`JNZ` 0x006A6821 leaves a stack with ammunition left alone) and displacing none.
     if in_slot(game.world, creature, SLOT_RANGEDAMMO, set).is_none()
-        && let Some((main, base)) = in_slot(game.world, creature, SLOT_MAIN, set)
-            .and_then(|m| inventory::item(game.world, m).map(|i| (m, i.base_item)))
+        && let Some((main, base)) =
+            in_slot(game.world, creature, SLOT_MAIN, set).and_then(|m| game.world.item(m).map(|i| (m, i.base_item)))
     {
         let want = bitm_base::ammo(game.tables(), base);
         if want != 0 {
@@ -395,7 +393,7 @@ pub(super) fn equipment_on_item_removed(
         equip_event(game, EVENT_UNEQUIP, creature, item, slot); // CALL 0x006C19F0 at 0x00797E67
     }
     if let Some(set) = set
-        && let Some(removed) = inventory::item(game.world, item)
+        && let Some(removed) = game.world.item(item)
         && bitm_base::ammo(game.tables(), removed.base_item) != 0
     {
         destroy_made_ammo(game, creature, set); // CALL 0x006A5CD0 at 0x00797EA1
@@ -419,7 +417,7 @@ pub(super) fn set_of(world: &World, creature: u32, item: u32) -> Option<i32> {
 /// it finds).
 pub fn get_piercing_type(world: &World, tables: &dyn Data, item: u32) -> i32 {
     // A method of the item: its callers hold one (the deathblow's main hand, 0x00745F11). No item is no type.
-    let Some(item) = inventory::item(world, item) else {
+    let Some(item) = world.item(item) else {
         return 0;
     };
     bitm_base::piercing_type(tables, item.base_item)
@@ -440,7 +438,7 @@ pub(crate) fn main_hand_piercing(world: &World, tables: &dyn Data, creature: u32
 /// Valor's longsword 2, 7 and 0, his kite shield 0 and 0, a dagger 1.5 and 1).
 pub(crate) fn weapon_column(world: &World, tables: &dyn Data, creature: u32, main_hand: bool, command: u16) -> f32 {
     let slot = if main_hand { SLOT_MAIN } else { SLOT_OFFHAND };
-    let Some(weapon) = in_slot(world, creature, slot, -1).and_then(|w| inventory::item(world, w)) else {
+    let Some(weapon) = in_slot(world, creature, slot, -1).and_then(|w| world.item(w)) else {
         return 0.0;
     };
     match command {
@@ -496,7 +494,7 @@ pub(crate) fn scale_equipped_items(game: &mut Game<'_>, creature: u32, level: i3
     };
     for slot in [0, 1, 2, 4, 5, 6, 7, 9, 10, 11, 12, 13] {
         let Some((item, progression, base)) = in_slot(game.world, creature, slot, -1)
-            .and_then(|item| inventory::item(game.world, item).map(|i| (item, i.material_progress, i.base_item)))
+            .and_then(|item| game.world.item(item).map(|i| (item, i.material_progress, i.base_item)))
         else {
             continue;
         };
@@ -513,7 +511,9 @@ pub(crate) fn scale_equipped_items(game: &mut Game<'_>, creature: u32, level: i3
 
 /// `GetItemStat` of an item; 0 for no item or no tables.
 pub(crate) fn item_stat(world: &World, tables: &dyn Data, item: u32, stat: i32) -> f32 {
-    inventory::item(world, item).map_or(0.0, |i| stat_of(tables, i.base_item, i.material, stat))
+    world
+        .item(item)
+        .map_or(0.0, |i| stat_of(tables, i.base_item, i.material, stat))
 }
 
 /// `CCCreatureStats::ApplyItemStats` (0x0071B3C0): each of an equipped item's stats ([`stats_of`], worked out from the
@@ -522,7 +522,7 @@ pub(crate) fn item_stat(world: &World, tables: &dyn Data, item: u32, stat: i32) 
 /// off what the scale 1 put on because the item's base and material are as they were, the material's change bracketing
 /// itself with the two ([`inventory::set_material`]).
 fn apply_item_stats(game: &mut Game<'_>, creature: u32, item: u32, scale: f32) {
-    let Some(i) = inventory::item(game.world, item) else {
+    let Some(i) = game.world.item(item) else {
         return;
     };
     let stats = stats_of(game.tables(), i.base_item, i.material);
@@ -589,7 +589,7 @@ pub(crate) fn equip_event(game: &mut Game<'_>, kind: i32, creature: u32, item: u
     // other way to the style, sit in the same skipped block of `0x006C19F0`, so nothing recomputes it there.
     // The appearance's slot is written from the item on an equip (`SetSlotFromItem` 0x00748DA0, at 0x006C1801) and cleared
     // on an unequip (`ClearInventorySlot` 0x007489C0), the latter in the same skipped block as the rebuild.
-    let (base_item, variation, heraldry, material) = inventory::item(game.world, item).map_or((0, 0, 0, 0), |i| {
+    let (base_item, variation, heraldry, material) = game.world.item(item).map_or((0, 0, 0, 0), |i| {
         (i.base_item as u16, i.variation as u8, i.heraldry as u8, i.material)
     });
     if kind == EVENT_UNEQUIP {
@@ -681,7 +681,7 @@ fn apply_equip_trees(
     use crate::animation::trees::{APPLY, AppearanceTrees, REMOVE, WieldModel, apply_wield_model_trees};
     use crate::world::properties::TreeOrder;
     let data = tables;
-    let Some(base) = inventory::item(world, item).map(|i| i.base_item) else {
+    let Some(base) = world.item(item).map(|i| i.base_item) else {
         return;
     };
     let Some(m) = world
@@ -716,7 +716,7 @@ fn apply_equip_trees(
 /// crossbow, greatsword, maul and battleaxe are; a staff whose slots word is 3 is not.
 pub(super) fn two_handed(world: &World, tables: &dyn Data, item: u32) -> bool {
     // A method of the item (`CItem::IsTwoHanded`): no item is not two-handed.
-    let Some(item) = inventory::item(world, item) else {
+    let Some(item) = world.item(item) else {
         return false;
     };
     bitm_base::equippable_slots(tables, item.base_item) == 1
@@ -726,7 +726,7 @@ pub(super) fn two_handed(world: &World, tables: &dyn Data, item: u32) -> bool {
 /// mask of slot 0 and slot 1) and has bitm_base's `IsHeavy` (hash 0x89DE51F1) non-zero.
 fn heavy_one_handed(world: &World, tables: &dyn Data, item: u32) -> bool {
     // A method of the item (`CItem::IsHeavyOneHanded`): no item is not heavy.
-    let Some(item) = inventory::item(world, item) else {
+    let Some(item) = world.item(item) else {
         return false;
     };
     bitm_base::equippable_slots(tables, item.base_item) == 1 << SLOT_MAIN | 1 << SLOT_OFFHAND
@@ -752,7 +752,7 @@ pub(crate) fn can_equip_item_in_slot(game: &mut Game<'_>, creature: u32, item: u
     if slot == SLOT_INVALID {
         return EQUIP_NO;
     }
-    let Some(base) = inventory::item(game.world, item).map(|i| i.base_item) else {
+    let Some(base) = game.world.item(item).map(|i| i.base_item) else {
         return EQUIP_NO;
     };
     {
@@ -766,7 +766,7 @@ pub(crate) fn can_equip_item_in_slot(game: &mut Game<'_>, creature: u32, item: u
         game.world
             .holdings(creature)
             .and_then(|o| o.equipped.get(&slot))
-            .and_then(|&i| inventory::item(game.world, i))
+            .and_then(|&i| game.world.item(i))
             .is_some_and(|i| i.irremovable)
     };
     if irremovable(slot) || (two_handed(game.world, game.tables(), item) && irremovable(SLOT_OFFHAND)) {
@@ -807,7 +807,7 @@ pub(crate) fn find_location_for(game: &mut Game<'_>, creature: u32, item: u32) -
     let mut slot = 0;
     while slot < EQUIPMENT_SLOTS {
         match in_slot(game.world, creature, slot, set) {
-            Some(held) if inventory::item(game.world, held).is_some_and(|i| i.irremovable) => {
+            Some(held) if game.world.item(held).is_some_and(|i| i.irremovable) => {
                 if slot == SLOT_MAIN && two_handed(game.world, game.tables(), held) {
                     slot = SLOT_RANGEDAMMO;
                     continue;
@@ -936,7 +936,7 @@ pub fn equip(game: &mut Game<'_>, creature: u32, item: u32, slot: i32, set: i32)
     if game.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
         return false;
     }
-    let Some(base) = inventory::item(game.world, item).map(|i| i.base_item) else {
+    let Some(base) = game.world.item(item).map(|i| i.base_item) else {
         return false;
     };
     let kind = bitm_base::type_(game.tables(), base);
@@ -945,8 +945,8 @@ pub fn equip(game: &mut Game<'_>, creature: u32, item: u32, slot: i32, set: i32)
         // The ammunition step, at entry (0x006BC87F), ahead of the move's slot test.
         if kind == TYPE_AMMO && !is_made(game.world, item) {
             destroy_made_ammo(game, creature, set);
-            if let Some((main, main_base)) = in_slot(game.world, creature, SLOT_MAIN, set)
-                .and_then(|m| inventory::item(game.world, m).map(|i| (m, i.base_item)))
+            if let Some((main, main_base)) =
+                in_slot(game.world, creature, SLOT_MAIN, set).and_then(|m| game.world.item(m).map(|i| (m, i.base_item)))
             {
                 let shoots = bitm_base::ammo(game.tables(), main_base);
                 if shoots == 0 || shoots != base {
@@ -982,7 +982,7 @@ pub fn equip(game: &mut Game<'_>, creature: u32, item: u32, slot: i32, set: i32)
 /// slot the item went to, none where the move was refused.
 fn equip_move(game: &mut Game<'_>, creature: u32, item: u32, slot: i32, set: i32) -> Option<i32> {
     // [`equip`] has found the item.
-    let mask = bitm_base::equippable_slots(game.tables(), inventory::item(game.world, item)?.base_item);
+    let mask = bitm_base::equippable_slots(game.tables(), game.world.item(item)?.base_item);
     let active = active_set(game.world, creature);
     let (slot, set) = if slot == SLOT_INVALID {
         // The item chooses its slot (`MoveItem`'s 0x00762C40 through `Equipment::FindLocationFor` 0x00797EC0), whose
@@ -1114,11 +1114,11 @@ pub fn unequip(game: &mut Game<'_>, creature: u32, item: u32) -> bool {
     if game.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
         return false;
     }
-    let Some(base) = inventory::item(game.world, item).map(|i| i.base_item) else {
+    let Some(base) = game.world.item(item).map(|i| i.base_item) else {
         return false;
     };
     inventory::with_flags(game, NO_EVENTS | NO_NEW_MARK, |game| {
-        let owner = inventory::item(game.world, item).map_or(OBJECT_INVALID, |i| i.owner);
+        let owner = game.world.item(item).map_or(OBJECT_INVALID, |i| i.owner);
         let slot = game
             .world
             .holdings(owner)
@@ -1142,7 +1142,7 @@ pub fn unequip(game: &mut Game<'_>, creature: u32, item: u32) -> bool {
             if bitm_base::type_(game.tables(), base) == TYPE_AMMO {
                 let set = resolve_set(game.world, creature, set);
                 if let Some((launcher, launcher_base)) = in_slot(game.world, creature, SLOT_MAIN, set)
-                    .and_then(|l| inventory::item(game.world, l).map(|i| (l, i.base_item)))
+                    .and_then(|l| game.world.item(l).map(|i| (l, i.base_item)))
                 {
                     let want = bitm_base::ammo(game.tables(), launcher_base);
                     if want != 0 {
@@ -1260,7 +1260,7 @@ pub(crate) fn ammunition(world: &World, creature: u32) -> Option<u32> {
 /// constructor's.
 pub(crate) fn ammunition_base_item(world: &World, creature: u32) -> i32 {
     ammunition(world, creature)
-        .and_then(|ammo| inventory::item(world, ammo))
+        .and_then(|ammo| world.item(ammo))
         .map_or(0, |i| i.base_item)
 }
 
@@ -1271,6 +1271,6 @@ pub(crate) fn ammunition_base_item(world: &World, creature: u32) -> i32 {
 /// given first (0x006B6F99).
 pub(crate) fn weapon_projectile_offset(world: &World, tables: &dyn Data, creature: u32) -> f32 {
     in_slot(world, creature, SLOT_MAIN, active_set(world, creature))
-        .and_then(|main| inventory::item(world, main))
+        .and_then(|main| world.item(main))
         .map_or(0.0, |main| bitm_base::projectile_offset(tables, main.base_item))
 }

@@ -35,7 +35,7 @@ impl World {
     /// A creature's or the party's money in copper (the Inventory's purse, +0x28 -> +0x90): the party's for a pool
     /// member.
     pub fn money(&self, who: u32) -> i32 {
-        self.holdings(self.pack_of(who)).map(|p| p.purse.money).unwrap_or(0)
+        self.holdings(self.pack_of(who)).map_or(0, |p| p.purse.money)
     }
 
     /// The purse set as given (no clamp).

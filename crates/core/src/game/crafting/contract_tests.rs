@@ -111,9 +111,7 @@ impl Data for NoTrigger {
 fn give<T: Data>(b: &mut Bench<T>, resref: &str, stack: i32) -> u32 {
     b.with(|f| {
         let item = crate::game::items::inventory::make_item(&mut f.game, resref).unwrap();
-        crate::game::items::inventory::item_mut(f.game.world, item)
-            .unwrap()
-            .stack = stack;
+        f.game.world.item_mut(item).unwrap().stack = stack;
         let party = f.game.world.party();
         crate::game::items::inventory::put_in(&mut f.game, party, item);
         item
@@ -269,11 +267,7 @@ fn a_craft_takes_each_ingredients_count_from_the_first_items_of_its_tag() {
         assert_eq!(counts(&mut b), after, "{case}");
         if pack == ONE_THEN_FIVE {
             assert!(b.w.get(made[0]).is_none(), "{case}: the first stack is taken whole");
-            assert_eq!(
-                crate::game::items::inventory::item(&b.w, made[1]).map(|d| d.stack),
-                Some(4),
-                "{case}"
-            );
+            assert_eq!(b.w.item(made[1]).map(|d| d.stack), Some(4), "{case}");
         }
     }
     let (mut b, hero) = learnt(vec![1], NoTrigger);

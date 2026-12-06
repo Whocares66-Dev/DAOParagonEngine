@@ -84,7 +84,9 @@ impl Functions<'_> {
                     if ignore_plot {
                         // The Inventory's Backpack (+0x8) alone, iterated by itself (0x00672676).
                         listed.retain(|&i| {
-                            crate::game::items::inventory::item(self.game.world, i)
+                            self.game
+                                .world
+                                .item(i)
                                 .is_none_or(|d| InventoryList::of(d) == InventoryList::Backpack)
                         });
                     }
@@ -195,7 +197,7 @@ impl Functions<'_> {
             // (0x007404A1); the PlotItems' (+0x18) where that one fell short or for all (0x007404A3..0x007404BE), asked the
             // whole count again (0x007404CF), its items appended (0x007404ED) but not its count. The Money (+0x28) is never
             // walked.
-            let list = |f: &Self, i: u32| crate::game::items::inventory::item(f.game.world, i).map(InventoryList::of);
+            let list = |f: &Self, i: u32| f.game.world.item(i).map(InventoryList::of);
             let (backpack, plot): (Vec<u32>, Vec<u32>) = matches
                 .into_iter()
                 .filter(|&i| list(self, i) != Some(InventoryList::Money))
@@ -262,7 +264,9 @@ impl Functions<'_> {
         let backpack = if self.game.world.is_inventory(o) {
             let mut listed = crate::game::items::inventory::backpack_then_plot(self.game.world, backpack);
             listed.retain(|&i| {
-                crate::game::items::inventory::item(self.game.world, i)
+                self.game
+                    .world
+                    .item(i)
                     .is_none_or(|i| InventoryList::of(i) != InventoryList::Money)
             });
             listed
@@ -292,7 +296,7 @@ impl Functions<'_> {
         let item = m.pop_object()?;
         if crate::game::items::inventory::possessor(self.game.world, from)
             && crate::game::items::inventory::possessor(self.game.world, to)
-            && crate::game::items::inventory::item(self.game.world, item).is_some()
+            && self.game.world.item(item).is_some()
         {
             // g_inventoryFlags (0x00C371B4) is OR'd with 0x10 (NO_CAN_ADD) around ForScript_MoveItem and restored (0x00665FCF); the move is `ForScript_MoveItem`'s call at 0x00665FE4, whose `MoveItemToSlot` is called at 0x00763462.
             crate::game::items::inventory::with_flags(&mut self.game, NO_CAN_ADD, |game| {
@@ -316,7 +320,9 @@ impl Functions<'_> {
         let party = self.game.world.party();
         let mut items: Vec<u32> = crate::game::items::inventory::held(self.game.world, party, OPTION_BACKPACK);
         items.retain(|&i| {
-            crate::game::items::inventory::item(self.game.world, i)
+            self.game
+                .world
+                .item(i)
                 .is_some_and(|d| InventoryList::of(d) == InventoryList::Backpack)
         });
         // Every item the Backpack's iterator yields is noted first (0x00638D86..0x00638E0E), all before any moves.

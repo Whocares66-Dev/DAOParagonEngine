@@ -124,7 +124,7 @@ pub fn backpack_count(world: &World, tables: &dyn Data, tag: &str) -> i32 {
         .filter(|&i| world.get(i).is_some_and(|o| o.tag == tag))
         .map(|i| {
             if crate::game::items::stacking::stacks(world, tables, i) {
-                crate::game::items::inventory::item(world, i).map_or(0, |d| d.stack)
+                world.item(i).map_or(0, |d| d.stack)
             } else {
                 1
             }
@@ -176,7 +176,7 @@ fn use_up(game: &mut Game<'_>, tag: &str, count: i32) {
             break;
         };
         if crate::game::items::stacking::stacks(game.world, game.tables(), item) {
-            let n = left.min(crate::game::items::inventory::item(game.world, item).map_or(0, |d| d.stack));
+            let n = left.min(game.world.item(item).map_or(0, |d| d.stack));
             left -= n;
             crate::game::items::inventory::remove_item(game, item, n);
         } else {

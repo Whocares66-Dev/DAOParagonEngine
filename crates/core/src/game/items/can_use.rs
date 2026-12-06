@@ -10,7 +10,6 @@
 
 use crate::game::Game;
 use crate::game::combat::{TOTAL, read_unsigned};
-use crate::game::items::inventory;
 use crate::game::party::membership;
 use crate::scripting::delivery::through_functions;
 use crate::scripting::value::OBJECT_INVALID;
@@ -177,8 +176,7 @@ pub fn item_restriction_answer(game: &mut Game<'_>, creature: u32, item: u32, pr
     }
     game.world
         .creature(creature)
-        .map(|o| o.gear.item_condition_result)
-        .unwrap_or(0)
+        .map_or(0, |o| o.gear.item_condition_result)
 }
 
 /// `CCCreature::MeetsItemPropertyCondition` (0x006ACF60), the interface's question for one of an item's restrictions
@@ -191,11 +189,7 @@ pub fn meets_item_property_condition(game: &mut Game<'_>, creature: u32, item: u
 /// Whether the quickbar's lock keeps a creature from an item with an ability (0x006AE93B): the bar locked (`LockQuickslotBar`, its
 /// party data's byte, which `CCCreatureStats::IsQuickbarLocked` 0x0071A1D0 answers, 0 for a creature with no party data), unless it may change its equipment (creature +0x5F4, `SetCanChangeEquipment`).
 pub fn quickbar_locked_out(world: &World, creature: u32) -> bool {
-    let can_change = world
-        .creature(creature)
-        .map(|o| i32::from(o.gear.can_change_equipment))
-        .unwrap_or(1)
-        != 0;
+    let can_change = world.creature(creature).is_none_or(|o| o.gear.can_change_equipment);
     !can_change && world.interface().quickbars.get(&creature).is_some_and(|b| b.locked)
 }
 
@@ -217,7 +211,7 @@ pub(crate) fn can_use_item(game: &mut Game<'_>, creature: u32, item: u32) -> boo
     if game.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
         return false;
     }
-    let Some(i) = inventory::item(game.world, item) else {
+    let Some(i) = game.world.item(item) else {
         return false;
     };
     let (damaged, ability, base, material) = (i.damaged, i.ability, i.base_item, i.material);
@@ -229,15 +223,15 @@ pub(crate) fn can_use_item(game: &mut Game<'_>, creature: u32, item: u32) -> boo
     let d = game.tables();
     if !ignores_requirements(d, &properties) {
         let in_pool = membership::in_pool(game.world, creature);
+        let has_magic = game.world.abilities(creature).is_some_and(|o| o.holds(COMBAT_MAGIC));
+        let strength = life::property(game.world, d, creature, 1, TOTAL).unwrap_or(0.0);
+        let magic = life::property(game.world, d, creature, 4, TOTAL).unwrap_or(0.0);
+        let has = |a: i32| a == COMBAT_MAGIC && has_magic;
+        let total = |p: i32| if p == 1 { strength } else { magic };
         for index in 0..requirement_count(d, base) {
-            let has_magic = game.world.abilities(creature).is_some_and(|o| o.holds(COMBAT_MAGIC));
-            let strength = life::property(game.world, game.tables(), creature, 1, TOTAL).unwrap_or(0.0);
-            let magic = life::property(game.world, game.tables(), creature, 4, TOTAL).unwrap_or(0.0);
-            let has = |a: i32| a == COMBAT_MAGIC && has_magic;
-            let total = |p: i32| if p == 1 { strength } else { magic };
             let (property, value) = item_requirement(d, base, material, index, Some((&has, &total)));
-            let total = life::property(game.world, game.tables(), creature, property, TOTAL).unwrap_or(0.0);
-            if !meets_item_requirement(total, value, in_pool) {
+            let held = life::property(game.world, d, creature, property, TOTAL).unwrap_or(0.0);
+            if !meets_item_requirement(held, value, in_pool) {
                 return false;
             }
         }
@@ -252,7 +246,10 @@ pub(crate) fn can_use_item(game: &mut Game<'_>, creature: u32, item: u32) -> boo
     let tag = game.world.get(creature).map_or("", |o| o.tag.as_str());
     let item_slots = bitm_base::equippable_slots(d, base);
     slot_fits(item_slots, available_slots(d, tag))
-        && inventory::item(game.world, item).is_some_and(|i| stack_free_to(i.stack, &i.reservations, creature))
+        && game
+            .world
+            .item(item)
+            .is_some_and(|i| stack_free_to(i.stack, &i.reservations, creature))
 }
 
 /// `GuiFSCommand::CreatureCanUseItem` 0x00715180, the interface's "<creature> <item>": [`can_use_item`], the number

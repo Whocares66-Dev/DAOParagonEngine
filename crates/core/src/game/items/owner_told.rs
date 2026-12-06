@@ -153,7 +153,7 @@ fn party_item_added(game: &mut Game<'_>, item: u32) {
         }
     }
     if flags & NO_NEW_MARK == 0
-        && let Some(i) = inventory::item_mut(game.world, item)
+        && let Some(i) = game.world.item_mut(item)
     {
         i.newly_acquired = true;
     }

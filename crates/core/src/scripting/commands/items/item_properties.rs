@@ -90,13 +90,7 @@ mod tests {
             crate::game::items::item_props::item_properties(f.game.world, item),
             [(10, 3), (12, 1)]
         );
-        assert_eq!(
-            crate::game::items::inventory::item(f.game.world, item)
-                .unwrap()
-                .props
-                .property_effects,
-            [100, 101]
-        );
+        assert_eq!(f.game.world.item(item).unwrap().props.property_effects, [100, 101]);
         assert_eq!(on_hero(f.game.world, hero), [100, 101]);
         assert_eq!(shown(f.game.world, item), [10]);
         assert!(crate::game::effects::property_vfx::is_current_vfx_property(
@@ -121,13 +115,7 @@ mod tests {
             12
         ));
         assert_eq!(on_hero(f.game.world, hero), [100]);
-        assert_eq!(
-            crate::game::items::inventory::item(f.game.world, item)
-                .unwrap()
-                .props
-                .property_effects,
-            [100]
-        );
+        assert_eq!(f.game.world.item(item).unwrap().props.property_effects, [100]);
     }
 
     /// The property's own visual (+0x6CC at its index) comes off the item (0x00757E08); the shown on-hit one stays.
@@ -178,13 +166,7 @@ mod tests {
             crate::game::items::item_props::item_properties(f.game.world, item),
             [(12, 2), (13, 3)]
         );
-        assert_eq!(
-            crate::game::items::inventory::item(f.game.world, item)
-                .unwrap()
-                .props
-                .property_effects,
-            [101, 102]
-        );
+        assert_eq!(f.game.world.item(item).unwrap().props.property_effects, [101, 102]);
         assert_eq!(on_hero(f.game.world, hero), [101, 102]);
     }
 
@@ -286,13 +268,7 @@ mod tests {
         f.game.tables = Some(&data);
         add(&mut f, item, 14, 5);
         assert!(f.game.world.effects(hero).unwrap().is_empty());
-        assert_eq!(
-            crate::game::items::inventory::item(f.game.world, item)
-                .unwrap()
-                .props
-                .property_effects,
-            [-1]
-        );
+        assert_eq!(f.game.world.item(item).unwrap().props.property_effects, [-1]);
     }
 
     /// A worn item: `ForScript_AddItemProperty` (0x006AC9A0) adds and applies the new last entry to the wearer, created by
@@ -313,10 +289,7 @@ mod tests {
         assert_eq!(made.len(), 3, "{made:?}");
         assert_eq!(made[..2], [100, 101]);
         assert_eq!(
-            crate::game::items::inventory::item(f.game.world, item)
-                .unwrap()
-                .props
-                .property_effects,
+            f.game.world.item(item).unwrap().props.property_effects,
             [100, 101, made[2]]
         );
         let e = f
@@ -380,13 +353,7 @@ mod tests {
             [(14, 2)]
         );
         assert_eq!(on_hero(f.game.world, hero), [100]);
-        assert_eq!(
-            crate::game::items::inventory::item(f.game.world, item)
-                .unwrap()
-                .props
-                .property_effects,
-            [100]
-        );
+        assert_eq!(f.game.world.item(item).unwrap().props.property_effects, [100]);
     }
 
     /// An object that is not an item (`GetItemById` null, the JZ at 0x00665306) changes nothing: the hero given in its place
@@ -399,7 +366,7 @@ mod tests {
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&data);
         add(&mut f, hero, 14, 5);
-        assert!(crate::game::items::inventory::item(f.game.world, hero).is_none());
+        assert!(f.game.world.item(hero).is_none());
         assert_eq!(on_hero(f.game.world, hero), [100]);
         assert_eq!(
             crate::game::items::item_props::item_properties(f.game.world, item),
@@ -435,13 +402,7 @@ mod tests {
             crate::game::items::item_props::item_properties(f.game.world, item),
             [(13, 3), (14, 4)]
         );
-        assert_eq!(
-            crate::game::items::inventory::item(f.game.world, item)
-                .unwrap()
-                .props
-                .property_effects,
-            [102, 103]
-        );
+        assert_eq!(f.game.world.item(item).unwrap().props.property_effects, [102, 103]);
     }
 
     /// With no wearer (the JZ at 0x006653E0) neither `RemovePropertyEffects` nor `ApplyLastOnHitPropertyVfx` runs: the
@@ -527,13 +488,7 @@ mod tests {
             crate::game::items::item_props::item_properties(f.game.world, item),
             [(14, 2), (13, 4)]
         );
-        assert_eq!(
-            crate::game::items::inventory::item(f.game.world, item)
-                .unwrap()
-                .props
-                .property_effects,
-            [100, -1]
-        );
+        assert_eq!(f.game.world.item(item).unwrap().props.property_effects, [100, -1]);
         assert_eq!(
             crate::game::effects::property_vfx::property_vfx_id(f.game.world, item, 1),
             -1
@@ -559,13 +514,7 @@ mod tests {
         assert!(f.game.world.effects(hero).unwrap().is_empty());
         assert_eq!(shown(f.game.world, item), [12]);
         assert!(crate::game::effects::property_vfx::property_vfx_id(f.game.world, item, 1) > 0);
-        assert_eq!(
-            crate::game::items::inventory::item(f.game.world, item)
-                .unwrap()
-                .props
-                .property_effects,
-            [100, -1]
-        );
+        assert_eq!(f.game.world.item(item).unwrap().props.property_effects, [100, -1]);
     }
 
     /// The item is the outer item (`PUSH ESI` at 0x006AC9F5): the effect on the wearer is created by the item, kept while
@@ -588,13 +537,7 @@ mod tests {
         assert_eq!(effects[0].creator, item);
         assert_eq!(effects[0].duration_type, DURATION_EQUIPPED);
         let id = effects[0].id;
-        assert_eq!(
-            crate::game::items::inventory::item(f.game.world, item)
-                .unwrap()
-                .props
-                .property_effects,
-            [id]
-        );
+        assert_eq!(f.game.world.item(item).unwrap().props.property_effects, [id]);
     }
 
     /// `ScriptBackend::ForScript_GetItemPropertyPower` 0x007556D0: every entry with the id adds its power (the loop goes on

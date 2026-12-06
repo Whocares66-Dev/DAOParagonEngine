@@ -150,7 +150,7 @@ pub(crate) fn merge_stack(world: &mut World, tables: &dyn Data, stack: u32, arri
     if !records(world, tables).can_stack(arriving, stack) {
         return Merge::Refused;
     }
-    let (Some(there), Some(coming)) = (inventory::item(world, stack), inventory::item(world, arriving)) else {
+    let (Some(there), Some(coming)) = (world.item(stack), world.item(arriving)) else {
         return Merge::Refused;
     };
     if there.props.infinite {
@@ -158,13 +158,13 @@ pub(crate) fn merge_stack(world: &mut World, tables: &dyn Data, stack: u32, arri
     }
     let most = max_stack(world, tables, stack);
     let sum = there.stack + coming.stack;
-    if let Some(s) = inventory::item_mut(world, stack) {
+    if let Some(s) = world.item_mut(stack) {
         s.stack = sum.min(most);
     }
     if sum <= most {
         return Merge::Whole;
     }
-    if let Some(a) = inventory::item_mut(world, arriving) {
+    if let Some(a) = world.item_mut(arriving) {
         a.stack = sum - most;
     }
     Merge::Part
@@ -196,16 +196,16 @@ pub(super) fn merge_onto(world: &mut World, tables: &dyn Data, to: u32, item: u3
 /// by `n`, unless it is infinite (+0x650), which keeps its count and gives any `n`, neither clamped to StackSize nor cut
 /// into stacks. None for a count that is no part of the stack ([`Removal::of`]): the caller takes the whole item.
 pub(crate) fn split_off(game: &mut Game<'_>, item: u32, n: i32) -> Option<u32> {
-    let data = inventory::item(game.world, item)?;
+    let data = game.world.item(item)?;
     let (infinite, stack, holder) = (data.props.infinite, data.stack, data.owner);
     if Removal::of(stack, infinite, n) == Removal::Whole {
         return None;
     }
     let id = inventory::copy_from(game, item)?; // 0x007597AE, 0x00759825
-    if let Some(c) = inventory::item_mut(game.world, id) {
+    if let Some(c) = game.world.item_mut(id) {
         c.stack = n;
     }
-    if !infinite && let Some(i) = inventory::item_mut(game.world, item) {
+    if !infinite && let Some(i) = game.world.item_mut(item) {
         i.stack -= n;
     }
     if game.world.get(holder).is_some() {

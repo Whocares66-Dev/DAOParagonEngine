@@ -6,7 +6,6 @@ use super::placeable::{placeable_action, state_of};
 use crate::ai::ai_level;
 use crate::game::effects::projectiles;
 use crate::game::effects::shimmer;
-use crate::game::items::inventory;
 use crate::game::party::selection;
 use crate::math::Mat4;
 use crate::math::Vec2;
@@ -275,7 +274,7 @@ impl Functions<'_> {
     pub fn placeable_on_anim_event_projectile_load(&mut self, o: u32) -> Option<u32> {
         let p = self.game.world.holdings(o)?;
         let (item, kind) = p.inventory.iter().find_map(|&item| {
-            let base = inventory::item(self.game.world, item)?.base_item;
+            let base = self.game.world.item(item)?.base_item;
             let row = bitm_base::projectile(self.game.tables(), base);
             (row != 0).then_some((item, row))
         })?;
@@ -285,7 +284,7 @@ impl Functions<'_> {
             .script_state(item)
             .and_then(|i| i.locals.ints.get("ITEM_CRUST").copied())
             .unwrap_or(0);
-        let base_item = inventory::item(self.game.world, item).map_or(0, |i| i.base_item);
+        let base_item = self.game.world.item(item).map_or(0, |i| i.base_item);
         // Its own area (`GetArea`); the start takes the controlled creature's where that is none (`add_projectile`).
         let area = self
             .game
