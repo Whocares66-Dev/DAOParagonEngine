@@ -1867,8 +1867,8 @@ fn a_decapitation_places_the_blood_on_a_creature_that_bleeds() {
 
 /// When a clip's weapon-blocked event comes to a creature whose model is drawn at level of detail 2 or nearer, the
 /// creature shall immediately place visual row 8 on itself, once; a creature drawn farther shall place nothing, and one
-/// with no model (level -1) places it. [OnAnimEventWeaponBlocked 0x006A5B70: IsModelLevelAtMost2 0x007C4990 `CMP EAX, 2;
-/// SETLE`, the row at 0x006A5BBC]
+/// with no model (level -1) places it. [OnAnimEventWeaponBlocked 0x006A5B70: IsModelLevelAtMost2 0x007C4990 `CMP EAX,
+/// 2; SETLE`, the row at 0x006A5BBC]
 #[test]
 fn a_blocked_weapon_sparks_on_a_creature_drawn_near() {
     for (level, placed) in [(Some(0), true), (Some(2), true), (Some(3), false), (None, true)] {

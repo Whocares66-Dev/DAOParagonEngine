@@ -55,7 +55,8 @@ fn added_projectile(w: &mut World, row: i32, area: u32, source: Vec3, set: impl 
     .0
 }
 
-/// `FireProjectile` of `row` from the origin toward `point` by `by`, with no target, no crust and no wide angle: its id.
+/// `FireProjectile` of `row` from the origin toward `point` by `by`, with no target, no crust and no wide angle: its
+/// id.
 fn fire_at(f: &mut Functions<'_>, row: i32, point: Vec3, by: u32) -> u32 {
     crate::game::effects::projectiles::fire_projectile(
         f.game.world,
@@ -816,10 +817,10 @@ fn a_projectile_flown_over_1000_m_ends_with_no_impact() {
     }
 }
 
-/// When a shooting placeable's loaded projectile is launched, the projectile shall leave from the placeable's crust hook 2
-/// with that node's turn, the constructor's hook no placeable load writes; a creature's attack holds its arrow at `Prop01`
-/// (hook 0). [CProjectile::CProjectile 0x007E8410: `mov [esi+0x4b4], 2` at 0x007E8540; CCPlaceable::OnAnimEventProjectileLoad
-/// 0x00751410 writes no +0x4B4; GetCasterHoldNode 0x007E6DA0; Launch 0x007E80E0]
+/// When a shooting placeable's loaded projectile is launched, the projectile shall leave from the placeable's crust
+/// hook 2 with that node's turn, the constructor's hook no placeable load writes; a creature's attack holds its arrow
+/// at `Prop01` (hook 0). [CProjectile::CProjectile 0x007E8410: `mov [esi+0x4b4], 2` at 0x007E8540;
+/// CCPlaceable::OnAnimEventProjectileLoad 0x00751410 writes no +0x4B4; GetCasterHoldNode 0x007E6DA0; Launch 0x007E80E0]
 #[test]
 fn a_placeables_projectile_leaves_from_its_crust_hook_2() {
     use crate::game::effects::projectiles::{caster_hold_node, launch_projectile};
@@ -850,9 +851,9 @@ fn a_placeables_projectile_leaves_from_its_crust_hook_2() {
     assert_eq!(p.phase, Phase::Flying);
 }
 
-/// While a projectile is held its weapon trails shall be off, in flight on, from its arrival off; and a projectile with a
-/// crust effect shall never trail. [CProjectile::SetWeaponTrailsActive 0x007E7FC0: nothing where the effect handle +0x484
-/// is set (0x007E7FE2); Start 0x007E8700 pushes 0 (0x007E879B), Launch 0x007E80E0 1, Arrive 0x007E90B0 0]
+/// While a projectile is held its weapon trails shall be off, in flight on, from its arrival off; and a projectile with
+/// a crust effect shall never trail. [CProjectile::SetWeaponTrailsActive 0x007E7FC0: nothing where the effect handle
+/// +0x484 is set (0x007E7FE2); Start 0x007E8700 pushes 0 (0x007E879B), Launch 0x007E80E0 1, Arrive 0x007E90B0 0]
 #[test]
 fn a_projectile_trails_in_flight_unless_it_carries_a_crust() {
     use crate::game::effects::projectiles::weapon_trails_on;
@@ -865,8 +866,8 @@ fn a_projectile_trails_in_flight_unless_it_carries_a_crust() {
 }
 
 /// When the projectiles are cleared (a cut's start, the light loading's reset, an area's destruction), the projectile
-/// manager shall remove every projectile, held or flying, with no impact then or at any later update, and tell the host to
-/// drop every drawing of one. [`ClearProjectiles` 0x00442940 = `RemoveAllProjectiles` 0x006799A0: `RemoveProjectile`
+/// manager shall remove every projectile, held or flying, with no impact then or at any later update, and tell the host
+/// to drop every drawing of one. [`ClearProjectiles` 0x00442940 = `RemoveAllProjectiles` 0x006799A0: `RemoveProjectile`
 /// 0x00679B90 on each active id; called from `CutscenePlayer::Update` 0x007E3D30, `ResetWorldForLoad` 0x006C5E40 and
 /// `CCArea::DestroyContents` 0x00684760]
 #[test]
@@ -883,11 +884,11 @@ fn cleared_projectiles_go_with_no_impact() {
     assert!(impacts(&mut w).is_empty(), "no impact lands");
 }
 
-/// When a projectile's attack impact has a result other than 0, 3 and 5, the projectile shall queue the on-hit events its
-/// load built, to the impact's receiver, after the ATTACK_IMPACT, and then hold none: a sweep's impact sends them, the
-/// arrival's after it sends none; with a result of 0, 3 or 5 it sends none and keeps them. [CProjectile::RaiseAttackImpact
-/// 0x007E87C0: the test of the result, the walk over +0x4F8 queued by `AddEventDeltaTime(0, 0, receiver, receiver, 10,
-/// ..)`, the list cleared]
+/// When a projectile's attack impact has a result other than 0, 3 and 5, the projectile shall queue the on-hit events
+/// its load built, to the impact's receiver, after the ATTACK_IMPACT, and then hold none: a sweep's impact sends them,
+/// the arrival's after it sends none; with a result of 0, 3 or 5 it sends none and keeps them.
+/// [CProjectile::RaiseAttackImpact 0x007E87C0: the test of the result, the walk over +0x4F8 queued by
+/// `AddEventDeltaTime(0, 0, receiver, receiver, 10, ..)`, the list cleared]
 #[test]
 fn a_shots_on_hit_events_go_to_the_receiver_once() {
     /// Fixture: an on-hit event of the load's, as `BuildOnHitEvents` makes it.
@@ -1157,9 +1158,9 @@ fn the_impacts_objects_are_the_event_target_then_the_struck() {
     }
 }
 
-/// When a projectile raises ATTACK_IMPACT, the projectile shall immediately give it as its vector 0 where the projectile
-/// is as it raises it: for a sweep the place its step began. [RaiseAttackImpact 0x007E87C0: SetVector(0) of +0x120 at
-/// 0x007E8871, no area; SweepCollision 0x007E900D before SetPosition 0x007E94BA]
+/// When a projectile raises ATTACK_IMPACT, the projectile shall immediately give it as its vector 0 where the
+/// projectile is as it raises it: for a sweep the place its step began. [RaiseAttackImpact 0x007E87C0: SetVector(0) of
+/// +0x120 at 0x007E8871, no area; SweepCollision 0x007E900D before SetPosition 0x007E94BA]
 #[test]
 fn the_impacts_place_is_where_the_projectile_is() {
     let (mut w, id, _, _) = impacting(0);
@@ -1687,8 +1688,8 @@ fn a_stuck_arrows_offset_is_its_hooks_in_the_hooks_frame() {
     }
 }
 
-/// If the arrow's model lacks either node, then the projectile shall put it at the hook's origin, unturned, whatever the
-/// result. [StickInTarget 0x007E79D0: 0x007E7B1D, 0x007E7B28]
+/// If the arrow's model lacks either node, then the projectile shall put it at the hook's origin, unturned, whatever
+/// the result. [StickInTarget 0x007E79D0: 0x007E7B1D, 0x007E7B28]
 #[test]
 fn an_arrow_without_both_nodes_sticks_at_the_hooks_origin() {
     // (case, blocked or missed)
@@ -1923,8 +1924,9 @@ impl crate::world::game::Data for Projectiles {
 /// Fixture: the prj_base row whose model does not load.
 const BROKEN_ROW: i32 = 9;
 
-/// Fixture for `CProjectile::LoadModel` (0x007E7390): prj_base's rows 0, `MEASURED_ROW` and `BROKEN_ROW`, each flying at
-/// 10 m/s. The measured row's model loads with a box 0.9 long and 0.2 wide; the others' models do not load and have no box.
+/// Fixture for `CProjectile::LoadModel` (0x007E7390): prj_base's rows 0, `MEASURED_ROW` and `BROKEN_ROW`, each flying
+/// at 10 m/s. The measured row's model loads with a box 0.9 long and 0.2 wide; the others' models do not load and have
+/// no box.
 struct ModelRows;
 
 /// Fixture: the row whose model loads and is measured.
@@ -1987,8 +1989,9 @@ const MIN_SPAN: f32 = 1e-9;
 /// Fixture: how near a segment passes the test scene's shape of a creature for the scene to report it, m.
 const SHAPE_RADIUS: f32 = 0.5;
 
-/// The host's `RaycastObjectIds` over a test scene of one round shape for each creature of `world` (alive or not): the ids of
-/// those a segment passes within [`SHAPE_RADIUS`] of in the plane, nearest the start first, and the masks and segments asked.
+/// The host's `RaycastObjectIds` over a test scene of one round shape for each creature of `world` (alive or not): the
+/// ids of those a segment passes within [`SHAPE_RADIUS`] of in the plane, nearest the start first, and the masks and
+/// segments asked.
 fn creature_shapes(
     asked: &std::cell::RefCell<Vec<(Vec3, Vec3, u32)>>,
 ) -> impl FnMut(&World, Vec3, Vec3, u32) -> Vec<u32> {
@@ -2083,7 +2086,8 @@ fn firing_world() -> (World, u32, u32) {
     (world, me, them)
 }
 
-/// Fixture: where the wide-model test's creature stands along the path, the path's end, the frame and the time flown, in m, m, s, s.
+/// Fixture: where the wide-model test's creature stands along the path, the path's end, the frame and the time flown,
+/// in m, m, s, s.
 const HALFWAY: f32 = 10.0;
 
 /// Fixture: where the path ends, m.

@@ -1,11 +1,10 @@
 //! The effects' requirements: a holder's effects suspended and resumed whole. The holder made inactive and active
-//! (`CCObject::SetActive` 0x00698CD0), hidden and shown (`CCObject::SetVisible` 0x0069A950), a cutscene actor's hide and
-//! show (`CCCreature::SetEffectsActive` 0x006A0F10), a creature's moves between areas
+//! (`CCObject::SetActive` 0x00698CD0), hidden and shown (`CCObject::SetVisible` 0x0069A950), a cutscene actor's hide
+//! and show (`CCCreature::SetEffectsActive` 0x006A0F10), a creature's moves between areas
 //! (`SetEquippedItemsEffectsActive` 0x006A00D0) and a load's placement suspend or resume them inside the call, as the
 //! exe does; the suspension is `RemoveAllEffects` 0x007A1710 (the walk `RemoveAllEffectsKeep` 0x007A15E0), the resume
-//! `ApplyAllEffects` 0x007A17D0. What a resume plays of the top
-//! effect's animation and gives back of a sync half is the execute-effect sub-action's and the sync pairs', in
-//! `animation.rs`.
+//! `ApplyAllEffects` 0x007A17D0. What a resume plays of the top effect's animation and gives back of a sync half is the
+//! execute-effect sub-action's and the sync pairs', in `animation.rs`.
 
 use super::*;
 use crate::game::effects::suspend::set_effects_active;
@@ -712,8 +711,9 @@ fn a_loaded_effect_raises_no_event_when_its_holders_placement_applies_it() {
 
 // The set-up and rows these requirements alone use.
 
-/// A scripted effect (type 1013, permanent) by `holder` with `row` in its engine int 2 (`EFFECT_INTEGER_VFX`), held through
-/// the add (0x007A1920 -> 0x007A0E30 -> `RaiseApplyEffect` 0x0079FE90) with the holder's events byte on; the scripts' log.
+/// A scripted effect (type 1013, permanent) by `holder` with `row` in its engine int 2 (`EFFECT_INTEGER_VFX`), held
+/// through the add (0x007A1920 -> 0x007A0E30 -> `RaiseApplyEffect` 0x0079FE90) with the holder's events byte on; the
+/// scripts' log.
 fn hold_scripted(world: &mut World, holder: u32, row: i32) -> Vec<String> {
     rule(world, None, |f| {
         let mut e = crate::game::effects::record::new_effect(f.game.world, f.game.tables, TYPE_DAMAGE, holder);

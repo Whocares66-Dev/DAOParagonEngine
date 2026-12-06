@@ -1,7 +1,7 @@
 //! The effects' requirements (the effects as the exe has them, GOG 1.05), each the description of the one test that
-//! checks it, a file a subject under `contract_tests/`: an effect's life (made, applied, told, its totals, its time, the
-//! manager's walk), its removal, the queries over a holder's list and its save, a holder's suspension and resume, the
-//! top animation and the sync pairs, the death, the visuals, the hand items, the model rebuilds, the paperdoll, the
+//! checks it, a file a subject under `contract_tests/`: an effect's life (made, applied, told, its totals, its time,
+//! the manager's walk), its removal, the queries over a holder's list and its save, a holder's suspension and resume,
+//! the top animation and the sync pairs, the death, the visuals, the hand items, the model rebuilds, the paperdoll, the
 //! projectiles.
 //!
 //! Each requirement is one sentence, `[scope] [condition] the <component> shall <timing> <response>.`, with the exe
@@ -26,8 +26,8 @@
 //! - the sync pairs: the two halves of a sync ability and what a half takes of its holder ([`super::sync_pair`]);
 //! - the death sub-action: the death effect's play, DEATH, the death tables, the revive and a spawn read dead
 //!   ([`super::death`]);
-//! - the creature: the effects' side of a creature's own rules, its death and revive hooks, a spawn read dead, the blood
-//!   of its death animations' events ([`super::death`], [`super::engine_adds`]);
+//! - the creature: the effects' side of a creature's own rules, its death and revive hooks, a spawn read dead, the
+//!   blood of its death animations' events ([`super::death`], [`super::engine_adds`]);
 //! - the projectile manager: the projectiles' making and their updates ([`super::projectiles`]);
 //! - the projectile: one projectile's flight, its strikes, its impact and where it sticks ([`super::projectiles`]);
 //! - the paperdoll: what the figure is given of the hero's visuals ([`super::paperdoll`]);
@@ -41,8 +41,8 @@
 //! One vocabulary, below: a world and its holders ([`holder`], [`drawn`], [`holding`]), the effects they list
 //! ([`held`]); a script command through [`cmd`] (one command) or [`run`] (a script of several), each with the holders'
 //! event scripts at hand; a rule called directly through [`rule`]; an update through [`update`] (one holder's) or
-//! [`frame`] (the frame's pass, every holder the frame reaches and every death's step). The holders' event script is the
-//! one of [`table`]: "keeper" prints its event's type, the event's effect's type, integer 0 and id, and whether its
+//! [`frame`] (the frame's pass, every holder the frame reaches and every death's step). The holders' event script is
+//! the one of [`table`]: "keeper" prints its event's type, the event's effect's type, integer 0 and id, and whether its
 //! object has any effect; "rejecter" then marks the effect invalid.
 //!
 //! # Open list
@@ -56,8 +56,8 @@
 //!    tree is an impact alone, takes it away at the effect's first update (`FitDurationToVisual` 0x0079FA70, from
 //!    0x0079FBDC); Paragon tells the host of none (`visuals::make_named`). Tests: visuals::
 //!    a_visual_effects_first_update_fits_its_duration_to_its_visual (the row "an instant scripted one is started and
-//!    goes"), visuals::an_effect_that_cannot_show_its_row_has_it_cleared (the rows "an instant scripted effect far off",
-//!    "an instant paralysis far off").
+//!    goes"), visuals::an_effect_that_cannot_show_its_row_has_it_cleared (the rows "an instant scripted effect far
+//!    off", "an instant paralysis far off").
 //! 2. A visual whose handle the visual effects manager no longer finds is made again by `IsVisualUnstarted` 0x0079F330
 //!    (0x0079F369); Paragon's host keeps every picture it is told to show, so the branch is not ported. Tests: none
 //!    states it; suspension::effects_applied_again_show_their_stopped_visuals (the row "a scripted type's still made,
@@ -94,7 +94,8 @@
 //! 10. A projectile whose model fails: `CProjectile::Start` writes +0x444 = 1 (0x007E8747) over `MarkForRemoval`'s 2
 //!     (0x007E6850) unless the manager's update saw the 2 first; on the threaded load the two race the frame in the
 //!     exe. The requirements take the order Paragon's load gives (the mark kept); the exe's is settled only by a broken
-//!     row measured in the running game. Tests: projectiles::a_projectile_whose_model_fails_goes_at_the_first_update_with_game_time.
+//!     row measured in the running game. Tests:
+//!     projectiles::a_projectile_whose_model_fails_goes_at_the_first_update_with_game_time.
 //! 11. A negative individual-impact delay at the day's start is carried into the next day (0x00A35B90); the
 //!     requirement states only that it is not due within 1000 s. Tests:
 //!     projectiles::a_negative_individual_impact_delay_is_due_at_once_within_the_day (the row "at the day's start").
@@ -103,21 +104,21 @@
 //!     projectiles::a_ballistic_projectile_lands_on_its_point_or_is_removed_at_its_launch.
 //! 13. The summon redirect (`holder::summon_redirect`, `SelectDefaultCharacter` 0x0060C890; `summon_effect_object`,
 //!     `GetSummonEffectObject` 0x006BCE50) has no caller in core or the app; its requirements ask the rule at its
-//!     boundary until the interface's screens call it. Tests: life::a_summons_link_object_is_its_one_links_first_object,
-//!     life::a_summons_screens_open_on_its_links_object.
+//!     boundary until the interface's screens call it. Tests:
+//!     life::a_summons_link_object_is_its_one_links_first_object, life::a_summons_screens_open_on_its_links_object.
 //! 14. Whether `ApplyEffect` 0x007A0E30 tells the holder its effects changed when an apply-again walk reaches a listed
-//!     effect (`ForEachMatchingEffect` 0x0079F5D0 calls slot 0x34 for neither answer 0 nor 3): no row asserts it. Tests:
-//!     none states it; suspension::a_resume_makes_the_listed_visuals_in_order_with_no_event asserts the resume's mark
-//!     (slot 0x34, 0x007A16C5), not the walk's.
+//!     effect (`ForEachMatchingEffect` 0x0079F5D0 calls slot 0x34 for neither answer 0 nor 3): no row asserts it.
+//!     Tests: none states it; suspension::a_resume_makes_the_listed_visuals_in_order_with_no_event asserts the resume's
+//!     mark (slot 0x34, 0x007A16C5), not the walk's.
 //! 15. The revive's other steps (the hard command clear, the dead time, CREATURE_SPAWN_DEAD) and the stealth mark's
 //!     reach into an item's property visual are the creature's and the items' areas, not requirements here. Tests:
 //!     none.
 //! 16. When a death's clip begins: the requirements above time the death's step from the host's clip ([`play_death`]),
 //!     and no requirement states when the host begins it. The app begins it at the first frame it finds the creature
 //!     dead (paragon/src/scripting/death.rs `die`); the exe at sub-action 51's first tick (`ExecuteEffect` 0x007AAC10,
-//!     0x007AACD3), which runs at the dying creature's first update with its ExecuteEffect under way. A reading to make:
-//!     the frame of that first tick against the frame the health reaches 0 (with item 6). Tests: none; the game's flows
-//!     play it as the app does (flows/contract_tests.rs, its open item 4).
+//!     0x007AACD3), which runs at the dying creature's first update with its ExecuteEffect under way. A reading to
+//!     make: the frame of that first tick against the frame the health reaches 0 (with item 6). Tests: none; the game's
+//!     flows play it as the app does (flows/contract_tests.rs, its open item 4).
 //!
 //! [`play_death`]: crate::game::effects::death::play_death
 
@@ -252,7 +253,8 @@ fn hold_visual(world: &mut World, holder: u32, id: i32) {
     hand(world, None, holder, vfx);
 }
 
-/// Lists on `holder` a permanent effect of `kind` whose visual `StartEffectVisual` made of [`START_ROW`] (engine int 2).
+/// Lists on `holder` a permanent effect of `kind` whose visual `StartEffectVisual` made of [`START_ROW`] (engine int
+/// 2).
 fn hold_started_visual(world: &mut World, holder: u32, kind: i32, id: i32) {
     let mut e = held(kind, DURATION_PERMANENT, 0, holder, id);
     e.engine.set_ints(vec![0, 0, START_ROW]);
@@ -371,8 +373,8 @@ fn set(w: &mut World, caller: u32, setter: u16, effect: Value, index: i32, value
         .remove(0)
 }
 
-/// `ApplyEffectOnObject(duration type, effect, target, duration, creator, ability 0)` by `caller`, its creator: what the
-/// scripts printed before the command returned.
+/// `ApplyEffectOnObject(duration type, effect, target, duration, creator, ability 0)` by `caller`, its creator: what
+/// the scripts printed before the command returned.
 fn apply(
     w: &mut World,
     data: Option<&dyn Data>,
@@ -420,9 +422,9 @@ fn apply_kind(
     apply_by(w, data, target, target, kind, duration_type, duration)
 }
 
-/// `ApplyEffectVisualEffect(creator, target, row, duration type, duration 0, ability 0)` on `c` by itself: a visual effect
-/// of any duration type, the innate one (5) too, which `ApplyEffectOnObject` cannot make (`CGameEffect::Prepare` 0x0065C760
-/// keeps the types 1 to 4 and 6 and makes any other permanent).
+/// `ApplyEffectVisualEffect(creator, target, row, duration type, duration 0, ability 0)` on `c` by itself: a visual
+/// effect of any duration type, the innate one (5) too, which `ApplyEffectOnObject` cannot make (`CGameEffect::Prepare`
+/// 0x0065C760 keeps the types 1 to 4 and 6 and makes any other permanent).
 fn apply_visual(w: &mut World, c: u32, row: i32, duration_type: i32) {
     let args = [
         Value::Object(c),
@@ -632,8 +634,8 @@ fn listed_ids(w: &World, o: u32) -> Vec<i32> {
     w.effects(o).unwrap().iter().map(|e| e.id).collect()
 }
 
-/// The effects a script sees on an object: those not invalid (`CollectMatchingEffects` 0x00A64950, includeInvalid 0). An
-/// ended one stays listed, invalid, until its holder's next update (`EndEffect` 0x007A0A90 answers 3).
+/// The effects a script sees on an object: those not invalid (`CollectMatchingEffects` 0x00A64950, includeInvalid 0).
+/// An ended one stays listed, invalid, until its holder's next update (`EndEffect` 0x007A0A90 answers 3).
 fn effect_on(world: &World, o: u32) -> Vec<EffectData> {
     let listed = world.effects(o).unwrap();
     listed.iter().filter(|e| !e.invalid).cloned().collect()
@@ -768,8 +770,9 @@ fn table() -> Table {
     )
 }
 
-/// The clips of a holder with a model, whose tree says of the effect's clip whether it loops (`AnimBase::IsAnimationLooping`
-/// 0x00A5E940 asks the tree for a row with a name, 0x00A5E966): the rest is the fixture's.
+/// The clips of a holder with a model, whose tree says of the effect's clip whether it loops
+/// (`AnimBase::IsAnimationLooping` 0x00A5E940 asks the tree for a row with a name, 0x00A5E966): the rest is the
+/// fixture's.
 struct Tree {
     rows: Fixture,
     loops: bool,

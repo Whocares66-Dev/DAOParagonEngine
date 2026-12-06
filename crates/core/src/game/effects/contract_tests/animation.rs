@@ -326,7 +326,8 @@ fn an_ended_top_owns_the_animation_until_the_holders_update_drops_it() {
 // The apply's animation step.
 
 /// One case of an instant apply: the appearance, the type, the script's seconds, and the duration type and duration
-/// (whole ms) it is listed with, within the tolerance (the clip's seconds truncated to whole milliseconds may lose one).
+/// (whole ms) it is listed with, within the tolerance (the clip's seconds truncated to whole milliseconds may lose
+/// one).
 struct InstantCase {
     case: &'static str,
     appearance: i32,
@@ -1572,8 +1573,8 @@ fn a_paralysis_stands_with_no_apply_effect() {
 
 /// effects.gda (m2da 136).
 const TABLE_EFFECTS: i32 = 136;
-/// The ogre's grab and the giant spider's overwhelm, the two sync abilities of [`PAIR_ROWS`]; an ability with a sync row
-/// and no `Distance`; an ability with no sync row.
+/// The ogre's grab and the giant spider's overwhelm, the two sync abilities of [`PAIR_ROWS`]; an ability with a sync
+/// row and no `Distance`; an ability with no sync row.
 const GRAB: i32 = 90036;
 const OVERWHELM: i32 = 90133;
 const NO_DISTANCE: i32 = 90200;
@@ -1595,8 +1596,8 @@ const SHOWN_ID: i32 = 30;
 /// An id no object of the world has.
 const GONE: u32 = 999;
 
-/// effects.gda's `Priority` and `Animation` of the grabs, the overwhelms and the knockdown; the sync abilities' rows; the
-/// two appearance rows.
+/// effects.gda's `Priority` and `Animation` of the grabs, the overwhelms and the knockdown; the sync abilities' rows;
+/// the two appearance rows.
 const PAIR_ROWS: Tables = Tables {
     ints: &[
         (TABLE_EFFECTS, "Priority", TYPE_GRABBED, 989),
@@ -1907,7 +1908,8 @@ fn applied_again_outranking_itself() -> (World, u32, u32, Vec<String>) {
 }
 
 /// If a sync half is applied under a top that ranks as high, or past its ability's Distance and 1 m from its partner,
-/// then the effects manager shall immediately list it invalid, telling no script. [ApplyEffect 0x007A0E30: the `JL` at 0x007A0F67, the slack 0x00ADE218 added at 0x007A1083, 0x007A1089]
+/// then the effects manager shall immediately list it invalid, telling no script. [ApplyEffect 0x007A0E30: the `JL` at
+/// 0x007A0F67, the slack 0x00ADE218 added at 0x007A1083, 0x007A1089]
 #[test]
 fn a_sync_half_outranked_or_too_far_is_refused() {
     for Handover {
@@ -2281,7 +2283,8 @@ fn a_started_sync_half_stops_its_holders_easing_before_the_clip() {
     );
 }
 
-/// One case of the dwarf offset: the holder made the half, its engine integer 3, the partner is a dwarf, the offset after.
+/// One case of the dwarf offset: the holder made the half, its engine integer 3, the partner is a dwarf, the offset
+/// after.
 struct OffsetCase {
     case: &'static str,
     made_by_holder: bool,
@@ -2628,7 +2631,8 @@ fn a_holder_moved_elsewhere_loses_its_sync_effects() {
 
 // The set-up and rows these requirements alone use.
 
-/// ApplyEffectOnObject(duration type, SetEffectObject(Effect(kind), 1, victim), target, duration, OBJECT_SELF, ability).
+/// ApplyEffectOnObject(duration type, SetEffectObject(Effect(kind), 1, victim), target, duration, OBJECT_SELF,
+/// ability).
 fn apply_sync(world: &mut World, caller: u32, target: u32, kind: i32, victim: u32, duration_type: i32) -> Vec<String> {
     let ops = vec![
         Op::Const(Value::Int(90133)),
@@ -2656,8 +2660,8 @@ fn apply_sync(world: &mut World, caller: u32, target: u32, kind: i32, victim: u3
     run(world, Some(&SYNC_ROWS), caller, ops).1
 }
 
-/// effects.gda's knockdown (priority 981, animation 148) and damage rows; the clip of row 148 is 7/6 s in appearance 27's tree
-/// (Eluvian read it on the Harrowing's demon) and 1.367 s in the others'.
+/// effects.gda's knockdown (priority 981, animation 148) and damage rows; the clip of row 148 is 7/6 s in appearance
+/// 27's tree (Eluvian read it on the Harrowing's demon) and 1.367 s in the others'.
 const KNOCKDOWN_ROWS: Tables = Tables {
     ints: &[
         (136, "Priority", 1014, 981),
@@ -2682,8 +2686,8 @@ fn knockdown_rows() -> Fixture {
         .clips(knockdown_clips())
 }
 
-/// effects.gda's EFFECT_TYPE_OVERWHELMING (1043: Priority 10, Animation 2019 `talent_overwhelm`, a one-shot of 3.567 s in
-/// the shadow werewolf's tree, `c_shka.tal_ovlm_en_w`) beside the knockdown's and the stun's rows.
+/// effects.gda's EFFECT_TYPE_OVERWHELMING (1043: Priority 10, Animation 2019 `talent_overwhelm`, a one-shot of 3.567 s
+/// in the shadow werewolf's tree, `c_shka.tal_ovlm_en_w`) beside the knockdown's and the stun's rows.
 const OVERWHELMING: i32 = 1043;
 
 /// The overwhelming effect's rows after `first`'s, then the knockdown's and the stun's.
@@ -2716,8 +2720,8 @@ fn cone_rows() -> Fixture {
         .clips(Clips::default().length(ANY, ANY, 0.8))
 }
 
-/// The animation table's rows the first tick of a death reads: Die (250) and Dead (3) of one lying state, Dead looping, Die
-/// going on to it; the pause (1) of none, and a row (10) of state 1.
+/// The animation table's rows the first tick of a death reads: Die (250) and Dead (3) of one lying state, Dead looping,
+/// Die going on to it; the pause (1) of none, and a row (10) of state 1.
 const DEATH_STATES: Tables = Tables {
     ints: &[
         (0, "State", 250, 2),
@@ -2729,8 +2733,8 @@ const DEATH_STATES: Tables = Tables {
     ..Tables::NONE
 };
 
-/// Looping animation rows for `ReplayEffectAnimation`: the Animations table's `Type` bit 0 (worksheet 0, `AnimTypeHasFlag`
-/// 0x005CA610).
+/// Looping animation rows for `ReplayEffectAnimation`: the Animations table's `Type` bit 0 (worksheet 0,
+/// `AnimTypeHasFlag` 0x005CA610).
 const LOOPS: Tables = Tables {
     ints: &[(0, "Type", 148, 1)],
     ..Tables::NONE
@@ -2754,7 +2758,8 @@ fn held_paralysis(e: EffectData) -> (World, u32) {
     (world, c)
 }
 
-/// An effect of a scripted type (1014) with an animation row and `priority`, as `GetAnimationPriority` (0x00A65380) reads it.
+/// An effect of a scripted type (1014) with an animation row and `priority`, as `GetAnimationPriority` (0x00A65380)
+/// reads it.
 fn animated(duration_type: i32, priority: i32) -> EffectData {
     EffectData {
         animation: 148,

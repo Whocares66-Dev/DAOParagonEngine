@@ -2215,8 +2215,8 @@ fn a_summons_screens_open_on_its_links_object() {
 
 // The set-up and rows these requirements alone use.
 
-/// EffectAreaOfEffect(1, script, 0) on a creature and the script name its effect keeps in string 0: the name lower-cased,
-/// then ECString::ReplaceFirst (0x004C2FC0, called at 0x00662765 with ".ncs", "" and start 0) on it.
+/// EffectAreaOfEffect(1, script, 0) on a creature and the script name its effect keeps in string 0: the name
+/// lower-cased, then ECString::ReplaceFirst (0x004C2FC0, called at 0x00662765 with ".ncs", "" and start 0) on it.
 fn aoe_script_kept(script: &str) -> String {
     let mut world = World::default();
     let c = world.add(ObjectType::Creature, "c", "c", world.module(), Vec3::ZERO);

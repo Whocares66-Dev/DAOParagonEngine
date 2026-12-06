@@ -308,9 +308,9 @@ fn a_save_writes_every_effect_not_invalid_in_list_order() {
 
 // The set-up and rows these requirements alone use.
 
-/// The ids `GetEffects` gives back for one holder, its filters in the order the script command pops them: type, ability,
-/// creator, duration type, id (`EffectsHolder::CollectMatchingEffects` 0x00A64D10 into `EffectList::CollectMatchingEffects`
-/// 0x00A64950, includeInvalid 0).
+/// The ids `GetEffects` gives back for one holder, its filters in the order the script command pops them: type,
+/// ability, creator, duration type, id (`EffectsHolder::CollectMatchingEffects` 0x00A64D10 into
+/// `EffectList::CollectMatchingEffects` 0x00A64950, includeInvalid 0).
 fn collected(w: &mut World, o: u32, kind: i32, ability: i32, creator: u32, duration_type: i32, id: i32) -> Vec<i32> {
     let args = [
         Value::Object(o),

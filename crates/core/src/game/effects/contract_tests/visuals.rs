@@ -181,8 +181,8 @@ fn an_added_visual_effect_or_marker_has_its_visual_made() {
 }
 
 /// When a held visual is added, the effects manager shall tell the host nothing until the conjure starts it, then tell
-/// it once to keep it. [GetVisualParams 0x0079F540; CreateEffect 0x0079E8A0: 0x0079E9C9; StartHeldVisualEffect 0x0079FD00;
-/// `StartHeldVisualCallback` 0x0079F3B0]
+/// it once to keep it. [GetVisualParams 0x0079F540; CreateEffect 0x0079E8A0: 0x0079E9C9; StartHeldVisualEffect
+/// 0x0079FD00; `StartHeldVisualCallback` 0x0079F3B0]
 #[test]
 fn a_held_visual_is_told_to_the_host_only_at_its_start() {
     // (case, the effect added)
@@ -257,8 +257,8 @@ fn a_held_visual_effect_is_fitted_once_begun_unless_a_conjures() {
 }
 
 /// While a valid death owns its holder's animation, the effects manager shall never make the visual of an innate visual
-/// effect added, listed valid, until the death's removal makes it. [ApplyVisualEffect 0x007A00A0: 0x007A00C9, 0x007A00CF
-/// (HasTopDeathEffect 0x0079F4A0), 0x007A00D6; AddEffect 0x007A1A20; EFFECTVISUALEFFECT 0x0065D300;
+/// effect added, listed valid, until the death's removal makes it. [ApplyVisualEffect 0x007A00A0: 0x007A00C9,
+/// 0x007A00CF (HasTopDeathEffect 0x0079F4A0), 0x007A00D6; AddEffect 0x007A1A20; EFFECTVISUALEFFECT 0x0065D300;
 /// RemoveDeathEffectHandler 0x007A1410]
 #[test]
 fn an_innate_visual_effect_added_under_a_death_has_no_visual_until_its_removal() {
@@ -1242,8 +1242,9 @@ fn the_covering_visual_is_the_highest_priority_made_one() {
 }
 
 /// When a script runs ApplyEffectVisualEffect on an object that is no area, the effect commands shall immediately list
-/// on it a type-4 effect of the row and ability, its duration type the low byte given. [`ScriptCommand::EFFECTVISUALEFFECT`
-/// 0x0065D300: no `Prepare`, no death test, the row in script int 0 and engine int 2; `AddEffect` 0x007A1A20]
+/// on it a type-4 effect of the row and ability, its duration type the low byte given.
+/// [`ScriptCommand::EFFECTVISUALEFFECT` 0x0065D300: no `Prepare`, no death test, the row in script int 0 and engine int
+/// 2; `AddEffect` 0x007A1A20]
 #[test]
 fn apply_effect_visual_effect_lists_a_visual_effect_on_any_object() {
     /// Fixture: a duration type whose low byte is 2 (temporary), as a script may pass it.
@@ -1339,7 +1340,8 @@ fn priority_rows(rows: &[(i32, i32)]) -> crate::test_support::TableRows {
         })
 }
 
-/// A visual effect of this id whose visual is made from `row` (its engine int 2, the one `VfxIs` and the Priority read).
+/// A visual effect of this id whose visual is made from `row` (its engine int 2, the one `VfxIs` and the Priority
+/// read).
 fn top_candidate(id: i32, row: i32) -> EffectData {
     let mut e = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, OBJECT_INVALID, id);
     e.engine.set_ints(vec![0, 0, row]);
