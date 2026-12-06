@@ -141,7 +141,7 @@ impl FrameEffects {
     }
 
     /// One frame of the explore mode's update on the colour fade (`GameModeExplore::Update` 0x00712F90, 0x0071318F to
-    /// 0x00713238; combat's update is the explore mode's): a value above 0 is held 2 s from the first frame it is seen,
+    /// 0x00713238; combat's update is the explore mode's): a value above 0 is held until 2 s from the first frame it is seen,
     /// then lowered by half a unit a second from where it began, to 0, where the count ends.
     pub fn explore_colour_fade(&mut self, dt: f32) {
         if self.screen_fade.colour_value <= 0.0 {
@@ -153,7 +153,7 @@ impl FrameEffects {
             .unwrap_or((0.0, self.screen_fade.colour_value));
         seconds += dt;
         self.screen_fade.explore_fade = Some((seconds, start));
-        if seconds > COLOUR_FADE_HOLD {
+        if seconds >= COLOUR_FADE_HOLD {
             let mut value = start - (seconds - COLOUR_FADE_HOLD) * COLOUR_FADE_RATE;
             if value < 0.0 {
                 value = 0.0;
@@ -265,5 +265,17 @@ mod tests {
         e.set_colour_fade(0.5);
         e.explore_colour_fade(0.1);
         assert_eq!(e.colour_fade(), 0.5, "a new fade holds again");
+    }
+
+    /// `GameModeExplore::Update` 0x00712F90 (`if (v >= 2.0f)`, 0x0071320A): the frame whose count reaches exactly 2 s sets
+    /// the fade from the value it began at, so a value changed during the hold is put back at that frame.
+    #[test]
+    fn the_explore_mode_sets_the_colour_fade_at_exactly_two_seconds() {
+        let mut e = started();
+        e.set_colour_fade(0.9);
+        e.explore_colour_fade(1.0);
+        e.set_colour_fade(0.5);
+        e.explore_colour_fade(1.0);
+        assert_eq!(e.colour_fade(), 0.9, "at 2 s the start's value, less nothing");
     }
 }
