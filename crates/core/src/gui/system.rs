@@ -1286,66 +1286,27 @@ mod tests {
         assert_eq!(gui_fs_command_get_m2da_value(None), M2daValue::Null);
     }
 
-    /// 0x00520AD0: an int column's cell (type 1) is a number (`FILD`, 0x00520C0D), negatives included.
-    #[test]
-    fn get_m2da_value_0x00520ad0_answers_an_int_as_a_number() {
-        assert_eq!(
-            gui_fs_command_get_m2da_value(Some(M2daCell::Int(42))),
-            M2daValue::Number(42.0)
-        );
-        assert_eq!(
-            gui_fs_command_get_m2da_value(Some(M2daCell::Int(-3))),
-            M2daValue::Number(-3.0)
-        );
-    }
-
-    /// 0x00520AD0: a float column's cell (type 2) is its single float widened (`FLD float`, 0x00520C41): 0.1 answers
-    /// the f32's value, not the double 0.1.
-    #[test]
-    fn get_m2da_value_0x00520ad0_answers_a_float_widened() {
-        assert_eq!(
-            gui_fs_command_get_m2da_value(Some(M2daCell::Float(1.5))),
-            M2daValue::Number(1.5)
-        );
-        assert_eq!(
-            gui_fs_command_get_m2da_value(Some(M2daCell::Float(0.1))),
-            M2daValue::Number(f64::from(0.1f32))
-        );
-        assert_ne!(
-            gui_fs_command_get_m2da_value(Some(M2daCell::Float(0.1))),
-            M2daValue::Number(0.1)
-        );
-    }
-
-    /// 0x00520AD0: a bool column's cell (type 3) is a bool (type 2, 0x00520C74), not the number 0 or 1.
-    #[test]
-    fn get_m2da_value_0x00520ad0_answers_a_bool_as_a_bool() {
-        assert_eq!(
-            gui_fs_command_get_m2da_value(Some(M2daCell::Bool(true))),
-            M2daValue::Bool(true)
-        );
-        assert_eq!(
-            gui_fs_command_get_m2da_value(Some(M2daCell::Bool(false))),
-            M2daValue::Bool(false)
-        );
-    }
-
-    /// 0x00520AD0: a string or resource column's cell (types 0 and 4) is its text as it is (type 5, 0x00520CBA), a
+    /// 0x00520AD0 answers a cell by its column's type: an int column's cell (type 1) is a number (`FILD`, 0x00520C0D),
+    /// negatives included; a float column's cell (type 2) is its single float widened (`FLD float`, 0x00520C41), so 0.1
+    /// answers the f32's value, not the double 0.1; a bool column's cell (type 3) is a bool (type 2, 0x00520C74), not the
+    /// number 0 or 1; a string or resource column's cell (types 0 and 4) is its text as it is (type 5, 0x00520CBA), a
     /// numeric-looking text and the empty text included.
     #[test]
-    fn get_m2da_value_0x00520ad0_answers_a_text_as_a_string() {
+    fn get_m2da_value_0x00520ad0_answers_a_cell_by_its_columns_type() {
+        let answer = |cell| gui_fs_command_get_m2da_value(Some(cell));
+        assert_eq!(answer(M2daCell::Int(42)), M2daValue::Number(42.0));
+        assert_eq!(answer(M2daCell::Int(-3)), M2daValue::Number(-3.0));
+        assert_eq!(answer(M2daCell::Float(1.5)), M2daValue::Number(1.5));
+        assert_eq!(answer(M2daCell::Float(0.1)), M2daValue::Number(f64::from(0.1f32)));
+        assert_ne!(answer(M2daCell::Float(0.1)), M2daValue::Number(0.1));
+        assert_eq!(answer(M2daCell::Bool(true)), M2daValue::Bool(true));
+        assert_eq!(answer(M2daCell::Bool(false)), M2daValue::Bool(false));
         assert_eq!(
-            gui_fs_command_get_m2da_value(Some(M2daCell::Text("Gen_Im Sword"))),
+            answer(M2daCell::Text("Gen_Im Sword")),
             M2daValue::String("Gen_Im Sword".to_owned())
         );
-        assert_eq!(
-            gui_fs_command_get_m2da_value(Some(M2daCell::Text("12"))),
-            M2daValue::String("12".to_owned())
-        );
-        assert_eq!(
-            gui_fs_command_get_m2da_value(Some(M2daCell::Text(""))),
-            M2daValue::String(String::new())
-        );
+        assert_eq!(answer(M2daCell::Text("12")), M2daValue::String("12".to_owned()));
+        assert_eq!(answer(M2daCell::Text("")), M2daValue::String(String::new()));
     }
 
     /// 0x00520F80: what the stream does not give is its preset 0, and after a failed read nothing more is read.
@@ -1409,16 +1370,12 @@ mod tests {
         assert_eq!((ask.table, ask.row, ask.column), (0, 0, CellColumn::Place(0)));
     }
 
-    /// 0x005215D0: the column is read as an unsigned int (0x00521689), never a name: a word leaves it at its 0.
+    /// 0x005215D0: the column is read as an unsigned int (0x00521689), never a name: a word leaves it at its 0; and a
+    /// negative column is the unsigned read's wrap (`operator>>(unsigned int&)` 0x00454190).
     #[test]
-    fn get_2da_value_by_index_0x005215d0_reads_no_column_name() {
+    fn get_2da_value_by_index_0x005215d0_reads_the_column_as_unsigned_never_a_name() {
         let ask = gui_fs_command_cell_ask("Get2DAValueByIndex", "109 4 Label").unwrap();
         assert_eq!(ask.column, CellColumn::Place(0));
-    }
-
-    /// 0x005215D0: a negative column is the unsigned read's wrap (`operator>>(unsigned int&)` 0x00454190).
-    #[test]
-    fn get_2da_value_by_index_0x005215d0_wraps_a_negative_column() {
         let ask = gui_fs_command_cell_ask("Get2DAValueByIndex", "109 4 -1").unwrap();
         assert_eq!(ask.column, CellColumn::Place(u32::MAX));
     }
@@ -1434,24 +1391,25 @@ mod tests {
         assert!(!ask.typed);
     }
 
-    /// 0x005215D0: the cell is written by its column's type (`Gui_Get2DACellAsString` 0x0051C580): an int in decimal, a
-    /// float with six decimals, a text as it is.
+    /// 0x005215D0 and 0x00520D30 write the cell by its column's type (`Gui_Get2DACellAsString` 0x0051C580): an int in decimal
+    /// (`IntToString` at 0x00520E6D), a float as `FloatToString`'s `%f`, six decimals (0x00520EA5), a bool as "1" or "0"
+    /// (`SETNZ` at 0x00520ECF, then `IntToString`), not "true"/"false", a text as it is (slot +0x20 at 0x00520EFF); the
+    /// answer is always a string (type 5, 0x005216F3), empty with no table (0x005216B7; `JZ` at 0x00520E1A for 0x00520D30)
+    /// or no cell of a known type (0x00520EE8).
     #[test]
-    fn get_2da_value_by_index_0x005215d0_writes_the_cell_by_its_type() {
-        assert_eq!(gui_fs_command_get_2da_value(Some((Some(-7.0), None, false))), "-7");
-        assert_eq!(gui_fs_command_get_2da_value(Some((Some(1.5), None, true))), "1.500000");
-        assert_eq!(
-            gui_fs_command_get_2da_value(Some((None, Some("Gen_Im Sword"), false))),
-            "Gen_Im Sword"
-        );
-    }
-
-    /// 0x005215D0: the answer is always a string (type 5, 0x005216F3), empty with no table (0x005216B7) or no cell of a
-    /// known type.
-    #[test]
-    fn get_2da_value_by_index_0x005215d0_answers_empty_without_a_cell() {
+    fn get_2da_value_writes_the_cell_by_its_columns_type() {
+        let write = |cell| gui_fs_command_get_2da_value(Some(cell));
+        assert_eq!(write((Some(-7.0), None, false)), "-7");
+        assert_eq!(write((Some(42.0), None, false)), "42");
+        assert_eq!(write((Some(1.5), None, true)), "1.500000");
+        assert_eq!(write((Some(2.0), None, true)), "2.000000");
+        assert_eq!(write((Some(1.0), None, false)), "1");
+        assert_eq!(write((Some(0.0), None, false)), "0");
+        assert_eq!(write((None, Some("Gen_Im Sword"), false)), "Gen_Im Sword");
+        assert_eq!(write((None, Some(" Mixed Case.tga "), false)), " Mixed Case.tga ");
+        assert_eq!(write((None, Some(""), false)), "");
+        assert_eq!(write((None, None, false)), "");
         assert_eq!(gui_fs_command_get_2da_value(None), "");
-        assert_eq!(gui_fs_command_get_2da_value(Some((None, None, false))), "");
     }
 
     /// 0x00520D30: the row is the row's ID (slot +0x50 by ID, 0x00520E3E), not its place, and the column a hash, not a
@@ -1462,44 +1420,6 @@ mod tests {
         assert!(!ask.row_is_index);
         assert_eq!(ask.row, 2);
         assert_eq!(ask.column, CellColumn::Hash(12));
-    }
-
-    /// 0x00520D30: an int cell answers its decimal text (`IntToString` at 0x00520E6D).
-    #[test]
-    fn get_2da_value_0x00520d30_writes_an_int_in_decimal() {
-        assert_eq!(gui_fs_command_get_2da_value(Some((Some(-7.0), None, false))), "-7");
-        assert_eq!(gui_fs_command_get_2da_value(Some((Some(42.0), None, false))), "42");
-    }
-
-    /// 0x00520D30: a float cell answers `FloatToString`'s `%f`, six decimals (0x00520EA5).
-    #[test]
-    fn get_2da_value_0x00520d30_writes_a_float_with_six_decimals() {
-        assert_eq!(gui_fs_command_get_2da_value(Some((Some(1.5), None, true))), "1.500000");
-        assert_eq!(gui_fs_command_get_2da_value(Some((Some(2.0), None, true))), "2.000000");
-    }
-
-    /// 0x00520D30: a bool cell answers "1" or "0" (`SETNZ` at 0x00520ECF, then `IntToString`), not "true"/"false".
-    #[test]
-    fn get_2da_value_0x00520d30_writes_a_bool_as_one_or_zero() {
-        assert_eq!(gui_fs_command_get_2da_value(Some((Some(1.0), None, false))), "1");
-        assert_eq!(gui_fs_command_get_2da_value(Some((Some(0.0), None, false))), "0");
-    }
-
-    /// 0x00520D30: a string or resource cell answers its text unchanged (slot +0x20 at 0x00520EFF).
-    #[test]
-    fn get_2da_value_0x00520d30_writes_a_text_as_it_is() {
-        assert_eq!(
-            gui_fs_command_get_2da_value(Some((None, Some(" Mixed Case.tga "), false))),
-            " Mixed Case.tga "
-        );
-        assert_eq!(gui_fs_command_get_2da_value(Some((None, Some(""), false))), "");
-    }
-
-    /// 0x00520D30: no table (`JZ` at 0x00520E1A) or no cell of a known type (0x00520EE8) answers the empty string.
-    #[test]
-    fn get_2da_value_0x00520d30_answers_empty_without_a_cell() {
-        assert_eq!(gui_fs_command_get_2da_value(None), "");
-        assert_eq!(gui_fs_command_get_2da_value(Some((None, None, false))), "");
     }
 
     /// 0x00520D30: the answer is always a string (type 5 at 0x00520F24): the form is untyped, unlike `GetM2DAValue`
@@ -1610,9 +1530,10 @@ mod tests {
         (id, text)
     }
 
-    /// The exe cuts at the first space (0x0051EB42): only what is before it is the id; what follows changes nothing.
+    /// The exe cuts at the first space (0x0051EB42): only what is before it is the id; what follows changes nothing. With
+    /// no space the whole argument is the id's text (substr(0, npos), 0x0051EB55).
     #[test]
-    fn get_tlk_string_0x0051eae0_reads_the_id_before_the_first_space() {
+    fn get_tlk_string_0x0051eae0_reads_the_id_before_the_first_space_or_the_whole_argument() {
         assert_eq!(asked("7 fallback text"), (Some(7), "Seven".into()));
         assert_eq!(asked("7 8"), (Some(7), "Seven".into()));
         assert_eq!(
@@ -1620,11 +1541,6 @@ mod tests {
             (Some(7), "Seven".into())
         );
         assert_eq!(asked("7 "), (Some(7), "Seven".into()));
-    }
-
-    /// With no space the whole argument is the id's text (substr(0, npos), 0x0051EB55).
-    #[test]
-    fn get_tlk_string_0x0051eae0_with_no_space_reads_the_whole_argument() {
         assert_eq!(asked("7"), (Some(7), "Seven".into()));
         assert_eq!(asked("255"), (Some(255), "Hex".into()));
     }
@@ -1651,20 +1567,16 @@ mod tests {
         assert_eq!(asked("abc 7"), (Some(0), "Zero".into()));
     }
 
-    /// An id the table has answers its text (GetText 0x0051EBAE, resolved).
+    /// An id the table has answers its text (GetText 0x0051EBAE, resolved); an id the table lacks answers the empty string
+    /// (DAT_00ADEF14, 0x0051EBE8), never the text after the space.
     #[test]
-    fn get_tlk_string_0x0051eae0_answers_the_tables_text() {
+    fn get_tlk_string_0x0051eae0_answers_the_tables_text_or_empty() {
         assert_eq!(gui_fs_command_get_tlk_string("7", talk), "Seven");
         assert_eq!(
             gui_fs_command_get_tlk_string("12 x", |_| Some("Anything".into())),
             "Anything"
         );
         assert_eq!(gui_fs_command_get_tlk_string("12", |_| Some(String::new())), "");
-    }
-
-    /// An id the table lacks answers the empty string (DAT_00ADEF14, 0x0051EBE8), never the text after the space.
-    #[test]
-    fn get_tlk_string_0x0051eae0_answers_empty_for_an_id_the_table_lacks() {
         assert_eq!(gui_fs_command_get_tlk_string("12 Fallback", talk), "");
         assert_eq!(gui_fs_command_get_tlk_string("12", talk), "");
         assert_eq!(gui_fs_command_get_tlk_string("7 x", |_| None), "");
@@ -1696,36 +1608,21 @@ mod tests {
         assert_eq!(asked.as_deref(), Some("GUI.Gold"));
     }
 
-    /// A path naming no attribute (`Find` null or `g_nullAttribute`, 0x0051D04E/0x0051D056) answers null.
+    /// Null answers of `GetNumber`: a path naming no attribute (`Find` null or `g_nullAttribute`, 0x0051D04E/0x0051D056);
+    /// any count but one (0x0051CFFE), even with the first argument a string, and one argument that is not a string
+    /// (0x0051D00B), both without a lookup.
     #[test]
-    fn get_number_0x0051cfd0_answers_null_for_a_path_naming_no_attribute() {
+    fn get_number_0x0051cfd0_answers_null_for_no_attribute_and_without_a_lookup_otherwise() {
         assert_eq!(gui_external_get_number(1, Some("GUI.Nothing"), |_| None), None);
-    }
-
-    /// Any count but one (0x0051CFFE) answers null without a lookup, even with the first argument a string.
-    #[test]
-    fn get_number_0x0051cfd0_answers_null_without_a_lookup_for_any_count_but_one() {
-        for (count, path) in [(0, None), (2, Some("GUI.Gold")), (3, Some("GUI.Gold"))] {
+        for (count, path) in [(0, None), (2, Some("GUI.Gold")), (3, Some("GUI.Gold")), (1, None)] {
             let mut looked = false;
             let answer = gui_external_get_number(count, path, |_| {
                 looked = true;
                 Some(1.0)
             });
-            assert_eq!(answer, None, "count {count}");
-            assert!(!looked, "count {count}");
+            assert_eq!(answer, None, "count {count}, path {path:?}");
+            assert!(!looked, "count {count}, path {path:?}");
         }
-    }
-
-    /// One argument that is not a string (0x0051D00B) answers null without a lookup.
-    #[test]
-    fn get_number_0x0051cfd0_answers_null_without_a_lookup_for_an_argument_not_a_string() {
-        let mut looked = false;
-        let answer = gui_external_get_number(1, None, |_| {
-            looked = true;
-            Some(1.0)
-        });
-        assert_eq!(answer, None);
-        assert!(!looked);
     }
 
     /// One string argument: the attribute the path names answers its text (slot +0x30, 0x0051ED12) as a string.
@@ -1745,43 +1642,29 @@ mod tests {
         assert_eq!(answer.as_deref(), Some(""));
     }
 
-    /// A path naming no attribute (`Find` null or `g_nullAttribute`, 0x0051ECE2/0x0051ECEA) answers null.
+    /// Null answers of `GetValue`: a path naming no attribute (`Find` null or `g_nullAttribute`, 0x0051ECE2/0x0051ECEA);
+    /// any count but one (0x0051EC8B), even with the first argument a string, and one argument that is not a string
+    /// (0x0051EC9F), both without a lookup.
     #[test]
-    fn get_value_0x0051ec60_answers_null_for_a_path_naming_no_attribute() {
+    fn get_value_0x0051ec60_answers_null_for_no_attribute_and_without_a_lookup_otherwise() {
         assert_eq!(
             gui_external_get_value(GUI_EXTERNAL_GET_VALUE_ARGS, Some("GUI.Nothing"), |_| None),
             None
         );
-    }
-
-    /// Any count but one (0x0051EC8B) answers null without a lookup, even with the first argument a string.
-    #[test]
-    fn get_value_0x0051ec60_answers_null_without_a_lookup_for_any_count_but_one() {
         for (count, path) in [
             (0, None),
             (GUI_EXTERNAL_GET_VALUE_ARGS + 1, Some("GUI.Name")),
             (GUI_EXTERNAL_GET_VALUE_ARGS + 2, Some("GUI.Name")),
+            (GUI_EXTERNAL_GET_VALUE_ARGS, None),
         ] {
             let mut looked = false;
             let answer = gui_external_get_value(count, path, |_| {
                 looked = true;
                 Some("x".to_owned())
             });
-            assert_eq!(answer, None, "count {count}");
-            assert!(!looked, "count {count}");
+            assert_eq!(answer, None, "count {count}, path {path:?}");
+            assert!(!looked, "count {count}, path {path:?}");
         }
-    }
-
-    /// One argument that is not a string (0x0051EC9F) answers null without a lookup.
-    #[test]
-    fn get_value_0x0051ec60_answers_null_without_a_lookup_for_an_argument_not_a_string() {
-        let mut looked = false;
-        let answer = gui_external_get_value(GUI_EXTERNAL_GET_VALUE_ARGS, None, |_| {
-            looked = true;
-            Some("x".to_owned())
-        });
-        assert_eq!(answer, None);
-        assert!(!looked);
     }
 
     /// The string is the token path given to `Find` (0x0051ECA8 to 0x0051ECC8) as it is: not trimmed or split.
@@ -1823,9 +1706,11 @@ mod tests {
         assert_eq!(table_asked(""), 0);
     }
 
-    /// A table found answers its row count (slot +0x14, 0x0051C526), for the table the argument names.
+    /// A table found answers its row count (slot +0x14, 0x0051C526), for the table the argument names; no such table: the
+    /// count stays at the 0 stored at 0x0051C506 (`JZ` at 0x0051C51D skips slot +0x14). The answer is always a number
+    /// (`FILD` 0x0051C52C, type 3 at 0x0051C53B): the int count made a double, found table or not.
     #[test]
-    fn get_num_2da_rows_0x0051c4b0_answers_the_found_tables_row_count() {
+    fn get_num_2da_rows_0x0051c4b0_answers_the_found_tables_row_count_or_0_always_as_a_number() {
         let rows = |t: i32| match t {
             5 => Some(12),
             6 => Some(0),
@@ -1834,22 +1719,11 @@ mod tests {
         assert_eq!(gui_fs_command_get_num_2da_rows("5", rows), 12.0);
         assert_eq!(gui_fs_command_get_num_2da_rows("6", rows), 0.0);
         assert_eq!(gui_fs_command_get_num_2da_rows("0x5", rows), 12.0);
-    }
-
-    /// No such table: the count stays at the 0 stored at 0x0051C506 (`JZ` at 0x0051C51D skips slot +0x14).
-    #[test]
-    fn get_num_2da_rows_0x0051c4b0_answers_0_with_no_table() {
         assert_eq!(
             gui_fs_command_get_num_2da_rows("7", |_| None),
             f64::from(MISSING_TABLE_COUNT)
         );
         assert_eq!(gui_fs_command_get_num_2da_rows("junk", |_| None), 0.0);
-    }
-
-    /// The answer is always a number (`FILD` 0x0051C52C, type 3 at 0x0051C53B): the int count made a double, found
-    /// table or not.
-    #[test]
-    fn get_num_2da_rows_0x0051c4b0_always_answers_a_number() {
         let n: f64 = gui_fs_command_get_num_2da_rows("1", |_| Some(300));
         assert_eq!(n, 300.0);
         let none: f64 = gui_fs_command_get_num_2da_rows("", |_| None);
@@ -1962,25 +1836,16 @@ mod tests {
         );
     }
 
-    /// The argument is not trimmed: a leading space is the first space (position 0), so the path is empty and the value
-    /// the rest.
+    /// `SetValue` does not trim the argument: a leading space is the first space (position 0), so the path is empty and the
+    /// value the rest. With no space the find answers npos: the path is the whole argument (`substr(0, npos)`), and
+    /// npos + 1 wraps to 0 (0x0051BDA7), so the value is the whole argument too. A space that ends the argument gives the
+    /// path before it and an empty value.
     #[test]
-    fn set_value_0x0051bd40_does_not_trim_a_leading_space() {
+    fn set_value_0x0051bd40_does_not_trim_and_takes_no_space_as_the_whole_argument() {
         assert_eq!(gui_fs_command_set_value(" GUI.X 1"), ("", "GUI.X 1"));
         assert_eq!(gui_fs_command_set_value(" "), ("", ""));
-    }
-
-    /// With no space the find answers npos: the path is the whole argument (`substr(0, npos)`), and npos + 1 wraps to 0
-    /// (0x0051BDA7), so the value is the whole argument too.
-    #[test]
-    fn set_value_0x0051bd40_with_no_space_takes_the_whole_argument_as_path_and_value() {
         assert_eq!(gui_fs_command_set_value("GUI.X"), ("GUI.X", "GUI.X"));
         assert_eq!(gui_fs_command_set_value(""), ("", ""));
-    }
-
-    /// A space that ends the argument gives the path before it and an empty value.
-    #[test]
-    fn set_value_0x0051bd40_with_a_trailing_space_gives_an_empty_value() {
         assert_eq!(gui_fs_command_set_value("GUI.X "), ("GUI.X", ""));
     }
 
@@ -1999,9 +1864,9 @@ mod tests {
     /// No number in the argument: wcstod gives 0, and 0 is the scale set.
     #[test]
     fn set_time_scale_0x0051bee0_without_a_number_sets_0() {
-        assert_eq!(gui_fs_command_set_time_scale(""), 0.0);
-        assert_eq!(gui_fs_command_set_time_scale("fast"), 0.0);
-        assert_eq!(gui_fs_command_set_time_scale(" "), 0.0);
+        for args in ["", "fast", " "] {
+            assert_eq!(gui_fs_command_set_time_scale(args), 0.0, "{args:?}");
+        }
     }
 
     /// `GuiMovie::SetTimeScale` 0x005184E0: a scale above the limit (0x00AE7308) is set to the limit, also through the
