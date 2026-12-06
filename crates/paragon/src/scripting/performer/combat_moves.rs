@@ -307,7 +307,9 @@ pub(in crate::scripting) fn deathblow_safe_places(world: &mut World) {
 /// combat trees off), and `StopAllSounds` (0x0069E590: `SoundEmitter::StopAllInstances` on the emitters at +0x870, the call at
 /// 0x0069E599, and +0x8D0, the tail jump at 0x0069E5A5: [`crate::audio::creature_sound::StopAllSounds`]). The equip events 5 and 6
 /// are the cut's weapons (`ActionDrawWeapon`). Not done: the physics controller's destruction.
-pub(in crate::scripting) fn bound_to_cut(
+/// Run right after the cutscenes' binds (`load`, `follow_dialogue` in conversation/cutscene.rs), so a creature bound in a
+/// frame is stopped in that frame, before the cut's first update, as the exe's bind stops it inside the call.
+pub(crate) fn bound_to_cut(
     mut commands: Commands,
     mut stops: MessageWriter<crate::audio::creature_sound::StopAllSounds>,
     mut bound: Query<

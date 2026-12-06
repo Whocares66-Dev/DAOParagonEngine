@@ -439,7 +439,11 @@ impl Voices {
 pub struct StopAllSounds(pub Entity);
 
 /// The messages of [`StopAllSounds`]: the two emitters' calls (0x0069E599, the tail jump 0x0069E5A5) are one list here.
-fn stop_all_sounds(mut stops: MessageReader<StopAllSounds>, mut mixer: ResMut<Mixer>, mut voices: ResMut<Voices>) {
+pub(crate) fn stop_all_sounds(
+    mut stops: MessageReader<StopAllSounds>,
+    mut mixer: ResMut<Mixer>,
+    mut voices: ResMut<Voices>,
+) {
     for StopAllSounds(entity) in stops.read() {
         if let Some(voice) = voices.0.get_mut(entity) {
             for id in voice.held_by_body().chain(voice.weapon.iter().copied()) {
@@ -483,7 +487,8 @@ impl Plugin for CreatureSoundPlugin {
                     emitter_rules.pipe(update_sound_emitters),
                     release_clip_sounds,
                     clip_rules.pipe(clip_sounds),
-                    stop_all_sounds,
+                    // A cut's bind stops them in the frame it binds (`bound_to_cut`, after the cutscene mode's enter).
+                    stop_all_sounds.after(crate::scripting::performer::combat_moves::bound_to_cut),
                 )
                     .chain()
                     // What the creatures' updates of the world pass asked of their emitters, in the frame they asked.

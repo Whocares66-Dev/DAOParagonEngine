@@ -45,13 +45,12 @@ use paragon_core::world::World;
 use paragon_data::tables::Tables;
 use performer::effects::effect_poses;
 use performer::{
-    clips::fetch_clips, combat_moves::additive_animations, combat_moves::bound_to_cut,
-    combat_moves::deathblow_safe_places, combat_moves::evade, level_of_detail::lod_bands, level_of_detail::scene_fades,
-    mode_trees::appear_clips, mode_trees::apply_mode_trees, places::draw_places, places::mark_named_nodes,
-    places::places_to_world, places::teleport_drawings, play_rows::PlayRow, play_rows::animation_requests,
-    play_rows::freeze_statues, play_rows::give_kept_rows, play_rows::idle_twitch, play_rows::play_rows,
-    play_rows::saved_animations, play_rows::start_rows, play_rows::statues, stepping::trace_clips,
-    weapons::hang_weapons, weapons::move_weapons,
+    clips::fetch_clips, combat_moves::additive_animations, combat_moves::deathblow_safe_places, combat_moves::evade,
+    level_of_detail::lod_bands, level_of_detail::scene_fades, mode_trees::appear_clips, mode_trees::apply_mode_trees,
+    places::draw_places, places::mark_named_nodes, places::places_to_world, places::teleport_drawings,
+    play_rows::PlayRow, play_rows::animation_requests, play_rows::freeze_statues, play_rows::give_kept_rows,
+    play_rows::idle_twitch, play_rows::play_rows, play_rows::saved_animations, play_rows::start_rows,
+    play_rows::statues, stepping::trace_clips, weapons::hang_weapons, weapons::move_weapons,
 };
 use std::sync::Arc;
 
@@ -682,7 +681,6 @@ impl Plugin for ScriptPlugin {
                     appear_clips,
                     play_rows,
                     deathblow_safe_places,
-                    bound_to_cut,
                     die,
                     // The drawings put where the world's frame left their objects, those a script placed as a teleport,
                     // before the poses are read from them.
