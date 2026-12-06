@@ -61,10 +61,10 @@ pub struct ModeContext {
 /// What a mode change does outside the gate (the gate's own share is the switch's, in core), for each switch as it is
 /// published (crate::modes; the game's start is a switch from no mode): the fly camera's Enter (0x0076D4A0) and Leave
 /// (0x0076D560) set the scene camera's clip planes; leaving a movie or a cutscene resets the explore camera
-/// (`RequestCameraReset` 0x006DBE46); the enters of the loading mode, character creation, the dialogue, the cutscene, the
-/// death mode and the fly camera clear the camera's pull-in (`SetCollisionMode(0, true)` 0x006C2890, core's
-/// `enter_clears_pull_in`); a load of kind 3 entered from a dialogue or a cutscene
-/// re-targets the camera (0x006C59BB). Run in `StateTransition`, after the mode's enter hooks.
+/// (`RequestCameraReset` 0x006DBE46); the enters of the loading mode, character creation, the dialogue, the cutscene,
+/// the death mode and the fly camera clear the camera's pull-in (`SetCollisionMode(0, true)` 0x006C2890, core's
+/// `enter_clears_pull_in`); a load of kind 3 entered from a dialogue or a cutscene re-targets the camera (0x006C59BB).
+/// Run in `StateTransition`, after the mode's enter hooks.
 pub fn mode_changed(
     mut switches: MessageReader<StateTransitionEvent<GameMode>>,
     interface: Res<paragon_core::gui::Interface>,
@@ -195,9 +195,9 @@ mod tests {
 
     /// What a switch does outside the gate shall follow each switch as it is published, by the mode left and the mode
     /// entered: the fly camera's Enter (0x0076D4A0) and Leave (0x0076D560) set the clip planes, the fly camera's, the
-    /// dialogue's (0x0068FEDB) and the cutscene's (`GameModeCutscene::Enter` 0x00692980) enters clear the pull-in, and a
-    /// cutscene's leave resets the explore camera (`RequestCameraReset` 0x006949C0), a forced re-entry of the cutscene's
-    /// mode too (`SwitchMode` 0x00641D30 leaves it at 0x00641DB0, then enters it again).
+    /// dialogue's (0x0068FEDB) and the cutscene's (`GameModeCutscene::Enter` 0x00692980) enters clear the pull-in, and
+    /// a cutscene's leave resets the explore camera (`RequestCameraReset` 0x006949C0), a forced re-entry of the
+    /// cutscene's mode too (`SwitchMode` 0x00641D30 leaves it at 0x00641DB0, then enters it again).
     #[test]
     fn a_switch_moves_the_camera_as_the_mode_left_and_the_mode_entered_ask() {
         let mut app = App::new();

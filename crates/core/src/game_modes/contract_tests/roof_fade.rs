@@ -202,8 +202,8 @@ fn a_scenes_end_gives_back_the_roofs_value_it_kept() {
 
 /// When the view is reset, the game mode controller shall set the roofs at once by the camera as it stood before the
 /// reset, then fade them for 200 ms toward the frame's own answer where that differs. [ResetBehind 0x00770FF0:
-/// UpdateRoofFade(true) before the focus is set; CameraControllerExplore::Update 0x007714B0: UpdateRoofFade(false) after
-/// ApplyOrbit; IsCameraAboveRoofCutoff 0x0076F6E0]
+/// UpdateRoofFade(true) before the focus is set; CameraControllerExplore::Update 0x007714B0: UpdateRoofFade(false)
+/// after ApplyOrbit; IsCameraAboveRoofCutoff 0x0076F6E0]
 #[test]
 fn a_reset_sets_the_roofs_by_the_camera_before_it_then_fades_to_the_frames_answer() {
     let near = |got: f32, want: f32| (got - want).abs() < EASE_TOLERANCE;

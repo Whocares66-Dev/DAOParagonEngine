@@ -133,8 +133,8 @@ mod tests {
     }
 
     /// `ReadInput` (0x007EDC60) is called twice a frame in the tactical view, by the base update and by `TacticalStep`
-    /// (0x00771060), each adding the frame's x mickeys to the unlatched travel: 16 mickeys moved in one frame latch there,
-    /// where a single read needs more than [`LATCH_TRAVEL`].
+    /// (0x00771060), each adding the frame's x mickeys to the unlatched travel: 16 mickeys moved in one frame latch
+    /// there, where a single read needs more than [`LATCH_TRAVEL`].
     #[test]
     fn read_input_twice_a_frame_counts_the_frames_mickeys_twice() {
         let mut once = LookLatch::default();

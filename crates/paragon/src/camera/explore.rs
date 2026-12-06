@@ -132,8 +132,8 @@ pub(super) fn update_camera(
     mut waiting: Local<Vec<CameraTarget>>,
 ) {
     // What happened to the target waits for a creature to be followed; the pull-in's clear is the rig's alone
-    // (`CameraRig::SetCollisionMode(0, true)` 0x006C2890 from a mode's enter, which asks for no target) and is made as it
-    // is read.
+    // (`CameraRig::SetCollisionMode(0, true)` 0x006C2890 from a mode's enter, which asks for no target) and is made as
+    // it is read.
     for &message in targets.read() {
         match message {
             CameraTarget::ClearPullIn => game.rig.set_collision_mode(CollisionMode::Off, true),
@@ -240,7 +240,8 @@ pub(super) fn update_camera(
         }
     });
     // The active party in order, each with whether it is selected (`CollectActivePartyMembers` 0x00770E80), and the
-    // hostile targets, which only the tactical step at -1 reads (`KeepInView` 0x00770BB0 from `TacticalStep` 0x00771060).
+    // hostile targets, which only the tactical step at -1 reads (`KeepInView` 0x00770BB0 from `TacticalStep`
+    // 0x00771060).
     let CameraRules { collected, hostile } = read;
     let party = Party {
         members: collected
@@ -328,8 +329,8 @@ pub(super) fn update_camera(
         let told = paragon_core::camera::update(&mut game.controller, &mut game.rig, &frame, dt);
         tell_roof(&mut roofs, &told);
         if told.read_again {
-            // `TacticalStep`'s own `ReadInput` (0x00771060, 0x007EDC60): the latch stepped a second time with the frame's
-            // mouse, in the tactical view, after the input's side stepped it once (controls.rs `read_look`).
+            // `TacticalStep`'s own `ReadInput` (0x00771060, 0x007EDC60): the latch stepped a second time with the
+            // frame's mouse, in the tactical view, after the input's side stepped it once (controls.rs `read_look`).
             let both = input.mouse.pressed(MouseButton::Left) && input.mouse.pressed(MouseButton::Right);
             let delta = input.motion.delta.into();
             input.orbit.look.read_input(look, frame.input.pan, both, true, delta);
@@ -343,9 +344,9 @@ pub(super) fn update_camera(
             crate::camera::publish_focus(Some(game.controller.focus()));
         }
     } else if controller.mode() != paragon_core::gui::GameMode::PartyPicker {
-        // Every other mode's `UpdateCamera` (0x006942C0, from `GameMode::Update` 0x00694640) is the rig's update alone: the
-        // controller stands as it was. The party picker's update (0x0076C720) replaces `GameMode::Update` and updates the
-        // rig itself, in its running phase alone (ui/picker_stage.rs).
+        // Every other mode's `UpdateCamera` (0x006942C0, from `GameMode::Update` 0x00694640) is the rig's update alone:
+        // the controller stands as it was. The party picker's update (0x0076C720) replaces `GameMode::Update` and
+        // updates the rig itself, in its running phase alone (ui/picker_stage.rs).
         game.rig.update_around(dt, &frame.around);
     }
 }
@@ -523,12 +524,12 @@ mod tests {
         assert!(!game.rig.shake.running(), "the shake stood still under the pause");
     }
 
-    /// A mode's enter clears the pull-in on the rig alone (`CameraRig::SetCollisionMode(0, true)` 0x006C2890, `ClearPullIn`
-    /// 0x006C2350), asking for no creature: the camera's frame shall turn the collision off and clear the pull in the frame
-    /// the clear is read, with no creature followed. [GameModeDead::Enter 0x0076E0F0; GameModeCutscene::Enter 0x00692980]
+    /// A mode's enter clears the pull-in on the rig alone (`CameraRig::SetCollisionMode(0, true)` 0x006C2890,
+    /// `ClearPullIn` 0x006C2350), asking for no creature: the camera's frame shall turn the collision off and clear the
+    /// pull in the frame the clear is read, with no creature followed. [GameModeDead::Enter 0x0076E0F0;
+    /// GameModeCutscene::Enter 0x00692980]
     #[test]
     fn a_modes_pull_in_clear_is_made_with_no_creature_followed() {
-        use paragon_core::camera::CollisionMode;
         let mut app = paused_app();
         app.update();
         crate::modes::enter_for_test(app.world_mut(), GameMode::Dead);

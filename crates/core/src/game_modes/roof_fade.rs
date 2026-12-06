@@ -99,14 +99,15 @@ impl RoofFade {
         self.value = to;
     }
 
-    /// The frame's fade (`GameModeController::Update` 0x00641F90: the mode's update, then the fade advanced, 0x00641FFA).
-    /// Where the explore camera's controller ran (`explore`: explore and combat, whose `UpdateCamera` 0x0070B6C0 alone
-    /// calls `CameraControllerExplore::Update` 0x007714B0) its tests are followed in its order: a reset's
-    /// (`ResetBehind` 0x00770FF0's `UpdateRoofFade(true)`: `reset`, the answer for the camera before the reset), then the
-    /// frame's (`UpdateRoofFade(false)` after `ApplyOrbit`: `above`), each by [`Self::follow`]. In any other mode the fade
-    /// only advances, so a conversation's or a cut's value, set at once by [`Self::show_roofs_for_scene`], stays; a reset
-    /// asked meanwhile reaches the fade at the controller's next run, tested then, as the one `GameModeCutscene::Leave`
-    /// (0x00692450) asks for before its `ShowRoofsForScene(true)` does.
+    /// The frame's fade (`GameModeController::Update` 0x00641F90: the mode's update, then the fade advanced,
+    /// 0x00641FFA). Where the explore camera's controller ran (`explore`: explore and combat, whose `UpdateCamera`
+    /// 0x0070B6C0 alone calls `CameraControllerExplore::Update` 0x007714B0) its tests are followed in its order: a
+    /// reset's (`ResetBehind` 0x00770FF0's `UpdateRoofFade(true)`: `reset`, the answer for the camera before the
+    /// reset), then the frame's (`UpdateRoofFade(false)` after `ApplyOrbit`: `above`), each by [`Self::follow`]. In any
+    /// other mode the fade only advances, so a conversation's or a cut's value, set at once by
+    /// [`Self::show_roofs_for_scene`], stays; a reset asked meanwhile reaches the fade at the controller's next run,
+    /// tested then, as the one `GameModeCutscene::Leave` (0x00692450) asks for before its `ShowRoofsForScene(true)`
+    /// does.
     pub fn update(&mut self, explore: bool, above: Option<bool>, reset: Option<bool>, dt: f32) {
         if explore {
             let waited = std::mem::take(&mut self.reset_due);
@@ -131,9 +132,9 @@ impl RoofFade {
         }
     }
 
-    /// `UpdateRoofFade` (0x0076F5A0): the fade started over [`ROOF_FADE`] as the cutoff test's answer (`above`: the camera
-    /// higher over the focus than the cutoff's height) changes, or set at once to the answer whatever it was where
-    /// `immediate` (a reset's).
+    /// `UpdateRoofFade` (0x0076F5A0): the fade started over [`ROOF_FADE`] as the cutoff test's answer (`above`: the
+    /// camera higher over the focus than the cutoff's height) changes, or set at once to the answer whatever it was
+    /// where `immediate` (a reset's).
     pub fn follow(&mut self, above: bool, immediate: bool) {
         let length = if immediate { 0.0 } else { ROOF_FADE };
         if above && (!self.above || immediate) {

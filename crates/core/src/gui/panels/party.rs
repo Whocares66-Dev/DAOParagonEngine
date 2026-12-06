@@ -20,9 +20,9 @@ pub struct PickerView {
     pub order: Vec<String>,
     /// The stage's entries ([`build_entries`], the mode's +0x88): one for each creature the stage shows.
     pub entries: Vec<PickerStageEntry>,
-    /// The movie's PanCameraLeft and PanCameraRight since the stage's camera last ran, in the order they came: each made on
-    /// the game's one rig (the mode's +0x58 is the game-mode controller's) by the stage's camera (picker_stage.rs,
-    /// [`StagePan::apply`]).
+    /// The movie's PanCameraLeft and PanCameraRight since the stage's camera last ran, in the order they came: each
+    /// made on the game's one rig (the mode's +0x58 is the game-mode controller's) by the stage's camera
+    /// (picker_stage.rs, [`StagePan::apply`]).
     pub pans: Vec<StagePan>,
 }
 
@@ -101,22 +101,22 @@ pub const STAGE_HEIGHT_OFFSET: f32 = 2.5;
 /// The height over the hero's clone the stage camera looks at: the float 0.75 at 0x00B0EB38 (loaded at 0x0076752B).
 pub const STAGE_LOOK_HEIGHT: f32 = 0.75;
 
-/// `GameModePartyPicker::SetStageCamera` (0x007672C0): the game's rig (the mode's +0x58, the game-mode controller's) set on
-/// the stage at once. Its behaviours are cleared (`ClearBehaviours` 0x006C4410, so a pan asked for before the stage stood is
-/// gone), its collision turned off with the pull-in cleared (`SetCollisionMode(0, true)` 0x006C2890 at 0x007672DD, so no
-/// pull the explore view left draws the stage's camera toward the orbit's centre), its field of view is
-/// [`STAGE_FIELD_OF_VIEW`] (`SetFOV` with no seconds), and it is placed from the hero's clone (`hero`: the place, +0x120, and
-/// the orientation vector, +0x130, of the first entry whose hero byte +0x10 is set, 0x00767385). The distance is [`STAGE_DISTANCE_NARROW`], or
-/// [`STAGE_DISTANCE_WIDE`] where the stage's view has an aspect (`aspect`, the virtual +0x1C at 0x00767441 of the object
-/// `GetDword_0xC0` gives, none where there is none) of [`STAGE_WIDE_ASPECT`] or more. The eye is
-/// `d F + P + side (F x Z) + (0, 0, height)` (0x00767515, `SetPosition` with no seconds), and the rig is turned at once
-/// (`SetOrientation` 0x006C4EC0, rate 0) by the yaw and pitch of the unit vector from its place to `P + (0, 0, 0.75)`
-/// (`Vector3::Normalized` 0x00451A30, `ToAngle` 0x004EE570, `Elevation` 0x004EE5A0, `Quaternion::FromYawPitchRoll` 0x004EE200,
-/// roll 0).
+/// `GameModePartyPicker::SetStageCamera` (0x007672C0): the game's rig (the mode's +0x58, the game-mode controller's)
+/// set on the stage at once. Its behaviours are cleared (`ClearBehaviours` 0x006C4410, so a pan asked for before the
+/// stage stood is gone), its collision turned off with the pull-in cleared (`SetCollisionMode(0, true)` 0x006C2890 at
+/// 0x007672DD, so no pull the explore view left draws the stage's camera toward the orbit's centre), its field of view
+/// is [`STAGE_FIELD_OF_VIEW`] (`SetFOV` with no seconds), and it is placed from the hero's clone (`hero`: the place,
+/// +0x120, and the orientation vector, +0x130, of the first entry whose hero byte +0x10 is set, 0x00767385). The
+/// distance is [`STAGE_DISTANCE_NARROW`], or [`STAGE_DISTANCE_WIDE`] where the stage's view has an aspect (`aspect`,
+/// the virtual +0x1C at 0x00767441 of the object `GetDword_0xC0` gives, none where there is none) of
+/// [`STAGE_WIDE_ASPECT`] or more. The eye is `d F + P + side (F x Z) + (0, 0, height)` (0x00767515, `SetPosition` with
+/// no seconds), and the rig is turned at once (`SetOrientation` 0x006C4EC0, rate 0) by the yaw and pitch of the unit
+/// vector from its place to `P + (0, 0, 0.75)` (`Vector3::Normalized` 0x00451A30, `ToAngle` 0x004EE570, `Elevation`
+/// 0x004EE5A0, `Quaternion::FromYawPitchRoll` 0x004EE200, roll 0).
 ///
-/// Left: the rig's fourth lanes, left at 0; the stage with no hero entry (the origin, facing (1, 0, 0), 0x007672FE to 0x0076731A). The one caller (`Update` 0x0076C720) builds the
-/// entries first (`BuildEntries` 0x0076C170), one for each creature of the party's pool, the leader's marked the hero's, so
-/// the camera is never set without one.
+/// Left: the rig's fourth lanes, left at 0; the stage with no hero entry (the origin, facing (1, 0, 0), 0x007672FE to
+/// 0x0076731A). The one caller (`Update` 0x0076C720) builds the entries first (`BuildEntries` 0x0076C170), one for each
+/// creature of the party's pool, the leader's marked the hero's, so the camera is never set without one.
 pub fn set_stage_camera(rig: &mut CameraRig, hero: (Vec3, Vec3), aspect: Option<f32>) {
     rig.clear_behaviours();
     rig.set_collision_mode(crate::camera::CollisionMode::Off, true);
@@ -1485,8 +1485,8 @@ mod tests {
         assert_ne!(rig.place, [0.0; 4]);
     }
 
-    /// `MOV AL, 0x1` (0x007659D5): handled, whatever the rig; the movie's message is kept for the game's one rig, on which
-    /// it pans the camera.
+    /// `MOV AL, 0x1` (0x007659D5): handled, whatever the rig; the movie's message is kept for the game's one rig, on
+    /// which it pans the camera.
     #[test]
     fn pan_left_0x00765990_is_always_handled_on_the_games_rig() {
         assert!(handle_message_pan_camera_left_message(&mut CameraRig::default()));
@@ -1595,8 +1595,8 @@ mod tests {
         assert_eq!(rig.place, [midway[0] + 1.0, 0.0, 0.0, 0.0]);
     }
 
-    /// `MOV AL, 0x1` (0x00765A25): handled, whatever the rig; the movie's message is kept for the game's one rig, on which
-    /// it pans the camera.
+    /// `MOV AL, 0x1` (0x00765A25): handled, whatever the rig; the movie's message is kept for the game's one rig, on
+    /// which it pans the camera.
     #[test]
     fn pan_right_0x007659e0_is_always_handled_on_the_games_rig() {
         assert!(handle_message_pan_camera_right_message(&mut CameraRig::default()));
@@ -1642,8 +1642,8 @@ mod tests {
     }
 
     /// `SetCollisionMode(0, true)` (0x006C2890 at 0x007672DD): the game's rig, which the explore view left in its close
-    /// collision with a pull, stands on the stage with no collision and no pull, so its update places the camera where the
-    /// stage put it.
+    /// collision with a pull, stands on the stage with no collision and no pull, so its update places the camera where
+    /// the stage put it.
     #[test]
     fn set_stage_camera_0x007672c0_clears_the_pull_in() {
         let mut rig = CameraRig::default();

@@ -231,14 +231,14 @@ pub struct CameraRig {
     pitch_kept: f32,
 }
 
-/// `s_defaultLimits` (0x00B107EC), the pitch's limits the constructor (0x006C3E80) gives: its first float the maximum, 179
-/// degrees in radians (0x4047F1DC), its second the minimum, one degree (0x3C8EFA2E).
+/// `s_defaultLimits` (0x00B107EC), the pitch's limits the constructor (0x006C3E80) gives: its first float the maximum,
+/// 179 degrees in radians (0x4047F1DC), its second the minimum, one degree (0x3C8EFA2E).
 const DEFAULT_PITCH_MAX: f32 = 3.124_137;
 const DEFAULT_PITCH_MIN: f32 = 0.017_453_28;
 
 /// The constructor (0x006C3E80): the place zero, the orientation the identity, the limits 1 and 179 degrees
-/// ([`DEFAULT_PITCH_MIN`], [`DEFAULT_PITCH_MAX`]), the field of view 60, the yaw 0, the pitch a right angle, the zoom 0, the far radius 1,
-/// no collision, no trail, the release allowed.
+/// ([`DEFAULT_PITCH_MIN`], [`DEFAULT_PITCH_MAX`]), the field of view 60, the yaw 0, the pitch a right angle, the zoom
+/// 0, the far radius 1, no collision, no trail, the release allowed.
 impl Default for CameraRig {
     fn default() -> Self {
         Self {
@@ -639,8 +639,8 @@ impl CameraRig {
     }
 
     /// The orientation the scene camera is given (`CClientExoApp::FrameUpdate` 0x005D7560): the rig's, turned by the
-    /// shake about its own up and right, `orientation x FromYawPitchRoll(yaw, pitch, 0)` ([`CameraShake::view_turn`]); the
-    /// exe's last factor, `FromYawPitchRoll(0, 90, 0)`, only changes into the scene camera's frame.
+    /// shake about its own up and right, `orientation x FromYawPitchRoll(yaw, pitch, 0)` ([`CameraShake::view_turn`]);
+    /// the exe's last factor, `FromYawPitchRoll(0, 90, 0)`, only changes into the scene camera's frame.
     pub fn view_orientation(&self) -> Quat {
         let (yaw, pitch) = self.shake.view_turn();
         self.orientation * Quat::from_yaw_pitch_roll(yaw, pitch, 0.0)
@@ -1045,11 +1045,11 @@ impl CameraShake {
         self.time < self.duration
     }
 
-    /// `CameraRigShake::Update` (0x006C2440): while the time is short of the length, the offset is `sin(f_x p) a_x (1 - p)` and
-    /// `cos(f_y p) a_y (1 - p)` for the progress `p`, so it dies away; at the end the time is set to the length and the offset
-    /// to zero. After the end nothing changes. Its one caller, `CameraRig::Update` (0x006C4C60, [`CameraRig::update_around`]),
-    /// gives it the frame's time already capped at the manager's step (0x006C4C82; the shake is stepped last, 0x006C4E90), so
-    /// a long frame does not run it faster.
+    /// `CameraRigShake::Update` (0x006C2440): while the time is short of the length, the offset is `sin(f_x p) a_x (1 -
+    /// p)` and `cos(f_y p) a_y (1 - p)` for the progress `p`, so it dies away; at the end the time is set to the length
+    /// and the offset to zero. After the end nothing changes. Its one caller, `CameraRig::Update` (0x006C4C60,
+    /// [`CameraRig::update_around`]), gives it the frame's time already capped at the manager's step (0x006C4C82; the
+    /// shake is stepped last, 0x006C4E90), so a long frame does not run it faster.
     pub fn update(&mut self, dt: f32) {
         if !self.running() {
             return;
@@ -3006,8 +3006,8 @@ mod tests {
         }
 
         /// `CameraRig::Update` (0x006C4C82) caps the frame's seconds at the manager's step (0x00C038F4, the float
-        /// 0x3E199999, 0.14999999 s) before anything else: a 5 s frame lets the pull out, and grows the release's speed,
-        /// by that step only, which is ten substeps, not eleven.
+        /// 0x3E199999, 0.14999999 s) before anything else: a 5 s frame lets the pull out, and grows the release's
+        /// speed, by that step only, which is ten substeps, not eleven.
         #[test]
         fn camera_rig_update_0x006c4c60_caps_the_step_at_the_managers() {
             let run = |dt: f32| {
@@ -3025,8 +3025,8 @@ mod tests {
             assert_eq!(substeps(MANAGER_STEP).count(), 10);
         }
 
-        /// The constructor (0x006C3E80) takes the pitch's limits from `s_defaultLimits` (0x00B107EC): the maximum is the
-        /// float 0x4047F1DC and the minimum 0x3C8EFA2E, by their bits.
+        /// The constructor (0x006C3E80) takes the pitch's limits from `s_defaultLimits` (0x00B107EC): the maximum is
+        /// the float 0x4047F1DC and the minimum 0x3C8EFA2E, by their bits.
         #[test]
         fn camera_rig_0x006c3e80_takes_the_default_limits_bits() {
             let rig = CameraRig::default();
@@ -3676,9 +3676,9 @@ mod tests {
         }
 
         /// `CameraRig::FindObject` (0x006C2850, called at 0x006C3027 of `UpdateLookAt`) through the world
-        /// (`CClientExoApp::GetGameObjectById` 0x005D5840 and its virtual +0x18, [`crate::world::World::object`], as the
-        /// camera's frame finds them): a look-at finds an object by its id, and an area is not an object, so the record's
-        /// focus is looked at.
+        /// (`CClientExoApp::GetGameObjectById` 0x005D5840 and its virtual +0x18, [`crate::world::World::object`], as
+        /// the camera's frame finds them): a look-at finds an object by its id, and an area is not an object, so the
+        /// record's focus is looked at.
         #[test]
         fn camera_rig_update_look_at_0x006c3010_aims_at_an_object_of_the_world() {
             use crate::world::World;

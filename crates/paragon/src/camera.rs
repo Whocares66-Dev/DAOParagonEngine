@@ -143,8 +143,8 @@ impl GameCamera {
         self.written = true;
     }
 
-    /// A mode's camera work moved the rig itself this frame (the party picker's stage): its pose is given to the scene's
-    /// camera.
+    /// A mode's camera work moved the rig itself this frame (the party picker's stage): its pose is given to the
+    /// scene's camera.
     pub(crate) fn wrote_pose(&mut self) {
         self.written = true;
     }
@@ -185,10 +185,10 @@ pub enum CameraTarget {
     Switched { from: Vec3 },
     /// `SnapToTarget`: the focus at the controlled creature at once, the pan zeroed (0x0076EC00).
     Snap,
-    /// `CameraRig::SetCollisionMode(0, true)` (0x006C2890) from a mode's enter (the loading mode's 0x006C596D, character
-    /// creation's, the dialogue's 0x0068FEDB, the cutscene's 0x00692980, the death mode's 0x0076E0F0, the fly camera's
-    /// 0x0076D4A0; [`paragon_core::gui::mode_effects::enter_clears_pull_in`]): the pull-in cleared, whether or not a creature
-    /// is followed.
+    /// `CameraRig::SetCollisionMode(0, true)` (0x006C2890) from a mode's enter (the loading mode's 0x006C596D,
+    /// character creation's, the dialogue's 0x0068FEDB, the cutscene's 0x00692980, the death mode's 0x0076E0F0, the fly
+    /// camera's 0x0076D4A0; [`paragon_core::gui::mode_effects::enter_clears_pull_in`]): the pull-in cleared, whether or
+    /// not a creature is followed.
     ClearPullIn,
 }
 

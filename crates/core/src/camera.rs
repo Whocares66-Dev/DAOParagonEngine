@@ -50,8 +50,8 @@ pub const AREA_NEAR: f32 = 0.15;
 /// The half `ICameraInternal::ProjectToScreen` (0x00465BB0, the double at 0x00AE70F8) scales and shifts the projected x
 /// and y by into the viewport.
 pub const NDC_HALF: f32 = 0.5;
-/// The rig's substep (0x00B107E8) and its longest step (0x00C038F4, the float 0x3E199999: one step under 0.15, so a capped
-/// frame is ten substeps), seconds.
+/// The rig's substep (0x00B107E8) and its longest step (0x00C038F4, the float 0x3E199999: one step under 0.15, so a
+/// capped frame is ten substeps), seconds.
 pub const SUBSTEP: f32 = 0.015;
 pub const MANAGER_STEP: f32 = 0.149_999_99;
 /// Degrees of view turn per unit of the shake's offset: the double at 0x00B00610 that `FrameUpdate` (0x005D7560)
@@ -368,11 +368,11 @@ pub fn contains_point_with_margin(origin: [f32; 2], size: [f32; 2], p: [f32; 2],
         && p[1] < size[1] - margin[1] + origin[1]
 }
 
-/// `World::IsObjectOnScreen` (0x007C4D20) for the camera as the rig last placed it, which is the camera last drawn, turned
-/// by the shake as `FrameUpdate` (0x005D7560) turned it ([`CameraRig::view_orientation`]): the game's point `p` is at least
-/// the near plane away along the view (`ICameraInternal::ProjectToScreen` 0x00465BB0, its clip z at 0x00465C5A) and its
-/// pixel, each axis truncated toward zero (`ProjectToScreenInt` 0x00465700), is inside the client less the margins
-/// ([`contains_point_with_margin`]).
+/// `World::IsObjectOnScreen` (0x007C4D20) for the camera as the rig last placed it, which is the camera last drawn,
+/// turned by the shake as `FrameUpdate` (0x005D7560) turned it ([`CameraRig::view_orientation`]): the game's point `p`
+/// is at least the near plane away along the view (`ICameraInternal::ProjectToScreen` 0x00465BB0, its clip z at
+/// 0x00465C5A) and its pixel, each axis truncated toward zero (`ProjectToScreenInt` 0x00465700), is inside the client
+/// less the margins ([`contains_point_with_margin`]).
 pub fn on_screen(rig: &CameraRig, frame: &Frame, p: Vec3, margin: [f32; 2]) -> bool {
     let from_eye = p - Vec3::new(rig.place[0], rig.place[1], rig.place[2]);
     let view = rig.view_orientation();
@@ -963,8 +963,8 @@ mod tests {
         assert_eq!(shake.offset(), last);
     }
 
-    /// `CameraRig::Update` (0x006C4C82) caps the frame's time at the manager's step (0x00C038F4) before the shake's update
-    /// (0x006C4E90): a 10 s frame moves a 1 s shake on by `MANAGER_STEP` only.
+    /// `CameraRig::Update` (0x006C4C82) caps the frame's time at the manager's step (0x00C038F4) before the shake's
+    /// update (0x006C4E90): a 10 s frame moves a 1 s shake on by `MANAGER_STEP` only.
     #[test]
     fn camera_rig_update_0x006c4c60_steps_the_shake_at_most_the_managers_step() {
         let mut rig = CameraRig::default();
@@ -1307,9 +1307,9 @@ mod tests {
         }
     }
 
-    /// `IsObjectOnScreen` (0x007C4D20) projects with the scene camera, which `FrameUpdate` (0x005D7560) has turned by the
-    /// shake: a point at the centre of the unshaken view leaves the screen while a shake turns the view a quarter round,
-    /// and every answer is the one of a rig turned as the shake turns it.
+    /// `IsObjectOnScreen` (0x007C4D20) projects with the scene camera, which `FrameUpdate` (0x005D7560) has turned by
+    /// the shake: a point at the centre of the unshaken view leaves the screen while a shake turns the view a quarter
+    /// round, and every answer is the one of a rig turned as the shake turns it.
     #[test]
     fn is_object_on_screen_0x007c4d20_sees_through_the_shaken_view() {
         /// Fixture: a shake whose second step's x offset is sin(5 pi x 0.1) x 2 x (1 - 0.1) = 1.8, a yaw of 90 degrees.

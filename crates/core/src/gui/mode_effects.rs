@@ -534,14 +534,15 @@ pub fn leave_resets_camera(mode: GameMode) -> bool {
     matches!(mode, GameMode::Movie | GameMode::Cutscene)
 }
 
-/// Whether entering the mode turns the camera's collision off with its clear flag (`CameraRig::SetCollisionMode(0, true)`
-/// 0x006C2890, which clears the pull-in, `ClearPullIn` 0x006C2350): the loading mode's enter (0x006C5950, the CALL at
-/// 0x006C596D), character creation's (0x00719540, at 0x00719675), the dialogue mode's (`GameModeDialog::Enter` 0x0068FE40,
-/// at 0x0068FEDB, after the start line is played and whether or not it was), the cutscene mode's (`GameModeCutscene::Enter`
-/// 0x00692980: through `CameraRig::SetCutscenePlayer` 0x006C4AF0 and again directly, in its branch for a player, which every
-/// cut entered has: the take refuses a request whose data holds none, `AcceptData` 0x00691D20), the death mode's
-/// (`GameModeDead::Enter` 0x0076E0F0) and the fly camera's (`GameModeFlyCam::Enter` 0x0076D4A0). The party picker's is
-/// where its stage camera is set ([`crate::gui::panels::party::set_stage_camera`], 0x007672C0), not its enter.
+/// Whether entering the mode turns the camera's collision off with its clear flag (`CameraRig::SetCollisionMode(0,
+/// true)` 0x006C2890, which clears the pull-in, `ClearPullIn` 0x006C2350): the loading mode's enter (0x006C5950, the
+/// CALL at 0x006C596D), character creation's (0x00719540, at 0x00719675), the dialogue mode's (`GameModeDialog::Enter`
+/// 0x0068FE40, at 0x0068FEDB, after the start line is played and whether or not it was), the cutscene mode's
+/// (`GameModeCutscene::Enter` 0x00692980: through `CameraRig::SetCutscenePlayer` 0x006C4AF0 and again directly, in its
+/// branch for a player, which every cut entered has: the take refuses a request whose data holds none, `AcceptData`
+/// 0x00691D20), the death mode's (`GameModeDead::Enter` 0x0076E0F0) and the fly camera's (`GameModeFlyCam::Enter`
+/// 0x0076D4A0). The party picker's is where its stage camera is set ([`crate::gui::panels::party::set_stage_camera`],
+/// 0x007672C0), not its enter.
 pub fn enter_clears_pull_in(mode: GameMode) -> bool {
     matches!(
         mode,
@@ -697,10 +698,11 @@ mod tests {
         assert!(!enter_clears_pull_in(GameMode::Explore));
     }
 
-    /// `CameraRig::SetCollisionMode(0, true)` (0x006C2890) is called by the cutscene mode's enter (`GameModeCutscene::Enter`
-    /// 0x00692980, directly and through `SetCutscenePlayer` 0x006C4AF0), the death mode's (`GameModeDead::Enter` 0x0076E0F0)
-    /// and the fly camera's (`GameModeFlyCam::Enter` 0x0076D4A0): each clears the pull-in, so the camera a cut, the death
-    /// screen or the fly camera shows is not drawn toward the orbit's centre by the explore view's pull.
+    /// `CameraRig::SetCollisionMode(0, true)` (0x006C2890) is called by the cutscene mode's enter
+    /// (`GameModeCutscene::Enter` 0x00692980, directly and through `SetCutscenePlayer` 0x006C4AF0), the death mode's
+    /// (`GameModeDead::Enter` 0x0076E0F0) and the fly camera's (`GameModeFlyCam::Enter` 0x0076D4A0): each clears the
+    /// pull-in, so the camera a cut, the death screen or the fly camera shows is not drawn toward the orbit's centre by
+    /// the explore view's pull.
     #[test]
     fn cutscene_dead_and_fly_cam_enters_clear_the_cameras_pull_in() {
         assert!(enter_clears_pull_in(GameMode::Cutscene));
@@ -708,9 +710,9 @@ mod tests {
         assert!(enter_clears_pull_in(GameMode::FlyCam));
     }
 
-    /// The party picker's enter (`GameModePartyPicker::Enter` 0x0076CF40) and combat's (`GameModeCombat::Enter` 0x0076E5B0,
-    /// explore's enter and its input group) call no `SetCollisionMode`: the picker's clear is its stage camera's
-    /// (`SetStageCamera` 0x007672C0), made from its update once the cover is up.
+    /// The party picker's enter (`GameModePartyPicker::Enter` 0x0076CF40) and combat's (`GameModeCombat::Enter`
+    /// 0x0076E5B0, explore's enter and its input group) call no `SetCollisionMode`: the picker's clear is its stage
+    /// camera's (`SetStageCamera` 0x007672C0), made from its update once the cover is up.
     #[test]
     fn party_picker_and_combat_enters_leave_the_pull_in() {
         assert!(!enter_clears_pull_in(GameMode::PartyPicker));

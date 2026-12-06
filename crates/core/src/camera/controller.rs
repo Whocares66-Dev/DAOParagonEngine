@@ -111,23 +111,24 @@ struct Read {
     pan_key: bool,
 }
 
-/// What a controller's update tells the host: the tutorial's zoom-in event is to be sent (`TutorialControl::SendEvent(0x429,
-/// 0)`, from `OnZoomChanged` 0x007EE680), and the roof fade's two tests of the camera's height over the focus
-/// (`UpdateRoofFade` 0x0076F5A0, by `IsCameraAboveRoofCutoff` 0x0076F6E0: the rig's final place less the focus, its z).
+/// What a controller's update tells the host: the tutorial's zoom-in event is to be sent
+/// (`TutorialControl::SendEvent(0x429, 0)`, from `OnZoomChanged` 0x007EE680), and the roof fade's two tests of the
+/// camera's height over the focus (`UpdateRoofFade` 0x0076F5A0, by `IsCameraAboveRoofCutoff` 0x0076F6E0: the rig's
+/// final place less the focus, its z).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Told {
     pub zoom_in: bool,
-    /// The view was reset behind the creature (`ResetBehind` 0x00770FF0), with the rise its `UpdateRoofFade(true)` tested,
-    /// at which the roof fade is set at once: the final place the rig's last update left over the focus as it stood
-    /// before the reset (the call comes before `ResetBehind` sets the focus).
+    /// The view was reset behind the creature (`ResetBehind` 0x00770FF0), with the rise its `UpdateRoofFade(true)`
+    /// tested, at which the roof fade is set at once: the final place the rig's last update left over the focus as it
+    /// stood before the reset (the call comes before `ResetBehind` sets the focus).
     pub reset: Option<f32>,
-    /// The rise `UpdateRoofFade(false)` tests after `ApplyOrbit` (`CameraControllerExplore::Update` 0x007714B0), where a
-    /// change of its answer starts the fade: the final place the rig's last update left, the rig's own update coming after
-    /// the controller's, over the focus this update set.
+    /// The rise `UpdateRoofFade(false)` tests after `ApplyOrbit` (`CameraControllerExplore::Update` 0x007714B0), where
+    /// a change of its answer starts the fade: the final place the rig's last update left, the rig's own update coming
+    /// after the controller's, over the focus this update set.
     pub rise: f32,
     /// `TacticalStep` (0x00771060) read the input a second time (`ReadInput` 0x007EDC60, the call through its member
-    /// pointer): the look latch, which the host steps once before the update, is stepped again with the frame's mouse, so
-    /// an unlatched act button's travel counts the frame's mickeys twice in the tactical view.
+    /// pointer): the look latch, which the host steps once before the update, is stepped again with the frame's mouse,
+    /// so an unlatched act button's travel counts the frame's mickeys twice in the tactical view.
     pub read_again: bool,
 }
 
@@ -334,8 +335,8 @@ impl CameraController {
         told
     }
 
-    /// `IsCameraAboveRoofCutoff` (0x0076F6E0)'s difference: the rig's final place (+0x70) less the focus, its z alone, which
-    /// the roof fade compares with the area's cutoff height.
+    /// `IsCameraAboveRoofCutoff` (0x0076F6E0)'s difference: the rig's final place (+0x70) less the focus, its z alone,
+    /// which the roof fade compares with the area's cutoff height.
     fn roof_rise(&self, rig: &CameraRig) -> f32 {
         rig.place[2] - self.focus.z
     }
@@ -675,8 +676,8 @@ impl CameraController {
         }
     }
 
-    /// `TacticalStep` (0x00771060): the party's height; nothing more while the focus's ease runs. With the setting at -1:
-    /// whether the party is in view, the pull to the party, and when in view the pan's input, then the player's pan
+    /// `TacticalStep` (0x00771060): the party's height; nothing more while the focus's ease runs. With the setting at
+    /// -1: whether the party is in view, the pull to the party, and when in view the pan's input, then the player's pan
     /// (the look button up, and the pan button down or a pan key or edge active) or the keeping in view. With the
     /// setting off -1, any focus offset left starts the ease back to the creature. Whether it read the input (the
     /// setting at -1, no ease and the party in view: [`Told::read_again`]).
@@ -2533,9 +2534,9 @@ mod tests {
             assert!(expected > 0.0);
         }
 
-        /// `TacticalStep` (0x00771060) calls `ReadInput` (0x007EDC60, through its member pointer) after `PullToParty` only at
-        /// -1, with no focus ease running and the party in view: the step says whether it read, for the host's second step
-        /// of the look latch ([`Told::read_again`]).
+        /// `TacticalStep` (0x00771060) calls `ReadInput` (0x007EDC60, through its member pointer) after `PullToParty`
+        /// only at -1, with no focus ease running and the party in view: the step says whether it read, for the host's
+        /// second step of the look latch ([`Told::read_again`]).
         #[test]
         fn tactical_step_0x00771060_reads_the_input_again_only_at_minus_one_with_the_party_in_view() {
             let stage = Stage::default();
@@ -3846,11 +3847,11 @@ mod tests {
             assert_eq!((c.focus_ease, c.height_ramp), (ease, ramp));
         }
 
-        /// `CameraControllerExplore::Update` (0x007714B0) calls `UpdateRoofFade(false)` (0x0076F5A0) after `ApplyOrbit`, and
-        /// the rig's update comes after the controller's (`GameModeExplore::UpdateCamera` 0x0070B6C0): the rise it tests
-        /// (`IsCameraAboveRoofCutoff` 0x0076F6E0) is the final place the rig's last update left over the focus this update
-        /// set. A reset's test (`ResetBehind` 0x00770FF0, `UpdateRoofFade(true)`) is made before the reset, over the focus
-        /// as it stood.
+        /// `CameraControllerExplore::Update` (0x007714B0) calls `UpdateRoofFade(false)` (0x0076F5A0) after
+        /// `ApplyOrbit`, and the rig's update comes after the controller's (`GameModeExplore::UpdateCamera`
+        /// 0x0070B6C0): the rise it tests (`IsCameraAboveRoofCutoff` 0x0076F6E0) is the final place the rig's last
+        /// update left over the focus this update set. A reset's test (`ResetBehind` 0x00770FF0,
+        /// `UpdateRoofFade(true)`) is made before the reset, over the focus as it stood.
         #[test]
         fn update_0x007714b0_tests_the_roof_with_the_place_before_the_rigs_update() {
             /// Fixture: the final place's height before the frame, and the focus's before the reset.
