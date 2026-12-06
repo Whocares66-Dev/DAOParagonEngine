@@ -90,7 +90,7 @@ pub fn far(a: Vec3, b: Vec3, tolerance: f32) -> bool {
 
 /// `Pathfinding::IsObtuseTurn` (0x00A4BB00): the turn at `b` is obtuse, the squares of the sides a-b and b-c together
 /// strictly under the square of a-c, in x and y.
-pub fn is_obtuse_turn(a: Vec3, b: Vec3, c: Vec3) -> bool {
+fn is_obtuse_turn(a: Vec3, b: Vec3, c: Vec3) -> bool {
     let sq = |p: Vec3, q: Vec3| p.xy().distance_squared(q.xy());
     sq(a, b) + sq(b, c) < sq(a, c)
 }
@@ -261,7 +261,7 @@ impl Smoother {
     /// returns `(0, false)`, and its one caller (`CutCornersInWindow` 0x00A4D030) passes indices of points; and a
     /// midpoint is `a - (a - b) * 0.5` there (0x00A4CB20, 0x00A4CB97) and `(a + b) * 0.5` here, the same float for any
     /// coordinates of a level.
-    pub fn corner_pass(&mut self, grid: &WalkGrid, prev: i64, cur: i64, next: i64, tol: f32) -> (i64, bool) {
+    fn corner_pass(&mut self, grid: &WalkGrid, prev: i64, cur: i64, next: i64, tol: f32) -> (i64, bool) {
         let n = self.len();
         if [prev, cur, next].iter().any(|&i| i < 0 || i >= n) {
             return (0, false);
@@ -454,13 +454,13 @@ impl Smoother {
     /// `Pathfinding::Pathfinder::CanCornerPass` (0x00A4C580): the window's start W.30 is more than [`WINDOW_LEAD`] points
     /// past the follower's next waypoint W.44, or at or past the path's last point (the waypoint count, the vector at
     /// the path's +0x70 over 12-byte points, less 1: -1 for an empty path, 0x00A4C596 to 0x00A4C5C0).
-    pub fn can_corner_pass(&self) -> bool {
+    fn can_corner_pass(&self) -> bool {
         self.tail - self.base > WINDOW_LEAD || self.tail >= self.len() - 1
     }
 
     /// 0x00A4BA70 (checked): the corner pass is settled when W.3C is more than 5 points past the follower's next
     /// waypoint W.44, or has reached the window's start W.30.
-    pub fn corner_settled(&self) -> bool {
+    fn corner_settled(&self) -> bool {
         self.settled - self.base > CORNER_LEAD || self.settled == self.tail
     }
 

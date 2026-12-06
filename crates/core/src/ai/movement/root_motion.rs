@@ -16,7 +16,7 @@
 //! leaves the placement's targets, its end time, the three flags and the pause; a swing's lunge
 //! ([`RootMotion::start_lunge`], 0x006A3C50) sets its target and flags beside whatever clip is held.
 
-use super::{lerp_toward, lerp_yaw, ms_seconds, root_motion_update, rotation_turns};
+use super::ms_seconds;
 use crate::ai::ai_slice::MS_PER_SECOND;
 use crate::math::{Quat, Vec3};
 use std::sync::Arc;
@@ -77,9 +77,9 @@ pub(crate) fn rotation_ms(clip: &impl GobClip, ms: i32) -> Quat {
 
 /// `AnimClip::HasGobYaw` (0x00A394F0, from `UpdateMovement` 0x006BBA83): the yaw (`Quaternion::Yaw` 0x004EE310, called at
 /// 0x00A39528) of the gob rotation sampled at the clip's length in ms (`GetLengthMs` 0x00A38ED0, `GetGobRotation` 0x00A38F70
-/// at 0x00A3951A), with no first-key turn taken off, is above [`super::GOB_YAW_EPSILON`] in absolute value; false where there is
+/// at 0x00A3951A), with no first-key turn taken off, is above [`GOB_YAW_EPSILON`] in absolute value; false where there is
 /// no rotation track or no key (0x00A39521).
-pub fn has_gob_yaw(clip: &impl GobClip) -> bool {
+fn has_gob_yaw(clip: &impl GobClip) -> bool {
     clip.rotation_at(ms_seconds(length_ms(clip)))
         .is_some_and(rotation_turns)
 }
@@ -468,6 +468,85 @@ impl<C: GobClip> RootMotion<C> {
         self.reset();
         true
     }
+}
+
+/// A clip's root motion step in whole milliseconds (`RootMotion::Update` 0x00A65ED0 at its entry: `ftol(ms x [+0x30] x [+0x6C])`
+/// of the integer `ms` `ApplyRootMotion` (0x006A3150, `ftol(dt x 1000)`) gave it, the play rate and the second rate `rate`
+/// is the product of). Under 1 the update does nothing; the clip's time (+0x3C, an integer) goes on by this.
+pub fn root_step_ms(ms: i32, rate: f32) -> i32 {
+    (ms as f32 * rate) as i32
+}
+
+/// What one `RootMotion::Update` (0x00A65ED0) takes of its integer `ms`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RootUpdate {
+    /// The clip's time goes on by this: `ftol(ms x rate)` ([`root_step_ms`], 0x00A65F0F).
+    pub step_ms: i32,
+    /// The numerator of the lerps' share (`FIDIV` at 0x00A65F4C): the `ms` as given, which the x87 stack still holds after the
+    /// `ftol` took the scaled step off its top (0x00A65EF0 `FLD ST0`, 0x00A65EF8 `FMULP`, 0x00A65F0D `FXCH`, 0x00A65F0F), not the
+    /// step: a rate under or over 1 does not change how fast a placement is eased to its target.
+    pub lerp_ms: i32,
+}
+
+/// The update's step and the lerps' ms, or none for a step under 1, which returns at once (0x00A65F16).
+fn root_motion_update(ms: i32, rate: f32) -> Option<RootUpdate> {
+    let step_ms = root_step_ms(ms, rate);
+    (step_ms >= 1).then_some(RootUpdate { step_ms, lerp_ms: ms })
+}
+
+/// What is left at or under which `RootMotion::Update` (0x00A65ED0) eases no further: the float 1e-6 at 0x00B59720,
+/// compared with the distance left to the target place at 0x00A65F92 (metres) and with the turn left to the target yaw at
+/// 0x00A66072 (degrees).
+const ROOT_EASE_EPSILON: f32 = 1e-6;
+
+/// One update's lerp of a place toward its target (`RootMotion::Update` 0x00A65ED0 with the place flag +0x68): while the
+/// time is before the end, the share of what is left that this step's `ms` is of the time left, at most 1 (0x00A65F4C-
+/// 0x00A65F67). The distance left is `Vector3::Magnitude` (0x00451990) of the target less the place; at or under
+/// [`ROOT_EASE_EPSILON`] (or NaN: `TEST AH, 5` / `JP` at 0x00A65FA1) the place stays, else it goes along the difference's
+/// `Vector3::Normalized` (0x00451A30) by the distance times the share (0x00A65FB5-0x00A65FFB). A difference whose squared
+/// length is 1e-6 or less normalizes to (1, 0, 0), so a place within a millimetre of its target is stepped along +x.
+fn lerp_toward(from: Vec3, target: Vec3, ms: i32, time_ms: i32, end_ms: i32) -> Vec3 {
+    if time_ms >= end_ms {
+        return from;
+    }
+    let share = (ms as f32 / (end_ms - time_ms) as f32).min(1.0);
+    let left = target - from;
+    let distance = left.length();
+    if distance.is_nan() || distance <= ROOT_EASE_EPSILON {
+        return from;
+    }
+    from + left.normalized() * (distance * share)
+}
+
+/// The same for the turn (`RootMotion::Update` 0x00A65ED0 with the yaw flag +0x69): the root motion's orientation `from`
+/// (+0x10) eased toward the target yaw `target` (+0x60, degrees) by the share. The turn left is `Quaternion::Yaw`
+/// (0x004EE310) of `FromYawPitchRoll(target)` times `from`'s conjugate (`Quaternion::Multiply` 0x004CB640, `Conjugate`), the
+/// shorter way; at or under [`ROOT_EASE_EPSILON`] degrees (0x00A66072) `from` stays, else it is made `FromYawPitchRoll` (0x004EE200) of `from`'s yaw plus
+/// that share of the turn left, its pitch and roll dropped.
+fn lerp_yaw(from: Quat, target: f32, ms: i32, time_ms: i32, end_ms: i32) -> Quat {
+    if time_ms >= end_ms {
+        return from;
+    }
+    let share = (ms as f32 / (end_ms - time_ms) as f32).min(1.0);
+    let left = (Quat::from_yaw_pitch_roll(target, 0.0, 0.0) * from.conjugate()).yaw();
+    if left.abs() <= ROOT_EASE_EPSILON {
+        return from;
+    }
+    Quat::from_yaw_pitch_roll(left * share + from.yaw(), 0.0, 0.0)
+}
+
+/// `CCObject::SetPosition` without the controller (0x006A3150's `+0x420` set branch): the root motion's x and y at the ground's z,
+/// whatever z the clip's translation gives (the new z is the ground under the place before the step).
+pub fn plain_placement(place: Vec3, ground_z: f32) -> Vec3 {
+    Vec3::new(place.x, place.y, ground_z)
+}
+
+/// The yaw (degrees) at or under which a clip does not turn: the float at 0x00B58C98 `HasGobYaw` compares against (0x00A3953A).
+const GOB_YAW_EPSILON: f32 = 1e-6;
+
+/// The comparison of `HasGobYaw` on a sampled rotation (x, y, z, w): its yaw's absolute value above the epsilon (0x00A39540).
+fn rotation_turns(rotation: crate::math::Quat) -> bool {
+    rotation.yaw().abs() > GOB_YAW_EPSILON
 }
 
 /// A record holding a one-second clip with a gob track that walks along +y, for the tests of what lets a clip go.
@@ -1438,7 +1517,7 @@ mod tests {
         assert_eq!(ragged.asked.get(), Some(ms_seconds(1000)));
     }
 
-    /// `AnimClip::HasGobYaw` (0x00A394F0, `FABS` at 0x00A3952D, `FCOMP` against [`super::super::GOB_YAW_EPSILON`] at
+    /// `AnimClip::HasGobYaw` (0x00A394F0, `FABS` at 0x00A3952D, `FCOMP` against [`GOB_YAW_EPSILON`] at
     /// 0x00A3953A): a yaw above the epsilon in absolute value is a turn, either way.
     #[test]
     fn has_gob_yaw_0x00a394f0_is_true_for_a_turn_either_way() {
@@ -1467,5 +1546,131 @@ mod tests {
     fn has_gob_yaw_0x00a394f0_takes_no_first_key_off() {
         assert!(has_gob_yaw(&keys(yawed(90.0), Some(yawed(90.0)))));
         assert!(!has_gob_yaw(&keys(yawed(90.0), Some(Quat::IDENTITY))));
+    }
+}
+
+#[cfg(test)]
+mod ease_tests {
+    use super::*;
+
+    /// A corpse is placed plainly (ApplyRootMotion 0x006A3150, +0x420 set): the clip's x and y, the ground's z, never a z
+    /// the clip or a table under it gives.
+    #[test]
+    fn a_dead_creatures_root_motion_is_a_plain_placement_at_the_ground() {
+        assert_eq!(
+            plain_placement(Vec3::new(-1.5, -3.3, 0.83), 0.0),
+            Vec3::new(-1.5, -3.3, 0.0)
+        );
+    }
+
+    /// Fixture: a frame's whole milliseconds.
+    const FRAME_MS: i32 = 16;
+    /// Fixture: a play rate of one half.
+    const HALF_RATE: f32 = 0.5;
+    /// Fixture: the milliseconds a frame of [`FRAME_MS`] makes at [`HALF_RATE`].
+    const HALF_RATE_STEP_MS: i32 = 8;
+    /// Fixture: the plain play rate.
+    const PLAIN_RATE: f32 = 1.0;
+    /// Fixture: a frame too short to step at a rate under 1 (a millisecond at nine tenths is under 1).
+    const SHORT_FRAME_MS: i32 = 1;
+    /// Fixture: nine tenths.
+    const SLOW_RATE: f32 = 0.9;
+
+    #[test]
+    fn root_motion_update_0x00a65ed0_eases_by_the_ms_not_the_scaled_step() {
+        // At a rate of one half a frame advances the clip half its ms, and the lerps' share is the whole ms over what is left (0x00A65F4C).
+        assert_eq!(
+            root_motion_update(FRAME_MS, HALF_RATE),
+            Some(RootUpdate {
+                step_ms: HALF_RATE_STEP_MS,
+                lerp_ms: FRAME_MS
+            })
+        );
+        assert_eq!(
+            root_motion_update(FRAME_MS, PLAIN_RATE),
+            Some(RootUpdate {
+                step_ms: FRAME_MS,
+                lerp_ms: FRAME_MS
+            })
+        );
+        // A step under 1 returns before anything is eased (0x00A65F16).
+        assert_eq!(root_motion_update(SHORT_FRAME_MS, SLOW_RATE), None);
+    }
+
+    #[test]
+    fn the_lerp_closes_on_its_target_by_the_end_time() {
+        let (from, target) = (Vec3::ZERO, Vec3::new(3.0, 0.0, 0.0));
+        // A step of 17 ms with 341 ms left covers a twentieth of the way; the last step, all that is left.
+        let p = lerp_toward(from, target, 17, 17, 341);
+        assert!((p.x - 3.0 * 17.0 / 324.0).abs() < 1e-5, "{p:?}");
+        let last = lerp_toward(from, target, 400, 17, 341);
+        assert!(last.distance(target) < 1e-5, "a share capped at 1: {last:?}");
+        // Past the end it holds.
+        assert_eq!(
+            lerp_toward(Vec3::new(1.0, 0.0, 0.0), target, 17, 341, 341),
+            Vec3::new(1.0, 0.0, 0.0)
+        );
+        // Frames of 17 ms reach the target at the end.
+        let (mut at, mut ms) = (from, 0);
+        while ms < 341 {
+            ms += 17;
+            at = lerp_toward(at, target, 17, ms, 341);
+        }
+        assert!((at.x - target.x).abs() < 1e-4, "{at:?}");
+    }
+
+    /// `RootMotion::Update` (0x00A65ED0, 0x00A65F92-0x00A65FA4): a place at or within [`ROOT_EASE_EPSILON`] of its target is
+    /// left where it is, whatever the share.
+    #[test]
+    fn root_motion_update_0x00a65ed0_leaves_a_place_on_its_target() {
+        let from = Vec3::new(1.0, 2.0, 0.0);
+        let target = from + Vec3::new(ROOT_EASE_EPSILON / 2.0, 0.0, 0.0);
+        assert_eq!(lerp_toward(from, target, 100, 0, 100), from);
+    }
+
+    /// `RootMotion::Update` (0x00A65ED0, 0x00A65FB0): the place goes along `Vector3::Normalized` (0x00451A30) of what is left,
+    /// which is (1, 0, 0) for a squared length of 1e-6 or less: half a millimetre short along +y, the whole share steps it half
+    /// a millimetre along +x.
+    #[test]
+    fn root_motion_update_0x00a65ed0_steps_a_place_within_a_millimetre_along_x() {
+        let target = Vec3::new(0.0, 0.0005, 0.0);
+        let p = lerp_toward(Vec3::ZERO, target, 100, 0, 100);
+        assert!((p.x - 0.0005).abs() < 1e-8 && p.y == 0.0 && p.z == 0.0, "{p:?}");
+    }
+
+    #[test]
+    fn the_yaw_takes_the_shortest_way() {
+        // 0x00A65ED0: from 170 to -170 degrees is 20 to the left across the half turn, not 340 to the right; half the
+        // share is half of it.
+        let from = Quat::from_yaw_pitch_roll(170.0, 0.0, 0.0);
+        let half = lerp_yaw(from, -170.0, 25, 50, 100);
+        assert!(
+            (half.yaw() + 180.0).abs() < 1e-3 || (half.yaw() - 180.0).abs() < 1e-3,
+            "{}",
+            half.yaw()
+        );
+        let whole = lerp_yaw(from, -170.0, 50, 50, 100);
+        assert!((whole.yaw() + 170.0).abs() < 1e-3, "{}", whole.yaw());
+    }
+
+    /// 0x00A65ED0: at or past the end the orientation stays; a turn left of 1e-6 degrees or less leaves it as it is.
+    #[test]
+    fn root_motion_update_0x00a65ed0_eases_nothing_past_the_end_or_when_faced() {
+        let from = Quat::from_yaw_pitch_roll(40.0, 0.0, 0.0);
+        assert_eq!(lerp_yaw(from, -90.0, 10, 100, 100), from);
+        assert_eq!(lerp_yaw(from, 40.0, 10, 0, 100), from);
+    }
+
+    /// `HasGobYaw` (0x00A394F0): a rotation sampled at the clip's length that is not a yaw (identity, or a pitch alone) is no turn;
+    /// a quarter turn about z is one, whatever the first key was.
+    #[test]
+    fn has_gob_yaw_tests_the_absolute_rotation_at_the_length() {
+        let half = std::f32::consts::FRAC_PI_4.sin_cos();
+        assert!(!rotation_turns(crate::math::Quat::IDENTITY));
+        assert!(
+            !rotation_turns(crate::math::Quat::from_xyzw(half.0, 0.0, 0.0, half.1)),
+            "a pitch about x is not a yaw"
+        );
+        assert!(rotation_turns(crate::math::Quat::from_xyzw(0.0, 0.0, half.0, half.1)));
     }
 }

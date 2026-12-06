@@ -121,7 +121,7 @@ pub enum HeapState {
 /// scan (0x00A55280) and sifts up with 0x00A54B80, the generic levels' is 0x00A533C0.
 /// The open list's tie tolerance: the double at 0x00AE7118 (the float 0.001 widened,
 /// [`SECONDS_PER_MS`](crate::ai::ai_slice::SECONDS_PER_MS)'s own), loaded by `IsWorse` (0x00A52350) at 0x00A5235A.
-pub const HEAP_TOLERANCE: f64 = 0.001_f32 as f64;
+const HEAP_TOLERANCE: f64 = 0.001_f32 as f64;
 
 pub struct EngineHeap {
     items: Vec<HeapItem>,
@@ -265,7 +265,7 @@ pub const MIN_RADIUS: f32 = 0.1;
 pub const RECORD_MARGIN: f32 = 1.0;
 
 /// The bits of a record byte: one per visited cell (`GetStampRecordSize` 0x00A468F0 multiplies by 0.125).
-pub const CELLS_PER_BYTE: f32 = 8.0;
+const CELLS_PER_BYTE: f32 = 8.0;
 
 /// `Pathfinding::World::GetStampRecordSize` (0x00A468F0): the bytes of a stamp record for a radius, one bit for each cell of
 /// the square of side ceil(2r / cell) on the area's walk grid. `grid` is the one `AreaGridMap::Find` (0x00A486A0, CALL at

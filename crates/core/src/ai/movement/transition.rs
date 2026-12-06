@@ -8,12 +8,12 @@ use crate::math::{Quat, Vec3};
 /// The stop clip's row as the chooser gives it to `EnterStop` (`GetTransitionClipId` 0x00A69BA0 with argument 1): the last one
 /// event 25 named, none for none or the pause. s_startStopEnabled (0x00C1CFAC) is on and the strafing byte (+0x6F) off.
 pub fn stop_row(named: i32) -> Option<i32> {
-    let id = crate::ai::movement::get_transition_clip_id(true, false, true, 0, 0, named);
+    let id = get_transition_clip_id(true, false, true, 0, 0, named);
     (id != 0).then_some(id)
 }
 
 /// The least a stop's travel is scaled to, and the part of it the stop band counts from (double 0x00AE7FE8).
-pub const STOP_TRAVEL_FLOOR: f32 = 0.25;
+const STOP_TRAVEL_FLOOR: f32 = 0.25;
 
 /// `MovementAnimController::StopTriggerGuard` (0x00A6ACF0): a quarter (the double 0x00AE7FE8, [`STOP_TRAVEL_FLOOR`]) of the
 /// length of `end`, the end translation (the clip node's +0x20..+0x28) of the clip `GetTransitionClipId` (0x00A69BA0, argument
@@ -74,7 +74,7 @@ pub const UNSCALED: f32 = 1.0;
 
 /// The most of its clip a start may have played, milliseconds, and still be begun again for a run (`UpdateMotion`
 /// 0x00A6BD80 compares the clip's time with 0xFA at 0x00A6BDC2, `JGE` past the restart).
-pub const START_RESTART_MS: i32 = 250;
+const START_RESTART_MS: i32 = 250;
 
 /// `MovementAnimController::UpdateMotion` (0x00A6BD80) in mode 4, a start clip held (+0x5C): the start is begun again
 /// (`SetMode(4, 0)` 0x00A6BC40 at 0x00A6BDF5, so `OnEnterStartMode` 0x00A6B710 and `EnterStart` 0x00A6AE30, which now
@@ -107,7 +107,7 @@ pub fn start_translation_scale(remaining: f32, travel: f32) -> f32 {
 
 /// The weight the next animation must be over for `PlayTransition` (0x00A6A300) to take it as wholly in (the double at
 /// 0x00B596E0, the float 0.999999 widened, compared at 0x00A6A3AE: a weight at it, under it or NaN is not).
-pub const FULL_WEIGHT: f32 = 0.999_999;
+const FULL_WEIGHT: f32 = 0.999_999;
 
 /// The blend `PlayTransition` (0x00A6A300) hands `AnimBase::SetCurrentAnimation` (0x00A5FCC0) with the movement tree's row
 /// 0 (the float at 0x00B03B08, pushed at 0x00A6A406, 0x00A6A63D and 0x00A6A733): a rate in weight a second, which
@@ -193,7 +193,7 @@ pub fn enter_idle(current: i32) -> Option<IdlePause> {
 }
 
 /// The standing turn's least angle for a clip, degrees (`EnterTurnInPlace` 0x00A6AFF0, the literal 30.0).
-pub const TURN_CLIP_ANGLE: f32 = 30.0;
+const TURN_CLIP_ANGLE: f32 = 30.0;
 
 /// The standing turn's clip row (`EnterTurnInPlace`): none at 30 degrees or under; over, 61 `turnl90` to the left (turn
 /// bit 4), 59 `turnr90` to the right, whatever the angle (the 180s, 58 and 60, are never used).
@@ -202,13 +202,13 @@ pub fn turn_row(angle: f32, left: bool) -> Option<i32> {
 }
 
 /// The degrees a turn clip's length is made to turn by a second out of combat (`EnterTurnInPlace`, the float at 0x00B59A78).
-pub const TURN_DEGREES_PER_SECOND: f32 = 120.0;
+const TURN_DEGREES_PER_SECOND: f32 = 120.0;
 /// The same with the anim controller's combat byte (+0x6C), the float at 0x00B59A7C.
-pub const COMBAT_TURN_DEGREES_PER_SECOND: f32 = 240.0;
+const COMBAT_TURN_DEGREES_PER_SECOND: f32 = 240.0;
 /// The most a turn clip plays at out of combat (the float at 0x00B59AD0).
-pub const TURN_MOST_RATE: f32 = 1.3;
+const TURN_MOST_RATE: f32 = 1.3;
 /// The same with the combat byte (the float at 0x00AE7130).
-pub const COMBAT_TURN_MOST_RATE: f32 = 3.0;
+const COMBAT_TURN_MOST_RATE: f32 = 3.0;
 
 /// The turn clip's play rate (`EnterTurnInPlace`, 0x00A6B068..0x00A6B0C2): the clip's whole milliseconds (`GetLengthMs`
 /// 0x00A38ED0) times the double at 0x00AE7118 ([`SECONDS_PER_MS`](crate::ai::ai_slice::SECONDS_PER_MS), `FMUL` at
@@ -434,6 +434,58 @@ pub fn turns_left(facing: Vec3, toward: Vec3) -> bool {
     facing.cross(toward).z > 0.0
 }
 
+/// The anim controller's mode while a stop clip plays (`MovementAnimController` +0x54 against 8, `GetTransitionClipId` 0x00A69BA0).
+pub const ANIM_MODE_STOP: i32 = 8;
+
+/// anim_base's `pause` row: a clip id of 1 is answered as none (`GetTransitionClipId` 0x00A69BC8).
+const PAUSE_CLIP_ID: i32 = 1;
+
+/// `MovementAnimController::GetTransitionClipId` (0x00A69BA0): the transition clip the controller names, 0 for none.
+/// `enabled` is the global s_startStopEnabled (0x00C1CFAC) and `strafing` the byte at +0x6F, either of which (off, set)
+/// answers none (0x00A69BA8, 0x00A69BAD). With `entering` (the stack argument, nonzero: `EnterStop` passes 1) the answer
+/// is `named`, the id the last anim event 0x19 gave (+0x60); with it 0 (`StopClipTravelLeft`, `StopTriggerGuard`) and the
+/// controller in mode 8 with a clip playing (`playing`, +0x5C, nonzero) it is that clip (0x00A69BB9, 0x00A69BBB, 0x00A69BC0). The
+/// pause becomes none (0x00A69BC8).
+pub fn get_transition_clip_id(
+    enabled: bool,
+    strafing: bool,
+    entering: bool,
+    mode: i32,
+    playing: i32,
+    named: i32,
+) -> i32 {
+    if !enabled || strafing {
+        return 0;
+    }
+    let id = if !entering && mode == ANIM_MODE_STOP && playing != 0 {
+        playing
+    } else {
+        named
+    };
+    if id == PAUSE_CLIP_ID { 0 } else { id }
+}
+
+/// The travel a stop or start clip has left (`MovementController::StopClipTravelLeft` 0x00A636B0): the distance from the
+/// clip's gob translation at its playhead (`AnimClip::GetGobTranslation`; the clip's start, time 0, for the clip
+/// the anim controller names by id, `GetTransitionClipId` 0x00A69BA0, else the held clip's own time when the controller is
+/// stopping, state 3) to its end translation (the clip node's +0x20, the gob translation at its length), a 4-vector
+/// distance with w 0, so metres. `end` and `at` are those two translations; `at` is `None` where the clip has no gob track
+/// (the call fails). It is 0 when the controller has no anim controller (+0x74 0), its speed (+0xE0) is not above 0 (a
+/// stopping controller's is 0 at once, state 3), there is no clip (no id and not stopping, or none held), or the clip has no
+/// gob track. The caller picks the clip and the playhead; the controller's approach tests (ApproachGoalMoved 0x007A50F0,
+/// FollowPath 0x00A64350 through [`crate::ai::movement`]'s stop band) take this in place of 0. The speed test is `0 < speed`
+/// (0x00A636CE `FCOMP`, `TEST AH,5; JP` past on equal, under or unordered), so a NaN speed is 0 too.
+pub fn stop_clip_travel_left(has_anim: bool, speed: f32, clip: Option<(Vec3, Option<Vec3>)>) -> f32 {
+    if !has_anim || speed.is_nan() || speed <= 0.0 {
+        return 0.0;
+    }
+    let Some((end, Some(at))) = clip else {
+        return 0.0;
+    };
+    let d = [end.x - at.x, end.y - at.y, end.z - at.z];
+    (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -478,7 +530,6 @@ mod tests {
     /// (+0x5C), else the one event 25 named (+0x60); the pause is none, so the guard is 0.
     #[test]
     fn stop_trigger_guard_0x00a6acf0_measures_the_clip_the_chooser_names() {
-        use crate::ai::movement::{ANIM_MODE_STOP, PAUSE_CLIP_ID, get_transition_clip_id};
         assert_eq!(
             get_transition_clip_id(true, false, false, ANIM_MODE_STOP, 101, 102),
             101
@@ -1336,5 +1387,59 @@ mod tests {
         assert_eq!(w.update_no_motion(&height), NoMotion::Fade);
         w.anim.combat = true;
         assert_eq!(w.update_no_motion(&left), NoMotion::Fade);
+    }
+}
+
+#[cfg(test)]
+mod clip_id_tests {
+    use super::*;
+
+    /// `GetTransitionClipId` (0x00A69BA8, 0x00A69BAD): start/stop clips switched off, or the controller strafing, name no
+    /// clip, whatever the argument, the mode or the ids.
+    #[test]
+    fn get_transition_clip_id_0x00a69ba0_names_none_switched_off_or_strafing() {
+        for entering in [false, true] {
+            assert_eq!(get_transition_clip_id(false, false, entering, ANIM_MODE_STOP, 7, 4), 0);
+            assert_eq!(get_transition_clip_id(true, true, entering, ANIM_MODE_STOP, 7, 4), 0);
+            assert_eq!(get_transition_clip_id(false, true, entering, 2, 0, 4), 0);
+        }
+    }
+
+    /// `GetTransitionClipId` (0x00A69BB3 to 0x00A69BC2): `EnterStop`'s argument 1 takes the id anim event 0x19 named (+0x60),
+    /// even in mode 8 with a stop clip playing.
+    #[test]
+    fn get_transition_clip_id_0x00a69ba0_entering_takes_the_named_id() {
+        assert_eq!(get_transition_clip_id(true, false, true, ANIM_MODE_STOP, 7, 4), 4);
+        assert_eq!(get_transition_clip_id(true, false, true, 2, 7, 4), 4);
+        assert_eq!(get_transition_clip_id(true, false, true, ANIM_MODE_STOP, 0, 4), 4);
+    }
+
+    /// `GetTransitionClipId` (0x00A69BB5-0x00A69BC0): with the argument 0, mode 8 and a clip playing (+0x5C) name that clip,
+    /// even with no id named; another mode, or nothing playing, names the id named.
+    #[test]
+    fn get_transition_clip_id_0x00a69ba0_travel_queries_take_the_playing_stop_clip() {
+        assert_eq!(get_transition_clip_id(true, false, false, ANIM_MODE_STOP, 7, 4), 7);
+        assert_eq!(get_transition_clip_id(true, false, false, ANIM_MODE_STOP, 7, 0), 7);
+        assert_eq!(get_transition_clip_id(true, false, false, ANIM_MODE_STOP + 1, 7, 4), 4);
+        assert_eq!(get_transition_clip_id(true, false, false, ANIM_MODE_STOP, 0, 4), 4);
+        assert_eq!(get_transition_clip_id(true, false, false, ANIM_MODE_STOP, 0, 0), 0);
+    }
+
+    /// `GetTransitionClipId` (0x00A69BC5-0x00A69BCA): the pause's id is none, whether it was playing or named; only 1 is.
+    #[test]
+    fn get_transition_clip_id_0x00a69ba0_answers_the_pause_as_none() {
+        assert_eq!(
+            get_transition_clip_id(true, false, false, ANIM_MODE_STOP, PAUSE_CLIP_ID, 4),
+            0
+        );
+        assert_eq!(
+            get_transition_clip_id(true, false, true, ANIM_MODE_STOP, 7, PAUSE_CLIP_ID),
+            0
+        );
+        assert_eq!(get_transition_clip_id(true, false, false, 2, 7, PAUSE_CLIP_ID), 0);
+        assert_eq!(
+            get_transition_clip_id(true, false, true, 2, 0, PAUSE_CLIP_ID + 1),
+            PAUSE_CLIP_ID + 1
+        );
     }
 }
