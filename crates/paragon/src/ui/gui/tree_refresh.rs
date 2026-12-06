@@ -13,18 +13,6 @@ use paragon_core::gui::tree::{Member, Slot, effect_icons};
 use paragon_data::item_views::{ItemCache, gone_item_view, item_view};
 use paragon_data::tables::Tables;
 
-/// An object's name as `LocString::GetText` (0x004D1EB0) gives its name attribute (+0xD4), as GetName (0x0066BBA0) does:
-/// its text, else the talk table's text of its strref, else "". The attribute holds the template's LocName from the
-/// template's read (`CCObject::ReadFields` 0x0069AAD0), which SetName and SetLocName replace, and a body bag's is its
-/// creature's (`for_script_set_loc_name` 0x0074CFC0).
-fn object_name(o: &paragon_core::world::state::object::Object, talks: &Talks) -> String {
-    o.name
-        .text
-        .clone()
-        .or_else(|| talks.string(u32::try_from(o.name.strref?).ok()?))
-        .unwrap_or_default()
-}
-
 /// The party's per-frame quickbar step (`CCParty::UpdateMemberGuiStats` 0x0062FD60, from the explore, combat, GUI and
 /// creation modes' updates): `paragon_core::gui::quickbar::update_quickbars`, one slot of each member's bar asked `CanUseAbility` and the
 /// reasons published once a bar's cycle ends (0x0071D4A0), before the tree reads them. The interface's selected character,
@@ -199,7 +187,7 @@ pub(super) fn refresh_tree(
         paragon_core::gui::tree::ContainerView {
             id: c,
             tag: o.map_or_else(String::new, |o| o.tag.clone()),
-            name: o.map(|o| object_name(o, &talks)).unwrap_or_default(),
+            name: o.map(|o| o.name.get_text(|id| talks.string(id))).unwrap_or_default(),
             items,
             can_add,
             has_plot_items,
@@ -284,7 +272,7 @@ pub(super) fn refresh_tree(
         .map(|s| {
             let (markup, markdown) = paragon_core::game::store::marks(w, s);
             let o = w.get(s);
-            let name = o.map(|o| object_name(o, &talks)).unwrap_or_default();
+            let name = o.map(|o| o.name.get_text(|id| talks.string(id))).unwrap_or_default();
             paragon_core::gui::tree::StoreView {
                 id: s,
                 name,
@@ -451,7 +439,7 @@ pub(super) fn refresh_tree(
             }),
             quickbar_locked: w.interface().quickbars.get(&id).is_some_and(|b| b.locked),
             id,
-            name: object_name(o, &talks),
+            name: o.name.get_text(|id| talks.string(id)),
             tag: o.tag.clone(),
             portrait: portraits.0.get(&id).cloned(),
             portrait_tint: paragon_core::gui::portrait::member_tint(c.portrait_background, || {
@@ -535,7 +523,7 @@ pub(super) fn refresh_tree(
                 if !tree.object_names.iter().any(|(n, _)| *n == id)
                     && let Some(o) = w.get(id)
                 {
-                    tree.object_names.push((id, object_name(o, &talks)));
+                    tree.object_names.push((id, o.name.get_text(|id| talks.string(id))));
                 }
             }
         }

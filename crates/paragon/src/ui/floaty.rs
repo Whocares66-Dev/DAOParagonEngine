@@ -282,10 +282,9 @@ impl Plugin for FloatyPlugin {
     }
 }
 
-/// The templates' names the stats floaties have read, by file (an object's name, else its tag: 0x00764E81, 0x00765025).
+/// The apr_base heights the stats floaties have read, by appearance and whether a woman's.
 #[derive(Default)]
 struct Names {
-    templates: HashMap<String, String>,
     heights: std::cell::RefCell<HashMap<(i32, bool), Option<f32>>>,
 }
 
@@ -425,7 +424,7 @@ fn update(
     // Each stats floaty's name, read at each update (0x00764E81) though sent only with a changed number (0x00765041).
     for owner in layer.stats_owners().collect::<Vec<_>>() {
         if let Some(o) = w.get(owner) {
-            let name = crate::ui::map::object_name(w, o, &install.0, &talks, &mut names.templates);
+            let name = o.name.get_text(|id| talks.string(id));
             frame
                 .names
                 .insert(owner, paragon_core::gui::floaty_stats::stats_floaty_name(name, &o.tag));

@@ -157,6 +157,22 @@ impl TlkString {
     pub fn get(&self, part: &str) -> Option<record::Value> {
         (part == "strref").then_some(record::Value::MaybeInt(self.strref))
     }
+
+    /// `LocString::GetText` (0x004D1EB0, resolving through `LocString::Resolve` 0x004D1D50): the text given, else the
+    /// talk table's text of the strref (`string`, the talk table's lookup by id), else the empty string. A negative
+    /// strref is an id no talk table has (`LookupText` takes it unsigned). This is the one rule for an object's name
+    /// wherever the game shows it: GetName (0x0066BBA0) and every movie's `.ObjectID.Name`, which is the object's name
+    /// attribute (`CCObject` +0xD4, the member "Name" `CCObject`'s constructor names). The name holds the template's
+    /// LocName from its read (`CCObject::ReadFields` 0x0069AAD0), SetLocName's strref (0x00664440) and SetName's text.
+    pub fn get_text(&self, string: impl FnOnce(u32) -> Option<String>) -> String {
+        if let Some(text) = &self.text {
+            return text.clone();
+        }
+        self.strref
+            .and_then(|id| u32::try_from(id).ok())
+            .and_then(string)
+            .unwrap_or_default()
+    }
 }
 
 // `CCObject`'s records, each a concern of the fields `CCObject::CCObject` (0x00699670) makes: EBX is 0 from 0x006996B4
@@ -478,5 +494,36 @@ mod object_rule_tests {
         let neg_zero = gore_after(-0.0);
         assert_eq!(neg_zero, 0.0);
         assert!(neg_zero.is_sign_negative());
+    }
+
+    /// When a name is read for showing, the reader shall give its text where it has one, else the talk table's text of
+    /// its strref, else the empty string; a negative strref names no string. [LocString::GetText 0x004D1EB0,
+    /// LocString::Resolve 0x004D1D50]
+    #[test]
+    fn loc_string_get_text_0x004d1eb0_text_then_strref_then_empty() {
+        use crate::world::state::object::TlkString;
+        /// Fixture: the one string the talk table has.
+        const KNOWN: u32 = 1234;
+        let table = |id: u32| (id == KNOWN).then(|| "Alistair".to_owned());
+        let name = |strref: i32, text: Option<&str>| TlkString {
+            strref: Some(strref),
+            text: text.map(str::to_owned),
+        };
+        // (case, the name, its text read)
+        let cases = [
+            ("a text given", name(KNOWN as i32, Some("Rex")), "Rex"),
+            (
+                "an empty text given is still the text",
+                name(KNOWN as i32, Some("")),
+                "",
+            ),
+            ("no text: the strref's string", name(KNOWN as i32, None), "Alistair"),
+            ("a strref no table has", name(77, None), ""),
+            ("a negative strref", name(-1, None), ""),
+            ("neither", TlkString::default(), ""),
+        ];
+        for (case, n, wanted) in cases {
+            assert_eq!(n.get_text(table), wanted, "{case}");
+        }
     }
 }

@@ -27,7 +27,6 @@ use daolib_sys::Gff4;
 use paragon_core::gui::full_screen::Screen;
 use paragon_core::gui::panels::fog::{Grid, compose};
 use paragon_data::tables::Tables;
-use paragon_formats::template::Template;
 use paragon_gui::atlas::decode_dds;
 use paragon_gui::gfx::Image;
 use std::collections::HashMap;
@@ -113,8 +112,6 @@ pub struct Fog {
     brush: Option<Option<(Vec<u8>, usize, usize)>>,
     /// The map's picture, decoded once for the texture it was read for.
     picture: Option<(String, Option<Image>)>,
-    /// Object names by template, as the talk table gives them.
-    names: HashMap<String, String>,
 }
 
 impl Fog {
@@ -375,7 +372,7 @@ pub fn map_view(
             batch.map = built;
         }
     }
-    let Fog { grid, names, .. } = &mut *fog;
+    let Fog { grid, .. } = &mut *fog;
     let ((givers, destinations, notes), notes_visible) = pins(
         world,
         area,
@@ -383,7 +380,6 @@ pub fn map_view(
         &talks,
         (plot_assist, plot_assist_level),
         grid.as_ref().filter(|_| shown_now),
-        names,
     );
     told.notes_visible = notes_visible;
     let view = MapView {
@@ -470,59 +466,6 @@ pub fn world_map_view(
     }
 }
 
-/// A creature's name as the party's screens show it (`.ObjectID.Name`): the scripts' (SetName), else its template's
-/// (.utc LocName, a string reference), else its tag.
-pub(crate) fn creature_name(
-    install: &daolib_sys::Index,
-    talks: &Talks,
-    o: &paragon_core::world::state::object::Object,
-) -> String {
-    o.name
-        .text
-        .clone()
-        .or_else(|| {
-            let bytes = install.read(&format!("{}.utc", o.resref)).ok()?;
-            talks.text_of(Template::parse(&bytes).ok()?.creature().loc_name())
-        })
-        .unwrap_or_else(|| o.tag.clone())
-}
-
-/// An object's name as the map shows it: what a script named it, its template's, else its tag.
-pub(crate) fn object_name(
-    w: &paragon_core::world::World,
-    o: &paragon_core::world::state::object::Object,
-    install: &daolib_sys::Index,
-    talks: &Talks,
-    names: &mut HashMap<String, String>,
-) -> String {
-    if let Some(n) = o.name.text.as_ref() {
-        return n.clone();
-    }
-    if let Some(n) = w.interface().names.get(&o.id).and_then(|s| talks.string(*s as u32)) {
-        return n;
-    }
-    let file = match o.kind {
-        paragon_core::world::state::object::ObjectType::Creature => format!("{}.utc", o.resref),
-        paragon_core::world::state::object::ObjectType::Placeable => format!("{}.utp", o.resref),
-        _ => return o.tag.clone(),
-    };
-    names
-        .entry(file.clone())
-        .or_insert_with(|| {
-            let bytes = install.read(&file).ok();
-            let name = match o.kind {
-                paragon_core::world::state::object::ObjectType::Creature => bytes
-                    .as_deref()
-                    .and_then(|b| talks.text_of(Template::parse(b).ok()?.creature().loc_name())),
-                _ => bytes
-                    .as_deref()
-                    .and_then(|b| talks.text_of(Template::parse(b).ok()?.placeable().loc_name())),
-            };
-            name.unwrap_or_else(|| o.tag.clone())
-        })
-        .clone()
-}
-
 /// The plot givers, the plot destinations and the map notes of the player's area, as the engine's lists hold them.
 ///
 /// - Plot givers (`Journal::RebuildPlotGivers` 0x006F1FE0): the objects `SetPlotGiver` flagged (+0x25A), in the player's area
@@ -547,7 +490,6 @@ fn pins(
     talks: &Talks,
     (plot_assist, plot_assist_level): (bool, i32),
     shown: Option<&Grid>,
-    names: &mut HashMap<String, String>,
 ) -> (
     (Vec<MapObject>, Vec<DestinationView>, Vec<NoteView>),
     Option<HashMap<u32, bool>>,
@@ -562,13 +504,14 @@ fn pins(
     // The plot lists' own area and gate: the controlled creature's area (-1 with none), and none without a player.
     let plot_area = paragon_core::gui::panels::map::plot_pin_area(w);
     // The pins' objects, each list in its order; their flags are laid after, by `UpdateMapNoteVisibility` (0x007C9E30).
-    let object = |id: u32, names: &mut HashMap<String, String>| {
+    let object = |id: u32| {
         let o = w.get(id)?;
         let place = w.place(id)?;
         Some((
             id,
             MapObject {
-                name: object_name(w, o, install, talks, names),
+                // The object's `.Name` (`LocString::GetText` 0x004D1EB0 of its +0xD4), as each list's movie reads it.
+                name: o.name.get_text(|id| talks.string(id)),
                 x: place.position.x,
                 y: place.position.y,
                 visible: true,
@@ -592,14 +535,14 @@ fn pins(
                 && w.activity(id).is_some_and(|a| a.is_active())
                 && w.standing(id).is_some_and(|s| s.map_marker.plot_giver)
             {
-                givers.extend(object(id, names));
+                givers.extend(object(id));
             }
         }
     }
     for (id, tooltip, active) in paragon_core::gui::panels::map::rebuild_plot_destinations(w, plot_assist, &|name| {
         talks.string(name).unwrap_or_default()
     }) {
-        if let Some((id, object)) = object(id, names) {
+        if let Some((id, object)) = object(id) {
             destinations.push((
                 id,
                 DestinationView {

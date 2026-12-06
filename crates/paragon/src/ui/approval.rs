@@ -30,7 +30,6 @@
 use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
-use crate::world::level::Install;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::gui::{AlertRequest, ApprovalNotice, ItemsReceived, LevelUpNotice, QuestBanner, QuestNotice};
@@ -68,7 +67,6 @@ pub fn refresh(
     world: &World,
     tree: Res<SharedTree>,
     talks: Res<Talks>,
-    install: Res<Install>,
     portraits: Res<crate::ui::portrait::PortraitNames>,
     mut told: Notices,
 ) {
@@ -88,7 +86,7 @@ pub fn refresh(
     // The follower's name (`.ObjectID.Name`), read once a notice comes.
     let name = |id: u32| {
         w.get(id)
-            .map_or_else(String::new, |o| crate::ui::map::creature_name(&install.0, &talks, o))
+            .map_or_else(String::new, |o| o.name.get_text(|id| talks.string(id)))
     };
     let approvals: Vec<ApprovalView> = paragon_core::game::party::approval::approval_records(w)
         .iter()
@@ -199,15 +197,11 @@ mod tests {
     /// not that amount again for each frame of the pause (a pending alert of the follower adds the amounts, 0x006298F0).
     #[test]
     fn a_notice_raised_on_a_paused_screen_is_shown_once() {
-        let Some(install) = crate::test_support::install() else {
-            return;
-        };
         const AMOUNT: i32 = 5;
         let mut app = App::new();
         app.add_plugins(bevy::time::TimePlugin)
             .init_resource::<SharedTree>()
             .init_resource::<Talks>()
-            .insert_resource(Install(install))
             .init_resource::<crate::ui::portrait::PortraitNames>()
             .add_systems(Update, refresh);
         rules::rules_into(app.world_mut(), paragon_core::world::World::default());

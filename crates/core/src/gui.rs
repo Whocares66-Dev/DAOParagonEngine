@@ -354,8 +354,6 @@ pub struct Interface {
     pub achievements: HashSet<i32>,
     pub achievement_names: HashSet<String>,
     pub achievement_counts: HashMap<i32, i32>,
-    /// Objects given a name from the talk table (`SetLocName`), by string id.
-    pub names: HashMap<u32, i32>,
     /// Whether a cheat was used, the game's completion (0 to 100) and whether it is paused.
     pub cheat_used: bool,
     pub completion: f32,
@@ -713,7 +711,6 @@ impl Default for Interface {
             achievements: HashSet::new(),
             achievement_names: HashSet::new(),
             achievement_counts: HashMap::new(),
-            names: HashMap::new(),
             cheat_used: false,
             completion: 0.0,
             atmosphere: Vec::new(),

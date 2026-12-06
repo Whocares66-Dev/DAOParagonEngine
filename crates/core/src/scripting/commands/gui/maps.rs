@@ -45,7 +45,6 @@ impl Functions<'_> {
         if let Some(x) = self.game.world.get_mut(o) {
             x.name.text = None;
             x.name.strref = Some(id);
-            self.game.world.interface_mut().names.insert(o, id);
         }
         Ok(())
     }
@@ -398,7 +397,6 @@ mod tests {
             "the command does not fail"
         );
         assert_eq!(name_strref(&mut w, c), [I(-1)], "no other object named");
-        assert!(w.interface().names.is_empty());
     }
 
     /// 0x00664440: a first cell that is no object (`StackPopObject`, `JNZ` at 0x00664489 not taken) or a second that is

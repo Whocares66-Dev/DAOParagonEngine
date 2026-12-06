@@ -270,7 +270,8 @@ fn pointer_over(
     let offered = paragon_core::game_modes::screens::picker_offered(w, &picker.order);
     for &o in offered.iter().chain(&picker.chosen) {
         let Some(obj) = w.get(o) else { continue };
-        let name = crate::ui::map::creature_name(&install.0, &talks, obj);
+        // Its `.ObjectID.Name` (`LocString::GetText` 0x004D1EB0 of the creature's +0xD4).
+        let name = obj.name.get_text(|id| talks.string(id));
         let tint = match picker.names.get(&o) {
             Some(n) => n.3,
             None => crate::ui::portrait::tint_of(&install.0, &obj.tag),
