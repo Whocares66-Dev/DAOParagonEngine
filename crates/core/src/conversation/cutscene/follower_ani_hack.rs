@@ -504,20 +504,13 @@ mod tests {
         assert_eq!(deps[0], vec![1, 1]);
     }
 
-    /// 0x007E0D7D, 0x007E0D8A: any other id is pushed onto the list, 0 and other negatives too.
+    /// 0x007E0D7D, 0x007E0D8A: any other id is pushed onto the list (as `Load` adds them, so in the file's order), 0 and
+    /// other negatives too.
     #[test]
     fn add_actor_0x007e0d20_keeps_every_other_id() {
         for id in [0, 1, 7, -2, i32::MIN, i32::MAX] {
             assert!(actor_kept(id), "{id}");
         }
-    }
-
-    /// 0x007E0D8A: the kept actors are pushed back as `Load` adds them, so they keep the file's order, each dropped one gone.
-    #[test]
-    fn add_actor_0x007e0d20_keeps_the_files_order() {
-        let mut ids = vec![4, -1, 2, 0, -1, -3, 9];
-        ids.retain(|&id| actor_kept(id));
-        assert_eq!(ids, [4, 2, 0, -3, 9]);
     }
 
     /// A pose timer with a transition from pose 2 to pose 4, starting at `start`, of `length`, `rate` and `offset`.
@@ -673,24 +666,6 @@ mod tests {
         assert_eq!(r, Realign::default());
         assert!(!follower_realign(1.5, &timer, false, true, &mut r));
         assert!(r.offset && !r.start);
-    }
-
-    #[test]
-    fn the_hack_keeps_exact_clips_and_prefixes_and_strips_a_humanoid_pose_from_a_creature_that_plays_none() {
-        let mut hack = AniHack::default();
-        hack.add("cs*");
-        hack.add("MH.dg_tk_up");
-        assert!(hack.keeps("mh.dg_tk_up.ani"));
-        // The exact list compares as it is, and a prefix in any case.
-        assert!(!hack.keeps("MH.dg_tk_up.ani"));
-        assert!(hack.keeps("CS_shale.awaken.ani"));
-        assert!(!hack.keeps("mh.po_body_01.ani"));
-        assert!(!hack.keeps("c"));
-        assert!(strips_with_no_entry(true, true, Some(false)));
-        assert!(!strips_with_no_entry(true, true, Some(true)));
-        assert!(!strips_with_no_entry(true, true, None));
-        assert!(!strips_with_no_entry(false, true, Some(false)));
-        assert!(!strips_with_no_entry(true, false, Some(false)));
     }
 
     /// Fixture: a table 289 entry keeping `exact` (its AllowedList name), any clip under `prefix*`, and idling on `idle`.

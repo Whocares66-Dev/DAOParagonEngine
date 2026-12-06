@@ -353,23 +353,24 @@ mod tests {
         }
     }
 
-    /// At x = 0 the cosine is 1 and the weight on the second value 0: the first value comes back whole.
+    /// At x = 0 the cosine is 1 and the weight on the second value 0: the first value comes back whole. At x = 1 the angle
+    /// is pi's float, whose cosine stored as a float is -1: the second value comes back. At x = 0.5 the weights are a half
+    /// each (to what pi's float leaves): the mean. x is not clamped: past 1 the cosine goes on, back to the first value at
+    /// 2 through the mean at 1.5. At 0.5 the float cosine of float(pi / 2) is kept, not rounded away.
     #[test]
-    fn the_interpolation_at_zero_is_the_first_value() {
-        assert_eq!(cutscene_shake_cosine_interpolate(3.0, -7.0, 0.0), 3.0);
-    }
-
-    /// At x = 1 the angle is pi's float, whose cosine stored as a float is -1: the weight is 1 and the second value comes back.
-    #[test]
-    fn the_interpolation_at_one_is_the_second_value() {
-        assert_eq!(cutscene_shake_cosine_interpolate(3.0, -7.0, 1.0), -7.0);
-    }
-
-    /// At x = 0.5 the weights are a half each (to what pi's float leaves): the mean of the two.
-    #[test]
-    fn the_interpolation_at_a_half_is_the_mean() {
-        let got = cutscene_shake_cosine_interpolate(2.0, 4.0, 0.5);
-        assert!((got - 3.0).abs() < 1e-6, "{got}");
+    fn the_interpolation_runs_from_the_first_value_to_the_second_and_on() {
+        for (x, want, slack) in [
+            (0.0, 3.0, 0.0),
+            (1.0, -7.0, 0.0),
+            (2.0, 3.0, 0.0),
+            (0.5, -2.0, 1e-5),
+            (1.5, -2.0, 1e-4),
+        ] {
+            let got = cutscene_shake_cosine_interpolate(3.0, -7.0, x);
+            assert!((got - want).abs() <= slack, "{x}: {got}");
+        }
+        let cos = f64::from(std::f32::consts::FRAC_PI_2).cos() as f32;
+        assert_eq!(cutscene_shake_cosine_interpolate(1.0, -1.0, 0.5), cos);
     }
 
     /// The ease is a half cosine: a quarter of the way the weight is (1 - cos(pi / 4)) / 2, not a quarter.
@@ -380,14 +381,6 @@ mod tests {
         // The weight on the first is one less the weight on the second.
         let back = cutscene_shake_cosine_interpolate(1.0, 0.0, 0.25);
         assert!((back - 0.853_553_4).abs() < 1e-6, "{back}");
-    }
-
-    /// x is not clamped: past 1 the cosine goes on, back to the first value at 2 through the mean at 1.5.
-    #[test]
-    fn the_interpolation_does_not_clamp_x() {
-        assert_eq!(cutscene_shake_cosine_interpolate(3.0, -7.0, 2.0), 3.0);
-        let got = cutscene_shake_cosine_interpolate(2.0, 4.0, 1.5);
-        assert!((got - 3.0).abs() < 1e-5, "{got}");
     }
 
     /// The angle is stored as a float before the cosine (0x00A3C0CA). At x = 3 x 2^22 the product with pi's float is the whole
@@ -551,15 +544,6 @@ mod tests {
             make(2.0, 6, 4.0, true, 0.3, 0, 201),
             make(2.0, 6, 4.0, true, 0.9, 0, 201)
         );
-    }
-
-    /// CutsceneShake_CosineInterpolate: a at 0, b at 1, and at 0.5 the float cosine of float(pi / 2) is kept, not rounded away.
-    #[test]
-    fn the_cosine_interpolation_keeps_the_float_cosines_remainder() {
-        assert_eq!(cutscene_shake_cosine_interpolate(0.3, -0.6, 0.0), 0.3);
-        assert_eq!(cutscene_shake_cosine_interpolate(0.3, -0.6, 1.0), -0.6);
-        let cos = f64::from(std::f32::consts::FRAC_PI_2).cos() as f32;
-        assert_eq!(cutscene_shake_cosine_interpolate(1.0, -1.0, 0.5), cos);
     }
 
     /// The CRT's generator, written out: srand(seed), then each rand() as `x = x * 0x343FD + 0x269EC3`, bits 16 to 30.

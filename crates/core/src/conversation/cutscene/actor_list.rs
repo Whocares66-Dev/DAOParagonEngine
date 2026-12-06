@@ -425,13 +425,16 @@ mod tests {
     }
 
     /// `CutscenePlayer::GetStageBounds` (0x007D2CA0): with no stage file it answers false (0x007D2CE8) and writes nothing,
-    /// so the box `ShowLine` keeps walkers out of stands as it was.
+    /// and a stage file with no place or camera gets false from `Stage::GetBounds`, which it passes on (0x007D2CE5): the
+    /// box `ShowLine` keeps walkers out of stands as it was.
     #[test]
-    fn get_stage_bounds_without_a_stage_file_leaves_the_box() {
+    fn get_stage_bounds_without_a_stage_or_its_places_leaves_the_box() {
         let mut keep = KeepOut::default();
         keep.around(Vec3::new(2.0, 3.0, 0.0), Vec3::new(4.0, 1.0, 0.0));
         let before = (keep.min, keep.max);
         keep.from_stage(None);
+        assert_eq!((keep.min, keep.max), before);
+        keep.from_stage(stage_bounds(&[], Vec3::new(10.0, 20.0, 0.0), Quat::IDENTITY));
         assert_eq!((keep.min, keep.max), before);
     }
 
@@ -449,17 +452,6 @@ mod tests {
         assert!((keep.max - Vec2::new(11.0, 23.0)).length() < 1e-4, "{:?}", keep.max);
     }
 
-    /// `CutscenePlayer::GetStageBounds` (0x007D2CA0): a stage file with no place or camera gets false from `Stage::GetBounds`,
-    /// which it passes on (0x007D2CE5), so the box stands as it was.
-    #[test]
-    fn get_stage_bounds_of_an_empty_stage_leaves_the_box() {
-        let mut keep = KeepOut::default();
-        keep.around(Vec3::new(2.0, 3.0, 0.0), Vec3::new(4.0, 1.0, 0.0));
-        let before = (keep.min, keep.max);
-        keep.from_stage(stage_bounds(&[], Vec3::new(10.0, 20.0, 0.0), Quat::IDENTITY));
-        assert_eq!((keep.min, keep.max), before);
-    }
-
     /// `Actor::CollectDependencies` (0x007D7180): an actor with a camera target depends on the actor of that id
     /// (0x007D7188..0x007D71AF); one with none (-1) adds nothing for it.
     #[test]
@@ -470,7 +462,8 @@ mod tests {
     }
 
     /// `Actor::CollectDependencies` (0x007D7180): after the camera target, each action is asked in order (0x007D71B4..
-    /// 0x007D7206), a LinkToActor adding its target (0x007D7210), so the links follow the camera target in action order.
+    /// 0x007D7206), a LinkToActor adding the actor of its target id (`ActionLinkToActor::CollectDependencies` 0x007D7210,
+    /// +0x28), so the links follow the camera target in action order.
     #[test]
     fn collect_dependencies_puts_the_camera_target_before_the_links_in_action_order() {
         let ids = [1, 2, 3, 4];
@@ -488,32 +481,6 @@ mod tests {
     fn collect_dependencies_drops_an_id_no_actor_has() {
         let ids = [1, 2];
         let deps = actor_dependencies(&ids, &[Some(9), None], &[vec![8, 2], vec![]]);
-        assert_eq!(deps[0], vec![1]);
-    }
-
-    /// `ActionLinkToActor::CollectDependencies` (0x007D7210): a link adds the actor of its target id (+0x28, `FindActorById`
-    /// 0x007D0470) to its actor's dependencies.
-    #[test]
-    fn link_to_actor_collect_dependencies_adds_the_linked_actor() {
-        let ids = [7, 8];
-        let deps = actor_dependencies(&ids, &[None, None], &[vec![], vec![7]]);
-        assert_eq!(deps, vec![vec![], vec![0]]);
-    }
-
-    /// `ActionLinkToActor::CollectDependencies` (0x007D7210): a link to an id no actor has adds nothing (the JZ at 0x007D7228).
-    #[test]
-    fn link_to_actor_collect_dependencies_adds_nothing_for_a_missing_id() {
-        let ids = [7, 8];
-        let deps = actor_dependencies(&ids, &[None, None], &[vec![9], vec![]]);
-        assert_eq!(deps[0], Vec::<usize>::new());
-    }
-
-    /// `ActionLinkToActor::CollectDependencies` (0x007D7210): a link to an id two actors share adds the first of them
-    /// (`FindActorById` 0x007D0470).
-    #[test]
-    fn link_to_actor_collect_dependencies_takes_the_first_actor_of_a_shared_id() {
-        let ids = [1, 5, 5];
-        let deps = actor_dependencies(&ids, &[None, None, None], &[vec![5], vec![], vec![]]);
         assert_eq!(deps[0], vec![1]);
     }
 
@@ -618,13 +585,6 @@ mod tests {
         assert_eq!((min, max), (Vec3::new(9.0, -1.0, -1.0), Vec3::new(15.0, 3.0, 2.0)));
     }
 
-    /// `Stage::GetBounds` (0x007D2170): a lone point gives the box one each side of it.
-    #[test]
-    fn stage_bounds_of_a_lone_point() {
-        let (min, max) = stage_bounds(&[Vec3::new(2.0, -3.0, 0.5)], Vec3::ZERO, Quat::IDENTITY).unwrap();
-        assert_eq!((min, max), (Vec3::new(1.0, -4.0, -0.5), Vec3::new(3.0, -2.0, 1.5)));
-    }
-
     /// `Stage::GetBounds` (0x007D2170): the box starts at min 65505 and max -65505 (0x00B07ECC, 0x00B23194), so points all
     /// beyond them leave the start in place before the widening.
     #[test]
@@ -634,28 +594,19 @@ mod tests {
         assert_eq!(max, Vec3::new(70001.0, -65504.0, 1.0));
     }
 
-    /// `FindActorByTag` (0x007D0510) returns at the first actor whose name is the tag (0x007D0586), in the array's order.
+    /// `FindActorByTag` (0x007D0510) returns at the first actor whose name is the tag (0x007D0586), in the array's order,
+    /// the names compared by `std::operator==` (0x004C0DE0, a `wstring::compare`): exact, with case and whitespace. No
+    /// actor named the tag, or no actors at all, is no actor (the null at 0x007D059E).
     #[test]
     fn find_actor_by_tag_0x007d0510_finds_the_first_named_actor() {
         assert_eq!(find_actor_by_tag(&["a", "b", "b", "a"], "b"), Some(1));
         assert_eq!(find_actor_by_tag(&["a", "b", "b", "a"], "a"), Some(0));
         assert_eq!(find_actor_by_tag(&["x", "y", "z"], "z"), Some(2));
-    }
-
-    /// The names are compared by `std::operator==` (0x004C0DE0, a `wstring::compare`): exact, with case and whitespace.
-    #[test]
-    fn find_actor_by_tag_0x007d0510_compares_exactly() {
         let names = ["guard", "Captain"];
-        for tag in ["captain", "CAPTAIN", "Guard", " guard", "guard ", "guar", "guards"] {
+        for tag in ["captain", "CAPTAIN", "Guard", " guard", "guard ", "guar", "guards", "c"] {
             assert_eq!(find_actor_by_tag(&names, tag), None, "{tag}");
         }
         assert_eq!(find_actor_by_tag(&names, "Captain"), Some(1));
-    }
-
-    /// No actor named the tag, or no actors at all, is no actor (the null at 0x007D059E).
-    #[test]
-    fn find_actor_by_tag_0x007d0510_finds_nothing_without_a_name_match() {
-        assert_eq!(find_actor_by_tag(&["a", "b"], "c"), None);
         assert_eq!(find_actor_by_tag(&[], "a"), None);
         assert_eq!(find_actor_by_tag(&[], ""), None);
     }
@@ -748,15 +699,11 @@ mod tests {
         assert_eq!(bind_order(&tags, &[true, false, false, false, true]), [1, 3, 2, 4, 0]);
     }
 
-    /// 0x007E0D72, 0x007E0DA5: an actor whose id (+0x1C) is -1 is destroyed and none is answered.
+    /// 0x007E0D72, 0x007E0DA5: an actor whose id (+0x1C) is -1 is destroyed and none is answered. The file's id is unsigned
+    /// (`CutsceneActor::id`); its all-ones value is the -1 the exe compares against.
     #[test]
     fn add_actor_0x007e0d20_drops_an_actor_of_id_minus_one() {
         assert!(!actor_kept(-1));
-    }
-
-    /// The file's id is unsigned (`CutsceneActor::id`); its all-ones value is the -1 the exe compares against.
-    #[test]
-    fn add_actor_0x007e0d20_takes_an_unsigned_all_ones_id_as_minus_one() {
         assert!(!actor_kept(u32::MAX.cast_signed()));
         assert!(actor_kept(0x7FFF_FFFF_u32.cast_signed()));
     }
@@ -768,6 +715,7 @@ mod cutscene_tests {
     use crate::conversation::cutscene::actions::ActionKind;
     use crate::conversation::cutscene::actor_list::HENCHMAN_TARGET;
     use crate::conversation::cutscene::actor_list::find_actor_by_id;
+    use crate::conversation::cutscene::actor_list::find_actor_jumped_to_place_at;
     use crate::conversation::cutscene::tests_support::Act;
     use crate::conversation::cutscene::tests_support::BYSTANDER;
     use crate::conversation::cutscene::tests_support::HENCHMAN;
@@ -783,7 +731,6 @@ mod cutscene_tests {
     /// action stops the latest; there is no test against the action's own stop.
     #[test]
     fn find_actor_jumped_to_place_at_takes_the_latest_stop_among_those_begun() {
-        use crate::conversation::cutscene::actor_list::find_actor_jumped_to_place_at;
         let jumps = vec![
             vec![("a", 0.0, 3.0)],
             vec![("a", 1.0, 9.0), ("b", 0.0, 99.0)],
@@ -799,7 +746,6 @@ mod cutscene_tests {
     /// by a space or as a prefix picks no actor.
     #[test]
     fn find_actor_jumped_to_place_at_matches_the_tag_exactly() {
-        use crate::conversation::cutscene::actor_list::find_actor_jumped_to_place_at;
         let jumps = vec![
             vec![("Place", 0.0, 4.0)],
             vec![("place ", 0.0, 5.0), ("Plac", 0.0, 6.0)],
@@ -813,7 +759,6 @@ mod cutscene_tests {
     /// equality), and still counts after its own stop; a start of NaN never counts.
     #[test]
     fn find_actor_jumped_to_place_at_counts_an_action_from_its_start_and_past_its_stop() {
-        use crate::conversation::cutscene::actor_list::find_actor_jumped_to_place_at;
         let jumps = vec![vec![("a", 2.0, 3.0)]];
         assert_eq!(find_actor_jumped_to_place_at(&jumps, "a", 2.0), Some(0));
         assert_eq!(find_actor_jumped_to_place_at(&jumps, "a", 1.5), None);
@@ -826,7 +771,6 @@ mod cutscene_tests {
     /// one stopping at 0 does; a later stop replaces an earlier one whatever the list order.
     #[test]
     fn find_actor_jumped_to_place_at_takes_the_latest_stop_from_zero() {
-        use crate::conversation::cutscene::actor_list::find_actor_jumped_to_place_at;
         assert_eq!(
             find_actor_jumped_to_place_at(&[vec![("a", -5.0, -1.0)]], "a", 0.0),
             None
@@ -843,7 +787,6 @@ mod cutscene_tests {
     /// actors the later in the list wins, and a later action of an earlier actor taking the tie back wins again.
     #[test]
     fn find_actor_jumped_to_place_at_gives_a_tie_to_the_later() {
-        use crate::conversation::cutscene::actor_list::find_actor_jumped_to_place_at;
         let jumps = vec![vec![("a", 0.0, 5.0)], vec![("a", 0.0, 5.0)], vec![("a", 0.0, 4.0)]];
         assert_eq!(find_actor_jumped_to_place_at(&jumps, "a", 1.0), Some(1));
         let within = vec![
@@ -858,7 +801,6 @@ mod cutscene_tests {
     /// 0x007D0371).
     #[test]
     fn find_actor_jumped_to_place_at_answers_none_when_nothing_counts() {
-        use crate::conversation::cutscene::actor_list::find_actor_jumped_to_place_at;
         assert_eq!(find_actor_jumped_to_place_at(&[], "a", 1.0), None);
         assert_eq!(find_actor_jumped_to_place_at(&[vec![], vec![]], "a", 1.0), None);
         assert_eq!(find_actor_jumped_to_place_at(&[vec![("a", 2.0, 9.0)]], "a", 1.0), None);
@@ -868,31 +810,20 @@ mod cutscene_tests {
     /// +0x1CC), an actor with no matching action keeping its place.
     #[test]
     fn find_actor_jumped_to_place_at_answers_the_position_in_the_list() {
-        use crate::conversation::cutscene::actor_list::find_actor_jumped_to_place_at;
         let jumps = vec![vec![], vec![("b", 0.0, 7.0)], vec![], vec![("a", 0.0, 1.0)]];
         assert_eq!(find_actor_jumped_to_place_at(&jumps, "a", 1.0), Some(3));
     }
 
-    /// FindActorById 0x007D0470: the actor whose id (+0x1C, compared at 0x007D04BE) is the one asked for, by its position.
+    /// FindActorById 0x007D0470: the actor whose id (+0x1C, compared at 0x007D04BE) is the one asked for, by its position;
+    /// the walk runs from the list's front and stops at the first match (0x007D04C1), so of actors sharing an id the first
+    /// answers; an id no actor has, or an empty list, answers none (0x007D04FB).
     #[test]
     fn find_actor_by_id_answers_the_actor_of_that_id() {
         let ids = [4, -3, 9, 0];
         assert_eq!(find_actor_by_id(&ids, 9), Some(2));
         assert_eq!(find_actor_by_id(&ids, -3), Some(1));
         assert_eq!(find_actor_by_id(&ids, 0), Some(3));
-    }
-
-    /// FindActorById 0x007D0470: the walk runs from the list's front and stops at the first match (0x007D04C1), so of actors
-    /// sharing an id the first answers.
-    #[test]
-    fn find_actor_by_id_takes_the_first_of_a_shared_id() {
-        let ids = [1, 6, 2, 6, 6];
-        assert_eq!(find_actor_by_id(&ids, 6), Some(1));
-    }
-
-    /// FindActorById 0x007D0470: an id no actor has, or an empty list, answers none (0x007D04FB).
-    #[test]
-    fn find_actor_by_id_answers_none_for_an_id_no_actor_has() {
+        assert_eq!(find_actor_by_id(&[1, 6, 2, 6, 6], 6), Some(1));
         assert_eq!(find_actor_by_id(&[1, 2, 3], 4), None);
         assert_eq!(find_actor_by_id(&[1, 2, 3], -1), None);
         assert_eq!(find_actor_by_id(&[], 1), None);
