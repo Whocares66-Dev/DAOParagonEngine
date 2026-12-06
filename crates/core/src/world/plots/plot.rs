@@ -42,10 +42,12 @@ pub struct PlotData {
     pub name: u32,
     /// The script that answers its events ("plot_core").
     pub script: String,
-    /// Its PlotEntryType (`Plots::GetPlotEntryType` 0x0075C510): a row of plottypes ([`QUEST_TYPE`], [`STORY_TYPE`], [`JOB_BOARD_TYPE`], [`PLOT_GROUP_TYPE`]; the
-    /// codex and tutorial types are the table's to say). A plot script hears it as int 5.
+    /// Its PlotEntryType (`Plots::GetPlotEntryType` 0x0075C510): a row of plottypes ([`QUEST_TYPE`], [`STORY_TYPE`],
+    /// [`JOB_BOARD_TYPE`], [`PLOT_GROUP_TYPE`]; the codex and tutorial types are the table's to say). A plot script hears
+    /// it as int 5.
     pub entry_type: i32,
-    /// The parent plot's resref ("mnp_plot_group" for a quest under a group), "" for none (`Plots::GetParentPlot` 0x0075C890).
+    /// The parent plot's resref ("mnp_plot_group" for a quest under a group), "" for none (`Plots::GetParentPlot`
+    /// 0x0075C890).
     pub parent: String,
     /// Its PlotPriority: 0 and 1 raise the banner where the journal or codex first shows the plot.
     pub priority: i32,
@@ -71,10 +73,11 @@ pub struct PlotFlagData {
     /// Its PlotAssistList (13019): the tags of the objects the map points to, with whether reaching one advances the plot
     /// (`Plots::GetFlagAssistAdvancesPlot` 0x0075CA20).
     pub assists: Vec<(String, bool)>,
-    /// Its PlotFlagAreaLocationTag (13018, `Plots::GetFlagAreaLocationTag` 0x0075C6C0): the tag of the area the flag sends the player to, "" for none. The journal entry
-    /// the flag files keeps it.
+    /// Its PlotFlagAreaLocationTag (13018, `Plots::GetFlagAreaLocationTag` 0x0075C6C0): the tag of the area the flag sends
+    /// the player to, "" for none. The journal entry the flag files keeps it.
     pub area_location_tag: String,
-    /// Its PlotFlagOfferID (13024, `Plots::GetFlagOfferID` 0x0075C830), "" for none: the offer the journal entry the flag files keeps.
+    /// Its PlotFlagOfferID (13024, `Plots::GetFlagOfferID` 0x0075C830), "" for none: the offer the journal entry the flag
+    /// files keeps.
     pub offer_id: String,
 }
 
@@ -92,7 +95,8 @@ impl PlotData {
 }
 
 /// One `.plo` resource as the host lists it: its name ("plt_aoa100pt_darkspawn_gens.plo") and the plot it holds. The name
-/// decides which of two files of one GUID the manager keeps ([`crate::world::plots::manager::PlotManager::load_plot_resources`]).
+/// decides which of two files of one GUID the manager keeps
+/// ([`crate::world::plots::manager::PlotManager::load_plot_resources`]).
 #[derive(Clone, Debug)]
 pub struct PlotFile {
     pub resource: String,

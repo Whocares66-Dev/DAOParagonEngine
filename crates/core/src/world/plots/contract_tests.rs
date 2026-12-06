@@ -33,7 +33,8 @@
 //! # Lodged elsewhere
 //!
 //! The conversation records the journal keeps (`AddConversationLine` 0x006F25E0, `AddPlayerConversationLine` 0x006F26B0,
-//! `BeginConversationRecord` 0x006F4A40 and their load) are the conversation page's: conversation/contract_tests/journal.rs. GetPlotSummary's cut (0x006640B0) is asked by scripting's
+//! `BeginConversationRecord` 0x006F4A40 and their load) are the conversation page's:
+//! conversation/contract_tests/journal.rs. GetPlotSummary's cut (0x006640B0) is asked by scripting's
 //! scripting/commands/world/tables.rs.
 //!
 //! # Open list
