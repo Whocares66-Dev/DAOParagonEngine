@@ -300,15 +300,19 @@ mod group_tests {
     use super::*;
     use crate::audio::reverb_regions::REVERB_BLEND_S;
 
+    /// [`ReverbProps::OFF`] with `change` made.
+    fn off_with(change: impl FnOnce(&mut ReverbProps)) -> ReverbProps {
+        let mut props = ReverbProps::OFF;
+        change(&mut props);
+        props
+    }
+
     // ReverbChannelGroup_SetPreset 0x005C23E0: an empty name asks for nothing (off stays), `force_generic` (exact) is built
     // in, an unknown name leaves off, a known one is the event system's.
     #[test]
     fn reverb_channel_group_set_preset_resolves_empty_generic_unknown_and_known_names() {
         let mut presets = ReverbPresets::default();
-        let hall = ReverbProps {
-            room: -500,
-            ..ReverbProps::OFF
-        };
+        let hall = off_with(|q| q.room = -500);
         presets.by_name.insert("hall".into(), hall);
         assert_eq!(presets.resolve(""), ReverbProps::OFF);
         assert_eq!(presets.resolve("force_generic"), ReverbProps::GENERIC);
@@ -328,11 +332,7 @@ mod group_tests {
     #[test]
     fn reverb_channel_group_apply_to_dsp_never_runs_so_each_group_goes_whole_to_instance_group_minus_one() {
         let mut presets = ReverbPresets::default();
-        let props = |room| ReverbProps {
-            room,
-            decay_time: 2.0,
-            ..ReverbProps::OFF
-        };
+        let props = |room| off_with(|q| (q.room, q.decay_time) = (room, 2.0));
         presets.by_name.insert("a".into(), props(-100));
         presets.by_name.insert("b".into(), props(-200));
         presets.by_name.insert("c".into(), props(-300));
@@ -349,11 +349,7 @@ mod group_tests {
     #[test]
     fn the_listeners_group_fades_between_presets_and_a_cut_goes_at_once() {
         let mut presets = ReverbPresets::default();
-        let hall = ReverbProps {
-            room: -1000,
-            decay_time: 4.0,
-            ..ReverbProps::OFF
-        };
+        let hall = off_with(|q| (q.room, q.decay_time) = (-1000, 4.0));
         presets.by_name.insert("hall".into(), hall);
         let mut groups = ReverbGroups::default();
         let mut props = GroupProps::default();
@@ -376,18 +372,8 @@ mod group_tests {
     #[test]
     fn update_fade_blends_each_field_at_one_less_the_fade_still_to_run() {
         let mut presets = ReverbPresets::default();
-        let a = ReverbProps {
-            room: 0,
-            reverb: -5,
-            decay_time: 1.0,
-            ..ReverbProps::OFF
-        };
-        let b = ReverbProps {
-            room: -10,
-            reverb: 5,
-            decay_time: 3.0,
-            ..ReverbProps::OFF
-        };
+        let a = off_with(|q| (q.room, q.reverb, q.decay_time) = (0, -5, 1.0));
+        let b = off_with(|q| (q.room, q.reverb, q.decay_time) = (-10, 5, 3.0));
         presets.by_name.insert("a".into(), a);
         presets.by_name.insert("b".into(), b);
         let mut groups = ReverbGroups::default();
@@ -408,14 +394,8 @@ mod group_tests {
     #[test]
     fn update_fade_ends_on_the_target_whole_not_a_blend() {
         let mut presets = ReverbPresets::default();
-        let a = ReverbProps {
-            reflect_delay: 1.0e30,
-            ..ReverbProps::OFF
-        };
-        let b = ReverbProps {
-            reflect_delay: 1.0e-30,
-            ..ReverbProps::OFF
-        };
+        let a = off_with(|q| q.reflect_delay = 1.0e30);
+        let b = off_with(|q| q.reflect_delay = 1.0e-30);
         presets.by_name.insert("a".into(), a);
         presets.by_name.insert("b".into(), b);
         assert_ne!(ReverbProps::blend(&a, &b, 1.0), b);
@@ -465,10 +445,7 @@ mod group_tests {
         assert_eq!(presets.resolve(FORCE_GENERIC), ReverbProps::GENERIC);
         assert_eq!(presets.resolve("Force_Generic"), ReverbProps::OFF);
         assert_eq!(presets.resolve("FORCE_GENERIC"), ReverbProps::OFF);
-        let own = ReverbProps {
-            room: -300,
-            ..ReverbProps::OFF
-        };
+        let own = off_with(|q| q.room = -300);
         presets.by_name.insert(FORCE_GENERIC.into(), own);
         assert_eq!(presets.resolve(FORCE_GENERIC), ReverbProps::GENERIC);
         assert_eq!(presets.resolve("Force_Generic"), own);
@@ -530,16 +507,8 @@ mod group_tests {
 
     fn hall_and_cave() -> (ReverbPresets, ReverbProps, ReverbProps) {
         let mut presets = ReverbPresets::default();
-        let hall = ReverbProps {
-            room: -1000,
-            decay_time: 3.0,
-            ..ReverbProps::OFF
-        };
-        let cave = ReverbProps {
-            room: -2000,
-            decay_time: 5.0,
-            ..ReverbProps::OFF
-        };
+        let hall = off_with(|q| (q.room, q.decay_time) = (-1000, 3.0));
+        let cave = off_with(|q| (q.room, q.decay_time) = (-2000, 5.0));
         presets.by_name.insert("hall".into(), hall);
         presets.by_name.insert("cave".into(), cave);
         (presets, hall, cave)
