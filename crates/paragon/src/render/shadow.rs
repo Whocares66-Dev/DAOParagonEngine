@@ -145,11 +145,7 @@ pub struct Quality(pub ShadowMaps);
 
 /// VideoOptions.GraphicsDetailLevel, clamped to 0 to 3 as the start-up's reader does before giving it (0x0040E4F0).
 pub fn graphics_detail() -> i32 {
-    detail_of(&crate::ui::options::load())
-}
-
-pub fn detail_of(options: &paragon_core::gui::panels::options::Options) -> i32 {
-    paragon_core::rendering::shadow_maps::graphics_detail_of(options)
+    paragon_core::rendering::shadow_maps::graphics_detail_of(&crate::ui::options::load())
 }
 
 fn read_quality(mut commands: Commands) {

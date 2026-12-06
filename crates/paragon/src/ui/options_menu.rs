@@ -202,7 +202,7 @@ fn apply_options(frame: ApplyFrame) -> OptionsTold {
     // `g_creatureShowDistance`, written by `SetGraphicsDetailLevel` (0x00459042) for the level it applied (a new world, a
     // load, takes it again).
     let creature_show_distance = paragon_core::world::objects::scene::creature_show_distance(shadows.0.detail());
-    let detail = crate::render::shadow::detail_of(&saved);
+    let detail = paragon_core::rendering::shadow_maps::graphics_detail_of(&saved);
     // The light lists' limits, set again by the level (`SetGraphicsDetailLevel` 0x00458EB0 calls the graphics' slot +0x14
     // at 0x00458FF4, `ApplyLightQuality` 0x00528450 -> `ApplySceneLightQuality` 0x005272F0 -> `ApplyQuality` 0x00462210).
     // A figure's choice and an effect's light follow with the next frame; a level mesh keeps the lamps it was given at
