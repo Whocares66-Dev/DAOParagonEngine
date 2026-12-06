@@ -68,7 +68,7 @@ pub struct PhysicsReleased {
 
 /// How long a death takes, in seconds, where the host plays no death animation: its creature's death is finished this
 /// long after the death effect took it, where the exe finishes it at the end of its sub-action's clip.
-pub const DEATH_DELAY: f64 = 2.0;
+pub(crate) const DEATH_DELAY: f64 = 2.0;
 
 /// A creature's death hook, the holder's slot 0x78 (`SEffectsHolder_OnDeath` 0x006B3620), from both its callers (a
 /// death without a SimulateDeath held, and a SimulateDeath with no death on top): the look-at back to neutral
@@ -158,7 +158,7 @@ pub(crate) fn death_command_started(world: &mut World, creature: u32) {
 /// stays selected and controlled through the fall; and unless its decay behaviour is 2 its physics controller is
 /// destroyed (`DestroyPhysicsController`: a [`PhysicsReleased`] told for the host to take its collision body away,
 /// which from here on stops blocking rays and the projectiles' mask).
-pub fn finish_death(game: &mut Game<'_>, creature: u32) {
+pub(crate) fn finish_death(game: &mut Game<'_>, creature: u32) {
     let dying = &mut game.world.deaths_mut().dying;
     let killer = dying
         .iter()
@@ -229,7 +229,7 @@ const CAST_COLUMN: &str = "CastAnim";
 /// 0x007462FE and 0x00746308, as at its kill, 0x007461F7), and so do Paragon's two gates there
 /// (`crate::game::combat::deathblow::deathblow_start`, [`deathblow_death`]); -1, Paragon's own `DEATHBLOW_REFUSED`,
 /// reaches neither.
-pub fn get_death_animation(data: Option<&dyn Data>, row: i32, unsync: bool, cast: bool) -> i32 {
+pub(crate) fn get_death_animation(data: Option<&dyn Data>, row: i32, unsync: bool, cast: bool) -> i32 {
     let Some(data) = data else {
         return 0;
     };
@@ -398,11 +398,11 @@ fn death_step_of(world: &World, data: &dyn Data, creature: u32, current: i32) ->
 /// {0,4}: lib-agent-2-spawndead.md).
 pub const SPAWN_DEAD: &str = "CREATURE_SPAWN_DEAD";
 /// script.ldf's `EFFECT_TYPE_SIMULATE_DEATH`.
-pub const TYPE_SIMULATE_DEATH: i32 = 1045;
+pub(crate) const TYPE_SIMULATE_DEATH: i32 = 1045;
 /// `HasSimulateDeath` (0x0079FD80) of an object: a held SimulateDeath effect (type 0x415) not removed. A creature
 /// playing dead has its stamp lifted by `SEffectsHolder_OnDeath` (0x006B3620: `LiftObstacle`,
 /// `RefreshTriggerMembership`).
-pub fn has_simulate_death(effects: &EffectList) -> bool {
+pub(crate) fn has_simulate_death(effects: &EffectList) -> bool {
     effects.valid().any(|e| e.kind == TYPE_SIMULATE_DEATH)
 }
 
@@ -445,7 +445,7 @@ pub(super) fn stop_innate_visuals(world: &mut World, holder: u32) {
 /// (0x0079F4BA, +0x28 == 6) and valid (0x0079F4C0, +0x48 == 0); with `require_flag3` (0x0079F4C9) its flag 3 must also
 /// be 1 (0x0079F4CB `CDataArrays::GetFlag(+0x54, 3)`), which the death's end sets as DEATH is raised
 /// ([`DEATH_RAISED_MARK`]).
-pub fn has_top_death_effect(effects: &EffectList, require_flag3: bool) -> bool {
+pub(crate) fn has_top_death_effect(effects: &EffectList, require_flag3: bool) -> bool {
     super::animation::top_animation_effect(effects).is_some_and(|t| {
         t.duration_type == DURATION_DEATH && !t.invalid && (!require_flag3 || t.engine.get(DEATH_RAISED_MARK) == 1)
     })
@@ -570,7 +570,7 @@ pub(crate) fn apply_death_effect(game: &mut Game<'_>, o: u32) {
 /// neither read nor cleared. No scripted damage is dealt. A blow at a large creature's spot (`placement` not 0:
 /// 0x0074621D) also sets the effect's engine int 3 to 1 ([`ENGINE_INT_UNSYNC`], `SetInteger(3, 1)` on +0x54 at
 /// 0x0074622B) before the add, so sub-action 51 plays its death unplaced.
-pub fn deathblow_death(game: &mut Game<'_>, attacker: u32, target: u32, row: i32, placement: i32) {
+pub(crate) fn deathblow_death(game: &mut Game<'_>, attacker: u32, target: u32, row: i32, placement: i32) {
     if game.world.get(target).is_none() {
         return;
     }

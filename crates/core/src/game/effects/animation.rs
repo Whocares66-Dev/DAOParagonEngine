@@ -142,7 +142,7 @@ pub(super) fn queue_top_execute_effect(world: &mut World, object: u32) {
 /// 3d0afd0): a creature whose top effect is valid (+0x48 == 0) and that has no ExecuteEffect current or queued gets one
 /// for it (0x00695F20). So a 32 ended while its effect still stands (SetActive(FALSE)'s ClearAllCommands(1, 1)) comes
 /// back on the next update. The host calls it each frame for each creature it updates. Whether queued.
-pub fn update_execute_effect(world: &mut World, creature: u32) -> bool {
+pub(crate) fn update_execute_effect(world: &mut World, creature: u32) -> bool {
     let Some(o) = world
         .get(creature)
         .filter(|o| o.kind == ObjectType::Creature)
@@ -304,7 +304,7 @@ pub(super) fn animate_effect(world: &mut World, tables: Option<&dyn Data>, targe
 /// EFFECT_TYPE_KNOCKDOWN (effects.gda 1014, Animation 148).
 pub const EFFECT_KNOCKDOWN: i32 = 1014;
 /// The effect types that are deaths (EFFECT_TYPE_DEATH, FEIGN_DEATH, SIMULATE_DEATH): `die` shows those.
-pub const DEATH_EFFECTS: [i32; 3] = [7, 1041, 1045];
+pub(crate) const DEATH_EFFECTS: [i32; 3] = [7, 1041, 1045];
 
 /// What a creature's top-priority effect shows (`creature+0x158`, then `0x00A65380`'s priority): its type and animation
 /// row, from the creature's effects with an animation (the effect's own, else effects.gda's) and a priority above 0;
@@ -420,7 +420,7 @@ pub fn shows_an_effect(world: &World, object: u32) -> bool {
 /// sets flag 1 once the effect's flag 3 (DEATH raised) is set (0x007AB3C1-0x007AB3D4) and flag 3 of the effect after it
 /// (0x007AB3F8): a raised death is saved as [0, 1, 0, 1], as a vanilla save has it. INFERRED: the partner (0x007AAF55,
 /// the object at index 2: a sync effect's) always none. None for a creature with no effect to show.
-pub fn execute_effect_subaction(world: &World, object: u32) -> Option<crate::game::commands::Subaction> {
+pub(crate) fn execute_effect_subaction(world: &World, object: u32) -> Option<crate::game::commands::Subaction> {
     let shown = top_animation_effect(world.effects(object)?)?;
     // A save's none (the engine's invalid id), not the script world's.
     let none = u32::MAX;
@@ -448,7 +448,7 @@ pub fn executing_effect(world: &World, object: u32) -> bool {
 /// queued for a standing top effect where it has none ([`update_execute_effect`]), only at the creature's own update
 /// (its turn, `crate::world_update::turn_of`); then [`death_hold`]. `playing` is the creature's playing animation row
 /// (`CCObject::GetPlayingAnimation` 0x006956B0), the host's.
-pub fn pending_effect(world: &mut World, object: u32, data: &dyn Data, playing: Option<i32>) {
+pub(crate) fn pending_effect(world: &mut World, object: u32, data: &dyn Data, playing: Option<i32>) {
     update_execute_effect(world, object);
     death_hold(world, object, data, playing);
 }
@@ -488,7 +488,7 @@ pub(crate) fn start_execute_effect(
 /// 1 (`SetCurrentHealth` 0x006A7DD0, slot 0x124: `CCCreatureStats::SetCurrent(7, 0, 1)`), so the health handler applies
 /// the death as a fall to 0 does. A heal that landed after the death effect, or an effect order that left the health
 /// up, is put right at the creature's next update. Whether it was.
-pub fn death_hold(world: &mut World, object: u32, data: &dyn Data, playing: Option<i32>) -> bool {
+pub(crate) fn death_hold(world: &mut World, object: u32, data: &dyn Data, playing: Option<i32>) -> bool {
     // 0x006BE729 `CALL SEffectsHolder::HasTopDeathEffect(0)`, 0x006BE730 `JZ`; 0x006BE73C slot 0x120 (the health),
     // 0x006BE740 `JLE`; 0x006BE749 `CMP EAX, 0x1; JZ` (the playing animation the pause); 0x006BE758
     // `CALL CCObject::IsAnimationLooping`, 0x006BE75F `JZ`; 0x006BE769 `PUSH 0x1; PUSH 0x0; CALL [EAX+0x124]`.

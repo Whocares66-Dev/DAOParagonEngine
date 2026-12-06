@@ -75,7 +75,7 @@ const UNCOLLIDE: i32 = 1;
 /// Whether an effect is a sync effect (`CGameEffect::IsSync` 0x00A653D0): a death by its script integer 0 above 0 (a
 /// deathblow's sync death); any other with an ability, an animation priority above 0 and an animation, whose ability
 /// has a row in the sync abilities' table with `Percentage` above 0 (the column's hash 0x414A699C).
-pub fn is_sync(data: &dyn Data, e: &EffectData) -> bool {
+pub(crate) fn is_sync(data: &dyn Data, e: &EffectData) -> bool {
     if e.kind == TYPE_DEATH {
         return e.script.get(super::death::DEATH_ROW) > 0;
     }
@@ -395,7 +395,7 @@ pub(super) fn release(world: &mut World, data: Option<&dyn Data>, holder: u32, e
 /// (`CCObject::SetActive` at 0x00698E3A), before a safe SetPosition moves a creature (0x00655643), and as a jump
 /// finds its safe spot (`JumpToObject` at 0x007A3F48, `JumpToLocation` at 0x007A42AD). Without the tables
 /// nothing is sync.
-pub fn remove_sync_effects(game: &mut Game<'_>, holder: u32) {
+pub(crate) fn remove_sync_effects(game: &mut Game<'_>, holder: u32) {
     let Some(data) = game.tables else { return };
     super::life::remove_effects_where(game, holder, |e| is_sync(data, e));
 }

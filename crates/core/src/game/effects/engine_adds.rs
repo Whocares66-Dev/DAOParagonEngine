@@ -21,7 +21,7 @@ pub struct VfxPlace {
 
 /// A visual effect the engine applies itself to an object, its own creator: a type-4 effect of the duration type and
 /// milliseconds given, its script int 0 the visual's row (`SetObjectActive`'s, 0x006618B0 at 0x00661B7A to 0x00661BCB).
-pub fn apply_visual_effect(
+pub(crate) fn apply_visual_effect(
     game: &mut Game<'_>,
     target: u32,
     row: i32,
@@ -52,7 +52,7 @@ pub fn apply_visual_effect(
 /// [`HELD_MARK`] and int [`HELD`] of its engine arguments 1); added to the caster's effects at once
 /// (`SEffectsHolder::AddEffect`, the call at 0x0074479A), so the scripts see it from the command's start, before the
 /// approach and COMMAND_PENDING. Answers its id, which the use's sub-action 50 keeps as its int 3, 0 for none.
-pub fn add_conjure_effect(game: &mut Game<'_>, caster: u32, row: i32, ability: i32, duration_ms: i32) -> i32 {
+pub(crate) fn add_conjure_effect(game: &mut Game<'_>, caster: u32, row: i32, ability: i32, duration_ms: i32) -> i32 {
     if row <= 0 {
         return 0;
     }
@@ -79,7 +79,7 @@ pub(crate) const DEATHBLOW_BLOOD_EFFECT: i32 = 0x3F7;
 /// [`DEATHBLOW_BLOOD_EFFECT`] unless the event's string (an event given, 0x006A633B) parses (`ForScript_StringToInt`,
 /// `wcstol` base 0) to a non-zero one (0x006A635D). The effect is instant, so it goes to the host to play once
 /// ([`visuals::Order::PlayOnce`](crate::game::effects::visuals::Order::PlayOnce)).
-pub fn on_anim_event_deathblow_damage(game: &mut Game<'_>, object: u32, text: &str) {
+pub(crate) fn on_anim_event_deathblow_damage(game: &mut Game<'_>, object: u32, text: &str) {
     // 0x006A6390: CanBleed false returns; 0x006A63C9: the effect is made and added to the creature's holder.
     if !bleeds(game.world, game.tables, object) {
         return;
@@ -110,13 +110,13 @@ fn bleeds(world: &World, tables: Option<&dyn Data>, object: u32) -> bool {
 
 /// The visual effects row of a decapitation's blood (`OnAnimEventDecapitateVFX` 0x006A5C10: `MOV dword ptr [ESP + 0xc],
 /// 0x402` at 0x006A5C59, the request's row).
-pub const DECAPITATE_BLOOD_VFX: i32 = 0x402;
+pub(crate) const DECAPITATE_BLOOD_VFX: i32 = 0x402;
 
 /// `CCCreature::OnAnimEventDecapitateVFX` (0x006A5C10; the animation event 29, `OnAnimationEvent` 0x006C0BF0's case
 /// 0x1D, the call at 0x006C0C8D): a creature that can bleed (`CanBleed`, CALL 0x006A5C37, `JZ` at 0x006A5C3E) has the
 /// blood [`DECAPITATE_BLOOD_VFX`] placed on it (`VfxManager::Get`, CALL 0x006A5C79, then `Place`, CALL 0x006A5C80), no
 /// effect behind it; one that cannot bleed, nothing. Not for a thing that is not a creature.
-pub fn on_anim_event_decapitate_vfx(world: &mut World, tables: Option<&dyn Data>, object: u32) {
+pub(crate) fn on_anim_event_decapitate_vfx(world: &mut World, tables: Option<&dyn Data>, object: u32) {
     if !bleeds(world, tables, object) {
         return;
     }
@@ -128,18 +128,18 @@ pub fn on_anim_event_decapitate_vfx(world: &mut World, tables: Option<&dyn Data>
 
 /// The visual effects row of a blocked weapon's spark (`OnAnimEventWeaponBlocked` 0x006A5B70: `MOV dword ptr [ESP + 8],
 /// 8` at 0x006A5BBC, the request's row).
-pub const WEAPON_BLOCKED_VFX: i32 = 8;
+pub(crate) const WEAPON_BLOCKED_VFX: i32 = 8;
 
 /// The farthest model level of detail a blocked weapon still sparks at (`Lod::IsModelLevelAtMost2` 0x007C4990: `CMP
 /// EAX, 2; SETLE AL` at 0x007C499F, signed, so a creature with no model, level -1, passes).
-pub const WEAPON_BLOCKED_FARTHEST_LEVEL: i32 = 2;
+pub(crate) const WEAPON_BLOCKED_FARTHEST_LEVEL: i32 = 2;
 
 /// `CCCreature::OnAnimEventWeaponBlocked` (0x006A5B70; the animation event 21): a creature whose model is drawn at
 /// level of detail [`WEAPON_BLOCKED_FARTHEST_LEVEL`] or nearer (`GetModelLodLevel`, slot 0x64 of its effects holder,
 /// CALL 0x006A5B97, `JE` at 0x006A5BA1) has the spark [`WEAPON_BLOCKED_VFX`] placed on it (`VfxManager::Place` with no
 /// position and no effect behind it); a farther one, nothing. The event is taken either way. Not for a thing that is
 /// not a creature. The level is the one the host last gave ([`crate::rendering::model_lod_level::ModelLevel`]).
-pub fn on_anim_event_weapon_blocked(world: &mut World, object: u32) {
+pub(crate) fn on_anim_event_weapon_blocked(world: &mut World, object: u32) {
     let creature = world
         .get(object)
         .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
@@ -156,7 +156,7 @@ pub fn on_anim_event_weapon_blocked(world: &mut World, object: u32) {
 /// `CDataArrays::GetInteger(2)` on the effect's engine arguments (+0x54, `00742d16 ADD ECX,0x54`), compared with the
 /// row at `00742d20 CMP EAX,[ESP+8]`: the engine int 2 the native visual's start wrote its row in (`start_visual`,
 /// 0x007A00A0), 0 for an array without one)).
-pub fn remove_visual_effects(game: &mut Game<'_>, target: u32, row: i32, ability: i32) {
+pub(crate) fn remove_visual_effects(game: &mut Game<'_>, target: u32, row: i32, ability: i32) {
     super::life::remove_effects_where(game, target, |e| {
         e.kind == TYPE_VISUAL_EFFECT && e.ability == ability && e.engine.get(super::visuals::VISUAL_ROW) == row
     });

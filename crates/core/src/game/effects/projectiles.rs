@@ -188,7 +188,7 @@ pub(crate) fn load_target(world: &World, target: u32, point: Vec3) -> (u32, Vec3
 /// to by the record's result (`StartProjectile` 0x00679B10, [`crate::game::combat::projectile_manager::start_hook`]).
 /// Its place until the launch is its hold node's, the host's: the object stands at the shooter's hand height meanwhile.
 /// None where the shooter is gone.
-pub fn load_attack_projectile(
+pub(crate) fn load_attack_projectile(
     world: &mut World,
     tables: Option<&dyn Data>,
     shooter: u32,
@@ -245,7 +245,7 @@ pub fn load_attack_projectile(
 /// and that node's turn, [`Flying::released_from`]; the owner's hand height where no node is posed), and for an attack
 /// record of a miss (3) its aim is turned to a point past the target and its target cleared (`ScatterMissAim`
 /// 0x007E76D0, called at 0x007E822A).
-pub fn launch_projectile(game: &mut Game<'_>, id: u32) {
+pub(crate) fn launch_projectile(game: &mut Game<'_>, id: u32) {
     let Some(p) = game.world.projectile(id).cloned() else {
         return;
     };
@@ -296,7 +296,7 @@ pub fn launch_projectile(game: &mut Game<'_>, id: u32) {
 /// from its hold node with that node's turn ([`caster_hold_node`], as `Launch` 0x007E80E0 takes the held model's place
 /// and turn), else from the use's start. The exe makes it at the load and holds it until the launch, as an arrow; the
 /// use's steps start it at the launch (`crate::game::cast::use_ability`).
-pub fn launch_ability_projectile(
+pub(crate) fn launch_ability_projectile(
     world: &mut World,
     tables: Option<&dyn Data>,
     launched: &crate::game::cast::use_ability::Launched,
@@ -322,7 +322,7 @@ pub fn launch_ability_projectile(
 /// `CProjectile::GetCasterHoldNode` (0x007E6DA0): the node of its owner's model a projectile is held at and leaves
 /// from, as the host last posed it (its world place and turn): the owner's crust hook `caster_hook` where that is not 0
 /// (`FindCrustHookNode`), else the owner's `Prop01`. None where the owner is gone, has no model, or has no such node.
-pub fn caster_hold_node(world: &World, owner: u32, caster_hook: i32) -> Option<(Vec3, crate::math::Quat)> {
+pub(crate) fn caster_hold_node(world: &World, owner: u32, caster_hook: i32) -> Option<(Vec3, crate::math::Quat)> {
     world.get(owner)?;
     let posed = &world.model_state(owner)?.posed;
     if caster_hook == 0 {
@@ -855,7 +855,7 @@ fn raycast_object_ids(
 }
 
 /// The mask of the dynamic sweep's `RaycastObjectIds` (the push at 0x007E8D5A and 0x007E8E14).
-pub const DYNAMIC_MASK: u32 = 0x20002;
+pub(crate) const DYNAMIC_MASK: u32 = 0x20002;
 
 /// A model's width at most this casts no side rays (the double at 0x00AE7D70, compared at 0x007E8D7C with the f32 width
 /// widened: a width of 0.1f32, just above the double, casts them).

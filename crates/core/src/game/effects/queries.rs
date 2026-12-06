@@ -46,7 +46,7 @@ pub fn effects_flags(world: &World, data: Option<&dyn Data>, object: u32) -> i32
 /// 0x00A64740 calls first at 0x00A64749): for a creature its appearance's `DefaultEffectFlags` (0x006A9000, apr_base),
 /// 0 for anything else or an object not there. `Commands::UseAbilityStart` (0x00743F50) asks this slot itself, not
 /// `GetEffectsFlags`.
-pub fn default_effect_flags(world: &World, data: Option<&dyn Data>, object: u32) -> i32 {
+pub(crate) fn default_effect_flags(world: &World, data: Option<&dyn Data>, object: u32) -> i32 {
     world
         .get(object)
         .filter(|o| o.kind == ObjectType::Creature)
@@ -59,7 +59,7 @@ pub fn default_effect_flags(world: &World, data: Option<&dyn Data>, object: u32)
 /// [`effects_flags`] over the selection (`CCParty` +0x194), from 0xFFFFFFFF: with nobody selected it is all ones
 /// (DAOLib dev/GUI.md, "The cursor"). The attack cursor tests its bit 4 ([`super::FLAG_DISABLE_COMBAT`], `test bl, 4`
 /// at 0x0070CE4A).
-pub fn common_effect_flags(world: &World, data: Option<&dyn Data>) -> i32 {
+pub(crate) fn common_effect_flags(world: &World, data: Option<&dyn Data>) -> i32 {
     crate::game::party::selection::selection(world)
         .into_iter()
         .fold(-1, |all, o| all & effects_flags(world, data, o))
@@ -70,7 +70,7 @@ pub fn common_effect_flags(world: &World, data: Option<&dyn Data>) -> i32 {
 /// collection keeps every effect the matchers accept and has no test of the invalid word, so an effect ended or refused
 /// and still listed, until its holder's next update drops it, counts as held. Its one caller is the apply's test for an
 /// instant effect with an animation (`ApplyEffect` 0x007A0E30 at 0x007A120D).
-pub fn has_effect_of_type(effects: &EffectList, kind: i32) -> bool {
+pub(crate) fn has_effect_of_type(effects: &EffectList, kind: i32) -> bool {
     effects.with_invalid().iter().any(|e| e.kind == kind)
 }
 

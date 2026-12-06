@@ -7,16 +7,16 @@
 
 /// The appearance (apr_base row 28, "Corpse D") whose figure always gets the fire crust (0x007B8950's compare of the
 /// paper creature's appearance word, `+0x58`, with 0x1C).
-pub const FIRE_CRUST_APPEARANCE: i32 = 0x1C;
+pub(crate) const FIRE_CRUST_APPEARANCE: i32 = 0x1C;
 /// The visual effects row added for it (the vfx_base's "Damage - Fire Crust").
-pub const FIRE_CRUST_ROW: i64 = 10;
+pub(crate) const FIRE_CRUST_ROW: i64 = 10;
 
 /// The object flag bits 0x007B8950 sets on the model of each effect it copied onto the figure: the `PUSH 0x3020` at
 /// 0x007B8BCD to the model's slot +0x9C (`Object::SetFlagBits` 0x00549640),
 /// [`crate::rendering::scene_object::PAUSE_ANIMATE`] (the copy animates on the real clock, so it plays on while the
 /// game is paused under the paperdoll), [`crate::rendering::scene_object::VISIBLE`] and 0x1000, whatever the effect's
 /// row says.
-pub const PAPER_COPY_FLAGS: u32 = 0x3020;
+pub(crate) const PAPER_COPY_FLAGS: u32 = 0x3020;
 
 /// The flag word of an effect's model once 0x007B8950 has copied it onto the figure: `flags` (its own, as its row left
 /// it) with [`PAPER_COPY_FLAGS`] set (0x007B8BD2).

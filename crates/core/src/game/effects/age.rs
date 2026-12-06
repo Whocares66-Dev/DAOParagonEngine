@@ -59,7 +59,7 @@ use crate::world::state::object::ObjectType;
 /// `CCCreature::Update` 0x006BE4B0 (the timer at 0x006BE58D), `CCPlaceable::Update` 0x0074DA40, `CCItem::Update`
 /// 0x00752B40 and `CCAreaOfEffectObject::Update` 0x007E4AF0 call them, the timer first, and `EffectsManager::Update`
 /// 0x007A1500 under it.
-pub fn age_effects(game: &mut Game<'_>, holder: u32) {
+pub(crate) fn age_effects(game: &mut Game<'_>, holder: u32) {
     if !crate::game::creature_update::object_updates(game.world, holder) {
         return;
     }
