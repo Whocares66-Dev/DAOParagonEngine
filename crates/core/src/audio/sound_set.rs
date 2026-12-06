@@ -298,36 +298,21 @@ mod load_tests {
     use super::*;
 
     /// `SoundManager::LoadSoundSet` 0x005B80B0 (the lookup at 0x005B80F3, the property's getter called at 0x005B8109) and
-    /// `SetSoundSet` 0x006BD1EB: only a found property of 1 raises the creature's flag.
+    /// `SetSoundSet` 0x006BD1EB: only a found property of 1 raises the creature's flag. 0x005B80CD / 0x005B80F3: a set
+    /// whose project is not held (or held as null) answers false (0x005B8111) before the getter is called, so nothing is
+    /// read and the flag stays down. 0x005B8109: a held project's answer is its `GetGroupProperty`'s, forwarded
+    /// unchanged. The value as found, a float property's bits included (1.0's are not 1), decides; a group or property
+    /// that is not there is `None`.
     #[test]
     fn load_sound_set_0x005b80b0_raises_the_flag_only_for_a_found_property_of_one() {
-        assert!(disables_2da_probabilities(Some(1)));
-        assert!(!disables_2da_probabilities(Some(0)));
-        assert!(!disables_2da_probabilities(Some(2)));
-        assert!(
-            !disables_2da_probabilities(None),
-            "no project or property: the value is never written"
-        );
-    }
-
-    /// 0x005B80CD / 0x005B80F3: a set whose project is not held (or held as null) answers false (0x005B8111) before the
-    /// getter is called, so nothing is read and the flag stays down, however often it is asked.
-    #[test]
-    fn load_sound_set_0x005b80b0_no_project_answers_false() {
-        let no_project: Option<i32> = None;
-        for _ in 0..3 {
-            assert!(!disables_2da_probabilities(no_project));
-        }
-    }
-
-    /// 0x005B8109: a held project's answer is its `GetGroupProperty`'s, forwarded unchanged. The value as found, a
-    /// float property's bits included (1.0's are not 1), decides; a group or property that is not there is `None`.
-    #[test]
-    fn load_sound_set_0x005b80b0_forwards_the_getters_answer() {
         for value in [-1, 0, 1, 2, 0x100, i32::MIN, i32::MAX] {
             assert_eq!(disables_2da_probabilities(Some(value)), value == 1);
         }
         assert!(!disables_2da_probabilities(Some(1.0f32.to_bits() as i32)));
+        assert!(
+            !disables_2da_probabilities(None),
+            "no project or property: the value is never written"
+        );
     }
 }
 
