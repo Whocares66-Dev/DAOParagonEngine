@@ -114,11 +114,12 @@ checks() {  # <base> <log dir>: the checks over the working tree against base
     # now that every warning comes back as a finding to its writer.)
     # Only the files the patch changes: master is formatted, and `cargo fmt --all` took 23 to 27 s a check (2026-11-14).
     local rs; rs=$({ git diff --name-only --diff-filter=d "$base" -- 'crates/*.rs'; git ls-files --others --exclude-standard -- 'crates/*.rs'; } | sort -u)
-    [ -z "$rs" ] || rustfmt --edition 2024 $rs
+    # Through xargs: a patch over about a thousand files passes the command line's length on Windows (2026-12-06).
+    [ -z "$rs" ] || printf '%s\n' $rs | xargs rustfmt --edition 2024
     git add -A
     git diff --cached "$base" > "$log/patch.diff"
     echo "patch: $(grep -c '^diff --git' "$log/patch.diff") files, against $base"
-    if [ -z "$rs" ]; then say "fmt" 0; else rustfmt --edition 2024 --check $rs > "$log/fmt.log" 2>&1; say "fmt" $?; fi
+    if [ -z "$rs" ]; then say "fmt" 0; else printf '%s\n' $rs | xargs rustfmt --edition 2024 --check > "$log/fmt.log" 2>&1; say "fmt" $?; fi
     pin_pushed; say "DAOLib pin $(tr -d '[:space:]' < native/daolib.rev | cut -c1-8) on DAOLib's pushed master" $?
     # A pin bump is the keeper's own commit, alone, in the urgent lane (two batches' bumps conflicted on 2026-11-12).
     ! grep -q '^diff --git a/native/daolib.rev' "$log/patch.diff" || [ "$GATE_URGENT" = 1 ]
