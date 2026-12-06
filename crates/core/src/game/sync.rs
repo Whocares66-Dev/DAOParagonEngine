@@ -553,6 +553,14 @@ mod tests {
         id
     }
 
+    /// A world of an ogre at the origin facing +y and a hero `hero_y` along +y.
+    fn ogre_and_hero(hero_y: f32) -> (World, u32, u32) {
+        let mut w = World::default();
+        let ogre = creature(&mut w, Vec3::ZERO, 0.0);
+        let hero = creature(&mut w, Vec3::new(0.0, hero_y, 0.0), 0.0);
+        (w, ogre, hero)
+    }
+
     /// An effect as made (0x00A650C0): its animation (+0x34) and priority (+0x38) from effects.gda's row for its type.
     fn effect(kind: i32, creator: u32, ability: i32, victim: u32) -> EffectData {
         EffectData {
@@ -567,13 +575,6 @@ mod tests {
             }),
             ..EffectData::default()
         }
-    }
-
-    #[test]
-    fn the_lerp_ends_at_a_share_of_the_clip_and_never_before_101_ms() {
-        assert_eq!(end_ms(0.25, 1367), 341);
-        assert_eq!(end_ms(0.001, 1367), 101);
-        assert_eq!(end_ms(0.1, 2000), 200);
     }
 
     #[test]
@@ -594,34 +595,11 @@ mod tests {
         assert_eq!(placement(&w, &ROWS, spider, &own), None);
     }
 
-    #[test]
-    fn the_grab_rows_angles_go_by_role() {
-        // The ogre grab's row: AngleATK 1.75, AngleTarg -1.9, Distance 2.33 (DAOLib ANIMATION.md's pseudo-code).
-        let mut w = World::default();
-        let ogre = creature(&mut w, Vec3::new(0.0, 0.0, 0.0), 0.0);
-        let hero = creature(&mut w, Vec3::new(0.0, 2.0, 0.0), 0.0);
-        // The victim: turned +AngleATK from the ogre's facing, facing back plus AngleTarg.
-        let p = placement(&w, &ROWS, hero, &effect(TYPE_GRABBED, ogre, 90036, hero)).unwrap();
-        let a = 1.75f32.to_radians();
-        let at = p.position.unwrap();
-        assert!((at.x - -a.sin() * 2.33).abs() < 1e-4 && (at.y - a.cos() * 2.33).abs() < 1e-4);
-        assert!((p.facing.unwrap() - crate::game::commands::facing_from(180.0 - 1.9)).abs() < 1e-3);
-        assert_eq!(p.percentage, 0.001);
-        // The attacker, were its effect without int 3: turned -AngleTarg from the victim's facing, facing back plus AngleATK.
-        let p = placement(&w, &ROWS, ogre, &effect(TYPE_GRABBING, ogre, 90036, hero)).unwrap();
-        let a = 1.9f32.to_radians();
-        let at = p.position.unwrap();
-        assert!((at.x - -a.sin() * 2.33).abs() < 1e-4 && (at.y - (2.0 + a.cos() * 2.33)).abs() < 1e-4);
-        assert!((p.facing.unwrap() - crate::game::commands::facing_from(180.0 + 1.75)).abs() < 1e-3);
-    }
-
     /// 0x007A5A30 turns the partner's orientation vector (+0x130) as it is held, by `RotateVector`: one of length 2 puts the
     /// victim at twice the row's distance, and its z carries.
     #[test]
     fn the_partners_orientation_vector_is_turned_as_it_is_held() {
-        let mut w = World::default();
-        let ogre = creature(&mut w, Vec3::new(0.0, 0.0, 0.0), 0.0);
-        let hero = creature(&mut w, Vec3::new(0.0, 2.0, 0.0), 0.0);
+        let (mut w, ogre, hero) = ogre_and_hero(2.0);
         let held = Vec3::new(0.0, 2.0, 0.5);
         w.place_mut(ogre).unwrap().orientation = held;
         let p = placement(&w, &ROWS, hero, &effect(TYPE_GRABBED, ogre, 90036, hero)).unwrap();
@@ -636,57 +614,6 @@ mod tests {
     fn a_step_along_no_difference_goes_along_plus_x() {
         let at = Vec3::new(1.0, 2.0, 3.0);
         assert_eq!(along_from(at, at, 0.5), Vec3::new(1.5, 2.0, 3.0));
-    }
-
-    #[test]
-    fn a_knockdown_turns_its_victim_to_the_knocker_and_its_distance_moves_it() {
-        let mut w = World::default();
-        let ogre = creature(&mut w, Vec3::new(0.0, 0.0, 0.0), 0.0);
-        let hero = creature(&mut w, Vec3::new(0.0, 3.0, 0.0), 0.0);
-        // No distance: turned to face the ogre (along -y, 180), not moved, over the record's 0.25 s.
-        let mut knock = effect(1014, ogre, 90066, OBJECT_INVALID);
-        let p = placement(&w, &ROWS, hero, &knock).unwrap();
-        assert_eq!(p.position, None);
-        assert!((p.facing.unwrap().abs() - 180.0).abs() < 1e-3);
-        assert_eq!(p.percentage, DEFAULT_PERCENTAGE);
-        // EFFECT_FLOAT_KNOCKBACK_DISTANCE 2.0: 2 m back from the ogre, along +y.
-        knock.engine.set_floats(vec![0.0, 0.0, 2.0]);
-        let at = placement(&w, &ROWS, hero, &knock).unwrap().position.unwrap();
-        assert!(at.x.abs() < 1e-4 && (at.y - 5.0).abs() < 1e-4);
-        // The revenant's pull, -0.5: half a metre from it, on the line between them.
-        knock.engine.set_floats(vec![0.0, 0.0, -0.5]);
-        let at = placement(&w, &ROWS, hero, &knock).unwrap().position.unwrap();
-        assert!(at.x.abs() < 1e-4 && (at.y - 0.5).abs() < 1e-4);
-        // Its own effect with no partner places nothing.
-        assert_eq!(placement(&w, &ROWS, ogre, &effect(1014, ogre, 0, OBJECT_INVALID)), None);
-    }
-
-    #[test]
-    fn an_interaction_clip_is_placed_by_the_partners_row_and_the_role() {
-        const TABLE123: crate::test_support::Tables = crate::test_support::Tables {
-            floats: &[
-                (123, "Percentage", 7, 0.5),
-                (123, "Distance", 7, 1.0),
-                (123, "AngleATK", 7, 0.0),
-                (123, "AngleTarg", 7, 0.0),
-            ],
-            ..crate::test_support::Tables::NONE
-        };
-        let mut w = World::default();
-        let placeable = creature(&mut w, Vec3::new(0.0, 0.0, 0.0), 0.0);
-        let hero = creature(&mut w, Vec3::new(3.0, 3.0, 0.0), 0.0);
-        // A row: one metre along the partner's facing (+y), facing back at it, over half the clip.
-        let p = clip_placement(&w, &TABLE123, hero, placeable, true, 123, 7).unwrap();
-        let at = p.position.unwrap();
-        assert!(at.x.abs() < 1e-4 && (at.y - 1.0).abs() < 1e-4);
-        assert!((p.facing.unwrap().abs() - 180.0).abs() < 1e-3);
-        assert_eq!(p.percentage, 0.5);
-        // No row: only turned to face the partner, over the record's 0.25.
-        let p = clip_placement(&w, &TABLE123, hero, placeable, true, 123, 8).unwrap();
-        assert_eq!((p.position, p.percentage), (None, DEFAULT_PERCENTAGE));
-        // Its own partner, or one that is gone: nothing.
-        assert_eq!(clip_placement(&w, &TABLE123, hero, hero, true, 123, 7), None);
-        assert_eq!(clip_placement(&w, &TABLE123, hero, 0x7ffe_0001, true, 123, 7), None);
     }
 
     /// A deathblow's record (`DeathblowParams`, filled by `DeathblowStart` 0x0074632F-0x0074639D): no table, so the attacker only turns to its
@@ -810,9 +737,7 @@ mod tests {
     /// (AngleATK 1.75, AngleTarg -1.9, Distance 2.33, Percentage 0.001).
     #[test]
     fn play_effect_one_shot_placed_0x007a72ce_places_the_holder_by_its_sync_row_and_role() {
-        let mut w = World::default();
-        let ogre = creature(&mut w, Vec3::ZERO, 0.0);
-        let hero = creature(&mut w, Vec3::new(0.0, 2.0, 0.0), 0.0);
+        let (w, ogre, hero) = ogre_and_hero(2.0);
         // The victim (not the maker): AngleATK from the ogre's facing, facing back plus AngleTarg.
         let victim = placement(&w, &ROWS, hero, &effect(TYPE_GRABBED, ogre, 90036, hero)).unwrap();
         let at = victim.position.unwrap();
@@ -842,9 +767,7 @@ mod tests {
     /// over the default share (the record's share 0 at 0x007A6DA0).
     #[test]
     fn play_effect_one_shot_placed_0x007a72ce_without_a_row_only_turns_to_the_partner() {
-        let mut w = World::default();
-        let ogre = creature(&mut w, Vec3::ZERO, 0.0);
-        let hero = creature(&mut w, Vec3::new(0.0, 3.0, 0.0), 0.0);
+        let (w, ogre, hero) = ogre_and_hero(3.0);
         let p = placement(&w, &ROWS, hero, &effect(TYPE_GRABBED, ogre, 1, hero)).unwrap();
         assert_eq!(p.position, None);
         assert!(
@@ -858,9 +781,7 @@ mod tests {
     /// and skips the partner's row; float 2 above 0 moves the holder back along its facing.
     #[test]
     fn play_effect_one_shot_placed_0x007a6e24_faces_and_pushes_by_the_effects_own_values() {
-        let mut w = World::default();
-        let ogre = creature(&mut w, Vec3::ZERO, 0.0);
-        let hero = creature(&mut w, Vec3::new(0.0, 2.0, 0.0), 0.0);
+        let (w, ogre, hero) = ogre_and_hero(2.0);
         // Facing float 0 replaces the row's facing; the row still places it.
         let mut e = effect(TYPE_GRABBED, ogre, 90036, hero);
         e.engine.set_ints(vec![0, FACE_FLOAT0]);
@@ -884,41 +805,106 @@ mod tests {
         assert!(near(at.x, 0.0) && near(at.y, 2.0 + SPOT), "{at:?}");
     }
 
-    /// The record's dwarf offset (0x007A6E05..0x007A6E1F): where the holder made the effect, the offset goes back to 1.0 and the
-    /// table's `DwarfOffset` (table 101, the ability's row) is taken for a dwarf partner; where another creature made it, it is left.
+    /// The maker's dwarf offset as its effect is shown ([`sync_effect_record`]), each row's doc its contract.
     #[test]
-    fn play_effect_one_shot_placed_0x007a6e1f_sets_the_makers_dwarf_offset() {
+    fn sync_effect_record_sets_the_makers_dwarf_offset() {
         /// The table's offset for every row.
         const TABLE_OFFSET: f32 = 0.75;
         /// An offset the holder already holds.
         const HELD: f32 = 0.5;
-        let dwarf_rows = crate::test_support::TableRows::default().with(&EFFECT_ROWS).float(
+        struct Case {
+            case: &'static str,
+            /// The holder made the effect (else its partner did).
+            maker: bool,
+            /// The partner is a creature (else a placeable); of the dwarf appearance or not.
+            creature: bool,
+            dwarf: bool,
+            /// The offset the holder's record holds before; none for no record.
+            held: Option<f32>,
+            offset: Option<f32>,
+        }
+        let cases = [
+            // The record's dwarf offset (0x007A6E05..0x007A6E1F): where the holder made the effect, the offset goes back
+            // to 1.0 and the table's `DwarfOffset` (table 101, the ability's row) is taken for a dwarf partner; where
+            // another creature made it, it is left.
+            Case {
+                case: "the maker of a grab on a human: back to 1.0, no table value",
+                maker: true,
+                creature: true,
+                dwarf: false,
+                held: Some(HELD),
+                offset: Some(1.0),
+            },
+            Case {
+                case: "the maker of a grab on a dwarf: the table's offset",
+                maker: true,
+                creature: true,
+                dwarf: true,
+                held: Some(HELD),
+                offset: Some(TABLE_OFFSET),
+            },
+            Case {
+                case: "the victim did not make its effect: its offset is left, its partner a dwarf",
+                maker: false,
+                creature: true,
+                dwarf: true,
+                held: Some(HELD),
+                offset: Some(HELD),
+            },
+            // `SetDwarfOffsetFromTable` (0x007C1600, from 0x007A6E1F) finds the partner with `GetCreatureById`
+            // (0x005D58C0): a placeable partner of appearance row 3 is no dwarf, so the maker's offset stays at the 1.0
+            // its record was reset to.
+            Case {
+                case: "a placeable of the dwarf appearance is no dwarf",
+                maker: true,
+                creature: false,
+                dwarf: true,
+                held: Some(HELD),
+                offset: Some(1.0),
+            },
+            // `SyncEffectPlacement` (0x007A6E0B..0x007A6E10): the 1.0 is stored only into a record the maker already
+            // has, and `SetDwarfOffsetFromTable` (0x007C1600) makes none for a partner that is no dwarf, so a maker with
+            // no record ends with none.
+            Case {
+                case: "a maker with no record, on a human",
+                maker: true,
+                creature: true,
+                dwarf: false,
+                held: None,
+                offset: None,
+            },
+        ];
+        let dwarf_rows = crate::test_support::TableRows::default().float(
             TABLE_SYNC_ABILITIES,
             crate::game::combat::deathblow::COLUMN_DWARF_OFFSET,
             crate::test_support::ANY,
             TABLE_OFFSET,
         );
-        let offset = |w: &World, id: u32| w.sync_align(id).and_then(|s| s.record()).map(|r| r.dwarf_offset);
-        let mut w = World::default();
-        let ogre = creature(&mut w, Vec3::ZERO, 0.0);
-        let human = creature(&mut w, Vec3::new(1.0, 0.0, 0.0), 0.0);
-        let dwarf = creature(&mut w, Vec3::new(2.0, 0.0, 0.0), 0.0);
-        w.model_state_mut(dwarf).unwrap().appearance = crate::game::combat::deathblow::DWARF_APPEARANCE;
-        // The maker of a grab on a human: back to 1.0, no table value.
-        *w.effects_mut(ogre).unwrap() = vec![effect(TYPE_GRABBING, ogre, 1, human)].into();
-        w.sync_align_mut(ogre).unwrap().set_dwarf_offset(HELD);
-        sync_effect_record(&mut w, &dwarf_rows, ogre, TYPE_GRABBING);
-        assert_eq!(offset(&w, ogre), Some(1.0));
-        // On a dwarf: the table's offset.
-        *w.effects_mut(ogre).unwrap() = vec![effect(TYPE_GRABBING, ogre, 1, dwarf)].into();
-        w.sync_align_mut(ogre).unwrap().set_dwarf_offset(HELD);
-        sync_effect_record(&mut w, &dwarf_rows, ogre, TYPE_GRABBING);
-        assert_eq!(offset(&w, ogre), Some(TABLE_OFFSET));
-        // The victim did not make its effect: its offset is left, its partner a dwarf or not.
-        *w.effects_mut(human).unwrap() = vec![effect(TYPE_GRABBED, dwarf, 1, human)].into();
-        w.sync_align_mut(human).unwrap().set_dwarf_offset(HELD);
-        sync_effect_record(&mut w, &dwarf_rows, human, TYPE_GRABBED);
-        assert_eq!(offset(&w, human), Some(HELD));
+        for case in cases {
+            let mut w = World::default();
+            let holder = creature(&mut w, Vec3::ZERO, 0.0);
+            let at = Vec3::new(1.0, 0.0, 0.0);
+            let partner = if case.creature {
+                creature(&mut w, at, 0.0)
+            } else {
+                w.add(ObjectType::Placeable, "p", "p", OBJECT_INVALID, at)
+            };
+            if case.dwarf {
+                w.model_state_mut(partner).unwrap().appearance = crate::game::combat::deathblow::DWARF_APPEARANCE;
+            }
+            let (kind, e) = if case.maker {
+                (TYPE_GRABBING, effect(TYPE_GRABBING, holder, 1, partner))
+            } else {
+                (TYPE_GRABBED, effect(TYPE_GRABBED, partner, 1, holder))
+            };
+            *w.effects_mut(holder).unwrap() = vec![e].into();
+            if let Some(held) = case.held {
+                w.sync_align_mut(holder).unwrap().set_dwarf_offset(held);
+            }
+            sync_effect_record(&mut w, &dwarf_rows, holder, kind);
+            let offset = w.sync_align(holder).and_then(|s| s.record()).map(|r| r.dwarf_offset);
+            assert_eq!(offset, case.offset, "{}", case.case);
+        }
     }
 
     /// The clip played is the effect's animation (+0x34, `Stub::GetDword_0x34` at 0x007A72DD): a sync death, which `ExecuteEffect`
@@ -961,9 +947,7 @@ mod tests {
         assert!(!placed_clip_fades(&share(nearest)));
         assert!(placed_clip_fades(&share(f32::from_bits(nearest.to_bits() + 1))));
         assert!(!placed_clip_fades(&share(nearest * 0.5)));
-        let mut w = World::default();
-        let ogre = creature(&mut w, Vec3::ZERO, 0.0);
-        let hero = creature(&mut w, Vec3::new(0.0, 2.0, 0.0), 0.0);
+        let (w, ogre, hero) = ogre_and_hero(2.0);
         let grab = placement(&w, &ROWS, hero, &effect(TYPE_GRABBED, ogre, 90036, hero)).unwrap();
         assert!(!placed_clip_fades(&grab), "the grab's 0.001");
         let overwhelm = placement(&w, &ROWS, hero, &effect(TYPE_OVERWHELMED, ogre, 90133, hero)).unwrap();
@@ -978,9 +962,7 @@ mod tests {
     /// through 0x007A7290 (0x007AB1BE, 0x006B924A).
     #[test]
     fn play_effect_one_shot_placed_0x007a72e8_fades_by_the_share_placed_or_not() {
-        let mut w = World::default();
-        let ogre = creature(&mut w, Vec3::ZERO, 0.0);
-        let hero = creature(&mut w, Vec3::new(0.0, 2.0, 0.0), 0.0);
+        let (w, ogre, hero) = ogre_and_hero(2.0);
         // No partner: its creator is no object.
         let alone = effect(TYPE_GRABBED, OBJECT_INVALID, 90036, hero);
         assert_eq!(
@@ -1009,9 +991,7 @@ mod tests {
     /// never less than 101 ms.
     #[test]
     fn play_effect_one_shot_placed_0x007a4d6d_lerps_over_the_placements_share_of_the_clip() {
-        let mut w = World::default();
-        let ogre = creature(&mut w, Vec3::ZERO, 0.0);
-        let hero = creature(&mut w, Vec3::new(0.0, 2.0, 0.0), 0.0);
+        let (w, ogre, hero) = ogre_and_hero(2.0);
         let overwhelm = placement(&w, &ROWS, hero, &effect(TYPE_OVERWHELMED, ogre, 90133, hero)).unwrap();
         assert_eq!(end_ms(overwhelm.percentage, 2000), 200);
         let plain = placement(&w, &ROWS, hero, &effect(TYPE_GRABBED, ogre, 1, hero)).unwrap();
@@ -1118,46 +1098,82 @@ mod tests {
         assert_eq!(compute_clip_placement(&w, &Slope, actor, &r), None);
     }
 
-    /// `PlayClipOnce` 0x007A5F1C (its sixth argument, 1 at 0x007AB76E) with no partner (-1 at 0x007AB772): the end clip's holder
-    /// is put on the ground under its own x and y, not turned, at the default share.
+    /// Every `PlayClipOnce` fades in (`PlayClipTimed` 0x007A4D83 at blend 3.0, never -1.0): with no sync row its share is the
+    /// default, at least [`PLACED_FADE_SHARE`], with or without a partner, placed or not. Each row's doc is its own
+    /// contract, held for either role.
     #[test]
-    fn play_clip_once_puts_an_end_clips_holder_on_the_ground_under_it() {
+    fn play_clip_once_places_by_its_partner_and_ground_byte_and_always_fades_in() {
+        struct Case {
+            case: &'static str,
+            partner: bool,
+            ground: bool,
+            /// Put on the ground under its own x and y (else not moved).
+            grounded: bool,
+            /// Turned to its partner (else not turned).
+            turned: bool,
+        }
+        let cases = [
+            // `PlayClipOnce` 0x007A5F1C (its sixth argument, 1 at 0x007AB76E) with no partner (-1 at 0x007AB772): the
+            // end clip's holder is put on the ground under its own x and y, not turned, at the default share.
+            Case {
+                case: "an end clip's holder",
+                partner: false,
+                ground: true,
+                grounded: true,
+                turned: false,
+            },
+            // `PlayClipOnce` with no partner and the ground byte clear places nothing, and the clip still fades in: the
+            // share `ComputeClipPlacement` writes is the default 0.25 (`PlayClipTimed` 0x007A4D83 then blends at 3.0).
+            Case {
+                case: "nothing asked",
+                partner: false,
+                ground: false,
+                grounded: false,
+                turned: false,
+            },
+            // `PlayClipOnce` with a partner (the INSTANT effect's call, 0x007AB605: object 1, not initiator, no ground):
+            // table and row 0 (0x007A5F05, 0x007A5F09), so no sync row: the actor only turns to its partner, is not
+            // moved, at the default share.
+            Case {
+                case: "a partner",
+                partner: true,
+                ground: false,
+                grounded: false,
+                turned: true,
+            },
+            // `PlayClipOnce` with a partner and the ground byte (+0x10, 0x007A5F1C): the actor turns to its partner (no
+            // sync row: table 0 at 0x007A5F05) and is put on the ground under its own place (`ComputeClipPlacement`
+            // 0x007A5E62, after the turn), whichever its role (+4, 0x007A5ED8), at the default share.
+            Case {
+                case: "a partner and the ground",
+                partner: true,
+                ground: true,
+                grounded: true,
+                turned: true,
+            },
+        ];
         let mut w = World::default();
         let actor = creature(&mut w, Vec3::new(1.0, FAR, 1.0), 0.0);
-        let once = play_clip_once(&w, &Slope, actor, OBJECT_INVALID, false, true);
-        let p = once.placement.unwrap();
-        assert_eq!(p.position, Some(Vec3::new(1.0, FAR, FAR)));
-        assert_eq!(p.facing, None);
-        assert_eq!(p.percentage, DEFAULT_PERCENTAGE);
-    }
-
-    /// `PlayClipOnce` with no partner and the ground byte clear places nothing, and the clip still fades in: the share
-    /// `ComputeClipPlacement` writes is the default 0.25 (`PlayClipTimed` 0x007A4D83 then blends at 3.0).
-    #[test]
-    fn play_clip_once_with_nothing_asked_places_nothing_and_fades_in() {
-        let mut w = World::default();
-        let actor = creature(&mut w, Vec3::new(1.0, FAR, 1.0), 0.0);
-        let once = play_clip_once(&w, &Slope, actor, OBJECT_INVALID, false, false);
-        assert_eq!(once.placement, None);
-        assert!(once.fades);
-    }
-
-    /// `PlayClipOnce` with a partner (the INSTANT effect's call, 0x007AB605: object 1, not initiator, no ground): table and row
-    /// 0 (0x007A5F05, 0x007A5F09), so no sync row: the actor only turns to its partner, is not moved, at the default share.
-    #[test]
-    fn play_clip_once_with_a_partner_only_turns_to_it() {
-        let mut w = World::default();
-        let actor = creature(&mut w, Vec3::ZERO, 0.0);
-        let partner = creature(&mut w, Vec3::new(POINT_X, 0.0, 0.0), 0.0);
-        let once = play_clip_once(&w, &ROWS, actor, partner, false, false);
-        let p = once.placement.unwrap();
-        assert_eq!(p.position, None);
-        assert!(
-            near(p.facing.unwrap(), Vec3::new(POINT_X, 0.0, 0.0).to_angle()),
-            "{p:?}"
-        );
-        assert_eq!(p.percentage, DEFAULT_PERCENTAGE);
-        assert!(once.fades);
+        let partner = creature(&mut w, Vec3::new(1.0 + POINT_X, FAR, 1.0), 0.0);
+        for case in cases {
+            for initiator in [false, true] {
+                let with = if case.partner { partner } else { OBJECT_INVALID };
+                let once = play_clip_once(&w, &Slope, actor, with, initiator, case.ground);
+                assert!(once.fades, "{} {initiator}", case.case);
+                let Some(p) = once.placement else {
+                    assert!(!case.grounded && !case.turned, "{} {initiator}", case.case);
+                    continue;
+                };
+                assert!(placed_clip_fades(&p));
+                assert_eq!(p.percentage, DEFAULT_PERCENTAGE, "{}", case.case);
+                let grounded = case.grounded.then_some(Vec3::new(1.0, FAR, FAR));
+                assert_eq!(p.position, grounded, "{} {initiator}", case.case);
+                match (p.facing, case.turned) {
+                    (Some(f), true) => assert!(near(f, Vec3::new(POINT_X, 0.0, 0.0).to_angle()), "{}", case.case),
+                    (f, turned) => assert_eq!((f, turned), (None, false), "{} {initiator}", case.case),
+                }
+            }
+        }
     }
 
     /// `PlayClipOnce`'s record holds no float 2, float 0 nor point (0x007A5EB6..0x007A5F28): an effect the actor stands under
@@ -1180,50 +1196,6 @@ mod tests {
         assert_eq!((p.position, p.facing), (Some(Vec3::new(0.0, FAR, 1.0)), None));
     }
 
-    /// Every `PlayClipOnce` fades in (`PlayClipTimed` 0x007A4D83 at blend 3.0, never -1.0): with no sync row its share is the
-    /// default, at least [`PLACED_FADE_SHARE`], with or without a partner, placed or not.
-    #[test]
-    fn play_clip_once_always_fades_in() {
-        let mut w = World::default();
-        let actor = creature(&mut w, Vec3::ZERO, 0.0);
-        let partner = creature(&mut w, Vec3::new(POINT_X, 0.0, 0.0), 0.0);
-        for (with, ground) in [
-            (OBJECT_INVALID, false),
-            (OBJECT_INVALID, true),
-            (partner, false),
-            (partner, true),
-        ] {
-            for initiator in [false, true] {
-                let once = play_clip_once(&w, &Slope, actor, with, initiator, ground);
-                assert!(once.fades, "{with} {initiator} {ground}");
-                if let Some(p) = once.placement {
-                    assert!(placed_clip_fades(&p));
-                }
-            }
-        }
-    }
-
-    /// `PlayClipOnce` with a partner and the ground byte (+0x10, 0x007A5F1C): the actor turns to its partner (no sync row:
-    /// table 0 at 0x007A5F05) and is put on the ground under its own place (`ComputeClipPlacement` 0x007A5E62, after the
-    /// turn), whichever its role (+4, 0x007A5ED8), at the default share.
-    #[test]
-    fn play_clip_once_with_a_partner_and_the_ground_turns_and_grounds_the_actor() {
-        let mut w = World::default();
-        let actor = creature(&mut w, Vec3::new(1.0, FAR, 1.0), 0.0);
-        let partner = creature(&mut w, Vec3::new(1.0 + POINT_X, FAR, 1.0), 0.0);
-        for initiator in [false, true] {
-            let once = play_clip_once(&w, &Slope, actor, partner, initiator, true);
-            let p = once.placement.unwrap();
-            assert_eq!(p.position, Some(Vec3::new(1.0, FAR, FAR)));
-            assert!(
-                near(p.facing.unwrap(), Vec3::new(POINT_X, 0.0, 0.0).to_angle()),
-                "{p:?}"
-            );
-            assert_eq!(p.percentage, DEFAULT_PERCENTAGE);
-            assert!(once.fades);
-        }
-    }
-
     /// `SyncEffectPlacement` (0x007A6DBE) zeroes the record's ground byte: a pushed holder keeps its own z, whatever the ground.
     #[test]
     fn sync_effect_placement_asks_no_ground_height() {
@@ -1236,46 +1208,11 @@ mod tests {
         assert!(near(at.y, FAR + SPOT) && at.z == 1.0, "{at:?}");
     }
 
-    /// `SetDwarfOffsetFromTable` (0x007C1600, from 0x007A6E1F) finds the partner with `GetCreatureById` (0x005D58C0): a placeable
-    /// partner of appearance row 3 is no dwarf, so the maker's offset stays at the 1.0 its record was reset to.
-    #[test]
-    fn sync_effect_placement_takes_a_dwarf_offset_only_against_a_creature() {
-        /// The table's offset for every row.
-        const TABLE_OFFSET: f32 = 0.75;
-        /// An offset the holder already holds.
-        const HELD: f32 = 0.5;
-        let dwarf_rows = crate::test_support::TableRows::default().float(
-            TABLE_SYNC_ABILITIES,
-            crate::game::combat::deathblow::COLUMN_DWARF_OFFSET,
-            crate::test_support::ANY,
-            TABLE_OFFSET,
-        );
-        let mut w = World::default();
-        let ogre = creature(&mut w, Vec3::ZERO, 0.0);
-        let thing = w.add(
-            ObjectType::Placeable,
-            "p",
-            "p",
-            OBJECT_INVALID,
-            Vec3::new(1.0, 0.0, 0.0),
-        );
-        w.model_state_mut(thing).unwrap().appearance = crate::game::combat::deathblow::DWARF_APPEARANCE;
-        *w.effects_mut(ogre).unwrap() = vec![effect(TYPE_GRABBING, ogre, 1, thing)].into();
-        w.sync_align_mut(ogre).unwrap().set_dwarf_offset(HELD);
-        sync_effect_record(&mut w, &dwarf_rows, ogre, TYPE_GRABBING);
-        assert_eq!(
-            w.sync_align(ogre).and_then(|s| s.record()).map(|r| r.dwarf_offset),
-            Some(1.0)
-        );
-    }
-
     /// `SyncEffectPlacement` (0x007A6E38..0x007A6E47): the record's byte +0x30 is `GetInteger(1) == 1`, so only an int 1 of 1 turns
     /// the holder to the effect's float 0; with any other value it turns to its partner.
     #[test]
     fn sync_effect_placement_faces_float_0_only_where_int_1_is_1() {
-        let mut w = World::default();
-        let ogre = creature(&mut w, Vec3::ZERO, 0.0);
-        let hero = creature(&mut w, Vec3::new(0.0, 2.0, 0.0), 0.0);
+        let (w, ogre, hero) = ogre_and_hero(2.0);
         let facing = |int1: i32| {
             let mut e = effect(TYPE_GRABBED, ogre, 1, hero);
             e.engine.set_ints(vec![0, int1]);
@@ -1295,9 +1232,7 @@ mod tests {
     /// vector 2, so only an int 1 of 2 turns the holder to the point; with any other value it turns to its partner.
     #[test]
     fn sync_effect_placement_faces_the_point_only_where_int_1_is_2() {
-        let mut w = World::default();
-        let ogre = creature(&mut w, Vec3::ZERO, 0.0);
-        let hero = creature(&mut w, Vec3::new(0.0, 2.0, 0.0), 0.0);
+        let (w, ogre, hero) = ogre_and_hero(2.0);
         let facing = |int1: i32| {
             let mut e = effect(TYPE_GRABBED, ogre, 1, hero);
             e.engine.set_ints(vec![0, int1]);
@@ -1312,18 +1247,6 @@ mod tests {
                 "int 1 of {other} faces the ogre, along -y"
             );
         }
-    }
-
-    /// `SyncEffectPlacement` (0x007A6E0B..0x007A6E10): the 1.0 is stored only into a record the maker already has, and
-    /// `SetDwarfOffsetFromTable` (0x007C1600) makes none for a partner that is no dwarf, so a maker with no record ends with none.
-    #[test]
-    fn sync_effect_placement_resets_no_record_the_maker_lacks() {
-        let mut w = World::default();
-        let ogre = creature(&mut w, Vec3::ZERO, 0.0);
-        let human = creature(&mut w, Vec3::new(1.0, 0.0, 0.0), 0.0);
-        *w.effects_mut(ogre).unwrap() = vec![effect(TYPE_GRABBING, ogre, 1, human)].into();
-        sync_effect_record(&mut w, &ROWS, ogre, TYPE_GRABBING);
-        assert!(w.sync_align(ogre).and_then(|s| s.record()).is_none());
     }
 
     /// 0x007A5ACB: a partner with the point to face skips the partner's step, so the partner neither turns nor pulls the actor.
