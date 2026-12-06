@@ -926,6 +926,7 @@ fn a_use_gives_way_to_a_soft_clear_until_its_conjure() {
         phase: crate::game::cast::use_ability::CastPhase::Approach,
         load: None,
         loaded: None,
+        shot: None,
         away: 0.0,
     };
     let bytes = |steps: &[Entry]| -> Vec<(u32, bool)> {

@@ -313,6 +313,7 @@ pub(crate) fn conjuring_for_test(world: &mut World, creature: u32, ability: i32)
         },
         load: None,
         loaded: None,
+        shot: None,
         away: 0.0,
     };
     if let Some(o) = world.orders_mut(creature) {

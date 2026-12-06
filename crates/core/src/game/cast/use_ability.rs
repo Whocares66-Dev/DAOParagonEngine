@@ -150,9 +150,27 @@ pub struct Casting {
     /// The cast record the load handed to the projectile: the launch's event reads its ability and vector
     /// (`RaiseProjectileLaunched` 0x006AFA40), and the impact the launch makes carries its resistance.
     pub loaded: Option<crate::game::combat::CastRecord>,
+    /// The target, point and hook the load made the projectile with ([`LoadedShot`]): none before the load.
+    pub shot: Option<LoadedShot>,
     /// The creature's seconds out of the scene ([`crate::world::objects::scene::away`]) the phase's animation times have been put back for.
     pub away: f64,
 }
+
+/// What the load (`CCCreature::OnAnimEventProjectileLoad` 0x006B6F60, type 0x19) makes an ability's projectile with: its
+/// target and point ([`crate::game::effects::projectiles::load_target`]: the command's object 0, none where that object is
+/// not active, the point then where it stands), and the hook of its target its start picks
+/// ([`crate::game::combat::projectile_manager::start_hook`], 0x00679B10): the projectile's attack record is the
+/// constructor's, result 0, so a projectile with a target draws one of the ten hooks by `rand() % 10`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LoadedShot {
+    pub target: u32,
+    pub point: Vec3,
+    pub hook: u32,
+}
+
+/// The result an ability's projectile's attack record has (the constructor's {0, -1, -1}, 0x00697254: the load moves only
+/// the cast record into it, 0x006B724E), which its start picks the hook by.
+const ABILITY_PROJECTILE_RESULT: i32 = 0;
 
 /// Where a use is in its sub-actions.
 #[derive(Clone, Copy)]
@@ -311,8 +329,8 @@ pub struct Launched {
     /// Where it flies from: where the caster held it.
     pub start: Vec3,
     pub target: u32,
-    /// The target's crust hook it aims at (+0x4A8): 0 as made (0x007E8522), 1 once a read of its destination found the
-    /// target's model without it ([`super::get_destination`], 0x007E6F4A).
+    /// The target's crust hook it aims at (+0x4A8): the one its start picked ([`LoadedShot`]), 1 once a read of its
+    /// destination found the target's model without it ([`super::get_destination`], 0x007E6F4A).
     pub hook: u32,
     pub from: Vec3,
     pub to: Vec3,
@@ -564,6 +582,7 @@ impl Casting {
             phase: CastPhase::Approach,
             load: None,
             loaded: None,
+            shot: None,
             away: scene::away(game.world, object),
         })
     }
@@ -639,6 +658,13 @@ impl Casting {
             self.load = None;
             // The record copied to the projectile and the caster's reset.
             self.loaded = Some(crate::game::combat::ability::launch_record(world, object)); // CALL 0x006B72A2, CALL 0x006B72B0
+            // The projectile's target and point as the load reads the command (0x006B7140..0x006B7180), and its start's hook
+            // (`AddProjectile` 0x00679EA0 at 0x006B7311, whose synchronous path runs `StartProjectile` 0x00679B10).
+            let (target, point) = crate::game::effects::projectiles::load_target(world, self.target, self.point);
+            let hook = crate::game::combat::projectile_manager::start_hook(target, ABILITY_PROJECTILE_RESULT, || {
+                world.random_mut().crt_rand()
+            });
+            self.shot = Some(LoadedShot { target, point, hook });
             // The look-at's loaded set from 0x006B72DD, until the launch clears it (`RaiseProjectileLaunched` 0x006AFA40).
             if let Some(o) = world.loaded_shots_mut(object) {
                 o.load_look_at(); // the stores at 0x006B72DD of 0x006B6F60
@@ -1253,9 +1279,20 @@ impl Casting {
             self.seen
         };
         if let Some(flight) = self.flight {
-            // Where the projectile flies to (`CProjectile::GetDestination` 0x007E7120), its hook the 0 it was made with
-            // (0x007E8522): `StartProjectile` (0x00679B10) is not run for a cast's projectile here.
-            let mut hook = 0;
+            // The load's target, point and hook (always due by the launch); a target the load found inactive is none, its
+            // point where it stood then.
+            let shot = self.shot.unwrap_or(LoadedShot {
+                target,
+                point: kept,
+                hook: 0,
+            });
+            let (target, kept) = if shot.target == target {
+                (target, kept)
+            } else {
+                (shot.target, shot.point)
+            };
+            // Where the projectile flies to (`CProjectile::GetDestination` 0x007E7120), from the hook its start picked.
+            let mut hook = shot.hook;
             let to = super::get_destination(game.world, target, &mut hook, kept);
             if self.row.flags & 1 != 0 {
                 // A weapon-path projectile (an archer's talent): its arrow is spent as an attack's is.

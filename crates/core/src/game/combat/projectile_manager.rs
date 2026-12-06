@@ -79,12 +79,15 @@ pub fn pick_target_hook(result: i32, roll: impl FnOnce() -> u32) -> u32 {
 
 /// `CProjectileManager::StartProjectile` (0x00679B10), at the end of a projectile's load (`ProjectileInitTask::Execute`
 /// 0x00679BE0 takes the id out of the loading set, lets go the cache entry and calls it; the load on a worker thread
-/// is `ProjectileLoadTask::Execute` 0x00679720, which Paragon has no use for): whether it starts (its id is still
-/// active) or is destroyed; and, once started with a target, the hook it sticks to (+0x4A8): a cast record's own hook when it
-/// has one (its +0x40, non-zero), else [`pick_target_hook`] of the attack record's result.
-pub fn start_hook(active: bool, has_target: bool, cast_hook: Option<u32>, hook: impl FnOnce() -> u32) -> Option<u32> {
-    if !active || !has_target {
-        return None;
+/// is `ProjectileLoadTask::Execute` 0x00679720, which Paragon has no use for): the hook of its target it sticks to (+0x4A8),
+/// none (0, the constructor's) for a projectile made with no target (+0x4C0 -1), else [`pick_target_hook`] of its attack
+/// record's result. A shot's record is its shooter's main hand's; an ability's is the constructor's, result 0, so its hook is
+/// one of the ten by `rand() % 10`. The `fromAbility` branch before the pick takes the cast record's own hook (+0x40) where it
+/// is not 0, and it never is: only the record's constructor, `Reset` and copy write it, each with 0, so the branch is dead.
+/// The start runs at once, a projectile's model being loaded with it (`AddProjectile` 0x00679EA0's synchronous path).
+pub fn start_hook(target: u32, result: i32, roll: impl FnOnce() -> u32) -> u32 {
+    if target == crate::scripting::value::OBJECT_INVALID {
+        return 0;
     }
-    Some(cast_hook.filter(|h| *h != 0).unwrap_or_else(hook))
+    pick_target_hook(result, roll)
 }

@@ -1397,6 +1397,7 @@ pub(super) fn casting(world: &mut World, phase: CastPhase) -> (u32, u32, Casting
         phase,
         load: None,
         loaded: None,
+        shot: None,
         away: 0.0,
     };
     (caster, target, state)

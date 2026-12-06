@@ -913,6 +913,54 @@ fn cleared_projectiles_go_with_no_impact() {
     assert!(impacts(&mut w).is_empty(), "no impact lands");
 }
 
+/// When a projectile's attack impact has a result other than 0, 3 and 5, the projectile shall queue the on-hit events its
+/// load built, to the impact's receiver, after the ATTACK_IMPACT, and then hold none: a sweep's impact sends them, the
+/// arrival's after it sends none; with a result of 0, 3 or 5 it sends none and keeps them. [CProjectile::RaiseAttackImpact
+/// 0x007E87C0: the test of the result, the walk over +0x4F8 queued by `AddEventDeltaTime(0, 0, receiver, receiver, 10,
+/// ..)`, the list cleared]
+#[test]
+fn a_shots_on_hit_events_go_to_the_receiver_once() {
+    /// Fixture: an on-hit event of the load's, as `BuildOnHitEvents` makes it.
+    const ON_HIT: i32 = crate::scripting::event_types::item_onhit::KIND;
+    for (case, result, sent) in [
+        ("a hit", 1, true),
+        ("none", 0, false),
+        ("a miss", 3, false),
+        ("blocked", 5, false),
+    ] {
+        let (mut w, id, receiver, _) = impacting(0);
+        {
+            let p = w.projectile_mut(id).unwrap();
+            p.record.result = result;
+            p.on_hit = vec![EventData::new(ON_HIT)];
+        }
+        let raised: Vec<(u32, i32)> = land(&mut w, id).into_iter().map(|(to, _, e)| (to, e.kind)).collect();
+        let want: &[(u32, i32)] = if sent {
+            &[(receiver, ATTACK_IMPACT), (receiver, ON_HIT)]
+        } else {
+            &[(receiver, ATTACK_IMPACT)]
+        };
+        assert_eq!(raised, want, "{case}");
+    }
+    let (mut w, id, receiver, _) = sweep_world(sweeping(false, true, 0.0), false);
+    {
+        let p = w.projectile_mut(id).unwrap();
+        p.record.result = 1;
+        p.on_hit = vec![EventData::new(ON_HIT)];
+    }
+    clear_frame(&mut w);
+    clear_frame(&mut w);
+    struck_frame(&mut w, &[77]);
+    let sent = |w: &mut World| {
+        due(w)
+            .into_iter()
+            .filter(|(to, _, e)| *to == receiver && e.kind == ON_HIT)
+            .count()
+    };
+    assert_eq!(sent(&mut w), 1, "the sweep's impact sends them");
+    assert!(projectile(&w, id).unwrap().on_hit.is_empty(), "and the list is emptied");
+}
+
 /// When a script fires a straight projectile 20 m at 10 m/s, the projectile manager shall raise its ATTACK_IMPACT (29)
 /// at the 41st update of 50 ms: the launch's update moves nothing, and forty steps of 0.5 m bring it the 20 m. [the
 /// launch 0x007E80E0 moves nothing; Arrive 0x007E90B0]

@@ -59,7 +59,7 @@ pub fn on_anim_event_attack_impact(game: &mut Game<'_>, attacker: u32, event_tex
     };
     blow.hands[hand] = record;
     attack_impact(game.world, attacker, record.target, &blow);
-    item_props::landed_blow(game.world, game.tables(), attacker, record.target, &blow, false);
+    item_props::landed_blow(game.world, game.tables(), attacker, record.target, &blow);
     Some((record.target, record.result))
 }
 

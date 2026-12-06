@@ -28,6 +28,40 @@ const FLOWN: crate::game::combat::ability::Flight = crate::game::combat::ability
     width: 0.0,
 };
 
+/// When a shooter's arrow is loaded, the projectile manager shall start it with no hook and no roll where the load made
+/// it with no target, and else with the hook its attack record's result picks; the load shall make the arrow with no
+/// target, aimed where the target stands, where the target is there but not active, and keep the target's id where it
+/// names no object. [CCCreature::OnAnimEventProjectileLoad 0x006B6F60: the IsActive call at 0x006B7161 (0x00699FA0);
+/// CProjectileManager::StartProjectile 0x00679B10: `targetId == -1` returns before the pick]
+#[test]
+fn a_loaded_arrow_has_no_target_and_no_hook_where_its_target_is_not_active() {
+    use crate::game::combat::projectile_manager::start_hook;
+    /// Fixture: an id that names no object.
+    const GONE: u32 = 0x7FFF_0000;
+    assert_eq!(start_hook(OBJECT_INVALID, 1, || panic!("no roll with no target")), 0);
+    assert_eq!(start_hook(7, 0, || 13), pick_target_hook(0, || 13));
+    let (mut w, shooter, target) = stage(5.0, 1);
+    w.activity_mut(target).unwrap().deactivating = true;
+    let before = *w.random();
+    let id = load(&mut w, shooter, target);
+    let p = w.projectile(id).unwrap();
+    assert_eq!(
+        (p.target, p.point, p.hook),
+        (OBJECT_INVALID, Vec3::new(5.0, 0.0, 0.0), 0)
+    );
+    assert_eq!(*w.random(), before, "no hook drawn");
+    let (mut w, shooter, _) = stage(5.0, 1);
+    let mut expected = *w.random();
+    let hook = pick_target_hook(1, || expected.crt_rand());
+    let id = load(&mut w, shooter, GONE);
+    let p = w.projectile(id).unwrap();
+    assert_eq!(
+        (p.target, p.hook),
+        (GONE, hook),
+        "an id naming no object is kept and draws its hook"
+    );
+}
+
 /// A shooter at the origin and its target `far` metres along x, in the hero's area, the shooter's main hand's record
 /// `result` on the target with damage effect [`EFFECT`].
 fn stage(far: f32, result: i32) -> (World, u32, u32) {

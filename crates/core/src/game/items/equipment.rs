@@ -1253,11 +1253,17 @@ pub(crate) fn weapon_projectile_crust(world: &World, creature: u32) -> i32 {
         .unwrap_or(0)
 }
 
+/// The ammunition in `creature`'s ranged slot of its active set (`Equipment`'s slot 2, `ItemIn(2)` in
+/// `CCCreature::OnAnimEventProjectileLoad` 0x006B6F60).
+pub(crate) fn ammunition(world: &World, creature: u32) -> Option<u32> {
+    in_slot(world, creature, SLOT_RANGEDAMMO, active_set(world, creature))
+}
+
 /// The base item of the ammunition in `creature`'s ranged slot of its active set (the slot 2 item's +0x464, which
 /// `CCCreature::OnAnimEventProjectileLoad` 0x006B6F60 stores in its projectile's +0x4B0 at 0x006B709A); 0 with none, the
 /// constructor's.
 pub(crate) fn ammunition_base_item(world: &World, creature: u32) -> i32 {
-    in_slot(world, creature, SLOT_RANGEDAMMO, active_set(world, creature))
+    ammunition(world, creature)
         .and_then(|ammo| inventory::item(world, ammo))
         .map_or(0, |i| i.base_item)
 }

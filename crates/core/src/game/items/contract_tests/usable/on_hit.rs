@@ -19,8 +19,6 @@ const DAMAGE_EFFECT: i32 = 7;
 /// A hit's result, and a hand's record with none.
 const HIT: i32 = 1;
 const NO_RESULT: i32 = 0;
-/// A shot's result for which no on-hit event is raised (`CProjectile::RaiseAttackImpact` 0x007E8942).
-const SHOT_NO_ON_HIT: i32 = 5;
 /// Whether a swing is the off hand's.
 const MAIN_SWING: bool = false;
 const LEFT_SWING: bool = true;
@@ -57,12 +55,12 @@ fn one_blow(result: i32, target: u32, left: bool) -> Swing {
     }
 }
 
-/// The blow struck as `RaiseAttackImpact` raises it (ATTACK_IMPACT, then the on-hit events of a swing or a shot), and what
+/// The blow struck as `RaiseAttackImpact` raises it (ATTACK_IMPACT, then the on-hit events of a swing), and what
 /// it queued: the object each event is for and the event.
-fn struck(g: &mut Bench, c: u32, d: u32, blow: &Swing, ranged: bool) -> Vec<(u32, EventData)> {
+fn struck(g: &mut Bench, c: u32, d: u32, blow: &Swing) -> Vec<(u32, EventData)> {
     g.with(|f| {
         crate::game::combat::attack::swing::attack_impact(f.game.world, c, d, blow);
-        crate::game::items::item_props::landed_blow(f.game.world, f.game.tables(), c, d, blow, ranged);
+        crate::game::items::item_props::landed_blow(f.game.world, f.game.tables(), c, d, blow);
         f.game.world.take_due_for_test()
     })
 }
@@ -97,7 +95,7 @@ fn a_blow_without_a_result_raises_nothing_and_a_miss_only_the_impact() {
     for Landed { case, result, raised } in RESULTS {
         let mut g = usable_game();
         let (c, d, _, _) = blow_scene(&mut g);
-        let kinds: Vec<i32> = struck(&mut g, c, d, &one_blow(result, d, MAIN_SWING), false)
+        let kinds: Vec<i32> = struck(&mut g, c, d, &one_blow(result, d, MAIN_SWING))
             .iter()
             .map(|(_, e)| e.kind)
             .collect();
@@ -117,7 +115,7 @@ fn a_landed_blow_queues_attack_impact_to_the_attacker() {
     let mut g = usable_game();
     let (c, d, _, _) = blow_scene(&mut g);
     g.w.clock_mut().now = 2.0;
-    let events = struck(&mut g, c, d, &one_blow(HIT, d, MAIN_SWING), false);
+    let events = struck(&mut g, c, d, &one_blow(HIT, d, MAIN_SWING));
     let impacts: Vec<&(u32, EventData)> = events.iter().filter(|(_, e)| e.kind == ATTACK_IMPACT).collect();
     let [(to, e)] = impacts[..] else {
         panic!("{events:?}");
@@ -134,7 +132,7 @@ fn a_landed_blow_queues_attack_impact_to_the_attacker() {
 fn a_landed_blow_queues_the_impact_then_the_weapon_then_the_chest() {
     let mut g = usable_game();
     let (c, d, sword, robe) = blow_scene(&mut g);
-    let order: Vec<u32> = struck(&mut g, c, d, &one_blow(HIT, d, MAIN_SWING), false)
+    let order: Vec<u32> = struck(&mut g, c, d, &one_blow(HIT, d, MAIN_SWING))
         .into_iter()
         .map(|(to, _)| to)
         .collect();
@@ -206,7 +204,7 @@ fn the_weapon_is_the_bite_slots_item_else_the_hand_of_the_swings_side() {
             assert!(g.equip_item(c, dagger_item, OFF_HAND, -1));
         }
         g.w.take_due_events_for_test();
-        let events = struck(&mut g, c, d, &one_blow(HIT, d, left), false);
+        let events = struck(&mut g, c, d, &one_blow(HIT, d, left));
         let weapons: Vec<u32> = events
             .iter()
             .filter(|(to, e)| e.kind == EVENT_ITEM_ONHIT && *to != robe)
@@ -237,7 +235,7 @@ fn the_struck_creatures_chest_raises_its_own_on_hit_events() {
         if !worn {
             g.w.holdings_mut(d).unwrap().equipped.remove(&CHEST);
         }
-        let events = struck(&mut g, c, d, &one_blow(HIT, d, MAIN_SWING), false);
+        let events = struck(&mut g, c, d, &one_blow(HIT, d, MAIN_SWING));
         let chest: Vec<&(u32, EventData)> = events.iter().filter(|(to, _)| *to == robe).collect();
         if !worn {
             assert!(chest.is_empty(), "{case}");
@@ -252,84 +250,59 @@ fn the_struck_creatures_chest_raises_its_own_on_hit_events() {
     }
 }
 
-/// A shot's result, whether the shooter has ammunition, and whether the ammunition's on-hit events are raised.
-struct Shot {
-    case: &'static str,
-    result: i32,
-    ammunition: bool,
-    raised: bool,
-}
-
-const fn shot(case: &'static str, result: i32, ammunition: bool, raised: bool) -> Shot {
-    Shot {
-        case,
-        result,
-        ammunition,
-        raised,
-    }
-}
-
-const HAS_AMMUNITION: bool = true;
-const NO_AMMUNITION: bool = false;
-const RAISES: bool = true;
-const RAISES_NONE: bool = false;
-
-const SHOTS: [Shot; 5] = [
-    shot("no result", NO_RESULT, HAS_AMMUNITION, RAISES_NONE),
-    shot("a miss", RESULT_MISS, HAS_AMMUNITION, RAISES_NONE),
-    shot("a result of 5", SHOT_NO_ON_HIT, HAS_AMMUNITION, RAISES_NONE),
-    shot("a hit", HIT, HAS_AMMUNITION, RAISES),
-    shot("a hit, no ammunition", HIT, NO_AMMUNITION, RAISES_NONE),
-];
-
-/// When a shot lands, the creature shall raise the on-hit events of the ammunition in its ranged slot, none for a result
-/// of 0, 3 or 5. [`CProjectile::RaiseAttackImpact` 0x007E8942; `CCCreature::OnAnimEventProjectileLoad`
-/// 0x006B7259..0x006B7280]
+/// When a shot is loaded, the creature shall build its arrow's on-hit events from the ammunition in its ranged slot then,
+/// one for each of the ammunition's own on-hit properties and none of its runes', the shooter their creator and object 0,
+/// the attack's target theirs; ammunition taken away after the load leaves them. Which results send them, and to whom, is
+/// the projectile's (effects' contract tests). [`CCCreature::OnAnimEventProjectileLoad` 0x006B6F60: `BuildOnHitEvents`
+/// 0x00757FC0 on the slot 2 item; BuildOnHitEvents does not recurse over the runes, `QueueOnHitEvents` 0x00758180 does]
 #[test]
-fn a_landed_shot_raises_the_ammunitions_on_hit_events_only() {
-    for Shot {
-        case,
-        result,
-        ammunition,
-        raised,
-    } in SHOTS
-    {
-        let mut g = usable_game();
-        let (c, d, _, _) = blow_scene(&mut g);
-        let ammo = given_on_hit(&mut g, c, "sword", SWORD_POWER);
-        if ammunition {
-            g.w.holdings_mut(c).unwrap().equipped.insert(SLOT_RANGEDAMMO, ammo);
-        }
-        g.w.take_due_events_for_test();
-        let events: Vec<(u32, i32, u32, u32, Vec<u32>, Vec<i32>)> =
-            struck(&mut g, c, d, &one_blow(result, d, MAIN_SWING), true)
-                .into_iter()
-                .filter(|(_, e)| e.kind == EVENT_ITEM_ONHIT)
-                .map(|(to, e)| {
-                    (
-                        to,
-                        e.kind,
-                        e.creator,
-                        e.target,
-                        e.data.objects().to_vec(),
-                        e.data.ints().to_vec(),
-                    )
-                })
-                .collect();
-        let want = if raised {
-            vec![(
-                ammo,
-                EVENT_ITEM_ONHIT,
-                c,
-                d,
-                vec![c, ammo],
-                vec![ON_HIT_PROPERTY, SWORD_POWER],
-            )]
-        } else {
-            vec![]
-        };
-        assert_eq!(events, want, "{case}");
-    }
+fn a_loaded_shot_carries_the_ammunitions_on_hit_events_of_its_load() {
+    /// Fixture: prj_base row of the arrow.
+    const ARROW_ROW: i32 = 1;
+    let mut g = usable_game();
+    let (c, d, _, _) = blow_scene(&mut g);
+    let ammo = given_on_hit(&mut g, c, "sword", SWORD_POWER);
+    let rune = given_on_hit(&mut g, c, "sword", DAGGER_POWER);
+    g.data(ammo).runes = vec![rune];
+    g.w.holdings_mut(c).unwrap().equipped.insert(SLOT_RANGEDAMMO, ammo);
+    g.w.creature_mut(c).unwrap().attack.hands[0] = Hand {
+        result: HIT,
+        target: d,
+        effect: DAMAGE_EFFECT,
+    };
+    g.w.take_due_events_for_test();
+    let id = g
+        .with(|f| {
+            crate::game::effects::projectiles::load_attack_projectile(f.game.world, f.game.tables, c, d, ARROW_ROW)
+        })
+        .expect("an arrow");
+    g.w.holdings_mut(c).unwrap().equipped.remove(&SLOT_RANGEDAMMO);
+    let on_hit: Vec<(i32, u32, u32, Vec<u32>, Vec<i32>)> =
+        g.w.projectile(id)
+            .unwrap()
+            .on_hit
+            .iter()
+            .map(|e| {
+                (
+                    e.kind,
+                    e.creator,
+                    e.target,
+                    e.data.objects().to_vec(),
+                    e.data.ints().to_vec(),
+                )
+            })
+            .collect();
+    assert_eq!(
+        on_hit,
+        [(
+            EVENT_ITEM_ONHIT,
+            c,
+            d,
+            vec![c, ammo],
+            vec![ON_HIT_PROPERTY, SWORD_POWER]
+        )]
+    );
+    assert!(g.w.take_due_for_test().is_empty(), "nothing is queued at the load");
 }
 
 /// When an item's on-hit events are queued, the item shall immediately post its own before its runes'.

@@ -284,11 +284,7 @@ pub(crate) fn remove_item_property(game: &mut Game<'_>, item: u32, id: i32) -> b
 /// the power (the two `SetInteger`s, 0x007580DA and 0x00758118: no int 2). The script that runs is engineevents.gda's row 65, `rules_core`
 /// (`CCObject::EventHandler` 0x00698A50 takes the event's engine script first; `events::event_script`).
 pub(crate) fn item_on_hit(world: &mut World, tables: &dyn Data, creator: u32, target: u32, item: u32) {
-    for (id, power) in crate::game::items::item_props::item_properties(world, item) {
-        if itemprps::ip_type(tables, id) != IP_ON_HIT {
-            continue;
-        }
-        let e = item_onhit::build_on_hit(creator, item, id, power, target);
+    for e in build_on_hit_events(world, tables, item, creator, target) {
         // `AddEventDeltaTime(0, 0, item, item, 10, ev)` (0x00758210): the item the entry's caller and its addressee, due
         // now, behind the events due with it, and waiting while the world is held. A delay of 0 is always below a day, so
         // the call never refuses.
@@ -299,6 +295,24 @@ pub(crate) fn item_on_hit(world: &mut World, tables: &dyn Data, creator: u32, ta
     for rune in crate::game::items::item_props::runes_of(world, item) {
         item_on_hit(world, tables, creator, target, rune);
     }
+}
+
+/// `CCItem::BuildOnHitEvents` (0x00757FC0): an EVENT_TYPE_ITEM_ONHIT for each of `item`'s own properties of IPType 2, in
+/// their order ([`item_onhit::build_on_hit`]: `creator` the creator and object 0, the property and its power, the item,
+/// `target` the event's target, the attack record's +4). The runes are not asked: only `QueueOnHitEvents` (0x00758180)
+/// recurses over them. A projectile's load keeps these for its impact ([`crate::game::effects::projectiles::Projectile::on_hit`]).
+pub(crate) fn build_on_hit_events(
+    world: &World,
+    tables: &dyn Data,
+    item: u32,
+    creator: u32,
+    target: u32,
+) -> Vec<crate::scripting::events::EventData> {
+    item_properties(world, item)
+        .into_iter()
+        .filter(|(id, _)| itemprps::ip_type(tables, *id) == IP_ON_HIT)
+        .map(|(id, power)| item_onhit::build_on_hit(creator, item, id, power, target))
+        .collect()
 }
 
 /// An item's properties as (id, power), the lists taken as parallel as far as both go.
@@ -331,25 +345,20 @@ pub(crate) fn runes_of(world: &World, item: u32) -> Vec<u32> {
     })
 }
 
-/// The on-hit events of a swing's or shot's landed blows (0x006A6080, 0x006B6F60 and 0x007E87C0): for each hand whose
-/// result is not 0 or 3 (a miss), the attacker's weapon (the bite slot's item, else the main hand's, the off hand's for
-/// the swing's: the off hand's where its animation name contains "|Left", `0x0069E690` testing the name at swing+0x1C,
-/// not a hand index) and the struck creature's chest item (itself as the creator); for a shot, the ammunition in the
-/// ranged slot, and not for results 0, 3 and 5. C. A shot's are the events `OnAnimEventProjectileLoad` gathered from the
-/// ranged slot's item into the projectile's list (+0x4F8, 0x006B7280), which `CProjectile::RaiseAttackImpact` queues one by one
-/// after the impact unless the result is 0, 3 or 5 (0x007E8942, the walk from 0x007E8950, each queued at 0x007E895B on) and then
-/// clears: Paragon raises them here at the impact and keeps no list.
+/// The on-hit events of a swing's landed blows (`CCCreature::RaiseAttackImpact` 0x006A6080): for each hand whose result is
+/// not 0 or 3 (a miss), the attacker's weapon (the bite slot's item, else the main hand's, the off hand's for the swing's:
+/// the off hand's where its animation name contains "|Left", `0x0069E690` testing the name at swing+0x1C, not a hand index)
+/// and the struck creature's chest item (itself as the creator). A shot's are its projectile's, gathered at its load
+/// ([`crate::game::effects::projectiles::Projectile::on_hit`]).
 pub fn landed_blow(
     world: &mut World,
     tables: &dyn Data,
     attacker: u32,
     target: u32,
     swing: &crate::game::combat::attack::attack_record::Swing,
-    ranged: bool,
 ) {
-    for (hand, h) in swing.hands.iter().enumerate() {
-        let missed = matches!(h.result, 0 | crate::game::combat::attack::RESULT_MISS) || (ranged && h.result == 5);
-        if missed || (ranged && hand > 0) {
+    for h in &swing.hands {
+        if matches!(h.result, 0 | crate::game::combat::attack::RESULT_MISS) {
             continue;
         }
         let held = |world: &World, c: u32, slot: i32| {
@@ -358,22 +367,18 @@ pub fn landed_blow(
                 .and_then(|o| o.equipped.get(&slot).copied())
                 .filter(|i| inventory::item(world, *i).is_some())
         };
-        let weapon = if ranged {
-            held(world, attacker, crate::game::items::SLOT_RANGEDAMMO)
-        } else {
-            held(world, attacker, crate::game::items::SLOT_BITE).or_else(|| {
-                let slot = if swing.left {
-                    crate::game::items::SLOT_OFFHAND
-                } else {
-                    crate::game::items::SLOT_MAIN
-                };
-                held(world, attacker, slot)
-            })
-        };
+        let weapon = held(world, attacker, crate::game::items::SLOT_BITE).or_else(|| {
+            let slot = if swing.left {
+                crate::game::items::SLOT_OFFHAND
+            } else {
+                crate::game::items::SLOT_MAIN
+            };
+            held(world, attacker, slot)
+        });
         if let Some(weapon) = weapon {
             item_on_hit(world, tables, attacker, target, weapon);
         }
-        if !ranged && let Some(chest) = held(world, target, SLOT_CHEST) {
+        if let Some(chest) = held(world, target, SLOT_CHEST) {
             item_on_hit(world, tables, target, target, chest);
         }
     }

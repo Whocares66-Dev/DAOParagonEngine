@@ -370,6 +370,50 @@ fn a_casts_impacts_wait_for_the_creatures_return_and_its_end_does_not() {
     assert_eq!(until, 3.0, "the end is not put back");
 }
 
+/// When an ability's clip loads its projectile, the use shall make it with the use's target and start it with one of the
+/// ten hooks drawn by `rand() % 10`, its attack record's result being 0; a target the load finds not active is made none,
+/// its point where the target stands, and draws no hook. [CCCreature::OnAnimEventProjectileLoad 0x006B6F60, type 0x19:
+/// the cast record moved, the attack record left; CProjectileManager::StartProjectile 0x00679B10: the cast record's hook
+/// (+0x40) is only ever 0, PickTargetHook 0x006797D0]
+#[test]
+fn an_abilitys_projectile_draws_its_targets_hook_at_the_load() {
+    use crate::game::cast::use_ability::LoadedShot;
+    let phase = CastPhase::Cast {
+        impacts: Impacts::at([10.0]),
+        until: 20.0,
+        then: None,
+    };
+    for active in [true, false] {
+        let mut world = World::default();
+        let (caster, target, mut state) = casting(&mut world, phase);
+        state.load = Some(0.0);
+        world.activity_mut(target).unwrap().deactivating = !active;
+        let mut expected = *world.random();
+        let mut host = Recorded {
+            now: 1.0,
+            ..Recorded::default()
+        };
+        let (left, _) = step_use(&mut world, None, state, &mut host, caster);
+        let shot = left.expect("the cast goes on").shot;
+        let want = if active {
+            let hook = crate::game::combat::projectile_manager::pick_target_hook(0, || expected.crt_rand());
+            LoadedShot {
+                target,
+                point: Vec3::ZERO,
+                hook,
+            }
+        } else {
+            LoadedShot {
+                target: OBJECT_INVALID,
+                point: Vec3::X,
+                hook: 0,
+            }
+        };
+        assert_eq!(shot, Some(want), "active {active}");
+        assert_eq!(*world.random(), expected, "active {active}: one draw, or none");
+    }
+}
+
 /// When a use's last sub-action is done, the use-ability command shall keep the command current, its body handed back
 /// finished, and end it at the next update; steps finishing together run in one step. [StepCommands 0x0073D320;
 /// RunCurrentCommand 0x0073CB60: 0x0073CC84; UseAbility 0x007A7440]

@@ -23,7 +23,7 @@ use crate::game::Game;
 use crate::game::combat::CastRecord;
 use crate::game::combat::ability::{Flight, PROJECTILES_TABLE};
 use crate::game::combat::attack::RESULT_MISS;
-use crate::game::combat::attack::attack_record::{Hand, Swing};
+use crate::game::combat::attack::attack_record::Hand;
 use crate::game::combat::projectile::{Flying, RESULT_BLOCKED, Struck};
 use crate::math::Vec3;
 use crate::scripting::events::EventData;
@@ -146,20 +146,33 @@ pub(crate) fn add_projectile(
     id
 }
 
+/// The target and point a projectile is made with at its maker's load (`CCCreature::OnAnimEventProjectileLoad` 0x006B6F60):
+/// the command's object 0 and vector 0 (`point`), unless that object is there and not active (the slot +0x6C of its +0x70
+/// called at 0x006B7161, `CCObject::IsActive` 0x00699FA0: switched off, or its deactivation pending), when the target is
+/// none (-1) and the point is where the object stands. An id that names no object is kept as the target (the test asks
+/// `GetObjectById`'s answer, the id is the command's).
+pub(crate) fn load_target(world: &World, target: u32, point: Vec3) -> (u32, Vec3) {
+    match (world.place(target), world.activity(target)) {
+        (Some(at), Some(activity)) if !activity.is_active() => (OBJECT_INVALID, at.position),
+        _ => (target, point),
+    }
+}
+
 /// The attack's half of `CCCreature::OnAnimEventProjectileLoad` (0x006B6F60), at the "Projectile Load" event of a
 /// shooter's attack (command type 1): the arrow of prj_base row `row` (the ammunition's, [`weapon_projectile`](crate::game::items::equipment::weapon_projectile))
 /// made and held at the shooter's hand. The shooter is its owner (+0x4BC); the main hand's `ProjectileOffset` is how far
 /// along the hold node it sits (+0x4F0, 0x006B70DD), the ammunition's `ITEM_CRUST` its crust effect (+0x4AC, 0x006B7101)
 /// and the ammunition's base item its own (+0x4B0); it was made from ammunition (+0x4BA, so its launch spends one). The
 /// main hand's record moves into it and the shooter's is reset to {0, -1, -1} (0x006B7212..0x006B724E), so a later impact
-/// event of the shooter's finds no attack and the arrow lands the blow the scripts answered. Its target is the attack's
-/// (+0x4C0). It is queued on the shooter (0x006B72A9) with the look-at's loaded set, and added in the shooter's area
-/// (0x006B7311); its load's end picks the target's hook it sticks to by the record's result (`StartProjectile`
-/// 0x00679B10, [`crate::game::combat::projectile_manager::start_hook`]). Its place until the launch is its hold node's,
-/// the host's: the object stands at the shooter's hand height meanwhile. None where the shooter is gone.
-///
-/// Left, not confirmed in play: the call at 0x006B7161 that turns a target the load finds in some state into none and a
-/// point where it stands (the slot +0x6C of the object's +0x70).
+/// event of the shooter's finds no attack and the arrow lands the blow the scripts answered; then the ammunition's on-hit
+/// events are built into it (`CCItem::BuildOnHitEvents` 0x00757FC0 on the slot 2 item, the shooter their creator, the
+/// record's target theirs), so the blow carries the ammunition the shot was loaded with. Its target and point are the
+/// attack's ([`load_target`]): the player's attack order (`Orders::Attack` 0x007F6410) writes the command's object 0 alone,
+/// so its vector 0 is the empty one, the constructor's (0, 0, 0). It is queued on the shooter (0x006B72A9) with the
+/// look-at's loaded set, and added in the shooter's area (0x006B7311); its load's end picks the target's hook it sticks
+/// to by the record's result (`StartProjectile` 0x00679B10, [`crate::game::combat::projectile_manager::start_hook`]). Its
+/// place until the launch is its hold node's, the host's: the object stands at the shooter's hand height meanwhile. None
+/// where the shooter is gone.
 pub fn load_attack_projectile(
     world: &mut World,
     tables: Option<&dyn Data>,
@@ -176,22 +189,30 @@ pub fn load_attack_projectile(
     );
     let crust = crate::game::items::equipment::weapon_projectile_crust(world, shooter);
     let base_item = crate::game::items::equipment::ammunition_base_item(world, shooter);
+    let (target, point) = load_target(world, target, CONSTRUCTED_POINT);
     let record = world
         .creature_mut(shooter)
         .map_or(Hand::RESET, |o| std::mem::replace(&mut o.attack.hands[0], Hand::RESET));
+    let on_hit = match (tables, crate::game::items::equipment::ammunition(world, shooter)) {
+        (Some(tables), Some(ammo)) => {
+            crate::game::items::item_props::build_on_hit_events(world, tables, ammo, shooter, record.target)
+        }
+        _ => Vec::new(),
+    };
     let world = &mut *world;
-    let hook = crate::game::combat::projectile_manager::start_hook(true, world.get(target).is_some(), None, || {
-        crate::game::combat::projectile_manager::pick_target_hook(record.result, || world.random_mut().crt_rand())
-    });
+    let hook =
+        crate::game::combat::projectile_manager::start_hook(target, record.result, || world.random_mut().crt_rand());
     let id = add_projectile(world, tables, row, area, source, |p| {
         p.owner = shooter;
         p.target = target;
+        p.point = point;
         p.offset = offset;
         p.crust = crust;
         p.base_item = base_item;
         p.from_ammunition = true;
         p.record = record;
-        p.hook = hook.unwrap_or(0);
+        p.on_hit = on_hit;
+        p.hook = hook;
     });
     if let Some(o) = world.loaded_shots_mut(shooter) {
         o.on_anim_event_projectile_load(id);
@@ -318,9 +339,12 @@ pub struct Projectile {
     /// The base item of the item it was made from (+0x4B0): 0 as constructed; the ammunition's or a shooting placeable's item's
     /// (0x00751540); ATTACK_IMPACT's int 2.
     pub base_item: i32,
-    /// Made from its owner's ammunition (+0x4BA, set at 0x006B7064): its launch spends one, and its blow sends the
-    /// ammunition's on-hit events.
+    /// Made from its owner's ammunition (+0x4BA, set at 0x006B7064): its launch spends one.
     pub from_ammunition: bool,
+    /// The on-hit events its blow sends (+0x4F8): a shot's ammunition's, built at its load (`CCItem::BuildOnHitEvents`
+    /// 0x00757FC0 from 0x006B6F60), none for any other; its first attack impact with a result other than 0, 3 and 5 queues
+    /// them and empties the list (`RaiseAttackImpact` 0x007E87C0).
+    pub on_hit: Vec<EventData>,
     pub phase: Phase,
     /// Its attack record (`CProjectile::GetAttackRecord` 0x007E68A0): a shot's main hand moved in at the load, {0, -1, -1}
     /// for every other as made (0x00697254). A stop on its way makes its result BLOCKED unless it is a miss (0x007E94A6).
@@ -354,6 +378,7 @@ impl Default for Projectile {
             owner: OBJECT_INVALID,
             base_item: 0,
             from_ammunition: false,
+            on_hit: Vec::new(),
             phase: Phase::Held,
             record: Hand::RESET,
             ability: None,
@@ -689,10 +714,10 @@ fn raise_impact(game: &mut Game<'_>, id: u32, p: &mut Projectile, hits: Option<&
 /// (0x007E88AA); ints 0 and 1 the record's result and damage effect (born 0 and -1, 0x00697254) and int 2 the projectile's
 /// base item (+0x4B0, 0x007E8861); vector 0 where it is (+0x120) and vector 1 its model's Y axis, the flight's direction
 /// (`GetModelRotation` 0x007E6D80, `GetYAxis` 0x004CBD30, `SetVector(1, ..)`), each a location's position here, the one part
-/// of an event's location `GetEventLocation` (0x00658470) reads. Then, for a result other than 0, 3 and 5, the ammunition's on-hit
-/// events, which its load gathered from the owner's ranged slot (0x007E8942..0x007E895B,
-/// [`crate::game::items::item_props::landed_blow`]).
-fn raise_attack_impact(game: &mut Game<'_>, id: u32, p: &Projectile, receiver: u32, hits: Option<&[u32]>) {
+/// of an event's location `GetEventLocation` (0x00658470) reads. Then, for a result other than 0, 3 and 5, the on-hit
+/// events its load built ([`Projectile::on_hit`]), each queued to the same receiver, due now, and the list emptied
+/// (0x007E8942..0x007E895B): a later impact of the same projectile (a sweep's, then the arrival's) sends none.
+fn raise_attack_impact(game: &mut Game<'_>, id: u32, p: &mut Projectile, receiver: u32, hits: Option<&[u32]>) {
     let at = game.world.place(id).map_or(p.flying.at, |o| o.position);
     let struck = hits.map_or_else(|| vec![p.record.target], <[u32]>::to_vec);
     let e =
@@ -707,12 +732,10 @@ fn raise_attack_impact(game: &mut Game<'_>, id: u32, p: &Projectile, receiver: u
             heading: p.flying.heading(),
         });
     queue_now(game.world, receiver, e);
-    if p.from_ammunition {
-        let blow = Swing {
-            hands: [p.record, Hand::RESET],
-            ..Swing::default()
-        };
-        crate::game::items::item_props::landed_blow(game.world, game.tables(), p.owner, p.record.target, &blow, true);
+    if !matches!(p.record.result, 0 | RESULT_MISS | RESULT_BLOCKED) {
+        for event in std::mem::take(&mut p.on_hit) {
+            queue_now(game.world, receiver, event);
+        }
     }
 }
 
