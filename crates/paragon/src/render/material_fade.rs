@@ -240,6 +240,14 @@ mod tests {
         })
     }
 
+    /// A world of one mesh whose material's own mml_fOpacityMultiplier is `opacity`: the world, the material and the mesh.
+    fn one_mesh(opacity: f32) -> (World, Handle<DaoStatic>, Entity) {
+        let mut world = world();
+        let material = material(&mut world, opacity);
+        let part = mesh(&mut world, &material);
+        (world, material, part)
+    }
+
     fn mesh(world: &mut World, material: &Handle<DaoStatic>) -> Entity {
         world
             .spawn(PathMaterials {
@@ -289,9 +297,7 @@ mod tests {
     /// 0.25, not 0.125; the material it shares with others keeps its 0.5.
     #[test]
     fn a_model_below_one_is_drawn_at_the_opacity_itself_not_times_its_own() {
-        let mut world = world();
-        let material = material(&mut world, 0.5);
-        let part = mesh(&mut world, &material);
+        let (mut world, material, part) = one_mesh(0.5);
         fade(&mut world, part, 0.25, FadeMode::Model);
         assert_eq!(apply_model_opacity(0.25), ModelOpacity::Faded(0.25));
         assert_eq!(drawn(&world, part).0, 0.25);
@@ -301,9 +307,7 @@ mod tests {
     /// Mode 4's states (0x00A613B1-0x00A613CB): blend on, SRCALPHA over INVSRCALPHA; the depth test and write untouched.
     #[test]
     fn a_faded_model_blends_over_its_pass_with_its_depth_left() {
-        let mut world = world();
-        let material = material(&mut world, 1.0);
-        let part = mesh(&mut world, &material);
+        let (mut world, _, part) = one_mesh(1.0);
         fade(&mut world, part, 0.5, FadeMode::Model);
         let (_, state) = drawn(&world, part);
         let blend = state.blend.expect("blended");
@@ -318,9 +322,7 @@ mod tests {
     #[test]
     fn an_opacity_below_zero_is_drawn_as_zero() {
         assert_eq!(apply_model_opacity(-0.5), ModelOpacity::Faded(MODEL_OPACITY_FLOOR));
-        let mut world = world();
-        let material = material(&mut world, 1.0);
-        let part = mesh(&mut world, &material);
+        let (mut world, _, part) = one_mesh(1.0);
         fade(&mut world, part, -0.5, FadeMode::Model);
         let (opacity, state) = drawn(&world, part);
         assert_eq!(opacity, MODEL_OPACITY_FLOOR);
@@ -334,9 +336,7 @@ mod tests {
         assert_eq!(apply_model_opacity(MODEL_OPACITY_FULL), ModelOpacity::Ended);
         assert_eq!(apply_model_opacity(2.0), ModelOpacity::Ended);
         for given in [MODEL_OPACITY_FULL, 2.0] {
-            let mut world = world();
-            let material = material(&mut world, 1.0);
-            let part = mesh(&mut world, &material);
+            let (mut world, _, part) = one_mesh(1.0);
             fade(&mut world, part, 0.5, FadeMode::Model);
             fade(&mut world, part, given, FadeMode::Model);
             assert_eq!(drawn(&world, part), (ENDED_MULTIPLIER, pass()));
@@ -348,9 +348,7 @@ mod tests {
     /// is drawn at 1.
     #[test]
     fn the_end_leaves_the_multiplier_at_one_whatever_the_material_had() {
-        let mut world = world();
-        let material = material(&mut world, 0.5);
-        let part = mesh(&mut world, &material);
+        let (mut world, material, part) = one_mesh(0.5);
         fade(&mut world, part, 0.25, FadeMode::Model);
         fade(&mut world, part, 1.0, FadeMode::Model);
         assert_eq!(drawn(&world, part), (ENDED_MULTIPLIER, pass()));
@@ -361,9 +359,7 @@ mod tests {
     /// before it): a mesh never faded, whose own multiplier is 0.5, given 1 is drawn at 1 under its own state.
     #[test]
     fn a_mesh_never_faded_given_one_is_drawn_at_one() {
-        let mut world = world();
-        let material = material(&mut world, 0.5);
-        let part = mesh(&mut world, &material);
+        let (mut world, _, part) = one_mesh(0.5);
         fade(&mut world, part, 1.0, FadeMode::Model);
         assert_eq!(drawn(&world, part), (ENDED_MULTIPLIER, pass()));
     }
@@ -373,9 +369,7 @@ mod tests {
     #[test]
     fn a_mesh_never_faded_already_at_one_keeps_its_shared_material() {
         for given in [MODEL_OPACITY_FULL, 3.0, f32::NAN] {
-            let mut world = world();
-            let material = material(&mut world, 1.0);
-            let part = mesh(&mut world, &material);
+            let (mut world, material, part) = one_mesh(1.0);
             fade(&mut world, part, given, FadeMode::Model);
             assert_eq!(handle(&world, part), material);
             assert_eq!(drawn(&world, part), (ENDED_MULTIPLIER, pass()));
@@ -387,9 +381,7 @@ mod tests {
     /// others keeps its 0.5, and a fade after it is the opacity itself again, blended.
     #[test]
     fn the_end_on_a_mesh_never_faded_leaves_the_shared_material_and_fades_again() {
-        let mut world = world();
-        let material = material(&mut world, 0.5);
-        let part = mesh(&mut world, &material);
+        let (mut world, material, part) = one_mesh(0.5);
         fade(&mut world, part, 1.0, FadeMode::Model);
         assert_eq!(own(&world, &material), 0.5);
         fade(&mut world, part, 0.25, FadeMode::Model);
@@ -403,9 +395,7 @@ mod tests {
     #[test]
     fn a_nan_opacity_ends_the_fade() {
         assert_eq!(apply_model_opacity(f32::NAN), ModelOpacity::Ended);
-        let mut world = world();
-        let material = material(&mut world, 1.0);
-        let part = mesh(&mut world, &material);
+        let (mut world, _, part) = one_mesh(1.0);
         fade(&mut world, part, 0.5, FadeMode::Model);
         fade(&mut world, part, f32::NAN, FadeMode::Model);
         assert_eq!(drawn(&world, part), (ENDED_MULTIPLIER, pass()));
@@ -414,9 +404,7 @@ mod tests {
     /// Already in mode 4, `SetMaterialOpacity` succeeds (0x00A61395): the multiplier is the new opacity, still blended.
     #[test]
     fn a_fade_again_rewrites_the_opacity_and_stays_blended() {
-        let mut world = world();
-        let material = material(&mut world, 0.5);
-        let part = mesh(&mut world, &material);
+        let (mut world, _, part) = one_mesh(0.5);
         fade(&mut world, part, 0.75, FadeMode::Model);
         fade(&mut world, part, 0.25, FadeMode::Model);
         let (opacity, state) = drawn(&world, part);
@@ -445,9 +433,7 @@ mod tests {
     /// to 0.25, is drawn at 0.25, not 0.125; the material it shares keeps its 0.5.
     #[test]
     fn a_roof_cut_off_is_drawn_at_the_cutoff_itself_not_times_its_own() {
-        let mut world = world();
-        let material = material(&mut world, 0.5);
-        let part = mesh(&mut world, &material);
+        let (mut world, material, part) = one_mesh(0.5);
         fade(&mut world, part, 0.25, FadeMode::Cutoff);
         assert_eq!(drawn(&world, part).0, 0.25);
         assert_eq!(own(&world, &material), 0.5);
@@ -457,9 +443,7 @@ mod tests {
     /// as the pass has them.
     #[test]
     fn a_roof_cut_off_blends_over_its_pass_with_its_depth_left() {
-        let mut world = world();
-        let material = material(&mut world, 1.0);
-        let part = mesh(&mut world, &material);
+        let (mut world, _, part) = one_mesh(1.0);
         fade(&mut world, part, 0.5, FadeMode::Cutoff);
         let (_, state) = drawn(&world, part);
         let blend = state.blend.expect("blended");
@@ -473,9 +457,7 @@ mod tests {
     /// still blended.
     #[test]
     fn a_roof_cut_off_again_rewrites_the_opacity_on_its_own_copy() {
-        let mut world = world();
-        let material = material(&mut world, 1.0);
-        let part = mesh(&mut world, &material);
+        let (mut world, material, part) = one_mesh(1.0);
         fade(&mut world, part, 0.75, FadeMode::Cutoff);
         let first = handle(&world, part);
         fade(&mut world, part, 0.25, FadeMode::Cutoff);
@@ -490,9 +472,7 @@ mod tests {
     #[test]
     fn a_faded_tile_blends_unwritten_at_the_opacity_itself_biased_by_its_flag() {
         for biased in [true, false] {
-            let mut world = world();
-            let material = material(&mut world, 0.5);
-            let part = mesh(&mut world, &material);
+            let (mut world, material, part) = one_mesh(0.5);
             fade(&mut world, part, 0.25, FadeMode::Tile { biased });
             let (opacity, state) = drawn(&world, part);
             assert_eq!(opacity, 0.25);
@@ -512,9 +492,7 @@ mod tests {
     /// depth.
     #[test]
     fn a_tile_faded_to_zero_draws_nothing() {
-        let mut world = world();
-        let material = material(&mut world, 1.0);
-        let part = mesh(&mut world, &material);
+        let (mut world, _, part) = one_mesh(1.0);
         fade(&mut world, part, 0.0, FadeMode::Tile { biased: false });
         assert_eq!(
             drawn(&world, part),
@@ -527,9 +505,7 @@ mod tests {
     /// draws again.
     #[test]
     fn a_model_faded_to_zero_draws_nothing_until_faded_up() {
-        let mut world = world();
-        let material = material(&mut world, 1.0);
-        let part = mesh(&mut world, &material);
+        let (mut world, _, part) = one_mesh(1.0);
         for zero in [0.0, -0.5] {
             fade(&mut world, part, zero, FadeMode::Model);
             let (_, state) = drawn(&world, part);
@@ -546,9 +522,7 @@ mod tests {
     /// The unordered FCOMP at 0x005CC81E: a NaN fades the tile rather than ending it, the mesh blended under mode 5.
     #[test]
     fn a_nan_fades_a_tile_rather_than_ending_it() {
-        let mut world = world();
-        let material = material(&mut world, 1.0);
-        let part = mesh(&mut world, &material);
+        let (mut world, _, part) = one_mesh(1.0);
         fade(&mut world, part, f32::NAN, FadeMode::Tile { biased: true });
         let (opacity, state) = drawn(&world, part);
         assert!(opacity.is_nan());
@@ -559,9 +533,7 @@ mod tests {
     /// Already in mode 5, `SetMaterialOpacity` succeeds (0x005CC8AD): the new opacity on the same copy, still blended.
     #[test]
     fn a_tile_faded_again_rewrites_the_opacity_on_its_own_copy() {
-        let mut world = world();
-        let material = material(&mut world, 1.0);
-        let part = mesh(&mut world, &material);
+        let (mut world, material, part) = one_mesh(1.0);
         let mode = FadeMode::Tile { biased: true };
         fade(&mut world, part, 0.75, mode);
         let first = handle(&world, part);
@@ -576,9 +548,7 @@ mod tests {
     #[test]
     fn a_faded_tile_given_one_ends_its_fade() {
         for given in [1.0, 0.9995, 1.0005] {
-            let mut world = world();
-            let material = material(&mut world, 1.0);
-            let part = mesh(&mut world, &material);
+            let (mut world, material, part) = one_mesh(1.0);
             fade(&mut world, part, 0.5, FadeMode::Tile { biased: true });
             fade(&mut world, part, given, FadeMode::Tile { biased: false });
             assert_eq!(drawn(&world, part), (ENDED_MULTIPLIER, pass()));
@@ -591,9 +561,7 @@ mod tests {
     /// 1 keeps its shared material at 0.5, unlike a model's end, which writes 1 on every mesh.
     #[test]
     fn a_tile_never_faded_given_one_is_left_as_it_is() {
-        let mut world = world();
-        let material = material(&mut world, 0.5);
-        let part = mesh(&mut world, &material);
+        let (mut world, material, part) = one_mesh(0.5);
         fade(&mut world, part, 1.0, FadeMode::Tile { biased: false });
         assert_eq!(handle(&world, part), material);
         assert_eq!(drawn(&world, part), (0.5, pass()));

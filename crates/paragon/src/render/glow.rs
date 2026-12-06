@@ -332,6 +332,10 @@ mod tests {
     use super::*;
     use paragon_core::gui::GameMode;
     use paragon_core::input::tables::NumberedInput;
+    use paragon_core::world::interact::{
+        CREATURE_GLOW_FRIENDLY, CREATURE_GLOW_HOSTILE, PLACEABLE_GLOW_LIT, PLACEABLE_GLOW_TRAPPED,
+    };
+    use paragon_core::world::state::object::ObjectType;
 
     /// The key's systems alone (the messages', and the explore mode's enter and leave), the world in `mode`, with
     /// `ObjectGlowEnabled` (input 0x2C) held or not.
@@ -402,15 +406,9 @@ mod tests {
         let mut glow = ObjectGlow::default();
         assert_eq!(drawn(&w, &glow, here, false), [0.0; 3]);
         glow.key = true;
-        assert_eq!(
-            drawn(&w, &glow, here, false),
-            paragon_core::world::interact::PLACEABLE_GLOW_LIT
-        );
+        assert_eq!(drawn(&w, &glow, here, false), PLACEABLE_GLOW_LIT);
         let (trapped, trap, _) = placeables(true);
-        assert_eq!(
-            drawn(&trapped, &glow, trap, false),
-            paragon_core::world::interact::PLACEABLE_GLOW_TRAPPED
-        );
+        assert_eq!(drawn(&trapped, &glow, trap, false), PLACEABLE_GLOW_TRAPPED);
     }
 
     /// `DisableObjectGlowMessage`'s handler (0x0070D6C0: `MOV byte ptr [0x00C3525C], 0`) clears the key's byte, and it
@@ -436,31 +434,21 @@ mod tests {
     fn handle_message_disable_object_glow_message_0x0070d6c0_refresh_keeps_the_marks() {
         let (w, here, _) = placeables(false);
         let mut glow = ObjectGlow { key: true, hover: None };
-        assert_eq!(
-            drawn(&w, &glow, here, false),
-            paragon_core::world::interact::PLACEABLE_GLOW_LIT
-        );
+        assert_eq!(drawn(&w, &glow, here, false), PLACEABLE_GLOW_LIT);
         glow.key = false;
         assert_eq!(drawn(&w, &glow, here, false), [0.0; 3]);
-        assert_eq!(
-            drawn(&w, &glow, here, true),
-            paragon_core::world::interact::PLACEABLE_GLOW_LIT,
-            "the drag box's byte"
-        );
+        assert_eq!(drawn(&w, &glow, here, true), PLACEABLE_GLOW_LIT, "the drag box's byte");
         let hovered = ObjectGlow {
             key: false,
             hover: Some(here),
         };
         assert_eq!(
             drawn(&w, &hovered, here, false),
-            paragon_core::world::interact::PLACEABLE_GLOW_LIT,
+            PLACEABLE_GLOW_LIT,
             "the mouse-over byte"
         );
         let (trapped, trap, _) = placeables(true);
-        assert_eq!(
-            drawn(&trapped, &glow, trap, false),
-            paragon_core::world::interact::PLACEABLE_GLOW_TRAPPED
-        );
+        assert_eq!(drawn(&trapped, &glow, trap, false), PLACEABLE_GLOW_TRAPPED);
     }
 
     /// Leaving the explore mode puts every glow out: the key held through a conversation lights nothing and is not still
@@ -480,20 +468,8 @@ mod tests {
     fn placeables(trapped: bool) -> (paragon_core::world::World, u32, u32) {
         let mut w = paragon_core::world::World::default();
         let zero = paragon_core::math::Vec3::ZERO;
-        let here = w.add(
-            paragon_core::world::state::object::ObjectType::Placeable,
-            "p",
-            "p",
-            1,
-            zero,
-        );
-        let there = w.add(
-            paragon_core::world::state::object::ObjectType::Placeable,
-            "q",
-            "q",
-            2,
-            zero,
-        );
+        let here = w.add(ObjectType::Placeable, "p", "p", 1, zero);
+        let there = w.add(ObjectType::Placeable, "q", "q", 2, zero);
         if trapped {
             w.placeable_mut(here).unwrap().load_trap_detected(1);
         }
@@ -522,10 +498,7 @@ mod tests {
     fn clear_all_glow_0x0070d410_puts_out_what_the_key_lit() {
         let (w, here, _) = placeables(false);
         let mut glow = ObjectGlow { key: true, hover: None };
-        assert_eq!(
-            drawn(&w, &glow, here, false),
-            paragon_core::world::interact::PLACEABLE_GLOW_LIT
-        );
+        assert_eq!(drawn(&w, &glow, here, false), PLACEABLE_GLOW_LIT);
         glow.leave_explore();
         assert_eq!(drawn(&w, &glow, here, false), [0.0; 3]);
     }
@@ -539,10 +512,7 @@ mod tests {
             key: false,
             hover: Some(here),
         };
-        assert_eq!(
-            drawn(&w, &glow, here, false),
-            paragon_core::world::interact::PLACEABLE_GLOW_LIT
-        );
+        assert_eq!(drawn(&w, &glow, here, false), PLACEABLE_GLOW_LIT);
         glow.leave_explore();
         assert_eq!(drawn(&w, &glow, here, false), [0.0; 3]);
     }
@@ -557,10 +527,7 @@ mod tests {
             hover: Some(here),
         };
         glow.leave_explore();
-        assert_eq!(
-            drawn(&w, &glow, here, false),
-            paragon_core::world::interact::PLACEABLE_GLOW_TRAPPED
-        );
+        assert_eq!(drawn(&w, &glow, here, false), PLACEABLE_GLOW_TRAPPED);
     }
 
     /// Only the controlled creature's area is cleared (its list, +0x690): an object of another area lit by its own mark (the
@@ -570,10 +537,7 @@ mod tests {
         let (w, _, there) = placeables(false);
         let mut glow = ObjectGlow { key: true, hover: None };
         glow.leave_explore();
-        assert_eq!(
-            drawn(&w, &glow, there, true),
-            paragon_core::world::interact::PLACEABLE_GLOW_LIT
-        );
+        assert_eq!(drawn(&w, &glow, there, true), PLACEABLE_GLOW_LIT);
         assert_eq!(drawn(&w, &glow, there, false), [0.0; 3]);
     }
 
@@ -601,13 +565,7 @@ mod tests {
     fn refresh_object_glow_0x0070d2b0_lights_a_creature_with_the_key() {
         use paragon_core::world::interact::{GlowLevel, GlowMarks, creature_can_glow, set_glow, update_glow};
         let mut w = paragon_core::world::World::default();
-        let id = w.add(
-            paragon_core::world::state::object::ObjectType::Creature,
-            "c",
-            "c",
-            1,
-            paragon_core::math::Vec3::ZERO,
-        );
+        let id = w.add(ObjectType::Creature, "c", "c", 1, paragon_core::math::Vec3::ZERO);
         w.model_state_mut(id).unwrap().shown_in_room = true;
         assert!(creature_can_glow(&w, None, id));
         let o = w.placeable(id);
@@ -617,14 +575,8 @@ mod tests {
         };
         let lit = update_glow(o, true, true, on);
         assert_eq!(lit, GlowLevel::Lit);
-        assert_eq!(
-            set_glow(lit, false),
-            Some(paragon_core::world::interact::CREATURE_GLOW_FRIENDLY)
-        );
-        assert_eq!(
-            set_glow(lit, true),
-            Some(paragon_core::world::interact::CREATURE_GLOW_HOSTILE)
-        );
+        assert_eq!(set_glow(lit, false), Some(CREATURE_GLOW_FRIENDLY));
+        assert_eq!(set_glow(lit, true), Some(CREATURE_GLOW_HOSTILE));
         let off = update_glow(o, true, true, GlowMarks::default());
         assert_eq!(off, GlowLevel::None);
         assert_eq!(set_glow(off, false), Some([0.0; 3]));

@@ -629,16 +629,6 @@ mod tests {
         assert!(draw(&state(&[(SRC_BLEND, 12)])).blend.is_none());
     }
 
-    /// A state naming nothing is Direct3D's default: tested, written, less-equal, counter-clockwise culled, all colours.
-    #[test]
-    fn nothing_set_is_direct3ds_default() {
-        let d = draw(&state(&[]));
-        assert_eq!(
-            (d.depth_test, d.depth_write, d.depth_compare, d.cull, d.color_write_mask),
-            (true, true, CompareFunction::GreaterEqual, Some(Face::Front), 15)
-        );
-    }
-
     /// The compare is turned for reverse-Z: the game's LESSEQUAL (nearer or as near) is Bevy's GREATEREQUAL, and the others
     /// likewise; the symmetric ones stay.
     #[test]
@@ -843,11 +833,15 @@ mod tests {
     }
 
     /// A pass is drawn under its state's values and the defaults for the rest: a state naming only CULL_NONE tests and
-    /// writes depth, less-equal, and does not blend.
+    /// writes depth, less-equal, and does not blend. A state naming nothing is Direct3D's default: tested, written,
+    /// less-equal, counter-clockwise culled, all colours.
     #[test]
     fn a_state_naming_only_the_cull_takes_the_defaults_for_the_rest() {
         let d = draw(&state(&[(CULL_MODE, 23)]));
         assert_eq!(d.cull, None);
+        let nothing = draw(&state(&[]));
+        assert_eq!(nothing.cull, Some(Face::Front));
+        assert_eq!(Draw { cull: None, ..nothing }, d);
         assert_eq!(
             (
                 d.depth_test,
