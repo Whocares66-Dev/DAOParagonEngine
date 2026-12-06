@@ -977,12 +977,9 @@ pub fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorSta
         }
         ACTIVE_CAMERA => {
             // -1 keeps the active camera; another id takes that actor's, or none (0x007D11E8).
-            let ids: Vec<i32> = ctx.actors.iter().map(|a| a.id.cast_signed()).collect();
-            let current = player
-                .camera_id
-                .and_then(|id| ctx.actors.iter().position(|a| a.id == id));
-            player.camera_id = crate::conversation::cutscene::actions::make_active_camera(current, &ids, x.actor)
-                .map(|i| ctx.actors[i].id);
+            let ids: Vec<u32> = ctx.actors.iter().map(|a| a.id).collect();
+            player.camera_id =
+                crate::conversation::cutscene::actions::make_active_camera(player.camera_id, &ids, x.actor);
         }
         // ActionChangeVisibility (0x007D44C0): every live update, nothing restoring it until the release.
         CHANGE_VISIBILITY => {

@@ -1,7 +1,6 @@
 //! `EC::Cutscene::Actor`'s actions: the kinds, and each action's rules.
 
 use crate::conversation::cutscene::actor::LOOK_AT_HEIGHT;
-use crate::conversation::cutscene::actor_list::find_actor_by_id;
 use crate::math::Quat;
 use crate::math::Vec3;
 
@@ -185,9 +184,14 @@ pub fn undo_applied_gad(
 }
 
 /// `ActionMakeActiveCamera::Update` (0x007D11E0): an id of -1 leaves the player's active camera as it is; any other id sets it to
-/// the actor of that id (`FindActorById`), which clears it if there is none. `ids` are the actors' ids; the result is an index.
-pub fn make_active_camera(current: Option<usize>, ids: &[i32], id: i32) -> Option<usize> {
-    if id == -1 { current } else { find_actor_by_id(ids, id) }
+/// the actor of that id (`FindActorById` 0x007D0470, the first of it), which clears it if there is none. The camera is
+/// held by its actor's id, the first actor of an id being that id's: `ids` are the actors' ids, `current` the camera's.
+pub fn make_active_camera(current: Option<u32>, ids: &[u32], id: i32) -> Option<u32> {
+    if id == -1 {
+        return current;
+    }
+    let id = id.cast_unsigned();
+    ids.contains(&id).then_some(id)
 }
 
 /// `ActionSnapToWalkmesh::Update` (0x007DCD50): where the actor's world position, snapped to the walkmesh, differs from where it
@@ -818,9 +822,9 @@ mod tests {
     /// `ActionMakeActiveCamera::Update` (0x007D11E0): an id of -1 (0x007D11E8) keeps the active camera, whatever it is.
     #[test]
     fn make_active_camera_keeps_the_camera_for_minus_one() {
-        let ids = [10, 11, -2];
-        assert_eq!(make_active_camera(Some(1), &ids, -1), Some(1));
-        assert_eq!(make_active_camera(Some(0), &ids, -1), Some(0));
+        let ids = [10, 11, (-2i32).cast_unsigned()];
+        assert_eq!(make_active_camera(Some(11), &ids, -1), Some(11));
+        assert_eq!(make_active_camera(Some(10), &ids, -1), Some(10));
         assert_eq!(make_active_camera(None, &ids, -1), None);
     }
 
@@ -828,18 +832,22 @@ mod tests {
     /// (`FindActorById` CALL 0x007D11F4), from none too.
     #[test]
     fn make_active_camera_sets_the_first_actor_of_the_id() {
-        let ids = [10, 11, 11, -2];
-        assert_eq!(make_active_camera(Some(0), &ids, 11), Some(1));
-        assert_eq!(make_active_camera(None, &ids, 10), Some(0));
-        assert_eq!(make_active_camera(Some(1), &ids, -2), Some(3), "only -1 keeps it");
+        let ids = [10, 11, 11, (-2i32).cast_unsigned()];
+        assert_eq!(make_active_camera(Some(10), &ids, 11), Some(11));
+        assert_eq!(make_active_camera(None, &ids, 10), Some(10));
+        assert_eq!(
+            make_active_camera(Some(11), &ids, -2),
+            Some((-2i32).cast_unsigned()),
+            "only -1 keeps it"
+        );
     }
 
     /// `ActionMakeActiveCamera::Update` (0x007D11E0): an id no actor has stores `FindActorById`'s null, clearing the camera.
     #[test]
     fn make_active_camera_clears_the_camera_for_a_missing_id() {
-        assert_eq!(make_active_camera(Some(1), &[10, 11], 99), None);
+        assert_eq!(make_active_camera(Some(11), &[10, 11], 99), None);
         assert_eq!(make_active_camera(None, &[10, 11], 99), None);
-        assert_eq!(make_active_camera(Some(0), &[], 10), None);
+        assert_eq!(make_active_camera(Some(10), &[], 10), None);
     }
 
     /// `UndoAppliedGad` (0x007D10B0): a clip with ExtendGad (0x007D10D5) gives nothing back; one without gives its record.
@@ -1415,8 +1423,8 @@ mod cutscene_tests {
         let ids = [10, 11, 11];
         let deps = actor_dependencies(&ids, &[Some(11), None, None], &[vec![99, 10], vec![], vec![]]);
         assert_eq!(deps[0], vec![1, 0]);
-        assert_eq!(make_active_camera(Some(2), &ids, 99), None);
-        assert_eq!(make_active_camera(Some(0), &ids, 11), Some(1));
+        assert_eq!(make_active_camera(Some(11), &[10, 11, 11], 99), None);
+        assert_eq!(make_active_camera(Some(10), &[10, 11, 11], 11), Some(11));
     }
 
     /// ApplyLookAtPitch 0x007DE220 (0x007DE35C..0x007DE439): the camera's z gains d * (heightA / 1.75) - d + groundDeltaA, d being its
