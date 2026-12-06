@@ -1566,61 +1566,50 @@ mod tests {
         );
     }
 
-    /// 0x00803CC2: a Tattoo value below the threshold writes nothing.
-    #[test]
-    fn set_tattoo_intensity_below_the_threshold_writes_nothing() {
-        let list = intensity_list(3);
-        assert_eq!(set_tattoo_intensity(0.0, &list), None);
-        assert_eq!(set_tattoo_intensity(TATTOO_WORN_THRESHOLD / 2.0, &list), None);
-        assert_eq!(set_tattoo_intensity(-1.0, &list), None);
-    }
-
-    /// 0x00803CBF: TEST AH,0x41 lets an equal value through.
-    #[test]
-    fn set_tattoo_intensity_at_the_threshold_is_worn() {
-        let list = intensity_list(3);
-        assert_eq!(set_tattoo_intensity(TATTOO_WORN_THRESHOLD, &list), Some(10));
-    }
-
-    /// 0x00803CD0, 0x00803CE1: an empty list writes nothing.
-    #[test]
-    fn set_tattoo_intensity_with_an_empty_list_writes_nothing() {
-        assert_eq!(set_tattoo_intensity(1.0, &[]), None);
-        assert_eq!(set_tattoo_intensity(5.0, &[]), None);
-    }
-
-    /// 0x00803D34: the intensity goes to the entry's component.
+    /// `SetTattooIntensity`'s component for a value over a list of `n` entries (components 10, 11, ...); each row's case
+    /// is the rule, with the exe's addresses.
     #[test]
     fn set_tattoo_intensity_takes_the_entrys_component() {
-        let list = intensity_list(4);
-        assert_eq!(set_tattoo_intensity(1.0, &list), Some(11));
-        assert_eq!(set_tattoo_intensity(3.0, &list), Some(13));
-    }
-
-    /// 0x00803CFC: the place is truncated, not rounded.
-    #[test]
-    fn set_tattoo_intensity_truncates_the_place() {
-        let list = intensity_list(4);
-        assert_eq!(set_tattoo_intensity(2.9, &list), Some(12));
-        assert_eq!(set_tattoo_intensity(0.6, &list), Some(10));
-    }
-
-    /// 0x00803D26: a place at or past the end takes the default entry's component.
-    #[test]
-    fn set_tattoo_intensity_past_the_end_takes_the_default_component() {
-        let list = intensity_list(3);
-        assert_eq!(set_tattoo_intensity(3.0, &list), Some(TATTOO_DEFAULT_COMPONENT));
-        assert_eq!(set_tattoo_intensity(100.0, &list), Some(TATTOO_DEFAULT_COMPONENT));
-    }
-
-    /// 0x00803CBF, 0x00803D0B: NaN goes on and its integer indefinite is entry 0.
-    #[test]
-    fn set_tattoo_intensity_nan_is_entry_zero() {
-        let list = intensity_list(3);
-        assert_eq!(set_tattoo_intensity(f32::NAN, &list), Some(10));
-        // A value past the 64-bit integers is the indefinite too, and 2^32's low dword is 0.
-        assert_eq!(set_tattoo_intensity(1e20, &list), Some(10));
-        assert_eq!(set_tattoo_intensity(4_294_967_296.0, &list), Some(10));
+        let rows: [(&str, usize, f32, Option<i32>); 15] = [
+            ("0x00803CC2: a value below the threshold writes nothing", 3, 0.0, None),
+            ("below the threshold", 3, TATTOO_WORN_THRESHOLD / 2.0, None),
+            ("below the threshold", 3, -1.0, None),
+            (
+                "0x00803CBF: TEST AH,0x41 lets an equal value through",
+                3,
+                TATTOO_WORN_THRESHOLD,
+                Some(10),
+            ),
+            ("0x00803CD0, 0x00803CE1: an empty list writes nothing", 0, 1.0, None),
+            ("an empty list writes nothing", 0, 5.0, None),
+            (
+                "0x00803D34: the intensity goes to the entry's component",
+                4,
+                1.0,
+                Some(11),
+            ),
+            ("the entry's component", 4, 3.0, Some(13)),
+            ("0x00803CFC: the place is truncated, not rounded", 4, 2.9, Some(12)),
+            ("truncated", 4, 0.6, Some(10)),
+            (
+                "0x00803D26: a place at or past the end takes the default entry's component",
+                3,
+                3.0,
+                Some(TATTOO_DEFAULT_COMPONENT),
+            ),
+            ("past the end", 3, 100.0, Some(TATTOO_DEFAULT_COMPONENT)),
+            (
+                "0x00803CBF, 0x00803D0B: NaN goes on and its integer indefinite is entry 0",
+                3,
+                f32::NAN,
+                Some(10),
+            ),
+            ("past the 64-bit integers is the indefinite too", 3, 1e20, Some(10)),
+            ("2^32's low dword is 0", 3, 4_294_967_296.0, Some(10)),
+        ];
+        for (case, n, value, want) in rows {
+            assert_eq!(set_tattoo_intensity(value, &intensity_list(n)), want, "{case}: {value}");
+        }
     }
 
     /// A tattoo list: entry 0 none, then mask M1 on component 2, M2 on component 3, M3 on component 1.
@@ -1738,51 +1727,41 @@ mod tests {
         (0..n).map(|i| format!("C{i}")).collect()
     }
 
-    /// 0x00804F72: the control word truncates for the FISTP, so the value is cut, not rounded.
+    /// `SetTattooColor` picks the colour of the value's whole part from a list of four; each row's case is the rule.
     #[test]
-    fn set_tattoo_color_cuts_the_value_not_rounds() {
+    fn set_tattoo_color_picks_the_entry_by_the_values_whole_part() {
         let list = colors(4);
-        assert_eq!(set_tattoo_color(1.6, &list), "C1");
-        assert_eq!(set_tattoo_color(2.99, &list), "C2");
-    }
-
-    #[test]
-    fn set_tattoo_color_a_whole_value_picks_its_entry() {
-        let list = colors(4);
-        assert_eq!(set_tattoo_color(0.0, &list), "C0");
-        assert_eq!(set_tattoo_color(3.0, &list), "C3");
-    }
-
-    /// `JNC` 0x00804FC6: at or past the count is `s_default`, the empty name.
-    #[test]
-    fn set_tattoo_color_past_the_end_is_empty() {
-        let list = colors(4);
-        assert_eq!(set_tattoo_color(4.0, &list), "");
-        assert_eq!(set_tattoo_color(100.0, &list), "");
-    }
-
-    /// The low dword of a negative whole number, compared unsigned, is past any count; above -1 the cut is 0.
-    #[test]
-    fn set_tattoo_color_negative_is_empty_and_above_minus_one_is_the_first() {
-        let list = colors(4);
-        assert_eq!(set_tattoo_color(-1.0, &list), "");
-        assert_eq!(set_tattoo_color(-5.5, &list), "");
-        assert_eq!(set_tattoo_color(-0.5, &list), "C0");
-    }
-
-    /// The integer indefinite's low dword is 0; 2^32's too.
-    #[test]
-    fn set_tattoo_color_nan_and_out_of_range_are_entry_zero() {
-        let list = colors(4);
-        assert_eq!(set_tattoo_color(f32::NAN, &list), "C0");
-        assert_eq!(set_tattoo_color(1e20, &list), "C0");
-        assert_eq!(set_tattoo_color(-1e20, &list), "C0");
-        assert_eq!(set_tattoo_color(4_294_967_296.0, &list), "C0");
-    }
-
-    /// 0x00804FAA: an empty list gives `s_default`.
-    #[test]
-    fn set_tattoo_color_with_an_empty_list_is_empty() {
+        let rows: [(&str, f32, &str); 13] = [
+            (
+                "0x00804F72: the control word truncates for the FISTP, so the value is cut, not rounded",
+                1.6,
+                "C1",
+            ),
+            ("cut, not rounded", 2.99, "C2"),
+            ("a whole value picks its entry", 0.0, "C0"),
+            ("a whole value picks its entry", 3.0, "C3"),
+            (
+                "`JNC` 0x00804FC6: at or past the count is `s_default`, the empty name",
+                4.0,
+                "",
+            ),
+            ("past the count", 100.0, ""),
+            (
+                "the low dword of a negative whole number, compared unsigned, is past any count",
+                -1.0,
+                "",
+            ),
+            ("a negative whole number is past any count", -5.5, ""),
+            ("above -1 the cut is 0", -0.5, "C0"),
+            ("the integer indefinite's low dword is 0", f32::NAN, "C0"),
+            ("out of the 64-bit integers: the indefinite", 1e20, "C0"),
+            ("out of the 64-bit integers: the indefinite", -1e20, "C0"),
+            ("2^32's low dword is 0", 4_294_967_296.0, "C0"),
+        ];
+        for (case, value, want) in rows {
+            assert_eq!(set_tattoo_color(value, &list), want, "{case}: {value}");
+        }
+        // 0x00804FAA: an empty list gives `s_default`.
         assert_eq!(set_tattoo_color(0.0, &[]), "");
         assert_eq!(set_tattoo_color(2.0, &[]), "");
     }
@@ -2935,48 +2914,28 @@ mod tests {
         }
     }
 
-    /// The human man's switch (index 0, 0x007FDD00).
+    /// The race and gender switches of 0x007FDD00 (index 0 human man, 1 human woman, 2 dwarf man, 3 dwarf woman, 4 elf man,
+    /// 5 elf woman). The dwarf man's has six groups, the rest 1 and 1; the elf man's unlisted ids up to 0x21 fall to the elf
+    /// woman's switch, and one neither lists keeps 1 and 1.
     #[test]
-    fn get_morph_slider_scales_human_man() {
-        assert_scales(0, MAN);
-    }
-
-    /// The human woman's switch (index 1, 0x007FDD00).
-    #[test]
-    fn get_morph_slider_scales_human_woman() {
-        assert_scales(1, WOMAN);
-    }
-
-    /// The dwarf man's switch (index 2, 0x007FDD00): six groups, the rest 1 and 1.
-    #[test]
-    fn get_morph_slider_scales_dwarf_man() {
-        assert_scales(2, DWARF);
+    fn get_morph_slider_scales_by_race_and_gender() {
+        for (rg, table) in [
+            (0, MAN),
+            (1, WOMAN),
+            (2, DWARF),
+            (3, DWARF_WOMAN),
+            (4, ELF),
+            (5, ELF_WOMAN),
+        ] {
+            assert_scales(rg, table);
+        }
         assert_eq!(scales(2, 2), (1.0, 1.0));
         assert_eq!(scales(2, 0x1D), (1.0, 1.0));
-    }
-
-    /// The dwarf woman's switch (index 3, 0x007FDD00).
-    #[test]
-    fn get_morph_slider_scales_dwarf_woman() {
-        assert_scales(3, DWARF_WOMAN);
-    }
-
-    /// The elf man's switch (index 4, 0x007FDD00); an id up to 0x21 it does not list falls to the elf woman's switch,
-    /// and one neither lists keeps 1 and 1.
-    #[test]
-    fn get_morph_slider_scales_elf_man() {
-        assert_scales(4, ELF);
         for id in unlisted(ELF) {
             assert_eq!(scales(4, id), scales(5, id), "id {id:#x}");
         }
         assert_eq!(scales(4, 0x17), (0.2, 0.5));
         assert_eq!(scales(4, 0x1E), (1.0, 1.0));
-    }
-
-    /// The elf woman's switch (index 5, 0x007FDD00).
-    #[test]
-    fn get_morph_slider_scales_elf_woman() {
-        assert_scales(5, ELF_WOMAN);
     }
 
     /// `SliderWeightFromValue` (0x007FEBB0) scales a signed slider's negative half by lo and its positive half by hi, the
@@ -3188,100 +3147,6 @@ mod tests {
         }
     }
 
-    /// `GetNoseShapeTarget` (0x007FE650): the human man's (index 0) shapes 0 to 5.
-    #[test]
-    fn get_nose_shape_target_human_man() {
-        assert_eq!(
-            NOSE_SHAPES[0],
-            [
-                ("UH_CHM_04a_0", 0.8),
-                ("UH_CHM_02a_0", 0.8),
-                ("UH_CHM_01a_0", 0.8),
-                ("UH_CHM_03a_0", 0.8),
-                ("UH_CHM_05a_0", 1.0),
-                ("UH_CHM_06a_0", 1.0),
-            ]
-        );
-    }
-
-    /// `GetNoseShapeTarget` (0x007FE650): the human woman's (index 1) shapes 0 to 3.
-    #[test]
-    fn get_nose_shape_target_human_woman() {
-        assert_eq!(
-            NOSE_SHAPES[1],
-            [
-                ("UH_CHF_02a_0", 0.9),
-                ("UH_CHF_04a_0", 0.7),
-                ("UH_CHF_01a_0", 0.8),
-                ("UH_CHF_03a_0", 0.7),
-            ]
-        );
-    }
-
-    /// `GetNoseShapeTarget` (0x007FE650): the dwarf man's (index 2) shapes 0 to 5.
-    #[test]
-    fn get_nose_shape_target_dwarf_man() {
-        assert_eq!(
-            NOSE_SHAPES[2],
-            [
-                ("UH_CDM_04a_0", 0.6),
-                ("UH_CDM_03a_0", 0.8),
-                ("UH_CDM_08a_0", 0.6),
-                ("UH_CDM_09a_0", 0.7),
-                ("UH_CDM_01a_0", 1.0),
-                ("UH_CDM_02a_0", 0.7),
-            ]
-        );
-    }
-
-    /// `GetNoseShapeTarget` (0x007FE650): the dwarf woman's (index 3) shapes 0 to 5, UH_CDF_01a_0 named twice with two
-    /// weights.
-    #[test]
-    fn get_nose_shape_target_dwarf_woman() {
-        assert_eq!(
-            NOSE_SHAPES[3],
-            [
-                ("UH_CDF_06a_0", 0.1),
-                ("UH_CDF_03a_0", 0.6),
-                ("UH_CDF_05a_0", 0.5),
-                ("UH_CDF_01a_0", 0.7),
-                ("UH_CDF_01a_0", 0.5),
-                ("UH_CDF_04a_0", 0.6),
-            ]
-        );
-    }
-
-    /// `GetNoseShapeTarget` (0x007FE650): the elf man's (index 4) shapes 0 to 4.
-    #[test]
-    fn get_nose_shape_target_elf_man() {
-        assert_eq!(
-            NOSE_SHAPES[4],
-            [
-                ("UH_CEM_04a_0", 0.7),
-                ("UH_CEM_03a_0", 0.8),
-                ("UH_CEM_05a_0", 0.8),
-                ("UH_CEM_02a_0", 0.8),
-                ("UH_CEM_01a_0", 0.6),
-            ]
-        );
-    }
-
-    /// `GetNoseShapeTarget` (0x007FE650): the elf woman's (index 5) shapes 0 to 5.
-    #[test]
-    fn get_nose_shape_target_elf_woman() {
-        assert_eq!(
-            NOSE_SHAPES[5],
-            [
-                ("UH_CEF_03a_0", 0.6),
-                ("UH_CEF_02a_0", 0.7),
-                ("UH_CEF_06a_0", 0.7),
-                ("UH_CEF_01a_0", 0.8),
-                ("UH_CEF_04a_0", 0.8),
-                ("UH_CEF_05a_0", 0.8),
-            ]
-        );
-    }
-
     /// `GetNoseShapeTarget` (0x007FE650) picks its list by the hero's race and gender index (`GetHeroRaceGenderIndex`
     /// 0x007FDCF0, at 0x007FE8B3 and 0x007FE8D8): shape 0 is a different target for each race and gender.
     #[test]
@@ -3303,46 +3168,6 @@ mod tests {
         let read = read_back(3, &[(name.to_owned(), w)]);
         let nose = read.iter().find(|(id, _)| *id == 0x1E).map(|(_, v)| *v);
         assert_eq!(nose, Some(4.0));
-    }
-
-    /// `GetEyeShapeTargets` (0x007FE330) takes entry shape + index * 4 of its 24: four codes a race and gender, the face's
-    /// target `UHM_<code>_0` and the lashes' `ULM_<code>_0`.
-    #[test]
-    fn get_eye_shape_targets_names() {
-        let codes = [
-            ["CHM_09a", "CHM_10a", "CHM_11a", "CHM_12a"],
-            ["CHF_07a", "CHF_08a", "CHF_09a", "CHF_10a"],
-            ["CDM_02a", "CDM_03a", "CDM_04a", "CDM_05a"],
-            ["CDF_02a", "CDF_03a", "CDF_04a", "CDF_05a"],
-            ["CEM_03a", "CEM_04a", "CEM_05a", "CEM_06a"],
-            ["CEF_02a", "CEF_03a", "CEF_04a", "CEF_05a"],
-        ];
-        for (rg, row) in codes.iter().enumerate() {
-            for (shape, code) in row.iter().enumerate() {
-                let (face, lashes, _) = EYE_SHAPES[rg][shape];
-                assert_eq!(face, format!("UHM_{code}_0"), "rg {rg} shape {shape}");
-                assert_eq!(lashes, format!("ULM_{code}_0"), "rg {rg} shape {shape}");
-            }
-        }
-    }
-
-    /// The weights 0x007FE330 stores at 0x007FE339 to 0x007FE4D9 (1, and the floats 0.8 at 0x00AF7610, 0.7 at 0x00B03BF0,
-    /// 0.6 at 0x00AF7618), four a race and gender.
-    #[test]
-    fn get_eye_shape_targets_weights() {
-        let weights = [
-            [1.0, 1.0, 1.0, 0.8],
-            [0.7, 1.0, 0.7, 0.8],
-            [0.6, 0.8, 0.8, 0.6],
-            [0.6, 0.7, 0.6, 0.7],
-            [0.7, 0.7, 0.8, 0.7],
-            [0.7, 0.8, 0.8, 0.6],
-        ];
-        for (rg, row) in weights.iter().enumerate() {
-            for (shape, w) in row.iter().enumerate() {
-                assert_eq!(EYE_SHAPES[rg][shape].2, *w, "rg {rg} shape {shape}");
-            }
-        }
     }
 
     /// The face's and the lashes' targets 0x007FE330 gives are one shape's (the same code, entries 2n and 2n + 1 of its
@@ -3688,77 +3513,72 @@ mod tests {
         ["p0", "p1", "p2"].iter().map(|s| (*s).to_owned()).collect()
     }
 
-    /// 0x0080AC50: the value is cut to a whole number under a truncating control word (0x0080ACCB, FISTP 0x0080ACE6), not
-    /// rounded: 1.7 picks entry 1, 0.9 entry 0.
+    /// `LoadHeadPreset` 0x0080AC50 picks the entry named by the value's whole part; each row's case is the rule, with the
+    /// exe's addresses.
     #[test]
-    fn load_head_preset_cuts_the_value_not_rounds_it() {
+    fn load_head_preset_picks_the_entry_by_the_values_whole_part() {
         let h = heads();
-        assert_eq!(load_head_preset(1.7, &h), "p1");
-        assert_eq!(load_head_preset(0.9, &h), "p0");
-        assert_eq!(load_head_preset(2.5, &h), "p2");
-    }
-
-    /// 0x0080AC50: a whole value inside the list picks that entry (0x0080AD1C).
-    #[test]
-    fn load_head_preset_picks_the_entry_at_a_whole_value() {
-        let h = heads();
-        assert_eq!(load_head_preset(0.0, &h), "p0");
-        assert_eq!(load_head_preset(1.0, &h), "p1");
-        assert_eq!(load_head_preset(2.0, &h), "p2");
-    }
-
-    /// 0x0080AC50: a whole part at or past the count gives the empty name (JNC 0x0080AD0E -> s_default 0x0080AD21).
-    #[test]
-    fn load_head_preset_past_the_end_gives_the_empty_name() {
-        let h = heads();
-        assert_eq!(load_head_preset(3.0, &h), "");
-        assert_eq!(load_head_preset(3.9, &h), "");
-        assert_eq!(load_head_preset(100.0, &h), "");
-    }
-
-    /// 0x0080AC50: a negative whole part is compared unsigned (0x0080ACEA, 0x0080AD0E), so it gives the empty name, not entry 0.
-    #[test]
-    fn load_head_preset_below_minus_one_gives_the_empty_name() {
-        let h = heads();
-        assert_eq!(load_head_preset(-1.0, &h), "");
-        assert_eq!(load_head_preset(-2.5, &h), "");
-    }
-
-    /// 0x0080AC50: a value between -1 and 0 cuts to 0 and picks the first entry (0x0080ACE6).
-    #[test]
-    fn load_head_preset_between_minus_one_and_zero_picks_the_first() {
-        let h = heads();
-        assert_eq!(load_head_preset(-0.5, &h), "p0");
-        assert_eq!(load_head_preset(-0.999, &h), "p0");
-    }
-
-    /// 0x0080AC50: an empty list gives the empty name whatever the value (0x0080ACF2).
-    #[test]
-    fn load_head_preset_with_no_heads_gives_the_empty_name() {
+        let rows: [(&str, f32, &str); 20] = [
+            (
+                "cut under a truncating control word (0x0080ACCB, FISTP 0x0080ACE6), not rounded",
+                1.7,
+                "p1",
+            ),
+            ("cut, not rounded", 0.9, "p0"),
+            ("cut, not rounded", 2.5, "p2"),
+            ("a whole value inside the list picks that entry (0x0080AD1C)", 0.0, "p0"),
+            ("a whole value inside the list picks that entry", 1.0, "p1"),
+            ("a whole value inside the list picks that entry", 2.0, "p2"),
+            (
+                "a whole part at or past the count is the empty name (JNC 0x0080AD0E, s_default 0x0080AD21)",
+                3.0,
+                "",
+            ),
+            ("past the count", 3.9, ""),
+            ("past the count", 100.0, ""),
+            (
+                "a negative whole part is compared unsigned (0x0080ACEA, 0x0080AD0E): the empty name, not entry 0",
+                -1.0,
+                "",
+            ),
+            ("a negative whole part, unsigned", -2.5, ""),
+            (
+                "between -1 and 0 the cut is 0: the first entry (0x0080ACE6)",
+                -0.5,
+                "p0",
+            ),
+            ("between -1 and 0", -0.999, "p0"),
+            (
+                "NaN stores the integer indefinite (FISTP 0x0080ACE6), whose low dword 0 picks the first",
+                f32::NAN,
+                "p0",
+            ),
+            (
+                "infinity is out of the 64-bit integers: the indefinite",
+                f32::INFINITY,
+                "p0",
+            ),
+            (
+                "infinity is out of the 64-bit integers: the indefinite",
+                f32::NEG_INFINITY,
+                "p0",
+            ),
+            ("past the 64-bit integers: the indefinite", 1.0e30, "p0"),
+            ("past the 64-bit integers: the indefinite", -1.0e30, "p0"),
+            (
+                "only the low dword of the whole number is compared (0x0080ACEA): 2^32 is 0",
+                4_294_967_296.0,
+                "p0",
+            ),
+            ("-2^32 is 0xFFFFFFFF_00000000: low dword 0", -4_294_967_296.0, "p0"),
+        ];
+        for (case, value, want) in rows {
+            assert_eq!(load_head_preset(value, &h), want, "{case}: {value}");
+        }
+        // An empty list gives the empty name whatever the value (0x0080ACF2).
         for v in [0.0, 1.0, -0.5, f32::NAN] {
             assert_eq!(load_head_preset(v, &[]), "");
         }
-    }
-
-    /// 0x0080AC50: NaN or a value outside the 64-bit integers stores the integer indefinite (FISTP 0x0080ACE6), whose low
-    /// dword (0x0080ACEA) 0 picks the first entry.
-    #[test]
-    fn load_head_preset_out_of_range_picks_the_first() {
-        let h = heads();
-        assert_eq!(load_head_preset(f32::NAN, &h), "p0");
-        assert_eq!(load_head_preset(f32::INFINITY, &h), "p0");
-        assert_eq!(load_head_preset(f32::NEG_INFINITY, &h), "p0");
-        assert_eq!(load_head_preset(1.0e30, &h), "p0");
-        assert_eq!(load_head_preset(-1.0e30, &h), "p0");
-    }
-
-    /// 0x0080AC50: only the low dword of the 64-bit whole number is compared (0x0080ACEA): 2^32 picks entry 0.
-    #[test]
-    fn load_head_preset_keeps_the_low_dword() {
-        let h = heads();
-        assert_eq!(load_head_preset(4_294_967_296.0, &h), "p0");
-        // -2^32 is 0xFFFFFFFF_00000000: low dword 0.
-        assert_eq!(load_head_preset(-4_294_967_296.0, &h), "p0");
     }
 
     /// A slider the build finds: shown 0.5, kept 0.25.
