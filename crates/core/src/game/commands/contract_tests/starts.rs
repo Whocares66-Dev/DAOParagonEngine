@@ -5,8 +5,8 @@
 use super::*;
 use crate::game::carry_out::tests::{Bare, step_with_tables};
 use crate::game::carry_out::{
-    EVENT_TYPE_DIALOGUE, Entry, SubAction, SubActionList, TALK_REACH, TalkApproach, TreeChange, USE_INVALID_DATA,
-    remove_temporary_trees, talk_approach, talk_waits, use_check, use_object,
+    EVENT_TYPE_DIALOGUE, Entry, SubAction, SubActionList, TALK_REACH, TalkApproach, USE_INVALID_DATA, talk_approach,
+    talk_waits, use_check, use_object,
 };
 use crate::game::combat::attack::FAILED;
 use crate::game::combat::attack::reach::APPEARANCE_RADIUS;
@@ -1031,40 +1031,6 @@ fn a_plays_tree_is_applied_before_its_clip_or_after_it_by_its_kind() {
             s.current(c),
             PLAY_ANIMATION,
             "{case}: the command goes on with its clip"
-        );
-    }
-}
-
-/// When the trees' sub-action runs, it shall apply the tree named with the data's kind for a creature, remove the
-/// temporary trees for flag 0, and fail with -1 for an owner that is no creature.
-/// [CSSubActionHandler::RemoveTemporaryTrees 0x007A2110 (`OR EAX,-1` 0x007A2157)]
-#[test]
-fn the_trees_sub_action_changes_only_a_creatures_trees() {
-    // (case, a creature, flag 0, the answer)
-    let cases = [
-        (
-            "a creature applies",
-            true,
-            false,
-            Ok(TreeChange::Apply {
-                kind: 1,
-                name: "t".into(),
-                flag: false,
-            }),
-        ),
-        (
-            "a creature with flag 0 removes",
-            true,
-            true,
-            Ok(TreeChange::RemoveTemporary),
-        ),
-        ("no creature fails", false, false, Err(FAILED)),
-    ];
-    for (case, creature, remove, answer) in cases {
-        assert_eq!(
-            remove_temporary_trees(creature, 1, "t", remove, false),
-            answer,
-            "{case}"
         );
     }
 }

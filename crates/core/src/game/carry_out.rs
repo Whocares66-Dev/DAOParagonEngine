@@ -35,7 +35,7 @@ use crate::scripting::delivery;
 use crate::world::objects::placeables;
 use crate::{
     game::commands::{
-        CommandData, JUMP_TO_LOCATION, MOVE_TO_LOCATION, MOVE_TO_OBJECT, SUBACTION_MOVE_POINTS, SUCCESSFUL, WAIT,
+        CommandData, JUMP_TO_LOCATION, MOVE_TO_LOCATION, MOVE_TO_OBJECT, SUBACTION_MOVE_POINTS, SUCCESSFUL,
     },
     scripting::events::{EventData, Queued},
     world::World,
@@ -295,39 +295,6 @@ pub fn fly_at(
     )
 }
 
-/// What `CSSubActionHandler::RemoveTemporaryTrees` (sub-action 5, 0x007A2110) asks of a creature's animation trees.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum TreeChange {
-    /// `RemoveTemporaryAnimationTrees`: the temporary trees go (flag 0 of the data set).
-    RemoveTemporary,
-    /// `ApplyAnimationTree(kind, name, flag 1)`.
-    Apply { kind: i32, name: String, flag: bool },
-}
-
-/// `RemoveTemporaryTrees` (0x007A2110): for a creature, flag 0 removes the trees (`RemoveTemporaryAnimationTrees`) and otherwise the tree named is
-/// applied, and the sub-action answers done (1, `MOV EAX,1` at 0x007A21DD); any other owner has nothing done and the
-/// sub-action fails (-1, `OR EAX,-1` at 0x007A2157).
-pub fn remove_temporary_trees(
-    creature: bool,
-    kind: i32,
-    name: &str,
-    remove: bool,
-    flag: bool,
-) -> Result<TreeChange, i32> {
-    if !creature {
-        return Err(crate::game::combat::attack::FAILED);
-    }
-    Ok(if remove {
-        TreeChange::RemoveTemporary
-    } else {
-        TreeChange::Apply {
-            kind,
-            name: name.to_owned(),
-            flag,
-        }
-    })
-}
-
 /// `COMMAND_FAILED_INVALID_DATA`: the use's target gone or dead (0x007A78F0: `007a7be4 MOV EAX,0xfffffffd`).
 pub const USE_INVALID_DATA: i32 = -3;
 
@@ -449,14 +416,6 @@ pub fn jump_reachable(command: &CommandData) -> bool {
 /// [`crate::game::commands::command_turn`]), as `TurnToward` (0x007A51F0) takes it; the zero vector where the command has none.
 pub fn turn_to(command: &CommandData) -> Vec3 {
     command.vectors.first().copied().unwrap_or_default()
-}
-
-/// When a Wait ends, or None for a command not carried out here.
-pub fn wait_end(command: &CommandData, now: f32) -> Option<f32> {
-    match command.kind {
-        WAIT => Some(now + command.floats.first().copied().unwrap_or(0.0)),
-        _ => None,
-    }
 }
 
 /// PARAGON_MOVE="tag,x,y": the tag and the place, none where the spec is not that.

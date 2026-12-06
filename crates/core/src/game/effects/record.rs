@@ -94,11 +94,6 @@ impl EffectList {
         self.valid().find(|e| e.id == id)
     }
 
-    /// [`Self::valid_of`], to change it in place.
-    pub fn valid_of_mut(&mut self, id: i32) -> Option<&mut EffectData> {
-        self.valid_mut().find(|e| e.id == id)
-    }
-
     /// Every effect listed, the invalid ones too (refused, or ended and waiting for the holder's update): for a reader
     /// that asks no validity in the exe, and for looking at the list itself.
     pub fn with_invalid(&self) -> &[EffectData] {
