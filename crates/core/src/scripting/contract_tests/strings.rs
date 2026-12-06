@@ -1,7 +1,7 @@
 //! The script command's requirements of the string commands: StringLeft (0x00650170) and StringRight, InsertString
 //! (0x006502B0), FindSubString (0x00650550), SubString (0x006503F0), the case changes (0x0064FE30, 0x0064FF30) and
-//! SplitString (0x00672EA0), each pushing its result in place of the cells it pops, the cells beneath kept ([`pushed`]).
-//! Positions and counts are UTF-16 units taken unsigned. A cell of another type is the dispatch's
+//! SplitString (0x00672EA0), each pushing its result in place of the cells it pops, the cells beneath kept
+//! ([`pushed`]). Positions and counts are UTF-16 units taken unsigned. A cell of another type is the dispatch's
 //! (`dispatch::a_cell_of_the_wrong_type_ends_the_run`).
 
 use super::*;
@@ -29,8 +29,9 @@ fn cuts(command: u16, cases: &[Cut]) {
     }
 }
 
-/// When a script calls StringLeft or StringRight, popping the string then the count, the script command shall immediately
-/// push the first or last count units, the whole string past its length or for a negative count. [STRINGLEFT 0x00650170: the pops at 0x006501C8, 0x00650205; ECString::Left 0x004C30F0 at 0x0065021C]
+/// When a script calls StringLeft or StringRight, popping the string then the count, the script command shall
+/// immediately push the first or last count units, the whole string past its length or for a negative count.
+/// [STRINGLEFT 0x00650170: the pops at 0x006501C8, 0x00650205; ECString::Left 0x004C30F0 at 0x0065021C]
 #[test]
 fn string_left_and_right_give_count_units() {
     #[rustfmt::skip]
@@ -55,8 +56,8 @@ fn string_left_and_right_give_count_units() {
 }
 
 /// When a script calls InsertString, popping destination, string, position, the script command shall immediately push
-/// the destination with the string put before the unit at that position; past its length or negative, unchanged. [INSERTSTRING 0x006502B0: the pops 0x0065030E, 0x0065034A, 0x0065035E;
-/// `JA` at 0x004C25D7; 0x004C139F]
+/// the destination with the string put before the unit at that position; past its length or negative, unchanged.
+/// [INSERTSTRING 0x006502B0: the pops 0x0065030E, 0x0065034A, 0x0065035E; `JA` at 0x004C25D7; 0x004C139F]
 #[test]
 fn insert_string_puts_the_string_before_the_position() {
     /// A destination, the string, the position, the destination after.
@@ -159,9 +160,9 @@ fn find_sub_string_gives_the_first_occurrence_from_the_start() {
     }
 }
 
-/// When a script calls SubString, popping the string, the start, then the count, the script command shall immediately push
-/// count units from the start, the rest of the string for a negative or too long count. [SUBSTRING 0x006503F0: the pops
-/// 0x00650447, 0x00650483, 0x00650497; `substr` at 0x006504B3, the count unsigned at 0x006504A0]
+/// When a script calls SubString, popping the string, the start, then the count, the script command shall immediately
+/// push count units from the start, the rest of the string for a negative or too long count. [SUBSTRING 0x006503F0: the
+/// pops 0x00650447, 0x00650483, 0x00650497; `substr` at 0x006504B3, the count unsigned at 0x006504A0]
 #[test]
 fn sub_string_gives_count_units_from_the_start() {
     #[rustfmt::skip]
@@ -182,9 +183,9 @@ fn sub_string_gives_count_units_from_the_start() {
     ]);
 }
 
-/// When a script calls StringUpperCase or StringLowerCase, the script command shall immediately push the string with each
-/// ASCII letter of the other case changed and every other unit copied. [STRINGUPPERCASE 0x0064FE30, its rule 0x004C38E0,
-/// the test at 0x004C3933; STRINGLOWERCASE 0x0064FF30, its rule 0x004C3A50, the test at 0x004C3AA3]
+/// When a script calls StringUpperCase or StringLowerCase, the script command shall immediately push the string with
+/// each ASCII letter of the other case changed and every other unit copied. [STRINGUPPERCASE 0x0064FE30, its rule
+/// 0x004C38E0, the test at 0x004C3933; STRINGLOWERCASE 0x0064FF30, its rule 0x004C3A50, the test at 0x004C3AA3]
 #[test]
 fn the_case_commands_change_ascii_letters_alone() {
     #[rustfmt::skip]
@@ -209,9 +210,9 @@ fn the_case_commands_change_ascii_letters_alone() {
     ]);
 }
 
-/// When a script calls SplitString, the script command shall immediately push an empty string array whatever the string,
-/// its pieces going into a vector the array is not made from. [SPLITSTRING 0x00672EA0; ScriptArray 0x00A2E5B0 stores 0x42
-/// at 0x00A2E5D9]
+/// When a script calls SplitString, the script command shall immediately push an empty string array whatever the
+/// string, its pieces going into a vector the array is not made from. [SPLITSTRING 0x00672EA0; ScriptArray 0x00A2E5B0
+/// stores 0x42 at 0x00A2E5D9]
 #[test]
 fn split_string_answers_an_empty_array() {
     /// The string array's tag.

@@ -5,7 +5,8 @@
 use super::*;
 use crate::game::items::{ItemData, ItemTemplate};
 
-/// The type of a save's destroy (11), item use (16) and net event (27) as `CAIEvent::ReadFromSave` (0x0079C0C0) keeps them.
+/// The type of a save's destroy (11), item use (16) and net event (27) as `CAIEvent::ReadFromSave` (0x0079C0C0) keeps
+/// them.
 const DESTROY: i32 = 0xB;
 const ITEM_USE: i32 = 0x10;
 const NET: i32 = 0x1B;
@@ -44,8 +45,9 @@ fn an_engine_event_24_places_the_named_creature() {
     assert!(queued(&w).is_empty(), "every one spent");
 }
 
-/// If the engine event 24's receiver is in no area, then the receiver shall place nothing, the event spent with no script
-/// run. [CCCreature::EventHandler 0x006A25C0: `CCObject::Area` 0x00695180 answering 0, the `JZ` at 0x006A2683, 0x006A26B1]
+/// If the engine event 24's receiver is in no area, then the receiver shall place nothing, the event spent with no
+/// script run. [CCCreature::EventHandler 0x006A25C0: `CCObject::Area` 0x00695180 answering 0, the `JZ` at 0x006A2683,
+/// 0x006A26B1]
 #[test]
 fn an_engine_event_24_to_a_receiver_in_no_area_places_nothing() {
     let mut w = world();

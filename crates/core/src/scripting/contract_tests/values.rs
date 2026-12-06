@@ -6,8 +6,8 @@ use super::*;
 use crate::scripting::value::Kind;
 use crate::test_support::structure;
 
-/// The int array's tag, and the other element types' (`ScriptArray::ElementType` 0x00A2D010: 0x40 to 0x44, 0x50 and up a
-/// structure's, the tag less 0x40).
+/// The int array's tag, and the other element types' (`ScriptArray::ElementType` 0x00A2D010: 0x40 to 0x44, 0x50 and up
+/// a structure's, the tag less 0x40).
 const INTS: u8 = 0x40;
 const FLOATS: u8 = 0x41;
 const STRINGS: u8 = 0x42;
@@ -57,9 +57,9 @@ fn array_run(tag: u8, writes: &[(Value, i32)], reads: &[i32]) -> (Ran, Vec<Value
     (ran, elements, read)
 }
 
-/// When a script copies an array's cell, the machine shall immediately make the copy the same array, a store through one
-/// read through the other; two arrays declared share nothing. [`ScriptArray_copy` 0x00A2D260 from `CopyValue` 0x00A2D4E0;
-/// `StackPushNewArray` 0x00A2F140]
+/// When a script copies an array's cell, the machine shall immediately make the copy the same array, a store through
+/// one read through the other; two arrays declared share nothing. [`ScriptArray_copy` 0x00A2D260 from `CopyValue`
+/// 0x00A2D4E0; `StackPushNewArray` 0x00A2F140]
 #[test]
 fn an_array_copied_is_the_same_array() {
     #[rustfmt::skip]
@@ -87,8 +87,8 @@ struct Stored {
     elements: Vec<Value>,
 }
 
-/// When a script stores a value of an array's element type at an index up to 0x400, the machine shall immediately put it
-/// there, a gap before it filled with the type's zero; a value of another type is not stored. [WriteArrayElement
+/// When a script stores a value of an array's element type at an index up to 0x400, the machine shall immediately put
+/// it there, a gap before it filled with the type's zero; a value of another type is not stored. [WriteArrayElement
 /// 0x00A2EC20: the type compared at 0x00A2ECA8, the stores 0x00A2ED07..0x00A2EF40, the resize with 0 0x005AE960]
 #[test]
 fn an_element_of_the_arrays_type_is_stored_at_its_index() {
@@ -214,9 +214,9 @@ struct Read {
     cell: Value,
 }
 
-/// When a script reads an element at an index up to 0x400, the machine shall immediately push a copy of it, past the end
-/// the type's zero, the array unchanged. [ReadArrayElement 0x00A2F840: 0x00A2F924..0x00A2FAF1; past the end SetCellType's
-/// zero 0x00A2D090, OBJECT_INVALID 0x00A2D0EC]
+/// When a script reads an element at an index up to 0x400, the machine shall immediately push a copy of it, past the
+/// end the type's zero, the array unchanged. [ReadArrayElement 0x00A2F840: 0x00A2F924..0x00A2FAF1; past the end
+/// SetCellType's zero 0x00A2D090, OBJECT_INVALID 0x00A2D0EC]
 #[test]
 fn an_element_read_is_a_copy_or_the_types_zero() {
     let cases = vec![
@@ -350,7 +350,8 @@ fn an_element_read_is_a_copy_or_the_types_zero() {
 }
 
 /// If a script stores or reads an array element at an index above 0x400, or a negative one, then the machine shall
-/// immediately end the run with -649. [WriteArrayElement 0x00A2EC20, 0x00A2EC80; ReadArrayElement 0x00A2F840, 0x00A2F8D5]
+/// immediately end the run with -649. [WriteArrayElement 0x00A2EC20, 0x00A2EC80; ReadArrayElement 0x00A2F840,
+/// 0x00A2F8D5]
 #[test]
 fn an_index_past_0x400_ends_the_run() {
     #[rustfmt::skip]

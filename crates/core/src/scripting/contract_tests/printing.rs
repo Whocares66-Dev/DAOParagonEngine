@@ -6,8 +6,8 @@ use crate::scripting::commands::names::{PRINT_TO_LOG, PRINT_TO_LOG_WINDOW, PROBE
 use crate::world::game::SCRIPT_LOG_CHANNEL;
 
 /// When a script calls PrintToLog with a string, the script command shall immediately write it once on the Script
-/// channel and pop its one cell, the cell beneath kept. [PRINTTOLOG 0x00668820: `PUSH 0x14` at 0x00668869, LogNoFlush at
-/// 0x0066887B, StackPopCells(1) at 0x0066888B]
+/// channel and pop its one cell, the cell beneath kept. [PRINTTOLOG 0x00668820: `PUSH 0x14` at 0x00668869, LogNoFlush
+/// at 0x0066887B, StackPopCells(1) at 0x0066888B]
 #[test]
 fn print_to_log_writes_the_string_on_the_script_channel() {
     let ran = call(&mut world(), OBJECT_INVALID, PRINT_TO_LOG, &[st("hello"), I(7)]);
@@ -35,8 +35,8 @@ struct Window {
     left: Vec<Value>,
 }
 
-/// When a script calls PrintToLogWindow, the script command shall immediately pop the text and, for a count of 2 or more
-/// alone, the prefix under it. [PRINTTOLOGWINDOW 0x0064E370: `CMP argcount,2 / JL` at 0x0064E3D6; 0x006D4230:
+/// When a script calls PrintToLogWindow, the script command shall immediately pop the text and, for a count of 2 or
+/// more alone, the prefix under it. [PRINTTOLOGWINDOW 0x0064E370: `CMP argcount,2 / JL` at 0x0064E3D6; 0x006D4230:
 /// 0x006D4292..0x006D42A2; ExecuteCommand 0x0064DD60 hands the count, 0x0064DD79..0x0064DD7D]
 #[test]
 fn print_to_log_window_pops_the_prefix_only_for_two_arguments() {

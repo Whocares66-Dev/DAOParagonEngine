@@ -1,6 +1,6 @@
 //! The script command's requirements of the conversions: between ints, floats, strings, objects, resources and vectors
-//! (IntToFloat 0x0064F3A0 to ResourceToString 0x00655E90), each pushing its one result in place of the cells it pops, the
-//! cells beneath kept ([`pushed`] asserts that of every row). A cell of another type is the dispatch's
+//! (IntToFloat 0x0064F3A0 to ResourceToString 0x00655E90), each pushing its one result in place of the cells it pops,
+//! the cells beneath kept ([`pushed`] asserts that of every row). A cell of another type is the dispatch's
 //! (`dispatch::a_cell_of_the_wrong_type_ends_the_run`).
 
 use super::*;
@@ -108,8 +108,9 @@ struct Read {
     int: i32,
 }
 
-/// When a script calls StringToInt or HexStringToInt, the script command shall immediately push `wcstol`'s base-0 reading
-/// of the string, 0 where it reads no digit. [STRINGTOINT 0x0064F510, the handler HexStringToInt shares; ForScript_StringToInt 0x004C0950, `PUSH 0x0` at 0x004C0975]
+/// When a script calls StringToInt or HexStringToInt, the script command shall immediately push `wcstol`'s base-0
+/// reading of the string, 0 where it reads no digit. [STRINGTOINT 0x0064F510, the handler HexStringToInt shares;
+/// ForScript_StringToInt 0x004C0950, `PUSH 0x0` at 0x004C0975]
 #[test]
 fn string_to_int_reads_as_wcstol_with_base_0() {
     #[rustfmt::skip]
@@ -169,9 +170,10 @@ struct ReadFloat {
     float: f32,
 }
 
-/// When a script calls StringToFloat, the script command shall immediately push `wcstod`'s reading of the leading number,
-/// e, E, d or D taking an exponent with digits after it, rounded once to a float, 0 without digits. [STRINGTOFLOAT
-/// 0x0064F7C0: ForScript_StringToFloat 0x004C09D0, `wcstod` 0x008E84B5, FSTP float at 0x004C09FF; HUGE_VAL 0x00C163B0]
+/// When a script calls StringToFloat, the script command shall immediately push `wcstod`'s reading of the leading
+/// number, e, E, d or D taking an exponent with digits after it, rounded once to a float, 0 without digits.
+/// [STRINGTOFLOAT 0x0064F7C0: ForScript_StringToFloat 0x004C09D0, `wcstod` 0x008E84B5, FSTP float at 0x004C09FF;
+/// HUGE_VAL 0x00C163B0]
 #[test]
 fn string_to_float_reads_as_wcstod() {
     #[rustfmt::skip]
@@ -334,8 +336,9 @@ fn int_to_hex_string_writes_eight_lowercase_digits() {
     ]);
 }
 
-/// When a script calls IntToChar, the script command shall immediately push the decimal digits of the int's low byte read
-/// signed, not a character. [INTTOCHAR 0x0064FCA0: `MOVSX ECX, byte ptr` at 0x0064FD0B; ForScript_IntToString 0x004C2B10]
+/// When a script calls IntToChar, the script command shall immediately push the decimal digits of the int's low byte
+/// read signed, not a character. [INTTOCHAR 0x0064FCA0: `MOVSX ECX, byte ptr` at 0x0064FD0B; ForScript_IntToString
+/// 0x004C2B10]
 #[test]
 fn int_to_char_writes_the_low_byte_signed() {
     #[rustfmt::skip]
@@ -356,8 +359,8 @@ fn int_to_char_writes_the_low_byte_signed() {
     ]);
 }
 
-/// When a script calls CharToInt, the script command shall immediately push the string's first UTF-16 unit zero-extended,
-/// 0 for the empty string. [CHARTOINT 0x006692A0: `MOVZX EAX, word ptr [EAX]` at 0x0066931A]
+/// When a script calls CharToInt, the script command shall immediately push the string's first UTF-16 unit
+/// zero-extended, 0 for the empty string. [CHARTOINT 0x006692A0: `MOVZX EAX, word ptr [EAX]` at 0x0066931A]
 #[test]
 fn char_to_int_answers_the_first_unit() {
     #[rustfmt::skip]
@@ -421,9 +424,9 @@ struct Written {
     text: &'static str,
 }
 
-/// When a script calls VectorToString, the script command shall immediately push `%f %f %f` of x, y and z as the MSVC CRT
-/// writes them: six decimals, a tie away from zero, the CRT's words for a value not finite. [VECTORTOSTRING 0x0064F9D0:
-/// StackPopVector 0x00A2F460, "%f %f %f" at 0x00AF7090]
+/// When a script calls VectorToString, the script command shall immediately push `%f %f %f` of x, y and z as the MSVC
+/// CRT writes them: six decimals, a tie away from zero, the CRT's words for a value not finite. [VECTORTOSTRING
+/// 0x0064F9D0: StackPopVector 0x00A2F460, "%f %f %f" at 0x00AF7090]
 #[test]
 fn vector_to_string_writes_as_the_crt_does() {
     #[rustfmt::skip]

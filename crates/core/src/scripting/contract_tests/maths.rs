@@ -43,8 +43,8 @@ struct IntCase {
     pushed: i32,
 }
 
-/// When a script calls Abs, the script command shall immediately push the int with its sign dropped, i32::MIN wrapping to
-/// itself. [ABS 0x0064EB80: `(x ^ x>>31) - x>>31` at 0x0064EBA7, 0x0064EBA9]
+/// When a script calls Abs, the script command shall immediately push the int with its sign dropped, i32::MIN wrapping
+/// to itself. [ABS 0x0064EB80: `(x ^ x>>31) - x>>31` at 0x0064EBA7, 0x0064EBA9]
 #[test]
 fn abs_drops_the_sign_wrapping_the_least_int() {
     #[rustfmt::skip]
@@ -113,10 +113,10 @@ fn the_trigonometric_commands_take_radians_in_double() {
     assert!(float_pushed(ACOS, &[F(1.5)]).is_nan(), "off the domain, not clamped");
 }
 
-/// When a script calls Asin or Atan, the script command shall immediately push the function, in radians, of the float read
-/// as degrees, the product with the exe's factor rounded to a float first, NaN off Asin's domain. [ASIN 0x0064EDB0: `FMUL
-/// double` at 0x0064EDD4, FSTP float at 0x0064EDDA, `_CIasin` 0x008E8AC0; ATAN 0x0064EE20: 0x0064EE44, 0x0064EE4A,
-/// `_CIatan` 0x008E9FD0; the factor 0x00AF14C0]
+/// When a script calls Asin or Atan, the script command shall immediately push the function, in radians, of the float
+/// read as degrees, the product with the exe's factor rounded to a float first, NaN off Asin's domain. [ASIN
+/// 0x0064EDB0: `FMUL double` at 0x0064EDD4, FSTP float at 0x0064EDDA, `_CIasin` 0x008E8AC0; ATAN 0x0064EE20:
+/// 0x0064EE44, 0x0064EE4A, `_CIatan` 0x008E9FD0; the factor 0x00AF14C0]
 #[test]
 fn asin_and_atan_read_their_argument_as_degrees() {
     let functions: [(u16, fn(f64) -> f64); 2] = [(ASIN, f64::asin), (ATAN, f64::atan)];
@@ -136,9 +136,9 @@ fn asin_and_atan_read_their_argument_as_degrees() {
     assert!(float_pushed(ASIN, &[F(60.0)]).is_nan());
 }
 
-/// When a script calls Log or Sqrt, the script command shall immediately push +0.0 for an argument of 0 or below or a NaN,
-/// else the natural log or the root taken in double and rounded once. [LOG 0x0064EE90: `FCOM`, `TEST AH,0x41` at 0x0064EEC1,
-/// `_CIlog` at 0x0064EEC6; SQRT 0x0064EFA0: 0x0064EFCC, `_CIsqrt` at 0x0064EFD3]
+/// When a script calls Log or Sqrt, the script command shall immediately push +0.0 for an argument of 0 or below or a
+/// NaN, else the natural log or the root taken in double and rounded once. [LOG 0x0064EE90: `FCOM`, `TEST AH,0x41` at
+/// 0x0064EEC1, `_CIlog` at 0x0064EEC6; SQRT 0x0064EFA0: 0x0064EFCC, `_CIsqrt` at 0x0064EFD3]
 #[test]
 fn log_and_sqrt_answer_zero_off_their_domain() {
     let functions: [(u16, fn(f64) -> f64); 2] = [(LOG, f64::ln), (SQRT, f64::sqrt)];
@@ -184,8 +184,9 @@ struct Power {
 }
 
 /// When a script calls Pow, the script command shall immediately raise the first float popped to the second in double,
-/// rounded once, a zero base with a negative or NaN exponent giving +0.0. [POW 0x0064EF00: the pops 0x0064EF0E, 0x0064EF2D;
-/// `FUCOM`, `JP` at 0x0064EF4B; `FCOM ST2 / TEST AH,1` at 0x0064EF4D; `_CIpow` 0x0064EF60, FSTP float at 0x0064EF65]
+/// rounded once, a zero base with a negative or NaN exponent giving +0.0. [POW 0x0064EF00: the pops 0x0064EF0E,
+/// 0x0064EF2D; `FUCOM`, `JP` at 0x0064EF4B; `FCOM ST2 / TEST AH,1` at 0x0064EF4D; `_CIpow` 0x0064EF60, FSTP float at
+/// 0x0064EF65]
 #[test]
 fn pow_raises_the_first_popped_to_the_second() {
     let double = |b: f32, e: f32| f64::from(b).powf(f64::from(e)) as f32;
@@ -297,8 +298,8 @@ fn pow_raises_the_first_popped_to_the_second() {
 }
 
 /// When a script calls IsVectorEmpty, the script command shall immediately push 1 where every component equals 0, -0.0
-/// included, and 0 where any is else, a NaN or an infinity among them. [ISVECTOREMPTY 0x0064F010: `FCOM`, `TEST AH,0x44 /
-/// JP` at 0x0064F050, 0x0064F05B, 0x0064F066; StackPushInteger at 0x0064F078]
+/// included, and 0 where any is else, a NaN or an infinity among them. [ISVECTOREMPTY 0x0064F010: `FCOM`, `TEST AH,0x44
+/// / JP` at 0x0064F050, 0x0064F05B, 0x0064F066; StackPushInteger at 0x0064F078]
 #[test]
 fn is_vector_empty_is_1_for_the_zero_vector_alone() {
     let zeros = [
@@ -327,9 +328,9 @@ fn is_vector_empty_is_1_for_the_zero_vector_alone() {
     }
 }
 
-/// When a script calls GetVectorMagnitude, the script command shall immediately push the root of x*x + y*y then + z*z in
-/// double, the sum stored as a float before the root and the root rounded to a float. [GETVECTORMAGNITUDE 0x0064F120:
-/// `FADDP` at 0x0064F16C and 0x0064F170, the store at 0x0064F172, `_CIsqrt` at 0x0064F17A, 0x0064F17F]
+/// When a script calls GetVectorMagnitude, the script command shall immediately push the root of x*x + y*y then + z*z
+/// in double, the sum stored as a float before the root and the root rounded to a float. [GETVECTORMAGNITUDE
+/// 0x0064F120: `FADDP` at 0x0064F16C and 0x0064F170, the store at 0x0064F172, `_CIsqrt` at 0x0064F17A, 0x0064F17F]
 #[test]
 fn get_vector_magnitude_rounds_the_sum_then_the_root() {
     let samples = [
@@ -369,9 +370,9 @@ fn get_vector_magnitude_rounds_the_sum_then_the_root() {
     assert!(float_pushed(GET_VECTOR_MAGNITUDE, &vector(1.0, 2.0, f32::NAN)).is_nan());
 }
 
-/// When a script calls GetVectorNormalize, the script command shall immediately push the zero vector where any component
-/// equals 0, else `Vector3::Normalized`'s unit vector, (1, 0, 0) for one too short. [GETVECTORNORMALIZE 0x0064F1B0: the
-/// tests at 0x0064F1FA, 0x0064F205, 0x0064F210; Normalized 0x00451A30 called at 0x0064F21B]
+/// When a script calls GetVectorNormalize, the script command shall immediately push the zero vector where any
+/// component equals 0, else `Vector3::Normalized`'s unit vector, (1, 0, 0) for one too short. [GETVECTORNORMALIZE
+/// 0x0064F1B0: the tests at 0x0064F1FA, 0x0064F205, 0x0064F210; Normalized 0x00451A30 called at 0x0064F21B]
 #[test]
 fn get_vector_normalize_is_zero_for_any_zero_component() {
     let k = 1.0f32 / 13.0;
@@ -406,9 +407,9 @@ fn get_vector_normalize_is_zero_for_any_zero_component() {
     }
 }
 
-/// When a script calls AngleToVector, the script command shall immediately push (sin a, cos a, 0) of a, the degrees times
-/// the exe's factor negated and rounded to a float: counter-clockwise from +Y. [ANGLETOVECTOR 0x0064F260: the store at
-/// 0x0064F2B4, FSINCOS, FLDZ at 0x0064F2E5]
+/// When a script calls AngleToVector, the script command shall immediately push (sin a, cos a, 0) of a, the degrees
+/// times the exe's factor negated and rounded to a float: counter-clockwise from +Y. [ANGLETOVECTOR 0x0064F260: the
+/// store at 0x0064F2B4, FSINCOS, FLDZ at 0x0064F2E5]
 #[test]
 fn angle_to_vector_turns_counter_clockwise_from_plus_y() {
     for degrees in [0.0f32, 10.0, 33.3, 45.0, 90.0, 91.7, 180.0, -90.0, 270.0, 359.9, -12.5] {
@@ -422,9 +423,10 @@ fn angle_to_vector_turns_counter_clockwise_from_plus_y() {
     assert_eq!(vector_pushed(ANGLE_TO_VECTOR, &[F(0.0)]), [-0.0, 1.0, 0.0]);
 }
 
-/// When a script calls VectorToAngle, the script command shall immediately push atan2(-x, y) of the normalized vector, in
-/// degrees, -180 to 180 from +Y, each step rounded to a float, -90 for a vector too short. [VECTORTOANGLE 0x0064F310;
-/// `Vector3::ToAngle` 0x004EE570: `FCHS` at 0x004EE576, 0x004EE580; DEGREES_PER_RADIAN 0x00AF0E50; Normalized 0x00451A30]
+/// When a script calls VectorToAngle, the script command shall immediately push atan2(-x, y) of the normalized vector,
+/// in degrees, -180 to 180 from +Y, each step rounded to a float, -90 for a vector too short. [VECTORTOANGLE
+/// 0x0064F310; `Vector3::ToAngle` 0x004EE570: `FCHS` at 0x004EE576, 0x004EE580; DEGREES_PER_RADIAN 0x00AF0E50;
+/// Normalized 0x00451A30]
 #[test]
 fn vector_to_angle_is_the_bearing_from_plus_y() {
     let samples = [
@@ -482,7 +484,8 @@ struct Apart {
 
 /// When a script asks the distance between two locations, the script command shall immediately push the 3-D distance,
 /// the squares' sum rounded to a float before the root, in either order, and -1.0 for two areas. [GETDISTANCEBETWEEN-
-/// LOCATIONS 0x00655B70: the areas compared at 0x00655BC7, SUBPS 0x00655BFE, 0x00655C22, 0x00655C2F; -1.0 at 0x00AE2E00]
+/// LOCATIONS 0x00655B70: the areas compared at 0x00655BC7, SUBPS 0x00655BFE, 0x00655C22, 0x00655C2F; -1.0 at
+/// 0x00AE2E00]
 #[test]
 fn the_distance_between_locations_is_3d_in_one_area() {
     #[rustfmt::skip]

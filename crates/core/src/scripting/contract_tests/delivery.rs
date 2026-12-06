@@ -103,9 +103,9 @@ fn a_due_event_reaches_the_object_it_was_queued_to() {
     }
 }
 
-/// If a creature is unloaded when its event falls due, then the AI master shall drop the event and run nothing; an event
-/// due after the creature is rebuilt under its id shall reach it. [ProcessEvent 0x0064A8C0: `GetGameObjectById` 0x005D5840
-/// gives 0, the `JZ` at 0x0064A9B5; the area swap leaves the queue alone]
+/// If a creature is unloaded when its event falls due, then the AI master shall drop the event and run nothing; an
+/// event due after the creature is rebuilt under its id shall reach it. [ProcessEvent 0x0064A8C0: `GetGameObjectById`
+/// 0x005D5840 gives 0, the `JZ` at 0x0064A9B5; the area swap leaves the queue alone]
 #[test]
 fn an_event_for_an_unloaded_creature_reaches_the_rebuilt_one_unless_due_while_absent() {
     let mut w = world();
@@ -194,8 +194,8 @@ fn an_objects_event_runs_the_tables_script_else_its_own_else_the_objects() {
 
 /// When an event reaches an area or the module, the receiver shall run its own script alone, whatever the table, the
 /// event's own script, a switched-off type or a listener, the event's target left as made. [CCArea::EventHandler
-/// 0x0067F180: `RunAreaEventScript` 0x0067D6D0 at 0x0067F1B4, `CCArea::RunEventScript` 0x0067BFB0; CCModule::EventHandler
-/// 0x005FF850: `RunEventScripts` 0x005FEB00, `CCModule::RunEventScript` 0x005FE840]
+/// 0x0067F180: `RunAreaEventScript` 0x0067D6D0 at 0x0067F1B4, `CCArea::RunEventScript` 0x0067BFB0;
+/// CCModule::EventHandler 0x005FF850: `RunEventScripts` 0x005FEB00, `CCModule::RunEventScript` 0x005FE840]
 #[test]
 fn an_area_or_the_module_runs_its_own_script_alone() {
     /// Fixture: an event type the scripts do not otherwise send.
@@ -272,8 +272,9 @@ fn an_area_or_the_module_runs_its_own_script_alone() {
 }
 
 /// If an object has switched an event's type off, then the receiver shall run no script for that event on it and tell
-/// none of its listeners, queued, delivered now or handed on. [IsEventEnabled 0x00698490; DeliverEventScript 0x006985F0:
-/// 0x00698633, the `JNZ` at 0x0069863C; RunEventScript 0x00698960 at 0x00698A0E; HandleEvent 0x006586D0 at 0x0065880E]
+/// none of its listeners, queued, delivered now or handed on. [IsEventEnabled 0x00698490; DeliverEventScript
+/// 0x006985F0: 0x00698633, the `JNZ` at 0x0069863C; RunEventScript 0x00698960 at 0x00698A0E; HandleEvent 0x006586D0 at
+/// 0x0065880E]
 #[test]
 fn an_objects_switched_off_type_runs_nothing() {
     #[derive(Clone, Copy, Debug)]
@@ -442,9 +443,10 @@ fn delivered_now(w: &mut World, book: &mut Book, to: u32, e: EventData) -> Vec<S
 }
 
 /// When the engine or a script delivers an event now, the receiver shall run its script before the call returns, held,
-/// paused or not, ahead of any event queued, queuing nothing; for no object or the party, nothing. [AIMaster::DeliverNow
-/// 0x0064AD80: 0x0064ADD0, ProcessEvent 0x0064A8C0 at 0x0064AE06; the creator +0xC at 0x0064ADDF, the type +0x14 at
-/// 0x0064ADED, the data +0x18 at 0x0064ADF4; ProcessEvent 0x0064A915, 0x0064A91D, 0x0064A95F, 0x0064A98A, 0x0064A9BF]
+/// paused or not, ahead of any event queued, queuing nothing; for no object or the party, nothing.
+/// [AIMaster::DeliverNow 0x0064AD80: 0x0064ADD0, ProcessEvent 0x0064A8C0 at 0x0064AE06; the creator +0xC at 0x0064ADDF,
+/// the type +0x14 at 0x0064ADED, the data +0x18 at 0x0064ADF4; ProcessEvent 0x0064A915, 0x0064A91D, 0x0064A95F,
+/// 0x0064A98A, 0x0064A9BF]
 #[test]
 fn an_event_delivered_now_runs_before_the_call_returns() {
     #[derive(Clone, Copy, Debug)]
@@ -757,8 +759,8 @@ fn an_event_handed_to_no_receiver_runs_nothing() {
 
 /// When a named-script event (0x1D) falls due on an object, the receiver shall run the script its string 0 names (none
 /// for no name), as the current event as queued, past the gate and telling no listener. [CCObject::EventHandler
-/// 0x00698A50: `CMP EAX, 0x1d` at 0x00698B2D, the current event at 0x00698B36, `GetString(0)` at 0x00698BDD, `RunScript`
-/// 0x00A31E70 at 0x00698BE9, the return at 0x00698BEE; RunScript returns on an empty name at 0x00A31EA8]
+/// 0x00698A50: `CMP EAX, 0x1d` at 0x00698B2D, the current event at 0x00698B36, `GetString(0)` at 0x00698BDD,
+/// `RunScript` 0x00A31E70 at 0x00698BE9, the return at 0x00698BEE; RunScript returns on an empty name at 0x00A31EA8]
 #[test]
 fn a_named_script_event_runs_the_script_it_names() {
     struct Row {

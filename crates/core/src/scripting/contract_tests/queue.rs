@@ -18,8 +18,8 @@ const FRAME_MS: f32 = 16.0;
 
 /// When a script the drain runs queues an event with no delay, the AI master shall deliver it in that same drain, in
 /// this order: every event already due, then it. [UpdateState 0x0064AE30: `EventPending` 0x0064A850 asked again after
-/// each event at 0x0064AEE7; Update 0x0064AF00 reads the world time once at 0x0064AF26; AddEventNow 0x0064A630; World_Update
-/// 0x0064B010, the drain at 0x0064B047]
+/// each event at 0x0064AEE7; Update 0x0064AF00 reads the world time once at 0x0064AF26; AddEventNow 0x0064A630;
+/// World_Update 0x0064B010, the drain at 0x0064B047]
 #[test]
 fn an_event_a_drained_script_queues_is_delivered_in_that_drain_after_those_due() {
     let mut w = world();

@@ -1,6 +1,6 @@
-//! The scripting page's requirements (scratch-tools/pages/scripting.md, the script machine, the command dispatch and the
-//! events as the exe has them, GOG 1.05), each the description of the one test that checks it, a file a mechanism under
-//! `contract_tests/`. A test runs a script as the game does (a script of instructions run for an object, a script
+//! The scripting page's requirements (scratch-tools/pages/scripting.md, the script machine, the command dispatch and
+//! the events as the exe has them, GOG 1.05), each the description of the one test that checks it, a file a mechanism
+//! under `contract_tests/`. A test runs a script as the game does (a script of instructions run for an object, a script
 //! command called on cells it pushed, an event queued, drained, delivered now or handled) and reads what a script reads
 //! (the stack it left, the event current on its object, what it printed), what the drain ran and in which order, and
 //! what a save writes of the queue.
@@ -8,8 +8,8 @@
 //! Each requirement is one sentence, `[scope] [condition] the <component> shall <timing> <response>.`, with the exe
 //! functions it stands for in brackets at its end. The timing is one of: `immediately` (inside the call, before it
 //! returns), `at the next update` (here: at the next frame's drain), `within N updates`, `for`, `until`, `before`,
-//! `after`, `never`, `in this order`; a continuous value carries its tolerance. Several cases of one requirement are one
-//! test with a named case table.
+//! `after`, `never`, `in this order`; a continuous value carries its tolerance. Several cases of one requirement are
+//! one test with a named case table.
 //!
 //! # Components
 //!
@@ -22,9 +22,9 @@
 //! - the script command: one of the machine's own commands' handlers (printing, maths, strings, conversions, the
 //!   scripts', the events'), named in the sentence;
 //! - the event: `CScriptEvent` (0x0069BAC0), the record a script makes, reads and changes;
-//! - the AI master: `AIMaster`'s event half, its queue (`AddEventDeltaTime` 0x0064ACE0), its drain (`Update` 0x0064AF00,
-//!   `UpdateState` 0x0064AE30, `ProcessEvent` 0x0064A8C0), its delivery at once (`DeliverNow` 0x0064AD80), its save
-//!   (`WriteEventQueue` 0x0064A9D0, `Load` 0x0064AAD0);
+//! - the AI master: `AIMaster`'s event half, its queue (`AddEventDeltaTime` 0x0064ACE0), its drain (`Update`
+//!   0x0064AF00, `UpdateState` 0x0064AE30, `ProcessEvent` 0x0064A8C0), its delivery at once (`DeliverNow` 0x0064AD80),
+//!   its save (`WriteEventQueue` 0x0064A9D0, `Load` 0x0064AAD0);
 //! - the receiver: the object, area or module an event reaches (`CCObject::EventHandler` 0x00698A50, `RunEventScript`
 //!   0x00698960, `DeliverEventScript` 0x006985F0, its gate 0x00698490 and its listeners; `CCArea` 0x0067F180,
 //!   0x0067BFB0; `CCModule` 0x005FF850, 0x005FEB00; `CCCreature::EventHandler` 0x006A25C0, the switch that hands a
@@ -59,9 +59,9 @@
 //!    <object>" (events.rs `deliver`, the HandleEvent path), a missing list script's "no list script <name>"
 //!    (list_scripts.rs `run_due`); a failed nested or handed script's "Deprecated_ExecuteScript <name>: <error>"
 //!    (commands/machine/scripts.rs), "HandleEvent <name>: <error>" and "HandleEvent_String <name>: <error>" are notes
-//!    for the host's log (`Game::note`), not print lines; the exe's miss runs nothing and logs nothing (`RunScript` 0x00A31E70, `LoadScript`
-//!    0x00A2DC10) and ExecuteScript drops RunScript's answer unlogged (0x00653EA8, 0x00653ECC). The requirements read
-//!    the scripts' own lines and leave these out.
+//!    for the host's log (`Game::note`), not print lines; the exe's miss runs nothing and logs nothing (`RunScript`
+//!    0x00A31E70, `LoadScript` 0x00A2DC10) and ExecuteScript drops RunScript's answer unlogged (0x00653EA8,
+//!    0x00653ECC). The requirements read the scripts' own lines and leave these out.
 //! 3. SHRIGHT of a negative int, and USHRIGHT: Paragon shifts with `wrapping_shr` (machine.rs), where the exe's are
 //!    other shifts (0x00A312BB, 0x00A3131C). No shipped script uses them.
 //! 4. WAITFOR fails the run where the game machine's implementer drops the state and goes on (slot 11 answers 0,
@@ -80,11 +80,12 @@
 //! 11. Settled: 651 and 654 have no handler, as `InitializeCommands` (0x00675210) registers none (dispatch.rs, #537).
 //! 12. The commands that take a stored state: the exe registers AssignFunction (6, 0x00653C90), DelayFunction (7,
 //!     0x00653D20) and CommandDoFunction (585, 0x006703C0) in `InitializeCommands` (0x00675210), each popping the state
-//!     STORE_STATE made (`StackPopCommand` 0x00A2FD10): the first two queue it as an item of kind 1 (`AddEventDeltaTime`
-//!     0x0064ACE0) that `RunScriptSituation` (0x00A320B0) runs later, the third makes a command of type 6 of it; script.ldf names none of them, so no script the toolset compiles calls them, but a
-//!     script's bytes can. Paragon's table holds none of the three (a script calling one ends with -642), so only the
-//!     machine's half is here: machine.rs's `open_12_a_stored_state_resumes_at_its_mark_on_the_cells_taken`, through a
-//!     host standing for them. Item 4 (WAITFOR) waits on the same port.
+//!     STORE_STATE made (`StackPopCommand` 0x00A2FD10): the first two queue it as an item of kind 1
+//!     (`AddEventDeltaTime` 0x0064ACE0) that `RunScriptSituation` (0x00A320B0) runs later, the third makes a command of
+//!     type 6 of it; script.ldf names none of them, so no script the toolset compiles calls them, but a script's bytes
+//!     can. Paragon's table holds none of the three (a script calling one ends with -642), so only the machine's half
+//!     is here: machine.rs's `open_12_a_stored_state_resumes_at_its_mark_on_the_cells_taken`, through a host standing
+//!     for them. Item 4 (WAITFOR) waits on the same port.
 
 mod conversions;
 mod delivery;

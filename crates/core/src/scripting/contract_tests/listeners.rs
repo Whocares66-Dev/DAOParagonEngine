@@ -232,8 +232,8 @@ fn listeners_hear_in_registration_order_after_the_target() {
     );
 }
 
-/// Before each listener, the receiver shall ask the target's LISTENER gate again, so a target with it switched off, by a
-/// listener told before too, or with no script, tells no listener after. [DeliverEventScript 0x006985F0: a script at
+/// Before each listener, the receiver shall ask the target's LISTENER gate again, so a target with it switched off, by
+/// a listener told before too, or with no script, tells no listener after. [DeliverEventScript 0x006985F0: a script at
 /// 0x00698661, the gate at 0x00698724 asked at each pass of the walk 0x0069880E]
 #[test]
 fn a_listener_gate_switched_off_stops_the_listeners_after_it() {

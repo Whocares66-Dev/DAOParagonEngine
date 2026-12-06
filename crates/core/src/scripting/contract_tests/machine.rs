@@ -42,8 +42,8 @@ struct Named {
     runs: bool,
 }
 
-/// When a script is run by name, the machine shall immediately run nothing for an empty name, a name no source has, or a
-/// name given with its `.ncs`, the caller going on. [RunScript 0x00A31E70: `JZ` at 0x00A31EAD; LoadScript 0x00A2DC10
+/// When a script is run by name, the machine shall immediately run nothing for an empty name, a name no source has, or
+/// a name given with its `.ncs`, the caller going on. [RunScript 0x00A31E70: `JZ` at 0x00A31EAD; LoadScript 0x00A2DC10
 /// appends ".ncs"; `Resources::Find` 0x004D5BA0, FindNoWait 0x004D5A5D]
 #[test]
 fn a_script_runs_by_its_name_alone() {
@@ -160,9 +160,9 @@ fn a_failing_instruction_ends_the_run_there() {
     }
 }
 
-/// When a float is divided by a NaN or by a float not zero, the machine shall immediately push the quotient and go on, a
-/// vector divided by a float whichever is on top. [RunScriptChunk 0x00A301B0: `JNP 0x00A31BD6` at 0x00A31657 not taken
-/// for a NaN; 0x00A31488]
+/// When a float is divided by a NaN or by a float not zero, the machine shall immediately push the quotient and go on,
+/// a vector divided by a float whichever is on top. [RunScriptChunk 0x00A301B0: `JNP 0x00A31BD6` at 0x00A31657 not
+/// taken for a NaN; 0x00A31488]
 #[test]
 fn a_division_by_a_nan_or_a_float_not_zero_goes_on() {
     let ops = [7.0, f32::NAN]
@@ -375,8 +375,9 @@ struct Computed {
     printed: Vec<&'static str>,
 }
 
-/// When a script runs the arithmetic, call, branch and base-pointer instructions, the machine shall immediately leave on
-/// the stack what their opcode cases compute, in order. [RunScriptChunk 0x00A301B0; SAVEBP's base pointer 0x00A30F5A]
+/// When a script runs the arithmetic, call, branch and base-pointer instructions, the machine shall immediately leave
+/// on the stack what their opcode cases compute, in order. [RunScriptChunk 0x00A301B0; SAVEBP's base pointer
+/// 0x00A30F5A]
 #[test]
 fn the_instructions_leave_what_their_cases_compute() {
     let over_retn = size(&[Op::Jsr(0), Op::Retn]);
@@ -631,8 +632,8 @@ fn a_run_answers_the_one_int_it_left() {
 }
 
 /// When a run ends, the machine shall immediately count it as run where it left the stack as it began or one cell more,
-/// and not otherwise. [RunScript 0x00A31E70: the compares at 0x00A3201B and 0x00A32061, 1 at 0x00A32051, 0 at 0x00A32075;
-/// the call depth, not SAVEBP's base pointer, 0x00A31DB9]
+/// and not otherwise. [RunScript 0x00A31E70: the compares at 0x00A3201B and 0x00A32061, 1 at 0x00A32051, 0 at
+/// 0x00A32075; the call depth, not SAVEBP's base pointer, 0x00A31DB9]
 #[test]
 fn a_run_counts_as_run_when_it_leaves_one_cell_at_most() {
     let cases = [
@@ -697,7 +698,8 @@ fn storing(before: Vec<Op>, locals: i32, marked: Vec<Op>, between: Vec<Op>) -> V
 
 /// When a script stores its state and a command takes it, the machine shall resume it later at the code STORE_STATE
 /// marked, on the cells as the command found them, returning into the run's callers. [STORE_STATE in RunScriptChunk
-/// 0x00A301B0; `StackPopCommand` 0x00A2FD10: 0x00A2FE07..0x00A2FE6E; `RunScriptSituation` 0x00A320B0: 0x00A32141..0x00A3219D]
+/// 0x00A301B0; `StackPopCommand` 0x00A2FD10: 0x00A2FE07..0x00A2FE6E; `RunScriptSituation` 0x00A320B0:
+/// 0x00A32141..0x00A3219D]
 #[test]
 fn open_12_a_stored_state_resumes_at_its_mark_on_the_cells_taken() {
     #[rustfmt::skip]

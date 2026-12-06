@@ -27,8 +27,8 @@ fn collect(rows: &[Prc], list: &str, module: &str) -> Vec<String> {
 
 /// When a list is made, the list scripts shall immediately collect, in the table's row order, the script of each row
 /// whose AreaListName is "any" or the list's name, in any ASCII case, an empty script dropped. [CollectPrcScripts
-/// 0x006FBA00: the rows by index 0x006FBBB2..0x006FBCB6, "any" at 0x006FBBD4 (0x004C0AA0), the list's name at 0x006FBBE9
-/// (0x004C0A50)]
+/// 0x006FBA00: the rows by index 0x006FBBB2..0x006FBCB6, "any" at 0x006FBBD4 (0x004C0AA0), the list's name at
+/// 0x006FBBE9 (0x004C0A50)]
 #[test]
 fn a_list_collects_the_rows_of_any_and_of_its_name_in_table_order() {
     struct Row {
@@ -245,7 +245,8 @@ fn a_new_list_runs_its_scripts_once_after_preloadexit_before_postloadexit() {
     assert_eq!(listed(&load_area(&mut w, a, &mut book, &table)), ["rec"]);
 }
 
-/// `list` made the current list and brought to its run (the area step at 0x006FA700), then `run_due` once: who ran what.
+/// `list` made the current list and brought to its run (the area step at 0x006FA700), then `run_due` once: who ran
+/// what.
 fn run_list(w: &mut World, book: &mut Book, table: &PrcTable, list: &str) -> Dispatched {
     w.module_lists_mut().list_scripts.entered(Some(list.to_owned()));
     w.module_lists_mut().list_scripts.preload_ran();

@@ -487,13 +487,13 @@ impl Cell {
 }
 
 /// If an event command pops a cell of another type, or none, then the script command shall immediately fail the run,
-/// push no answer, queue nothing and run no script. [StackPopEngineStructure, StackPopInteger 0x00A2F3C0 and their like:
-/// -639; Event 0x0065810B; IsEventValid 0x006581C6; GetEventType 0x006583A6; GetEventCreator 0x006582C3; GetEventTarget
-/// 0x00659046; GetEventInteger 0x0065074F, 0x0065076E; SetEventInteger 0x006507CF..0x00650802; GetEventFloat 0x0065086F,
-/// 0x0065088E; SetEventFloat 0x006508FF..0x00650932; GetEventObject 0x0065099F, 0x006509BE; SetEventObject
-/// 0x00650A1F..0x00650A52; GetEventString 0x00650AFC..0x00650B2F; SetEventString 0x00650C0C..0x00650C4F; SetEventType
-/// 0x00658408; SetEventCreator 0x00658328; SignalEvent 0x00657E60, 0x00657E82, 0x00657E9D; DelayEvent 0x00657FDE;
-/// HandleEvent 0x00658721, 0x0065874C; HandleEvent_String 0x00658931, 0x0065895C]
+/// push no answer, queue nothing and run no script. [StackPopEngineStructure, StackPopInteger 0x00A2F3C0 and their
+/// like: -639; Event 0x0065810B; IsEventValid 0x006581C6; GetEventType 0x006583A6; GetEventCreator 0x006582C3;
+/// GetEventTarget 0x00659046; GetEventInteger 0x0065074F, 0x0065076E; SetEventInteger 0x006507CF..0x00650802;
+/// GetEventFloat 0x0065086F, 0x0065088E; SetEventFloat 0x006508FF..0x00650932; GetEventObject 0x0065099F, 0x006509BE;
+/// SetEventObject 0x00650A1F..0x00650A52; GetEventString 0x00650AFC..0x00650B2F; SetEventString 0x00650C0C..0x00650C4F;
+/// SetEventType 0x00658408; SetEventCreator 0x00658328; SignalEvent 0x00657E60, 0x00657E82, 0x00657E9D; DelayEvent
+/// 0x00657FDE; HandleEvent 0x00658721, 0x0065874C; HandleEvent_String 0x00658931, 0x0065895C]
 #[test]
 fn an_event_command_given_a_cell_of_another_type_fails_the_run() {
     use Cell::*;

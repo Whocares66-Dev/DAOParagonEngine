@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use crate::scripting::machine::{Op, Pair};
-use crate::scripting::value::{Kind, Value};
+use crate::scripting::value::{Kind, OBJECT_INVALID, Value};
 
 /// An instruction's fields as core decodes them: its opcode, type byte and operands (a stack
 /// offset, a jump's distance, CONST's int or object, ACTION's command; a size or argument count;
@@ -50,14 +50,14 @@ pub fn op_of(f: &Fields<'_>) -> Result<Op, String> {
         0x01 => copy(|offset, size| Op::CpDownSp { offset, size })?,
         0x02 => Op::RsAdd(Kind::of(f.kind).ok_or_else(|| format!("RSADD of type 0x{:02x}", f.kind))?),
         0x03 => copy(|offset, size| Op::CpTopSp { offset, size })?,
-        // CONST of an object (`RunScriptChunk` 0x00A301B0, case 4 with type 6): the operand 0 is OBJECT_SELF, any other (1 is
-        // OBJECT_INVALID) pushes -1.
+        // CONST of an object (`RunScriptChunk` 0x00A301B0, case 4 with type 6): the operand 0 is OBJECT_SELF, any other
+        // (1 is OBJECT_INVALID) pushes -1.
         0x04 if f.kind == 6 && f.value == 0 => Op::SelfObject,
         0x04 => Op::Const(match f.kind {
             3 => Value::Int(f.value),
             4 => Value::Float(f.real),
             5 => Value::String(Arc::from(f.text)),
-            6 => Value::Object(crate::scripting::value::OBJECT_INVALID), // 0x00A301B0 case 4: any operand but 0 pushes -1
+            6 => Value::Object(OBJECT_INVALID), // 0x00A301B0 case 4: any operand but 0 pushes -1
             0x60 => Value::Resource(Arc::from(f.text)),
             k => return Err(format!("CONST of type 0x{k:02x}")),
         }),

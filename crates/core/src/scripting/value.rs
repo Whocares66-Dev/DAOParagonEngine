@@ -3,9 +3,9 @@
 use crate::world::state::engine_structures::{EngineData, structures_equal};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-/// The object no object is: -1. The script VM's CONST of an object (`CVirtualMachine::RunScriptChunk` 0x00A301B0, case 4 with
-/// type 6) pushes 0xFFFFFFFF for the operand 1 (`StackPushObject(-1)`) and for the operand 0 (`OBJECT_SELF`) when the run
-/// has no self; `GetArea` and the engine's lookups mean "none" by it too (DAOLib `src/dao/ObjectId.h`).
+/// The object no object is: -1. The script VM's CONST of an object (`CVirtualMachine::RunScriptChunk` 0x00A301B0, case
+/// 4 with type 6) pushes 0xFFFFFFFF for the operand 1 (`StackPushObject(-1)`) and for the operand 0 (`OBJECT_SELF`)
+/// when the run has no self; `GetArea` and the engine's lookups mean "none" by it too (DAOLib `src/dao/ObjectId.h`).
 pub const OBJECT_INVALID: u32 = 0xFFFF_FFFF;
 
 /// An object id as a script or a save holds it, as a record keeps it: none for [`OBJECT_INVALID`].
@@ -15,9 +15,9 @@ pub fn object_from_script(id: u32) -> Option<u32> {
 
 /// One of the engine's structures (an event, a location, a command, an effect, an item property, a player) as a cell
 /// holds it: its type byte as the instructions give it, and the structure, none for the null one. A copy of the cell is
-/// a copy of the structure (`CopyGameDefinedStructure` 0x00674AF0), shared until dropped with the last cell, variable or
-/// event that holds it ([`crate::world::state::engine_structures`]). `==` is Rust's, field for field; the script's EQUAL
-/// is [`Engine::script_equals`].
+/// a copy of the structure (`CopyGameDefinedStructure` 0x00674AF0), shared until dropped with the last cell, variable
+/// or event that holds it ([`crate::world::state::engine_structures`]). `==` is Rust's, field for field; the script's
+/// EQUAL is [`Engine::script_equals`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Engine {
     pub kind: u8,
@@ -248,8 +248,8 @@ impl Kind {
         })
     }
 
-    /// The type byte of a kind (`Kind::of`'s inverse): 3 int, 4 float, 5 string, 6 object, the engine structure's own, 0x60 a
-    /// resource, the array's own tag.
+    /// The type byte of a kind (`Kind::of`'s inverse): 3 int, 4 float, 5 string, 6 object, the engine structure's own,
+    /// 0x60 a resource, the array's own tag.
     pub fn byte(self) -> u8 {
         match self {
             Kind::Int => TYPE_INT,

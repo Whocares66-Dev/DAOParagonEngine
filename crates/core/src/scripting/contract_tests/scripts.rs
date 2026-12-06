@@ -107,9 +107,9 @@ fn random_of(n: i32, word: u32) -> i32 {
     if n < 0 { remainder.wrapping_neg() } else { remainder }
 }
 
-/// When a script calls Random(n), the script command shall immediately draw the world's next word, unless n is 0, and push
-/// the word modulo n taken unsigned, negated for a negative n, the cell under n kept. [RANDOM 0x0064EAB0: `JZ 0x0064eaf4`
-/// at 0x0064EAD6, `DIV ECX` at 0x0064EAEA, the negation at 0x0064EAF2; RandomGenerator::Next 0x004E7050]
+/// When a script calls Random(n), the script command shall immediately draw the world's next word, unless n is 0, and
+/// push the word modulo n taken unsigned, negated for a negative n, the cell under n kept. [RANDOM 0x0064EAB0: `JZ
+/// 0x0064eaf4` at 0x0064EAD6, `DIV ECX` at 0x0064EAEA, the negation at 0x0064EAF2; RandomGenerator::Next 0x004E7050]
 #[test]
 fn random_draws_the_next_word_modulo_n() {
     let mut w = world();
