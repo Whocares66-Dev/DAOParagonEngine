@@ -3,7 +3,8 @@
 //!
 //! Both are process-wide in the exe: nothing reseeds either at a load, a new game or an area change, so a load goes on
 //! from wherever the stream stood. A host therefore keeps one [`Randoms`] for the whole run and hands it from each
-//! world to the next (the world's `random`), and seeds it from entropy once, at launch ([`Randoms::from_entropy`]).
+//! world to the next (the world's [`Randoms`] resource), and seeds it from entropy once, at launch
+//! ([`Randoms::from_entropy`]).
 //!
 //! A test that needs a fixed stream takes [`Randoms::default`], the exe's state at its first instant: `RandomFloat`'s
 //! launch state (the exe's too, every launch) and `Random`'s fixed initial words, which the exe overwrites with entropy.
@@ -44,7 +45,10 @@ const WAIT_MIN_MS: u32 = 200;
 /// The wait's upper bound in ms (`s_randomWaitMaxMs` 0x00C1CEC8, read at 0x00A62AFC in `MovementPath::RandomWaitMs` 0x00A62AE0), data of 400.
 const WAIT_MAX_MS: u32 = 400;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The streams, one resource of the Bevy world under [`World`](crate::world::World) (#532): the rules reach it through
+/// [`World::random`](crate::world::World::random) and [`World::random_mut`](crate::world::World::random_mut), a host's
+/// system that draws through `ResMut<Randoms>`. A module unloaded keeps it; a world moved in brings its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::resource::Resource)]
 pub struct Randoms {
     /// `RandomFloat`'s MSVC `rand` state.
     float: u32,

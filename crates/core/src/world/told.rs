@@ -66,6 +66,8 @@ fn each_told(v: &mut impl EachTold) {
     v.each::<crate::world::creature::setters::StatueChange>();
     v.each::<crate::animation::play::AdditivePlay>();
     v.each::<crate::conversation::scene_objects::ReleasePlay>();
+    // The band pass asked to run at the LodManager's next update.
+    v.each::<crate::game::performing::BandPassAsked>();
 }
 
 /// Each type registered with `ecs`'s message registry where it has no buffer yet (an app's `add_message` may have made

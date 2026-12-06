@@ -95,7 +95,7 @@ impl World {
     /// +0x69). Its third act, the mode's idle cursor seeded (0x00694BD6 to 0x00694C08), is the host's, which holds the
     /// cursor and seeds it as the switch is published ([`crate::input::cursor::Idle::enter`]).
     fn enter_any_mode(&mut self, mode: GameMode) {
-        self.band_pass_due = true;
+        self.tell(crate::game::performing::BandPassAsked);
         if let Some(on) = crate::game_modes::screens::mode_saving(mode) {
             self.interface_mut().saving_flag = on;
         }

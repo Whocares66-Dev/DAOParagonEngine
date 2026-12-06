@@ -142,7 +142,7 @@ fn update_vegetation_sound(
     );
     let row = vegetation_of(state.surface); // 0x006A05A0
     let sound = |row| vegetation(data, &materials, row);
-    let random = &mut world.random;
+    let random = world.random_mut();
     let played =
         crate::game::creature_update::update_vegetation_sound(&mut state.rustle, position, row, random, allowed, sound);
     if let Some(path) = played {
@@ -191,7 +191,7 @@ pub fn update_movement_sound_state(world: &mut World, data: &dyn Data, id: u32, 
     }
     let height = crate::world::objects::get_height(world, data, id, true); // 0x006AA61C
     let body = body_emitter_at(position, Some(height));
-    let random = &mut world.random;
+    let random = world.random_mut();
     let ran_out = state.reverb.update(dt, || random.crt_rand()); // 0x006AA6FE
     let controlled = crate::game::party::selection::controlled(world.party_state()) == id; // 0x006AA747
     if ran_out && emitters_take_reverb(area_of(world, id).is_some(), controlled) {
@@ -322,7 +322,7 @@ mod tests {
     #[test]
     fn a_frames_movement_sound_draws_are_each_creatures_in_its_turn_reverb_then_rustle() {
         let (mut w, _, creatures) = grassland(2);
-        let start = w.random;
+        let start = *w.random();
         turns(&mut w, &creatures, FRAME, AWAY);
         let mut stream = start;
         let draws: Vec<u32> = (0..4).map(|_| stream.crt_rand()).collect();
@@ -349,7 +349,7 @@ mod tests {
             "the second creature's reverb, the third"
         );
         assert_eq!(second.rustle, rustle(draws[3]), "its rustle, the fourth");
-        assert_eq!(w.random, stream, "four draws of the CRT stream and no other");
+        assert_eq!(*w.random(), stream, "four draws of the CRT stream and no other");
         let told: Vec<u32> = w.told::<VegetationSound>().iter().map(|s| s.creature).collect();
         assert_eq!(told, creatures, "each rustle told in its creature's turn");
     }
@@ -366,7 +366,7 @@ mod tests {
             animation: Some(AWAY),
             ..standing(Vec3::ZERO)
         };
-        let mut stream = w.random;
+        let mut stream = *w.random();
         update_movement_sound_state(&mut w, &Tables, c, FRAME, host);
         let (rustle_draw, reverb_draw) = (stream.crt_rand(), stream.crt_rand());
         let state = *w.movement_sound_state(c).unwrap();
@@ -379,7 +379,7 @@ mod tests {
         let mut reverb = EmitterReverbCountdown::default();
         reverb.update(FRAME, || reverb_draw);
         assert_eq!(state.reverb, reverb, "the reverb, the second");
-        assert_eq!(w.random, stream);
+        assert_eq!(*w.random(), stream);
         assert_eq!(
             w.told::<VegetationSound>(),
             [VegetationSound {
@@ -390,11 +390,11 @@ mod tests {
         );
 
         let (mut explore, _, creatures) = grassland(1);
-        let mut stream = explore.random;
+        let mut stream = *explore.random();
         update_movement_sound_state(&mut explore, &Tables, creatures[0], FRAME, host);
         stream.crt_rand();
         assert_eq!(
-            explore.random, stream,
+            *explore.random(), stream,
             "the reverb's draw alone outside a conversation or a cut"
         );
         assert!(explore.told::<VegetationSound>().is_empty());
@@ -416,20 +416,20 @@ mod tests {
                 at: body_emitter_at(AWAY, Some(height))
             }]
         );
-        let after = w.random;
+        let after = *w.random();
         update_movement_sound_state(&mut w, &Tables, c, FRAME, standing(AWAY));
         assert_eq!(
-            w.random, after,
+            *w.random(), after,
             "a countdown drawn at 0.3 s or more not run out by a frame draws nothing"
         );
         assert!(w.told::<EmitterReverb>().is_empty());
 
         let mut nowhere = World::default();
         let c = nowhere.add(ObjectType::Creature, "c", "c", nowhere.module(), Vec3::ZERO);
-        let mut stream = nowhere.random;
+        let mut stream = *nowhere.random();
         update_movement_sound_state(&mut nowhere, &Tables, c, FRAME, standing(AWAY));
         stream.crt_rand();
-        assert_eq!(nowhere.random, stream, "drawn in no area too");
+        assert_eq!(*nowhere.random(), stream, "drawn in no area too");
         assert!(nowhere.told::<EmitterReverb>().is_empty(), "but no preset asked");
 
         // 0x006AA747..0x006AA74C: the controlled creature (`GetControlledCreatureId`, the selection's first) draws and asks
@@ -437,11 +437,11 @@ mod tests {
         let (mut w, _, creatures) = grassland(1);
         let c = creatures[0];
         crate::game::party::selection::set_selection(&mut w, c, false);
-        let mut stream = w.random;
+        let mut stream = *w.random();
         update_movement_sound_state(&mut w, &Tables, c, FRAME, standing(AWAY));
         stream.crt_rand();
         assert_eq!(
-            w.random, stream,
+            *w.random(), stream,
             "the controlled creature's countdown drawn all the same"
         );
         assert!(w.told::<EmitterReverb>().is_empty(), "and no preset asked of it");
@@ -455,10 +455,10 @@ mod tests {
         let (mut w, area, creatures) = grassland(1);
         let c = creatures[0];
         position_changed(&mut w, &Tables, c, AWAY);
-        let once = w.random;
+        let once = *w.random();
         let near = Vec3::new(AWAY.x + 0.1, AWAY.y, 0.0);
         position_changed(&mut w, &Tables, c, near);
-        assert_eq!(w.random, once, "within the threshold: no draw");
+        assert_eq!(*w.random(), once, "within the threshold: no draw");
         assert_eq!(w.take_told::<VegetationSound>().len(), 1);
 
         let cells = (SIDE * SIDE) as usize;
@@ -475,7 +475,7 @@ mod tests {
         w.set_walk_grid(area, bare, Arc::new(NoTypes));
         let before = *w.movement_sound_state(c).unwrap();
         position_changed(&mut w, &Tables, c, Vec3::ZERO);
-        assert_eq!(w.random, once, "bare ground: no draw");
+        assert_eq!(*w.random(), once, "bare ground: no draw");
         assert_eq!(w.movement_sound_state(c).unwrap().rustle, before.rustle);
         assert!(w.told::<VegetationSound>().is_empty());
     }

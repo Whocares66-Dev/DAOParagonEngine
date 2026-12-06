@@ -181,7 +181,7 @@ pub fn load_attack_projectile(
         .map_or(Hand::RESET, |o| std::mem::replace(&mut o.attack.hands[0], Hand::RESET));
     let world = &mut *world;
     let hook = crate::game::combat::projectile_manager::start_hook(true, world.get(target).is_some(), None, || {
-        crate::game::combat::projectile_manager::pick_target_hook(record.result, || world.random.crt_rand())
+        crate::game::combat::projectile_manager::pick_target_hook(record.result, || world.random_mut().crt_rand())
     });
     let id = add_projectile(world, tables, row, area, source, |p| {
         p.owner = shooter;
@@ -231,7 +231,7 @@ pub fn launch_projectile(game: &mut Game<'_>, id: u32) {
     if p.record.result == RESULT_MISS && p.ability.is_none() {
         let aim = crate::game::cast::get_destination(game.world, target, &mut hook, point);
         point = crate::game::combat::projectile::scatter_miss_aim(
-            &mut game.world.random,
+            game.world.random_mut(),
             &mut flying,
             p.flight.as_ref(),
             aim,
@@ -585,7 +585,7 @@ fn fly(game: &mut Game<'_>, host: &mut dyn ProjectileHost, id: u32, mut p: Proje
     let step_began = p.flying;
     let (stop, arrived) = {
         let world = &mut *game.world;
-        let mut roll = || world.random.crt_rand();
+        let mut roll = || world.random_mut().crt_rand();
         let mut ray = |a: Vec3, b: Vec3, m: u32| host.ray(a, b, m);
         match &p.flight {
             Some(flight) => p

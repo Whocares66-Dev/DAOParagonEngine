@@ -118,7 +118,7 @@ impl Plugin for LookAtPlugin {
 pub(crate) fn controlled_look(
     In(spot): In<Option<(u32, bool)>>,
     time: Res<Time>,
-    mut state: rules::StateMut,
+    mut random: ResMut<paragon_core::random::Randoms>,
     controller: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
     input: Res<paragon_core::input::InputState>,
     inputs: Option<Res<crate::input::Inputs>>,
@@ -179,7 +179,7 @@ pub(crate) fn controlled_look(
         let hovered = match cursor_hover_step(panning, over_interface, object, selecting, aiming) {
             HoverStep::Untouched => None,
             HoverStep::Clear => hover.clear_cursor_look_target(),
-            HoverStep::Hover => hover.update(dt, spot, &globals, &mut state.random),
+            HoverStep::Hover => hover.update(dt, spot, &globals, &mut random),
         };
         cursor_cleared |= hovered == Some(Slot2::Clear);
         writes.extend(hovered);

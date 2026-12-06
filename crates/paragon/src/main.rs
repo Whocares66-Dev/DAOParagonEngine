@@ -346,7 +346,7 @@ fn main() -> AppExit {
         }
     };
     // The scripts' `Random` is seeded from entropy once, at launch (0x004E7510); every later world goes on from it.
-    script_world.random = paragon_core::random::Randoms::from_entropy();
+    *script_world.random_mut() = paragon_core::random::Randoms::from_entropy();
     if daolib_sys::profile::enabled() {
         eprintln!(
             "the app begun {:.2} s after the index began",

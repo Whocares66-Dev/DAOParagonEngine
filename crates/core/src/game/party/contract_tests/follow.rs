@@ -1418,7 +1418,7 @@ fn a_jump_to_a_creature_lands_at_both_personal_spaces() {
     let area = w.place(f[0]).unwrap().area;
     let at = Vec3::new(3.0, 4.0, 1.0);
     let target = w.add(ObjectType::Creature, "t", "", area, at);
-    let mut stream = w.random;
+    let mut stream = *w.random();
     let degrees = stream.symmetric(360);
     let mut fns = crate::scripting::delivery::functions(&mut w);
     let away =
@@ -1429,7 +1429,7 @@ fn a_jump_to_a_creature_lands_at_both_personal_spaces() {
     assert!(near(spot, way * away + at), "{spot:?}");
     assert_eq!(spot.z, at.z, "the way has no height");
     assert!(near(facing.unwrap(), (at - spot).normalized()));
-    assert_eq!(fns.game.world.random, stream, "one draw of the symmetric stream");
+    assert_eq!(*fns.game.world.random(), stream, "one draw of the symmetric stream");
 }
 
 /// When a creature is given a jump to an object that is no creature, the commands shall immediately land it by the
@@ -1472,13 +1472,13 @@ fn a_jump_to_an_object_lands_by_its_type() {
         let (mut w, f) = party(1, Vec3::ZERO);
         let area = w.place(f[0]).unwrap().area;
         let (target, want, facing) = setup(&mut w, area, f[0]);
-        let stream = w.random;
+        let stream = *w.random();
         let mut fns = crate::scripting::delivery::functions(&mut w);
         let (spot, faces) = jump_spot(&mut fns.game, f[0], target).unwrap();
         assert!(near(spot, want), "{case}: {spot:?}");
         assert!(faces.is_some_and(|v| near(v, facing)), "{case}: {faces:?}");
         if draws_nothing {
-            assert_eq!(fns.game.world.random, stream, "{case}: nothing drawn");
+            assert_eq!(*fns.game.world.random(), stream, "{case}: nothing drawn");
         }
     }
 }

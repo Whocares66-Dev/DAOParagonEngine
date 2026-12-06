@@ -173,8 +173,9 @@ pub(crate) fn has_rules(world: &World) -> bool {
 /// The components through which a system has access to the rules' world, for the frame's order check
 /// (`frame::unordered_world_writers`): the state, the clock, the concerns that have left the state (the plots, the
 /// party, the conversation's state, the deaths, the tracking, the interface, the world map, the game mode controller, the
-/// input, the frame effects, the save marks, the module's lists, the AI slice, the swing rows, the Chanter's board), the
-/// object table, the objects and the components that have left them (the effects, the place, the activity, the orders,
+/// input, the frame effects, the save marks, the module's lists, the AI slice, the swing rows, the Chanter's board, the
+/// random streams, the layout's point, the cuts asked), the object table, the objects and the components that have left
+/// them (the effects, the place, the activity, the orders,
 /// the script state, the model state, the holdings, the standing, the abilities, the properties, the sub-action progress,
 /// the loaded shots, the movement records, a walked trigger's outline, the animation and scene records, the declared
 /// variables, a creature's throttle store); none before the rules' world is registered.
@@ -239,6 +240,9 @@ pub(crate) fn rules_components(world: &World) -> Vec<bevy::ecs::component::Compo
         world.component_id::<paragon_core::ai::ai_slice::SliceState>(),
         world.component_id::<paragon_core::game::combat::attack::swing_row::CombatAnimPicker>(),
         world.component_id::<paragon_core::game::chanters::ChanterBoardKept>(),
+        world.component_id::<paragon_core::random::Randoms>(),
+        world.component_id::<paragon_core::game::performing::LayoutOrigin>(),
+        world.component_id::<paragon_core::game_modes::game_mode_controller::CutscenesAsked>(),
     ]
     .into_iter()
     .flatten()

@@ -234,7 +234,7 @@ pub(super) fn bind(
     // slot +0x20): a JumpToPlace that starts at or before 0 puts its actor at its place at once (core's
     // `step::action_jump_to_place_on_bind`, 0x007CD3C0). The place rests on the stage, its file and the ground alone, and
     // the henchman's actions are applied before its own actions are told, so all the actors are told after the pass.
-    let random = std::cell::Cell::new(world.random);
+    let random = std::cell::Cell::new(*world.random());
     playing.with_step_ctx(&random, |ctx, _, actors| {
         for (a, acted) in actors.iter_mut().enumerate() {
             for n in 0..ctx.actors[a].actions.len() {
@@ -242,7 +242,7 @@ pub(super) fn bind(
             }
         }
     });
-    world.random = random.get();
+    *world.random_mut() = random.get();
     // A line's cut, its actors bound, removes its conversation's marked participants (`CutscenePlayer::Update` state 1, CALL
     // `RemoveMarkedParticipants` 0x007F12E0 at 0x007E4196 where +0x23C is set): the previous cut's actors this one did not bind
     // again, and those `MakeLineCutscene` released, are let go and leave the list, so are no longer frozen.

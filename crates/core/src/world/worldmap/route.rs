@@ -43,7 +43,7 @@ impl World {
                 before.extend(halfway(map, &wm.pins, destination));
             } else {
                 let n = after.len();
-                let k = (self.random.crt_rand() as usize) % (n - 2 * (n / 3)) + n / 3 + 1;
+                let k = (self.random_mut().crt_rand() as usize) % (n - 2 * (n / 3)) + n / 3 + 1;
                 before = after.drain(..k).collect();
             }
         }

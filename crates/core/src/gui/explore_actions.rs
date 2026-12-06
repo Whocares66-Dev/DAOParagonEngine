@@ -989,7 +989,7 @@ mod tests {
         let npc = creature(&mut w, "npc", 0);
         let area = w.module();
         let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::new(1.0, 2.0, 0.0));
-        w.layout_origin = Some(Vec3::new(3.0, 4.0, 5.0));
+        *w.layout_origin_mut() = Some(Vec3::new(3.0, 4.0, 5.0));
         let pose = |w: &World, id: u32| {
             let o = w.place(id).unwrap();
             (o.position, o.orientation)
@@ -997,7 +997,7 @@ mod tests {
         let before = [pose(&w, hero), pose(&w, npc), pose(&w, chest)];
         act(&mut w, npc, KIND_TALK);
         act(&mut w, chest, KIND_USE);
-        assert_eq!(w.layout_origin, Some(Vec3::new(3.0, 4.0, 5.0)));
+        assert_eq!(w.layout_origin(), Some(Vec3::new(3.0, 4.0, 5.0)));
         assert!(w.told::<crate::game::effects::CameraShakeApplied>().is_empty());
         assert_eq!([pose(&w, hero), pose(&w, npc), pose(&w, chest)], before);
     }

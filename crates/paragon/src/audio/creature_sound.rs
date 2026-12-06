@@ -1751,14 +1751,14 @@ mod tests {
         app.world_mut()
             .resource_mut::<Time>()
             .advance_by(std::time::Duration::from_millis(16));
-        let mut stream = rules::rules(app.world()).random;
+        let mut stream = *app.world().resource::<paragon_core::random::Randoms>();
         turn(&mut app, entity);
         app.update();
         let (at, preset) = app.world().resource::<Mixer>().place_and_preset(body).expect("alive");
         assert!(at.is_some_and(|p| p.z > 0.0), "{at:?}");
         assert_eq!(preset, "");
         stream.crt_rand();
-        assert_eq!(rules::rules(app.world()).random, stream);
+        assert_eq!(*app.world().resource::<paragon_core::random::Randoms>(), stream);
         let id = crate::scripting::objects::drawn_id(app.world(), entity).unwrap();
         let countdown = rules::rules(app.world()).movement_sound_state(id).unwrap().reverb.0;
         assert!((0.3..0.5).contains(&countdown), "{countdown}");

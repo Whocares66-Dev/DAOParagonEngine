@@ -350,6 +350,16 @@ impl World {
     }
 }
 
+/// The cuts the scripts asked to load (LoadCutscene, [`World::ask_cutscene`]), each its name and its pairs of a tag and
+/// an object, in the order asked, until the host reads them: the exe builds a cut's player inside the script's call,
+/// the host here at its next reading (the cutscene mode's load in its frame, a conversation's deletion, a cut's end),
+/// which a request waits for however many frames pass, a queue and not a message (plan-boundary §4: its reader does not
+/// run before an area is shown). Dropped by a switch into the pregame mode or a load that is not a saved game's. One
+/// resource of the Bevy world under [`World`] (#532), reached through [`World::cutscenes_asked`] and
+/// [`World::cutscenes_asked_mut`]; a world moved in or a module unloaded brings its own.
+#[derive(Debug, Clone, Default, PartialEq, bevy_ecs::resource::Resource)]
+pub struct CutscenesAsked(pub Vec<(String, Vec<(String, u32)>)>);
+
 impl World {
     /// A conversation asked for (`GameModeController::SetGameMode(4, 1, data)`, 0x006414A0): the request joins the queue
     /// with its conversation, and the controller's take hands it to the dialogue mode's `AcceptData` (0x0068FDA0,
@@ -387,7 +397,17 @@ impl World {
     /// goes on to `Self::load_cutscene`'s request for mode 5 (the engine builds the player first, so a failed load asks for
     /// no mode and fires no event 60).
     pub fn ask_cutscene(&mut self, name: String, replacements: Vec<(String, u32)>) {
-        self.cutscenes_asked.push((name, replacements));
+        self.cutscenes_asked_mut().push((name, replacements));
+    }
+
+    /// The cuts the scripts asked to load and the host has not yet read ([`CutscenesAsked`]), in the order asked.
+    pub fn cutscenes_asked(&self) -> &[(String, Vec<(String, u32)>)] {
+        &self.ecs().resource::<CutscenesAsked>().0
+    }
+
+    /// [`World::cutscenes_asked`], to take them.
+    pub fn cutscenes_asked_mut(&mut self) -> &mut Vec<(String, Vec<(String, u32)>)> {
+        &mut self.ecs_mut().resource_mut::<CutscenesAsked>().into_inner().0
     }
 
     /// A cutscene loaded (LoadCutscene, 0x0066D3BF: the player built, `SetGameMode(5, 1, data)`, the CALL at 0x0066D467):
@@ -685,7 +705,7 @@ impl World {
         let save = crate::gui::mode_effects::LoadKind::Save as i32;
         if mode == GameMode::Pregame || (mode == GameMode::Loading && self.interface().loading_kind != save) {
             self.game_mode_controller_mut().requests.clear();
-            self.cutscenes_asked.clear();
+            self.cutscenes_asked_mut().clear();
         }
         self.interface_mut().on_game_mode_changed(mode);
         let switch = Switch {

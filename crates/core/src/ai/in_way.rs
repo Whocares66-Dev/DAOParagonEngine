@@ -462,7 +462,7 @@ pub fn react(world: &mut World, blocked: &mut Blocked, mover: u32, list: &[u32])
     if ghost(world, mover) || ghost(world, b) || *blocked != Blocked::Clear {
         return;
     }
-    let wait = |world: &mut World| Blocked::Waiting(world.random.random_wait_ms());
+    let wait = |world: &mut World| Blocked::Waiting(world.random_mut().random_wait_ms());
     if membership::in_party(world, mover) && membership::in_party(world, b) {
         let controlled = selection::controlled(world.party_state());
         *blocked = if mover == controlled {
@@ -479,7 +479,7 @@ pub fn react(world: &mut World, blocked: &mut Blocked, mover: u32, list: &[u32])
         return;
     }
     let n = list.len() as i32;
-    let roll = world.random.random_below(REPATH_ROLL_RANGE) as i32; // RandomBelow 0x0053DF70
+    let roll = world.random_mut().random_below(REPATH_ROLL_RANGE) as i32; // RandomBelow 0x0053DF70
     *blocked = if roll <= REPATH_CHANCE - (n - 1) * REPATH_LESS_EACH {
         Blocked::Repath
     } else {

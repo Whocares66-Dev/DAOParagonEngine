@@ -42,8 +42,8 @@ const NEAR_FOCUS_SQUARED: f32 = 2500.0;
 /// `IsObjectNearCameraFocus` (0x007C4AE0), for `DisplayFloatyMessage` (0x00662180) and `UpdateInteractionMarker`: false for an
 /// object whose visible byte (+0x1AC, [`crate::world::objects::scene::Scene::shown`]) is clear (`CMP byte [obj+0x1AC], 0` 0x007C4AF0, `JZ` 0x007C4AF6), for a creature whose byte +0xCFC is
 /// clear (0x007C4B14, [`crate::ai::ai_slice::SliceState::is_flagged`]), and with no area for the controlled creature (0x007C4B23) or no
-/// layout (0x007C4B2D, [`crate::world::WorldState::layout_origin`]); else whether the 2-D squared distance from the layout's point to the object is
-/// under 2500 (`DistanceSquaredXY`, CALL at 0x007C4B52; a NaN is not, 0x007C4B5A).
+/// layout (0x007C4B2D, [`crate::game::performing::LayoutOrigin`]); else whether the 2-D squared distance from the
+/// layout's point to the object is under 2500 (`DistanceSquaredXY`, CALL at 0x007C4B52; a NaN is not, 0x007C4B5A).
 pub fn is_object_near_camera_focus(world: &World, object: u32) -> bool {
     let Some(o) = world
         .get(object)
@@ -57,7 +57,7 @@ pub fn is_object_near_camera_focus(world: &World, object: u32) -> bool {
     if world.get(crate::game::party::player::controlled_area(world)).is_none() {
         return false;
     }
-    let Some(origin) = world.layout_origin else {
+    let Some(origin) = world.layout_origin() else {
         return false;
     };
     let Some(at) = world.place(object) else {
@@ -318,7 +318,7 @@ mod tests {
         world.put_in_area(hero, area);
         world.place_mut(hero).unwrap().position = FAR_AT;
         assert!(!is_object_near_camera_focus(&world, hero), "no layout");
-        world.layout_origin = Some(Vec3::new(0.0, 0.0, 0.0));
+        *world.layout_origin_mut() = Some(Vec3::new(0.0, 0.0, 0.0));
         assert!(
             !is_object_near_camera_focus(&world, hero),
             "50 m in 2-D is not under 2500"

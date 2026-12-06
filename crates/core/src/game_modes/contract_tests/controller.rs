@@ -542,11 +542,11 @@ fn every_enter_asks_the_band_pass_and_counts_an_entry() {
     } in cases
     {
         let mut w = world_in(start);
-        w.band_pass_due = false;
+        w.forget_band_pass();
         modes_entered(&mut w);
         act(&mut w);
         w.update_game_mode(&mut NoHost);
-        assert_eq!(w.band_pass_due, enters, "{case}");
+        assert_eq!(w.band_pass_asked(), enters, "{case}");
         assert_eq!(modes_entered(&mut w), u32::from(enters), "{case}");
     }
 }

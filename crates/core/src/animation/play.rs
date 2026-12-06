@@ -220,7 +220,7 @@ pub fn play(
             if row == PAUSE {
                 // The draw at 0x0069B478, over 100.0 (the double 0x00AED110) as a share: the move is made in doubles and
                 // stored as a float (0x0069B499) before the speed is added to it.
-                let share = f64::from(world.random.crt_rand() % PAUSE_SPEED_DRAWS) / 100.0;
+                let share = f64::from(world.random_mut().crt_rand() % PAUSE_SPEED_DRAWS) / 100.0;
                 speed += (share - PAUSE_SPEED_OFFSET) as f32;
             }
             played = Some(Played { row, speed, blend });
@@ -353,15 +353,15 @@ mod tests {
         let (mut other, _) = world();
         let rows = anim_base(vec![(PAUSE, 1, 0), (5, 0, 0)]);
         for _ in 0..200 {
-            let draw = other.random.crt_rand();
+            let draw = other.random_mut().crt_rand();
             let moved = (f64::from(draw % PAUSE_SPEED_DRAWS) / 100.0 - PAUSE_SPEED_OFFSET) as f32;
             let played = play_on(&mut w, &rows, c, PAUSE, -1.0, &|r| r < 100).unwrap();
             assert_eq!(played.speed, 1.0 + moved);
         }
-        assert_eq!(w.random.crt_rand(), other.random.crt_rand());
+        assert_eq!(w.random_mut().crt_rand(), other.random_mut().crt_rand());
         let played = play_on(&mut w, &rows, c, 5, -1.0, &|r| r < 100).unwrap();
         assert_eq!(played.speed, 1.0);
-        assert_eq!(w.random.crt_rand(), other.random.crt_rand());
+        assert_eq!(w.random_mut().crt_rand(), other.random_mut().crt_rand());
     }
 
     /// 0x0069B53B-0x0069B5B5: a creature lacking the row plays the Replacement of the row masked to 16 bits, at the speed given
@@ -378,7 +378,7 @@ mod tests {
         assert_eq!(crate::test_support::look_at_resumes(&w, c), 1);
         let played = play_on(&mut w, &rows, c, 151, -1.0, &has).unwrap();
         assert_eq!((played.row, played.speed), (PAUSE, 1.0));
-        assert_eq!(w.random.crt_rand(), other.random.crt_rand());
+        assert_eq!(w.random_mut().crt_rand(), other.random_mut().crt_rand());
     }
 
     /// 0x0069B553: the replacement is taken once; where the creature lacks it too, nothing is played and the look-at is not

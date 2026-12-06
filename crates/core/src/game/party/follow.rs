@@ -374,7 +374,7 @@ pub fn jump_spot(game: &mut Game<'_>, mover: u32, target: u32) -> Option<(Vec3, 
     }
     // `RandomSymmetric(360)` (0x0073D540 at 0x007A3E32): the stream the fan search shares, from -360 to 359, in degrees made
     // radians by the double at 0x00AF14C0 (`FMUL` at 0x007A3E3F) and rounded to a float (0x007A3E45).
-    let degrees = game.world.random.symmetric(360);
+    let degrees = game.world.random_mut().symmetric(360);
     let radians = (f64::from(degrees) * crate::math::angle::RADIANS_PER_DEGREE) as f32;
     // Unit x turned about unit z by it (`Vector3::RotateAboutAxis` 0x0053DFA0 at 0x007A3E61).
     let way = Vec3::X.rotate_about_axis(Vec3::Z, radians);

@@ -237,10 +237,9 @@ impl World {
         self.orders(object)?.current.as_ref()
     }
 
-    /// The next step outside the frame's pass (a test, a host with no pass of its own): `World::step` moved on and the
-    /// finished commands ended (`events::end_finished_command`), each COMMAND_COMPLETE run inside its end.
+    /// The next step outside the frame's pass (a test, a host with no pass of its own): the finished commands ended
+    /// (`events::end_finished_command`), each COMMAND_COMPLETE run inside its end.
     pub fn advance_step(&mut self) {
-        self.step += 1;
         for id in self.update_order() {
             events::end_finished_command(self, id);
         }

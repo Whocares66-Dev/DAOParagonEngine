@@ -225,8 +225,9 @@ pub fn begin_perception(
     view: &dyn Fn(&World, u32, u32) -> bool,
     rooms: RoomsSeen<'_>,
 ) -> Option<PerceptionFrame> {
-    let frame_ms = ((world.clock().now - world.perceive_clock).clamp(0.0, 1.0) * 1000.0) as f32;
-    world.perceive_clock = world.clock().now;
+    let clock = world.clock_mut();
+    let frame_ms = ((clock.now - clock.perceive_clock).clamp(0.0, 1.0) * 1000.0) as f32;
+    clock.perceive_clock = clock.now;
     rebuild_creature_trees(world, view, rooms);
     if !world.game_mode_controller().mode().perceives() {
         return None;

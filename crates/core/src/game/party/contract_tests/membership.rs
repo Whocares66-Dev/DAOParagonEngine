@@ -169,14 +169,14 @@ fn a_creature_joining_the_active_party_takes_the_partys_group_and_is_made_active
         assert_eq!(crate::game::combat::perception::survival(&w).rank, 0);
         let icon = |w: &World| crate::gui::floaty_stats::plot_icon(true, true, in_party(w, c), true, false);
         assert_eq!(icon(&w), "PlotDestination");
-        w.band_pass_due = false;
+        w.forget_band_pass();
         set_state(&mut w, c, number);
         assert_eq!(members(&w), [hero, c], "{case}");
         assert_eq!(ask(&mut w, GET_GROUP_ID, c), 0, "{case}");
         assert!(w.activity(c).unwrap().is_active(), "{case}");
         assert_eq!(ai_level(&w, c), AI_MEMBER, "{case}");
         assert_eq!(lod(&w, c), LOD_CLASS_PARTY, "{case}");
-        assert!(w.band_pass_due, "{case}");
+        assert!(w.band_pass_asked(), "{case}");
         assert_eq!(crate::game::combat::perception::survival(&w).rank, 2, "{case}");
         assert_eq!(icon(&w), "", "{case}");
         assert_eq!(ask(&mut w, IS_FOLLOWER, c), 1, "{case}");
@@ -1016,9 +1016,9 @@ fn add_non_party_follower_lists_a_creature_outside_the_pool() {
     w.activity_mut(a).unwrap().active = false;
     w.model_state_mut(a).unwrap().lod_class = LOD_CLASS_LEFT;
     w.activity_mut(a).unwrap().ai_level.level = -1;
-    w.band_pass_due = false;
+    w.forget_band_pass();
     assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(b)]), [I(1)]);
-    assert!(w.band_pass_due);
+    assert!(w.band_pass_asked());
     assert!(add_non_party_follower(&mut w, a));
     assert_eq!(w.party_state().membership.non_party(), [b, a]);
     for o in [a, b] {
@@ -1035,7 +1035,7 @@ fn add_non_party_follower_lists_a_creature_outside_the_pool() {
     let class = lod(&w, f);
     let area = w.place(hero).unwrap().area;
     let thing = w.add(ObjectType::Placeable, "p", "", area, Vec3::ZERO);
-    w.band_pass_due = false;
+    w.forget_band_pass();
     // (case, the id)
     let refused = [
         ("listed already", a),
@@ -1054,7 +1054,7 @@ fn add_non_party_follower_lists_a_creature_outside_the_pool() {
     for (_, o) in refused.into_iter().skip(1) {
         assert!(!is_non_party_follower(&w, o), "{o}");
     }
-    assert!(!w.band_pass_due);
+    assert!(!w.band_pass_asked());
     assert!(!w.activity(f).unwrap().is_active() && lod(&w, f) == class);
 }
 

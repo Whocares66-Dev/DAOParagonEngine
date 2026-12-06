@@ -752,8 +752,6 @@ impl Stage {
     pub(crate) fn frame(&mut self, ms: f32) {
         self.now += ms / 1000.0;
         let now = self.now;
-        // The world's count of steps, which the host's frame moves on (a finished command ends at a later step's head).
-        self.w.step += 1;
         self.install_machine();
         let (bodies, fighters) = (&mut self.bodies, &mut self.fighters);
         let mut f = crate::scripting::delivery::functions(&mut self.w);

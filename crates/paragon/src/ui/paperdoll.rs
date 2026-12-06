@@ -221,7 +221,7 @@ fn show_page(
     tree: Res<SharedTree>,
     mut view: ResMut<View>,
     mut stage: ResMut<crate::ui::stage::Stage>,
-    mut state: crate::scripting::rules::StateMut,
+    mut random: ResMut<paragon_core::random::Randoms>,
 ) -> (Option<Screen>, Option<u32>) {
     let (screen, member) = {
         let tree = tree.0.lock().unwrap();
@@ -235,7 +235,7 @@ fn show_page(
     if view.page != screen {
         view.page = screen;
         if screen.is_some() {
-            stage.construct(|| state.random.crt_rand());
+            stage.construct(|| random.crt_rand());
         }
     }
     (screen, member)
@@ -652,7 +652,7 @@ pub(crate) fn char_gen_screenshot(
     )>,
     mut cameras: Query<&mut Camera>,
     compiling: Option<Res<crate::ui::portrait::Compiling>>,
-    mut state: crate::scripting::rules::StateMut,
+    mut random: ResMut<paragon_core::random::Randoms>,
     figures: Figures,
 ) {
     let Figures {
@@ -699,7 +699,7 @@ pub(crate) fn char_gen_screenshot(
     {
         screenshot.figure = Some(figure);
         let root = figure.0;
-        if stage.update_char_gen_screenshot(true, &mut screenshot.index, || state.random.crt_rand())
+        if stage.update_char_gen_screenshot(true, &mut screenshot.index, || random.crt_rand())
             && let Some(doll) = stage.screenshot.as_ref().map(|s| &s.doll)
         {
             if let Some(old) = screenshot.copy.take() {

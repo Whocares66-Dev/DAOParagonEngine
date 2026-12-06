@@ -113,14 +113,14 @@ fn random_of(n: i32, word: u32) -> i32 {
 #[test]
 fn random_draws_the_next_word_modulo_n() {
     let mut w = world();
-    let mut twin = w.random;
+    let mut twin = *w.random();
     for n in [1, 2, 6, 100, 7919, i32::MAX, -10, i32::MIN, 0, 6] {
         let expected = if n == 0 { 0 } else { random_of(n, twin.next_word()) };
         let ran = call(&mut w, OBJECT_INVALID, RANDOM, &[I(n), st("below")]);
         assert_eq!(ran.stack, [st("below"), I(expected)], "Random({n})");
     }
     assert_eq!(
-        w.random.next_word(),
+        w.random_mut().next_word(),
         twin.next_word(),
         "one word drawn a call, none for 0, run after run"
     );
@@ -131,7 +131,7 @@ fn random_draws_the_next_word_modulo_n() {
 #[test]
 fn random_float_pushes_the_streams_next_float_in_order() {
     let mut w = world();
-    let mut expected = w.random;
+    let mut expected = *w.random();
     let ran = run(
         &mut w,
         OBJECT_INVALID,
@@ -139,7 +139,7 @@ fn random_float_pushes_the_streams_next_float_in_order() {
     );
     let (first, second) = (expected.unit(), expected.unit());
     assert_eq!(ran.stack, [I(7), F(first), F(second)]);
-    assert_eq!(w.random, expected, "the stream left where the two draws put it");
+    assert_eq!(*w.random(), expected, "the stream left where the two draws put it");
 }
 
 /// A campaign's packages, a name asked, and the answer.

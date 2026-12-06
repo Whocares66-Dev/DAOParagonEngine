@@ -288,7 +288,7 @@ impl<'a> Functions<'a> {
 
     /// From 0 to 1 (`RandomFloat`, its own stream: random.rs).
     pub(crate) fn random_unit(&mut self) -> f32 {
-        self.game.world.random.unit()
+        self.game.world.random_mut().unit()
     }
 
     /// `Random`'s next number below `below`, from the world's generator: kept on the
@@ -855,7 +855,6 @@ mod tests {
         world.add_command(gossip, leaving.clone());
         world.start_next(gossip, &crate::game::NoTables);
         world.complete(gossip, SUCCESSFUL);
-        world.step += 1;
         crate::scripting::events::end_finished_commands(&mut world);
         assert!(world.idle(gossip));
         // Once only: its next COMPLETE's handler keeps what it queues (made active again, as only an active object steps:
@@ -865,7 +864,6 @@ mod tests {
         world.add_command(gossip, plain);
         world.start_next(gossip, &crate::game::NoTables);
         world.complete(gossip, SUCCESSFUL);
-        world.step += 1;
         crate::scripting::events::end_finished_commands(&mut world);
         assert_eq!(world.orders(gossip).unwrap().commands.len(), 1);
     }

@@ -603,7 +603,7 @@ fn melee_swing(
     let tables = f.game.tables();
     // The picker is held across the pick, which draws from the world's randoms.
     let mut swing_rows = std::mem::take(f.game.world.swing_rows_mut());
-    let row = swing_rows.pick(tables, object, result, mask, &mut f.game.world.random);
+    let row = swing_rows.pick(tables, object, result, mask, f.game.world.random_mut());
     *f.game.world.swing_rows_mut() = swing_rows;
     // `HasAnimation(row)` else Attack v1 (0x006A41A0).
     let row = if host.clip(row).is_some() { row } else { ATTACK_SWING };

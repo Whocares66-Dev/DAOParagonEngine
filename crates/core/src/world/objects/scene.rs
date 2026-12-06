@@ -325,9 +325,9 @@ pub fn scene_controlled_list(world: &World, model_loaded: impl Fn(u32) -> bool) 
 /// `SetVisible(0)`, so the object fades out as the pass's hides do; an activation is `SetVisible(1)` only for an object
 /// that is not scene-controlled, or is bound to the dialogue or cutscene running (`IsObjectInDialogOrCutscene`): any other
 /// scene-controlled object is left to the band pass, which the activation asks for at once (the timer
-/// `_g_lodManager_bandPassTimer`, 0x00C33B44, set to -1: [`crate::world::WorldState::band_pass_due`]) and which also puts the object back on
-/// its list (a deactivation takes it off). A creature or a placeable is scene-controlled (as its model loads,
-/// `SetSceneControlled` 0x00698E50).
+/// `_g_lodManager_bandPassTimer`, 0x00C33B44, set to -1: [`crate::game::performing::BandPassAsked`]) and which also
+/// puts the object back on its list (a deactivation takes it off). A creature or a placeable is scene-controlled (as its
+/// model loads, `SetSceneControlled` 0x00698E50).
 pub fn active_changed(world: &mut World, o: u32, active: bool) {
     let controlled = world
         .get(o)
@@ -345,7 +345,7 @@ pub fn active_changed(world: &mut World, o: u32, active: bool) {
             set_visible(world, o, true, 0.0, 0.0);
         }
         if controlled {
-            world.band_pass_due = true;
+            world.tell(crate::game::performing::BandPassAsked);
         }
     }
 }

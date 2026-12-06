@@ -10,7 +10,8 @@ impl World {
     /// clock (`ForScript_GetPlayTime` 0x0069D340 reads `g_eclipseGame`+0xB4's total), which the game's pause does not stop
     /// and no cap shortens, from the sample of the last reset or load.
     pub fn play_time(&self) -> f64 {
-        self.clock().frame_clock() - self.play_zero
+        let clock = self.clock();
+        clock.frame_clock() - clock.play_zero
     }
 
     /// `CCPlayer::ResetPlayTime` (0x0069D2B0): the total played back to 0 (+0x88)
@@ -19,7 +20,8 @@ impl World {
     /// GetPlayTime (0x0069D340) adds the whole seconds the clock has moved since its last sample, so what it reads after is
     /// the clock's whole seconds less the sample's: `play_zero` stands where the play time's truncation gives that.
     pub fn reset_play_time(&mut self) {
-        self.play_zero = self.clock().frame_clock().trunc();
+        let clock = self.clock_mut();
+        clock.play_zero = clock.frame_clock().trunc();
     }
 
     /// `CCPlayer::CreateHero` (0x0069D910) as far as the world holds it, before its template is laid over: a new creature

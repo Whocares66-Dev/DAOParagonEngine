@@ -56,11 +56,6 @@ pub struct World(bevy_ecs::world::World);
 #[derive(Debug, bevy_ecs::resource::Resource)]
 pub struct WorldState {
     pub(crate) module: u32,
-    /// The frame clock's reading at which the play time read 0 (`CCPlayer` +0x84, the sample `ResetPlayTime` 0x0069D2B0 takes,
-    /// less +0x88, the total a load brings): a load puts the play time to the seconds played the save kept.
-    pub play_zero: f64,
-    /// What `now` was at the last perception update, for the stealth countdowns' milliseconds (perception.rs).
-    pub perceive_clock: f64,
     /// What each area keeps of the objects in it, by the area's id (`CCArea`'s lists, teams and creature tree:
     /// [`crate::world::area_objects::Area`]).
     pub(crate) areas: std::collections::BTreeMap<u32, crate::world::area_objects::Area>,
@@ -68,13 +63,6 @@ pub struct WorldState {
     pub(crate) tag_index: crate::world::module::TagIndex,
     /// Each area's creatures as the same rebuild found them (`SceneCreatures`): a walker's sweep meets its area's.
     pub(crate) scene_creatures: crate::world::area::creature_tree::SceneCreatures,
-    /// The frame's number, moved on by `tick`: the objects' steps (`CCObject::StepCommands` 0x0073D320, once an update)
-    /// are told apart by it, so a command whose sub-actions are done ends at a later step than the one that finished
-    /// them (`World::complete`, `Object::finished`).
-    pub step: u64,
-    /// The scripts' random streams (`Random`, `RandomFloat`; random.rs): process-wide in the exe, so the host hands them
-    /// from each world to the next, seeded once at launch ([`Randoms::from_entropy`]).
-    pub random: Randoms,
     /// The events waiting: the order queued, the object each is delivered to, the event, and its caller (`CAIEvent` +0xC, the third argument of `AIMaster::AddEventDeltaTime` 0x0064ACE0:
     /// the object that queued it, which is not always the event's creator, and which a save writes as field 0x40F9).
     /// The last is set for an event whose due time the exe keeps with milliseconds outside a day (`WorldTimer::AddTime`
@@ -90,8 +78,6 @@ pub struct WorldState {
     /// The loading mode's own state: the arrival point and the save its routine works on
     /// ([`crate::game_modes::game_mode_loading::GameModeLoading`]).
     pub(crate) loading_mode: crate::game_modes::game_mode_loading::GameModeLoading,
-    /// Cutscenes the scripts asked to load (LoadCutscene), for the host to read (`Self::ask_cutscene`).
-    pub cutscenes_asked: Vec<(String, Vec<(String, u32)>)>,
     /// The hostiles dialogue mode deactivated (GameModeDialog +0x1B8), to be activated as it is left.
     dialog_deactivated: Vec<u32>,
     /// `ClientAIMaster`'s id list (app+0xC4): the objects set visible and not yet faded out, in the order each was put on it.
@@ -134,10 +120,6 @@ pub struct WorldState {
     /// The dialogue and GUI modes' own bytes their enter and leave read and the controller's take asks
     /// ([`crate::game_modes::enter_leave::ModeStates`]).
     pub(crate) modes: crate::game_modes::enter_leave::ModeStates,
-    /// The LodManager's pass runs at the next update, not at the end of its third of a second: the exe sets its timer
-    /// (`_g_lodManager_bandPassTimer`, 0x00C33B44) to -1 in `CCObject::SetActive(1)` (0x00698DD5), `CCParty::Add`
-    /// (0x00637786), `AddNonPartyFollower` (0x00634378) and `GameMode::Enter` (0x00694B99). The host's pass clears it.
-    pub band_pass_due: bool,
     /// Attackers whose deathblow ended (`Commands::DeathblowEnd` 0x00747360), waiting for their safe place
     /// (`Functions::deathblow_safe_places`).
     pub deathblow_ends: Vec<u32>,
@@ -188,11 +170,6 @@ pub struct WorldState {
     /// Every delivery at once as it was raised (the object, the event with its own script), for a test to read.
     #[cfg(test)]
     pub(crate) raised_now: Vec<(u32, Queued)>,
-    /// The point in the controlled creature's area layout (`[area +0x658] + 0x550`) that the band pass measures from
-    /// (`LodManager::UpdateOrigin` 0x006170B0) and `IsObjectNearCameraFocus` (0x007C4AE0) measures a floaty's range from: the
-    /// explore camera's focus, a conversation camera's or a cutscene's LOD position, whichever wrote it last. None: no layout
-    /// (the exe's null at 0x007C4B2D). The host writes it.
-    pub layout_origin: Option<Vec3>,
     /// A saved game's load, held from the reading of the save until its party is placed ([`crate::save::game_load`]).
     pub(crate) game_load: Option<crate::save::game_load::GameLoad>,
 }
@@ -219,13 +196,9 @@ impl Default for WorldState {
     fn default() -> Self {
         Self {
             module: OBJECT_INVALID,
-            play_zero: 0.0,
-            perceive_clock: 0.0,
             areas: Default::default(),
             tag_index: Default::default(),
             scene_creatures: Default::default(),
-            step: 0,
-            random: Randoms::default(),
             queue: Vec::new(),
             // `CSCommandHandler::CSCommandHandler` (0x00746840) starts the word at 1 (0x0074689C), so the first command is 1.
             next_command: 1,
@@ -238,7 +211,6 @@ impl Default for WorldState {
             clip_events: Default::default(),
             effects_requests: Vec::new(),
             loading_mode: Default::default(),
-            cutscenes_asked: Vec::new(),
             hostile: HashMap::new(),
             walk_grids: Default::default(),
             effect_events: Default::default(),
@@ -248,7 +220,6 @@ impl Default for WorldState {
             party_properties: crate::world::properties::definitions::party_list_without_tables(),
             released_walkers: Vec::new(),
             modes: Default::default(),
-            band_pass_due: false,
             deathblow_ends: Vec::new(),
             placement_snaps: Vec::new(),
             sync_requests: Vec::new(),
@@ -266,7 +237,6 @@ impl Default for WorldState {
             notes: Vec::new(),
             #[cfg(test)]
             raised_now: Vec::new(),
-            layout_origin: None,
             game_load: None,
         }
     }
@@ -390,6 +360,9 @@ impl std::fmt::Debug for World {
             .field("slice", self.slice())
             .field("swing_rows", self.swing_rows())
             .field("chanter_board", self.chanter_board())
+            .field("random", self.random())
+            .field("layout_origin", &self.layout_origin())
+            .field("cutscenes_asked", &self.cutscenes_asked())
             .finish()
     }
 }
@@ -437,6 +410,9 @@ impl World {
         ecs.insert_resource(crate::conversation::state::ConversationState::default());
         ecs.insert_resource(crate::world::state::death_effect::Deaths::default());
         ecs.insert_resource(crate::game::combat::perception::Tracking::default());
+        ecs.insert_resource(Randoms::default());
+        ecs.insert_resource(crate::game::performing::LayoutOrigin::default());
+        ecs.insert_resource(crate::game_modes::game_mode_controller::CutscenesAsked::default());
         told::register(ecs);
         let world = Self::from_ecs_mut(ecs);
         world.module = world.add(ObjectType::Module, "", "", OBJECT_INVALID, Vec3::ZERO);
@@ -489,6 +465,9 @@ impl World {
         world.take_resource::<crate::ai::ai_slice::SliceState>(&mut self);
         world.take_resource::<crate::game::combat::attack::swing_row::CombatAnimPicker>(&mut self);
         world.take_resource::<crate::game::chanters::ChanterBoardKept>(&mut self);
+        world.take_resource::<Randoms>(&mut self);
+        world.take_resource::<crate::game::performing::LayoutOrigin>(&mut self);
+        world.take_resource::<crate::game_modes::game_mode_controller::CutscenesAsked>(&mut self);
         world
     }
 
@@ -518,8 +497,8 @@ impl World {
     }
 
     /// This world with its state changed by `set`: what a struct literal over a default world was when the state was the
-    /// world's own fields (`World { band_pass_due: false, ..World::default() }` is
-    /// `World::default().with(|s| s.band_pass_due = false)`).
+    /// world's own fields (`World { pools_due: true, ..World::default() }` is
+    /// `World::default().with(|s| s.pools_due = true)`).
     pub fn with(mut self, set: impl FnOnce(&mut WorldState)) -> World {
         let state: &mut WorldState = &mut self;
         set(state);
@@ -556,7 +535,19 @@ impl World {
 
     /// `Random`'s next number below `below`, from the world's generator, which goes on from one script run to the next.
     pub fn random_below(&mut self, below: i32) -> i32 {
-        self.random.below(below)
+        self.random_mut().below(below)
+    }
+
+    /// The scripts' and the engine's random streams ([`Randoms`]): process-wide in the exe, so a host hands them from
+    /// each world to the next, seeded once at launch ([`Randoms::from_entropy`]); a resource of the Bevy world beside
+    /// the state, which a system that draws takes alone (`ResMut<Randoms>`).
+    pub fn random(&self) -> &Randoms {
+        self.0.resource::<Randoms>()
+    }
+
+    /// [`World::random`], to draw from.
+    pub fn random_mut(&mut self) -> &mut Randoms {
+        self.0.resource_mut::<Randoms>().into_inner()
     }
 
     /// `ScriptBackend::ForScript_LogStoryEvent` (0x00643BF0): an element appended to the save record's story-so-far list
@@ -603,8 +594,8 @@ mod tests {
         let mut made = World::default();
         let thing = made.add(ObjectType::Placeable, "made_thing", "made", made.module(), Vec3::ZERO);
         made.clock_mut().now = MADE_AT;
-        made.random.seed(SEEDS);
-        let (hero, module, randoms) = (made.hero(), made.module(), made.random);
+        made.random_mut().seed(SEEDS);
+        let (hero, module, randoms) = (made.hero(), made.module(), *made.random());
         let mut ecs = bevy_ecs::world::World::new();
         let installed = World::install(&mut ecs);
         let area = installed.module();
@@ -623,7 +614,7 @@ mod tests {
             (world.hero(), world.module(), world.clock().now),
             (hero, module, MADE_AT)
         );
-        assert_eq!(world.random, randoms, "the random streams whole");
+        assert_eq!(*world.random(), randoms, "the random streams whole");
         assert!(ecs.contains_resource::<HostOwn>(), "the host's resource stays");
         assert!(ecs.get::<Drawing>(drawing).is_some(), "the host's entity stays");
     }
@@ -779,22 +770,22 @@ mod tests {
             }
             entered
         }
-        let mut w = World::default().with(|s| s.band_pass_due = false);
+        let mut w = World::default().without_band_pass();
         loading_entered(&mut w);
         w.switch_mode_at_once(GameMode::Loading, true);
         assert_eq!(w.game_mode_controller().mode(), GameMode::Loading);
-        assert!(w.band_pass_due, "the base enter asks the band pass");
+        assert!(w.band_pass_asked(), "the base enter asks the band pass");
         assert_eq!(
             loading_entered(&mut w),
             1,
             "a switch into a mode: the host seeds its idle cursor"
         );
 
-        w.band_pass_due = false;
+        w.forget_band_pass();
         w.interface_mut().loading.interruptible = true;
         w.set_loading_lod();
         w.switch_mode_at_once(GameMode::Loading, true);
-        assert!(w.band_pass_due, "a forced re-entry enters again");
+        assert!(w.band_pass_asked(), "a forced re-entry enters again");
         assert_eq!(loading_entered(&mut w), 1, "a forced re-entry is a switch again");
         assert!(!w.interface().loading.interruptible);
         assert!(!w.interface().loading_lod);
@@ -804,20 +795,20 @@ mod tests {
     /// mode already current included.
     #[test]
     fn game_mode_enter_0x00694ae0_asks_the_band_pass_on_every_enter() {
-        let mut w = World::default().with(|s| s.band_pass_due = false);
+        let mut w = World::default().without_band_pass();
         w.switch_mode_at_once(GameMode::Combat, true);
-        assert!(w.band_pass_due);
-        w.band_pass_due = false;
+        assert!(w.band_pass_asked());
+        w.forget_band_pass();
         w.switch_mode_at_once(GameMode::Combat, true);
         assert_eq!(w.game_mode_controller().mode(), GameMode::Combat);
-        assert!(w.band_pass_due, "the same mode forced again is entered again");
+        assert!(w.band_pass_asked(), "the same mode forced again is entered again");
         // A switch to no mode enters none (0x00641E50), so asks none.
         w.switch_mode_at_once(GameMode::Dialog, true);
         w.set_game_mode(GameMode::Invalid, false);
-        w.band_pass_due = false;
+        w.forget_band_pass();
         w.leave_dialogue();
         assert_eq!(w.game_mode_controller().mode(), GameMode::Invalid);
-        assert!(!w.band_pass_due);
+        assert!(!w.band_pass_asked());
     }
 }
 
@@ -830,8 +821,8 @@ mod explore_enter_tests {
     /// `GameMode::Enter` (0x00694AE0, called first at 0x0070E849) asks for the band pass.
     #[test]
     fn game_mode_explore_enter_0x0070e820_runs_game_mode_enter_which_asks_the_band_pass() {
-        let mut w = World::default().with(|s| s.band_pass_due = false);
+        let mut w = World::default().without_band_pass();
         w.switch_mode_at_once(GameMode::Combat, false);
-        assert!(w.band_pass_due);
+        assert!(w.band_pass_asked());
     }
 }

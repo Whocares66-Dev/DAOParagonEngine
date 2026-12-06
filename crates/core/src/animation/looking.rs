@@ -530,7 +530,7 @@ impl LookAt {
         if acquire {
             let globals = self.globals;
             self.glance
-                .acquire(&mut self.aim, &mut self.parts, target, &globals, &mut world.random);
+                .acquire(&mut self.aim, &mut self.parts, target, &globals, world.random_mut());
         }
         if hold {
             return;
@@ -560,7 +560,7 @@ impl LookAt {
             frame.object == Some(frame.player),
             frame.player,
             &globals,
-            &mut world.random,
+            world.random_mut(),
         );
         let filled: AttackSlot = frame.object.map(|me| attack_slot(world, me)).unwrap_or_default();
         let world = &*world;

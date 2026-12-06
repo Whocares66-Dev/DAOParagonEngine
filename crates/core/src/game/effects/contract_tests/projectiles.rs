@@ -1335,19 +1335,19 @@ fn a_stop_draws_the_c_runtimes_rand_once() {
             me,
         )
     });
-    let before = w.random;
+    let before = *w.random();
     // The launch, then a step through clear air.
     for _ in 0..2 {
         clear_frame_of(&mut w, FRAME);
     }
     assert!(w.get(p).is_some());
-    assert_eq!(w.random, before, "no stop, no draw");
+    assert_eq!(*w.random(), before, "no stop, no draw");
     let mut wall = |_: Vec3, to: Vec3, _: u32| Some((to, Struck::Wall { surface: None }));
     frame_with(&mut w, FRAME, &mut wall, &mut |_, _, _, _| Vec::new());
     assert!(w.get(p).is_none());
     let mut after = before;
     after.crt_rand();
-    assert_eq!(w.random, after, "one draw of the C runtime's rand, nothing else moved");
+    assert_eq!(*w.random(), after, "one draw of the C runtime's rand, nothing else moved");
 }
 
 /// If a projectile's row has no DynamicCollisions, then the projectile shall never ask an object ray nor raise an

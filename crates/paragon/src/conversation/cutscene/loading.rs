@@ -48,7 +48,7 @@ pub(super) fn read_line_cut(conversation: &[u8], line: u32) -> Result<Cutscene, 
 /// none and nothing happens (no event 60, #367 review 3.4); one that loads asks for mode 5 (`World::load_cutscene`), taken by
 /// the controller's next update, or on the stack behind the mode playing.
 pub(crate) fn take_asked(world: &mut paragon_core::world::World, install: &daolib_sys::Index, area_shown: bool) {
-    for (name, pairs) in std::mem::take(&mut world.cutscenes_asked) {
+    for (name, pairs) in std::mem::take(world.cutscenes_asked_mut()) {
         let stem = name.strip_suffix(".cut").unwrap_or(&name);
         let bytes = install.read(&format!("{stem}.cut")).ok();
         // `Load` reads the file's area-required byte (field 5019, 1 where unwritten); a file Paragon's reader cannot read
@@ -526,6 +526,46 @@ pub(super) fn prepare(
             playing.name,
             actor.name,
             acted.clips.len()
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Fixture: the frames that pass before the loader can run, more than a message's two updates.
+    const FRAMES_WAITED: usize = 3;
+    /// Fixture: a cut the install has none of.
+    const ASKED: &str = "no_such_cut.cut";
+
+    /// When a script asks for a cut (LoadCutscene) before the host's loader can read it (no install or no area to show
+    /// yet: the app's start, a load's frames), the request shall wait for it through the frames that pass, and be read
+    /// when the loader first runs: a request made before its taker exists is not lost (plan-boundary §4).
+    #[test]
+    fn a_cutscene_asked_before_its_loader_runs_is_read_when_it_runs() {
+        let mut app = App::new();
+        seam::rules_into(app.world_mut(), paragon_core::world::World::default());
+        app.init_resource::<Cutscenes>().add_systems(Update, load);
+        seam::rules_mut(app.world_mut()).ask_cutscene(ASKED.to_owned(), Vec::new());
+        for _ in 0..FRAMES_WAITED {
+            app.update();
+        }
+        assert_eq!(
+            seam::rules(app.world()).cutscenes_asked(),
+            [(ASKED.to_owned(), Vec::<(String, u32)>::new())],
+            "kept for the loader"
+        );
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        app.insert_resource(crate::world::level::Install(install))
+            .insert_resource(crate::world::level::AreaToShow(None))
+            .init_resource::<ScriptCache>();
+        app.update();
+        assert!(
+            seam::rules(app.world()).cutscenes_asked().is_empty(),
+            "read by the loader once it runs"
         );
     }
 }

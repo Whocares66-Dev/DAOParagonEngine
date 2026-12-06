@@ -275,7 +275,7 @@ pub fn add_non_party_follower(world: &mut World, o: u32) -> bool {
     if !active {
         world.set_active(o, true);
     }
-    world.band_pass_due = true; // 0x00634378
+    world.tell(crate::game::performing::BandPassAsked); // 0x00634378
     true
 }
 
@@ -518,7 +518,7 @@ fn add(game: &mut Game<'_>, o: u32) {
     if !game.world.activity(o).is_some_and(|c| c.is_active()) {
         through_functions(game, |f| script_commands::set_active(&mut f.game, o, true));
     }
-    game.world.band_pass_due = true;
+    game.world.tell(crate::game::performing::BandPassAsked);
     perception::refresh_survival(game.world, game.tables());
 }
 

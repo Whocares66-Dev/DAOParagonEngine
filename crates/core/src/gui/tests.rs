@@ -2288,9 +2288,9 @@ fn load_cutscene_0x0066d230_takes_the_cut_as_a_resource() {
         LOAD_CUTSCENE,
         &load_cutscene_args("bhmcs_intro.cut", c, 1, &[], &[], 0),
     );
-    assert_eq!(w.cutscenes_asked.len(), 1, "the cut is asked for");
-    assert_eq!(w.cutscenes_asked[0].0, "bhmcs_intro.cut");
-    assert!(w.cutscenes_asked[0].1.is_empty(), "no tag, no binding (0x0066D491)");
+    assert_eq!(w.cutscenes_asked().len(), 1, "the cut is asked for");
+    assert_eq!(w.cutscenes_asked()[0].0, "bhmcs_intro.cut");
+    assert!(w.cutscenes_asked()[0].1.is_empty(), "no tag, no binding (0x0066D491)");
 }
 
 /// LoadCutscene's arguments in the exe's pop order: a resource (0x0066D2A3), an object (0x0066D2E3), an int
@@ -2340,7 +2340,7 @@ fn load_cutscene_0x0066d230_pops_its_six_arguments_only() {
         .run(&script, &mut crate::scripting::delivery::functions(&mut w))
         .unwrap();
     assert_eq!(machine.stack(), [Value::Int(99)], "only the six arguments are popped");
-    assert_eq!(w.cutscenes_asked, [("cut".to_owned(), vec![("a".to_owned(), c)])]);
+    assert_eq!(w.cutscenes_asked(), [("cut".to_owned(), vec![("a".to_owned(), c)])]);
 }
 
 /// LoadCutscene binds each tag of the fourth argument to the object at the same index of the fifth (the loop at
@@ -2359,7 +2359,7 @@ fn load_cutscene_0x0066d230_binds_each_tag_to_the_object_at_its_index() {
         &load_cutscene_args("cut", c, 1, &["first", "second", "third"], &[b, a, c], 0),
     );
     assert_eq!(
-        w.cutscenes_asked,
+        w.cutscenes_asked(),
         [(
             "cut".to_owned(),
             vec![
@@ -2397,8 +2397,8 @@ fn load_cutscene_0x0066d230_ignores_its_player_and_flags() {
         LOAD_CUTSCENE,
         &load_cutscene_args("cut", OBJECT_INVALID, 7, &["t"], &[c], -3),
     );
-    assert_eq!(w.cutscenes_asked.len(), 3);
-    assert!(w.cutscenes_asked.iter().all(|r| *r == w.cutscenes_asked[0]));
+    assert_eq!(w.cutscenes_asked().len(), 3);
+    assert!(w.cutscenes_asked().iter().all(|r| *r == w.cutscenes_asked()[0]));
     assert_eq!(
         w.game_mode_controller().mode(),
         World::default().game_mode_controller().mode(),
@@ -2416,8 +2416,8 @@ fn a_cutscene_asked_switches_no_mode_until_loaded() {
     world.ask_cutscene("broken".into(), Vec::new());
     assert_eq!(world.game_mode_controller().mode(), GameMode::Explore);
     assert!(told(&mut world).is_empty());
-    assert_eq!(world.cutscenes_asked.len(), 1);
-    let (name, replacements) = world.cutscenes_asked.remove(0);
+    assert_eq!(world.cutscenes_asked().len(), 1);
+    let (name, replacements) = world.cutscenes_asked_mut().remove(0);
     world.load_cutscene(name, replacements);
     assert_eq!(
         world.game_mode_controller().mode(),

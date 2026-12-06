@@ -70,7 +70,7 @@ pub struct Stage {
 impl FromWorld for Stage {
     fn from_world(world: &mut World) -> Self {
         let script = rules::rules_mut(world);
-        let doll = paragon_core::gui::paperdoll::Paperdoll::new(|| script.random.crt_rand());
+        let doll = paragon_core::gui::paperdoll::Paperdoll::new(|| script.random_mut().crt_rand());
         Self {
             doll,
             was_open: false,
@@ -239,7 +239,7 @@ fn open_creation(world: &mut World) {
                 .map(|w| waypoint(w.at, w.turn))
                 .or_else(|| Some(waypoint(MARK, MARK_TURN)));
             let script = rules::rules_mut(world);
-            stage.construct(|| script.random.crt_rand());
+            stage.construct(|| script.random_mut().crt_rand());
             stage.opened(mark);
             // The creature the screen is given is default_player's: a human man in the common clothes, which the game
             // shows from the first page (the template's race, gender, appearance and equipment).
@@ -387,7 +387,7 @@ fn twitch_figure(
     time: Res<Time<Real>>,
     tree: Res<SharedTree>,
     mut stage: ResMut<Stage>,
-    mut state: rules::StateMut,
+    mut random: ResMut<paragon_core::random::Randoms>,
     mut figures: Query<(Entity, &Performer, &mut AnimationPlayer, &mut ClipSet), With<Paperdoll>>,
     mut bodies: crate::creature::clipset::RowsMut,
 ) {
@@ -416,7 +416,7 @@ fn twitch_figure(
     if !paragon_core::gui::paperdoll::update_runs(&tree.0.lock().unwrap()) {
         return;
     }
-    let Some(row) = stage.twitch(dt, || state.random.crt_rand()) else {
+    let Some(row) = stage.twitch(dt, || random.crt_rand()) else {
         return;
     };
     if let Some((entity, performer, player, transitions)) = figure.as_mut()

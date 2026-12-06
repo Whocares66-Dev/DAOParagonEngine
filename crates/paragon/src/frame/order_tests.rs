@@ -92,13 +92,9 @@ fn the_interfaces_update_follows_the_modes() {
     assert_eq!(app.world().resource::<Ran>().0, ["input", "world", "mode", "interface"]);
 }
 
-/// When the game's plugins are built headless (every plugin main.rs adds but those that need the renderer's device, a
-/// window, the audio device, the install or the network), every schedule they fill (the main schedules, the start-up
-/// ones, the state transitions' and the world pass's own) shall initialize: no system holds two parameters that conflict
-/// (a `&World` beside a writer, Bevy's B0001), and no schedule's graph is refused. The game's frame is built so at its
-/// first run; this builds it without one.
-#[test]
-fn every_frame_schedule_of_the_game_initializes() {
+/// The game's plugins built headless: every plugin main.rs adds but those that need the renderer's device, a window,
+/// the audio device, the install or the network.
+fn game_app() -> App {
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
         .add_plugins(crate::render::distortion_mask::DistortionMaskPlugin)
@@ -162,6 +158,16 @@ fn every_frame_schedule_of_the_game_initializes() {
             crate::world::room_anim::RoomAnimationPlugin,
         ))
         .add_plugins(crate::modes::ModesPlugin);
+    app
+}
+
+/// When the game's plugins are built headless ([`game_app`]), every schedule they fill (the main schedules, the
+/// start-up ones, the state transitions' and the world pass's own) shall initialize: no system holds two parameters
+/// that conflict (a `&World` beside a writer, Bevy's B0001), and no schedule's graph is refused. The game's frame is
+/// built so at its first run; this builds it without one.
+#[test]
+fn every_frame_schedule_of_the_game_initializes() {
+    let mut app = game_app();
     // Each schedule taken out alone (`schedule_scope`), so that a system's initialization that adds a schedule of its own
     // finds the schedules' resource in place.
     let labels: Vec<_> = app
@@ -177,4 +183,65 @@ fn every_frame_schedule_of_the_game_initializes() {
             }
         });
     }
+}
+
+/// Stands for the world pass's draws (core's rules in `GameModeController::Update` 0x00641F90): a system of the pass's
+/// set that takes the world's random streams.
+fn a_world_pass_draw(_random: ResMut<paragon_core::random::Randoms>) {}
+
+/// When the game's frame is built ([`game_app`]), every system that takes the world's random streams
+/// (`ResMut<Randoms>`: the paperdoll's making and twitch, the controlled creature's and the picker's clones' looks, the
+/// map's stamps) shall have an order against the world pass, in it or after it, as the exe's draws of the mode's update
+/// and of the interface's come after `GameModeController::Update` (0x00641F90) in its frame (#577): a draw with none
+/// would take its numbers before or after the pass's as the schedule's build happens to order them, and every later
+/// draw of the frame with it. A system that reaches the streams through the whole world (exclusive) is the order
+/// check's ([`unordered_world_writers`]).
+#[test]
+fn every_system_taking_the_randoms_is_ordered_against_the_world_pass() {
+    let mut app = game_app();
+    app.add_systems(Update, a_world_pass_draw.in_set(WorldPassSet));
+    let pass = IntoSystem::into_system(a_world_pass_draw).system_type();
+    let (takers, unordered) = app.world_mut().schedule_scope(Update, |world, schedule| {
+        if let Err(error) = schedule.initialize(world) {
+            panic!("the schedule does not build: {error}");
+        }
+        let randoms = world
+            .component_id::<paragon_core::random::Randoms>()
+            .expect("registered by the systems that take it");
+        // Each system's name, whether it is the pass's draw, and whether it takes the streams.
+        let systems: bevy::platform::collections::HashMap<_, (String, bool, bool)> = schedule
+            .systems_with_access()
+            .expect("initialized")
+            .map(|(key, system)| {
+                let takes = match system.access() {
+                    bevy::ecs::system::SystemAccess::Shared(access) => access.combined_access().has_write(randoms),
+                    _ => false,
+                };
+                (key, (system.name().to_string(), system.system_type() == pass, takes))
+            })
+            .collect();
+        let takers: Vec<String> = systems
+            .values()
+            .filter(|(_, is_pass, takes)| *takes && !is_pass)
+            .map(|(name, ..)| name.clone())
+            .collect();
+        let is_pass = |key: &bevy::ecs::schedule::SystemKey| systems.get(key).is_some_and(|(_, is_pass, _)| *is_pass);
+        let name =
+            |key: &bevy::ecs::schedule::SystemKey| systems.get(key).map(|(name, ..)| name.clone()).unwrap_or_default();
+        let unordered: Vec<String> = schedule
+            .graph()
+            .conflicting_systems()
+            .0
+            .iter()
+            .filter(|(_, _, on)| on.contains(&randoms))
+            .filter_map(|(a, b, _)| match (is_pass(a), is_pass(b)) {
+                (true, false) => Some(name(b)),
+                (false, true) => Some(name(a)),
+                _ => None,
+            })
+            .collect();
+        (takers, unordered)
+    });
+    assert!(!takers.is_empty(), "the frame has systems that draw");
+    assert!(unordered.is_empty(), "drawing with no order against the world pass: {unordered:?}");
 }

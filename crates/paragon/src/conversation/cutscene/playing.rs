@@ -843,9 +843,9 @@ impl Playing {
             let t = self.player.time();
             // The world's streams lent to the step: a shake made in it draws the CRT stream (`CutsceneShake_MakeNoise`
             // 0x00A3C530), where the frame's other callers of `rand` find it.
-            let random = std::cell::Cell::new(world.random);
+            let random = std::cell::Cell::new(*world.random());
             self.step_to(t, step.dt, step.play_all, &random);
-            world.random = random.get();
+            *world.random_mut() = random.get();
             self.start_actions(step.play_all, before, t);
         }
         update

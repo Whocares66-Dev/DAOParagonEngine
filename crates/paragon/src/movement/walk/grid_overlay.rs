@@ -278,7 +278,7 @@ pub(crate) fn click_route(world: &mut World, scene: &mut SystemState<ClickScene>
             place.truncate().core(),
             hit.core(),
             Some(&crate::movement::walkgrid::SceneOf(ground.as_ref())),
-            &mut rules::rules_mut(world).random,
+            rules::rules_mut(world).random_mut(),
         ) {
             Some(path) => {
                 {
@@ -309,7 +309,7 @@ pub(crate) fn click_route(world: &mut World, scene: &mut SystemState<ClickScene>
             Some(&crate::movement::walkgrid::SceneOf(
                 crate::movement::ground::current().as_ref(),
             )),
-            &mut rules::rules_mut(world).random,
+            rules::rules_mut(world).random_mut(),
         ) {
             Some(path) => {
                 let length: f32 = path.windows(2).map(|w| w[0].distance(w[1])).sum();

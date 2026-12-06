@@ -845,7 +845,7 @@ fn out_of_combat_the_list_is_judged_and_in_combat_it_goes_to_the_reaction() {
         on_game(&mut w, None, |f| way_step(f, walker, Vec3::Y, true, &mut blocked)),
         Verdict::Blocked
     );
-    assert_eq!((blocked, w.random), (want, streams));
+    assert_eq!((blocked, *w.random()), (want, streams));
 }
 
 /// If the walker is in no room, then in combat the in-the-way handler shall neither list anyone nor react, drawing nothing.
@@ -854,7 +854,7 @@ fn out_of_combat_the_list_is_judged_and_in_combat_it_goes_to_the_reaction() {
 fn in_combat_a_walker_in_no_room_does_nothing() {
     let mut w = World::default();
     let (walker, _) = walker_and_member_ahead(&mut w);
-    let streams = w.random;
+    let streams = *w.random();
     let mut blocked = Blocked::Clear;
     let verdict = on_game(&mut w, None, |f| {
         let at = f.game.world.place(walker).unwrap().position;
@@ -871,7 +871,7 @@ fn in_combat_a_walker_in_no_room_does_nothing() {
         )
     });
     assert_eq!((verdict, blocked), (Verdict::Clear, Blocked::Clear));
-    assert_eq!(w.random, streams);
+    assert_eq!(*w.random(), streams);
 }
 
 /// Out of combat, the in-the-way handler shall never mind a ghost walker's way: clear, no one pushed; in combat its list
@@ -927,7 +927,7 @@ const REPATH_LESS_EACH: i32 = 20;
 /// What the reaction's roll (0x007A3B43-0x007A3B7A) makes of `n` creatures in the way from the world's streams as they
 /// stand: a roll below 100 at most 50 - 20 (n - 1) searches again, else the wait stream's wait; and the streams after.
 fn rolled(w: &World, n: i32) -> (Blocked, crate::random::Randoms) {
-    let mut r = w.random;
+    let mut r = *w.random();
     let roll = r.random_below(ROLL_RANGE) as i32;
     let b = if roll <= REPATH_CHANCE - (n - 1) * REPATH_LESS_EACH {
         Blocked::Repath
@@ -969,11 +969,11 @@ fn the_reaction_leaves_all_alone_unless_clear_and_minded() {
             make_ghost(&mut w, a);
         }
         let list: Vec<u32> = case.list.iter().map(|n| if *n == "b" { b } else { ghost }).collect();
-        let streams = w.random;
+        let streams = *w.random();
         let mut blocked = case.state;
         react(&mut w, &mut blocked, a, &list);
         assert_eq!(blocked, case.state, "{}", case.name);
-        assert_eq!(w.random, streams, "{}", case.name);
+        assert_eq!(*w.random(), streams, "{}", case.name);
     }
 }
 
@@ -1025,7 +1025,7 @@ fn between_party_members_control_then_slot_decide() {
         },
     ];
     for case in cases {
-        let mut after = w.random;
+        let mut after = *w.random();
         let want = if case.repaths {
             Blocked::Repath
         } else {
@@ -1034,7 +1034,7 @@ fn between_party_members_control_then_slot_decide() {
         let mut blocked = Blocked::Clear;
         react(&mut w, &mut blocked, case.walker, &[case.met]);
         assert_eq!(blocked, want, "{}", case.name);
-        assert_eq!(w.random, after, "{}: the wait drawn alone", case.name);
+        assert_eq!(*w.random(), after, "{}: the wait drawn alone", case.name);
         if let Blocked::Waiting(t) = blocked {
             assert!((200..400).contains(&t), "{}: {t}", case.name);
         }
@@ -1065,7 +1065,7 @@ fn otherwise_a_roll_by_the_lists_length_decides() {
                 let (want, streams) = rolled(&w, n as i32);
                 let mut blocked = Blocked::Clear;
                 react(&mut w, &mut blocked, hero, &list);
-                assert_eq!((blocked, w.random), (want, streams), "{b} {n}");
+                assert_eq!((blocked, *w.random()), (want, streams), "{b} {n}");
                 match blocked {
                     Blocked::Waiting(t) => assert!((200..400).contains(&t)),
                     _ => assert!(n < 4, "from four in the way it always waits"),
@@ -1091,16 +1091,16 @@ fn the_reaction_minds_only_the_first_entry() {
         let mut blocked = Blocked::Clear;
         react(&mut w, &mut blocked, one, &[stranger, hero]);
         assert_eq!(
-            (blocked, w.random),
+            (blocked, *w.random()),
             (want, streams),
             "a stranger first: the roll over two"
         );
     }
-    let streams = w.random;
+    let streams = *w.random();
     let mut blocked = Blocked::Clear;
     react(&mut w, &mut blocked, hero, &[one, ghost]);
     assert_eq!(
-        (blocked, w.random),
+        (blocked, *w.random()),
         (Blocked::Repath, streams),
         "a member first: the members' rule"
     );

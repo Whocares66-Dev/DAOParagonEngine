@@ -1065,7 +1065,6 @@ mod tests {
             });
         w.start_next(p, &crate::game::NoTables);
         w.complete(p, crate::game::commands::SUCCESSFUL);
-        w.step += 1;
         let mut f = crate::scripting::delivery::functions(&mut w);
         update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
         assert_eq!(w.slice().list(0), &[p], "the placeable is level 0's");
@@ -1221,7 +1220,6 @@ mod tests {
         );
         assert!(w.start_next(p, &crate::game::NoTables).is_some());
         w.complete(p, crate::game::commands::SUCCESSFUL);
-        w.step += 1;
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.scripts = Some(&mut scripts);
         update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
@@ -1327,7 +1325,6 @@ mod tests {
         );
         w.start_next(i, &crate::game::NoTables);
         w.complete(i, crate::game::commands::SUCCESSFUL);
-        w.step += 1;
         i
     }
 
@@ -1443,7 +1440,6 @@ mod tests {
         w.start_next(t, &crate::game::NoTables);
         w.complete(t, crate::game::commands::SUCCESSFUL);
         w.activity_mut(t).unwrap().active = active;
-        w.step += 1;
         t
     }
 
@@ -1610,7 +1606,6 @@ mod tests {
         let mut w = World::default();
         let lasting = aoe(&mut w, 60_000);
         let spent = aoe(&mut w, 0);
-        w.step += 1;
         let mut f = crate::scripting::delivery::functions(&mut w);
         update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
         assert!(

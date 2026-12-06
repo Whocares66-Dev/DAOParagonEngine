@@ -168,7 +168,6 @@ mod tests {
         assert_eq!((first.kind, first.ints.as_slice()), (14, &[640, 1, 0, 1][..]));
         world.complete(creature, 1);
         // Its end at the next step's head runs COMMAND_COMPLETE (36) at once: the script ran again and queued two more.
-        world.step += 1;
         crate::scripting::events::end_finished_commands(&mut world);
         let done = world.take_delivered_now();
         assert_eq!(done.ran[0].2, 36);

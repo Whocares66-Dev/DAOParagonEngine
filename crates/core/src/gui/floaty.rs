@@ -3305,7 +3305,7 @@ mod tests {
         let c = ids[0];
         let hero = h.w.hero();
         h.w.put_in_area(hero, 1);
-        h.w.layout_origin = Some(Vec3::ZERO);
+        *h.w.layout_origin_mut() = Some(Vec3::ZERO);
         crate::test_support::set_health(&mut h.w, c, 5.0);
         h.w.creature_data_mut(c).seen_by_party = true;
         h.w.switch_mode_at_once(GameMode::Explore, true);
@@ -3455,7 +3455,7 @@ mod tests {
         let (mut h, ids) = host(3);
         let hero = h.w.hero();
         h.w.put_in_area(hero, 1);
-        h.w.layout_origin = Some(Vec3::ZERO);
+        *h.w.layout_origin_mut() = Some(Vec3::ZERO);
         for &id in &ids {
             crate::test_support::set_health(&mut h.w, id, 5.0);
             h.w.creature_data_mut(id).seen_by_party = true;
@@ -3976,7 +3976,7 @@ mod tests {
             Vec3::ZERO,
         );
         h.w.put_in_area(hero, area);
-        h.w.layout_origin = Some(Vec3::ZERO);
+        *h.w.layout_origin_mut() = Some(Vec3::ZERO);
         let c = h.w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
         crate::world::objects::scene::set_visible(&mut h.w, c, true, 0.0, 0.0);
         (h, c)

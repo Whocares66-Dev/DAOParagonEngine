@@ -110,8 +110,18 @@ impl World {
     /// goal's candidates).
     pub(crate) fn walk_grid_and_random(&mut self, object: u32) -> (Option<&mut WalkGrid>, &mut crate::random::Randoms) {
         let area = self.place(object).map(|o| o.area);
-        let state = &mut **self;
-        (area.and_then(|a| state.walk_grids.get_mut(a)), &mut state.random)
+        let cell = self.ecs_mut().as_unsafe_world_cell();
+        // SAFETY: the cell is made from the world's exclusive borrow, which the two answers live within, and it hands
+        // out two different resources, each once, so neither aliases the other or any other borrow of the world.
+        let (state, random) = unsafe {
+            (
+                cell.get_resource_mut::<crate::world::WorldState>(),
+                cell.get_resource_mut::<crate::random::Randoms>(),
+            )
+        };
+        let state = state.expect("the rules' state").into_inner();
+        let random = random.expect("the rules' random streams").into_inner();
+        (area.and_then(|a| state.walk_grids.get_mut(a)), random)
     }
 
     /// `area`'s layout read: its grid in place of the area left's, with the install's placeable `types`

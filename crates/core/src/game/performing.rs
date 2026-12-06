@@ -948,12 +948,61 @@ pub struct LodManager {
 }
 
 /// `LodManager::UpdateOrigin` 0x006170B0: the point a due pass measures from, the controlled creature's area's layout
-/// point (`[area +0x658] + 0x550`, [`crate::world::WorldState::layout_origin`](crate::world::WorldState::layout_origin)). None, and no rebuild, where there
-/// is no controlled creature's area (`GetControlledCreatureArea` 0x005D6B30 null, the JZ at 0x006170C3) or it has no
-/// layout (+0x658 null, the JZ at 0x006170CD).
+/// point (`[area +0x658] + 0x550`, [`LayoutOrigin`]). None, and no rebuild, where there is no controlled creature's
+/// area (`GetControlledCreatureArea` 0x005D6B30 null, the JZ at 0x006170C3) or it has no layout (+0x658 null, the JZ at
+/// 0x006170CD).
 pub fn update_origin(world: &World) -> Option<Vec3> {
     crate::game::party::selection::get_controlled_creature_area(world)?;
-    world.layout_origin
+    world.layout_origin()
+}
+
+/// The point in the controlled creature's area layout (`[area +0x658] + 0x550`) that the band pass measures from
+/// ([`update_origin`], `LodManager::UpdateOrigin` 0x006170B0) and `IsObjectNearCameraFocus` (0x007C4AE0) measures a
+/// floaty's range from: the explore camera's focus, a conversation camera's or a cutscene's LOD position, whichever
+/// wrote it last. None: no layout (the exe's null at 0x007C4B2D). The host's band pass writes it. One resource of the
+/// Bevy world under [`World`], the level of detail's concern of what `WorldState` held (#532), reached through
+/// [`World::layout_origin`] and [`World::layout_origin_mut`]; a world moved in or a module unloaded brings its own.
+#[derive(Debug, Clone, Copy, Default, PartialEq, bevy_ecs::resource::Resource)]
+pub struct LayoutOrigin(pub Option<Vec3>);
+
+/// The LodManager's pass asked to run at its next update, not at the end of its third of a second: the exe writes its
+/// timer (`_g_lodManager_bandPassTimer`, 0x00C33B44) -1 in `CCObject::SetActive(1)` (0x00698DD5), `CCParty::Add`
+/// (0x00637786), `AddNonPartyFollower` (0x00634378) and `GameMode::Enter` (0x00694B99). Told to the host
+/// ([`World::tell`]), whose band pass reads it each frame at `LodManager::Update`'s point and asks its countdown
+/// ([`LodManager::ask`]): the -1 waits there for the next update, as the exe's timer does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, bevy_ecs::message::Message)]
+pub struct BandPassAsked;
+
+impl World {
+    /// The layout's point the band pass measures from ([`LayoutOrigin`]).
+    pub fn layout_origin(&self) -> Option<Vec3> {
+        self.ecs().resource::<LayoutOrigin>().0
+    }
+
+    /// [`World::layout_origin`], to write it.
+    pub fn layout_origin_mut(&mut self) -> &mut Option<Vec3> {
+        &mut self.ecs_mut().resource_mut::<LayoutOrigin>().into_inner().0
+    }
+
+    /// Whether the band pass has been asked ([`BandPassAsked`]) since the world was made or the last
+    /// [`World::forget_band_pass`]: what a test's world, which no host updates, has told.
+    #[cfg(test)]
+    pub(crate) fn band_pass_asked(&self) -> bool {
+        self.told_iter::<BandPassAsked>().next().is_some()
+    }
+
+    /// The band pass's asks told so far let go, as a host's pass takes them.
+    #[cfg(test)]
+    pub(crate) fn forget_band_pass(&mut self) {
+        self.forget_told::<BandPassAsked>();
+    }
+
+    /// This world with the band pass's asks of its making let go ([`World::forget_band_pass`]).
+    #[cfg(test)]
+    pub(crate) fn without_band_pass(mut self) -> World {
+        self.forget_band_pass();
+        self
+    }
 }
 
 impl LodManager {
@@ -3233,7 +3282,7 @@ mod tests {
     #[test]
     fn update_origin_0x006170b0_answers_the_layout_point_and_the_pass_rebuilds() {
         let (mut w, ids) = lod_world(2);
-        w.layout_origin = Some(Vec3::new(3.0, 4.0, 5.0));
+        *w.layout_origin_mut() = Some(Vec3::new(3.0, 4.0, 5.0));
         assert_eq!(update_origin(&w), Some(Vec3::new(3.0, 4.0, 5.0)));
         let mut m = LodManager::default();
         let mut clock = ticking(0);
@@ -3254,7 +3303,7 @@ mod tests {
     #[test]
     fn update_origin_0x006170b0_without_a_controlled_creatures_area_is_none() {
         let (mut w, ids) = lod_world(1);
-        w.layout_origin = Some(Vec3::new(1.0, 2.0, 3.0));
+        *w.layout_origin_mut() = Some(Vec3::new(1.0, 2.0, 3.0));
         let hero = w.hero();
         w.put_in_area(hero, ids[0]);
         assert_eq!(update_origin(&w), None, "an area id that names a creature is no area");
@@ -3271,7 +3320,7 @@ mod tests {
         assert_eq!(crate::rendering::lod_band::band(&w, ids[0]), None, "nothing is rebuilt");
 
         let (mut w, _) = lod_world(0);
-        w.layout_origin = Some(Vec3::new(1.0, 2.0, 3.0));
+        *w.layout_origin_mut() = Some(Vec3::new(1.0, 2.0, 3.0));
         w.party_state_mut().selection.put(&[]);
         assert_eq!(update_origin(&w), None, "no controlled creature");
     }
@@ -3280,7 +3329,7 @@ mod tests {
     #[test]
     fn update_origin_0x006170b0_without_a_layout_is_none() {
         let (mut w, ids) = lod_world(1);
-        w.layout_origin = None;
+        *w.layout_origin_mut() = None;
         assert!(crate::game::party::selection::get_controlled_creature_area(&w).is_some());
         assert_eq!(update_origin(&w), None);
         let mut m = LodManager::default();

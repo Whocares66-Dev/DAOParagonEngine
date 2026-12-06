@@ -683,6 +683,8 @@ impl Plugin for ScriptPlugin {
             .add_message::<paragon_core::world::creature::setters::StatueChange>()
             .add_message::<paragon_core::animation::play::AdditivePlay>()
             .add_message::<paragon_core::conversation::scene_objects::ReleasePlay>()
+            // The band pass asked at once, read by the pass at `LodManager::Update`'s point every frame.
+            .add_message::<paragon_core::game::performing::BandPassAsked>()
             .add_systems(
                 Update,
                 (

@@ -2390,7 +2390,7 @@ fn a_refused_jump_to_an_object_fails_and_leaves_its_owner_where_it_stood() {
     for (case, refusal, result) in cases {
         let (mut w, c, t, _) = jumping(ObjectType::Waypoint, Vec3::new(3.0, 0.0, 0.0));
         let mut host = on_a_path(None);
-        let stream = w.random;
+        let stream = *w.random();
         match refusal {
             "itself" => w.orders_mut(c).unwrap().commands[0].objects = vec![c],
             "no area" => {
@@ -2408,7 +2408,7 @@ fn a_refused_jump_to_an_object_fails_and_leaves_its_owner_where_it_stood() {
         assert_eq!(ended(&mut w, c), [(JUMP_TO_OBJECT, result)], "{case}");
         assert_eq!(w.place(c).unwrap().position, Vec3::ZERO, "{case}");
         if refusal == "itself" {
-            assert_eq!(w.random, stream, "{case}");
+            assert_eq!(*w.random(), stream, "{case}");
         }
     }
 }

@@ -30,6 +30,7 @@ use paragon_core::gui::GameMode;
 /// creature alone here. Not modelled: the bands' cost cap.
 pub(in crate::scripting) fn lod_bands(
     world: &mut World,
+    asked: &mut SystemState<MessageReader<paragon_core::game::performing::BandPassAsked>>,
     scene: &mut SystemState<LodScene>,
     mut timing: Local<(
         paragon_core::game::performing::LodManager,
@@ -42,6 +43,15 @@ pub(in crate::scripting) fn lod_bands(
 ) {
     if !rules::has_rules(world) {
         return;
+    }
+    let (manager, chunk_origin) = &mut *timing;
+    // An activation, a party join or a mode's entry asks for the pass at once (the exe's timer written -1), read each
+    // frame whatever the pass does after: the -1 waits in the countdown for its next update, as the exe's timer does.
+    if let Ok(mut asked) = asked.get_mut(world)
+        && !asked.is_empty()
+    {
+        asked.clear();
+        manager.ask();
     }
     // What the pass reads of the app, taken before the rules run over the whole world (exclusive: the band pass and the
     // origin's copy are core's over every scene-controlled object).
@@ -88,7 +98,6 @@ pub(in crate::scripting) fn lod_bands(
     // `GameMode::Update` (0x00694640, 0x0069465D) runs `LodManager::Update` only when the mode's slot 0x44 says so; its
     // timer takes no time while it does not (it advances inside the update).
     let mode = world.game_mode_controller().mode();
-    let (manager, chunk_origin) = &mut *timing;
     // The pass's point is the ChunkManager's +0x550 as the previous frame's module update left it (`ChunkOrigin`): this
     // frame's camera has set the focus already (slot 0x58), the copy comes after the pass (CCModule::Update, last, below).
     // Before any copy the focus itself stands in.
@@ -156,10 +165,6 @@ pub(in crate::scripting) fn lod_bands(
             _ => &[],
         };
         world.set_scene_bound(bound);
-        // An activation, a party join or a mode's entry asks for the pass at once (the exe's timer set to -1).
-        if std::mem::take(&mut world.band_pass_due) {
-            manager.ask();
-        }
         // A cut's start runs the pass at once from its own LOD origin, as it binds (0x007D3A10 at 0x007E3EE4, then
         // LodManager::Update with 1000 s), so its first frame isn't drawn at the bands the explore camera left.
         let cut_now = playing.as_ref().map(|p| p.0.as_str());
@@ -191,7 +196,7 @@ pub(in crate::scripting) fn lod_bands(
         // The layout's +0x550 (`LodManager::UpdateOrigin` 0x006170B0 reads it): a conversation camera's place (0x0068D4B0) or a
         // cutscene's LOD position (0x007D3A10), else the focus the module's update copied (`ChunkManager::Update` 0x005CA1B0).
         // `IsObjectNearCameraFocus` (0x007C4AE0) reads it from `World::layout_origin`.
-        world.layout_origin = Some(eye.core());
+        *world.layout_origin_mut() = Some(eye.core());
         // The frame's own call, then the cut's and the line's with a thousand seconds (always due).
         manager.update(world, game_dt, cx, &mut from_origin, 0, &mut clock);
         if began || line_began {
@@ -206,7 +211,7 @@ pub(in crate::scripting) fn lod_bands(
         && let Some(f) = focus
         && {
             let jumped = chunk_origin.copy_focus(f.core(), mode == GameMode::Explore);
-            world.layout_origin = chunk_origin.point();
+            *world.layout_origin_mut() = chunk_origin.point();
             jumped
         }
     {

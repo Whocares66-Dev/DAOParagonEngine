@@ -128,11 +128,11 @@ fn a_play_falls_back_to_the_replacement_queues_a_look_row_and_varies_the_pause()
     assert_eq!(play_on(&mut w, c, LOOK, 3.0), None, "nothing played on the body");
     assert_eq!(w.animation_requests(c).map(|r| r.once.len()), Some(1));
 
-    let mut stream = w.random;
+    let mut stream = *w.random();
     let expected = 1.0 + ((f64::from(stream.crt_rand() % 90) / 100.0) - 0.45) as f32;
     let pause = play_on(&mut w, c, PAUSE, 3.0).expect("played");
     assert!((pause.speed - expected).abs() < 1e-6, "{} {expected}", pause.speed);
-    assert_eq!(w.random, stream, "one draw");
+    assert_eq!(*w.random(), stream, "one draw");
 }
 
 /// Property 4 (`AnimBase::FindNodeByAnimationId` 0x00A5E500, `CCCreature::SetCombatTrees` 0x006A7F30,

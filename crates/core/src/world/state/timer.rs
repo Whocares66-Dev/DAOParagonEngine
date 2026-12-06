@@ -332,6 +332,13 @@ pub struct WorldClock {
     /// pause byte (`AnimationManager` +0x94) it hands each change to, which character creation also unpauses
     /// ([`AnimationPause`](crate::app::time_scale::AnimationPause)).
     pub animation_pause: crate::app::time_scale::AnimationPause,
+    /// The frame clock's reading at which the play time read 0 (`CCPlayer` +0x84, the sample `ResetPlayTime` 0x0069D2B0
+    /// takes, less +0x88, the total a load brings): a load puts the play time to the seconds played the save kept
+    /// ([`World::play_time`]).
+    pub(crate) play_zero: f64,
+    /// What `now` was at the last perception update, for the stealth countdowns' milliseconds
+    /// ([`crate::game::combat::perception::begin_perception`]).
+    pub(crate) perceive_clock: f64,
 }
 
 impl Default for WorldClock {
@@ -346,6 +353,8 @@ impl Default for WorldClock {
             paused: false,
             held_for: 0.0,
             animation_pause: Default::default(),
+            play_zero: 0.0,
+            perceive_clock: 0.0,
         }
     }
 }
@@ -486,13 +495,12 @@ impl World {
         self.clock().paused()
     }
 
-    /// The world's clock moved to the host's (`elapsed`, its seconds, [`WorldClock::advance`]), and the frame's number on.
+    /// The world's clock moved to the host's (`elapsed`, its seconds, [`WorldClock::advance`]).
     ///
     /// The exe advances the clock at the head of `CClientExoApp::FrameUpdate` (0x005D7560, `EC::WorldTimer::Advance`
     /// 0x00A35A10) and then runs the controller's update (0x00641F90), whose switch comes first: the app's frame makes the
     /// two calls itself, this one then [`Self::update_game_mode`] with the host that holds the modes' parts.
     pub fn advance_clock(&mut self, elapsed: f64) {
-        self.step += 1;
         self.clock_mut().advance(elapsed);
     }
 
@@ -600,8 +608,9 @@ impl World {
     /// of the clock's whole seconds and the save's total on top: GetPlayTime (0x0069D340) then gives the total plus the whole
     /// seconds the clock has moved past the sample, so the clock's fraction at the load is counted as [`Self::reset_play_time`] does.
     pub fn set_clocks(&mut self, day: i32, time_ms: i32, played: f64) {
-        self.clock_mut().set_timer(day, time_ms);
-        self.play_zero = self.clock().frame_clock().trunc() - played;
+        let clock = self.clock_mut();
+        clock.set_timer(day, time_ms);
+        clock.play_zero = clock.frame_clock().trunc() - played;
     }
 
     /// `EC::WorldTimer::SetDateTime` (0x00A35E80): the world timer set to a calendar date and time, as `SetWorldTime`

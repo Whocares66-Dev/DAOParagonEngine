@@ -1420,7 +1420,6 @@ fn a_silent_end_at_the_steps_head_runs_no_earlier_event() {
     );
     w.start_next(c, &crate::game::NoTables);
     w.complete(c, SUCCESSFUL);
-    w.step += 1;
     crate::test_support::install_scripts(&mut w, Returns, None);
     end_finished_command(&mut w, c);
     assert!(w.take_delivered_now().ran.is_empty(), "no script run by the silent end");

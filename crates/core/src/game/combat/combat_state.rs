@@ -124,7 +124,7 @@ fn enter(game: &mut Game<'_>, o: u32) {
         }
     } else if !me.weapons_drawn {
         if !me.busy {
-            let draw = weapon_command(true, || game.world.random.crt_rand()); // `rand()` at 0x006ABAB2
+            let draw = weapon_command(true, || game.world.random_mut().crt_rand()); // `rand()` at 0x006ABAB2
             game.world.add_command(o, draw); // 0x006ABB0F
         } else if me.moving {
             ask(
@@ -164,7 +164,7 @@ fn leave(game: &mut Game<'_>, o: u32) {
                 },
             ); // 0x006ABC85
         } else {
-            let sheathe = weapon_command(false, || game.world.random.crt_rand()); // `rand()` at 0x006ABCB1
+            let sheathe = weapon_command(false, || game.world.random_mut().crt_rand()); // `rand()` at 0x006ABCB1
             game.world.add_command(o, sheathe); // 0x006ABD15
         }
         return;

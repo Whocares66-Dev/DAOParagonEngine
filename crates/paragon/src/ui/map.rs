@@ -289,7 +289,7 @@ pub fn map_view(
         }
         // The stamps draw the world's CRT stream (`StampBrush` 0x0072F040's `srand` and `rand`): a copy of the streams, which
         // [`world_map_view`] gives back to the world in the same system's run, nothing drawing between.
-        let mut random = world.random;
+        let mut random = *world.random();
         let mask = match (&fog.grid, fog.brush.as_ref().and_then(Option::as_ref)) {
             (Some(grid), Some((alpha, w, h))) => Some(grid.mask(alpha, *w, *h, &mut random)),
             _ => None,
@@ -434,10 +434,10 @@ pub fn world_map_view(
     mut world_map: ResMut<paragon_core::world::worldmap::WorldMap>,
     install: Res<Install>,
     talks: Res<Talks>,
-    mut state: rules::StateMut,
+    mut streams: ResMut<paragon_core::random::Randoms>,
 ) {
     if let Some(random) = told.random {
-        state.random = random;
+        *streams = random;
     }
     if let Some(area) = told.revealed {
         interface.revealed_maps.retain(|a| *a != area);

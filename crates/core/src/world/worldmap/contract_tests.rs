@@ -318,7 +318,7 @@ fn a_click_on_nothing_raises_nothing() {
 fn starting_a_journey_routes_to_the_last_clicked_pin_and_cuts_it_at_the_encounter() {
     let (mut w, _) = campaign();
     assert!(w.world_map_travel("camp", REDCLIFFE));
-    let mut stream = w.random;
+    let mut stream = *w.random();
     let n = CAMP_TO_REDCLIFFE.len();
     let k = (stream.crt_rand() as usize) % (n - 2 * (n / 3)) + n / 3 + 1;
     command(
@@ -329,7 +329,7 @@ fn starting_a_journey_routes_to_the_last_clicked_pin_and_cuts_it_at_the_encounte
     )
     .expect("ran");
     assert_eq!(w.world_map().travel_state(), TravelState::ToEncounter);
-    assert_eq!(w.random, stream, "one draw of the C runtime's rand()");
+    assert_eq!(*w.random(), stream, "one draw of the C runtime's rand()");
     let (before, after) = route(&w);
     assert_eq!(before, CAMP_TO_REDCLIFFE[..k]);
     assert_eq!(after, CAMP_TO_REDCLIFFE[k..]);

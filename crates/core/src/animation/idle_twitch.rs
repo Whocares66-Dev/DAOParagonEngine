@@ -266,13 +266,13 @@ fn run(world: &mut World, object: u32, party: &Party, frame: &Frame, countdown: 
     if countdown.is_none() {
         let (base, hostile) = base(world);
         // `rand()` is drawn for one not hostile alone (0x006C20E9); a hostile's offset is its row's (0x006C20F9).
-        let rand = if hostile { 0 } else { world.random.crt_rand() };
+        let rand = if hostile { 0 } else { world.random_mut().crt_rand() };
         let offset = load_offset_ms(data, hostile, rand);
-        *countdown = Some(countdown_ms(base, world.random.crt_rand(), offset));
+        *countdown = Some(countdown_ms(base, world.random_mut().crt_rand(), offset));
     }
     if frame.command_ended {
         let (base, _) = base(world);
-        *countdown = Some(countdown_ms(base, world.random.crt_rand(), 0));
+        *countdown = Some(countdown_ms(base, world.random_mut().crt_rand(), 0));
     }
     if world.get(object).is_none() {
         return;
@@ -311,7 +311,7 @@ fn run(world: &mut World, object: u32, party: &Party, frame: &Frame, countdown: 
             == crate::world::creature::drawn_weapons::Recheck::Same
         && !drawn
     {
-        let row = pick_pause_twitch_animation(party.mode, &mut world.random);
+        let row = pick_pause_twitch_animation(party.mode, world.random_mut());
         for command in queued_commands(frame.combat_trees, row) {
             world.add_command(object, command);
         }
@@ -325,7 +325,7 @@ fn run(world: &mut World, object: u32, party: &Party, frame: &Frame, countdown: 
     }
     // Every path out of the expired countdown reloads it last (0x006AB8E0), so its draw follows the pick's.
     let (base, _) = base(world);
-    *countdown = Some(countdown_ms(base, world.random.crt_rand(), 0));
+    *countdown = Some(countdown_ms(base, world.random_mut().crt_rand(), 0));
 }
 
 #[cfg(test)]
@@ -499,7 +499,7 @@ mod idle_twitch_tests {
             command_ended: false,
         };
         let base = base_ms(&no_tables(), mode, false, crate::game::combat::hostile_to(&w, c, hero));
-        let before = w.random;
+        let before = *w.random();
         let mut countdown = Some(0);
         update(&mut w, c, &party, &frame, &mut countdown, &no_tables());
         let rows = w
@@ -609,10 +609,10 @@ mod idle_twitch_tests {
             combat_trees: false,
             command_ended: false,
         };
-        let before = w.random;
+        let before = *w.random();
         let mut countdown = None;
         update(&mut w, c, &party, &frame, &mut countdown, &no_tables());
-        (countdown.unwrap(), before, w.random)
+        (countdown.unwrap(), before, *w.random())
     }
 
     /// 0x006C20E9-0x006C2118: one not hostile to the controlled creature starts from `rand() % 5000`, the stream's first draw,
@@ -692,7 +692,7 @@ mod idle_twitch_tests {
             false,
             crate::game::combat::hostile_to(&w, c, hero),
         );
-        let before = w.random;
+        let before = *w.random();
         let mut countdown = Some(countdown);
         update(&mut w, c, &party, &frame, &mut countdown, data);
         Pass {
@@ -783,7 +783,7 @@ mod idle_twitch_tests {
         let p = pass(Vec3::ZERO, 500, 200, false, &no_tables(), |_, _| {});
         assert_eq!(p.countdown, Some(300));
         assert!(p.queued().is_empty());
-        assert_eq!(p.world.random, p.before);
+        assert_eq!(*p.world.random(), p.before);
         let out = pass(Vec3::ZERO, 200, 200, false, &no_tables(), |_, _| {});
         assert_eq!(out.queued().len(), 1);
         assert!(out.countdown.unwrap() > 0);

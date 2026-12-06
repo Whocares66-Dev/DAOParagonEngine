@@ -1085,7 +1085,7 @@ fn look(
     time: Res<Time<Real>>,
     stage: Res<PickerStage>,
     tree: Res<SharedTree>,
-    mut state: rules::StateMut,
+    mut random: ResMut<paragon_core::random::Randoms>,
     clones: Query<(), With<PickerClone>>,
     roots: Query<&GlobalTransform, With<LevelRoot>>,
     children: Query<&Children>,
@@ -1110,7 +1110,7 @@ fn look(
     let to_level = root.affine().inverse();
     let slots = paragon_core::gui::panels::party::stage_clone_look_slots(Some(target.core()));
     let dt = time.delta_secs();
-    let random = &mut state.random;
+    let random: &mut paragon_core::random::Randoms = &mut random;
     for (of, mut look) in &mut figures {
         if !clones.contains(of.0) {
             continue;

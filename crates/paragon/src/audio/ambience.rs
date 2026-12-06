@@ -550,7 +550,7 @@ fn play(
         let Some(event) = o.event.clone() else { continue };
         // A sounds region's object is placed by its own tick, the C runtime's rand() drawn for its timer.
         let range = o.range();
-        o.pannable_ai_update(seconds, mixer.mode, listener, range, || world.random.crt_rand());
+        o.pannable_ai_update(seconds, mixer.mode, listener, range, || world.random_mut().crt_rand());
         let at = o.heard;
         let d = at.distance(listener.at);
         // Sounding is the event's, FMOD's: an active object, or one a script played (PlaySoundObject leaves Active

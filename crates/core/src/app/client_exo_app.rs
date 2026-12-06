@@ -34,7 +34,7 @@ impl World {
         let loading_mode = std::mem::take(&mut self.loading_mode);
         self.replace_objects(&mut made);
         crate::world::told::replace(self.ecs_mut(), made.ecs_mut());
-        let gone = std::mem::replace(&mut **self, std::mem::take(&mut *made));
+        **self = std::mem::take(&mut *made);
         let gone_clock = std::mem::replace(self.clock_mut(), std::mem::take(made.clock_mut()));
         self.take_resource::<crate::world::plots::Plots>(&mut made);
         self.take_resource::<crate::game::party::PartyData>(&mut made);
@@ -43,7 +43,8 @@ impl World {
         self.take_resource::<crate::game::combat::perception::Tracking>(&mut made);
         // The frame clock is the application's (`EclipseGame` +0xB4): a made world with none goes on with the one it had.
         self.clock_mut().keep_frame_clock(&gone_clock);
-        self.random = gone.random;
+        // The random streams are the process's ([`crate::random::Randoms`]): this world's stay, the made world's are
+        // dropped with it.
         // The frame effects are the application's, kept across a module; the module's areas, and their lists, are not.
         self.frame_effects_mut().drop_area_lists();
         let records = self.take_resource::<crate::gui::Interface>(&mut made);
@@ -53,6 +54,8 @@ impl World {
         self.take_resource::<crate::ai::ai_slice::SliceState>(&mut made);
         self.take_resource::<crate::game::combat::attack::swing_row::CombatAnimPicker>(&mut made);
         self.take_resource::<crate::game::chanters::ChanterBoardKept>(&mut made);
+        self.take_resource::<crate::game::performing::LayoutOrigin>(&mut made);
+        self.take_resource::<crate::game_modes::game_mode_controller::CutscenesAsked>(&mut made);
         let ui = self.interface_mut();
         ui.achievements = records.achievements;
         ui.achievement_names = records.achievement_names;
@@ -195,14 +198,14 @@ mod tests {
     #[test]
     fn unload_module_0x005d6a50_leaves_the_random_streams_where_they_stood() {
         let mut w = World::default();
-        w.random.seed([11, 22, 33, 44]);
+        w.random_mut().seed([11, 22, 33, 44]);
         w.random_below(100);
-        let mut stood = w.random;
+        let mut stood = *w.random();
         let mut made = World::default();
-        made.random.seed([5, 6, 7, 8]);
-        assert_ne!(made.random, stood);
+        made.random_mut().seed([5, 6, 7, 8]);
+        assert_ne!(*made.random(), stood);
         w.unload_module(made);
-        assert_eq!(w.random, stood);
+        assert_eq!(*w.random(), stood);
         let next: Vec<i32> = (0..4).map(|_| stood.below(1000)).collect();
         let drawn: Vec<i32> = (0..4).map(|_| w.random_below(1000)).collect();
         assert_eq!(drawn, next);

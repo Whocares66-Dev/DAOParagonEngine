@@ -588,7 +588,7 @@ pub(super) fn level_pass_drawing(w: &mut World, bound: i32) -> Vec<(u32, i32)> {
 
 /// The next `n` values `Random(bound)` would answer from the world's stream, the stream itself left where it stands.
 pub(super) fn draws_ahead(w: &World, bound: i32, n: usize) -> Vec<i32> {
-    let mut stream = w.random;
+    let mut stream = *w.random();
     (0..n).map(|_| stream.below(bound)).collect()
 }
 
@@ -1094,7 +1094,7 @@ pub(super) fn fighting(w: &mut World, c: u32, target: Option<u32>) {
 
 /// The band pass's taking of the request `SetActive` made, as its frame does.
 pub(super) fn band_pass_taken(w: &mut World) {
-    w.band_pass_due = false;
+    w.forget_band_pass();
 }
 
 /// An object loaded inactive from its area's file (`CCObject::ReadFields` 0x0069AAD0's Active field).
@@ -1180,7 +1180,7 @@ pub(super) fn shown_at(w: &World, o: u32, distance: f32) -> bool {
 
 /// Whether a band pass has been asked for and not yet taken.
 pub(super) fn band_pass_asked(w: &World) -> bool {
-    w.band_pass_due
+    w.band_pass_asked()
 }
 
 /// The band the host is handed for `o`, none where none was.

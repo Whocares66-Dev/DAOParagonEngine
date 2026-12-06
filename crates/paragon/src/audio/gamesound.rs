@@ -213,7 +213,7 @@ fn sound_set_line(
             .ok()
             .map(|v| v as f32),
     };
-    let strref = paragon_core::audio::sound_set::choose_line(bags, &mut world.random, &set, entry, &tables)?;
+    let strref = paragon_core::audio::sound_set::choose_line(bags, world.random_mut(), &set, entry, &tables)?;
     Some((set, strref as u32))
 }
 
