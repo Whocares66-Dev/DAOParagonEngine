@@ -611,7 +611,10 @@ impl Mixer {
     }
 
     /// A voice's instance ends: `SoundEventInstance::OnStop` (0x005B9250) resumes each category its event paused
-    /// (0x005B930F: `SetCategoryPaused(category, false)`), the list is then cleared with the instance.
+    /// (0x005B930F: `SetCategoryPaused(category, false)`), the list is then cleared with the instance. The sweep
+    /// (0x005BD880) gives an instance that ended by itself `OnStop` only where its length is known and above 0; an
+    /// instance here has a wave, so a length. The game's `#pause:` orders are all on `audio_categories`' `OnGamePause` and
+    /// `OnGameloading`, which hold no wave (length 0) and are let go by their stop alone.
     fn end_voice(&mut self, id: VoiceId) {
         if let Some(entry) = self.voices.remove(&id) {
             for category in entry.pauses {
