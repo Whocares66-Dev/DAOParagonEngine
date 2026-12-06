@@ -111,7 +111,7 @@ pub fn raise_entry_events(world: &mut World, creature: u32) {
 
 /// The player's id (`CCPlayer` +0x60), which the constructor zeroes (0x0069D66F) and no code of the player writes again:
 /// the caller of the ENTER that [`raise_entry_events`] queues (0x0069DB00).
-pub const PLAYER_ID: u32 = 0;
+pub(crate) const PLAYER_ID: u32 = 0;
 
 /// The template a hero is made from when it has no saved record: `CCPlayer::CreateHero`'s `L"default_player"` (the wide
 /// string at 0x00B0F21C, pushed at 0x0069D953).

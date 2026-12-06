@@ -7,8 +7,8 @@ use crate::world::game::Data;
 
 /// The talk-table id of the table `background_defaults` (the scripts' 1001, DAOLib dev/script_commands/item_prop.md,
 /// `GetBackgroundDefaultsIndex`) and the hashed column `SetHero` reads the dog's name from.
-pub const BACKGROUND_DEFAULTS: i32 = 1001;
-pub const DOG_NAME_COLUMN: i32 = 0x1873_D3E9;
+pub(crate) const BACKGROUND_DEFAULTS: i32 = 1001;
+pub(crate) const DOG_NAME_COLUMN: i32 = 0x1873_D3E9;
 
 /// The party's names. The last name stays empty: nothing in `SetHero` sets it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

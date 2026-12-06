@@ -182,7 +182,7 @@ pub fn set_selection(world: &mut World, o: u32, click: bool) -> bool {
 }
 
 /// The interface sound row `SetSelection` (0x006368F0) plays: `PlayGUISound(0x2B, "Click")`.
-pub const SELECTION_CLICK: i32 = 0x2B;
+pub(crate) const SELECTION_CLICK: i32 = 0x2B;
 
 /// `EVENT_TYPE_TRAINING_SELECT_CHARACTER`'s number (1060): what a selection other than the leader's sends the training mode.
 const SELECTED_ANOTHER: i32 = 0x424;
@@ -230,7 +230,7 @@ pub fn set_selection_list(world: &mut World, ids: &[u32], clear_first: bool) -> 
 /// One creature appended to the selection unless it is there (`CCParty::AppendToSelection` 0x006355A0): false for an id
 /// with no creature. The observer runs for every creature, appended or already there (`NotifyObservers` after both
 /// pushes, daodecomp `src/Game/CCParty.cpp:1585`), so control passes to the first selected.
-pub fn append_to_selection(world: &mut World, o: u32) -> bool {
+pub(crate) fn append_to_selection(world: &mut World, o: u32) -> bool {
     if !is_creature(world, o) {
         return false;
     }
@@ -253,7 +253,7 @@ pub(in crate::game::party) fn take_out(world: &mut World, o: u32) {
 
 /// Every controllable, living member of the active party not yet selected appended, in the party's order
 /// (`CCParty::SelectAllControllable` 0x00635860: the active list +0x234, a creature with +0x7F9 set and slot +0x1D0 = 0).
-pub fn select_all_controllable(world: &mut World) {
+pub(crate) fn select_all_controllable(world: &mut World) {
     for o in members(world) {
         if !world.party_state().selection.ids.contains(&o) && selectable(world, o) {
             append_to_selection(world, o);
@@ -429,7 +429,7 @@ pub fn selection_filtered(world: &World, tables: &dyn Data, mask: i32) -> Vec<u3
 /// The rooms the active members stand in, each once and none of -1 (`CCParty::GatherMemberRooms` 0x00635FD0; with its
 /// flag the exe first refreshes each member's room, the host's to do before asking). The room of an object is the host's
 /// ([`Data::object_rooms`]); the member's own is the first it answers.
-pub fn member_rooms(world: &World, data: &dyn Data) -> Vec<i32> {
+fn member_rooms(world: &World, data: &dyn Data) -> Vec<i32> {
     crate::world::rooms::gather_member_rooms(&members(world), |o| {
         data.object_rooms(world, o).first().copied().filter(|&r| r != -1)
     })

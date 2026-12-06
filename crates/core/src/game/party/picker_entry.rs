@@ -55,7 +55,7 @@ pub fn party_picker_entries(world: &World, tags: &[String]) -> Vec<PickerEntry> 
 
 /// The colour `PartyPickerEntry::RefreshTint` (0x00765830) and `GameModePartyPicker::RedrawMouseOverTint` (0x007658E0, for an
 /// entry in state 3 or 5) tint an entry with: the three floats at 0x00C374B0, which nothing writes (black).
-pub const PICKER_TINT_COLOUR: [f32; 3] = [0.0; 3];
+pub(crate) const PICKER_TINT_COLOUR: [f32; 3] = [0.0; 3];
 
 /// `PartyPickerEntry::SetTint` (0x00765470): the entry's clone's model (its slot +0x60) is given the colour, unforced (slot
 /// +0x24 with 0: `AnimBaseWield::SetTintColor` 0x00A67010 hands it to the two wielded models, then `AnimBase::SetTintColor`
