@@ -232,14 +232,7 @@ pub fn skip_to_state_loop(rows: &StateRows, current: i32, effect: i32) -> i32 {
     if state != (rows.state)(effect) || state == 0 || (rows.loops)(effect) {
         return effect;
     }
-    let mut at = effect;
-    for _ in 0..5 {
-        at = (rows.transition_to)(at);
-        if (rows.loops)(at) {
-            return at;
-        }
-    }
-    at
+    first_looping_row(rows, effect)
 }
 
 /// Frames a figure goes unseen before it is let go unposed.
@@ -323,68 +316,40 @@ mod tests {
         AnimRows { rows: TABLE, model }
     }
 
-    /// 0x00A5E947 `JZ 0x00A5E9BF`: with no model the answer is `AnimTypeHasFlag(row, 1)` (0x00A5E9C6), the Type's bit 0
-    /// alone; the AnimName is not asked, so an unnamed row of Type 1 loops.
+    /// `AnimBase::IsAnimationLooping` (0x00A5E940). With no model (0x00A5E947 `JZ 0x00A5E9BF`) the answer is
+    /// `AnimTypeHasFlag(row, 1)` (0x00A5E9C6), the Type's bit 0 alone, the AnimName not asked, so an unnamed row of Type 1
+    /// loops; row 0 never loops though its Type has bit 0 (`AnimTypeHasFlag` 0x005CA616 `JBE`), nor a row the table lacks
+    /// (0x005CA63E). With a model (0x00A5E966 `JZ 0x00A5E9E2`) a row with no AnimName does not loop, whatever its Type and its
+    /// node; a tree that has the clip decides by its node's flag (0x00A5E998 then `SETNZ` at 0x00A5E99F,
+    /// `ModelAnimationTree::IsLooping` 0x00813CA0), over the table's bit either way; where no tree has the clip
+    /// (0x00A5E98D `JZ 0x00A5E9A7`, `FindTreeNameForClip` 0x00A5E730 null) the table's bit 0 decides (0x00A5E9AA), not
+    /// false. The tree is looked for by the row's own name (0x00A5E983) and the bit is the Animations table's (worksheet 0,
+    /// `CRules::GetInt(0, ..)` 0x005CA637), not table 104's.
     #[test]
-    fn is_animation_looping_0x00a5e940_with_no_model_takes_the_type_bit() {
+    fn is_animation_looping_0x00a5e940() {
         let d = rows(None);
-        assert!(is_animation_looping(&d, LOOP_ROW, None));
-        assert!(!is_animation_looping(&d, ONCE_ROW, None));
-        assert!(is_animation_looping(&d, HIGH_LOOP_ROW, None));
-        assert!(is_animation_looping(&d, UNNAMED_LOOP_ROW, None));
-    }
-
-    /// `AnimTypeHasFlag` 0x005CA616 `JBE`: row 0 never loops, though its Type has bit 0.
-    #[test]
-    fn is_animation_looping_0x00a5e940_row_0_never_loops_with_no_model() {
-        assert!(!is_animation_looping(&rows(None), 0, None));
-    }
-
-    /// `AnimTypeHasFlag` 0x005CA63E: a row the table lacks has no Type, and does not loop.
-    #[test]
-    fn is_animation_looping_0x00a5e940_a_missing_row_does_not_loop_with_no_model() {
-        assert!(!is_animation_looping(&rows(None), MISSING_ROW, None));
-    }
-
-    /// 0x00A5E966 `JZ 0x00A5E9E2`: with a model, a row with no AnimName does not loop, whatever its Type and its node.
-    #[test]
-    fn is_animation_looping_0x00a5e940_with_a_model_a_row_with_no_name_does_not_loop() {
-        let d = rows(None);
-        assert!(!is_animation_looping(&d, UNNAMED_LOOP_ROW, Some(Some(true))));
-        assert!(!is_animation_looping(&d, UNNAMED_LOOP_ROW, Some(None)));
-        assert!(!is_animation_looping(&d, MISSING_ROW, Some(Some(true))));
-    }
-
-    /// 0x00A5E998 then `SETNZ` at 0x00A5E99F: a tree that has the clip decides by its node's flag
-    /// (`ModelAnimationTree::IsLooping` 0x00813CA0), over the table's bit either way.
-    #[test]
-    fn is_animation_looping_0x00a5e940_the_clips_node_decides_over_the_table() {
-        let d = rows(None);
-        let once = trees::is_looping(Some(trees::NODE_PLAYS_ONCE));
-        let looping = trees::is_looping(Some(0));
-        assert!(!is_animation_looping(&d, LOOP_ROW, Some(once)));
-        assert!(is_animation_looping(&d, ONCE_ROW, Some(looping)));
-        assert!(is_animation_looping(&d, LOOP_ROW, Some(looping)));
-        assert!(!is_animation_looping(&d, ONCE_ROW, Some(once)));
-    }
-
-    /// 0x00A5E98D `JZ 0x00A5E9A7`: where no tree has the clip (`FindTreeNameForClip` 0x00A5E730 null) the table's bit 0
-    /// decides (0x00A5E9AA), not false.
-    #[test]
-    fn is_animation_looping_0x00a5e940_no_tree_with_the_clip_takes_the_type_bit() {
-        let d = rows(None);
-        assert!(is_animation_looping(&d, LOOP_ROW, Some(None)));
-        assert!(is_animation_looping(&d, HIGH_LOOP_ROW, Some(None)));
-        assert!(!is_animation_looping(&d, ONCE_ROW, Some(None)));
-    }
-
-    /// 0x00A5E983: the tree is looked for by the row's own name, so a row whose own clip no tree has is `Some(None)` and takes
-    /// its own Type bit; the bit is the Animations table's (worksheet 0, `CRules::GetInt(0, ..)` 0x005CA637), not table 104's.
-    #[test]
-    fn is_animation_looping_0x00a5e940_reads_the_rows_own_type_in_the_animations_table() {
-        let d = rows(None);
-        assert!(!is_animation_looping(&d, ONCE_ROW, Some(None)));
-        assert!(!is_animation_looping(&d, ONCE_ROW, None));
+        let once = Some(trees::is_looping(Some(trees::NODE_PLAYS_ONCE)));
+        let looping = Some(trees::is_looping(Some(0)));
+        for (row, model, loops) in [
+            (LOOP_ROW, None, true),
+            (ONCE_ROW, None, false),
+            (HIGH_LOOP_ROW, None, true),
+            (UNNAMED_LOOP_ROW, None, true),
+            (0, None, false),
+            (MISSING_ROW, None, false),
+            (UNNAMED_LOOP_ROW, Some(Some(true)), false),
+            (UNNAMED_LOOP_ROW, Some(None), false),
+            (MISSING_ROW, Some(Some(true)), false),
+            (LOOP_ROW, once, false),
+            (ONCE_ROW, looping, true),
+            (LOOP_ROW, looping, true),
+            (ONCE_ROW, once, false),
+            (LOOP_ROW, Some(None), true),
+            (HIGH_LOOP_ROW, Some(None), true),
+            (ONCE_ROW, Some(None), false),
+        ] {
+            assert_eq!(is_animation_looping(&d, row, model), loops, "row {row} model {model:?}");
+        }
     }
 
     /// `CCObject::IsAnimationLooping` 0x00695390 over a creature: the host's model answer goes through this rule. A clip no
@@ -423,50 +388,55 @@ mod tests {
         assert_eq!(animation_time_ms(None), 0);
     }
 
-    /// `AnimBase::GetNodeLengthById` 0x00A5F7A0: 0 for row 0 (0x00A5F7AD); a node's own length in whole ms; no node and an
-    /// AnimName is `MISSING_NODE_MS` (0x00A5F7FB not taken); no node and no AnimName is 0.
+    /// `AnimBase::GetNodeLengthById` 0x00A5F7A0: row 0 answers 0 before its node or AnimName is asked (0x00A5F7AD); an own
+    /// node answers its whole milliseconds, AnimName or not (0x00A5F7BF, `GetLengthMs` 0x00A38ED0); no own node and an
+    /// AnimName is `GetNodeLengthByName`'s `MISSING_NODE_MS`, -1000 ms for a clip no tree has (0x00A5F7FB not taken, the
+    /// CALL at 0x00A5F800); no own node and no AnimName never asks it: 0 (0x00A5F7FB taken). The float times the double
+    /// 1000.0 is exact, then truncated (0x00A38F0B): a length whose exact milliseconds fall a hair under a whole one answers
+    /// the one below, though a float product would round up to it. The float 5.001 is 10487857 / 2^21, whose milliseconds
+    /// are 5001 - 19 / 2^18: 5000, where the float product rounds to 5001.
     #[test]
     fn get_node_length_by_id_0x00a5f7a0() {
         use crate::game::cast::MISSING_NODE_MS;
-        assert_eq!(get_node_length_by_id(NO_ROW, Some(CLIP_SECONDS), true), 0);
-        assert_eq!(get_node_length_by_id(ROW, Some(CLIP_SECONDS), true), CLIP_MS);
-        assert_eq!(get_node_length_by_id(ROW, None, true), MISSING_NODE_MS);
-        assert_eq!(get_node_length_by_id(ROW, None, false), 0);
+        assert_eq!(MISSING_NODE_MS, -1000);
+        for (row, own, named, ms) in [
+            (NO_ROW, Some(CLIP_SECONDS), true, 0),
+            (NO_ROW, None, true, 0),
+            (NO_ROW, None, false, 0),
+            (ROW, Some(CLIP_SECONDS), true, CLIP_MS),
+            (ROW, Some(CLIP_SECONDS), false, CLIP_MS),
+            (ROW, Some(1.5), false, 1500),
+            (ROW, Some(0.0), true, 0),
+            (ROW, Some(5.001), false, 5000),
+            (ROW, Some(0.0009), true, 0),
+            (ROW, None, true, MISSING_NODE_MS),
+            (ROW, None, false, 0),
+        ] {
+            assert_eq!(
+                get_node_length_by_id(row, own, named),
+                ms,
+                "row {row} own {own:?} named {named}"
+            );
+        }
     }
 
-    /// `CCCreature::AnimationLength` 0x00694E50: a creature with no animation object (+0x154 null, the JZ at 0x00694E58)
-    /// is 0 for any row: one with a clip of its own, a named row with no node and row 0 alike.
+    /// `CCCreature::AnimationLength` 0x00694E50: a creature with no animation object (+0x154 null, the JZ at 0x00694E58) is
+    /// 0 for any row: one with a clip of its own, a named row with no node (not `MISSING_NODE_MS`) and row 0 alike. With an
+    /// animation object it is `GetNodeLengthById` (the jump at 0x00694E5A).
     #[test]
-    fn animation_length_0x00694e50_no_animation_object_is_0() {
-        assert_eq!(animation_length(false, ROW, Some(CLIP_SECONDS), true), 0);
-        assert_eq!(animation_length(false, ROW, None, true), 0, "not MISSING_NODE_MS");
-        assert_eq!(animation_length(false, ROW, None, false), 0);
-        assert_eq!(animation_length(false, NO_ROW, None, false), 0);
-    }
-
-    /// `CCCreature::AnimationLength` 0x00694E50 with an animation object: `GetNodeLengthById` (the jump at 0x00694E5A), the
-    /// node's own length truncated to whole milliseconds (`AnimClip::GetLengthMs` 0x00A38ED0), its AnimName not asked.
-    #[test]
-    fn animation_length_0x00694e50_an_own_node_is_its_whole_milliseconds() {
-        assert_eq!(animation_length(true, ROW, Some(CLIP_SECONDS), true), CLIP_MS);
-        assert_eq!(animation_length(true, ROW, Some(CLIP_SECONDS), false), CLIP_MS);
-        assert_eq!(animation_length(true, ROW, Some(0.0), true), 0);
-    }
-
-    /// `CCCreature::AnimationLength` 0x00694E50 with an animation object and no node of the row's own: `MISSING_NODE_MS`
-    /// where the row has an AnimName (`GetNodeLengthByName` 0x00A5EE50, past 0x00A5F7FB), else 0.
-    #[test]
-    fn animation_length_0x00694e50_a_missing_node_is_missing_node_ms_where_named() {
-        use crate::game::cast::MISSING_NODE_MS;
-        assert_eq!(animation_length(true, ROW, None, true), MISSING_NODE_MS);
-        assert_eq!(animation_length(true, ROW, None, false), 0);
-    }
-
-    /// `CCCreature::AnimationLength` 0x00694E50 with an animation object: row 0 is 0 (0x00A5F7AD), whatever its node or name.
-    #[test]
-    fn animation_length_0x00694e50_row_0_is_0() {
-        assert_eq!(animation_length(true, NO_ROW, Some(CLIP_SECONDS), true), 0);
-        assert_eq!(animation_length(true, NO_ROW, None, true), 0);
+    fn animation_length_0x00694e50_is_0_without_an_animation_object() {
+        for (row, own, named) in [
+            (ROW, Some(CLIP_SECONDS), true),
+            (ROW, None, true),
+            (ROW, None, false),
+            (NO_ROW, None, false),
+        ] {
+            assert_eq!(animation_length(false, row, own, named), 0);
+            assert_eq!(
+                animation_length(true, row, own, named),
+                get_node_length_by_id(row, own, named)
+            );
+        }
     }
 
     /// The conjure of `Commands::UseAbilityStart` (0x00743F50) over `AnimationLength` (0x00694E50, called at 0x007445F8 and
@@ -544,33 +514,25 @@ mod tests {
         assert_eq!(animation_step_length(&step_rows(&never_asked), 12), 4000);
     }
 
-    /// 0x006957EC, 0x00695836 to 0x00695864: event 0x1F adds the deathblow attack row's length, also where 0x20 is there too.
+    /// 0x006957EC, 0x00695836 to 0x00695864: event 0x1F adds the deathblow attack row's length, also where 0x20 is there too;
+    /// 0x006957FA, 0x0069586F to 0x00695891: no event 0x1F but event 0x20 adds the killer's death row's length; 0x0069584F,
+    /// 0x00695888: with no creature to ask, an event row is its own length alone, TransitionTo not followed.
     #[test]
-    fn animation_step_length_0x006957a0_event_0x1f_adds_the_deathblow_attack_row() {
-        let only = |r: i32, id: i32| (r == 10 && id == 0x1f).then_some(400);
-        assert_eq!(animation_step_length(&step_rows(&only), 10), 1000 + 500);
-        let both = |r: i32, id: i32| (r == 10 && (id == 0x1f || id == 0x20)).then_some(400);
-        assert_eq!(animation_step_length(&step_rows(&both), 10), 1000 + 500);
-    }
-
-    /// 0x006957FA, 0x0069586F to 0x00695891: no event 0x1F but event 0x20 adds the killer's death row's length.
-    #[test]
-    fn animation_step_length_0x006957a0_event_0x20_adds_the_killers_death_row() {
-        let event = |r: i32, id: i32| (r == 10 && id == 0x20).then_some(400);
-        assert_eq!(animation_step_length(&step_rows(&event), 10), 1000 + 800);
-    }
-
-    /// 0x0069584F, 0x00695888: with no creature to ask, an event row is its own length alone, TransitionTo not followed.
-    #[test]
-    fn animation_step_length_0x006957a0_an_event_row_with_no_creature_is_its_own_length() {
+    fn animation_step_length_0x006957a0_events_0x1f_and_0x20_add_the_killers_rows() {
         let e1f = |r: i32, id: i32| (r == 10 && id == 0x1f).then_some(400);
         let e20 = |r: i32, id: i32| (r == 10 && id == 0x20).then_some(400);
-        for event in [&e1f as &dyn Fn(i32, i32) -> Option<i32>, &e20] {
-            let rows = StepRows {
+        let both = |r: i32, id: i32| (r == 10 && (id == 0x1f || id == 0x20)).then_some(400);
+        for (event, added) in [
+            (&e1f as &dyn Fn(i32, i32) -> Option<i32>, 500),
+            (&e20, 800),
+            (&both, 500),
+        ] {
+            assert_eq!(animation_step_length(&step_rows(event), 10), 1000 + added);
+            let alone = StepRows {
                 killer: None,
                 ..step_rows(event)
             };
-            assert_eq!(animation_step_length(&rows, 10), 1000);
+            assert_eq!(animation_step_length(&alone, 10), 1000);
         }
     }
 
@@ -653,48 +615,34 @@ mod tests {
         }
     }
 
-    /// 0x00696080: an effect row of another state than the current row's is returned as it is.
+    /// `CCCreature::SkipToStateLoop` (0x00696060): an effect row of another state than the current row's is returned as it is
+    /// (0x00696080); two rows of state 0 are not skipped, a shared state of -1 is non-zero and is (0x00696084); an effect row
+    /// that loops is returned as it is, whatever its TransitionTo (0x00696089 to 0x00696090); a one-shot of the current
+    /// row's state goes on to the first looping row along TransitionTo, whichever row of the state is current (0x00696094 to
+    /// 0x006960A9), and a chain that never loops ends at the row reached by the fifth step (0x006960AB to 0x006960B1).
     #[test]
-    fn skip_to_state_loop_0x00696060_another_state_is_left() {
-        assert_eq!(skip_to_state_loop(&skip_rows(), 10, 20), 20);
-        assert_eq!(skip_to_state_loop(&skip_rows(), 20, 10), 10);
-        assert_eq!(skip_to_state_loop(&skip_rows(), 30, 10), 10);
-    }
-
-    /// 0x00696084: two rows of state 0 are not skipped; a shared state of -1 is non-zero and is.
-    #[test]
-    fn skip_to_state_loop_0x00696060_state_zero_is_left_and_minus_one_skips() {
-        assert_eq!(skip_to_state_loop(&skip_rows(), 30, 31), 31);
-        assert_eq!(skip_to_state_loop(&skip_rows(), 41, 40), 42);
-    }
-
-    /// 0x00696089 to 0x00696090: an effect row that loops is returned as it is, whatever its TransitionTo.
-    #[test]
-    fn skip_to_state_loop_0x00696060_a_looping_row_is_left() {
-        assert_eq!(skip_to_state_loop(&skip_rows(), 10, 12), 12);
-    }
-
-    /// 0x00696094 to 0x006960A9: a one-shot of the current row's state goes on to the first looping row along TransitionTo,
-    /// whichever row of the state is current.
-    #[test]
-    fn skip_to_state_loop_0x00696060_a_one_shot_goes_on_to_its_loop() {
-        assert_eq!(skip_to_state_loop(&skip_rows(), 10, 10), 12);
-        assert_eq!(skip_to_state_loop(&skip_rows(), 13, 11), 12);
-    }
-
-    /// 0x006960AB to 0x006960B1: a chain that never loops ends at the row reached by the fifth step.
-    #[test]
-    fn skip_to_state_loop_0x00696060_a_chain_with_no_loop_ends_after_five_steps() {
+    fn skip_to_state_loop_0x00696060() {
+        for (current, effect, to) in [
+            (10, 20, 20),
+            (20, 10, 10),
+            (30, 10, 10),
+            (30, 31, 31),
+            (41, 40, 42),
+            (10, 12, 12),
+            (10, 10, 12),
+            (13, 11, 12),
+        ] {
+            assert_eq!(
+                skip_to_state_loop(&skip_rows(), current, effect),
+                to,
+                "{current} {effect}"
+            );
+        }
+        // A loop one step past the fifth is not reached; one at the fourth step is.
         let rows = StateRows {
             state: &|_| 4,
-            loops: &|_| false,
-            transition_to: &skip_next,
-        };
-        assert_eq!(skip_to_state_loop(&rows, 100, 100), 105);
-        // A loop one step further is not reached; one at the fourth step is.
-        let rows = StateRows {
             loops: &|r| r == 106 || r == 204,
-            ..rows
+            transition_to: &skip_next,
         };
         assert_eq!(skip_to_state_loop(&rows, 100, 100), 105);
         assert_eq!(skip_to_state_loop(&rows, 200, 200), 204);
@@ -723,40 +671,27 @@ mod tests {
         assert_eq!(pose_gate_step(0, true, false), (0, None));
     }
 
-    /// 0x00A38848, 0x00A3884E: the event's seconds times 1000.0, the fraction cut off.
+    /// `AnimBase::ClipEventsEntry::GetEventTimeMs` (0x00A38780): the list is walked from index 0 (0x00A387FE), an event of
+    /// another id passed over, its time unread (0x00A38802), and the first event of the id answers its seconds times 1000.0,
+    /// the fraction cut off (0x00A38848, 0x00A3884E), an event at time 0 answering 0 (0x00A3881D); no list, an empty one, or
+    /// no event of the id answers -1, none (0x00A3879A, 0x00A387A5, 0x00A38813).
     #[test]
-    fn event_time_ms_is_the_seconds_in_whole_milliseconds_truncated() {
-        assert_eq!(event_time_ms([(7, 1.5)], 7), Some(1500));
-        assert_eq!(event_time_ms([(7, 0.2349)], 7), Some(234));
-        assert_eq!(event_time_ms([(7, 2.0009)], 7), Some(2000));
-    }
-
-    /// 0x00A387FE: the list is walked from index 0 and the first event of the id is answered.
-    #[test]
-    fn event_time_ms_answers_the_first_event_of_the_id() {
-        assert_eq!(event_time_ms([(3, 0.5), (3, 0.25)], 3), Some(500));
-        assert_eq!(event_time_ms([(3, 0.9), (4, 0.1), (3, 0.05)], 3), Some(900));
-    }
-
-    /// 0x00A38802: an event of another id is passed over, its time unread.
-    #[test]
-    fn event_time_ms_skips_events_of_other_ids() {
-        assert_eq!(event_time_ms([(1, 0.1), (2, 0.2), (9, 0.75)], 9), Some(750));
-        assert_eq!(event_time_ms([(9, 0.75), (1, 0.1)], 1), Some(100));
-    }
-
-    /// 0x00A3879A, 0x00A387A5, 0x00A38813: no list, an empty one, or no event of the id answers -1 (none).
-    #[test]
-    fn event_time_ms_is_none_without_an_event_of_the_id() {
-        assert_eq!(event_time_ms(Vec::<(u32, f64)>::new(), 5), None);
-        assert_eq!(event_time_ms([(4, 1.0), (6, 2.0)], 5), None);
-    }
-
-    /// 0x00A3881D: an event at time 0 answers 0, not the -1 of none.
-    #[test]
-    fn event_time_ms_at_time_zero_is_zero_not_none() {
-        assert_eq!(event_time_ms([(5, 0.0)], 5), Some(0));
-        assert_eq!(event_time_ms([(5, 0.0004)], 5), Some(0));
+    fn event_time_ms_0x00a38780() {
+        for (events, id, ms) in [
+            (vec![(7, 1.5)], 7, Some(1500)),
+            (vec![(7, 0.2349)], 7, Some(234)),
+            (vec![(7, 2.0009)], 7, Some(2000)),
+            (vec![(3, 0.5), (3, 0.25)], 3, Some(500)),
+            (vec![(3, 0.9), (4, 0.1), (3, 0.05)], 3, Some(900)),
+            (vec![(1, 0.1), (2, 0.2), (9, 0.75)], 9, Some(750)),
+            (vec![(9, 0.75), (1, 0.1)], 1, Some(100)),
+            (vec![(5, 0.0)], 5, Some(0)),
+            (vec![(5, 0.0004)], 5, Some(0)),
+            (Vec::new(), 5, None),
+            (vec![(4, 1.0), (6, 2.0)], 5, None),
+        ] {
+            assert_eq!(event_time_ms(events.clone(), id), ms, "{events:?} {id}");
+        }
     }
 
     /// Fixture: sounds kept under the clip "walk" and one under "idle".
@@ -772,27 +707,6 @@ mod tests {
             s.add(n);
         }
         s
-    }
-
-    /// `GetNodeLengthByName` (0x00A5EE50), read by `ReleaseClipAttachments` (0x00A603C0): the seconds times 1000.0
-    /// (0x00AEBC00, FMUL at 0x00A5EEA0) truncated (0x00A5EEA6): 1.5 s stops, 0.9 ms is 0 and stops nothing, 1 ms stops.
-    #[test]
-    fn get_node_length_by_name_0x00a5ee50_is_the_seconds_in_whole_milliseconds() {
-        use crate::audio::clip_sounds::release_clip_attachments;
-        assert_eq!(release_clip_attachments(&mut kept_sounds(), "walk", 1.5), vec![1, 3]);
-        assert!(release_clip_attachments(&mut kept_sounds(), "walk", 0.0009).is_empty());
-        assert_eq!(release_clip_attachments(&mut kept_sounds(), "walk", 0.001), vec![1, 3]);
-    }
-
-    /// 0x00A5EEA0: the float's seconds times 1000.0 in double are exact, then truncated: a length one float step under
-    /// 1 ms is 0 ms, not rounded up to 1.
-    #[test]
-    fn get_node_length_by_name_0x00a5ee50_truncates_the_exact_product() {
-        let under_one_ms = f32::from_bits(0.001f32.to_bits() - 1);
-        assert!(f64::from(under_one_ms) * 1000.0 < 1.0);
-        assert!(
-            crate::audio::clip_sounds::release_clip_attachments(&mut kept_sounds(), "walk", under_one_ms).is_empty()
-        );
     }
 
     /// 0x00A5EE86, 0x00A5EEC0: no tree has the clip, the empty name asks every tree, none answers, and the -1.0 s
@@ -836,87 +750,32 @@ mod tests {
         assert_eq!(*asked.borrow(), ["c"]);
     }
 
-    /// `GetNodeLengthById` (0x00A5F7A0, the CALL at 0x00A5F800): no node of its own and an AnimName gives
-    /// `GetNodeLengthByName`'s -1000 ms for a clip no tree has; no AnimName never asks it, 0.
-    #[test]
-    fn get_node_length_by_name_0x00a5ee50_through_get_node_length_by_id() {
-        assert_eq!(
-            get_node_length_by_id(ROW, None, true),
-            crate::game::cast::MISSING_NODE_MS
-        );
-        assert_eq!(crate::game::cast::MISSING_NODE_MS, -1000);
-        assert_eq!(get_node_length_by_id(ROW, None, false), 0);
-    }
-
-    /// 0x00A5F7AD: row 0 answers 0 before its node or AnimName is asked.
-    #[test]
-    fn get_node_length_by_id_0x00a5f7a0_row_zero_is_zero() {
-        assert_eq!(get_node_length_by_id(NO_ROW, Some(CLIP_SECONDS), true), 0);
-        assert_eq!(get_node_length_by_id(NO_ROW, None, true), 0);
-        assert_eq!(get_node_length_by_id(NO_ROW, None, false), 0);
-    }
-
-    /// 0x00A5F7BF, `GetLengthMs` 0x00A38ED0: an own node answers its whole milliseconds, AnimName or not.
-    #[test]
-    fn get_node_length_by_id_0x00a5f7a0_an_own_node_is_its_whole_milliseconds() {
-        assert_eq!(get_node_length_by_id(ROW, Some(CLIP_SECONDS), true), CLIP_MS);
-        assert_eq!(get_node_length_by_id(ROW, Some(CLIP_SECONDS), false), CLIP_MS);
-        assert_eq!(get_node_length_by_id(ROW, Some(1.5), false), 1500);
-        assert_eq!(get_node_length_by_id(ROW, Some(0.0), true), 0);
-    }
-
-    /// 0x00A38F0B: the float times the double 1000.0 is exact, then truncated: a length whose exact milliseconds fall a
-    /// hair under a whole one answers the one below, though a float product would round up to it. The float 5.001 is
-    /// 10487857 / 2^21, whose milliseconds are 5001 - 19 / 2^18: 5000, where the float product rounds to 5001.
-    #[test]
-    fn get_node_length_by_id_0x00a5f7a0_truncates_the_exact_product() {
-        assert_eq!(get_node_length_by_id(ROW, Some(5.001), false), 5000);
-        assert_eq!(get_node_length_by_id(ROW, Some(0.0009), true), 0);
-    }
-
-    /// 0x00A5F7FB not taken, 0x00A5F800: no own node and an AnimName is `GetNodeLengthByName`'s `MISSING_NODE_MS`.
-    #[test]
-    fn get_node_length_by_id_0x00a5f7a0_no_node_with_an_anim_name_is_missing_node_ms() {
-        assert_eq!(
-            get_node_length_by_id(ROW, None, true),
-            crate::game::cast::MISSING_NODE_MS
-        );
-    }
-
-    /// 0x00A5F7FB taken: no own node and no AnimName is 0.
-    #[test]
-    fn get_node_length_by_id_0x00a5f7a0_no_node_without_an_anim_name_is_zero() {
-        assert_eq!(get_node_length_by_id(ROW, None, false), 0);
-    }
-
-    /// `CCCreature::AnimationLength` (0x00694E50): no animation object is 0 whatever the row; with one, this length.
-    #[test]
-    fn get_node_length_by_id_0x00a5f7a0_through_animation_length() {
-        assert_eq!(animation_length(false, ROW, Some(CLIP_SECONDS), true), 0);
-        assert_eq!(animation_length(false, ROW, None, true), 0);
-        assert_eq!(animation_length(true, ROW, Some(CLIP_SECONDS), true), CLIP_MS);
-        assert_eq!(
-            animation_length(true, ROW, None, true),
-            crate::game::cast::MISSING_NODE_MS
-        );
-        assert_eq!(animation_length(true, NO_ROW, Some(CLIP_SECONDS), true), 0);
-    }
-
-    /// `ReleaseClipAttachments` (0x00A603C0, JLE at 0x00A6043F) over this length: 0 ms or less drops the clip's sounds
-    /// unstopped, the others' kept; 1 ms or more stops them in the order kept.
+    /// `GetNodeLengthByName` (0x00A5EE50), read by `ReleaseClipAttachments` (0x00A603C0, JLE at 0x00A6043F): the seconds
+    /// times 1000.0 (0x00AEBC00, FMUL at 0x00A5EEA0), exact in double, truncated (0x00A5EEA6), not rounded up: 0 ms or less
+    /// (0.9 ms, a length one float step under 1 ms, a negative one) drops the clip's sounds unstopped, the others' kept; 1 ms
+    /// or more stops them in the order kept.
     #[test]
     fn get_node_length_by_name_0x00a5ee50_through_release_clip_attachments() {
-        for seconds in [0.0, -0.0005, trees::NO_CLIP_LENGTH] {
+        let under_one_ms = f32::from_bits(0.001f32.to_bits() - 1);
+        assert!(f64::from(under_one_ms) * 1000.0 < 1.0);
+        for (seconds, stopped) in [
+            (0.0, vec![]),
+            (-0.0005, vec![]),
+            (trees::NO_CLIP_LENGTH, vec![]),
+            (0.0009, vec![]),
+            (under_one_ms, vec![]),
+            (0.001, vec![1, 3]),
+            (1.5, vec![1, 3]),
+            (2.0, vec![1, 3]),
+        ] {
             let mut attached = kept_sounds();
-            assert!(crate::audio::clip_sounds::release_clip_attachments(&mut attached, "walk", seconds).is_empty());
+            assert_eq!(
+                crate::audio::clip_sounds::release_clip_attachments(&mut attached, "walk", seconds),
+                stopped,
+                "{seconds}"
+            );
             assert_eq!(attached, kept_sounds()[1..2]);
         }
-        let mut attached = kept_sounds();
-        assert_eq!(
-            crate::audio::clip_sounds::release_clip_attachments(&mut attached, "walk", 2.0),
-            vec![1, 3]
-        );
-        assert_eq!(attached, kept_sounds()[1..2]);
     }
 }
 
@@ -928,7 +787,9 @@ mod animation_tests {
     use crate::animation::{
         StepRows, animation_step_length, event_time_ms, get_deathblow_attack_animation_id, get_killer_death_animation,
     };
+    use crate::game::combat::combat_data::WeaponSet;
     use crate::game::effects::EffectData;
+    use crate::game::effects::death::killer_rows;
     use crate::math::Vec3;
     use crate::test_support::{creature, world};
     use crate::world::World;
@@ -964,10 +825,10 @@ mod animation_tests {
         let killer = creature(w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         w.creature_data_mut(victim)
             .combat
-            .set_weapon_set(crate::game::combat::combat_data::WeaponSet::of_id(victim_record));
+            .set_weapon_set(WeaponSet::of_id(victim_record));
         w.creature_data_mut(killer)
             .combat
-            .set_weapon_set(crate::game::combat::combat_data::WeaponSet::of_id(killer_record));
+            .set_weapon_set(WeaponSet::of_id(killer_record));
         *w.effects_mut(victim).unwrap() = vec![EffectData {
             kind: 7,
             creator: killer,
@@ -985,7 +846,7 @@ mod animation_tests {
     fn animation_step_length_adds_the_deathblow_rows_of_the_event_branch() {
         let (mut w, area) = world();
         let (victim, _) = victim_and_killer(&mut w, area, 3, 2);
-        let rows = crate::game::effects::death::killer_rows(&w, victim);
+        let rows = killer_rows(&w, victim);
         // 0x0069584F, 0x00695888: the victim's own record 3 (dual) gives 0x152, its killer's 2 (two-handed) 0x16D.
         assert_eq!(rows, Some((0x152, 0x16D)));
         let event_1f = |r: i32, id: i32| (r == 10 && id == 0x1f).then_some(400);
@@ -1033,151 +894,57 @@ mod animation_tests {
     fn animation_step_length_killer_rows_follow_the_death_effect() {
         let (mut w, area) = world();
         let (victim, killer) = victim_and_killer(&mut w, area, 0, 1);
-        assert_eq!(
-            crate::game::effects::death::killer_rows(&w, victim),
-            Some((0x150, 0x16C))
-        );
-        w.creature_data_mut(killer)
-            .combat
-            .set_weapon_set(crate::game::combat::combat_data::WeaponSet::of_id(-1));
-        assert_eq!(crate::game::effects::death::killer_rows(&w, victim), Some((0x150, 0)));
+        assert_eq!(killer_rows(&w, victim), Some((0x150, 0x16C)));
+        w.creature_data_mut(killer).combat.set_weapon_set(WeaponSet::of_id(-1));
+        assert_eq!(killer_rows(&w, victim), Some((0x150, 0)));
         // 0x006BF931: no invalid-word filter, so an invalid death effect's creator still gives the row.
-        w.creature_data_mut(killer)
-            .combat
-            .set_weapon_set(crate::game::combat::combat_data::WeaponSet::of_id(1));
+        w.creature_data_mut(killer).combat.set_weapon_set(WeaponSet::of_id(1));
         for e in w.effects_mut(victim).unwrap().iter_mut() {
             e.invalid = true;
         }
-        assert_eq!(
-            crate::game::effects::death::killer_rows(&w, victim),
-            Some((0x150, 0x16C))
-        );
+        assert_eq!(killer_rows(&w, victim), Some((0x150, 0x16C)));
         w.effects_mut(victim).unwrap().clear();
-        assert_eq!(crate::game::effects::death::killer_rows(&w, victim), Some((0x150, 0)));
+        assert_eq!(killer_rows(&w, victim), Some((0x150, 0)));
         let door = w.add(ObjectType::Placeable, "d", "d", area, Vec3::ZERO);
-        assert_eq!(crate::game::effects::death::killer_rows(&w, door), None);
+        assert_eq!(killer_rows(&w, door), None);
         // GetEventTimeMs 0x00A38780: the first event of the id, in whole milliseconds.
         assert_eq!(event_time_ms([(5, 0.1), (31, 1.2349), (31, 2.0)], 31), Some(1234));
         assert_eq!(event_time_ms([(5, 0.1)], 31), None);
     }
 
-    /// 0x006A916B and 0x006A9173 to 0x006A9193: one weapon, with a shield (id 1) or without (id 0), is the deathblow attack row 0x150.
+    /// `CCCreature::GetDeathblowAttackAnimationId` (0x006A9140): one weapon, with a shield (id 1) or without (id 0), is the
+    /// deathblow attack row 0x150 (0x006A916B and 0x006A9173 to 0x006A9193), two-handed (id 2) 0x151 (0x006A917D), dual
+    /// (id 3) 0x152 (0x006A918C); any other record, none (-1) too, 0 (0x006A915A). `CCCreature::GetKillerDeathAnimation`
+    /// (0x006BF8A0) gives a killer with those records 0x16C (0x006BF98C to 0x006BF99A and 0x006BF9BA), 0x16D (0x006BF99C to
+    /// 0x006BF9A4) and 0x16E (0x006BF9AB to 0x006BF9B3), and with any other or none 0, not 0x1C past it (0x006BF8D2 and
+    /// 0x006BF9B1).
     #[test]
-    fn get_deathblow_attack_animation_id_of_one_weapon_is_0x150() {
-        assert_eq!(
-            get_deathblow_attack_animation_id(crate::game::combat::combat_data::WeaponSet::of_id(0)),
-            0x150
-        );
-        assert_eq!(
-            get_deathblow_attack_animation_id(crate::game::combat::combat_data::WeaponSet::of_id(1)),
-            0x150
-        );
+    fn get_deathblow_attack_animation_id_0x006a9140_and_get_killer_death_animation_0x006bf8a0() {
+        for (id, attack, death) in [
+            (0, 0x150, 0x16C),
+            (1, 0x150, 0x16C),
+            (2, 0x151, 0x16D),
+            (3, 0x152, 0x16E),
+            (-1, 0, 0),
+            (4, 0, 0),
+        ] {
+            assert_eq!(get_deathblow_attack_animation_id(WeaponSet::of_id(id)), attack, "{id}");
+            assert_eq!(get_killer_death_animation(WeaponSet::of_id(id)), death, "{id}");
+        }
     }
 
-    /// 0x006A917D: the two-handed record (id 2) is the row 0x151.
+    /// `AnimationStepLength` (0x006957EC) reads the creature's own record for its deathblow row and its killer's for the death
+    /// row: a creature made with no record adds the row 0 as its own deathblow row, and a killer with no record gives 0 too.
     #[test]
-    fn get_deathblow_attack_animation_id_of_two_handed_is_0x151() {
-        assert_eq!(
-            get_deathblow_attack_animation_id(crate::game::combat::combat_data::WeaponSet::of_id(2)),
-            0x151
-        );
-    }
-
-    /// 0x006A918C: the dual record (id 3) is the row 0x152.
-    #[test]
-    fn get_deathblow_attack_animation_id_of_dual_weapons_is_0x152() {
-        assert_eq!(
-            get_deathblow_attack_animation_id(crate::game::combat::combat_data::WeaponSet::of_id(3)),
-            0x152
-        );
-    }
-
-    /// 0x006A915A: any other record leaves the row 0, none (-1) too; a creature made with no record adds the row 0 as its own
-    /// deathblow row to `AnimationStepLength` (0x006957EC), as it reads the creature's own record and not its killer's.
-    #[test]
-    fn get_deathblow_attack_animation_id_of_any_other_record_is_0() {
-        assert_eq!(
-            get_deathblow_attack_animation_id(crate::game::combat::combat_data::WeaponSet::of_id(-1)),
-            0
-        );
-        assert_eq!(
-            get_deathblow_attack_animation_id(crate::game::combat::combat_data::WeaponSet::of_id(4)),
-            0
-        );
+    fn killer_rows_read_the_creatures_own_record_and_its_killers() {
         let (mut w, area) = world();
         let (victim, killer) = victim_and_killer(&mut w, area, 2, 3);
-        assert_eq!(
-            crate::game::effects::death::killer_rows(&w, victim).map(|r| r.0),
-            Some(0x151)
-        );
-        w.creature_data_mut(victim)
-            .combat
-            .set_weapon_set(crate::game::combat::combat_data::WeaponSet::None);
-        assert_eq!(
-            crate::game::effects::death::killer_rows(&w, victim).map(|r| r.0),
-            Some(0)
-        );
-        assert_eq!(
-            crate::game::effects::death::killer_rows(&w, killer).map(|r| r.0),
-            Some(0x152)
-        );
-    }
-
-    /// 0x006BF98C to 0x006BF99A and 0x006BF9BA: a killer with one weapon, with a shield (id 1) or without (id 0), gives the death row 0x16C.
-    #[test]
-    fn get_killer_death_animation_of_one_weapon_is_0x16c() {
-        assert_eq!(
-            get_killer_death_animation(crate::game::combat::combat_data::WeaponSet::of_id(0)),
-            0x16C
-        );
-        assert_eq!(
-            get_killer_death_animation(crate::game::combat::combat_data::WeaponSet::of_id(1)),
-            0x16C
-        );
-        let (mut w, area) = world();
-        let (victim, _) = victim_and_killer(&mut w, area, -1, 0);
-        assert_eq!(
-            crate::game::effects::death::killer_rows(&w, victim).map(|r| r.1),
-            Some(0x16C)
-        );
-    }
-
-    /// 0x006BF99C to 0x006BF9A4: a killer with the two-handed record (id 2) gives 0x16D.
-    #[test]
-    fn get_killer_death_animation_of_two_handed_is_0x16d() {
-        assert_eq!(
-            get_killer_death_animation(crate::game::combat::combat_data::WeaponSet::of_id(2)),
-            0x16D
-        );
-    }
-
-    /// 0x006BF9AB to 0x006BF9B3: a killer with the dual record (id 3) gives 0x16E.
-    #[test]
-    fn get_killer_death_animation_of_dual_weapons_is_0x16e() {
-        assert_eq!(
-            get_killer_death_animation(crate::game::combat::combat_data::WeaponSet::of_id(3)),
-            0x16E
-        );
-    }
-
-    /// 0x006BF8D2 and 0x006BF9B1: any other record, or none, leaves the row 0, not 0x1C past it. A killer created with no
-    /// record gives 0 too.
-    #[test]
-    fn get_killer_death_animation_of_any_other_record_is_0() {
-        assert_eq!(
-            get_killer_death_animation(crate::game::combat::combat_data::WeaponSet::of_id(-1)),
-            0
-        );
-        assert_eq!(
-            get_killer_death_animation(crate::game::combat::combat_data::WeaponSet::of_id(4)),
-            0
-        );
-        let (mut w, area) = world();
-        let (victim, killer) = victim_and_killer(&mut w, area, 0, 2);
-        w.creature_data_mut(killer)
-            .combat
-            .set_weapon_set(crate::game::combat::combat_data::WeaponSet::None);
-        assert_eq!(crate::game::effects::death::killer_rows(&w, victim), Some((0x150, 0)));
+        assert_eq!(killer_rows(&w, victim), Some((0x151, 0x16E)));
+        assert_eq!(killer_rows(&w, killer).map(|r| r.0), Some(0x152));
+        w.creature_data_mut(victim).combat.set_weapon_set(WeaponSet::None);
+        assert_eq!(killer_rows(&w, victim), Some((0, 0x16E)));
+        w.creature_data_mut(killer).combat.set_weapon_set(WeaponSet::None);
+        assert_eq!(killer_rows(&w, victim), Some((0, 0)));
     }
 
     /// 0x006BF900 to 0x006BF965: the killer is the creator of the first death effect (type 7) the creature holds. An effect of
@@ -1188,9 +955,7 @@ mod animation_tests {
         let (mut w, area) = world();
         let (victim, killer) = victim_and_killer(&mut w, area, 0, 3);
         let other = creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
-        w.creature_data_mut(other)
-            .combat
-            .set_weapon_set(crate::game::combat::combat_data::WeaponSet::of_id(2));
+        w.creature_data_mut(other).combat.set_weapon_set(WeaponSet::of_id(2));
         let effects = w.effects_mut(victim).unwrap();
         effects.insert(
             0,
@@ -1206,14 +971,8 @@ mod animation_tests {
             ..EffectData::default()
         });
         // The killer's record 3, not the victim's 0 (0x16C) nor the other creature's 2 (0x16D).
-        assert_eq!(
-            crate::game::effects::death::killer_rows(&w, victim).map(|r| r.1),
-            Some(0x16E)
-        );
-        assert_eq!(
-            crate::game::effects::death::killer_rows(&w, killer).map(|r| r.0),
-            Some(0x152)
-        );
+        assert_eq!(killer_rows(&w, victim).map(|r| r.1), Some(0x16E));
+        assert_eq!(killer_rows(&w, killer).map(|r| r.0), Some(0x152));
     }
 
     /// 0x006BF94D, 0x006BF958: no death effect gives 0; 0x006BF976: a first death effect whose creator is no creature
@@ -1232,7 +991,7 @@ mod animation_tests {
                 ..EffectData::default()
             },
         );
-        assert_eq!(crate::game::effects::death::killer_rows(&w, victim), Some((0x150, 0)));
+        assert_eq!(killer_rows(&w, victim), Some((0x150, 0)));
         // Only effects of other types: none is a death effect.
         *w.effects_mut(victim).unwrap() = vec![EffectData {
             kind: 8,
@@ -1240,7 +999,7 @@ mod animation_tests {
             ..EffectData::default()
         }]
         .into();
-        assert_eq!(crate::game::effects::death::killer_rows(&w, victim), Some((0x150, 0)));
+        assert_eq!(killer_rows(&w, victim), Some((0x150, 0)));
     }
 
     /// A play call on `object`: the creature has every row below 100, plays on a base, and its step is a second.
@@ -1814,45 +1573,33 @@ mod anim_type_flag_tests {
         ..crate::test_support::Tables::NONE
     };
 
-    /// 0x005CA614 `TEST EAX, EAX` / `JBE`: row 0 answers false, though its `Type` has every bit asked.
-    #[test]
-    fn anim_type_has_flag_0x005ca610_row_0_has_no_flag() {
-        assert!(!anim_type_has_flag(&TYPES, 0, 1));
-        assert!(!anim_type_has_flag(&TYPES, 0, -1));
-    }
-
-    /// 0x005CA63C `CMP AL, 0x1` / `JNZ`: a row with no `Type` cell in worksheet 0 answers false, whatever the mask; a cell
-    /// of another worksheet is not asked (`PUSH 0x0` at 0x005CA62D).
-    #[test]
-    fn anim_type_has_flag_0x005ca610_a_row_with_no_type_answers_false() {
-        assert!(!anim_type_has_flag(&TYPES, 8, -1));
-        assert!(!anim_type_has_flag(&TYPES, 9, 1));
-    }
-
-    /// 0x005CA640..0x005CA64C: `Type & mask` non-zero answers true, one shared bit enough.
-    #[test]
-    fn anim_type_has_flag_0x005ca610_a_shared_bit_answers_true() {
-        assert!(anim_type_has_flag(&TYPES, 5, crate::animation::ANIM_TYPE_LOOPS));
-        assert!(anim_type_has_flag(&TYPES, 5, 2));
-        assert!(anim_type_has_flag(&TYPES, 7, 6));
-        assert!(anim_type_has_flag(&TYPES, 5, -1));
-    }
-
-    /// 0x005CA644 `AND` giving 0: no shared bit answers false, `Type` 0 and mask 0 included.
-    #[test]
-    fn anim_type_has_flag_0x005ca610_no_shared_bit_answers_false() {
-        assert!(!anim_type_has_flag(&TYPES, 7, crate::animation::ANIM_TYPE_LOOPS));
-        assert!(!anim_type_has_flag(&TYPES, 6, -1));
-        assert!(!anim_type_has_flag(&TYPES, 5, 0));
-        assert!(!anim_type_has_flag(&TYPES, 5, 4));
-    }
-
+    /// `AnimTypeHasFlag` (0x005CA610): row 0 answers false, though its `Type` has every bit asked (0x005CA614 `TEST EAX, EAX`
+    /// / `JBE`); a row with no `Type` cell in worksheet 0 answers false, whatever the mask, a cell of another worksheet not
+    /// asked (0x005CA63C `CMP AL, 0x1` / `JNZ`, `PUSH 0x0` at 0x005CA62D); `Type & mask` non-zero answers true, one shared bit
+    /// enough (0x005CA640..0x005CA64C), and no shared bit false, `Type` 0 and mask 0 included (0x005CA644 `AND` giving 0).
     /// `AnimBase::IsAnimationLooping` (0x00A5E940) with no model asks it with [`crate::animation::ANIM_TYPE_LOOPS`]
-    /// (0x00A5E9C3): row 0 does not loop though its `Type` has bit 0; row 5 loops, row 7 does not.
+    /// (0x00A5E9C3).
     #[test]
-    fn anim_type_has_flag_0x005ca610_decides_looping_without_a_model() {
-        assert!(!crate::animation::is_animation_looping(&TYPES, 0, None));
-        assert!(crate::animation::is_animation_looping(&TYPES, 5, None));
-        assert!(!crate::animation::is_animation_looping(&TYPES, 7, None));
+    fn anim_type_has_flag_0x005ca610() {
+        use crate::animation::ANIM_TYPE_LOOPS;
+        for (row, mask, has) in [
+            (0, 1, false),
+            (0, -1, false),
+            (8, -1, false),
+            (9, 1, false),
+            (5, ANIM_TYPE_LOOPS, true),
+            (5, 2, true),
+            (7, 6, true),
+            (5, -1, true),
+            (7, ANIM_TYPE_LOOPS, false),
+            (6, -1, false),
+            (5, 0, false),
+            (5, 4, false),
+        ] {
+            assert_eq!(anim_type_has_flag(&TYPES, row, mask), has, "row {row} mask {mask}");
+            if mask == ANIM_TYPE_LOOPS {
+                assert_eq!(crate::animation::is_animation_looping(&TYPES, row, None), has);
+            }
+        }
     }
 }
