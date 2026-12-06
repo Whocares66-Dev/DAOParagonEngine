@@ -47,8 +47,9 @@ pub use crate::game::commands::interact::Interacting;
 use crate::game::commands::interact::Step;
 use crate::game::commands::interact::Turn;
 use crate::game::effects::animation::object_animation_loops;
+use crate::game::sync::ClipRequest;
 use crate::game::sync::Placement;
-use crate::game::sync::clip_placement;
+use crate::game::sync::compute_clip_placement;
 use crate::game::sync::placed_clip_fades;
 use crate::world::World;
 use crate::world::game::Data;
@@ -180,8 +181,8 @@ fn play_phase<N>(
     if let (Some(length), Some(own)) = (length, clips.own) {
         let placement = own
             .placed
-            .then(|| clip_placement(cx.game.world, data, object, st.partner, own.initiator, table, id))
-            .flatten();
+            .then_some(ClipRequest::new(st.partner, own.initiator, table, id))
+            .and_then(|r| compute_clip_placement(cx.game.world, data, object, &r));
         host.play_row(row, placed_blend(placement.as_ref()), looping);
         if let Some(placement) = placement {
             host.clip_placed(row, length, placement);
@@ -190,8 +191,8 @@ fn play_phase<N>(
     if let Some(other) = clips.partner {
         let placement = other
             .placed
-            .then(|| clip_placement(cx.game.world, data, st.partner, object, other.initiator, table, id))
-            .flatten();
+            .then_some(ClipRequest::new(object, other.initiator, table, id))
+            .and_then(|r| compute_clip_placement(cx.game.world, data, st.partner, &r));
         host.play_on_partner(
             st.partner,
             other.row,

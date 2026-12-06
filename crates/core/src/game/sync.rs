@@ -104,6 +104,18 @@ pub struct PlacedPlay {
     pub fades: bool,
 }
 
+impl From<Option<Placement>> for PlacedPlay {
+    /// The play of a clip placed so or not at all: `ComputeClipPlacement` writes the share whatever it places, the
+    /// default where no sync row gives one.
+    fn from(placement: Option<Placement>) -> Self {
+        let share = placement.map_or(DEFAULT_PERCENTAGE, |p| p.percentage);
+        Self {
+            placement,
+            fades: share_fades(share),
+        }
+    }
+}
+
 /// `CSSubActionHandler::PlayEffectOneShotPlaced` (0x007A7290): an effect's one-shot clip (its animation, +0x34 at 0x007A72DD)
 /// played placed. It fills the placement's record through `SyncEffectPlacement` (0x007A6DA0 at 0x007A72CE: [`placement`]; the
 /// record's side that writes the creature, the maker's dwarf offset, is [`sync_effect_record`]) and plays the clip with it through
@@ -120,13 +132,8 @@ pub fn play_effect_one_shot_placed(world: &World, data: &dyn Data, holder: u32, 
     if dont_interpolate(e) {
         return None;
     }
-    let placement = placement(world, data, holder, e);
     // The effect's record asks no share of its own (0 at 0x007A6DA0), so one that places nothing holds the default.
-    let share = placement.map_or(DEFAULT_PERCENTAGE, |p| p.percentage);
-    Some(PlacedPlay {
-        placement,
-        fades: share_fades(share),
-    })
+    Some(PlacedPlay::from(placement(world, data, holder, e)))
 }
 
 /// The table and row of `PlayClipOnce`'s record (0x007A5E80: zero at +0x8 and +0xC, 0x007A5F05 and 0x007A5F09): no sync row, so a
@@ -159,18 +166,13 @@ pub fn play_clip_once(
         ground_height,
         ..ClipRequest::new(partner, initiator, CLIP_ONCE_NO_TABLE, 0)
     };
-    let placement = compute_clip_placement(world, data, actor, &request);
-    // `ComputeClipPlacement` writes the share whatever it places (the default where no sync row gives one).
-    let share = placement.map_or(DEFAULT_PERCENTAGE, |p| p.percentage);
-    PlacedPlay {
-        placement,
-        fades: share_fades(share),
-    }
+    PlacedPlay::from(compute_clip_placement(world, data, actor, &request))
 }
 
 /// The request `ComputeClipPlacement` (0x007A5A30) is handed: the record of a clip's placement, which three callers fill. A sync
-/// effect's (`SyncEffectPlacement` 0x007A6DA0, [`placement`]), an interaction's (`PlayClipWithPlacement` 0x007A6C10, zeroed but for
-/// its partner, its role, its table and its row: [`clip_placement`]) and a deathblow's (`DeathblowParams`, the constructor
+/// effect's (`SyncEffectPlacement` 0x007A6DA0, [`placement`]), an interaction's (sub-action 53, `InteractWithObject` 0x007A6EA0
+/// through `PlayClipWithPlacement` 0x007A6C10, zeroed but for its partner, its role, its table (123 or 124) and its row:
+/// [`ClipRequest::new`]) and a deathblow's (`DeathblowParams`, the constructor
 /// 0x00742D60 zeroing all of it; its fields set by `Commands::DeathblowStart` 0x00745E10: [`deathblow_request`]). The offsets are
 /// the exe's.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -349,32 +351,12 @@ pub fn placement(world: &World, data: &dyn Data, holder: u32, e: &EffectData) ->
     compute_clip_placement(world, data, holder, &request)
 }
 
-/// The placement `ComputeClipPlacement` (0x007A5A30) gives an interaction's clip (sub-action 53, `InteractWithObject` 0x007A6EA0
-/// through `PlayClipWithPlacement` 0x007A6C10; its record is the one `DeathblowParams` zeroes, so no float 2, no point and no
-/// ground height): the sync row `row` of `table` (123 or 124) by [`compute_clip_placement`], the initiator being the record's byte
-/// +4. None where the actor is its own partner or the partner is gone, as the exe's two flags stay clear (0x007A5AC3).
-pub fn clip_placement(
-    world: &World,
-    data: &dyn Data,
-    actor: u32,
-    partner: u32,
-    initiator: bool,
-    table: i32,
-    row: i32,
-) -> Option<Placement> {
-    compute_clip_placement(world, data, actor, &ClipRequest::new(partner, initiator, table, row))
-}
-
 /// What `CSSubActionHandler::ExecuteEffect` (0x007AAC10) does as it shows the holder's top effect of `kind` (0x007AB171 `effect_shown`,
 /// then): for a sync effect ([`is_sync`], the `IsSync` flag the sub-action keeps in a local, tested at 0x007AB176) the holder is
 /// bound to the effect's partner (`SyncPartner` 0x0079F510, stored at creature +0x744: 0x007AB181-0x007AB186), so the pair's clips
 /// can align it ([`crate::animation::sync_align`]).
 pub fn sync_effect_shown(world: &mut World, data: &dyn Data, holder: u32, kind: i32) {
-    let Some(e) = world
-        .effects(holder)
-        .and_then(|o| o.valid().find(|e| e.kind == kind))
-        .cloned()
-    else {
+    let Some(e) = shown_effect(world, holder, kind) else {
         return;
     };
     if is_sync(data, &e) {
@@ -382,15 +364,16 @@ pub fn sync_effect_shown(world: &mut World, data: &dyn Data, holder: u32, kind: 
     }
 }
 
+/// The holder's first valid effect of `kind`, the one sub-action 51 shows.
+fn shown_effect(world: &World, holder: u32, kind: i32) -> Option<EffectData> {
+    world.effects(holder)?.valid().find(|e| e.kind == kind).cloned()
+}
+
 /// The record side of `SyncEffectPlacement` (0x007A6DA0, before `ComputeClipPlacement`), for the holder's effect of `kind` as the
 /// sub-action places it (its int 3 clear, [`placement`]'s gate): where the holder made the effect (`IsHolderCreator`), the
 /// creator's dwarf offset ([`creator_dwarf_offset`], 0x007A6E12 and 0x007A6E1F).
 pub fn sync_effect_record(world: &mut World, data: &dyn Data, holder: u32, kind: i32) {
-    let Some(e) = world
-        .effects(holder)
-        .and_then(|o| o.valid().find(|e| e.kind == kind))
-        .cloned()
-    else {
+    let Some(e) = shown_effect(world, holder, kind) else {
         return;
     };
     if dont_interpolate(&e) || e.creator != holder {
