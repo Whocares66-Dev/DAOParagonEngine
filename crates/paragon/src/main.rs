@@ -26,8 +26,6 @@ mod world;
 use paragon_convert as convert;
 #[cfg(feature = "remote")]
 mod remote;
-#[cfg(feature = "remote")]
-mod remote_input;
 mod scripting;
 #[cfg(test)]
 mod test_support;

@@ -191,7 +191,7 @@ pub(in crate::scripting) fn lod_bands(
             (Some(playing), _) => playing.1,
             (None, _) if line_origin.is_some() => line_origin.map_or(Vec3::ZERO, |(.., at)| *at),
             (None, Some(origin)) if !cutscene => origin,
-            _ => crate::audio::mixer::to_game(camera),
+            _ => crate::coords::to_game(camera),
         };
         // The layout's +0x550 (`LodManager::UpdateOrigin` 0x006170B0 reads it): a conversation camera's place (0x0068D4B0) or a
         // cutscene's LOD position (0x007D3A10), else the focus the module's update copied (`ChunkManager::Update` 0x005CA1B0).

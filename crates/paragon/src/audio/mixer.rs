@@ -981,11 +981,6 @@ impl Default for Listener {
     }
 }
 
-/// A point of Bevy's space in the game's: [`crate::coords::to_game`], kept for scripting's level_of_detail.rs.
-pub fn to_game(p: Vec3) -> Vec3 {
-    crate::coords::to_game(p)
-}
-
 /// The level a voice's distance gives it ([`voice::rolloff`]): its own curve over the distance, or FMOD's rolloff.
 fn rolloff(s: &Spatial, d: f32) -> f32 {
     let curve = s.envelope.as_ref().map(|e| move |x: f32| envelope_value(e, x));
