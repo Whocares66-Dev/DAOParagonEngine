@@ -2,6 +2,7 @@
 
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
+use crate::world::state::object::ObjectType;
 
 /// One row of the party picker's list (`PartyPickerEntry`, 0xE4 bytes): the creature (-1 for an empty seat), its tag,
 /// its follower state (the hero's 7, an empty seat's 0).
@@ -15,11 +16,13 @@ pub struct PickerEntry {
 /// The party picker's list (`CCParty::BuildPartyPickerList` 0x00638580): the hero first (state 7, LOCKED_ACTIVE), then for
 /// each tag the module's picker table names, in its order, the entry of every pool member whose tag it is with that
 /// member's follower state, or, if no pool member has it, an empty seat (creature -1, state 0). The table's tags (the
-/// module's `PartyPicker` table, column 2) are the caller's.
+/// module's `PartyPicker` table, column 2) are the caller's. The hero and each pool member count only as creatures
+/// (the hero by `GetCreatureById`, a member by `GetObjectById(id)->GetCreature()`).
 pub fn party_picker_entries(world: &World, tags: &[String]) -> Vec<PickerEntry> {
+    let creature = |o: u32| world.get(o).filter(|c| c.kind == ObjectType::Creature);
     let mut entries = Vec::new();
     let hero = world.hero();
-    if let Some(h) = world.get(hero) {
+    if let Some(h) = creature(hero) {
         entries.push(PickerEntry {
             creature: hero,
             tag: h.tag.clone(),
@@ -30,7 +33,7 @@ pub fn party_picker_entries(world: &World, tags: &[String]) -> Vec<PickerEntry> 
     for tag in tags {
         let mut found = false;
         for &o in &pool {
-            if let Some(c) = world.get(o).filter(|c| c.tag == *tag) {
+            if let Some(c) = creature(o).filter(|c| c.tag == *tag) {
                 found = true;
                 entries.push(PickerEntry {
                     creature: o,
